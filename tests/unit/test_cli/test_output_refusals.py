@@ -476,6 +476,186 @@ def test_output_directory_without_search_permission_is_refused_before_the_run(
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.parametrize("inner", ["result.h5", "sub/result.h5"])
+def test_simulate_names_a_directory_it_cannot_search(
+    tmp_path: Path,
+    solver_entries: list[str],
+    inner: str,
+) -> None:
+    # Readable and writable but not searchable: lstat of anything inside fails
+    # with EACCES, which was printed as a raw "[Errno 13] Permission denied".
+    layout = _layout(tmp_path)
+    unsearchable = tmp_path / "unsearchable"
+    unsearchable.mkdir()
+    unsearchable.chmod(0o666)
+    try:
+        result = _simulate(layout, "--output", str(unsearchable / inner))
+    finally:
+        unsearchable.chmod(0o755)
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "Errno" not in flat
+    assert "cannot be searched (it has no execute permission)" in flat
+    assert list(unsearchable.iterdir()) == []
+
+
+def _name_max(directory: Path) -> int:
+    return os.pathconf(directory, "PC_NAME_MAX")
+
+
+@pytest.mark.parametrize("where", ["file", "directory"])
+def test_simulate_names_a_component_longer_than_the_file_system_allows(
+    tmp_path: Path,
+    solver_entries: list[str],
+    where: str,
+) -> None:
+    layout = _layout(tmp_path)
+    long_name = "a" * (_name_max(tmp_path) + 5)
+    target = (
+        tmp_path / f"{long_name}.h5"
+        if where == "file"
+        else tmp_path / long_name / "result.h5"
+    )
+    size = len(target.name) if where == "file" else len(long_name)
+
+    result = _simulate(layout, "--output", str(target))
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "Errno" not in flat
+    assert f"holds a name of {size} bytes" in flat
+    assert f"at most {_name_max(tmp_path)} bytes" in flat
+
+
+@pytest.mark.parametrize(
+    ("result_format", "extension"),
+    [(ResultFormat.HDF5, ".h5"), (ResultFormat.MS, ".ms")],
+)
+def test_the_longest_name_the_writer_can_publish_is_the_limit(
+    tmp_path: Path,
+    result_format: ResultFormat,
+    extension: str,
+) -> None:
+    # The oracle is the file system: the longest final name for which the
+    # writer's temporary sibling can be created.  Find it by creating siblings
+    # of the writer's naming, then require preflight to accept exactly that.
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    sibling_extra = ".tmp.ms" if result_format is ResultFormat.MS else ".tmp"
+    longest = 0
+    for length in range(1, _name_max(tmp_path) + 1):
+        final = "n" * (length - len(extension)) + extension
+        try:
+            (probe / f".{final}.{'0' * 32}{sibling_extra}").touch()
+        except OSError:
+            break
+        longest = length
+    assert 0 < longest < _name_max(tmp_path)
+
+    accepted = tmp_path / ("n" * (longest - len(extension)) + extension)
+    refused = tmp_path / ("n" * (longest + 1 - len(extension)) + extension)
+    assert preflight_result_target(accepted, result_format, overwrite=False) == (
+        accepted
+    )
+    with pytest.raises(OutputPathError, match="temporary sibling") as caught:
+        preflight_result_target(refused, result_format, overwrite=False)
+    assert f"use a name of at most {longest} bytes" in str(caught.value)
+
+
+def test_simulate_refuses_a_name_without_room_for_the_temporary_before_the_run(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # The final name fits, but the temporary sibling the writer creates first
+    # does not; this used to fail only after the solver.
+    layout = _layout(tmp_path)
+    target = tmp_path / ("c" * (_name_max(tmp_path) - 20) + ".h5")
+
+    result = _simulate(layout, "--output", str(target))
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "temporary sibling whose name is 38 bytes longer" in flat
+    assert not target.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.parametrize("case", ["unsearchable", "long"])
+def test_config_mode_names_an_output_dir_it_cannot_use(
+    tmp_path: Path,
+    solver_entries: list[str],
+    case: str,
+) -> None:
+    # Both came as "Configuration setup failed: [Errno 13]" or "[Errno 63]".
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    output_dir = blocked / "sub" if case == "unsearchable" else tmp_path / ("L" * 300)
+    mapping = valid_config_mapping(
+        tmp_path, workflow={"save_results": True, "output_dir": str(output_dir)}
+    )
+    config_path = write_config_yaml(tmp_path, mapping, name=f"{case}.yaml")
+    if case == "unsearchable":
+        blocked.chmod(0o666)
+    try:
+        result = CliRunner().invoke(cli, ["--config", str(config_path)])
+    finally:
+        blocked.chmod(0o755)
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "Errno" not in flat
+    assert "workflow.output_dir: output_dir cannot be used" in flat
+    expected = (
+        "cannot be searched (it has no execute permission)"
+        if case == "unsearchable"
+        else "holds a name of 300 bytes"
+    )
+    assert expected in flat
+
+
+def test_config_mode_refuses_a_run_directory_without_room_for_its_staging(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # The run directory is staged beside itself under a longer name; the
+    # longest run_subdir is found from the file system, as for files above.
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    longest = 0
+    for length in range(1, _name_max(tmp_path) + 1):
+        try:
+            (probe / f".{'R' * length}.{'0' * 32}.tmp.ms").mkdir()
+        except OSError:
+            break
+        longest = length
+
+    outcomes: dict[int, tuple[int, int]] = {}
+    for length in (longest, longest + 1):
+        mapping = valid_config_mapping(
+            tmp_path,
+            workflow={
+                "save_results": True,
+                "output_dir": str(tmp_path / "out"),
+                "run_subdir": "R" * length,
+            },
+        )
+        config_path = write_config_yaml(tmp_path, mapping, name=f"r{length}.yaml")
+        solver_entries.clear()
+        result = CliRunner().invoke(cli, ["--config", str(config_path)])
+        outcomes[length] = (result.exit_code, len(solver_entries))
+        if length > longest:
+            assert f"use a name of at most {longest} bytes" in _flat(result.output)
+
+    assert outcomes == {longest: (0, 1), longest + 1: (1, 0)}
+    assert (tmp_path / "out" / ("R" * longest)).is_dir()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
 def test_replacing_a_target_needs_a_writable_directory(tmp_path: Path) -> None:
     # Replacing writes a temporary sibling first, so the directory must take one.
     directory = tmp_path / "results"

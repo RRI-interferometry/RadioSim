@@ -18,9 +18,11 @@ from radiosim.io.atomic_paths import (
     create_sibling_temporary_directory,
     exchange_directories,
     fsync_directory,
+    inspect_output_path,
     open_parent_directory,
     publish_directory_no_clobber,
     remove_directory_by_identity,
+    require_nameable_target,
     require_writable_location,
 )
 from radiosim.io.config_resolution import ConfigResolutionError
@@ -284,14 +286,7 @@ def _artifact_mapping(
 
 
 def _path_status(path: Path) -> os.stat_result | None:
-    try:
-        return path.lstat()
-    except FileNotFoundError:
-        return None
-    except OSError as exc:
-        raise UnsafeOutputDirectoryError(
-            f"could not inspect workflow output target: {path}"
-        ) from exc
+    return inspect_output_path(path)
 
 
 def _validate_target_ancestors(path: Path) -> None:
@@ -560,6 +555,7 @@ def preflight_cli_workflow(
     run_subdir = workflow.run_subdir or deterministic_run_subdir(runtime)
     target = Path(os.path.abspath(os.path.normpath(workflow.output_dir / run_subdir)))
     _validate_target_ancestors(target)
+    require_nameable_target(target, directory=True)
     require_writable_location(target)
     status = _path_status(target)
     if status is None:

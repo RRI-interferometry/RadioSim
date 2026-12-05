@@ -56,22 +56,140 @@ def normalize_path(value: str | Path, *, field_name: str) -> Path:
     return Path(os.path.abspath(os.path.normpath(raw)))
 
 
-def _path_kind(path: Path) -> os.stat_result | None:
+def _unsearchable_ancestor(path: Path) -> Path | None:
+    """Return the outermost ancestor of ``path`` that cannot be searched."""
+    for ancestor in reversed(path.parents):
+        if not os.access(ancestor, os.X_OK):
+            return ancestor
+    return None
+
+
+def _name_limits(path: Path) -> tuple[int, int]:
+    """Return the file system's name and path limits, in bytes, at ``path``.
+
+    ``path`` is the nearest existing ancestor of the output; the POSIX
+    defaults of 255 and 1024 bytes stand in where ``pathconf`` gives none.
+    """
+    limits: list[int] = []
+    for name, fallback in (("PC_NAME_MAX", 255), ("PC_PATH_MAX", 1024)):
+        try:
+            value = os.pathconf(path, name)
+        except (OSError, ValueError):
+            value = -1
+        limits.append(value if value > 0 else fallback)
+    return limits[0], limits[1]
+
+
+def output_path_error(
+    path: Path, exc: OSError, *, role: str = "output"
+) -> OutputPathError:
+    """Translate an ``OSError`` met while inspecting an output path.
+
+    A missing search permission and a name the file system cannot hold are
+    named in words, with the directory or component at fault, rather than as
+    the raw ``[Errno 13]`` or ``[Errno 63]``.
+    """
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        blocked = _unsearchable_ancestor(path)
+        if blocked is not None:
+            return OutputPathError(
+                f"directory cannot be searched (it has no execute permission), "
+                f"so the {role} path inside it cannot be checked: {blocked}"
+            )
+        return OutputPathError(f"permission denied inspecting {role} path: {path}")
+    if exc.errno == errno.ENAMETOOLONG:
+        nearest = Path(path.anchor)
+        for ancestor in reversed(path.parents):
+            if os.path.isdir(ancestor):
+                nearest = ancestor
+        name_max, path_max = _name_limits(nearest)
+        for component in path.parts[1:]:
+            size = len(os.fsencode(component))
+            if size > name_max:
+                return OutputPathError(
+                    f"{role} path holds a name of {size} bytes; this file "
+                    f"system holds names of at most {name_max} bytes: "
+                    f"{component!r}"
+                )
+        return OutputPathError(
+            f"{role} path is {len(os.fsencode(str(path)))} bytes long; this "
+            f"file system holds paths of fewer than {path_max} bytes: {path}"
+        )
+    return OutputPathError(
+        f"could not inspect {role} path {path}: {exc.strerror or exc}"
+    )
+
+
+def inspect_output_path(path: Path, *, role: str = "output") -> os.stat_result | None:
+    """Return the ``lstat`` of an output path, or ``None`` when it is missing.
+
+    Any other ``OSError`` becomes an :class:`OutputPathError` that names its
+    cause (see :func:`output_path_error`).
+    """
     try:
         return path.lstat()
     except FileNotFoundError:
         return None
     except OSError as exc:
+        raise output_path_error(path, exc, role=role) from exc
+
+
+def temporary_sibling_name(target_name: str, token: str, *, directory: bool) -> str:
+    """Return the name of a writer's temporary sibling of ``target_name``."""
+    return f".{target_name}.{token}.tmp" + (".ms" if directory else "")
+
+
+_TOKEN_BYTES = 16
+
+
+def require_nameable_target(path: Path, *, directory: bool) -> None:
+    """Refuse an output the file system could not name, before any run.
+
+    Every component of ``path`` and the writer's temporary sibling of its
+    final name (the final name plus 38 bytes for a file, 41 for a
+    Measurement Set directory) must fit the file system's name limit, and the
+    sibling's full path its path limit.  Both limits are read with
+    ``pathconf`` on the nearest existing ancestor.
+    """
+    nearest = Path(path.anchor)
+    for ancestor in reversed(path.parents):
+        if inspect_output_path(ancestor) is None:
+            break
+        nearest = ancestor
+    name_max, path_max = _name_limits(nearest)
+    for component in path.parts[1:]:
+        size = len(os.fsencode(component))
+        if size > name_max:
+            raise OutputPathError(
+                f"output path holds a name of {size} bytes; this file system "
+                f"holds names of at most {name_max} bytes: {component!r}"
+            )
+    temporary = temporary_sibling_name(
+        path.name, "0" * (2 * _TOKEN_BYTES), directory=directory
+    )
+    final_size = len(os.fsencode(path.name))
+    added = len(os.fsencode(temporary)) - final_size
+    if final_size + added > name_max:
         raise OutputPathError(
-            f"could not inspect normalized output path {path}"
-        ) from exc
+            f"output name is {final_size} bytes long; the writer first writes "
+            f"a temporary sibling whose name is {added} bytes longer, and this "
+            f"file system holds names of at most {name_max} bytes, so use a "
+            f"name of at most {name_max - added} bytes: {path.name!r}"
+        )
+    full_size = len(os.fsencode(str(path.parent / temporary)))
+    if full_size >= path_max:
+        raise OutputPathError(
+            f"output path is too long: the writer's temporary sibling of it "
+            f"would be a path of {full_size} bytes, and this file system holds "
+            f"paths of fewer than {path_max} bytes: {path}"
+        )
 
 
 def _validate_existing_ancestors(parent: Path) -> None:
     current = Path(parent.anchor)
     for component in parent.parts[1:]:
         current = current / component
-        status = _path_kind(current)
+        status = inspect_output_path(current)
         if status is None:
             continue
         if stat.S_ISLNK(status.st_mode):
@@ -91,7 +209,7 @@ def require_writable_location(path: Path) -> None:
     directory that refuses new entries would fail only after the run.
     """
     current = path.parent
-    while _path_kind(current) is None:
+    while inspect_output_path(current) is None:
         current = current.parent
     if not os.access(current, os.W_OK | os.X_OK):
         raise OutputPathError(f"output directory is not writable: {current}")
@@ -114,7 +232,7 @@ def validate_output_target(
             f"output path must use one exact {extension} extension: {path}"
         )
     _validate_existing_ancestors(path.parent)
-    status = _path_kind(path)
+    status = inspect_output_path(path)
     if status is None:
         return path
     if stat.S_ISLNK(status.st_mode):
@@ -129,7 +247,7 @@ def validate_output_target(
 def validate_input_regular_file(value: str | Path) -> Path:
     """Validate one existing non-symlink regular input path."""
     path = normalize_path(value, field_name="path")
-    status = _path_kind(path)
+    status = inspect_output_path(path, role="result input")
     if status is None:
         raise OutputPathError(f"result input does not exist: {path}")
     if stat.S_ISLNK(status.st_mode):
@@ -156,7 +274,7 @@ def validate_output_directory_target(
             f"output path must use one exact {extension} extension: {path}"
         )
     _validate_existing_ancestors(path.parent)
-    status = _path_kind(path)
+    status = inspect_output_path(path)
     if status is None:
         return path
     if stat.S_ISLNK(status.st_mode):
@@ -171,7 +289,7 @@ def validate_output_directory_target(
 def validate_input_directory(value: str | Path) -> Path:
     """Validate one existing non-symlink directory input path."""
     path = normalize_path(value, field_name="path")
-    status = _path_kind(path)
+    status = inspect_output_path(path, role="result input")
     if status is None:
         raise OutputPathError(f"result input does not exist: {path}")
     if stat.S_ISLNK(status.st_mode):
@@ -219,7 +337,9 @@ def open_parent_directory(parent: Path, *, create: bool) -> int:
 def create_sibling_temporary(target: Path, parent_fd: int) -> tuple[int, Path]:
     """Exclusively create a cryptographically named sibling regular file."""
     for _attempt in range(_TEMPORARY_ATTEMPTS):
-        name = f".{target.name}.{secrets.token_hex(16)}.tmp"
+        name = temporary_sibling_name(
+            target.name, secrets.token_hex(_TOKEN_BYTES), directory=False
+        )
         try:
             descriptor = os.open(
                 name,
@@ -248,7 +368,9 @@ def create_sibling_temporary(target: Path, parent_fd: int) -> tuple[int, Path]:
 def create_sibling_temporary_directory(target: Path, parent_fd: int) -> Path:
     """Exclusively create a cryptographically named sibling MS directory."""
     for _attempt in range(_TEMPORARY_ATTEMPTS):
-        name = f".{target.name}.{secrets.token_hex(16)}.tmp.ms"
+        name = temporary_sibling_name(
+            target.name, secrets.token_hex(_TOKEN_BYTES), directory=True
+        )
         try:
             os.mkdir(name, mode=0o700, dir_fd=parent_fd)
         except FileExistsError:

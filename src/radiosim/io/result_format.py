@@ -9,7 +9,12 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
-from radiosim.io.atomic_paths import normalize_path, require_writable_location
+from radiosim.io.atomic_paths import (
+    inspect_output_path,
+    normalize_path,
+    require_nameable_target,
+    require_writable_location,
+)
 from radiosim.io.result_errors import (
     FormatRepresentationError,
     OptionalResultDependencyError,
@@ -294,7 +299,12 @@ def preflight_result_target(
     *,
     overwrite: object,
 ) -> Path:
-    """Validate one exact final target without importing a writer or mutating."""
+    """Validate one exact final target without importing a writer or mutating.
+
+    A directory on the way that cannot be searched, and a name too long for
+    the file system (counting the writer's temporary sibling), are refused
+    here by name, not as a raw ``OSError``.
+    """
     if type(overwrite) is not bool:
         raise TypeError("overwrite must be a boolean")
     typed_format = require_result_format(format)
@@ -302,22 +312,21 @@ def preflight_result_target(
     current = Path(path.anchor)
     for component in path.parent.parts[1:]:
         current = current / component
-        try:
-            status = current.lstat()
-        except FileNotFoundError:
+        status = inspect_output_path(current)
+        if status is None:
             continue
         if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):
             raise UnsafeOutputDirectoryError(
                 f"result output ancestor is unsafe: {current}"
             )
-    try:
-        status = path.lstat()
-    except FileNotFoundError:
+    expected_directory = typed_format is ResultFormat.MS
+    require_nameable_target(path, directory=expected_directory)
+    status = inspect_output_path(path)
+    if status is None:
         require_writable_location(path)
         return path
     if stat.S_ISLNK(status.st_mode):
         raise OutputPathError(f"output target is a symbolic link: {path}")
-    expected_directory = typed_format is ResultFormat.MS
     if expected_directory and not stat.S_ISDIR(status.st_mode):
         raise OutputPathError(f"MS output target is not a directory: {path}")
     if not expected_directory and not stat.S_ISREG(status.st_mode):
