@@ -355,7 +355,11 @@ named ``form``:
    boresight lands at topocentric azimuth ``azimuth_offset_deg`` and zenith
    angle ``elevation_offset_deg``. On an equatorial mount that boresight is
    converted to hour angle and declination and the dish is turned by its own
-   axes (see `Body frames`_ below).
+   axes (see `Body frames`_ below). An offset that lands an equatorial dish's
+   boresight on the celestial pole (``cos dec`` at most ``64 eps``) is refused
+   (``BeamAngularDomainError``): there the hour angle, and so the dish's turn
+   about its boresight, would be set by rounding; write such an offset in the
+   ``hour_angle_declination`` form.
 ``hour_angle_declination`` (``equatorial`` mounts only)
    ``hour_angle_offset_deg`` turns the dish about its polar axis (west
    positive), ``declination_offset_deg`` tilts it about its declination axis
@@ -707,7 +711,8 @@ The ``convention`` names the effect, and it must match the feed pair:
    point apart, leaking Stokes I into V.
 ``differential_pointing_exact_v1`` (linear feeds, ``x``/``y``)
    The X and Y beams pointed apart. On a linear receptor this leaks Stokes I
-   into Q (``XX != YY``) and gives no V. This is this project's modelling
+   into Q in the feeds' own frame (``XX != YY``; into Q and U on the sky when
+   the feeds are rotated) and gives no V. This is this project's modelling
    choice, not a published law: no checked reference simulator models linear
    differential pointing, and using the same arcsine frequency law for it is
    an assumption. It does not model the offset-reflector cross-polarization of

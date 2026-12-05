@@ -20,12 +20,12 @@ Added
     ``eta * psi_boresight`` term counted the dish's turn twice. On the
     two-antenna fixture (``delta_ref = 2`` deg at 150 MHz, max ``|dV|`` over
     max ``|V|``): an alt-az and a fixed dish at azimuth 90 deg, tilt 10 deg
-    differed by 1.29 and now agree exactly (0.0); an alt-az dish tilted
-    ``+2e-4`` and ``-2e-4`` deg across the zenith differed by 0.714 and now by
-    ``1.9e-5``, the same as a fixed dish. An unpointed alt-az or Nasmyth dish
+    differed by 1.29 and now agree exactly (0.0); an alt-az dish at azimuth 0
+    tilted ``+2e-4`` and ``-2e-4`` deg across the zenith differed by 0.714 and
+    now by 1.9e-5, exactly what a fixed dish gives for the same pair. An unpointed alt-az or Nasmyth dish
     with squint is no longer refused at the zenith
     (``BeamAngularDomainError`` is gone from this path). A fixed-mount squint is
-    unchanged; the four squint characterization pins did not move.
+    unchanged; the tier-6 squint characterization pins did not move.
   - **The Nasmyth elevation term is kept, its sign verified.** A cabin dipole
     ray-traced back through a flat tertiary on the elevation axis and the two
     dish mirrors has body angle ``const + el`` when the tertiary sends the beam
@@ -52,12 +52,28 @@ Added
   - **Linear-feed squint has its own convention literal.**
     ``cotton_uson_exact_v1`` is accepted only with ``r``/``l``; ``x``/``y``
     take ``differential_pointing_exact_v1`` (the X and Y beams pointed apart:
-    Stokes I into Q, no V), a project modelling choice that no checked
+    Stokes I into Q in the feeds' own frame, so into Q and U on the sky for
+    rotated feeds, and no V), a project modelling choice that no checked
     reference simulator models. A mismatch is ``beam.squint.convention_feed``.
   - ``BeamSystem.evaluate_jones`` loses ``boresight_parallactic_rad`` and
     ``boresight_altitude_rad``; ``ResolvedBeamAssignment`` gains
-    ``mount_type``; an antenna whose mount has no body frame is
-    ``UnsupportedBeamMountError`` at beam assignment.
+    ``mount_type``, recorded only for an antenna with a pointing offset (the
+    one case where the body frame depends on it; a squint record carries its
+    own mount); an antenna with a pointing offset or squint whose mount has no
+    body frame is ``UnsupportedBeamMountError`` at beam assignment.
+  - **Which fingerprints move.** A run with neither a pointing offset nor
+    squint keeps its beam-state snapshot and ``scientific_sha256``: the
+    snapshot's sha256 equals the parent's for the default two-antenna fixture
+    and for the m-mode families ``mmode_point_stokes_i`` and
+    ``mmode_point_full_stokes``, and the five shipped-config tier-6
+    fingerprint pins pass unchanged.  A run with a pointing offset changes
+    ``assignment_fingerprint`` and ``scientific_sha256`` (the payload now names
+    the ``form`` and ``body_frame``), and so does a run with squint (its
+    ``direction_convention`` literal becomes
+    ``body_feed_ray_plus_half_pi_north_through_east_v2``, and a linear record's
+    ``convention`` becomes ``differential_pointing_exact_v1``); no
+    characterization pin records either fingerprint (the tier-6 squint pins
+    record the cube, which is unchanged).
 
 - **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
   kelvin on every route, every file records its conventions, and two new
