@@ -8,6 +8,12 @@ compatibility aliases for removed input shapes.
 Complete document
 -----------------
 
+The top-level sections, as the input schema
+(``RadioSimConfig.model_json_schema()``, emitted by
+``tools/generate_reference.py``) declares them:
+
+.. include:: ../generated/config_sections.rst.inc
+
 ``instrument`` owns exactly one source of antenna positions and identities.
 Local formats also require explicit identity and geodetic location:
 
@@ -279,52 +285,16 @@ extrapolated.
 m-mode rejection contract
 -------------------------
 
-The cross-field rules below are semantic errors -- ``ConfigSemanticError``, not
-schema errors -- because each one is legal input for the direct solver and is
-rejected only under ``simulator: mmode``:
+The cross-field rules below tie a document to one solver. They are semantic
+errors -- ``ConfigSemanticError``, not schema errors -- because each field is
+legal on its own and is rejected only under the solver named. The table is
+generated from the code by ``tools/generate_reference.py``, and the message is
+the exact text of the rejection:
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
-
-   * - Issue code
-     - Rejected because
-   * - ``mmode_block_required``
-     - ``simulator: mmode`` without an explicit ``execution.mmode`` block.
-   * - ``mmode_block_forbidden``
-     - an ``execution.mmode`` block under ``simulator: rime``.
-   * - ``mmode_time_grid_required``
-     - a UTC-uniform interval is not an m-mode grid.
-   * - ``rime_time_grid_required``
-     - ``mode: full_sidereal`` under ``simulator: rime``.
-   * - ``mmode_exposure_resolution``
-     - ``integration_fraction`` too small for distinct binary64 exposure edges
-       at this ``sidereal_samples``.
-   * - ``mmode_nyquist``
-     - ``sidereal_samples`` below ``2 * mmax + 1``.
-   * - ``mmode_tail_nyquist``
-     - ``sidereal_samples`` below ``2 * mcheck + 1``, so the mandatory m-tail
-       diagnostic could not be represented.
-   * - ``mmode_quadrature``
-     - ``lmax`` above ``2 * quadrature_nside``.
-   * - ``mmode_truncation_check``
-     - ``lmax`` leaves no room for the required harmonic tail check.
-   * - ``mmode_iers_range``
-     - the mapped cycle leaves the available offline IERS table.
-   * - ``mmode_time_smearing``
-     - the exact ERA top hat already owns exposure averaging, so
-       ``jones.Q.time_smearing`` must be false.
-   * - ``mmode_static_gain``
-     - every accepted Jones term must be stationary in the ground frame, so
-       ``jones.G.time_model.kind`` must be ``constant``.
-   * - ``mmode_phase_center``
-     - a ``beams.pointing`` offset displaces the boresight from the canonical
-       fixed zenith-drift phase centre.
+.. include:: ../generated/solver_config_rules.rst.inc
 
 Every rule in the table fails during config validation, before backend
-allocation, output-path creation, or any harmonic work. A polarized source that
-declares no tangent-polarization frame is likewise rejected at config time with
-``mmode_polarization_frame``.
+allocation, output-path creation, or any harmonic work.
 
 The public m-mode scope is point and Gaussian sources with power-law or
 piecewise power-law spectra, with optional validity bounds and a rotation
@@ -336,31 +306,13 @@ legs and Zernike surfaces included) and full-efield beams (the analytic
 ``receptors.frame``, and no optional Jones terms. The following payload checks
 raise ``UnsupportedConfigError`` at ``run()`` rather than at config time:
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
+.. include:: ../generated/mmode_run_rules.rst.inc
 
-   * - Issue code
-     - Unsupported input
-   * - ``mmode_public_components``
-     - A HEALPix-bearing or hybrid sky.
-   * - ``mmode_public_jones``
-     - Any nonempty optional Jones chain or baseline-term inventory.
-   * - ``mmode_public_spectrum``
-     - Sampled per-channel Stokes spectra, log-polynomial spectra, or
-       ordinary-polynomial (BBS ``LogarithmicSI=false``) spectra. Power laws,
-       piecewise power laws, validity bounds, polarization tables and a
-       rotation measure are supported.
-   * - ``mmode_public_beam``
-     - ``beams.squint``.
-   * - ``mmode_point_morphology_malformed``
-     - A point-source shape that is neither a point nor a Gaussian: a positive
-       minor axis with a zero major axis, a negative axis, or a NaN or
-       infinite axis.
-   * - ``mmode_gaussian_extent``
-     - A Gaussian source too extended for its orthographic tangent plane: its
-       quadrature cloud would reach beyond the plane's hemisphere, or would
-       need more than 64 nodes per axis.
+``mmode_public_components`` covers a ``hybrid`` sky as well as a
+``healpix_map`` one, and ``mmode_public_jones`` the baseline terms ``M`` and
+``Q`` as well as the chain terms. A Gaussian is too extended when its
+quadrature cloud would reach beyond the tangent plane's hemisphere or would
+need more than ``GAUSSIAN_CLOUD_MAX_ORDER`` (64) nodes per axis.
 
 At ``run()`` these checks run after setup has resolved the instrument, loaded
 the beams and the sky, and allocated the backend, but before the frame

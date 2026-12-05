@@ -9,6 +9,29 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Generated reference material** (queue row 51).
+  ``python tools/generate_reference.py`` emits, as one JSON document, the
+  input schema (``RadioSimConfig.model_json_schema()``), the sky-loader
+  registry (names, aliases and the options each binds, representations,
+  category, network services, every option with the loader's own default,
+  and the named VizieR row selections) and the solver support matrix
+  (``rime`` and ``mmode``: declared capabilities, the config rules that tie
+  a document to one solver, the run-time ``UnsupportedConfigError`` issues
+  with their exact messages, the m-mode exception classes and limits). The
+  rules are read from their call sites in the code, not restated. ``--write``
+  rewrites ``docs/generated/`` (the JSON and six tables rendered from it
+  alone), and ``--check`` exits 1 when those files differ from what the code
+  emits; ``tests/unit/test_generated_reference.py`` fails in that case too.
+  The two m-mode rejection tables in :doc:`user_guide/configuration` are now
+  generated, and the pages gain generated tables of the top-level config
+  sections, the registered loaders, their aliases and the VizieR row
+  selections. The generated tables print each rejection's exact message
+  rather than the earlier paraphrase. The config-rule table now also lists
+  ``mmode_polarization_frame`` and names the solver each rule fires under:
+  the hand-written one said every rule was rejected only under ``mmode``,
+  while ``mmode_block_forbidden`` and ``rime_time_grid_required`` fire under
+  ``rime``.
+
 - **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
   kelvin on every route, every file records its conventions, and two new
   inputs read thermodynamic and K_CMB files (owner decisions D04 and D11;
