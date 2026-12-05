@@ -200,8 +200,14 @@ def test_public_provenance_field_order_and_detached_snapshot(tmp_path: Path) -> 
         "scientific_fingerprint",
         "file",
         "voltage_feature_scale_by_frequency",
+        # Appended for the analytical-illumination gap report, annotated
+        # ``AnalyticalIlluminationGap | None = None`` and left ``None`` on every
+        # FITS handler, so its snapshot and digest do not move.
+        "illumination_gap",
     )
+    assert loaded.state.illumination_gap is None
     snapshot = loaded.state.to_snapshot()
+    assert "illumination_gap" not in snapshot
     assert isinstance(snapshot["file"], dict)
     assert snapshot["file"]["resolved_path"] == str(written.path)
     snapshot["file"]["feed_array"].append("caller mutation")
