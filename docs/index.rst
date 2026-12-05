@@ -13,6 +13,7 @@ acceleration.
 
    installation
    quickstart
+   agent_guide
    migration_guide
 
 .. toctree::
