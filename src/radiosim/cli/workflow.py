@@ -553,20 +553,40 @@ def unresolved_instrument_checks(
     workflow: CliWorkflowConfig,
     report: PreflightReport,
 ) -> PreflightReport:
-    """Add the writer's instrument rules to a report whose instrument is unknown."""
-    if not (workflow.save_results and workflow.result_format is ResultFormat.UVFITS):
+    """Add the writer's instrument rules to a report whose instrument is unknown.
+
+    These rules did not run: they are listed as deferred (the instrument source
+    is a dataset or a network registry, read at setup) or withheld (instrument
+    resolution failed), never as checked.  A Measurement Set or UVFITS result
+    adds the export feed-metadata rules, which need each antenna's mount (only
+    a dataset source carries one); UVFITS adds its antenna and telescope-name
+    limits.
+    """
+    if not (
+        workflow.save_results
+        and workflow.result_format in (ResultFormat.MS, ResultFormat.UVFITS)
+    ):
         return report
-    rule = "UVFITS antenna and telescope-name limits: "
+    rules = [
+        "export feed metadata (a UVFITS antenna written 'fixed', a ludwig3 "
+        "boresight moved by a pointing offset): "
+    ]
+    if workflow.result_format is ResultFormat.UVFITS:
+        rules.insert(0, "UVFITS antenna and telescope-name limits: ")
     if report.deferred:
         return replace(
             report,
             deferred=(
                 *report.deferred,
-                rule + "the instrument source is read at setup",
+                *(rule + "the instrument source is read at setup" for rule in rules),
             ),
         )
     return replace(
-        report, withheld=(*report.withheld, rule + "instrument resolution failed")
+        report,
+        withheld=(
+            *report.withheld,
+            *(rule + "instrument resolution failed" for rule in rules),
+        ),
     )
 
 

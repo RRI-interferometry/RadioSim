@@ -855,6 +855,102 @@ def test_validate_names_the_uvfits_antenna_limits_it_could_not_check(
     ) in result.output
 
 
+@pytest.mark.parametrize("result_format", ["ms", "uvfits"])
+def test_validate_lists_the_feed_rules_as_not_checked_for_a_dataset(
+    tmp_path: Path, result_format: str
+) -> None:
+    # A dataset is the one layout that carries mounts, and validate reads no
+    # data, so the feed rules are deferred, by name, not passed.
+    workflow: dict[str, object] = {
+        "save_results": True,
+        "result_format": result_format,
+        "export_pol_convention": "sum",
+        "export_feed_label_order": "x_east",
+    }
+    if result_format == "uvfits":
+        workflow |= {"uvfits_antenna_numbers": "keep", "uvfits_precision": "float64"}
+    mapping = valid_config_mapping(tmp_path, workflow=workflow)
+    (tmp_path / "obs.uvfits").write_bytes(b"not read by validate")
+    mapping["instrument"]["source"] = {
+        "kind": "layout_file",
+        "path": "obs.uvfits",
+        "format": "uvfits",
+    }
+    config_path = write_config_yaml(tmp_path, mapping, name="feeds.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    flat = _flat(result.output)
+    assert result.exit_code == 0, flat
+    not_checked = flat[flat.index("Not checked") :]
+    assert (
+        "export feed metadata (a UVFITS antenna written 'fixed', a ludwig3 "
+        "boresight moved by a pointing offset): the instrument source is read "
+        "at setup"
+    ) in not_checked
+
+
+def _ludwig3_pointing_mapping(
+    tmp_path: Path, source: dict[str, object]
+) -> dict[str, Any]:
+    mapping = valid_config_mapping(
+        tmp_path,
+        workflow={
+            "save_results": True,
+            "result_format": "ms",
+            "output_dir": str(tmp_path / "out"),
+            "export_pol_convention": "sum",
+            "export_feed_label_order": "x_east",
+        },
+    )
+    mapping["instrument"]["source"] = source
+    if source["kind"] == "known_telescope":
+        mapping["instrument"].pop("location", None)
+    mapping["receptors"] = {"frame": "ludwig3", "default": {"basis": "linear"}}
+    mapping["beams"] = {
+        "mode": "analytic",
+        "pointing": {"default": {"elevation_offset_deg": 5.0}},
+    }
+    return mapping
+
+
+def test_validate_and_the_run_agree_on_the_feed_rules_for_resolved_sources(
+    tmp_path: Path, solver_entries: list[str]
+) -> None:
+    # A layout file gives unspecified mounts, which no feed rule refuses; the
+    # offline pyuvdata HERA entry gives fixed mounts, which the ludwig3
+    # pointing rule refuses.  validate resolves both, and decides as the run.
+    layout = _layout(tmp_path)
+    outcomes: dict[str, tuple[int, int, int]] = {}
+    for name, source in (
+        (
+            "layout",
+            {
+                "kind": "layout_file",
+                "path": str(layout),
+                "format": "radiosim",
+                "telescope_name": "T",
+            },
+        ),
+        ("known_telescope", {"kind": "known_telescope", "name": "HERA"}),
+    ):
+        work = tmp_path / name
+        work.mkdir()
+        mapping = _ludwig3_pointing_mapping(work, source)
+        config_path = write_config_yaml(work, mapping, name=f"{name}.yaml")
+        validated = CliRunner().invoke(cli, ["validate", str(config_path)])
+        solver_entries.clear()
+        ran = CliRunner().invoke(cli, ["--config", str(config_path)])
+        outcomes[name] = (validated.exit_code, ran.exit_code, len(solver_entries))
+        if name == "known_telescope":
+            for output in (validated.output, ran.output):
+                assert "with a pointing offset has no pyuvdata mount label" in (
+                    _flat(output)
+                )
+
+    assert outcomes == {"layout": (0, 0, 1), "known_telescope": (1, 1, 0)}
+
+
 def test_check_result_format_decides_without_running(
     tmp_path: Path, solver_entries: list[str]
 ) -> None:
