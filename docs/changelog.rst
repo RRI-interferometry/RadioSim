@@ -20,15 +20,28 @@ Added
     unless set, ``0`` for exact equality; recorded in the run's resolved
     configuration). It replaces the nearest-channel lookup of point
     per-channel tables, HEALPix cubes (solver, hybrid path, point binning,
-    plots), FITS cubes and ``materialize_point_sources_model``, and the
-    hidden relative slack of pyradiosky's ``full`` match and of
-    ``skyh5_multifile``. A miss raises ``OffGridFrequencyError`` (a
-    ``ValueError``) naming every missing frequency and the resampling rules.
-    Measured on the parent: a table of 10 Jy at 100 MHz and 1 Jy at 200 MHz
-    returned 10.0 Jy at 140 MHz, 50 MHz and 100.0009 MHz, and 1.0 Jy at 400
-    MHz, with one log warning per lookup (4 for 4 calls); a ``full`` HEALPix
-    file and a ``skyh5_multifile`` set accepted a request 900 Hz off a 100 MHz
-    channel. All of these now raise, and the per-lookup warning is gone.
+    plots), FITS cubes, ``materialize_point_sources_model`` and the
+    ``healpix_map_to_point_arrays`` beneath it, and the reference channel of
+    ``pyradiosky_file`` and ``skyh5_multifile`` point files
+    (``reference_frequency_hz``), and the hidden relative slack of
+    pyradiosky's ``full`` match and of ``skyh5_multifile``. A miss raises
+    ``OffGridFrequencyError`` (a ``ValueError``) naming every missing
+    frequency and the resampling rules; through ``Simulator.setup()`` a loader's
+    miss arrives inside ``SkyLoadAggregateError``, whose message carries the
+    same text. Measured on the parent: a table of 10 Jy at 100 MHz and 1 Jy at
+    200 MHz returned 10.0 Jy at 140 MHz, 50 MHz and 100.0009 MHz, and 1.0 Jy
+    at 400 MHz; three of those four lookups logged a warning, and the one 900
+    Hz off a channel (100.0009 MHz) was silent, below the parent's warning
+    threshold of max(1 kHz, 0.1 x channel spacing) = 10 MHz.
+    ``healpix_map_to_point_arrays`` without ``freq_index`` converted the
+    150 MHz Q plane of a 100/150/200 MHz cube at 170 MHz, and the 200 MHz
+    plane at 400 MHz. A ``full`` point file with channels at 100, 110, 125 and
+    150 MHz read with ``reference_frequency_hz`` 116 MHz gave the 110 MHz
+    channel's 8.0 Jy labelled 116 MHz through ``pyradiosky_file`` (300 MHz:
+    the 150 MHz channel's 2.0 Jy labelled 300 MHz), and silently took the
+    110 MHz channel through ``skyh5_multifile``. A ``full`` HEALPix file and a
+    ``skyh5_multifile`` set accepted a request 900 Hz off a 100 MHz channel.
+    All of these now raise, and the per-lookup warning is gone.
   - **HEALPix-to-point mislabel fixed** (major 10). ``materialize_point_sources_model``
     converted the nearest channel's temperature at the requested frequency and
     labelled it so: on a ``T ~ nu^-2.5`` cube on [100, 200] MHz the flux was
@@ -56,7 +69,13 @@ Added
   - **pyradiosky ``subband`` point files** are interpolated at load with
     pyradiosky's cubic rule when frequencies are given (the parent kept the
     file grid and then snapped), as pyuvsim does; a ``full`` point file is
-    matched by the rule above.
+    matched by the rule above. A ``subband`` file (point or HEALPix) asked out
+    of band raises ``OffGridFrequencyError``; one of fewer than 4 channels
+    asked at any frequency needs a declared ``loglog`` or ``nearest`` rule (the
+    cubic rule needs 4 samples, in pyradiosky too). Read without frequencies,
+    a ``subband`` HEALPix file now returns its stored planes unchanged instead
+    of evaluating pyradiosky's spline at its own channels, so one of 1 to 3
+    channels loads where the parent refused it.
   - **FITS images.** A cube's ``FREQ`` planes are matched by the rule (extra
     planes allowed; the parent ignored the requested frequencies and kept all
     planes). A 2-D image serves one observation channel as it is; several

@@ -3665,7 +3665,14 @@ samples, found by one rule: a requested frequency matches a sample at most
   `nearest_channel_index` and `nearest_channel_index_with_warning` are
   removed, with the per-lookup warning.
 - `materialize_point_sources_model` labels the points with the matched
-  channel's own frequency and converts at it.
+  channel's own frequency and converts at it. `healpix_map_to_point_arrays`
+  with `observation_frequencies` finds `freq_index` by the rule, and refuses a
+  `freq_index` whose channel is not `frequency`.
+- `reference_frequency_hz` of a `pyradiosky_file` (`full` or `subband`) or
+  `skyh5_multifile` point file must be one of its channels; it is no longer
+  replaced by the nearest channel.
+- Through `Simulator.setup()`, a loader's `OffGridFrequencyError` arrives inside
+  `SkyLoadAggregateError` (catch that, or read its message).
 - `prepare_sky_model(..., frequencies=...)` puts every model's sampled data on
   `frequencies` first (all representations, hybrid included) and takes
   `frequency_match_tolerance_hz`. `regrid_healpix_model(frequencies=...)`
@@ -3674,7 +3681,9 @@ samples, found by one rule: a requested frequency matches a sample at most
   not by pyradiosky's `isclose` (which also allowed a relative 1e-5, about
   1 kHz at 100 MHz); a `subband` point file given frequencies is interpolated
   at load with pyradiosky's cubic rule, as its HEALPix files already were.
-  Without frequencies a point file keeps its own grid, as before.
+  Without frequencies a point file keeps its own grid, as before. A `subband`
+  file of fewer than 4 channels asked at any frequency needs
+  `frequency_resampling: loglog` or `nearest`.
 - `skyh5_multifile`: requested frequencies may be a subset of the files'
   channels; each must match within the tolerance (no relative slack).
 - `fits_image`: a cube keeps only the planes the observation asks for. A 2-D

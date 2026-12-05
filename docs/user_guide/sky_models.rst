@@ -2962,8 +2962,11 @@ RadioSim reads them only at their samples (owner decision D10):
   most ``sky_model.frequency_match_tolerance_hz`` apart (absolute, 1 Hz unless
   set; ``0`` asks for exact equality). Every path uses it: the solvers, hybrid
   combination, point-to-HEALPix binning, HEALPix-to-point conversion, the
-  loaders and the plots. The matched samples are relabelled with the requested
-  frequencies; samples nobody asks for are dropped. 1 Hz at 100 MHz moves a
+  loaders (a point file's ``reference_frequency_hz`` included) and the plots.
+  The matched samples are relabelled with the requested frequencies; samples
+  nobody asks for are dropped. HEALPix-to-point conversion is the one
+  exception to the relabel: its points carry the matched channel's own
+  frequency. 1 Hz at 100 MHz moves a
   slope ``-0.7`` flux by about 7e-9 relative; tighten it when that matters.
 * **Off grid or out of band is refused** with ``OffGridFrequencyError``,
   naming every missing frequency. There is no nearest-channel fallback.
@@ -2989,8 +2992,8 @@ RadioSim reads them only at their samples (owner decision D10):
                temperature that is not positive, is then refused).
   ``loglog``   WODEN's list-spectrum rule: log-log linear between the      2
                nearest sample and its neighbour towards the request,
-               linear where either value is <= 0. Exact for a power law
-               and never negative for positive samples.
+               linear where either value is <= 0. Follows a power law
+               to rounding; never negative for positive samples.
   ``nearest``  The nearest sample, ties to the lower one: the old lookup.  1
   ============ =========================================================== =========
 
