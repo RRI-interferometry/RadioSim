@@ -458,7 +458,7 @@ def non_scalar_beam_mapping(tmp_path: Path) -> dict[str, Any]:
         **mapping["beams"],
         "squint": {
             "default": {
-                "convention": "cotton_uson_exact_v1",
+                "convention": "differential_pointing_exact_v1",
                 "reference_frequency_hz": FAMILY_FREQUENCY_HZ,
                 "per_feed_offset_deg_at_reference": 0.5,
                 "mechanical_feed_position_angle_deg": 90.0,
