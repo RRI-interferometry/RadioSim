@@ -27,7 +27,7 @@ from ..containers.spectral import (
 from ..diagnostics.discovery import estimate_healpix_memory
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
 from ..support.backend_helpers import maybe_asarray
-from ..support.frequencies import match_channel_index
+from ..support.frequencies import OffGridFrequencyError, match_channel_index
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.precision import get_sky_storage_dtype
@@ -224,7 +224,13 @@ def healpix_map_to_point_arrays(
         Frequency array in Hz, used to find freq_index if not given.
     freq_index : int or None
         Index into the (n_freq, npix) polarization arrays. If None and
-        ``observation_frequencies`` is provided, the nearest index is found.
+        ``observation_frequencies`` is provided, it is the channel that is
+        ``frequency`` by the D10 frequency-match rule (1 Hz absolute); a
+        ``frequency`` between channels or outside them raises
+        :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`.
+        Given together with ``observation_frequencies``, that channel must
+        itself match ``frequency``, so a plane is never converted at, or
+        labelled with, another channel's frequency.
     healpix_maps : np.ndarray or None
         Full Stokes I brightness temperature cube, shape ``(n_freq, npix)``.
         When provided together with ``observation_frequencies`` (≥2 channels),
@@ -388,8 +394,20 @@ def healpix_map_to_point_arrays(
     # every Q/U/V pixel is strictly positive (e.g. Stokes-I-only maps in
     # which Q/U/V are not actually polarized observables).
     fi = freq_index
-    if fi is None and observation_frequencies is not None:
-        fi = int(np.argmin(np.abs(observation_frequencies - frequency)))
+    if observation_frequencies is not None:
+        channels = np.asarray(observation_frequencies, dtype=np.float64)
+        matched = match_channel_index(
+            channels, frequency, label="healpix_map_to_point_arrays frequency"
+        )
+        if fi is None:
+            fi = matched
+        elif int(fi) != matched:
+            raise OffGridFrequencyError(
+                f"healpix_map_to_point_arrays: freq_index {int(fi)} is the "
+                f"{float(channels[int(fi)]):.17g} Hz channel, but frequency is "
+                f"{float(frequency):.17g} Hz (channel {matched}); a plane is "
+                "converted only at its own frequency."
+            )
 
     def _convert_pol_slice(temp_slice: np.ndarray, name: str) -> np.ndarray:
         if pol_method == "planck":

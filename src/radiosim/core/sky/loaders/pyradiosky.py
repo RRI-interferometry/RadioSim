@@ -34,6 +34,8 @@ from ..support.brightness import (
 )
 from ..support.frequencies import (
     FREQUENCY_MATCH_TOLERANCE_HZ,
+    OffGridFrequencyError,
+    match_channel_index,
     match_channel_indices,
     require_distinct_channels,
     validate_observation_frequencies,
@@ -202,7 +204,10 @@ def load_pyradiosky_file(
         Reference frequency for Stokes I extraction (Hz).
         If None, uses the lowest frequency channel in the file, whatever
         the order the channels are stored in, as :func:`load_skyh5_multifile`
-        does.
+        does. For a ``full`` or ``subband`` file it must be one of the file's
+        channels within ``frequency_match_tolerance_hz``; otherwise
+        :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
+        is raised.
         Only used for point-source files.
     brightness_conversion : str, default="rayleigh-jeans"
         The Stokes-I label a HEALPix map is held under. The file's kelvin
@@ -367,8 +372,15 @@ def load_pyradiosky_file(
                 "Provide reference_frequency_hz explicitly."
             )
 
-    if freq_vals is not None and freq_vals.size > 1:
-        ref_chan_idx = int(np.argmin(np.abs(freq_vals - ref_freq_hz)))
+    if freq_vals is not None and sky.spectral_type in ("full", "subband"):
+        # D10: the reference frequency must be one of the file's channels; the
+        # channel's values are never labelled with another frequency.
+        ref_chan_idx = match_channel_index(
+            freq_vals,
+            ref_freq_hz,
+            tolerance_hz=frequency_match_tolerance_hz,
+            label=f"{source} reference_frequency_hz",
+        )
     else:
         ref_chan_idx = 0
 
@@ -612,10 +624,12 @@ def _subband_label(filename: str) -> str:
     return f"pyradiosky_file:{os.path.basename(filename)}"
 
 
-def _record_pyradiosky_subband(sky_model: SkyModel, filename: str) -> SkyModel:
+def _record_pyradiosky_subband(
+    sky_model: SkyModel, filename: str, source_grid: np.ndarray | None = None
+) -> SkyModel:
     """Record that a ``subband`` file was interpolated with pyradiosky's rule."""
     label = _subband_label(filename)
-    record = (
+    record = [
         (label, "frequency_resampling", "cubic"),
         (label, "frequency_extrapolation", "false"),
         (
@@ -623,7 +637,16 @@ def _record_pyradiosky_subband(sky_model: SkyModel, filename: str) -> SkyModel:
             "frequency_resampling_rule_source",
             "pyradiosky subband default (scipy interp1d kind='cubic')",
         ),
-    )
+    ]
+    if source_grid is not None:
+        record.append(
+            (
+                label,
+                "frequency_resampling_source_grid_hz",
+                f"{source_grid.size} samples, {float(source_grid[0]):.17g} to "
+                f"{float(source_grid[-1]):.17g}",
+            )
+        )
     merged = list(sky_model.provenance.reader_conventions)
     for triple in record:
         if triple not in merged:
@@ -888,6 +911,33 @@ def _take_channels(psky: Any, index: np.ndarray) -> Any:
     return taken
 
 
+def _require_subband_request(
+    file_grid: np.ndarray, requested: np.ndarray, source: str
+) -> None:
+    """Refuse what pyradiosky's cubic rule cannot do, in the D10 terms.
+
+    The same checks the point route's resampling makes: out-of-band frequencies
+    raise :class:`OffGridFrequencyError` naming the rules, and a file of fewer
+    than 4 channels names the rules that need fewer.
+    """
+    outside = (requested < file_grid[0]) | (requested > file_grid[-1])
+    if np.any(outside):
+        shown = ", ".join(f"{float(f):.17g}" for f in requested[outside][:8])
+        raise OffGridFrequencyError(
+            f"{source} is a 'subband' file sampled from {float(file_grid[0]):.17g} "
+            f"to {float(file_grid[-1]):.17g} Hz; [{shown}] Hz lie(s) outside it. "
+            "pyradiosky's cubic rule does not extrapolate: declare "
+            "frequency_resampling (cubic, loglog or nearest) with "
+            "frequency_extrapolation: true to extend past the band."
+        )
+    if file_grid.size < 4:
+        raise ValueError(
+            f"{source} is a 'subband' file of {file_grid.size} channel(s); "
+            "pyradiosky's cubic rule needs at least 4. Declare a rule that needs "
+            "fewer (loglog needs 2, nearest 1) as frequency_resampling instead."
+        )
+
+
 def _evaluated_at_frequencies(psky: Any, obs_freqs: np.ndarray, filename: str) -> Any:
     """Return ``psky.at_frequencies(obs_freqs)``, naming the file in errors."""
     try:
@@ -1046,6 +1096,9 @@ def _load_pyradiosky_healpix(
         obs_freqs = file_grid[index]
         evaluate = False
     elif requested is not None:
+        if psky.spectral_type == "subband":
+            assert file_grid is not None
+            _require_subband_request(file_grid, requested, source)
         obs_freqs = requested
     elif file_grid is not None:
         obs_freqs = file_grid
@@ -1227,7 +1280,7 @@ def _load_pyradiosky_healpix(
             label=_subband_label(filename),
         )
     if requested is not None and psky.spectral_type == "subband":
-        return _record_pyradiosky_subband(sky_model, filename)
+        return _record_pyradiosky_subband(sky_model, filename, file_grid)
     return sky_model
 
 

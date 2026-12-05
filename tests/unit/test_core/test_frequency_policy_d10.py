@@ -722,3 +722,69 @@ class TestYamlRoute:
             "frequency_resampling",
             "loglog",
         ) in sky.provenance.reader_conventions
+
+
+class TestNoSilentNearestChannel:
+    """Review B1: three lookups still took the nearest channel without a word."""
+
+    CHANNELS = np.array([100e6, 150e6, 200e6])
+
+    def _arrays(self, frequency: float, freq_index: int | None = None):
+        from radiosim.core.sky.operations.convert import healpix_map_to_point_arrays
+
+        npix = 12
+        q_planes = np.stack([np.full(npix, v) for v in (1.0, 2.0, 3.0)])
+        return healpix_map_to_point_arrays(
+            np.full(npix, 10.0),
+            frequency,
+            "rayleigh-jeans",
+            healpix_q_maps=q_planes,
+            healpix_u_maps=np.zeros_like(q_planes),
+            observation_frequencies=self.CHANNELS,
+            freq_index=freq_index,
+            warn=False,
+        )
+
+    def test_healpix_map_to_point_arrays_refuses_off_grid(self):
+        for frequency in (170e6, 400e6):
+            with pytest.raises(OffGridFrequencyError, match="matches no channel"):
+                self._arrays(frequency)
+        with pytest.raises(OffGridFrequencyError, match="its own frequency"):
+            self._arrays(150e6, freq_index=0)
+        arrays = self._arrays(150e6)
+        # Rayleigh-Jeans Jy of the 2 K plane at 150 MHz (hand formula).
+        expected = 2 * K_B * 2.0 * (150e6 / C) ** 2 * (4 * np.pi / 12) / 1e-26
+        np.testing.assert_allclose(arrays["stokes_q"], expected, rtol=4 * EPS)
+
+    def test_pyradiosky_reference_frequency_must_be_a_channel(self, tmp_path):
+        path = tmp_path / "full.skyh5"
+        freqs = np.array([100e6, 110e6, 125e6, 150e6])
+        _write_point_file(path, "full", freqs, np.array([[10.0], [8.0], [5.0], [2.0]]))
+        for reference in (116e6, 300e6):
+            with pytest.raises(OffGridFrequencyError, match="reference_frequency_hz"):
+                load_pyradiosky_file(
+                    str(path), precision=P, reference_frequency_hz=reference
+                )
+        point = load_pyradiosky_file(
+            str(path), precision=P, reference_frequency_hz=110e6 + 0.5
+        ).point
+        assert point is not None
+        np.testing.assert_array_equal(point.flux, [8.0])
+
+    def test_multifile_reference_frequency_must_be_a_channel(self, tmp_path):
+        files = []
+        for i, (freq, flux) in enumerate(((100e6, 10.0), (110e6, 8.0), (150e6, 2.0))):
+            path = tmp_path / f"p{i}.skyh5"
+            _write_point_file(path, "full", np.array([freq]), np.array([[flux]]))
+            files.append(str(path))
+        for reference in (116e6, 300e6):
+            with pytest.raises(OffGridFrequencyError, match="reference_frequency_hz"):
+                load_skyh5_multifile(
+                    filenames=files, precision=P, reference_frequency_hz=reference
+                )
+        point = load_skyh5_multifile(
+            filenames=files, precision=P, reference_frequency_hz=110e6
+        ).point
+        assert point is not None
+        np.testing.assert_array_equal(point.flux, [8.0])
+        np.testing.assert_array_equal(point.ref_freq, [110e6])

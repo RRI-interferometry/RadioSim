@@ -160,12 +160,14 @@ def resample_frequency_planes(
     if source.size < needed:
         raise ValueError(
             f"{label}: the {rule} rule needs at least {needed} samples; there "
-            f"{'is' if source.size == 1 else 'are'} {source.size}."
+            f"{'is' if source.size == 1 else 'are'} {source.size}. Declare a "
+            "rule that needs fewer (loglog needs 2, nearest 1) as "
+            "frequency_resampling instead."
         )
-    if np.any(np.isnan(data)):
+    if not np.all(np.isfinite(data)):
         raise ValueError(
-            f"{label}: the samples hold NaN values, which no rule resamples. "
-            "Remove or fill them first."
+            f"{label}: the samples hold non-finite values (NaN or inf), which no "
+            "rule resamples. Remove or fill them first."
         )
     outside = (target < source[0]) | (target > source[-1])
     if np.any(outside) and not extrapolate:
@@ -348,7 +350,7 @@ def resample_sky_frequencies(
         WODEN's list-spectrum rule: log10-log10 linear between the nearest
         sample and its neighbour towards the target, linear in frequency where
         either value is <= 0 (so Q, U and V of either sign are handled); needs
-        2 samples and follows a power law exactly.
+        2 samples and follows a power law to rounding.
     ``nearest``
         The nearest sample, ties to the lower frequency: the old
         nearest-channel lookup, now only on request.

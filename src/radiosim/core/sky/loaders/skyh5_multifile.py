@@ -42,6 +42,7 @@ from ..support.frequencies import (
     CHANNEL_MATCH_TOLERANCE_HZ,
     FREQUENCY_MATCH_TOLERANCE_HZ,
     coincident_channels,
+    match_channel_index,
     match_channel_indices,
     validate_observation_frequencies,
 )
@@ -341,7 +342,10 @@ def load_skyh5_multifile(
     reference_frequency_hz : float, optional
         Observation frequency to use as the reference channel for
         ``PointSourceData.flux`` / ``ref_freq``.  Defaults to the lowest
-        channel frequency.
+        channel frequency. It must be one of the files' channels within
+        ``frequency_match_tolerance_hz``; otherwise
+        :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
+        is raised (it is never replaced by the nearest channel).
     frequencies : np.ndarray, optional
         Explicit observation-frequency grid (Hz). When given, each frequency
         must be one of the files' channels within
@@ -475,6 +479,7 @@ def load_skyh5_multifile(
                 region=region,
                 memmap_path=memmap_path,
                 provenance=provenance,
+                frequency_match_tolerance_hz=frequency_match_tolerance_hz,
             )
         )
     raise ValueError(
@@ -929,12 +934,23 @@ def _read_point_channel_cubes(
 def _select_reference_channel(
     sorted_freqs: np.ndarray,
     reference_frequency_hz: float | None,
+    *,
+    tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
 ) -> tuple[int, float]:
-    """Return the (index, frequency) of the reference channel."""
+    """Return the (index, frequency) of the reference channel.
+
+    A stated reference frequency must be one of the channels (the D10 match
+    rule); it is never replaced by the nearest channel.
+    """
     if reference_frequency_hz is None:
         ref_idx = 0
     else:
-        ref_idx = int(np.argmin(np.abs(sorted_freqs - float(reference_frequency_hz))))
+        ref_idx = match_channel_index(
+            sorted_freqs,
+            float(reference_frequency_hz),
+            tolerance_hz=tolerance_hz,
+            label="load_skyh5_multifile reference_frequency_hz",
+        )
     return ref_idx, float(sorted_freqs[ref_idx])
 
 
@@ -1037,6 +1053,7 @@ def _load_point_branch(
     region: SkyRegion | None,
     memmap_path: str | None,
     provenance: SkyProvenance | None,
+    frequency_match_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
 ) -> SkyModel:
     cubes = _read_point_channel_cubes(
         sorted_paths=sorted_paths,
@@ -1045,7 +1062,9 @@ def _load_point_branch(
         memmap_path=memmap_path,
     )
     ref_idx, ref_freq_hz = _select_reference_channel(
-        sorted_freqs, reference_frequency_hz
+        sorted_freqs,
+        reference_frequency_hz,
+        tolerance_hz=frequency_match_tolerance_hz,
     )
     mask = _point_region_mask(cubes, region)
     return _assemble_point_sky(
