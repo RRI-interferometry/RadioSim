@@ -29,6 +29,7 @@ from radiosim.core.sky.loaders._skyh5 import TemporaryCopyError, read_integer
 from radiosim.core.sky.loaders.pyradiosky import load_pyradiosky_file
 from radiosim.core.sky.loaders.skyh5_multifile import load_skyh5_multifile
 from radiosim.core.sky.operations.region import SkyRegion
+from radiosim.core.sky.support.frequencies import OffGridFrequencyError
 
 pyradiosky = pytest.importorskip("pyradiosky")
 h5py = pytest.importorskip("h5py")
@@ -873,8 +874,14 @@ def test_subband_file_with_too_few_channels_names_the_file(tmp_path, n_channels)
     path = _write(
         "healpix", tmp_path / "few.skyh5", freqs_hz=freqs, spectral_type="subband"
     )
-    message = _refusal("pyradiosky_file", path)
-    assert f"needs at least 4 channels; this file has {n_channels}." in message
+    # Asked at a frequency, pyradiosky's cubic rule needs 4 channels; the
+    # message names the rules that need fewer (owner decision D10).
+    message = _refusal("pyradiosky_file", path, frequencies=freqs[:1])
+    assert f"'subband' file of {n_channels} channel(s)" in message
+    assert "loglog needs 2, nearest 1" in message
+    # On its own channels nothing is interpolated: the stored planes load.
+    sky = _load("pyradiosky_file", path)
+    np.testing.assert_array_equal(sky.healpix.frequencies, freqs)
 
 
 @pytest.mark.parametrize(
@@ -885,8 +892,11 @@ def test_frequency_outside_the_file_names_the_file(tmp_path, spectral_type, requ
     path = _write(
         "healpix", tmp_path / "out.skyh5", freqs_hz=freqs, spectral_type=spectral_type
     )
-    message = _refusal("pyradiosky_file", path, frequencies=requested)
-    assert "could not be evaluated at the requested frequencies" in message
+    with pytest.raises(OffGridFrequencyError) as excinfo:
+        _load("pyradiosky_file", path, frequencies=requested)
+    message = str(excinfo.value)
+    assert repr(path) in message
+    assert "frequency_resampling" in message
 
 
 def test_power_law_file_without_frequencies_names_the_file(tmp_path):

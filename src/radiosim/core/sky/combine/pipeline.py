@@ -122,6 +122,21 @@ def prepare_sky_model(
                 model.point.reject_gaussian_rasterization("HEALPix preparation")
 
     requested_freqs = _resolve_requested_healpix_frequencies(frequencies)
+    if requested_freqs is not None:
+        # D10: every sampled spectrum and cube must already hold the requested
+        # frequencies (within the match tolerance) -- on every output path, the
+        # hybrid one included -- and is put on exactly that grid here.
+        from ..operations.frequency_grid import conform_sky_frequencies
+
+        models = [
+            conform_sky_frequencies(
+                model,
+                requested_freqs,
+                tolerance_hz=opts.frequency_match_tolerance_hz,
+                label=f"prepare_sky_model: model {model.model_name or index!r}",
+            )
+            for index, model in enumerate(models)
+        ]
 
     carry_native_identity = has_native_attachment and len(models) > 1
     if carry_native_identity:

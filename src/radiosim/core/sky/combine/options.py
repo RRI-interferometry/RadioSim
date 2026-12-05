@@ -19,7 +19,11 @@ from radiosim.core.precision import PrecisionConfig
 
 from ..containers.constants import SYNCHROTRON_SPECTRAL_INDEX, BrightnessConversion
 from ..containers.model import SkyFormat
-from ..support.frequencies import validate_observation_frequencies
+from ..support.frequencies import (
+    FREQUENCY_MATCH_TOLERANCE_HZ,
+    validate_match_tolerance,
+    validate_observation_frequencies,
+)
 from .disjointness import MixedModelPolicy
 
 _OPTIONS_CONFIG = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
@@ -37,6 +41,12 @@ class PrepareSkyOptions:
     Cross-field rules enforced at construction:
 
     - ``frequencies`` is copied and validated as an explicit ordered Hz axis.
+      When set, every input model's sampled spectra and HEALPix cubes are
+      first put on it by the D10 frequency-match rule
+      (:func:`~radiosim.core.sky.operations.frequency_grid.conform_sky_frequencies`):
+      each frequency must be one of their samples within
+      ``frequency_match_tolerance_hz`` (absolute, 1 Hz by default), on every
+      output representation, the hybrid one included.
     - ``frequency`` (single-channel mode), when set, must be strictly
       positive.
     - ``mixed_model_policy`` is one of ``"error"``, ``"warn"``, ``"allow"``.
@@ -48,6 +58,7 @@ class PrepareSkyOptions:
     nside: int | None = None
     frequencies: Sequence[float] | np.ndarray | None = None
     frequency: float | None = None
+    frequency_match_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ
     allow_lossy: bool = False
     mixed_model_policy: MixedModelPolicy = "error"
     # When True, skip point-vs-diffuse double-counting rules in the
@@ -90,6 +101,10 @@ class PrepareSkyOptions:
                 "PrepareSkyOptions: frequency must be strictly positive when set, "
                 f"got {self.frequency!r}."
             )
+        _ = validate_match_tolerance(
+            self.frequency_match_tolerance_hz,
+            label="PrepareSkyOptions frequency_match_tolerance_hz",
+        )
         if self.mixed_model_policy not in ("error", "warn", "allow"):
             raise ValueError(
                 "PrepareSkyOptions: mixed_model_policy must be 'error', 'warn', "

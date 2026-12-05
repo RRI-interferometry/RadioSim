@@ -51,6 +51,88 @@ Added
   while ``mmode_block_forbidden`` and ``rime_time_grid_required`` fire under
   ``rime``.
 
+- **Breaking:** off-grid and out-of-band frequencies are refused on every path
+  that reads a sampled spectrum or cube, by one RadioSim frequency-match rule,
+  and resampling is a separate, explicit operation (owner decision D10; queue
+  row 84). ``pyradiosky_file`` now restores the native point spectrum of a
+  skyh5 file RadioSim wrote (queue row 141). See :doc:`migration_guide`.
+
+  - **One match rule.** A requested frequency is a sample when they are at
+    most ``sky_model.frequency_match_tolerance_hz`` apart (absolute, 1 Hz
+    unless set, ``0`` for exact equality; recorded in the run's resolved
+    configuration). It replaces the nearest-channel lookup of point
+    per-channel tables, HEALPix cubes (solver, hybrid path, point binning,
+    plots), FITS cubes, ``materialize_point_sources_model`` and the
+    ``healpix_map_to_point_arrays`` beneath it, and the reference channel of
+    ``pyradiosky_file`` and ``skyh5_multifile`` point files
+    (``reference_frequency_hz``), and the hidden relative slack of
+    pyradiosky's ``full`` match and of ``skyh5_multifile``. A miss raises
+    ``OffGridFrequencyError`` (a ``ValueError``) naming every missing
+    frequency and the resampling rules; through ``Simulator.setup()`` a loader's
+    miss arrives inside ``SkyLoadAggregateError``, whose message carries the
+    same text. Measured on the parent: a table of 10 Jy at 100 MHz and 1 Jy at
+    200 MHz returned 10.0 Jy at 140 MHz, 50 MHz and 100.0009 MHz, and 1.0 Jy
+    at 400 MHz; three of those four lookups logged a warning, and the one 900
+    Hz off a channel (100.0009 MHz) was silent, below the parent's warning
+    threshold of max(1 kHz, 0.1 x channel spacing) = 10 MHz.
+    ``healpix_map_to_point_arrays`` without ``freq_index`` converted the
+    150 MHz Q plane of a 100/150/200 MHz cube at 170 MHz, and the 200 MHz
+    plane at 400 MHz. A ``full`` point file with channels at 100, 110, 125 and
+    150 MHz read with ``reference_frequency_hz`` 116 MHz gave the 110 MHz
+    channel's 8.0 Jy labelled 116 MHz through ``pyradiosky_file`` (300 MHz:
+    the 150 MHz channel's 2.0 Jy labelled 300 MHz), and silently took the
+    110 MHz channel through ``skyh5_multifile``. A ``full`` HEALPix file and a
+    ``skyh5_multifile`` set accepted a request 900 Hz off a 100 MHz channel.
+    All of these now raise, and the per-lookup warning is gone.
+  - **HEALPix-to-point mislabel fixed** (major 10). ``materialize_point_sources_model``
+    converted the nearest channel's temperature at the requested frequency and
+    labelled it so: on a ``T ~ nu^-2.5`` cube on [100, 200] MHz the flux was
+    2.7557 times the true value at 150 MHz and 0.4953 times at 151 MHz. An
+    off-grid request now raises; a matched channel is converted at, and
+    labelled with, its own frequency (within 4 eps relative of the hand
+    Rayleigh-Jeans formula in the 12 pixels tested).
+  - **Hybrid path grid check.** ``prepare_sky_model`` puts every input's
+    sampled spectra and cubes on the requested grid before combining, on
+    every output representation. On the parent a hybrid combine accepted a
+    cube on [100, 200] MHz for [140, 160] MHz requests (the solver then read
+    the 100 MHz map at 140 MHz); it now raises. Matching samples are kept,
+    labelled with the requested frequencies, and extra samples dropped.
+  - **Explicit resampling.** ``resample_sky_frequencies(sky, frequencies,
+    rule=..., extrapolate=False)`` (and ``frequency_resampling`` with
+    ``frequency_extrapolation`` on a ``pyradiosky_file``, ``skyh5_multifile``
+    or ``fits_image`` source in YAML) resamples point per-channel tables (Jy)
+    and HEALPix cubes (held kelvin) with a stated rule and records it in
+    ``provenance.reader_conventions``: ``cubic`` (pyradiosky's ``subband``
+    rule, ``scipy`` ``interp1d``; identical to pyradiosky ``at_frequencies``,
+    difference 0, in 27 random subband skies measured), ``loglog`` (WODEN's
+    list-spectrum rule, linear where a value is <= 0) or ``nearest`` (ties to
+    the lower sample). There is no default rule; out of band needs
+    ``frequency_extrapolation: true``.
+  - **pyradiosky ``subband`` point files** are interpolated at load with
+    pyradiosky's cubic rule when frequencies are given (the parent kept the
+    file grid and then snapped), as pyuvsim does; a ``full`` point file is
+    matched by the rule above. A ``subband`` file (point or HEALPix) asked out
+    of band raises ``OffGridFrequencyError``; one of fewer than 4 channels
+    asked at any frequency needs a declared ``loglog`` or ``nearest`` rule (the
+    cubic rule needs 4 samples, in pyradiosky too). Read without frequencies,
+    a ``subband`` HEALPix file now returns its stored planes unchanged instead
+    of evaluating pyradiosky's spline at its own channels, so one of 1 to 3
+    channels loads where the parent refused it.
+  - **FITS images.** A cube's ``FREQ`` planes are matched by the rule (extra
+    planes allowed; the parent ignored the requested frequencies and kept all
+    planes). A 2-D image serves one observation channel as it is; several
+    need ``image_spectrum: flat`` or ``image_spectrum: power_law`` with
+    ``image_frequency_hz`` and ``image_spectral_index`` (the parent copied the
+    same values to every channel).
+  - **Native point spectrum through ``pyradiosky_file``** (row 141). A skyh5
+    file written by ``save_skyh5`` with a piecewise spectrum, validity bounds,
+    a polarization table or a rotation measure lost all four through
+    ``pyradiosky_file`` with no warning (at 90 MHz the test source read
+    I = 3.0096 Jy against 2.9160 Jy through ``load_skyh5``). They are now
+    restored on the rows the flux limit and region keep, equal to
+    ``load_skyh5``'s; a group that cannot be restored exactly (row count,
+    spectral type, a polarization table in a non-ICRS file) is refused.
+
 - **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
   kelvin on every route, every file records its conventions, and two new
   inputs read thermodynamic and K_CMB files (owner decisions D04 and D11;

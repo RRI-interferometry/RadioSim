@@ -240,11 +240,18 @@ def materialize_point_sources_model(
     one representation. Pass ``clear_other=False`` to keep the HEALPix
     payload alongside the new point payload (a hybrid model).
 
-    The point fluxes are read from the map at ``frequency`` (Hz), which is
-    also their reference frequency; without it, at the model's
-    ``reference_frequency``; without either, at the map's only channel. A map
-    of several channels with neither raises ``ValueError``, as does a
-    frequency that is not positive and finite.
+    The point fluxes are read from the map channel that is ``frequency`` (Hz);
+    without it, the channel that is the model's ``reference_frequency``;
+    without either, the map's only channel. The channel is found by the D10
+    frequency-match rule (1 Hz absolute): a frequency between channels or
+    outside the cube raises
+    :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
+    (resample the cube first with
+    :func:`~radiosim.core.sky.operations.frequency_grid.resample_sky_frequencies`).
+    The channel's own frequency converts its temperature to Jy and becomes the
+    sources' reference frequency. A map of several channels with neither
+    frequency raises ``ValueError``, as does a frequency that is not positive
+    and finite.
 
     Raw Galactic Q/U are rotated from the map's IAU tangent basis into the
     ICRS basis of the returned point coordinates. I and V are invariant under
@@ -288,7 +295,11 @@ def materialize_point_sources_model(
         stacklevel=2,
     )
 
+    # D10: the requested frequency must be one of the map's channels (within
+    # the match tolerance); the channel's own frequency then converts its
+    # temperature and labels the result, so data and label never disagree.
     fi = healpix.resolve_frequency_index(resolve_freq)
+    resolve_freq = float(healpix.frequencies[fi])
     temp_map = healpix.maps[fi]
     if sky.coherent_brightness_conversion:
         i_conversion: BrightnessConversion | str = "rayleigh-jeans"

@@ -1358,6 +1358,12 @@ class Simulator:
                 kwargs["region"] = source_region
             if definition.supports_healpix_map:
                 kwargs["frequencies"] = self._frequencies_hz
+            if "frequency_resampling" in definition.config_fields:
+                # A loader of sampled spectra or cubes applies the run's D10
+                # frequency-match tolerance itself.
+                kwargs["frequency_match_tolerance_hz"] = (
+                    sky_config.frequency_match_tolerance_hz
+                )
             if request.provenance_override is not None:
                 from radiosim.core.sky.containers import SkyFootprint, SkyProvenance
 
@@ -1440,6 +1446,7 @@ class Simulator:
                 else None
             ),
             frequencies=self._frequencies_hz,
+            frequency_match_tolerance_hz=sky_config.frequency_match_tolerance_hz,
             allow_lossy=allow_lossy_point_materialization,
             mixed_model_policy=mixed_model_policy,
             assume_disjoint=assume_disjoint,

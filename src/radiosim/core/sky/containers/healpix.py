@@ -522,23 +522,35 @@ class HealpixData:
             return SkyCoord(l=phi, b=lat_rad, unit="rad", frame="galactic")
         return SkyCoord(ra=phi, dec=lat_rad, unit="rad", frame="icrs")
 
-    def resolve_frequency_index(self, frequency: float) -> int:
-        """Return the index of the channel nearest to ``frequency`` in Hz.
+    def resolve_frequency_index(
+        self, frequency: float, *, tolerance_hz: float | None = None
+    ) -> int:
+        """Return the index of the channel that *is* ``frequency`` (Hz).
 
-        Logs a warning when the request is far enough off-grid that the
-        nearest channel is unlikely to be what the caller intended (uses
-        the same threshold as user-facing entry points).
+        The D10 frequency-match rule: a channel within ``tolerance_hz``
+        (absolute; :data:`~radiosim.core.sky.support.frequencies.FREQUENCY_MATCH_TOLERANCE_HZ`,
+        1 Hz, when omitted) matches, the nearest one winning. There is no
+        nearest-channel fallback: a frequency between channels or outside the
+        cube raises
+        :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`.
         """
-        # Lazy import: ``_data.py`` is a leaf module; ``spectral`` is loaded
-        # on demand to keep the dependency graph tight.
-        from .spectral import nearest_channel_index_with_warning
+        # Lazy import keeps the container module a leaf.
+        from ..support.frequencies import (
+            FREQUENCY_MATCH_TOLERANCE_HZ,
+            match_channel_index,
+        )
 
-        return nearest_channel_index_with_warning(
-            self.frequencies, frequency, label="resolve_frequency_index"
+        return match_channel_index(
+            self.frequencies,
+            frequency,
+            tolerance_hz=(
+                FREQUENCY_MATCH_TOLERANCE_HZ if tolerance_hz is None else tolerance_hz
+            ),
+            label="HEALPix cube",
         )
 
     def get_map_at_frequency(self, frequency: float) -> np.ndarray:
-        """Return the Stokes-I map at ``frequency`` (nearest channel)."""
+        """Return the Stokes-I map of the channel that is ``frequency``."""
         return self.maps[self.resolve_frequency_index(frequency)]
 
     def get_multifreq_maps(self) -> tuple[np.ndarray, np.ndarray]:
@@ -551,7 +563,7 @@ class HealpixData:
     def get_stokes_maps_at_frequency(
         self, frequency: float
     ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
-        """Return ``(I, Q, U, V)`` maps at the channel nearest ``frequency``."""
+        """Return ``(I, Q, U, V)`` maps of the channel that is ``frequency``."""
         idx = self.resolve_frequency_index(frequency)
         i_map = self.maps[idx]
         q_map = self.q_maps[idx] if self.q_maps is not None else None

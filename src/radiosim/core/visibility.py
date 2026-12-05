@@ -742,8 +742,9 @@ def _calculate_visibility(
     source_fixed_mask_orig = source_arrays.get("fixed_polarization_mask")
 
     # Per-channel Stokes tables (lossless multi-frequency spectrum).
-    # When populated, evaluate_point_flux_at_freq short-circuits to
-    # nearest-channel lookup instead of spectral-index extrapolation.
+    # When populated, evaluate_point_flux_at_freq reads the channel that is
+    # the observation frequency (D10 match rule; off-grid raises) instead of
+    # spectral-index extrapolation.
     source_per_channel_flux_orig = source_arrays["per_channel_flux"]
     source_per_channel_q_orig = source_arrays["per_channel_stokes_q"]
     source_per_channel_u_orig = source_arrays["per_channel_stokes_u"]
@@ -1048,8 +1049,8 @@ def _calculate_visibility(
         )
         freq_blocks: list[Any] = []
         for freq_idx, freq in enumerate(frequencies):
-            # Resolve Stokes at this observation frequency. Short-circuits to
-            # nearest-channel lookup when per_channel_flux is populated;
+            # Resolve Stokes at this observation frequency. Reads the matching
+            # channel when per_channel_flux is populated;
             # otherwise applies spectral-index extrapolation + Faraday rotation.
             from radiosim.core.sky.containers.spectral import (
                 evaluate_point_flux_at_freq,

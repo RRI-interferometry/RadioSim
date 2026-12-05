@@ -3628,3 +3628,70 @@ A `fits_image` source now states how it is loaded; nothing is assumed.
 - A `north_through_west` `tangent_polarization_frame` on a `fits_image` source
   is applied by the loader before the Q/U rotation; the result carries the
   canonical frame.
+
+## Off-grid frequencies are refused; resampling is explicit
+
+Owner decision D10. A sampled spectrum or cube is read only at its own
+samples, found by one rule: a requested frequency matches a sample at most
+`sky_model.frequency_match_tolerance_hz` away (absolute, 1 Hz unless set).
+
+- A point per-channel table, a HEALPix cube (in the solver, in a hybrid
+  combine, in point-to-HEALPix binning and in the sky plots), a FITS cube and
+  `materialize_point_sources_model(frequency=...)` no longer take the nearest
+  channel: a frequency between samples or outside them raises
+  `OffGridFrequencyError` (a `ValueError`). The run grid must be among the
+  samples, or the source must declare a resampling:
+
+  ```yaml
+  sky_model:
+    frequency_match_tolerance_hz: 1.0   # optional; 0 asks for equality
+    sources:
+      - kind: fits_image
+        filename: cube.fits
+        representation: healpix_map
+        nside: 128
+        resampling: interpolate
+        frequency_resampling: loglog     # cubic, loglog or nearest; no default
+        frequency_extrapolation: false   # true lets the rule leave the band
+  ```
+
+  `frequency_resampling` is accepted on `pyradiosky_file`, `skyh5_multifile`
+  and `fits_image`. In Python use
+  `radiosim.core.sky.resample_sky_frequencies(sky, frequencies, rule=...)`.
+  `nearest` reproduces the old lookup (ties to the lower sample), now stated
+  and recorded in `provenance.reader_conventions`.
+- `HealpixData.resolve_frequency_index`, `get_map_at_frequency` and
+  `get_stokes_maps_at_frequency` raise for an off-grid frequency.
+  `nearest_channel_index` and `nearest_channel_index_with_warning` are
+  removed, with the per-lookup warning.
+- `materialize_point_sources_model` labels the points with the matched
+  channel's own frequency and converts at it. `healpix_map_to_point_arrays`
+  with `observation_frequencies` finds `freq_index` by the rule, and refuses a
+  `freq_index` whose channel is not `frequency`.
+- `reference_frequency_hz` of a `pyradiosky_file` (`full` or `subband`) or
+  `skyh5_multifile` point file must be one of its channels; it is no longer
+  replaced by the nearest channel.
+- Through `Simulator.setup()`, a loader's `OffGridFrequencyError` arrives inside
+  `SkyLoadAggregateError` (catch that, or read its message).
+- `prepare_sky_model(..., frequencies=...)` puts every model's sampled data on
+  `frequencies` first (all representations, hybrid included) and takes
+  `frequency_match_tolerance_hz`. `regrid_healpix_model(frequencies=...)`
+  selects matching channels instead of requiring an identical axis.
+- `pyradiosky_file`: a `full` file (point or HEALPix) is matched by the rule,
+  not by pyradiosky's `isclose` (which also allowed a relative 1e-5, about
+  1 kHz at 100 MHz); a `subband` point file given frequencies is interpolated
+  at load with pyradiosky's cubic rule, as its HEALPix files already were.
+  Without frequencies a point file keeps its own grid, as before. A `subband`
+  file of fewer than 4 channels asked at any frequency needs
+  `frequency_resampling: loglog` or `nearest`.
+- `skyh5_multifile`: requested frequencies may be a subset of the files'
+  channels; each must match within the tolerance (no relative slack).
+- `fits_image`: a cube keeps only the planes the observation asks for. A 2-D
+  image with no `FREQ` axis observed at several channels needs
+  `image_spectrum: flat`, or `image_spectrum: power_law` with
+  `image_frequency_hz` and `image_spectral_index` (the index of the image's
+  `BUNIT` quantity). One channel needs nothing.
+- `pyradiosky_file` reading a skyh5 file that `save_skyh5` wrote with a
+  piecewise spectrum, validity bounds, a polarization table or a rotation
+  measure now restores them, as `load_skyh5` does; before, it returned the
+  reference-segment power law without them.

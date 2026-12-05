@@ -6,8 +6,8 @@ a single :class:`SkyModel`.  Supports both ``component_type='healpix'`` and
 ``component_type='point'`` branches.
 
 Point-source branch: populates ``PointSourceData.per_channel_flux`` (and
-Q/U/V tables) for lossless per-channel storage; downstream consumers use
-nearest-channel lookup instead of spectral-index extrapolation.
+Q/U/V tables) for lossless per-channel storage; downstream consumers read
+the channel that is each observation frequency (owner decision D10).
 
 HEALPix branch: mirrors the behaviour of ``load_pyradiosky_file`` but
 stacks multiple single-frequency files into one ``(n_files, npix)`` cube.
@@ -30,6 +30,7 @@ import numpy as np
 
 from ..containers._shared import validate_frequency_axis
 from ..containers.model import SkyModel
+from ..operations.frequency_grid import place_on_observation_grid
 from ..registry import loader_registry
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
 from ..support.brightness import (
@@ -39,7 +40,10 @@ from ..support.brightness import (
 )
 from ..support.frequencies import (
     CHANNEL_MATCH_TOLERANCE_HZ,
+    FREQUENCY_MATCH_TOLERANCE_HZ,
     coincident_channels,
+    match_channel_index,
+    match_channel_indices,
     validate_observation_frequencies,
 )
 from ..support.healpix_geometry import (
@@ -261,9 +265,7 @@ def _resolve_expected_frequency_grid(
 ) -> np.ndarray | None:
     """Resolve the caller-supplied cross-check frequency grid.
 
-    The multi-file loader never resamples: an explicit array is only used to
-    assert that the file-derived channel grid matches. When it is omitted the
-    file grid is authoritative.
+    When it is omitted the file grid is authoritative.
     """
     if frequencies is None:
         return None
@@ -271,23 +273,6 @@ def _resolve_expected_frequency_grid(
         frequencies,
         label="load_skyh5_multifile frequencies",
     )
-
-
-def _maybe_cross_check_frequencies(
-    sorted_freqs: np.ndarray,
-    frequencies: np.ndarray | None,
-) -> None:
-    if frequencies is None:
-        return
-    requested = np.asarray(frequencies, dtype=np.float64)
-    if requested.shape != sorted_freqs.shape or not np.allclose(
-        requested, sorted_freqs, atol=CHANNEL_MATCH_TOLERANCE_HZ
-    ):
-        raise ValueError(
-            "load_skyh5_multifile: requested `frequencies` do not match the "
-            "file-derived channel grid within 1 Hz. Omit the argument to use "
-            "the file grid, or align it exactly."
-        )
 
 
 @loader_registry.register_loader(
@@ -306,6 +291,8 @@ def _maybe_cross_check_frequencies(
         "reference_frequency_hz",
         "file_temperature_law",
         "cmb_temperature_k",
+        "frequency_resampling",
+        "frequency_extrapolation",
     ],
 )
 def load_skyh5_multifile(
@@ -321,6 +308,9 @@ def load_skyh5_multifile(
     region: SkyRegion | None = None,
     memmap_path: str | None = None,
     provenance: SkyProvenance | None = None,
+    frequency_resampling: str | None = None,
+    frequency_extrapolation: bool = False,
+    frequency_match_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
 ) -> SkyModel:
     """Load and stack a set of single-frequency skyh5 files along frequency.
 
@@ -352,11 +342,28 @@ def load_skyh5_multifile(
     reference_frequency_hz : float, optional
         Observation frequency to use as the reference channel for
         ``PointSourceData.flux`` / ``ref_freq``.  Defaults to the lowest
-        channel frequency.
+        channel frequency. It must be one of the files' channels within
+        ``frequency_match_tolerance_hz``; otherwise
+        :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
+        is raised (it is never replaced by the nearest channel).
     frequencies : np.ndarray, optional
-        Explicit observation-frequency grid (Hz). When given, it is
-        cross-checked against the file-derived channel grid (must match
-        within 1 Hz); it does not resample the data.
+        Explicit observation-frequency grid (Hz). When given, each frequency
+        must be one of the files' channels within
+        ``frequency_match_tolerance_hz`` (the D10 rule, absolute, 1 Hz by
+        default); the matching channels are returned, labelled with the
+        requested frequencies, and the other files' channels are dropped. A
+        frequency off the grid raises
+        :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
+        unless ``frequency_resampling`` is given.
+    frequency_resampling : {"cubic", "loglog", "nearest"}, optional
+        Resample the stacked cube or per-channel table onto ``frequencies``
+        with this rule instead (see
+        :func:`~radiosim.core.sky.operations.frequency_grid.resample_sky_frequencies`);
+        recorded in the model's provenance. No default.
+    frequency_extrapolation : bool, default False
+        Let the rule extend past the files' band; needs a rule.
+    frequency_match_tolerance_hz : float, default 1.0
+        The match tolerance in Hz (``sky_model.frequency_match_tolerance_hz``).
 
     Stokes U is read as IAU North through East in each file frame's (North,
     East) basis. Every file's ``radiosim_skyh5_conventions`` record is
@@ -418,23 +425,42 @@ def load_skyh5_multifile(
         [h["freq_array"][0] for h in sorted_headers], dtype=np.float64
     )
     expected_grid = _resolve_expected_frequency_grid(frequencies)
-    _maybe_cross_check_frequencies(sorted_freqs, expected_grid)
+    if expected_grid is not None and frequency_resampling is None:
+        # Fail before any file is read when a channel is missing.
+        _ = match_channel_indices(
+            sorted_freqs,
+            expected_grid,
+            tolerance_hz=frequency_match_tolerance_hz,
+            label="load_skyh5_multifile frequencies",
+        )
+
+    def _on_grid(sky: SkyModel) -> SkyModel:
+        return place_on_observation_grid(
+            sky,
+            expected_grid,
+            frequency_resampling=frequency_resampling,
+            frequency_extrapolation=frequency_extrapolation,
+            tolerance_hz=frequency_match_tolerance_hz,
+            label="load_skyh5_multifile",
+        )
 
     component_type = shared["component_type"]
     n_stokes_avail = int(shared["stokes_shape"][0]) if shared["stokes_shape"] else 0
     if component_type == "healpix":
-        return _load_healpix_branch(
-            sorted_paths=sorted_paths,
-            sorted_headers=sorted_headers,
-            sorted_freqs=sorted_freqs,
-            n_stokes_avail=n_stokes_avail,
-            brightness_conversion=brightness_conversion,
-            precision=precision,
-            region=region,
-            memmap_path=memmap_path,
-            provenance=provenance,
-            file_temperature_law=law,
-            cmb_temperature_k=cmb_t0,
+        return _on_grid(
+            _load_healpix_branch(
+                sorted_paths=sorted_paths,
+                sorted_headers=sorted_headers,
+                sorted_freqs=sorted_freqs,
+                n_stokes_avail=n_stokes_avail,
+                brightness_conversion=brightness_conversion,
+                precision=precision,
+                region=region,
+                memmap_path=memmap_path,
+                provenance=provenance,
+                file_temperature_law=law,
+                cmb_temperature_k=cmb_t0,
+            )
         )
     if component_type == "point":
         if law != "rayleigh_jeans":
@@ -443,15 +469,18 @@ def load_skyh5_multifile(
                 "densities, which have no temperature law; file_temperature_law="
                 f"{law!r} applies only to HEALPix files that store kelvin."
             )
-        return _load_point_branch(
-            sorted_paths=sorted_paths,
-            sorted_freqs=sorted_freqs,
-            n_stokes_avail=n_stokes_avail,
-            reference_frequency_hz=reference_frequency_hz,
-            precision=precision,
-            region=region,
-            memmap_path=memmap_path,
-            provenance=provenance,
+        return _on_grid(
+            _load_point_branch(
+                sorted_paths=sorted_paths,
+                sorted_freqs=sorted_freqs,
+                n_stokes_avail=n_stokes_avail,
+                reference_frequency_hz=reference_frequency_hz,
+                precision=precision,
+                region=region,
+                memmap_path=memmap_path,
+                provenance=provenance,
+                frequency_match_tolerance_hz=frequency_match_tolerance_hz,
+            )
         )
     raise ValueError(
         f"{_source(shared['filename'])} has unsupported "
@@ -905,12 +934,23 @@ def _read_point_channel_cubes(
 def _select_reference_channel(
     sorted_freqs: np.ndarray,
     reference_frequency_hz: float | None,
+    *,
+    tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
 ) -> tuple[int, float]:
-    """Return the (index, frequency) of the reference channel."""
+    """Return the (index, frequency) of the reference channel.
+
+    A stated reference frequency must be one of the channels (the D10 match
+    rule); it is never replaced by the nearest channel.
+    """
     if reference_frequency_hz is None:
         ref_idx = 0
     else:
-        ref_idx = int(np.argmin(np.abs(sorted_freqs - float(reference_frequency_hz))))
+        ref_idx = match_channel_index(
+            sorted_freqs,
+            float(reference_frequency_hz),
+            tolerance_hz=tolerance_hz,
+            label="load_skyh5_multifile reference_frequency_hz",
+        )
     return ref_idx, float(sorted_freqs[ref_idx])
 
 
@@ -1013,6 +1053,7 @@ def _load_point_branch(
     region: SkyRegion | None,
     memmap_path: str | None,
     provenance: SkyProvenance | None,
+    frequency_match_tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
 ) -> SkyModel:
     cubes = _read_point_channel_cubes(
         sorted_paths=sorted_paths,
@@ -1021,7 +1062,9 @@ def _load_point_branch(
         memmap_path=memmap_path,
     )
     ref_idx, ref_freq_hz = _select_reference_channel(
-        sorted_freqs, reference_frequency_hz
+        sorted_freqs,
+        reference_frequency_hz,
+        tolerance_hz=frequency_match_tolerance_hz,
     )
     mask = _point_region_mask(cubes, region)
     return _assemble_point_sky(

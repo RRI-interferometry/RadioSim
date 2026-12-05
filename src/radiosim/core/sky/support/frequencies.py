@@ -90,8 +90,122 @@ def validate_observation_frequencies(
 
 
 #: Absolute tolerance, in Hz, within which a requested frequency is the same as
-#: a channel frequency.
+#: a channel frequency: the one RadioSim frequency-match rule of owner decision
+#: D10 (1 Hz absolute, no relative slack). Every path that reads a sampled
+#: spectrum or cube at a requested frequency uses it; a run sets its own value
+#: with ``sky_model.frequency_match_tolerance_hz``.
 FREQUENCY_MATCH_TOLERANCE_HZ: float = 1.0
+
+#: The explicit frequency-resampling rules (owner decision D10): ``cubic`` is
+#: pyradiosky's ``subband`` rule (scipy ``interp1d`` cubic spline in the stored
+#: quantity), ``loglog`` WODEN's list-spectrum rule (log-log linear between the
+#: bracketing samples, linear where either is <= 0), ``nearest`` the nearest
+#: sample (ties to the lower frequency).
+FREQUENCY_RESAMPLING_RULES: tuple[str, ...] = ("cubic", "loglog", "nearest")
+
+
+class OffGridFrequencyError(ValueError):
+    """A requested frequency is not a sample of a sampled spectrum or cube.
+
+    Raised by the D10 frequency-match rule. The message names every missing
+    frequency and how to resample explicitly.
+    """
+
+
+def validate_match_tolerance(tolerance_hz: float, *, label: str) -> float:
+    """Return ``tolerance_hz`` as a float, or raise if not finite and >= 0."""
+    tolerance = float(tolerance_hz)
+    if not np.isfinite(tolerance) or tolerance < 0.0:
+        raise ValueError(
+            f"{label}: the frequency tolerance must be finite and >= 0 Hz, got "
+            f"{tolerance_hz!r}."
+        )
+    return tolerance
+
+
+def _format_hz(values: np.ndarray, limit: int = 8) -> str:
+    shown = ", ".join(f"{float(v):.17g}" for v in values[:limit])
+    more = f", ... ({values.size} in all)" if values.size > limit else ""
+    return f"[{shown}{more}] Hz"
+
+
+def match_channel_indices(
+    channel_frequencies: np.ndarray,
+    frequencies_hz: Sequence[float] | np.ndarray,
+    *,
+    tolerance_hz: float = FREQUENCY_MATCH_TOLERANCE_HZ,
+    label: str,
+) -> np.ndarray:
+    """Return, for each requested frequency, the channel that *is* it, or raise.
+
+    A channel matches a request when it lies within ``tolerance_hz``
+    (absolute, inclusive) of it; the nearest one wins, and an exact tie goes
+    to the lower channel. There is no nearest-channel fallback and no
+    extrapolation: a request that no channel matches -- between channels or
+    outside the band -- raises :class:`OffGridFrequencyError` naming every such
+    request. Extra channels that no request uses are allowed.
+
+    Parameters
+    ----------
+    channel_frequencies : np.ndarray
+        Channel frequencies in Hz, any order.
+    frequencies_hz : sequence of float or np.ndarray
+        Requested frequencies in Hz.
+    tolerance_hz : float, optional
+        Absolute match tolerance in Hz. Must be finite and non-negative.
+    label : str
+        What is being matched, used at the start of the error.
+
+    Returns
+    -------
+    np.ndarray
+        ``int64`` channel indices, one per request, in request order.
+
+    Raises
+    ------
+    OffGridFrequencyError
+        If a request matches no channel within the tolerance.
+    ValueError
+        If the tolerance is invalid.
+    """
+    tolerance = validate_match_tolerance(tolerance_hz, label=label)
+    channels = np.asarray(channel_frequencies, dtype=np.float64).reshape(-1)
+    requested = np.asarray(frequencies_hz, dtype=np.float64).reshape(-1)
+    if channels.size == 0:
+        raise OffGridFrequencyError(
+            f"{label}: there are no channels to match {_format_hz(requested)}."
+        )
+    offsets = np.abs(channels[None, :] - requested[:, None])
+    # Ties go to the lower channel whatever the stored order.
+    order = np.argsort(channels, kind="stable")
+    nearest = order[np.argmin(offsets[:, order], axis=1)]
+    gaps = offsets[np.arange(requested.size), nearest]
+    missing = ~(gaps <= tolerance)
+    if np.any(missing):
+        low = float(np.min(channels))
+        high = float(np.max(channels))
+        absent = requested[missing]
+        outside = absent[(absent < low - tolerance) | (absent > high + tolerance)]
+        band = (
+            f" {outside.size} of them lie outside the sampled band "
+            f"[{low:.17g}, {high:.17g}] Hz."
+            if outside.size
+            else ""
+        )
+        raise OffGridFrequencyError(
+            f"{label}: {missing.sum()} requested frequenc"
+            f"{'y matches' if missing.sum() == 1 else 'ies match'} no channel within "
+            f"{tolerance:g} Hz: {_format_hz(absent)}. The {channels.size} "
+            f"channel(s) run from {low:.17g} to {high:.17g} Hz.{band} Off-grid "
+            "frequencies are not interpolated silently: declare "
+            "frequency_resampling (one of "
+            f"{', '.join(FREQUENCY_RESAMPLING_RULES)}) on the sky source, or "
+            "resample the model with resample_sky_frequencies(); out of band "
+            "also needs frequency_extrapolation: true. To accept a larger "
+            "frequency offset as the same channel, set "
+            "sky_model.frequency_match_tolerance_hz."
+        )
+    return nearest.astype(np.int64)
 
 
 def match_channel_index(
@@ -103,45 +217,20 @@ def match_channel_index(
 ) -> int:
     """Return the channel that *is* ``frequency_hz``, or raise.
 
-    A channel matches when it lies within ``tolerance_hz`` (absolute, inclusive)
-    of the request; the nearest one wins. There is no nearest-channel fallback.
-
-    Parameters
-    ----------
-    channel_frequencies : np.ndarray
-        Channel frequencies in Hz, any order.
-    frequency_hz : float
-        Requested frequency in Hz.
-    tolerance_hz : float, optional
-        Absolute match tolerance in Hz. Must be finite and non-negative.
-    label : str
-        What is being matched, used at the start of the error.
+    The one-frequency form of :func:`match_channel_indices`.
 
     Raises
     ------
+    OffGridFrequencyError
+        If no channel lies within the tolerance.
     ValueError
-        If no channel lies within the tolerance, or the tolerance is invalid.
+        If the tolerance is invalid.
     """
-    tolerance = float(tolerance_hz)
-    if not np.isfinite(tolerance) or tolerance < 0.0:
-        raise ValueError(
-            f"{label}: the frequency tolerance must be finite and >= 0 Hz, got "
-            f"{tolerance_hz!r}."
-        )
-    channels = np.asarray(channel_frequencies, dtype=np.float64)
-    requested = float(frequency_hz)
-    offsets = np.abs(channels - requested)
-    if channels.size:
-        index = int(np.argmin(offsets))
-        if offsets[index] <= tolerance:
-            return index
-        nearest = (
-            f"the nearest of its {channels.size} channel(s) is "
-            f"{float(channels[index]):.17g} Hz, {float(offsets[index]):.6g} Hz away"
-        )
-    else:
-        nearest = "there are no channels"
-    raise ValueError(
-        f"{label}: {requested:.17g} Hz matches no channel within "
-        f"{tolerance:g} Hz; {nearest}."
+    return int(
+        match_channel_indices(
+            channel_frequencies,
+            [float(frequency_hz)],
+            tolerance_hz=tolerance_hz,
+            label=label,
+        )[0]
     )

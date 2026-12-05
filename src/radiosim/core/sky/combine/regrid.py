@@ -13,7 +13,10 @@ from ..containers.constants import (
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
 )
-from ..support.frequencies import validate_observation_frequencies
+from ..support.frequencies import (
+    OffGridFrequencyError,
+    validate_observation_frequencies,
+)
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
 
@@ -120,13 +123,15 @@ def _validate_requested_healpix_grid(
         )
 
     if frequencies is not None and not np.array_equal(frequencies, ref_freqs):
-        raise ValueError(
+        raise OffGridFrequencyError(
             "Requested HEALPix frequency grid does not match the existing "
             f"payload in model '{ref_model.model_name or 'unnamed'}': "
             f"existing grid = {_format_healpix_freq_grid(ref_freqs)}, "
             f"requested grid = {_format_healpix_freq_grid(frequencies)}. "
-            "Exact frequency regridding is not implemented yet; regrid or "
-            "regenerate the HEALPix payload first."
+            "Put the payload on the requested grid first with "
+            "conform_sky_frequencies() (the frequencies are among its channels) "
+            "or resample_sky_frequencies() (an explicit cubic, loglog or "
+            "nearest rule)."
         )
 
 
@@ -145,8 +150,13 @@ def regrid_healpix_model(
     nside : int, optional
         Output HEALPix resolution. Omit to retain the existing resolution.
     frequencies : sequence of float or numpy.ndarray, optional
-        Requested frequencies in Hz. These must exactly match the existing
-        axis; spectral interpolation is not supported.
+        Requested frequencies in Hz. Each must be one of the existing channels
+        under the D10 frequency-match rule (absolute, ``1 Hz``); the matching
+        channels are kept, labelled with the requested frequencies, and the
+        others dropped. A frequency off the grid raises
+        :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`;
+        resample explicitly with
+        :func:`~radiosim.core.sky.operations.frequency_grid.resample_sky_frequencies`.
 
     Returns
     -------
@@ -172,24 +182,20 @@ def regrid_healpix_model(
         raise ValueError("regrid_healpix_model requires a SkyModel with HEALPix data.")
 
     requested_freqs = _resolve_requested_healpix_frequencies(frequencies)
-    source_healpix = model.healpix.require_dense("regrid_healpix_model")
-    current_freqs = np.asarray(source_healpix.frequencies, dtype=np.float64)
-    if requested_freqs is not None and not np.array_equal(
-        requested_freqs, current_freqs
-    ):
-        raise ValueError(
-            "Exact frequency regridding is not implemented yet. "
-            f"Existing grid = {_format_healpix_freq_grid(current_freqs)}, "
-            f"requested grid = {_format_healpix_freq_grid(requested_freqs)}."
+    _ = model.healpix.require_dense("regrid_healpix_model")
+    if requested_freqs is not None:
+        from ..operations.frequency_grid import conform_sky_frequencies
+
+        model = conform_sky_frequencies(
+            model, requested_freqs, label="regrid_healpix_model"
         )
+    assert model.healpix is not None
+    source_healpix = model.healpix
+    current_freqs = np.asarray(source_healpix.frequencies, dtype=np.float64)
 
     target_nside = source_healpix.nside if nside is None else nside
     if target_nside == source_healpix.nside:
-        if requested_freqs is None or np.array_equal(requested_freqs, current_freqs):
-            return model
-        return model.replace(
-            healpix=source_healpix.replace(frequencies=requested_freqs)
-        )
+        return model
 
     hp_order = "NESTED" if source_healpix.is_nested else "RING"
 
@@ -273,7 +279,7 @@ def regrid_healpix_model(
         healpix=source_healpix.replace(
             maps=maps,
             nside=target_nside,
-            frequencies=current_freqs if requested_freqs is None else requested_freqs,
+            frequencies=current_freqs,
             q_maps=q_maps,
             u_maps=u_maps,
             v_maps=v_maps,

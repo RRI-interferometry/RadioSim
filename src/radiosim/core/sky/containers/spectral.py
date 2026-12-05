@@ -424,51 +424,6 @@ def interpolate_polarization_table(
     return q, u, v
 
 
-def nearest_channel_index(channel_frequencies: np.ndarray, freq: float) -> int:
-    """Return the index of the channel nearest to ``freq`` (ties broken low-side).
-
-    Silent variant. Use :func:`nearest_channel_index_with_warning` for
-    user-facing entry points where an off-grid frequency request is
-    surprising and should be flagged.
-    """
-    return int(np.argmin(np.abs(channel_frequencies - freq)))
-
-
-def nearest_channel_index_with_warning(
-    channel_frequencies: np.ndarray,
-    freq: float,
-    *,
-    label: str | None = None,
-) -> int:
-    """Return the nearest-channel index and log a warning when ``freq`` is
-    far from every grid point.
-
-    Off-grid threshold is ``max(1 kHz, 0.1 * median(|diff|))`` of the channel
-    grid spacing. This stays numpy-only — it fires once per simulation
-    start, not once per (timestep, frequency).
-    """
-    freqs = np.asarray(channel_frequencies)
-    idx = int(np.argmin(np.abs(freqs - freq)))
-    nearest_freq = float(freqs[idx])
-    diff_hz = abs(freq - nearest_freq)
-    if freqs.size > 1:
-        spacing_hz = float(np.median(np.diff(np.sort(freqs))))
-        warn_threshold_hz = max(1_000.0, 0.1 * spacing_hz)
-    else:
-        warn_threshold_hz = 1_000.0
-    if diff_hz > warn_threshold_hz:
-        prefix = f"{label}: " if label else ""
-        logger.warning(
-            "%snearest-channel lookup is off-grid: requested %.6f MHz, "
-            "nearest channel %.6f MHz (Δ=%.3f kHz).",
-            prefix,
-            freq / 1e6,
-            nearest_freq / 1e6,
-            diff_hz / 1e3,
-        )
-    return idx
-
-
 def evaluate_point_flux_at_freq(
     stokes_i: np.ndarray,
     stokes_q: np.ndarray,
@@ -493,8 +448,15 @@ def evaluate_point_flux_at_freq(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Evaluate Stokes I/Q/U/V at a single observation frequency.
 
-    If ``per_channel_flux`` and ``channel_frequencies`` are populated, use
-    nearest-channel lookup (lossless for sampled frequencies). Per-channel
+    If ``per_channel_flux`` and ``channel_frequencies`` are populated, ``freq``
+    must be one of the channels within the D10 frequency-match tolerance
+    (:data:`~radiosim.core.sky.support.frequencies.FREQUENCY_MATCH_TOLERANCE_HZ`,
+    1 Hz absolute); that channel's values are returned, and an off-grid or
+    out-of-band ``freq`` raises
+    :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
+    (resample explicitly with
+    :func:`~radiosim.core.sky.operations.frequency_grid.resample_sky_frequencies`).
+    Per-channel
     Q/U are already observed values at that frequency, so Faraday rotation
     is **not** reapplied on the per-channel path.
 
@@ -551,8 +513,10 @@ def evaluate_point_flux_at_freq(
         ``polarization_from_reference`` into explicit tables first).
     """
     if per_channel_flux is not None and channel_frequencies is not None:
-        idx = nearest_channel_index_with_warning(
-            channel_frequencies, freq, label="per-channel flux"
+        from ..support.frequencies import match_channel_index
+
+        idx = match_channel_index(
+            channel_frequencies, freq, label="per-channel point-source spectrum"
         )
         i_out = per_channel_flux[idx]
         if per_channel_stokes_q is not None and per_channel_stokes_u is not None:

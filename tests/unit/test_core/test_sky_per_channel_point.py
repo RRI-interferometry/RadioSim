@@ -4,7 +4,7 @@ Covers:
 
 * ``PointSourceData`` invariants on its optional ``spectrum`` (PointSpectrum)
   field and its paired Stokes tables.
-* ``spectral.evaluate_point_flux_at_freq`` nearest-channel behaviour and
+* ``spectral.evaluate_point_flux_at_freq`` channel-match behaviour (D10) and
   consistency with the extrapolation path when per-channel data is absent.
 * ``convert.bin_per_channel_flux`` when per-channel inputs are supplied.
 """
@@ -18,9 +18,9 @@ from radiosim.core.sky.containers import PointSourceData, PointSpectrum
 from radiosim.core.sky.containers.spectral import (
     compute_spectral_scale,
     evaluate_point_flux_at_freq,
-    nearest_channel_index,
 )
 from radiosim.core.sky.operations.convert import bin_per_channel_flux
+from radiosim.core.sky.support.frequencies import OffGridFrequencyError
 
 # --------------------------------------------------------------------------- #
 # PointSourceData invariants
@@ -159,26 +159,26 @@ class TestEvaluateAtFreq:
         np.testing.assert_array_equal(u, [0.4, 0.8])
         np.testing.assert_array_equal(v, [0.1, 0.2])
 
-    def test_nearest_channel_off_grid(self) -> None:
+    def test_off_grid_frequency_is_refused(self) -> None:
         freqs = np.array([100e6, 150e6, 200e6], dtype=np.float64)
         pc_flux = np.array([[1.0], [2.0], [4.0]], dtype=np.float64)
-        i, _, _, _ = evaluate_point_flux_at_freq(
-            stokes_i=np.array([1.0]),
-            stokes_q=np.array([0.0]),
-            stokes_u=np.array([0.0]),
-            stokes_v=np.array([0.0]),
-            spectral_index=np.array([-0.7]),
-            spectral_coeffs=None,
-            ref_freq=100e6,
-            rotation_measure=None,
-            per_channel_flux=pc_flux,
-            per_channel_stokes_q=None,
-            per_channel_stokes_u=None,
-            per_channel_stokes_v=None,
-            channel_frequencies=freqs,
-            freq=160e6,  # nearest to 150 MHz channel
-        )
-        np.testing.assert_array_equal(i, [2.0])
+        with pytest.raises(OffGridFrequencyError, match="160000000"):
+            evaluate_point_flux_at_freq(
+                stokes_i=np.array([1.0]),
+                stokes_q=np.array([0.0]),
+                stokes_u=np.array([0.0]),
+                stokes_v=np.array([0.0]),
+                spectral_index=np.array([-0.7]),
+                spectral_coeffs=None,
+                ref_freq=100e6,
+                rotation_measure=None,
+                per_channel_flux=pc_flux,
+                per_channel_stokes_q=None,
+                per_channel_stokes_u=None,
+                per_channel_stokes_v=None,
+                channel_frequencies=freqs,
+                freq=160e6,  # between channels: no nearest-channel fallback
+            )
 
     def test_fallback_matches_spectral_scale(self) -> None:
         alpha = np.array([-0.7, 0.0, 0.5])
@@ -259,8 +259,12 @@ class TestBinPerChannelFlux:
         # Row at 200 MHz = [10, 20, 30]; bin into pixels [0, 1, 0] => pix 0 = 40, pix 1 = 20
         np.testing.assert_array_equal(out, [40.0, 20.0, 0.0, 0.0])
 
-    def test_nearest_channel_index(self) -> None:
-        freqs = np.array([100e6, 150e6, 200e6])
-        assert nearest_channel_index(freqs, 149e6) == 1
-        assert nearest_channel_index(freqs, 175e6) in (1, 2)  # tie broken low
-        assert nearest_channel_index(freqs, 201e6) == 2
+    def test_off_grid_binning_is_refused(self) -> None:
+        with pytest.raises(OffGridFrequencyError, match="149000000"):
+            bin_per_channel_flux(
+                np.array([0]),
+                np.array([[1.0], [2.0]]),
+                np.array([100e6, 200e6]),
+                149e6,
+                4,
+            )
