@@ -844,7 +844,10 @@ that source (polar motion). The writers before this change wrote ``fixed`` and
 ``(pi/2, 0)`` for every antenna, which, read as ``fixed``, missed the simulated
 X feed by up to 1.22 rad in the same cases and ignored the feed rotation.
 
-Two cases are refused rather than written wrongly:
+Two cases are refused rather than written wrongly. Both are decided by the
+instrument, the receptors and the beam assignments alone, so they are refused
+before the run (by ``Simulator.check_result_format``, which ``simulate`` and
+config mode call, and by ``radiosim validate``) as well as by ``save``:
 
 - UVFITS cannot hold ``fixed``: pyuvdata writes ``MNTSTA`` 7, which CASA 6.7.6
   ``importuvfits`` reads as ``ALT-AZ+BWG-L`` (a beam-waveguide alt-az dish;
@@ -854,7 +857,7 @@ Two cases are refused rather than written wrongly:
   ``EQUATORIAL``, ``ALT-AZ+NASMYTH-R``, ``ALT-AZ+NASMYTH-L`` and ``BIZARRE``.
 - ``ludwig3`` with a pointing offset that moves the boresight off the zenith:
   feeds co-polar about another boresight match neither ``fixed`` nor
-  ``alt-az``, so every format refuses it.
+  ``alt-az``, so Measurement Set and UVFITS refuse it.
 
 An instrument loaded from a pyuvdata file reads ``other`` as an unspecified
 mount, so a RadioSim file read back as an instrument keeps its antennas'
@@ -941,6 +944,18 @@ did exactly that with RadioSim's ``float32`` files (6 antennas named
 ``Ant1`` to ``Ant6``. So the names are kept, in ``STATION``. A Measurement Set
 export keeps them in ``NAME``, since CASA reads it directly.
 
+A Measurement Set identifies an antenna by its row in the ``ANTENNA`` table
+(``ANTENNA1`` and ``ANTENNA2`` hold row numbers), so pyuvdata writes one row
+for every number from 0 to the largest antenna number and fills the rows of
+the numbers the instrument does not use with an empty name, position
+``(0, 0, 0)`` and ``FLAG_ROW`` false. This is intended: renumbering the antennas
+would change the numbers the instrument states. Measured with antenna numbers
+0 and 255: 256 ``ANTENNA`` and ``FEED`` rows, 254 of them padding; pyuvdata
+3.2.1 drops the padding rows on reading (it keeps rows with a nonzero
+position), so RadioSim's reader returns the two antennas; CASA 6.7.6
+``msmetadata`` reports 256 antennas, with data on the 4 baselines of antennas 0
+and 255 only.
+
 A UVFITS file holding an antenna number above 254 is written with a caution,
 ``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such
 numbers before, and CASA 6.7.6 ``importuvfits`` imported every such file
@@ -953,6 +968,15 @@ antenna number 0 failed to import, as described above.
 An antenna name holding NUL is refused when the instrument is resolved, before
 any run and whatever the output, because no result format can store it; the
 message names the antenna.
+
+An output path the file system cannot take is refused before the run, with
+the cause in words rather than a raw ``OSError``: a directory on the way
+without search (execute) permission is named, and so is a name longer than
+the file system's limit (``pathconf`` ``PC_NAME_MAX``, 255 bytes on APFS and
+ext4). The writers first write a temporary sibling whose name is the final
+name plus 38 bytes (plus 41 for a Measurement Set directory), so the final
+name must leave room for it: on a 255-byte file system an HDF5 name of 217
+bytes is written and one of 218 bytes is refused, before the run.
 
 Other refusals still come after the run. Those known are the ones that depend
 on the computed visibilities (a non-finite sample, an autocorrelation that is

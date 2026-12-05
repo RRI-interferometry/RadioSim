@@ -1945,8 +1945,14 @@ Configuration:
          seed: 42
          dec_deg: -30.0
          dec_range_deg: 10.0
+         flux_min: 0.5               # with flux_max, in sky_model.flux_unit
+         flux_max: 5.0
          spectral_index: -0.7
-         reference_frequency_hz: 150.0e6
+         reference_frequency_hz: 150.0e+6
+
+``flux_min`` and ``flux_max`` are in ``sky_model.flux_unit`` and are given
+together or not at all; with neither, fluxes span 1 to 10 Jy. ``flux_max``
+must be at least ``flux_min``.
 
 The default provenance declares full-sky coverage whatever the declination
 band: the sources are the whole synthetic sky, and nothing exists outside the
