@@ -54,6 +54,16 @@ Added
     snapshots equal the previous code's. ``numerical_illumination`` handler
     snapshots do change, through their fingerprints, because the resolved model
     now carries ``pattern``.
+  - **Public provenance: ``LoadedBeamHandlerState`` gains a seventh field,**
+    ``illumination_gap: AnalyticalIlluminationGap | None = None``, after
+    ``voltage_feature_scale_by_frequency``; ``AnalyticalIlluminationGap`` is
+    exported from ``radiosim.core.beam``. A ``None`` value is omitted from the
+    snapshot, so it adds no key there. ``scientific_sha256`` hashes the beam
+    snapshot: it changes for every ``analytical_illumination`` run, whose
+    hashed beam record now holds the gap, and for every ``numerical_illumination``
+    run through the fingerprints above. In two cases measured (the default
+    circular Gaussian beam and a scalar BeamFITS beam, one channel, full run)
+    it is identical to the previous code's.
   - **Cassegrain needs ``secondary_diameter_m``** and both models leave its
     central shadow unlit, normalized by the unblocked aperture as
     ``aperture_physics`` blockage is. The analytical ring is exact: with a
