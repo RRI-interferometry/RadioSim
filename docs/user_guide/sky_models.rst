@@ -386,8 +386,7 @@ name or one of its aliases:
 
 .. include:: ../generated/loaders.rst.inc
 
-An alias resolves to its loader with the options it binds; an option the
-document writes wins over a bound one:
+An alias resolves to its loader with the options it binds:
 
 .. include:: ../generated/loader_aliases.rst.inc
 

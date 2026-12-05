@@ -13,8 +13,13 @@ Added
   ``python tools/generate_reference.py`` emits, as one JSON document, the
   input schema (``RadioSimConfig.model_json_schema()``), the sky-loader
   registry (names, aliases and the options each binds, representations,
-  category, network services, every option with the loader's own default,
-  and the named VizieR row selections) and the solver support matrix
+  category, network services, every option with whether a load needs it
+  -- from the loader signature, the catalogue-conventions check and the
+  typed source models, and ``unknown`` where none says, since a ``None``
+  default often means "must be stated" -- the loader's default and the typed
+  config model's, each where it is not ``None`` (they differ for
+  ``diffuse_sky`` ``nside``: 32 and 64), and the named VizieR row
+  selections) and the solver support matrix
   (``rime`` and ``mmode``: declared capabilities, the config rules that tie
   a document to one solver, the run-time ``UnsupportedConfigError`` issues
   with their exact messages, the m-mode exception classes and limits). The
