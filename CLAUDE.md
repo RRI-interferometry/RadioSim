@@ -35,6 +35,7 @@ pixi run test -- -m integration                      # Integration tests
 pixi run test -- --cov=radiosim --cov-report=html      # With coverage (target: 70%)
 
 pixi run bench                                       # Reproducible backend benchmarks (marked performance+slow; never gates)
+pixi run catalogue-health -- --vizier-host vizier.cfa.harvard.edu  # Network check of the served catalogue tables/columns (never gates)
 
 pixi run format                                      # Format (ruff format)
 pixi run fix                                         # Lint + autofix (ruff check)

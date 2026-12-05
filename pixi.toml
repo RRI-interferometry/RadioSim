@@ -39,6 +39,10 @@ doctest = "python -m pytest --doctest-modules src/radiosim -p no:cacheprovider"
 # in `output/benchmarks/<UTC timestamp>-<host tag>.json`.
 bench = "python -m pytest tests/performance/ -m performance"
 pre-commit-install = "pre-commit install"
+# Network check that the catalogue tables and columns the loaders read are still
+# served. Never part of a test gate. Pass the VizieR host, which has no default:
+# `pixi run catalogue-health -- --vizier-host vizier.cfa.harvard.edu`.
+catalogue-health = "python tools/check_catalogue_health.py"
 
 [dependencies]
 python = "*"

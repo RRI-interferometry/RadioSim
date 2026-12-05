@@ -232,6 +232,6 @@ listed as ``network_services`` in the reference) download at setup.
   the limit, why a host may not answer, and when an empty answer loads as an
   empty model are in :doc:`user_guide/sky_models`, "VizieR Flux Limits".
 * **Service drift.** From a source checkout,
-  ``python tools/check_catalogue_health.py --vizier-host vizier.cfa.harvard.edu``
+  ``pixi run catalogue-health -- --vizier-host vizier.cfa.harvard.edu``
   checks that every table and column the loaders read is still served (exit
   0 when all are; see :doc:`contributing`, "Catalogue Health Check").

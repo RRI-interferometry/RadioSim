@@ -135,7 +135,7 @@ is run by hand, outside every test gate:
 
 .. code-block:: bash
 
-   pixi run -- python tools/check_catalogue_health.py --vizier-host vizier.cfa.harvard.edu
+   pixi run catalogue-health -- --vizier-host vizier.cfa.harvard.edu
 
 ``--vizier-host`` is required, as for every VizieR load; ``--timeout`` sets
 the CASDA request timeout in seconds (default 120). The script reads the
