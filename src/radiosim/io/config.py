@@ -3360,7 +3360,35 @@ def _stage2_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                     f"(-180, 180]; resolved {mechanical_deg!r}.",
                 )
             )
+        expected = _SQUINT_CONVENTION_BY_FEED[record.positive_native_feed]
+        if record.convention != expected:
+            # Circular hands squint under the Uson-Cotton law (I into V);
+            # linear X/Y feeds under the differential-pointing model (I into
+            # Q, no V).  The label states which effect the record models.
+            issues.append(
+                ConfigIssue(
+                    f"{base}.convention",
+                    "beam.squint.convention_feed",
+                    f"squint convention {record.convention!r} does not apply to "
+                    f"positive_native_feed {record.positive_native_feed!r}; "
+                    f"{_SQUINT_FEED_FAMILY[expected]} feeds squint under "
+                    f"{expected!r}.",
+                )
+            )
     return issues
+
+
+#: The convention literal each native feed label belongs to.
+_SQUINT_CONVENTION_BY_FEED: dict[str, str] = {
+    "r": "cotton_uson_exact_v1",
+    "l": "cotton_uson_exact_v1",
+    "x": "differential_pointing_exact_v1",
+    "y": "differential_pointing_exact_v1",
+}
+_SQUINT_FEED_FAMILY: dict[str, str] = {
+    "cotton_uson_exact_v1": "circular (r, l)",
+    "differential_pointing_exact_v1": "linear (x, y)",
+}
 
 
 def _uses_short_dipole(beams: _BeamsConfig) -> bool:

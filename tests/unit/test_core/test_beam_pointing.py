@@ -136,10 +136,15 @@ def test_zero_pointing_offset_resolves_to_absent(tmp_path: Path) -> None:
         tmp_path,
         _uniform_beams(
             pointing={
-                "default": {"azimuth_offset_deg": 30.0, "elevation_offset_deg": 0.0},
+                "default": {
+                    "form": "azimuth_tilt",
+                    "azimuth_offset_deg": 30.0,
+                    "elevation_offset_deg": 0.0,
+                },
                 "per_antenna": [
                     {
                         "antenna": {"kind": "number", "number": 0},
+                        "form": "azimuth_tilt",
                         "azimuth_offset_deg": 0.0,
                         "elevation_offset_deg": 0.0,
                     }
@@ -169,10 +174,15 @@ def test_zero_pointing_offset_is_bit_identical_to_no_offset(tmp_path: Path) -> N
         tmp_path,
         _uniform_beams(
             pointing={
-                "default": {"azimuth_offset_deg": 0.0, "elevation_offset_deg": 0.4},
+                "default": {
+                    "form": "azimuth_tilt",
+                    "azimuth_offset_deg": 0.0,
+                    "elevation_offset_deg": 0.4,
+                },
                 "per_antenna": [
                     {
                         "antenna": {"kind": "number", "number": 0},
+                        "form": "azimuth_tilt",
                         "azimuth_offset_deg": 0.0,
                         "elevation_offset_deg": 0.0,
                     }
@@ -242,6 +252,7 @@ def test_the_beam_state_fingerprint_moves_only_when_science_is_present(
                 "per_antenna": [
                     {
                         "antenna": {"kind": "number", "number": 1},
+                        "form": "azimuth_tilt",
                         "azimuth_offset_deg": 0.0,
                         "elevation_offset_deg": 0.5,
                     }
@@ -286,6 +297,7 @@ def test_offset_moves_the_analytic_beam_peak_by_exactly_delta(
         _uniform_beams(
             pointing={
                 "default": {
+                    "form": "azimuth_tilt",
                     "azimuth_offset_deg": azimuth_offset_deg,
                     "elevation_offset_deg": elevation_offset_deg,
                 }
@@ -326,6 +338,7 @@ def test_offset_response_equals_the_pattern_at_the_great_circle_angle(
         _uniform_beams(
             pointing={
                 "default": {
+                    "form": "azimuth_tilt",
                     "azimuth_offset_deg": azimuth_offset_deg,
                     "elevation_offset_deg": elevation_offset_deg,
                 }
@@ -361,6 +374,7 @@ def test_azimuth_offset_alone_is_the_alt_az_keyhole_degeneracy(
         _uniform_beams(
             pointing={
                 "default": {
+                    "form": "azimuth_tilt",
                     "azimuth_offset_deg": 37.0,
                     "elevation_offset_deg": 0.0,
                 }
@@ -390,6 +404,7 @@ def test_azimuth_offset_alone_is_the_alt_az_keyhole_degeneracy(
             **rectangular_beams,
             "pointing": {
                 "default": {
+                    "form": "azimuth_tilt",
                     "azimuth_offset_deg": 37.0,
                     "elevation_offset_deg": 0.0,
                 }
@@ -419,6 +434,7 @@ def test_pointing_offset_leaves_the_horizon_gate_on_the_true_altitude(
         _uniform_beams(
             pointing={
                 "default": {
+                    "form": "azimuth_tilt",
                     "azimuth_offset_deg": 0.0,
                     "elevation_offset_deg": 5.0,
                 }
@@ -442,6 +458,7 @@ def test_per_antenna_offsets_separate_antennas_sharing_one_handler(
                 "per_antenna": [
                     {
                         "antenna": {"kind": "number", "number": 1},
+                        "form": "azimuth_tilt",
                         "azimuth_offset_deg": 0.0,
                         "elevation_offset_deg": 2.0,
                     }
@@ -578,7 +595,11 @@ def test_pointing_and_ruze_compose(tmp_path: Path) -> None:
         tmp_path,
         _uniform_beams(
             pointing={
-                "default": {"azimuth_offset_deg": 0.0, "elevation_offset_deg": 1.5}
+                "default": {
+                    "form": "azimuth_tilt",
+                    "azimuth_offset_deg": 0.0,
+                    "elevation_offset_deg": 1.5,
+                }
             },
             surface_error={"default": {"rms_surface_error_m": sigma_m}},
         ),
@@ -612,6 +633,7 @@ def test_pointing_and_ruze_honor_the_resolved_beam_precision(tmp_path: Path) -> 
             beams=_uniform_beams(
                 pointing={
                     "default": {
+                        "form": "azimuth_tilt",
                         "azimuth_offset_deg": 12.0,
                         "elevation_offset_deg": 0.75,
                     }
@@ -669,6 +691,7 @@ def test_an_all_zero_pointing_block_is_rejected(tmp_path: Path) -> None:
             _uniform_beams(
                 pointing={
                     "default": {
+                        "form": "azimuth_tilt",
                         "azimuth_offset_deg": 0.0,
                         "elevation_offset_deg": 0.0,
                     }
@@ -718,6 +741,7 @@ def test_an_out_of_range_elevation_offset_is_rejected(tmp_path: Path) -> None:
             _uniform_beams(
                 pointing={
                     "default": {
+                        "form": "azimuth_tilt",
                         "azimuth_offset_deg": 0.0,
                         "elevation_offset_deg": 91.0,
                     }
@@ -737,6 +761,7 @@ def test_an_unknown_pointing_antenna_is_rejected(tmp_path: Path) -> None:
                     "per_antenna": [
                         {
                             "antenna": {"kind": "number", "number": 99},
+                            "form": "azimuth_tilt",
                             "azimuth_offset_deg": 0.0,
                             "elevation_offset_deg": 1.0,
                         }
@@ -758,11 +783,13 @@ def test_a_duplicate_pointing_antenna_is_rejected(tmp_path: Path) -> None:
                     "per_antenna": [
                         {
                             "antenna": {"kind": "number", "number": 0},
+                            "form": "azimuth_tilt",
                             "azimuth_offset_deg": 0.0,
                             "elevation_offset_deg": 1.0,
                         },
                         {
                             "antenna": {"kind": "name", "name": "ANT0"},
+                            "form": "azimuth_tilt",
                             "azimuth_offset_deg": 0.0,
                             "elevation_offset_deg": 2.0,
                         },
@@ -804,6 +831,7 @@ def test_an_unknown_key_inside_the_pointing_block_is_rejected(
             _uniform_beams(
                 pointing={
                     "default": {
+                        "form": "azimuth_tilt",
                         "azimuth_offset_deg": 0.0,
                         "elevation_offset_deg": 1.0,
                         "pointing_rms_rad": 0.001,

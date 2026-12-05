@@ -733,7 +733,11 @@ def _squint_block(positive_native_feed: str) -> dict[str, Any]:
     """
     return {
         "default": {
-            "convention": "cotton_uson_exact_v1",
+            "convention": (
+                "cotton_uson_exact_v1"
+                if positive_native_feed in ("r", "l")
+                else "differential_pointing_exact_v1"
+            ),
             "reference_frequency_hz": 1.5e8,
             "per_feed_offset_deg_at_reference": 2.0,
             "mechanical_feed_position_angle_deg": 35.0,

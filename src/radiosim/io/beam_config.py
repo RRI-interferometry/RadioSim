@@ -347,31 +347,108 @@ _StrictFiniteElevationDeg = Annotated[
 ]
 
 
-class PointingOffsetConfig(_BeamInputModel):
-    """The array-wide default deterministic pointing offset.
+_StrictFiniteHourAngleDeg = Annotated[
+    float,
+    Field(strict=True, ge=-180.0, le=180.0, allow_inf_nan=False),
+]
+_StrictFiniteDeclinationOffsetDeg = Annotated[
+    float,
+    Field(strict=True, ge=-180.0, le=180.0, allow_inf_nan=False),
+]
 
-    ``azimuth_offset_deg`` rotates the beam frame about the local vertical,
-    North through East; ``elevation_offset_deg`` then tilts the boresight away
-    from the zenith. For RadioSim's zenith-pointed beams the boresight lands at
-    topocentric azimuth ``azimuth_offset_deg`` and zenith angle
-    ``elevation_offset_deg``, so the peak moves by exactly that great-circle
-    angle and a pure azimuth offset moves it not at all.
+#: The two named pointing-offset forms.
+PointingOffsetForm = Literal["azimuth_tilt", "hour_angle_declination"]
+
+_FORM_FIELDS: dict[str, tuple[str, str]] = {
+    "azimuth_tilt": ("azimuth_offset_deg", "elevation_offset_deg"),
+    "hour_angle_declination": ("hour_angle_offset_deg", "declination_offset_deg"),
+}
+
+
+def _require_fields_of_the_stated_form(offset: Any) -> None:
+    """Reject an angle field that belongs to the other pointing-offset form."""
+    own = _FORM_FIELDS[offset.form]
+    foreign = [
+        name
+        for form, names in _FORM_FIELDS.items()
+        if form != offset.form
+        for name in names
+        if getattr(offset, name) is not None
+    ]
+    if foreign:
+        raise ValueError(
+            f"pointing offset form {offset.form!r} takes {own[0]} and "
+            f"{own[1]}; remove {', '.join(foreign)}."
+        )
+
+
+def _stated_angles_deg(offset: Any) -> tuple[float, float]:
+    """The two authored angles of the stated form, zero when omitted."""
+    first, second = _FORM_FIELDS[offset.form]
+    first_value: float | None = getattr(offset, first)
+    second_value: float | None = getattr(offset, second)
+    return (
+        0.0 if first_value is None else first_value,
+        0.0 if second_value is None else second_value,
+    )
+
+
+class PointingOffsetConfig(_BeamInputModel):
+    """The array-wide default deterministic pointing offset, in a named form.
+
+    ``form`` is required: it states how the two angles are meant, so nothing
+    is guessed.
+
+    ``azimuth_tilt`` (every mount)
+        ``azimuth_offset_deg`` turns the dish about the local vertical, North
+        through East; ``elevation_offset_deg`` then tilts the boresight that
+        far away from the zenith.  The boresight lands at topocentric azimuth
+        ``azimuth_offset_deg`` and zenith angle ``elevation_offset_deg``, so the
+        peak moves by exactly that great-circle angle and a pure azimuth offset
+        moves it not at all.  On an equatorial mount the boresight is converted
+        to hour angle and declination and the dish is turned by its own axes.
+    ``hour_angle_declination`` (equatorial mounts only)
+        ``hour_angle_offset_deg`` turns the dish about its polar axis, west
+        positive; ``declination_offset_deg`` tilts it about its declination
+        axis, toward the celestial pole positive.  The boresight lands at hour
+        angle ``hour_angle_offset_deg`` and declination
+        ``latitude + declination_offset_deg``.
+
+    A field of the other form is rejected.  An omitted angle of the stated form
+    is zero.
     """
 
-    azimuth_offset_deg: _StrictFiniteAzimuthDeg = 0.0
-    elevation_offset_deg: _StrictFiniteElevationDeg = 0.0
+    form: PointingOffsetForm
+    azimuth_offset_deg: _StrictFiniteAzimuthDeg | None = None
+    elevation_offset_deg: _StrictFiniteElevationDeg | None = None
+    hour_angle_offset_deg: _StrictFiniteHourAngleDeg | None = None
+    declination_offset_deg: _StrictFiniteDeclinationOffsetDeg | None = None
+
+    @model_validator(mode="after")
+    def require_fields_of_the_stated_form(self) -> PointingOffsetConfig:
+        _require_fields_of_the_stated_form(self)
+        return self
+
+    @property
+    def angles_deg(self) -> tuple[float, float]:
+        """The two authored angles of the stated form, zero when omitted."""
+        return _stated_angles_deg(self)
 
 
 class AntennaPointingOffsetConfig(_BeamInputModel):
-    """One authored per-antenna pointing override.
+    """One authored per-antenna pointing override, in a named form.
 
-    An entry whose two angles are both zero is the explicit way to say that this
+    The form and its fields are those of :class:`PointingOffsetConfig`.  An
+    entry whose two angles are both zero is the explicit way to say that this
     antenna is perfectly pointed while the array-wide default is not.
     """
 
     antenna: AntennaReference
-    azimuth_offset_deg: _StrictFiniteAzimuthDeg = 0.0
-    elevation_offset_deg: _StrictFiniteElevationDeg = 0.0
+    form: PointingOffsetForm
+    azimuth_offset_deg: _StrictFiniteAzimuthDeg | None = None
+    elevation_offset_deg: _StrictFiniteElevationDeg | None = None
+    hour_angle_offset_deg: _StrictFiniteHourAngleDeg | None = None
+    declination_offset_deg: _StrictFiniteDeclinationOffsetDeg | None = None
 
     @field_validator("antenna")
     @classmethod
@@ -381,6 +458,16 @@ class AntennaPointingOffsetConfig(_BeamInputModel):
         if type(value) not in (AntennaNumberReference, AntennaNameReference):
             raise ValueError("antenna must be an exact AntennaReference model")
         return value
+
+    @model_validator(mode="after")
+    def require_fields_of_the_stated_form(self) -> AntennaPointingOffsetConfig:
+        _require_fields_of_the_stated_form(self)
+        return self
+
+    @property
+    def angles_deg(self) -> tuple[float, float]:
+        """The two authored angles of the stated form, zero when omitted."""
+        return _stated_angles_deg(self)
 
 
 class BeamPointingConfig(_BeamInputModel):
@@ -393,16 +480,14 @@ class BeamPointingConfig(_BeamInputModel):
     def require_a_non_zero_offset(self) -> BeamPointingConfig:
         authored: list[float] = []
         if self.default is not None:
-            authored.extend(
-                (self.default.azimuth_offset_deg, self.default.elevation_offset_deg)
-            )
+            authored.extend(self.default.angles_deg)
         for entry in self.per_antenna:
-            authored.extend((entry.azimuth_offset_deg, entry.elevation_offset_deg))
+            authored.extend(entry.angles_deg)
         if not any(value != 0.0 for value in authored):
             raise ValueError(
                 "beams.pointing: every authored offset is zero, so the block has "
                 "no effect; remove it, or give at least one antenna a non-zero "
-                "azimuth_offset_deg or elevation_offset_deg."
+                "offset."
             )
         return self
 
@@ -473,15 +558,19 @@ class SquintRecordConfig(_BeamInputModel):
     ``per_feed_offset_deg_at_reference`` is the displacement of **one** hand and
     the total feed-to-feed separation is twice it.  The mechanical position
     angle describes the physical off-axis feed location, measured North through
-    East in the antenna beam frame; it is not the electrical
-    ``receptors.*.feed_rotation_deg`` used to build ``C``.
+    East in the dish body frame (for a Nasmyth mount, at zero elevation); it is
+    not the electrical ``receptors.*.feed_rotation_deg`` used to build ``C``.
 
-    The Cotton/Uson frequency law is exact
-    (``delta(nu) = asin[(nu_ref / nu) sin delta_ref]``); the small-angle
-    ``1/nu`` limit is documentation, not the production law.
+    ``convention`` names the effect and must match the feed pair:
+    ``cotton_uson_exact_v1`` for circular feeds (``r``/``l``; the Uson-Cotton
+    beam squint, Stokes I into V) and ``differential_pointing_exact_v1`` for
+    linear feeds (``x``/``y``; the X and Y beams pointed apart, Stokes I into
+    Q and no V -- this project's model, not a published law).  Both use the
+    exact frequency law ``delta(nu) = asin[(nu_ref / nu) sin delta_ref]``; the
+    small-angle ``1/nu`` limit is documentation, not the production law.
     """
 
-    convention: Literal["cotton_uson_exact_v1"]
+    convention: Literal["cotton_uson_exact_v1", "differential_pointing_exact_v1"]
     reference_frequency_hz: _Stage1Float
     per_feed_offset_deg_at_reference: _Stage1Float
     mechanical_feed_position_angle_deg: _Stage1Float
@@ -498,7 +587,7 @@ class AntennaSquintConfig(_BeamInputModel):
     """
 
     antenna: AntennaReference
-    convention: Literal["cotton_uson_exact_v1"]
+    convention: Literal["cotton_uson_exact_v1", "differential_pointing_exact_v1"]
     reference_frequency_hz: _Stage1Float
     per_feed_offset_deg_at_reference: _Stage1Float
     mechanical_feed_position_angle_deg: _Stage1Float
@@ -644,6 +733,7 @@ BeamsConfig = Annotated[
 
 
 __all__ = [
+    "PointingOffsetForm",
     "AnalyticBeamChoiceConfig",
     "AntennaPointingOffsetConfig",
     "AntennaSquintConfig",

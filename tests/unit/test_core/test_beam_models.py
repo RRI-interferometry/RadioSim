@@ -160,6 +160,10 @@ def test_resolved_leaf_field_order_is_exact():
             "azimuth_offset_rad",
             "elevation_offset_rad",
         ),
+        "ResolvedHourAngleDeclinationOffset": (
+            "hour_angle_offset_rad",
+            "declination_offset_rad",
+        ),
         "ResolvedSurfaceError": (
             "rms_surface_error_m",
             "error_beam_diagnostic",
@@ -198,6 +202,7 @@ def test_resolved_leaf_field_order_is_exact():
             "surface_error",
             "aperture_physics",
             "squint",
+            "mount_type",
         ),
         "ResolvedBeamState": (
             "mode",

@@ -169,6 +169,7 @@ def test_composed_response_is_the_projected_dipole_pair(
     if pointing is not None:
         beams["pointing"] = {
             "default": {
+                "form": "azimuth_tilt",
                 "azimuth_offset_deg": pointing[0],
                 "elevation_offset_deg": pointing[1],
             }
@@ -273,7 +274,7 @@ def test_short_dipole_needs_no_receptor_frame_and_changes_visibilities(
             {
                 "squint": {
                     "default": {
-                        "convention": "cotton_uson_exact_v1",
+                        "convention": "differential_pointing_exact_v1",
                         "reference_frequency_hz": 1.0e8,
                         "per_feed_offset_deg_at_reference": 0.1,
                         "mechanical_feed_position_angle_deg": 0.0,

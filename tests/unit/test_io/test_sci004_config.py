@@ -203,6 +203,7 @@ FIXTURES: dict[str, bytes] = {
             "      edge_taper_db: 10.0\n"
             "  pointing:\n"
             "    default:\n"
+            "      form: azimuth_tilt\n"
             "      azimuth_offset_deg: 0.0\n"
             "      elevation_offset_deg: 1.5\n"
         )
@@ -342,7 +343,11 @@ def test_the_same_pointing_block_resolves_today_under_the_direct_simulator(
             "taper": {"kind": "gaussian", "edge_taper_db": 10.0},
         },
         "pointing": {
-            "default": {"azimuth_offset_deg": 0.0, "elevation_offset_deg": 1.5}
+            "default": {
+                "form": "azimuth_tilt",
+                "azimuth_offset_deg": 0.0,
+                "elevation_offset_deg": 1.5,
+            }
         },
     }
     bundle = resolve_config(

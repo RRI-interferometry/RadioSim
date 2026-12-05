@@ -9,7 +9,9 @@ from radiosim.core.beam.errors import (
     FullEfieldMountError,
     IncompleteBeamAssignmentError,
     InvalidBeamGeometryError,
+    PointingFormMountError,
     UnknownBeamAntennaError,
+    UnsupportedBeamMountError,
 )
 from radiosim.core.beam.models import (
     _RESOLVED_BEAMS_INPUT_TYPES,  # pyright: ignore[reportPrivateUsage]
@@ -26,7 +28,7 @@ from radiosim.core.beam.models import (
     ResolvedMixedBeamAssignmentInput,
     ResolvedMixedBeamsInput,
     ResolvedPerAntennaFITSBeamsInput,
-    ResolvedPointingOffset,
+    ResolvedPointing,
     ResolvedSharedFITSBeamsInput,
     ResolvedShortDipoleBeamModel,
     ResolvedSquint,
@@ -123,11 +125,53 @@ def _mount_override_map(
     return values
 
 
+#: The five mounts that have a body frame (``core/beam/body_frame.py``).
+_BODY_FRAME_MOUNTS: tuple[str, ...] = (
+    "alt-az",
+    "equatorial",
+    "fixed",
+    "alt-az+nasmyth-l",
+    "alt-az+nasmyth-r",
+)
+
+
+def _assignment_mount(antenna: ResolvedAntenna) -> SquintMountType:
+    """Return one antenna's mount literal, ``fixed`` for an unspecified mount."""
+    mount = "fixed" if antenna.mount_type is None else antenna.mount_type
+    if mount not in _BODY_FRAME_MOUNTS:
+        raise UnsupportedBeamMountError(
+            f"antenna {antenna.id.number} has mount_type={mount!r}, which has no "
+            "body-frame definition; supported mounts are "
+            f"{', '.join(_BODY_FRAME_MOUNTS)}."
+        )
+    return cast(SquintMountType, mount)
+
+
+def _require_pointing_forms(
+    pointing_by_antenna: dict[AntennaId, ResolvedPointing | None],
+    instrument: ResolvedInstrument,
+) -> None:
+    """Refuse an ``hour_angle_declination`` offset on a non-equatorial antenna."""
+    for antenna in instrument.antennas:
+        offset = pointing_by_antenna.get(antenna.id)
+        if offset is None or offset.form != "hour_angle_declination":
+            continue
+        mount = _assignment_mount(antenna)
+        if mount != "equatorial":
+            raise PointingFormMountError(
+                f"beams.pointing: antenna number={antenna.id.number}, "
+                f"name={antenna.id.name!r} takes an hour_angle_declination "
+                f"offset, but its mount_type is {mount!r}. That form names an "
+                "equatorial mount's polar and declination axes; write this "
+                "antenna's offset in the azimuth_tilt form."
+            )
+
+
 def _mount_science(
     config: ResolvedBeamsInput,
     instrument: ResolvedInstrument,
 ) -> tuple[
-    dict[AntennaId, ResolvedPointingOffset | None],
+    dict[AntennaId, ResolvedPointing | None],
     dict[AntennaId, ResolvedSurfaceError | None],
     dict[AntennaId, ResolvedSquint | None],
 ]:
@@ -140,7 +184,7 @@ def _mount_science(
     squinting antenna's mount literal is captured, because the mount belongs to
     the instrument and ``None`` retains its accepted ``fixed`` reading.
     """
-    pointing_by_antenna: dict[AntennaId, ResolvedPointingOffset | None] = {}
+    pointing_by_antenna: dict[AntennaId, ResolvedPointing | None] = {}
     surface_by_antenna: dict[AntennaId, ResolvedSurfaceError | None] = {}
     squint_by_antenna: dict[AntennaId, ResolvedSquint | None] = {}
 
@@ -194,13 +238,11 @@ def _mount_science(
                     record.per_feed_offset_deg_at_reference,
                     record.mechanical_feed_position_angle_deg,
                     record.positive_native_feed,
-                    cast(
-                        SquintMountType,
-                        "fixed" if antenna.mount_type is None else antenna.mount_type,
-                    ),
+                    _assignment_mount(antenna),
                 )
             )
 
+    _require_pointing_forms(pointing_by_antenna, instrument)
     return pointing_by_antenna, surface_by_antenna, squint_by_antenna
 
 
@@ -219,7 +261,7 @@ def _definition_for_explicit_input(
 def _explicit_assignments(
     config: ResolvedPerAntennaFITSBeamsInput | ResolvedMixedBeamsInput,
     instrument: ResolvedInstrument,
-    pointing_by_antenna: dict[AntennaId, ResolvedPointingOffset | None],
+    pointing_by_antenna: dict[AntennaId, ResolvedPointing | None],
     surface_by_antenna: dict[AntennaId, ResolvedSurfaceError | None],
     squint_by_antenna: dict[AntennaId, ResolvedSquint | None],
     aperture_physics: ResolvedAperturePhysics | None,
@@ -299,6 +341,7 @@ def _explicit_assignments(
                 surface_error=surface_by_antenna.get(antenna.id),
                 aperture_physics=aperture_physics,
                 squint=squint_by_antenna.get(antenna.id),
+                mount_type=_assignment_mount(antenna),
             )
         )
     return tuple(assignments)
@@ -309,7 +352,7 @@ def _uniform_assignments(
     definition: ResolvedAnalyticBeamDefinition | ResolvedFITSBeamDefinition,
     *,
     source: Literal["analytic_mode", "shared_mode"],
-    pointing_by_antenna: dict[AntennaId, ResolvedPointingOffset | None],
+    pointing_by_antenna: dict[AntennaId, ResolvedPointing | None],
     surface_by_antenna: dict[AntennaId, ResolvedSurfaceError | None],
     squint_by_antenna: dict[AntennaId, ResolvedSquint | None],
     aperture_physics: ResolvedAperturePhysics | None,
@@ -334,6 +377,7 @@ def _uniform_assignments(
                 surface_error=surface_by_antenna.get(antenna.id),
                 aperture_physics=aperture_physics,
                 squint=squint_by_antenna.get(antenna.id),
+                mount_type=_assignment_mount(antenna),
             )
         )
     return tuple(assignments)

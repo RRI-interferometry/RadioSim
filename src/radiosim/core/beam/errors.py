@@ -48,6 +48,24 @@ class FullEfieldMountError(BeamAssignmentError):
     """
 
 
+class UnsupportedBeamMountError(BeamAssignmentError):
+    """An antenna's mount type has no body-frame definition.
+
+    The body frame is defined for ``alt-az``, both Nasmyth variants, ``fixed``
+    and ``equatorial`` (:mod:`radiosim.core.beam.body_frame`); an unspecified
+    mount is ``fixed``.
+    """
+
+
+class PointingFormMountError(BeamAssignmentError):
+    """A pointing offset is written in a form its antenna's mount does not have.
+
+    ``hour_angle_declination`` names an equatorial mount's two axes and is
+    accepted only for ``mount_type: equatorial``; ``azimuth_tilt`` is accepted
+    for every mount.
+    """
+
+
 class BeamLoadError(BeamError):
     """Base class for beam dependency, file, and load-validation failures."""
 
@@ -145,6 +163,8 @@ __all__ = [
     "InconsistentBeamAssignmentError",
     "InvalidBeamGeometryError",
     "FullEfieldMountError",
+    "PointingFormMountError",
+    "UnsupportedBeamMountError",
     "BeamLoadError",
     "BeamDependencyError",
     "BeamFileReadError",

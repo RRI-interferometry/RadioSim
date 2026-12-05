@@ -7,9 +7,11 @@ import json
 import math
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import BaseModel
@@ -538,7 +540,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPointingOffset(_ResolvedValue):
-    """One antenna's deterministic mount mispointing.
+    """One antenna's deterministic mispointing, in the ``azimuth_tilt`` form.
 
     The offset is a fixed rotation of the antenna's beam frame relative to the
     topocentric horizontal frame, composed as the two encoder errors of an
@@ -547,6 +549,10 @@ class ResolvedPointingOffset(_ResolvedValue):
     ``elevation_offset_rad`` carrying the boresight away from the zenith. For
     RadioSim's zenith-pointed beams the composed boresight lands at topocentric
     azimuth ``azimuth_offset_rad`` and zenith angle ``elevation_offset_rad``.
+    This is the native form of the ``azimuth_tilt`` body frame (alt-az,
+    Nasmyth and fixed mounts); on an equatorial mount the boresight it names
+    is converted and the polar-axis frame is built
+    (:mod:`radiosim.core.beam.body_frame`).
 
     An offset of exactly zero is not representable: it resolves to ``None``, so
     that a configuration authoring one is bit-identical to one authoring nothing
@@ -565,6 +571,54 @@ class ResolvedPointingOffset(_ResolvedValue):
             raise ValueError(
                 "an inert pointing offset resolves to None, never to a stored zero"
             )
+
+    @property
+    def form(self) -> Literal["azimuth_tilt"]:
+        """The authored offset form, stated by name in the configuration."""
+        return "azimuth_tilt"
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedHourAngleDeclinationOffset(_ResolvedValue):
+    """One equatorial antenna's mispointing, written in its own two axes.
+
+    The dish leaves its home orientation (boresight at the zenith, hour angle
+    ``0``, declination equal to the site latitude) by turning
+    ``hour_angle_offset_rad`` about the polar axis (west positive) and
+    ``declination_offset_rad`` about the declination axis (toward the
+    celestial pole positive), so its boresight sits at hour angle
+    ``hour_angle_offset_rad`` and declination
+    ``latitude + declination_offset_rad``.  Accepted only for an equatorial
+    mount; :mod:`radiosim.core.beam.body_frame` builds the frame.
+    """
+
+    hour_angle_offset_rad: float
+    declination_offset_rad: float
+
+    def __post_init__(self) -> None:
+        _require_float(self.hour_angle_offset_rad, "hour_angle_offset_rad")
+        _require_float(self.declination_offset_rad, "declination_offset_rad")
+        if abs(self.hour_angle_offset_rad) > math.pi:
+            raise ValueError("hour_angle_offset_rad must lie in [-pi, pi]")
+        if abs(self.declination_offset_rad) > math.pi:
+            raise ValueError("declination_offset_rad must lie in [-pi, pi]")
+        if self.hour_angle_offset_rad == 0.0 and self.declination_offset_rad == 0.0:
+            raise ValueError(
+                "an inert pointing offset resolves to None, never to a stored zero"
+            )
+
+    @property
+    def form(self) -> Literal["hour_angle_declination"]:
+        """The authored offset form, stated by name in the configuration."""
+        return "hour_angle_declination"
+
+
+#: The two resolved pointing-offset forms.
+ResolvedPointing = ResolvedPointingOffset | ResolvedHourAngleDeclinationOffset
+_POINTING_TYPES: tuple[type[Any], ...] = (
+    ResolvedPointingOffset,
+    ResolvedHourAngleDeclinationOffset,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -633,12 +687,12 @@ class ResolvedAntennaPointingOffset(_ResolvedValue):
     """
 
     antenna: AntennaReference
-    offset: ResolvedPointingOffset | None
+    offset: ResolvedPointing | None
 
     def __post_init__(self) -> None:
         _require_antenna_reference(self.antenna, "antenna")
         if self.offset is not None:
-            _require_exact(self.offset, (ResolvedPointingOffset,), "offset")
+            _require_exact(self.offset, _POINTING_TYPES, "offset")
             self.offset.__post_init__()
 
 
@@ -692,12 +746,12 @@ def _copy_override_tuple(
 class ResolvedBeamPointing(_ResolvedValue):
     """The authored ``beams.pointing`` block, resolved but not yet assigned."""
 
-    default: ResolvedPointingOffset | None
+    default: ResolvedPointing | None
     per_antenna: tuple[ResolvedAntennaPointingOffset, ...]
 
     def __post_init__(self) -> None:
         if self.default is not None:
-            _require_exact(self.default, (ResolvedPointingOffset,), "default")
+            _require_exact(self.default, _POINTING_TYPES, "default")
             self.default.__post_init__()
         per_antenna = cast(
             tuple[ResolvedAntennaPointingOffset, ...],
@@ -772,9 +826,27 @@ def _require_member(value: Any, allowed: tuple[str, ...], field_name: str) -> No
         raise ValueError(f"{field_name} must be one of {allowed!r}")
 
 
+#: The squint convention literal each native feed pair belongs to: circular
+#: hands squint under the Uson-Cotton law, linear X/Y feeds under this
+#: project's differential-pointing model.
+SquintConvention = Literal["cotton_uson_exact_v1", "differential_pointing_exact_v1"]
+SQUINT_CONVENTION_BY_FEED: Mapping[str, str] = MappingProxyType(
+    {
+        "r": "cotton_uson_exact_v1",
+        "l": "cotton_uson_exact_v1",
+        "x": "differential_pointing_exact_v1",
+        "y": "differential_pointing_exact_v1",
+    }
+)
+
+
 def _require_squint_fields(record: Any) -> None:
     """Validate the five authored squint values every resolved record carries."""
-    _require_literal(record.convention, "cotton_uson_exact_v1", "convention")
+    _require_member(
+        record.convention,
+        ("cotton_uson_exact_v1", "differential_pointing_exact_v1"),
+        "convention",
+    )
     _require_float(
         record.reference_frequency_hz,
         "reference_frequency_hz",
@@ -798,6 +870,13 @@ def _require_squint_fields(record: Any) -> None:
         _NATIVE_FEED_LABELS,
         "positive_native_feed",
     )
+    expected = SQUINT_CONVENTION_BY_FEED[record.positive_native_feed]
+    if record.convention != expected:
+        raise ValueError(
+            f"convention {record.convention!r} does not apply to native feed "
+            f"{record.positive_native_feed!r}; that feed squints under "
+            f"{expected!r}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -806,12 +885,12 @@ class ResolvedSquintRecord(_ResolvedValue):
 
     The nominal pointing is the midpoint of the two native feeds, ``delta_ref`` is the
     displacement of *one* hand, and the mechanical position angle is the
-    physical off-axis feed direction in the antenna beam frame, measured North
-    through East.  The mount literal is not here because it belongs to the
+    physical off-axis feed direction in the dish body frame, measured North
+    through East (for a Nasmyth mount, its body angle at zero elevation).  The mount literal is not here because it belongs to the
     instrument and is captured only when the record is assigned.
     """
 
-    convention: Literal["cotton_uson_exact_v1"]
+    convention: SquintConvention
     reference_frequency_hz: float
     per_feed_offset_deg_at_reference: float
     mechanical_feed_position_angle_deg: float
@@ -891,14 +970,19 @@ class ResolvedBeamSquint(_ResolvedValue):
 class ResolvedSquint(_ResolvedValue):
     """One antenna's assigned native-feed squint.
 
-    The five authored values plus the antenna's resolved mount literal, which
-    fixes the field-rotation factors ``(eta_p, nu_p)`` the feed ray follows:
-    ``beta_feed = wrap(beta_mechanical + eta_p psi_p + nu_p alt_p)`` at the
-    antenna's resolved boresight.  An instrument source carrying no mount
-    metadata resolves to ``fixed``, which is that value's accepted reading.
+    The five authored values plus the antenna's resolved mount literal.  The
+    feed ray is an angle in the dish body frame
+    (:mod:`radiosim.core.beam.body_frame`), North through East:
+    ``beta_feed = wrap(beta_mechanical + nu_p alt_b)``, where ``nu_p`` is the
+    mount's Nasmyth coefficient (``+1`` right, ``-1`` left, ``0`` otherwise)
+    and ``alt_b`` the boresight altitude.  A feed bolted to the dish keeps
+    its body angle whatever the dish points at, so no parallactic term
+    enters; a Nasmyth feed in the cabin turns against the dish by the
+    elevation.  An instrument source carrying no mount metadata resolves to
+    ``fixed``, which is that value's accepted reading.
     """
 
-    convention: Literal["cotton_uson_exact_v1"]
+    convention: SquintConvention
     reference_frequency_hz: float
     per_feed_offset_deg_at_reference: float
     mechanical_feed_position_angle_deg: float
@@ -1747,20 +1831,44 @@ def _squint_payload(squint: ResolvedSquint) -> dict[str, Any]:
         ),
         "positive_native_feed": squint.positive_native_feed,
         "mount_type": squint.mount_type,
-        "direction_convention": "feed_ray_plus_half_pi_north_through_east_v1",
+        "direction_convention": "body_feed_ray_plus_half_pi_north_through_east_v2",
         "frame_convention": "pointing_then_squint_great_circle_v1",
         "factorization_convention": "receptor_conjugated_native_diagonal_v1",
     }
+
+
+def _pointing_payload(pointing: ResolvedPointing, mount_type: str) -> dict[str, Any]:
+    """Return the canonical payload of one assigned pointing offset.
+
+    The form is stated by name and the body frame it is applied in is named
+    too, because the same two numbers turn an equatorial dish differently
+    from an alt-az one.
+    """
+    from radiosim.core.beam.body_frame import body_frame_kind
+
+    payload: dict[str, Any] = {
+        "form": pointing.form,
+        "body_frame": body_frame_kind(mount_type),
+    }
+    if type(pointing) is ResolvedPointingOffset:
+        payload["azimuth_offset_rad"] = pointing.azimuth_offset_rad
+        payload["elevation_offset_rad"] = pointing.elevation_offset_rad
+    else:
+        equatorial = cast(ResolvedHourAngleDeclinationOffset, pointing)
+        payload["hour_angle_offset_rad"] = equatorial.hour_angle_offset_rad
+        payload["declination_offset_rad"] = equatorial.declination_offset_rad
+    return payload
 
 
 def _assignment_fingerprint(
     antenna_id: AntennaId,
     antenna_diameter_m: float,
     definition: ResolvedAnalyticBeamDefinition | ResolvedFITSBeamDefinition,
-    pointing: ResolvedPointingOffset | None = None,
+    pointing: ResolvedPointing | None = None,
     surface_error: ResolvedSurfaceError | None = None,
     aperture_physics: ResolvedAperturePhysics | None = None,
     squint: ResolvedSquint | None = None,
+    mount_type: SquintMountType = "fixed",
 ) -> str:
     payload: dict[str, Any] = {
         "schema_version": _SCHEMA_VERSION,
@@ -1778,10 +1886,7 @@ def _assignment_fingerprint(
     # present, so an assignment with neither reproduces its digest exactly.  An inert
     # value cannot reach here: it resolves to ``None``.
     if pointing is not None:
-        payload["pointing"] = {
-            "azimuth_offset_rad": pointing.azimuth_offset_rad,
-            "elevation_offset_rad": pointing.elevation_offset_rad,
-        }
+        payload["pointing"] = _pointing_payload(pointing, mount_type)
     if surface_error is not None:
         payload["surface_error"] = _surface_error_payload(surface_error)
     # Aperture physics is array-wide but reaches the response through
@@ -1803,13 +1908,15 @@ class ResolvedBeamAssignment(_ResolvedValue):
     definition: ResolvedAnalyticBeamDefinition | ResolvedFITSBeamDefinition
     provenance: BeamAssignmentProvenance
     assignment_fingerprint: str
-    pointing: ResolvedPointingOffset | None = None
+    pointing: ResolvedPointing | None = None
     surface_error: ResolvedSurfaceError | None = None
     aperture_physics: ResolvedAperturePhysics | None = None
     squint: ResolvedSquint | None = None
+    mount_type: SquintMountType = "fixed"
 
     def __post_init__(self) -> None:
         antenna_id = _copy_antenna_id(self.antenna_id, "antenna_id")
+        _require_member(self.mount_type, _SQUINT_MOUNT_TYPES, "mount_type")
         _require_float(
             self.antenna_diameter_m,
             "antenna_diameter_m",
@@ -1824,7 +1931,7 @@ class ResolvedBeamAssignment(_ResolvedValue):
         self.definition.__post_init__()
         self.provenance.__post_init__()
         if self.pointing is not None:
-            _require_exact(self.pointing, (ResolvedPointingOffset,), "pointing")
+            _require_exact(self.pointing, _POINTING_TYPES, "pointing")
             self.pointing.__post_init__()
         if self.surface_error is not None:
             _require_exact(
@@ -1837,6 +1944,10 @@ class ResolvedBeamAssignment(_ResolvedValue):
         if self.squint is not None:
             _require_exact(self.squint, (ResolvedSquint,), "squint")
             self.squint.__post_init__()
+            if self.squint.mount_type != self.mount_type:
+                raise ValueError(
+                    "squint.mount_type must equal the assignment's mount_type"
+                )
         if self.provenance.canonical_antenna != antenna_id:
             raise ValueError("provenance.canonical_antenna must equal antenna_id")
         _require_fingerprint(self.assignment_fingerprint, "assignment_fingerprint")
@@ -1848,6 +1959,7 @@ class ResolvedBeamAssignment(_ResolvedValue):
             self.surface_error,
             self.aperture_physics,
             self.squint,
+            self.mount_type,
         )
         if self.assignment_fingerprint != expected:
             raise ValueError(
@@ -1862,10 +1974,11 @@ def _create_resolved_beam_assignment(  # pyright: ignore[reportUnusedFunction]
     antenna_diameter_m: float,
     definition: ResolvedAnalyticBeamDefinition | ResolvedFITSBeamDefinition,
     provenance: BeamAssignmentProvenance,
-    pointing: ResolvedPointingOffset | None = None,
+    pointing: ResolvedPointing | None = None,
     surface_error: ResolvedSurfaceError | None = None,
     aperture_physics: ResolvedAperturePhysics | None = None,
     squint: ResolvedSquint | None = None,
+    mount_type: SquintMountType = "fixed",
 ) -> ResolvedBeamAssignment:
     fingerprint = _assignment_fingerprint(
         antenna_id,
@@ -1875,6 +1988,7 @@ def _create_resolved_beam_assignment(  # pyright: ignore[reportUnusedFunction]
         surface_error,
         aperture_physics,
         squint,
+        mount_type,
     )
     return ResolvedBeamAssignment(
         antenna_id=antenna_id,
@@ -1886,6 +2000,7 @@ def _create_resolved_beam_assignment(  # pyright: ignore[reportUnusedFunction]
         surface_error=surface_error,
         aperture_physics=aperture_physics,
         squint=squint,
+        mount_type=mount_type,
     )
 
 
@@ -2298,6 +2413,7 @@ __all__ = [
     "ResolvedZernikeSurface",
     "ResolvedBeamPointing",
     "ResolvedBeamSurfaceError",
+    "ResolvedHourAngleDeclinationOffset",
     "ResolvedPointingOffset",
     "ResolvedSurfaceError",
     "ResolvedAnalyticBeamChoice",

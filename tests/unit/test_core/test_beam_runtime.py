@@ -1114,20 +1114,10 @@ def test_public_factory_and_evaluation_signatures_hide_loader_seam() -> None:
         "frequency_hz",
         "time_mjd",
         "backend",
-        "boresight_parallactic_rad",
-        "boresight_altitude_rad",
     )
     assert operation.parameters["backend"].default is None
-    # Both boresight values are keyword-only and default to
-    # None, and an antenna without squint requires both to stay None.
-    assert operation.parameters["boresight_parallactic_rad"].kind is (
-        inspect.Parameter.KEYWORD_ONLY
-    )
-    assert operation.parameters["boresight_parallactic_rad"].default is None
-    assert operation.parameters["boresight_altitude_rad"].kind is (
-        inspect.Parameter.KEYWORD_ONLY
-    )
-    assert operation.parameters["boresight_altitude_rad"].default is None
+    # No boresight keywords: the beam system resolves each antenna's body
+    # frame at load and reads a squint feed's boresight altitude from it.
 
 
 def test_symlink_to_same_resolved_fits_target_is_one_preload_key(
@@ -1687,7 +1677,7 @@ def test_beam_system_rejects_copied_factory_token_and_forged_runtime(
     private_runtime = runtime_module._BeamSystemRuntime(
         evaluator_by_handler_id={},
         handler_id_by_antenna={},
-        pointing_by_antenna={},
+        frame_by_antenna={},
         surface_error_by_antenna={},
         ruze_diagnostic_by_antenna={},
     )
@@ -1755,7 +1745,7 @@ def test_missing_runtime_evaluator_raises_fixed_inconsistent_state_error(
     forged_runtime = runtime_module._BeamSystemRuntime(
         evaluator_by_handler_id={},
         handler_id_by_antenna={antenna_id: handler_id},
-        pointing_by_antenna={},
+        frame_by_antenna={},
         surface_error_by_antenna={},
         ruze_diagnostic_by_antenna={},
     )
