@@ -542,6 +542,25 @@ def test_the_feed_refusals_come_before_the_run(
     assert entries == ["solve"]
 
 
+@pytest.mark.parametrize("name", ["ms", "uvfits"])
+def test_a_missing_parked_angle_is_refused_with_its_remedy_before_the_run(
+    tmp_path: Path, name: str
+) -> None:
+    """The check reaching the feed rules first must not drop setup's remedy."""
+    from radiosim.core.receptor import ParkedFeedAngleError
+
+    simulator = _simulator(tmp_path, frame="ludwig3", mount="alt-az")
+    with pytest.raises(
+        ParkedFeedAngleError, match="Set receptors.default.parked_feed_angle_deg"
+    ):
+        simulator.check_result_format(
+            ResultFormat(name),
+            export_pol_convention="sum",
+            export_feed_label_order="x_east",
+            **(_UVFITS if name == "uvfits" else {}),
+        )
+
+
 def test_a_run_the_feed_rules_accept_passes_the_check(tmp_path: Path) -> None:
     simulator = _simulator(tmp_path, frame="az_za", mount="alt-az")
     simulator.check_result_format(

@@ -1824,7 +1824,7 @@ def _exported_feed_rows(
 ) -> tuple[tuple[ExportedFeed, ...], list[str]]:
     """Return the exported feeds and the antennas no mount label describes."""
     from radiosim.core.receptor import AntennaId as ReceptorAntennaId
-    from radiosim.core.receptor import receptor_frame_plan
+    from radiosim.core.receptor import check_parked_feed_angles, receptor_frame_plan
 
     frame = receptors.frame
     plan = {
@@ -1864,6 +1864,9 @@ def _exported_feed_rows(
             if mount != "fixed":
                 parked = receptor.parked_feed_angle_rad
                 if parked is None:
+                    # Setup's own rule, with its remedy; it raises here, as
+                    # setup would, since this antenna needs the angle.
+                    check_parked_feed_angles(receptors, beam_assignments)
                     raise FormatRepresentationError(
                         f"antenna {antenna.id.name!r} is parked at the zenith "
                         "under receptors.frame 'ludwig3' and has no parked feed "
