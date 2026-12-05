@@ -828,7 +828,7 @@ beams:
   mode: analytic
   model: {kind: circular_aperture}
   pointing:
-    default: {azimuth_offset_deg: 0.0, elevation_offset_deg: 0.1}
+    default: {form: azimuth_tilt, azimuth_offset_deg: 0.0, elevation_offset_deg: 0.1}
   surface_error:
     default: {rms_surface_error_m: 0.002}
 ```
@@ -854,7 +854,7 @@ beams:
   model: {kind: circular_aperture}
   squint:
     default:
-      convention: cotton_uson_exact_v1
+      convention: differential_pointing_exact_v1
       reference_frequency_hz: 1.5e8
       per_feed_offset_deg_at_reference: 2.0
       mechanical_feed_position_angle_deg: 35.0
@@ -869,11 +869,10 @@ When a squint block *is* authored, three surfaces widen:
   to an exact scalar-plus-`sigma_y` form independent of the feed rotation, so
   the non-scalar effect is observable only on a linear receptor. See the beam
   guide's squint section and the Jones-matrix guide's chain-order discussion.
-- `BeamSystem.evaluate_jones` gains two keyword-only parameters,
-  `boresight_parallactic_rad: float | None = None` and
-  `boresight_altitude_rad: float | None = None`. Both are required to be
-  exact finite Python floats for a squint-carrying antenna, and required to
-  stay `None` for every other antenna.
+- `BeamSystem.evaluate_jones` keeps its call surface: the boresight keywords
+  it briefly took were removed again by the D18 change (see "Body frames,
+  pointing forms and squint conventions" below), because the beam system
+  resolves each antenna's body frame at load.
 - `radiosim.core.beam.load_beam_system` gains one keyword-only parameter,
   `receptors: ResolvedReceptorSet | None = None`. It is required whenever any
   resolved antenna carries `beams.squint`, because the composed `E` is built
@@ -957,6 +956,53 @@ migration is needed for a document that does not author
 `src/radiosim/core/jones/beam/TODO.md` no longer exists. It was an in-source
 wish list shipped inside the installed package with no dispositions and no
 owner; nothing in it was a promise.
+
+## Body frames, pointing forms and squint conventions (D18)
+
+Every `beams.pointing` entry now states its form. Add `form: azimuth_tilt` to
+an existing entry; nothing else about its two angles changes.
+
+```yaml
+beams:
+  pointing:
+    default: {form: azimuth_tilt, azimuth_offset_deg: 30.0, elevation_offset_deg: 2.0}
+    per_antenna:
+      - antenna: {kind: number, number: 3}        # an equatorial antenna
+        form: hour_angle_declination
+        hour_angle_offset_deg: -15.0
+        declination_offset_deg: 4.0
+```
+
+`hour_angle_declination` is accepted only on an `equatorial` antenna
+(`PointingFormMountError` otherwise).
+
+An equatorial antenna is now turned by its own axes (the polar-axis body frame
+of `radiosim.core.beam.body_frame`), not by the alt-az construction. An
+equatorial antenna with a pointing offset therefore gives a different beam
+orientation and squint direction than before; without an offset nothing
+changes. `load_beam_system` needs `site_latitude_rad` for such an antenna.
+
+A squint record on linear feeds changes its convention literal:
+
+```yaml
+squint:
+  default:
+    convention: differential_pointing_exact_v1   # was cotton_uson_exact_v1
+    positive_native_feed: x
+```
+
+`cotton_uson_exact_v1` stays for `r`/`l`. The physics of a linear record is
+unchanged.
+
+The squint feed angle is now a pure body-frame angle,
+`beta_feed = mechanical + nu * el` with `nu = +1` (Nasmyth right), `-1`
+(Nasmyth left) or `0`. Results change for squinting alt-az and Nasmyth antennas
+with a pointing offset (the parallactic term is gone) and for squinting
+equatorial antennas with an offset (the frame changed); an unpointed alt-az or
+Nasmyth antenna with squint now runs instead of raising
+`BeamAngularDomainError`. `BeamSystem.evaluate_jones` no longer takes
+`boresight_parallactic_rad` or `boresight_altitude_rad`: drop them from any
+direct call.
 
 ## Removed low-level beam APIs
 

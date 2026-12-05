@@ -9,6 +9,56 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** one dish body frame per mount type, a body-frame squint feed
+  angle, named pointing-offset forms, and a separate squint convention for
+  linear feeds (owner decision D18 and review item 5; queue row 99). See
+  :doc:`migration_guide`.
+
+  - **Squint no longer adds the boresight parallactic angle.**
+    ``mechanical_feed_position_angle_deg`` is an angle in the dish body frame,
+    where the displacement was always applied, so the old
+    ``eta * psi_boresight`` term counted the dish's turn twice. On the
+    two-antenna fixture (``delta_ref = 2`` deg at 150 MHz, max ``|dV|`` over
+    max ``|V|``): an alt-az and a fixed dish at azimuth 90 deg, tilt 10 deg
+    differed by 1.29 and now agree exactly (0.0); an alt-az dish tilted
+    ``+2e-4`` and ``-2e-4`` deg across the zenith differed by 0.714 and now by
+    ``1.9e-5``, the same as a fixed dish. An unpointed alt-az or Nasmyth dish
+    with squint is no longer refused at the zenith
+    (``BeamAngularDomainError`` is gone from this path). A fixed-mount squint is
+    unchanged; the four squint characterization pins did not move.
+  - **The Nasmyth elevation term is kept, its sign verified.** A cabin dipole
+    ray-traced back through a flat tertiary on the elevation axis and the two
+    dish mirrors has body angle ``const + el`` when the tertiary sends the beam
+    to the right of an observer behind the dish (``alt-az+nasmyth-r``) and
+    ``const - el`` to the left (spread 8.9e-16 rad over 1600 random cases per
+    side; 1.76 rad with the opposite sign), the sign the receptor frame
+    already uses. Squint and the receptor frame read it from one table.
+  - **Equatorial mounts get a polar-axis body frame**: tilt in declination,
+    then turn about the polar axis. It was the alt-az frame before. Body North
+    is celestial North at the boresight (to 3.9e-15 in 600 random cases), so
+    the receptor rule that never rotates an equatorial antenna is consistent
+    with it, and the alt-az and polar-axis frames at one boresight differ by
+    ``psi + pi`` (to 1.8e-15 rad in 600 random cases). The new module
+    ``radiosim.core.beam.body_frame`` is the one definition the beam, pointing
+    offsets, squint, the ``ludwig3`` receptor frame and the full-efield tangent
+    rotation all use. On the fixture an equatorial and an alt-az squinting dish
+    at azimuth 90 deg, tilt 10 deg differ by 1.24 (it was 0.75).
+  - **Pointing offsets state their form**: ``form: azimuth_tilt`` (every
+    mount; on an equatorial mount the boresight is converted) or
+    ``form: hour_angle_declination`` (``hour_angle_offset_deg``,
+    ``declination_offset_deg``; equatorial mounts only, otherwise
+    ``PointingFormMountError``). The form is required, and the form and body
+    frame enter ``assignment_fingerprint``.
+  - **Linear-feed squint has its own convention literal.**
+    ``cotton_uson_exact_v1`` is accepted only with ``r``/``l``; ``x``/``y``
+    take ``differential_pointing_exact_v1`` (the X and Y beams pointed apart:
+    Stokes I into Q, no V), a project modelling choice that no checked
+    reference simulator models. A mismatch is ``beam.squint.convention_feed``.
+  - ``BeamSystem.evaluate_jones`` loses ``boresight_parallactic_rad`` and
+    ``boresight_altitude_rad``; ``ResolvedBeamAssignment`` gains
+    ``mount_type``; an antenna whose mount has no body frame is
+    ``UnsupportedBeamMountError`` at beam assignment.
+
 - **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
   kelvin on every route, every file records its conventions, and two new
   inputs read thermodynamic and K_CMB files (owner decisions D04 and D11;

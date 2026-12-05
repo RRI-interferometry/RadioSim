@@ -345,17 +345,32 @@ Their absence adds no optional pointing or surface-error effect or snapshot, so
 otherwise equivalent current runs have the same cube, beam fingerprints, and
 ``scientific_sha256``.
 
-``beams.pointing`` is a **deterministic mount mispointing**. The two angles are
-a fixed rotation of that antenna's beam frame relative to the topocentric
-horizontal frame, composed as the two encoder errors of an alt-az mount:
-``azimuth_offset_deg`` rotates about the local vertical (North through East),
-then ``elevation_offset_deg`` tilts the boresight away from the zenith. Because
-RadioSim's boresight *is* the zenith, the mispointed boresight lands at
-topocentric azimuth ``azimuth_offset_deg`` and zenith angle
-``elevation_offset_deg``, and the beam is evaluated at the direction expressed
-in that rotated frame.
+``beams.pointing`` is a **deterministic mount mispointing**, written in one
+named ``form``:
 
-Two consequences are exact rather than small-angle:
+``azimuth_tilt`` (every mount)
+   ``azimuth_offset_deg`` turns the dish about the local vertical (North through
+   East), then ``elevation_offset_deg`` tilts the boresight that far away from
+   the zenith. Because RadioSim's boresight *is* the zenith, the mispointed
+   boresight lands at topocentric azimuth ``azimuth_offset_deg`` and zenith
+   angle ``elevation_offset_deg``. On an equatorial mount that boresight is
+   converted to hour angle and declination and the dish is turned by its own
+   axes (see `Body frames`_ below).
+``hour_angle_declination`` (``equatorial`` mounts only)
+   ``hour_angle_offset_deg`` turns the dish about its polar axis (west
+   positive), ``declination_offset_deg`` tilts it about its declination axis
+   (toward the celestial pole positive), so the boresight lands at hour angle
+   ``hour_angle_offset_deg`` and declination
+   ``latitude + declination_offset_deg``. On any other mount it is rejected
+   (``PointingFormMountError``); a declination outside ``[-90, 90]`` deg or a
+   boresight below the horizon is rejected at beam-system load
+   (``BeamAngularDomainError``).
+
+The form is required, and a field of the other form is rejected. The beam is
+evaluated at each direction expressed in the antenna's body frame.
+
+For the ``azimuth_tilt`` construction two consequences are exact rather than
+small-angle:
 
 - the beam's peak moves by a great-circle angle of exactly
   ``elevation_offset_deg``;
@@ -391,6 +406,36 @@ Beam squint is modeled (see `Beam squint`_ below), as is full
 cross-polarization for the full-efield BeamFITS subset (see
 `Full-efield BeamFITS`_ below); the deterministic Ruze error-beam
 decomposition remains unmodeled.
+
+Body frames
+^^^^^^^^^^^
+
+Each antenna's **body frame** is the frame bolted to its dish: body Up is the
+boresight and body North and East span the aperture. RadioSim parks every
+dish, so the frame is fixed for the run, set by the mount and the pointing
+offset. It is defined once per mount type in
+``radiosim.core.beam.body_frame`` and used by the beam pattern, the pointing
+offset, squint, the ``ludwig3`` receptor frame and the full-efield tangent
+rotation, so they cannot disagree.
+
+With no offset every mount is in the same home orientation: the boresight is
+the zenith and body East, North, Up are the topocentric ones. Away from home:
+
+``azimuth_tilt`` (``alt-az``, both Nasmyth variants, ``fixed``)
+   turn by the azimuth about Up, then tilt toward it. Body North points away
+   from the zenith along the boresight's vertical circle.
+``polar_axis`` (``equatorial``)
+   tilt by ``dec - lat`` about the home declination axis (East), then turn by
+   the hour angle about the polar axis ``(0, cos lat, sin lat)``. Body North
+   at the boresight is celestial North there, which is why the receptor frame
+   never rotates an equatorial antenna.
+
+Two dishes of the two kinds aimed at one point therefore differ by a turn
+about the boresight of exactly ``psi + pi``, with ``psi`` the parallactic angle
+there (the ``pi`` because alt-az body North points away from the zenith). In
+600 random pointings at random latitudes the measured turn differed from
+``psi + pi`` by at most 1.8e-15 rad (``tests/unit/test_core/test_body_frame.py``
+computes ``psi`` from vectors, not from the module).
 
 .. _stage1-aperture-physics:
 
@@ -648,12 +693,29 @@ Beam squint
 
 ``beams.squint`` turns the scalar analytic beam into **two native-feed
 samples of the same scalar pattern, oppositely displaced**, then composes
-them back into the receptor's ``E`` factor. It follows the exact Cotton/Uson
+them back into the receptor's ``E`` factor. It follows the exact frequency
 law rather than the small-angle approximation often quoted for it (J. M.
 Uson and W. D. Cotton, `Beam squint and Stokes V with off-axis feeds
 <https://arxiv.org/abs/0807.0026>`_, 2008). :doc:`configuration` gives the
 five authored fields, their domains, and every rejection; this section gives
 the physics.
+
+The ``convention`` names the effect, and it must match the feed pair:
+
+``cotton_uson_exact_v1`` (circular feeds, ``r``/``l``)
+   The Uson-Cotton beam squint of an off-axis feed: the two circular hands
+   point apart, leaking Stokes I into V.
+``differential_pointing_exact_v1`` (linear feeds, ``x``/``y``)
+   The X and Y beams pointed apart. On a linear receptor this leaks Stokes I
+   into Q (``XX != YY``) and gives no V. This is this project's modelling
+   choice, not a published law: no checked reference simulator models linear
+   differential pointing, and using the same arcsine frequency law for it is
+   an assumption. It does not model the offset-reflector cross-polarization of
+   linear feeds (antisymmetric cross-polar lobes); a full-efield beam file on a
+   fixed mount carries that effect.
+
+A record whose convention does not match its ``positive_native_feed`` is a
+``ConfigSemanticError`` (``beam.squint.convention_feed``).
 
 .. code-block:: yaml
 
@@ -668,7 +730,7 @@ the physics.
          reference_frequency_hz: 1.5e8
          per_feed_offset_deg_at_reference: 2.0
          mechanical_feed_position_angle_deg: 35.0
-         positive_native_feed: x
+         positive_native_feed: r
 
 **Frequency law.** ``per_feed_offset_deg_at_reference`` is the displacement
 :math:`\delta_{\rm ref}` of *one* hand at ``reference_frequency_hz``
@@ -704,7 +766,8 @@ the v1 handedness fixes the squint direction as that ray rotated a further
 The ``positive_native_feed`` label is evaluated at :math:`+\delta(\nu)` along
 this direction and its basis partner (``x``/``y`` or ``r``/``l``, fixed by
 the label pair) at :math:`-\delta(\nu)`; swapping the positive feed reverses
-the sign of the Stokes-V leakage this produces. Both evaluations are exact
+the sign of the leakage this produces (Stokes V for circular feeds, Stokes Q
+for linear ones). Both evaluations are exact
 great-circle (Rodrigues) rotations of the already pointing-transformed beam
 direction about the horizontal axis
 :math:`\hat{\mathbf a}_p = \sin\beta_{{\rm squint},p}\,\hat{\mathbf N}
@@ -713,33 +776,47 @@ direction about the horizontal axis
 along :math:`+\mathbf u_{{\rm squint},+}`; the horizon gate stays on the true
 topocentric altitude exactly as it does for a mispointed boresight.
 
-**Mount field rotation.** ``mechanical_feed_position_angle_deg`` describes
-the physical off-axis feed location in the antenna beam frame, North through
-East — it is not ``receptors.*.feed_rotation_deg``, which is the electrical
-receptor-axis convention used to build ``C`` and cannot rotate a physical
-feed displacement. On a rotating mount the feed ray follows the antenna's
-resolved boresight exactly as :math:`P`'s field rotation does:
+**Feed angle in the body frame.** ``mechanical_feed_position_angle_deg`` is
+the physical off-axis feed location as an angle in the dish's own body frame
+(`Body frames`_): ``0`` is body North and the angle increases toward body
+East. At the home orientation body North and East are local North and East,
+so for an unpointed dish ``0`` is North and ``+90`` East, counterclockwise as
+seen looking out along the boresight toward the sky. It is not
+``receptors.*.feed_rotation_deg``, which is the electrical receptor-axis
+convention used to build ``C`` and cannot rotate a physical feed
+displacement. The displacement is applied in the body frame:
 
 .. math::
 
    \beta_{{\rm feed},p} = \operatorname{wrap}\!\left(
-   \beta_{\rm mechanical} + \eta_p\,\psi_p + \nu_p\,\mathrm{alt}_p\right),
+   \beta_{\rm mechanical} + \nu_p\,\mathrm{alt}_{b,p}\right),
    \qquad
    \beta_{{\rm squint},p} = \operatorname{wrap}\!\left(
-   \beta_{{\rm feed},p} + \pi/2\right),
+   \beta_{{\rm feed},p} + \pi/2\right).
 
-where :math:`\psi_p` and :math:`\mathrm{alt}_p` are the parallactic angle and
-true altitude of the antenna's resolved boresight (the beam-frame zenith
-mapped through any configured pointing offset, or the topocentric zenith
-otherwise) and :math:`(\eta_p, \nu_p)` are the same accepted mount factors
-``P`` uses: :math:`(1, 0)` for ``alt-az``, :math:`(0, 0)` for
-``equatorial``/``fixed``, :math:`(1, +1)` for Nasmyth-right, and
-:math:`(1, -1)` for Nasmyth-left. For :math:`\eta_p = 0` the parallactic
-angle is taken as exactly ``0.0``, which the formula multiplies away; for
-:math:`\eta_p \ne 0` at a boresight exactly at zenith the parallactic angle
-is undefined, and RadioSim raises rather than substituting
-:math:`\operatorname{atan2}(0, 0)` — a non-rotating mount, or a rotating one
-with a nonzero pointing offset, avoids this.
+A feed bolted to the dish keeps its body angle wherever the dish points, so
+**no parallactic term enters**: the body frame already carries the dish's turn
+on the sky, and adding the boresight parallactic angle would count it twice.
+An unpointed alt-az dish therefore squints exactly like a fixed one, and the
+zenith is not special.
+
+:math:`\nu_p` is the Nasmyth coefficient: ``+1`` for ``alt-az+nasmyth-r``,
+``-1`` for ``alt-az+nasmyth-l``, ``0`` otherwise; :math:`\mathrm{alt}_{b,p}`
+is the boresight altitude. A Nasmyth receiver sits in the cabin, which turns
+with the azimuth platform but not with the elevation structure, so a feed
+fixed in the cabin turns against the dish by the elevation, and
+:math:`\beta_{\rm mechanical}` is its body angle at zero elevation. The
+sign was verified from first principles: a cabin dipole is ray-traced back
+through the flat tertiary on the elevation axis (sending the beam to the
+right of an observer behind the dish looking out along the boresight, for
+``-r``; to the left, for ``-l``) and the two dish mirrors. Over 1600
+random cases per side (400 pointings and latitudes for each of four feed
+angles) its body angle minus :math:`\nu_p\,\mathrm{el}` was constant to
+8.9e-16 rad and its sky position angle minus
+:math:`\psi + \nu_p\,\mathrm{el}` to 1.8e-15 rad (the receptor frame's
+``az_za`` law); with the opposite sign the spread was 1.76 rad. Squint and the receptor frame read :math:`\nu_p` from the one table
+``radiosim.core.jones.parallactic.MOUNT_FACTORS``. A receiver on the dish
+itself is labelled ``alt-az``, not Nasmyth.
 
 **Factorization.** Writing the two displaced native-feed voltage samples as
 :math:`D_b = \operatorname{diag}(b_0, b_1)`, the physical local response is

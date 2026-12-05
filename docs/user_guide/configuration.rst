@@ -1055,10 +1055,12 @@ model, so they are accepted in all four modes:
 
      pointing:                              # optional; absent = no offset
        default:                             # optional array-wide default
-         azimuth_offset_deg: 0.0
+         form: azimuth_tilt                 # required: azimuth_tilt or
+         azimuth_offset_deg: 0.0            #   hour_angle_declination
          elevation_offset_deg: 0.0
        per_antenna:                         # optional; overrides the default
          - antenna: {kind: number, number: 1}
+           form: azimuth_tilt
            azimuth_offset_deg: 90.0
            elevation_offset_deg: 0.25
 
@@ -1070,7 +1072,13 @@ model, so they are accepted in all four modes:
            rms_surface_error_m: 0.004
 
 ``pointing`` is a deterministic mount mispointing and ``surface_error`` is the
-Ruze random-surface RMS; :doc:`beam_models` gives the exact geometry and the
+Ruze random-surface RMS. Every pointing entry states its ``form``:
+``azimuth_tilt`` (``azimuth_offset_deg``, ``elevation_offset_deg``; every
+mount) or ``hour_angle_declination`` (``hour_angle_offset_deg``,
+``declination_offset_deg``, each in ``[-180, 180]``; ``equatorial`` mounts
+only). A field of the other form is rejected, an omitted angle of the stated
+form is zero, and an ``hour_angle_declination`` entry on another mount is
+rejected at setup; :doc:`beam_models` gives the exact geometry and the
 exact factor. Both blocks follow the same rules as the rest of the strict
 schema: ``per_antenna`` entries are keyed by the tagged antenna
 reference and reject an unknown or repeated antenna, and every angle carries
@@ -1180,27 +1188,30 @@ no ``default`` and one record per squinting antenna.
 
      squint:                                # optional; absent = no effect
        default:                             # optional array-wide default
-         convention: cotton_uson_exact_v1
+         convention: differential_pointing_exact_v1
          reference_frequency_hz: 1.5e8
          per_feed_offset_deg_at_reference: 2.0
          mechanical_feed_position_angle_deg: 35.0
          positive_native_feed: x
        per_antenna:                         # optional; overrides the default
          - antenna: {kind: number, number: 1}
-           convention: cotton_uson_exact_v1
+           convention: differential_pointing_exact_v1
            reference_frequency_hz: 1.5e8
            per_feed_offset_deg_at_reference: 3.0
            mechanical_feed_position_angle_deg: -45.0
            positive_native_feed: y
 
-Every squint record carries all five fields: ``convention`` is exactly the
-literal ``cotton_uson_exact_v1``; ``reference_frequency_hz`` is a positive
+Every squint record carries all five fields: ``convention`` is
+``cotton_uson_exact_v1`` for circular feeds (``r``/``l``) and
+``differential_pointing_exact_v1`` for linear feeds (``x``/``y``), and a
+mismatch is a ``ConfigSemanticError`` (``beam.squint.convention_feed``); ``reference_frequency_hz`` is a positive
 finite frequency in Hz; ``per_feed_offset_deg_at_reference`` is the
 displacement of **one** hand and must lie in the open interval ``(0, 90)`` —
 the total feed-to-feed separation is twice it;
 ``mechanical_feed_position_angle_deg`` is the physical off-axis feed
-direction, measured North through East, required in ``(-180, 180]`` and never
-wrapped for the author; and ``positive_native_feed`` is one of ``x``, ``y``,
+direction in the dish body frame, measured North through East (for a Nasmyth
+mount, at zero elevation), required in ``(-180, 180]`` and never wrapped for
+the author; and ``positive_native_feed`` is one of ``x``, ``y``,
 ``r``, or ``l`` and must belong to the antenna's resolved receptor basis
 (``x``/``y`` require ``linear``, ``r``/``l`` require ``circular``) — its basis
 partner (``x``/``y`` or ``r``/``l``) receives the negative displacement
