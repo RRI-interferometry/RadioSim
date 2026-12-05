@@ -192,10 +192,20 @@ def match_channel_indices(
             if outside.size
             else ""
         )
+        nearest_missing = channels[nearest[missing]]
+        gaps_missing = gaps[missing]
+        shown = "; ".join(
+            f"{float(r):.17g} Hz: nearest channel {float(c):.17g} Hz, "
+            f"{float(g):.6g} Hz away"
+            for r, c, g in zip(
+                absent[:8], nearest_missing[:8], gaps_missing[:8], strict=True
+            )
+        )
         raise OffGridFrequencyError(
             f"{label}: {missing.sum()} requested frequenc"
             f"{'y matches' if missing.sum() == 1 else 'ies match'} no channel within "
-            f"{tolerance:g} Hz: {_format_hz(absent)}. The {channels.size} "
+            f"{tolerance:g} Hz: {_format_hz(absent)} ({shown}"
+            f"{'; ...' if absent.size > 8 else ''}). The {channels.size} "
             f"channel(s) run from {low:.17g} to {high:.17g} Hz.{band} Off-grid "
             "frequencies are not interpolated silently: declare "
             "frequency_resampling (one of "
