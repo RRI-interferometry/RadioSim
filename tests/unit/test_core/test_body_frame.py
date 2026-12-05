@@ -369,8 +369,48 @@ def test_a_field_of_the_other_form_is_refused(tmp_path: Path) -> None:
             }
         },
     )
-    with pytest.raises(ConfigResolutionError, match="hour_angle_offset_deg"):
+    # The form rule's own message: the parent refused this document too, but
+    # only because it knew no hour-angle field at all.
+    with pytest.raises(
+        ConfigResolutionError,
+        match=(
+            r"pointing offset form 'azimuth_tilt' takes azimuth_offset_deg and "
+            r"elevation_offset_deg; remove hour_angle_offset_deg"
+        ),
+    ):
         _resolve(tmp_path, document)
+
+
+def test_an_azimuth_tilt_offset_at_the_celestial_pole_is_refused() -> None:
+    """At the pole the hour angle, and so the dish's turn, is rounding noise.
+
+    Each tilt below lands the boresight on the pole to rounding (the review's
+    cases); the hour angle ``atan2`` would return there was +-43.48 deg for the
+    first two.  0.001 deg off the pole the frame still resolves.
+    """
+    from radiosim.core.beam.body_frame import resolve_body_frame
+    from radiosim.core.beam.errors import BeamAngularDomainError
+    from radiosim.core.beam.models import ResolvedPointingOffset
+
+    for latitude_deg, azimuth_deg, tilt_deg in (
+        (-30.72152, 180.0, 59.27848),
+        (-30.72152, -180.0, 59.27848),
+        (30.0, 0.0, 60.0),
+    ):
+        with pytest.raises(BeamAngularDomainError, match="celestial pole"):
+            resolve_body_frame(
+                "equatorial",
+                ResolvedPointingOffset(
+                    math.radians(azimuth_deg), math.radians(tilt_deg)
+                ),
+                math.radians(latitude_deg),
+            )
+    near = resolve_body_frame(
+        "equatorial",
+        ResolvedPointingOffset(0.0, math.radians(60.001)),
+        math.radians(30.0),
+    )
+    assert abs(math.degrees(near.declination_rad) - 89.999) <= 1e-9
 
 
 def _assignments(tmp_path: Path, pointing: dict[str, Any], mount: str) -> Any:
@@ -432,6 +472,39 @@ def test_the_form_and_body_frame_enter_the_assignment_identity(
     assert offset.form == "hour_angle_declination"
     assert offset.hour_angle_offset_rad == math.radians(-15.0)
     assert offset.declination_offset_rad == math.radians(4.0)
+
+
+def test_only_a_pointing_offset_records_the_mount_on_its_assignment(
+    tmp_path: Path,
+) -> None:
+    """A run without pointing keeps its assignment snapshot (review B1).
+
+    The body frame matters only when an offset turns the dish, so the mount
+    enters the assignment (and its snapshot, which feeds ``scientific_sha256``)
+    only then; a squint record carries its own mount.
+    """
+    from radiosim.core.beam.resolution import resolve_beam_assignments
+    from radiosim.core.instrument_resolution import resolve_instrument
+    from tests.fixtures.configs import valid_config_mapping
+    from tests.unit.test_core.test_sci005_beam_squint import _with_mount_types
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bundle = _resolve(tmp_path, valid_config_mapping(tmp_path))
+    instrument = _with_mount_types(
+        resolve_instrument(bundle.runtime.instrument), "equatorial"
+    )
+    plain = resolve_beam_assignments(bundle.runtime.beams, instrument)
+    for assignment in plain.assignments:
+        assert assignment.mount_type is None
+    assert "mount_type" not in str(plain.to_snapshot())
+
+    pointed = _assignments(
+        tmp_path / "pointed",
+        {"default": {"form": "azimuth_tilt", "elevation_offset_deg": 3.0}},
+        "equatorial",
+    )
+    assert pointed.assignments[0].mount_type == "equatorial"
+    assert "mount_type" in str(pointed.to_snapshot())
 
 
 def test_an_equatorial_beam_is_evaluated_in_its_polar_axis_frame(
