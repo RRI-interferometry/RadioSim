@@ -144,6 +144,7 @@ The other active analytic variants are:
        kind: analytical_illumination
        illumination:
          kind: corrugated_horn
+         pattern: feed          # required: feed | aperture
          focal_ratio: 0.4
          q: 1.15
        taper_profile:
@@ -158,22 +159,103 @@ The other active analytic variants are:
        kind: numerical_illumination
        illumination:
          kind: open_waveguide
+         pattern: feed
          focal_ratio: 0.4
          b_over_lambda: 0.7
        reflector:
          kind: cassegrain
          magnification: 2.0
+         secondary_diameter_m: 1.4   # required
 
-Analytical illumination supports ``corrugated_horn`` (``focal_ratio``, ``q``),
+Both illumination models accept ``corrugated_horn`` (``focal_ratio``, ``q``),
 ``open_waveguide`` (``focal_ratio``, ``b_over_lambda``), and
-``dipole_ground_plane`` (``focal_ratio``, ``height_wavelengths``). Its derived
-taper profile is ``gaussian``, ``parabolic``, or ``parabolic_squared``. The
-edge taper is derived from the illumination's voltage at the reflector edge
-angle and is then the *realized* edge of the chosen profile, exactly as an
-authored ``edge_taper_db`` is for a direct taper (see the table above).
-Reflectors are ``prime_focus`` or ``cassegrain``; Cassegrain magnification must
-be greater than one. Numerical illumination uses a fixed 256-point radial
-resolution, not a user-authored tuning field.
+``dipole_ground_plane`` (``focal_ratio``, ``height_wavelengths``). Each formula
+:math:`P(\psi)` is a function of the angle :math:`\psi` from the axis as seen
+from the focus, and every one is normalized to its on-axis value,
+:math:`P(0) = 1`. For the dipole that means
+:math:`P(\psi) = \cos\psi\,\sin(2\pi h\cos\psi)/\sin(2\pi h)`: the ground-plane
+factor is measured against its boresight value, as WODEN does. A point at
+fractional radius :math:`r` of a dish of effective focal ratio :math:`M f/D`
+sees the focus at :math:`\psi = 2\arctan\bigl(r/(4 M f/D)\bigr)`, with
+:math:`M = 1` for prime focus.
+
+**Which kind of number you have: ``pattern``.** RadioSim does not decide what
+an illumination formula describes; ``illumination.pattern`` is required, with
+no default, and it enters the beam's scientific fingerprint.
+
+- ``pattern: feed`` — the formula is the radiation pattern of the feed at the
+  focus (the radiating element that lights the dish; it has nothing to do
+  with the receptor of ``receptors:``). A ray to the rim travels farther than a ray to the vertex, so the field
+  on the dish is :math:`A(\psi) = P(\psi)\,(1+\cos\psi)/2`, the paraboloid
+  space attenuation (Balanis, ch. 15; Ulich 1976, which quotes about −2.5 dB
+  at :math:`f/D \approx 0.43`; the formula gives −2.53 dB there). For a horn
+  with ``q = 1.15`` at ``f/D = 0.4`` the dish edge is 11.11 dB down rather
+  than the formula's 8.24 dB.
+- ``pattern: aperture`` — the formula already *is* the field on the dish,
+  written as a function of :math:`\psi`; nothing is added, so
+  :math:`A(\psi) = P(\psi)`.
+
+**Bounds.** Both models require the rim to lie below 90 degrees from the axis
+as seen from the focus, :math:`\psi_e < 90^\circ`, which is the effective focal
+ratio :math:`M f/D > 0.25` (a deep Cassegrain primary with a shallow
+equivalent paraboloid is accepted). ``height_wavelengths`` must lie in
+:math:`(0, 0.5)`: at half a wavelength the dipole has a null on axis.
+
+**Analytical illumination is an approximation.** It takes one number from the
+formula, the dish field at the rim, and assumes the chosen standard profile in
+between: its derived taper profile is ``gaussian``, ``parabolic``, or
+``parabolic_squared``, and :math:`T = -20\log_{10} A(\psi_e)` is then the
+*realized* edge of that profile, exactly as an authored ``edge_taper_db`` is
+for a direct taper (see the table above). A rim at least as bright as the
+centre cannot be represented by those profiles and is rejected with a message
+naming ``numerical_illumination``; this happens for a dipole between a quarter
+and half a wavelength high when the rim comes out brighter. ``numerical_illumination``
+is the model faithful to the formula: it integrates :math:`A(\psi(r))` itself
+with a fixed 256-point radial trapezoidal rule (not a user-authored tuning
+field) and accepts any rim brightness.
+
+**The analytical model reports its gap.** Every ``analytical_illumination``
+handler carries an ``illumination_gap`` record (in ``LoadedBeamState``, so in
+the run summary's ``beam`` snapshot and in ``scientific_sha256``):
+
+- ``max_dish_field_difference`` — the largest
+  :math:`|A(r)/A(0) - f(r)|` between the true dish field and the assumed
+  profile over the lit radii, sampled on 4097 radii;
+- ``half_power_width_true`` / ``half_power_width_assumed`` — the full width at
+  half the boresight power, in units of :math:`\lambda/D` of
+  :math:`u = D\sin\theta/\lambda`, of the true dish field's beam
+  (256-node Gauss–Legendre transform over the lit ring) and of the assumed
+  profile's beam;
+- ``half_power_width_relative_difference`` — assumed / true − 1.
+
+For the horn above with ``pattern: feed`` and a Gaussian profile the field
+differs by at most 3.4e-3 and the half-power width by +0.094 %; for a dipole
+0.45 wavelengths high (``pattern: feed``, ``f/D = 0.4``) the field differs by
+0.83 and the width by −2.1 %. The record names its sampling in ``method``;
+in three cases measured its widths agree with a 1024-node transform to
+3e-15 and its field maximum with a 65537-radius grid to 2.1e-8.
+
+**Cassegrain.** A ``cassegrain`` reflector takes ``magnification`` :math:`M > 1`
+and the required ``secondary_diameter_m``. The feed sees the equivalent
+paraboloid of focal length :math:`M F` (Hannan 1961), a ray-optics mapping
+for a classical on-axis pair. A test traces rays from the second focus
+through an explicit hyperboloid onto the primary and, in the three geometries
+it measures, finds :math:`\psi = 2\arctan(\rho/(2MF))` to 1e-12 rad with
+:math:`M = (e+1)/(e-1)` for hyperboloid eccentricity :math:`e`, and the
+ray-tube power balance reproduces :math:`(1+\cos\psi)/2` to 1e-7. The second
+mirror's shadow makes the lit primary the ring
+:math:`\epsilon = d_s/D \le r \le 1`; both models integrate that ring and
+normalize by the **unblocked** aperture integral, as ``aperture_physics``
+blockage does, so the boresight response carries the blockage loss (a
+uniformly lit ring gives :math:`2[J_1(x) - \epsilon J_1(\epsilon x)]/x` with
+boresight :math:`1 - \epsilon^2`). The analytical model's ring is exact: the
+profile restricted to the shadowed disk is expanded in the same lambda
+functions. A second mirror at least as wide as an antenna is rejected at
+beam-assignment resolution with ``InvalidBeamGeometryError``. With
+``aperture_physics.blockage`` the two central disks combine by set union (the
+larger one is the shadow and the support legs run from its edge). The mode
+leaves out diffraction at the second mirror, shaped mirrors, off-axis layouts
+and the wave calculation of the pair; for those dishes use a BeamFITS file.
 
 The elliptical aperture is a uniformly illuminated elliptical pupil with
 diameter :math:`D_N` along North and :math:`D_E` along East. Mapping the pupil

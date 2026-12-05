@@ -288,16 +288,46 @@ ResolvedDerivedTaper = (
 )
 
 
+#: The two readings of an illumination formula (owner decision D17).  ``feed``:
+#: the formula is the radiation pattern of the element at the focus, and the
+#: field on the dish adds the paraboloid space attenuation ``(1 + cos psi)/2``.
+#: ``aperture``: the formula already *is* the field on the dish, written as a
+#: function of the focal angle ``psi``.  Both are normalized to their on-axis
+#: value.
+IlluminationPattern = Literal["feed", "aperture"]
+_ILLUMINATION_PATTERNS = ("feed", "aperture")
+
+#: The largest dipole height above its ground plane, in wavelengths.  At half a
+#: wavelength the pattern has a null on axis, so no on-axis normalization exists.
+DIPOLE_HEIGHT_LIMIT_WAVELENGTHS = 0.5
+
+
+def pattern_adds_space_attenuation(pattern: IlluminationPattern) -> bool:
+    """Return whether an illumination ``pattern`` is the radiated reading.
+
+    The one place that compares against the literal: the analytic evaluator
+    asks this question instead of naming the value.
+    """
+    return pattern == "feed"
+
+
+def _require_illumination_pattern(value: Any) -> None:
+    if type(value) is not str or value not in _ILLUMINATION_PATTERNS:
+        raise ValueError("pattern must be 'feed' or 'aperture'")
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedCorrugatedHornIllumination(_ResolvedValue):
     kind: Literal["corrugated_horn"]
     focal_ratio: float
     q: float
+    pattern: IlluminationPattern
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "corrugated_horn", "kind")
         _require_float(self.focal_ratio, "focal_ratio", positive=True)
         _require_float(self.q, "q", positive=True)
+        _require_illumination_pattern(self.pattern)
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,11 +335,13 @@ class ResolvedOpenWaveguideIllumination(_ResolvedValue):
     kind: Literal["open_waveguide"]
     focal_ratio: float
     b_over_lambda: float
+    pattern: IlluminationPattern
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "open_waveguide", "kind")
         _require_float(self.focal_ratio, "focal_ratio", positive=True)
         _require_float(self.b_over_lambda, "b_over_lambda", positive=True)
+        _require_illumination_pattern(self.pattern)
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,11 +349,18 @@ class ResolvedDipoleGroundPlaneIllumination(_ResolvedValue):
     kind: Literal["dipole_ground_plane"]
     focal_ratio: float
     height_wavelengths: float
+    pattern: IlluminationPattern
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "dipole_ground_plane", "kind")
         _require_float(self.focal_ratio, "focal_ratio", positive=True)
         _require_float(self.height_wavelengths, "height_wavelengths", positive=True)
+        if self.height_wavelengths >= DIPOLE_HEIGHT_LIMIT_WAVELENGTHS:
+            raise ValueError(
+                "height_wavelengths must be < 0.5: at half a wavelength the "
+                "dipole pattern has a null on axis"
+            )
+        _require_illumination_pattern(self.pattern)
 
 
 ResolvedIllumination = (
@@ -341,14 +380,23 @@ class ResolvedPrimeFocusReflector(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedCassegrainReflector(_ResolvedValue):
+    """A classical on-axis Cassegrain pair.
+
+    ``magnification`` maps it to its equivalent paraboloid of focal length
+    ``magnification * F``; ``secondary_diameter_m`` is the diameter of the
+    second mirror, whose central shadow turns the lit primary into a ring.
+    """
+
     kind: Literal["cassegrain"]
     magnification: float
+    secondary_diameter_m: float
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "cassegrain", "kind")
         _require_float(self.magnification, "magnification", positive=True)
         if self.magnification <= 1.0:
             raise ValueError("magnification must be > 1")
+        _require_float(self.secondary_diameter_m, "secondary_diameter_m", positive=True)
 
 
 ResolvedReflector = ResolvedPrimeFocusReflector | ResolvedCassegrainReflector
@@ -371,6 +419,29 @@ _ILLUMINATION_TYPES = (
     ResolvedDipoleGroundPlaneIllumination,
 )
 _REFLECTOR_TYPES = (ResolvedPrimeFocusReflector, ResolvedCassegrainReflector)
+
+
+def _require_effective_edge_angle_below_90_deg(
+    illumination: Any,
+    reflector: Any,
+) -> None:
+    """Require the effective edge angle ``psi_e`` to lie below 90 degrees.
+
+    ``psi_e = 2 atan(1 / (4 M f/D))`` with ``M = 1`` for prime focus and the
+    Cassegrain magnification otherwise, so the bound is on the effective focal
+    ratio ``M f/D > 1/4``, not on the authored primary ``f/D``.
+    """
+    magnification = (
+        reflector.magnification
+        if type(reflector) is ResolvedCassegrainReflector
+        else 1.0
+    )
+    if not 4.0 * magnification * illumination.focal_ratio > 1.0:
+        raise ValueError(
+            "the effective edge angle must be below 90 degrees: the effective "
+            "focal ratio magnification * focal_ratio must exceed 0.25, got "
+            f"{magnification * illumination.focal_ratio!r}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,6 +490,7 @@ class ResolvedAnalyticalIlluminationBeamModel(_ResolvedValue):
         _require_exact(self.illumination, _ILLUMINATION_TYPES, "illumination")
         _require_exact(self.taper_profile, _DERIVED_TAPER_TYPES, "taper_profile")
         _require_exact(self.reflector, _REFLECTOR_TYPES, "reflector")
+        _require_effective_edge_angle_below_90_deg(self.illumination, self.reflector)
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,6 +504,7 @@ class ResolvedNumericalIlluminationBeamModel(_ResolvedValue):
         _require_literal(self.kind, "numerical_illumination", "kind")
         _require_exact(self.illumination, _ILLUMINATION_TYPES, "illumination")
         _require_exact(self.reflector, _REFLECTOR_TYPES, "reflector")
+        _require_effective_edge_angle_below_90_deg(self.illumination, self.reflector)
         if type(self.n_radial) is not int or self.n_radial != 256:
             raise ValueError("n_radial must be exactly 256")
 
@@ -1485,9 +1558,70 @@ class BeamFileProvenance(_ResolvedValue):
         return tuple(copied)
 
 
+#: Method literal of :class:`AnalyticalIlluminationGap`; it names the sampling
+#: below, so a change of method never shares a record with this one.
+ANALYTICAL_ILLUMINATION_GAP_METHOD = (
+    "radiosim.analytical_illumination_gap.v1:"
+    "field_grid_4097_lit_radii;"
+    "true_beam_gauss_legendre_256_lit_ring;"
+    "half_power_relative_to_boresight"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AnalyticalIlluminationGap(_ResolvedValue):
+    """How far ``analytical_illumination`` is from the shape it approximates.
+
+    The analytical model takes one number from the illumination formula -- the
+    dish field at the rim -- and assumes the chosen standard profile in
+    between.  For the same inputs this record states the gap to the true dish
+    field ``A(r)/A(0)`` of that formula (``pattern`` honoured, the Cassegrain
+    shadow included):
+
+    - ``max_dish_field_difference``: the largest ``|A(r)/A(0) - f(r)|`` over
+      the lit radii, a voltage fraction of the on-axis dish field;
+    - ``half_power_width_assumed`` / ``half_power_width_true``: the full width
+      at half the boresight power, in units of ``lambda/D`` of
+      ``u = D sin(theta) / lambda``, of the assumed profile's beam and of the
+      true dish field's beam;
+    - ``half_power_width_relative_difference``: assumed / true - 1.
+
+    Frequency does not enter: every quantity is a function of ``u``.
+    """
+
+    method: str
+    max_dish_field_difference: float
+    half_power_width_assumed: float
+    half_power_width_true: float
+    half_power_width_relative_difference: float
+
+    def __post_init__(self) -> None:
+        _require_literal(self.method, ANALYTICAL_ILLUMINATION_GAP_METHOD, "method")
+        _require_float(
+            self.max_dish_field_difference,
+            "max_dish_field_difference",
+            nonnegative=True,
+        )
+        _require_float(
+            self.half_power_width_assumed, "half_power_width_assumed", positive=True
+        )
+        _require_float(
+            self.half_power_width_true, "half_power_width_true", positive=True
+        )
+        _require_float(
+            self.half_power_width_relative_difference,
+            "half_power_width_relative_difference",
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class LoadedBeamHandlerState(_ResolvedValue):
-    """Detached immutable state for one standalone validated beam handler."""
+    """Detached immutable state for one standalone validated beam handler.
+
+    ``illumination_gap`` is present on exactly the ``analytical_illumination``
+    handlers; elsewhere it is ``None`` and, as an absent optional block, is
+    omitted from snapshots and fingerprints.
+    """
 
     handler_id: str
     kind: Literal["analytic", "fits"]
@@ -1495,10 +1629,18 @@ class LoadedBeamHandlerState(_ResolvedValue):
     scientific_fingerprint: str
     file: BeamFileProvenance | None
     voltage_feature_scale_by_frequency: tuple[tuple[float, float], ...]
+    illumination_gap: AnalyticalIlluminationGap | None = None
 
     def __post_init__(self) -> None:
         if type(self.kind) is not str or self.kind not in {"analytic", "fits"}:
             raise ValueError("kind must be 'analytic' or 'fits'")
+        if self.illumination_gap is not None:
+            _require_exact(
+                self.illumination_gap, (AnalyticalIlluminationGap,), "illumination_gap"
+            )
+            self.illumination_gap.__post_init__()
+            if self.kind != "analytic":
+                raise ValueError("only analytic handlers carry an illumination_gap")
         _require_fingerprint(self.definition_fingerprint, "definition_fingerprint")
         _require_fingerprint(self.scientific_fingerprint, "scientific_fingerprint")
         if self.kind == "fits":

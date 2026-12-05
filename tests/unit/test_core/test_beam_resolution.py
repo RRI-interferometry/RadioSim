@@ -113,14 +113,18 @@ def _analytic_definition(kind="circular_aperture", **values):
     elif kind == "analytical_illumination":
         model = models.ResolvedAnalyticalIlluminationBeamModel(
             "analytical_illumination",
-            models.ResolvedCorrugatedHornIllumination("corrugated_horn", 0.4, 1.15),
+            models.ResolvedCorrugatedHornIllumination(
+                "corrugated_horn", 0.4, 1.15, "feed"
+            ),
             models.ResolvedDerivedGaussianTaper("gaussian"),
             models.ResolvedPrimeFocusReflector("prime_focus"),
         )
     elif kind == "numerical_illumination":
         model = models.ResolvedNumericalIlluminationBeamModel(
             "numerical_illumination",
-            models.ResolvedOpenWaveguideIllumination("open_waveguide", 0.4, 0.7),
+            models.ResolvedOpenWaveguideIllumination(
+                "open_waveguide", 0.4, 0.7, "aperture"
+            ),
             models.ResolvedPrimeFocusReflector("prime_focus"),
             256,
         )

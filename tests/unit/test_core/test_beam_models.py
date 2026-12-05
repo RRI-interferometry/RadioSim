@@ -76,6 +76,7 @@ def test_resolved_types_are_exported_only_from_core_boundaries():
         assert tier3c_name in core.__all__
         assert not hasattr(root, tier3c_name)
     for tier3d_name in (
+        "AnalyticalIlluminationGap",
         "BeamFileProvenance",
         "LoadedBeamHandlerState",
     ):
@@ -124,8 +125,12 @@ def test_resolved_leaf_field_order_is_exact():
     models = _models()
     expected = {
         "ResolvedGaussianTaper": ("kind", "edge_taper_db"),
-        "ResolvedCorrugatedHornIllumination": ("kind", "focal_ratio", "q"),
-        "ResolvedCassegrainReflector": ("kind", "magnification"),
+        "ResolvedCorrugatedHornIllumination": ("kind", "focal_ratio", "q", "pattern"),
+        "ResolvedCassegrainReflector": (
+            "kind",
+            "magnification",
+            "secondary_diameter_m",
+        ),
         "ResolvedCircularApertureBeamModel": ("kind", "taper"),
         "ResolvedNumericalIlluminationBeamModel": (
             "kind",
@@ -213,6 +218,14 @@ def test_resolved_leaf_field_order_is_exact():
             "scientific_fingerprint",
             "file",
             "voltage_feature_scale_by_frequency",
+            "illumination_gap",
+        ),
+        "AnalyticalIlluminationGap": (
+            "method",
+            "max_dish_field_difference",
+            "half_power_width_assumed",
+            "half_power_width_true",
+            "half_power_width_relative_difference",
         ),
         "LoadedBeamState": (
             "resolved",
@@ -274,16 +287,20 @@ def test_resolved_classes_reject_subclassing_and_nested_subclass_values():
             "mode": "analytic",
             "model": {
                 "kind": "analytical_illumination",
-                "illumination": {"kind": "dipole_ground_plane"},
+                "illumination": {"kind": "dipole_ground_plane", "pattern": "feed"},
                 "taper_profile": {"kind": "parabolic_squared"},
-                "reflector": {"kind": "cassegrain", "magnification": 2.0},
+                "reflector": {
+                    "kind": "cassegrain",
+                    "magnification": 2.0,
+                    "secondary_diameter_m": 1.4,
+                },
             },
         },
         {
             "mode": "analytic",
             "model": {
                 "kind": "numerical_illumination",
-                "illumination": {"kind": "open_waveguide"},
+                "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
             },
         },
     ],

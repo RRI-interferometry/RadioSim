@@ -88,17 +88,17 @@ def test_omitted_beams_defaults_to_direct_circular_gaussian_ten_db(tmp_path):
         ),
         (
             "IlluminationConfig",
-            {"kind": "corrugated_horn"},
+            {"kind": "corrugated_horn", "pattern": "feed"},
             "CorrugatedHornIlluminationConfig",
         ),
         (
             "IlluminationConfig",
-            {"kind": "open_waveguide"},
+            {"kind": "open_waveguide", "pattern": "aperture"},
             "OpenWaveguideIlluminationConfig",
         ),
         (
             "IlluminationConfig",
-            {"kind": "dipole_ground_plane"},
+            {"kind": "dipole_ground_plane", "pattern": "feed"},
             "DipoleGroundPlaneIlluminationConfig",
         ),
         (
@@ -108,7 +108,7 @@ def test_omitted_beams_defaults_to_direct_circular_gaussian_ten_db(tmp_path):
         ),
         (
             "ReflectorConfig",
-            {"kind": "cassegrain", "magnification": 2.0},
+            {"kind": "cassegrain", "magnification": 2.0, "secondary_diameter_m": 1.4},
             "CassegrainReflectorConfig",
         ),
     ],
@@ -142,14 +142,14 @@ def test_leaf_unions_are_discriminated(name, data, expected):
         (
             {
                 "kind": "analytical_illumination",
-                "illumination": {"kind": "corrugated_horn"},
+                "illumination": {"kind": "corrugated_horn", "pattern": "feed"},
             },
             "AnalyticalIlluminationBeamModelConfig",
         ),
         (
             {
                 "kind": "numerical_illumination",
-                "illumination": {"kind": "open_waveguide"},
+                "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
             },
             "NumericalIlluminationBeamModelConfig",
         ),
@@ -253,9 +253,11 @@ def test_all_numeric_beam_fields_are_strict_and_finite(model, field, value):
     cls = getattr(_beam_config(), model)
     required: dict[str, Any] = {}
     if model == "CassegrainReflectorConfig":
-        required[field] = value
+        required.update({"secondary_diameter_m": 1.4, field: value})
     elif model == "RectangularApertureBeamModelConfig":
         required.update({"north_length_m": 1.0, "east_length_m": 1.0, field: value})
+    elif model == "CorrugatedHornIlluminationConfig":
+        required.update({"pattern": "feed", field: value})
     else:
         required[field] = value
 
@@ -272,7 +274,9 @@ def test_edge_taper_is_nonnegative(value):
 @pytest.mark.parametrize("value", [0.0, -1.0, 1.0])
 def test_cassegrain_magnification_must_be_strictly_greater_than_one(value):
     with pytest.raises(ValidationError):
-        _beam_config().CassegrainReflectorConfig(magnification=value)
+        _beam_config().CassegrainReflectorConfig(
+            magnification=value, secondary_diameter_m=1.4
+        )
 
 
 @pytest.mark.parametrize(
@@ -319,12 +323,12 @@ def test_feed_derived_taper_rejects_authored_edge(data):
         },
         {
             "kind": "analytical_illumination",
-            "illumination": {"kind": "corrugated_horn"},
+            "illumination": {"kind": "corrugated_horn", "pattern": "feed"},
             "taper": {"kind": "uniform"},
         },
         {
             "kind": "numerical_illumination",
-            "illumination": {"kind": "corrugated_horn"},
+            "illumination": {"kind": "corrugated_horn", "pattern": "feed"},
             "taper_profile": {"kind": "gaussian"},
         },
     ],

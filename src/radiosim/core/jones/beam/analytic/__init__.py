@@ -12,8 +12,8 @@ aperture
 taper
     Illumination taper functions (uniform, Gaussian, parabolic, cosine).
 illumination
-    Aperture illumination patterns and reflector geometry (prime-focus,
-    Cassegrain).
+    Aperture illumination patterns, the paraboloid space attenuation, and
+    reflector geometry (prime-focus, Cassegrain).
 numerical_hpbw
     Diagnostic HPBW finder for beam pattern visualization.
 """
@@ -37,6 +37,7 @@ from radiosim.core.jones.beam.analytic.illumination import (
     corrugated_horn_illumination,
     dipole_ground_plane_illumination,
     open_waveguide_illumination,
+    paraboloid_space_attenuation,
     prime_focus_angle,
 )
 from radiosim.core.jones.beam.analytic.taper import (
@@ -65,6 +66,7 @@ __all__ = [
     "corrugated_horn_illumination",
     "open_waveguide_illumination",
     "dipole_ground_plane_illumination",
+    "paraboloid_space_attenuation",
     "prime_focus_angle",
     "cassegrain_angle",
     "compute_edge_angle",

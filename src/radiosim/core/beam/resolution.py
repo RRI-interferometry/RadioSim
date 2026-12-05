@@ -21,6 +21,7 @@ from radiosim.core.beam.models import (
     ResolvedBeamAssignment,
     ResolvedBeamsInput,
     ResolvedBeamState,
+    ResolvedCassegrainReflector,
     ResolvedFITSBeamAssignmentInput,
     ResolvedFITSBeamDefinition,
     ResolvedMixedBeamAssignmentInput,
@@ -339,6 +340,34 @@ def _uniform_assignments(
     return tuple(assignments)
 
 
+def _require_representable_secondary_mirror(
+    assignments: tuple[ResolvedBeamAssignment, ...],
+) -> None:
+    """Reject a Cassegrain second mirror at least as wide as its antenna.
+
+    ``beams.model.reflector.secondary_diameter_m`` is authored in metres, and
+    per-antenna diameters exist only after instrument resolution, so the
+    comparison belongs here, per assigned antenna, like the support-leg width.
+    """
+    for assignment in assignments:
+        definition = assignment.definition
+        if type(definition) is not ResolvedAnalyticBeamDefinition:
+            continue
+        reflector = getattr(definition.model, "reflector", None)
+        if type(reflector) is not ResolvedCassegrainReflector:
+            continue
+        if reflector.secondary_diameter_m >= assignment.antenna_diameter_m:
+            antenna = assignment.antenna_id
+            raise InvalidBeamGeometryError(
+                "beams.model.reflector.secondary_diameter_m: the authored "
+                f"second-mirror diameter {reflector.secondary_diameter_m} m is "
+                "not smaller than the resolved aperture diameter "
+                f"{assignment.antenna_diameter_m} m of canonical antenna "
+                f"number={antenna.number}, name={antenna.name!r}; the second "
+                "mirror would shadow the whole dish."
+            )
+
+
 def _require_representable_support_geometry(
     aperture_physics: ResolvedAperturePhysics | None,
     instrument: ResolvedInstrument,
@@ -487,6 +516,7 @@ def resolve_beam_assignments(
         )
 
     _require_fixed_mount_for_full_efield(tuple(assignments), instrument)
+    _require_representable_secondary_mirror(tuple(assignments))
     unique_definitions = _deduplicated_definitions(assignments)
     return _create_resolved_beam_state(
         mode=config.mode,

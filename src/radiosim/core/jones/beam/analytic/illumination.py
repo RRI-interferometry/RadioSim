@@ -8,11 +8,19 @@ and describe how a reflector aperture is illuminated.  They are unrelated to
 the receiving-receptor model in :mod:`radiosim.core.receptor`, which owns the
 ``receptor``, ``feed``, ``basis``, and ``feed_rotation`` vocabulary.
 
-Supported illumination models:
+Supported illumination models, each 1 on axis:
 
 - **Corrugated horn**: ``E(theta) = cos^q(theta)``
 - **Open waveguide**: Separate E-plane and H-plane patterns
-- **Dipole over ground plane**: ``E(theta) = cos(theta) * sin(2*pi*h*cos(theta))``
+- **Dipole over ground plane**:
+  ``E(theta) = cos(theta) * sin(2*pi*h*cos(theta)) / sin(2*pi*h)``, ``0 < h < 1/2``
+
+A formula read as the pattern radiated from the focus (``pattern: feed`` in
+the beam configuration) reaches the dish multiplied by the paraboloid space
+attenuation :func:`paraboloid_space_attenuation`; read as the dish field itself
+(``pattern: aperture``) it is used as it is.  The runtime evaluator in
+:mod:`radiosim.core.beam.analytic` keeps its own precision-aware copy of these
+formulas; the two agree in binary64.
 
 Supported reflector geometries:
 
@@ -114,28 +122,67 @@ def dipole_ground_plane_illumination(
     theta_illumination: np.ndarray,
     height_wavelengths: float = 0.25,
 ) -> np.ndarray:
-    """Dipole over ground-plane illumination pattern.
+    """Dipole over ground-plane illumination pattern, 1 on axis.
 
-    Computes ``E(theta) = cos(theta) * sin(2*pi*h*cos(theta))``, where
-    *h* is the dipole height above the ground plane in wavelengths and
-    *theta* is measured from the feed axis (boresight).
+    Computes ``E(theta) = cos(theta) * sin(2*pi*h*cos(theta)) / sin(2*pi*h)``,
+    where *h* is the dipole height above the ground plane in wavelengths and
+    *theta* is measured from the feed axis (boresight).  The ground-plane array
+    factor is measured against its on-axis value.
 
     Parameters
     ----------
     theta_illumination : np.ndarray
         Illumination angle in radians measured from the feed axis.
     height_wavelengths : float, optional
-        Dipole height above the ground plane in wavelengths (default 0.25).
+        Dipole height above the ground plane in wavelengths (default 0.25),
+        in ``(0, 0.5)``.
 
     Returns
     -------
     np.ndarray
         Voltage pattern values, same shape as ``theta_illumination``.
+
+    Raises
+    ------
+    ValueError
+        If *height_wavelengths* is not in ``(0, 0.5)``: at half a wavelength
+        the pattern has a null on axis.
+    """
+    if not 0.0 < height_wavelengths < 0.5:
+        raise ValueError(
+            "height_wavelengths must lie in (0, 0.5); at half a wavelength the "
+            "pattern has a null on axis"
+        )
+    theta_illumination = np.asarray(theta_illumination, dtype=np.float64)
+    phase = 2.0 * np.pi * height_wavelengths
+    return (
+        np.cos(theta_illumination)
+        * np.sin(phase * np.cos(theta_illumination))
+        / np.sin(phase)
+    )
+
+
+def paraboloid_space_attenuation(theta_illumination: np.ndarray) -> np.ndarray:
+    """Paraboloid space attenuation ``(1 + cos(theta)) / 2``.
+
+    A ray leaving the focus at *theta* travels ``2F / (1 + cos(theta))`` to the
+    paraboloid, so the spherical-wave spreading scales the dish field by
+    ``(1 + cos(theta))/2`` relative to the axis (Balanis ch. 15; Ulich 1976).
+    For a Cassegrain pair *theta* is the angle at the second focus and the
+    paraboloid is the equivalent one of focal length ``M F``.
+
+    Parameters
+    ----------
+    theta_illumination : np.ndarray
+        Illumination angle in radians measured from the axis at the focus.
+
+    Returns
+    -------
+    np.ndarray
+        Voltage factor, same shape as ``theta_illumination``.
     """
     theta_illumination = np.asarray(theta_illumination, dtype=np.float64)
-    return np.cos(theta_illumination) * np.sin(
-        2.0 * np.pi * height_wavelengths * np.cos(theta_illumination)
-    )
+    return (1.0 + np.cos(theta_illumination)) / 2.0
 
 
 # ---------------------------------------------------------------------------
@@ -245,6 +292,7 @@ __all__ = [
     "corrugated_horn_illumination",
     "open_waveguide_illumination",
     "dipole_ground_plane_illumination",
+    "paraboloid_space_attenuation",
     "prime_focus_angle",
     "cassegrain_angle",
     "compute_edge_angle",

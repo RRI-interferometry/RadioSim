@@ -60,6 +60,7 @@ ANALYTIC_EXPORTS = [
     "corrugated_horn_illumination",
     "open_waveguide_illumination",
     "dipole_ground_plane_illumination",
+    "paraboloid_space_attenuation",
     "prime_focus_angle",
     "cassegrain_angle",
     "compute_edge_angle",

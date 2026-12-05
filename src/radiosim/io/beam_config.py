@@ -148,10 +148,25 @@ FeedDerivedTaperConfig = Annotated[
 ]
 
 
+#: The reading of an illumination formula; required, no default (owner
+#: decision D17).  ``feed``: the formula is the radiation pattern of the element
+#: at the focus, and the dish field adds the paraboloid space attenuation
+#: ``(1 + cos psi)/2``.  ``aperture``: the formula already is the field on the
+#: dish, as a function of the focal angle ``psi``, and nothing is added.
+IlluminationPatternConfig = Literal["feed", "aperture"]
+
+#: A dipole half a wavelength or more above its ground plane has a null on axis.
+_DipoleHeightWavelengths = Annotated[
+    float,
+    Field(strict=True, gt=0.0, lt=0.5, allow_inf_nan=False),
+]
+
+
 class CorrugatedHornIlluminationConfig(_BeamInputModel):
     """Corrugated-horn illumination parameters."""
 
     kind: Literal["corrugated_horn"] = "corrugated_horn"
+    pattern: IlluminationPatternConfig
     focal_ratio: _StrictPositiveFiniteFloat = 0.4
     q: _StrictPositiveFiniteFloat = 1.15
 
@@ -160,16 +175,22 @@ class OpenWaveguideIlluminationConfig(_BeamInputModel):
     """Open-waveguide illumination parameters."""
 
     kind: Literal["open_waveguide"] = "open_waveguide"
+    pattern: IlluminationPatternConfig
     focal_ratio: _StrictPositiveFiniteFloat = 0.4
     b_over_lambda: _StrictPositiveFiniteFloat = 0.7
 
 
 class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
-    """Dipole-over-ground-plane illumination parameters."""
+    """Dipole-over-ground-plane illumination parameters.
+
+    ``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the
+    pattern has a null on axis, so it has no on-axis normalization.
+    """
 
     kind: Literal["dipole_ground_plane"] = "dipole_ground_plane"
+    pattern: IlluminationPatternConfig
     focal_ratio: _StrictPositiveFiniteFloat = 0.4
-    height_wavelengths: _StrictPositiveFiniteFloat = 0.25
+    height_wavelengths: _DipoleHeightWavelengths = 0.25
 
 
 IlluminationConfig = Annotated[
@@ -187,13 +208,21 @@ class PrimeFocusReflectorConfig(_BeamInputModel):
 
 
 class CassegrainReflectorConfig(_BeamInputModel):
-    """Cassegrain reflector parameters."""
+    """Cassegrain reflector parameters.
+
+    ``magnification`` maps the pair to its equivalent paraboloid of focal
+    length ``magnification * F``.  ``secondary_diameter_m`` is the diameter of
+    the second mirror; it is required, and its central shadow turns the lit
+    primary into a ring.  It must be smaller than every assigned antenna's
+    diameter, which beam-assignment resolution checks.
+    """
 
     kind: Literal["cassegrain"] = "cassegrain"
     magnification: Annotated[
         float,
         Field(strict=True, gt=1.0, allow_inf_nan=False),
     ]
+    secondary_diameter_m: _StrictPositiveFiniteFloat
 
 
 ReflectorConfig = Annotated[
@@ -225,8 +254,43 @@ class EllipticalApertureBeamModelConfig(_BeamInputModel):
     east_diameter_m: _StrictPositiveFiniteFloat
 
 
+def _require_effective_edge_angle_below_90_deg(
+    illumination: CorrugatedHornIlluminationConfig
+    | OpenWaveguideIlluminationConfig
+    | DipoleGroundPlaneIlluminationConfig,
+    reflector: PrimeFocusReflectorConfig | CassegrainReflectorConfig,
+) -> None:
+    """Reject an effective edge angle at or beyond 90 degrees.
+
+    The edge angle is ``psi_e = 2 atan(1 / (4 M f/D))`` with ``M = 1`` for
+    prime focus and the Cassegrain magnification otherwise, so the bound is on
+    the effective focal ratio ``M f/D > 1/4``, not on the authored primary
+    ``f/D``: a deep Cassegrain primary with a shallow equivalent paraboloid is
+    accepted.
+    """
+    magnification = (
+        reflector.magnification
+        if isinstance(reflector, CassegrainReflectorConfig)
+        else 1.0
+    )
+    if not 4.0 * magnification * illumination.focal_ratio > 1.0:
+        raise ValueError(
+            "the reflector edge must lie below 90 degrees from the axis as seen "
+            "from the focus: the effective focal ratio "
+            "(Cassegrain magnification times focal_ratio, or focal_ratio for "
+            f"prime focus) is {magnification * illumination.focal_ratio!r}, and "
+            "it must exceed 0.25"
+        )
+
+
 class AnalyticalIlluminationBeamModelConfig(_BeamInputModel):
-    """Analytically derived circular-aperture illumination."""
+    """Analytically derived circular-aperture illumination.
+
+    An approximation: it takes one number from the illumination formula (the
+    dish field at the rim) and assumes ``taper_profile`` in between.  The
+    loaded handler reports the gap to the true dish field; see
+    ``numerical_illumination`` for the model faithful to the formula.
+    """
 
     kind: Literal["analytical_illumination"] = "analytical_illumination"
     illumination: IlluminationConfig
@@ -235,6 +299,11 @@ class AnalyticalIlluminationBeamModelConfig(_BeamInputModel):
     )
     reflector: ReflectorConfig = Field(default_factory=PrimeFocusReflectorConfig)
 
+    @model_validator(mode="after")
+    def _edge_angle_below_90_deg(self) -> AnalyticalIlluminationBeamModelConfig:
+        _require_effective_edge_angle_below_90_deg(self.illumination, self.reflector)
+        return self
+
 
 class NumericalIlluminationBeamModelConfig(_BeamInputModel):
     """Numerically integrated circular-aperture illumination."""
@@ -242,6 +311,11 @@ class NumericalIlluminationBeamModelConfig(_BeamInputModel):
     kind: Literal["numerical_illumination"] = "numerical_illumination"
     illumination: IlluminationConfig
     reflector: ReflectorConfig = Field(default_factory=PrimeFocusReflectorConfig)
+
+    @model_validator(mode="after")
+    def _edge_angle_below_90_deg(self) -> NumericalIlluminationBeamModelConfig:
+        _require_effective_edge_angle_below_90_deg(self.illumination, self.reflector)
+        return self
 
 
 class ShortDipoleBeamModelConfig(_BeamInputModel):
@@ -679,6 +753,7 @@ __all__ = [
     "FeedDerivedTaperConfig",
     "GaussianTaperConfig",
     "IlluminationConfig",
+    "IlluminationPatternConfig",
     "MixedBeamAssignmentConfig",
     "MixedBeamChoiceConfig",
     "MixedBeamsConfig",

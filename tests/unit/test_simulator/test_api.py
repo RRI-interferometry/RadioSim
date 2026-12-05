@@ -497,11 +497,11 @@ def test_fits_runtime_activates_from_every_document_entry_point(
         },
         {
             "kind": "analytical_illumination",
-            "illumination": {"kind": "corrugated_horn"},
+            "illumination": {"kind": "corrugated_horn", "pattern": "feed"},
         },
         {
             "kind": "numerical_illumination",
-            "illumination": {"kind": "open_waveguide"},
+            "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
         },
     ],
 )

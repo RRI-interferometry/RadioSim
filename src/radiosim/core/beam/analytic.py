@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 import numpy as np
@@ -19,10 +19,13 @@ from radiosim.core.beam.errors import (
     BeamAngularDomainError,
     BeamFrequencyDomainError,
     BeamSamplingDerivationError,
+    InvalidBeamGeometryError,
     NonFiniteBeamResponseError,
     UnsupportedBeamPrecisionError,
 )
 from radiosim.core.beam.models import (
+    ANALYTICAL_ILLUMINATION_GAP_METHOD,
+    AnalyticalIlluminationGap,
     LoadedBeamHandlerState,
     ResolvedAnalyticalIlluminationBeamModel,
     ResolvedAnalyticBeamDefinition,
@@ -47,6 +50,7 @@ from radiosim.core.beam.models import (
     _aperture_physics_payload,  # pyright: ignore[reportPrivateUsage]
     _canonical_digest,  # pyright: ignore[reportPrivateUsage]
     _effective_assignment_dimensions,  # pyright: ignore[reportPrivateUsage]
+    pattern_adds_space_attenuation,
 )
 from radiosim.core.precision import (
     COMPLEX256_AVAILABLE,
@@ -61,6 +65,17 @@ _ANALYTIC_CONTRACT = "tier3-scalar-v1"
 #: circular apertures and illumination-derived tapers), so the identity of every
 #: uniform, rectangular, elliptical and numerical handler is unchanged.
 _TAPER_TRANSFORM = "radiosim.circular_taper_exact_hankel.v1"
+
+#: The dish-field convention of both illumination models: the formula is
+#: normalized to its on-axis value, and the radiated reading adds the paraboloid
+#: space attenuation ``(1 + cos psi)/2`` (owner decision D17).  It joins the
+#: scientific fingerprint of exactly the illumination handlers.
+_ILLUMINATION_FIELD = "radiosim.illumination_dish_field.v1"
+
+#: The Cassegrain second-mirror shadow: the lit primary is the ring
+#: ``[epsilon R, R]``, normalized by the unblocked aperture integral.  It joins
+#: the scientific fingerprint of exactly the Cassegrain handlers.
+_SECONDARY_SHADOW = "radiosim.cassegrain_secondary_shadow.v1"
 
 #: The short dipole's response contract: the crossed-dipole field components of
 #: ``pyuvdata.analytic_beam.ShortDipoleBeam`` in the UVBeam ``az_za`` basis,
@@ -573,13 +588,16 @@ def _dipole_ground_plane(
     *,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
+    """Dipole over a ground plane, normalized to its on-axis value.
+
+    ``cos(theta) sin(2 pi h cos(theta)) / sin(2 pi h)``: the ground-plane array
+    factor is measured against its boresight value, as WODEN does
+    (``primary_beam_cpu.c``), so ``h = 1/4`` is unchanged and every other
+    height in ``(0, 1/2)`` is 1 on axis.
+    """
     theta = np.asarray(theta_illumination, dtype=real_dtype)
-    return np.cos(theta) * np.sin(
-        real_dtype.type(2.0)
-        * _pi(real_dtype)
-        * real_dtype.type(height_wavelengths)
-        * np.cos(theta)
-    )
+    phase = real_dtype.type(2.0) * _pi(real_dtype) * real_dtype.type(height_wavelengths)
+    return np.cos(theta) * np.sin(phase * np.cos(theta)) / np.sin(phase)
 
 
 @dataclass(frozen=True, slots=True)
@@ -587,6 +605,9 @@ class _AnalyticScience:
     diameter_max_m: float
     derived_edge_taper_db: float | None
     n_radial: int | None
+    #: ``secondary_diameter_m / D`` of a Cassegrain pair, ``None`` for prime focus.
+    blockage_ratio: float | None = None
+    illumination_gap: AnalyticalIlluminationGap | None = None
 
 
 def _result_dtype(precision: PrecisionConfig) -> np.dtype[Any]:
@@ -652,6 +673,7 @@ def _illumination_response(
     *,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
+    """Return the illumination formula ``P(psi)``, normalized to ``P(0) = 1``."""
     if type(illumination) is ResolvedCorrugatedHornIllumination:
         return _corrugated_horn(
             theta_illumination,
@@ -672,6 +694,58 @@ def _illumination_response(
             real_dtype=real_dtype,
         )
     raise TypeError("analytic definition contains an unsupported illumination")
+
+
+def _space_attenuation(
+    theta_illumination: np.ndarray,
+    *,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Return the paraboloid space attenuation ``(1 + cos psi) / 2``.
+
+    A ray leaving the focus at ``psi`` travels ``r = 2F / (1 + cos psi)`` to a
+    paraboloid of focal length ``F``, so the spherical-wave ``1/r`` spreading
+    gives the dish field ``P(psi) (1 + cos psi)/2`` relative to the axis
+    (Balanis ch. 15; Ulich 1976).  For a Cassegrain pair ``psi`` is the angle
+    at the second focus and ``F`` the equivalent focal length ``M F``.
+    """
+    theta = np.asarray(theta_illumination, dtype=real_dtype)
+    return (real_dtype.type(1.0) + np.cos(theta)) / real_dtype.type(2.0)
+
+
+def _dish_field(
+    illumination: (
+        ResolvedCorrugatedHornIllumination
+        | ResolvedOpenWaveguideIllumination
+        | ResolvedDipoleGroundPlaneIllumination
+    ),
+    theta_illumination: np.ndarray,
+    *,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Return the field on the dish ``A(psi) / A(0)`` for one illumination.
+
+    The radiated reading takes the formula as the pattern radiated from the focus
+    and multiplies in the space attenuation; ``pattern: aperture`` reads it as
+    the dish field itself.  Both are 1 on axis.
+    """
+    response = _illumination_response(
+        illumination, theta_illumination, real_dtype=real_dtype
+    )
+    if pattern_adds_space_attenuation(illumination.pattern):
+        return response * _space_attenuation(theta_illumination, real_dtype=real_dtype)
+    return response
+
+
+def _effective_focal_ratio(
+    model: (
+        ResolvedAnalyticalIlluminationBeamModel | ResolvedNumericalIlluminationBeamModel
+    ),
+) -> float:
+    """Return ``M f/D`` (``M = 1`` for prime focus), the equivalent paraboloid's."""
+    if type(model.reflector) is ResolvedCassegrainReflector:
+        return model.reflector.magnification * model.illumination.focal_ratio
+    return model.illumination.focal_ratio
 
 
 def _illumination_edge_angles(
@@ -700,10 +774,41 @@ def _illumination_edge_angles(
     )
 
 
+def _blockage_ratio(
+    model: (
+        ResolvedAnalyticalIlluminationBeamModel | ResolvedNumericalIlluminationBeamModel
+    ),
+    diameter_m: float,
+) -> float | None:
+    """Return ``secondary_diameter_m / D`` for a Cassegrain pair, else ``None``.
+
+    Beam-assignment resolution already rejects a second mirror at least as wide
+    as the antenna; reaching one here is an internal inconsistency.
+    """
+    if type(model.reflector) is not ResolvedCassegrainReflector:
+        return None
+    ratio = model.reflector.secondary_diameter_m / diameter_m
+    if not 0.0 < ratio < 1.0:
+        raise InvalidBeamGeometryError(
+            "beams.model.reflector.secondary_diameter_m="
+            f"{model.reflector.secondary_diameter_m} is not smaller than the "
+            f"antenna diameter {diameter_m} m; the second mirror would shadow "
+            "the whole dish."
+        )
+    return ratio
+
+
 def _derived_edge_taper_db(
     model: ResolvedAnalyticalIlluminationBeamModel,
     diameter_m: float,
 ) -> float:
+    """Return ``T = -20 log10(A(psi_e)/A(0))`` of the dish field at the rim.
+
+    The analytical model needs a rim dimmer than the centre (``T > 0``): its
+    standard profiles fall monotonically from the centre, so a rim at least as
+    bright cannot be represented and is rejected, naming the numerical model,
+    which integrates the dish field itself.
+    """
     real_dtype = np.dtype(np.float64)
     edge_angle = _illumination_edge_angles(
         model,
@@ -712,18 +817,25 @@ def _derived_edge_taper_db(
         real_dtype=real_dtype,
     )
     edge_response = float(
-        np.abs(
-            _illumination_response(
-                model.illumination,
-                edge_angle,
-                real_dtype=real_dtype,
-            )[0]
-        )
+        _dish_field(
+            model.illumination,
+            edge_angle,
+            real_dtype=real_dtype,
+        )[0]
     )
     if not math.isfinite(edge_response) or edge_response <= 0.0:
         raise BeamSamplingDerivationError(
             "Analytic illumination has no finite positive voltage at the "
             "reflector edge, so an edge taper cannot be derived."
+        )
+    if edge_response >= 1.0:
+        raise BeamSamplingDerivationError(
+            "analytical_illumination needs a dish rim dimmer than the centre, but "
+            f"this {model.illumination.kind} illumination (pattern: "
+            f"{model.illumination.pattern}) gives a rim field of {edge_response!r} "
+            "times the on-axis field; its standard taper profiles cannot represent "
+            "that. Use kind: numerical_illumination, which integrates the dish "
+            "field itself."
         )
     result = float(-20.0 * np.log10(edge_response))
     if not math.isfinite(result):
@@ -755,18 +867,157 @@ def _science(
             None,
         )
     if type(model) is ResolvedAnalyticalIlluminationBeamModel:
+        edge_taper_db = _derived_edge_taper_db(model, antenna_diameter_m)
+        blockage_ratio = _blockage_ratio(model, antenna_diameter_m)
         return _AnalyticScience(
             antenna_diameter_m,
-            _derived_edge_taper_db(model, antenna_diameter_m),
+            edge_taper_db,
             None,
+            blockage_ratio,
+            _analytical_illumination_gap(model, edge_taper_db, blockage_ratio),
         )
     if type(model) is ResolvedNumericalIlluminationBeamModel:
         return _AnalyticScience(
             antenna_diameter_m,
             None,
             model.n_radial,
+            _blockage_ratio(model, antenna_diameter_m),
         )
     raise TypeError("analytic definition contains an unsupported beam model")
+
+
+# --- the analytical model's gap to the true dish field ------------------------
+#
+# The analytical model keeps one number from the illumination formula, the dish
+# field at the rim, and assumes a standard profile in between.  For the same
+# inputs it reports how far that is from the formula's own dish field, in the
+# field and in the half-power width of the resulting beam.
+
+_GAP_FIELD_GRID = 4097
+_GAP_QUADRATURE_NODES = 256
+_GAP_SCAN_STEP_U = 1.0 / 512.0
+_GAP_SCAN_LIMIT_U = 8.0
+
+
+def _assumed_profile(
+    profile_kind: str,
+    edge_taper_db: float,
+    radius: np.ndarray,
+) -> np.ndarray:
+    """Return the assumed profile ``f(r)``, ``f(0) = 1``, ``f(1) = 10^(-T/20)``."""
+    if profile_kind == "gaussian":
+        alpha = edge_taper_db * math.log(10.0) / 20.0
+        return np.exp(-alpha * radius * radius)
+    pedestal = 10.0 ** (-edge_taper_db / 20.0)
+    power = 1 if profile_kind == "parabolic" else 2
+    return pedestal + (1.0 - pedestal) * (1.0 - radius * radius) ** power
+
+
+def _derived_profile_kind(model: ResolvedAnalyticalIlluminationBeamModel) -> str:
+    taper = model.taper_profile
+    if type(taper) is ResolvedDerivedGaussianTaper:
+        return "gaussian"
+    if type(taper) is ResolvedDerivedParabolicTaper:
+        return "parabolic"
+    if type(taper) is ResolvedDerivedParabolicSquaredTaper:
+        return "parabolic_squared"
+    raise TypeError("analytic definition contains an unsupported taper")
+
+
+def _half_power_width(voltage: Any) -> float:
+    """Return ``2 u_h`` where ``|E(u_h)|^2 = |E(0)|^2 / 2`` first holds.
+
+    A scan brackets the first crossing and bisection narrows it until the
+    bracket stops shrinking in binary64.
+    """
+    boresight_power = float(voltage(np.zeros(1))[0]) ** 2
+
+    def excess(u: float) -> float:
+        return float(voltage(np.array([u]))[0]) ** 2 - 0.5 * boresight_power
+
+    grid = np.arange(0.0, _GAP_SCAN_LIMIT_U, _GAP_SCAN_STEP_U)
+    values = voltage(grid) ** 2 - 0.5 * boresight_power
+    below = np.flatnonzero(values < 0.0)
+    if below.size == 0 or below[0] == 0:
+        raise BeamSamplingDerivationError(
+            "The analytical illumination gap found no half-power point."
+        )
+    upper = int(below[0])
+    low = float(grid[upper - 1])
+    high = float(grid[upper])
+    while True:
+        middle = 0.5 * (low + high)
+        if middle <= low or middle >= high:
+            break
+        if excess(middle) > 0.0:
+            low = middle
+        else:
+            high = middle
+    return low + high
+
+
+def _analytical_illumination_gap(
+    model: ResolvedAnalyticalIlluminationBeamModel,
+    edge_taper_db: float,
+    blockage_ratio: float | None,
+) -> AnalyticalIlluminationGap:
+    """Return the analytical model's gap to the formula's own dish field.
+
+    Evaluated in binary64.  The field difference is the maximum over a uniform
+    grid of 4097 lit radii; the true beam is the Hankel transform of the dish
+    field by 256-node Gauss-Legendre quadrature over the lit ring, normalized,
+    like the assumed beam, by the unblocked aperture integral.
+    """
+    real_dtype = np.dtype(np.float64)
+    profile_kind = _derived_profile_kind(model)
+    inner = 0.0 if blockage_ratio is None else blockage_ratio
+    effective_focal_ratio = _effective_focal_ratio(model)
+
+    def true_field(radius: np.ndarray) -> np.ndarray:
+        angle = 2.0 * np.arctan(radius / (4.0 * effective_focal_ratio))
+        return _dish_field(model.illumination, angle, real_dtype=real_dtype)
+
+    radius = np.linspace(inner, 1.0, _GAP_FIELD_GRID)
+    max_difference = float(
+        np.max(
+            np.abs(
+                true_field(radius)
+                - _assumed_profile(profile_kind, edge_taper_db, radius)
+            )
+        )
+    )
+
+    nodes, weights = np.polynomial.legendre.leggauss(_GAP_QUADRATURE_NODES)
+    ring_r = inner + (1.0 - inner) * (nodes + 1.0) / 2.0
+    ring_w = weights * (1.0 - inner) / 2.0 * true_field(ring_r) * ring_r
+    disk_r = (nodes + 1.0) / 2.0
+    normalization = float(np.sum(weights / 2.0 * true_field(disk_r) * disk_r))
+
+    def true_voltage(u: np.ndarray) -> np.ndarray:
+        argument = np.pi * np.asarray(u, dtype=np.float64)[:, None] * ring_r[None, :]
+        return np.asarray(
+            _bessel_j_integer(0, argument, real_dtype=real_dtype)
+            @ ring_w
+            / normalization,
+            dtype=np.float64,
+        )
+
+    transform = _taper_transform_for(
+        profile_kind, edge_taper_db, blockage_ratio, real_dtype=real_dtype
+    )
+
+    def assumed_voltage(u: np.ndarray) -> np.ndarray:
+        return _evaluate_taper(transform, u, real_dtype=real_dtype)
+
+    assumed = _half_power_width(assumed_voltage)
+    true = _half_power_width(true_voltage)
+    return AnalyticalIlluminationGap(
+        method=ANALYTICAL_ILLUMINATION_GAP_METHOD,
+        max_dish_field_difference=max_difference,
+        half_power_width_assumed=assumed,
+        half_power_width_true=true,
+        half_power_width_relative_difference=assumed / true - 1.0,
+    )
 
 
 def _aperture_payload(
@@ -828,6 +1079,14 @@ def _scientific_fingerprint(
     }
     if _uses_taper_transform(definition):
         payload["taper_transform"] = _TAPER_TRANSFORM
+    model = definition.model
+    if type(model) in (
+        ResolvedAnalyticalIlluminationBeamModel,
+        ResolvedNumericalIlluminationBeamModel,
+    ):
+        payload["illumination_field"] = _ILLUMINATION_FIELD
+        if science.blockage_ratio is not None:
+            payload["secondary_shadow"] = _SECONDARY_SHADOW
     aperture = _aperture_payload(aperture_physics)
     if aperture is not None:
         payload["aperture_physics"] = aperture
@@ -849,11 +1108,123 @@ class _TaperTransform:
     ``edge_taper_db`` is the realized edge illumination (``None`` for the fixed
     cosine profile) and ``weights`` the exact lambda-function expansion of its
     far field, ``E(u) = sum_j weights[j-1] Lambda_j(pi u)``.
+
+    A Cassegrain second mirror shadows the central disk of radius
+    ``epsilon = blockage_ratio``.  The profile restricted to that disk,
+    ``g(s) = f(epsilon s)``, is again exactly expandable, so the lit ring
+    radiates exactly
+
+        E(u) = sum_j w_j Lambda_j(pi u)
+               - inner_scale sum_j w'_j Lambda_j(pi epsilon u),
+
+    with ``inner_scale = epsilon^2 N_inner / N`` and ``N``, ``N_inner`` the
+    unnormalized integrals ``int_0^1 f rho drho``, ``int_0^1 g s ds``.  The
+    normalization is the unblocked aperture, as for ``aperture_physics``
+    blockage, so the boresight response is ``1 - inner_scale``.
     """
 
     kind: str
     edge_taper_db: float | None
     weights: np.ndarray
+    blockage_ratio: float | None = None
+    inner_weights: np.ndarray | None = None
+    inner_scale: float | None = None
+
+
+def _profile_expansion(
+    profile_kind: str,
+    edge_taper_db: float,
+    scale: float,
+    *,
+    real_dtype: np.dtype[Any],
+) -> tuple[np.ndarray, Any]:
+    """Return ``(w, N)`` for ``g(s) = f(scale s)`` on the unit disk.
+
+    ``w`` are the normalized lambda weights of ``g`` and ``N = int_0^1 g s ds``
+    its unnormalized integral.  For the Gaussian, ``g`` is the Gaussian of
+    edge taper ``T scale^2`` and ``N = (1 - e^-a) / (2 a)``.  For the pedestal
+    ``C + (1 - C)(1 - rho^2)^n``, ``1 - scale^2 s^2 = (1 - scale^2) +
+    scale^2 (1 - s^2)`` expands it in powers ``(1 - s^2)^k`` with coefficients
+
+        c_0 = C + (1 - C)(1 - scale^2)^n,
+        c_k = (1 - C) binom(n, k) (1 - scale^2)^(n - k) scale^(2k),
+
+    all non-negative, each contributing ``c_k / (2 (k + 1))`` to
+    ``Lambda_{k+1}``.
+    """
+    real_dtype = _series_dtype(real_dtype)
+    one = real_dtype.type(1.0)
+    scale_squared = real_dtype.type(scale) * real_dtype.type(scale)
+    if profile_kind == "gaussian":
+        weights = _gaussian_lambda_weights(
+            float(real_dtype.type(edge_taper_db) * scale_squared),
+            real_dtype=real_dtype,
+        )
+        alpha = (
+            real_dtype.type(edge_taper_db)
+            * scale_squared
+            * np.log(real_dtype.type(10.0))
+            / real_dtype.type(20.0)
+        )
+        if alpha == real_dtype.type(0.0):
+            return weights, real_dtype.type(0.5)
+        return weights, -np.expm1(-alpha) / (real_dtype.type(2.0) * alpha)
+    power = 1 if profile_kind == "parabolic" else 2
+    pedestal = _edge_voltage_ratio(edge_taper_db, real_dtype)
+    outer = one - scale_squared
+    raw = np.zeros(power + 1, dtype=real_dtype)
+    raw[0] = (pedestal + (one - pedestal) * outer**power) / real_dtype.type(2.0)
+    for order in range(1, power + 1):
+        raw[order] = (
+            (one - pedestal)
+            * real_dtype.type(math.comb(power, order))
+            * outer ** (power - order)
+            * scale_squared**order
+            / real_dtype.type(2 * (order + 1))
+        )
+    normalization = raw.sum(dtype=real_dtype)
+    return raw / normalization, normalization
+
+
+def _taper_transform_for(
+    profile_kind: str,
+    edge_taper_db: float,
+    blockage_ratio: float | None,
+    *,
+    real_dtype: np.dtype[Any],
+) -> _TaperTransform:
+    """Return the exact transform of one Gaussian or pedestal pupil, maybe a ring."""
+    if profile_kind == "gaussian":
+        weights = _gaussian_lambda_weights(edge_taper_db, real_dtype=real_dtype)
+    else:
+        weights = _pedestal_lambda_weights(
+            edge_taper_db,
+            power=1 if profile_kind == "parabolic" else 2,
+            real_dtype=real_dtype,
+        )
+    if blockage_ratio is None:
+        return _TaperTransform(profile_kind, edge_taper_db, weights)
+    _full_weights, full_integral = _profile_expansion(
+        profile_kind, edge_taper_db, 1.0, real_dtype=real_dtype
+    )
+    inner_weights, inner_integral = _profile_expansion(
+        profile_kind, edge_taper_db, blockage_ratio, real_dtype=real_dtype
+    )
+    series = _series_dtype(real_dtype)
+    inner_scale = (
+        series.type(blockage_ratio)
+        * series.type(blockage_ratio)
+        * inner_integral
+        / full_integral
+    )
+    return _TaperTransform(
+        profile_kind,
+        edge_taper_db,
+        weights,
+        blockage_ratio,
+        inner_weights,
+        float(inner_scale) if series == np.dtype(np.float64) else inner_scale,
+    )
 
 
 def _resolve_taper_transform(
@@ -887,30 +1258,25 @@ def _resolve_taper_transform(
             taper,
         ).edge_taper_db
     elif type(model) is ResolvedAnalyticalIlluminationBeamModel:
-        taper = model.taper_profile
-        edge_taper_db = cast(float, science.derived_edge_taper_db)
+        return _taper_transform_for(
+            _derived_profile_kind(model),
+            cast(float, science.derived_edge_taper_db),
+            science.blockage_ratio,
+            real_dtype=real_dtype,
+        )
     else:
         return None
-    if type(taper) in (ResolvedGaussianTaper, ResolvedDerivedGaussianTaper):
-        return _TaperTransform(
-            "gaussian",
-            edge_taper_db,
-            _gaussian_lambda_weights(edge_taper_db, real_dtype=real_dtype),
+    if type(taper) is ResolvedGaussianTaper:
+        return _taper_transform_for(
+            "gaussian", edge_taper_db, None, real_dtype=real_dtype
         )
-    if type(taper) in (ResolvedParabolicTaper, ResolvedDerivedParabolicTaper):
-        return _TaperTransform(
-            "parabolic",
-            edge_taper_db,
-            _pedestal_lambda_weights(edge_taper_db, power=1, real_dtype=real_dtype),
+    if type(taper) is ResolvedParabolicTaper:
+        return _taper_transform_for(
+            "parabolic", edge_taper_db, None, real_dtype=real_dtype
         )
-    if type(taper) in (
-        ResolvedParabolicSquaredTaper,
-        ResolvedDerivedParabolicSquaredTaper,
-    ):
-        return _TaperTransform(
-            "parabolic_squared",
-            edge_taper_db,
-            _pedestal_lambda_weights(edge_taper_db, power=2, real_dtype=real_dtype),
+    if type(taper) is ResolvedParabolicSquaredTaper:
+        return _taper_transform_for(
+            "parabolic_squared", edge_taper_db, None, real_dtype=real_dtype
         )
     raise TypeError("analytic definition contains an unsupported taper")
 
@@ -921,8 +1287,22 @@ def _evaluate_taper(
     *,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
-    """Evaluate one resolved tapered pupil's far-field voltage."""
-    return _lambda_series_voltage(u_beam, transform.weights, real_dtype=real_dtype)
+    """Evaluate one resolved tapered pupil's far-field voltage.
+
+    A ring subtracts its shadowed disk in at least binary64 and rounds once.
+    """
+    if transform.inner_weights is None:
+        return _lambda_series_voltage(u_beam, transform.weights, real_dtype=real_dtype)
+    work = _series_dtype(real_dtype)
+    u = np.asarray(u_beam, dtype=work)
+    full = _lambda_series_voltage(u, transform.weights, real_dtype=work)
+    shadow = _lambda_series_voltage(
+        work.type(cast(float, transform.blockage_ratio)) * u,
+        transform.inner_weights,
+        real_dtype=work,
+    )
+    ring = full - work.type(cast(float, transform.inner_scale)) * shadow
+    return np.asarray(ring, dtype=real_dtype)
 
 
 def _numerical_voltage(
@@ -931,8 +1311,16 @@ def _numerical_voltage(
     diameter_m: float,
     frequency_hz: float,
     *,
+    blockage_ratio: float | None = None,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
+    """Return the trapezoidal Hankel transform of the dish field.
+
+    The normalization is the unblocked aperture integral on ``n_radial`` nodes
+    over ``[0, R]``.  A Cassegrain second mirror shadows ``[0, epsilon R]``, and
+    the transform then integrates ``n_radial`` nodes over the lit ring
+    ``[epsilon R, R]``, so the boresight response carries the blockage loss.
+    """
     diameter = real_dtype.type(diameter_m)
     radius_m = diameter / real_dtype.type(2.0)
     rho_m = np.linspace(
@@ -941,16 +1329,20 @@ def _numerical_voltage(
         model.n_radial,
         dtype=real_dtype,
     )
-    illumination = _illumination_response(
-        model.illumination,
-        _illumination_edge_angles(
-            model,
-            rho_m,
-            diameter_m,
+
+    def field(radii: np.ndarray) -> np.ndarray:
+        return _dish_field(
+            model.illumination,
+            _illumination_edge_angles(
+                model,
+                radii,
+                diameter_m,
+                real_dtype=real_dtype,
+            ),
             real_dtype=real_dtype,
-        ),
-        real_dtype=real_dtype,
-    )
+        )
+
+    illumination = field(rho_m)
     normalization = np.asarray(
         np.trapezoid(illumination * rho_m, rho_m),
         dtype=real_dtype,
@@ -962,6 +1354,14 @@ def _numerical_voltage(
         raise BeamSamplingDerivationError(
             "Numerical illumination has a zero or non-finite Hankel normalization."
         )
+    if blockage_ratio is not None:
+        rho_m = np.linspace(
+            real_dtype.type(blockage_ratio) * radius_m,
+            radius_m,
+            model.n_radial,
+            dtype=real_dtype,
+        )
+        illumination = field(rho_m)
     u_beam = (
         diameter
         * np.sin(theta_rad)
@@ -1164,12 +1564,18 @@ class _AnalyticScalarEvaluator:
                     theta,
                     self._antenna_diameter_m,
                     frequency_hz,
+                    blockage_ratio=self._science.blockage_ratio,
                     real_dtype=self._real_dtype,
                 )
             else:
                 raise TypeError("analytic definition contains an unsupported model")
             evaluated = np.asarray(evaluated, dtype=self._real_dtype)
-            evaluated[theta == self._real_dtype.type(0.0)] = self._real_dtype.type(1.0)
+            if self._science.blockage_ratio is None:
+                # A shadowed centre's boresight is the ring's own exact value,
+                # 1 - inner_scale, not 1.
+                evaluated[theta == self._real_dtype.type(0.0)] = self._real_dtype.type(
+                    1.0
+                )
             voltage[visible] = evaluated
 
         if not np.all(np.isfinite(voltage)):
@@ -1419,12 +1825,32 @@ def _diagnostic_aperture_specification(  # pyright: ignore[reportUnusedFunction]
     """
     science = _science(definition, antenna_diameter_m)
     profile_kind, edge_taper_db = _stage1_profile(definition, science)
-    return build_aperture_specification(
-        aperture_physics,
-        diameter_m=antenna_diameter_m,
-        profile_kind=cast(Any, profile_kind),
-        edge_taper_db=edge_taper_db,
+    return _with_secondary_shadow(
+        build_aperture_specification(
+            aperture_physics,
+            diameter_m=antenna_diameter_m,
+            profile_kind=cast(Any, profile_kind),
+            edge_taper_db=edge_taper_db,
+        ),
+        science,
     )
+
+
+def _with_secondary_shadow(
+    specification: ApertureSpecification,
+    science: _AnalyticScience,
+) -> ApertureSpecification:
+    """Add a Cassegrain second mirror's shadow to one aperture specification.
+
+    The shadow is a central disk, so with an authored
+    ``aperture_physics.blockage.central_diameter_ratio`` the two combine by set
+    union, as every mask does: the larger disk is the central shadow, and the
+    support legs run from its edge.
+    """
+    if science.blockage_ratio is None:
+        return specification
+    authored = 0.0 if specification.epsilon is None else specification.epsilon
+    return replace(specification, epsilon=max(authored, science.blockage_ratio))
 
 
 def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
@@ -1503,11 +1929,14 @@ def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
     aperture: ApertureSpecification | None = None
     if aperture_physics is not None:
         profile_kind, edge_taper_db = _stage1_profile(definition, science)
-        aperture = build_aperture_specification(
-            aperture_physics,
-            diameter_m=antenna_diameter_m,
-            profile_kind=cast(Any, profile_kind),
-            edge_taper_db=edge_taper_db,
+        aperture = _with_secondary_shadow(
+            build_aperture_specification(
+                aperture_physics,
+                diameter_m=antenna_diameter_m,
+                profile_kind=cast(Any, profile_kind),
+                edge_taper_db=edge_taper_db,
+            ),
+            science,
         )
     handler_id = f"beam-{handler_ordinal:04d}-{scientific_fingerprint[:12]}"
     state = LoadedBeamHandlerState(
@@ -1517,6 +1946,7 @@ def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
         scientific_fingerprint=scientific_fingerprint,
         file=None,
         voltage_feature_scale_by_frequency=feature_scales,
+        illumination_gap=science.illumination_gap,
     )
     evaluator = _AnalyticScalarEvaluator(
         definition=definition,

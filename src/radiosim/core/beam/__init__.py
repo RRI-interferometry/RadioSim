@@ -34,6 +34,7 @@ from radiosim.core.beam.errors import (
 )
 from radiosim.core.beam.models import (
     ZERNIKE_MAX_RADIAL_ORDER,
+    AnalyticalIlluminationGap,
     BeamAssignmentProvenance,
     BeamFileProvenance,
     LoadedBeamHandlerState,
@@ -123,6 +124,7 @@ __all__ = [
     "BeamDisplayNormalizationError",
     "BeamAssignmentProvenance",
     "BeamFileProvenance",
+    "AnalyticalIlluminationGap",
     "LoadedBeamHandlerState",
     "LoadedBeamState",
     "BeamSystem",

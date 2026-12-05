@@ -533,6 +533,7 @@ def test_default_beam_run_attenuates_an_off_axis_source_by_the_exact_transform(
 # --- (e) the illumination-derived taper ------------------------------------------
 
 
+@pytest.mark.parametrize("pattern", ["feed", "aperture"])
 @pytest.mark.parametrize(
     ("profile", "family"),
     [
@@ -545,11 +546,15 @@ def test_derived_edge_taper_is_the_realized_edge(
     tmp_path: Path,
     profile: str,
     family: Callable[[float], Illumination],
+    pattern: str,
 ) -> None:
     """A corrugated horn ``cos^q`` at the prime-focus edge angle sets the edge.
 
-    The edge angle of a prime-focus paraboloid is ``2 atan(1 / (4 F))``; the
-    voltage edge taper is ``-20 log10(cos(theta_e)^q)``.
+    The edge angle of a prime-focus paraboloid is ``2 atan(1 / (4 F))``.  Read
+    as the dish field (``pattern: aperture``) the voltage edge taper is
+    ``-20 log10(cos(theta_e)^q)``; read as the pattern radiated from the focus
+    (``pattern: feed``) the dish field also carries the paraboloid space
+    attenuation ``(1 + cos(theta_e))/2``.
     """
     focal_ratio = 0.4
     q = 1.6
@@ -559,6 +564,7 @@ def test_derived_edge_taper_is_the_realized_edge(
             "kind": "analytical_illumination",
             "illumination": {
                 "kind": "corrugated_horn",
+                "pattern": pattern,
                 "focal_ratio": focal_ratio,
                 "q": q,
             },
@@ -571,7 +577,10 @@ def test_derived_edge_taper_is_the_realized_edge(
     )
     simulator.setup()
     edge_angle = 2.0 * math.atan(1.0 / (4.0 * focal_ratio))
-    derived_db = -20.0 * math.log10(math.cos(edge_angle) ** q)
+    edge_field = math.cos(edge_angle) ** q
+    if pattern == "feed":
+        edge_field *= (1.0 + math.cos(edge_angle)) / 2.0
+    derived_db = -20.0 * math.log10(edge_field)
     assert 9.0 < derived_db < 20.0
 
     zenith = np.radians(ZENITH_ANGLES_DEG)
