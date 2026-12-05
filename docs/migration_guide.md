@@ -807,8 +807,8 @@ to the documented scalar subset and never fall back to analytic evaluation.
 | `taper` | `beams.model.taper.kind`, or `taper_profile.kind` for analytical illumination |
 | `edge_taper_dB` | `edge_taper_db` on a Gaussian, parabolic, or parabolic-squared direct taper |
 | `feed_model` / `feed_computation` | an `analytical_illumination` or `numerical_illumination` model with typed `illumination` |
-| `feed_params` | typed `focal_ratio` plus `q`, `b_over_lambda`, or `height_wavelengths` |
-| `reflector_type` / `magnification` | a tagged `reflector`; Cassegrain alone accepts `magnification` greater than one |
+| `feed_params` | typed `focal_ratio` plus `q`, `b_over_lambda`, or `height_wavelengths`, and the required `pattern` |
+| `reflector_type` / `magnification` | a tagged `reflector`; Cassegrain alone accepts `magnification` greater than one and requires `secondary_diameter_m` |
 | `aperture_params` | explicit rectangular lengths or elliptical diameters on the selected model |
 | `use_beam_file` / `use_different_beams` | select the corresponding tagged mode directly |
 | `default_beam_id` | no replacement; author a complete assignment list |
@@ -816,6 +816,46 @@ to the documented scalar subset and never fall back to analytic evaluation.
 
 Unknown fields remain errors. Configuration resolution never reads BeamFITS
 content; canonical loading occurs during setup.
+
+### Illumination `pattern`, dipole normalization and the Cassegrain shadow
+
+`analytical_illumination` and `numerical_illumination` changed in four ways
+(owner decision D17). Every illumination beam's numbers and fingerprints
+change.
+
+- **`illumination.pattern` is required** on `corrugated_horn`,
+  `open_waveguide` and `dipole_ground_plane`, with no default. Say which kind of
+  number the formula is: `feed` (the pattern radiated from the focus; the dish
+  field adds the paraboloid space attenuation `(1 + cos psi)/2`) or `aperture`
+  (the field on the dish itself). `aperture` reproduces the old horn and
+  waveguide numbers; the old code used the formula unchanged.
+- **The dipole is normalized to its on-axis value**, in both readings:
+  `cos(psi) sin(2 pi h cos(psi)) / sin(2 pi h)`. Only `h = 0.25` keeps its old
+  numbers. `height_wavelengths` must now be below 0.5.
+- **The rim must lie below 90 degrees from the axis**: the effective focal ratio
+  (`magnification * focal_ratio` for Cassegrain, `focal_ratio` for prime focus)
+  must exceed 0.25. At `f/D = 0.25` the old analytical path returned a
+  372.9 dB edge taper without an error.
+- **`analytical_illumination` rejects a rim at least as bright as the centre**,
+  naming `numerical_illumination`, which accepts it.
+- **`cassegrain` requires `secondary_diameter_m`**, the second mirror's diameter,
+  and both models now leave its central shadow unlit. It must be smaller than
+  every assigned antenna's diameter.
+
+```yaml
+# before
+illumination: {kind: corrugated_horn, focal_ratio: 0.4, q: 1.15}
+reflector: {kind: cassegrain, magnification: 2.0}
+# after (feed: q describes the horn's own radiation pattern)
+illumination: {kind: corrugated_horn, pattern: feed, focal_ratio: 0.4, q: 1.15}
+reflector: {kind: cassegrain, magnification: 2.0, secondary_diameter_m: 1.4}
+```
+
+`radiosim.core.jones.beam.analytic.dipole_ground_plane_illumination` is
+normalized the same way and raises `ValueError` outside `0 < h < 0.5`; the new
+`paraboloid_space_attenuation` returns `(1 + cos psi)/2`. Analytical
+illumination handlers carry a new `illumination_gap` record, described in the
+beam models guide.
 
 ### New: `beams.pointing` and `beams.surface_error`
 

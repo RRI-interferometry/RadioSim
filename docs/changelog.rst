@@ -9,6 +9,58 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** illumination beams say which kind of number their formula is,
+  the dipole is normalized to its on-axis value, unphysical geometry is
+  rejected, the analytical model reports its gap, and a Cassegrain second
+  mirror shadows the centre of the dish (owner decision D17; queue row 98). See
+  :doc:`migration_guide`.
+
+  - **``illumination.pattern: feed | aperture`` is required**, with no default,
+    on all three illumination kinds and both models. ``feed`` reads the formula
+    as the pattern radiated from the focus and multiplies the dish field by the
+    paraboloid space attenuation ``(1 + cos psi)/2``; ``aperture`` reads it as
+    the dish field itself. For a horn with ``q = 1.15`` at ``f/D = 0.4`` the
+    derived edge taper is 11.106 dB under ``feed`` and 8.241 dB under
+    ``aperture``; at ``f/D = 0.43`` the two differ by 2.53 dB, Ulich's (1976)
+    -2.5 dB. In two cases measured (horn and waveguide, prime focus, 200 angles
+    each) ``aperture`` gives bit-identical numerical voltages and edge tapers to
+    the previous code. The numerical model under ``feed`` agrees with a dense
+    Gauss-Legendre transform of the space-attenuated dish field to 7.6e-6 on
+    seven test angles, where the previous code was 3.7e-2 away.
+  - **The dipole over a ground plane is divided by** ``sin(2 pi h)`` in both
+    readings, so it is 1 on axis. At ``f/D = 0.4`` (``aperture``) the edge
+    taper is 13.864 dB at ``h = 0.1`` and 3.545 dB at ``h = 0.4``, where the
+    previous code realized 18.479 dB and 8.161 dB; ``h = 0.25`` is unchanged.
+    The public ``dipole_ground_plane_illumination`` is normalized the same way.
+  - **Bounds on the effective geometry.** ``height_wavelengths`` must be below
+    0.5 (a null on axis), and the rim must lie below 90 degrees from the axis
+    as seen from the focus: ``magnification * focal_ratio`` (Cassegrain) or
+    ``focal_ratio`` (prime focus) above 0.25. At ``f/D = 0.25`` the previous
+    analytical path returned a 372.9 dB edge taper without an error.
+  - **``analytical_illumination`` rejects a rim at least as bright as the
+    centre** and names ``numerical_illumination``, which accepts it: a dipole
+    0.45 wavelengths high read as ``aperture`` at ``f/D = 0.4`` lights the rim
+    2.55 dB above the centre.
+  - **The analytical model reports its gap.** Each ``analytical_illumination``
+    handler carries an ``illumination_gap`` record (``LoadedBeamHandlerState``,
+    the run summary's ``beam`` snapshot and ``scientific_sha256``): the largest
+    dish-field difference between the formula and the assumed profile, and the
+    half-power widths of the two beams and their relative difference. For the
+    horn above under ``feed`` with a Gaussian profile: 3.4e-3 and +0.094 %; for
+    the 0.45-wavelength dipole under ``feed``: 0.83 and -2.1 %. Handlers of
+    every other model carry no record, so their snapshots are unchanged.
+  - **Cassegrain needs ``secondary_diameter_m``** and both models leave its
+    central shadow unlit, normalized by the unblocked aperture as
+    ``aperture_physics`` blockage is. The analytical ring is exact: with a
+    uniform profile it equals the closed-form ring ``2[J1(x) - eps J1(eps x)]/x``
+    to 1e-14 for four shadow ratios, and a Cassegrain horn beam agrees with a
+    dense transform of its ring to 5.0e-16 for each of the three profiles. A second mirror at least as wide as
+    an antenna is rejected with ``InvalidBeamGeometryError``; with
+    ``aperture_physics.blockage`` the two central disks combine by set union.
+    A ray trace through an explicit hyperboloid and paraboloid confirms the
+    equivalent-paraboloid angle ``2 atan(rho / (2 M F))`` to 1e-12 rad and the
+    space attenuation to 1e-7, in three geometries.
+
 - **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
   kelvin on every route, every file records its conventions, and two new
   inputs read thermodynamic and K_CMB files (owner decisions D04 and D11;
