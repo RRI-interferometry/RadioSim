@@ -59,13 +59,13 @@ def test_the_staleness_check_sees_a_changed_a_missing_and_an_extra_file(
     tool: ModuleType, emitted: dict[str, str], tmp_path: Path
 ) -> None:
     for name, text in emitted.items():
-        (tmp_path / name).write_text(text, encoding="utf-8")
+        _ = (tmp_path / name).write_text(text, encoding="utf-8")
     assert tool.stale_files(tmp_path, emitted) == []
 
     changed, missing = "loaders.rst.inc", "mmode_run_rules.rst.inc"
-    (tmp_path / changed).write_text(emitted[changed] + "\n", encoding="utf-8")
+    _ = (tmp_path / changed).write_text(emitted[changed] + "\n", encoding="utf-8")
     (tmp_path / missing).unlink()
-    (tmp_path / "hand_written.rst.inc").write_text("x\n", encoding="utf-8")
+    _ = (tmp_path / "hand_written.rst.inc").write_text("x\n", encoding="utf-8")
     assert sorted(tool.stale_files(tmp_path, emitted)) == sorted(
         [changed, missing, "hand_written.rst.inc"]
     )

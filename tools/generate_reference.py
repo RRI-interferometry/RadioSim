@@ -43,7 +43,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 GENERATED_DIR = REPOSITORY_ROOT / "docs" / "generated"
@@ -74,9 +74,11 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, float):
         return value
     if isinstance(value, Mapping):
-        return {str(key): _json_value(item) for key, item in value.items()}
+        mapping = cast("Mapping[object, object]", value)
+        return {str(key): _json_value(item) for key, item in mapping.items()}
     if isinstance(value, list | tuple):
-        return [_json_value(item) for item in value]
+        sequence = cast("list[object] | tuple[object, ...]", value)
+        return [_json_value(item) for item in sequence]
     raise TypeError(f"no JSON form for {value!r} ({type(value).__name__})")
 
 
@@ -698,10 +700,12 @@ def stale_files(directory: Path, files: Mapping[str, str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n", 1)[0])
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--write", action="store_true", help=f"rewrite {GENERATED_DIR}")
-    action.add_argument(
+    _ = action.add_argument(
+        "--write", action="store_true", help=f"rewrite {GENERATED_DIR}"
+    )
+    _ = action.add_argument(
         "--check",
         action="store_true",
         help=f"exit 1 when {GENERATED_DIR} differs from what the code emits",
@@ -710,7 +714,7 @@ def main(argv: list[str] | None = None) -> int:
 
     reference_json = dump_json(build_reference())
     if not (args.write or args.check):
-        sys.stdout.write(reference_json)
+        _ = sys.stdout.write(reference_json)
         return 0
     files = generated_files(reference_json)
     if args.check:
@@ -729,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
         if path.is_file() and path.name not in files:
             path.unlink()
     for name, text in files.items():
-        (GENERATED_DIR / name).write_text(text, encoding="utf-8")
+        _ = (GENERATED_DIR / name).write_text(text, encoding="utf-8")
     return 0
 
 
