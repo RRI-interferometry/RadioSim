@@ -14,8 +14,8 @@ Added
   115 and 142).
 
   - **Feed metadata before the run.** ``Simulator.check_result_format`` (which
-    ``simulate`` and config mode call) and ``radiosim validate`` now apply the
-    two feed-metadata refusals of the Measurement Set and UVFITS writers: a
+    ``simulate`` and config mode call) now applies the two feed-metadata
+    refusals of the Measurement Set and UVFITS writers: a
     UVFITS export of an antenna written ``fixed`` (``receptors.frame``
     ``ludwig3``, a full-efield beam, or a fixed mount with no frame named), and
     a ``ludwig3`` boresight moved by ``beams.pointing`` (Measurement Set and
@@ -29,6 +29,19 @@ Added
     ``parked_feed_angle_deg`` is refused there with setup's own message and
     remedy. New public helper
     ``radiosim.io.standard_visibility.export_feed_failures``.
+    ``radiosim validate`` applies the same rules to an instrument it
+    resolves, and reads no data, so for a dataset layout (``uvfits`` or
+    ``measurement_set``, the one layout that carries mounts) whose document
+    saves a Measurement Set or UVFITS it now lists them under "Not checked"
+    as "export feed metadata ...: the instrument source is read at setup",
+    beside the UVFITS antenna limits it already listed there; they did not
+    run, and the run applies them before the solver. Measured on 8 documents
+    (``ludwig3`` with a 5 degree elevation offset, saved to a Measurement Set
+    and to UVFITS): ``radiosim``, ``casa_loc`` and ``mwa_metafits`` layouts
+    give unspecified mounts, which neither rule refuses, and ``validate`` and
+    the run both accept (6 of 6); the offline pyuvdata ``known_telescope``
+    entry HERA gives ``fixed`` mounts, and ``validate`` and the run both
+    refuse, the run with 0 solver entries (2 of 2).
   - **Output paths the file system cannot take.** A directory on the way
     without search permission was refused with ``[Errno 13] Permission
     denied`` and a name over the file system's limit with ``[Errno 63] File

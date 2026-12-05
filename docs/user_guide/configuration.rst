@@ -847,7 +847,15 @@ X feed by up to 1.22 rad in the same cases and ignored the feed rotation.
 Two cases are refused rather than written wrongly. Both are decided by the
 instrument, the receptors and the beam assignments alone, so they are refused
 before the run (by ``Simulator.check_result_format``, which ``simulate`` and
-config mode call, and by ``radiosim validate``) as well as by ``save``:
+config mode call) as well as by ``save``. ``radiosim validate`` applies them
+to an instrument it resolves, but it reads no data: for a dataset layout
+(``uvfits`` or ``measurement_set``), the one layout file that carries mounts,
+it lists them under "Not checked" as read at setup (as it does for a
+``known_telescope`` with ``registry_policy: allow_network``), and they run only
+when the run starts. Other layout files give every antenna an unspecified mount, which
+neither rule refuses; a ``known_telescope`` entry may carry mounts (pyuvdata's
+offline HERA entry gives ``fixed``), and ``validate`` resolves it and applies
+both rules.
 
 - UVFITS cannot hold ``fixed``: pyuvdata writes ``MNTSTA`` 7, which CASA 6.7.6
   ``importuvfits`` reads as ``ALT-AZ+BWG-L`` (a beam-waveguide alt-az dish;
