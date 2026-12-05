@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from importlib import import_module
 from types import MappingProxyType
-from typing import Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 import numpy as np
 from typing_extensions import override
@@ -36,6 +36,10 @@ from radiosim.io.result_errors import (
     UnsafeResultInputError,
     UnsupportedPolarizationBasisError,
 )
+
+if TYPE_CHECKING:
+    from radiosim.core.instrument import ResolvedInstrument
+    from radiosim.core.receptor import ResolvedReceptorSet
 
 STANDARD_SCHEMA: Final = "radiosim.standard-visibility.v1"
 PROJECTED_PHASE_SCHEMA: Final = "radiosim.projected-phase-center.v1"
@@ -1714,6 +1718,9 @@ UNSPECIFIED_MOUNT_LABEL: Final = "other"
 def exported_feeds(result: SimulationResult) -> tuple[ExportedFeed, ...]:
     """Return each antenna's exported mount label and feed angles.
 
+    This is :func:`planned_exported_feeds` applied to the result's own
+    instrument, receptors, beam state and output basis.
+
     The label follows the receptor frame the solver simulated, not only the
     instrument's mount, because ``receptors.frame`` decides how each antenna's
     feeds sit on the sky (owner decisions D01 and D07):
@@ -1742,18 +1749,91 @@ def exported_feeds(result: SimulationResult) -> tuple[ExportedFeed, ...]:
     FormatRepresentationError
         A ``ludwig3`` antenna whose boresight a pointing offset moves.
     """
-    from radiosim.core.receptor import AntennaId as ReceptorAntennaId
-    from radiosim.core.receptor import receptor_frame_plan
+    rows, refused = _exported_feed_rows(
+        instrument=result.instrument,
+        receptors=result.receptors,
+        beam_assignments=result.beam_state.resolved,
+        polarization_basis=result.polarization_basis,
+    )
+    if refused:
+        raise FormatRepresentationError(_moved_boresight_failure(refused))
+    return rows
 
-    receptors = result.receptors
+
+def _moved_boresight_failure(refused: Sequence[str]) -> str:
+    return (
+        "receptors.frame 'ludwig3' with a pointing offset has no pyuvdata "
+        f"mount label: antenna(s) {', '.join(refused)} have feeds "
+        "co-polar about a boresight other than the zenith, which neither "
+        "'fixed' (about the zenith) nor 'alt-az' (each direction's vertical "
+        "circle) describes, so the export is refused rather than written "
+        "with feed metadata a reader would apply wrongly"
+    )
+
+
+def _uvfits_fixed_mount_failure(fixed: Sequence[str]) -> str:
+    return (
+        "UVFITS cannot record a fixed mount: pyuvdata writes MNTSTA 7, "
+        "which CASA 6.7.6 importuvfits reads as ALT-AZ+BWG-L (a "
+        "beam-waveguide alt-az dish) and AIPS does not define, so the "
+        "feed angles would be read against the wrong frame; antenna(s) "
+        + ", ".join(repr(name) for name in fixed)
+        + " have feeds fixed to the ground (receptors.frame 'ludwig3', "
+        "a full-efield beam, or a fixed mount with no frame named). "
+        "Write a Measurement Set instead"
+    )
+
+
+def export_feed_failures(
+    format_name: str,
+    *,
+    instrument: ResolvedInstrument,
+    receptors: ResolvedReceptorSet,
+    beam_assignments: object,
+) -> list[str]:
+    """Return the feed-metadata rules a Measurement Set or UVFITS export breaks.
+
+    Both are decided by the instrument, the resolved receptors and the beam
+    assignments alone, so :meth:`radiosim.Simulator.check_result_format`
+    applies them before a run and the writer again after it: a
+    ``receptors.frame`` ``ludwig3`` antenna whose boresight a pointing offset
+    moves (either format), and an antenna written ``fixed`` (UVFITS).
+    """
+    rows, refused = _exported_feed_rows(
+        instrument=instrument,
+        receptors=receptors,
+        beam_assignments=beam_assignments,
+        polarization_basis=receptors.output_basis,
+    )
+    failures: list[str] = []
+    if refused:
+        failures.append(_moved_boresight_failure(refused))
+    if format_name == "uvfits":
+        fixed = [feed.antenna_name for feed in rows if feed.mount_type == "fixed"]
+        if fixed:
+            failures.append(_uvfits_fixed_mount_failure(fixed))
+    return failures
+
+
+def _exported_feed_rows(
+    *,
+    instrument: ResolvedInstrument,
+    receptors: ResolvedReceptorSet,
+    beam_assignments: object,
+    polarization_basis: str,
+) -> tuple[tuple[ExportedFeed, ...], list[str]]:
+    """Return the exported feeds and the antennas no mount label describes."""
+    from radiosim.core.receptor import AntennaId as ReceptorAntennaId
+    from radiosim.core.receptor import check_parked_feed_angles, receptor_frame_plan
+
     frame = receptors.frame
     plan = {
         entry.antenna_id: entry
-        for entry in receptor_frame_plan(receptors, result.beam_state.resolved)
+        for entry in receptor_frame_plan(receptors, beam_assignments)
     }
     rows: list[ExportedFeed] = []
     refused: list[str] = []
-    for antenna in result.instrument.antennas:
+    for antenna in instrument.antennas:
         antenna_id = ReceptorAntennaId(antenna.id.number, antenna.id.name)
         receptor = receptors.receptor_by_antenna[antenna_id]
         entry = plan[antenna_id]
@@ -1784,6 +1864,9 @@ def exported_feeds(result: SimulationResult) -> tuple[ExportedFeed, ...]:
             if mount != "fixed":
                 parked = receptor.parked_feed_angle_rad
                 if parked is None:
+                    # Setup's own rule, with its remedy; it raises here, as
+                    # setup would, since this antenna needs the angle.
+                    check_parked_feed_angles(receptors, beam_assignments)
                     raise FormatRepresentationError(
                         f"antenna {antenna.id.name!r} is parked at the zenith "
                         "under receptors.frame 'ludwig3' and has no parked feed "
@@ -1794,7 +1877,7 @@ def exported_feeds(result: SimulationResult) -> tuple[ExportedFeed, ...]:
         rotation = receptor.feed_rotation_rad + offset
         angles = (
             (math.pi / 2.0 + rotation, rotation)
-            if result.polarization_basis == "linear_xy"
+            if polarization_basis == "linear_xy"
             else (rotation, rotation)
         )
         rows.append(
@@ -1806,16 +1889,7 @@ def exported_feeds(result: SimulationResult) -> tuple[ExportedFeed, ...]:
                 feed_angle_rad=angles,
             )
         )
-    if refused:
-        raise FormatRepresentationError(
-            "receptors.frame 'ludwig3' with a pointing offset has no pyuvdata "
-            f"mount label: antenna(s) {', '.join(refused)} have feeds "
-            "co-polar about a boresight other than the zenith, which neither "
-            "'fixed' (about the zenith) nor 'alt-az' (each direction's vertical "
-            "circle) describes, so the export is refused rather than written "
-            "with feed metadata a reader would apply wrongly"
-        )
-    return tuple(rows)
+    return tuple(rows), refused
 
 
 #: The polarization-axis permutation of the ``x_north`` relabel in pyuvdata's
@@ -1971,16 +2045,7 @@ def project_simulation_result(
     if format == "uvfits":
         fixed = [feed.antenna_name for feed in feeds if feed.mount_type == "fixed"]
         if fixed:
-            raise FormatRepresentationError(
-                "UVFITS cannot record a fixed mount: pyuvdata writes MNTSTA 7, "
-                "which CASA 6.7.6 importuvfits reads as ALT-AZ+BWG-L (a "
-                "beam-waveguide alt-az dish) and AIPS does not define, so the "
-                "feed angles would be read against the wrong frame; antenna(s) "
-                + ", ".join(repr(name) for name in fixed)
-                + " have feeds fixed to the ground (receptors.frame 'ludwig3', "
-                "a full-efield beam, or a fixed mount with no frame named). "
-                "Write a Measurement Set instead"
-            )
+            raise FormatRepresentationError(_uvfits_fixed_mount_failure(fixed))
     resolved_numbers = [antenna.id.number for antenna in typed.instrument.antennas]
     if format == "ms":
         if uvfits_antenna_numbers is not None or uvfits_precision is not None:

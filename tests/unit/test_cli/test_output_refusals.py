@@ -469,10 +469,256 @@ def test_output_directory_without_search_permission_is_refused_before_the_run(
     finally:
         unsearchable.chmod(0o755)
 
+    flat = _flat(configured.output)
     assert configured.exit_code == 1
     assert solver_entries == []
-    assert "output directory is not writable" in _flat(configured.output)
+    assert "cannot be searched (it has no execute permission)" in flat
     assert list(unsearchable.iterdir()) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.parametrize("inner", ["result.h5", "sub/result.h5"])
+def test_simulate_names_a_directory_it_cannot_search(
+    tmp_path: Path,
+    solver_entries: list[str],
+    inner: str,
+) -> None:
+    # Readable and writable but not searchable: lstat of anything inside fails
+    # with EACCES, which was printed as a raw "[Errno 13] Permission denied".
+    layout = _layout(tmp_path)
+    unsearchable = tmp_path / "unsearchable"
+    unsearchable.mkdir()
+    unsearchable.chmod(0o666)
+    try:
+        result = _simulate(layout, "--output", str(unsearchable / inner))
+    finally:
+        unsearchable.chmod(0o755)
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "Errno" not in flat
+    assert "cannot be searched (it has no execute permission)" in flat
+    assert list(unsearchable.iterdir()) == []
+
+
+def _name_max(directory: Path) -> int:
+    return os.pathconf(directory, "PC_NAME_MAX")
+
+
+@pytest.mark.parametrize("where", ["file", "directory"])
+def test_simulate_names_a_component_longer_than_the_file_system_allows(
+    tmp_path: Path,
+    solver_entries: list[str],
+    where: str,
+) -> None:
+    layout = _layout(tmp_path)
+    long_name = "a" * (_name_max(tmp_path) + 5)
+    target = (
+        tmp_path / f"{long_name}.h5"
+        if where == "file"
+        else tmp_path / long_name / "result.h5"
+    )
+    size = len(target.name) if where == "file" else len(long_name)
+
+    result = _simulate(layout, "--output", str(target))
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "Errno" not in flat
+    assert "holds a name this file system refuses as too long" in flat
+    assert f"({size} characters, {size} bytes in UTF-8)" in flat
+
+
+@pytest.mark.parametrize("character", ["n", "\u00e9", "\u6e2c", "\U0001f600"])
+@pytest.mark.parametrize(
+    ("result_format", "extension"),
+    [(ResultFormat.HDF5, ".h5"), (ResultFormat.MS, ".ms")],
+)
+def test_the_longest_name_the_writer_can_publish_is_the_limit(
+    tmp_path: Path,
+    result_format: ResultFormat,
+    extension: str,
+    character: str,
+) -> None:
+    # The oracle is the file system: the longest final name for which the
+    # writer's temporary sibling can be created.  Find it by creating siblings
+    # of the writer's naming, then require preflight to accept exactly that.
+    # The characters take 1, 2, 3 and 4 bytes in UTF-8 (1, 1, 1 and 2 UTF-16
+    # units), so a limit counted in the wrong unit is caught.
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    sibling_extra = ".tmp.ms" if result_format is ResultFormat.MS else ".tmp"
+    longest = 0
+    for count in range(1, _name_max(tmp_path) + 1):
+        final = character * count + extension
+        try:
+            (probe / f".{final}.{'0' * 32}{sibling_extra}").touch()
+        except OSError:
+            break
+        longest = count
+    assert 0 < longest < _name_max(tmp_path)
+
+    accepted = tmp_path / (character * longest + extension)
+    refused = tmp_path / (character * (longest + 1) + extension)
+    assert preflight_result_target(accepted, result_format, overwrite=False) == (
+        accepted
+    )
+    with pytest.raises(OutputPathError, match="temporary sibling") as caught:
+        preflight_result_target(refused, result_format, overwrite=False)
+    expected = longest + len(extension)
+    assert f"use a name of at most {expected} characters" in str(caught.value)
+
+
+def test_simulate_writes_a_non_ascii_name_that_fits(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # 214 CJK characters plus ".h5" are 645 bytes in UTF-8 but 217 UTF-16
+    # units, which APFS holds; a limit counted in bytes refused it.
+    layout = _layout(tmp_path)
+    target = tmp_path / ("\u6e2c" * 214 + ".h5")
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    try:
+        (probe / f".{target.name}.{'0' * 32}.tmp").touch()
+    except OSError:
+        pytest.skip("this file system cannot hold the writer's sibling name")
+
+    result = _simulate(layout, "--output", str(target))
+
+    assert result.exit_code == 0, _flat(result.output)
+    assert solver_entries == ["solve"]
+    assert target.is_file()
+
+
+def test_simulate_refuses_a_name_without_room_for_the_temporary_before_the_run(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # The final name fits, but the temporary sibling the writer creates first
+    # does not; this used to fail only after the solver.
+    layout = _layout(tmp_path)
+    target = tmp_path / ("c" * (_name_max(tmp_path) - 20) + ".h5")
+
+    result = _simulate(layout, "--output", str(target))
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "temporary sibling the writer creates first, whose name is 38" in flat
+    assert not target.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.parametrize("case", ["unsearchable", "long"])
+def test_config_mode_names_an_output_dir_it_cannot_use(
+    tmp_path: Path,
+    solver_entries: list[str],
+    case: str,
+) -> None:
+    # Both came as "Configuration setup failed: [Errno 13]" or "[Errno 63]".
+    blocked = tmp_path / "blocked"
+    blocked.mkdir()
+    output_dir = blocked / "sub" if case == "unsearchable" else tmp_path / ("L" * 300)
+    mapping = valid_config_mapping(
+        tmp_path, workflow={"save_results": True, "output_dir": str(output_dir)}
+    )
+    config_path = write_config_yaml(tmp_path, mapping, name=f"{case}.yaml")
+    if case == "unsearchable":
+        blocked.chmod(0o666)
+    try:
+        result = CliRunner().invoke(cli, ["--config", str(config_path)])
+    finally:
+        blocked.chmod(0o755)
+
+    flat = _flat(result.output)
+    assert result.exit_code == 1
+    assert solver_entries == []
+    assert "Errno" not in flat
+    assert "workflow.output_dir: output_dir cannot be used" in flat
+    expected = (
+        "cannot be searched (it has no execute permission)"
+        if case == "unsearchable"
+        else "refuses as too long: 'LLL"
+    )
+    assert expected in flat
+
+
+def test_config_mode_refuses_a_run_directory_without_room_for_its_staging(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # The run directory is staged beside itself under a longer name; the
+    # longest run_subdir is found from the file system, as for files above.
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    longest = 0
+    for length in range(1, _name_max(tmp_path) + 1):
+        try:
+            (probe / f".{'R' * length}.{'0' * 32}.tmp.ms").mkdir()
+        except OSError:
+            break
+        longest = length
+
+    outcomes: dict[int, tuple[int, int]] = {}
+    for length in (longest, longest + 1):
+        mapping = valid_config_mapping(
+            tmp_path,
+            workflow={
+                "save_results": True,
+                "output_dir": str(tmp_path / "out"),
+                "run_subdir": "R" * length,
+            },
+        )
+        config_path = write_config_yaml(tmp_path, mapping, name=f"r{length}.yaml")
+        solver_entries.clear()
+        result = CliRunner().invoke(cli, ["--config", str(config_path)])
+        outcomes[length] = (result.exit_code, len(solver_entries))
+        if length > longest:
+            flat = _flat(result.output)
+            assert f"use a name of at most {longest} characters" in flat
+
+    assert outcomes == {longest: (0, 1), longest + 1: (1, 0)}
+    assert (tmp_path / "out" / ("R" * longest)).is_dir()
+
+
+def test_config_mode_refuses_a_result_name_without_room_before_the_run(
+    tmp_path: Path,
+    solver_entries: list[str],
+) -> None:
+    # The result file is written inside the staged run directory through a
+    # temporary sibling of its own; its longest stem is found by creating that
+    # sibling's name, as above.  The name used to fail after the solver.
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    longest = 0
+    for length in range(1, _name_max(tmp_path) + 1):
+        try:
+            (probe / f".{'F' * length}.h5.{'0' * 32}.tmp").touch()
+        except OSError:
+            break
+        longest = length
+
+    outcomes: dict[int, tuple[int, int]] = {}
+    for length in (longest, longest + 1):
+        mapping = valid_config_mapping(
+            tmp_path,
+            workflow={
+                "save_results": True,
+                "output_dir": str(tmp_path / f"out{length}"),
+                "result_filename": "F" * length,
+            },
+        )
+        config_path = write_config_yaml(tmp_path, mapping, name=f"f{length}.yaml")
+        solver_entries.clear()
+        result = CliRunner().invoke(cli, ["--config", str(config_path)])
+        outcomes[length] = (result.exit_code, len(solver_entries))
+        if length > longest:
+            assert "temporary sibling" in _flat(result.output)
+
+    assert outcomes == {longest: (0, 1), longest + 1: (1, 0)}
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
@@ -607,6 +853,102 @@ def test_validate_names_the_uvfits_antenna_limits_it_could_not_check(
         "baseline selection, receptors, Jones terms, beam assignments and the "
         f"beam plans (squint, full-efield receptors): {reason}"
     ) in result.output
+
+
+@pytest.mark.parametrize("result_format", ["ms", "uvfits"])
+def test_validate_lists_the_feed_rules_as_not_checked_for_a_dataset(
+    tmp_path: Path, result_format: str
+) -> None:
+    # A dataset is the one layout that carries mounts, and validate reads no
+    # data, so the feed rules are deferred, by name, not passed.
+    workflow: dict[str, object] = {
+        "save_results": True,
+        "result_format": result_format,
+        "export_pol_convention": "sum",
+        "export_feed_label_order": "x_east",
+    }
+    if result_format == "uvfits":
+        workflow |= {"uvfits_antenna_numbers": "keep", "uvfits_precision": "float64"}
+    mapping = valid_config_mapping(tmp_path, workflow=workflow)
+    (tmp_path / "obs.uvfits").write_bytes(b"not read by validate")
+    mapping["instrument"]["source"] = {
+        "kind": "layout_file",
+        "path": "obs.uvfits",
+        "format": "uvfits",
+    }
+    config_path = write_config_yaml(tmp_path, mapping, name="feeds.yaml")
+
+    result = CliRunner().invoke(cli, ["validate", str(config_path)])
+
+    flat = _flat(result.output)
+    assert result.exit_code == 0, flat
+    not_checked = flat[flat.index("Not checked") :]
+    assert (
+        "export feed metadata (a UVFITS antenna written 'fixed', a ludwig3 "
+        "boresight moved by a pointing offset): the instrument source is read "
+        "at setup"
+    ) in not_checked
+
+
+def _ludwig3_pointing_mapping(
+    tmp_path: Path, source: dict[str, object]
+) -> dict[str, Any]:
+    mapping = valid_config_mapping(
+        tmp_path,
+        workflow={
+            "save_results": True,
+            "result_format": "ms",
+            "output_dir": str(tmp_path / "out"),
+            "export_pol_convention": "sum",
+            "export_feed_label_order": "x_east",
+        },
+    )
+    mapping["instrument"]["source"] = source
+    if source["kind"] == "known_telescope":
+        mapping["instrument"].pop("location", None)
+    mapping["receptors"] = {"frame": "ludwig3", "default": {"basis": "linear"}}
+    mapping["beams"] = {
+        "mode": "analytic",
+        "pointing": {"default": {"elevation_offset_deg": 5.0}},
+    }
+    return mapping
+
+
+def test_validate_and_the_run_agree_on_the_feed_rules_for_resolved_sources(
+    tmp_path: Path, solver_entries: list[str]
+) -> None:
+    # A layout file gives unspecified mounts, which no feed rule refuses; the
+    # offline pyuvdata HERA entry gives fixed mounts, which the ludwig3
+    # pointing rule refuses.  validate resolves both, and decides as the run.
+    layout = _layout(tmp_path)
+    outcomes: dict[str, tuple[int, int, int]] = {}
+    for name, source in (
+        (
+            "layout",
+            {
+                "kind": "layout_file",
+                "path": str(layout),
+                "format": "radiosim",
+                "telescope_name": "T",
+            },
+        ),
+        ("known_telescope", {"kind": "known_telescope", "name": "HERA"}),
+    ):
+        work = tmp_path / name
+        work.mkdir()
+        mapping = _ludwig3_pointing_mapping(work, source)
+        config_path = write_config_yaml(work, mapping, name=f"{name}.yaml")
+        validated = CliRunner().invoke(cli, ["validate", str(config_path)])
+        solver_entries.clear()
+        ran = CliRunner().invoke(cli, ["--config", str(config_path)])
+        outcomes[name] = (validated.exit_code, ran.exit_code, len(solver_entries))
+        if name == "known_telescope":
+            for output in (validated.output, ran.output):
+                assert "with a pointing offset has no pyuvdata mount label" in (
+                    _flat(output)
+                )
+
+    assert outcomes == {"layout": (0, 0, 1), "known_telescope": (1, 1, 0)}
 
 
 def test_check_result_format_decides_without_running(

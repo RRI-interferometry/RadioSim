@@ -256,6 +256,84 @@ Added
     characterization pin records either fingerprint (the tier-6 squint pins
     record the cube, which is unchanged).
 
+- **Breaking:** output refusals that came after the solver, or came as a
+  raw ``OSError``, now come before the run and name their cause (queue rows
+  115 and 142).
+
+  - **Feed metadata before the run.** ``Simulator.check_result_format`` (which
+    ``simulate`` and config mode call) now applies the two feed-metadata
+    refusals of the Measurement Set and UVFITS writers: a
+    UVFITS export of an antenna written ``fixed`` (``receptors.frame``
+    ``ludwig3``, a full-efield beam, or a fixed mount with no frame named), and
+    a ``ludwig3`` boresight moved by ``beams.pointing`` (Measurement Set and
+    UVFITS). Before, ``check_result_format`` accepted each and ``save``
+    refused it once the solver had run: 3 of 3 cases measured (``ludwig3`` on
+    a fixed mount to UVFITS, a fixed mount with no frame to UVFITS, ``ludwig3``
+    with a 5 degree elevation offset to a Measurement Set). For these two
+    formats ``check_result_format`` now also resolves the beam assignments (no
+    beam file is opened), so a beam section that does not resolve is refused
+    there rather than at setup; a ``ludwig3`` alt-az or Nasmyth dish with no
+    ``parked_feed_angle_deg`` is refused there with setup's own message and
+    remedy. New public helper
+    ``radiosim.io.standard_visibility.export_feed_failures``.
+    ``radiosim validate`` applies the same rules to an instrument it
+    resolves, and reads no data, so for a dataset layout (``uvfits`` or
+    ``measurement_set``, the one layout that carries mounts) whose document
+    saves a Measurement Set or UVFITS it now lists them under "Not checked"
+    as "export feed metadata ...: the instrument source is read at setup",
+    beside the UVFITS antenna limits it already listed there; they did not
+    run, and the run applies them before the solver. Measured on 8 documents
+    (``ludwig3`` with a 5 degree elevation offset, saved to a Measurement Set
+    and to UVFITS): ``radiosim``, ``casa_loc`` and ``mwa_metafits`` layouts
+    give unspecified mounts, which neither rule refuses, and ``validate`` and
+    the run both accept (6 of 6); the offline pyuvdata ``known_telescope``
+    entry HERA gives ``fixed`` mounts, and ``validate`` and the run both
+    refuse, the run with 0 solver entries (2 of 2).
+  - **Output paths the file system cannot take.** A directory on the way
+    without search permission was refused with ``[Errno 13] Permission
+    denied`` and a name over the file system's limit with ``[Errno 63] File
+    name too long`` (4 of 4 cases measured with ``simulate``, all before the
+    solver); both are now an ``OutputPathError`` naming the directory, or the
+    name with its length in characters and in UTF-8 bytes. Whether a name is
+    too long is asked of the file system (a lookup of the name in the nearest
+    existing directory, which creates nothing), not counted here: APFS counts
+    UTF-16 code units, measured as 255 ``a``, ``é`` or ``測`` and 127 emoji.
+    The writers first create a temporary sibling whose name is the final name
+    plus 38 characters (41 for a Measurement Set or a staged run directory),
+    so a final name that fit but left no room for it failed after the solver
+    with "could not create exclusive temporary file" (HDF5 names of 218 and
+    233 ASCII characters measured on APFS); such a name is now refused before
+    the run, naming the longest name of that form that fits. Measured on APFS:
+    HDF5 names of 214 ASCII characters or 214 ``測`` plus ``.h5`` write, 215
+    are refused; a Measurement Set name of 211 plus ``.ms`` writes, 212 is
+    refused. ``Simulator.save`` called directly applies the same check before
+    writing. In config mode the same two causes came as "Configuration setup
+    failed: [Errno 13]" or "[Errno 63]" (an ``output_dir`` under a directory
+    without search permission, an ``output_dir`` name of 300 characters); they
+    are now a path issue ``output_path_unusable`` on ``workflow.output_dir``.
+    The run directory is staged beside itself under its name plus 41
+    characters, and the result file is written inside that staging directory
+    through its own temporary sibling: a ``run_subdir`` of 215 or 220
+    characters, or a ``result_filename`` of 215, 230 or 260 characters, failed
+    after the solver and is now refused before it (214 writes for each, ASCII).
+    The ``suffix`` collision policy's ``-NNN`` name is checked the same way.
+    ``_path_status`` in ``radiosim.cli.workflow`` now raises
+    ``OutputPathError``, not ``UnsafeOutputDirectoryError``, when ``lstat``
+    fails for a reason other than a missing path.
+  - **Documented, unchanged.** A Measurement Set with antenna numbers 0 and
+    255 holds 256 ``ANTENNA`` rows, 254 of them with an empty name: the format
+    identifies an antenna by its row, and pyuvdata pads the unused numbers
+    with zero-position rows, which its reader drops (CASA 6.7.6
+    ``msmetadata`` reports 256 antennas, with data on the baselines of 0 and
+    255 only). See ``configuration.rst``. ``flux_min`` and ``flux_max`` of
+    ``test_sources`` are now in the YAML example of ``sky_models.rst``, with
+    their unit (``sky_model.flux_unit``); that example's
+    ``reference_frequency_hz: 150.0e6``, which PyYAML reads as text, is now
+    ``150.0e+6``.
+  - The NUL-in-a-name and UVFITS HISTORY parts of row 115 were already on
+    ``main`` (``03a3fce``): a NUL is refused at instrument resolution and the
+    HISTORY escapes characters outside printable ASCII.
+
 - **Breaking:** skyh5 files have one Stokes U convention and Rayleigh-Jeans
   kelvin on every route, every file records its conventions, and two new
   inputs read thermodynamic and K_CMB files (owner decisions D04 and D11;

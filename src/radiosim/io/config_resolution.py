@@ -578,7 +578,24 @@ class _PathResolver:
             kind=expected,
         )
         if expected == "output_directory":
-            if resolved.exists() and not resolved.is_dir():
+            from radiosim.io.atomic_paths import output_path_error
+
+            try:
+                status = resolved.stat()
+            except FileNotFoundError:
+                return resolved
+            except OSError as exc:
+                # A parent without search permission, or a name the file system
+                # cannot hold: named here, not as a raw ``[Errno ...]``.
+                self.path_issues.append(
+                    _path_issue(
+                        logical_path,
+                        "output_path_unusable",
+                        f"output_dir cannot be used: {output_path_error(resolved, exc)}",
+                    )
+                )
+                return resolved
+            if not stat.S_ISDIR(status.st_mode):
                 self.path_issues.append(
                     _path_issue(
                         logical_path,

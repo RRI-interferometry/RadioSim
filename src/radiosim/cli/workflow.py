@@ -18,10 +18,13 @@ from radiosim.io.atomic_paths import (
     create_sibling_temporary_directory,
     exchange_directories,
     fsync_directory,
+    inspect_output_path,
     open_parent_directory,
     publish_directory_no_clobber,
     remove_directory_by_identity,
+    require_nameable_target,
     require_writable_location,
+    temporary_sibling_shape,
 )
 from radiosim.io.config_resolution import ConfigResolutionError
 from radiosim.io.result_errors import (
@@ -35,6 +38,7 @@ from radiosim.io.result_errors import (
 from radiosim.io.result_format import (
     ResultFormat,
     export_choice_arguments,
+    normalize_result_path,
     planned_result_dtype,
     require_result_dependencies,
     require_result_representation,
@@ -284,14 +288,7 @@ def _artifact_mapping(
 
 
 def _path_status(path: Path) -> os.stat_result | None:
-    try:
-        return path.lstat()
-    except FileNotFoundError:
-        return None
-    except OSError as exc:
-        raise UnsafeOutputDirectoryError(
-            f"could not inspect workflow output target: {path}"
-        ) from exc
+    return inspect_output_path(path)
 
 
 def _validate_target_ancestors(path: Path) -> None:
@@ -501,12 +498,16 @@ def check_workflow_document(
     if workflow.save_results:
         try:
             output_basis: str | None = None
+            receptors = None
+            beam_assignments: object = None
             if instrument is not None:
                 from radiosim.core.receptor import resolve_receptors
 
-                output_basis = resolve_receptors(
-                    runtime.receptors, instrument
-                ).output_basis
+                receptors = resolve_receptors(runtime.receptors, instrument)
+                output_basis = receptors.output_basis
+                beam_assignments = _feed_beam_assignments(
+                    workflow.result_format, runtime, instrument
+                )
             require_result_representation(
                 workflow.result_format,
                 frequencies_hz=runtime.frequency.channel_frequencies_hz,
@@ -518,31 +519,93 @@ def check_workflow_document(
                 uvfits_precision=workflow.uvfits_precision,
                 export_feed_label_order=workflow.export_feed_label_order,
                 output_basis=output_basis,
+                receptors=receptors,
+                beam_assignments=beam_assignments,
             )
         except Exception as error:
             rejections.append(error)
     return rejections
 
 
+def _feed_beam_assignments(
+    result_format: ResultFormat,
+    runtime: ResolvedSimulationConfig,
+    instrument: ResolvedInstrument,
+) -> object:
+    """Return the beam assignments the export feed rules need, if resolvable.
+
+    Only Measurement Set and UVFITS write feed metadata.  A beam section that
+    does not resolve gives ``None`` and the feed rules are skipped here: setup
+    resolves the same assignments and refuses the run before the solver, so
+    no run that could reach ``save`` skips them.
+    """
+    if result_format not in (ResultFormat.MS, ResultFormat.UVFITS):
+        return None
+    from radiosim.core.beam import resolve_beam_assignments
+
+    try:
+        return resolve_beam_assignments(runtime.beams, instrument)
+    except Exception:
+        return None
+
+
 def unresolved_instrument_checks(
     workflow: CliWorkflowConfig,
     report: PreflightReport,
 ) -> PreflightReport:
-    """Add the writer's instrument rules to a report whose instrument is unknown."""
-    if not (workflow.save_results and workflow.result_format is ResultFormat.UVFITS):
+    """Add the writer's instrument rules to a report whose instrument is unknown.
+
+    These rules did not run: they are listed as deferred (the instrument source
+    is a dataset or a network registry, read at setup) or withheld (instrument
+    resolution failed), never as checked.  A Measurement Set or UVFITS result
+    adds the export feed-metadata rules, which need each antenna's mount (only
+    a dataset source carries one); UVFITS adds its antenna and telescope-name
+    limits.
+    """
+    if not (
+        workflow.save_results
+        and workflow.result_format in (ResultFormat.MS, ResultFormat.UVFITS)
+    ):
         return report
-    rule = "UVFITS antenna and telescope-name limits: "
+    rules = [
+        "export feed metadata (a UVFITS antenna written 'fixed', a ludwig3 "
+        "boresight moved by a pointing offset): "
+    ]
+    if workflow.result_format is ResultFormat.UVFITS:
+        rules.insert(0, "UVFITS antenna and telescope-name limits: ")
     if report.deferred:
         return replace(
             report,
             deferred=(
                 *report.deferred,
-                rule + "the instrument source is read at setup",
+                *(rule + "the instrument source is read at setup" for rule in rules),
             ),
         )
     return replace(
-        report, withheld=(*report.withheld, rule + "instrument resolution failed")
+        report,
+        withheld=(
+            *report.withheld,
+            *(rule + "instrument resolution failed" for rule in rules),
+        ),
     )
+
+
+def _require_nameable_run(target: Path, workflow: CliWorkflowConfig) -> None:
+    """Refuse a run directory or result name the file system cannot hold.
+
+    The run directory is staged beside ``target`` under a longer name, and the
+    result is written inside that staging directory through a temporary
+    sibling of its own, so each of those names must fit as well.
+    """
+    require_nameable_target(target, directory=True)
+    if workflow.save_results:
+        staging = temporary_sibling_shape(target, directory=True)
+        require_nameable_target(
+            normalize_result_path(
+                staging / workflow.result_filename, workflow.result_format
+            ),
+            directory=workflow.result_format is ResultFormat.MS,
+        )
 
 
 def preflight_cli_workflow(
@@ -560,6 +623,7 @@ def preflight_cli_workflow(
     run_subdir = workflow.run_subdir or deterministic_run_subdir(runtime)
     target = Path(os.path.abspath(os.path.normpath(workflow.output_dir / run_subdir)))
     _validate_target_ancestors(target)
+    _require_nameable_run(target, workflow)
     require_writable_location(target)
     status = _path_status(target)
     if status is None:
@@ -583,10 +647,12 @@ def preflight_cli_workflow(
             identity,
         )
     if workflow.collision_policy == "suffix":
+        suffixed = _suffix_target(target)
+        _require_nameable_run(suffixed, workflow)
         return WorkflowExecutionPlan(
             True,
             False,
-            _suffix_target(target),
+            suffixed,
             "no_clobber",
         )
     if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):

@@ -2217,6 +2217,7 @@ class Simulator:
         :func:`radiosim.io.uvfits.write_uvfits` for when each is required.
         """
         from radiosim.core.result import ResultUnavailableError
+        from radiosim.io.atomic_paths import require_nameable_target
         from radiosim.io.result_format import (
             normalize_result_path,
             require_result_format,
@@ -2245,6 +2246,7 @@ class Simulator:
                 f"uvfits result format only, not {typed_format.value}"
             )
         final = normalize_result_path(path, typed_format)
+        require_nameable_target(final, directory=typed_format is ResultFormat.MS)
         if typed_format is ResultFormat.HDF5:
             from radiosim.io.hdf5 import write_result_hdf5
 
@@ -2298,9 +2300,12 @@ class Simulator:
         Call it before :meth:`run`, so that a refusal which needs no
         visibilities costs no computation.  It resolves the instrument
         (retained for the run), checks the format's dependencies, and applies
-        the writer's own rules to the instrument and the frequency axis.
-        Refusals that depend on the computed visibilities still come from
-        :meth:`save`.
+        the writer's own rules to the instrument and the frequency axis.  For
+        Measurement Set and UVFITS it also resolves the beam assignments
+        (without opening a beam file) and applies the feed-metadata rules: a
+        ``receptors.frame`` ``ludwig3`` boresight moved by a pointing offset,
+        and (UVFITS) an antenna written ``fixed``.  Refusals that depend on
+        the computed visibilities still come from :meth:`save`.
 
         Parameters
         ----------
@@ -2339,6 +2344,11 @@ class Simulator:
         self._ensure_instrument_state()
         self._ensure_receptor_set()
         assert self._receptor_set is not None
+        beam_assignments: object = None
+        if typed_format in (ResultFormat.MS, ResultFormat.UVFITS):
+            # Pure: resolves the assignments without opening a beam file.
+            self._ensure_beam_assignments()
+            beam_assignments = self._beam_assignments
         require_result_representation(
             typed_format,
             frequencies_hz=self._resolved.frequency.channel_frequencies_hz,
@@ -2350,6 +2360,8 @@ class Simulator:
             uvfits_precision=uvfits_precision,
             export_feed_label_order=export_feed_label_order,
             output_basis=self._receptor_set.output_basis,
+            receptors=self._receptor_set,
+            beam_assignments=beam_assignments,
         )
         # Rebound, never mutated: the class default is shared.
         self._checked_result_formats = self._checked_result_formats | {typed_format}

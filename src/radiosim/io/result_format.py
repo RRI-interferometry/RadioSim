@@ -9,7 +9,12 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
-from radiosim.io.atomic_paths import normalize_path, require_writable_location
+from radiosim.io.atomic_paths import (
+    inspect_output_path,
+    normalize_path,
+    require_nameable_target,
+    require_writable_location,
+)
 from radiosim.io.result_errors import (
     FormatRepresentationError,
     OptionalResultDependencyError,
@@ -20,6 +25,7 @@ from radiosim.io.result_errors import (
 
 if TYPE_CHECKING:
     from radiosim.core.instrument import ResolvedInstrument
+    from radiosim.core.receptor import ResolvedReceptorSet
 
 
 class ResultFormat(str, Enum):
@@ -183,6 +189,8 @@ def require_result_representation(
     uvfits_precision: object = None,
     export_feed_label_order: object = None,
     output_basis: str | None = None,
+    receptors: ResolvedReceptorSet | None = None,
+    beam_assignments: object = None,
 ) -> None:
     """Refuse a run whose result one format cannot hold, before it is computed.
 
@@ -197,8 +205,12 @@ def require_result_representation(
     and UVFITS also require ``export_feed_label_order`` (``x_east`` or
     ``x_north``) when ``output_basis`` is ``linear_xy`` and refuse it for
     ``circular_rl``; with ``output_basis`` ``None`` only a stated value is
-    checked.  It is refused for any other format.  What depends on
-    the computed cube (non-finite samples, autocorrelations that are not
+    checked.  It is refused for any other format.  With ``instrument``,
+    ``receptors`` and ``beam_assignments`` all given, the feed-metadata rules
+    of :func:`radiosim.io.standard_visibility.export_feed_failures` apply to
+    Measurement Set and UVFITS too: a ``ludwig3`` boresight moved by a
+    pointing offset, and (UVFITS) an antenna written ``fixed``.  What depends
+    on the computed cube (non-finite samples, autocorrelations that are not
     real) is still decided by the writer.
 
     Raises
@@ -231,6 +243,13 @@ def require_result_representation(
                 export_pol_convention_failures,
             )
 
+            feed_failures = _feed_failures(
+                typed_format, instrument, receptors, beam_assignments
+            )
+            if feed_failures:
+                raise FormatRepresentationError(
+                    "Measurement Set feed metadata: " + "; ".join(feed_failures)
+                )
             failures = export_pol_convention_failures(
                 export_pol_convention
             ) + export_feed_label_order_failures(
@@ -271,6 +290,9 @@ def require_result_representation(
             instrument, uvfits_antenna_numbers=uvfits_antenna_numbers
         )
     failures.extend(uvfits_channel_failures(frequencies_hz, channel_widths_hz))
+    failures.extend(
+        _feed_failures(typed_format, instrument, receptors, beam_assignments)
+    )
     raise_uvfits_failures(failures)
     raise_uvfits_choice_failures(
         export_pol_convention_failures(export_pol_convention)
@@ -288,13 +310,37 @@ def require_result_representation(
     )
 
 
+def _feed_failures(
+    format: ResultFormat,
+    instrument: ResolvedInstrument | None,
+    receptors: ResolvedReceptorSet | None,
+    beam_assignments: object,
+) -> list[str]:
+    """Return the export feed-metadata failures, when their inputs are known."""
+    if instrument is None or receptors is None or beam_assignments is None:
+        return []
+    from radiosim.io.standard_visibility import export_feed_failures
+
+    return export_feed_failures(
+        format.value,
+        instrument=instrument,
+        receptors=receptors,
+        beam_assignments=beam_assignments,
+    )
+
+
 def preflight_result_target(
     value: str | Path,
     format: ResultFormat,
     *,
     overwrite: object,
 ) -> Path:
-    """Validate one exact final target without importing a writer or mutating."""
+    """Validate one exact final target without importing a writer or mutating.
+
+    A directory on the way that cannot be searched, and a name too long for
+    the file system (counting the writer's temporary sibling), are refused
+    here by name, not as a raw ``OSError``.
+    """
     if type(overwrite) is not bool:
         raise TypeError("overwrite must be a boolean")
     typed_format = require_result_format(format)
@@ -302,22 +348,21 @@ def preflight_result_target(
     current = Path(path.anchor)
     for component in path.parent.parts[1:]:
         current = current / component
-        try:
-            status = current.lstat()
-        except FileNotFoundError:
+        status = inspect_output_path(current)
+        if status is None:
             continue
         if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):
             raise UnsafeOutputDirectoryError(
                 f"result output ancestor is unsafe: {current}"
             )
-    try:
-        status = path.lstat()
-    except FileNotFoundError:
+    expected_directory = typed_format is ResultFormat.MS
+    require_nameable_target(path, directory=expected_directory)
+    status = inspect_output_path(path)
+    if status is None:
         require_writable_location(path)
         return path
     if stat.S_ISLNK(status.st_mode):
         raise OutputPathError(f"output target is a symbolic link: {path}")
-    expected_directory = typed_format is ResultFormat.MS
     if expected_directory and not stat.S_ISDIR(status.st_mode):
         raise OutputPathError(f"MS output target is not a directory: {path}")
     if not expected_directory and not stat.S_ISREG(status.st_mode):
