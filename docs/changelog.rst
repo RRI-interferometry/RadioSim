@@ -25,29 +25,39 @@ Added
     with a 5 degree elevation offset to a Measurement Set). For these two
     formats ``check_result_format`` now also resolves the beam assignments (no
     beam file is opened), so a beam section that does not resolve is refused
-    there rather than at setup. New public helper
+    there rather than at setup; a ``ludwig3`` alt-az or Nasmyth dish with no
+    ``parked_feed_angle_deg`` is refused there with setup's own message and
+    remedy. New public helper
     ``radiosim.io.standard_visibility.export_feed_failures``.
   - **Output paths the file system cannot take.** A directory on the way
     without search permission was refused with ``[Errno 13] Permission
     denied`` and a name over the file system's limit with ``[Errno 63] File
     name too long`` (4 of 4 cases measured with ``simulate``, all before the
     solver); both are now an ``OutputPathError`` naming the directory, or the
-    name with its length in bytes and the limit (``pathconf``
-    ``PC_NAME_MAX``). The writers first create a temporary sibling whose name
-    is the final name plus 38 bytes (41 for a Measurement Set), so a final
-    name that fit but left no room for it failed after the solver with
-    "could not create exclusive temporary file" (HDF5 names of 218 and 233
-    bytes measured on a 255-byte APFS volume); such a name is now refused
-    before the run, naming the longest name that fits. Measured on APFS: an
-    HDF5 name of 217 bytes and a Measurement Set name of 214 bytes write, 218
-    and 215 are refused. In config mode the same two causes came as
-    "Configuration setup failed: [Errno 13]" or "[Errno 63]" (an
-    ``output_dir`` under a directory without search permission, an
-    ``output_dir`` name of 300 bytes); they are now a path issue
-    ``output_path_unusable`` on ``workflow.output_dir``. The run directory is
-    staged beside itself under its name plus 41 bytes: a ``run_subdir`` of 215
-    or 220 bytes failed after the solver and is now refused before it (214
-    writes). ``_path_status`` in ``radiosim.cli.workflow`` now raises
+    name with its length in characters and in UTF-8 bytes. Whether a name is
+    too long is asked of the file system (a lookup of the name in the nearest
+    existing directory, which creates nothing), not counted here: APFS counts
+    UTF-16 code units, measured as 255 ``a``, ``é`` or ``測`` and 127 emoji.
+    The writers first create a temporary sibling whose name is the final name
+    plus 38 characters (41 for a Measurement Set or a staged run directory),
+    so a final name that fit but left no room for it failed after the solver
+    with "could not create exclusive temporary file" (HDF5 names of 218 and
+    233 ASCII characters measured on APFS); such a name is now refused before
+    the run, naming the longest name of that form that fits. Measured on APFS:
+    HDF5 names of 214 ASCII characters or 214 ``測`` plus ``.h5`` write, 215
+    are refused; a Measurement Set name of 211 plus ``.ms`` writes, 212 is
+    refused. ``Simulator.save`` called directly applies the same check before
+    writing. In config mode the same two causes came as "Configuration setup
+    failed: [Errno 13]" or "[Errno 63]" (an ``output_dir`` under a directory
+    without search permission, an ``output_dir`` name of 300 characters); they
+    are now a path issue ``output_path_unusable`` on ``workflow.output_dir``.
+    The run directory is staged beside itself under its name plus 41
+    characters, and the result file is written inside that staging directory
+    through its own temporary sibling: a ``run_subdir`` of 215 or 220
+    characters, or a ``result_filename`` of 215, 230 or 260 characters, failed
+    after the solver and is now refused before it (214 writes for each, ASCII).
+    The ``suffix`` collision policy's ``-NNN`` name is checked the same way.
+    ``_path_status`` in ``radiosim.cli.workflow`` now raises
     ``OutputPathError``, not ``UnsafeOutputDirectoryError``, when ``lstat``
     fails for a reason other than a missing path.
   - **Documented, unchanged.** A Measurement Set with antenna numbers 0 and

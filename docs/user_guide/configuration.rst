@@ -953,8 +953,8 @@ would change the numbers the instrument states. Measured with antenna numbers
 0 and 255: 256 ``ANTENNA`` and ``FEED`` rows, 254 of them padding; pyuvdata
 3.2.1 drops the padding rows on reading (it keeps rows with a nonzero
 position), so RadioSim's reader returns the two antennas; CASA 6.7.6
-``msmetadata`` reports 256 antennas, with data on the 4 baselines of antennas 0
-and 255 only.
+``msmetadata`` reports 256 antennas, with data on the 3 baselines of antennas 0
+and 255 only (0-0, 0-255 and 255-255).
 
 A UVFITS file holding an antenna number above 254 is written with a caution,
 ``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such
@@ -971,12 +971,20 @@ message names the antenna.
 
 An output path the file system cannot take is refused before the run, with
 the cause in words rather than a raw ``OSError``: a directory on the way
-without search (execute) permission is named, and so is a name longer than
-the file system's limit (``pathconf`` ``PC_NAME_MAX``, 255 bytes on APFS and
-ext4). The writers first write a temporary sibling whose name is the final
-name plus 38 bytes (plus 41 for a Measurement Set directory), so the final
-name must leave room for it: on a 255-byte file system an HDF5 name of 217
-bytes is written and one of 218 bytes is refused, before the run.
+without search (execute) permission is named, and so is a name the file
+system refuses as too long. Whether a name is too long is asked of the file
+system itself (a lookup of the name in the nearest existing directory, which
+creates nothing), because file systems count differently: APFS holds 255
+UTF-16 code units, so 255 ``a``, 255 ``é`` or 255 ``測`` but only 127 emoji
+outside the Basic Multilingual Plane. The writers first write a temporary
+sibling whose name is the final name plus 38 characters (plus 41 for a
+Measurement Set or a staged config-mode run directory), so the final name must
+leave room for it, and in config mode so must ``run_subdir`` and the result
+file inside the staged run directory. Measured on APFS: an HDF5 name of 214
+``測`` plus ``.h5`` (217 characters, 645 bytes in UTF-8) is written and one of
+215 is refused before the run, and likewise for 214 and 215 ASCII characters
+plus ``.h5``. The path limit (``pathconf`` ``PC_PATH_MAX``, 1024 on APFS) is
+counted in bytes, as the kernel counts it.
 
 Other refusals still come after the run. Those known are the ones that depend
 on the computed visibilities (a non-finite sample, an autocorrelation that is
