@@ -2228,7 +2228,9 @@ Dataset                    Shape, type            Meaning
 
 The piecewise datasets are present only when the payload has the block, and
 likewise the table datasets. A reader that ignores the group sees only the
-reference-segment power law. Exports that cannot hold the full spectrum
+reference-segment power law; ``pyradiosky_file`` reads the group too and
+restores the same blocks on the rows its flux limit and region keep. Exports
+that cannot hold the full spectrum
 (``to_pyradiosky``, ``write_bbs``) refuse it instead of approximating it;
 ``PointSourceData.sampled_at(frequencies)`` turns it into explicit tables on
 stated channels when that is wanted.
@@ -2941,6 +2943,71 @@ Lossy HEALPix-to-point conversion is never implicit. Simulator configs
 must opt in with ``visibility.allow_lossy_point_materialization: true``
 before requesting ``visibility.sky_representation: point_sources`` for a
 HEALPix-only model.
+
+The channel is found by the frequency-match rule below: a ``frequency``
+between channels raises, and a matched channel is converted at, and labels
+the points with, its own frequency.
+
+.. _sky-frequency-policy:
+
+Sampled spectra and off-grid frequencies
+----------------------------------------
+
+Some skies carry their brightness only at sampled frequencies: point
+per-channel tables (pyradiosky ``full`` and ``subband`` files,
+``skyh5_multifile``, the FITS point route), HEALPix cubes and FITS cubes.
+RadioSim reads them only at their samples (owner decision D10):
+
+* **One match rule.** A requested frequency *is* a sample when they are at
+  most ``sky_model.frequency_match_tolerance_hz`` apart (absolute, 1 Hz unless
+  set; ``0`` asks for exact equality). Every path uses it: the solvers, hybrid
+  combination, point-to-HEALPix binning, HEALPix-to-point conversion, the
+  loaders and the plots. The matched samples are relabelled with the requested
+  frequencies; samples nobody asks for are dropped. 1 Hz at 100 MHz moves a
+  slope ``-0.7`` flux by about 7e-9 relative; tighten it when that matters.
+* **Off grid or out of band is refused** with ``OffGridFrequencyError``,
+  naming every missing frequency. There is no nearest-channel fallback.
+* **Resampling is explicit.** Declare it on the source, or call
+  ``resample_sky_frequencies`` in Python. It is recorded in
+  ``provenance.reader_conventions``:
+
+  .. code-block:: yaml
+
+     sky_model:
+       sources:
+         - kind: pyradiosky_file
+           filename: catalogue.skyh5
+           frequency_resampling: cubic      # cubic, loglog or nearest
+           frequency_extrapolation: false   # true lets the rule leave the band
+
+  ============ =========================================================== =========
+  Rule         Definition                                                  Samples
+  ============ =========================================================== =========
+  ``cubic``    ``scipy.interpolate.interp1d(kind="cubic")`` along          4
+               frequency: pyradiosky's ``subband`` rule, which pyuvsim
+               uses. Can overshoot (a negative flux, or a Planck
+               temperature that is not positive, is then refused).
+  ``loglog``   WODEN's list-spectrum rule: log-log linear between the      2
+               nearest sample and its neighbour towards the request,
+               linear where either value is <= 0. Exact for a power law
+               and never negative for positive samples.
+  ``nearest``  The nearest sample, ties to the lower one: the old lookup.  1
+  ============ =========================================================== =========
+
+  There is no default rule. Point tables are resampled in Jy, HEALPix cubes
+  in the kelvin they hold. As guidance, not a default: ``loglog`` suits
+  diffuse emission, ``cubic`` matches pyradiosky and pyuvsim, ``nearest``
+  reproduces earlier RadioSim runs.
+* **pyradiosky** ``subband`` **files** given observation frequencies are
+  interpolated at load with pyradiosky's cubic rule, as pyuvsim does (point
+  and HEALPix alike); ``full`` files are matched by the rule above.
+* **A 2-D FITS image** (no ``FREQ`` axis) is at no stated frequency. One
+  observation channel takes it as it is; several need a stated spectrum,
+  ``image_spectrum: flat`` (the same ``BUNIT`` value at every channel) or
+  ``image_spectrum: power_law`` with ``image_frequency_hz`` and
+  ``image_spectral_index`` (the index of the ``BUNIT`` quantity: a temperature
+  index for a kelvin image, a flux index for a Jy image). A FITS cube keeps the
+  planes the observation asks for; extra planes are allowed.
 
 Public Sky API
 --------------
