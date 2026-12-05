@@ -40,6 +40,7 @@ CURRENT_API_SURFACES = (
     REPOSITORY_ROOT / "README.md",
     REPOSITORY_ROOT / "docs" / "index.rst",
     REPOSITORY_ROOT / "docs" / "quickstart.rst",
+    REPOSITORY_ROOT / "docs" / "agent_guide.rst",
     REPOSITORY_ROOT / "docs" / "user_guide" / "configuration.rst",
     REPOSITORY_ROOT / "docs" / "user_guide" / "configuration_support.rst",
     REPOSITORY_ROOT / "docs" / "user_guide" / "instrument_resolution.rst",

@@ -9,6 +9,18 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Guide for AI agents using RadioSim** (queue item 52, owner request):
+  :doc:`agent_guide`, linked from the documentation index and the README, for
+  an agent that writes, validates and runs configurations rather than
+  changing the code (``AGENTS.md`` stays the developer guide). It covers
+  ``radiosim init`` and ``radiosim validate`` and what ``validate`` leaves to
+  setup, choosing ``rime`` or ``mmode``, running from the command line and
+  from Python, reading the result and its provenance, and the catalogue
+  caveats. It points at ``docs/generated/reference.json`` and the tables
+  built from it instead of restating schema, loader or solver facts. Its
+  commands and examples were run on 2026-12-05; the GLEAM ones need network
+  access and asked the CfA VizieR mirror.
+
 - **Catalogue health check** (queue row 53, owner request):
   ``tools/check_catalogue_health.py --vizier-host <host>`` asks VizieR and
   CASDA TAP, for every table a registered catalogue entry reads, whether the

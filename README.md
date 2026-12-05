@@ -422,6 +422,9 @@ separate simulation engine or backend.
 
 ## Examples and documentation
 
+- [Guide for AI agents using RadioSim](docs/agent_guide.rst): write, validate
+  and run a configuration, pick a solver, read the result and its provenance,
+  and the catalogue caveats (developer rules are in `AGENTS.md`)
 - [Configuration guide](docs/user_guide/configuration.rst)
 - [Instrument resolution](docs/user_guide/instrument_resolution.rst)
 - [Migration guide](docs/migration_guide.md)
