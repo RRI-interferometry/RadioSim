@@ -209,7 +209,10 @@ def require_result_representation(
     ``receptors`` and ``beam_assignments`` all given, the feed-metadata rules
     of :func:`radiosim.io.standard_visibility.export_feed_failures` apply to
     Measurement Set and UVFITS too: a ``ludwig3`` boresight moved by a
-    pointing offset, and (UVFITS) an antenna written ``fixed``.  What depends
+    pointing offset is refused.  A UVFITS run that passes every rule and
+    writes an antenna ``fixed`` warns once, with
+    :class:`radiosim.io.standard_visibility.UvfitsFixedMountWarning`, that
+    CASA's importer misreads that mount.  What depends
     on the computed cube (non-finite samples, autocorrelations that are not
     real) is still decided by the writer.
 
@@ -243,9 +246,7 @@ def require_result_representation(
                 export_pol_convention_failures,
             )
 
-            feed_failures = _feed_failures(
-                typed_format, instrument, receptors, beam_assignments
-            )
+            feed_failures = _feed_failures(instrument, receptors, beam_assignments)
             if feed_failures:
                 raise FormatRepresentationError(
                     "Measurement Set feed metadata: " + "; ".join(feed_failures)
@@ -290,9 +291,7 @@ def require_result_representation(
             instrument, uvfits_antenna_numbers=uvfits_antenna_numbers
         )
     failures.extend(uvfits_channel_failures(frequencies_hz, channel_widths_hz))
-    failures.extend(
-        _feed_failures(typed_format, instrument, receptors, beam_assignments)
-    )
+    failures.extend(_feed_failures(instrument, receptors, beam_assignments))
     raise_uvfits_failures(failures)
     raise_uvfits_choice_failures(
         export_pol_convention_failures(export_pol_convention)
@@ -308,10 +307,26 @@ def require_result_representation(
             uvfits_precision=uvfits_precision,
         )
     )
+    if (
+        instrument is not None
+        and receptors is not None
+        and beam_assignments is not None
+    ):
+        from radiosim.io.standard_visibility import (
+            uvfits_fixed_mount_antennas,
+            warn_uvfits_fixed_mounts,
+        )
+
+        warn_uvfits_fixed_mounts(
+            uvfits_fixed_mount_antennas(
+                instrument=instrument,
+                receptors=receptors,
+                beam_assignments=beam_assignments,
+            )
+        )
 
 
 def _feed_failures(
-    format: ResultFormat,
     instrument: ResolvedInstrument | None,
     receptors: ResolvedReceptorSet | None,
     beam_assignments: object,
@@ -322,7 +337,6 @@ def _feed_failures(
     from radiosim.io.standard_visibility import export_feed_failures
 
     return export_feed_failures(
-        format.value,
         instrument=instrument,
         receptors=receptors,
         beam_assignments=beam_assignments,

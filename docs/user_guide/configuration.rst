@@ -796,28 +796,33 @@ that source (polar motion). The writers before this change wrote ``fixed`` and
 ``(pi/2, 0)`` for every antenna, which, read as ``fixed``, missed the simulated
 X feed by up to 1.22 rad in the same cases and ignored the feed rotation.
 
-Two cases are refused rather than written wrongly. Both are decided by the
-instrument, the receptors and the beam assignments alone, so they are refused
-before the run (by ``Simulator.check_result_format``, which ``simulate`` and
-config mode call) as well as by ``save``. ``radiosim validate`` applies them
-to an instrument it resolves, but it reads no data: for a dataset layout
-(``uvfits`` or ``measurement_set``), the one layout file that carries mounts,
-it lists them under "Not checked" as read at setup (as it does for a
-``known_telescope`` with ``registry_policy: allow_network``), and they run only
-when the run starts. Other layout files give every antenna an unspecified mount, which
-neither rule refuses; a ``known_telescope`` entry may carry mounts (pyuvdata's
-offline HERA entry gives ``fixed``), and ``validate`` resolves it and applies
-both rules.
+One case is refused rather than written wrongly, and one is written with a
+warning. Both are decided by the instrument, the receptors and the beam
+assignments alone, so they are decided before the run (by
+``Simulator.check_result_format``, which ``simulate`` and config mode call)
+as well as by ``save``. ``radiosim validate`` applies them to an instrument it
+resolves, but it reads no data: for a dataset layout (``uvfits`` or
+``measurement_set``), the one layout file that carries mounts, it lists them
+under "Not checked" as read at setup (as it does for a ``known_telescope``
+with ``registry_policy: allow_network``), and they run only when the run
+starts. Other layout files give every antenna an unspecified mount, which
+neither rule concerns; a ``known_telescope`` entry may carry mounts
+(pyuvdata's offline HERA entry gives ``fixed``), and ``validate`` resolves it
+and applies both.
 
-- UVFITS cannot hold ``fixed``: pyuvdata writes ``MNTSTA`` 7, which CASA 6.7.6
-  ``importuvfits`` reads as ``ALT-AZ+BWG-L`` (a beam-waveguide alt-az dish;
-  it read 6, pyuvdata's ``phased``, as ``ALT-AZ+BWG-R``), and AIPS defines no
-  such code. A UVFITS export of an antenna written ``fixed`` is refused; write
-  a Measurement Set. CASA read codes 0, 1, 4, 5 and 8 as ``ALT-AZ``,
-  ``EQUATORIAL``, ``ALT-AZ+NASMYTH-R``, ``ALT-AZ+NASMYTH-L`` and ``BIZARRE``.
 - ``ludwig3`` with a pointing offset that moves the boresight off the zenith:
   feeds co-polar about another boresight match neither ``fixed`` nor
   ``alt-az``, so Measurement Set and UVFITS refuse it.
+- UVFITS and ``fixed``: pyuvdata writes ``MNTSTA`` 7 and reads it back as
+  ``fixed`` with the written feed angles, but CASA 6.7.6 ``importuvfits``
+  reads it as ``ALT-AZ+BWG-L`` (a beam-waveguide alt-az dish; it read 6,
+  pyuvdata's ``phased``, as ``ALT-AZ+BWG-R``), and AIPS defines no such code.
+  A UVFITS export of an antenna written ``fixed`` is written, with one
+  ``radiosim.io.standard_visibility.UvfitsFixedMountWarning`` per export
+  (from ``check_result_format`` when it ran for the run, otherwise from the
+  writer). For CASA, write a Measurement Set, which records ``fixed``. CASA
+  read codes 0, 1, 4, 5 and 8 as ``ALT-AZ``, ``EQUATORIAL``,
+  ``ALT-AZ+NASMYTH-R``, ``ALT-AZ+NASMYTH-L`` and ``BIZARRE``.
 
 An instrument loaded from a pyuvdata file reads ``other`` as an unspecified
 mount, so a RadioSim file read back as an instrument keeps its antennas'

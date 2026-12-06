@@ -884,10 +884,17 @@ def test_validate_lists_the_feed_rules_as_not_checked_for_a_dataset(
     assert result.exit_code == 0, flat
     not_checked = flat[flat.index("Not checked") :]
     assert (
-        "export feed metadata (a UVFITS antenna written 'fixed', a ludwig3 "
-        "boresight moved by a pointing offset): the instrument source is read "
-        "at setup"
+        "export feed metadata (a ludwig3 boresight moved by a pointing offset): "
+        "the instrument source is read at setup"
     ) in not_checked
+    # A fixed mount is no longer refused for UVFITS: it warns, and validate
+    # names that warning as not checked, since the mounts are read at setup.
+    warning_line = (
+        "the UVFITS fixed-mount warning (an antenna written 'fixed', which "
+        "CASA's importer misreads): the instrument source is read at setup"
+    )
+    assert (warning_line in not_checked) is (result_format == "uvfits")
+    assert "UVFITS antenna written 'fixed'" not in flat
 
 
 def _ludwig3_pointing_mapping(

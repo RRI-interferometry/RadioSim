@@ -399,8 +399,13 @@ The feed angles and mount type of every antenna change:
   `MOUNT` `other`, UVFITS `MNTSTA` 8, which CASA 6.7.6 reads as `BIZARRE`).
   See the table in the configuration guide.
 - A UVFITS export of an antenna written `fixed` (`ludwig3`, a full-efield beam,
-  or a fixed mount with no frame) is refused: CASA 6.7.6 `importuvfits` reads
-  pyuvdata's `MNTSTA` 7 as `ALT-AZ+BWG-L`. Write a Measurement Set instead.
+  or a fixed mount with no frame) is written with one
+  `UvfitsFixedMountWarning`: pyuvdata reads its own `MNTSTA` 7 back as `fixed`,
+  but CASA 6.7.6 `importuvfits` reads it as `ALT-AZ+BWG-L`. For CASA, write a
+  Measurement Set instead. (An earlier change refused this export; queue row
+  143 allows it.) Code that called
+  `radiosim.io.standard_visibility.export_feed_failures` drops its first
+  argument, the format name.
 - `ludwig3` with a pointing offset that tilts or turns the boresight cannot be
   exported to MS or UVFITS.
 - An instrument loaded from a pyuvdata file reads mount `other` as an
