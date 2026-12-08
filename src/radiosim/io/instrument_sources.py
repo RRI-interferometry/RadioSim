@@ -486,7 +486,12 @@ def _load_casa_loc(path: Path, telescope_name: str) -> LoadedInstrumentSource:
 def _optional_dependency_error(
     *, source_format: str, dependency: str
 ) -> OptionalInstrumentDependencyError:
-    extra = " Install radiosim[ms]." if source_format == "measurement_set" else ""
+    extra = (
+        " The Pixi environment of the RadioSim repository provides pyuvdata"
+        " and python-casacore."
+        if source_format == "measurement_set"
+        else ""
+    )
     return OptionalInstrumentDependencyError(
         f"{source_format}: missing optional dependency {dependency}."
         f" Install {dependency} for this selected source.{extra}"
@@ -965,7 +970,7 @@ def _production_dataset_loader(
     except (ImportError, ModuleNotFoundError) as error:
         raise _optional_dependency_error(
             source_format=source_format,
-            dependency="radiosim[ms]"
+            dependency="pyuvdata and python-casacore"
             if source_format == "measurement_set"
             else "pyuvdata",
         ) from error
