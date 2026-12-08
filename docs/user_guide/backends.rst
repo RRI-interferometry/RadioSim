@@ -408,13 +408,10 @@ resolution, before importing the optional backend.
 Installation
 ------------
 
-NumPy ships with the base installation. Optional extras install backend
-dependencies only:
-
-.. code-block:: bash
-
-   pip install radiosim[jax]       # JAX for supported platforms
-   pip install radiosim[dask]      # NumPy/Dask backend
+NumPy ships with the base installation. The Pixi environment of the
+repository (``pixi install``, see :doc:`../installation`) also provides JAX
+and Dask. RadioSim is not on PyPI: ``pip install radiosim`` installs a
+different project of the same name.
 
 The standard pixi gates declare a **CPU-only** ``jax``/``jaxlib`` so the
 NumPy/JAX parity tests actually run rather than being skipped. The

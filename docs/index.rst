@@ -57,14 +57,15 @@ Current high-level support
 --------------------------
 
 - strict YAML, mapping, and typed-model configuration;
-- point-source and HEALPix direct-sum visibility paths;
+- point-source and HEALPix direct-sum visibility paths (``rime``) and the
+  ``mmode`` full-sidereal m-mode solver;
 - canonical instruments with typed baseline selection;
 - analytic beams with heterogeneous positive antenna diameters;
 - linear or circular two-feed receptors with a static feed rotation and one
   resolved array-wide output polarization basis;
 - a typed ``jones:`` section carrying gains, bandpass, cable reflection,
   instrumental delay, cross-hand phase and delay, polarization leakage,
-  troposphere, ionosphere, baseline closure error, and time and bandwidth
+  parallactic angle, troposphere, ionosphere, baseline closure error, and time and bandwidth
   smearing, and a selectable receptor frame for scalar beams;
 - exact grid or explicit-Hz frequency input;
 - backend and precision selection through resolved configuration; and
@@ -76,8 +77,10 @@ resolved polarization basis. The E-Jones is scalar by default and generally
 full under two subsets (``beams.squint`` and
 full-efield BeamFITS under ``uvbeam_peak_common_v1``). Elliptical or
 non-orthogonal feed pairs, single-feed and multi-feed antennas, a frequency-
-or time-dependent receptor basis, and later simulator modes remain separate
-work.
+or time-dependent receptor basis are not supported.
+
+RadioSim is not on PyPI; the name ``radiosim`` on PyPI and on Read the Docs
+belongs to a different project. See :doc:`installation`.
 
 Quick example
 -------------
