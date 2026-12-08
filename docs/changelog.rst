@@ -2022,8 +2022,12 @@ Fixed
   URL, which was checked on 2026-12-08 on macOS (Apple silicon) with Python
   3.12 and gives the NumPy backend only. The documentation URL points at
   ``docs/`` on GitHub. The JAX-missing errors now say ``pip install jax
-  jaxlib``, and the Measurement Set instrument-source error names pyuvdata and
-  python-casacore instead of ``radiosim[ms]``. The README is rewritten and
+  jaxlib``, the Measurement Set instrument-source error names pyuvdata and
+  python-casacore instead of ``radiosim[ms]``, and the Measurement Set and
+  UVFITS writer dependency errors give ``install_route=pixi-install`` instead
+  of ``install_extra=radiosim[ms]`` and ``install_extra=radiosim``. Seven
+  Sphinx warnings in sky-loader docstrings and one cross reference are fixed,
+  so ``make -C docs clean html`` succeeds again. The README is rewritten and
   shorter: its stale m-mode limits (it listed a nonzero rotation measure as
   refused, which m-mode supports, and left out ordinary-polynomial spectra)
   are corrected, its Jones list now says that the receptor-frame rotation P
