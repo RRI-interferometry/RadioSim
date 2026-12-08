@@ -369,3 +369,19 @@ def test_an_authored_setting_enters_both_echoes_and_both_hashes(
     assert _mentions_preparation(tolerant.configuration_provenance)
     assert plain.scientific_sha256 != tolerant.scientific_sha256
     assert plain.provenance_sha256 != tolerant.provenance_sha256
+
+
+def test_a_peak_file_losing_its_zenith_maximum_says_the_tolerance_did_it(
+    tmp_path: Path,
+) -> None:
+    # A scalar ripple on the zenith row lifts its maximum above every other
+    # row, and averages to exactly the unrippled row after de-spin.
+    beam = build_efield_uvbeam()
+    data = np.array(beam.data_array, dtype=np.complex128)
+    ripple = 1.0 + 2e-4 * np.cos(4.0 * np.asarray(beam.axis1_array))
+    data[:, :, :, 0, :] *= ripple
+    data /= np.abs(data).max(axis=(0, 1, 3, 4))[None, None, :, None, None]
+    assert np.abs(data[:, :, :, 1:, :]).max() < 1.0 - 1e-4
+    path = write(tmp_path / "raw", "noisy-peak.beamfits", data_array=data)
+    with pytest.raises(BeamNormalizationError, match="replaced by its de-spun"):
+        load(tmp_path / "a", path, zenith_row_tolerance=1e-3)

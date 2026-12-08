@@ -1470,6 +1470,16 @@ def _validate_efield_beam(
                 f"at frequency {frequencies[index]!r} Hz is {peak!r}; the "
                 "accepted full-efield subset requires one common unit maximum "
                 "including any stored below-horizon rows."
+                + (
+                    " zenith_row_tolerance is authored, so this maximum is "
+                    "measured after the za = 0 row was replaced by its de-spun "
+                    "azimuth mean; a file whose unit maximum sat in that row "
+                    "can lose it there. Remove zenith_row_tolerance, or start "
+                    "from the 'physical' file with file_normalization: "
+                    "physical, which rescales after the replacement."
+                    if zenith_row_tolerance is not None and file_normalization is None
+                    else ""
+                )
             )
         stored_peaks.append((float(frequencies[index]), peak))
 
