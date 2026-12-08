@@ -1,0 +1,551 @@
+"""Thermal noise: generator, closed-form statistics, autos, receiver tables, config.
+
+The closed-form checks use RadioSim's ``sum`` convention: a receptor's noise
+power is ``SEFD/2``, so a cross-correlation has ``E|n|^2 = SEFD^2 / (4 N)``
+with ``N = dnu * tau``, and Stokes I (``XX + YY``) has the textbook
+``SEFD / sqrt(2 N)`` complex sigma.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from pydantic import ValidationError
+from scipy import stats
+
+from radiosim.core.noise import (
+    BOLTZMANN_J_PER_K,
+    NOISE_GENERATOR,
+    NoiseResolutionError,
+    ThermalNoisePlan,
+    build_noise_plan,
+    complex_unit_normals,
+    noise_key,
+    philox4x32_10,
+    resolve_receiver,
+)
+from radiosim.io.config import RadioSimConfig, collect_semantic_issues
+from radiosim.io.noise_config import NoiseConfig, ReceiverConfig
+from tests.fixtures.configs import valid_config_mapping
+
+SEFD = 400.0
+
+
+def _noise_config(**overrides: Any) -> NoiseConfig:
+    data: dict[str, Any] = {
+        "seed": 20261208,
+        "generator": NOISE_GENERATOR,
+        "model": "independent",
+        "receiver": {"sefd_per_receptor_jy": SEFD},
+        "sky_temperature": "excluded",
+        "autocorrelations": "noise_and_receiver_bias",
+        "store_noiseless": True,
+        "weights_export": "sample_count",
+    }
+    data.update(overrides)
+    return NoiseConfig.model_validate(data)
+
+
+def _plan(
+    config: NoiseConfig,
+    *,
+    pairs: list[tuple[int, int]],
+    antennas: tuple[int, ...] = (0, 1, 2),
+    widths: np.ndarray | None = None,
+    tau: np.ndarray | None = None,
+    channels: int = 3,
+    times: int = 4,
+    internal: dict[int, np.ndarray] | None = None,
+) -> ThermalNoisePlan:
+    frequencies = 1.0e8 + 1.0e6 * np.arange(channels)
+    return build_noise_plan(
+        config,
+        antenna_numbers=antennas,
+        pairs=pairs,
+        frequencies_hz=frequencies,
+        channel_widths_hz=np.full(channels, 1.0e5) if widths is None else widths,
+        integration_time_seconds=np.full(times, 10.0) if tau is None else tau,
+        internal_autocorrelations=internal,
+    )
+
+
+def _cube(times: int, baselines: int, channels: int) -> np.ndarray:
+    return np.zeros((times, baselines, channels, 2, 2), dtype=np.complex128)
+
+
+# ------------------------------------------------------------------ generator
+
+
+@pytest.mark.parametrize(
+    ("counter", "key", "expected"),
+    [
+        # Random123 philox4x32_10 known-answer vectors.
+        ((0, 0, 0, 0), (0, 0), (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8)),
+        (
+            (0xFFFFFFFF,) * 4,
+            (0xFFFFFFFF, 0xFFFFFFFF),
+            (0x408F276D, 0x41C83B0E, 0xA20BC7C6, 0x6D5451FD),
+        ),
+        (
+            (0x243F6A88, 0x85A308D3, 0x13198A2E, 0x03707344),
+            (0xA4093822, 0x299F31D0),
+            (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1),
+        ),
+    ],
+)
+def test_philox4x32_10_matches_the_random123_known_answers(
+    counter: tuple[int, ...], key: tuple[int, int], expected: tuple[int, ...]
+) -> None:
+    words = philox4x32_10([np.array(word) for word in counter], key)
+    assert tuple(int(word) for word in words) == expected
+
+
+def test_the_seed_key_is_pinned() -> None:
+    assert noise_key(0) == (420020834, 2600683035)
+    assert noise_key(20261208) == (1497200882, 4102919491)
+    with pytest.raises(ValueError):
+        noise_key(-1)
+
+
+def test_a_draw_depends_only_on_its_cell() -> None:
+    times = np.arange(5)[:, None, None]
+    channels = np.arange(7)[None, :, None]
+    products = np.arange(4)[None, None, :]
+    block = complex_unit_normals(3, times, channels, 4, 9, products)
+    single = complex_unit_normals(3, 2, 5, 4, 9, 1)
+    assert block[2, 5, 1] == single
+    assert complex_unit_normals(4, 2, 5, 4, 9, 1) != single
+    assert complex_unit_normals(3, 2, 5, 9, 4, 1) != single
+
+
+def test_complex_normals_are_circular_unit_gaussians() -> None:
+    z = complex_unit_normals(11, np.arange(400_000), 0, 1, 2, 0)
+    m = z.size
+    assert abs(np.mean(np.abs(z) ** 2) - 1.0) < 5.0 / math.sqrt(m)
+    assert abs(np.var(z.real) - 0.5) < 5.0 / math.sqrt(m)
+    assert abs(np.var(z.imag) - 0.5) < 5.0 / math.sqrt(m)
+    assert abs(np.mean(z.real * z.imag)) < 5.0 / math.sqrt(m)
+    # KS on the standardised parts and on |z|^2 ~ Exp(1).
+    assert stats.kstest(z.real * math.sqrt(2.0), "norm").pvalue > 1e-3
+    assert stats.kstest(z.imag * math.sqrt(2.0), "norm").pvalue > 1e-3
+    assert stats.kstest(np.abs(z) ** 2, "expon").pvalue > 1e-3
+
+
+def test_draws_are_uncorrelated_across_every_counter_field() -> None:
+    t = np.arange(50)[:, None, None, None]
+    f = np.arange(20)[None, :, None, None]
+    q = np.arange(1, 6)[None, None, :, None]
+    k = np.arange(4)[None, None, None, :]
+    z = complex_unit_normals(5, t, f, 0, q, k)
+    for axis in range(4):
+        moved = np.moveaxis(z, axis, 0).reshape(z.shape[axis], -1)
+        covariance = (moved @ moved.conj().T) / moved.shape[1]
+        off = covariance - np.diag(np.diag(covariance))
+        assert np.max(np.abs(off)) < 6.0 / math.sqrt(moved.shape[1])
+
+
+# ----------------------------------------------------------- closed form, crosses
+
+
+def test_cross_variance_matches_the_sum_convention_radiometer_equation() -> None:
+    times, channels = 2000, 3
+    plan = _plan(_noise_config(), pairs=[(0, 1), (0, 2)], times=times)
+    realisation = plan.realise(_cube(times, 2, channels))
+    n = 1.0e5 * 10.0
+    expected = SEFD**2 / (4.0 * n)
+    noise = realisation.noise
+    for product in range(4):
+        cells = noise[:, :, :, product].ravel()
+        m = cells.size
+        assert abs(np.mean(np.abs(cells) ** 2) / expected - 1.0) < 5.0 * math.sqrt(
+            1.0 / m
+        )
+        # Equal real and imaginary split, uncorrelated parts.
+        assert abs(np.var(cells.real) / (expected / 2) - 1.0) < 6.0 * math.sqrt(2.0 / m)
+        assert abs(np.var(cells.imag) / (expected / 2) - 1.0) < 6.0 * math.sqrt(2.0 / m)
+        assert abs(np.mean(cells.real * cells.imag)) / (expected / 2) < 6.0 / math.sqrt(
+            m
+        )
+    np.testing.assert_allclose(realisation.sigma, math.sqrt(expected), rtol=1e-15)
+    # Stokes I in the sum convention: XX + YY has the textbook dual-polarization
+    # sensitivity SEFD / sqrt(2 N).
+    stokes = (noise[..., 0] + noise[..., 3]).ravel()
+    assert abs(
+        math.sqrt(np.mean(np.abs(stokes) ** 2)) / (SEFD / math.sqrt(2.0 * n)) - 1.0
+    ) < 5.0 / math.sqrt(stokes.size)
+    # Chi-square: sum of |n|^2 / (sigma^2/2) over cells is chi2 with 2m dof.
+    cells = noise[:, :, :, 1].ravel()
+    statistic = float(np.sum(np.abs(cells) ** 2) / (expected / 2.0))
+    dof = 2 * cells.size
+    assert stats.chi2.sf(statistic, dof) > 1e-4
+    assert stats.chi2.cdf(statistic, dof) > 1e-4
+
+
+def test_sigma_scales_with_each_channel_width_and_integration_time() -> None:
+    widths = np.array([1.0e5, 4.0e5, 9.0e5])
+    tau = np.array([1.0, 4.0])
+    plan = _plan(
+        _noise_config(bandwidth_factor=0.5),
+        pairs=[(0, 1)],
+        widths=widths,
+        tau=tau,
+        times=2,
+    )
+    sigma = plan.realise(_cube(2, 1, 3)).sigma
+    expected = SEFD / (2.0 * np.sqrt(0.5 * tau[:, None] * widths[None, :]))
+    for product in range(4):
+        np.testing.assert_allclose(sigma[:, 0, :, product], expected, rtol=1e-15)
+
+
+def test_noise_on_a_baseline_does_not_depend_on_the_selection() -> None:
+    full = _plan(_noise_config(), pairs=[(0, 0), (0, 1), (0, 2), (1, 2)])
+    subset = _plan(_noise_config(), pairs=[(1, 2)])
+    a = full.realise(_cube(4, 4, 3)).noise[:, 3]
+    b = subset.realise(_cube(4, 1, 3)).noise[:, 0]
+    assert np.array_equal(a, b)
+
+
+def test_noise_is_independent_across_baselines() -> None:
+    times = 3000
+    plan = _plan(_noise_config(), pairs=[(0, 1), (0, 2), (1, 2)], times=times)
+    noise = plan.realise(_cube(times, 3, 3)).noise
+    flat = np.moveaxis(noise, 1, 0).reshape(3, -1)
+    covariance = flat @ flat.conj().T / flat.shape[1]
+    scale = covariance[0, 0].real
+    off = covariance - np.diag(np.diag(covariance))
+    assert np.max(np.abs(off)) / scale < 6.0 / math.sqrt(flat.shape[1])
+
+
+# --------------------------------------------------------------- autocorrelations
+
+
+def test_noise_and_receiver_bias_autos_follow_the_wishart_moments() -> None:
+    times = 4000
+    plan = _plan(_noise_config(), pairs=[(1, 1)], times=times, channels=2)
+    realisation = plan.realise(_cube(times, 1, 2))
+    noise = realisation.noise[:, 0]
+    n = 1.0e5 * 10.0
+    power = SEFD / 2.0
+    for hand in (0, 3):
+        values = noise[:, :, hand]
+        assert np.all(values.imag == 0.0)
+        assert abs(np.mean(values.real) / power - 1.0) < 6.0 * (
+            power / math.sqrt(n)
+        ) / (power * math.sqrt(values.size))
+        assert abs(np.var(values.real) / (power**2 / n) - 1.0) < 6.0 * math.sqrt(
+            2.0 / values.size
+        )
+    assert np.array_equal(noise[:, :, 2], np.conj(noise[:, :, 1]))
+    cross_hand = noise[:, :, 1].ravel()
+    assert abs(np.mean(np.abs(cross_hand) ** 2) / (power**2 / n) - 1.0) < 6.0 / (
+        math.sqrt(cross_hand.size)
+    )
+    np.testing.assert_allclose(realisation.sigma[:, 0], power / math.sqrt(n))
+
+
+def test_receiver_bias_only_autos_carry_the_bias_and_no_noise() -> None:
+    plan = _plan(
+        _noise_config(autocorrelations="receiver_bias_only"),
+        pairs=[(1, 1), (1, 2)],
+    )
+    realisation = plan.realise(_cube(4, 2, 3))
+    auto = realisation.noise[:, 0]
+    assert np.all(auto[..., 0] == SEFD / 2.0)
+    assert np.all(auto[..., 3] == SEFD / 2.0)
+    assert np.all(auto[..., 1] == 0.0) and np.all(auto[..., 2] == 0.0)
+    assert np.all(realisation.sigma[:, 0] == 0.0)
+    assert np.all(realisation.sigma[:, 1] > 0.0)
+
+
+# ---------------------------------------------------------------- sky Tsys
+
+
+def test_sky_temperature_uses_each_antennas_auto_and_the_geometric_mean() -> None:
+    config = _noise_config(sky_temperature="run_autocorrelations")
+    pairs = [(0, 0), (0, 1), (1, 1)]
+    plan = _plan(config, pairs=pairs, antennas=(0, 1), times=2, channels=2)
+    cube = _cube(2, 3, 2)
+    cube[:, 0, :, 0, 0] = 100.0
+    cube[:, 0, :, 1, 1] = 300.0
+    cube[:, 2, :, 0, 0] = 50.0
+    cube[:, 2, :, 1, 1] = 50.0
+    sigma = plan.realise(cube).sigma
+    n = 1.0e6
+    p0 = np.array([100.0, 300.0]) + SEFD / 2
+    p1 = np.array([50.0, 50.0]) + SEFD / 2
+    expected = np.sqrt(np.outer(p0, p1).ravel() / n)
+    np.testing.assert_allclose(sigma[:, 1], np.broadcast_to(expected, (2, 2, 4)))
+
+
+def test_internal_autos_give_the_same_noise_as_published_ones() -> None:
+    config = _noise_config(sky_temperature="run_autocorrelations")
+    powers = {0: np.full((2, 2, 2), 80.0), 1: np.full((2, 2, 2), 20.0)}
+    internal = _plan(
+        config, pairs=[(0, 1)], antennas=(0, 1), times=2, channels=2, internal=powers
+    )
+    published = _plan(
+        config, pairs=[(0, 0), (0, 1), (1, 1)], antennas=(0, 1), times=2, channels=2
+    )
+    cube = _cube(2, 3, 2)
+    cube[:, 0, :, 0, 0] = cube[:, 0, :, 1, 1] = 80.0
+    cube[:, 2, :, 0, 0] = cube[:, 2, :, 1, 1] = 20.0
+    a = internal.realise(_cube(2, 1, 2))
+    b = published.realise(cube)
+    assert np.array_equal(a.noise[:, 0], b.noise[:, 1])
+    assert internal.record()["internal_autocorrelation_antennas"] == [0, 1]
+
+
+def test_a_plan_refuses_missing_internal_autos() -> None:
+    with pytest.raises(ValueError, match="internal autocorrelations"):
+        _plan(_noise_config(sky_temperature="run_autocorrelations"), pairs=[(0, 1)])
+
+
+def test_a_nonpositive_system_power_is_refused() -> None:
+    plan = _plan(
+        _noise_config(sky_temperature="run_autocorrelations"),
+        pairs=[(0, 0)],
+        antennas=(0,),
+    )
+    cube = _cube(4, 1, 3)
+    cube[..., 0, 0] = -SEFD
+    with pytest.raises(NoiseResolutionError, match="nonpositive"):
+        plan.realise(cube)
+
+
+# ----------------------------------------------------------- receiver tables
+
+
+def _receiver(**fields: Any) -> ReceiverConfig:
+    return ReceiverConfig.model_validate(fields)
+
+
+def test_receiver_temperature_and_area_give_the_sefd() -> None:
+    receiver = resolve_receiver(
+        _receiver(t_rx_k=50.0, effective_area_m2=150.0),
+        antenna_numbers=(0, 1),
+        frequencies_hz=np.array([1e8]),
+    )
+    expected = 2 * BOLTZMANN_J_PER_K * 50.0 / 150.0 / 1e-26
+    np.testing.assert_allclose(receiver.sefd_per_receptor_jy, expected, rtol=1e-15)
+    assert receiver.to_snapshot()["quantity"] == "t_rx_k"
+
+
+def test_inline_tables_resolve_per_antenna_and_per_frequency() -> None:
+    receiver = resolve_receiver(
+        _receiver(
+            sefd_per_receptor_jy={
+                "default": 400.0,
+                "antennas": {
+                    3: {"frequencies_hz": [1e8, 2e8], "values": [500.0, 700.0]}
+                },
+                "interpolation": "linear",
+            }
+        ),
+        antenna_numbers=(1, 3),
+        frequencies_hz=np.array([1e8, 1.5e8, 2e8]),
+    )
+    np.testing.assert_array_equal(
+        receiver.sefd_per_receptor_jy, [[400.0] * 3, [500.0, 600.0, 700.0]]
+    )
+
+
+def test_a_file_table_resolves_like_the_inline_form(tmp_path: Path) -> None:
+    table = tmp_path / "sefd.csv"
+    table.write_text(
+        "# per-antenna SEFD\n"
+        "antenna_number,frequency_hz,value\n"
+        "*,*,400\n"
+        "3,1e8,500\n"
+        "3,2e8,700\n"
+    )
+    receiver = resolve_receiver(
+        _receiver(sefd_per_receptor_jy={"file": str(table), "interpolation": "exact"}),
+        antenna_numbers=(1, 3),
+        frequencies_hz=np.array([1e8, 2e8]),
+    )
+    np.testing.assert_array_equal(
+        receiver.sefd_per_receptor_jy, [[400.0, 400.0], [500.0, 700.0]]
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("antenna,frequency_hz,value\n*,*,1\n", "noise_table_header"),
+        ("antenna_number,frequency_hz,value\n3,*,1\n3,1e8,2\n", "noise_table_mixed"),
+        (
+            "antenna_number,frequency_hz,value\n3,1e8,1\n3,1e8,2\n",
+            "noise_table_duplicate",
+        ),
+        ("antenna_number,frequency_hz,value\n*,*,-4\n", "noise_table_value"),
+        ("antenna_number,frequency_hz,value\n9,*,4\n", "noise_table_unknown_antenna"),
+    ],
+)
+def test_a_malformed_file_table_is_refused(
+    tmp_path: Path, text: str, code: str
+) -> None:
+    table = tmp_path / "bad.csv"
+    table.write_text(text)
+    with pytest.raises(NoiseResolutionError) as error:
+        resolve_receiver(
+            _receiver(
+                sefd_per_receptor_jy={"file": str(table), "interpolation": "exact"}
+            ),
+            antenna_numbers=(3,),
+            frequencies_hz=np.array([1e8]),
+        )
+    assert error.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("table", "frequencies", "code"),
+    [
+        ({"antennas": {0: 400.0}}, [1e8], "noise_table_antenna_missing"),
+        (
+            {
+                "default": {"frequencies_hz": [1e8, 2e8], "values": [1.0, 2.0]},
+                "interpolation": "linear",
+            },
+            [2.5e8],
+            "noise_table_extrapolation",
+        ),
+        (
+            {
+                "default": {"frequencies_hz": [1e8, 2e8], "values": [1.0, 2.0]},
+                "interpolation": "exact",
+            },
+            [1.5e8],
+            "noise_table_channel_missing",
+        ),
+    ],
+)
+def test_a_table_that_does_not_cover_the_run_is_refused(
+    table: dict[str, Any], frequencies: list[float], code: str
+) -> None:
+    with pytest.raises(NoiseResolutionError) as error:
+        resolve_receiver(
+            _receiver(sefd_per_receptor_jy=table),
+            antenna_numbers=(0, 1),
+            frequencies_hz=np.array(frequencies),
+        )
+    assert error.value.code == code
+
+
+# ------------------------------------------------------------- strict config
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "seed",
+        "generator",
+        "model",
+        "receiver",
+        "sky_temperature",
+        "store_noiseless",
+        "weights_export",
+    ],
+)
+def test_every_required_noise_choice_has_no_default(missing: str) -> None:
+    data = _noise_config().model_dump(mode="python")
+    del data[missing]
+    with pytest.raises(ValidationError):
+        NoiseConfig.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("seed", True),
+        ("seed", -1),
+        ("seed", 2**63),
+        ("seed", 1.0),
+        ("store_noiseless", "yes"),
+        ("generator", "oskar.philox2x32.v1"),
+        ("model", "covariance"),
+        ("bandwidth_factor", 0.0),
+        ("enabled", False),
+    ],
+)
+def test_bad_noise_values_are_refused(field: str, value: object) -> None:
+    data = _noise_config().model_dump(mode="python")
+    data[field] = value
+    with pytest.raises(ValidationError):
+        NoiseConfig.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    "receiver",
+    [
+        {},
+        {"sefd_per_receptor_jy": 400.0, "t_rx_k": 50.0},
+        {"t_rx_k": 50.0},
+        {"sefd_per_receptor_jy": 400.0, "effective_area_m2": 10.0},
+        {"sefd_per_receptor_jy": {"default": 400.0, "interpolation": "linear"}},
+        {
+            "sefd_per_receptor_jy": {
+                "default": {"frequencies_hz": [1e8], "values": [1.0]}
+            }
+        },
+        {"sefd_per_receptor_jy": {"file": "a.csv"}},
+        {"sefd_per_receptor_jy": {"default": 1.0, "file": "a.csv"}},
+        {
+            "sefd_per_receptor_jy": {
+                "default": {"frequencies_hz": [2e8, 1e8], "values": [1.0, 2.0]},
+                "interpolation": "linear",
+            }
+        },
+    ],
+)
+def test_contradictory_receiver_inputs_are_refused(receiver: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        ReceiverConfig.model_validate(receiver)
+
+
+def _document(tmp_path: Path, correlations: str, **noise: Any) -> RadioSimConfig:
+    data = _noise_config().model_dump(mode="python")
+    data.update(noise)
+    data = {key: value for key, value in data.items() if value is not None}
+    mapping = valid_config_mapping(
+        tmp_path, baseline_selection={"correlations": correlations}
+    )
+    mapping["noise"] = data
+    return RadioSimConfig.model_validate(mapping)
+
+
+def _codes(config: RadioSimConfig) -> set[str]:
+    return {issue.code for issue in collect_semantic_issues(config)}
+
+
+def test_autocorrelations_are_required_exactly_when_autos_are_published(
+    tmp_path: Path,
+) -> None:
+    assert "noise_autocorrelations_required" in _codes(
+        _document(tmp_path, "all", autocorrelations=None)
+    )
+    assert "noise_autocorrelations_unused" in _codes(_document(tmp_path, "cross"))
+    assert not _codes(_document(tmp_path, "cross", autocorrelations=None))
+    assert not _codes(_document(tmp_path, "auto"))
+
+
+def test_inverse_variance_with_noiseless_autos_is_refused(tmp_path: Path) -> None:
+    config = _document(
+        tmp_path,
+        "all",
+        autocorrelations="receiver_bias_only",
+        weights_export="inverse_variance",
+    )
+    assert "noise_inverse_variance_without_auto_noise" in _codes(config)
+
+
+def test_an_absent_noise_section_stays_out_of_the_document_dump(
+    tmp_path: Path,
+) -> None:
+    config = RadioSimConfig.model_validate(valid_config_mapping(tmp_path))
+    assert "noise" not in config.model_dump(mode="json")
+    noisy = _document(tmp_path, "cross", autocorrelations=None)
+    assert noisy.model_dump(mode="json")["noise"]["seed"] == 20261208
