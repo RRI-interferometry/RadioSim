@@ -9,6 +9,43 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
+  the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
+  NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
+  and for ``mmode``. Per correlation ``E|n|^2 = P_pa P_qb / (dnu tau)`` in the
+  ``sum`` convention, so a receptor's receiver power is ``SEFD/2`` and every
+  per-correlation sigma is half the textbook ``avg`` value; Stokes I noise is
+  ``SEFD / sqrt(2 dnu tau)`` in both. The receiver is a per-receptor SEFD in Jy
+  or ``t_rx_k`` with ``effective_area_m2``, each a number, an inline
+  per-antenna and per-frequency table, or a CSV file, mapped to the channels by
+  an explicit ``exact`` or ``linear`` interpolation and never extrapolated.
+  ``sky_temperature: run_autocorrelations`` adds the run's own noiseless
+  parallel-hand autocorrelations to the receiver power, so the noise follows
+  the sky through the run's beam; a cross-only selection has those
+  autocorrelations solved internally and not published.
+  ``sky_temperature: excluded`` uses the receiver only. ``autocorrelations``
+  chooses ``noise_and_receiver_bias`` (OSKAR) or ``receiver_bias_only``
+  (hera_sim). ``bandwidth_factor`` scales the channel width. The generator
+  (``radiosim.philox4x32-10.box-muller.v1``) is a NumPy Philox4x32-10, checked
+  against the Random123 known answers, counted per ``(time index, channel
+  index, antenna p, antenna q, product)``, so the noise does not depend on the
+  backend, worker count, chunking or baseline selection. ``seed``,
+  ``generator``, ``model``, ``receiver``, ``sky_temperature``,
+  ``store_noiseless`` and ``weights_export`` are required, with no default. A
+  result gains ``noise`` (the record), ``noise_sigma`` and
+  ``noiseless_visibilities``; ``weights`` stay a sample count.
+  ``scientific_sha256`` covers the noisy cube, the record and the sigma, and
+  the record names ``noiseless_scientific_sha256``, the digest of the same run
+  without noise. HDF5 gains an optional ``noise/`` group (schema stays
+  ``5.0.0``). UVFITS and Measurement Set weights are the sample count or
+  ``1/sigma^2`` of the file's own visibilities by ``weights_export``, and a
+  Measurement Set gets ``SIGMA_SPECTRUM`` and ``SIGMA`` from the noise sigma
+  directly. The summary JSON gains a ``noise`` block. An ``mmode`` run that
+  would need internal autocorrelations is refused with
+  ``mmode_noise_internal_autocorrelations``. A document without ``noise:``
+  keeps its ``scientific_sha256`` and ``provenance_sha256``, its summary and
+  its HDF5 layout. See ``docs/user_guide/thermal_noise.rst``.
+
 - **Full-efield BeamFITS: load electromagnetic-solver exports without
   converting them first.** Two opt-in fields on a ``kind: fits`` source,
   accepted only with ``normalization: uvbeam_peak_common_v1``:

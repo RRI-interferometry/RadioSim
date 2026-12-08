@@ -75,6 +75,14 @@ iterate.
    :undoc-members:
    :show-inheritance:
 
+Thermal noise
+-------------
+
+.. automodule:: radiosim.core.noise
+   :members:
+
+See :doc:`../user_guide/thermal_noise`.
+
 Beam and sky APIs
 -----------------
 

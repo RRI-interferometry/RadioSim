@@ -50,6 +50,15 @@ Input models
 .. autoclass:: radiosim.io.config.FrequencyGridConfig
    :members:
 
+.. autoclass:: radiosim.io.noise_config.NoiseConfig
+   :members:
+
+.. autoclass:: radiosim.io.noise_config.ReceiverConfig
+   :members:
+
+.. autoclass:: radiosim.io.noise_config.ReceiverTableConfig
+   :members:
+
 .. autoclass:: radiosim.io.config.ExplicitFrequencyConfig
    :members:
 
@@ -231,8 +240,18 @@ it is read as "no optional terms enabled" rather than rejected.  This preserves
 the optional group's structural
 absence for the current empty optional-term inventory; it does not promise
 visibility values from earlier releases or scientific fingerprints.  It is the one
-optional group in the schema; every other group is mandatory, and a partially
-present ``jones`` group is rejected like any other allowlist mismatch.
+optional group of that kind; every other group except ``noise`` is mandatory,
+and a partially present ``jones`` group is rejected like any other allowlist
+mismatch.
+
+The schema stores an **optional** ``noise`` group, written only when the run
+had a ``noise:`` section: ``record_json`` (the noise record), ``sigma`` (the
+``(T, B, F, 4)`` noise standard deviation in Jy, in the weight dtype) and, when
+the run stored it, ``noiseless_visibilities``.  A file without the group is read
+as a noiseless result.  The reader recomputes ``scientific_sha256`` over the
+noisy cube, the record and the sigma, and checks a stored noiseless cube
+against the record's ``noiseless_scientific_sha256``.  The schema version stays
+``5.0.0``.
 
 The schema records the components in ``provenance/solver_json``
 (``components`` and ``component_element_counts``, in the canonical

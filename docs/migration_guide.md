@@ -3,6 +3,29 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Thermal noise
+
+A document can now carry a `noise:` section; see
+`docs/user_guide/thermal_noise.rst`. A document without it runs as before and
+keeps both fingerprints. With it:
+
+- `SimulationResult.visibilities` is the noisy cube. The noiseless cube is
+  `noiseless_visibilities` when `noise.store_noiseless` is true, and the noise
+  record's `noiseless_scientific_sha256` names it either way.
+- `SimulationResult` and `LoadedSimulationResult` have three new attributes on
+  every result: `noise` (empty without noise), `noise_sigma` and
+  `noiseless_visibilities` (both `None` without noise). Code that built these
+  classes field by field must pass them; `build_simulation_result` takes an
+  optional `noise` stage and `build_loaded_simulation_result` takes
+  `noise_snapshot`, `noise_sigma` and `noiseless_visibilities`.
+- `weights` keep meaning a sample count. A UVFITS or Measurement Set export of a
+  noisy result writes weights by `noise.weights_export`: `sample_count`, or
+  `inverse_variance` (`1/sigma^2` of the file's own visibilities). A noisy
+  Measurement Set always has `SIGMA_SPECTRUM` and `SIGMA` from the noise sigma,
+  where pyuvdata alone would write `WEIGHT**-0.5`.
+- A noisy HDF5 file has a `noise/` group. Older readers reject it as an
+  allowlist mismatch.
+
 ## Public construction
 
 Use `Simulator.from_yaml(path)`, `from_config(model, base_dir=...)`,
