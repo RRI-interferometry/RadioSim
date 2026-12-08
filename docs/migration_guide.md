@@ -1002,6 +1002,40 @@ beams mode, so neither can be combined with either BeamFITS subset. No
 migration is needed for a document that does not author
 `uvbeam_peak_common_v1`.
 
+### New: `file_normalization` and `zenith_row_tolerance` on a full-efield FITS source
+
+An E-field file exported by an electromagnetic solver (CST and the like) was
+refused under `uvbeam_peak_common_v1` until it had been converted with
+pyuvdata: its zenith row was not single-valued to `1e-10`, and it was labelled
+`data_normalization: physical`. Two opt-in fields now do that conversion on
+RadioSim's private copy:
+
+```yaml
+beams:
+  mode: shared_fits
+  beam:
+    kind: fits
+    path: HERA_NicCST.beamfits
+    normalization: uvbeam_peak_common_v1
+    file_normalization: physical   # default: peak
+    zenith_row_tolerance: 0.001    # default: unset (strict)
+```
+
+- `file_normalization: physical` requires the file to say `physical`,
+  divides every channel by its maximum over both vector axes, both feeds and
+  the whole stored grid, and resets the bandpass to one. The file's own
+  per-channel scale is therefore discarded; a spectral gain belongs in the `B`
+  term.
+- `zenith_row_tolerance` sets the relative bound on the spread of the de-spun
+  `za = 0` row (`0 < t <= 0.1`) and replaces that row by its de-spun azimuth
+  mean. It runs before the rescale, so a beam whose maximum is at the zenith
+  is rescaled by the averaged value.
+
+Both are rejected with `normalization: peak`. If you converted a file
+yourself with that recipe, you can point at the original file instead: the
+result is the same to the last bit for the two HERA beams. A document that
+authors neither field is unchanged.
+
 ### Moved: `beam/TODO.md` became a scope document
 
 `src/radiosim/core/jones/beam/TODO.md` no longer exists. It was an in-source

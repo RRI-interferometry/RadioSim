@@ -9,6 +9,33 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Full-efield BeamFITS: load electromagnetic-solver exports without
+  converting them first.** Two opt-in fields on a ``kind: fits`` source,
+  accepted only with ``normalization: uvbeam_peak_common_v1``:
+  ``file_normalization: physical`` accepts a file labelled
+  ``data_normalization: physical``, divides every intrinsic channel of
+  RadioSim's private copy by its maximum over both vector axes, both feeds and
+  the whole stored grid, and resets the bandpass to one;
+  ``zenith_row_tolerance`` (a relative bound, at most ``0.1``) relaxes the
+  de-spun zenith-row predicate and replaces the ``za = 0`` row by its de-spun
+  azimuth mean. The file on disk is never changed. Before, the HERA CST dipole
+  beam shipped with pyuvsim (``HERA_NicCST.beamfits``) and the HERA Vivaldi
+  beam (``NF_HERA_Vivaldi_efield_beam_extrap_0.fits``) were refused, first by
+  the zenith predicate (their de-spun zenith rows spread by ``1.3e-4`` and up
+  to ``3.3e-3`` of the row scale, against a ``1e-10`` bound) and then by
+  ``data_normalization: physical``. With ``file_normalization: physical`` and
+  ``zenith_row_tolerance: 0.001`` (NicCST) or ``0.005`` (Vivaldi, all 206
+  channels from 45 to 250 MHz), both load, and a three-antenna run gives
+  visibilities bit-identical to the same file converted beforehand with
+  pyuvdata by the same recipe. The strict default is unchanged and its
+  refusal now names the setting to author. Each authored setting enters the
+  FITS ``definition_fingerprint``, the handler's scientific fingerprint, the
+  beam snapshot and ``BeamFileProvenance`` (new optional fields
+  ``file_normalization`` and ``zenith_row_tolerance``); a document that
+  authors neither keeps every fingerprint, its ``scientific_sha256`` and its
+  result bytes. Scalar ``normalization: peak`` still refuses such files,
+  because their cross-polar terms are not zero.
+
 - **Breaking: UVFITS writes an antenna written ``fixed``, with a warning**
   (queue row 143, owner answer R7-2: "allow it with warning"). This reverses
   the UVFITS refusal added by queue row 96 and moved before the run by queue

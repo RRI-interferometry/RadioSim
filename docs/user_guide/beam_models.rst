@@ -974,6 +974,14 @@ full-efield file is generally rejected by the scalar subset. The two literals
 therefore name two readings of one file format rather than a repair of one by
 the other.
 
+**Solver exports.** A CST or similar export is labelled ``physical`` and holds
+its zenith row only to about ``1e-4`` of its scale, so it fails both the unit
+peak and the de-spin predicate below. ``file_normalization: physical`` and
+``zenith_row_tolerance`` accept it by preparing RadioSim's private copy: the
+``za = 0`` row becomes :math:`\bar J R(az_{uv})`, with :math:`\bar J` the
+azimuth mean of the de-spun row, and each channel is then divided by its
+full-stored-grid maximum. :doc:`configuration` gives the fields.
+
 **Basis conversion.** pyuvdata stores an ``az_za`` E-field beam as two vector
 components per feed, azimuth first and zenith angle second. RadioSim converts
 them into the beam-frame sky tangent pair with the fixed real orthogonal
