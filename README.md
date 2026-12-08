@@ -7,76 +7,30 @@
 
 # RadioSim
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11 | 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Tests](https://github.com/RRI-interferometry/RadioSim/actions/workflows/ci.yml/badge.svg)](https://github.com/RRI-interferometry/RadioSim/actions)
 
-RadioSim is a Python package for radio-interferometric visibility simulation.
-It provides a strict configuration system, a high-level `Simulator` API,
-point-source and HEALPix direct-sum paths, analytic primary beams, sky-loader
-integration, and an immutable canonical in-memory result.
+RadioSim simulates radio interferometer visibilities with the Radio
+Interferometer Measurement Equation (RIME), with full polarization. You
+describe the instrument, the sky, the beams and the observation in one strict
+YAML file (or in Python), and RadioSim returns an immutable result with the
+visibilities, their coordinates and a provenance record.
 
-## Current high-level scope
-
-The current `Simulator` path supports:
-
-- strict YAML, mapping, and typed-model configuration;
-- one typed instrument source with canonical identity, location, positions,
-  per-antenna diameters, and deterministic provenance;
-- exact uniform grids or ordered explicit frequency samples in Hz;
-- local synthetic sources, catalog loaders, diffuse models, and supported
-  file-backed sky loaders;
-- typed correlation, length, and axial-azimuth baseline selection;
-- analytic, shared-FITS, per-antenna-FITS, and mixed beam configuration through
-  one canonical per-antenna beam system;
-- linear or circular two-feed receptors with a static feed rotation and one
-  resolved array-wide output polarization basis;
-- point-source, HEALPix, or `hybrid` (summed point + HEALPix) direct-sum
-  simulation;
-- the `execution.simulator: mmode` full-sidereal m-mode forward model
-  (scalar and full Stokes) for point and Gaussian skies with power-law or
-  piecewise power-law spectra, scalar and full-efield beams, every receptor
-  frame, and no optional Jones terms, computed on NumPy;
-- a typed `jones:` section carrying gains (G), bandpass (B), cable reflection
-  (Rc), instrumental delay (Kd), cross-hand phase and delay (X), polarization
-  leakage (D), troposphere (T), ionosphere (Z), and the two
-  baseline-dependent effects — closure error (M) and time/bandwidth
-  smearing (Q), plus the receptor frame of scalar beams (`receptors.frame`:
-  celestial, az/za, or Ludwig-3 about the boresight);
-- separately configurable sky-loader and solver worker policies;
-- requested NumPy, JAX, Dask, or `auto` backend selection through one
-  resolver; and
-- `Simulator.plot_observability()` as a visualization helper.
-
-The strict schema still rejects behavior that is not connected: elliptical or
-non-orthogonal feed pairs, single-feed and multi-feed antennas, a
-frequency- or time-dependent receptor basis, and arbitrary polarized BeamFITS
-variants. At `run()`, before solver computation, m-mode raises
-`UnsupportedConfigError` for a HEALPix-bearing sky, optional Jones terms,
-sampled per-channel Stokes spectra, log-polynomial spectra, nonzero intrinsic
-rotation measure, or `beams.squint`. These payload checks run after setup;
-config validation alone does not establish m-mode support. Use `rime` for those
-inputs. Heterogeneous beams are active in both direct-sum visibility paths;
-observability requires an explicit canonical reference antenna unless all
-assigned handlers are scientifically equivalent.
-
-Every Jones term RadioSim exports implements real physics and declares
-`term_status: "implemented"`. The geometric phase (K), the canonical
-primary beam (E), the receptor configuration (C), and the output basis
-transform (H) are always applied. Under `rime`, the nine chain terms above are
-applied when `jones:` configures them, and M and Q apply by Hadamard product
-outside the chain. No exported term is an unconditional identity stub.
-Parameter-dependent identity cases remain where the physical transform is
-genuinely neutral, while a configurable `jones:` block whose resolved effect is
-entirely the identity is rejected rather than accepted.
+Version 0.4.0, beta. Interfaces can still change between releases; the
+[migration guide](docs/migration_guide.md) lists every breaking change.
 
 ## Install
 
-```bash
-pip install radiosim
-```
+RadioSim is not on PyPI. The name `radiosim` on PyPI and on Read the Docs
+belongs to a different project; `pip install radiosim` installs that project,
+not this one.
 
-For development, use the checked-in Pixi environment:
+Supported platforms are Linux x86-64 and macOS (Intel and Apple silicon).
+Windows is not supported. Python 3.11 or 3.12.
+
+The tested route is a clone with [Pixi](https://pixi.sh), which installs the
+locked environment the tests run in:
 
 ```bash
 git clone https://github.com/RRI-interferometry/RadioSim.git
@@ -85,27 +39,34 @@ pixi install
 pixi run test
 ```
 
-Optional extras install backend or I/O dependencies. They are named for the
-libraries they install, not for devices: the `gpu`, `gpu-cuda`, `gpu-rocm` and
-`tpu` extras were removed because RadioSim has measured no accelerator, and an
-installable extra called `gpu-cuda` claimed one.
+Without Pixi, pip can install from GitHub into a virtual environment:
 
 ```bash
-pip install radiosim[jax]       # optional JAX stack (CPU; see the note below)
-pip install radiosim[dask]      # optional NumPy/Dask backend stack
-pip install radiosim[ms]        # optional Measurement Set support
+python -m venv .venv
+source .venv/bin/activate
+pip install "git+https://github.com/RRI-interferometry/RadioSim.git"
 ```
 
-## Quick start
+This was checked on 2026-12-08 on macOS (Apple silicon) with Python 3.12, at
+commit `0315ceb`: the `radiosim` command, `radiosim init`, `validate` and a
+run worked, and the Python example below ran. It gives the NumPy backend only;
+JAX, Dask and Measurement Set support are in the Pixi environment. The sample
+files in `configs/` and `antenna_layout_examples/` are not installed by pip.
 
-Validate and run the offline sample:
+## First run
+
+From the repository root, check the offline sample configuration and run it:
 
 ```bash
 pixi run radiosim validate configs/config.yaml
 pixi run radiosim --config configs/config.yaml
 ```
 
-From Python, a YAML path is passed to `from_yaml`:
+The run simulates 5 HERA antennas (15 baselines), 101 channels from 50 to
+150 MHz and one hour of drift scan, and writes `visibilities.h5`, the resolved
+configuration and a manifest into one directory under `output/`.
+
+The same file from Python:
 
 ```python
 from radiosim import Simulator
@@ -116,40 +77,12 @@ print(result.visibilities.shape)  # time, baseline, frequency, correlation
 assert result is simulator.result
 ```
 
-`Simulator.from_yaml()` resolves scientific runtime state but does not execute
-the document's CLI-only `workflow` actions. Config mode owns saving, logging,
-plotting, prompting, skipping, and browser behavior.
+`Simulator.from_yaml()` does not run the file's `workflow` section (saving,
+plotting, logging); only the command line does. Save from Python with
+`simulator.save(path, format=ResultFormat.HDF5)`
+(`from radiosim.io.result_format import ResultFormat`).
 
-`Simulator.run()` returns an immutable `SimulationResult`. Its canonical
-visibility shape is `(time, baseline, frequency, correlation)`. The correlation
-axis is the row-major flattening of the 2x2 visibility matrix, so its labels
-follow the resolved polarization basis: `XX, XY, YX, YY` for `linear_xy` (the
-default) and `RR, RL, LR, LL` for `circular_rl`. Read `result.correlations` and
-`result.polarization_basis` rather than assuming the linear labels. Coordinates
-and derived Stokes I are
-available through `result.time_grid`, `result.frequencies_hz`,
-`result.channel_widths_hz`, `result.correlations`, and `result.stokes_i()`;
-`result.flags`, `result.weights`, `result.receptors`,
-`result.scientific_sha256`, and
-`result.provenance_sha256` complete the current result surface.
-
-Save the last successful result to one exact final path with the typed
-`ResultFormat` enum. HDF5 is complete and reconstructable, summary JSON
-(`SUMMARY_JSON`) is bounded metadata only, and MS/UVFITS are standard-format
-projections. Python
-and direct `simulate` calls never prompt or generate suffixes.
-
-`Simulator.plot(plot_type=..., output_dir=..., backend="bokeh", show=...,
-overwrite=..., visibility_phase_unit=...)` renders the published
-`SimulationResult` into one explicit directory. The renderers read the
-canonical coordinate arrays directly — MJD time centers from
-`result.time_grid`, channel centers from `result.frequencies_hz`, and the
-published baseline order — and derive Stokes I explicitly as the sum of the two
-parallel hands, labelled `XX + YY` or `RR + LL` for the result's own basis. Phase
-is displayed in `radians` (default) or `degrees`. Browsers open only after
-every declared file is written.
-
-For a small programmatic run:
+A small run built in Python, without a YAML file:
 
 ```python
 from radiosim import Simulator
@@ -191,25 +124,20 @@ simulator = Simulator.from_parameters(
     ),
 )
 result = simulator.run(progress=False)
-assert result is simulator.result
-print(result.visibilities.shape)
-print(result.stokes_i().shape)
+print(result.visibilities.shape)  # (1, 15, 3, 4)
+print(result.stokes_i().shape)    # (1, 15, 3)
 ```
 
-The other public construction paths are:
+The visibility axes are `(time, baseline, frequency, correlation)`. The
+correlation labels follow the output basis: `XX, XY, YX, YY` for linear feeds
+(the default) and `RR, RL, LR, LL` for circular. Read `result.correlations`
+rather than assuming the linear labels.
 
-```python
-Simulator(resolved_runtime)
-Simulator.from_config(input_model, base_dir=project_dir)
-Simulator.from_mapping(mapping, base_dir=project_dir)
-```
+### A complete YAML file
 
-The direct constructor accepts only `ResolvedSimulationConfig`. Mapping and
-typed-model inputs with relative paths require `base_dir`.
-
-## Strict YAML contract
-
-This is a complete small document:
+This is the whole schema for a small run. Relative paths are read from the
+YAML file's folder, so save it in `configs/` to run it as written. Unknown
+fields are rejected.
 
 ```yaml
 instrument:
@@ -273,215 +201,112 @@ workflow:
   save_log: false
 ```
 
-`visibility_phase_unit` is exactly `radians` or `degrees` and controls only the
-displayed phase axis; canonical stored values stay in radians. Removed workflow
-fields are rejected with exact migration text; see the migration guide.
+`pixi run radiosim init` writes a starter configuration and the antenna layout
+it names. The [configuration guide](docs/user_guide/configuration.rst) covers
+every section.
 
-For a uniform frequency grid, use `mode: grid` with positive
-`starting_frequency`, `frequency_interval`, `frequency_bandwidth`, a positive
-`channel_width`, and one of `Hz`, `kHz`, `MHz`, or `GHz`. The bandwidth must be
-an integral number of
-intervals. RadioSim constructs `start + index * interval`; it does not alter
-the requested spacing with `linspace`.
+## What it supports
 
-Unknown fields are rejected. The pre-v1 API intentionally does not translate
-removed input shapes; see the migration guide for exact replacements.
+- **Solvers** (`execution.simulator`): `rime`, a direct sum over sources,
+  baselines, times and channels; and `mmode`, a full-sidereal-day m-mode
+  forward model with a convergence check that refuses a run whose harmonic
+  sum has not converged.
+- **Sky**: point sources (with optional Gaussian shapes and polarization),
+  HEALPix maps, or both summed (`hybrid`, `rime` only). Loaders:
+  - catalogues from VizieR: `gleam`, `mals`, `lotss`, `vlssr`, `tgss`,
+    `wenss`, `sumss`, `nvss`, `3c`, `vlass`; and `racs` from CASDA (these
+    need network access);
+  - diffuse maps: `diffuse_sky` (`gsm`, `gsm2008`, `gsm2016`, `lfsm`,
+    `haslam`), `pysm3`, `realistic_foreground`;
+  - files: `bbs`, `fits_image`, `pyradiosky_file`, `skyh5_multifile`;
+  - synthetic: `test_sources`, `poisson_confusion`,
+    `extragalactic_point_sources`.
+- **Instrument**: an antenna layout file, a dataset, or a known telescope;
+  per-antenna dish diameters; baseline selection by correlation, length and
+  azimuth.
+- **Beams**: analytic aperture beams (circular, rectangular, elliptical, with
+  illumination tapers), FITS beams through pyuvdata, per antenna or shared,
+  and full-efield beams (`short_dipole` and FITS).
+- **Receptors**: linear or circular feed pairs with a static feed rotation;
+  results in one array-wide basis.
+- **Jones terms**: the geometric phase (K), the primary beam (E) and the
+  receptor terms (C, H) always apply. An optional `jones:` section adds gains
+  (G), bandpass (B), cable reflection (Rc), instrumental delay (Kd), cross-hand
+  phase and delay (X), polarization leakage (D), parallactic angle (P),
+  troposphere (T), ionosphere (Z), and two per-baseline effects, closure
+  error (M) and time and bandwidth smearing (Q). See the
+  [Jones guide](docs/user_guide/jones_matrices.rst).
+- **Backends** (`execution.backend`): `numpy` (default), `jax` and `dask`.
+  Dask gives results identical to NumPy and JAX on CPU agrees with NumPy to a
+  relative 1e-12.
+- **Output**: HDF5 (complete, can be read back), a summary JSON (metadata
+  only), CASA Measurement Set (needs python-casacore) and UVFITS. Plots with
+  `Simulator.plot()` and an observability planner with
+  `Simulator.plot_observability()`.
+- **Command line**: `radiosim --config FILE`, and the subcommands
+  `validate`, `init`, `simulate` and `status`.
 
-The beam schema accepts four complete modes: `analytic`, `shared_fits`,
-`per_antenna_fits`, and `mixed`. `Simulator` resolves every assignment to
-canonical antenna identity, validates and loads the complete beam system before
-device, backend, network, or sky work, and uses that same system in both
-visibility solvers and observability planning. FITS failures never fall back to
-an analytic beam: there is no analytic fallback for a FITS declaration.
-FITS support is the documented scalar E-Jones subset plus the
-`uvbeam_peak_common_v1` full-efield subset, not arbitrary full-polarization BeamFITS.
+## Limits
 
-The `receptors` section is a separate concern from `beams`: `beams` describes how
-each aperture is *illuminated*, `receptors` describes the *receiving* feeds and
-the basis results are reported in. The section is optional, and omitting it is
-exactly equivalent to the explicit default:
+Read these before using RadioSim for science.
 
-```yaml
-receptors:
-  default:
-    basis: linear            # or circular
-    feed_rotation_deg: 0.0
-  overrides: []              # per-antenna basis or rotation
-  output_basis: auto         # or linear / circular
-```
+- Beta software. Interfaces and results can still change between releases.
+- The phase centre is fixed at the zenith (drift scan). Tracking a phase
+  centre is not supported.
+- No thermal noise is added. The visibilities are noise-free.
+- It is not fast. The time and frequency loops run in Python. JAX on CPU has
+  been slower than NumPy in every benchmark run so far, and no GPU or TPU run
+  has been made. Run `pixi run bench` to measure your own machine.
+- `mmode` refuses at `run()`: HEALPix or hybrid skies, any optional Jones
+  term, sampled, log-polynomial and ordinary-polynomial spectra, and
+  `beams.squint`. A polarized `mmode` run must name `receptors.frame`. Use
+  `rime` for these inputs.
+- Not supported: single-feed or multi-feed antennas, elliptical or
+  non-orthogonal feed pairs, a receptor basis that changes with frequency or
+  time, and arbitrary polarized BeamFITS files.
 
-`basis: circular` makes every antenna natively R/L, and `output_basis: auto`
-then resolves to `circular_rl`. Name `linear` or `circular` explicitly to report
-a mixed array in one basis; `auto` on a mixed array is rejected with both antenna
-counts. `feed_rotation_deg` is a finite static offset from the nominal
-orientation of the selected basis. Single-feed and multi-feed antennas,
-elliptical or non-orthogonal feed pairs, per-feed angles, and a frequency- or
-time-dependent basis are rejected. Which way a scalar beam's receptors point on
-the sky is `receptors.frame` (`celestial`, `az_za` or `ludwig3`, no default),
-required whenever it can change the result, for example for any sky with
-Stokes Q or U; unknown mount types are rejected. See
-[`configs/receptor_circular_example.yaml`](configs/receptor_circular_example.yaml)
-for a runnable circular sample and
-[the Jones guide](docs/user_guide/jones_matrices.rst) for the receptor
-mathematics and the boundaries.
+The [configuration support page](docs/user_guide/configuration_support.rst)
+and the [backend guide](docs/user_guide/backends.rst) give the details.
 
-HEALPix advice is derived from the smallest selected-baseline beam-product
-feature scale over every exact observation frequency. For endpoint voltage
-scales `s_p` and `s_q`, the product scale is
-`1 / (1 / s_p + 1 / s_q)` and the pixel limit is that scale divided by the
-fixed safety factor five. Advice is logging-only: RadioSim never changes a
-requested or loaded NSIDE. A FITS feature scale is a conservative native-grid
-representation bound, not a measurement of physical beam bandwidth or FWHM.
+## Documentation
 
-## Loading, resolving, and serialization
+The documentation is in `docs/` and builds with `make -C docs html` (Sphinx
+runs through Pixi). It is not hosted yet. Start with:
 
-```python
-from radiosim.io import dump_config, load_config, resolve_config
-
-bundle = load_config("configs/config.yaml")
-runtime = bundle.runtime
-workflow = bundle.workflow
-provenance = bundle.provenance
-
-# dump_config accepts the strict user-input model, not a resolved bundle.
-dump_config(input_model, "copied-config.yaml")
-```
-
-`load_config()` returns a `ResolvedConfiguration` bundle. `dump_config()`
-serializes a `RadioSimConfig` input model. `resolve_config()` is the mapping or
-typed-model boundary when an explicit `ConfigurationSource` is needed.
-
-Path rules are deterministic:
-
-- YAML-relative paths use the YAML file's parent.
-- Mapping/model relative paths require an explicit `base_dir`.
-- call-site override paths use the captured invocation directory;
-- input paths are normalized and checked before backend initialization;
-- validation never creates output directories; and
-- glob matches are normalized and sorted.
-
-Override precedence is `explicit override > document value > declared
-default`. `None` means no override. A precision override replaces the complete
-precision tree. Unsupported backend/precision combinations fail explicitly;
-there is no promised silent fallback.
-
-## Backends and performance
-
-NumPy is the deterministic default. `auto` is a real selection strategy, not
-a synonym for “keep the document value”: it asks only NumPy to honor the
-requested precision and never imports or probes JAX. It never selects Dask.
-The selectable names are `numpy`, `jax`, `dask`, and `auto`.
-`numba` is removed because the backend behind that name never compiled a
-kernel.
-
-Direct `get_backend("jax")` uses JAX's runtime-default device. A named JAX
-`cpu`, `gpu`, or `tpu` device is a strict requirement, as are the direct `gpu`
-and `tpu` aliases: an unavailable device raises `BackendNotAvailableError`
-without a CPU fallback. `list_backends()` and `get_backend_info()` are the
-explicit discovery operations and may initialize JAX. These rules do not establish
-accelerator performance.
-
-Both solvers route their Jones chain, geometric phase, coherency construction,
-contraction, and accumulation through the selected backend. Exactly one kernel
-is compiled — the baseline-batched per-`(time, frequency)` contraction, under
-`backend: jax` only. Astropy coordinate transforms, horizon masking, Planck
-brightness conversion, FITS beam interpolation, and the per-time HEALPix
-direction cosines run on the host by design; they are listed, with reasons, in
-the [backend guide](docs/user_guide/backends.rst).
-
-Dask is designed to be bit-identical to NumPy, and JAX-CPU is checked against
-NumPy within `|dV| <= atol + 1e-12*|V|` by the backend parity tests. JAX-CPU has
-been observed to be slower than NumPy on the small workloads tried so far: the
-host-side time and frequency loops give XLA little to amortize first-call
-compilation against. No accelerator has been exercised.
-
-This repository publishes no speedup multiplier and no GPU performance number.
-Run `pixi run bench` to measure your own hardware; each benchmark record carries
-hardware, accelerator, backend and version, the full precision tree, problem
-dimensions, setup versus steady-state timing, compilation time, host-transfer
-time, peak memory, and the correctness tolerance against NumPy.
-
-## Output and observability
-
-`Simulator.save(path, format=ResultFormat.HDF5)` uses the exact final artifact
-path. Missing canonical extensions are appended; conflicting extensions and
-string format arguments are rejected. Config mode stages the config artifact,
-optional log, and selected result together, verifies a strict ownership
-manifest, and publishes one run directory atomically under the selected
-collision policy. The old run survives every pre-publication failure. When
-`plot_results` is enabled the renderers write into that same staged directory
-with browser presentation disabled, the manifest records every rendered file,
-and `open_plots_in_browser` opens the published paths last. A browser failure
-is reported separately and never unpublishes the run.
-
-`Simulator.plot_observability()` is a helper associated with the Simulator and
-uses the same loaded beam system. It selects the minimum-number antenna only
-when all assigned handlers are scientifically equivalent; heterogeneous beam
-assignments require an explicit canonical reference antenna. It is not a
-separate simulation engine or backend.
-
-## Examples and documentation
-
-- [Guide for AI agents using RadioSim](docs/agent_guide.rst): write, validate
-  and run a configuration, pick a solver, read the result and its provenance,
-  and the catalogue caveats (developer rules are in `AGENTS.md`)
+- [Installation](docs/installation.rst) and [quick start](docs/quickstart.rst)
 - [Configuration guide](docs/user_guide/configuration.rst)
-- [Instrument resolution](docs/user_guide/instrument_resolution.rst)
-- [Migration guide](docs/migration_guide.md)
-- [Python example](examples/scripts/simple_simulation.py)
-- [Basic notebook](examples/notebooks/01_basic_usage.ipynb)
-- Four shipped YAML samples in [`configs/`](configs/):
-  [`configs/config.yaml`](configs/config.yaml) (the offline smoke sample),
-  [`configs/hybrid_sky_example.yaml`](configs/hybrid_sky_example.yaml),
-  [`configs/realistic_foreground_example.yaml`](configs/realistic_foreground_example.yaml)
-  (needs network access at simulation time), and
-  [`configs/receptor_circular_example.yaml`](configs/receptor_circular_example.yaml)
-- [Antenna layout formats](antenna_layout_examples/README_antenna_formats.md)
+- [Guide for AI agents using RadioSim](docs/agent_guide.rst)
+- [Migration guide](docs/migration_guide.md) and [changelog](docs/changelog.rst)
+- [Example script](examples/scripts/simple_simulation.py) and
+  [notebook](examples/notebooks/01_basic_usage.ipynb)
+- Sample configurations in [`configs/`](configs/):
+  [`config.yaml`](configs/config.yaml) (offline),
+  [`hybrid_sky_example.yaml`](configs/hybrid_sky_example.yaml),
+  [`realistic_foreground_example.yaml`](configs/realistic_foreground_example.yaml)
+  (needs network access) and
+  [`receptor_circular_example.yaml`](configs/receptor_circular_example.yaml)
 
-## Repository layout
-
-| Path | What it holds |
-|---|---|
-| `src/radiosim/` | the package: `core/` physics, `backends/`, `io/`, `api/`, `cli/`, `simulator/`, `benchmarks/`, `visualization/`, `utils/` |
-| `tests/` | `unit/`, `integration/`, `characterization/` (golden fingerprint pins), `performance/` (benchmarks, never gating), `crossvalidation/` (the optional `crossval` environment), plus the shared `fixtures/` and `support/` helper packages |
-| `configs/`, `antenna_layout_examples/` | shipped sample configurations and antenna layout formats |
-| `examples/`, `docs/` | the runnable script and notebook, and the Sphinx site |
-| `simulators/` | 41 third-party simulator checkouts, as git submodules, for reference reading only |
-
-`simulators/` is not part of the package: it is excluded from the wheel and
-from Ruff, and a plain `git clone` does not fetch it. The submodules arrive
-only with `--recursive` or an explicit `git submodule update --init`, and cost
-roughly 3.9 GB checked out.
-
-## Tests
+## Development
 
 ```bash
-pixi run test          # the full suite (pytest-xdist; add `-- -n 0` to serialize)
-pixi run doctest       # docstring doctests, scoped to src/radiosim
+pixi run test          # the test suite, in parallel
+pixi run doctest       # docstring examples
 pixi run lint
 pixi run check-format
-pixi run typecheck
-make -C docs clean html
+pixi run bench         # backend benchmarks, never gating
 ```
 
-`pixi run test` collects `tests/` in full, including the `integration/` suite
-(the hybrid, Jones, and CLI-to-artifact end-to-end runs) and the
-`characterization/` fingerprint pins, which gate. Two suites are marked `slow`
-and are therefore outside the default gate:
+Developer rules are in [`AGENTS.md`](AGENTS.md) and
+[`docs/contributing.rst`](docs/contributing.rst). The `simulators/` folder
+holds 41 other simulators as git submodules, for reference reading only. They
+are not part of the package and a plain clone does not fetch them.
 
-```bash
-pixi run bench                                       # tests/performance/, writes a benchmark record
-pixi run --environment crossval test -- -m crossval  # tests/crossvalidation/, needs pyuvsim
-```
+## Citing and contact
 
-Use direct pytest for a focused path; the Pixi `test` task already prepends
-`tests/`:
-
-```bash
-pixi run python -m pytest tests/unit/test_io
-pixi run python -m pytest tests/unit/test_simulator tests/unit/test_cli
-```
+There is no paper or citation file yet. If you use RadioSim, cite this
+repository and the version you used. Report bugs and ask questions in
+[GitHub issues](https://github.com/RRI-interferometry/RadioSim/issues).
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
