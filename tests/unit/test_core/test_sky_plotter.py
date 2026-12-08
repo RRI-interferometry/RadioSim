@@ -164,9 +164,50 @@ class TestHistogramCounts:
         fig = plot_flux_histogram(_point_sky(flux, precision))
         assert _bar_total(fig) == flux.size == _label_count(fig)
 
-    def test_flux_histogram_single_value(self, precision):
-        fig = plot_flux_histogram(_point_sky([3.0, 3.0, 3.0], precision))
-        assert _bar_total(fig) == 3 == _label_count(fig)
+    @pytest.mark.parametrize("value", [3.0, 5.0, 0.3, 0.05, 195.73714])
+    def test_flux_histogram_single_source(self, precision, value):
+        fig = plot_flux_histogram(_point_sky([value], precision))
+        assert _bar_total(fig) == 1 == _label_count(fig)
+
+    @pytest.mark.parametrize("value", [3.0, 5.0, 0.3, 0.05])
+    def test_flux_histogram_equal_fluxes(self, precision, value):
+        # 5.0, 0.3 and 0.05 do not survive 10**log10(x) unchanged.
+        fig = plot_flux_histogram(_point_sky([value] * 4, precision))
+        assert _bar_total(fig) == 4 == _label_count(fig)
+
+    def test_flux_histogram_equal_integer_fluxes(self, precision):
+        for value in range(1, 101):
+            fig = plot_flux_histogram(_point_sky([float(value)] * 2, precision))
+            assert _bar_total(fig) == 2 == _label_count(fig), value
+            plt.close(fig)
+
+    def test_flux_histogram_fluxes_a_few_ulps_apart(self, precision):
+        flux = [0.0020249863027349286, 0.0020249863027349303]
+        fig = plot_flux_histogram(_point_sky(flux, precision))
+        assert _bar_total(fig) == 2 == _label_count(fig)
+
+    def test_flux_histogram_random_arrays(self, precision):
+        rng = np.random.default_rng(2026)
+        for trial in range(150):
+            n = int(rng.integers(1, 40))
+            kind = trial % 3
+            if kind == 0:
+                flux = 10 ** rng.uniform(-4, 4, n)
+            elif kind == 1:
+                flux = np.full(n, 10 ** rng.uniform(-4, 4))
+            else:
+                base = 10 ** rng.uniform(-4, 4)
+                flux = base + base * 1e-15 * rng.integers(0, 4, n)
+            n_bins = int(rng.integers(1, 80))
+            fig = plot_flux_histogram(_point_sky(flux, precision), n_bins=n_bins)
+            assert _bar_total(fig) == n == _label_count(fig), (trial, flux)
+            plt.close(fig)
+
+    def test_flux_histogram_median_uses_plotted_values(self, precision):
+        flux = [-10.0, -9.0, 0.0, 2.0, 4.0, 8.0]
+        fig = plot_flux_histogram(_point_sky(flux, precision))
+        median_line = fig.axes[0].lines[0]
+        assert median_line.get_xdata()[0] == pytest.approx(4.0)
 
     def test_flux_histogram_label_names_omitted_sources(self, precision):
         flux = [0.0, -1.5, 0.3, 2.0, 40.0]
