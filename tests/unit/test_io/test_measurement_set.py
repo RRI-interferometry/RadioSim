@@ -1189,3 +1189,41 @@ def test_the_published_measurement_set_carries_the_synthesized_utc_grid(
     assert len(set(widths.tolist())) > 1
     assert np.allclose(np.unique(exposures), np.unique(widths), rtol=0.0, atol=1e-6)
     assert np.allclose(np.unique(centres), np.unique(expected), rtol=0.0, atol=1e-9)
+
+
+def test_the_writers_run_their_whole_body_under_pinned_earth_orientation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``write_measurement_set`` and ``write_uvfits`` are the pinned entry points.
+
+    The decorator once moved onto a private helper of the Measurement Set
+    writer, which left the projection outside the pinned state.  Record every
+    entry into the pinned context and call each writer with an input it
+    refuses at once: the context must already be open when it refuses.
+    """
+    import contextlib
+    from collections.abc import Iterator
+
+    import radiosim.core.iers as iers
+    from radiosim.io.uvfits import write_uvfits
+
+    entries: list[str] = []
+
+    @contextlib.contextmanager
+    def recording() -> Iterator[None]:
+        entries.append("entered")
+        yield
+
+    monkeypatch.setattr(iers, "pinned_earth_orientation", recording)
+    for writer, name in (
+        (write_measurement_set, "out.ms"),
+        (write_uvfits, "out.uvfits"),
+    ):
+        entries.clear()
+        assert writer.__code__.co_name == "pinned"
+        with pytest.raises(Exception):  # noqa: B017 - any refusal will do
+            writer(object(), tmp_path / name)  # type: ignore[arg-type]
+        assert entries == ["entered"]
+    # The private sigma helper is called from inside the pinned writer and is
+    # not itself an entry point.
+    assert not hasattr(measurement_set._write_noise_sigma_columns, "__wrapped__")

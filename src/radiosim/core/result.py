@@ -37,6 +37,7 @@ if TYPE_CHECKING:
         ResolvedInstrument,
     )
     from radiosim.core.jones_terms import ResolvedJonesTerms
+    from radiosim.core.noise import NoiseRealisation
     from radiosim.core.phase_center import PhaseCenter
     from radiosim.core.receptor import ResolvedReceptorSet
     from radiosim.core.time_grid import ObservationTimeGrid
@@ -2405,6 +2406,75 @@ def _jones_summary_block(snapshot: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+#: Keys of a noise record, exactly.  ``noiseless_scientific_sha256`` is the
+#: digest the same run has without noise: the named parent of a noisy result.
+_NOISE_SNAPSHOT_KEYS: Final = frozenset(
+    {
+        "schema",
+        "convention",
+        "generator",
+        "seed",
+        "model",
+        "receiver",
+        "sky_temperature",
+        "autocorrelations",
+        "bandwidth_factor",
+        "internal_autocorrelation_antennas",
+        "noiseless_scientific_sha256",
+    }
+)
+
+
+def _loaded_noise_snapshot(
+    snapshot: Mapping[str, object] | None,
+) -> Mapping[str, object]:
+    """Validate a noise record read back from a file.
+
+    ``None`` and an empty mapping both mean "no noise", which is how a file
+    written without a ``noise/`` group is read.
+    """
+    if snapshot is None:
+        return MappingProxyType({})
+    if not isinstance(snapshot, Mapping):
+        raise InvalidResultError("noise snapshot must be a mapping")
+    mapping = cast(Mapping[str, object], snapshot)
+    if not mapping:
+        return MappingProxyType({})
+    if set(mapping) != _NOISE_SNAPSHOT_KEYS:
+        raise InvalidResultError("noise snapshot has unexpected fields")
+    digest = mapping["noiseless_scientific_sha256"]
+    if type(digest) is not str or _SHA256.fullmatch(digest) is None:
+        raise InvalidResultError(
+            "noiseless_scientific_sha256 must be a lower-case SHA-256"
+        )
+    return json_safe_mapping(mapping)
+
+
+def noise_summary_block(
+    snapshot: Mapping[str, object], sigma: np.ndarray | None
+) -> dict[str, object]:
+    """Return the bounded summary view of a noise record, or nothing.
+
+    A result without noise adds no key, so its summary is unchanged.
+    """
+    if not snapshot or sigma is None:
+        return {}
+    nonzero = sigma[sigma > 0.0]
+    return {
+        "noise": {
+            "generator": snapshot["generator"],
+            "seed": snapshot["seed"],
+            "model": snapshot["model"],
+            "sky_temperature": snapshot["sky_temperature"],
+            "autocorrelations": snapshot["autocorrelations"],
+            "bandwidth_factor": snapshot["bandwidth_factor"],
+            "noiseless_scientific_sha256": snapshot["noiseless_scientific_sha256"],
+            "sigma_minimum_jy": float(nonzero.min()) if nonzero.size else 0.0,
+            "sigma_maximum_jy": float(sigma.max()),
+        }
+    }
+
+
 #: Solver-record keys that are provenance, not science: the installed
 #: ``astropy-iers-data`` version is a library version, while the table bytes it
 #: shipped (``iers_table_sha256``) are what change the numbers.
@@ -2454,6 +2524,8 @@ def _scientific_hash(
     beam_snapshot: Mapping[str, object],
     solver_snapshot: Mapping[str, object],
     jones_snapshot: Mapping[str, object] = MappingProxyType({}),
+    noise_snapshot: Mapping[str, object] = MappingProxyType({}),
+    noise_sigma: np.ndarray | None = None,
 ) -> str:
     digest = hashlib.sha256()
     _hash_json(digest, "schema", "radiosim.result.v1")
@@ -2489,6 +2561,17 @@ def _scientific_hash(
     # current runs.
     if jones_snapshot:
         _hash_json(digest, "jones", jones_snapshot)
+    # The noise record and the noise sigma follow the same rule: a run with no
+    # ``noise:`` section adds nothing, so every noiseless digest is unchanged.
+    # A noisy run hashes the noisy cube above, then the record (which names
+    # the noiseless digest as its parent) and the sigma.
+    if noise_snapshot:
+        if noise_sigma is None:
+            raise InvalidResultError("a noise record needs its noise sigma")
+        _hash_json(digest, "noise", noise_snapshot)
+        _hash_array(digest, "noise.sigma", noise_sigma)
+    elif noise_sigma is not None:
+        raise InvalidResultError("a noise sigma needs its noise record")
     return digest.hexdigest()
 
 
@@ -2547,6 +2630,9 @@ class _ResultMethods:
     radiosim_version: str
     scientific_sha256: str
     provenance_sha256: str
+    noise: FrozenMapping
+    noise_sigma: np.ndarray | None
+    noiseless_visibilities: np.ndarray | None
 
     @override
     def __hash__(self) -> int:
@@ -2605,6 +2691,16 @@ class _ResultMethods:
             (self.channel_widths_hz, other.channel_widths_hz),
         )
         if any(not np.array_equal(left, right) for left, right in exact_pairs):
+            return False
+        if (self.noise_sigma is None) != (other.noise_sigma is None):
+            return False
+        if self.noise_sigma is not None and not np.allclose(
+            self.noise_sigma,
+            cast(np.ndarray, other.noise_sigma),
+            rtol=rtol,
+            atol=atol,
+            equal_nan=False,
+        ):
             return False
         return bool(
             np.allclose(
@@ -2693,6 +2789,7 @@ class _ResultMethods:
                 },
             },
             "jones": _jones_summary_block(self.jones),
+            **noise_summary_block(self.noise, self.noise_sigma),
             "radiosim_version": self.radiosim_version,
             "scientific_sha256": self.scientific_sha256,
             "provenance_sha256": self.provenance_sha256,
@@ -2729,6 +2826,13 @@ class SimulationResult(_ResultMethods):
     radiosim_version: str
     scientific_sha256: str
     provenance_sha256: str
+    #: The noise record, empty when the run added no noise.
+    noise: FrozenMapping
+    #: The ``(T, B, F, 4)`` standard deviation of the complex noise in Jy, in
+    #: the weight dtype, or ``None`` without noise.  Weights stay a sample count.
+    noise_sigma: np.ndarray | None
+    #: The noiseless cube, kept only when ``noise.store_noiseless`` is true.
+    noiseless_visibilities: np.ndarray | None
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         _reject_subclass("SimulationResult")
@@ -2768,6 +2872,9 @@ class LoadedSimulationResult(_ResultMethods):
     radiosim_version: str
     scientific_sha256: str
     provenance_sha256: str
+    noise: FrozenMapping
+    noise_sigma: np.ndarray | None
+    noiseless_visibilities: np.ndarray | None
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         _reject_subclass("LoadedSimulationResult")
@@ -2835,6 +2942,7 @@ def _identity_snapshots(
         backend_snapshot,
         _scientific_solver_projection(solver_snapshot),
         dict(result.jones),
+        dict(result.noise),
     )
 
 
@@ -3077,8 +3185,16 @@ def build_simulation_result(
     configuration_provenance: Mapping[str, object] | None,
     performance: ResultPerformance,
     history: Sequence[str] = (),
+    noise: Any = None,
 ) -> SimulationResult:
-    """Validate, transfer once, flatten, harden, and fingerprint a result."""
+    """Validate, transfer once, flatten, harden, and fingerprint a result.
+
+    ``noise`` is ``None`` or an object with ``realise(host_cube)`` returning a
+    :class:`~radiosim.core.noise.NoiseRealisation`.  It runs on the single
+    host copy of the noiseless cube.  The noise is added in complex128 and the
+    sum is cast to the result dtype once.  The noiseless digest is computed
+    first and recorded in the noise record as its parent.
+    """
     from radiosim.core.beam.models import LoadedBeamState
     from radiosim.core.instrument import ResolvedBaselineSelection, ResolvedInstrument
     from radiosim.core.phase_center import PhaseCenter
@@ -3160,6 +3276,9 @@ def build_simulation_result(
         ) from exc
     if not np.all(np.isfinite(cast_host)):
         raise InvalidResultError("receptor visibilities must be finite")
+    realisation: NoiseRealisation | None = None
+    if noise is not None:
+        realisation = noise.realise(host)
     flattened = cast_host.reshape(expected_shape[:3] + (4,))
     visibilities = _immutable_array(flattened, dtype=dtype)
     flags = _immutable_array(np.zeros(visibilities.shape, dtype=np.bool_))
@@ -3201,6 +3320,55 @@ def build_simulation_result(
         solver_snapshot=solver_snapshot,
         jones_snapshot=jones_snapshot,
     )
+    noise_snapshot: Mapping[str, object] = MappingProxyType({})
+    noise_sigma: np.ndarray | None = None
+    noiseless_visibilities: np.ndarray | None = None
+    if realisation is not None:
+        noiseless_digest = scientific
+        noise_array = np.asarray(realisation.noise)
+        if noise_array.shape != visibilities.shape:
+            raise ResultShapeError("the noise realisation does not match the cube")
+        noisy = np.array(
+            np.asarray(host, dtype=np.complex128).reshape(visibilities.shape)
+            + noise_array,
+            dtype=dtype,
+            order="C",
+            copy=True,
+            subok=False,
+        )
+        if not np.all(np.isfinite(noisy)):
+            raise InvalidResultError("noisy visibilities must be finite")
+        if realisation.store_noiseless:
+            noiseless_visibilities = visibilities
+        visibilities = _immutable_array(noisy, dtype=dtype)
+        noise_sigma = _immutable_array(
+            np.asarray(realisation.sigma, dtype=weight_dtype), dtype=weight_dtype
+        )
+        noise_snapshot = _loaded_noise_snapshot(
+            {
+                **dict(realisation.record),
+                "noiseless_scientific_sha256": noiseless_digest,
+            }
+        )
+        scientific = _scientific_hash(
+            visibilities=visibilities,
+            flags=flags,
+            weights=weights,
+            time_grid=time_grid,
+            frequencies=frequencies,
+            widths=widths,
+            correlations=CORRELATION_LABELS[polarization_basis],
+            polarization_basis=polarization_basis,
+            receptor_snapshot=receptor_snapshot,
+            phase_snapshot=phase_center.to_snapshot(),
+            instrument_snapshot=instrument_snapshot,
+            selection_snapshot=selection_snapshot,
+            beam_snapshot=beam_snapshot,
+            solver_snapshot=solver_snapshot,
+            jones_snapshot=jones_snapshot,
+            noise_snapshot=noise_snapshot,
+            noise_sigma=noise_sigma,
+        )
     producer_version = _validated_radiosim_version(installed_radiosim_version())
     provenance_hash = _provenance_hash(
         scientific_sha256=scientific,
@@ -3252,6 +3420,9 @@ def build_simulation_result(
         radiosim_version=producer_version,
         scientific_sha256=scientific,
         provenance_sha256=provenance_hash,
+        noise=json_safe_mapping(noise_snapshot),
+        noise_sigma=noise_sigma,
+        noiseless_visibilities=noiseless_visibilities,
     )
     return result
 
@@ -3287,6 +3458,9 @@ def build_loaded_simulation_result(
     performance_snapshot: Mapping[str, object],
     history: Sequence[str],
     jones_snapshot: Mapping[str, object] | None = None,
+    noise_snapshot: Mapping[str, object] | None = None,
+    noise_sigma: object = None,
+    noiseless_visibilities: object = None,
     radiosim_version: str,
     expected_scientific_sha256: str,
     expected_provenance_sha256: str,
@@ -3316,6 +3490,7 @@ def build_loaded_simulation_result(
             f"correlations must be exactly {_accepted_correlations_text()}"
         ) from exc
     loaded_jones = _loaded_jones_snapshot(jones_snapshot)
+    loaded_noise = _loaded_noise_snapshot(noise_snapshot)
     receptor_snapshot = _receptor_result_snapshot(receptors_snapshot)
     if receptor_snapshot["output_basis"] != polarization_basis:
         raise InvalidResultError(
@@ -3345,6 +3520,32 @@ def build_loaded_simulation_result(
     if weight_input.dtype != expected_weight_dtype:
         raise InvalidResultError("weights dtype does not match visibility dtype")
     weight_array = _immutable_array(weight_input, dtype=expected_weight_dtype)
+    sigma_array: np.ndarray | None = None
+    noiseless_array: np.ndarray | None = None
+    if loaded_noise:
+        if noise_sigma is None:
+            raise InvalidResultError("a noise record needs its noise sigma")
+        sigma_input = np.asarray(noise_sigma)
+        if sigma_input.dtype != expected_weight_dtype:
+            raise InvalidResultError("noise sigma dtype does not match weights")
+        if sigma_input.shape != visibility_array.shape:
+            raise ResultShapeError("noise sigma must match the visibility shape")
+        if not np.all(np.isfinite(sigma_input)) or np.any(sigma_input < 0.0):
+            raise InvalidResultError("noise sigma must be finite and nonnegative")
+        sigma_array = _immutable_array(sigma_input, dtype=expected_weight_dtype)
+        if noiseless_visibilities is not None:
+            noiseless_array = _immutable_array(noiseless_visibilities)
+            if (
+                noiseless_array.dtype != visibility_array.dtype
+                or noiseless_array.shape != visibility_array.shape
+            ):
+                raise InvalidResultError(
+                    "the noiseless cube must match the visibility dtype and shape"
+                )
+            if not np.all(np.isfinite(noiseless_array)):
+                raise InvalidResultError("the noiseless cube must be finite")
+    elif noise_sigma is not None or noiseless_visibilities is not None:
+        raise InvalidResultError("a noise sigma or noiseless cube needs a noise record")
     _validate_common_shapes(
         visibilities=visibility_array,
         flags=flag_array,
@@ -3404,7 +3605,31 @@ def build_loaded_simulation_result(
         beam_snapshot=frozen_beam,
         solver_snapshot=frozen_solver,
         jones_snapshot=loaded_jones,
+        noise_snapshot=loaded_noise,
+        noise_sigma=sigma_array,
     )
+    if noiseless_array is not None:
+        # The stored noiseless cube must reproduce the parent digest the noise
+        # record names, so a noiseless cube cannot be swapped for another.
+        noiseless_digest = _scientific_hash(
+            visibilities=noiseless_array,
+            flags=flag_array,
+            weights=weight_array,
+            time_grid=time_grid,
+            frequencies=frequency_array,
+            widths=width_array,
+            correlations=correlation_labels,
+            polarization_basis=polarization_basis,
+            receptor_snapshot=receptor_snapshot,
+            phase_snapshot=phase_center.to_snapshot(),
+            instrument_snapshot=frozen_instrument,
+            selection_snapshot=frozen_selection,
+            beam_snapshot=frozen_beam,
+            solver_snapshot=frozen_solver,
+            jones_snapshot=loaded_jones,
+        )
+        if noiseless_digest != loaded_noise["noiseless_scientific_sha256"]:
+            raise InvalidResultError("noiseless fingerprint mismatch")
     provenance_hash = _provenance_hash(
         scientific_sha256=scientific,
         backend_snapshot=frozen_backend,
@@ -3445,6 +3670,9 @@ def build_loaded_simulation_result(
         radiosim_version=producer_version,
         scientific_sha256=scientific,
         provenance_sha256=provenance_hash,
+        noise=json_safe_mapping(loaded_noise),
+        noise_sigma=sigma_array,
+        noiseless_visibilities=noiseless_array,
     )
     return result
 

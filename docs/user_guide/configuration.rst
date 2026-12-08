@@ -672,10 +672,14 @@ as ``(XX + YY) / 2``, the ``avg`` convention, and so reads half the flux of a
   overflow the stored type, which needs a magnitude above half its largest
   value (about 1.7e38 for ``float32``).
 
-Only the visibilities are scaled. The weights (``nsample``; the Measurement Set
-``WEIGHT`` and ``SIGMA`` columns) are written the same way under both choices.
-In the run below every one was 1. The simulation adds no noise, so they carry
-no flux units.
+Without a ``noise:`` section only the visibilities are scaled. The weights
+(``nsample``; the Measurement Set ``WEIGHT`` and ``SIGMA`` columns) are written
+the same way under both choices. In the run below every one was 1. That run
+adds no noise, so they carry no flux units. With a ``noise:`` section the noise
+sigma doubles under ``avg`` like the visibilities, and ``noise.weights_export``
+decides whether the weights are a sample count or ``1/sigma_part^2``, with
+``sigma_part`` the sigma of one real or imaginary part; see
+:ref:`thermal-noise-declarations`.
 
 The file declares the choice through pyuvdata's ``pol_convention``. In UVFITS
 it is the primary-header keyword ``POLCONV``; in a Measurement Set it is the
@@ -1356,6 +1360,48 @@ Nothing else in the document changes, and the accepted ``peak`` path is
 untouched: a run that does not author ``uvbeam_peak_common_v1`` has the same
 resolved configuration, the same beam fingerprints, the same
 ``scientific_sha256``, and the same result bytes as before.
+
+.. _thermal-noise-declarations:
+
+Thermal-noise declarations
+--------------------------
+
+``noise`` adds thermal noise to the finished cube. The section is optional.
+Without it the run adds no noise and keeps both fingerprints. There is no
+``enabled: false``; delete the section instead. Every choice the physics does
+not settle is required and has no default:
+
+.. code-block:: yaml
+
+   noise:
+     seed: 20261208                       # integer in [0, 2**63)
+     generator: radiosim.philox4x32-10.box-muller.v1
+     model: independent
+     receiver:
+       sefd_per_receptor_jy: 400.0        # or t_rx_k with effective_area_m2
+     sky_temperature: run_autocorrelations  # or excluded
+     autocorrelations: noise_and_receiver_bias  # or receiver_bias_only
+     bandwidth_factor: 1.0                # optional; absent means the channel width
+     store_noiseless: true                # or false
+     weights_export: sample_count         # or inverse_variance
+
+Rules checked before the run:
+
+- ``receiver`` takes exactly one of ``sefd_per_receptor_jy`` and ``t_rx_k``.
+  ``t_rx_k`` needs ``effective_area_m2``; an SEFD refuses it.
+- Each receiver quantity is a number, an inline table (``default``,
+  ``antennas`` keyed by antenna number, ``interpolation``) or a ``file``
+  (with ``interpolation``). ``interpolation`` (``exact`` or ``linear``) is
+  required for a file or an inline frequency table and refused otherwise.
+- ``autocorrelations`` is required unless ``baseline_selection.correlations``
+  is ``cross``, and refused when it is.
+- ``weights_export: inverse_variance`` with ``receiver_bias_only`` is refused
+  when autocorrelations can be published.
+- ``setup()`` refuses a table that misses an antenna or a channel, names an
+  antenna the instrument does not have, or would need extrapolation.
+
+:doc:`thermal_noise` gives the physics, the generator, the result fields and
+the file contents.
 
 Jones-term declarations
 -----------------------

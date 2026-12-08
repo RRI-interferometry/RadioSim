@@ -2313,6 +2313,36 @@
         "title": "FrequencyPolynomialLeakageModel",
         "type": "object"
       },
+      "FrequencyTableConfig": {
+        "additionalProperties": false,
+        "description": "Values at strictly increasing frequencies, for one antenna or all.",
+        "properties": {
+          "frequencies_hz": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            "minItems": 1,
+            "title": "Frequencies Hz",
+            "type": "array"
+          },
+          "values": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            "minItems": 1,
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "frequencies_hz",
+          "values"
+        ],
+        "title": "FrequencyTableConfig",
+        "type": "object"
+      },
       "FullSiderealObsTimeConfig": {
         "additionalProperties": false,
         "description": "The strict full-sidereal m-mode time variant.\n\n``sidereal_samples`` is a strict positive integer and\n``integration_fraction`` a strict finite float in ``(0, 1]`` that scales the\ntop-hat width without removing a sample.  No duration, UTC cadence, explicit\ntime list, flag or window weight is accepted in this variant: the sample\ncentres are a complete, unflagged, uniformly spaced Earth Rotation Angle\ncycle with no duplicated endpoint, and the exact-turn construction\nowns every centre, boundary and horizon cut.",
@@ -3364,6 +3394,91 @@
         "title": "MonopoleConvention",
         "type": "string"
       },
+      "NoiseConfig": {
+        "additionalProperties": false,
+        "description": "The ``noise:`` section: additive thermal noise on the finished cube.",
+        "properties": {
+          "autocorrelations": {
+            "anyOf": [
+              {
+                "enum": [
+                  "noise_and_receiver_bias",
+                  "receiver_bias_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Autocorrelations"
+          },
+          "bandwidth_factor": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bandwidth Factor"
+          },
+          "generator": {
+            "const": "radiosim.philox4x32-10.box-muller.v1",
+            "title": "Generator",
+            "type": "string"
+          },
+          "model": {
+            "const": "independent",
+            "title": "Model",
+            "type": "string"
+          },
+          "receiver": {
+            "$ref": "#/$defs/ReceiverConfig"
+          },
+          "seed": {
+            "exclusiveMaximum": 9223372036854775808,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "sky_temperature": {
+            "enum": [
+              "run_autocorrelations",
+              "excluded"
+            ],
+            "title": "Sky Temperature",
+            "type": "string"
+          },
+          "store_noiseless": {
+            "title": "Store Noiseless",
+            "type": "boolean"
+          },
+          "weights_export": {
+            "enum": [
+              "sample_count",
+              "inverse_variance"
+            ],
+            "title": "Weights Export",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seed",
+          "generator",
+          "model",
+          "receiver",
+          "sky_temperature",
+          "store_noiseless",
+          "weights_export"
+        ],
+        "title": "NoiseConfig",
+        "type": "object"
+      },
       "NumericalIlluminationBeamModelConfig": {
         "additionalProperties": false,
         "description": "Numerically integrated circular-aperture illumination.",
@@ -3740,6 +3855,130 @@
           }
         },
         "title": "PrimeFocusReflectorConfig",
+        "type": "object"
+      },
+      "ReceiverConfig": {
+        "additionalProperties": false,
+        "description": "The receiver: a per-receptor SEFD, or a temperature and an area.\n\n``sefd_per_receptor_jy`` is the SEFD of one receptor, never a Stokes I\nSEFD.  ``t_rx_k`` with ``effective_area_m2`` gives the same quantity as\n``2 k_B T_rx / A_e`` in Jy.  Each antenna's two receptors share the value.",
+        "properties": {
+          "effective_area_m2": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/ReceiverTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Effective Area M2"
+          },
+          "sefd_per_receptor_jy": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/ReceiverTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sefd Per Receptor Jy"
+          },
+          "t_rx_k": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/ReceiverTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "T Rx K"
+          }
+        },
+        "title": "ReceiverConfig",
+        "type": "object"
+      },
+      "ReceiverTableConfig": {
+        "additionalProperties": false,
+        "description": "A per-antenna and per-frequency receiver table, inline or from a file.\n\nGive either ``default`` and ``antennas`` (inline) or ``file``, not both.\n``interpolation`` is required when an inline value is a frequency table\nand always for a file; it is refused when every inline value is a single\nnumber, because then nothing is interpolated.",
+        "properties": {
+          "antennas": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "$ref": "#/$defs/FrequencyTableConfig"
+                }
+              ]
+            },
+            "title": "Antennas",
+            "type": "object"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/FrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "format": "path",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "File"
+          },
+          "interpolation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "linear"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Interpolation"
+          }
+        },
+        "title": "ReceiverTableConfig",
         "type": "object"
       },
       "ReceptorDefinitionConfig": {
@@ -5114,6 +5353,17 @@
         "anyOf": [
           {
             "$ref": "#/$defs/JonesConfig"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "noise": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/NoiseConfig"
           },
           {
             "type": "null"

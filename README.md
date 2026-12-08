@@ -259,7 +259,9 @@ Read these before using RadioSim for science.
 - Beta software. Interfaces and results can still change between releases.
 - The phase centre is fixed at the zenith (drift scan). Tracking a phase
   centre is not supported.
-- No thermal noise is added. The visibilities are noise-free.
+- Thermal noise is added only when the config has a `noise:` section. The
+  noise model is independent per correlation: no correlated noise between the
+  products of one baseline and no strong-source correction.
 - It is not fast. The time and frequency loops run in Python. JAX on CPU has
   been slower than NumPy in every benchmark run so far, and no GPU or TPU run
   has been made. Run `pixi run bench` to measure your own machine.

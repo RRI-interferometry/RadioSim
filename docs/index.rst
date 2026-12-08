@@ -27,6 +27,7 @@ acceleration.
    user_guide/backends
    user_guide/jones_matrices
    user_guide/jones_terms
+   user_guide/thermal_noise
    user_guide/sky_models
    user_guide/beam_models
 
@@ -68,6 +69,9 @@ Current high-level support
   troposphere, ionosphere, baseline closure error, and time and bandwidth
   smearing, and a selectable receptor frame for scalar beams (which sets the
   receptor-frame rotation P);
+- an optional ``noise:`` section adding thermal noise after the solve, with
+  the system power taken from the receiver and, optionally, the run's own
+  autocorrelations;
 - exact grid or explicit-Hz frequency input;
 - backend and precision selection through resolved configuration; and
 - observability plotting as a ``Simulator`` helper.

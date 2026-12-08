@@ -1089,6 +1089,68 @@ def _cleanup_published_directory(
             raise PartialCleanupError(temporary) from exc
 
 
+def _write_noise_sigma_columns(
+    payload: Path,
+    result: SimulationResult,
+    uvdata: Any,
+    file_convention: ExportPolConvention,
+    export_feed_label_order: ExportFeedLabelOrder | None,
+) -> None:
+    """Write ``SIGMA_SPECTRUM`` and ``SIGMA`` (and ``WEIGHT``) for a noisy result.
+
+    CASA defines ``SIGMA`` as the noise of one real or imaginary part of a
+    visibility and ``WEIGHT`` as ``1/SIGMA**2`` (casadocs "Data Weights": a
+    cross-correlation starts at ``SIGMA = 1/sqrt(2 dnu dt)``, an
+    autocorrelation at ``1/sqrt(dnu dt)``).  ``SIGMA_SPECTRUM`` therefore holds
+    the per-part sigma of
+    :func:`~radiosim.io.standard_visibility.noise_sigma_per_part`, in the file
+    convention and the file's correlation order, under either
+    ``noise.weights_export`` choice; pyuvdata's own ``WEIGHT**-0.5`` would be
+    right only for inverse-variance weights.  ``SIGMA`` is the median of
+    ``SIGMA_SPECTRUM`` over channels.  With ``inverse_variance`` the row
+    ``WEIGHT`` is rewritten as ``SIGMA**-2``, so the two row summaries agree
+    exactly (pyuvdata's separate median of ``WEIGHT_SPECTRUM`` does not for an
+    even channel count).  With ``sample_count`` ``WEIGHT`` stays pyuvdata's
+    sample count.  A result without noise is left as pyuvdata wrote it.
+    """
+    from radiosim.io.standard_visibility import (
+        _X_NORTH_PERMUTATION,
+        exported_noise_sigma,
+        noise_weights_export,
+    )
+
+    sigma = exported_noise_sigma(result, file_convention)
+    if sigma is None:
+        return
+    time_count, baseline_count, frequency_count, _ = sigma.shape
+    rows = sigma.reshape(time_count * baseline_count, frequency_count, 4)
+    if export_feed_label_order == "x_north":
+        rows = rows[..., list(_X_NORTH_PERMUTATION)]
+    pol_utils = import_module("pyuvdata.utils.pol")
+    casa_order = pol_utils.determine_pol_order(uvdata.polarization_array, order="CASA")
+    rows = np.ascontiguousarray(rows[:, :, casa_order], dtype=np.float32)
+    row_sigma = np.median(rows, axis=1).astype(np.float32)
+    tables = import_module("casacore.tables")
+    main = tables.table(str(payload), readonly=False, ack=False)
+    try:
+        if main.nrows() != rows.shape[0]:
+            raise FormatRepresentationError(
+                "the Measurement Set row count does not match the noise sigma"
+            )
+        if "SIGMA_SPECTRUM" not in main.colnames():
+            description = tables.makecoldesc(
+                "SIGMA_SPECTRUM", main.getcoldesc("WEIGHT_SPECTRUM")
+            )
+            main.addcols(description)
+        main.putcol("SIGMA_SPECTRUM", rows)
+        main.putcol("SIGMA", row_sigma)
+        if noise_weights_export(result) == "inverse_variance":
+            main.putcol("WEIGHT", (1.0 / np.square(row_sigma)).astype(np.float32))
+        main.flush()
+    finally:
+        main.close()
+
+
 @runs_under_pinned_earth_orientation
 def write_measurement_set(
     result: SimulationResult,
@@ -1150,13 +1212,24 @@ def write_measurement_set(
         parent_fd = open_parent_directory(final.parent, create=True)
         temporary = create_sibling_temporary_directory(final, parent_fd)
         payload = temporary / "payload.ms"
-        apply_export_pol_convention(projected.uvdata, file_convention)
+        apply_export_pol_convention(
+            projected.uvdata,
+            file_convention,
+            weights_meaning=projected.data.weights_meaning,
+        )
         apply_export_feed_label_order(projected.uvdata, export_feed_label_order)
         _write_ms(
             projected.uvdata,
             payload,
             clobber=False,
             force_phase=False,
+        )
+        _write_noise_sigma_columns(
+            payload,
+            typed,
+            projected.uvdata,
+            file_convention,
+            export_feed_label_order,
         )
         _verify_temporary_measurement_set(projected.data, payload)
         temporary_fd = open_parent_directory(temporary, create=False)

@@ -74,6 +74,7 @@ from radiosim.io.instrument_config import (
     KnownTelescopeSourceConfig,
     LayoutFileSourceConfig,
 )
+from radiosim.io.noise_config import NoiseConfig
 from radiosim.io.result_format import ResultFormat
 
 SourceKind = Literal["yaml", "mapping", "model", "parameters"]
@@ -1668,6 +1669,61 @@ def _validated_workflow_overrides(
     )
 
 
+#: The one place a configuration mapping is keyed by number rather than by
+#: field name: the per-antenna overrides of a ``noise.receiver`` table.  YAML
+#: reads ``3:`` as the integer 3, so these keys arrive as integers.
+_ANTENNA_KEYED_SOURCE_PATH = re.compile(
+    r"noise\.receiver\.(?:sefd_per_receptor_jy|t_rx_k|effective_area_m2)\.antennas"
+)
+
+
+def _normalize_antenna_keyed_mapping(
+    value: Mapping[object, object],
+    *,
+    path: str,
+    issues: list[ConfigIssue],
+) -> dict[str, object]:
+    """Copy a mapping keyed by antenna number into canonical string keys.
+
+    An integer key (not a boolean) becomes its decimal text, and a string key
+    is kept as written for the schema to check.  Two keys that name the same
+    antenna (``3`` and ``"3"``) are refused here, where both are still
+    visible.
+    """
+    normalized: dict[str, object] = {}
+    for key, item in value.items():
+        if type(key) is int:
+            text = str(key)
+        elif isinstance(key, str):
+            text = key
+        else:
+            issues.append(
+                _parse_issue(
+                    path,
+                    "invalid_antenna_key",
+                    f"antenna key {key!r} is not an antenna number",
+                    "Key each entry by a non-negative integer antenna number.",
+                )
+            )
+            continue
+        if text in normalized:
+            issues.append(
+                _parse_issue(
+                    path,
+                    "duplicate_antenna_key",
+                    f"antenna {text} is given more than once",
+                    "Give each antenna one entry.",
+                )
+            )
+            continue
+        normalized[text] = _normalize_source_value(
+            item,
+            path=_child_source_path(path, text),
+            issues=issues,
+        )
+    return normalized
+
+
 def _child_source_path(path: str, item: str | int) -> str:
     if isinstance(item, int):
         return f"{path}[{item}]" if path else f"[{item}]"
@@ -1706,6 +1762,10 @@ def _normalize_source_value(
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, Mapping):
+        if _ANTENNA_KEYED_SOURCE_PATH.fullmatch(path):
+            return _normalize_antenna_keyed_mapping(
+                cast(Mapping[object, object], value), path=path, issues=issues
+            )
         normalized: dict[str, object] = {}
         for key, item in value.items():
             if not isinstance(key, str):
@@ -1796,6 +1856,38 @@ def _normalized_source_mapping(
     return cast(dict[str, object], normalized)
 
 
+def _resolve_noise_paths(
+    noise: NoiseConfig | None,
+    resolver: _PathResolver,
+) -> NoiseConfig | None:
+    """Return the ``noise:`` section with every receiver table file absolute.
+
+    A table file is resolved against the document's directory like every other
+    input path, and its resolution is recorded in the configuration
+    provenance.
+    """
+    if noise is None:
+        return None
+    from radiosim.io.noise_config import ReceiverTableConfig
+
+    updates: dict[str, object] = {}
+    for name in ("sefd_per_receptor_jy", "t_rx_k", "effective_area_m2"):
+        quantity = getattr(noise.receiver, name)
+        if type(quantity) is ReceiverTableConfig and quantity.file is not None:
+            resolved = resolver.path(
+                quantity.file,
+                logical_path=f"noise.receiver.{name}.file",
+                origin="document",
+                expected="file",
+            )
+            updates[name] = quantity.model_copy(update={"file": resolved})
+    if not updates:
+        return noise
+    return noise.model_copy(
+        update={"receiver": noise.receiver.model_copy(update=updates)}
+    )
+
+
 def resolve_config(
     config: RadioSimConfig | Mapping[str, object],
     *,
@@ -1857,6 +1949,7 @@ def resolve_config(
             }
         )
     beam_config = _resolve_beam_input(candidate.beams, path_resolver)
+    noise_config = _resolve_noise_paths(candidate.noise, path_resolver)
     sources = tuple(
         _resolve_sky_source(source_config, index=index, resolver=path_resolver)
         for index, source_config in enumerate(candidate.sky_model.sources)
@@ -1894,6 +1987,7 @@ def resolve_config(
             baseline_selection=candidate.baseline_selection,
             receptors=candidate.receptors,
             jones=candidate.jones,
+            noise=noise_config,
             sky_model=ResolvedSkyModelConfig(
                 sources=sources,
                 flux_unit=candidate.sky_model.flux_unit,

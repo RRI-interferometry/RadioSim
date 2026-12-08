@@ -23,6 +23,9 @@
    * - ``jones``
      - optional
      - ``JonesConfig`` or ``null``
+   * - ``noise``
+     - optional
+     - ``NoiseConfig`` or ``null``
    * - ``obs_frequency``
      - required
      - ``mode``: ``explicit`` | ``grid``

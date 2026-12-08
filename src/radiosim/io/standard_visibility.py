@@ -148,8 +148,12 @@ _OPTIONAL_PROJECTION_RECORD_FIELDS = frozenset(
         "antenna_number_offset",
         "uvfits_precision",
         "export_feed_label_order",
+        "noise_weights_export",
     }
 )
+#: What the weights of a UVFITS or MS export mean (``noise.weights_export``).
+#: A noiseless result always writes ``sample_count``.
+WEIGHTS_MEANING_CHOICES: Final = ("sample_count", "inverse_variance")
 _PROJECTION_RECORD_FIELDS = {
     "schema",
     "export_pol_convention",
@@ -714,12 +718,19 @@ class StandardVisibilityData:
     Linear ``visibilities`` are always in RadioSim's ``x_east`` label order;
     ``export_feed_label_order`` names the order the file stores (``x_east`` or
     ``x_north``), which a reader has undone, and is ``None`` for circular feeds.
+
+    ``weights_meaning`` says what ``weights`` hold: ``sample_count`` (the
+    result's sample counts) or ``inverse_variance`` (``1 / sigma_part**2``,
+    with ``sigma_part`` the noise sigma of one real or imaginary part, in the
+    ``sum`` convention of ``visibilities``; a reader has undone the factor
+    ``1/4`` an ``avg`` file stores).
     """
 
     schema_version: str
     format: str
     export_pol_convention: str
     export_feed_label_order: str | None
+    weights_meaning: str
     visibilities: np.ndarray
     flags: np.ndarray
     weights: np.ndarray
@@ -756,6 +767,7 @@ class StandardVisibilityData:
             and self.format == typed.format
             and self.export_pol_convention == typed.export_pol_convention
             and self.export_feed_label_order == typed.export_feed_label_order
+            and self.weights_meaning == typed.weights_meaning
             and self.correlations == typed.correlations
             and self.telescope_snapshot == typed.telescope_snapshot
             and self.phase_center == typed.phase_center
@@ -807,11 +819,13 @@ def build_standard_visibility_data(
     source_scientific_sha256: object = None,
     source_provenance_sha256: object = None,
     export_feed_label_order: object = None,
+    weights_meaning: object = "sample_count",
 ) -> StandardVisibilityData:
     """Validate and copy-harden one projected standard-format view.
 
     ``export_feed_label_order`` is required (``x_east`` or ``x_north``) when
     ``correlations`` are linear and must be ``None`` when they are circular.
+    ``weights_meaning`` is ``sample_count`` or ``inverse_variance``.
     """
     if type(format) is not str or format not in {"ms", "uvfits"}:
         raise ValueError("format must be exactly 'ms' or 'uvfits'")
@@ -831,6 +845,12 @@ def build_standard_visibility_data(
     )
     if label_order_failures:
         raise ValueError("; ".join(label_order_failures))
+    if type(weights_meaning) is not str or weights_meaning not in (
+        WEIGHTS_MEANING_CHOICES
+    ):
+        raise ValueError(
+            "weights_meaning must be exactly 'sample_count' or 'inverse_variance'"
+        )
 
     visibility_array = _immutable_visibility(visibilities)
     flag_array = _immutable_array(
@@ -970,6 +990,7 @@ def build_standard_visibility_data(
         "format": format_value,
         "export_pol_convention": export_pol_convention,
         "export_feed_label_order": export_feed_label_order,
+        "weights_meaning": weights_meaning,
         "visibilities": visibility_array,
         "flags": flag_array,
         "weights": weight_array,
@@ -1290,6 +1311,11 @@ def _projection_history(
         record["export_feed_label_order"] = export_feed_label_order
     if uvfits_precision is not None:
         record["uvfits_precision"] = uvfits_precision
+    # Present only for a noisy result, so every noiseless file keeps its
+    # record.  The reader needs it to undo the ``avg`` factor on the weights.
+    weights_choice = noise_weights_export(result)
+    if weights_choice is not None:
+        record["noise_weights_export"] = weights_choice
     ordered_solver = solver.solver == MMODE_SOLVER_KEY
     # The readers bound the HISTORY they accept (see ``_PROJECTION_HISTORY_LIMIT``),
     # so the record is shortened, in this fixed order, until every reader's own
@@ -1591,7 +1617,10 @@ def export_pol_convention_failures(export_pol_convention: object) -> list[str]:
 
 
 def apply_export_pol_convention(
-    uvdata: Any, export_pol_convention: ExportPolConvention
+    uvdata: Any,
+    export_pol_convention: ExportPolConvention,
+    *,
+    weights_meaning: str,
 ) -> None:
     """Scale and declare a projected ``UVData`` for the file, in place.
 
@@ -1601,10 +1630,20 @@ def apply_export_pol_convention(
     exactly 2; ``sum`` leaves the data unchanged.  Either way the convention
     is set as pyuvdata's ``pol_convention``, which pyuvdata writes as UVFITS
     ``POLCONV`` and Measurement Set ``pyuvdata_polconv``.
+
+    ``weights_meaning`` is what the projection's ``nsample_array`` holds.
+    Inverse-variance weights belong to the visibilities they weight, so under
+    ``avg`` they are multiplied by exactly ``1/4``; sample counts are left
+    alone.  The reader multiplies by 4 again.
     """
     failures = export_pol_convention_failures(export_pol_convention)
     if failures:
         raise FormatRepresentationError("; ".join(failures))
+    if weights_meaning not in WEIGHTS_MEANING_CHOICES:
+        raise FormatRepresentationError(
+            f"weights_meaning must be 'sample_count' or 'inverse_variance', not "
+            f"{weights_meaning!r}"
+        )
     if uvdata.pol_convention != "sum":
         raise FormatRepresentationError(
             "the projected UVData must hold the sum convention before export"
@@ -1618,7 +1657,124 @@ def apply_export_pol_convention(
                 f"stored {data.dtype.name} visibilities"
             )
         uvdata.data_array = scale_by_power_of_two(data, scale)
+        if weights_meaning == "inverse_variance":
+            uvdata.nsample_array = _scale_weights_by_power_of_two(
+                np.asarray(uvdata.nsample_array), 1.0 / (scale * scale)
+            )
     uvdata.pol_convention = export_pol_convention
+
+
+def _scale_weights_by_power_of_two(weights: np.ndarray, factor: float) -> np.ndarray:
+    """Return real ``weights`` times a power of two, refusing any inexact result.
+
+    ``factor`` is ``1/4`` on export and ``4`` on read, so the product is exact
+    unless it leaves the normal range of the weight dtype.
+    """
+    scaled = weights * weights.dtype.type(factor)
+    tiny = np.finfo(weights.dtype).tiny
+    nonzero = weights != 0.0
+    if not np.all(np.isfinite(scaled)) or np.any(np.abs(scaled[nonzero]) < tiny):
+        raise FormatRepresentationError(
+            "inverse-variance weights leave the normal float range when the avg "
+            "convention is applied or undone"
+        )
+    return scaled
+
+
+def noise_weights_export(result: SimulationResult) -> str | None:
+    """Return the ``noise.weights_export`` choice of a noisy result, or ``None``."""
+    if not result.noise:
+        return None
+    noise = result.resolved_config.get("noise")
+    if not isinstance(noise, Mapping):
+        raise FormatRepresentationError(
+            "a noisy result must record noise.weights_export in its configuration"
+        )
+    choice = cast(Mapping[str, object], noise).get("weights_export")
+    if choice not in WEIGHTS_MEANING_CHOICES:
+        raise FormatRepresentationError(
+            f"noise.weights_export {choice!r} is not 'sample_count' or "
+            "'inverse_variance'"
+        )
+    return cast(str, choice)
+
+
+def weights_meaning(result: SimulationResult) -> str:
+    """Return what the UVFITS and MS weights of ``result`` mean.
+
+    ``sample_count`` without noise; otherwise the ``noise.weights_export``
+    choice.
+    """
+    return noise_weights_export(result) or "sample_count"
+
+
+def noise_sigma_per_part(result: SimulationResult) -> np.ndarray | None:
+    """Return the noise sigma of one real or imaginary part, ``sum`` convention.
+
+    ``result.noise_sigma`` is the sigma of the complex noise,
+    ``sqrt(E|n|^2)``.  Where the noise is complex (every correlation of a
+    cross baseline and the cross-hand correlations of an autocorrelation) it
+    is split evenly between the two parts, so each part has
+    ``noise_sigma / sqrt(2)``.  A parallel-hand autocorrelation is real: its
+    noise sits in the real part alone, which therefore keeps
+    ``noise_sigma``.  This per-part sigma is what the Measurement Set
+    ``SIGMA`` columns hold (CASA's convention, where a cross-correlation has
+    ``SIGMA = 1/sqrt(2 dnu dt)`` and an autocorrelation ``1/sqrt(dnu dt)``).
+
+    The array is ``(T, B, F, 4)`` float64 in canonical correlation order, or
+    ``None`` for a result without noise.
+    """
+    if not result.noise or result.noise_sigma is None:
+        return None
+    sigma = np.array(result.noise_sigma, dtype=np.float64, copy=True)
+    divisor = np.full(sigma.shape[1:], math.sqrt(2.0))
+    for index, baseline in enumerate(result.selection.baselines):
+        if baseline.ant1 == baseline.ant2:
+            # Parallel hands (canonical positions 0 and 3) are real.
+            divisor[index, :, 0] = 1.0
+            divisor[index, :, 3] = 1.0
+    return sigma / divisor[None]
+
+
+def exported_noise_sigma(
+    result: SimulationResult, export_pol_convention: ExportPolConvention
+) -> np.ndarray | None:
+    """Return the per-part noise sigma in the file convention, canonical order.
+
+    :func:`noise_sigma_per_part` scaled by the file convention: ``avg``
+    doubles every correlation, so it doubles every sigma too.  ``None`` for a
+    result without noise.
+    """
+    sigma = noise_sigma_per_part(result)
+    if sigma is None:
+        return None
+    return sigma * _EXPORT_POL_CONVENTION_SCALE[export_pol_convention]
+
+
+def export_weights(result: SimulationResult) -> np.ndarray:
+    """Return the ``(T, B, F, 4)`` float32 projection weights, ``sum`` convention.
+
+    Without noise, and with ``noise.weights_export: sample_count``, they are the
+    result's sample counts.  With ``inverse_variance`` they are
+    ``1 / sigma_part**2`` (:func:`noise_sigma_per_part`) of the ``sum``
+    visibilities.  :func:`apply_export_pol_convention` quarters them in an
+    ``avg`` file and the reader restores them.
+    """
+    if weights_meaning(result) != "inverse_variance":
+        return np.array(
+            result.weights, dtype=np.float32, order="C", copy=True, subok=False
+        )
+    sigma = cast(np.ndarray, noise_sigma_per_part(result))
+    if np.any(sigma <= 0.0):
+        raise FormatRepresentationError(
+            "inverse_variance weights need a nonzero noise sigma on every visibility"
+        )
+    weights = 1.0 / np.square(sigma)
+    if not np.all(np.isfinite(weights.astype(np.float32))):
+        raise FormatRepresentationError(
+            "inverse_variance weights overflow float32 for this noise sigma"
+        )
+    return np.ascontiguousarray(weights, dtype=np.float32)
 
 
 def scale_by_power_of_two(data: np.ndarray, factor: float) -> np.ndarray:
@@ -2133,13 +2289,7 @@ def project_simulation_result(
         dtype=_PHASING_VISIBILITY_DTYPE,
     )
     flags = np.array(typed.flags, dtype=np.bool_, order="C", copy=True, subok=False)
-    weights = np.array(
-        typed.weights,
-        dtype=np.float32,
-        order="C",
-        copy=True,
-        subok=False,
-    )
+    weights = export_weights(typed)
 
     pyuvdata = import_module("pyuvdata")
     utilities = import_module("pyuvdata.utils")
@@ -2408,6 +2558,7 @@ def project_simulation_result(
         source_scientific_sha256=typed.scientific_sha256,
         source_provenance_sha256=typed.provenance_sha256,
         export_feed_label_order=export_feed_label_order,
+        weights_meaning=weights_meaning(typed),
     )
     return _ProjectedVisibility(uvdata=uvdata, data=standard)
 
@@ -2594,6 +2745,14 @@ def _validate_projection_record(record: dict[str, object]) -> None:
         raise UnsafeResultInputError(
             "standard input projection HISTORY export_pol_convention must be "
             "'sum' or 'avg'"
+        )
+    if "noise_weights_export" in record and (
+        type(record["noise_weights_export"]) is not str
+        or record["noise_weights_export"] not in WEIGHTS_MEANING_CHOICES
+    ):
+        raise UnsafeResultInputError(
+            "standard input projection HISTORY noise_weights_export must be "
+            "'sample_count' or 'inverse_variance'"
         )
     if "provenance_omitted" in record and record["provenance_omitted"] is not True:
         raise UnsafeResultInputError(
@@ -3009,6 +3168,13 @@ def standard_visibility_from_uvdata(
         data = scale_by_power_of_two(np.asarray(data), 1.0 / scale)
     flags = np.asarray(uvdata.flag_array)[row_order][:, :, canonical_indices]
     weights = np.asarray(uvdata.nsample_array)[row_order][:, :, canonical_indices]
+    meaning = cast(str, record.get("noise_weights_export", "sample_count"))
+    if meaning == "inverse_variance" and scale != 1.0:
+        # Inverse-variance weights belong to the file's visibilities, so an
+        # ``avg`` file stores them quartered; return the ``sum`` weights.
+        weights = _scale_weights_by_power_of_two(
+            np.asarray(weights, dtype=np.float32), scale * scale
+        )
     time_count = unique_times.size
     baseline_count = len(pair_order)
     frequency_count = int(uvdata.Nfreqs)
@@ -3066,6 +3232,7 @@ def standard_visibility_from_uvdata(
         source_scientific_sha256=scientific,
         source_provenance_sha256=provenance,
         export_feed_label_order=label_order,
+        weights_meaning=meaning,
     )
 
 
