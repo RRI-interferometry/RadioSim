@@ -124,14 +124,15 @@ def test_omitted_section_is_exactly_the_explicit_default(tmp_path):
 
 
 def test_receptors_is_a_top_level_section_beside_jones():
-    """``jones:`` is the eleventh top-level section.
+    """``jones:`` and ``noise:`` bring the top-level sections to twelve.
 
-    The count is asserted together with both names rather than alone, so that a
+    The count is asserted together with the names rather than alone, so that a
     future section is a deliberate edit here and not a silent increment.
     """
     assert "receptors" in RadioSimConfig.model_fields
     assert "jones" in RadioSimConfig.model_fields
-    assert len(RadioSimConfig.model_fields) == 11
+    assert "noise" in RadioSimConfig.model_fields
+    assert len(RadioSimConfig.model_fields) == 12
 
 
 def test_receptor_models_are_strict_and_frozen():

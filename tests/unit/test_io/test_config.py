@@ -263,6 +263,7 @@ def test_valid_input_builder_uses_final_top_level_shape(tmp_path):
         "baseline_selection",
         "receptors",
         "jones",
+        "noise",
         "sky_model",
         "obs_time",
         "obs_frequency",
