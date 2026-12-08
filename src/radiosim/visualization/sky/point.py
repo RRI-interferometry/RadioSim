@@ -76,19 +76,25 @@ def plot_flux_histogram(
     fig, ax = plt.subplots(figsize=figsize)
 
     if log_scale:
-        positive = flux[flux > 0]
-        if len(positive) == 0:
+        plotted = flux[np.isfinite(flux) & (flux > 0)]
+        if len(plotted) == 0:
             raise ValueError("No positive flux values to plot on log scale.")
+        # 10**log10(x) need not return x, so the outer logspace edges can land
+        # an ulp inside the data and drop the faintest or brightest source.
+        # Pin the outer edges to the data end points exactly.
         bins = np.logspace(
-            np.log10(positive.min()),
-            np.log10(positive.max()),
+            np.log10(plotted.min()),
+            np.log10(plotted.max()),
             n_bins + 1,
         )
-        ax.hist(positive, bins=bins, edgecolor="black", linewidth=0.3)
+        bins[0] = plotted.min()
+        bins[-1] = plotted.max()
+        ax.hist(plotted, bins=bins, edgecolor="black", linewidth=0.3)
         ax.set_xscale("log")
         ax.set_yscale("log")
     else:
-        ax.hist(flux, bins=n_bins, edgecolor="black", linewidth=0.3)
+        plotted = flux[np.isfinite(flux)]
+        ax.hist(plotted, bins=n_bins, edgecolor="black", linewidth=0.3)
 
     ax.set_xlabel("Flux density (Jy)")
     ax.set_ylabel("Number of sources")
@@ -102,11 +108,18 @@ def plot_flux_histogram(
         label=f"Median: {median_flux:.3g} Jy",
     )
     ax.legend()
-    n_total = len(flux)
+    # N counts the sources drawn in the bars; any left out (non-positive on a
+    # log axis, or non-finite) are named rather than silently counted.
+    n_plotted = len(plotted)
+    n_omitted = len(flux) - n_plotted
+    label = f"N = {n_plotted:,}"
+    if n_omitted:
+        reason = "non-positive or non-finite" if log_scale else "non-finite"
+        label += f"\n({n_omitted:,} {reason} omitted)"
     ax.text(
         0.97,
         0.95,
-        f"N = {n_total:,}",
+        label,
         transform=ax.transAxes,
         ha="right",
         va="top",
