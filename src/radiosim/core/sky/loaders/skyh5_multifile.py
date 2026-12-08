@@ -365,6 +365,8 @@ def load_skyh5_multifile(
     frequency_match_tolerance_hz : float, default 1.0
         The match tolerance in Hz (``sky_model.frequency_match_tolerance_hz``).
 
+    Notes
+    -----
     Stokes U is read as IAU North through East in each file frame's (North,
     East) basis. Every file's ``radiosim_skyh5_conventions`` record is
     checked, and every native polarization record is verified (a retired

@@ -256,6 +256,8 @@ def load_pyradiosky_file(
     frequency_match_tolerance_hz : float, default 1.0
         The match tolerance in Hz (``sky_model.frequency_match_tolerance_hz``).
 
+    Notes
+    -----
     Stokes U in a skyh5 file is read as the IAU position-angle convention,
     North through East, in the file frame's (North, East) basis. A file
     written by RadioSim records that convention, the pyradiosky version it

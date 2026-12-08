@@ -1345,7 +1345,7 @@ diagonal, and so is ``T``; ``D`` and a ``Z`` with Faraday rotation are not.
 ``Kd``, ``X``, ``Z`` and a ``T`` with no opacity are unitary. ``T`` and ``Z``
 are direction-dependent. The ``P`` slot of the chain, the receptor-frame
 rotation, is not configured here: ``receptors.frame`` sets it (see
-:ref:`receptor-frame-config` and :doc:`jones_terms`), and a ``jones.P`` block
+:ref:`receptors.frame <receptor-frame-config>` and :doc:`jones_terms`), and a ``jones.P`` block
 is rejected with a pointer there.
 
 The other two — ``M`` (per-baseline closure error) and ``Q`` (time and bandwidth
