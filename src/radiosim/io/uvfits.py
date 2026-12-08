@@ -763,7 +763,11 @@ def write_uvfits(
         temporary_fd, temporary = create_sibling_temporary(final, parent_fd)
         os.close(temporary_fd)
         temporary_fd = None
-        apply_export_pol_convention(projected.uvdata, file_convention)
+        apply_export_pol_convention(
+            projected.uvdata,
+            file_convention,
+            weights_meaning=projected.data.weights_meaning,
+        )
         apply_export_feed_label_order(projected.uvdata, export_feed_label_order)
         _write_uvfits(projected.uvdata, temporary, force_phase=False)
         temporary_fd = os.open(

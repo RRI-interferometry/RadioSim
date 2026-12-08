@@ -21,8 +21,10 @@ Every choice the physics does not settle is required, with no default:
   ``cross``.
 * ``store_noiseless`` says whether the result also keeps the noiseless cube.
 * ``weights_export`` says what UVFITS and Measurement Set weights mean:
-  ``sample_count`` writes the sample count (1) and the Measurement Set
-  ``SIGMA`` columns directly; ``inverse_variance`` writes ``1/sigma^2``.
+  ``sample_count`` writes the sample count (1); ``inverse_variance`` writes
+  ``1/sigma_part^2``, with ``sigma_part`` the noise sigma of one real or
+  imaginary part (CASA's ``SIGMA``).  Either way the Measurement Set
+  ``SIGMA`` columns hold ``sigma_part``.
 
 ``bandwidth_factor`` is optional.  Without it the noise bandwidth is the
 channel width; with it the noise bandwidth is the channel width times the

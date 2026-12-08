@@ -20,9 +20,12 @@ keeps both fingerprints. With it:
   `noise_snapshot`, `noise_sigma` and `noiseless_visibilities`.
 - `weights` keep meaning a sample count. A UVFITS or Measurement Set export of a
   noisy result writes weights by `noise.weights_export`: `sample_count`, or
-  `inverse_variance` (`1/sigma^2` of the file's own visibilities). A noisy
-  Measurement Set always has `SIGMA_SPECTRUM` and `SIGMA` from the noise sigma,
-  where pyuvdata alone would write `WEIGHT**-0.5`.
+  `inverse_variance` (`1/sigma_part^2` of the file's own visibilities, with
+  `sigma_part` the sigma of one real or imaginary part). A noisy Measurement
+  Set always has `SIGMA_SPECTRUM` and `SIGMA` from `sigma_part`, where pyuvdata
+  alone would write `WEIGHT**-0.5`. `StandardVisibilityData` has a new
+  `weights_meaning` field, and the readers return inverse-variance weights in
+  the `sum` convention.
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
 

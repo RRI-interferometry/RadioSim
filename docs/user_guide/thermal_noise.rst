@@ -141,7 +141,8 @@ The result
   sum is rounded once to the result dtype.
 - ``weights`` stays a sample count (1).
 - ``noise_sigma`` is the ``(T, B, F, 4)`` standard deviation of the complex
-  noise in Jy, zero where no noise was added.
+  noise in Jy, ``sqrt(E|n|^2)``, zero where no noise was added. It is not the
+  sigma of one real or imaginary part; see `Which sigma is where`_.
 - ``noiseless_visibilities`` is the noiseless cube when
   ``store_noiseless: true``, and ``None`` when ``false``. The choice is
   required.
@@ -159,22 +160,56 @@ Files
 -----
 
 - HDF5: an optional ``noise/`` group with ``record_json``, ``sigma`` and, when
-  stored, ``noiseless_visibilities``.
+  stored, ``noiseless_visibilities``. ``sigma`` is ``noise_sigma``, the
+  complex sigma.
 - UVFITS and Measurement Set: ``weights_export`` decides what the weights
-  mean. It is required.
+  mean. It is required. Both choices use the per-part sigma ``sigma_part``
+  described below, in the file's own convention.
 
-  - ``sample_count``: the weights are the sample count (1). The Measurement
-    Set ``SIGMA_SPECTRUM`` holds the noise sigma and ``SIGMA`` its median over
-    channels.
-  - ``inverse_variance``: the weights are ``1 / sigma^2`` of the file's own
-    visibilities, so an ``avg`` file quarters them. ``SIGMA_SPECTRUM`` and
-    ``SIGMA`` are written the same way.
+  - ``sample_count``: the weights are the sample count (1), and so is the
+    Measurement Set ``WEIGHT``. ``SIGMA_SPECTRUM`` holds ``sigma_part`` and
+    ``SIGMA`` its median over channels.
+  - ``inverse_variance``: the weights (UVFITS weights, Measurement Set
+    ``WEIGHT_SPECTRUM``) are ``1 / sigma_part^2`` of the file's own
+    visibilities, so an ``avg`` file quarters them. ``SIGMA_SPECTRUM`` holds
+    ``sigma_part`` and ``SIGMA`` its median over channels, and the row
+    ``WEIGHT`` is exactly ``SIGMA^-2``. With an even channel count that is not
+    the median of ``WEIGHT_SPECTRUM``.
+
+  The projection record in the file's HISTORY names the choice as
+  ``noise_weights_export``. ``read_uvfits`` and ``read_measurement_set``
+  return it as ``weights_meaning`` and undo the ``avg`` factor on the weights
+  as they do on the visibilities, so the weights they return are
+  ``1 / sigma_part^2`` of the ``sum`` visibilities they return.
 
   ``inverse_variance`` with ``receiver_bias_only`` autocorrelations is refused
   when the selection can publish autos, because those autos have no noise.
 
 - Summary JSON: a ``noise`` block with the choices, the parent digest and the
   sigma range.
+
+Which sigma is where
+^^^^^^^^^^^^^^^^^^^^
+
+Two sigmas describe the same noise:
+
+- ``noise_sigma`` (the result, HDF5 ``noise/sigma``, the summary JSON) is the
+  sigma of the complex noise, ``sqrt(E|n|^2)``.
+- ``sigma_part`` (Measurement Set ``SIGMA_SPECTRUM`` and ``SIGMA``, and the
+  inverse-variance weights of both formats) is the sigma of one real or
+  imaginary part. This is CASA's meaning: its "Data Weights" page starts a
+  cross-correlation at ``SIGMA = 1/sqrt(2 dnu dt)`` and an autocorrelation at
+  ``1/sqrt(dnu dt)``, with ``WEIGHT = 1/SIGMA^2``
+  (https://casadocs.readthedocs.io/en/latest/notebooks/data_weights.html),
+  and ``statwt`` sets the weight from the mean of the real-part and
+  imaginary-part variances
+  (https://casadocs.readthedocs.io/en/v6.6.0/api/tt/casatasks.manipulation.statwt.html).
+
+Where the noise is complex, on every correlation of a cross baseline and on the
+cross-hand correlations of an autocorrelation, the variance splits evenly
+between the parts, so ``sigma_part = noise_sigma / sqrt(2)``. A parallel-hand
+autocorrelation is real: all its noise is in the real part, so
+``sigma_part = noise_sigma``. Under ``avg`` both double in the file.
 
 m-mode
 ------

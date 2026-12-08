@@ -38,9 +38,17 @@ Added
   the record names ``noiseless_scientific_sha256``, the digest of the same run
   without noise. HDF5 gains an optional ``noise/`` group (schema stays
   ``5.0.0``). UVFITS and Measurement Set weights are the sample count or
-  ``1/sigma^2`` of the file's own visibilities by ``weights_export``, and a
-  Measurement Set gets ``SIGMA_SPECTRUM`` and ``SIGMA`` from the noise sigma
-  directly. The summary JSON gains a ``noise`` block. An ``mmode`` run that
+  ``1/sigma_part^2`` of the file's own visibilities by ``weights_export``,
+  where ``sigma_part`` is the sigma of one real or imaginary part (CASA's
+  ``SIGMA``): ``noise_sigma / sqrt(2)`` where the noise is complex and
+  ``noise_sigma`` on a real parallel-hand autocorrelation. A Measurement Set
+  gets ``SIGMA_SPECTRUM`` and ``SIGMA`` from ``sigma_part`` directly, and under
+  ``inverse_variance`` its row ``WEIGHT`` is exactly ``SIGMA^-2``. The
+  projection record names the choice (``noise_weights_export``), and
+  ``read_uvfits`` and ``read_measurement_set`` return it as
+  ``StandardVisibilityData.weights_meaning`` and undo the ``avg`` factor
+  ``1/4`` on inverse-variance weights. The summary JSON gains a ``noise``
+  block. An ``mmode`` run that
   would need internal autocorrelations is refused with
   ``mmode_noise_internal_autocorrelations``. A document without ``noise:``
   keeps its ``scientific_sha256`` and ``provenance_sha256``, its summary and

@@ -640,8 +640,26 @@ def test_avg_refuses_a_cube_it_would_overflow() -> None:
         pol_convention="sum",
     )
     with pytest.raises(FormatRepresentationError, match="overflows"):
-        apply_export_pol_convention(uvdata, "avg")
+        apply_export_pol_convention(uvdata, "avg", weights_meaning="sample_count")
     assert uvdata.pol_convention == "sum"
+
+
+@pytest.mark.parametrize(
+    ("meaning", "factor"), [("sample_count", 1.0), ("inverse_variance", 0.25)]
+)
+def test_avg_quarters_inverse_variance_weights_only(
+    meaning: str, factor: float
+) -> None:
+    weights = np.array([[[1.0, 3.0, 0.5, 1.0e6]]], dtype=np.float32)
+    uvdata = SimpleNamespace(
+        data_array=np.ones((1, 1, 4), dtype=np.complex64),
+        nsample_array=weights.copy(),
+        pol_convention="sum",
+    )
+    apply_export_pol_convention(uvdata, "avg", weights_meaning=meaning)
+    assert uvdata.pol_convention == "avg"
+    assert uvdata.nsample_array.dtype == np.float32
+    np.testing.assert_array_equal(uvdata.nsample_array, weights * np.float32(factor))
 
 
 # ---------------------------------------------------------------------------

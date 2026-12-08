@@ -439,6 +439,7 @@ def test_standard_public_factory_and_projection_signatures_are_stable() -> None:
         "source_scientific_sha256",
         "source_provenance_sha256",
         "export_feed_label_order",
+        "weights_meaning",
     )
     assert tuple(inspect.signature(project_simulation_result).parameters) == (
         "result",

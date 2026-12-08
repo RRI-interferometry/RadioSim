@@ -202,9 +202,52 @@ def test_hdf5_refuses_a_swapped_noiseless_cube(tmp_path: Path) -> None:
         load_result_hdf5(path)
 
 
+def _per_part_sigma(result: SimulationResult) -> np.ndarray:
+    """The noise sigma of one real or imaginary part, ``sum`` convention.
+
+    Written independently of the writer: complex noise splits its variance
+    evenly between the parts; a parallel-hand autocorrelation is real.
+    """
+    assert result.noise_sigma is not None
+    sigma = np.asarray(result.noise_sigma, dtype=np.float64) / np.sqrt(2.0)
+    for index, baseline in enumerate(result.selection.baselines):
+        if baseline.ant1 == baseline.ant2:
+            sigma[:, index, :, 0] *= np.sqrt(2.0)
+            sigma[:, index, :, 3] *= np.sqrt(2.0)
+    return sigma
+
+
+def test_the_per_part_sigma_is_the_spread_of_each_part(tmp_path: Path) -> None:
+    """The file sigma is per part: check it against the drawn noise itself."""
+    result = _run(
+        tmp_path,
+        noise=_noise(sky_temperature="excluded"),
+        obs_frequency={"frequency_bandwidth": 200.0},
+    )
+    assert result.noiseless_visibilities is not None
+    noise = np.asarray(result.visibilities, dtype=np.complex128) - np.asarray(
+        result.noiseless_visibilities, dtype=np.complex128
+    )
+    sigma = _per_part_sigma(result)
+    crosses = [
+        index
+        for index, baseline in enumerate(result.selection.baselines)
+        if baseline.ant1 != baseline.ant2
+    ]
+    standardised = noise[:, crosses] / sigma[:, crosses]
+    count = standardised.size
+    for part in (standardised.real, standardised.imag):
+        assert abs(np.mean(part**2) - 1.0) < 6.0 * np.sqrt(2.0 / count)
+
+
 @pytest.mark.parametrize(
     ("weights_export", "convention"),
-    [("sample_count", "sum"), ("inverse_variance", "avg")],
+    [
+        ("sample_count", "sum"),
+        ("sample_count", "avg"),
+        ("inverse_variance", "sum"),
+        ("inverse_variance", "avg"),
+    ],
 )
 def test_uvfits_and_ms_write_the_chosen_weight_meaning(
     tmp_path: Path, weights_export: str, convention: str
@@ -217,12 +260,21 @@ def test_uvfits_and_ms_write_the_chosen_weight_meaning(
     )
     from radiosim.io.uvfits import read_uvfits, write_uvfits
 
-    result = _run(tmp_path, noise=_noise(weights_export=weights_export))
+    # Two channels: an even count, where separate medians of SIGMA and WEIGHT
+    # over channels would disagree.
+    result = _run(
+        tmp_path,
+        noise=_noise(weights_export=weights_export),
+        obs_frequency={"frequency_bandwidth": 1.0},
+    )
     assert result.noise_sigma is not None
+    assert result.frequencies_hz.size == 2
     scale = 2.0 if convention == "avg" else 1.0
-    sigma = scale * np.asarray(result.noise_sigma, dtype=np.float64)
+    part = _per_part_sigma(result)
+    file_sigma = scale * part
+    # Readers return the sum convention: visibilities and weights alike.
     expected = (
-        1.0 / sigma**2 if weights_export == "inverse_variance" else np.ones_like(sigma)
+        1.0 / part**2 if weights_export == "inverse_variance" else np.ones_like(part)
     )
     uvfits = write_uvfits(
         result,
@@ -232,31 +284,46 @@ def test_uvfits_and_ms_write_the_chosen_weight_meaning(
         uvfits_antenna_numbers="add_one",
         uvfits_precision="float64",
     )
-    np.testing.assert_allclose(read_uvfits(uvfits).weights, expected, rtol=1e-6)
+    from_uvfits = read_uvfits(uvfits)
+    assert from_uvfits.weights_meaning == weights_export
+    np.testing.assert_allclose(from_uvfits.weights, expected, rtol=1e-6)
     ms = write_measurement_set(
         result,
         tmp_path / "noisy.ms",
         export_pol_convention=convention,
         export_feed_label_order="x_north",
     )
-    np.testing.assert_allclose(read_measurement_set(ms).weights, expected, rtol=1e-6)
+    from_ms = read_measurement_set(ms)
+    assert from_ms.weights_meaning == weights_export
+    np.testing.assert_allclose(from_ms.weights, expected, rtol=1e-6)
     main = tables.table(os.fspath(ms), ack=False)
     try:
         sigma_spectrum = main.getcol("SIGMA_SPECTRUM")
         weight_spectrum = main.getcol("WEIGHT_SPECTRUM")
         sigma_column = main.getcol("SIGMA")
+        weight_column = main.getcol("WEIGHT")
     finally:
         main.close()
     np.testing.assert_allclose(
-        np.sort(sigma_spectrum.ravel()), np.sort(sigma.ravel()), rtol=1e-6
+        np.sort(sigma_spectrum.ravel()), np.sort(file_sigma.ravel()), rtol=1e-6
     )
     np.testing.assert_allclose(sigma_column, np.median(sigma_spectrum, axis=1))
     if weights_export == "inverse_variance":
         # pyuvdata placed WEIGHT_SPECTRUM itself; SIGMA_SPECTRUM must sit in the
-        # same rows and correlations.
+        # same rows and correlations, and the file stores the file convention.
         np.testing.assert_allclose(weight_spectrum, sigma_spectrum**-2.0, rtol=1e-5)
+        np.testing.assert_allclose(
+            np.sort(weight_spectrum.ravel()),
+            np.sort((file_sigma**-2.0).ravel()),
+            rtol=1e-5,
+        )
+        # The row summaries agree exactly: WEIGHT = SIGMA**-2.
+        np.testing.assert_array_equal(
+            weight_column, (1.0 / np.square(sigma_column)).astype(np.float32)
+        )
     else:
         assert np.all(weight_spectrum == 1.0)
+        assert np.all(weight_column == 1.0)
 
 
 def test_mmode_refuses_noise_that_needs_internal_autos(tmp_path: Path) -> None:

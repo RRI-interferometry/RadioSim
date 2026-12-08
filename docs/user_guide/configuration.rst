@@ -677,7 +677,8 @@ Without a ``noise:`` section only the visibilities are scaled. The weights
 the same way under both choices. In the run below every one was 1. That run
 adds no noise, so they carry no flux units. With a ``noise:`` section the noise
 sigma doubles under ``avg`` like the visibilities, and ``noise.weights_export``
-decides whether the weights are a sample count or ``1/sigma^2``; see
+decides whether the weights are a sample count or ``1/sigma_part^2``, with
+``sigma_part`` the sigma of one real or imaginary part; see
 :ref:`thermal-noise-declarations`.
 
 The file declares the choice through pyuvdata's ``pol_convention``. In UVFITS
