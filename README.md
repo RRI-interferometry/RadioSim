@@ -55,7 +55,8 @@ files in `configs/` and `antenna_layout_examples/` are not installed by pip.
 
 ## First run
 
-From the repository root, check the offline sample configuration and run it:
+From the repository root, check the sample configuration and run it. Its sky
+is synthetic `test_sources`, so it downloads nothing:
 
 ```bash
 pixi run radiosim validate configs/config.yaml
@@ -64,7 +65,10 @@ pixi run radiosim --config configs/config.yaml
 
 The run simulates 5 HERA antennas (15 baselines), 101 channels from 50 to
 150 MHz and one hour of drift scan, and writes `visibilities.h5`, the resolved
-configuration and a manifest into one directory under `output/`.
+configuration and a manifest into one directory under `output/`. The sample
+sets `collision_policy: error`, so running it a second time fails while that
+directory exists. Delete the directory, or set `collision_policy` to `suffix`
+or `replace`, to run it again.
 
 The same file from Python:
 
@@ -230,10 +234,12 @@ every section.
 - **Receptors**: linear or circular feed pairs with a static feed rotation;
   results in one array-wide basis.
 - **Jones terms**: the geometric phase (K), the primary beam (E) and the
-  receptor terms (C, H) always apply. An optional `jones:` section adds gains
-  (G), bandpass (B), cable reflection (Rc), instrumental delay (Kd), cross-hand
-  phase and delay (X), polarization leakage (D), parallactic angle (P),
-  troposphere (T), ionosphere (Z), and two per-baseline effects, closure
+  receptor terms (C, H) always apply. For scalar beams the receptor-frame
+  rotation (P) comes from `receptors.frame` and the antenna mount type, not
+  from `jones:`; under `celestial` it is the identity. An
+  optional `jones:` section adds gains (G), bandpass (B), cable reflection
+  (Rc), instrumental delay (Kd), cross-hand phase and delay (X), polarization
+  leakage (D), troposphere (T), ionosphere (Z), and two per-baseline effects, closure
   error (M) and time and bandwidth smearing (Q). See the
   [Jones guide](docs/user_guide/jones_matrices.rst).
 - **Backends** (`execution.backend`): `numpy` (default), `jax` and `dask`.
@@ -280,7 +286,7 @@ runs through Pixi). It is not hosted yet. Start with:
 - [Example script](examples/scripts/simple_simulation.py) and
   [notebook](examples/notebooks/01_basic_usage.ipynb)
 - Sample configurations in [`configs/`](configs/):
-  [`config.yaml`](configs/config.yaml) (offline),
+  [`config.yaml`](configs/config.yaml) (synthetic sky, no downloads),
   [`hybrid_sky_example.yaml`](configs/hybrid_sky_example.yaml),
   [`realistic_foreground_example.yaml`](configs/realistic_foreground_example.yaml)
   (needs network access) and

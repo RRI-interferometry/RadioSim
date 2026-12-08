@@ -65,8 +65,9 @@ Current high-level support
   resolved array-wide output polarization basis;
 - a typed ``jones:`` section carrying gains, bandpass, cable reflection,
   instrumental delay, cross-hand phase and delay, polarization leakage,
-  parallactic angle, troposphere, ionosphere, baseline closure error, and time and bandwidth
-  smearing, and a selectable receptor frame for scalar beams;
+  troposphere, ionosphere, baseline closure error, and time and bandwidth
+  smearing, and a selectable receptor frame for scalar beams (which sets the
+  receptor-frame rotation P);
 - exact grid or explicit-Hz frequency input;
 - backend and precision selection through resolved configuration; and
 - observability plotting as a ``Simulator`` helper.
@@ -76,8 +77,8 @@ output are supported within their documented contracts, and each records the
 resolved polarization basis. The E-Jones is scalar by default and generally
 full under two subsets (``beams.squint`` and
 full-efield BeamFITS under ``uvbeam_peak_common_v1``). Elliptical or
-non-orthogonal feed pairs, single-feed and multi-feed antennas, a frequency-
-or time-dependent receptor basis are not supported.
+non-orthogonal feed pairs, single-feed and multi-feed antennas, and a
+frequency- or time-dependent receptor basis are not supported.
 
 RadioSim is not on PyPI; the name ``radiosim`` on PyPI and on Read the Docs
 belongs to a different project. See :doc:`installation`.

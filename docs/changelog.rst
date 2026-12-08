@@ -2026,7 +2026,8 @@ Fixed
   python-casacore instead of ``radiosim[ms]``. The README is rewritten and
   shorter: its stale m-mode limits (it listed a nonzero rotation measure as
   refused, which m-mode supports, and left out ordinary-polynomial spectra)
-  and its Jones list (it left out the parallactic angle P) are corrected, and
+  are corrected, its Jones list now says that the receptor-frame rotation P
+  comes from ``receptors.frame`` and the mount type, not from ``jones:``, and
   it states the limits: beta, zenith drift only, no thermal noise, not fast.
   Its commands and examples were run on 2026-12-08.
 
