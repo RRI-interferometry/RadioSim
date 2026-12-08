@@ -1090,6 +1090,56 @@ def _cleanup_published_directory(
 
 
 @runs_under_pinned_earth_orientation
+def _write_noise_sigma_columns(
+    payload: Path,
+    result: SimulationResult,
+    uvdata: Any,
+    file_convention: ExportPolConvention,
+    export_feed_label_order: ExportFeedLabelOrder | None,
+) -> None:
+    """Write ``SIGMA_SPECTRUM`` and ``SIGMA`` directly for a noisy result.
+
+    pyuvdata derives ``SIGMA`` from the weights as ``WEIGHT**-0.5``, which is
+    right only for inverse-variance weights.  RadioSim writes the noise sigma
+    itself, in the file convention and the file's correlation order, under
+    either ``noise.weights_export`` choice.  ``SIGMA`` is the median of
+    ``SIGMA_SPECTRUM`` over channels, the same band summary pyuvdata uses for
+    ``WEIGHT``.  A result without noise is left as pyuvdata wrote it.
+    """
+    from radiosim.io.standard_visibility import (
+        _X_NORTH_PERMUTATION,
+        exported_noise_sigma,
+    )
+
+    sigma = exported_noise_sigma(result, file_convention)
+    if sigma is None:
+        return
+    time_count, baseline_count, frequency_count, _ = sigma.shape
+    rows = sigma.reshape(time_count * baseline_count, frequency_count, 4)
+    if export_feed_label_order == "x_north":
+        rows = rows[..., list(_X_NORTH_PERMUTATION)]
+    pol_utils = import_module("pyuvdata.utils.pol")
+    casa_order = pol_utils.determine_pol_order(uvdata.polarization_array, order="CASA")
+    rows = np.ascontiguousarray(rows[:, :, casa_order], dtype=np.float32)
+    tables = import_module("casacore.tables")
+    main = tables.table(str(payload), readonly=False, ack=False)
+    try:
+        if main.nrows() != rows.shape[0]:
+            raise FormatRepresentationError(
+                "the Measurement Set row count does not match the noise sigma"
+            )
+        if "SIGMA_SPECTRUM" not in main.colnames():
+            description = tables.makecoldesc(
+                "SIGMA_SPECTRUM", main.getcoldesc("WEIGHT_SPECTRUM")
+            )
+            main.addcols(description)
+        main.putcol("SIGMA_SPECTRUM", rows)
+        main.putcol("SIGMA", np.median(rows, axis=1).astype(np.float32))
+        main.flush()
+    finally:
+        main.close()
+
+
 def write_measurement_set(
     result: SimulationResult,
     path: str | Path,
@@ -1157,6 +1207,13 @@ def write_measurement_set(
             payload,
             clobber=False,
             force_phase=False,
+        )
+        _write_noise_sigma_columns(
+            payload,
+            typed,
+            projected.uvdata,
+            file_convention,
+            export_feed_label_order,
         )
         _verify_temporary_measurement_set(projected.data, payload)
         temporary_fd = open_parent_directory(temporary, create=False)

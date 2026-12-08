@@ -116,7 +116,10 @@ _GROUPS: Final = {
 #: file by treating it as "no optional terms enabled" rather than as corrupt.
 #: Every other group is mandatory, and the allowlist is still exact -- a file
 #: may omit this group entirely or carry all of it, never part of it.
-_OPTIONAL_GROUPS: Final = {"jones"}
+#: ``noise/`` is optional the same way: a run without a ``noise:`` section
+#: writes no such group.  When present it holds ``record_json`` and ``sigma``,
+#: and ``noiseless_visibilities`` only when the run stored the noiseless cube.
+_OPTIONAL_GROUPS: Final = {"jones", "noise"}
 _DATASETS: Final = {
     "coordinates/baseline/antenna1_number",
     "coordinates/baseline/antenna2_number",
@@ -170,6 +173,11 @@ _JONES_DATASETS: Final = {
     "jones/mount_types_json",
     "jones/term_snapshots_json",
 }
+_NOISE_DATASETS: Final = {
+    "noise/record_json",
+    "noise/sigma",
+}
+_NOISE_NOISELESS: Final = "noise/noiseless_visibilities"
 _JSON_PATHS: Final = {
     "provenance/instrument_json": "instrument",
     "provenance/selection_json": "selection",
@@ -449,6 +457,11 @@ def _prepare_text_payloads(
     jones_snapshot = dict(result.jones)
     if jones_snapshot:
         payloads.update(_jones_text_payloads(jones_snapshot))
+    if result.noise:
+        payloads["noise/record_json"] = _encode_json(
+            dict(result.noise),
+            field_name="noise/record_json",
+        )
     provenance_values = {
         "instrument_json": instrument,
         "selection_json": selection,
@@ -537,6 +550,9 @@ def _prepare_result(result: object) -> _PreparedResult:
             beam_snapshot=beam,
             receptors_snapshot=typed.receptors.to_snapshot(),
             jones_snapshot=dict(typed.jones) or None,
+            noise_snapshot=dict(typed.noise) or None,
+            noise_sigma=typed.noise_sigma,
+            noiseless_visibilities=typed.noiseless_visibilities,
             backend_snapshot=backend,
             solver_snapshot=solver,
             resolved_config_snapshot=resolved_config,
@@ -991,6 +1007,29 @@ def _write_hdf5_content(
                 spec=specs[path],
             )
 
+    if "noise/record_json" in prepared.text_payloads:
+        handle.create_group("noise", track_order=True)
+        _string_dataset(
+            handle,
+            h5py,
+            "noise/record_json",
+            cast(bytes, prepared.text_payloads["noise/record_json"]),
+            spec=specs["noise/record_json"],
+        )
+        _numeric_dataset(
+            handle,
+            "noise/sigma",
+            result.noise_sigma,
+            spec=specs["noise/sigma"],
+        )
+        if result.noiseless_visibilities is not None:
+            _numeric_dataset(
+                handle,
+                _NOISE_NOISELESS,
+                result.noiseless_visibilities,
+                spec=specs[_NOISE_NOISELESS],
+            )
+
     for name in (
         "instrument_json",
         "selection_json",
@@ -1319,6 +1358,10 @@ def _inspect_tree(handle: Any, h5py: Any) -> dict[str, Any]:
     expected_datasets = set(_DATASETS)
     if "jones" in optional_present:
         expected_datasets |= _JONES_DATASETS
+    if "noise" in optional_present:
+        expected_datasets |= _NOISE_DATASETS
+        if _NOISE_NOISELESS in datasets:
+            expected_datasets.add(_NOISE_NOISELESS)
     if groups != _GROUPS | optional_present or set(datasets) != expected_datasets:
         raise UnsafeResultInputError("HDF5 object allowlist mismatch")
     return datasets
@@ -1407,6 +1450,20 @@ def _metadata_specs(
         "jones/term_snapshots_json": _DatasetSpec((), "utf8", ()),
         "jones/mount_types_json": _DatasetSpec((), "utf8", ()),
         "jones/jones_sha256": _DatasetSpec((), "utf8", ()),
+        "noise/record_json": _DatasetSpec((), "utf8", ()),
+        "noise/sigma": _DatasetSpec(
+            science_shape,
+            weight_dtype,
+            ("time", "baseline", "frequency", "correlation"),
+            (("unit", "Jy"),),
+            storage="science_weights",
+        ),
+        _NOISE_NOISELESS: _DatasetSpec(
+            science_shape,
+            visibility_dtype,
+            ("time", "baseline", "frequency", "correlation"),
+            storage="science_visibilities",
+        ),
         "receptors/antenna_number": _DatasetSpec(
             (antenna_count,),
             "<i8",
@@ -2096,6 +2153,35 @@ def _read_jones_group(
     return parsed
 
 
+def _read_noise_group(
+    datasets: Mapping[str, Any],
+    limits: HDF5ReadLimits,
+) -> tuple[dict[str, object] | None, np.ndarray | None, np.ndarray | None]:
+    """Read the optional ``noise/`` group, or return ``None`` values.
+
+    Absence means the run added no noise.  The record is validated and the
+    noiseless cube, when stored, is checked against the parent digest the
+    record names by :func:`build_loaded_simulation_result`.
+    """
+    if "noise/record_json" not in datasets:
+        return None, None, None
+    text, _ = _bounded_dataset_text(
+        datasets["noise/record_json"],
+        path="noise/record_json",
+        limit=limits.max_single_string_bytes,
+    )
+    record = _parse_json(text, path="noise/record_json")
+    if not isinstance(record, dict) or not record:
+        raise UnsafeResultInputError("HDF5 noise/record_json must be a nonempty object")
+    sigma = _read_numeric(datasets["noise/sigma"], path="noise/sigma")
+    noiseless = (
+        _read_numeric(datasets[_NOISE_NOISELESS], path=_NOISE_NOISELESS)
+        if _NOISE_NOISELESS in datasets
+        else None
+    )
+    return cast(dict[str, object], record), sigma, noiseless
+
+
 def _read_receptor_group(
     datasets: Mapping[str, Any],
     limits: HDF5ReadLimits,
@@ -2625,8 +2711,12 @@ def _load_open_file(
         visibility_dtype=counts[4],
     )
     for path, spec in specs.items():
-        if path in _JONES_DATASETS and path not in datasets:
-            # The one optional group.  ``_inspect_tree`` has already enforced
+        if (
+            path in _JONES_DATASETS
+            or path in _NOISE_DATASETS
+            or path == _NOISE_NOISELESS
+        ) and path not in datasets:
+            # The optional groups.  ``_inspect_tree`` has already enforced
             # all-or-nothing, so a partially present group cannot arrive here.
             continue
         _validate_dataset_metadata(
@@ -2654,6 +2744,7 @@ def _load_open_file(
     )
     flags = _read_numeric(datasets["data/flags"], path="data/flags")
     weights = _read_numeric(datasets["data/weights"], path="data/weights")
+    noise_snapshot, noise_sigma, noiseless = _read_noise_group(datasets, limits)
     try:
         return build_loaded_simulation_result(
             visibilities=visibilities,
@@ -2669,6 +2760,9 @@ def _load_open_file(
             beam_snapshot=cast(dict[str, object], snapshots["beam"]),
             receptors_snapshot=receptors_snapshot,
             jones_snapshot=_read_jones_group(datasets, limits),
+            noise_snapshot=noise_snapshot,
+            noise_sigma=noise_sigma,
+            noiseless_visibilities=noiseless,
             backend_snapshot=cast(dict[str, object], snapshots["backend"]),
             solver_snapshot=cast(dict[str, object], snapshots["solver"]),
             resolved_config_snapshot=cast(

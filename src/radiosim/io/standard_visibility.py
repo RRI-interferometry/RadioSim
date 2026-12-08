@@ -1621,6 +1621,60 @@ def apply_export_pol_convention(
     uvdata.pol_convention = export_pol_convention
 
 
+def noise_weights_export(result: SimulationResult) -> str | None:
+    """Return the ``noise.weights_export`` choice of a noisy result, or ``None``."""
+    if not result.noise:
+        return None
+    noise = result.resolved_config.get("noise")
+    if not isinstance(noise, Mapping):
+        raise FormatRepresentationError(
+            "a noisy result must record noise.weights_export in its configuration"
+        )
+    choice = cast(Mapping[str, object], noise).get("weights_export")
+    if choice not in ("sample_count", "inverse_variance"):
+        raise FormatRepresentationError(
+            f"noise.weights_export {choice!r} is not 'sample_count' or "
+            "'inverse_variance'"
+        )
+    return cast(str, choice)
+
+
+def exported_noise_sigma(
+    result: SimulationResult, export_pol_convention: ExportPolConvention
+) -> np.ndarray | None:
+    """Return the noise sigma in the file convention, canonical order, float64.
+
+    ``avg`` doubles every correlation, so it doubles every sigma too.  ``None``
+    for a result without noise.
+    """
+    if not result.noise or result.noise_sigma is None:
+        return None
+    scale = _EXPORT_POL_CONVENTION_SCALE[export_pol_convention]
+    return np.asarray(result.noise_sigma, dtype=np.float64) * scale
+
+
+def export_weights(
+    result: SimulationResult, export_pol_convention: ExportPolConvention
+) -> np.ndarray:
+    """Return the ``(T, B, F, 4)`` float32 weights a UVFITS or MS file stores.
+
+    Without noise, and with ``noise.weights_export: sample_count``, they are the
+    result's sample counts.  With ``inverse_variance`` they are ``1/sigma^2``
+    of the file's own visibilities: under ``avg`` the visibilities and sigma
+    double, so the weights quarter.
+    """
+    if noise_weights_export(result) != "inverse_variance":
+        return np.array(
+            result.weights, dtype=np.float32, order="C", copy=True, subok=False
+        )
+    sigma = cast(np.ndarray, exported_noise_sigma(result, export_pol_convention))
+    if np.any(sigma <= 0.0):
+        raise FormatRepresentationError(
+            "inverse_variance weights need a nonzero noise sigma on every visibility"
+        )
+    return np.ascontiguousarray(1.0 / np.square(sigma), dtype=np.float32)
+
+
 def scale_by_power_of_two(data: np.ndarray, factor: float) -> np.ndarray:
     """Return complex ``data`` times a power of two, part by part.
 
@@ -2133,13 +2187,7 @@ def project_simulation_result(
         dtype=_PHASING_VISIBILITY_DTYPE,
     )
     flags = np.array(typed.flags, dtype=np.bool_, order="C", copy=True, subok=False)
-    weights = np.array(
-        typed.weights,
-        dtype=np.float32,
-        order="C",
-        copy=True,
-        subok=False,
-    )
+    weights = export_weights(typed, file_convention)
 
     pyuvdata = import_module("pyuvdata")
     utilities = import_module("pyuvdata.utils")
