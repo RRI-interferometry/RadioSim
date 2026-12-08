@@ -2012,6 +2012,24 @@ Changed
 Fixed
 ^^^^^
 
+- ``plot_flux_histogram`` on its default log axis no longer drops the
+  faintest or brightest source. Its bin edges came from
+  ``np.logspace(log10(min), log10(max))``, and ``10**log10(x)`` need not give
+  back ``x``: on a GLEAM model of 4,293 sources the last edge came out one ulp
+  below the brightest flux (195.73714 Jy), so that source fell outside every
+  bin and the bars summed to 4,292 under a label of ``N = 4,293``. The edges
+  are now clipped to the data minimum and maximum, with the end points set
+  exactly; otherwise the plot looks the same. One source, equal fluxes, or
+  fluxes less than 1e-6 dex apart get bins over an explicit range of 0.05 dex
+  either side of the data, since a zero-width span has no usable log edges.
+  ``N`` and the median line now use the sources drawn in the bars, and the
+  label names any left out (non-positive fluxes on the log axis, or
+  non-finite ones) instead of counting them. The spectral-index,
+  pixel and fractional-polarisation histograms pass a bin count to
+  Matplotlib, whose edges include both end points, and were not affected. New
+  tests count the bars against the number of sources for the flux histogram
+  (log and linear) and the spectral-index and pixel histograms.
+
 - **Breaking:** every Rayleigh-Jeans conversion between jansky and kelvin now
   multiplies by one factor rounded once, so the same value converts to the same
   bits at every site. ``rayleigh_jeans_factor`` (Jy per K) and the new

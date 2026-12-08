@@ -21,6 +21,39 @@ if TYPE_CHECKING:
     from radiosim.core.sky.containers.model import SkyModel
 
 
+# Below this span (in dex) the data are treated as one value and the bins are
+# laid over a small explicit range around it.
+_DEGENERATE_SPAN_DEX = 1e-6
+_DEGENERATE_HALF_WIDTH_DEX = 0.05
+
+
+def _log_flux_bins(values: np.ndarray, n_bins: int) -> np.ndarray:
+    """Log-spaced bin edges that hold every value in ``values``.
+
+    ``10**log10(x)`` need not return ``x``, so raw ``np.logspace`` edges can
+    land an ulp inside the data (dropping the faintest or brightest source)
+    or, when all values are equal, outside it on either side. The edges are
+    clipped to ``[min, max]`` with the end points set exactly; ``10**t`` is
+    monotone, so the clipped edges stay non-decreasing. A span narrower than
+    ``_DEGENERATE_SPAN_DEX`` (one source, equal fluxes, or values a few ulps
+    apart) gets an explicit range of ``_DEGENERATE_HALF_WIDTH_DEX`` either
+    side, so the bars have visible width and still hold every value.
+    """
+    lo = float(values.min())
+    hi = float(values.max())
+    log_lo, log_hi = np.log10(lo), np.log10(hi)
+    if log_hi - log_lo < _DEGENERATE_SPAN_DEX:
+        return np.logspace(
+            log_lo - _DEGENERATE_HALF_WIDTH_DEX,
+            log_hi + _DEGENERATE_HALF_WIDTH_DEX,
+            n_bins + 1,
+        )
+    edges = np.clip(np.logspace(log_lo, log_hi, n_bins + 1), lo, hi)
+    edges[0] = lo
+    edges[-1] = hi
+    return edges
+
+
 def plot_source_positions(
     sky: SkyModel,
     color_by: str = "flux",
@@ -76,24 +109,21 @@ def plot_flux_histogram(
     fig, ax = plt.subplots(figsize=figsize)
 
     if log_scale:
-        positive = flux[flux > 0]
-        if len(positive) == 0:
+        plotted = flux[np.isfinite(flux) & (flux > 0)]
+        if len(plotted) == 0:
             raise ValueError("No positive flux values to plot on log scale.")
-        bins = np.logspace(
-            np.log10(positive.min()),
-            np.log10(positive.max()),
-            n_bins + 1,
-        )
-        ax.hist(positive, bins=bins, edgecolor="black", linewidth=0.3)
+        bins = _log_flux_bins(plotted, n_bins)
+        ax.hist(plotted, bins=bins, edgecolor="black", linewidth=0.3)
         ax.set_xscale("log")
         ax.set_yscale("log")
     else:
-        ax.hist(flux, bins=n_bins, edgecolor="black", linewidth=0.3)
+        plotted = flux[np.isfinite(flux)]
+        ax.hist(plotted, bins=n_bins, edgecolor="black", linewidth=0.3)
 
     ax.set_xlabel("Flux density (Jy)")
     ax.set_ylabel("Number of sources")
 
-    median_flux = np.median(flux)
+    median_flux = np.median(plotted)
     ax.axvline(
         median_flux,
         color="red",
@@ -102,11 +132,18 @@ def plot_flux_histogram(
         label=f"Median: {median_flux:.3g} Jy",
     )
     ax.legend()
-    n_total = len(flux)
+    # N counts the sources drawn in the bars; any left out (non-positive on a
+    # log axis, or non-finite) are named rather than silently counted.
+    n_plotted = len(plotted)
+    n_omitted = len(flux) - n_plotted
+    label = f"N = {n_plotted:,}"
+    if n_omitted:
+        reason = "non-positive or non-finite" if log_scale else "non-finite"
+        label += f"\n({n_omitted:,} {reason} omitted)"
     ax.text(
         0.97,
         0.95,
-        f"N = {n_total:,}",
+        label,
         transform=ax.transAxes,
         ha="right",
         va="top",
