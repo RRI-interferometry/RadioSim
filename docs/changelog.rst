@@ -2012,6 +2012,24 @@ Changed
 Fixed
 ^^^^^
 
+- **Install instructions no longer install the wrong package.** The README,
+  :doc:`installation`, the backend guide and the migration guide told readers
+  to ``pip install radiosim``, and ``pyproject.toml`` named
+  ``radiosim.readthedocs.io`` as the documentation. The name ``radiosim`` on
+  PyPI and on Read the Docs belongs to a different project. The install route
+  is now a clone with ``pixi install`` (Linux x86-64 and macOS on Intel or
+  Apple silicon; Windows is not supported), or ``pip install`` from the GitHub
+  URL, which was checked on 2026-12-08 on macOS (Apple silicon) with Python
+  3.12 and gives the NumPy backend only. The documentation URL points at
+  ``docs/`` on GitHub. The JAX-missing errors now say ``pip install jax
+  jaxlib``, and the Measurement Set instrument-source error names pyuvdata and
+  python-casacore instead of ``radiosim[ms]``. The README is rewritten and
+  shorter: its stale m-mode limits (it listed a nonzero rotation measure as
+  refused, which m-mode supports, and left out ordinary-polynomial spectra)
+  and its Jones list (it left out the parallactic angle P) are corrected, and
+  it states the limits: beta, zenith drift only, no thermal noise, not fast.
+  Its commands and examples were run on 2026-12-08.
+
 - **Breaking:** every Rayleigh-Jeans conversion between jansky and kelvin now
   multiplies by one factor rounded once, so the same value converts to the same
   bits at every site. ``rayleigh_jeans_factor`` (Jy per K) and the new
