@@ -254,6 +254,10 @@ class Simulator:
         self._instrument_state = None
         self._receptor_set: ResolvedReceptorSet | None = None
         self._jones_terms: ResolvedJonesTerms | None = None
+        #: The receiver of the ``noise:`` section, resolved against the
+        #: instrument and channels before any side effect; ``None`` without
+        #: noise.
+        self._noise_receiver: Any = None
         self._beam_assignments: ResolvedBeamState | None = None
         self._beam_system: BeamSystem | None = None
         self._beam_system_lock = threading.RLock()
@@ -617,6 +621,142 @@ class Simulator:
             precision=self._precision,
         )
 
+    def _noise_pairs(self) -> tuple[tuple[int, int], ...]:
+        if self._instrument_state is None:
+            raise RuntimeError("Instrument resolution has not completed")
+        return tuple(
+            (baseline.ant1.number, baseline.ant2.number)
+            for baseline in self._instrument_state.selection.baselines
+        )
+
+    def _missing_noise_autocorrelations(self) -> tuple[int, ...]:
+        """Return the antennas whose noiseless auto the noise needs but no
+        published baseline holds.
+
+        Empty when the run has no noise or excludes the sky.
+        """
+        noise = self._resolved.noise
+        if noise is None or noise.sky_temperature != "run_autocorrelations":
+            return ()
+        from radiosim.core.noise import (
+            autocorrelation_antennas,
+            needed_power_antennas,
+        )
+
+        pairs = self._noise_pairs()
+        return tuple(
+            sorted(
+                set(needed_power_antennas(pairs)) - set(autocorrelation_antennas(pairs))
+            )
+        )
+
+    def _ensure_noise_receiver(self) -> None:
+        """Resolve the ``noise:`` receiver tables before any side effect.
+
+        Every receiver table is checked against the instrument's antennas and
+        the run's channels here, so a missing antenna, an unknown antenna, or a
+        channel outside a table is refused before beams, skies or solvers run.
+        An m-mode run that would need internal autocorrelations is refused
+        here too.
+        """
+        noise = self._resolved.noise
+        if noise is None or self._noise_receiver is not None:
+            return
+        if self._instrument_state is None:
+            raise RuntimeError("Instrument resolution has not completed")
+        from radiosim.core.noise import resolve_receiver
+
+        if self._resolved.execution.simulator == "mmode" and (
+            self._missing_noise_autocorrelations()
+        ):
+            from radiosim.io.config import ConfigIssue
+            from radiosim.io.config_resolution import UnsupportedConfigError
+
+            raise UnsupportedConfigError(
+                [
+                    ConfigIssue(
+                        "noise.sky_temperature",
+                        "mmode_noise_internal_autocorrelations",
+                        "execution.simulator='mmode' cannot compute the internal "
+                        "autocorrelations that sky_temperature "
+                        "'run_autocorrelations' needs when the selection does not "
+                        "publish every used antenna's autocorrelation; select "
+                        "correlations 'all', use sky_temperature 'excluded', or "
+                        "use rime",
+                        stage="unsupported",
+                    )
+                ]
+            )
+        self._noise_receiver = resolve_receiver(
+            noise.receiver,
+            antenna_numbers=[
+                antenna.id.number
+                for antenna in self._instrument_state.instrument.antennas
+            ],
+            frequencies_hz=np.asarray(
+                self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
+            ),
+        )
+
+    def _noise_plan(self, solver: Any) -> Any:
+        """Return the frozen noise plan for this run, or ``None`` without noise.
+
+        When the sky enters the system power and the selection does not publish
+        an autocorrelation the noise needs, those autocorrelations are solved
+        here through the same strategy, backend and request, with only the
+        baseline set replaced, and are never published.
+        """
+        noise = self._resolved.noise
+        if noise is None:
+            return None
+        from radiosim.core.noise import ThermalNoisePlan
+
+        self._ensure_noise_receiver()
+        internal: dict[int, np.ndarray] = {}
+        missing = self._missing_noise_autocorrelations()
+        if missing:
+            import dataclasses
+
+            from radiosim.core.instrument_adapters import SolverInstrumentView
+
+            view = self._solver_instrument_view
+            backend = self._backend
+            if view is None or backend is None:
+                raise RuntimeError("Simulation setup did not publish solver state")
+            auto_view = SolverInstrumentView(
+                antenna_numbers=view.antenna_numbers,
+                antenna_names=view.antenna_names,
+                positions_enu_m=view.positions_enu_m,
+                diameters_m=view.diameters_m,
+                row_index_by_number=view.row_index_by_number,
+                selected_pairs=tuple((number, number) for number in missing),
+                baseline_vectors_enu_m=np.zeros((len(missing), 3), dtype=np.float64),
+            )
+            request = dataclasses.replace(
+                self.build_solve_request(), instrument=auto_view
+            )
+            autos = np.asarray(
+                backend.to_numpy(solver.solve(request).receptor_visibilities)
+            )
+            for index, number in enumerate(missing):
+                internal[number] = np.stack(
+                    (autos[:, index, :, 0, 0].real, autos[:, index, :, 1, 1].real),
+                    axis=-1,
+                ).astype(np.float64)
+        time_grid = self._resolved.observation.time_grid
+        return ThermalNoisePlan(
+            config=noise,
+            receiver=self._noise_receiver,
+            pairs=self._noise_pairs(),
+            integration_time_seconds=np.array(
+                time_grid.integration_time_seconds, dtype=np.float64, copy=True
+            ),
+            channel_widths_hz=np.array(
+                self._resolved.frequency.channel_widths_hz, dtype=np.float64, copy=True
+            ),
+            internal_autocorrelations=internal,
+        )
+
     def _ensure_beam_assignments(self) -> None:
         """Resolve and retain the per-antenna beam assignments.
 
@@ -841,6 +981,7 @@ class Simulator:
         try:
             self._ensure_receptor_set()
             self._ensure_jones_terms()
+            self._ensure_noise_receiver()
             self._ensure_beam_system()
             self._clear_later_runtime_state()
             return self._setup_after_instrument_state()
@@ -1693,6 +1834,9 @@ class Simulator:
         # before the single host transfer below.
         outcome = solver.solve(self.build_solve_request())
         receptor_visibilities = outcome.receptor_visibilities
+        # Thermal noise is a post-solve stage: it never enters the solver, and
+        # it is drawn on the single host copy inside the result builder.
+        noise_plan = self._noise_plan(solver)
 
         solver_seconds = time.perf_counter() - solver_started
         if self._instrument_state is None:
@@ -1778,6 +1922,7 @@ class Simulator:
             ),
             performance=performance,
             history=self._result_history(),
+            noise=noise_plan,
         )
 
         if progress:

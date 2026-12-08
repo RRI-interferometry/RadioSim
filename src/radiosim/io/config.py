@@ -2934,6 +2934,19 @@ class RadioSimConfig(StrictFrozenModel):
             raise ValueError(_legacy_beam_error_text(fields))
         return value
 
+    @model_serializer(mode="wrap")
+    def omit_absent_noise(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``noise:`` section out of every dump.
+
+        The input snapshot is part of the configuration provenance, so a
+        document without noise must dump exactly as it did before the section
+        existed; ``noise: null`` would change its ``provenance_sha256``.
+        """
+        data = handler(self)
+        if isinstance(data, dict) and self.noise is None:
+            cast(dict[str, Any], data).pop("noise", None)
+        return data
+
     @field_validator("beams")
     @classmethod
     def require_exact_beams_model(cls, value: _BeamsConfig) -> _BeamsConfig:
