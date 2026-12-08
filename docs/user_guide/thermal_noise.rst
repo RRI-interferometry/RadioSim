@@ -49,8 +49,10 @@ receivers are handled exactly.
 When the sky is included and the baseline selection does not publish an
 autocorrelation the noise needs (``correlations: cross``, or a length filter
 that drops the autos), RadioSim solves those autocorrelations itself, with the
-same solver, backend and inputs, and does not publish them. The noise record
-lists them as ``internal_autocorrelation_antennas``.
+same solver, backend and inputs, and does not publish them. A ``jones: M``
+closure error is left out of that solve: it is set per published baseline and
+has no entry for an autocorrelation. The noise record lists the antennas as
+``internal_autocorrelation_antennas``.
 
 Autocorrelations
 ----------------

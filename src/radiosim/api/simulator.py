@@ -703,8 +703,9 @@ class Simulator:
 
         When the sky enters the system power and the selection does not publish
         an autocorrelation the noise needs, those autocorrelations are solved
-        here through the same strategy, backend and request, with only the
-        baseline set replaced, and are never published.
+        here through the same strategy, backend and request, with the baseline
+        set replaced and the per-baseline closure error ``M`` (which has no
+        entry for an autocorrelation) dropped, and are never published.
         """
         noise = self._resolved.noise
         if noise is None:
@@ -732,8 +733,21 @@ class Simulator:
                 selected_pairs=tuple((number, number) for number in missing),
                 baseline_vectors_enu_m=np.zeros((len(missing), 3), dtype=np.float64),
             )
+            base_request = self.build_solve_request()
+            # The closure error M is resolved against the published baselines
+            # and has no entry for an autocorrelation, so the internal auto
+            # request drops it; every other term, the sky, the beams and the
+            # backend stay as the run has them.
+            auto_jones = dataclasses.replace(
+                base_request.jones,
+                baseline_terms=tuple(
+                    term
+                    for term in base_request.jones.baseline_terms
+                    if term.name != "M"
+                ),
+            )
             request = dataclasses.replace(
-                self.build_solve_request(), instrument=auto_view
+                base_request, instrument=auto_view, jones=auto_jones
             )
             autos = np.asarray(
                 backend.to_numpy(solver.solve(request).receptor_visibilities)

@@ -165,6 +165,53 @@ def test_a_cross_only_selection_gets_the_same_noise_from_internal_autos(
     assert all(b.ant1 != b.ant2 for b in cross.selection.baselines)
 
 
+def test_internal_autos_run_without_the_closure_error_m(tmp_path: Path) -> None:
+    """``M`` is resolved against the published crosses and has no auto entry.
+
+    The internal autocorrelation solve drops it and keeps everything else, so
+    the system powers, and with them the sigma, are those of the same run
+    without ``M``; only the visibilities carry ``M``.
+    """
+    closure = {
+        "M": {
+            "matrix": [[[1.04, 0.0], [1.0, 0.0]], [[1.0, 0.0], [0.96, 0.0]]],
+            "per_baseline": [
+                {
+                    "antennas": [0, 1],
+                    "matrix": [[[0.9, 0.0], [1.1, 0.0]], [[1.2, 0.0], [0.8, 0.0]]],
+                }
+            ],
+        }
+    }
+    with_m = _run(
+        tmp_path / "with_m",
+        noise=_noise(autocorrelations=None),
+        baseline_selection={"correlations": "cross"},
+        jones=closure,
+    )
+    without_m = _run(
+        tmp_path / "without_m",
+        noise=_noise(autocorrelations=None),
+        baseline_selection={"correlations": "cross"},
+    )
+    assert list(with_m.noise["internal_autocorrelation_antennas"]) == [0, 1]
+    assert with_m.noise_sigma is not None and without_m.noise_sigma is not None
+    assert np.array_equal(with_m.noise_sigma, without_m.noise_sigma)
+    assert with_m.noiseless_visibilities is not None
+    assert without_m.noiseless_visibilities is not None
+    assert not np.array_equal(
+        with_m.noiseless_visibilities, without_m.noiseless_visibilities
+    )
+    # The same draws: the noise itself agrees too, up to the one rounding of
+    # each noisy sum.
+    np.testing.assert_allclose(
+        with_m.visibilities - with_m.noiseless_visibilities,
+        without_m.visibilities - without_m.noiseless_visibilities,
+        rtol=1e-12,
+        atol=1e-15,
+    )
+
+
 def test_hdf5_round_trip_keeps_the_noise(tmp_path: Path) -> None:
     from radiosim.io.hdf5 import load_result_hdf5, write_result_hdf5
 

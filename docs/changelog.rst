@@ -22,7 +22,8 @@ Added
   ``sky_temperature: run_autocorrelations`` adds the run's own noiseless
   parallel-hand autocorrelations to the receiver power, so the noise follows
   the sky through the run's beam; a cross-only selection has those
-  autocorrelations solved internally and not published.
+  autocorrelations solved internally, without a ``jones: M`` closure error
+  (which has no autocorrelation entry), and not published.
   ``sky_temperature: excluded`` uses the receiver only. ``autocorrelations``
   chooses ``noise_and_receiver_bias`` (OSKAR) or ``receiver_bias_only``
   (hera_sim). ``bandwidth_factor`` scales the channel width. The generator
