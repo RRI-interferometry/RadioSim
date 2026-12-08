@@ -91,7 +91,7 @@ inline table, or a CSV file:
        antennas:
          3: 450.0
          5:
-           frequencies_hz: [1.0e8, 1.5e8, 2.0e8]
+           frequencies_hz: [1.0e+8, 1.5e+8, 2.0e+8]
            values: [500.0, 470.0, 455.0]
        interpolation: linear
 
