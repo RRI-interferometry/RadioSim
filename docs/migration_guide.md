@@ -586,11 +586,9 @@ execution.backend=numpy.
 `DaskBackend`, reporting `dask-cpu` or `dask-distributed`; `mode="gpu"` and the
 CUDA validation path are gone (they validated a device and then ran NumPy), and
 `jit_compile()` is gone (it had no caller). The rename adds no compilation and
-no acceleration. The `numba` install extra is now `dask`:
-
-```bash
-pip install radiosim[dask]   # was: radiosim[numba]
-```
+no acceleration. The `numba` install extra is now `dask` (an extra of this
+repository's package; RadioSim is not on PyPI, and `pip install radiosim`
+installs a different project of the same name).
 
 ### `auto` precedence and `supports_gpu`
 

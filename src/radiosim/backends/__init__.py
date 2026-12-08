@@ -200,8 +200,9 @@ def get_backend(
         resolved_precision = _require_supported_precision(precision, "jax")
         if not JAX_AVAILABLE:
             raise BackendNotAvailableError(
-                "JAX not available. Install with:\n"
-                "  pip install radiosim[jax]\n"
+                "JAX not available. In a RadioSim clone, `pixi install` "
+                "provides CPU-only JAX. Outside Pixi:\n"
+                "  pip install jax jaxlib\n"
                 "The device-named extras were removed before 0.3.0: RadioSim "
                 "has measured no accelerator, so supply a vendor JAX wheel "
                 "yourself if you have one."
@@ -223,8 +224,8 @@ def get_backend(
         resolved_precision = _require_supported_precision(precision, "jax")
         if not JAX_AVAILABLE:
             raise BackendNotAvailableError(
-                "JAX required for TPU. Install with: pip install radiosim[jax] "
-                "plus the TPU JAX wheel for your runtime; RadioSim ships no "
+                "JAX required for TPU. Install the TPU JAX wheel for your "
+                "runtime; RadioSim ships no "
                 "device-named extra, because it has measured no accelerator."
             )
         return JAXBackend(device="tpu", precision=resolved_precision)

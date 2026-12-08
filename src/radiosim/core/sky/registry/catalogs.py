@@ -1450,8 +1450,8 @@ class RacsTable(BaseModel):
 
     ``tap_tables`` are the CASDA TAP tables that together hold the rows: one,
     or (RACS-Low DR1) the catalogue outside the Galactic plane and the one
-    inside it, which cover disjoint sky (|b| >= 5.000002 deg and |b| <=
-    4.999959 deg in the v02 tables, CASDA, 2026-12-03), so a load reads both.
+    inside it, which cover disjoint sky (``|b| >= 5.000002`` deg and
+    ``|b| <= 4.999959`` deg in the v02 tables, CASDA, 2026-12-03), so a load reads both.
     """
 
     model_config = {"frozen": True}
@@ -2174,10 +2174,10 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "rows; the M rows, which repeat their 2-4 C components as "
                     "one source, are dropped. E sources have no component rows "
                     "and load whole. For an M source the fit failed on (flg2 = "
-                    "*), the catalogue does not establish its components' "
+                    "``*``), the catalogue does not establish its components' "
                     "flux (Rengelink et al. 1997, Sect. 3.2, p. 266): the 576 C "
-                    "rows with flg2 = * carry 171.1 Jy, the 272 M rows with "
-                    "flg2 = * 270.6 Jy."
+                    "rows with flg2 = ``*`` carry 171.1 Jy, the 272 M rows with "
+                    "flg2 = ``*`` 270.6 Jy."
                 ),
                 rules=(
                     VizierRowRule(

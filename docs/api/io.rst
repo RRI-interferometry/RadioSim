@@ -373,7 +373,8 @@ See :ref:`feed angles and mounts <export-feed-metadata>`.
 .. autofunction:: radiosim.io.standard_visibility.exported_feeds
 
 Measurement Set support is loaded only for a requested operation.  Its
-optional dependencies are installed with ``radiosim[ms]``.  DATA storage is
+optional dependencies, pyuvdata and python-casacore, are in the Pixi
+environment of the repository (``pixi install``).  DATA storage is
 complex64: complex64 input is retained within the documented tolerance, while
 complex128 input is explicitly converted and recorded as lossy in HISTORY.
 The writer passes ``force_phase=False`` and publishes a verified sibling

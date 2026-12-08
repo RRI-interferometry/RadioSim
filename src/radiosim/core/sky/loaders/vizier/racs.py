@@ -233,7 +233,7 @@ def load_racs(
     table : {"sources", "components"}
         Which catalogue the rows come from: one row per source, or one row
         per fitted Gaussian component. Required, with no default. RACS-Low
-        DR1 holds each in two tables, outside and inside |b| = 5 deg, which
+        DR1 holds each in two tables, outside and inside ``|b|`` = 5 deg, which
         cover disjoint sky; a load reads both.
     flux_quantity : {"integrated", "peak"}
         The integrated flux density (``total_flux_source`` /
