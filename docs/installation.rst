@@ -28,6 +28,15 @@ Dask and the Measurement Set dependencies:
 Run commands inside the environment with ``pixi run``, for example
 ``pixi run radiosim --help``.
 
+Other development commands are:
+
+.. code-block:: bash
+
+   pixi run lint
+   pixi run check-format
+   pixi run typecheck
+   make -C docs clean html
+
 Install with pip from GitHub
 ----------------------------
 
@@ -53,15 +62,6 @@ extras ``gpu``, ``gpu-cuda``, ``gpu-rocm`` and ``tpu`` were removed before
 ``0.3.0`` because RadioSim has measured no accelerator. See
 :doc:`user_guide/backends` for the execution boundary, the compilation
 boundary, and the measured NumPy/JAX-CPU/Dask comparison.
-
-Other quality commands are:
-
-.. code-block:: bash
-
-   pixi run lint
-   pixi run check-format
-   pixi run typecheck
-   make -C docs clean html
 
 Verify installation
 -------------------
