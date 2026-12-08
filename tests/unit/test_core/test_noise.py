@@ -135,17 +135,114 @@ def test_complex_normals_are_circular_unit_gaussians() -> None:
     assert stats.kstest(np.abs(z) ** 2, "expon").pvalue > 1e-3
 
 
+def _reference_philox4x32_10(
+    counter: tuple[int, int, int, int], key: tuple[int, int]
+) -> tuple[int, int, int, int]:
+    """Random123 ``philox4x32`` with 10 rounds in plain Python integers."""
+    mask = 0xFFFFFFFF
+    c0, c1, c2, c3 = counter
+    k0, k1 = key
+    for round_index in range(10):
+        if round_index:
+            k0 = (k0 + 0x9E3779B9) & mask
+            k1 = (k1 + 0xBB67AE85) & mask
+        product0 = 0xD2511F53 * c0
+        product1 = 0xCD9E8D57 * c2
+        c0, c1, c2, c3 = (
+            ((product1 >> 32) ^ c1 ^ k0) & mask,
+            product1 & mask,
+            ((product0 >> 32) ^ c3 ^ k1) & mask,
+            product0 & mask,
+        )
+    return c0, c1, c2, c3
+
+
+def _reference_normal(
+    seed: int, time_index: int, channel_index: int, p: int, q: int, product: int
+) -> complex:
+    """One draw of the generator, written from its definition in plain floats.
+
+    The key is the first eight bytes of ``SHA-256(b"radiosim.noise.v1" ||
+    seed)`` as two little-endian words; the counter is ``(t, f, p, 4q + k)``;
+    two 53-bit uniforms, the first shifted by half an ulp; then
+    ``z = sqrt(-log u1) * exp(2 pi i u2)``, which has ``E|z|^2 = 1``.
+    """
+    import cmath
+    import hashlib
+
+    digest = hashlib.sha256(b"radiosim.noise.v1" + seed.to_bytes(8, "big")).digest()
+    key = (
+        int.from_bytes(digest[0:4], "little"),
+        int.from_bytes(digest[4:8], "little"),
+    )
+    w0, w1, w2, w3 = _reference_philox4x32_10(
+        (time_index, channel_index, p, 4 * q + product), key
+    )
+    u1 = ((w0 >> 5) * 2**26 + (w1 >> 6) + 0.5) / 2**53
+    u2 = ((w2 >> 5) * 2**26 + (w3 >> 6)) / 2**53
+    return math.sqrt(-math.log(u1)) * cmath.exp(2j * math.pi * u2)
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        (0, 0, 0, 0, 0, 0),
+        (20261208, 0, 0, 0, 1, 0),
+        (20261208, 3, 7, 1, 2, 3),
+        (7, 4095, 1023, 511, 1022, 2),
+        (2**63 - 1, 0xFFFFFFFF, 0xFFFFFFFF, 2**30 - 1, 2**30 - 1, 3),
+    ],
+)
+def test_complex_normals_match_a_plain_float_box_muller_reference(
+    cell: tuple[int, int, int, int, int, int],
+) -> None:
+    """Known answers for the normal draws, from an independent reference.
+
+    The reference shares no code with the generator: Philox in Python
+    integers, the uniforms and Box-Muller in Python floats.  The two transforms
+    are algebraically equal but round differently (``sqrt(-2 log u) /
+    sqrt(2)`` against ``sqrt(-log u)``), so they agree to a few ulps.
+    """
+    expected = _reference_normal(*cell)
+    seed, time_index, channel_index, p, q, product = cell
+    drawn = complex(
+        complex_unit_normals(seed, time_index, channel_index, p, q, product)
+    )
+    assert abs(drawn.real - expected.real) <= 4e-15 * max(1.0, abs(expected))
+    assert abs(drawn.imag - expected.imag) <= 4e-15 * max(1.0, abs(expected))
+
+
+def test_the_reference_philox_matches_the_vectorised_one() -> None:
+    rng = np.random.default_rng(3)
+    counters = rng.integers(0, 2**32, size=(64, 4), dtype=np.uint64)
+    key = (0x9E3779B9, 0x12345678)
+    words = philox4x32_10([counters[:, i] for i in range(4)], key)
+    for row in range(counters.shape[0]):
+        reference = _reference_philox4x32_10(
+            tuple(int(value) for value in counters[row]),  # type: ignore[arg-type]
+            key,
+        )
+        assert tuple(int(word[row]) for word in words) == reference
+
+
 def test_draws_are_uncorrelated_across_every_counter_field() -> None:
-    t = np.arange(50)[:, None, None, None]
-    f = np.arange(20)[None, :, None, None]
-    q = np.arange(1, 6)[None, None, :, None]
-    k = np.arange(4)[None, None, None, :]
-    z = complex_unit_normals(5, t, f, 0, q, k)
-    for axis in range(4):
+    """Covariance across seed, time, channel, antenna p, antenna q, product."""
+    t = np.arange(16)[:, None, None, None, None]
+    f = np.arange(8)[None, :, None, None, None]
+    p = np.array([0, 2, 7, 11])[None, None, :, None, None]
+    q = np.arange(1, 5)[None, None, None, :, None]
+    k = np.arange(4)[None, None, None, None, :]
+    z = np.stack(
+        [complex_unit_normals(seed, t, f, p, q, k) for seed in (5, 6, 2**40 + 3)]
+    )
+    for axis in range(z.ndim):
         moved = np.moveaxis(z, axis, 0).reshape(z.shape[axis], -1)
         covariance = (moved @ moved.conj().T) / moved.shape[1]
         off = covariance - np.diag(np.diag(covariance))
         assert np.max(np.abs(off)) < 6.0 / math.sqrt(moved.shape[1])
+    # The pseudo-covariance E[z z] vanishes too: the draws are circular.
+    flat = z.reshape(-1)
+    assert abs(np.mean(flat * flat)) < 6.0 / math.sqrt(flat.size)
 
 
 # ----------------------------------------------------------- closed form, crosses

@@ -96,6 +96,30 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
     assert repeat.scientific_sha256 == first.scientific_sha256
 
 
+#: The noisy digest of the default hybrid run with ``_noise()`` (seed 7, sky
+#: from the run's autocorrelations, noise and receiver bias on the autos), and
+#: its noiseless parent.  A change to the generator, the radiometer equation,
+#: the sigma, the noise record or the hash moves the first; only a change to
+#: the noiseless run moves the second.  The noise uses NumPy's float64 ``log``,
+#: ``sqrt``, ``cos`` and ``sin``, so a platform whose libm rounds one of them
+#: differently can move the first digest without any RadioSim change.
+NOISY_HYBRID_SCIENTIFIC_SHA256 = (
+    "92ee5d26033e215c4a4283c6771fe3c9d282fcd687fa81860652bbc9af7bdea1"
+)
+NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
+    "588de9cdd76af58913a425632a05f7eae3c1c8874542941be8368ee26ad23376"
+)
+
+
+def test_the_noisy_scientific_digest_is_pinned(tmp_path: Path) -> None:
+    result = _run(tmp_path, noise=_noise())
+    assert result.scientific_sha256 == NOISY_HYBRID_SCIENTIFIC_SHA256
+    assert (
+        result.noise["noiseless_scientific_sha256"]
+        == NOISELESS_HYBRID_SCIENTIFIC_SHA256
+    )
+
+
 def test_store_noiseless_false_keeps_only_the_parent_digest(tmp_path: Path) -> None:
     result = _run(tmp_path, noise=_noise(store_noiseless=False))
     assert result.noiseless_visibilities is None
