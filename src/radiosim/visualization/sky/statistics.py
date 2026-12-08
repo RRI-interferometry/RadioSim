@@ -275,14 +275,29 @@ def plot_frequency_waterfall(
         ax2 = None
 
     extent = [0, n_sampled, freqs_mhz[0], freqs_mhz[-1]]
+    # A sky map spans orders of magnitude (a few bright pixels against a faint
+    # median), so a linear scale from min to max shows almost every pixel at the
+    # bottom colour. Use a log scale whenever every value is positive; Q, U and V
+    # change sign and keep the linear scale.
+    finite = cube[np.isfinite(cube)]
+    log_scale = finite.size > 0 and float(finite.min()) > 0.0
+    if log_scale:
+        from matplotlib.colors import LogNorm
+
+        norm = LogNorm(vmin=float(finite.min()), vmax=float(finite.max()))
+    else:
+        norm = None
     im1 = ax1.imshow(
         cube,
         aspect="auto",
         origin="lower",
         cmap="inferno",
         extent=extent,
+        norm=norm,
     )
-    fig.colorbar(im1, ax=ax1, label=f"Stokes {stokes}")
+    fig.colorbar(
+        im1, ax=ax1, label=f"Stokes {stokes}" + (" (log scale)" if log_scale else "")
+    )
     ax1.set_xlabel(f"Pixel index (every {pixel_stride}th)")
     ax1.set_ylabel("Frequency [MHz]")
     ax1.set_title(f"Stokes {stokes} waterfall")

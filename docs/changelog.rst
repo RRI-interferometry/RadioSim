@@ -2046,6 +2046,13 @@ Changed
 Fixed
 ^^^^^
 
+- ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
+  every value is positive (Stokes I). The linear scale ran from the faintest to
+  the brightest pixel, and on a sky map a few bright pixels set the top of the
+  scale, so nearly the whole panel came out in the bottom colour. Maps that
+  change sign (Q, U, V) keep the linear scale, and the mean-subtracted panel is
+  unchanged.
+
 - ``plot_flux_histogram`` on its default log axis no longer drops the
   faintest or brightest source. Its bin edges came from
   ``np.logspace(log10(min), log10(max))``, and ``10**log10(x)`` need not give
