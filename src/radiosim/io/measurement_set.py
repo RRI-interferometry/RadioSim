@@ -1089,7 +1089,6 @@ def _cleanup_published_directory(
             raise PartialCleanupError(temporary) from exc
 
 
-@runs_under_pinned_earth_orientation
 def _write_noise_sigma_columns(
     payload: Path,
     result: SimulationResult,
@@ -1140,6 +1139,7 @@ def _write_noise_sigma_columns(
         main.close()
 
 
+@runs_under_pinned_earth_orientation
 def write_measurement_set(
     result: SimulationResult,
     path: str | Path,
