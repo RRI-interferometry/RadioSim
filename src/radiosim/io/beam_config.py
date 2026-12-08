@@ -353,6 +353,24 @@ class FITSBeamSourceConfig(_BeamInputModel):
     under either literal, and the two are different accepted interpretations of
     the same ``beam_type == "efield"`` file rather than a strict widening of one
     another.
+
+    Two opt-in fields, accepted only with ``uvbeam_peak_common_v1``, let an
+    unconverted electromagnetic-solver export (a CST or similar E-field file)
+    reach that subset.  Each names the one operation RadioSim then performs on
+    its private copy of the data; the file on disk is never changed.
+
+    ``file_normalization: physical`` accepts a file whose
+    ``data_normalization`` is ``'physical'``: every intrinsic channel is
+    divided by its own maximum over both vector axes, both feeds and the
+    complete stored grid, and the bandpass is reset to one.  The default
+    ``peak`` requires an already peak-normalized file with unit bandpass.
+
+    ``zenith_row_tolerance`` relaxes the zenith predicate to a relative spread
+    of the de-spun ``za = 0`` row, and replaces that row by its de-spun
+    azimuth mean, so the zenith is one physical matrix.  Unset, the strict
+    dtype-derived bound applies and no sample is changed.  Simulated beams
+    hold the row only to about ``1e-4`` of its scale (``1e-3`` and above in
+    extrapolated channels), so the bound is capped at ``0.1``.
     """
 
     kind: Literal["fits"] = "fits"
@@ -360,11 +378,33 @@ class FITSBeamSourceConfig(_BeamInputModel):
     normalization: Literal["peak", "uvbeam_peak_common_v1"] = "peak"
     angular_interpolation: Literal["bilinear"] = "bilinear"
     frequency_interpolation: Literal["cubic", "linear"] = "cubic"
+    file_normalization: Literal["peak", "physical"] = "peak"
+    zenith_row_tolerance: (
+        Annotated[float, Field(strict=True, gt=0.0, le=0.1, allow_inf_nan=False)] | None
+    ) = None
 
     @field_validator("path", mode="before")
     @classmethod
     def validate_path(cls, value: Any) -> Any:
         return _validate_beam_path(value)
+
+    @model_validator(mode="after")
+    def _preparation_requires_full_efield(self) -> FITSBeamSourceConfig:
+        if self.normalization == "uvbeam_peak_common_v1":
+            return self
+        if self.file_normalization != "peak":
+            raise ValueError(
+                "file_normalization: 'physical' is accepted only with "
+                "normalization: 'uvbeam_peak_common_v1'; the scalar 'peak' "
+                "subset reads an already peak-normalized file unchanged."
+            )
+        if self.zenith_row_tolerance is not None:
+            raise ValueError(
+                "zenith_row_tolerance is accepted only with normalization: "
+                "'uvbeam_peak_common_v1'; the scalar 'peak' subset has no "
+                "de-spun zenith predicate."
+            )
+        return self
 
 
 class FITSBeamAssignmentConfig(_BeamInputModel):

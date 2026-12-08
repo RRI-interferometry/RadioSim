@@ -151,6 +151,8 @@ def test_resolved_leaf_field_order_is_exact():
             "frequency_interpolation",
             "path_provenance_key",
             "definition_fingerprint",
+            "file_normalization",
+            "zenith_row_tolerance",
         ),
         "ResolvedMixedBeamsInput": (
             "mode",
