@@ -9,9 +9,16 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import BeforeValidator, Field, field_validator, model_validator
+from pydantic import (
+    BeforeValidator,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 from radiosim.io.instrument_config import (
@@ -387,6 +394,19 @@ class FITSBeamSourceConfig(_BeamInputModel):
     @classmethod
     def validate_path(cls, value: Any) -> Any:
         return _validate_beam_path(value)
+
+    @model_serializer(mode="wrap")
+    def _omit_unauthored_preparation(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # A document that authors neither keeps its configuration snapshot
+        # and its provenance digest.
+        dumped = cast(dict[str, Any], handler(self))
+        if self.file_normalization == "peak":
+            dumped.pop("file_normalization", None)
+        if self.zenith_row_tolerance is None:
+            dumped.pop("zenith_row_tolerance", None)
+        return dumped
 
     @model_validator(mode="after")
     def _preparation_requires_full_efield(self) -> FITSBeamSourceConfig:

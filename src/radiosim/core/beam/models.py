@@ -12,7 +12,7 @@ from dataclasses import dataclass, fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from pydantic import BaseModel
 
@@ -610,6 +610,13 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     definition_fingerprint: str
     file_normalization: Literal["physical"] | None = None
     zenith_row_tolerance: float | None = None
+
+    #: Left out of the resolved-configuration echo while ``None``, so a document
+    #: that authors neither keeps its ``provenance_sha256``.
+    _JSON_OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = (
+        "file_normalization",
+        "zenith_row_tolerance",
+    )
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "fits", "kind")

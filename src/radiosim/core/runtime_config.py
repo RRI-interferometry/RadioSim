@@ -137,9 +137,14 @@ def _json_safe_value(value: Any) -> JsonValue:
     if isinstance(value, (list, tuple)):
         return [_json_safe_value(item) for item in cast(Sequence[Any], value)]
     if is_dataclass(value) and not isinstance(value, type):
+        # A class may name fields that stay out of the echo while ``None``, so
+        # that adding an optional setting leaves every document that does not
+        # author it -- and its provenance digest -- unchanged.
+        omitted: tuple[str, ...] = getattr(type(value), "_JSON_OMIT_WHEN_NONE", ())
         return {
             field.name: _json_safe_value(getattr(value, field.name))
             for field in fields(value)
+            if not (field.name in omitted and getattr(value, field.name) is None)
         }
     if isinstance(value, BaseModel):
         return _json_safe_value(value.model_dump(mode="json"))

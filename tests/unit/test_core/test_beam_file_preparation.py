@@ -7,8 +7,8 @@ physical direction stored at every azimuth -- is single-valued after de-spin
 only to about ``1e-4`` of its scale.  ``file_normalization: physical`` and
 ``zenith_row_tolerance`` accept such a file by changing the private copy only.
 
-**Oracle.**  The expected beam is built here by the recipe the conference
-deck applied with pyuvdata: replace the ``za = 0`` row by the azimuth mean of
+**Oracle.**  The expected beam is built here by the conversion a user would
+otherwise apply with pyuvdata before loading: replace the ``za = 0`` row by the azimuth mean of
 ``J(az) R(az)^T`` spun back with ``R(az)``, divide each channel by its maximum
 over both vector axes, both feeds and the whole stored grid, label it
 ``'peak'`` with a unit bandpass, and write it as its own file.  The raw file
@@ -293,3 +293,79 @@ def test_the_config_rejects_preparation_outside_the_full_efield_subset(
         FITSBeamSourceConfig.model_validate(
             {"kind": "fits", "path": "beam.beamfits", **options}
         )
+
+
+def _mentions_preparation(tree: Any) -> bool:
+    from collections.abc import Mapping
+
+    if isinstance(tree, Mapping):
+        return any(
+            key in {"file_normalization", "zenith_row_tolerance"}
+            or _mentions_preparation(value)
+            for key, value in tree.items()  # pyright: ignore[reportUnknownVariableType]
+        )
+    if isinstance(tree, (list, tuple)):
+        return any(_mentions_preparation(item) for item in tree)  # pyright: ignore[reportUnknownVariableType]
+    return False
+
+
+def _run(work: Path, beam: dict[str, Any]) -> Any:
+    from radiosim.api.simulator import Simulator
+    from tests.fixtures.configs import valid_config_mapping
+
+    mapping = valid_config_mapping(
+        work, beams={"mode": "shared_fits", "beam": {"kind": "fits", **beam}}
+    )
+    mapping["workflow"]["save_results"] = False
+    simulator = Simulator.from_mapping(mapping, base_dir=work)
+    simulator.setup()
+    return simulator.run(progress=False)
+
+
+def test_an_unauthored_fits_document_keeps_both_result_hashes(tmp_path: Path) -> None:
+    """Neither echo of the configuration carries the two settings unless they
+    are authored, so a document that authors neither has the same
+    ``scientific_sha256`` and ``provenance_sha256`` as before they existed.
+    Measured against ``main`` when they were added: equal, for this document.
+    Writing out the default ``file_normalization: peak`` changes nothing.
+    """
+    from tests.fixtures.beamfits import write_scalar_efield_beamfits
+
+    path = write_scalar_efield_beamfits(tmp_path / "beam").path
+    plain = _run(tmp_path, {"path": str(path)})
+    explicit = _run(tmp_path, {"path": str(path), "file_normalization": "peak"})
+
+    for result in (plain, explicit):
+        assert not _mentions_preparation(result.resolved_config)
+        assert not _mentions_preparation(result.configuration_provenance)
+    assert plain.scientific_sha256 == explicit.scientific_sha256
+    assert plain.provenance_sha256 == explicit.provenance_sha256
+
+
+def test_an_authored_setting_enters_both_echoes_and_both_hashes(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path / "raw", "exact.beamfits")
+    receptors = receptors_block()
+    beam = {"path": str(path), "normalization": FULL}
+    from radiosim.api.simulator import Simulator
+    from tests.fixtures.configs import valid_config_mapping
+
+    def run(extra: dict[str, Any]) -> Any:
+        mapping = valid_config_mapping(
+            tmp_path,
+            beams={"mode": "shared_fits", "beam": {"kind": "fits", **beam, **extra}},
+            receptors=receptors,
+        )
+        mapping["workflow"]["save_results"] = False
+        simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+        simulator.setup()
+        return simulator.run(progress=False)
+
+    plain = run({})
+    tolerant = run({"zenith_row_tolerance": 1e-3})
+    assert not _mentions_preparation(plain.resolved_config)
+    assert _mentions_preparation(tolerant.resolved_config)
+    assert _mentions_preparation(tolerant.configuration_provenance)
+    assert plain.scientific_sha256 != tolerant.scientific_sha256
+    assert plain.provenance_sha256 != tolerant.provenance_sha256
