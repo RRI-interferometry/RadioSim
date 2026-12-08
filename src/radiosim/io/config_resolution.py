@@ -1249,11 +1249,16 @@ def _resolve_fits_definition(
     # temporary value constructible so the resolver can raise that typed issue.
     if not path.is_absolute():
         path = (resolver.source.invocation_dir / path).resolve(strict=False)
-    fingerprint_payload = {
-        "normalization": source.normalization,
-        "angular_interpolation": source.angular_interpolation,
-        "frequency_interpolation": source.frequency_interpolation,
-    }
+    file_normalization = (
+        None if source.file_normalization == "peak" else source.file_normalization
+    )
+    fingerprint_payload = resolved_beams.fits_definition_payload(
+        normalization=source.normalization,
+        angular_interpolation=source.angular_interpolation,
+        frequency_interpolation=source.frequency_interpolation,
+        file_normalization=file_normalization,
+        zenith_row_tolerance=source.zenith_row_tolerance,
+    )
     return resolved_beams.ResolvedFITSBeamDefinition(
         "fits",
         path,
@@ -1262,6 +1267,8 @@ def _resolve_fits_definition(
         source.frequency_interpolation,
         logical_path,
         resolved_beams._definition_fingerprint("fits", fingerprint_payload),
+        file_normalization,
+        source.zenith_row_tolerance,
     )
 
 

@@ -1844,9 +1844,12 @@ FROZEN_PROVENANCE_FIELD_ORDER: tuple[str, ...] = (
     "basis_vector_convention",
     "factorization_convention",
     "stored_grid_peak_by_frequency",
+    "file_normalization",
+    "zenith_row_tolerance",
 )
 
-#: The seven appended names alone.
+#: The nine appended names alone: the seven full-efield facts and the two
+#: authored file-preparation settings.
 STAGE3_PROVENANCE_FIELDS: tuple[str, ...] = FROZEN_PROVENANCE_FIELD_ORDER[23:]
 
 #: A **stored-grid** direction at which ``T(phi)`` is both non-identity and

@@ -12,7 +12,7 @@ from dataclasses import dataclass, fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from pydantic import BaseModel
 
@@ -562,8 +562,47 @@ class ResolvedAnalyticBeamDefinition(_ResolvedValue):
             raise ValueError("definition_fingerprint does not match analytic model")
 
 
+def fits_definition_payload(
+    *,
+    normalization: str,
+    angular_interpolation: str,
+    frequency_interpolation: str,
+    file_normalization: str | None = None,
+    zenith_row_tolerance: float | None = None,
+) -> dict[str, Any]:
+    """Return the load-settings payload a FITS definition fingerprint binds.
+
+    The two file-preparation settings enter only when authored away from their
+    defaults, so a definition that authors neither keeps its fingerprint byte
+    for byte.
+    """
+    payload: dict[str, Any] = {
+        "normalization": normalization,
+        "angular_interpolation": angular_interpolation,
+        "frequency_interpolation": frequency_interpolation,
+    }
+    if file_normalization is not None:
+        payload["file_normalization"] = file_normalization
+    if zenith_row_tolerance is not None:
+        payload["zenith_row_tolerance"] = zenith_row_tolerance
+    return payload
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedFITSBeamDefinition(_ResolvedValue):
+    """One resolved BeamFITS definition.
+
+    ``file_normalization`` and ``zenith_row_tolerance`` are the two opt-in
+    file-preparation settings of the full-efield subset (see
+    :class:`radiosim.io.beam_config.FITSBeamSourceConfig`).  Each is ``None``
+    unless authored (an authored ``file_normalization: peak`` resolves to
+    ``None``), so a definition that authors neither keeps its snapshot and
+    fingerprint byte for byte; both are ``None`` under the scalar ``peak``
+    normalization.  ``_JSON_OMIT_WHEN_NONE`` keeps them out of the
+    resolved-configuration echo too, so such a document also keeps its
+    ``provenance_sha256``.
+    """
+
     kind: Literal["fits"]
     path: Path
     normalization: Literal["peak", "uvbeam_peak_common_v1"]
@@ -571,6 +610,15 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     frequency_interpolation: Literal["cubic", "linear"]
     path_provenance_key: str
     definition_fingerprint: str
+    file_normalization: Literal["physical"] | None = None
+    zenith_row_tolerance: float | None = None
+
+    #: Left out of the resolved-configuration echo while ``None``, so a document
+    #: that authors neither keeps its ``provenance_sha256``.
+    _JSON_OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = (
+        "file_normalization",
+        "zenith_row_tolerance",
+    )
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "fits", "kind")
@@ -595,18 +643,40 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
         ):
             raise ValueError("path_provenance_key must be nonempty")
         _require_fingerprint(self.definition_fingerprint, "definition_fingerprint")
+        if self.file_normalization is not None and (
+            type(self.file_normalization) is not str
+            or self.file_normalization != "physical"
+        ):
+            raise ValueError("file_normalization must be 'physical' or None")
+        if self.zenith_row_tolerance is not None:
+            _require_float(
+                self.zenith_row_tolerance, "zenith_row_tolerance", positive=True
+            )
+            if self.zenith_row_tolerance > 0.1:
+                raise ValueError("zenith_row_tolerance must be at most 0.1")
+        if self.normalization != "uvbeam_peak_common_v1" and (
+            self.file_normalization is not None or self.zenith_row_tolerance is not None
+        ):
+            raise ValueError(
+                "file_normalization 'physical' and zenith_row_tolerance require "
+                "normalization 'uvbeam_peak_common_v1'"
+            )
         # The fingerprint binds only the load settings, never the path: the
         # path is filesystem transport, and hashing it would make every
         # downstream fingerprint differ between checkouts of the same science.
         # File content is bound at load time by the handler's
         # scientific_fingerprint; pre-load identity keys that must distinguish
         # distinct files compare the stored path field directly.
-        payload = {
-            "normalization": self.normalization,
-            "angular_interpolation": self.angular_interpolation,
-            "frequency_interpolation": self.frequency_interpolation,
-        }
-        expected = _definition_fingerprint("fits", payload)
+        expected = _definition_fingerprint(
+            "fits",
+            fits_definition_payload(
+                normalization=self.normalization,
+                angular_interpolation=self.angular_interpolation,
+                frequency_interpolation=self.frequency_interpolation,
+                file_normalization=self.file_normalization,
+                zenith_row_tolerance=self.zenith_row_tolerance,
+            ),
+        )
         if self.definition_fingerprint != expected:
             raise ValueError("definition_fingerprint does not match FITS definition")
 
@@ -1476,6 +1546,12 @@ class BeamFileProvenance(_ResolvedValue):
     basis_vector_convention: str | None = None
     factorization_convention: str | None = None
     stored_grid_peak_by_frequency: tuple[tuple[float, float], ...] | None = None
+    #: The two authored file-preparation settings of the full-efield subset,
+    #: ``None`` unless authored: ``file_normalization`` is then ``'physical'``
+    #: (the file's own label, rescaled to the ``peak`` the record states), and
+    #: ``zenith_row_tolerance`` the relative zenith-row bound.
+    file_normalization: str | None = None
+    zenith_row_tolerance: float | None = None
 
     def __post_init__(self) -> None:
         _require_absolute_path(self.resolved_path, "resolved_path")
@@ -1550,6 +1626,23 @@ class BeamFileProvenance(_ResolvedValue):
             raise ValueError("basis_tolerance must be exactly 1e-12")
 
         peaks = self._validated_stage3_fields()
+        if (
+            self.file_normalization is not None or self.zenith_row_tolerance is not None
+        ) and peaks is None:
+            raise ValueError(
+                "file_normalization and zenith_row_tolerance belong to the "
+                "full-efield record"
+            )
+        if self.file_normalization is not None and (
+            self.file_normalization != "physical"
+        ):
+            raise ValueError("file_normalization must be 'physical' or None")
+        if self.zenith_row_tolerance is not None:
+            _require_float(
+                self.zenith_row_tolerance, "zenith_row_tolerance", positive=True
+            )
+            if self.zenith_row_tolerance > 0.1:
+                raise ValueError("zenith_row_tolerance must be at most 0.1")
 
         object.__setattr__(self, "feed_array", feed_array)
         object.__setattr__(self, "data_shape", data_shape)

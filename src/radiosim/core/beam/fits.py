@@ -41,6 +41,7 @@ from radiosim.core.beam.runtime import (
     _FREQUENCY_MATCH_TOLERANCE_HZ,  # pyright: ignore[reportPrivateUsage]
     _FULL_EFIELD_NORMALIZATION,  # pyright: ignore[reportPrivateUsage]
     _FULL_EFIELD_SUBSET_VERSION,  # pyright: ignore[reportPrivateUsage]
+    _chain_conversion,  # pyright: ignore[reportPrivateUsage]
     _converted_native_jones,  # pyright: ignore[reportPrivateUsage]
     _EfieldReceptorExpectation,  # pyright: ignore[reportPrivateUsage]
     _preflight_frequency,  # pyright: ignore[reportPrivateUsage]
@@ -74,6 +75,14 @@ _BASIS_VECTOR_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
 _FACTORIZATION_CONVENTION = "receptor_conjugated_celestial_native_efield_v2"
 _ZENITH_LIMIT_CONVENTION = "north_east_tangent_limit_v1"
 
+#: The two authored file-preparation operations.  The rescale divides every
+#: intrinsic channel of a ``'physical'`` file by its maximum over both vector
+#: axes, both feeds and the complete stored grid, and resets the bandpass to
+#: one; the regularization replaces each ``za = 0`` row by ``Jbar R(az_uv)``
+#: with ``Jbar`` the azimuth mean of the de-spun row, and runs first.
+_PHYSICAL_RESCALE_OPERATION = "divide_channel_full_grid_maximum_v1"
+_ZENITH_ROW_REGULARIZATION = "despun_azimuth_mean_v1"
+
 #: The frozen wrap-continuity margin factor: the seam
 #: second difference is compared against eight times the interior maximum.
 _WRAP_SECOND_DIFFERENCE_FACTOR = 8.0
@@ -102,6 +111,9 @@ class _ValidatedEfieldFacts:
     x_orientation: str | None
     derived_x_orientation_verdict: str
     stored_grid_peak_by_frequency: tuple[tuple[float, float], ...]
+    file_normalization: str | None = None
+    file_grid_peak_by_frequency: tuple[tuple[float, float], ...] | None = None
+    zenith_row_tolerance: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +156,7 @@ def _accepted_subset_version(definition: ResolvedFITSBeamDefinition) -> str:
 
 def _fits_preload_key(  # pyright: ignore[reportUnusedFunction]
     definition: ResolvedFITSBeamDefinition,
-) -> tuple[Path, str, str, str, float, str]:
+) -> tuple[Path, str, str, str, float, str, str | None, float | None]:
     """Return the exact per-factory key used before BeamFITS I/O."""
     if type(definition) is not ResolvedFITSBeamDefinition:
         raise TypeError("definition must be an exact ResolvedFITSBeamDefinition")
@@ -156,6 +168,8 @@ def _fits_preload_key(  # pyright: ignore[reportUnusedFunction]
         definition.frequency_interpolation,
         _FREQUENCY_MATCH_TOLERANCE_HZ,
         _accepted_subset_version(definition),
+        definition.file_normalization,
+        definition.zenith_row_tolerance,
     )
 
 
@@ -377,7 +391,15 @@ def _owned_uvbeam(
     data: np.ndarray,
     basis: np.ndarray,
     path: Path,
+    *,
+    rescaled_to_peak: bool = False,
 ) -> _UVBeamLike:
+    """Return a private detached copy carrying ``data`` and ``basis``.
+
+    With ``rescaled_to_peak`` the copy also carries a unit bandpass and the
+    ``'peak'`` label, because ``data`` is then the rescaled private copy of a
+    ``'physical'`` file.
+    """
     try:
         owned = copy.deepcopy(beam)
         if owned is beam:
@@ -393,6 +415,8 @@ def _owned_uvbeam(
         )
         for name in array_names:
             value = basis if name == "basis_vector_array" else getattr(beam, name, None)
+            if rescaled_to_peak and name == "bandpass_array" and value is not None:
+                value = np.ones(np.shape(value), dtype=np.float64)
             if value is not None:
                 private = np.array(value, copy=True, order="C")
                 private.setflags(write=False)
@@ -415,6 +439,8 @@ def _owned_uvbeam(
             order="C",
         )
         owned.data_array.setflags(write=False)
+        if rescaled_to_peak:
+            owned.data_normalization = "peak"
         if (
             type(owned.data_array) is not np.ndarray
             or not owned.data_array.flags.owndata
@@ -1032,8 +1058,19 @@ def _validate_converted_continuity(
     frequencies_hz: np.ndarray,
     scalar_atol: float,
     scalar_rtol: float,
-) -> None:
+    zenith_row_tolerance: float | None = None,
+) -> tuple[float, ...]:
     """Run corrected the two frozen file-grid continuity predicates.
+
+    ``canonical_data`` is the private owned copy.  With
+    ``zenith_row_tolerance`` set, the zenith predicate's relative term is that
+    tolerance instead of the dtype-derived ``scalar_rtol``, and every
+    accepted ``za = 0`` row is then replaced **in place** by the one law-exact
+    matrix ``J(az_uv) = Jbar R(az_uv)``, with ``Jbar`` the azimuth mean of the
+    de-spun row, so the zenith is a single physical matrix wherever the runtime
+    or the interpolator reads it.  The wrap predicate then runs on the
+    regularized data.  Unset, nothing is changed.  Returns the measured
+    relative zenith spread per intrinsic frequency.
 
     Both are evaluated on the converted matrices at every intrinsic frequency,
     before any frequency interpolation, and neither touches the accepted scalar
@@ -1056,24 +1093,47 @@ def _validate_converted_continuity(
     symmetric about the seam, an accident of one particular grid.
     """
     despin = _zenith_spin_rotation(np.asarray(azimuth_rad, dtype=np.float64))
+    relative_rtol = (
+        scalar_rtol if zenith_row_tolerance is None else zenith_row_tolerance
+    )
+    inverse_conversion = np.linalg.inv(_chain_conversion())
+    spreads: list[float] = []
     for index in range(int(frequencies_hz.size)):
         matrices = _converted_native_jones(canonical_data[:, :, index])
 
         zenith_row = matrices[0]
         de_spun = zenith_row @ np.transpose(despin, (0, 2, 1))
         zenith_scale = float(np.max(np.abs(de_spun)))
-        zenith_bound = scalar_atol + scalar_rtol * zenith_scale
+        zenith_bound = scalar_atol + relative_rtol * zenith_scale
         spread = float(np.max(np.abs(de_spun - de_spun[0])))
+        spreads.append(spread / zenith_scale if zenith_scale > 0.0 else 0.0)
         if spread > zenith_bound:
+            remedy = (
+                " Set zenith_row_tolerance on this FITS beam block to accept "
+                "a simulated beam whose zenith row is single-valued only to "
+                "a relative tolerance; RadioSim then replaces the row by its "
+                "de-spun azimuth mean."
+                if zenith_row_tolerance is None
+                else " Raise zenith_row_tolerance only if this spread is a "
+                "known property of the simulation."
+            )
             raise UnsupportedBeamCoordinateError(
                 f"BeamFITS {path}: the de-spun zenith-angle row at frequency "
                 f"{float(frequencies_hz[index])!r} Hz is not constant; its "
                 f"{zenith_row.shape[0]} azimuth samples of "
-                f"J(az_uv) R(az_uv)^T spread by {spread!r} against the accepted "
+                f"J(az_uv) R(az_uv)^T spread by {spread!r} "
+                f"({spreads[-1]!r} of the row scale) against the accepted "
                 f"bound {zenith_bound!r}. The first row is one physical "
                 "direction whose azimuth is arbitrary, so a file whose physical "
-                "matrix depends on it is rejected rather than averaged."
+                "matrix depends on it is rejected unless a tolerance is "
+                "authored." + remedy
             )
+        if zenith_row_tolerance is not None:
+            law_exact = de_spun.mean(axis=0)[None] @ despin
+            canonical_data[:, :, index, 0, :] = np.einsum(
+                "yfc,ca->afy", law_exact, inverse_conversion
+            )
+            matrices = _converted_native_jones(canonical_data[:, :, index])
 
         count = int(matrices.shape[1])
         second = (
@@ -1102,6 +1162,7 @@ def _validate_converted_continuity(
                 f"{float(interior[row])!r} by more than the accepted bound "
                 f"{float(bound[row])!r}."
             )
+    return tuple(spreads)
 
 
 def _validate_efield_beam(
@@ -1109,8 +1170,16 @@ def _validate_efield_beam(
     path: Path,
     *,
     receptors: tuple[_EfieldReceptorExpectation, ...],
+    file_normalization: str | None = None,
+    zenith_row_tolerance: float | None = None,
 ) -> _ValidatedBeam:
     """Validate one file against the ordered full-efield contract.
+
+    ``file_normalization='physical'`` and ``zenith_row_tolerance`` are the two
+    authored file-preparation settings: the first accepts a ``'physical'``
+    file and divides every intrinsic channel of the private copy by its own
+    full-stored-grid maximum, after the second has (when set) replaced each
+    ``za = 0`` row by its de-spun azimuth mean.  The file is never changed.
 
     The thirteen items are evaluated in exactly the frozen order, so that the
     first recorded rejection is deterministic, with the two
@@ -1290,6 +1359,7 @@ def _validate_efield_beam(
         frequencies_hz=frequencies,
         scalar_atol=scalar_atol,
         scalar_rtol=scalar_rtol,
+        zenith_row_tolerance=zenith_row_tolerance,
     )
 
     # 12. Normalization.
@@ -1301,10 +1371,25 @@ def _validate_efield_beam(
             f"{type(normalization).__name__!r}; the accepted full-efield subset "
             "requires exact 'peak'."
         ) from cause
-    if normalization != "peak":
+    expected_normalization = "peak" if file_normalization is None else "physical"
+    if normalization != expected_normalization:
+        if normalization == "physical":
+            remedy = (
+                " Set file_normalization: physical on this FITS beam block to "
+                "have RadioSim divide every channel by its full-stored-grid "
+                "maximum and reset the bandpass to one, or provide an already "
+                "normalized 'peak' beam."
+            )
+        elif file_normalization is not None:
+            remedy = (
+                " file_normalization: physical is authored, so the file must "
+                "declare 'physical'; remove the setting for a 'peak' file."
+            )
+        else:
+            remedy = " Provide an already normalized 'peak' beam."
         raise BeamNormalizationError(
             f"BeamFITS {path}: data_normalization={normalization!r} is "
-            "unsupported; provide an already normalized 'peak' beam."
+            f"unsupported; expected {expected_normalization!r}." + remedy
         )
     try:
         bandpass = np.asarray(_require_attr(beam, "bandpass_array", path))
@@ -1325,6 +1410,31 @@ def _validate_efield_beam(
         raise NonFiniteBeamResponseError(
             f"BeamFITS {path}: bandpass_array contains NaN or Inf."
         )
+    file_peaks: tuple[tuple[float, float], ...] | None = None
+    if file_normalization is not None:
+        # A per-channel scalar, the bandpass cancels in the division below; it
+        # must still be a positive gain, and is then reset to one.
+        if not bool(np.all(bandpass > 0.0)):
+            raise BeamNormalizationError(
+                f"BeamFITS {path}: bandpass_array has a non-positive entry; a "
+                "'physical' file needs a positive per-channel gain."
+            )
+        rescaled: list[tuple[float, float]] = []
+        for index in range(int(frequencies.size)):
+            # The common scalar UVBeam.peak_normalize divides by: the maximum
+            # over both vector axes, both feeds and the complete stored grid,
+            # below-horizon rows included.
+            file_peak = float(np.max(np.abs(canonical_data[:, :, index])))
+            if not math.isfinite(file_peak) or file_peak <= 0.0:
+                raise BeamNormalizationError(
+                    f"BeamFITS {path}: full-stored-grid maximum at frequency "
+                    f"{frequencies[index]!r} Hz is {file_peak!r}; a 'physical' "
+                    "file needs a positive finite maximum in every channel."
+                )
+            canonical_data[:, :, index] /= file_peak
+            rescaled.append((float(frequencies[index]), file_peak))
+        file_peaks = tuple(rescaled)
+        bandpass = np.ones(frequencies.size)
     if not np.allclose(
         bandpass,
         np.ones(frequencies.size),
@@ -1360,6 +1470,16 @@ def _validate_efield_beam(
                 f"at frequency {frequencies[index]!r} Hz is {peak!r}; the "
                 "accepted full-efield subset requires one common unit maximum "
                 "including any stored below-horizon rows."
+                + (
+                    " zenith_row_tolerance is authored, so this maximum is "
+                    "measured after the za = 0 row was replaced by its de-spun "
+                    "azimuth mean; a file whose unit maximum sat in that row "
+                    "can lose it there. Remove zenith_row_tolerance, or start "
+                    "from the 'physical' file with file_normalization: "
+                    "physical, which rescales after the replacement."
+                    if zenith_row_tolerance is not None and file_normalization is None
+                    else ""
+                )
             )
         stored_peaks.append((float(frequencies[index]), peak))
 
@@ -1372,7 +1492,13 @@ def _validate_efield_beam(
     canonical_basis = np.zeros(expected_basis_shape, dtype=np.float64)
     canonical_basis[0, 0] = 1.0
     canonical_basis[1, 1] = 1.0
-    owned = _owned_uvbeam(beam, canonical_data, canonical_basis, path)
+    owned = _owned_uvbeam(
+        beam,
+        canonical_data,
+        canonical_basis,
+        path,
+        rescaled_to_peak=file_normalization is not None,
+    )
     return _ValidatedBeam(
         beam=owned,
         native_dtype=native_dtype.name,
@@ -1392,6 +1518,9 @@ def _validate_efield_beam(
             x_orientation=cast("str | None", legacy_orientation),
             derived_x_orientation_verdict=verdict,
             stored_grid_peak_by_frequency=tuple(stored_peaks),
+            file_normalization=file_normalization,
+            file_grid_peak_by_frequency=file_peaks,
+            zenith_row_tolerance=zenith_row_tolerance,
         ),
     )
 
@@ -1402,6 +1531,8 @@ def _read_and_validate(
     snapshot: _Snapshot,
     source_path: Path,
     efield_receptors: tuple[_EfieldReceptorExpectation, ...] | None,
+    file_normalization: str | None = None,
+    zenith_row_tolerance: float | None = None,
 ) -> _ValidatedBeam:
     try:
         beam = loader.read(snapshot.path)
@@ -1416,7 +1547,13 @@ def _read_and_validate(
         ) from exc
     if efield_receptors is None:
         return _validate_beam(beam, source_path)
-    return _validate_efield_beam(beam, source_path, receptors=efield_receptors)
+    return _validate_efield_beam(
+        beam,
+        source_path,
+        receptors=efield_receptors,
+        file_normalization=file_normalization,
+        zenith_row_tolerance=zenith_row_tolerance,
+    )
 
 
 def _validate_observation_frequencies(
@@ -1543,6 +1680,29 @@ def _scientific_fingerprint(
         payload["contracts"]["basis_vector_convention"] = _BASIS_VECTOR_CONVENTION
         payload["contracts"]["factorization_convention"] = _FACTORIZATION_CONVENTION
         payload["contracts"]["zenith_limit_convention"] = _ZENITH_LIMIT_CONVENTION
+        # The two file-preparation settings enter only when authored, so a
+        # file loaded without them keeps its fingerprint byte for byte.
+        if efield.file_normalization is not None:
+            payload["validated_metadata"]["file_data_normalization"] = (
+                efield.file_normalization
+            )
+            payload["validated_metadata"]["file_grid_peak_by_frequency"] = (
+                efield.file_grid_peak_by_frequency
+            )
+            payload["contracts"]["file_normalization_operation"] = (
+                _PHYSICAL_RESCALE_OPERATION
+            )
+            payload["load_options"]["file_normalization"] = efield.file_normalization
+        if efield.zenith_row_tolerance is not None:
+            payload["contracts"]["zenith_row_relative_tolerance"] = (
+                efield.zenith_row_tolerance
+            )
+            payload["contracts"]["zenith_row_regularization"] = (
+                _ZENITH_ROW_REGULARIZATION
+            )
+            payload["load_options"]["zenith_row_tolerance"] = (
+                efield.zenith_row_tolerance
+            )
     return _canonical_digest(payload)
 
 
@@ -1614,6 +1774,8 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
                 if definition.normalization == _FULL_EFIELD_NORMALIZATION
                 else None
             ),
+            file_normalization=definition.file_normalization,
+            zenith_row_tolerance=definition.zenith_row_tolerance,
         )
         try:
             current_stat = _stat_identity(os.stat(definition.path))
@@ -1703,6 +1865,12 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
                 None
                 if efield_facts is None
                 else efield_facts.stored_grid_peak_by_frequency
+            ),
+            file_normalization=(
+                None if efield_facts is None else efield_facts.file_normalization
+            ),
+            zenith_row_tolerance=(
+                None if efield_facts is None else efield_facts.zenith_row_tolerance
             ),
         )
         scientific_fingerprint = _scientific_fingerprint(

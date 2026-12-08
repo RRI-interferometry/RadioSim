@@ -2036,12 +2036,21 @@
       },
       "FITSBeamSourceConfig": {
         "additionalProperties": false,
-        "description": "One unresolved local BeamFITS source and fixed load options.\n\nThe full-efield accepted subset is selected with exactly one authored\nliteral on this block.  ``uvbeam_peak_common_v1`` names an accepted *subset* of the\ncommitted bytes, not a normalizing operation: RadioSim renormalizes nothing\nunder either literal, and the two are different accepted interpretations of\nthe same ``beam_type == \"efield\"`` file rather than a strict widening of one\nanother.",
+        "description": "One unresolved local BeamFITS source and fixed load options.\n\nThe full-efield accepted subset is selected with exactly one authored\nliteral on this block.  ``uvbeam_peak_common_v1`` names an accepted *subset* of the\ncommitted bytes, not a normalizing operation: RadioSim renormalizes nothing\nunder either literal, and the two are different accepted interpretations of\nthe same ``beam_type == \"efield\"`` file rather than a strict widening of one\nanother.\n\nTwo opt-in fields, accepted only with ``uvbeam_peak_common_v1``, let an\nunconverted electromagnetic-solver export (a CST or similar E-field file)\nreach that subset.  Each names the one operation RadioSim then performs on\nits private copy of the data; the file on disk is never changed.\n\n``file_normalization: physical`` accepts a file whose\n``data_normalization`` is ``'physical'``: every intrinsic channel is\ndivided by its own maximum over both vector axes, both feeds and the\ncomplete stored grid, and the bandpass is reset to one.  The default\n``peak`` requires an already peak-normalized file with unit bandpass.\n\n``zenith_row_tolerance`` relaxes the zenith predicate to a relative spread\nof the de-spun ``za = 0`` row, and replaces that row by its de-spun\nazimuth mean, so the zenith is one physical matrix: the spread must stay\nwithin ``atol + zenith_row_tolerance * scale``.  Unset, the strict bound\n``atol + rtol * scale`` applies (``1e-12 + 1e-10 * scale`` for\n``complex128``) and no sample is changed.  Simulated beams\nhold the row only to about ``1e-4`` of its scale (``1e-3`` and above in\nextrapolated channels), so the bound is capped at ``0.1``.",
         "properties": {
           "angular_interpolation": {
             "const": "bilinear",
             "default": "bilinear",
             "title": "Angular Interpolation",
+            "type": "string"
+          },
+          "file_normalization": {
+            "default": "peak",
+            "enum": [
+              "peak",
+              "physical"
+            ],
+            "title": "File Normalization",
             "type": "string"
           },
           "frequency_interpolation": {
@@ -2072,6 +2081,20 @@
             "format": "path",
             "title": "Path",
             "type": "string"
+          },
+          "zenith_row_tolerance": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Zenith Row Tolerance"
           }
         },
         "required": [

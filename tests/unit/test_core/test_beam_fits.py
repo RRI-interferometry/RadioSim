@@ -180,6 +180,9 @@ def test_public_provenance_field_order_and_detached_snapshot(tmp_path: Path) -> 
         "basis_vector_convention",
         "factorization_convention",
         "stored_grid_peak_by_frequency",
+        # The two authored file-preparation settings, ``None`` unless authored.
+        "file_normalization",
+        "zenith_row_tolerance",
     )
     for name in (
         "accepted_subset_version",
@@ -189,6 +192,8 @@ def test_public_provenance_field_order_and_detached_snapshot(tmp_path: Path) -> 
         "basis_vector_convention",
         "factorization_convention",
         "stored_grid_peak_by_frequency",
+        "file_normalization",
+        "zenith_row_tolerance",
     ):
         assert getattr(loaded.state.file, name) is None
     assert tuple(

@@ -1273,7 +1273,8 @@ receptor, so
 the factorization, and the cross-polar diagnostic.
 
 The literal names an accepted *interpretation* of the committed bytes, not a
-normalizing operation. RadioSim renormalizes nothing under either value, and
+normalizing operation. RadioSim renormalizes nothing under either value
+(unless ``file_normalization: physical`` below is authored), and
 the two are different readings of the same ``beam_type: efield`` file rather
 than a strict widening of one another: a file the scalar subset accepts is
 generally **rejected** by the full-efield subset, and the reverse.
@@ -1310,6 +1311,37 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
 - a **full-stored-grid** unit peak at every intrinsic frequency: below-horizon
   rows, when stored, participate in that maximum, so a file that is unit-peak
   only over the visible rows is rejected.
+
+Two opt-in fields let a file exported by an electromagnetic solver meet the
+last three items without converting it first. Both are accepted only with
+``uvbeam_peak_common_v1``, and both change RadioSim's private copy, never the
+file:
+
+.. code-block:: yaml
+
+   beams:
+     mode: shared_fits
+     beam:
+       kind: fits
+       path: HERA_NicCST.beamfits
+       normalization: uvbeam_peak_common_v1
+       file_normalization: physical
+       zenith_row_tolerance: 0.001
+
+- ``file_normalization: physical`` (default ``peak``) requires
+  ``data_normalization: physical`` and a positive bandpass, divides every
+  intrinsic channel by its full-stored-grid maximum, and resets the bandpass to
+  one.
+- ``zenith_row_tolerance`` (unset by default, ``0 < t <= 0.1``) bounds the
+  spread of the de-spun zenith row to ``atol + t * scale`` instead of the
+  strict ``atol + rtol * scale`` (``1e-12 + 1e-10 * scale`` for
+  ``complex128``, ``32`` machine epsilons of ``float32`` in both terms for
+  ``complex64``), and replaces the row by its de-spun azimuth mean
+  :math:`\bar J R(az_{uv})`. It runs first. Solver exports hold this row to
+  about ``1e-4``; the HERA Vivaldi file reaches ``3.3e-3`` in its
+  extrapolated 45 MHz channel, and every intrinsic channel is checked.
+
+Without them such a file is refused, and the message names the field to set.
 
 ``beams.squint`` and ``beams.aperture_physics`` are both accepted only on the
 ``analytic`` beams mode, so neither can be combined with either BeamFITS
