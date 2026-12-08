@@ -19,7 +19,8 @@ Added
   or ``t_rx_k`` with ``effective_area_m2``, each a number, an inline
   per-antenna and per-frequency table (keyed by bare integer antenna numbers in
   YAML; a canonical text key such as ``"3"`` means the same antenna, and any
-  other spelling or a repeated antenna is refused), or a CSV file, mapped to
+  other spelling, or ``3`` given together with ``"3"``, is refused), or a CSV
+  file, mapped to
   the channels by an explicit ``exact`` or ``linear`` interpolation and never
   extrapolated.
   ``sky_temperature: run_autocorrelations`` adds the run's own noiseless
