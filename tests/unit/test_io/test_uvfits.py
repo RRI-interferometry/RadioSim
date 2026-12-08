@@ -566,7 +566,7 @@ def test_uvfits_optional_dependency_failure_precedes_parent_creation(
         lambda: (_ for _ in ()).throw(
             OptionalResultDependencyError(
                 "format=uvfits missing_package=pyuvdata "
-                "pyuvdata_version=unavailable install_extra=radiosim"
+                "pyuvdata_version=unavailable install_route=pixi-install"
             )
         ),
     )

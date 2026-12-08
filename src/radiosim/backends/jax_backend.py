@@ -120,7 +120,7 @@ class JAXBackend(ArrayBackend):
             raise BackendNotAvailableError(
                 "JAX not installed. Standard pixi gates declare CPU-only\n"
                 "jax/jaxlib, so `pixi install` is the supported fix. Outside pixi:\n"
-                "  pip install radiosim[jax]\n"
+                "  pip install jax jaxlib\n"
                 "There is no device-named extra: RadioSim has measured no\n"
                 "accelerator, so a CUDA, ROCm or TPU build is the vendor's JAX\n"
                 "wheel, installed directly."

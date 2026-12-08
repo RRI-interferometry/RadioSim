@@ -953,7 +953,7 @@ def test_missing_optional_dependency_has_actionable_guidance(tmp_path: Path) -> 
     message = str(raised.value)
     assert "measurement_set" in message
     assert "pyuvdata" in message
-    assert "radiosim[ms]" in message
+    assert "python-casacore" in message
     assert isinstance(raised.value.__cause__, ModuleNotFoundError)
 
 

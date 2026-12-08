@@ -109,7 +109,7 @@ all = [
 
 [project.urls]
 Homepage = "https://github.com/RRI-interferometry/RadioSim"
-Documentation = "https://radiosim.readthedocs.io"
+Documentation = "https://github.com/RRI-interferometry/RadioSim/tree/main/docs"
 Repository = "https://github.com/RRI-interferometry/RadioSim"
 Issues = "https://github.com/RRI-interferometry/RadioSim/issues"
 

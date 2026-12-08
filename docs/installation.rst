@@ -1,47 +1,22 @@
 Installation
 ============
 
+RadioSim is not on PyPI. The name ``radiosim`` on PyPI and on Read the Docs
+belongs to a different project; ``pip install radiosim`` installs that
+project, not this one.
+
 Requirements
 ------------
 
-- Python 3.11 or 3.12
-- NumPy and Astropy from the package dependency set
+- Linux x86-64, or macOS on Intel or Apple silicon. Windows is not supported.
+- Python 3.11 or 3.12.
 
-Basic installation
-------------------
+Install with Pixi
+-----------------
 
-.. code-block:: bash
-
-   pip install radiosim
-
-Optional dependencies
----------------------
-
-Backend extras install optional JAX or Dask dependencies:
-
-.. code-block:: bash
-
-   pip install radiosim[jax]
-   pip install radiosim[dask]
-
-These extras make backend implementations available when the platform is
-supported. They are named for the libraries they install: the ``gpu``,
-``gpu-cuda``, ``gpu-rocm`` and ``tpu`` extras were removed before ``0.3.0``
-because RadioSim has measured no accelerator, so none of them established
-that any RIME calculation runs on a GPU. See :doc:`user_guide/backends` for the
-execution boundary, the compilation boundary, and the measured NumPy/JAX-CPU/Dask
-comparison.
-
-Measurement Set support requires its optional dependency:
-
-.. code-block:: bash
-
-   pip install radiosim[ms]
-
-Development installation
-------------------------
-
-The repository uses Pixi for repeatable development environments:
+The tested route is a clone with `Pixi <https://pixi.sh>`_, which installs the
+locked environment the tests run in. It includes the CPU-only JAX backend,
+Dask and the Measurement Set dependencies:
 
 .. code-block:: bash
 
@@ -50,7 +25,10 @@ The repository uses Pixi for repeatable development environments:
    pixi install
    pixi run test
 
-Other quality commands are:
+Run commands inside the environment with ``pixi run``, for example
+``pixi run radiosim --help``.
+
+Other development commands are:
 
 .. code-block:: bash
 
@@ -59,8 +37,36 @@ Other quality commands are:
    pixi run typecheck
    make -C docs clean html
 
+Install with pip from GitHub
+----------------------------
+
+Without Pixi, pip can install from GitHub into a virtual environment:
+
+.. code-block:: bash
+
+   python -m venv .venv
+   source .venv/bin/activate
+   pip install "git+https://github.com/RRI-interferometry/RadioSim.git"
+
+This was checked on 2026-12-08 on macOS (Apple silicon) with Python 3.12, at
+commit ``0315ceb``: the ``radiosim`` command, ``radiosim init``,
+``radiosim validate`` and a run worked. It gives the NumPy backend only; JAX,
+Dask and Measurement Set support are in the Pixi environment. The sample files
+in ``configs/`` and ``antenna_layout_examples/`` are not installed by pip.
+
+Backends
+--------
+
+NumPy is always available. The JAX backend runs on CPU; the device-named
+extras ``gpu``, ``gpu-cuda``, ``gpu-rocm`` and ``tpu`` were removed before
+``0.3.0`` because RadioSim has measured no accelerator. See
+:doc:`user_guide/backends` for the execution boundary, the compilation
+boundary, and the measured NumPy/JAX-CPU/Dask comparison.
+
 Verify installation
 -------------------
+
+In ``pixi run python``:
 
 .. code-block:: python
 
@@ -75,4 +81,4 @@ construction:
 
 .. code-block:: bash
 
-   radiosim validate configs/config.yaml
+   pixi run radiosim validate configs/config.yaml
