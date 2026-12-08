@@ -598,7 +598,9 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     unless authored (an authored ``file_normalization: peak`` resolves to
     ``None``), so a definition that authors neither keeps its snapshot and
     fingerprint byte for byte; both are ``None`` under the scalar ``peak``
-    normalization.
+    normalization.  ``_JSON_OMIT_WHEN_NONE`` keeps them out of the
+    resolved-configuration echo too, so such a document also keeps its
+    ``provenance_sha256``.
     """
 
     kind: Literal["fits"]

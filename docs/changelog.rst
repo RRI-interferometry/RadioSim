@@ -22,7 +22,9 @@ Added
   beam shipped with pyuvsim (``HERA_NicCST.beamfits``) and the HERA Vivaldi
   beam (``NF_HERA_Vivaldi_efield_beam_extrap_0.fits``) were refused, first by
   the zenith predicate (their de-spun zenith rows spread by ``1.3e-4`` and up
-  to ``3.3e-3`` of the row scale, against a ``1e-10`` bound) and then by
+  to ``3.3e-3`` of the row scale, against the strict bound
+  ``atol + rtol * scale``, which for ``complex128`` is
+  ``1e-12 + 1e-10 * scale``) and then by
   ``data_normalization: physical``. With ``file_normalization: physical`` and
   ``zenith_row_tolerance: 0.001`` (NicCST) or ``0.005`` (Vivaldi, all 206
   channels from 45 to 250 MHz), both load, and a three-antenna run gives
@@ -31,9 +33,14 @@ Added
   refusal now names the setting to author. Each authored setting enters the
   FITS ``definition_fingerprint``, the handler's scientific fingerprint, the
   beam snapshot and ``BeamFileProvenance`` (new optional fields
-  ``file_normalization`` and ``zenith_row_tolerance``); a document that
-  authors neither keeps every fingerprint, its ``scientific_sha256`` and its
-  result bytes. Scalar ``normalization: peak`` still refuses such files,
+  ``file_normalization`` and ``zenith_row_tolerance``), and the
+  resolved-configuration and configuration-snapshot echoes, so it moves both
+  ``scientific_sha256`` and ``provenance_sha256``. A document that authors
+  neither (or writes the default ``file_normalization: peak``) keeps its FITS
+  ``definition_fingerprint``, handler scientific fingerprint, beam snapshot,
+  both echoes, ``scientific_sha256`` and ``provenance_sha256``; measured on a
+  ``peak`` FITS document against the previous ``main``, both result hashes
+  are equal. Scalar ``normalization: peak`` still refuses such files,
   because their cross-polar terms are not zero.
 
 - **Breaking: UVFITS writes an antenna written ``fixed``, with a warning**

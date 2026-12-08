@@ -1006,7 +1006,8 @@ migration is needed for a document that does not author
 
 An E-field file exported by an electromagnetic solver (CST and the like) was
 refused under `uvbeam_peak_common_v1` until it had been converted with
-pyuvdata: its zenith row was not single-valued to `1e-10`, and it was labelled
+pyuvdata: its zenith row was not single-valued within the strict bound
+`atol + rtol * scale` (`1e-12 + 1e-10 * scale` for `complex128`), and it was labelled
 `data_normalization: physical`. Two opt-in fields now do that conversion on
 RadioSim's private copy:
 
@@ -1034,7 +1035,9 @@ beams:
 Both are rejected with `normalization: peak`. If you converted a file
 yourself with that recipe, you can point at the original file instead: the
 result is the same to the last bit for the two HERA beams. A document that
-authors neither field is unchanged.
+authors neither field (or writes the default `file_normalization: peak`)
+keeps its beam fingerprints, its configuration echoes, `scientific_sha256`
+and `provenance_sha256`. Authoring either field changes all of these.
 
 ### Moved: `beam/TODO.md` became a scope document
 

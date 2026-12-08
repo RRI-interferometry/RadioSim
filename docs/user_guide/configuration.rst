@@ -1333,8 +1333,10 @@ file:
   intrinsic channel by its full-stored-grid maximum, and resets the bandpass to
   one.
 - ``zenith_row_tolerance`` (unset by default, ``0 < t <= 0.1``) bounds the
-  spread of the de-spun zenith row relative to its scale instead of the
-  dtype-derived ``1e-10``, and replaces the row by its de-spun azimuth mean
+  spread of the de-spun zenith row to ``atol + t * scale`` instead of the
+  strict ``atol + rtol * scale`` (``1e-12 + 1e-10 * scale`` for
+  ``complex128``, ``32`` machine epsilons of ``float32`` in both terms for
+  ``complex64``), and replaces the row by its de-spun azimuth mean
   :math:`\bar J R(az_{uv})`. It runs first. Solver exports hold this row to
   about ``1e-4``; the HERA Vivaldi file reaches ``3.3e-3`` in its
   extrapolated 45 MHz channel, and every intrinsic channel is checked.

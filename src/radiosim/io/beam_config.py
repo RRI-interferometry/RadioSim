@@ -374,8 +374,10 @@ class FITSBeamSourceConfig(_BeamInputModel):
 
     ``zenith_row_tolerance`` relaxes the zenith predicate to a relative spread
     of the de-spun ``za = 0`` row, and replaces that row by its de-spun
-    azimuth mean, so the zenith is one physical matrix.  Unset, the strict
-    dtype-derived bound applies and no sample is changed.  Simulated beams
+    azimuth mean, so the zenith is one physical matrix: the spread must stay
+    within ``atol + zenith_row_tolerance * scale``.  Unset, the strict bound
+    ``atol + rtol * scale`` applies (``1e-12 + 1e-10 * scale`` for
+    ``complex128``) and no sample is changed.  Simulated beams
     hold the row only to about ``1e-4`` of its scale (``1e-3`` and above in
     extrapolated channels), so the bound is capped at ``0.1``.
     """
