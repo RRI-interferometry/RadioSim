@@ -615,9 +615,10 @@ def test_polarization_basis_is_data_driven_at_every_result_construction_site() -
     assert '_hash_json(digest, "polarization_basis", "linear_xy")' not in source
     assert '_hash_json(digest, "polarization_basis", polarization_basis)' in source
     assert '_hash_json(digest, "receptor", receptor_snapshot)' in source
-    # Both construction sites, and both fingerprint calls, are data driven.
-    assert source.count("correlations=CORRELATION_LABELS[polarization_basis]") == 2
-    assert source.count("correlations=correlation_labels") == 2
+    # Both construction sites, and the fingerprint calls (the noiseless one and
+    # the one over the noisy visibilities), are data driven.
+    assert source.count("correlations=CORRELATION_LABELS[polarization_basis]") == 3
+    assert source.count("correlations=correlation_labels") == 3
     assert source.count("polarization_basis = receptors.output_basis") == 1
     assert source.count("basis_for_correlations(correlation_labels)") == 1
     assert (

@@ -1127,7 +1127,7 @@ def _nested_field_names(annotation: Any) -> list[str]:
 
 
 def test_the_jones_section_is_the_eleventh_configuration_section() -> None:
-    """Pins the top-level configuration sections, including ``jones:``.
+    """Pins the top-level configuration sections, including ``jones:`` and ``noise:``.
 
     The ``jones`` section is typed and strict and defaults to ``None`` rather
     than to an empty model, because an absent section and an empty one are
@@ -1138,6 +1138,7 @@ def test_the_jones_section_is_the_eleventh_configuration_section() -> None:
         "beams",
         "receptors",
         "jones",
+        "noise",
         "baseline_selection",
         "sky_model",
         "obs_time",
@@ -1147,6 +1148,7 @@ def test_the_jones_section_is_the_eleventh_configuration_section() -> None:
         "workflow",
     }
     assert RadioSimConfig.model_fields["jones"].default is None
+    assert RadioSimConfig.model_fields["noise"].default is None
     assert (SOURCE_ROOT / "io" / "jones_config.py").exists()
     assert (SOURCE_ROOT / "core" / "jones_terms.py").exists()
     assert (SOURCE_ROOT / "core" / "jones_errors.py").exists()
