@@ -111,7 +111,7 @@ def _import_pyuvdata() -> type[Any]:
     except (ImportError, ModuleNotFoundError) as exc:
         raise OptionalResultDependencyError(
             "format=uvfits missing_package=pyuvdata "
-            f"pyuvdata_version={installed} install_extra=radiosim"
+            f"pyuvdata_version={installed} install_route=pixi-install"
         ) from exc
     return module.UVData
 

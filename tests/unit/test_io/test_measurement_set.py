@@ -725,11 +725,13 @@ def test_measurement_set_optional_dependency_failure_has_no_path_effect(
         lambda: (_ for _ in ()).throw(
             OptionalResultDependencyError(
                 "format=ms missing_package=python-casacore "
-                "pyuvdata_version=3.2.1 install_extra=radiosim[ms]"
+                "pyuvdata_version=3.2.1 install_route=pixi-install"
             )
         ),
     )
-    with pytest.raises(OptionalResultDependencyError, match="radiosim\\[ms\\]"):
+    with pytest.raises(
+        OptionalResultDependencyError, match="install_route=pixi-install"
+    ):
         _write_checked(result, target)
     assert not target.parent.exists()
 

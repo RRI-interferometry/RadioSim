@@ -105,7 +105,7 @@ def _import_standard_dependencies() -> type[Any]:
         raise OptionalResultDependencyError(
             "format=ms missing_package=pyuvdata "
             f"pyuvdata_version={pyuvdata_version} "
-            "install_extra=radiosim[ms]"
+            "install_route=pixi-install"
         ) from exc
     try:
         _ = import_module("casacore.tables")
@@ -113,7 +113,7 @@ def _import_standard_dependencies() -> type[Any]:
         raise OptionalResultDependencyError(
             "format=ms missing_package=python-casacore "
             f"pyuvdata_version={pyuvdata_version} "
-            "install_extra=radiosim[ms]"
+            "install_route=pixi-install"
         ) from exc
     return pyuvdata.UVData
 
