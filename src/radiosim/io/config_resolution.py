@@ -74,6 +74,7 @@ from radiosim.io.instrument_config import (
     KnownTelescopeSourceConfig,
     LayoutFileSourceConfig,
 )
+from radiosim.io.noise_config import NoiseConfig
 from radiosim.io.result_format import ResultFormat
 
 SourceKind = Literal["yaml", "mapping", "model", "parameters"]
@@ -1796,6 +1797,38 @@ def _normalized_source_mapping(
     return cast(dict[str, object], normalized)
 
 
+def _resolve_noise_paths(
+    noise: NoiseConfig | None,
+    resolver: _PathResolver,
+) -> NoiseConfig | None:
+    """Return the ``noise:`` section with every receiver table file absolute.
+
+    A table file is resolved against the document's directory like every other
+    input path, and its resolution is recorded in the configuration
+    provenance.
+    """
+    if noise is None:
+        return None
+    from radiosim.io.noise_config import ReceiverTableConfig
+
+    updates: dict[str, object] = {}
+    for name in ("sefd_per_receptor_jy", "t_rx_k", "effective_area_m2"):
+        quantity = getattr(noise.receiver, name)
+        if type(quantity) is ReceiverTableConfig and quantity.file is not None:
+            resolved = resolver.path(
+                quantity.file,
+                logical_path=f"noise.receiver.{name}.file",
+                origin="document",
+                expected="file",
+            )
+            updates[name] = quantity.model_copy(update={"file": resolved})
+    if not updates:
+        return noise
+    return noise.model_copy(
+        update={"receiver": noise.receiver.model_copy(update=updates)}
+    )
+
+
 def resolve_config(
     config: RadioSimConfig | Mapping[str, object],
     *,
@@ -1857,6 +1890,7 @@ def resolve_config(
             }
         )
     beam_config = _resolve_beam_input(candidate.beams, path_resolver)
+    noise_config = _resolve_noise_paths(candidate.noise, path_resolver)
     sources = tuple(
         _resolve_sky_source(source_config, index=index, resolver=path_resolver)
         for index, source_config in enumerate(candidate.sky_model.sources)
@@ -1894,6 +1928,7 @@ def resolve_config(
             baseline_selection=candidate.baseline_selection,
             receptors=candidate.receptors,
             jones=candidate.jones,
+            noise=noise_config,
             sky_model=ResolvedSkyModelConfig(
                 sources=sources,
                 flux_unit=candidate.sky_model.flux_unit,

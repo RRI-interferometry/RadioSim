@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         InstrumentConfig,
     )
     from radiosim.io.jones_config import JonesConfig
+    from radiosim.io.noise_config import NoiseConfig
     from radiosim.io.receptor_config import ReceptorsConfig
 
 JsonScalar = str | int | float | bool | None
@@ -523,6 +524,12 @@ class ResolvedSimulationConfig:
     #: inventory.  An authored empty section can reach this record, then Jones
     #: resolution rejects it under R2 before simulation setup completes.
     jones: JonesConfig | None = None
+    #: The ``noise:`` section with receiver table files made absolute, or
+    #: ``None`` when the document adds no noise.  ``None`` stays out of the
+    #: JSON echo, so a run without noise keeps its provenance digest.
+    noise: NoiseConfig | None = None
+
+    _JSON_OMIT_WHEN_NONE = ("noise",)
 
     def __post_init__(self) -> None:
         from radiosim.io.instrument_config import (
@@ -530,6 +537,7 @@ class ResolvedSimulationConfig:
             InstrumentConfig,
         )
         from radiosim.io.jones_config import JonesConfig
+        from radiosim.io.noise_config import NoiseConfig
         from radiosim.io.receptor_config import ReceptorsConfig
 
         if type(self.instrument) is not InstrumentConfig:
@@ -540,6 +548,8 @@ class ResolvedSimulationConfig:
             raise TypeError("receptors must be a ReceptorsConfig")
         if self.jones is not None and type(self.jones) is not JonesConfig:
             raise TypeError("jones must be a JonesConfig or None")
+        if self.noise is not None and type(self.noise) is not NoiseConfig:
+            raise TypeError("noise must be a NoiseConfig or None")
         if type(self.beams) not in (
             ResolvedAnalyticBeamsInput,
             ResolvedSharedFITSBeamsInput,

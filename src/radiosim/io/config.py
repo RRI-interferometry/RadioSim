@@ -2777,6 +2777,11 @@ from radiosim.io.jones_config import (  # noqa: E402
     SmearingTermConfig,
     TroposphereTermConfig,
 )
+from radiosim.io.noise_config import (  # noqa: E402
+    NoiseConfig,
+    ReceiverConfig,
+    ReceiverTableConfig,
+)
 from radiosim.io.receptor_config import (  # noqa: E402
     ReceptorDefinitionConfig,
     ReceptorsConfig,
@@ -2911,6 +2916,9 @@ class RadioSimConfig(StrictFrozenModel):
     #: receptor, reporting-basis, and geometric factors still apply.  A
     #: ``default_factory`` would collapse the two.
     jones: JonesConfig | None = None
+    #: The thermal-noise section.  ``None`` means the run adds no noise; there
+    #: is no ``enabled: false``, the same rule as ``jones:``.
+    noise: NoiseConfig | None = None
     sky_model: SkyModelConfig
     obs_time: ObsTimeInput
     obs_frequency: ObsFrequencyConfig
@@ -3849,6 +3857,55 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return issues
 
 
+def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """Return the cross-section rules of the ``noise:`` section.
+
+    ``noise.autocorrelations`` is required when the selection can publish an
+    autocorrelation and refused when it is ``cross``.  A ``receiver_bias_only``
+    autocorrelation has no noise, so its sigma is zero, and an
+    ``inverse_variance`` export of it would be an infinite weight: that pair is
+    refused whenever autocorrelations can be published.
+    """
+    noise = config.noise
+    if noise is None:
+        return []
+    issues: list[ConfigIssue] = []
+    correlations = config.baseline_selection.correlations
+    if correlations == "cross" and noise.autocorrelations is not None:
+        issues.append(
+            ConfigIssue(
+                "noise.autocorrelations",
+                "noise_autocorrelations_unused",
+                "must be absent when baseline_selection.correlations is 'cross'; "
+                "no autocorrelation is published",
+            )
+        )
+    if correlations != "cross" and noise.autocorrelations is None:
+        issues.append(
+            ConfigIssue(
+                "noise.autocorrelations",
+                "noise_autocorrelations_required",
+                "is required when the selection publishes autocorrelations: "
+                "'noise_and_receiver_bias' or 'receiver_bias_only'",
+            )
+        )
+    if (
+        correlations != "cross"
+        and noise.autocorrelations == "receiver_bias_only"
+        and noise.weights_export == "inverse_variance"
+    ):
+        issues.append(
+            ConfigIssue(
+                "noise.weights_export",
+                "noise_inverse_variance_without_auto_noise",
+                "'inverse_variance' needs a nonzero sigma on every published "
+                "visibility, but 'receiver_bias_only' autocorrelations carry no "
+                "noise; use 'sample_count' or 'noise_and_receiver_bias'",
+            )
+        )
+    return issues
+
+
 def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     """Collect every pure cross-field issue from a valid input model."""
     issues: list[ConfigIssue] = _stage1_semantic_issues(config)
@@ -3858,6 +3915,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     # The m-mode contract, including the two rules that
     # decide which time variant belongs to which simulator.
     issues.extend(_mmode_semantic_issues(config))
+    issues.extend(_noise_semantic_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
         config.obs_time.time_step_seconds > config.obs_time.duration_seconds
     ):
@@ -4357,6 +4415,11 @@ _KNOWN_FIELDS_BY_PARENT: dict[str, tuple[str, ...]] = {
     "jones.Z": tuple(IonosphereTermConfig.model_fields),
     "jones.M": tuple(BaselineErrorTermConfig.model_fields),
     "jones.Q": tuple(SmearingTermConfig.model_fields),
+    "noise": tuple(NoiseConfig.model_fields),
+    "noise.receiver": tuple(ReceiverConfig.model_fields),
+    "noise.receiver.sefd_per_receptor_jy": tuple(ReceiverTableConfig.model_fields),
+    "noise.receiver.t_rx_k": tuple(ReceiverTableConfig.model_fields),
+    "noise.receiver.effective_area_m2": tuple(ReceiverTableConfig.model_fields),
     "sky_model": tuple(SkyModelConfig.model_fields),
     "obs_time": tuple(
         sorted(
