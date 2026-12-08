@@ -116,6 +116,14 @@ A relative path is resolved against the configuration's directory.
    3,1.0e8,62
    3,2.0e8,58
 
+``antennas`` is keyed by antenna number. Write the number bare (``3:``), as
+above; a quoted ``"3":`` and a mapping passed to ``Simulator.from_mapping``
+with the text ``"3"`` mean the same antenna. Any other spelling (``"03"``,
+``"+3"``, ``"3.0"``) and two keys for one antenna (``3:`` and ``"3":``) are
+refused. Write YAML floats with a decimal point and a signed exponent
+(``1.0e+8``): RadioSim's YAML reader keeps ``1e8`` and ``1.0e8`` as text, which
+a number field refuses.
+
 ``interpolation`` is required for a file and for an inline frequency table, and
 refused when every inline value is a single number. ``exact`` needs every
 channel to be a table frequency (to a relative ``1e-12``). ``linear``

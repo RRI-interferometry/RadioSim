@@ -42,10 +42,12 @@ table is ever extrapolated.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, cast
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from radiosim.io.model_base import StrictFrozenModel
 
@@ -61,6 +63,9 @@ _StrictPositiveFloat = Annotated[float, Field(strict=True, allow_inf_nan=False, 
 _Seed = Annotated[int, Field(strict=True, ge=0, lt=2**63)]
 #: Antenna numbers enter the generator counter in 30 bits.
 _AntennaNumber = Annotated[int, Field(strict=True, ge=0, lt=2**30)]
+#: The one text form of an antenna-number key: decimal, no sign, no leading
+#: zero.
+_CANONICAL_ANTENNA_KEY = re.compile(r"0|[1-9][0-9]*")
 
 
 class FrequencyTableConfig(StrictFrozenModel):
@@ -99,6 +104,34 @@ class ReceiverTableConfig(StrictFrozenModel):
     antennas: dict[_AntennaNumber, ReceiverValueConfig] = Field(default_factory=dict)
     file: Path | None = None
     interpolation: Literal["exact", "linear"] | None = None
+
+    @field_validator("antennas", mode="before")
+    @classmethod
+    def canonical_antenna_keys(cls, value: object) -> object:
+        """Read antenna keys as integers, from integers or canonical text.
+
+        YAML gives ``3:`` as the integer 3; a JSON document and a dumped
+        configuration give the text ``"3"``.  Both name antenna 3.  Text must
+        be the canonical decimal form (no sign, no leading zero, no space, no
+        fraction), and two keys may not name the same antenna.
+        """
+        if not isinstance(value, Mapping):
+            return value
+        canonical: dict[int, object] = {}
+        for key, item in cast(Mapping[object, object], value).items():
+            if type(key) is int:
+                number = key
+            elif type(key) is str and _CANONICAL_ANTENNA_KEY.fullmatch(key):
+                number = int(key)
+            else:
+                raise ValueError(
+                    f"antenna key {key!r} is not an antenna number; write a "
+                    "non-negative integer such as 3"
+                )
+            if number in canonical:
+                raise ValueError(f"antenna {number} is given more than once")
+            canonical[number] = item
+        return canonical
 
     @model_validator(mode="after")
     def check_form(self) -> Self:

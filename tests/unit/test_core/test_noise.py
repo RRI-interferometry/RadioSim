@@ -549,3 +549,168 @@ def test_an_absent_noise_section_stays_out_of_the_document_dump(
     assert "noise" not in config.model_dump(mode="json")
     noisy = _document(tmp_path, "cross", autocorrelations=None)
     assert noisy.model_dump(mode="json")["noise"]["seed"] == 20261208
+
+
+# ------------------------------------------------- inline antenna keys, the guide
+
+_GUIDE = (
+    Path(__file__).resolve().parents[3] / "docs" / "user_guide" / "thermal_noise.rst"
+)
+
+
+def _yaml_blocks(path: Path) -> list[str]:
+    """Return the body of every ``.. code-block:: yaml`` in ``path``, dedented."""
+    import textwrap
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    blocks: list[str] = []
+    index = 0
+    while index < len(lines):
+        if lines[index].strip() != ".. code-block:: yaml":
+            index += 1
+            continue
+        index += 1
+        body: list[str] = []
+        while index < len(lines) and (
+            not lines[index].strip() or lines[index].startswith(" ")
+        ):
+            body.append(lines[index])
+            index += 1
+        blocks.append(textwrap.dedent("\n".join(body)).strip("\n") + "\n")
+    return blocks
+
+
+def _noise_yaml_text(block: str, complete: str) -> str:
+    """Return a whole ``noise:`` section for one guide block.
+
+    A block that shows only ``receiver:`` replaces the receiver of the guide's
+    complete section; everything else is the complete section as written.
+    """
+    import textwrap
+
+    if block.startswith("noise:"):
+        return block
+    assert block.startswith("receiver:")
+    kept: list[str] = []
+    skipping = False
+    for line in complete.splitlines():
+        if line == "  receiver:":
+            skipping = True
+            kept.append(textwrap.indent(block.rstrip("\n"), "  "))
+            continue
+        if skipping and line.startswith("    "):
+            continue
+        skipping = False
+        kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
+def test_every_yaml_block_of_the_thermal_noise_guide_loads(tmp_path: Path) -> None:
+    """Each guide example loads from YAML text and from the parsed mapping."""
+    import yaml
+
+    from radiosim.api.simulator import Simulator
+    from radiosim.io.config import load_config
+    from radiosim.io.yaml_loader import safe_load
+
+    blocks = _yaml_blocks(_GUIDE)
+    assert len(blocks) == 3
+    complete = next(block for block in blocks if block.startswith("noise:"))
+    (tmp_path / "receiver_temperature.csv").write_text(
+        "antenna_number,frequency_hz,value\n*,*,50\n3,1.0e8,62\n3,2.0e8,58\n",
+        encoding="utf-8",
+    )
+    base = valid_config_mapping(tmp_path)
+    for position, block in enumerate(blocks):
+        parsed = safe_load(block)
+        assert isinstance(parsed, dict)
+        noise_text = _noise_yaml_text(block, complete)
+        noise = safe_load(noise_text)["noise"]
+        # Through a YAML document, as a user writes it.
+        document = tmp_path / f"guide-{position}.yaml"
+        document.write_text(
+            yaml.safe_dump(base, sort_keys=False) + noise_text, encoding="utf-8"
+        )
+        from_yaml = load_config(document).runtime.noise
+        assert from_yaml is not None
+        # Through the parsed mapping, integer antenna keys and all.
+        from_mapping = Simulator.from_mapping(
+            {**base, "noise": noise}, base_dir=tmp_path
+        ).config.noise
+        assert from_mapping == from_yaml
+        sefd = from_yaml.receiver.sefd_per_receptor_jy
+        if block.startswith("receiver:") and "antennas" in block:
+            assert not isinstance(sefd, float) and sefd is not None
+            assert sorted(sefd.antennas) == [3, 5]
+            assert sefd.antennas[3] == 450.0
+
+
+def _inline_mapping(tmp_path: Path, antennas: dict[object, object]) -> dict[str, Any]:
+    mapping = valid_config_mapping(tmp_path)
+    mapping["noise"] = {
+        "seed": 1,
+        "generator": NOISE_GENERATOR,
+        "model": "independent",
+        "receiver": {"sefd_per_receptor_jy": {"default": 400.0, "antennas": antennas}},
+        "sky_temperature": "excluded",
+        "autocorrelations": "noise_and_receiver_bias",
+        "store_noiseless": False,
+        "weights_export": "sample_count",
+    }
+    return mapping
+
+
+@pytest.mark.parametrize("antennas", [{1: 450.0}, {"1": 450.0}, {0: 380.0, "1": 450.0}])
+def test_inline_antenna_keys_load_as_integers(
+    tmp_path: Path, antennas: dict[object, object]
+) -> None:
+    from radiosim.api.simulator import Simulator
+
+    noise = Simulator.from_mapping(
+        _inline_mapping(tmp_path, antennas), base_dir=tmp_path
+    ).config.noise
+    assert noise is not None
+    table = noise.receiver.sefd_per_receptor_jy
+    assert not isinstance(table, float) and table is not None
+    assert all(type(key) is int for key in table.antennas)
+    assert table.antennas[1] == 450.0
+
+
+@pytest.mark.parametrize(
+    ("antennas", "error", "code"),
+    [
+        ({1: 450.0, "1": 460.0}, "parse", "duplicate_antenna_key"),
+        ({True: 450.0}, "parse", "invalid_antenna_key"),
+        ({1.0: 450.0}, "parse", "invalid_antenna_key"),
+        ({"01": 450.0}, "schema", None),
+        ({"+1": 450.0}, "schema", None),
+        ({" 1": 450.0}, "schema", None),
+        ({"1.0": 450.0}, "schema", None),
+        ({-1: 450.0}, "schema", None),
+        ({2**30: 450.0}, "schema", None),
+    ],
+)
+def test_non_canonical_or_repeated_antenna_keys_are_refused(
+    tmp_path: Path, antennas: dict[object, object], error: str, code: str | None
+) -> None:
+    from radiosim.api.simulator import Simulator
+    from radiosim.io.config_resolution import ConfigParseError, ConfigSchemaError
+
+    expected = ConfigParseError if error == "parse" else ConfigSchemaError
+    with pytest.raises(expected) as caught:
+        Simulator.from_mapping(_inline_mapping(tmp_path, antennas), base_dir=tmp_path)
+    if code is not None:
+        assert code in {issue.code for issue in caught.value.issues}
+
+
+def test_the_model_refuses_two_keys_for_one_antenna() -> None:
+    from radiosim.io.noise_config import ReceiverTableConfig
+
+    with pytest.raises(ValidationError, match="more than once"):
+        ReceiverTableConfig.model_validate(
+            {"default": 400.0, "antennas": {3: 450.0, "3": 460.0}}
+        )
+    table = ReceiverTableConfig.model_validate({"antennas": {"3": 450.0}})
+    assert table.antennas == {3: 450.0}
+    # A JSON dump keys the table by text; it validates back to the same table.
+    assert ReceiverTableConfig.model_validate(table.model_dump(mode="json")) == table
