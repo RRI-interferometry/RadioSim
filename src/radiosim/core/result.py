@@ -2450,7 +2450,7 @@ def _loaded_noise_snapshot(
     return json_safe_mapping(mapping)
 
 
-def _noise_summary_block(
+def noise_summary_block(
     snapshot: Mapping[str, object], sigma: np.ndarray | None
 ) -> dict[str, object]:
     """Return the bounded summary view of a noise record, or nothing.
@@ -2789,7 +2789,7 @@ class _ResultMethods:
                 },
             },
             "jones": _jones_summary_block(self.jones),
-            **_noise_summary_block(self.noise, self.noise_sigma),
+            **noise_summary_block(self.noise, self.noise_sigma),
             "radiosim_version": self.radiosim_version,
             "scientific_sha256": self.scientific_sha256,
             "provenance_sha256": self.provenance_sha256,

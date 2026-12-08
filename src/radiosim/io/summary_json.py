@@ -12,7 +12,7 @@ from typing import cast
 
 import numpy as np
 
-from radiosim.core.result import SimulationResult
+from radiosim.core.result import SimulationResult, noise_summary_block
 from radiosim.core.runtime_config import FrozenMapping
 from radiosim.io.atomic_paths import (
     create_sibling_temporary,
@@ -466,6 +466,10 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
             "history": list(result.history),
             "excluded_payloads": list(_EXCLUDED_PAYLOADS),
         }
+        # A noisy result adds a bounded ``noise`` block: the generator, seed,
+        # choices, parent noiseless digest and the sigma range.  A result
+        # without noise adds nothing, so its summary is unchanged.
+        payload.update(noise_summary_block(result.noise, result.noise_sigma))
         tree = _json_tree(payload)
         if type(tree) is not dict:
             raise TypeError("summary root did not normalize to an object")
