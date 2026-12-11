@@ -20,9 +20,17 @@ read once, at resolution, from one of two formats (``jones.G.table.format``):
     flagged value for an antenna and feed the run uses.  Times are converted
     from JD to MJD (``JD - 2400000.5``).  A ``divide`` gain convention is
     inverted to ``multiply``.  The values are in pyuvdata's convention, so
-    they are conjugated into RadioSim's internal one.  A file with a single
-    time whose ``time_range`` covers every run time is constant in time (an
-    axis of ``*``); otherwise its times are explicit nodes.
+    they are conjugated into RadioSim's internal one.  pyuvdata 3.2.1 holds a
+    solution's time as either ``time_array`` (a time per solution) or
+    ``time_range`` (an interval per solution), never both.  ``time_array``
+    times are explicit nodes.  One solution given by ``time_range`` is constant
+    in time (an axis of ``*``) and must cover every run time, ends included; a
+    run time outside it is refused as an extrapolation.  More than one
+    ``time_range`` solution is refused: RadioSim has no rule for a gain that
+    jumps between solution intervals.
+
+A table whose every value the run uses is exactly ``1`` is refused, whatever
+else the ``G`` block holds: like a zero-variance draw, it cannot change ``G``.
 
 Interpolation, never extrapolation
 ----------------------------------
@@ -284,15 +292,37 @@ def _read_uvcal(
                 "does not hold",
             )
         feed_columns.append(jones.index(code))
-    times_mjd = np.asarray(calibration.time_array, dtype=np.float64) - _JD_MINUS_MJD
-    time_nodes: tuple[float, ...] | None = tuple(float(t) for t in times_mjd)
-    if times_mjd.size == 1 and calibration.time_range is not None:
-        low, high = (
-            float(value) - _JD_MINUS_MJD
-            for value in np.asarray(calibration.time_range).reshape(-1)[:2]
+    time_nodes: tuple[float, ...] | None
+    if calibration.time_array is not None:
+        times_mjd = (
+            np.asarray(calibration.time_array, dtype=np.float64).reshape(-1)
+            - _JD_MINUS_MJD
         )
-        if bool(np.all((run_times_mjd >= low) & (run_times_mjd <= high))):
-            time_nodes = None
+        time_nodes = tuple(float(t) for t in times_mjd)
+    elif calibration.time_range is not None:
+        ranges = np.asarray(calibration.time_range, dtype=np.float64).reshape(-1, 2)
+        if ranges.shape[0] != 1:
+            raise GainTableError(
+                "gain_table_uvcal_time_range",
+                f"the file gives {ranges.shape[0]} solutions as time_range "
+                "intervals; only one time_range solution (constant in time) is "
+                "read",
+            )
+        low = float(ranges[0, 0]) - _JD_MINUS_MJD
+        high = float(ranges[0, 1]) - _JD_MINUS_MJD
+        outside = (run_times_mjd < low) | (run_times_mjd > high)
+        if bool(np.any(outside)):
+            raise GainTableError(
+                "gain_table_extrapolation",
+                f"run time {float(run_times_mjd[outside][0])!r} MJD lies outside "
+                f"the solution's time_range [{low!r}, {high!r}] MJD; a table is "
+                "never extrapolated",
+            )
+        time_nodes = None
+    else:
+        raise GainTableError(
+            "gain_table_uvcal_type", "the file has neither time_array nor time_range"
+        )
     frequencies = tuple(
         float(f) for f in np.asarray(calibration.freq_array).reshape(-1)
     )
@@ -522,6 +552,12 @@ def read_gain_table(
                     "* default",
                 )
             grids[(number, feed)] = grid
+    if all(bool(np.all(grid.values == 1.0 + 0.0j)) for grid in grids.values()):
+        raise GainTableError(
+            "gain_table_identity",
+            "every value of the table that the run uses is exactly 1; a table "
+            "that cannot change G must be removed",
+        )
     for axis, choice, attribute in (
         ("time", time_interpolation, "times_mjd"),
         ("frequency", frequency_interpolation, "frequencies_hz"),

@@ -760,6 +760,8 @@ def _resolve_gain_term(
                 ),
             )
         except GainTableError as exc:
+            if exc.code == "gain_table_identity":
+                raise IdentityJonesTermError(str(exc)) from exc
             raise InvalidJonesConfigError(str(exc)) from exc
 
     try:

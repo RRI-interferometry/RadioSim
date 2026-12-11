@@ -304,6 +304,33 @@ def test_an_all_unity_table_is_the_identity(tmp_path) -> None:
         resolve_for(tmp_path, _table_block(path, value_convention="casa_disk"))
 
 
+@pytest.mark.parametrize(
+    "rest",
+    [
+        {"amplitude_error": 0.1},
+        {"scatter": {"seed": 1, "amplitude_sigma": 0.1}},
+    ],
+)
+def test_an_all_unity_table_is_refused_whatever_else_g_holds(tmp_path, rest) -> None:
+    """Like a zero-variance draw, a table of ones is refused on its own merits."""
+    path = tmp_path / "one.csv"
+    path.write_text(_HEADER + "*,*,*,*,1.0,0.0\n")
+    block = _table_block(path, value_convention="casa_disk")
+    block["G"].update(rest)
+    with pytest.raises(IdentityJonesTermError, match="every value of the table"):
+        resolve_for(tmp_path, block)
+
+
+def test_a_table_of_ones_for_the_run_antennas_is_refused(tmp_path) -> None:
+    """Only the values the run uses count: antenna 99 is not in the run."""
+    path = tmp_path / "one.csv"
+    path.write_text(_HEADER + "*,*,*,*,1.0,0.0\n99,*,*,*,7.0,0.0\n")
+    block = _table_block(path, value_convention="casa_disk")
+    block["G"]["amplitude_error"] = 0.1
+    with pytest.raises(IdentityJonesTermError, match="every value of the table"):
+        resolve_for(tmp_path, block)
+
+
 def test_an_antenna_absent_from_the_run_is_ignored(tmp_path) -> None:
     path = tmp_path / "extra.csv"
     path.write_text(_HEADER + "*,*,*,*,1.5,0.0\n99,*,*,*,7.0,0.0\n")
@@ -360,7 +387,12 @@ def test_a_relative_path_resolves_against_the_document(tmp_path) -> None:
 
 
 def _write_uvcal(
-    tmp_path: Path, *, gain_convention: str, gains: np.ndarray, flagged: bool = False
+    tmp_path: Path,
+    *,
+    gain_convention: str,
+    gains: np.ndarray,
+    flagged: bool = False,
+    time_range_jd: list[list[float]] | None = None,
 ) -> Path:
     from astropy.coordinates import EarthLocation
     from pyuvdata import Telescope
@@ -384,10 +416,18 @@ def _write_uvcal(
         gain_convention=gain_convention,
         jones_array=np.array([-5, -6]),
         telescope=telescope,
-        time_array=times_jd,
+        **(
+            {"time_array": times_jd, "integration_time": 1.0}
+            if time_range_jd is None
+            else {
+                "time_range": np.asarray(time_range_jd),
+                "integration_time": np.array(
+                    [86400.0 * (high - low) for low, high in time_range_jd]
+                ),
+            }
+        ),
         freq_array=np.asarray(_FREQUENCIES),
         channel_width=1.0e6,
-        integration_time=1.0,
         cal_type="gain",
         ant_array=np.array([0, 1, 2]),
         update_telescope_from_known=False,
@@ -494,3 +534,93 @@ def test_a_table_gain_changes_the_visibilities(tmp_path) -> None:
     )
     scale = float(np.max(np.abs(baseline)))
     assert float(np.max(np.abs(perturbed - baseline))) / scale > 1e-3
+
+
+def _uvcal_block(path: Path, **fields: Any) -> dict[str, Any]:
+    return {
+        "G": {
+            "table": {
+                "format": "uvcal",
+                "path": str(path),
+                "feed_jones": [-5, -6],
+                **fields,
+            }
+        }
+    }
+
+
+def _one_solution_gains() -> np.ndarray:
+    return _uvcal_gains()[:, :, :1, :]  # (ants, freqs, 1 time, jones)
+
+
+def test_a_uvcal_time_range_solution_is_constant_over_the_run(tmp_path) -> None:
+    """pyuvdata 3.2.1 sets time_range or time_array, never both; read it back."""
+    from pyuvdata import UVCal
+
+    times = _run_times(tmp_path)
+    start_jd = float(times[0]) + 2400000.5
+    gains = _one_solution_gains()
+    path = _write_uvcal(
+        tmp_path,
+        gain_convention="multiply",
+        gains=gains,
+        time_range_jd=[[start_jd - 1.0, start_jd + 1.0]],
+    )
+    written = UVCal()
+    written.read(str(path))
+    assert written.time_array is None
+    assert written.time_range is not None
+    term = _term(
+        resolve_for(tmp_path, _uvcal_block(path, frequency_interpolation="exact")),
+        "G",
+    )
+    for time in times:
+        for f_index, frequency in enumerate(_FREQUENCIES):
+            got = term.gains_at_time(float(time), frequency)
+            for antenna in (0, 1):
+                expected = np.conj(gains[antenna, f_index, 0, [0, 1]])
+                np.testing.assert_array_equal(got[antenna], expected)
+
+
+def test_a_uvcal_time_range_solution_takes_no_time_interpolation(tmp_path) -> None:
+    start_jd = float(_run_times(tmp_path)[0]) + 2400000.5
+    path = _write_uvcal(
+        tmp_path,
+        gain_convention="multiply",
+        gains=_one_solution_gains(),
+        time_range_jd=[[start_jd - 1.0, start_jd + 1.0]],
+    )
+    with pytest.raises(InvalidJonesConfigError, match="remove time_interpolation"):
+        resolve_for(
+            tmp_path,
+            _uvcal_block(
+                path, time_interpolation="exact", frequency_interpolation="exact"
+            ),
+        )
+
+
+def test_a_uvcal_time_range_that_misses_a_run_time_is_refused(tmp_path) -> None:
+    start_jd = float(_run_times(tmp_path)[0]) + 2400000.5
+    path = _write_uvcal(
+        tmp_path,
+        gain_convention="multiply",
+        gains=_one_solution_gains(),
+        time_range_jd=[[start_jd + 1.0, start_jd + 2.0]],
+    )
+    with pytest.raises(InvalidJonesConfigError, match="never extrapolated"):
+        resolve_for(tmp_path, _uvcal_block(path, frequency_interpolation="exact"))
+
+
+def test_several_uvcal_time_range_solutions_are_refused(tmp_path) -> None:
+    start_jd = float(_run_times(tmp_path)[0]) + 2400000.5
+    path = _write_uvcal(
+        tmp_path,
+        gain_convention="multiply",
+        gains=_uvcal_gains(),
+        time_range_jd=[
+            [start_jd - 1.0, start_jd],
+            [start_jd, start_jd + 1.0],
+        ],
+    )
+    with pytest.raises(InvalidJonesConfigError, match="time_range solution"):
+        resolve_for(tmp_path, _uvcal_block(path, frequency_interpolation="exact"))
