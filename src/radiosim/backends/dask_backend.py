@@ -422,8 +422,9 @@ class DaskBackend(ArrayBackend):
         The two matrix axes of each operand are always one chunk, whatever the
         chunking choice: ``da.matmul`` over a split contraction axis sums
         separate partial products, which differs from ``numpy.matmul`` in the
-        last bits (measured: 2.2e-16 on a polarized coherency built by
-        stacking its four components). Batch axes keep their chunks.
+        last bits (measured: 2.2e-16 absolute in ``J_p C`` for a polarized
+        coherency built by stacking its four components, with a ``D`` term).
+        Batch axes keep their chunks.
         """
         return da.matmul(
             self._operand(a, whole_axes=(-2, -1)),

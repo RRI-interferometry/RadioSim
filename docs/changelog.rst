@@ -9,6 +9,43 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **The Dask backend computes on Dask arrays, with a required chunking
+  choice.** Until now ``execution.backend: dask`` and ``--backend dask`` ran
+  plain NumPy: ``DaskBackend`` wrapped arrays only with ``use_dask_arrays=True``
+  and nothing in the package set it (measured on the fixture document: all 81
+  arrays the solver received were NumPy arrays). The flag is removed and the
+  backend always uses Dask arrays; its ``asarray`` and ``xp.asarray`` keep a
+  Dask input lazy instead of computing it, so a run builds one task graph that
+  is computed once, when the cube is copied to the host. Breaking:
+  ``backend: dask`` now requires ``execution.dask.chunks`` -- ``whole_array``
+  (one chunk per array) or the largest chunk in bytes -- with no default,
+  because the choice can change results; ``execution.dask`` is refused with any
+  other backend (``dask_block_required`` / ``dask_block_forbidden``). The same
+  choice is ``SimulationOverrides(dask_chunks=...)``, ``--dask-chunks`` on the
+  command line (config mode and ``simulate``) and ``get_backend("dask",
+  chunks=...)``, which raises without it. ``DaskBackend(use_dask_arrays=...)``
+  raises with the replacement. The backend name, which
+  ``result.backend.actual_backend`` records, now carries the choice
+  (``dask-cpu[whole_array]``, ``dask-cpu[max_chunk_bytes=N]``); the block is in
+  the resolved configuration echo and stays out of every dump when absent, so a
+  document on another backend keeps its ``scientific_sha256`` and
+  ``provenance_sha256`` (measured on the fixture document). A ``matmul`` keeps
+  the two matrix axes of each operand in one chunk, and under ``whole_array``
+  a ``matmul`` or ``sum`` sees one chunk: a polarized coherency stacked from its
+  four components otherwise reached the contraction with split matrix axes and,
+  with a ``D`` or ``X`` term, differed from NumPy by up to 2.4e-16 of ``max|V|``
+  (measured before that change on 40-source point and HEALPix skies and the
+  hybrid fixture). Measured after it, through the public path, on 12 cases
+  (40-source point, 40-source ``nside: 8`` HEALPix and the hybrid fixture;
+  unpolarized and polarized; without and with a ``jones:`` block of ``G``,
+  ``B``, ``D``, ``X``, ``Rc``, ``Kd``, ``M``, ``Q``): ``whole_array`` and a
+  4096-byte limit bit-identical to NumPy in all 12; a 64-byte limit
+  bit-identical in the 4 hybrid cases and within 2.3e-16 to 5.5e-16 of
+  ``max|V|`` in the other 8. One orientation timing, not a benchmark (M1 Max
+  under load, 2000-source point sky): NumPy 0.12 s, Dask ``whole_array``
+  1.33 s per ``Simulator.run()``. Under Dask, ``solver_seconds`` counts building
+  the graph and ``host_transfer_seconds`` computing it.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
