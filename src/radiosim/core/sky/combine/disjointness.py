@@ -377,7 +377,7 @@ def _check_cmb_consistency(
         names = ", ".join(repr(m.model_name) for m in undeclared)
         _escalate(
             f"Sky model(s) {names} carry the CMB but declare no cmb_brightness "
-            "('rayleigh_jeans' or 'thermodynamic'), and "
+            "('rayleigh_jeans', 'thermodynamic' or 'linearized'), and "
             f"{len(carriers)} inputs carry it, so the combination cannot show "
             "they use one form. Declare provenance.cmb_brightness, or pass "
             "mixed_model_policy='warn' / 'allow' to override.",

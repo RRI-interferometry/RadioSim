@@ -40,15 +40,19 @@ class MonopoleConvention(str, Enum):
 class CmbBrightness(str, Enum):
     """How the CMB a payload carries is written into its brightness.
 
-    ``RAYLEIGH_JEANS`` is the CMB's Rayleigh-Jeans brightness at each
-    frequency (for the monopole ``T x / (exp(x) - 1)`` with ``x = h nu / k T``);
-    ``THERMODYNAMIC`` writes the thermodynamic temperature itself (2.725 K for
-    the monopole) into the map. The two differ by 3.6 mK at 150 MHz and
-    1.66 K at 94 GHz for the monopole, so a combination must not mix them.
+    With ``x = h nu / (k T)``: ``RAYLEIGH_JEANS`` is the CMB's Rayleigh-Jeans
+    brightness (for the monopole ``T x / (exp(x) - 1)``); ``THERMODYNAMIC``
+    writes the thermodynamic temperature itself (``T``) into the map;
+    ``LINEARIZED`` writes ``T x**2 exp(x) / (exp(x) - 1)**2``, the brightness
+    of a small temperature change scaled to the whole of ``T`` (pygdsm's
+    GSM2016 ``include_cmb`` term). For the 2.725 K monopole they give
+    2.721402, 2.725000 and 2.724998 K at 150 MHz and 1.065039, 2.725000 and
+    2.179453 K at 94 GHz, so a combination must not mix them.
     """
 
     RAYLEIGH_JEANS = "rayleigh_jeans"
     THERMODYNAMIC = "thermodynamic"
+    LINEARIZED = "linearized"
 
 
 class SkyCoverage(str, Enum):

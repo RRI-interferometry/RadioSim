@@ -1829,7 +1829,8 @@ once per pixel and combine, a union that covers the whole sky included. Keep
 the CMB in one input otherwise, for example by loading the others with
 ``include_cmb=False``.
 
-``SkyProvenance.cmb_brightness`` (``rayleigh_jeans`` or ``thermodynamic``)
+``SkyProvenance.cmb_brightness`` (``rayleigh_jeans``, ``thermodynamic`` or
+``linearized``)
 states how the CMB an input carries is written into its map. When two or more
 inputs carry CMB (``absolute_with_cmb`` or a declared ``cmb_brightness``),
 different forms are refused under every policy, and an input that declares

@@ -2138,12 +2138,14 @@ Fixed
   - New ``monopole_convention: no_monopole`` for a component with no
     sky-average level of its own (CMB anisotropy). It combines with every
     convention; ``mean_subtracted`` beside an absolute map is still refused.
-  - New ``SkyProvenance.cmb_brightness`` (``rayleigh_jeans`` or
-    ``thermodynamic``). When two or more inputs carry CMB
+  - New ``SkyProvenance.cmb_brightness`` (``rayleigh_jeans``,
+    ``thermodynamic`` or ``linearized``, the values of the diffuse loaders'
+    ``cmb_brightness``). When two or more inputs carry CMB
     (``absolute_with_cmb`` or a declared form), different forms are refused
     under every policy and an undeclared one follows ``mixed_model_policy``.
-    The two forms of the 2.725 K monopole differ by 3.598 mK at 150 MHz and
-    1.660 K at 94 GHz (closed form, CODATA constants).
+    For the 2.725 K monopole the three give 2.721402, 2.725000 and 2.724998 K
+    at 150 MHz and 1.065039, 2.725000 and 2.179453 K at 94 GHz (closed forms,
+    SciPy CODATA constants).
   - Two ``absolute_with_cmb`` inputs are refused only where they share sky.
     North and south half-sky patches of 3 K and 4 K, each declaring the CMB,
     were refused even with ``assume_disjoint``; they now combine to 3 K and

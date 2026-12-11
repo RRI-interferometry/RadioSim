@@ -427,10 +427,20 @@ class TestCmbMonopoleFollowsFootprints:
 class TestCmbForm:
     """Row 73 review: the gate could not tell RJ from thermodynamic CMB."""
 
+    @pytest.mark.parametrize(
+        ("form_a", "form_b"),
+        [
+            ("rayleigh_jeans", "thermodynamic"),
+            ("linearized", "thermodynamic"),
+            ("rayleigh_jeans", "linearized"),
+        ],
+    )
     @pytest.mark.parametrize("policy", ["error", "warn", "allow"])
-    def test_different_forms_are_refused_under_every_policy(self, policy):
-        a = _cmb_patch("disjoint", "a", "rayleigh_jeans")
-        b = _cmb_patch("disjoint", "b", "thermodynamic")
+    def test_different_forms_are_refused_under_every_policy(
+        self, policy, form_a, form_b
+    ):
+        a = _cmb_patch("disjoint", "a", form_a)
+        b = _cmb_patch("disjoint", "b", form_b)
         assert "different brightness forms" in _gate([a, b], policy)
 
     def test_anisotropy_and_monopole_must_share_the_form(self):
