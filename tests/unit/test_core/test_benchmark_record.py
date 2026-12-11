@@ -255,7 +255,9 @@ def test_p2_only_the_jax_backend_reports_compilation() -> None:
         is False
     )
     assert (
-        describe_backend(get_backend("dask"), requested="dask").compilation_used
+        describe_backend(
+            get_backend("dask", chunks="whole_array"), requested="dask"
+        ).compilation_used
         is False
     )
     assert (

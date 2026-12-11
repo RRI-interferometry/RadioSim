@@ -398,19 +398,45 @@ class DaskBackend(ArrayBackend):
     # Mathematical Operations
     # =========================================================================
 
-    def matmul(self, a: Any, b: Any) -> Any:
-        """Matrix multiplication.
+    def _operand(self, x: Any, *, whole_axes: tuple[int, ...] = ()) -> Any:
+        """Wrap ``x`` and merge the chunks of ``whole_axes`` into one.
 
-        Uses optimized BLAS via NumPy, or Dask for distributed.
-
-        Args:
-            a: First matrix
-            b: Second matrix
-
-        Returns:
-            Matrix product
+        Under ``"whole_array"`` every axis is merged. An array derived through
+        NumPy dispatch (``numpy.stack`` of Dask arrays becomes ``da.stack``)
+        has one chunk per stacked input even when each input was one chunk, so
+        the policy is re-established here, before a contraction or reduction.
         """
-        return da.matmul(self.asarray(a), self.asarray(b))
+        arr = self.asarray(x)
+        if self.chunks == "whole_array":
+            whole_axes = tuple(range(arr.ndim))
+        split = {
+            axis % arr.ndim: -1
+            for axis in whole_axes
+            if arr.ndim and arr.numblocks[axis % arr.ndim] > 1
+        }
+        return arr.rechunk(split) if split else arr
+
+    def matmul(self, a: Any, b: Any) -> Any:
+        """Batched matrix product, lazy.
+
+        The two matrix axes of each operand are always one chunk, whatever the
+        chunking choice: ``da.matmul`` over a split contraction axis sums
+        separate partial products, which differs from ``numpy.matmul`` in the
+        last bits (measured: 2.2e-16 on a polarized coherency built by
+        stacking its four components). Batch axes keep their chunks.
+        """
+        return da.matmul(
+            self._operand(a, whole_axes=(-2, -1)),
+            self._operand(b, whole_axes=(-2, -1)),
+        )
+
+    def sum(self, x: Any, axis: int | None = None) -> Any:
+        """Sum, lazy. Under ``"whole_array"`` the summed array is one chunk.
+
+        With a byte limit a sum spanning several chunks is combined in Dask's
+        tree order, which is the documented cost of that choice.
+        """
+        return da.sum(self._operand(x), axis=axis)
 
     def conjugate_transpose(self, a: Any) -> Any:
         """Hermitian conjugate.

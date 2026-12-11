@@ -1433,7 +1433,7 @@ def test_backend_conversion_uses_resolved_numpy_and_dask_backends(
 
     for backend in (
         NumPyBackend(precision=precision),
-        DaskBackend(mode="cpu", precision=precision),
+        DaskBackend(mode="cpu", precision=precision, chunks="whole_array"),
     ):
         result = system.evaluate_jones(
             AntennaId(0, "ANT0"),

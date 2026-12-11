@@ -153,7 +153,7 @@ def test_chunked_numpy_and_dask_are_byte_identical_to_unbounded_control(
     backend = (
         NumPyBackend()
         if backend_name == "numpy"
-        else DaskBackend(mode="cpu", use_dask_arrays=True)
+        else DaskBackend(mode="cpu", chunks="whole_array")
     )
     values = _inputs(
         11,

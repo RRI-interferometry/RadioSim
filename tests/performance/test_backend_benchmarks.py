@@ -88,6 +88,7 @@ from radiosim.core.visibility_healpix import (
     _calculate_visibility_healpix,
     calculate_visibility_healpix,
 )
+from tests.fixtures.configs import backend_execution
 from tests.unit.test_backends import test_backend_parity as parity
 
 pytestmark = [pytest.mark.performance, pytest.mark.slow]
@@ -120,7 +121,7 @@ def _backend_for(name: str):
     elif name == "gpu":
         backend = get_backend("gpu")
     elif name == "dask":
-        backend = get_backend("dask", mode="cpu")
+        backend = get_backend("dask", mode="cpu", chunks="whole_array")
     else:
         backend = get_backend("numpy")
     verify_required_benchmark_accelerator(
@@ -713,7 +714,7 @@ def test_perf001_p_b_measures_real_private_solver_memory_and_retracing(
         "location": parity.LOCATION,
         "time_grid": parity.SINGLE_TIME_GRID,
         "frequencies": frequencies,
-        "backend": backend,
+        **backend_execution(backend),
         "receptors": receptors,
     }
 

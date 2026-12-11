@@ -26,7 +26,7 @@ from radiosim.core.sky.containers.model import SkyModel
 from radiosim.core.time_grid import build_observation_time_grid
 from radiosim.core.visibility import calculate_visibility
 from radiosim.core.visibility_healpix import calculate_visibility_healpix
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 
 FREQS = np.array([100e6], dtype=np.float64)
 WAVELENGTHS = np.array([c.value / FREQS[0]], dtype=np.float64) * u.m
@@ -89,7 +89,7 @@ def _get_optional_backend(name: str):
         kwargs = {"device": "cpu"}
     elif name == "dask":
         pytest.importorskip("dask")
-        kwargs = {"mode": "cpu"}
+        kwargs = {"mode": "cpu", "chunks": "whole_array"}
     else:
         kwargs = {}
 
@@ -227,7 +227,7 @@ def test_low_level_solvers_require_explicit_backend_and_canonical_frequencies(
                     **{
                         **arguments,
                         "frequencies": frequencies,
-                        "backend": backend,
+                        **backend_execution(backend),
                     }
                 )
 
@@ -244,7 +244,7 @@ def test_low_level_solvers_require_explicit_backend_and_canonical_frequencies(
                 **{
                     **arguments,
                     field_name: invalid,
-                    "backend": backend,
+                    **backend_execution(backend),
                 }
             )
 

@@ -14,7 +14,7 @@ from radiosim.core.beam import BeamSystem
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import create_from_arrays
 from radiosim.core.sky.operations import parallel
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +51,7 @@ def _run(root: Path, sky, backend, monkeypatch):
             "channel_widths_hz": [1e6, 1e6],
         },
         execution={
-            "backend": backend,
+            **backend_execution(backend),
             "sky_loading": {"executor": "thread", "max_workers": 1},
         },
         obs_time={

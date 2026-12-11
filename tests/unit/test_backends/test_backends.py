@@ -57,7 +57,7 @@ def test_b5_registry_truthfulness() -> None:
         get_backend("numba")
 
     # The Dask backend reports a ``dask-*`` name.
-    assert get_backend("dask").name.startswith("dask-")
+    assert get_backend("dask", chunks="whole_array").name.startswith("dask-")
 
     # No measured accelerator run exists, so no GPU claim is made.
     assert RIMESimulator().supports_gpu is False

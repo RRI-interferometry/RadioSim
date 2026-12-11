@@ -17,7 +17,7 @@ from radiosim.api.simulator import Simulator
 from radiosim.core.noise import NOISE_GENERATOR
 from radiosim.core.result import SimulationResult
 from radiosim.io.config_resolution import UnsupportedConfigError
-from tests.fixtures.configs import hybrid_config_mapping
+from tests.fixtures.configs import backend_execution, hybrid_config_mapping
 
 pytestmark = pytest.mark.integration
 
@@ -132,7 +132,7 @@ def test_noise_is_the_same_on_numpy_jax_and_dask(tmp_path: Path, sky: str) -> No
         backend: _run(
             tmp_path / backend,
             noise=_noise(sky_temperature=sky),
-            execution={"backend": backend},
+            execution=backend_execution(backend),
         )
         for backend in ("numpy", "jax", "dask")
     }
