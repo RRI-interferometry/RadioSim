@@ -624,3 +624,29 @@ def test_several_uvcal_time_range_solutions_are_refused(tmp_path) -> None:
     )
     with pytest.raises(InvalidJonesConfigError, match="time_range solution"):
         resolve_for(tmp_path, _uvcal_block(path, frequency_interpolation="exact"))
+
+
+def test_a_uvcal_time_range_ending_on_the_last_run_time_covers_it(tmp_path) -> None:
+    """Row 59: the JD round trip moves the end by up to 2.3e-10 day.
+
+    Before row 59 the ends were compared with no tolerance, so a file whose
+    ``time_range`` ends exactly at the last run time was refused as an
+    extrapolation.  It now uses the table's one time tolerance, ``1e-9`` day.
+    """
+    times = _run_times(tmp_path)
+    start_jd = float(times[0]) + 2400000.5
+    end_jd = float(times[-1]) + 2400000.5
+    assert end_jd - 2400000.5 != float(times[-1])
+    gains = _one_solution_gains()
+    path = _write_uvcal(
+        tmp_path,
+        gain_convention="multiply",
+        gains=gains,
+        time_range_jd=[[start_jd - 1.0, end_jd]],
+    )
+    term = _term(
+        resolve_for(tmp_path, _uvcal_block(path, frequency_interpolation="exact")),
+        "G",
+    )
+    got = term.gains_at_time(float(times[-1]), _FREQUENCIES[0])
+    np.testing.assert_array_equal(got[0], np.conj(gains[0, 0, 0, [0, 1]]))

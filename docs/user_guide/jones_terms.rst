@@ -611,12 +611,14 @@ frequency axis, ``G`` is frequency dependent.
    pyuvdata 3.2.1 stores solution times as ``time_array`` or ``time_range``,
    never both. ``time_array`` times are explicit nodes. One solution given by
    ``time_range`` is constant in time (no ``time_interpolation``) and must
-   cover every run time; a run time outside it is refused. More than one
-   ``time_range`` solution is refused.
+   cover every run time, ends included to ``1e-9`` day (the JD round trip
+   moves a time by up to 2.3e-10 day); a run time outside it is refused. More
+   than one ``time_range`` solution is refused.
 
 Interpolation is a required choice per axis, needed exactly when some antenna
 has explicit nodes on it (even a single node) and refused otherwise. ``exact`` needs each run sample
-to equal a node (frequencies to a relative ``1e-12``, times to ``1e-9`` day).
+to equal a node (frequencies to a relative ``1e-12``, times to ``1e-9`` day,
+the one tolerance of every time comparison with a table).
 ``linear`` interpolates between the two neighbouring nodes, frequency first
 and then time; ``real_imaginary`` interpolates the two parts and
 ``amplitude_phase`` the modulus, with the phase along the shorter arc. A sample

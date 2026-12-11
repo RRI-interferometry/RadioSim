@@ -24,8 +24,9 @@ read once, at resolution, from one of two formats (``jones.G.table.format``):
     solution's time as either ``time_array`` (a time per solution) or
     ``time_range`` (an interval per solution), never both.  ``time_array``
     times are explicit nodes.  One solution given by ``time_range`` is constant
-    in time (an axis of ``*``) and must cover every run time, ends included; a
-    run time outside it is refused as an extrapolation.  More than one
+    in time (an axis of ``*``) and must cover every run time, ends included
+    to the table time tolerance below; a run time outside it is refused as an
+    extrapolation.  More than one
     ``time_range`` solution is refused: RadioSim has no rule for a gain that
     jumps between solution intervals.
 
@@ -37,7 +38,9 @@ Interpolation, never extrapolation
 Each explicit axis needs a required interpolation choice: ``exact`` (a run
 sample must equal a node: frequencies to a relative ``1e-12``, times to
 ``1e-9`` day, about 86 microseconds) or ``linear`` (between the two
-neighbouring nodes; a sample outside the node range is refused).  ``linear``
+neighbouring nodes; a sample outside the node range is refused).  The same
+``1e-9`` day applies to every time comparison with a table: the ends of the
+``linear`` node range and the ends of a UVCal ``time_range``.  ``linear``
 needs a required complex rule: ``real_imaginary`` interpolates the two parts,
 ``amplitude_phase`` interpolates the modulus and moves the phase along the
 shorter arc between the two nodes.  On a two-axis grid the frequency axis is
@@ -65,7 +68,11 @@ __all__ = [
 
 #: Relative tolerance of an ``exact`` frequency match (the noise rule).
 EXACT_FREQUENCY_RTOL: Final = 1e-12
-#: Absolute tolerance of an ``exact`` time match, in days.
+#: Absolute tolerance, in days, of every comparison of a run time with a table
+#: time: an ``exact`` match, the first and last ``linear`` node, and the two ends
+#: of a UVCal ``time_range``.  ``1e-9`` day is about 86 microseconds, above the
+#: at most 2.3e-10 day a time loses in the MJD-to-JD-to-MJD round trip (measured
+#: over 2e5 random MJDs in [60676, 60678]; half a float64 ulp at JD 2.46e6).
 EXACT_TIME_ATOL_DAYS: Final = 1e-9
 _JD_MINUS_MJD: Final = 2400000.5
 _CSV_HEADER: Final = [
@@ -310,7 +317,9 @@ def _read_uvcal(
             )
         low = float(ranges[0, 0]) - _JD_MINUS_MJD
         high = float(ranges[0, 1]) - _JD_MINUS_MJD
-        outside = (run_times_mjd < low) | (run_times_mjd > high)
+        outside = (run_times_mjd < low - EXACT_TIME_ATOL_DAYS) | (
+            run_times_mjd > high + EXACT_TIME_ATOL_DAYS
+        )
         if bool(np.any(outside)):
             raise GainTableError(
                 "gain_table_extrapolation",
