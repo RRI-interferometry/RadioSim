@@ -806,9 +806,15 @@ def _radial_panels(
         if not upper > lower:
             continue
         # The breakpoints are canonical values of the working width, so the
-        # saturation radii are compared after the same rounding: a float64
-        # ratio that is not representable in binary32 would never equal its
-        # float32 breakpoint, and the sqrt panel would silently be lost.
+        # saturation radii are rounded to that width before the exact
+        # comparison: a float64 ratio that is not representable in binary32
+        # would never equal its float32 breakpoint, and the sqrt panel would
+        # silently be lost.  This is a rounding of the ratio, not a float64
+        # comparison: the anchor then sits on the float32 breakpoint, at most
+        # half a float32 ulp of ``a_j`` from the true saturation radius, which
+        # is inside the working precision.  Comparing in float64 instead would
+        # need float64 panel boundaries, and the float32 panel would no longer
+        # begin at its anchor.
         anchor = lower if lower in saturation else None
         panels.append(_RadialPanel(lower, upper, anchor))
     if not panels:

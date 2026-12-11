@@ -17,7 +17,11 @@ Added
   ``scipy.integrate.quad`` (three formulas, both patterns, prime focus and
   Cassegrain, D/lambda 7 to 1000) the largest error fell from 5.7e-5 to
   2.2e-16, and far-sidelobe values at D/lambda >= 233 no longer have the
-  wrong sign. Whole-sky cost grows with D/lambda (0.6 s against 4 ms per 1000
+  wrong sign. The old error grows with dish size and is largest at the far
+  sidelobes: an independent check over D/lambda 3 to 600, with directions out
+  to ``u = D/lambda``, measured it from 1.0e-5 at D/lambda 3 and 3.5e-5 at 100
+  to 9.1e-3 at D/lambda 600 (``u = 508``); the new rule stays within 4.4e-16
+  there. Whole-sky cost grows with D/lambda (0.6 s against 4 ms per 1000
   directions at D/lambda 1000, measured under heavy load); inside three
   half-power widths it is unchanged. The resolved model loses ``n_radial``.
   Every scalar analytic beam forms ``sin(theta)`` as ``cos(alt)`` instead of
@@ -33,9 +37,14 @@ Added
   singularity (relative error at ``x = 1/2 + 2e-12`` from 2.1e-5 to a few
   ulp). ``compute_hpbw_numerical`` measures half power against the pattern's
   own peak and raises ``ValueError`` when there is no crossing or the peak is
-  off boresight (it returned ``2 * search_range_rad``). The float32 aperture
-  support-leg saturation anchor is kept (the float32 panel set had lost it;
-  no accuracy change was measurable above float32 rounding). The
+  off boresight (it returned ``2 * search_range_rad``). At float32 the
+  aperture support-leg saturation anchor is no longer lost: the float64 leg
+  ratio is rounded to the working width before it is compared with the
+  float32 panel breakpoints (the comparison is not done in float64), so the
+  square-root panel is kept; no accuracy change was measurable above float32
+  rounding. The commit that made this change is titled "keep the support-leg
+  saturation anchor at float32", which should read: stop losing it at
+  float32. The
   offset-reflector squint formula is now cited from Duan and Rahmat-Samii
   (1991) as printed by Uson and Cotton (2008, Eq. 1), with the (E)VLA check
   50.87 arcsec at 1.4 GHz; the bisector qualifier of its accuracy is stated.
