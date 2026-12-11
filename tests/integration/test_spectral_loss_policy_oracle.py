@@ -17,7 +17,9 @@ whatever its position.
   both give the file's own per-channel fluxes.
 
 A one-channel ``full`` file takes the same lossy branch today; queue row 78
-(cmp-code-31) is to make it lossless, so this test uses ``subband``.
+(cmp-code-31) is to make it lossless, so this test uses ``subband``.  Whoever
+verifies row 78 must rerun the two one-channel tests here: if row 78 makes
+every one-channel file lossless, both fail and need another lossy case.
 """
 
 from __future__ import annotations
