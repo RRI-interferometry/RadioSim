@@ -20,7 +20,7 @@ from ..operations.operations import (
 from ..support.precision import resolve_combine_precision
 from .disjointness import resolve_brightness_conversion
 from .engine import (
-    _combine_as_healpix_merge,
+    _combine_as_healpix_merge,  # pyright: ignore[reportPrivateUsage]
     _combine_models,
     resolve_target_representation,
 )

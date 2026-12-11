@@ -32,7 +32,6 @@ from __future__ import annotations
 import warnings
 from typing import TYPE_CHECKING, Literal
 
-import healpy as hp
 import numpy as np
 
 from ..containers import (
@@ -44,6 +43,7 @@ from ..containers import (
 from ..containers.constants import SYNCHROTRON_SPECTRAL_INDEX, BrightnessConversion
 from ..containers.model import SkyFormat
 from ..support.healpix_geometry import scale_flux_power_law
+from ..support.healpy import lazy_healpy as hp
 
 if TYPE_CHECKING:
     from ..containers.model import SkyModel
@@ -90,7 +90,7 @@ def model_layers(sky: SkyModel) -> tuple[LayerKind, ...]:
 
 def _ring_parents(ring_inds: np.ndarray, nside: int, nside_out: int) -> np.ndarray:
     """NEST indices at ``nside_out`` of the parents of RING pixels at ``nside``."""
-    nest = hp.ring2nest(nside, ring_inds)
+    nest = np.asarray(hp.ring2nest(nside, ring_inds), dtype=np.int64)
     factor = (nside // nside_out) ** 2
     return np.unique(nest // factor)
 
