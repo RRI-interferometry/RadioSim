@@ -103,11 +103,18 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: the noiseless run moves the second.  The noise uses NumPy's float64 ``log``,
 #: ``sqrt``, ``cos`` and ``sin``, so a platform whose libm rounds one of them
 #: differently can move the first digest without any RadioSim change.
+#: Both were re-measured on 2026-12-11 (queue row 62, item b): the analytic
+#: beam now takes ``sin(theta)`` from ``cos(alt)`` instead of
+#: ``sin(fl(pi/2) - alt)``, which moves the noiseless cube by at most 6.7e-15
+#: of its peak and leaves the sigma bit-identical; they were ``92ee5d26...``
+#: and ``588de9cd...`` before, on the parent ``b55f779``.  The values are the
+#: osx-arm64 Python 3.11 ones; Python 3.12 gives ``d8c64f03...`` and
+#: ``25819a1c...`` (``d610255a...`` and ``d2af6e68...`` before).
 NOISY_HYBRID_SCIENTIFIC_SHA256 = (
-    "92ee5d26033e215c4a4283c6771fe3c9d282fcd687fa81860652bbc9af7bdea1"
+    "b1cfea930a43fa20b009bd313fb0c3a1c0796a1491e1d50c81ab1d834d53955b"
 )
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
-    "588de9cdd76af58913a425632a05f7eae3c1c8874542941be8368ee26ad23376"
+    "7ea97930f35dff8880dde18ca3d7bcba912149030fbcdc8931604c4c64f8a92d"
 )
 
 

@@ -48,8 +48,8 @@ Added
   offset-reflector squint formula is now cited from Duan and Rahmat-Samii
   (1991) as printed by Uson and Cotton (2008, Eq. 1), with the (E)VLA check
   50.87 arcsec at 1.4 GHz; the bisector qualifier of its accuracy is stated.
-  Analytic-beam cubes moved by at most 5.2e-15 of their peak on the pinned
-  workloads; a ``short_dipole`` document kept its cube, ``scientific_sha256``
+  Analytic-beam cubes moved by at most 6.7e-15 of their peak on the pinned
+  workloads (``rime`` and ``mmode``); a ``short_dipole`` document kept its cube, ``scientific_sha256``
   and ``provenance_sha256``, and the pinned full-efield BeamFITS workloads
   kept their cube digests.
 - **Offset-reflector cross-polarization (D18, L3).** A ``circular_aperture``
