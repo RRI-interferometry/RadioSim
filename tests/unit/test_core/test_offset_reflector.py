@@ -238,6 +238,12 @@ def test_a_document_without_the_block_has_the_scalar_definition(
 
     plain = CircularApertureBeamModelConfig.model_validate(_uniform_model(None))
     assert "offset_reflector" not in plain.model_dump()
+    # Nor does the resolved-config echo that enters provenance_sha256 carry it.
+    echo = _resolve(tmp_path / "echo", _analytic_beams()).runtime.to_json_safe()
+    assert "offset_reflector" not in str(echo)
+    assert "offset_reflector" in str(
+        _resolve(tmp_path / "echo2", _offset_beams()).runtime.to_json_safe()
+    )
     with_block, *_ = _beam_system(tmp_path / "a", _offset_beams())
     without, *_ = _beam_system(tmp_path / "b", _analytic_beams())
     assert with_block.response_key(ANT0) != without.response_key(ANT0)

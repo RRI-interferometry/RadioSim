@@ -492,6 +492,10 @@ class ResolvedCircularApertureBeamModel(_ResolvedValue):
     taper: ResolvedDirectTaper
     offset_reflector: ResolvedOffsetReflector | None = None
 
+    #: An absent block stays out of the resolved-config echo, so a document
+    #: without it keeps its provenance digest.
+    _JSON_OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = ("offset_reflector",)
+
     def __post_init__(self) -> None:
         _require_literal(self.kind, "circular_aperture", "kind")
         _require_exact(self.taper, _DIRECT_TAPER_TYPES, "taper")
