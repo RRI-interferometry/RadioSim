@@ -894,10 +894,12 @@ def _read_ms_metadata(
             reference = cast(dict[str, object], measure_info).get("Ref")
         if phase_directions.size == 2 and reference in {"ICRS", "J2000"}:
             longitude, latitude = phase_directions.reshape(-1)
+            # casacore's ``J2000`` is the FK5 J2000.0 frame (pyuvdata writes it
+            # for ``fk5`` at epoch 2000); ``ICRS`` is ICRS.
             phase_catalog: dict[int, dict[str, object]] = {
                 0: {
                     "cat_type": "sidereal",
-                    "cat_frame": "icrs",
+                    "cat_frame": "icrs" if reference == "ICRS" else "fk5",
                     "cat_lon": float(longitude),
                     "cat_lat": float(latitude),
                 }
