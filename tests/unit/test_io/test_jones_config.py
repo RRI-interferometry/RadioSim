@@ -425,6 +425,8 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
     """
     dimensionless = {
         "evaluated_at",
+        "faraday_from_tec",
+        "drift",
         "amplitude_error",
         "depth",
         "elevation_curve",

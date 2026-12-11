@@ -781,6 +781,21 @@ _PARITY_IONOSPHERE_TURBULENT: dict[str, Any] = {
     }
 }
 
+#: A rotation measure derived from the column and the IGRF: one angle per
+#: antenna and direction, computed on the host.
+_PARITY_IONOSPHERE_DERIVED_FARADAY: dict[str, Any] = {
+    "Z": {
+        "tec": {"kind": "constant", "vertical_tec_tecu": 60.0},
+        "minimum_elevation_deg": 0.0,
+        "faraday_from_tec": {
+            "field_model": "igrf14",
+            "field_epoch": {"kind": "observation_time"},
+            "pierce_point_coordinates": "geodetic",
+            "field_height": {"kind": "screen_height"},
+        },
+    }
+}
+
 #: The two baseline-dependent terms.  ``M`` carries a full 2x2 -- every
 #: entry different, and the cross-hand entries not zero -- so a parity failure
 #: in the Hadamard multiply cannot hide in a diagonal; ``Q`` has no parameter to
@@ -825,6 +840,7 @@ _PARITY_7G_CASES = [
     ("Z", _PARITY_IONOSPHERE),
     ("Z-gradient", _PARITY_IONOSPHERE_GRADIENT),
     ("Z-turbulent", _PARITY_IONOSPHERE_TURBULENT),
+    ("Z-faraday-from-tec", _PARITY_IONOSPHERE_DERIVED_FARADAY),
     ("T+Z", {**_PARITY_TROPOSPHERE, **_PARITY_IONOSPHERE}),
 ]
 

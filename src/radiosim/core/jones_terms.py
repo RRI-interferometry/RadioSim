@@ -83,13 +83,22 @@ from radiosim.core.jones.baseline_errors import (
 from radiosim.core.jones.crosshand import CrosshandJones
 from radiosim.core.jones.delay import CableReflectionJones, DelayJones
 from radiosim.core.jones.gain import GainJones, ResolvedGainTimeModel
+from radiosim.core.jones.geomagnetic import (
+    ResolvedGeomagneticFaraday,
+    decimal_year,
+    igrf14,
+)
 from radiosim.core.jones.ionex import (
     IonexFormatError,
     ResolvedIonexTecModel,
     geocentric_antenna_coordinates,
     read_ionex,
 )
-from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
+from radiosim.core.jones.ionosphere import (
+    EARTH_RADIUS_M,
+    IonosphereJones,
+    ResolvedTecModel,
+)
 from radiosim.core.jones.ionosphere_screens import (
     ResolvedFrozenFlow,
     ResolvedTurbulentTecModel,
@@ -1223,6 +1232,65 @@ def _resolve_ionex_tec_model(
     )
 
 
+def _resolve_geomagnetic_faraday(
+    config: Any,
+    *,
+    tec_model: ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel,
+    shell_height_m: float,
+    instrument: ResolvedInstrument,
+    run_times_mjd: np.ndarray,
+) -> ResolvedGeomagneticFaraday | None:
+    """Return the resolved ``jones.Z.faraday_from_tec`` block, or ``None``.
+
+    Refuses a run or a fixed epoch outside the field model's years.
+    """
+    if config is None:
+        return None
+    coefficients = igrf14()
+    fixed = (
+        float(config.field_epoch.decimal_year)
+        if config.field_epoch.kind == "fixed"
+        else None
+    )
+    years = (
+        [fixed]
+        if fixed is not None
+        else [decimal_year(float(np.min(run_times_mjd)))]
+        + [decimal_year(float(np.max(run_times_mjd)))]
+    )
+    location = instrument.location
+    try:
+        for year in years:
+            _ = coefficients.at(year)
+    except ValueError as exc:
+        raise InvalidJonesConfigError(
+            f"jones.Z.faraday_from_tec.field_epoch: {exc}"
+        ) from exc
+    return ResolvedGeomagneticFaraday(
+        coefficients=coefficients,
+        field_model=str(config.field_model),
+        fixed_decimal_year=fixed,
+        pierce_coordinates=config.pierce_point_coordinates,
+        field_height_m=(
+            1000.0 * float(config.field_height.height_km)
+            if config.field_height.kind == "explicit"
+            else shell_height_m
+        ),
+        base_radius_m=(
+            tec_model.ionex.base_radius_m
+            if isinstance(tec_model, ResolvedIonexTecModel)
+            else EARTH_RADIUS_M
+        ),
+        slant_tec=config.slant_tec or "screen_slant_mapping",
+        latitude_deg=float(location.latitude_deg),
+        longitude_deg=float(location.longitude_deg),
+        height_m=float(location.height_m),
+        antenna_positions_enu_m=[
+            antenna.position_enu_m for antenna in instrument.antennas
+        ],
+    )
+
+
 def _resolve_ionosphere_term(
     config: IonosphereTermConfig,
     *,
@@ -1252,6 +1320,7 @@ def _resolve_ionosphere_term(
                 getattr(tec_config, "gradient_north_tecu_per_km", 0.0)
             ),
             evaluated_at=getattr(tec_config, "evaluated_at", None),
+            drift=_resolve_screen_drift(getattr(tec_config, "drift", None)),
         )
     default_rotation_measure = (
         0.0 if config.faraday is None else float(config.faraday.rotation_measure_rad_m2)
@@ -1273,6 +1342,13 @@ def _resolve_ionosphere_term(
         shell_height_m=shell_height_m,
         rotation_measures_rad_m2=rotation_measures,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        geomagnetic_faraday=_resolve_geomagnetic_faraday(
+            config.faraday_from_tec,
+            tec_model=tec_model,
+            shell_height_m=shell_height_m,
+            instrument=instrument,
+            run_times_mjd=run_times_mjd,
+        ),
     )
 
 

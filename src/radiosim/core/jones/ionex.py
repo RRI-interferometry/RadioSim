@@ -409,19 +409,14 @@ WGS84_SEMI_MAJOR_AXIS_M: Final[float] = 6_378_137.0
 WGS84_FLATTENING: Final[float] = 1.0 / 298.257223563
 
 
-def geocentric_antenna_coordinates(
-    *,
-    latitude_deg: float,
-    longitude_deg: float,
-    height_m: float,
-    positions_enu_m: Any,
+def site_ecef_frame(
+    *, latitude_deg: float, longitude_deg: float, height_m: float
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Return each antenna's geocentric latitude and longitude, in radians.
+    """Return a WGS84 site's ECEF position and its East, North, Up axes (rows).
 
-    The site's WGS84 geodetic position goes to ECEF by the closed form
+    The geodetic position goes to ECEF by the closed form
     ``((N + h) cos phi cos l, (N + h) cos phi sin l, (N (1 - e^2) + h) sin phi)``
-    with ``N = a / sqrt(1 - e^2 sin^2 phi)``; each antenna adds its ENU offset
-    rotated into ECEF.  The IONEX standard tabulates geocentric latitude.
+    with ``N = a / sqrt(1 - e^2 sin^2 phi)``.
     """
     phi = math.radians(float(latitude_deg))
     lam = math.radians(float(longitude_deg))
@@ -436,12 +431,39 @@ def geocentric_antenna_coordinates(
         ],
         dtype=np.float64,
     )
-    east = np.array([-math.sin(lam), math.cos(lam), 0.0])
-    north = np.array(
-        [-math.sin(phi) * math.cos(lam), -math.sin(phi) * math.sin(lam), math.cos(phi)]
+    axes = np.array(
+        [
+            [-math.sin(lam), math.cos(lam), 0.0],
+            [
+                -math.sin(phi) * math.cos(lam),
+                -math.sin(phi) * math.sin(lam),
+                math.cos(phi),
+            ],
+            [
+                math.cos(phi) * math.cos(lam),
+                math.cos(phi) * math.sin(lam),
+                math.sin(phi),
+            ],
+        ],
+        dtype=np.float64,
     )
-    up = np.array(
-        [math.cos(phi) * math.cos(lam), math.cos(phi) * math.sin(lam), math.sin(phi)]
+    return origin, axes
+
+
+def geocentric_antenna_coordinates(
+    *,
+    latitude_deg: float,
+    longitude_deg: float,
+    height_m: float,
+    positions_enu_m: Any,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return each antenna's geocentric latitude and longitude, in radians.
+
+    Each antenna adds its ENU offset, rotated into ECEF, to the site's position
+    (:func:`site_ecef_frame`).  The IONEX standard tabulates geocentric latitude.
+    """
+    origin, (east, north, up) = site_ecef_frame(
+        latitude_deg=latitude_deg, longitude_deg=longitude_deg, height_m=height_m
     )
     enu = np.asarray(positions_enu_m, dtype=np.float64).reshape(-1, 3)
     ecef = origin + enu[:, 0:1] * east + enu[:, 1:2] * north + enu[:, 2:3] * up
@@ -700,8 +722,14 @@ class ResolvedIonexTecModel:
         alt_rad: Any,
         az_rad: Any,
         time_mjd: float,
+        *,
+        thin_shell_factor: bool = False,
     ) -> npt.NDArray[np.float64]:
-        """Return the slant column of one antenna row per direction, in TECU."""
+        """Return the slant column of one antenna row per direction, in TECU.
+
+        ``thin_shell_factor`` multiplies the same vertical column by the thin
+        shell's factor whatever the configured ``slant_mapping``.
+        """
         lat, lon, thin_shell = ionex_pierce_point(
             latitude_rad=float(self.antenna_latitudes_rad[row]),
             longitude_rad=float(self.antenna_longitudes_rad[row]),
@@ -718,7 +746,7 @@ class ResolvedIonexTecModel:
             time_interpolation=self.time_interpolation,
             spatial_interpolation=self.spatial_interpolation,
         )
-        if self.mslm_height_m is None or self.mslm_alpha is None:
+        if thin_shell_factor or self.mslm_height_m is None or self.mslm_alpha is None:
             return vertical * thin_shell
         return vertical * modified_single_layer_factor(
             alt_rad,

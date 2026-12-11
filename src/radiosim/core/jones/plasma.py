@@ -23,6 +23,7 @@ from typing import Final
 __all__ = [
     "ELECTRON_MASS_KG",
     "ELEMENTARY_CHARGE_C",
+    "FARADAY_CONSTANT_RAD_PER_T",
     "PLASMA_REFRACTION_CONSTANT_M3_PER_S2",
     "SPEED_OF_LIGHT_M_PER_S",
     "TECU_PER_M2",
@@ -71,4 +72,15 @@ PLASMA_REFRACTION_CONSTANT_M3_PER_S2: Final[float] = ELEMENTARY_CHARGE_C**2 / (
 #: multiplies is positive.
 TEC_PHASE_CONSTANT_HZ_PER_TECU: Final[float] = (
     PLASMA_REFRACTION_CONSTANT_M3_PER_S2 * TECU_PER_M2 / SPEED_OF_LIGHT_M_PER_S
+)
+
+#: ``K_F`` of ``RM = K_F Int n_e B_par dl``: ``e^3 / (8 pi^2 eps_0 m_e^2 c^3) =
+#: 2.6312e-13`` rad m^-2 per (m^-3 T m), so ``K_F`` times a column in m^-2 is in
+#: rad m^-2 per tesla.
+FARADAY_CONSTANT_RAD_PER_T: Final[float] = ELEMENTARY_CHARGE_C**3 / (
+    8.0
+    * math.pi**2
+    * VACUUM_PERMITTIVITY_F_PER_M
+    * ELECTRON_MASS_KG**2
+    * SPEED_OF_LIGHT_M_PER_S**3
 )

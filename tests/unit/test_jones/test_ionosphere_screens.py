@@ -257,7 +257,7 @@ def test_a_drifting_screen_needs_a_time() -> None:
 
 
 def test_a_translated_linear_gradient_leaves_every_correlation_unchanged() -> None:
-    """Why the gradient takes no drift: the translation cancels in ``Z_p Z_q^*``.
+    """Why a gradient's drift needs a derived rotation: it cancels in ``Z_p Z_q^*``.
 
     Translating ``V_0 + g . x`` by ``v dt`` gives ``(V_0 - g . v dt) + g . x``,
     which changes each ``Z`` but not the product of one antenna's ``Z`` with the
@@ -609,12 +609,9 @@ def test_an_incomplete_or_inert_drift_is_refused(drift, match) -> None:
         TurbulentTecModel.model_validate({**_TURBULENT, "drift": drift})
 
 
-@pytest.mark.parametrize("kind", ["constant", "gradient"])
-def test_a_uniform_or_linear_screen_takes_no_drift(kind: str) -> None:
-    tec = {"kind": kind, "vertical_tec_tecu": 5.0, "drift": _DRIFT}
-    if kind == "gradient":
-        tec["gradient_east_tecu_per_km"] = 0.1
-        tec["evaluated_at"] = "pierce_point_shell"
+def test_a_uniform_screen_takes_no_drift() -> None:
+    """A gradient takes one only with a derived rotation measure, tested there."""
+    tec = {"kind": "constant", "vertical_tec_tecu": 5.0, "drift": _DRIFT}
     with pytest.raises(ValidationError, match="Extra inputs"):
         IonosphereTermConfig.model_validate({"tec": tec, "minimum_elevation_deg": 0.0})
 

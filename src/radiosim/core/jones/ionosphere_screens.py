@@ -18,14 +18,13 @@ Modified Julian Date the solver passes, so a leap second inside the interval
 is counted, and the value at one absolute time does not depend on which other
 times a run holds.
 
-A drift is offered on the turbulent screen and not on the linear gradient:
-translating a linear gradient adds a uniform column, which is common to every
-antenna for a given direction and cancels exactly in every correlation (measured
-on the parent workload: a relative cube change of 1.4e-12, round-off).  That
-reason holds only while the Faraday rotation is configured apart from the
-column: when the rotation measure is derived from the slant TEC (queue row 21),
-the uniform column change rotates the polarization of every antenna alike, which
-polarized visibilities do see, and the refusal must be revisited.
+The ``turbulent`` screen takes a drift always, the linear gradient only with a
+rotation measure derived from the column.  Translating a linear gradient adds a
+uniform column, which is common to every antenna for a given direction and
+cancels exactly in every correlation through the dispersive phase (measured on
+the parent workload: a relative cube change of 1.4e-12, round-off); through a
+derived Faraday rotation it turns the polarization of every antenna alike, which
+polarized visibilities do see.
 
 The turbulent screen
 --------------------

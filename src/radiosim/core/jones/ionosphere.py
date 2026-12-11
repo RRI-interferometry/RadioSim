@@ -16,7 +16,8 @@ The dispersive half is a **scalar** phase -- it multiplies the identity, so it
 commutes and does not touch polarization -- and it scales exactly as
 ``1 / nu``.  The Faraday half is a real rotation and scales exactly as
 ``1 / nu^2`` through ``lambda^2``.  Both are direction-dependent, the first
-through the slant mapping and the second not at all (see below).
+through the slant mapping and the second only when it is derived from the column
+(see below).
 
 The sign of the dispersive phase
 --------------------------------
@@ -94,16 +95,21 @@ degrees elevation, 5 % at 45 and 33 % at 20, and the ground-projected one is
 The slant *factor* is still evaluated once per direction, at the array
 reference's elevation, for every antenna.
 
-Why ``RM_ion`` is configured and not derived
---------------------------------------------
-``RM_ion`` is given directly in rad m^-2, per array or per antenna.  It is
-**not** derived from ``sTEC`` and a geomagnetic field model, because RadioSim
-has no magnetic-field model and does not ingest
-geomagnetic data.  A user who wants a physically derived value
-should compute it with ``RMextract`` (Mevius 2018) and configure the number.
-For the same reason the configured value is used as written rather than scaled
-by the slant factor: it is *the* line-of-sight rotation measure, not a vertical
-one waiting to be mapped, and the composition it takes part in is pinned by tests.
+The two readings of ``RM_ion``
+------------------------------
+``faraday``
+    ``RM_ion`` is given directly in rad m^-2, per array or per antenna, and is
+    used as written: it is *the* line-of-sight rotation measure, one number for
+    every direction and time, not a vertical one waiting to be mapped.  This is
+    where a value computed elsewhere goes, with ``RMextract`` (Mevius 2018) for
+    example.
+``faraday_from_tec``
+    ``RM_ion(s, t) = K_F sTEC(s, t) B_par(s, t)`` per antenna and direction, with
+    ``sTEC`` this term's own slant column, whatever model it comes from, and
+    ``B_par`` the IGRF-14 field at the pierce point along the line of sight,
+    positive toward the observer (:mod:`radiosim.core.jones.geomagnetic`).
+
+A block carries one or the other, never both.
 
 Why ``F`` is the transpose of the receptor rotation ``R``
 ---------------------------------------------------------
@@ -130,8 +136,11 @@ frozen flow from an absolute UTC epoch
 (:mod:`radiosim.core.jones.ionosphere_screens`).  ``ionex`` reads the vertical
 column from IONEX 1.x global maps, with the file's own shell
 (:mod:`radiosim.core.jones.ionex`).  Both read ``time_mjd``; the ``constant``
-and ``gradient`` models do not.  A linear gradient takes no drift: the
-translation adds a uniform column, which cancels in every correlation.
+and ``gradient`` models do not, unless the gradient drifts.  Translating a linear
+gradient adds a uniform column, which cancels in every correlation through the
+dispersive phase but rotates the polarization of every antenna alike when the
+rotation measure is derived from the column; so a gradient takes a ``drift``
+exactly with ``faraday_from_tec``.
 
 References
 ----------
@@ -154,8 +163,15 @@ import numpy as np
 import numpy.typing as npt
 
 from radiosim.core.jones.base import JonesTerm
+from radiosim.core.jones.geomagnetic import (
+    ResolvedGeomagneticFaraday,
+    rotation_measure_rad_m2,
+)
 from radiosim.core.jones.ionex import ResolvedIonexTecModel
-from radiosim.core.jones.ionosphere_screens import ResolvedTurbulentTecModel
+from radiosim.core.jones.ionosphere_screens import (
+    ResolvedFrozenFlow,
+    ResolvedTurbulentTecModel,
+)
 from radiosim.core.jones.plasma import (
     SPEED_OF_LIGHT_M_PER_S,
     TEC_PHASE_CONSTANT_HZ_PER_TECU,
@@ -307,6 +323,9 @@ class ResolvedTecModel:
     evaluated_at
         The offset the gradient multiplies (:data:`GradientPoint`); required with
         a gradient, and ``None`` without one.
+    drift
+        Optional frozen-flow drift of a gradient, in the plane its offsets are
+        measured in.
 
     Notes
     -----
@@ -323,6 +342,7 @@ class ResolvedTecModel:
     gradient_east_tecu_per_km: float = 0.0
     gradient_north_tecu_per_km: float = 0.0
     evaluated_at: GradientPoint | None = None
+    drift: ResolvedFrozenFlow | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -337,6 +357,8 @@ class ResolvedTecModel:
         if self.is_uniform:
             if self.evaluated_at is not None:
                 raise ValueError("ResolvedTecModel evaluated_at needs a gradient")
+            if self.drift is not None:
+                raise ValueError("ResolvedTecModel drift needs a gradient")
         elif self.evaluated_at not in (
             "antenna",
             "pierce_point_ground_projected",
@@ -365,13 +387,23 @@ class ResolvedTecModel:
         self,
         east_m: Any,
         north_m: Any,
+        *,
+        time_mjd: float | None = None,
     ) -> npt.NDArray[np.float64]:
         """Return the vertical column at topocentric offsets, in TECU.
 
         The offsets are those :attr:`evaluated_at` names; the caller forms them.
+        ``time_mjd`` is required with a drift.
         """
-        east_km = np.asarray(east_m, dtype=np.float64) / 1000.0
-        north_km = np.asarray(north_m, dtype=np.float64) / 1000.0
+        east = np.asarray(east_m, dtype=np.float64)
+        north = np.asarray(north_m, dtype=np.float64)
+        if self.drift is not None:
+            if time_mjd is None:
+                raise ValueError("a drifting gradient needs time_mjd")
+            shift_east, shift_north = self.drift.displacement_m(float(time_mjd))
+            east, north = east - shift_east, north - shift_north
+        east_km = east / 1000.0
+        north_km = north / 1000.0
         return (
             self.vertical_tec_tecu
             + self.gradient_east_tecu_per_km * east_km
@@ -401,10 +433,13 @@ class IonosphereJones(JonesTerm):
         The thin shell's height above the surface, in metres.  Positive.
     rotation_measures_rad_m2 : ndarray
         ``(n_antenna_rows,)`` ionospheric rotation measure per antenna, in
-        rad m^-2.  All zero disables the Faraday half.
+        rad m^-2.  All zero disables the configured Faraday rotation.
     minimum_elevation_deg : float
         The elevation below which this run declines to trust the thin-shell
         mapping (R13).  ``0`` accepts every direction the horizon mask passes.
+    geomagnetic_faraday : ResolvedGeomagneticFaraday, optional
+        Derives the rotation measure from the slant column and a field model
+        instead.  Exclusive with nonzero ``rotation_measures_rad_m2``.
 
     Raises
     ------
@@ -421,6 +456,7 @@ class IonosphereJones(JonesTerm):
         shell_height_m: float,
         rotation_measures_rad_m2: npt.NDArray[np.float64],
         minimum_elevation_deg: float,
+        geomagnetic_faraday: ResolvedGeomagneticFaraday | None = None,
     ) -> None:
         if type(tec_model) not in (
             ResolvedTecModel,
@@ -468,6 +504,17 @@ class IonosphereJones(JonesTerm):
         minimum_elevation = float(minimum_elevation_deg)
         if not math.isfinite(minimum_elevation) or not 0.0 <= minimum_elevation < 90.0:
             raise ValueError("IonosphereJones minimum_elevation_deg must be in [0, 90)")
+        if geomagnetic_faraday is not None:
+            if bool(np.any(rotation_measures != 0.0)):
+                raise ValueError(
+                    "IonosphereJones takes configured rotation measures or a "
+                    "geomagnetic field model, not both"
+                )
+            if geomagnetic_faraday.n_antenna_rows != positions.shape[0]:
+                raise ValueError(
+                    "IonosphereJones geomagnetic_faraday must have one antenna row "
+                    "per position row"
+                )
         positions.setflags(write=False)
         rotation_measures.setflags(write=False)
         self._tec_model = tec_model
@@ -475,6 +522,7 @@ class IonosphereJones(JonesTerm):
         self._shell_height_m = height
         self._rotation_measures_rad_m2 = rotation_measures
         self._minimum_elevation_deg = minimum_elevation
+        self._geomagnetic_faraday = geomagnetic_faraday
         # One cached slant column per antenna row and solver thread, keyed by
         # the direction batch object itself (held, so its identity cannot be
         # reused) and the time: the solver builds one batch per time step and
@@ -512,6 +560,11 @@ class IonosphereJones(JonesTerm):
         return self._rotation_measures_rad_m2
 
     @property
+    def geomagnetic_faraday(self) -> ResolvedGeomagneticFaraday | None:
+        """The field model the rotation measure is derived from, if any."""
+        return self._geomagnetic_faraday
+
+    @property
     def minimum_elevation_deg(self) -> float:
         """The elevation floor below which R13 refuses to evaluate."""
         return self._minimum_elevation_deg
@@ -538,6 +591,8 @@ class IonosphereJones(JonesTerm):
 
     @property
     def _has_faraday(self) -> bool:
+        if self._geomagnetic_faraday is not None:
+            return not self._tec_model.is_zero
         return bool(np.any(self._rotation_measures_rad_m2 != 0.0))
 
     def is_diagonal(self) -> bool:
@@ -650,7 +705,9 @@ class IonosphereJones(JonesTerm):
             )
         elif isinstance(model, ResolvedTecModel) and model.evaluated_at == "antenna":
             over_antenna = model.vertical_tec_tecu_at(
-                self._positions_enu_m[row, 0], self._positions_enu_m[row, 1]
+                self._positions_enu_m[row, 0],
+                self._positions_enu_m[row, 1],
+                time_mjd=time_key,
             )
             vertical = np.full(altitude.shape, float(over_antenna), dtype=np.float64)
         else:
@@ -668,7 +725,7 @@ class IonosphereJones(JonesTerm):
             else:
                 if model.evaluated_at == "pierce_point_shell":
                     east, north = shell_scale * east, shell_scale * north
-                vertical = model.vertical_tec_tecu_at(east, north)
+                vertical = model.vertical_tec_tecu_at(east, north, time_mjd=time_key)
         slant: npt.NDArray[np.float64] = vertical * slant_factor(
             altitude, shell_height_m=self._shell_height_m
         )
@@ -702,11 +759,79 @@ class IonosphereJones(JonesTerm):
         )
 
     def faraday_angle_rad(self, antenna_idx: int, frequency_hz: float) -> float:
-        """Return this antenna's ``RM lambda^2`` rotation angle, in radians."""
+        """Return this antenna's configured ``RM lambda^2`` angle, in radians.
+
+        One number, so only for a configured rotation measure; a derived one
+        differs by direction and time (:meth:`rotation_measure_rad_m2`).
+        """
         row = self._require_row(antenna_idx)
+        if self._geomagnetic_faraday is not None:
+            raise ValueError(
+                "this Z derives its rotation measure from the slant TEC; it has no "
+                "single angle per antenna, use rotation_measure_rad_m2"
+            )
         return faraday_angle_rad(
             float(self._rotation_measures_rad_m2[row]), frequency_hz
         )
+
+    def rotation_measure_rad_m2(
+        self,
+        antenna_idx: int,
+        directions: DirectionBatch,
+        *,
+        time_mjd: float | None = None,
+    ) -> npt.NDArray[np.float64]:
+        """Return this antenna's ionospheric rotation measure per direction.
+
+        The configured number in every direction, or ``K_F sTEC B_par``.  The
+        derived value needs ``time_mjd`` (UTC Modified Julian Date).
+        """
+        row = self._require_row(antenna_idx)
+        geomagnetic = self._geomagnetic_faraday
+        if geomagnetic is None:
+            return np.full(
+                np.shape(directions.alt_rad),
+                float(self._rotation_measures_rad_m2[row]),
+                dtype=np.float64,
+            )
+        if time_mjd is None:
+            raise ValueError("a rotation measure derived from the TEC needs time_mjd")
+        time_key = float(time_mjd)
+        # Cached like the slant column, and for the same reason: the solver asks
+        # once per channel for a value that does not depend on frequency.
+        cache = cast(
+            "dict[int, tuple[object, float, npt.NDArray[np.float64]]] | None",
+            getattr(self._slant_cache, "rotation_measures", None),
+        )
+        if cache is None:
+            cache = {}
+            self._slant_cache.rotation_measures = cache
+        cached = cache.get(row)
+        if cached is not None and cached[0] is directions and cached[1] == time_key:
+            return cached[2]
+        model = self._tec_model
+        if (
+            isinstance(model, ResolvedIonexTecModel)
+            and geomagnetic.slant_tec == "thin_shell"
+        ):
+            slant = model.slant_tec_tecu(
+                row,
+                directions.alt_rad,
+                directions.az_rad,
+                time_key,
+                thin_shell_factor=True,
+            )
+        else:
+            slant = self.slant_tec_tecu(row, directions, time_mjd=time_key)
+        measure = rotation_measure_rad_m2(
+            slant,
+            geomagnetic.field_toward_observer_nt(
+                row, directions.alt_rad, directions.az_rad, time_key
+            ),
+        )
+        _ = measure.setflags(write=False)
+        cache[row] = (directions, time_key, measure)
+        return measure
 
     def _require_row(self, antenna_idx: int) -> int:
         row = int(antenna_idx)
@@ -736,8 +861,8 @@ class IonosphereJones(JonesTerm):
         altitudes rather than through ``time_mjd``: the batch is what the solver
         resolved at this step, and re-deriving the geometry from the clock would
         be a second, silently divergent copy of it.  ``time_mjd`` is read only
-        by a screen that itself changes with time (frozen-flow drift), and only
-        as an absolute UTC time.
+        by a screen that itself changes with time (frozen-flow drift, IONEX maps)
+        and by the geomagnetic field model, and only as an absolute UTC time.
 
         All trigonometry runs on the host over the batch's ``float64`` arrays; no
         array value is branched on and no device value is read back.
@@ -747,9 +872,18 @@ class IonosphereJones(JonesTerm):
             antenna_idx, directions, frequency_hz, time_mjd=time_mjd
         )
         phasor = np.exp(1j * phase)
-        angle = self.faraday_angle_rad(antenna_idx, frequency_hz)
-        cosine = math.cos(angle)
-        sine = math.sin(angle)
+        cosine: float | npt.NDArray[np.float64]
+        sine: float | npt.NDArray[np.float64]
+        if self._geomagnetic_faraday is None:
+            angle = self.faraday_angle_rad(antenna_idx, frequency_hz)
+            cosine = math.cos(angle)
+            sine = math.sin(angle)
+        else:
+            angles = self.rotation_measure_rad_m2(
+                antenna_idx, directions, time_mjd=time_mjd
+            ) * faraday_angle_rad(1.0, frequency_hz)
+            cosine = np.cos(angles)
+            sine = np.sin(angles)
         block = np.empty((phase.size, 2, 2), dtype=np.complex128)
         block[:, 0, 0] = phasor * cosine
         block[:, 0, 1] = -phasor * sine
@@ -770,6 +904,8 @@ class IonosphereJones(JonesTerm):
             config["gradient_north_tecu_per_km"] = model.gradient_north_tecu_per_km
             if model.evaluated_at is not None:
                 config["gradient_evaluated_at"] = model.evaluated_at
+            if model.drift is not None:
+                config["gradient_drift"] = model.drift.as_config()
         else:
             config["vertical_tec_tecu"] = model.vertical_tec_tecu
             config["tec_screen"] = model.as_config()
@@ -777,5 +913,7 @@ class IonosphereJones(JonesTerm):
         config["rotation_measures_rad_m2"] = [
             float(value) for value in self._rotation_measures_rad_m2
         ]
+        if self._geomagnetic_faraday is not None:
+            config["faraday_from_tec"] = self._geomagnetic_faraday.as_config()
         config["minimum_elevation_deg"] = self._minimum_elevation_deg
         return config

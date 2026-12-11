@@ -120,6 +120,7 @@ __all__ = [
     "IXRFeedLeakage",
     "IXRLeakageModel",
     "IonexTecModel",
+    "FaradayFromTecConfig",
     "IonosphereTermConfig",
     "IonosphericFaradayConfig",
     "IonosphericFaradayOverrideConfig",
@@ -1115,18 +1116,13 @@ class GradientTecModel(StrictFrozenModel):
 
     Notes
     -----
-    A gradient takes no frozen-flow ``drift``.  Translating a linear gradient
-    by ``v dt`` adds the uniform column ``-g . v dt``, and a uniform column
-    is common to every antenna for a given direction, so it cancels exactly
-    in every correlation: a drifting gradient is a different matrix but the
-    same visibilities.  A configured effect that cannot change the run is
-    refused, so the drift belongs to the screens on which it is visible.
-
-    This holds only while the Faraday rotation is configured independently of
-    the column.  Once the rotation measure is derived from the slant TEC (queue
-    row 21), a translated gradient changes the rotation every antenna shares,
-    a common rotation does change polarized visibilities (``F C F^H`` rotates
-    ``Q`` and ``U``), and this refusal must be revisited.
+    ``drift`` is accepted only with ``jones.Z.faraday_from_tec``.  Translating a
+    linear gradient by ``v dt`` adds the uniform column ``-g . v dt``, which is
+    common to every antenna for a given direction: through the dispersive phase
+    it cancels in every correlation, and a configured effect that cannot change
+    the run is refused.  Through a rotation measure derived from the column it
+    turns the polarization of every antenna alike, and ``F C F^H`` rotates ``Q``
+    and ``U``.
     """
 
     kind: Literal["gradient"]
@@ -1136,6 +1132,11 @@ class GradientTecModel(StrictFrozenModel):
     evaluated_at: Literal[
         "antenna", "pierce_point_ground_projected", "pierce_point_shell"
     ]
+    drift: FrozenFlowDriftConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_drift(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("drift",))
 
     @model_validator(mode="before")
     @classmethod
@@ -1373,10 +1374,10 @@ class IonosphericFaradayConfig(StrictFrozenModel):
     ----------
     rotation_measure_rad_m2
         The array-wide ionospheric rotation measure ``RM_ion``, in rad m^-2.
-        Configured directly and **not** derived from the electron column and a
-        geomagnetic field model: RadioSim has no magnetic-field model and
-        does not ingest the data for one.  ``RMextract`` is
-        the tool that produces the number to write here.
+        Used as written, in every direction and at every time: the total along
+        the line of sight, computed with ``RMextract`` for example.  To derive it
+        from the electron column and the geomagnetic field, write
+        ``faraday_from_tec`` instead of ``faraday``.
     per_antenna
         Ordered per-antenna overrides, keyed by antenna number alone.
 
@@ -1389,6 +1390,109 @@ class IonosphericFaradayConfig(StrictFrozenModel):
 
     rotation_measure_rad_m2: _StrictFiniteFloat = 0.0
     per_antenna: tuple[IonosphericFaradayOverrideConfig, ...] = ()
+
+
+class ObservationTimeFieldEpoch(StrictFrozenModel):
+    """The field at each sample's own UTC date, secular variation included."""
+
+    kind: Literal["observation_time"]
+
+
+class FixedFieldEpoch(StrictFrozenModel):
+    """The field frozen at one decimal year, for every sample.
+
+    What a run that keeps a model's published epoch uses, 2025.0 for example.
+    """
+
+    kind: Literal["fixed"]
+    decimal_year: _StrictFiniteFloat
+
+
+FieldEpochConfig = Annotated[
+    ObservationTimeFieldEpoch | FixedFieldEpoch,
+    Field(discriminator="kind"),
+]
+
+
+class ScreenFieldHeight(StrictFrozenModel):
+    """The field is read at the height of the screen's own thin shell."""
+
+    kind: Literal["screen_height"]
+
+
+class ExplicitFieldHeight(StrictFrozenModel):
+    """The field is read where the line of sight reaches ``height_km``.
+
+    The column still comes from the screen's shell: only the point at which
+    ``B`` is evaluated moves along the ray.
+    """
+
+    kind: Literal["explicit"]
+    height_km: _StrictPositiveFloat
+
+
+FieldHeightConfig = Annotated[
+    ScreenFieldHeight | ExplicitFieldHeight,
+    Field(discriminator="kind"),
+]
+
+
+class FaradayFromTecConfig(StrictFrozenModel):
+    """Ionospheric Faraday rotation derived from the slant TEC and the IGRF.
+
+    ``RM = K_F sTEC B_par`` with ``K_F = 2.6312e-13`` rad m^-2 per (m^-2 T) and
+    ``B_par`` the field along the line of sight at the pierce point, positive
+    toward the observer.  A positive ``RM`` raises the IAU position angle by
+    ``RM lambda^2``.  See :mod:`radiosim.core.jones.geomagnetic`.
+
+    Parameters
+    ----------
+    field_model
+        ``igrf14``: the 14th generation International Geomagnetic Reference
+        Field, 1900.0 to 2030.0.
+    field_epoch
+        ``{kind: observation_time}`` reads the field at each sample's date, with
+        the secular variation; ``{kind: fixed, decimal_year: ...}`` freezes it.
+    pierce_point_coordinates
+        ``geocentric``: the pierce point on the thin shell's own spherical Earth,
+        the site at its geocentric latitude.  ``geodetic``: the point where the
+        true ray from the WGS84 site reaches the height above the ellipsoid.
+    field_height
+        ``{kind: screen_height}`` or ``{kind: explicit, height_km: ...}``.
+    slant_tec
+        Which slant factor ``sTEC`` carries in ``RM``: ``screen_slant_mapping``
+        (the same column as the dispersive phase) or ``thin_shell``.  Required
+        with an ``ionex`` ``modified_single_layer`` mapping, the one screen on
+        which the two differ, and refused elsewhere.
+    """
+
+    field_model: Literal["igrf14"]
+    field_epoch: FieldEpochConfig
+    pierce_point_coordinates: Literal["geocentric", "geodetic"]
+    field_height: FieldHeightConfig
+    slant_tec: Literal["screen_slant_mapping", "thin_shell"] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_choices(cls, data: object) -> object:
+        for name, choices in (
+            ("field_model", "igrf14"),
+            (
+                "field_epoch",
+                "{kind: observation_time} or {kind: fixed, decimal_year: ...}",
+            ),
+            ("pierce_point_coordinates", "'geocentric' or 'geodetic'"),
+            (
+                "field_height",
+                "{kind: screen_height} or {kind: explicit, height_km: ...}",
+            ),
+        ):
+            data = _require_choice(data, name, choices)
+        return data
+
+    @model_serializer(mode="wrap")
+    def omit_absent_slant(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("slant_tec",))
 
 
 class IonosphereTermConfig(StrictFrozenModel):
@@ -1414,8 +1518,12 @@ class IonosphereTermConfig(StrictFrozenModel):
         3.14 for a 350 km shell -- so what fails at low elevation is the
         thin-shell approximation rather than the arithmetic.
     faraday
-        The optional Faraday sub-block.  Absent means dispersive phase only, in
-        which case ``Z`` is a scalar phase and commutes with everything.
+        A configured rotation measure, used as written.  Optional; with neither
+        Faraday block ``Z`` is a scalar phase and commutes with everything.
+    faraday_from_tec
+        A rotation measure derived from this block's own slant column and the
+        geomagnetic field.  Optional, and exclusive with ``faraday``; an absent
+        block is left out of the dump.
     """
 
     tec: TecModelConfig
@@ -1424,6 +1532,50 @@ class IonosphereTermConfig(StrictFrozenModel):
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
     faraday: IonosphericFaradayConfig | None = None
+    faraday_from_tec: FaradayFromTecConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_derivation(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("faraday_from_tec",))
+
+    @model_validator(mode="after")
+    def require_one_reading_of_the_rotation(self) -> Self:
+        derived = self.faraday_from_tec
+        if derived is not None and self.faraday is not None:
+            raise ValueError(
+                "faraday and faraday_from_tec are two readings of one rotation "
+                "measure; write the configured value or derive it, not both"
+            )
+        tec = self.tec
+        if (
+            isinstance(tec, GradientTecModel)
+            and tec.drift is not None
+            and derived is None
+        ):
+            raise ValueError(
+                "a gradient's drift adds a uniform column, which changes no "
+                "visibility through the dispersive phase; it is accepted only with "
+                "faraday_from_tec, where it rotates the polarization"
+            )
+        if derived is None:
+            return self
+        differs = (
+            isinstance(tec, IonexTecModel)
+            and tec.slant_mapping.kind == "modified_single_layer"
+        )
+        if differs and derived.slant_tec is None:
+            raise ValueError(
+                "faraday_from_tec.slant_tec is required with slant_mapping "
+                "modified_single_layer; set it to 'screen_slant_mapping' or "
+                "'thin_shell'"
+            )
+        if not differs and derived.slant_tec is not None:
+            raise ValueError(
+                "faraday_from_tec.slant_tec is read only with an ionex "
+                "modified_single_layer slant_mapping; every other screen has the "
+                "thin shell's slant factor, so delete it"
+            )
+        return self
 
     @model_validator(mode="after")
     def refuse_a_second_shell_for_ionex(self) -> Self:
