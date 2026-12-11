@@ -52,7 +52,10 @@ Two explicit convention mappings, each derived rather than fitted
    Hermitian conjugate of the other sum -- ``V_radiosim(1, 2)`` equals
    ``V_pyuvsim(1, 2)`` conjugate-transposed --
    which in correlation order is ``[XX, XY, YX, YY] -> conj([XX, YX, XY, YY])``.
-   The comparison array is coplanar for that reason.
+   The layout-file arrays are coplanar for that reason.  An array read from
+   UVFITS is not exactly coplanar (the ECEF round trip leaves about 1e-10 m
+   of Up), and for it the mapping keeps the ``w`` term:
+   ``V_radiosim = exp(+2j pi w) * Herm(V_pyuvsim)``.
 
 2. **The coherency's Stokes-V sign.**  RadioSim uses
    ``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]`` (``core/polarization.py``); ``pyradiosky 1.1.0`` uses the mirror image,
@@ -659,42 +662,183 @@ def _sci007_frame_angles(
     return public, exact
 
 
+def _carry_about_centre(
+    position: np.ndarray,
+    tangents: tuple[np.ndarray, ...],
+    image: np.ndarray,
+    centre: np.ndarray,
+) -> tuple[np.ndarray, ...]:
+    """Carry tangent vectors through a map that is radial about ``centre``.
+
+    Light deflection by the Sun and aberration each move a direction along the
+    great circle through it and one fixed centre (the Sun-to-observer vector,
+    the observer's velocity), by an amount that depends only on the angle to
+    that centre.  Such a map sends the unit tangent toward the centre, ``g``,
+    and the one across it, ``h = s x g``, to positive multiples of the same pair
+    at the image.  Its Jacobian is therefore diagonal in those two frames, and
+    the rotation part of a diagonal map is zero: a tangent keeps its angle to
+    the direction of the centre.  The arguments have a trailing axis of 3.
+    """
+
+    def frame(point: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        toward = centre - np.sum(centre * point, axis=-1, keepdims=True) * point
+        toward /= np.linalg.norm(toward, axis=-1, keepdims=True)
+        return toward, np.cross(point, toward)
+
+    g_before, h_before = frame(position)
+    g_after, h_after = frame(image)
+    return tuple(
+        np.sum(tangent * g_before, axis=-1, keepdims=True) * g_after
+        + np.sum(tangent * h_before, axis=-1, keepdims=True) * h_after
+        for tangent in tangents
+    )
+
+
+def _closed_form_transport(sky, time) -> np.ndarray:
+    """The rotation part of the catalogue-to-operational tangent map, in closed form.
+
+    Astropy's pressure-zero ``ICRS -> AltAz`` path for a direction with no
+    distance is, step by step, ``erfa.ld`` (light deflection by the Sun,
+    radial about the Sun-to-observer unit vector ``eh``), ``erfa.ab``
+    (aberration, radial about the observer's velocity ``v``), the rotation
+    ``bpn`` into CIRS and ``erfa.atioq``, which ``apco`` reduces to a rotation
+    (its diurnal-aberration term is switched off and the refraction constants
+    are zero at zero pressure).  Catalogue North and East are carried through
+    the two radial steps by :func:`_carry_about_centre`, rotated with the
+    points, and read in the operational pair about the site pole
+    ``(0, cos(lat), sin(lat))`` in East-North-Up.  The angle is
+    ``atan2(c - b, a + d)`` of that 2x2 map: the rotation part, whose
+    composition over the steps is additive up to the product of two shears
+    (light deflection's is about 1e-8, so the product is below 1e-16).
+
+    No difference quotient is taken: every quantity is an ERFA astrometry
+    parameter, an ERFA image point, or a dot or cross product of unit vectors,
+    so the floor is a few float64 ulps.  No RadioSim code is called.
+    """
+    import erfa
+    from astropy import units as u
+    from astropy.coordinates import AltAz
+    from astropy.coordinates.erfa_astrom import erfa_astrom
+
+    location = _earth_location()
+    frame = AltAz(obstime=time, location=location, pressure=0.0 * u.hPa)
+    astrom = erfa_astrom.get().apco(frame)
+    assert float(astrom["diurab"]) == 0.0
+    assert float(astrom["refa"]) == 0.0 and float(astrom["refb"]) == 0.0
+
+    ra = np.asarray(sky.skycoord.ra.rad, dtype=np.float64)
+    dec = np.asarray(sky.skycoord.dec.rad, dtype=np.float64)
+    position = erfa.s2c(ra, dec)
+    north = np.stack(
+        (-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)), axis=-1
+    )
+    east = np.stack((-np.sin(ra), np.cos(ra), np.zeros_like(ra)), axis=-1)
+
+    deflected = erfa.ld(1.0, position, position, astrom["eh"], astrom["em"], 1e-6)
+    north, east = _carry_about_centre(
+        position, (north, east), deflected, np.asarray(astrom["eh"])
+    )
+    aberrated = erfa.ab(deflected, astrom["v"], astrom["em"], astrom["bm1"])
+    velocity = np.asarray(astrom["v"]) / np.linalg.norm(astrom["v"])
+    north, east = _carry_about_centre(deflected, (north, east), aberrated, velocity)
+
+    # CIRS -> East-North-Up, read off atioq for the three CIRS axes.  With
+    # diurab = 0 and no refraction atioq is a rotation, so its columns are the
+    # images of the axes.
+    axes_ra, axes_dec = erfa.c2s(np.eye(3))
+    azimuth, zenith_distance, *_ = erfa.atioq(axes_ra, axes_dec, astrom)
+    cirs_to_enu = np.stack(
+        (
+            np.sin(zenith_distance) * np.sin(azimuth),
+            np.sin(zenith_distance) * np.cos(azimuth),
+            np.cos(zenith_distance),
+        ),
+        axis=0,
+    )
+    rotation = cirs_to_enu @ np.asarray(astrom["bpn"])
+    point, north, east = (vector @ rotation.T for vector in (aberrated, north, east))
+
+    latitude = location.lat.rad
+    pole = np.array([0.0, np.cos(latitude), np.sin(latitude)])
+    operational_north = pole - (point @ pole)[:, None] * point
+    operational_north /= np.linalg.norm(operational_north, axis=-1, keepdims=True)
+    operational_east = np.cross(operational_north, point)
+    a = np.sum(north * operational_north, axis=-1)
+    c = np.sum(north * operational_east, axis=-1)
+    b = np.sum(east * operational_north, axis=-1)
+    d = np.sum(east * operational_east, axis=-1)
+    return np.arctan2(c - b, a + d)
+
+
 def _remaining_frame_angles(result, sky, exact_angles: np.ndarray) -> np.ndarray:
     """Return the per-(time, source) frame angle left after local transport.
 
-    Production transports the local Astropy tangent. The pinned reference
-    instead orthogonalizes a whole-sky rotation and perturbs each direction;
-    this is the remaining difference between those frame models.
+    Production transports the local tangent by the rotation part of the
+    catalogue-to-operational map; :func:`_closed_form_transport` computes that
+    rotation independently.  The pinned reference instead orthogonalizes a
+    whole-sky rotation; this is the remaining difference between the two frame
+    models.
     """
+    from astropy.time import Time
+
+    times = Time(
+        result.time_grid.utc_jd1, result.time_grid.utc_jd2, format="jd", scale="utc"
+    )
+    transport = np.stack([_closed_form_transport(sky, time) for time in times])
+    return exact_angles - transport
+
+
+def _numerical_north_image_transport(sky, time) -> np.ndarray:
+    """The retired transport: the image of catalogue North alone, by a 1e-5 rad
+    central difference.  Kept only as a negative control: it misses the half
+    of light deflection's shear that the rotation part removes."""
     from astropy import units as u
     from astropy.coordinates import AltAz
-    from astropy.time import Time
 
     from tests.unit.test_jones.test_polarization_transport import _operational
 
-    transport = np.empty_like(exact_angles)
-    for index, time in enumerate(
-        Time(
-            result.time_grid.utc_jd1, result.time_grid.utc_jd2, format="jd", scale="utc"
-        )
-    ):
-        frame = AltAz(obstime=time, location=_earth_location(), pressure=0 * u.hPa)
-        center = _operational(sky.skycoord, frame, _earth_location().lat.rad)
-        plus = _operational(
-            sky.skycoord.directional_offset_by(0 * u.rad, 1e-5 * u.rad),
-            frame,
-            _earth_location().lat.rad,
-        )
-        minus = _operational(
-            sky.skycoord.directional_offset_by(0 * u.rad, -1e-5 * u.rad),
-            frame,
-            _earth_location().lat.rad,
-        )
-        transport[index] = np.angle(
-            np.exp(1j * center.position_angle(plus).rad)
-            - np.exp(1j * center.position_angle(minus).rad)
-        )
-    return exact_angles - transport
+    frame = AltAz(obstime=time, location=_earth_location(), pressure=0 * u.hPa)
+    latitude = _earth_location().lat.rad
+    center = _operational(sky.skycoord, frame, latitude)
+    plus = _operational(
+        sky.skycoord.directional_offset_by(0 * u.rad, 1e-5 * u.rad), frame, latitude
+    )
+    minus = _operational(
+        sky.skycoord.directional_offset_by(0 * u.rad, -1e-5 * u.rad), frame, latitude
+    )
+    return np.angle(
+        np.exp(1j * center.position_angle(plus).rad)
+        - np.exp(1j * center.position_angle(minus).rad)
+    )
+
+
+SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
+
+
+def _exact_fringe_mapping(cube: np.ndarray, result) -> np.ndarray:
+    """Convention mapping 1 with the ``w`` term kept, for any array.
+
+    ``conj(exp(+2j pi (u l + v m + w n))) = exp(-2j pi (u l + v m + w (n - 1)))
+    * exp(-2j pi w)``, so ``V_radiosim = exp(+2j pi w) * Herm(V_pyuvsim)`` with
+    ``w = (Up(ant2) - Up(ant1)) nu / c`` from the resolved positions both codes
+    were given.  For a layout file ``w`` is exactly zero and this is mapping 1.
+    Axes: ``[..., baseline, frequency, pol]``.
+    """
+    up_m = {
+        antenna.id.number: float(np.asarray(antenna.position_enu_m)[2])
+        for antenna in result.instrument.antennas
+    }
+    w_m = np.array(
+        [
+            up_m[baseline.ant2.number] - up_m[baseline.ant1.number]
+            for baseline in result.selection.baselines
+        ]
+    )
+    frequencies = np.asarray(result.frequencies_hz, dtype=np.float64)
+    phase = np.exp(
+        2j * np.pi * w_m[:, None] * frequencies[None, :] / SPEED_OF_LIGHT_M_PER_S
+    )
+    return _apply_fringe_hermitian_mapping(cube) * phase[..., None]
 
 
 def _apply_fringe_hermitian_mapping(cube: np.ndarray) -> np.ndarray:
@@ -707,10 +851,62 @@ def _local_stokes(cube: np.ndarray) -> np.ndarray:
     return np.stack([xx + yy, xx - yy, xy + yx, -1j * (xy - yx)], axis=-1)
 
 
+#: float64 unit roundoff.
+_U64 = float(np.finfo(np.float64).eps) / 2.0
+
+
+def _sci007_floors(result, reference_stokes: np.ndarray) -> dict[str, float]:
+    """The float64 floors of the polarized comparison, derived from its inputs.
+
+    Each code rounds a fringe argument of size up to ``2 pi |b| nu / c`` (about
+    250 rad here) once per source, so a visibility carries an absolute error of
+    about ``u * (2 pi |b| nu / c + log2 N) * S1`` with ``S1 = sum(I)``, the
+    audit's ``rho64``.  The linear-polarization comparison adds the frame
+    angles: pyradiosky's matrix, RadioSim's parallactic angle and the closed
+    form transport each round once, measured spread 1.3e-15 rad between the
+    closed form and production's exact derivative (12 u), so one angle error
+    of ``delta = 16 u`` rotates ``Q + iU`` by ``2 delta``, which moves a source
+    by ``2 delta |P|``.  Both are divided by the reference scale of the metric.
+    """
+    up_m = np.array(
+        [float(np.asarray(a.position_enu_m)[2]) for a in result.instrument.antennas]
+    )
+    positions = np.array(
+        [
+            np.asarray(a.position_enu_m, dtype=np.float64)
+            for a in result.instrument.antennas
+        ]
+    )
+    longest = max(
+        float(np.linalg.norm(first - second))
+        for first in positions
+        for second in positions
+    )
+    frequency = float(np.max(np.asarray(result.frequencies_hz)))
+    stokes = np.asarray(POLARIZED_IQUV_BY_SOURCE, dtype=np.float64)
+    s1 = float(np.sum(stokes[:, 0]))
+    p1 = float(np.sum(np.hypot(stokes[:, 1], stokes[:, 2])))
+    fringe = _U64 * (
+        2.0 * np.pi * longest * frequency / SPEED_OF_LIGHT_M_PER_S
+        + np.log2(len(stokes))
+    )
+    delta = 16.0 * _U64
+    intensity_scale = float(np.max(np.abs(reference_stokes[..., 0])))
+    linear_scale = float(
+        np.max(np.abs(reference_stokes[..., 1] + 1j * reference_stokes[..., 2]))
+    )
+    return {
+        "max_abs_w_m": float(np.max(up_m) - np.min(up_m)),
+        "intensity": fringe * s1 / intensity_scale,
+        "linear": (fringe * s1 + 2.0 * delta * p1) / linear_scale,
+    }
+
+
 def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Comparison:
     """Run the hermetic polarized fixture once and return all comparison axes."""
     import astropy
     import pyradiosky
+    from astropy.time import Time
     from astropy.utils import iers
 
     assert astropy.__version__ == REFERENCE_ASTROPY_VERSION
@@ -748,11 +944,21 @@ def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Compari
         theirs_by_source, exact_rotations = _pyuvsim_source_cubes_and_rotations(
             result, unit_beamfits, sky
         )
-        theirs_by_source = _apply_fringe_hermitian_mapping(theirs_by_source)
-        theirs = _apply_fringe_hermitian_mapping(
-            _pyuvsim_cube(result, unit_beamfits, sky)
-        )
+        theirs_by_source = _exact_fringe_mapping(theirs_by_source, result)
+        theirs_raw = _pyuvsim_cube(result, unit_beamfits, sky)
+        theirs = _exact_fringe_mapping(theirs_raw, result)
+        theirs_without_w = _apply_fringe_hermitian_mapping(theirs_raw)
         public_angles, exact_angles = _sci007_frame_angles(result, sky, exact_rotations)
+        remaining_angles = _remaining_frame_angles(result, sky, exact_angles)
+        times = Time(
+            result.time_grid.utc_jd1,
+            result.time_grid.utc_jd2,
+            format="jd",
+            scale="utc",
+        )
+        retired_remaining = exact_angles - np.stack(
+            [_numerical_north_image_transport(sky, time) for time in times]
+        )
 
     ours_stokes = _local_stokes(ours)
     theirs_stokes = _local_stokes(theirs)
@@ -783,7 +989,6 @@ def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Compari
     theirs_source_linear = (
         theirs_source_stokes[..., 1] + 1j * theirs_source_stokes[..., 2]
     )
-    remaining_angles = _remaining_frame_angles(result, sky, exact_angles)
     exact_corrected = np.sum(
         ours_source_linear * np.exp(-2j * remaining_angles[:, :, None, None]),
         axis=1,
@@ -792,6 +997,19 @@ def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Compari
         float(np.max(np.abs(exact_corrected[valid] - theirs_linear[valid])))
         / linear_scale
     )
+    retired_transport = np.sum(
+        ours_source_linear * np.exp(-2j * retired_remaining[:, :, None, None]),
+        axis=1,
+    )
+    retired_transport_residual = (
+        float(np.max(np.abs(retired_transport[valid] - theirs_linear[valid])))
+        / linear_scale
+    )
+    without_w_stokes = _local_stokes(theirs_without_w)
+    without_w_intensity = float(
+        np.max(np.abs(ours_stokes[..., 0] - without_w_stokes[..., 0]))
+    )
+    floors = _sci007_floors(result, theirs_stokes)
     wrong_sign = np.sum(
         ours_source_linear * np.exp(2j * remaining_angles[:, :, None, None]),
         axis=1,
@@ -824,6 +1042,14 @@ def _run_sci007_comparison(tmp_path: Path, unit_beamfits: Path) -> Sci007Compari
         "fitted_linear_ratio_modulus": float(abs(fitted_ratio)),
         "linear_scale_over_intensity_scale": linear_scale / intensity_scale,
         "public_exact_angle_max_relative": public_exact_relative,
+        "control_relative_with_retired_north_image_transport": (
+            retired_transport_residual
+        ),
+        "control_intensity_relative_without_w_term": without_w_intensity
+        / intensity_scale,
+        "max_abs_w_m": floors["max_abs_w_m"],
+        "floor_intensity_relative": floors["intensity"],
+        "floor_linear_relative": floors["linear"],
     }
     return Sci007Comparison(
         result=result,
@@ -1015,10 +1241,16 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
 
     A full-Stokes sky on an ``alt-az`` array with ``receptors.frame: az_za``,
     the per-direction rotation ``jones.P`` applied before the frame setting.  Total
-    intensity and raw ``Q + iU`` are compared after the named fringe Hermitian
-    mapping.  Stokes V uses the one explicit sign conversion derived from the
-    two coherency definitions.  The exact correction moves each RadioSim
-    source-time contribution through ``exp(-2j * Delta)`` before summation.
+    intensity and raw ``Q + iU`` are compared after mapping 1 with its ``w``
+    term kept (:func:`_exact_fringe_mapping`): the alt-az array reaches both
+    codes through UVFITS, whose ECEF round trip leaves about 1e-10 m of Up.
+    Stokes V uses the one explicit sign conversion derived from the two
+    coherency definitions.  The exact correction moves each RadioSim
+    source-time contribution through ``exp(-2j * Delta)`` before summation,
+    with ``Delta`` the pyradiosky-minus-RadioSim frame angle less the closed
+    form transport of :func:`_closed_form_transport`.  Every bound is 10 x a
+    float64 floor derived in :func:`_sci007_floors`; each has a control that
+    leaves one convention step out and fails it.
     """
     comparison = _run_sci007_comparison(tmp_path, unit_beamfits)
     metrics = comparison.metrics
@@ -1062,10 +1294,22 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
     )
     assert metrics["public_exact_angle_max_relative"] < 0.10
 
+    # The array comes through UVFITS, whose ECEF round trip leaves up to
+    # 1e-10 m of Up; the mapping keeps that w term exactly instead of
+    # assuming a coplanar array.
+    assert 0.0 < metrics["max_abs_w_m"] < 1e-9
+
     # Total intensity is direct.  Circular polarization uses mapping 2
     # explicitly: RadioSim and pyradiosky define the sign of V oppositely.
-    assert metrics["measured_intensity_relative"] < 1e-8
-    assert metrics["measured_circular_relative_after_explicit_v_mapping"] < 1e-8
+    # Bounds are 10 x the float64 floors derived in `_sci007_floors`.
+    intensity_bound = 10.0 * metrics["floor_intensity_relative"]
+    assert intensity_bound < 1e-12, intensity_bound
+    assert metrics["measured_intensity_relative"] < intensity_bound, metrics
+    assert (
+        metrics["measured_circular_relative_after_explicit_v_mapping"] < intensity_bound
+    ), metrics
+    # Control: the w = 0 Hermitian mapping on this array fails the same bound.
+    assert metrics["control_intensity_relative_without_w_term"] > intensity_bound
 
     # Direct Q/U after local tangent transport. The pinned reference uses
     # whole-sky orthogonalization, so its residual is bounded separately from
@@ -1077,7 +1321,13 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
     global_residual = metrics["measured_linear_relative_single_global_angle"]
     assert 0 <= global_residual < raw_residual, global_residual
     exact_residual = metrics["measured_linear_relative_exact_source_time"]
-    assert exact_residual < 5e-10, exact_residual
+    linear_bound = 10.0 * metrics["floor_linear_relative"]
+    assert linear_bound < 1e-11, linear_bound
+    assert exact_residual < linear_bound, metrics
+    # Control: the retired transport (image of North alone, by a difference
+    # quotient) misses half of light deflection's shear, about 1e-8 rad.
+    retired = metrics["control_relative_with_retired_north_image_transport"]
+    assert retired > 100.0 * linear_bound, retired
 
     # Source decomposition adds an evidence axis, not a different reference.
     np.testing.assert_allclose(
