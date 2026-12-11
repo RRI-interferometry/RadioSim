@@ -184,8 +184,8 @@ def require_pixel_weights(nside: int) -> str:
     reads. Raises :class:`PixelWeightsUnavailableError` where healpy would log
     a warning and drop the weights.
     """
-    from astropy.utils import data
-
+    # astropy.utils.data ships no type information.
+    data: Any = importlib.import_module("astropy.utils.data")
     filename = f"full_weights/healpix_full_weights_nside_{nside:04d}.fits"
     try:
         with (
@@ -243,7 +243,7 @@ def rotate_linear_polarization(
     lmax = 3 * nside - 1
     use_weights = nside >= PIXEL_WEIGHTS_MIN_NSIDE
     if use_weights:
-        require_pixel_weights(nside)
+        _ = require_pixel_weights(nside)
     alms = hp.map2alm(
         [
             i_row,

@@ -426,7 +426,7 @@ def load_diffuse_sky(
         provenance = provenance.replace(
             notes="; ".join(
                 [
-                    provenance.notes,
+                    f"{provenance.notes}",
                     *_convention_notes(
                         model,
                         include_cmb=add_cmb,
@@ -550,8 +550,11 @@ def gsm2016_mjysr_float64(instance: Any, frequency_hz: float) -> np.ndarray:
     kept in float64 here, and ``np.single`` of this result equals pygdsm's
     output.
     """
-    from scipy.interpolate import interp1d, pchip
+    import importlib
 
+    # scipy.interpolate ships no type information.
+    interpolate: Any = importlib.import_module("scipy.interpolate")
+    interp1d, pchip = interpolate.interp1d, interpolate.pchip
     spec = np.asarray(instance.spec_nf, dtype=np.float64)
     ln_freqs = np.log(spec[0])
     if instance.interpolation_method == "cubic":
@@ -563,8 +566,10 @@ def gsm2016_mjysr_float64(instance: Any, frequency_hz: float) -> np.ndarray:
         scaling_fn = pchip(ln_freqs, np.log(spec[1]))
         component_fns = [pchip(ln_freqs, spec[2 + i]) for i in range(6)]
     ln_f = np.log(np.array([frequency_hz / 1e9]))
-    components = np.vstack([fn(ln_f) for fn in component_fns])
-    scaling = np.exp(scaling_fn(ln_f))
+    components: np.ndarray = np.vstack(
+        [np.asarray(fn(ln_f), dtype=np.float64) for fn in component_fns]
+    )
+    scaling = np.exp(np.asarray(scaling_fn(ln_f), dtype=np.float64))
     nested = np.einsum("cf,pc,f->fp", components, instance.map_ni.T, scaling)[0]
     return np.asarray(hp.reorder(nested, n2r=True), dtype=np.float64)
 
