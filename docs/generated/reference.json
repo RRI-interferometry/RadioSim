@@ -6173,6 +6173,12 @@
           "config_key": "position_frame",
           "required": true,
           "required_by": "catalogue conventions"
+        },
+        {
+          "argument": "linear_polarization",
+          "config_key": "linear_polarization",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",

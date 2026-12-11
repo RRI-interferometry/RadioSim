@@ -382,6 +382,7 @@ def test_yaml_states_the_policy_and_passes_the_simulated_frequencies():
             "kind": "nvss",
             "options": {
                 "vizier_host": VIZIER_HOST,
+                "linear_polarization": "none",
                 "flux_limit": 0.01,
                 "flux_quantity": "integrated",
                 "position_frame": "icrs",

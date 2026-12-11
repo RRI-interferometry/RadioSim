@@ -34,6 +34,7 @@ from ...operations.region import SkyRegion
 from ...registry import (
     VIZIER_POINT_CATALOGS,
     CatalogFluxColumn,
+    CatalogPolarization,
     DuplicatePartnerRule,
     OuterFluxReport,
     VizierCatalogEntry,
@@ -48,6 +49,11 @@ from ...support.region_filter import (
 )
 from ...support.server_region import enclosing_cone
 from .conventions import flux_limit_message, pointing_option_messages
+from .polarization import (
+    load_linear_polarization,
+    polarization_report,
+    resolve_linear_polarization,
+)
 from .provenance import _build_point_catalog_provenance
 from .sizes import SizeRule, finish_sizes, load_sizes, resolve_size_rule
 from .spectral import IndexRule, assign_indices, index_report, resolve_index_rule
@@ -1380,6 +1386,7 @@ def _extract_vizier_sources(
     sizes: SizeRule | None = None,
     index_rule: IndexRule | None = None,
     position_frame: str,
+    polarization: CatalogPolarization | None = None,
 ) -> _VizierSources:
     n_rows = len(catalog)
     logger.info(f"Downloaded {n_rows:,} rows, processing...")
@@ -1569,6 +1576,22 @@ def _extract_vizier_sources(
         **size_extras,
         **index_extras,
     }
+    if polarization is not None:
+        stokes_q, stokes_u, case = load_linear_polarization(
+            polarization,
+            flux_jy=_extract_masked_column(
+                catalog,
+                polarization.flux_col,
+                catalog_key=catalog_key,
+                decimal_exponent=polarization.decimal_exponent,
+            )[valid_indices],
+            angle_deg=_extract_masked_column(
+                catalog, polarization.angle_col, catalog_key=catalog_key
+            )[valid_indices],
+            north_rotation_deg=_north_rotation_deg(sc, position_frame),
+            catalog=f"Catalog '{catalog_key}'",
+        )
+        extras.update(stokes_q=stokes_q, stokes_u=stokes_u, polarization_case=case)
     for name, rules in (report_masks or {}).items():
         mask = np.ones(len(catalog), dtype=np.bool_)
         for rule in rules:
@@ -2467,6 +2490,7 @@ def _load_from_vizier_catalog(
     flagged_pointings: str | None = None,
     max_pointing_noise_ujy: float | None = None,
     position_frame: str | None = None,
+    linear_polarization: str | None = None,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
@@ -2565,6 +2589,12 @@ def _load_from_vizier_catalog(
         ``intrinsic`` loads each row's beam-deconvolved Gaussian FWHM axes and
         position angle, ``none`` every row as a point. See
         :mod:`radiosim.core.sky.loaders.vizier.sizes`.
+    linear_polarization : {"catalogue", "none"}
+        Required, with no default, on a catalogue that publishes its linear
+        polarization (registry ``polarization``: NVSS) and refused on any
+        other: ``catalogue`` loads each row's Stokes Q and U, ``none`` every
+        row unpolarized. See
+        :mod:`radiosim.core.sky.loaders.vizier.polarization`.
     size_upper_limits : {"zero", "half", "limit"}
         Required under ``source_sizes="intrinsic"`` on NVSS, whose axes may be
         upper limits: such an axis loads as 0, half the limit or the limit.
@@ -2624,6 +2654,13 @@ def _load_from_vizier_catalog(
         settings.extend(
             ["source_sizes=none"] if size_rule is None else size_rule.settings()
         )
+    polarization = resolve_linear_polarization(
+        info.polarization,
+        linear_polarization,
+        catalog=f"Catalog '{catalog_key}'",
+    )
+    if info.polarization is not None:
+        settings.append(f"linear_polarization={linear_polarization}")
     index_rule = resolve_index_rule(
         info.spectral_index,
         catalog=f"Catalog '{catalog_key}'",
@@ -2693,7 +2730,10 @@ def _load_from_vizier_catalog(
         row_rules=row_rules,
         repeats=repeats,
         vizier_host=vizier_host,
-        extra_columns=() if outer is None else (outer.column,),
+        extra_columns=(
+            *(() if outer is None else (outer.column,)),
+            *(() if polarization is None else polarization.columns),
+        ),
         size_columns=() if size_rule is None else size_rule.columns,
         index_columns=index_rule.columns,
     )
@@ -2753,6 +2793,7 @@ def _load_from_vizier_catalog(
             sizes=size_rule,
             index_rule=index_rule,
             position_frame=frame,
+            polarization=polarization,
         )
     )
     selection_report = _selection_report(
@@ -2905,6 +2946,20 @@ def _load_from_vizier_catalog(
         reports.append(size_report)
         logger.info(f"Catalog '{catalog_key}': {size_report}.")
 
+    stokes_q = stokes_u = None
+    if polarization is not None:
+        stokes_q, stokes_u = sources.extras["stokes_q"], sources.extras["stokes_u"]
+        polarized_report = polarization_report(
+            polarization,
+            case=sources.extras["polarization_case"],
+            stokes_i=sources.flux_jy,
+            stokes_q=stokes_q,
+            stokes_u=stokes_u,
+            freq_mhz=freq_mhz,
+        )
+        reports.append(polarized_report)
+        logger.info(f"Catalog '{catalog_key}': {polarized_report}.")
+
     spectral_report = index_report(
         index_rule,
         alpha=sources.spectral_index,
@@ -2922,6 +2977,8 @@ def _load_from_vizier_catalog(
         dec_rad=sources.dec_rad,
         flux=sources.flux_jy,
         spectral_index=sources.spectral_index,
+        stokes_q=stokes_q,
+        stokes_u=stokes_u,
         ref_freq=sources.ref_freq_hz,
         major_arcsec=major_arcsec,
         minor_arcsec=minor_arcsec,

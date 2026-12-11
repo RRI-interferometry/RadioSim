@@ -179,6 +179,7 @@ def test_catalogue_conventions_the_loaders_refuse_without_are_required(
     assert options[("racs", "table")]["required"] is True
     for loader in ("lotss", "nvss", "sumss", "tgss", "vlass"):
         assert options[(loader, "source_sizes")]["required"] is True
+    assert options[("nvss", "linear_polarization")]["required"] is True
     assert options[("mals", "flagged_pointings")]["required"] == "depends on kind"
     assert options[("diffuse_sky", "nside")]["loader_default"] == 32
     assert options[("diffuse_sky", "nside")]["config_default"] == 64

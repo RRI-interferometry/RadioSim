@@ -41,6 +41,9 @@ FlaggedPointings = Literal["include", "exclude"]
 #: ``position_frame``: the frame a J2000 table's positions are read in.
 PositionFrame = Literal["fk5", "icrs"]
 
+#: ``linear_polarization``: the published polarization as Q and U, or none.
+LinearPolarization = Literal["catalogue", "none"]
+
 #: The spectral-index options, in signature order.
 INDEX_OPTIONS = (
     "spectral_index",
@@ -60,6 +63,15 @@ SIZE_OPTIONS = (
 )
 
 
+#: Every option :func:`keep_options` offers only where a catalogue has it.
+_OPTIONAL_OPTIONS = (
+    *SIZE_OPTIONS,
+    *INDEX_OPTIONS,
+    "position_frame",
+    "linear_polarization",
+)
+
+
 def annotate_conventions(loader: Any) -> Any:
     """Set the real (not string) annotations of ``loader``'s convention
     keywords, which configuration validation reads through
@@ -68,6 +80,7 @@ def annotate_conventions(loader: Any) -> Any:
         "flux_limit": float | None,
         "flux_quantity": FluxQuantity | None,
         "position_frame": PositionFrame | None,
+        "linear_polarization": LinearPolarization | None,
         "table": RacsTableKind | None,
         "coverage_noise_ratio": float | None,
         "load_duplicate_partners": bool,
@@ -93,6 +106,7 @@ def annotate_conventions(loader: Any) -> Any:
 
 __all__ = [
     "SIZE_OPTIONS",
+    "LinearPolarization",
     "PositionFrame",
     "ResolvedTest",
     "SizeUpperLimits",
@@ -113,8 +127,8 @@ __all__ = [
 
 
 def keep_options(loader: Any, kept: Mapping[str, str]) -> Any:
-    """Drop from ``loader``'s signature each size, spectral-index and
-    position-frame option not in ``kept`` (a catalogue's config fields), so configuration
+    """Drop from ``loader``'s signature each size, spectral-index,
+    position-frame and polarization option not in ``kept`` (a catalogue's config fields), so configuration
     validation offers exactly the options that apply to that catalogue."""
     import inspect
 
@@ -123,8 +137,7 @@ def keep_options(loader: Any, kept: Mapping[str, str]) -> Any:
         parameters=[
             param
             for name, param in signature.parameters.items()
-            if name not in (*SIZE_OPTIONS, *INDEX_OPTIONS, "position_frame")
-            or name in kept
+            if name not in _OPTIONAL_OPTIONS or name in kept
         ]
     )
     return loader
@@ -229,10 +242,16 @@ def missing_catalogue_options(
     if not isinstance(entry, RacsCatalogEntry):
         missing.extend(position_frame_messages(entry, options))
         missing.extend(pointing_option_messages(entry, options))
+        from .polarization import linear_polarization_messages
         from .sizes import size_option_messages
 
         missing.extend(
             size_option_messages(entry.sizes, options, catalog=_catalog_label(entry))
+        )
+        missing.extend(
+            linear_polarization_messages(
+                entry.polarization, options, catalog=_catalog_label(entry)
+            )
         )
     return missing
 

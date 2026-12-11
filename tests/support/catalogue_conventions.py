@@ -47,6 +47,9 @@ def stated(catalog_key: str) -> dict[str, Any]:
         conventions["position_frame"] = "icrs"
     if catalog_key in _SIZE_CATALOGS:
         conventions["source_sizes"] = "none"
+    if catalog_key == "nvss":
+        # The loaders gave no source a polarization.
+        conventions["linear_polarization"] = "none"
     conventions.update(former_index(catalog_key))
     if catalog_key == "mals_dr1":
         # The parent loaded every pointing's rows.
@@ -145,6 +148,8 @@ def expected_notes(
         details.append("position_frame=icrs")
     if catalog_key in _SIZE_CATALOGS:
         details.append("source_sizes=none")
+    if catalog_key == "nvss":
+        details.append("linear_polarization=none")
     details.extend(index_settings(catalog_key))
     repeats = VIZIER_POINT_CATALOGS[catalog_key].resolve_repeat_detections(
         row_selection

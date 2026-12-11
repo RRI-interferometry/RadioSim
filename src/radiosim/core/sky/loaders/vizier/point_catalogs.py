@@ -23,6 +23,7 @@ from ...registry import (
 from .conventions import (
     FlaggedPointings,
     FluxQuantity,
+    LinearPolarization,
     PositionFrame,
     ResolvedTest,
     SizeUpperLimits,
@@ -333,6 +334,18 @@ def _size_doc(catalog_key: str) -> str:
     return "".join(lines)
 
 
+def _polarization_doc(catalog_key: str) -> str:
+    """Docstring text for ``linear_polarization`` (empty without columns)."""
+    polarization = VIZIER_POINT_CATALOGS[catalog_key].polarization
+    if polarization is None:
+        return ""
+    return (
+        "linear_polarization : {'catalogue', 'none'}\n"
+        "    Required, with no default: Stokes Q and U from the catalogue, or\n"
+        f"    every row unpolarized. The columns: {polarization.description}.\n"
+    )
+
+
 def _position_frame_doc(catalog_key: str) -> str:
     """Docstring text for ``position_frame`` (empty for a one-frame table)."""
     if len(VIZIER_POINT_CATALOGS[catalog_key].position_frames) == 1:
@@ -366,6 +379,7 @@ def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
         f"region : SkyRegion, optional\n"
         f"    Spatial filter.\n"
         f"{_size_doc(catalog_key)}"
+        f"{_polarization_doc(catalog_key)}"
         f"{selection_doc}\n"
         f"Returns\n-------\nSkyModel\n"
     )
@@ -466,6 +480,7 @@ def _make_simple_vizier_loader(catalog_key: str):
         allow_full_catalog: bool = False,
         flux_quantity: FluxQuantity | None = None,
         position_frame: PositionFrame | None = None,
+        linear_polarization: LinearPolarization | None = None,
         source_sizes: SourceSizes | None = None,
         size_upper_limits: SizeUpperLimits | None = None,
         resolved_test: ResolvedTest | None = None,
@@ -489,6 +504,7 @@ def _make_simple_vizier_loader(catalog_key: str):
             allow_full_catalog=allow_full_catalog,
             flux_quantity=flux_quantity,
             position_frame=position_frame,
+            linear_polarization=linear_polarization,
             source_sizes=source_sizes,
             size_upper_limits=size_upper_limits,
             resolved_test=resolved_test,

@@ -202,6 +202,7 @@ def test_yaml_catalogue_sources_require_flux_quantity():
             "kind": "nvss",
             "options": {
                 "vizier_host": VIZIER_HOST,
+                "linear_polarization": "none",
                 "flux_quantity": "integrated",
                 "position_frame": "icrs",
                 "flux_limit": 0.01,

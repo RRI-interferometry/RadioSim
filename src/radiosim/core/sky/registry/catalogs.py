@@ -60,9 +60,11 @@ __all__ = [
     "FLUX_QUANTITIES",
     "BeamConvolvedSizes",
     "CatalogFluxColumn",
+    "CatalogPolarization",
     "CatalogSizes",
     "DuplicatePartnerRule",
     "GMRT_LATITUDE_DEG",
+    "LINEAR_POLARIZATION",
     "POSITION_FRAMES",
     "RESOLVED_TESTS",
     "SIZE_UPPER_LIMIT_RULES",
@@ -520,6 +522,44 @@ class CatalogSizes(BaseModel):
     def has_upper_limits(self) -> bool:
         """Whether the catalogue flags axes that are only upper limits."""
         return self.major_limit_col is not None
+
+
+#: ``linear_polarization``: load the published linear polarization as Stokes Q
+#: and U, or load every row unpolarized.
+LINEAR_POLARIZATION = ("catalogue", "none")
+
+
+class CatalogPolarization(BaseModel):
+    """A catalogue's linear polarization columns.
+
+    ``flux_col`` is the linearly polarized flux density (in ``unit``) and
+    ``angle_col`` the position angle of the electric vector in degrees, from
+    the catalogue frame's north through east. A row without a detection has a
+    zero or negative flux density (its noise bias is subtracted) and a blank
+    angle.
+    """
+
+    model_config = {"frozen": True}
+
+    flux_col: str = Field(..., min_length=1)
+    unit: str = Field(..., description="Unit of the flux column ('mJy', ...)")
+    angle_col: str = Field(..., min_length=1)
+    description: str = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_unit(self) -> CatalogPolarization:
+        _check_flux_unit(self.unit, f"CatalogPolarization({self.flux_col!r})")
+        return self
+
+    @property
+    def columns(self) -> tuple[str, str]:
+        """The polarized flux and angle columns."""
+        return (self.flux_col, self.angle_col)
+
+    @property
+    def decimal_exponent(self) -> int:
+        """Power of ten that converts the flux column's unit to Jy."""
+        return _FLUX_UNIT_DECIMAL_EXPONENT[self.unit]
 
 
 #: ``spectral_index``: the catalogue's published index, one stated index
@@ -1248,6 +1288,13 @@ class VizierCatalogEntry(_CatalogBase):
             "(every row loads as a point, and ``source_sizes`` is refused)"
         ),
     )
+    polarization: CatalogPolarization | None = Field(
+        default=None,
+        description=(
+            "The catalogue's linear polarization columns, or None (every row "
+            "loads unpolarized, and ``linear_polarization`` is refused)"
+        ),
+    )
     duplicate_partners: DuplicatePartnerRule | None = Field(
         default=None,
         description=(
@@ -1385,6 +1432,12 @@ class VizierCatalogEntry(_CatalogBase):
             if isinstance(frames, tuple | list) and len(frames) > 1:
                 fields = cast("dict[str, str]", raw["config_fields"])
                 raw["config_fields"] = {**fields, "position_frame": "position_frame"}
+            if raw.get("polarization") is not None:
+                fields = cast("dict[str, str]", raw["config_fields"])
+                raw["config_fields"] = {
+                    **fields,
+                    "linear_polarization": "linear_polarization",
+                }
         return merged
 
     @model_validator(mode="after")
@@ -2519,6 +2572,17 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             description=(
                 "Fitted (deconvolved) axes; an axis flagged '<' in l_MajAxis "
                 "or l_MinAxis is only an upper limit"
+            ),
+        ),
+        polarization=CatalogPolarization(
+            flux_col="polFlux",
+            unit="mJy",
+            angle_col="polPA",
+            description=(
+                "Integrated linearly polarized flux density at 1.4 GHz, its "
+                "noise bias subtracted (so some values are negative), and the "
+                "position angle of its electric vector (Condon et al. 1998; "
+                "VizieR polFlux, polPA)"
             ),
         ),
         beam_fwhm_arcsec=45.0,

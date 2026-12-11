@@ -65,6 +65,8 @@ def _load(key: str, **options: Any):
     options.setdefault("flux_quantity", "integrated")
     if key != "3c":
         options.setdefault("position_frame", "icrs")
+    if key == "nvss":
+        options.setdefault("linear_polarization", "none")
     if not options.get("spectral_index"):
         options.setdefault("spectral_index", "fixed")
         options.setdefault("fixed_spectral_index", -0.7)
@@ -683,6 +685,7 @@ def _yaml(kind: str, **options: Any):
                 "flux_limit": 0.01,
                 "spectral_index": "fixed",
                 "fixed_spectral_index": -0.7,
+                **({"linear_polarization": "none"} if kind == "nvss" else {}),
                 **options,
             },
         }
