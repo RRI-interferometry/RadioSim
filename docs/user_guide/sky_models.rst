@@ -1449,6 +1449,56 @@ Configuration:
            nside: 64
            output_frame: icrs
 
+Stated choices, precision and the CMB
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Every pygdsm load refuses a frequency outside the model's range
+(``freq_range_hz`` of ``get_diffuse_model_info``: GSM2008 10 MHz to 94 GHz,
+GSM2016 10 MHz to 5 THz, LFSM 10 to 408 MHz, Haslam 10 MHz to 100 GHz). The
+Haslam range is RadioSim's own; pygdsm sets none for it.
+
+``haslam_spectral_index`` is required for ``haslam`` and has no default: the
+brightness-temperature index ``beta`` of the one power law
+``T(nu) = T_408 (nu / 408 MHz)**beta`` that carries the 408 MHz map to every
+frequency. pygdsm uses -2.6; the measurements its documentation lists run
+from -2.46 to -2.61 between 50 and 190 MHz (EDGES, by sidereal time) and
+-2.85 to -2.91 between 0.4 and 44 GHz (C-BASS). -2.5 against -2.6 changes the
+map by a factor 0.81 at 50 MHz.
+
+``cmb_brightness`` states how the CMB at ``T0 = 2.725 K`` (pygdsm's value)
+enters these Rayleigh-Jeans maps:
+
+* ``rayleigh_jeans``: as its Rayleigh-Jeans brightness ``T0 x / (exp(x) - 1)``,
+  ``x = h nu / (k T0)`` (CODATA 2018), which is 2.7214 K at 150 MHz and
+  1.0650 K at 94 GHz;
+* ``thermodynamic``: as ``T0`` itself, which is what pygdsm adds. It exceeds
+  the Rayleigh-Jeans brightness by 0.24 mK at 10 MHz, 3.6 mK at 150 MHz and
+  1.66 K at 94 GHz.
+
+It is required when ``include_cmb`` adds the CMB, and for ``haslam`` and
+``lfsm`` whether or not it does: pygdsm removes 2.725 K from the 408 MHz
+Haslam map before scaling it and from every LFSM map, and under
+``rayleigh_jeans`` RadioSim puts back ``2.725 K - T_RJ`` (9.8 mK at 408 MHz,
+carried by the Haslam power law). RadioSim adds the CMB itself and never
+uses pygdsm's ``include_cmb``, whose GSM2016 term is a linearised
+``dB/dT * T0``. The provenance notes name the index and the CMB form.
+
+GSM2016 is evaluated by RadioSim from pygdsm's own PCA components, in
+float64, and converted from MJy/sr to K_RJ with CODATA 2018 constants.
+pygdsm's ``generate`` rounds the sum to float32 (5.96e-8 relative, 4.9 K on
+the 10 MHz map) and converts with a truncated ``k`` and ``c`` that bias the
+result by -3.78e-6; RadioSim's maps agree with pygdsm's MJy/sr output,
+converted with CODATA, to within that float32 rounding.
+
+PySM3 releases before 3.4.1 evaluate their models in the float32 precision of
+their templates: on 3.4.0 every ``s1`` value is exactly a float32 number
+although the returned array is float64, a floor of about 6e-8 relative. 3.4.1
+and later compute in float64 (PySM pull request 196). The provenance notes of
+a ``pysm3`` load name the release and which precision it used. None of the
+PySM3 presets carries the 2.725 K CMB monopole: ``c1`` to ``c4`` are
+zero-mean anisotropy maps, so a load of CMB presets alone is
+``mean_subtracted`` and any other load ``absolute_no_cmb``, with a note.
+
 Output frame
 ^^^^^^^^^^^^
 

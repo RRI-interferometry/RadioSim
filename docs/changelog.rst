@@ -6,6 +6,53 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+Changed (diffuse loaders)
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **pygdsm loads state their conventions (breaking).** ``haslam`` requires
+  ``haslam_spectral_index`` (pygdsm's built-in -2.6 is no longer applied
+  silently; -2.5 against -2.6 is a factor 0.81 at 50 MHz) and refuses it for
+  other models. ``cmb_brightness`` (``rayleigh_jeans`` or ``thermodynamic``)
+  is required when ``include_cmb`` adds the CMB and, for ``haslam`` and
+  ``lfsm``, always, because pygdsm removes 2.725 K from those templates. On
+  the parent ``include_cmb`` added the thermodynamic 2.725 K, which exceeds the
+  CMB's Rayleigh-Jeans brightness by 0.24 mK at 10 MHz, 3.6 mK at 150 MHz,
+  9.8 mK at 408 MHz and 1.66 K at 94 GHz (median over the map: 10 and
+  150 MHz on gsm2008, haslam and lfsm, 408 MHz on lfsm, 94 GHz on gsm2008); ``thermodynamic`` keeps that value, ``rayleigh_jeans``
+  uses the closed form with CODATA 2018 constants and also puts back
+  ``2.725 K - T_RJ`` where pygdsm removed the CMB. RadioSim now adds the CMB
+  itself and never passes ``include_cmb`` to pygdsm. Every pygdsm model
+  refuses frequencies outside its registry range; the parent loaded Haslam at
+  1 MHz and 200 GHz. Configs, ``realistic_foreground`` ``diffuse_kwargs`` and
+  ``configs/realistic_foreground_example.yaml`` (now ``-2.6`` and
+  ``rayleigh_jeans``) state both fields.
+- **GSM2016 in float64 with CODATA constants.** The loader sums pygdsm's
+  GSM2016 PCA itself in float64 and converts MJy/sr to K_RJ with CODATA 2018.
+  On the parent the map was pygdsm's float32 output (5.96e-8 relative, at most
+  4.9 K on the 10 MHz map at NSIDE 1024) converted with pygdsm's truncated
+  ``k`` and ``c``, a -3.78e-6 relative bias (median over the map at 10 MHz,
+  150 MHz, 1 GHz and 100 GHz). ``np.single`` of the new sum equals pygdsm's
+  output bit for bit at those four frequencies.
+- **PySM3 CMB presets.** The monopole convention no longer comes from the
+  first letter of a preset: ``co1``-``co3`` (CO lines) and ``cib1`` were
+  labelled ``absolute_with_cmb``. No PySM3 preset carries the CMB monopole;
+  ``c1``-``c4`` (classes ``CMBLensed``, ``CMBMap``, ``WebSkyCMB``) alone are
+  ``mean_subtracted``, any other load ``absolute_no_cmb``, with a note naming
+  the CMB anisotropy presets. The ``realistic_foreground`` refusal of
+  ``include_cmb`` with ``pysm3`` no longer suggests adding ``c1`` for the
+  monopole.
+- **PySM3 release in provenance.** A ``pysm3`` load's notes name the PySM3
+  release and whether it evaluates its models in float32 (before 3.4.1; on
+  3.4.0 every ``s1`` value is exactly a float32 number) or float64.
+- **Q/U rotation needs healpy's pixel weights.** From NSIDE 32,
+  ``rotate_linear_polarization`` (the polarized ``icrs`` route of ``pysm3``)
+  raises ``PixelWeightsUnavailableError`` when healpy's weight file is neither
+  cached nor fetchable, instead of rotating without weights; on PySM3 ``s1``
+  at working NSIDE 64 and 150 MHz that fallback moved Q by 1.7e-3 and U by
+  1.9e-3 of their peaks. Below NSIDE 32 (no published file) the rotation runs
+  unweighted with no lookup. With the weight files cached, the output is
+  unchanged bit for bit (``s1``, NSIDE 32 out, working NSIDE 64 and 16).
+
 Added
 ^^^^^
 
