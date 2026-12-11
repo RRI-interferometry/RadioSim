@@ -798,12 +798,18 @@ def _radial_panels(
     real_dtype: np.dtype[Any],
 ) -> tuple[_RadialPanel, ...]:
     boundaries = _topology_breakpoints(spec, real_dtype)
-    saturation = {ratio for _beta, ratio in spec.legs}
+    saturation = {
+        float(np.asarray(ratio, dtype=real_dtype)) for _beta, ratio in spec.legs
+    }
     panels: list[_RadialPanel] = []
     for lower, upper in zip(boundaries, boundaries[1:], strict=False):
         if not upper > lower:
             continue
-        anchor = lower if any(abs(lower - a) == 0.0 for a in saturation) else None
+        # The breakpoints are canonical values of the working width, so the
+        # saturation radii are compared after the same rounding: a float64
+        # ratio that is not representable in binary32 would never equal its
+        # float32 breakpoint, and the sqrt panel would silently be lost.
+        anchor = lower if lower in saturation else None
         panels.append(_RadialPanel(lower, upper, anchor))
     if not panels:
         raise BeamSamplingDerivationError(
