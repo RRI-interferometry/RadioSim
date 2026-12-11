@@ -1153,7 +1153,6 @@ def _write_noise_sigma_columns(
         main.close()
 
 
-@runs_under_pinned_earth_orientation
 def _require_ms_phase_frame(phase_center: object) -> None:
     """Refuse a phase centre the ``PHASE_DIR`` reference cannot name.
 
@@ -1178,6 +1177,7 @@ def _require_ms_phase_frame(phase_center: object) -> None:
         )
 
 
+@runs_under_pinned_earth_orientation
 def write_measurement_set(
     result: SimulationResult,
     path: str | Path,
