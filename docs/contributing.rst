@@ -96,9 +96,12 @@ Testing
 - ``tests/performance/`` - benchmark checks, marked
   ``performance`` and ``slow``; run them with ``pixi run bench``. These never
   gate.
-- ``tests/crossvalidation/`` - an optional ``pyuvsim`` comparison, marked ``crossval``
-  and ``slow``, and runnable only in the optional ``crossval`` environment.
-  This never gates.
+- ``tests/crossvalidation/`` - optional comparisons against other simulators,
+  marked ``crossval`` and ``slow``: ``pyuvsim`` in the ``crossval`` environment,
+  and matvis, fftvis, codex-africanus, eht-imaging, hera_sim, CASA and OSKAR
+  each in its own ``crossval-<name>`` environment with a task of the same name
+  (``docs/user_guide/jones_terms.rst`` lists them). A module skips at import
+  where its simulator is absent. These never gate.
 - ``tests/fixtures/`` and ``tests/support/`` are shared helper packages, not
   suites; ``tests/support/repo_scan.py`` is the git-scoped file lister every
   repository scan uses instead of ``Path.rglob``.

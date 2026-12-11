@@ -80,6 +80,26 @@ _SKIP = (
 )
 if not OSKAR_BIN.exists() or not (OSKAR_ROOT / "python" / "oskar").is_dir():
     pytest.skip(_SKIP, allow_module_level=True)
+
+
+def _build_environment() -> Path | None:
+    info = OSKAR_ROOT / "BUILD-INFO.txt"
+    if not info.exists():
+        return None
+    for line in info.read_text().splitlines():
+        if line.startswith("environment prefix: "):
+            return Path(line.removeprefix("environment prefix: ")).resolve()
+    return None
+
+
+# The Python bindings are compiled for the interpreter of the environment that
+# built them; in any other environment the module skips rather than load them.
+if _build_environment() != Path(sys.prefix).resolve():
+    pytest.skip(
+        f"OSKAR under {OSKAR_ROOT} was built for {_build_environment()}, not this "
+        "environment; run `pixi run -e crossval-oskar crossval-oskar`",
+        allow_module_level=True,
+    )
 sys.path.insert(0, str(OSKAR_ROOT / "python"))
 oskar = pytest.importorskip("oskar", reason=_SKIP)
 

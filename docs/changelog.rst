@@ -9,6 +9,23 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Cross-simulator comparisons as optional environments.** Seven reference
+  simulators the 2026-11 audit compared against outside the repository now
+  have a module in ``tests/crossvalidation/`` and an optional pixi environment
+  and task each: ``crossval-matvis``, ``crossval-fftvis``,
+  ``crossval-africanus``, ``crossval-ehtim``, ``crossval-herasim``,
+  ``crossval-casa`` and ``crossval-oskar`` (OSKAR is built from source by
+  ``tests/crossvalidation/build_oskar.sh``, task ``crossval-oskar-build``). Each
+  module states its convention mapping and bounds the residual by a floor
+  derived for its case; on an Apple M1 Max the headline residuals
+  (``max|ours - theirs| / max|theirs|``) were 1.1e-14 (matvis), 3.6e-14
+  (fftvis), 3.0e-13 to 4.3e-13 (codex-africanus), 5.1e-16 (eht-imaging),
+  4.9e-16 (hera_sim), 8.4e-13 (OSKAR) and 9.6e-8 to 1.6e-7 (CASA, against
+  complex64 Measurement Set data). None of these environments is part of
+  ``default``, and the resolved packages of ``default``, ``py312``,
+  ``crossval`` and ``gpu`` are unchanged; ``fftvis``, ``oskar`` and ``casa``
+  have their own solve groups, and ``crossval-casa`` carries no JAX.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
