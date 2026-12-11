@@ -1176,11 +1176,22 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
         rtol=0.0,
         atol=2e-15,
     )
+    # pyuvsim against itself: its whole-sky run and its one-source runs round the
+    # same fringe argument separately.  On x86-64 numpy's `dot` gives a 3-column
+    # and a 1-column `lmn` matrix products one ulp apart (3.6e-15 cycles, from
+    # bit-identical inputs), which moves the sum by 3.2e-14; on arm64 the two
+    # agree.  Each run is within the fringe floor of `_sci007_floors`, so two
+    # runs are within twice it (3.8e-13 here).
+    reference_intensity = np.abs(_local_stokes(comparison.theirs)[..., 0])
+    two_runs = 2.0 * float(
+        metrics["floor_intensity_relative"] * np.max(reference_intensity)
+    )
+    assert two_runs < 1e-12, two_runs
     np.testing.assert_allclose(
         np.sum(comparison.theirs_by_source, axis=1),
         comparison.theirs,
         rtol=0.0,
-        atol=2e-15,
+        atol=two_runs,
     )
 
     expected_exact_degrees = np.array(
@@ -1238,7 +1249,7 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
         np.sum(comparison.theirs_source_linear, axis=1),
         comparison.theirs_linear,
         rtol=0.0,
-        atol=2e-15,
+        atol=two_runs,
     )
     wrong_sign_residual = metrics["control_relative_with_wrong_exact_sign"]
     assert wrong_sign_residual > raw_residual, wrong_sign_residual
