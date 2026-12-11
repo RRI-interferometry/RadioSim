@@ -178,6 +178,11 @@ _NOISE_DATASETS: Final = {
     "noise/sigma",
 }
 _NOISE_NOISELESS: Final = "noise/noiseless_visibilities"
+#: The per-antenna receptor geometry beyond an ideal pair (a general pair or a
+#: single feed), one JSON list in antenna order with ``null`` for an ideal
+#: pair.  Written only when some antenna has such geometry, so a file of ideal
+#: pairs keeps its exact objects.
+_RECEPTOR_GEOMETRY: Final = "receptors/feed_geometry_json"
 _JSON_PATHS: Final = {
     "provenance/instrument_json": "instrument",
     "provenance/selection_json": "selection",
@@ -391,6 +396,20 @@ def _jones_text_payloads(snapshot: Mapping[str, object]) -> dict[str, bytes]:
     }
 
 
+def _receptor_geometry_rows(result: SimulationResult) -> list[object]:
+    """Return each antenna's ``feed_pair``/``single_feed`` payload, or ``None``."""
+    rows: list[object] = []
+    for antenna in result.instrument.antennas:
+        receptor = result.receptors.receptor_by_antenna[antenna.id]
+        if receptor.single_feed is not None:
+            rows.append({"single_feed": receptor.single_feed.to_payload()})
+        elif receptor.feed_pair is not None:
+            rows.append({"feed_pair": receptor.feed_pair.to_payload()})
+        else:
+            rows.append(None)
+    return rows
+
+
 def _prepare_text_payloads(
     result: SimulationResult,
     instrument: dict[str, object],
@@ -454,6 +473,11 @@ def _prepare_text_payloads(
             for index, antenna in enumerate(result.instrument.antennas)
         ),
     }
+    geometry = _receptor_geometry_rows(result)
+    if any(row is not None for row in geometry):
+        payloads[_RECEPTOR_GEOMETRY] = _encode_json(
+            geometry, field_name=_RECEPTOR_GEOMETRY
+        )
     jones_snapshot = dict(result.jones)
     if jones_snapshot:
         payloads.update(_jones_text_payloads(jones_snapshot))
@@ -983,12 +1007,27 @@ def _write_hdf5_content(
         [receptor.feed_rotation_rad for receptor in ordered_receptors],
         spec=specs["receptors/feed_rotation_rad"],
     )
+    # A single feed has one angle; its row is padded with NaN in the second
+    # column, which the reader requires exactly where the geometry says so.
     _numeric_dataset(
         handle,
         "receptors/feed_angle_rad",
-        [list(receptor.feed_angle_rad) for receptor in ordered_receptors],
+        [
+            list(receptor.feed_angle_rad)
+            if len(receptor.feed_angle_rad) == 2
+            else [receptor.feed_angle_rad[0], math.nan]
+            for receptor in ordered_receptors
+        ],
         spec=specs["receptors/feed_angle_rad"],
     )
+    if _RECEPTOR_GEOMETRY in prepared.text_payloads:
+        _string_dataset(
+            handle,
+            h5py,
+            _RECEPTOR_GEOMETRY,
+            cast(bytes, prepared.text_payloads[_RECEPTOR_GEOMETRY]),
+            spec=specs[_RECEPTOR_GEOMETRY],
+        )
 
     # The ``jones/`` group exists only when an optional Jones or baseline term
     # was configured.  A run with no ``jones:`` section writes a file with no
@@ -1362,6 +1401,8 @@ def _inspect_tree(handle: Any, h5py: Any) -> dict[str, Any]:
         expected_datasets |= _NOISE_DATASETS
         if _NOISE_NOISELESS in datasets:
             expected_datasets.add(_NOISE_NOISELESS)
+    if _RECEPTOR_GEOMETRY in datasets:
+        expected_datasets.add(_RECEPTOR_GEOMETRY)
     if groups != _GROUPS | optional_present or set(datasets) != expected_datasets:
         raise UnsafeResultInputError("HDF5 object allowlist mismatch")
     return datasets
@@ -1445,6 +1486,7 @@ def _metadata_specs(
         "coordinates/correlation/basis": _DatasetSpec((), "utf8", ()),
         "receptors/output_basis": _DatasetSpec((), "utf8", ()),
         "receptors/receptor_sha256": _DatasetSpec((), "utf8", ()),
+        _RECEPTOR_GEOMETRY: _DatasetSpec((), "utf8", ()),
         "jones/enabled_terms": _DatasetSpec((), "utf8", ()),
         "jones/chain_order": _DatasetSpec((), "utf8", ()),
         "jones/term_snapshots_json": _DatasetSpec((), "utf8", ()),
@@ -2255,25 +2297,61 @@ def _read_receptor_group(
         datasets["receptors/feed_angle_rad"],
         path="receptors/feed_angle_rad",
     )
+    geometry: list[object] = [None] * len(antenna_numbers)
+    if _RECEPTOR_GEOMETRY in datasets:
+        text, _ = _bounded_dataset_text(
+            datasets[_RECEPTOR_GEOMETRY],
+            path=_RECEPTOR_GEOMETRY,
+            limit=limits.max_single_string_bytes,
+        )
+        parsed = _parse_json(text, path=_RECEPTOR_GEOMETRY)
+        if (
+            type(parsed) is not list
+            or len(cast(list[object], parsed)) != len(antenna_numbers)
+            or all(row is None for row in cast(list[object], parsed))
+        ):
+            raise UnsafeResultInputError(
+                f"HDF5 {_RECEPTOR_GEOMETRY} must list every antenna and name at "
+                "least one non-ideal receptor"
+            )
+        geometry = cast(list[object], parsed)
+    single = [
+        isinstance(row, dict) and set(cast(dict[str, object], row)) == {"single_feed"}
+        for row in geometry
+    ]
+    padding = np.array([[False, flag] for flag in single], dtype=np.bool_).reshape(
+        len(single), 2
+    )
     if (
         not np.all(np.isfinite(rotations))
-        or not np.all(np.isfinite(angles))
+        or angles.shape != padding.shape
+        or not np.all(np.isfinite(angles[~padding]))
+        or not np.all(np.isnan(angles[padding]))
         or not np.all(np.abs(rotations) <= math.pi)
     ):
         raise UnsafeResultInputError("HDF5 receptor feed geometry is invalid")
+    rows: list[dict[str, object]] = []
+    for index in range(len(antenna_numbers)):
+        row: dict[str, object] = {
+            "antenna_number": int(numbers[index]),
+            "antenna_name": names[index],
+            "basis": bases[index],
+            "feed_rotation_rad": float(rotations[index]),
+            "feed_angle_rad": [
+                float(value)
+                for value in (angles[index][:1] if single[index] else angles[index])
+            ],
+        }
+        extra = geometry[index]
+        if extra is not None:
+            if not isinstance(extra, dict) or len(cast(dict[str, object], extra)) != 1:
+                raise UnsafeResultInputError("HDF5 receptor feed geometry is invalid")
+            row.update(cast(dict[str, object], extra))
+        rows.append(row)
     return {
         "output_basis": output_basis,
         "receptor_sha256": receptor_sha256,
-        "receptors": [
-            {
-                "antenna_number": int(numbers[index]),
-                "antenna_name": names[index],
-                "basis": bases[index],
-                "feed_rotation_rad": float(rotations[index]),
-                "feed_angle_rad": [float(value) for value in angles[index]],
-            }
-            for index in range(len(antenna_numbers))
-        ],
+        "receptors": rows,
     }
 
 
@@ -2715,6 +2793,7 @@ def _load_open_file(
             path in _JONES_DATASETS
             or path in _NOISE_DATASETS
             or path == _NOISE_NOISELESS
+            or path == _RECEPTOR_GEOMETRY
         ) and path not in datasets:
             # The optional groups.  ``_inspect_tree`` has already enforced
             # all-or-nothing, so a partially present group cannot arrive here.
