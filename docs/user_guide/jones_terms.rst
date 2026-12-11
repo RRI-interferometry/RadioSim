@@ -506,6 +506,7 @@ Stochastic gain processes: ``fluctuation``
      G:
        fluctuation:
          kind: ornstein_uhlenbeck   # or squared_exponential
+         sampling: exact            # OU only, required: exact or slot_hold
          seed: 31
          correlation_time_hours: 0.25
          amplitude_sigma: 0.02
@@ -513,30 +514,59 @@ Stochastic gain processes: ``fluctuation``
 
 The gain is multiplied by
 :math:`(1 + \sigma_a u_{a,pf}(t))\,e^{i\sigma_\varphi u_{\varphi,pf}(t)}`, where
-:math:`u_a` and :math:`u_\varphi` are independent stationary zero-mean Gaussian
+:math:`u_a` and :math:`u_\varphi` are independent zero-mean Gaussian
 processes of **unit variance** at every time. They are defined on absolute
-time, so a run whose time grid is a subset of another's gets the same values
-at the shared samples. Each is white noise on a lattice of step
-:math:`h = \tau/16` (index :math:`n`, stream 1), smoothed by a kernel and
-normalised at each time:
+time: a value depends only on its own time, so a run whose time grid is a
+subset of another's gets bit-identical values at the shared samples. Each
+starts from white noise on a lattice of step :math:`h = \tau/16` (index
+:math:`n`, stream 1), smoothed by a kernel and normalised at each lattice
+coordinate:
 
 .. math::
 
-   u(t) = \frac{\sum_n w(q - n)\,\xi_n}{\sqrt{\sum_n w(q - n)^2}}, \qquad
+   v(q) = \frac{\sum_n w(q - n)\,\xi_n}{\sqrt{\sum_n w(q - n)^2}}, \qquad
    q = \frac{86400\,\mathrm{MJD}(t)}{h}.
 
-``ornstein_uhlenbeck``
-   :math:`w(x) = e^{-x/16}` for :math:`0 \le x < 640` (40 :math:`\tau`, one
-   sided). For any two times separated by a multiple of :math:`h` the
-   correlation is :math:`e^{-|\Delta t|/\tau}` (measured within 3.3e-16). For
-   other separations it is a shot-noise approximation of OU: the measured
-   deviation is up to 0.055 (21 phases, 641 lags in :math:`[0, 4\tau]`), at a
-   lag of about :math:`0.9h`. Choose :math:`\tau` so the integration cadence is
-   a multiple of :math:`\tau/16` when the exact OU correlation matters.
 ``squared_exponential``
-   :math:`w(x) = e^{-(x/16)^2}` for :math:`|x| \le 96` (six :math:`\tau` each
-   side), giving correlation :math:`e^{-\Delta t^2 / (2\tau^2)}`; measured
+   :math:`u(t) = v(q)` with :math:`w(x) = e^{-(x/16)^2}` for :math:`|x| \le 96`
+   (six :math:`\tau` each side). Stationary, with correlation
+   :math:`e^{-\Delta t^2 / (2\tau^2)}` at every time and lag; measured
    deviation at most 3.3e-16 (41 phases, lags :math:`\tau/16` to :math:`3\tau`).
+   ``sampling`` is refused.
+``ornstein_uhlenbeck``
+   :math:`w(x) = e^{-x/16}` for :math:`0 \le x \le 640` (40 :math:`\tau`, one
+   sided). At the lattice nodes the values have the OU correlation
+   :math:`e^{-|\Delta t|/\tau}` (measured within 3.3e-16). A one-sided
+   exponential kernel does not move :math:`v` between nodes, so how :math:`u` is
+   sampled between them is a required choice, ``sampling``:
+
+   ``slot_hold``
+      :math:`u(t) = v(q)`: a **piecewise-constant** process, constant on each
+      cell :math:`[kh, (k+1)h)` of absolute time counted from MJD 0 (up to
+      float64 rounding, 4.5e-16 relative). It is **not stationary**: the
+      correlation at a fixed lag depends on where the samples fall in their
+      cells. It is exact between samples on cell boundaries and for lags of
+      whole cells; two samples in one cell are perfectly correlated, and the
+      worst-case error is :math:`1 - e^{-1/16} = 0.061` (a lag just under
+      :math:`h` inside one cell). At :math:`\tau = 15` min a cell is 56.25 s, so
+      a 10 s cadence sees the same gain on five or six consecutive integrations
+      and then a jump.
+   ``exact``
+      A stationary OU process, exact at every sample time. The node values are
+      :math:`v(k)`. Between nodes :math:`u` is the OU bridge, refined
+      dyadically: given values :math:`x`, :math:`y` at the ends of an interval
+      of half-width :math:`d`, the midpoint is Gaussian with mean
+      :math:`r(x+y)/(1+r^2)` and variance :math:`(1-r^2)/(1+r^2)`,
+      :math:`r = e^{-d/\tau}`. A float64 :math:`q` has a finite binary
+      fraction, so the refinement ends exactly on :math:`q` after one level per
+      fraction bit (about 20 to 40 near MJD 60000). The draw at level
+      :math:`l` and midpoint numerator :math:`m` (the midpoint times
+      :math:`2^l`) has index :math:`l \cdot 2^{56} + m`. Every value depends
+      only on its own time, so the time-subset identity holds, and the joint
+      distribution of any set of samples is the OU one: measured from the exact
+      linear forms of the construction, the correlation is within 1.0e-15 of
+      :math:`e^{-|\Delta t|/\tau}` (21 phases, 1025 lags in
+      :math:`[0, 4\tau]`). At nodes it equals ``slot_hold``.
 
 The absolute time enters at the resolution of a float64 MJD, about one
 microsecond. The cost is one Philox draw per antenna, feed and lattice point
@@ -577,12 +607,15 @@ frequency axis, ``G`` is frequency dependent.
    ``feed_jones`` is required: the ``jones_array`` code for feed 0 and the one
    for feed 1 (``[-5, -6]`` for ``xx``, ``yy``). ``value_convention`` is refused:
    the values are pyuvdata's and are conjugated into the internal convention. A
-   ``divide`` gain convention is inverted. Times are ``JD - 2400000.5``. A file
-   with one time whose ``time_range`` covers every run time is constant in
-   time.
+   ``divide`` gain convention is inverted. Times are ``JD - 2400000.5``.
+   pyuvdata 3.2.1 stores solution times as ``time_array`` or ``time_range``,
+   never both. ``time_array`` times are explicit nodes. One solution given by
+   ``time_range`` is constant in time (no ``time_interpolation``) and must
+   cover every run time; a run time outside it is refused. More than one
+   ``time_range`` solution is refused.
 
 Interpolation is a required choice per axis, needed exactly when some antenna
-has explicit nodes on it and refused otherwise. ``exact`` needs each run sample
+has explicit nodes on it (even a single node) and refused otherwise. ``exact`` needs each run sample
 to equal a node (frequencies to a relative ``1e-12``, times to ``1e-9`` day).
 ``linear`` interpolates between the two neighbouring nodes, frequency first
 and then time; ``real_imaginary`` interpolates the two parts and
@@ -591,7 +624,9 @@ outside the nodes is refused: a table is never extrapolated. Every antenna and
 feed of the run needs a row of its own or a ``*`` default. The term snapshot
 records the SHA-256 of the file's bytes in place of the path, so the
 fingerprint follows the content and not the location; the path is in the
-configuration provenance. A table of exact ones is refused as the identity.
+configuration provenance. A table whose every value the run uses is exactly
+1 is refused, whatever else the ``G`` block holds: like a zero-variance draw,
+it cannot change ``G``.
 
 The elevation gain curve
 ~~~~~~~~~~~~~~~~~~~~~~~~

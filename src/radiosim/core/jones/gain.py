@@ -40,8 +40,11 @@ block is configured::
 
 ``scatter`` adds seeded static draws to ``a_pf`` and ``phi_pf`` (they are
 folded into ``base_gains`` at resolution).  ``fluctuation`` multiplies by a
-stationary Gaussian process ``u`` with a stated correlation time
-(:class:`~radiosim.core.jones.draws.UnitProcess`).  ``table`` multiplies by
+unit-variance Gaussian process ``u`` with a stated correlation time
+(:class:`~radiosim.core.jones.draws.UnitProcess`): stationary for
+``squared_exponential`` and for ``ornstein_uhlenbeck`` under
+``sampling: exact``, piecewise constant on ``tau / 16`` cells of absolute time
+under ``sampling: slot_hold``.  ``table`` multiplies by
 values read from a file (:mod:`radiosim.core.jones.gain_table`).  Every draw is
 counter-addressed by the antenna number, the feed and (for the process) the
 absolute time, so it is the same on every backend, worker count, baseline
@@ -53,13 +56,16 @@ The elevation gain curve, and what it currently means
 centre* -- a direction-independent quantity, which is why enabling it does not
 make ``G`` a DDE.
 
-RadioSim's one phase convention is zenith drift
+The curve is evaluated at the elevation the resolver is given, which defaults
+to that of the zenith-drift phase centre
 (:class:`~radiosim.core.phase_center.PhaseCenter`, ``altitude_rad = pi/2``
-exactly, ``kind = "zenith_drift"``), so the pointing elevation is **90 degrees
-at every time sample** and the curve therefore evaluates to a single constant
-for the whole run.  It is a real, non-identity gain -- it scales every
-visibility by ``g_el(90)`` -- but it does not yet vary, and it will not until
-RadioSim gains a steerable phase centre.  This is said here, in
+exactly), so the pointing elevation is **90 degrees at every time sample** and
+the curve evaluates to a single constant for the whole run.  A tracked phase
+centre does not change this: phasing to a moving direction is a correlator
+choice, and the beam does not track, so the pointing stays at the zenith and
+``G`` stays the constant ``g_el(90)``.  It is a real, non-identity gain -- it
+scales every visibility by ``g_el(90)`` -- but it does not vary, and it will
+not until the pointing itself can move.  This is said here, in
 :meth:`GainJones.is_time_dependent`, and in the user guide, rather than left for
 a user to discover from a flat plot: an elevation *curve* that never moves is
 the kind of thing that reads as working when it is merely well defined.
@@ -335,8 +341,9 @@ class GainJones(JonesTerm):
     def is_time_dependent(self) -> bool:
         """``True`` only when the resolved time model actually varies.
 
-        The elevation gain does not enter this answer.  Under the zenith-drift
-        phase convention the pointing elevation is constant, so a configured
+        The elevation gain does not enter this answer.  The pointing elevation
+        is constant (the beam does not track, whatever the phase centre), so a
+        configured
         elevation curve is a constant factor and claiming time dependence for it
         would be a claim the numbers do not support.  A per-feed time model, a
         fluctuation process, or a table with a time axis each make it ``True``.
@@ -416,6 +423,7 @@ class GainJones(JonesTerm):
         The rejection R7 asks this of the *resolved numbers* and never of the
         configuration text, so that two differently written blocks that both
         resolve to unity are both caught.  A non-constant time model is enough
+        to make the answer ``False`` even when the base gains are unity: such a
         term is unity only at ``t0``.  A fluctuation is never the identity (its
         block refuses zero variance), and a table is the identity only when
         every value on the precomputed run grid is exactly ``1``.

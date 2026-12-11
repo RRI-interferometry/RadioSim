@@ -11,10 +11,14 @@ Added
 
 - **Random, time-variable and file-read gains in G, B and Kd.** Optional,
   seeded and counter-addressed: ``jones.G.scatter`` (static draws on the
-  amplitude and phase error), ``jones.G.fluctuation`` (a stationary
-  ``ornstein_uhlenbeck`` or ``squared_exponential`` Gaussian process with a
-  stated ``correlation_time_hours``, multiplying the gain by
-  ``(1 + sigma_a u_a(t)) exp(i sigma_phi u_phi(t))``), ``jones.B.scatter`` (a
+  amplitude and phase error), ``jones.G.fluctuation`` (a unit-variance
+  Gaussian process with a stated ``correlation_time_hours``, multiplying the
+  gain by ``(1 + sigma_a u_a(t)) exp(i sigma_phi u_phi(t))``: a stationary
+  ``squared_exponential``, or an ``ornstein_uhlenbeck`` with a required
+  ``sampling`` of ``exact``, a stationary OU sampled exactly at every time
+  through a dyadic OU bridge between lattice nodes, or ``slot_hold``, a
+  piecewise-constant process held on ``tau/16`` cells of absolute time, which
+  is not stationary), ``jones.B.scatter`` (a
   multiplicative perturbation polynomial with ``complex`` or ``real`` drawn
   coefficients and required ``reference_frequency_hz`` and
   ``scale_frequency_hz``), and ``jones.Kd.scatter`` (a drawn delay error). A
@@ -36,13 +40,18 @@ Added
   mean, variance, fourth moment and cross-correlation within 5 sigma of a
   standard normal; process correlations at four lags match the closed form
   within ``5/sqrt(20000)``; ``squared_exponential`` matches
-  ``exp(-dt^2/(2 tau^2))`` to 3.3e-16 at any phase, ``ornstein_uhlenbeck``
-  matches ``exp(-|dt|/tau)`` to 3.3e-16 for separations that are multiples of
-  ``tau/16`` and deviates by up to 0.055 between them. Draws are unchanged when
+  ``exp(-dt^2/(2 tau^2))`` to 3.3e-16 at any phase; ``ornstein_uhlenbeck``
+  under ``exact`` matches ``exp(-|dt|/tau)`` to 1.0e-15 at any phase and lag
+  (exact linear forms, 21 phases x 1025 lags); under ``slot_hold`` it is exact
+  between cell-aligned samples and off by up to ``1 - exp(-1/16) = 0.061``
+  otherwise (at ``tau = 15 min``, a 10 s cadence holds one value for five or
+  six integrations). A UVCal file whose one solution is given by
+  ``time_range`` is constant in time and must cover the run. Draws are unchanged when
   another antenna or other time samples are removed (bit-identical, tested).
   Dask cubes are bit-identical to NumPy and JAX-CPU within ``rtol 1e-12`` for
-  every new mode. A block that draws with zero variance, and a table of exact
-  ones, is refused. A document without the new fields gives the same cube,
+  every new mode. A block that draws with zero variance is refused, and so is a
+  table whose every value the run uses is exactly 1, whatever else ``G``
+  holds. A document without the new fields gives the same cube,
   ``scientific_sha256``, ``provenance_sha256`` and ``jones_sha256`` as before
   (measured on the fixture with no ``jones:``, and with ``G``, ``B`` and
   ``Kd`` blocks). The m-mode solver still refuses every optional term.
