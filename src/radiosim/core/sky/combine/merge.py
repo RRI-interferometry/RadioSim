@@ -10,12 +10,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from ..containers import (
     MonopoleConvention,
     SkyCoverage,
     SkyProvenance,
     SourceSubtractionStatus,
     SubtractionGateMode,
+)
+from ..containers.constants import (
+    BrightnessConversion,
+    brightness_temp_to_flux_density,
+    flux_density_to_brightness_temp,
 )
 
 if TYPE_CHECKING:
@@ -122,6 +129,71 @@ def _merge_monopole_k(
             "absolute inputs cannot be summed safely"
         )
     return float(sum(monopoles)), None
+
+
+def merge_monopole_in_intensity(
+    models: list[SkyModel],
+    *,
+    frequency_hz: float,
+    target: BrightnessConversion,
+) -> float | None:
+    """Merge declared monopoles as intensities, read back in ``target``.
+
+    ``monopole_k`` is the sky-average brightness temperature of an input's
+    first channel, in that input's own ``brightness_conversion`` label.
+    Intensities add; Planck temperatures do not (Planck 50 mK + 30 mK is
+    0.0766 K at 150 MHz, not 0.08 K). Each declared value is converted to
+    specific intensity at ``frequency_hz`` (the first channel of the combined
+    grid) in its own label, the intensities are summed, and the sum is
+    converted once into ``target``. When every input and the target are
+    Rayleigh-Jeans the kelvins are summed directly, which is the same sum
+    without the round trip.
+
+    For a uniform map the declared value is the map's temperature, and the
+    merge equals the combined map. For a non-uniform Planck map the mean of
+    the temperatures is not the temperature of the mean intensity, so the
+    merge stands for the combined map only as far as each input's declared
+    value does.
+
+    Returns ``None`` (the combined cube's measured mean then stands in) when
+    any input has no declared value, or a value has no Planck intensity
+    (``T < 0`` or non-finite under ``planck``), or the summed intensity has no
+    Planck temperature (``<= 0``, except exactly 0 which reads back as 0 K).
+    A Planck ``T = 0`` is zero intensity.
+    """
+    monopoles = [m.provenance.monopole_k for m in models]
+    if any(value is None for value in monopoles):
+        return None
+    labels = [BrightnessConversion(m.brightness_conversion) for m in models]
+    rj = BrightnessConversion.RAYLEIGH_JEANS
+    if target is rj and all(label is rj for label in labels):
+        return float(sum(value for value in monopoles if value is not None))
+    intensity = 0.0
+    for value, label in zip(monopoles, labels, strict=True):
+        assert value is not None
+        if label is BrightnessConversion.PLANCK and value == 0.0:
+            continue
+        if label is BrightnessConversion.PLANCK and not (
+            np.isfinite(value) and value > 0.0
+        ):
+            return None
+        # Specific intensity: flux density per steradian (solid angle 1 sr).
+        intensity += float(
+            brightness_temp_to_flux_density(
+                np.asarray(value, dtype=np.float64), frequency_hz, 1.0, method=label
+            )
+        )
+    if target is BrightnessConversion.PLANCK and intensity < 0.0:
+        return None
+    return float(
+        flux_density_to_brightness_temp(
+            np.asarray(intensity, dtype=np.float64),
+            frequency_hz,
+            1.0,
+            method=target,
+            zero_flux_is_empty=True,
+        )
+    )
 
 
 def _merge_angular_resolution(

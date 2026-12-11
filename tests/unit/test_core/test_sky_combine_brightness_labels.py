@@ -364,10 +364,8 @@ def test_polarized_maps_not_labelled_rayleigh_jeans_are_refused() -> None:
         )
 
 
-@pytest.mark.parametrize(("target", "kept"), [(RJ, True), (PLANCK, False)])
-def test_hybrid_drops_a_declared_monopole_in_another_label(
-    target: str, kept: bool
-) -> None:
+@pytest.mark.parametrize("target", [RJ, PLANCK])
+def test_hybrid_merges_declared_monopoles_in_intensity(target: str) -> None:
     freq_hz = 150e6
     rj_map = _uniform_model(0.3, freq_hz, RJ)
     rj_map = rj_map.replace(
@@ -383,7 +381,7 @@ def test_hybrid_drops_a_declared_monopole_in_another_label(
         precision=FLOAT64,
     )
     # A full-sky zero monopole on the catalogue lets the merged provenance keep
-    # the declared sum, so only the label rule can drop it.
+    # the declared values, so the label rule alone decides the result.
     points = points.replace(
         provenance=points.provenance.replace(monopole_k=0.0, sky_coverage="full_sky")
     )
@@ -395,10 +393,21 @@ def test_hybrid_drops_a_declared_monopole_in_another_label(
         precision=FLOAT64,
     )
     assert combined.point is not None and combined.healpix is not None
-    if kept:
+    # Row 48 (F12): the monopoles merge as intensities at the first channel.
+    # A Planck 0 K catalogue monopole is zero intensity, so the merged value is
+    # the RJ map's 0.3 K read back in the target label: 0.3 K under RJ, and
+    # under Planck the blackbody temperature of that intensity (this test used
+    # to require the value be dropped whenever the labels differed).
+    if target == RJ:
         assert combined.provenance.monopole_k == pytest.approx(0.3, rel=1e-12)
     else:
-        assert combined.provenance.monopole_k is None
+        h, k_b, c = 6.62607015e-34, 1.380649e-23, 299792458.0
+        intensity_si = 2.0 * k_b * freq_hz**2 * 0.3 / c**2
+        expected = (h * freq_hz / k_b) / np.log1p(
+            2.0 * h * freq_hz**3 / (c**2 * intensity_si)
+        )
+        assert combined.provenance.monopole_k == pytest.approx(expected, rel=1e-12)
+        assert abs(expected - 0.3) > 1e-3
 
 
 # --------------------------------------------------------------------------- #

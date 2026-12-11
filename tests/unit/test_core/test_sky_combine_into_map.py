@@ -258,3 +258,115 @@ class TestTwoCmbInputsRefused:
         )
         assert combined.healpix is not None
         np.testing.assert_array_equal(combined.healpix.maps, 7.0)
+
+
+_H = 6.62607015e-34
+
+
+def _planck_intensity(t_k: float, freq_hz: float) -> float:
+    """Specific intensity (Jy/sr) of a blackbody at ``t_k``."""
+    x = _H * freq_hz / (_K_B * t_k)
+    return 2.0 * _H * freq_hz**3 / _C**2 / np.expm1(x) * 1e26
+
+
+def _planck_temperature(intensity_jy_sr: float, freq_hz: float) -> float:
+    return (_H * freq_hz / _K_B) / np.log1p(
+        2.0 * _H * freq_hz**3 / (_C**2 * intensity_jy_sr * 1e-26)
+    )
+
+
+def _rj_intensity(t_k: float, freq_hz: float) -> float:
+    return 2.0 * _K_B * freq_hz**2 * t_k / _C**2 * 1e26
+
+
+class TestMonopoleMergedInIntensity:
+    """(e) T4:sky-combine-region-F12: Planck monopoles were summed in kelvin."""
+
+    def _declared(self, value_k, label, freq_hz, name, precision):
+        model = _uniform_map(
+            value_k,
+            nside=4,
+            freqs=np.array([freq_hz]),
+            precision=precision,
+            name=name,
+        )
+        healpix = model.healpix.replace(i_brightness_conversion=label)
+        return model.replace(
+            healpix=healpix,
+            brightness_conversion=label,
+            provenance=model.provenance.replace(monopole_k=value_k),
+        )
+
+    @pytest.mark.parametrize("freq_hz", [10e6, 150e6, 1e9, 30e9])
+    def test_planck_inputs_into_planck(self, precision, freq_hz):
+        from radiosim.core.sky.combine.engine import _combine_models
+
+        a = self._declared(0.05, "planck", freq_hz, "a", precision)
+        b = self._declared(0.03, "planck", freq_hz, "b", precision)
+        combined = _combine_models(
+            [a, b],
+            representation="healpix_map",
+            brightness_conversion="planck",
+            precision=precision,
+        )
+        expected = _planck_temperature(
+            _planck_intensity(0.05, freq_hz) + _planck_intensity(0.03, freq_hz),
+            freq_hz,
+        )
+        merged = combined.provenance.monopole_k
+        assert merged == pytest.approx(expected, rel=1e-12)
+        # The uniform maps make the declared merge the map's own mean.
+        assert merged == pytest.approx(
+            float(np.mean(combined.healpix.maps[0])), rel=1e-12
+        )
+        # The kelvin sum the merge used to report is off by far more.
+        assert abs(0.08 - expected) > 1e-4
+
+    @pytest.mark.parametrize("target", ["planck", "rayleigh-jeans"])
+    @pytest.mark.filterwarnings("ignore:assume_disjoint")
+    def test_mixed_labels_merge_into_either_target(self, precision, target):
+        from radiosim.core.sky.combine.engine import _combine_models
+
+        freq_hz = 150e6
+        from radiosim.core.sky import create_from_arrays
+
+        a = self._declared(0.05, "planck", freq_hz, "a", precision)
+        b = self._declared(0.03, "rayleigh-jeans", freq_hz, "b", precision)
+        # A catalogue declaring a zero monopole makes the output hybrid, where
+        # no measured mean stands in: the declared merge is all there is.
+        points = create_from_arrays(
+            ra_rad=np.array([0.1]),
+            dec_rad=np.array([-0.2]),
+            flux=np.array([1.0]),
+            reference_frequency=freq_hz,
+            brightness_conversion=target,
+            precision=precision,
+            provenance=_full_sky_provenance().replace(monopole_k=0.0),
+        )
+        combined = _combine_models(
+            [a, b, points],
+            brightness_conversion=target,
+            precision=precision,
+            assume_disjoint=True,
+        )
+        assert combined.point is not None and combined.healpix is not None
+        intensity = _planck_intensity(0.05, freq_hz) + _rj_intensity(0.03, freq_hz)
+        if target == "planck":
+            expected = _planck_temperature(intensity, freq_hz)
+        else:
+            expected = intensity * _C**2 / (2.0 * _K_B * freq_hz**2) * 1e-26
+        merged = combined.provenance.monopole_k
+        assert merged == pytest.approx(expected, rel=1e-12)
+        assert merged == pytest.approx(
+            float(np.mean(combined.healpix.maps[0])), rel=1e-12
+        )
+
+    def test_rayleigh_jeans_inputs_sum_kelvins(self, precision):
+        from radiosim.core.sky.combine.engine import _combine_models
+
+        a = self._declared(0.1, "rayleigh-jeans", 150e6, "a", precision)
+        b = self._declared(0.2, "rayleigh-jeans", 150e6, "b", precision)
+        combined = _combine_models(
+            [a, b], representation="healpix_map", precision=precision
+        )
+        assert combined.provenance.monopole_k == 0.1 + 0.2
