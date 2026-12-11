@@ -129,6 +129,78 @@ bench-gpu = { cmd = "python -m pytest tests/performance/ -m performance", env = 
 [feature.crossval.pypi-dependencies]
 pyuvsim = "==1.4.0"
 
+# One optional feature per further reference simulator. Each is carried by
+# exactly one `crossval-<name>` environment, none by `default`, and no CI job
+# builds them. The comparison modules under `tests/crossvalidation/` skip at
+# import when their simulator is absent, so `pixi run test` in `default` collects
+# no failure. Versions are the ones the 2026-11 audit measured. Environments
+# that share the `py311` solve group are `default` plus their reference and
+# nothing else; the lock of every pre-existing environment is unchanged by them.
+[feature.crossval-matvis.pypi-dependencies]
+matvis = "==1.3.3"
+
+# fftvis needs finufft; its 2.5.1 PyPI wheel is tagged macOS >= 14, above
+# pixi's macOS 13 default, so pixi would build it from source. conda-forge's
+# finufft is used instead. Its fftw and llvm-openmp versions would move
+# `default`, so this environment has its own solve group.
+[feature.crossval-fftvis]
+platforms = ["linux-64", "osx-arm64"]
+
+[feature.crossval-fftvis.dependencies]
+finufft = "==2.5.1"
+
+[feature.crossval-fftvis.pypi-dependencies]
+fftvis = "==1.1.2"
+matvis = "==1.3.3"
+
+[feature.crossval-africanus.pypi-dependencies]
+codex-africanus = "==0.4.5"
+
+[feature.crossval-ehtim.pypi-dependencies]
+ehtim = "==1.3.2"
+
+# hera-sim 4.3.4 requires pyuvdata >=3.2.6, above the 3.2.1 pin; 4.3.1 (the
+# audit's version) accepts it.
+[feature.crossval-herasim.pypi-dependencies]
+hera-sim = "==4.3.1"
+pyuvsim = "==1.4.0"
+
+# CASA from conda-forge (casatools 6.7.2.42 is the newest build casatasks
+# accepts). The PyPI wheels the audit used (6.7.6.14) are cp312 macOS >= 14 only,
+# which pixi accepts only as a workspace-wide platform marker. casatools links
+# an MPI casacore, which conflicts with `default`'s, hence its own solve group.
+# The measures data come from the `casadata` wheel; nothing is downloaded at run
+# time.
+[feature.crossval-casa]
+platforms = ["linux-64", "osx-arm64"]
+
+[feature.crossval-casa.dependencies]
+casatools = "==6.7.2.42"
+casatasks = "==6.7.2.42"
+
+[feature.crossval-casa.pypi-dependencies]
+casadata = "==2025.9.22"
+
+# OSKAR is on neither conda-forge nor PyPI. This feature carries only its build
+# dependencies; `tests/crossvalidation/build_oskar.sh` (task
+# `crossval-oskar-build`) compiles it into `.pixi/crossval-build/oskar`. cmake
+# and ninja would move `default`'s libexpat/libcurl, hence its own solve group.
+[feature.crossval-oskar]
+platforms = ["linux-64", "osx-arm64"]
+
+[feature.crossval-oskar.dependencies]
+cmake = "*"
+ninja = "*"
+hdf5 = "*"
+setuptools = "*"
+
+[feature.crossval-oskar.target.osx-arm64.dependencies]
+llvm-openmp = "*"
+
+[feature.crossval-oskar.target.linux-64.dependencies]
+c-compiler = "*"
+cxx-compiler = "*"
+
 [environments]
 default = { features = ["py311", "jax-cpu"], solve-group = "py311" }
 py312 = ["py312", "jax-cpu"]
@@ -138,4 +210,11 @@ py312 = ["py312", "jax-cpu"]
 # packages away from the gating stack, which would make any comparison run in
 # it evidence about a different build of RadioSim.
 crossval = { features = ["py311", "jax-cpu", "crossval"], solve-group = "py311" }
+crossval-matvis = { features = ["py311", "jax-cpu", "crossval-matvis"], solve-group = "py311" }
+crossval-fftvis = { features = ["py311", "jax-cpu", "crossval-fftvis"], solve-group = "fftvis-py311" }
+crossval-africanus = { features = ["py311", "jax-cpu", "crossval-africanus"], solve-group = "py311" }
+crossval-ehtim = { features = ["py311", "jax-cpu", "crossval-ehtim"], solve-group = "py311" }
+crossval-herasim = { features = ["py311", "jax-cpu", "crossval-herasim"], solve-group = "py311" }
+crossval-oskar = { features = ["py311", "jax-cpu", "crossval-oskar"], solve-group = "oskar-py311" }
+crossval-casa = { features = ["py312", "jax-cpu", "crossval-casa"], solve-group = "casa-py312" }
 gpu = { features = ["py311", "jax-gpu"], solve-group = "gpu-py311" }
