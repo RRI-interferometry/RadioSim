@@ -162,6 +162,12 @@ _MEASURED = {
 #: same 11 sky, cone and box values, and only the five union values differ.
 #: The point draws differ from the osx-arm64 ones (vectorized ``exp``/``log``/
 #: ``arcsin``); the regional HEALPix draws are byte-identical to them.
+#: The values hold under the test session's CPU pin (``tests/conftest.py``);
+#: on ``compute04`` they did not move under any forced OpenBLAS kernel or NumPy
+#: dispatch level tried, but glibc's SSE2 libm variants
+#: (``GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX``) moved 16 of the 20
+#: draws, so they also depend on the host's glibc, which the session requires
+#: at its default selection.
 _MEASURED_LINUX_64 = {
     "sky/poisson_point": (
         71509,

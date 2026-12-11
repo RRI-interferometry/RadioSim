@@ -82,6 +82,12 @@ _FULL_SKY = {
 #: ``22c0764``, the pre-fix code ``a0859f1`` gives the same two point values,
 #: and its two HEALPix values (float32 maps, before D08) equal the digests of
 #: today's float64 maps rounded to float32.  All four differ from osx-arm64.
+#: The values hold under the test session's CPU pin (``tests/conftest.py``);
+#: on ``compute04`` they did not move under any forced OpenBLAS kernel or NumPy
+#: dispatch level tried, but glibc's SSE2 libm variants
+#: (``GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX``) moved 16 of the 20
+#: draws, so they also depend on the host's glibc, which the session requires
+#: at its default selection.
 _FULL_SKY_LINUX_64 = {
     "point_isotropic": (
         286560,
