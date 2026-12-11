@@ -3691,6 +3691,12 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
     "mmode_quadrature": (
         "execution.mmode.lmax must be at most 2 * execution.mmode.quadrature_nside."
     ),
+    "mmode_quadrature_azimuth": (
+        "execution.mmode.mmax must be less than 2 * "
+        "execution.mmode.quadrature_nside: the transfer quadrature's "
+        "4 * quadrature_nside equally spaced azimuths cannot tell m = "
+        "2 * quadrature_nside from m = -2 * quadrature_nside."
+    ),
     "mmode_time_smearing": (
         "execution.simulator='mmode' owns ERA top-hat integration; "
         "jones.Q.time_smearing must be false."
@@ -3727,10 +3733,6 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "execution.simulator='mmode' could not certify complete horizon-root "
         "isolation; tangent, identically-zero, and unresolved intervals are "
         "rejected."
-    ),
-    "mmode_m1_scalar_only": (
-        "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
-        "requires full-Stokes support."
     ),
 }
 
@@ -3791,20 +3793,25 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         issues.append(_mmode_issue("execution.mmode.lmax", "mmode_truncation_check"))
     if block.lmax > 2 * block.quadrature_nside:
         issues.append(_mmode_issue("execution.mmode.lmax", "mmode_quadrature"))
+    aliased = block.mmax >= 2 * block.quadrature_nside
+    if aliased:
+        issues.append(_mmode_issue("execution.mmode.mmax", "mmode_quadrature_azimuth"))
 
     if full_sidereal:
         samples = cast(FullSiderealObsTimeConfig, time_input).sidereal_samples
         if samples < 2 * block.mmax + 1:
             issues.append(_mmode_issue("obs_time.sidereal_samples", "mmode_nyquist"))
-        dimensions = derive_mmode_dimensions(
-            lmax=block.lmax,
-            mmax=block.mmax,
-            quadrature_nside=block.quadrature_nside,
-        )
-        if samples < 2 * dimensions.mcheck + 1:
-            issues.append(
-                _mmode_issue("obs_time.sidereal_samples", "mmode_tail_nyquist")
+        # An aliased mmax has no derived check levels; it is already refused.
+        if not aliased:
+            dimensions = derive_mmode_dimensions(
+                lmax=block.lmax,
+                mmax=block.mmax,
+                quadrature_nside=block.quadrature_nside,
             )
+            if samples < 2 * dimensions.mcheck + 1:
+                issues.append(
+                    _mmode_issue("obs_time.sidereal_samples", "mmode_tail_nyquist")
+                )
 
     # Every accepted Jones term must be stationary in the ground
     # frame, and the exact ERA top hat already owns exposure averaging.

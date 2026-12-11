@@ -64,6 +64,12 @@ MMODE_MESSAGES: dict[str, str] = {
     "mmode_quadrature": (
         "execution.mmode.lmax must be at most 2 * execution.mmode.quadrature_nside."
     ),
+    "mmode_quadrature_azimuth": (
+        "execution.mmode.mmax must be less than 2 * "
+        "execution.mmode.quadrature_nside: the transfer quadrature's "
+        "4 * quadrature_nside equally spaced azimuths cannot tell m = "
+        "2 * quadrature_nside from m = -2 * quadrature_nside."
+    ),
     "mmode_time_smearing": (
         "execution.simulator='mmode' owns ERA top-hat integration; "
         "jones.Q.time_smearing must be false."
@@ -89,10 +95,6 @@ MMODE_MESSAGES: dict[str, str] = {
         "execution.simulator='mmode' could not certify complete horizon-root "
         "isolation; tangent, identically-zero, and unresolved intervals are "
         "rejected."
-    ),
-    "mmode_m1_scalar_only": (
-        "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
-        "requires full-Stokes support."
     ),
 }
 
@@ -175,6 +177,10 @@ FIXTURES: dict[str, bytes] = {
         lmax=8, mmax=8, quadrature_nside=8, sidereal_samples=17
     ),
     "m1.config.mmode_quadrature": _mmode_document(quadrature_nside=16),
+    # lmax = mmax = 2 * nside: within the lmax rule, on the azimuth alias.
+    "m1.config.mmode_quadrature_azimuth": _mmode_document(
+        lmax=16, mmax=16, quadrature_nside=8, sidereal_samples=49
+    ),
     "m1.config.mmode_truncation_check": _mmode_document(
         lmax=4096, mmax=4096, quadrature_nside=2048, sidereal_samples=8193
     ),
@@ -271,7 +277,8 @@ def _derived_dimensions(lmax: int, mmax: int, quadrature_nside: int) -> dict[str
     """The frozen derivations, evaluated independently in the test body."""
     lcheck = min(lmax + max(8, lmax // 8), 4096)
     mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8)))
-    target = max(2 * quadrature_nside, -(-lcheck // 2))
+    # mcheck <= lcheck < 2 * qcheck: the check level stays off the azimuth alias.
+    target = max(2 * quadrature_nside, lcheck // 2 + 1)
     qcheck = 1
     while qcheck < target:
         qcheck *= 2
@@ -494,6 +501,48 @@ def test_lmax_above_twice_the_quadrature_nside_is_rejected(tmp_path) -> None:
         _resolve(tmp_path, "m1.config.mmode_quadrature")
 
     _assert_issue(excinfo.value, "mmode_quadrature")
+
+
+def test_mmax_on_the_quadrature_azimuth_alias_is_rejected(tmp_path) -> None:
+    """``mmode_quadrature_azimuth``: ``mmax = 2 * nside`` aliases ``-mmax``.
+
+    The transfer quadrature has ``4 * nside`` equally spaced azimuths, on
+    which ``exp(+2i nside phi)`` and ``exp(-2i nside phi)`` are equal, so
+    ``Y_{l, 2 nside}`` and ``Y_{l, -2 nside}`` are not orthogonal on it.  The
+    document passes the ``lmax`` rule and is refused only by this one.
+    """
+    from radiosim.io.config_resolution import ConfigSemanticError
+
+    with pytest.raises(ConfigSemanticError) as excinfo:
+        _resolve(tmp_path, "m1.config.mmode_quadrature_azimuth")
+
+    _assert_issue(excinfo.value, "mmode_quadrature_azimuth")
+    assert [issue.code for issue in excinfo.value.issues] == [
+        "mmode_quadrature_azimuth"
+    ]
+
+
+def test_the_azimuth_alias_is_real_on_the_quadrature_grid() -> None:
+    """On the nside-8 grid ``Y_{16,16}`` and ``Y_{16,-16}`` have overlap one.
+
+    Independent of the rule's wording: the grid's own azimuths and weights,
+    the closed form ``Y_{l,+-l} ~ sin(theta)**l exp(+-i l phi)``.
+    """
+    import numpy as np
+
+    from radiosim.core.mmode.transfer import quadrature_grid
+
+    nodes, weights = quadrature_grid(8)
+    phi = np.arctan2(nodes[:, 1], nodes[:, 0])
+    sine = np.sqrt(np.clip(1.0 - nodes[:, 2] ** 2, 0.0, 1.0))
+    plus = sine**16 * np.exp(16j * phi)
+    minus = sine**16 * np.exp(-16j * phi)
+    overlap = np.sum(weights * plus * np.conj(minus))
+    norm = np.sum(weights * np.abs(plus) ** 2)
+    assert abs(overlap / norm - 1.0) < 1e-12
+    plus15 = sine**15 * np.exp(15j * phi)
+    minus15 = sine**15 * np.exp(-15j * phi)
+    assert abs(np.sum(weights * plus15 * np.conj(minus15))) < 1e-14
 
 
 def test_an_lmax_leaving_no_harmonic_tail_room_is_rejected(tmp_path) -> None:

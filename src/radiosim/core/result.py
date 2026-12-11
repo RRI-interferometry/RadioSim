@@ -1003,10 +1003,11 @@ def _characterization_temporal(
         )
         for scale in ("utc", "ut1"):
             for name in ("center", "lower", "upper"):
-                # UT1-v1 intentionally retains UTC exposure edges.
+                # The UT1 manifest states the exact-turn UT1 exposure edges,
+                # never the UTC edges under a UT1 label.
                 pair = (
                     ut1_pairs[name]
-                    if scale == "ut1" and name == "center"
+                    if scale == "ut1"
                     else (utc_values[name].jd1, utc_values[name].jd2)
                 )
                 for part in (1, 2):

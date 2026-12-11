@@ -55,6 +55,7 @@ __all__ = [
     "MMODE_QUADRATURE_POLICY",
     "MMODE_STOKES_BRIDGE",
     "MMODE_TANGENT_FRAME_M1",
+    "MMODE_EXPANSION_TANGENT_FRAME",
     "MMODE_TIME_GRID_CONVENTION",
     "MMODE_TRUNCATION_POLICY",
     "SCALAR_BLOCK_TABLE_DOMAIN",
@@ -94,6 +95,22 @@ MMODE_TIME_GRID_CONVENTION: Final = "radiosim.mmode-era-turn-grid.v1"
 MMODE_RADIAN_GRID_CONVENTION: Final = "radiosim.mmode-era-grid.v2"
 MMODE_TANGENT_FRAME_V1: Final = "radiosim.sky-tangent-polarization.v1"
 MMODE_TANGENT_FRAME_M1: Final = "not_applicable_scalar_m1"
+#: The tangent basis the public coefficient functions of
+#: :mod:`radiosim.core.mmode.sky` expand ``Q`` and ``U`` in: the North/East
+#: pair of the expansion frame itself, the frozen ``CIRS(t0)`` of a production
+#: solve.  It is the canonical six-key block with that frame named, and a
+#: payload stated in any other basis (``icrs``, ``galactic``) is refused there
+#: rather than expanded as if it were in this one.
+MMODE_EXPANSION_TANGENT_FRAME: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "schema_version": MMODE_TANGENT_FRAME_V1,
+        "coordinate_frame": "frozen_cirs_t0",
+        "axes": "north_east",
+        "position_angle": "north_through_east",
+        "linear_complex": "q_plus_i_u",
+        "stokes_v": "iau_incoming_r_minus_l",
+    }
+)
 MMODE_STOKES_BRIDGE: Final = "radiosim.stokes-ne-theta-phi.v1"
 MMODE_QUADRATURE_POLICY: Final = "iso-gauss-ring-production-plus-qcheck.v1"
 MMODE_TRUNCATION_POLICY: Final = "complete-frozen-direct-plus-local-shells.v1"
@@ -482,11 +499,24 @@ def derive_mmode_dimensions(
 
     ``lcheck = min(lmax + max(8, lmax // 8), 4096)``,
     ``mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8)))`` and
-    ``qcheck = next_power_of_two(max(2 * quadrature_nside, ceil(lcheck / 2)))``.
+    ``qcheck = next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))``.
+
+    A transfer quadrature of ``nside`` has ``4 * nside`` equally spaced
+    azimuths, on which ``exp(+2i nside phi)`` and ``exp(-2i nside phi)`` are
+    the same function, so it resolves ``abs(m) < 2 * nside`` only.  The
+    production level is held to ``mmax < 2 * quadrature_nside`` (raised here,
+    and refused at configuration as ``mmode_quadrature_azimuth``), and
+    ``qcheck`` is chosen so that ``mcheck <= lcheck < 2 * qcheck``.
     """
+    if not 0 <= mmax < 2 * quadrature_nside:
+        raise ValueError(
+            "mmax must be less than 2 * quadrature_nside: the quadrature's "
+            "4 * quadrature_nside azimuths alias m = 2 * quadrature_nside "
+            "onto -2 * quadrature_nside"
+        )
     lcheck = min(lmax + max(8, lmax // 8), 4096)
     mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8)))
-    qcheck = next_power_of_two(max(2 * quadrature_nside, -(-lcheck // 2)))
+    qcheck = next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))
     return MModeDimensions(
         lmax=lmax,
         mmax=mmax,

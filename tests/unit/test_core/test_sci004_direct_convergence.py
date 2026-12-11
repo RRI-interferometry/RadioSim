@@ -73,7 +73,7 @@ NON_VACUITY_FACTOR = 10.0
 #: The convergent-regime fixture.  ``lmax`` is pinned, not chosen: the
 #: quarter-to-full factor collapses once ``L1`` itself resolves the smooth kernel.
 LMAX = 16
-MMAX = 16
+MMAX = 15
 QUADRATURE_NSIDE = 8
 SIDEREAL_SAMPLES = 49
 

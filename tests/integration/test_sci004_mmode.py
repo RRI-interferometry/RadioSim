@@ -157,7 +157,7 @@ CONVERGENCE_FACTOR_FLOOR = 2.0
 #: kernel, which the measured ``lmax = 20`` and ``24`` variants confirm.
 SIDEREAL_SAMPLES = 49
 LMAX = 16
-MMAX = 16
+MMAX = 15
 QUADRATURE_NSIDE = 8
 
 #: The derived convergence levels for this ``lmax``.

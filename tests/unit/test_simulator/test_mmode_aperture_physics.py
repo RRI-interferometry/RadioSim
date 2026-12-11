@@ -229,7 +229,7 @@ def _compact_mapping(tmp_path: Path) -> dict[str, Any]:
             "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
-            "mmax": 16,
+            "mmax": 15,
             "quadrature_nside": 8,
             "working_memory_bytes": 1073741824,
         },
