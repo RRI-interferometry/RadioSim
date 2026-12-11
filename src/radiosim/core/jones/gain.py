@@ -29,6 +29,13 @@ two runs of the same configuration produce the same gains bit for bit::
 resolution, so ``s`` does not depend on which time block a worker thread happens
 to evaluate.  A ``per_antenna`` entry may give one feed its own ``s_pf``.
 
+``dt`` at a run sample is taken from the grid's **two-part** UTC Julian date,
+``((jd1 - jd1_0) + (jd2 - jd2_0)) * 24``, not from a one-part float MJD
+difference: one-part MJDs near 60000 carry about 0.3 microsecond of rounding
+each, and their difference was measured off by up to 3.2e-7 s on an 8-hour,
+1-second grid (8.8e-11 in ``s`` at ``rate_per_hour = 1``).  A time that is not
+a run sample (a plot of the gain track) still uses the one-part difference.
+
 Random and file-read factors
 ----------------------------
 Three optional factors extend the closed form; each is present only when its
@@ -146,6 +153,29 @@ class ResolvedGainTimeModel:
             2.0 * math.pi * hours_since_reference / self.period_hours + self.phase_rad
         )
 
+    def minimum(self, first_hours: float, last_hours: float) -> float:
+        """Return the smallest ``s(t)`` on the closed interval ``[first, last]``.
+
+        The exact extremum of the closed form, not a sample: ``s`` is a
+        continuous gain and a zero crossing between two integrations is still
+        a crossing.  ``linear_drift`` is monotone, so its minimum is at an end.
+        ``sinusoidal`` reaches ``1 - |depth|`` when the interval contains a
+        phase where ``depth * sin`` is at its most negative, otherwise its
+        minimum is at an end.
+        """
+        ends = min(self.factor(first_hours), self.factor(last_hours))
+        if self.kind != "sinusoidal" or self.depth == 0.0:
+            return ends
+        scale = 2.0 * math.pi / self.period_hours
+        low = scale * first_hours + self.phase_rad
+        high = scale * last_hours + self.phase_rad
+        # depth * sin is most negative at sin = -1 for depth > 0, +1 for depth < 0.
+        target = 1.5 * math.pi if self.depth > 0.0 else 0.5 * math.pi
+        turns = math.ceil((low - target) / (2.0 * math.pi))
+        if target + 2.0 * math.pi * turns <= high:
+            return min(ends, 1.0 - abs(self.depth))
+        return ends
+
 
 @dataclass(frozen=True, slots=True)
 class ResolvedGainFluctuation:
@@ -162,10 +192,22 @@ class ResolvedGainFluctuation:
 
     def factors(self, times_mjd: Any) -> npt.NDArray[np.complex128]:
         """Return the ``(n_antenna_rows, 2, n_time)`` complex factors."""
+        return self.amplitude_factors_and_factors(times_mjd)[1]
+
+    def amplitude_factors_and_factors(
+        self, times_mjd: Any
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.complex128]]:
+        """Return ``1 + sigma_a u_a`` and the complex factors, both ``(rows, 2, n_time)``.
+
+        The real amplitude factor is returned separately because its sign is
+        lost in the complex product's modulus, and a negative one is refused.
+        """
         amplitude, phase = self.process.evaluate(times_mjd, self.antenna_numbers)
-        return np.asarray(
-            (1.0 + self.amplitude_sigma * amplitude)
-            * np.exp(1j * (self.phase_sigma_rad * phase)),
+        amplitude_factor = np.asarray(
+            1.0 + self.amplitude_sigma * amplitude, dtype=np.float64
+        )
+        return amplitude_factor, np.asarray(
+            amplitude_factor * np.exp(1j * (self.phase_sigma_rad * phase)),
             dtype=np.complex128,
         )
 
@@ -202,6 +244,10 @@ class GainJones(JonesTerm):
         The run's time samples and channel centres.  When given, the
         fluctuation and table factors are precomputed on that grid; any other
         time or frequency is evaluated on demand.
+    elapsed_hours : array, optional
+        ``t - t0`` in hours at each of ``times_mjd``, formed from the grid's
+        two-part Julian date.  Used for the time models at those samples; any
+        other time falls back to ``(time_mjd - reference_time_mjd) * 24``.
     """
 
     def __init__(
@@ -216,6 +262,7 @@ class GainJones(JonesTerm):
         table: ResolvedGainTable | None = None,
         times_mjd: Any = None,
         frequencies_hz: Any = None,
+        elapsed_hours: Any = None,
     ) -> None:
         gains = np.array(base_gains, dtype=np.complex128, copy=True, order="C")
         if gains.ndim != 2 or gains.shape[1] != 2 or gains.shape[0] < 1:
@@ -251,10 +298,27 @@ class GainJones(JonesTerm):
         self._table_by_time: dict[float, int] = {}
         self._table_by_frequency: dict[float, int] = {}
         self._table_grid: npt.NDArray[np.complex128] | None = None
+        self._elapsed_hours_by_time: dict[float, float] = {}
+        self._fluctuation_amplitude_grid: npt.NDArray[np.float64] | None = None
+        if elapsed_hours is not None:
+            if times_mjd is None:
+                raise ValueError("GainJones elapsed_hours needs times_mjd")
+            hours = np.asarray(elapsed_hours, dtype=np.float64).reshape(-1)
+            samples = np.asarray(times_mjd, dtype=np.float64).reshape(-1)
+            if hours.shape != samples.shape or not bool(np.isfinite(hours).all()):
+                raise ValueError(
+                    "GainJones elapsed_hours must be finite, one per times_mjd"
+                )
+            self._elapsed_hours_by_time = {
+                float(time): float(value)
+                for time, value in zip(samples, hours, strict=True)
+            }
         if times_mjd is not None:
             times = np.asarray(times_mjd, dtype=np.float64).reshape(-1)
             if fluctuation is not None:
-                values = fluctuation.factors(times)
+                amplitudes, values = fluctuation.amplitude_factors_and_factors(times)
+                amplitudes.setflags(write=False)
+                self._fluctuation_amplitude_grid = amplitudes
                 self._fluctuation_by_time = {
                     float(time): np.array(values[:, :, index], copy=True)
                     for index, time in enumerate(times)
@@ -277,6 +341,11 @@ class GainJones(JonesTerm):
     def fluctuation(self) -> ResolvedGainFluctuation | None:
         """The resolved stochastic time factor, if configured."""
         return self._fluctuation
+
+    @property
+    def fluctuation_amplitude_grid(self) -> npt.NDArray[np.float64] | None:
+        """``1 + sigma_a u_a`` on the run grid, ``(rows, 2, n_time)``, if precomputed."""
+        return self._fluctuation_amplitude_grid
 
     @property
     def table(self) -> ResolvedGainTable | None:
@@ -450,7 +519,9 @@ class GainJones(JonesTerm):
         not have to build a Jones block to get it.  ``frequency_hz`` is needed
         only when a table has a frequency axis.
         """
-        hours = (float(time_mjd) - self._reference_time_mjd) * _HOURS_PER_DAY
+        hours = self._elapsed_hours_by_time.get(float(time_mjd))
+        if hours is None:
+            hours = (float(time_mjd) - self._reference_time_mjd) * _HOURS_PER_DAY
         if self._feed_time_models:
             gains = self._base_gains * (
                 self._time_factors(hours) * self._elevation_gain

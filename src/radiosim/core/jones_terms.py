@@ -671,6 +671,20 @@ def _scatter_normals(
     )
 
 
+def _two_part_elapsed_hours(time_grid: ObservationTimeGrid) -> np.ndarray:
+    """Return ``t - t0`` in hours at every grid sample, from the two-part UTC JD.
+
+    ``(jd1 - jd1_0) + (jd2 - jd2_0)``: both differences are of numbers held to
+    full float64 precision, so the result keeps the grid's own resolution
+    instead of the 0.6 microsecond spacing of a one-part MJD near 60000.  Read
+    from ``utc_jd1``/``utc_jd2`` directly, so a grid built from correctly
+    rounded two-part dates passes them through unchanged.
+    """
+    first = np.asarray(time_grid.utc_jd1, dtype=np.float64).reshape(-1)
+    second = np.asarray(time_grid.utc_jd2, dtype=np.float64).reshape(-1)
+    return ((first - first[0]) + (second - second[0])) * 24.0
+
+
 def _resolve_gain_term(
     config: GainTermConfig,
     *,
@@ -680,6 +694,7 @@ def _resolve_gain_term(
     pointing_elevation_deg: float,
     times_mjd: np.ndarray | None = None,
     frequencies_hz: np.ndarray | None = None,
+    elapsed_hours: np.ndarray | None = None,
 ) -> GainJones:
     """Build the ``G`` term from a validated ``jones.G`` block."""
     amplitude_draws = phase_draws = None
@@ -688,6 +703,7 @@ def _resolve_gain_term(
             config.scatter.seed, "G", antenna_numbers
         )
     base = np.empty((len(antenna_numbers), 2), dtype=np.complex128)
+    amplitudes = np.empty((len(antenna_numbers), 2), dtype=np.float64)
     feed_time_models: dict[tuple[int, int], ResolvedGainTimeModel] = {}
     for row, number in enumerate(antenna_numbers):
         for feed in (0, 1):
@@ -711,6 +727,7 @@ def _resolve_gain_term(
                 phase = float(phase) + config.scatter.phase_sigma_rad * float(
                     phase_draws[row, feed]
                 )
+            amplitudes[row, feed] = 1.0 + float(amplitude)
             base[row, feed] = (1.0 + float(amplitude)) * np.exp(1j * float(phase))
 
     elevation_gain = 1.0
@@ -765,10 +782,11 @@ def _resolve_gain_term(
                 raise IdentityJonesTermError(str(exc)) from exc
             raise InvalidJonesConfigError(str(exc)) from exc
 
+    time_model = _resolve_gain_time_model(config.time_model)
     try:
-        return GainJones(
+        term = GainJones(
             base_gains=base,
-            time_model=_resolve_gain_time_model(config.time_model),
+            time_model=time_model,
             reference_time_mjd=reference_time_mjd,
             elevation_gain=elevation_gain,
             feed_time_models=feed_time_models or None,
@@ -776,9 +794,92 @@ def _resolve_gain_term(
             table=table,
             times_mjd=times_mjd,
             frequencies_hz=frequencies_hz,
+            elapsed_hours=elapsed_hours,
         )
     except GainTableError as exc:
         raise InvalidJonesConfigError(str(exc)) from exc
+    _reject_gain_sign_crossing(
+        term,
+        amplitudes=amplitudes,
+        time_model=time_model,
+        feed_time_models=feed_time_models,
+        elevation_gain=elevation_gain,
+        antenna_numbers=antenna_numbers,
+        elapsed_hours=elapsed_hours,
+        times_mjd=times_mjd,
+        scattered=config.scatter is not None,
+    )
+    return term
+
+
+def _reject_gain_sign_crossing(
+    term: GainJones,
+    *,
+    amplitudes: np.ndarray,
+    time_model: ResolvedGainTimeModel,
+    feed_time_models: Mapping[tuple[int, int], ResolvedGainTimeModel],
+    elevation_gain: float,
+    antenna_numbers: Sequence[int],
+    elapsed_hours: np.ndarray | None,
+    times_mjd: np.ndarray | None,
+    scattered: bool,
+) -> None:
+    """Refuse a real ``G`` amplitude factor at or below zero.
+
+    Every real factor of ``g_pf`` is an amplitude: ``1 + a_pf`` (after any
+    scatter draw), ``s_pf(t)`` over the whole run span, ``g_el``, and the
+    fluctuation's ``1 + sigma_a u_a(t)`` at every run sample.  A factor that is
+    zero is a dead antenna, and one below zero is a phase of ``pi`` written as an
+    amplitude: on a cross baseline it flips the visibility's sign while the
+    autocorrelation, which sees ``|g|^2``, shows nothing.  A phase belongs in
+    ``phase_error_rad``.  The time models are checked on the continuous
+    interval from the first to the last sample, because a gain that passes
+    through zero between two integrations crosses zero all the same.
+    """
+    for row, feed in zip(*np.nonzero(amplitudes <= 0.0), strict=True):
+        number = int(antenna_numbers[int(row)])
+        cause = (
+            "after its jones.G.scatter draw; lower amplitude_sigma or change the seed"
+            if scattered
+            else "write a sign as phase_error_rad = pi"
+        )
+        raise InvalidJonesConfigError(
+            f"jones.G gives antenna {number} feed {int(feed)} the amplitude "
+            f"factor 1 + amplitude_error = {float(amplitudes[row, feed])!r} <= 0 "
+            f"{cause}; a gain amplitude must be positive."
+        )
+    if elevation_gain <= 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.G.elevation_curve evaluates to {elevation_gain!r} <= 0 at the "
+            "pointing elevation; a gain amplitude must be positive."
+        )
+    last = 0.0 if elapsed_hours is None else float(np.max(elapsed_hours))
+    models: list[tuple[str, ResolvedGainTimeModel]] = []
+    every_feed_overridden = len(feed_time_models) == amplitudes.size
+    if not every_feed_overridden:
+        models.append(("jones.G.time_model", time_model))
+    for (row, feed), model in sorted(feed_time_models.items()):
+        number = int(antenna_numbers[row])
+        models.append((f"the time_model of antenna {number} feed {feed}", model))
+    for label, model in models:
+        lowest = model.minimum(0.0, last)
+        if lowest <= 0.0:
+            raise InvalidJonesConfigError(
+                f"{label} ({model.kind}) reaches s(t) = {lowest!r} <= 0 between "
+                f"the first sample and {last!r} h after it; the gain would pass "
+                "through zero and change sign. Bound the drift or the depth so "
+                "s(t) stays positive over the run."
+            )
+    grid = term.fluctuation_amplitude_grid
+    if grid is not None and bool(np.any(grid <= 0.0)):
+        row, feed, index = (int(value) for value in np.argwhere(grid <= 0.0)[0])
+        when = "" if times_mjd is None else f" at MJD {float(times_mjd[index])!r}"
+        raise InvalidJonesConfigError(
+            f"jones.G.fluctuation gives antenna {int(antenna_numbers[row])} feed "
+            f"{feed} the amplitude factor 1 + amplitude_sigma * u = "
+            f"{float(grid[row, feed, index])!r} <= 0{when}; lower amplitude_sigma "
+            "or change the seed."
+        )
 
 
 def _resolve_bandpass_response(
@@ -1803,6 +1904,7 @@ def resolve_jones_terms(
         pointing_elevation_deg = math.degrees(PhaseCenter().altitude_rad)
     run_times_mjd = np.asarray(time_grid.as_astropy().mjd, dtype=np.float64).reshape(-1)
     reference_time_mjd = float(run_times_mjd[0])
+    run_elapsed_hours = _two_part_elapsed_hours(time_grid)
 
     built: dict[str, JonesTerm] = {}
     if "G" in configured:
@@ -1816,6 +1918,7 @@ def resolve_jones_terms(
             pointing_elevation_deg=float(pointing_elevation_deg),
             times_mjd=run_times_mjd,
             frequencies_hz=frequencies,
+            elapsed_hours=run_elapsed_hours,
         )
     if "B" in configured:
         bandpass_config = config.B

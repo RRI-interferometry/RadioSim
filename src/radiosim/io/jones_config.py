@@ -145,6 +145,10 @@ _StrictNonNegativeFloat = Annotated[
 #: A draw seed: required wherever a block draws, non-negative and below 2**63
 #: so every file format and JSON reader carries it exactly (the noise rule).
 _Seed = Annotated[int, Field(strict=True, ge=0, lt=2**63)]
+#: A gain's fractional amplitude error: ``1 + a`` is the amplitude, so ``a``
+#: must exceed ``-1``.  ``-1`` is a dead antenna and below it a sign, which is
+#: a phase of ``pi`` and belongs in ``phase_error_rad``.
+_GainAmplitudeError = Annotated[float, Field(strict=True, allow_inf_nan=False, gt=-1.0)]
 
 
 def _omit_absent(data: Any, model: object, names: tuple[str, ...]) -> Any:
@@ -503,7 +507,7 @@ class GainOverrideConfig(StrictFrozenModel):
 
     antenna: int
     feed: int
-    amplitude_error: _StrictFiniteFloat | None = None
+    amplitude_error: _GainAmplitudeError | None = None
     phase_error_rad: _StrictFiniteFloat | None = None
     time_model: GainTimeModelConfig | None = None
 
@@ -535,7 +539,10 @@ class GainTermConfig(StrictFrozenModel):
     Parameters
     ----------
     amplitude_error
-        The array-wide fractional amplitude error ``a``.
+        The array-wide fractional amplitude error ``a``; must exceed ``-1``.
+        Resolution also refuses any other real amplitude factor at or below
+        zero: a scatter draw, a time model anywhere between the first and last
+        sample, the elevation gain, a fluctuation sample.
     phase_error_rad
         The array-wide phase error ``phi``, in radians.
     per_antenna
@@ -565,7 +572,7 @@ class GainTermConfig(StrictFrozenModel):
     each factor present only when configured.
     """
 
-    amplitude_error: _StrictFiniteFloat = 0.0
+    amplitude_error: _GainAmplitudeError = 0.0
     phase_error_rad: _StrictFiniteFloat = 0.0
     per_antenna: tuple[GainOverrideConfig, ...] = ()
     elevation_curve: tuple[_StrictFiniteFloat, ...] | None = None
