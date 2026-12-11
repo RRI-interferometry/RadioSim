@@ -447,13 +447,59 @@ def _require_effective_edge_angle_below_90_deg(
 
 
 @dataclass(frozen=True, slots=True)
+class ResolvedOffsetReflector(_ResolvedValue):
+    """The resolved offset-paraboloid cross-polarization block (D18, L3).
+
+    Angles are degrees as authored; the evaluator in
+    :mod:`radiosim.core.beam.offset_reflector` converts them.
+    """
+
+    convention: Literal["adatia_rudge_squint_equivalent_v1"]
+    system: Literal["single_offset", "dual_offset_equivalent_paraboloid"]
+    focal_length_m: float
+    feed_tilt_deg: float
+    aperture_centre_offset_m: float
+    offset_direction_position_angle_deg: float
+
+    def __post_init__(self) -> None:
+        _require_literal(
+            self.convention, "adatia_rudge_squint_equivalent_v1", "convention"
+        )
+        if self.system not in ("single_offset", "dual_offset_equivalent_paraboloid"):
+            raise ValueError(
+                "system must be 'single_offset' or 'dual_offset_equivalent_paraboloid'"
+            )
+        _require_float(self.focal_length_m, "focal_length_m", positive=True)
+        _require_float(self.feed_tilt_deg, "feed_tilt_deg")
+        if self.feed_tilt_deg == 0.0 or not -90.0 < self.feed_tilt_deg < 90.0:
+            raise ValueError("feed_tilt_deg must be nonzero and inside (-90, 90)")
+        _require_float(self.aperture_centre_offset_m, "aperture_centre_offset_m")
+        if self.aperture_centre_offset_m < 0.0:
+            raise ValueError("aperture_centre_offset_m must be non-negative")
+        _require_float(
+            self.offset_direction_position_angle_deg,
+            "offset_direction_position_angle_deg",
+        )
+        if not -360.0 <= self.offset_direction_position_angle_deg <= 360.0:
+            raise ValueError(
+                "offset_direction_position_angle_deg must lie in [-360, 360]"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class ResolvedCircularApertureBeamModel(_ResolvedValue):
     kind: Literal["circular_aperture"]
     taper: ResolvedDirectTaper
+    offset_reflector: ResolvedOffsetReflector | None = None
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "circular_aperture", "kind")
         _require_exact(self.taper, _DIRECT_TAPER_TYPES, "taper")
+        if self.offset_reflector is not None:
+            _require_exact(
+                self.offset_reflector, (ResolvedOffsetReflector,), "offset_reflector"
+            )
+            self.offset_reflector.__post_init__()
 
 
 @dataclass(frozen=True, slots=True)
@@ -2689,6 +2735,7 @@ __all__ = [
     "ResolvedMixedBeamAssignmentInput",
     "ResolvedMixedBeamsInput",
     "ResolvedNumericalIlluminationBeamModel",
+    "ResolvedOffsetReflector",
     "ResolvedShortDipoleBeamModel",
     "LoadedBeamState",
     "ResolvedOpenWaveguideIllumination",

@@ -52,6 +52,10 @@ from radiosim.core.beam.models import (
     _effective_assignment_dimensions,  # pyright: ignore[reportPrivateUsage]
     pattern_adds_space_attenuation,
 )
+from radiosim.core.beam.offset_reflector import (
+    OffsetReflectorEvaluator,
+    check_offset_reflector,
+)
 from radiosim.core.precision import (
     COMPLEX256_AVAILABLE,
     FLOAT128_AVAILABLE,
@@ -1761,7 +1765,11 @@ def _short_dipole_fingerprint(
 @dataclass(frozen=True, slots=True)
 class _LoadedAnalyticHandler:
     state: LoadedBeamHandlerState
-    evaluator: _AnalyticScalarEvaluator | _ShortDipoleEfieldEvaluator
+    evaluator: (
+        _AnalyticScalarEvaluator
+        | _ShortDipoleEfieldEvaluator
+        | OffsetReflectorEvaluator
+    )
 
 
 _STAGE1_DIRECT_PROFILES: dict[type, str] = {
@@ -1958,6 +1966,24 @@ def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
         taper=taper,
         aperture=aperture,
     )
+    model = definition.model
+    if (
+        type(model) is ResolvedCircularApertureBeamModel
+        and model.offset_reflector is not None
+    ):
+        # D18 L3: the offset paraboloid's cross-polarization composed around
+        # the authored scalar pattern; the block is part of ``model`` and so
+        # of the scientific fingerprint and the handler id.
+        check_offset_reflector(
+            model.offset_reflector,
+            diameter_m=antenna_diameter_m,
+            observation_frequencies_hz=frequencies,
+            identity=handler_id,
+        )
+        return _LoadedAnalyticHandler(
+            state=state,
+            evaluator=OffsetReflectorEvaluator(evaluator, model.offset_reflector),
+        )
     return _LoadedAnalyticHandler(state=state, evaluator=evaluator)
 
 

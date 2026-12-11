@@ -1191,8 +1191,20 @@ def _resolve_analytic_model(
     if isinstance(model, beam_input.ShortDipoleBeamModelConfig):
         return resolved_beams.ResolvedShortDipoleBeamModel("short_dipole")
     if isinstance(model, beam_input.CircularApertureBeamModelConfig):
+        offset = model.offset_reflector
         return resolved_beams.ResolvedCircularApertureBeamModel(
-            "circular_aperture", _resolve_direct_taper(model.taper)
+            "circular_aperture",
+            _resolve_direct_taper(model.taper),
+            None
+            if offset is None
+            else resolved_beams.ResolvedOffsetReflector(
+                offset.convention,
+                offset.system,
+                offset.focal_length_m,
+                offset.feed_tilt_deg,
+                offset.aperture_centre_offset_m,
+                offset.offset_direction_position_angle_deg,
+            ),
         )
     if isinstance(model, beam_input.RectangularApertureBeamModelConfig):
         return resolved_beams.ResolvedRectangularApertureBeamModel(

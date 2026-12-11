@@ -232,6 +232,9 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         # resolved instrument, receptor, or frequency state.
         "SquintFrequencyDomainError": errors.BeamLoadError,
         "SquintReceptorBasisError": errors.BeamLoadError,
+        # D18 L3: the offset-reflector refusals need the resolved diameter,
+        # the observation band and the antenna's squint record.
+        "OffsetReflectorError": errors.BeamLoadError,
         "BeamEvaluationError": errors.BeamError,
         "BeamFrequencyDomainError": errors.BeamEvaluationError,
         "BeamAngularDomainError": errors.BeamEvaluationError,
@@ -251,6 +254,7 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         "UnsupportedBeamMountError",
         "SquintFrequencyDomainError",
         "SquintReceptorBasisError",
+        "OffsetReflectorError",
     }
     for name, direct_base in expected.items():
         value = getattr(errors, name)

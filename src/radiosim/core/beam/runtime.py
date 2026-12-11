@@ -36,6 +36,7 @@ from radiosim.core.beam.errors import (
     BeamFrequencyDomainError,
     InconsistentBeamAssignmentError,
     NonFiniteBeamResponseError,
+    OffsetReflectorError,
     SquintFrequencyDomainError,
     SquintReceptorBasisError,
     UnsupportedBeamBasisError,
@@ -1799,6 +1800,20 @@ def _squint_plans(
     )
     if not squinting:
         return {}
+    for assignment in squinting:
+        # D18 L3: an offset reflector's circular squint is the same mechanism
+        # as beams.squint, and the squint composition reads only the scalar
+        # part of its evaluator, so one antenna may not carry both.
+        model = getattr(assignment.definition, "model", None)
+        if getattr(model, "offset_reflector", None) is not None:
+            antenna_id = assignment.antenna_id
+            raise OffsetReflectorError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} carries "
+                "both beams.squint and beams.model.offset_reflector; the offset "
+                "reflector already displaces the two circular hands, so the "
+                "squint would count the effect twice. Remove one of them."
+            )
     if receptors is None:
         raise TypeError(
             "load_beam_system requires the resolved receptor set whenever any "

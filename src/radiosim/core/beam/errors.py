@@ -134,6 +134,17 @@ class SquintReceptorBasisError(BeamLoadError):
     """
 
 
+class OffsetReflectorError(BeamLoadError):
+    """An offset-reflector block cannot be honoured on an antenna.
+
+    Raised at beam-system load when the geometry leaves the closed form's
+    validity range on the antenna's resolved diameter, when the squint sine
+    leaves ``[-1, 1]`` at an observation frequency, or when the antenna also
+    carries ``beams.squint`` (the same mechanism authored twice).  Each needs
+    resolved per-antenna state, so none is a document-level check.
+    """
+
+
 class BeamEvaluationError(BeamError):
     """Base class for beam evaluation failures."""
 
@@ -179,6 +190,7 @@ __all__ = [
     "BeamSamplingDerivationError",
     "SquintFrequencyDomainError",
     "SquintReceptorBasisError",
+    "OffsetReflectorError",
     "BeamEvaluationError",
     "BeamFrequencyDomainError",
     "BeamAngularDomainError",

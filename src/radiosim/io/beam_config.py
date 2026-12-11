@@ -238,11 +238,76 @@ ReflectorConfig = Annotated[
 ]
 
 
+#: The one closed form the offset-reflector block selects: the
+#: squint-equivalent cross-polarization of an offset paraboloid with a balanced
+#: feed, ``sin(delta) = lambda sin(theta_0) / (4 pi F)`` (Adatia & Rudge 1975).
+OffsetReflectorConvention = Literal["adatia_rudge_squint_equivalent_v1"]
+
+
+class OffsetReflectorConfig(_BeamInputModel):
+    """The cross-polarization of an offset paraboloid (owner decision D18, L3).
+
+    Every field is required.  ``system`` states what ``focal_length_m`` and
+    ``feed_tilt_deg`` describe: the parent paraboloid of a single offset
+    reflector, or the equivalent paraboloid of an offset dual-reflector system
+    (Rusch et al. 1990).  The two readings use the same closed form.
+    ``feed_tilt_deg`` is the angle between the feed axis and the parent axis,
+    positive toward the aperture centre; zero is the identity and is rejected.
+    ``aperture_centre_offset_m`` is the distance of the projected aperture
+    centre from the parent axis.  ``offset_direction_position_angle_deg`` is the
+    direction from the parent axis toward the aperture centre in the aperture
+    plane, North through East in the dish body frame, seen looking out along the
+    boresight.
+    """
+
+    convention: OffsetReflectorConvention
+    system: Literal["single_offset", "dual_offset_equivalent_paraboloid"]
+    focal_length_m: _StrictPositiveFiniteFloat
+    feed_tilt_deg: _Stage1Float
+    aperture_centre_offset_m: _StrictNonNegativeFiniteFloat
+    offset_direction_position_angle_deg: _Stage1Float
+
+    @model_validator(mode="after")
+    def _nonzero_tilt_inside_the_half_turn(self) -> OffsetReflectorConfig:
+        if self.feed_tilt_deg == 0.0:
+            raise ValueError(
+                "offset_reflector.feed_tilt_deg is 0, which makes the block the "
+                "identity (an untilted balanced feed adds no cross-polarization); "
+                "remove the block"
+            )
+        if not -90.0 < self.feed_tilt_deg < 90.0:
+            raise ValueError(
+                "offset_reflector.feed_tilt_deg must lie strictly between -90 and "
+                f"90 degrees, got {self.feed_tilt_deg!r}"
+            )
+        if not -360.0 <= self.offset_direction_position_angle_deg <= 360.0:
+            raise ValueError(
+                "offset_reflector.offset_direction_position_angle_deg must lie in "
+                f"[-360, 360] degrees, got {self.offset_direction_position_angle_deg!r}"
+            )
+        return self
+
+
 class CircularApertureBeamModelConfig(_BeamInputModel):
-    """Circular aperture using each resolved antenna diameter."""
+    """Circular aperture using each resolved antenna diameter.
+
+    ``offset_reflector`` adds the cross-polarization of an offset paraboloid to
+    the authored scalar pattern; without it the beam is the scalar ``e I2``.
+    """
 
     kind: Literal["circular_aperture"] = "circular_aperture"
     taper: DirectTaperConfig = Field(default_factory=GaussianTaperConfig)
+    offset_reflector: OffsetReflectorConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unauthored_offset_reflector(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # A document without the block keeps its snapshot and digests.
+        dumped = cast(dict[str, Any], handler(self))
+        if self.offset_reflector is None:
+            dumped.pop("offset_reflector", None)
+        return dumped
 
 
 class RectangularApertureBeamModelConfig(_BeamInputModel):
@@ -910,6 +975,8 @@ __all__ = [
     "MixedBeamChoiceConfig",
     "MixedBeamsConfig",
     "NumericalIlluminationBeamModelConfig",
+    "OffsetReflectorConfig",
+    "OffsetReflectorConvention",
     "OpenWaveguideIlluminationConfig",
     "ParabolicSquaredTaperConfig",
     "ParabolicTaperConfig",
