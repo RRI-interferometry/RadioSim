@@ -35,6 +35,7 @@ PIXEL_REACH_DEG = float(np.degrees(hp.max_pixrad(NSIDE)))
 #: Key -> (published area in deg2, where it is stated).
 PUBLISHED_AREA_DEG2 = {
     "vlssr": 9.38 * (180.0 / np.pi) ** 2,  # Lane et al. 2014, Table 6
+    "lotss_dr2": 5634.0,  # Shimwell et al. 2022, Sect. 1
 }
 CURATED = tuple(PUBLISHED_AREA_DEG2)
 
@@ -42,6 +43,12 @@ CURATED = tuple(PUBLISHED_AREA_DEG2)
 #: each stated boundary; a footprint that drops a pixel the region only
 #: partly covers loses them.
 EDGE_SOURCES = {
+    "lotss_dr2": [
+        (177.6344, 69.0538),
+        (268.0545, 46.7834),
+        (264.9436, 46.775),
+        (358.6071, 41.8237),
+    ],
     "vlssr": [
         (30.1369, -35.3194),  # the three southernmost VLSSr sources
         (120.0608, -35.2272),
@@ -182,3 +189,9 @@ class TestAgainstStatedRegion:
         assert mask[(ra > 228.0) & (ra < 264.0) & (dec > -18.0 + reach)].all()
         assert mask[((ra < 219.0) | (ra > 322.0)) & (dec > -30.0 + reach)].all()
         assert not mask[dec < -36.0 - reach].any()
+
+    def test_lotss_dr2_holds_the_dr1_field(self):
+        # Shimwell et al. 2022: DR2's RA-13 region contains the DR1 HETDEX field.
+        dr2 = _mask("lotss_dr2")
+        dr1 = load_catalog_footprint_asset("lotss_dr1.npz")
+        assert dr2[dr1.hpx_inds].all()

@@ -1865,7 +1865,7 @@ CASDA_TAP_URL = "https://casda.csiro.au/casda_vo_tools/tap"
 
 # TODO(scientific-coverage): Curate true release masks or official MOCs for the
 # irregular survey footprints that still lack exact packaged coverage assets:
-# lotss_dr2, gleam_*, and mals_*.
+# gleam_*, and mals_*.
 # The WENSS source types (VizieR ReadMe of VIII/62, note on flg1).
 _WENSS_SOURCE_TYPES = ("S", "M", "C", "E")
 # The MALS DR2 flag rule, shared by the selections that keep real rows only.
@@ -2532,6 +2532,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
         freq_mhz=144.0,
         beam_fwhm_arcsec=6.0,
+        footprint_asset="lotss_dr2.npz",
+        footprint_hpx_sha256="6e27704b7397103f4f25c2ede0ec58eeef7f003bdf40ad5bcd7a7aef905dc91a",
     ),
     "3c": VizierCatalogEntry(
         **_vizier_registry_identity("3c"),

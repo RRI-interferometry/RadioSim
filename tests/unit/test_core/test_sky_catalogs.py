@@ -363,7 +363,7 @@ def test_load_racs_names_its_table_and_region_on_a_network_error(
 class TestFootprintAssets:
     @pytest.mark.parametrize(
         "name",
-        ["tgss", "wenss", "sumss", "nvss", "vlass", "lotss_dr1", "vlssr"],
+        ["tgss", "wenss", "sumss", "nvss", "vlass", "lotss_dr1", "vlssr", "lotss_dr2"],
     )
     def test_vizier_curated_footprint_assets_load(self, name):
         entry = VIZIER_POINT_CATALOGS[name]
@@ -375,7 +375,6 @@ class TestFootprintAssets:
     @pytest.mark.parametrize(
         "name",
         [
-            "lotss_dr2",
             "gleam_egc",
             "gleam_gal",
             "gleam_x_dr1",

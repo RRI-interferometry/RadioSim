@@ -440,6 +440,29 @@ _V2_SPECS: dict[str, FootprintSpec] = {
             description="CDS HiPS ivo://CDS/P/VLSSr coverage MOC (DATE 2014-12-16)",
         ),
     ),
+    "lotss_dr2.npz": FootprintSpec(
+        release="LoTSS DR2",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2022A&A...659A...1S/abstract",
+        citation=(
+            "Shimwell et al. 2022, A&A 659, A1 (Sects. 1 and 5: 5634 deg2 in two "
+            "regions, RA-13 of 4178 deg2 about 12h45m +44d30m and RA-1 of 1457 "
+            "deg2 about 1h00m +28d00m), as the coverage MOC of the survey's own "
+            "6-arcsec DR2 mosaic HiPS records it (ivo://astron.nl/P/lotss_dr2_high, "
+            "hips_creator Tim Shimwell, MOC order 14)"
+        ),
+        source_kind="moc",
+        published_area_deg2=5634.0,
+        published_area_source="Shimwell et al. 2022, Sect. 1 and abstract: 5634 deg2",
+        moc=MocSource(
+            filename="lotss_dr2_high_Moc.fits",
+            url="https://hips.astron.nl/ASTRON/P/lotss_dr2_high/Moc.fits",
+            sha256="8856129a7cf83535243cfff4dfa7798dc82f2be64b3c48557488402a4a1eefcc",
+            description=(
+                "ASTRON HiPS ivo://astron.nl/P/lotss_dr2_high coverage MOC "
+                "(DATE 2020-03-06)"
+            ),
+        ),
+    ),
 }
 
 
