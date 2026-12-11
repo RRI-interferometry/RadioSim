@@ -244,7 +244,7 @@ class ResolvedFeedPair:
     second: ResolvedFeed
 
     def __post_init__(self) -> None:
-        _require_basis(self.labels, field_name="labels")
+        _ = _require_basis(self.labels, field_name="labels")
         if self.handedness not in HANDEDNESS_CONVENTIONS:
             raise InvalidReceptorConfigError(
                 f"handedness={self.handedness!r} is not one of "
@@ -267,7 +267,7 @@ class ResolvedFeedPair:
         complex_dtype = np.dtype(np.complex128 if dtype is None else dtype)
         real = np.empty(0, dtype=complex_dtype).real.dtype.type
         sign = real(_HANDEDNESS_SIGN[self.handedness])
-        rows = []
+        rows: list[Any] = []
         for feed in (self.first, self.second):
             theta = real(feed.orientation_rad)
             eps = real(feed.ellipticity_rad)
@@ -647,7 +647,7 @@ def _feed_angles(basis: ReceptorBasis, rotation_rad: float) -> tuple[float, floa
 
 def _resolve_feed_pair(pair_config: Any, *, field_name: str) -> ResolvedFeedPair:
     """Resolve one ``feeds`` block, refusing a degenerate pair."""
-    feeds = []
+    feeds: list[ResolvedFeed] = []
     for key in ("first", "second"):
         feed = getattr(pair_config, key)
         orientation_deg = _normalize_rotation_deg(

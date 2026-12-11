@@ -11,7 +11,7 @@ rather than redefining antenna identity.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, cast
 
 from pydantic import (
     Field,
@@ -107,15 +107,16 @@ class FeedPairConfig(StrictFrozenModel):
     second: FeedEllipseConfig
 
 
-def _omit_absent_feeds(model: StrictFrozenModel, data: object) -> object:
+def _omit_absent_feeds(model: StrictFrozenModel, data: Any) -> Any:
     """Leave an absent ``feeds`` key out of every dump.
 
     The document dump is part of the configuration provenance, so a document
     without a general pair must dump exactly as it did before the field
     existed; ``feeds: null`` would change its ``provenance_sha256``.
     """
-    if isinstance(data, dict) and getattr(model, "feeds", None) is None:
-        data.pop("feeds", None)  # pyright: ignore[reportUnknownMemberType]
+    result: Any = data
+    if isinstance(result, dict) and getattr(model, "feeds", None) is None:
+        cast("dict[str, Any]", result).pop("feeds", None)
     return data
 
 
