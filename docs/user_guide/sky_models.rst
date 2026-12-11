@@ -1835,10 +1835,10 @@ the diffuse loader declares full-sky coverage or a footprint that contains the
 region's. Otherwise it is the union of the layers' footprints (each
 catalogue's packaged survey footprint cut to the region it was loaded in), or
 ``UNKNOWN`` for a catalogue without a packaged survey footprint (``3c``) and
-for a ``provenance`` in ``diffuse_kwargs`` that declares no coverage. A ``region`` in
-``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the recipe's
-``region`` for that layer, and that layer's coverage is cut to the region it
-was loaded in, not to the recipe's. Given only in
+for a ``provenance`` in ``diffuse_kwargs`` that declares no coverage. A
+``region`` in ``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the
+recipe's ``region`` for that layer, and that layer's coverage is cut to the
+region it was loaded in, not to the recipe's. Given only in
 ``bright_catalog_kwargs``, it restricts the catalogue alone: the diffuse layer
 still covers the whole sky, without bright sources outside the region, and the
 result says ``FULL_SKY``. A ``region`` that holds every pixel of the coverage
