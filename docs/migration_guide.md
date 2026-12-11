@@ -15,7 +15,7 @@ one typed source and does not preserve compatibility aliases.
 - `jones.G.table` needs `unused_antennas: ignore` (the old behaviour) or
   `refuse`.
 - `G` time-model documents and gain-process runs at 26 or more antennas get
-  new `scientific_sha256` values (changes of 1e-8 relative or less).
+  new `scientific_sha256` values (measured cube changes up to 1.2e-8 relative).
 
 ## Thermal noise
 
