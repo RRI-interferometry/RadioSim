@@ -431,3 +431,43 @@ def test_an_ou_process_needs_a_sampling_choice() -> None:
             stream=1,
             sampling="exact",
         )
+
+
+@pytest.mark.parametrize(
+    ("kind", "sampling"),
+    [
+        ("squared_exponential", None),
+        ("ornstein_uhlenbeck", "slot_hold"),
+        ("ornstein_uhlenbeck", "exact"),
+    ],
+)
+def test_a_value_is_the_same_in_a_short_run_and_a_long_run_at_50_antennas(
+    kind, sampling
+) -> None:
+    """Row 59: every window is summed contiguously, whatever lattice surrounds it.
+
+    On ``be386f8`` numpy laid a large draw array out index-axis first (from 26
+    antennas for one 641-point window), so a window's sum ran strided in one
+    run and contiguously in another: a squared-exponential value at the same
+    time differed by 1.8e-15 between a 2-sample and a 12-hour run.
+    """
+    from radiosim.core.jones.draws import UnitProcess
+
+    antennas = tuple(range(50))
+    process = UnitProcess(
+        kind=kind,
+        correlation_time_s=900.0,
+        seed=7,
+        term="G",
+        stream=1,
+        sampling=sampling,
+    )
+    long_times = 60676.0 + np.arange(4320) * 10.0 / 86400.0
+    if sampling == "exact":
+        long_times = long_times[::90]  # keep the per-sample bridge cheap
+    short = process.evaluate(long_times[:2], antennas)
+    full = process.evaluate(long_times, antennas)
+    for part in (0, 1):
+        np.testing.assert_array_equal(
+            short[part].view(np.uint64), full[part][:, :, :2].view(np.uint64)
+        )

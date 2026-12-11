@@ -393,9 +393,14 @@ class UnitProcess:
             norm = math.sqrt(float(np.dot(weights, weights)))
             start = low - first
             stop = high - first + 1
-            # An elementwise product into a fresh array and a sum along its
-            # contiguous last axis: no BLAS call, whose rounding could depend on
-            # how the slice happens to be aligned in a larger lattice.
-            out0[:, :, column] = np.sum(z0[:, :, start:stop] * weights, axis=-1) / norm
-            out1[:, :, column] = np.sum(z1[:, :, start:stop] * weights, axis=-1) / norm
+            # The window is copied to a C-contiguous array before the product,
+            # so the sum runs along a contiguous last axis whatever the lattice
+            # around it.  A product of the strided slice itself comes out with
+            # the last axis strided (measured: strides (16, 8, 48) for a
+            # (3, 2, 641) window), and numpy sums a strided axis in a different
+            # order, so a value depended on which other samples shared the call.
+            window0 = np.ascontiguousarray(z0[:, :, start:stop])
+            window1 = np.ascontiguousarray(z1[:, :, start:stop])
+            out0[:, :, column] = np.sum(window0 * weights, axis=-1) / norm
+            out1[:, :, column] = np.sum(window1 * weights, axis=-1) / norm
         return out0, out1
