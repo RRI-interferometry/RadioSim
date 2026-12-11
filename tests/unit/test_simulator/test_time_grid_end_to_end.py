@@ -90,6 +90,10 @@ def test_clipped_grid_and_exact_start_survive_hdf5_and_summary(tmp_path):
     assert block["exposure_rule"] == "clip_last"
     assert block["minimum_integration_time_seconds"] == 0.5
     assert block["maximum_integration_time_seconds"] == 1.0
+    assert block["start_time_iso_utc"] == START
+    # START is .0000004 s; the centre labels are nanosecond, not millisecond.
+    assert block["first_center_iso_utc"] == "2025-01-01T00:00:00.000000400"
+    assert block["last_center_iso_utc"] == "2025-01-01T00:00:01.750000400"
 
 
 def _find_observation(node: Any) -> dict[str, Any]:

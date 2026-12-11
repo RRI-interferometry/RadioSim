@@ -375,11 +375,18 @@ def _observation_summary(
     grid's widths are one repeated cadence and were fully described by the
     cadence already; an m-mode grid's are not, so the block publishes the
     extremes and the count of distinct widths alongside the rule that produced
-    them.  Summary JSON stays metadata-only either way: this adds four scalars,
-    never the per-sample array.
+    them.  Summary JSON stays metadata-only either way: this adds scalars, never
+    the per-sample array.
+
+    ``start_time_iso_utc`` is the grid's own start label: for a ``rime`` run
+    every digit of the configured start, for an ``mmode`` run the millisecond
+    label its ERA anchor publishes.  ``first_center_iso_utc`` and
+    ``last_center_iso_utc`` are the sample centres rounded to the nanosecond;
+    the exact centres are the two-part Julian dates in the HDF5 result.
     """
     widths = np.asarray(result.time_grid.integration_time_seconds, dtype=np.float64)
     block: dict[str, object] = {
+        "start_time_iso_utc": result.time_grid.start_time_iso,
         "first_center_iso_utc": str(center_iso[0]),
         "last_center_iso_utc": str(center_iso[-1]),
         "count": len(result.time_grid),
@@ -403,6 +410,9 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
         raise TypeError("result must be an exact SimulationResult")
     try:
         centers = result.time_grid.as_astropy().utc
+        # Nanosecond labels; astropy's default of three digits would hide a
+        # sub-millisecond start.  ``start_time_iso_utc`` carries every digit.
+        centers.precision = 9
         center_iso = np.atleast_1d(np.asarray(centers.isot, dtype=str))
         selection_snapshot = result.selection.to_snapshot()
         payload: dict[str, object] = {

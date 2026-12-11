@@ -259,7 +259,8 @@ optionally followed by ``Thh:mm``, ``:ss`` and any number of fractional
 digits, with an optional ``Z`` or ``+hh:mm`` / ``-hh:mm`` offset (converted to
 UTC). It is read exactly, digit for digit, and the result records it with every
 fractional digit (at least three). Other spellings astropy accepts, such as
-``2025:001:00:00:00`` or ``J2025.0``, are refused. ``start_time`` is the centre
+``2025:001:00:00:00`` or ``J2025.0``, are refused: write a year-day start as its
+calendar date, ``2025-01-01T00:00:00``. ``start_time`` is the centre
 of the first sample, so the observation interval is
 ``[start_time - time_step_seconds/2, start_time - time_step_seconds/2 +
 duration_seconds)`` and holds ``ceil(duration_seconds / time_step_seconds)``
@@ -277,20 +278,28 @@ not a whole number of cadences:
    wide and centred on the middle of those 5 s, 57.5 s after ``start_time``;
    65 s of exposure in all.
 
-The two give the same grid when the duration is a whole number of cadences. The
+The two give the same grid when the duration is a whole number of cadences. A
+duration shorter than one cadence is refused under both rules: its only sample
+would be centred before ``start_time``. Set ``time_step_seconds`` to the
+duration instead. The
 last sample's width is the ``integration_time`` every consumer uses: the Q
 time-smearing term, the noise stage's ``tau``, and the integration time each
 export writes. ``weights`` stay a sample count (1 per sample) under both rules;
 a noisy UVFITS or Measurement Set export with ``weights_export:
-inverse_variance`` follows the shorter ``tau``.
+inverse_variance`` follows the shorter ``tau``. A noiseless export has no
+inverse-variance weights, so there the shorter exposure is only in the
+integration time (``INTTIM``; ``EXPOSURE`` and ``INTERVAL``).
 
 Each sample centre is the exact instant (the decimal start plus an exact
 multiple of the binary cadence, through any leap second, on a TAI timeline)
 rounded once to the nearest two-part Julian date, an integer ``jd1`` and a
 ``jd2`` in ``(-0.5, 0.5]``: at most 2.4e-12 s from the exact instant. The HDF5
-result keeps that pair and the exact ``start_time`` spelling. UVFITS and
-Measurement Set exports pass through pyuvdata, whose ``time_array`` is a
-one-part float64 Julian date, so their times are good to about 2e-5 s.
+result keeps that pair and the exact ``start_time`` spelling. The JSON summary's
+``observation`` block has the exact start as ``start_time_iso_utc`` and the
+first and last sample centres rounded to the nanosecond. UVFITS and Measurement
+Set exports pass through pyuvdata, whose ``time_array`` is a one-part float64
+Julian date, so the times in both files are good only to about 2e-5 s. Use the
+HDF5 result where a finer time matters.
 
 Every sample centre must lie inside the pinned offline IERS Earth-orientation
 table; one outside it is rejected during resolution with issue code
@@ -305,6 +314,11 @@ The m-mode solver takes the distinct strict variant instead:
      start_time: "2025-01-01T00:00:00"
      sidereal_samples: 257
      integration_fraction: 1.0
+
+Give this ``start_time`` to the millisecond at most. The solver anchors its
+celestial frame at the start rounded to the millisecond, while the Earth
+Rotation Angle grid uses every digit, so a finer start leaves the two up to
+0.5 ms (3.6e-8 rad of Earth rotation) apart.
 
 ``sidereal_samples`` is a strict positive integer. ``integration_fraction`` is a
 strict finite float in ``(0, 1]`` that scales the exposure top hat without

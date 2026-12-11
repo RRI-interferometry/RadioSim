@@ -38,7 +38,9 @@ Added
   JSON used to publish "minimum of cadence_seconds and remaining observation
   duration" for every ``rime`` grid, which its uniform widths contradicted; it
   now publishes the grid's ``exposure_rule`` and its description, and the
-  minimum and maximum width whenever the widths differ. ``ObservationTimeGrid``
+  minimum and maximum width whenever the widths differ, the exact start as
+  ``start_time_iso_utc``, and the first and last centre to the nanosecond
+  instead of the millisecond. ``ObservationTimeGrid``
   gains ``exposure_rule`` (an m-mode grid records
   ``full_sidereal_exact_turn_edges``), ``build_observation_time_grid`` takes a
   required ``exposure_rule``, ``Simulator.from_parameters`` a required

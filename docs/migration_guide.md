@@ -17,13 +17,18 @@ one typed source and does not preserve compatibility aliases.
   time-grid snapshot carries; files written before it are refused.
 - `start_time` must be an ISO-8601 UTC calendar timestamp
   (`YYYY-MM-DD[Thh:mm[:ss[.fff...]]]`, optional `Z` or `+hh:mm`). Year-day
-  and `J`-epoch spellings are refused. Sub-millisecond digits are no longer
+  starts, which used to be accepted, are refused: write
+  `2025:032:06:00:00` as `2025-02-01T06:00:00`. `J`-epoch starts are refused
+  too; astropy reads `J2025.0` as TT, not UTC. Sub-millisecond digits are no longer
   dropped, so `start_time_iso` and the first centre can differ from earlier
   results by up to 0.5 ms.
 - Sample centres are the correctly rounded two-part Julian dates of the exact
   instants, so `utc_jd1` / `utc_jd2` and every `scientific_sha256` may differ
   from earlier results by a few picoseconds' worth of rounding even where the
   visibilities do not.
+- The JSON summary's `observation.first_center_iso_utc` and
+  `last_center_iso_utc` have nine fractional digits instead of three, and the
+  new `observation.start_time_iso_utc` is the exact start.
 
 ## Thermal noise
 

@@ -1608,11 +1608,7 @@ def _require_rime_iers_coverage(config: Any, time_grid: ObservationTimeGrid) -> 
     full-sidereal variant is m-mode's, whose own ``mmode_iers_range`` rule
     already covered its mapped cycle.
     """
-    from radiosim.core.iers import (
-        IERS_RANGE_CODE,
-        IersCoverageError,
-        require_iers_coverage,
-    )
+    from radiosim.core.iers import IersCoverageError, require_iers_coverage
     from radiosim.io.config import FullSiderealObsTimeConfig
 
     if isinstance(config, FullSiderealObsTimeConfig):
@@ -1620,15 +1616,7 @@ def _require_rime_iers_coverage(config: Any, time_grid: ObservationTimeGrid) -> 
     try:
         require_iers_coverage(time_grid)
     except IersCoverageError as error:
-        raise ConfigSemanticError(
-            [
-                ConfigIssue(
-                    "obs_time.start_time",
-                    IERS_RANGE_CODE,
-                    str(error),
-                )
-            ]
-        ) from error
+        raise _iers_range_error(error) from error
 
 
 def _resolution_issue(path: str, code: str, message: str) -> ConfigIssue:

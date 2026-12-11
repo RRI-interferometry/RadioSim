@@ -238,7 +238,12 @@ def _assert_actionable(message: str) -> None:
     assert "never downloads" in message
 
 
-@pytest.mark.parametrize("start_time", ["2100-01-01T00:00:00", "1970-06-01T00:00:00"])
+# 1970 is also before the exact grid's 1972 limit and 1972-06 is not; both precede
+# the table, so both must be reported as coverage.
+@pytest.mark.parametrize(
+    "start_time",
+    ["2100-01-01T00:00:00", "1970-06-01T00:00:00", "1972-06-01T00:00:00"],
+)
 def test_out_of_coverage_config_is_rejected_before_any_solver_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start_time: str
 ) -> None:
