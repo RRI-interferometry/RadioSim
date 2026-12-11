@@ -104,6 +104,29 @@ def _time_constructors() -> tuple[
     return time_constructor, delta_constructor
 
 
+def _erfa_calendar() -> tuple[
+    Callable[[int, int, int], tuple[object, object]],
+    Callable[[float, float], tuple[object, object, object, object]],
+    Callable[[int, int, int, float], object],
+]:
+    """Return ERFA's ``cal2jd``, ``jd2cal`` and ``dat`` with declared types."""
+    module = import_module("erfa")
+    return (
+        cast(
+            Callable[[int, int, int], tuple[object, object]], module.__dict__["cal2jd"]
+        ),
+        cast(
+            Callable[[float, float], tuple[object, object, object, object]],
+            module.__dict__["jd2cal"],
+        ),
+        cast(Callable[[int, int, int, float], object], module.__dict__["dat"]),
+    )
+
+
+def _as_float(value: object) -> float:
+    return float(cast(float, value))
+
+
 def _immutable_float64(value: object) -> np.ndarray:
     array = np.array(value, dtype=np.float64, order="C", copy=True, subok=False)
     return np.ndarray(array.shape, dtype=array.dtype, buffer=array.tobytes(order="C"))
@@ -307,15 +330,14 @@ def parse_utc_start_time(value: str) -> UtcInstant:
         offset_seconds = (1 if offset_text[0] == "+" else -1) * (
             3600 * offset_hours + 60 * offset_minutes
         )
-    import erfa
-
+    cal2jd, jd2cal, _ = _erfa_calendar()
     try:
-        mjd_zero, mjd_day_float = erfa.cal2jd(year, month, day)
+        mjd_zero, mjd_day_float = cal2jd(year, month, day)
     except Exception as exc:
         raise InvalidTimeGridError(
             f"start_time {text!r} is not a valid calendar date"
         ) from exc
-    mjd_day = int(round(float(mjd_zero) + float(mjd_day_float) - 2400000.5))
+    mjd_day = round(_as_float(mjd_zero) + _as_float(mjd_day_float) - 2400000.5)
     if hour > 23 or minute > 59 or second > 60:
         raise InvalidTimeGridError(f"start_time {text!r} is not a valid time of day")
     fraction = Fraction(int(digits), 10 ** len(digits)) if digits else Fraction(0)
@@ -342,9 +364,10 @@ def parse_utc_start_time(value: str) -> UtcInstant:
     else:
         utc_hour, remainder = divmod(whole, 3600)
         utc_minute, utc_second = divmod(remainder, 60)
-    utc_year, utc_month, utc_day, _ = erfa.jd2cal(2400000.5, float(mjd_day))
+    utc_year, utc_month, utc_day, _ = jd2cal(2400000.5, float(mjd_day))
     iso = (
-        f"{int(utc_year):04d}-{int(utc_month):02d}-{int(utc_day):02d}"
+        f"{round(_as_float(utc_year)):04d}-{round(_as_float(utc_month)):02d}"
+        f"-{round(_as_float(utc_day)):02d}"
         f"T{utc_hour:02d}:{utc_minute:02d}:{utc_second:02d}.{digits.ljust(3, '0')}"
     )
     return UtcInstant(mjd_day=mjd_day, seconds_of_day=seconds_of_day, iso=iso)
@@ -361,15 +384,21 @@ def _tai_minus_utc(mjd_day: int) -> int:
     UTC has whole-second TAI-UTC offsets from 1972-01-01 on; an earlier day,
     whose offset drifts continuously, is refused.
     """
-    import erfa
-
     from radiosim.core.iers import pinned_earth_orientation
 
+    _, jd2cal, dat = _erfa_calendar()
     # ERFA's leap-second list is the one astropy installs on its first UTC
     # conversion; the pinned context makes that one-time check offline.
     with pinned_earth_orientation():
-        year, month, day, _ = erfa.jd2cal(2400000.5, float(mjd_day))
-        offset = float(erfa.dat(int(year), int(month), int(day), 0.0))
+        year, month, day, _ = jd2cal(2400000.5, float(mjd_day))
+        offset = _as_float(
+            dat(
+                round(_as_float(year)),
+                round(_as_float(month)),
+                round(_as_float(day)),
+                0.0,
+            )
+        )
     whole = round(offset)
     if offset != whole:
         raise InvalidTimeGridError(
