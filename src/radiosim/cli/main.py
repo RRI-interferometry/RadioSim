@@ -43,6 +43,42 @@ _LEGACY_JSON_GUIDANCE = (
 )
 
 
+DaskChunks = Literal["whole_array"] | int
+
+
+class _DaskChunksParam(click.ParamType):
+    """``whole_array`` or a positive integer number of bytes."""
+
+    name = "whole_array|BYTES"
+
+    @override
+    def convert(
+        self,
+        value: object,
+        param: click.Parameter | None,
+        ctx: click.Context | None,
+    ) -> DaskChunks:
+        if value == "whole_array":
+            return "whole_array"
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+        if isinstance(value, str) and value.isdigit() and int(value) > 0:
+            return int(value)
+        self.fail(
+            f"{value!r} is neither 'whole_array' nor a positive number of bytes",
+            param,
+            ctx,
+        )
+
+
+_DASK_CHUNKS_HELP = (
+    "Dask backend only, required with it: how its Dask arrays are chunked. "
+    "'whole_array' makes each array one chunk; a number is the largest chunk in "
+    "bytes, and a sum spanning several chunks can then differ from NumPy in the "
+    "last bits. Recorded in the result's backend provenance"
+)
+
+
 class _ResultFormatChoice(click.Choice[str]):
     """Parse exact CLI formats while preserving the legacy migration error."""
 
@@ -104,6 +140,12 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
     help="Computation backend override",
 )
 @click.option(
+    "--dask-chunks",
+    type=_DaskChunksParam(),
+    default=None,
+    help=_DASK_CHUNKS_HELP + " (overrides execution.dask.chunks)",
+)
+@click.option(
     "-v", "--verbose", count=True, help="Increase verbosity (use -vv for debug)"
 )
 @click.option("-q", "--quiet", is_flag=True, help="Suppress non-error output")
@@ -163,6 +205,7 @@ def cli(
     antenna_file: Path | None,
     sim_data_dir: Path | None,
     backend: BackendStrategy | None,
+    dask_chunks: DaskChunks | None,
     verbose: int,
     quiet: bool,
     export_pol_convention: Literal["sum", "avg"] | None,
@@ -176,6 +219,7 @@ def cli(
     ctx.obj["verbose"] = verbose
     ctx.obj["quiet"] = quiet
     ctx.obj["backend"] = backend
+    ctx.obj["dask_chunks"] = dask_chunks
     ctx.obj["antenna_file"] = antenna_file
     ctx.obj["sim_data_dir"] = sim_data_dir
     ctx.obj["offline"] = offline
@@ -188,6 +232,7 @@ def cli(
                     antenna_file=antenna_file,
                     sim_data_dir=sim_data_dir,
                     backend=backend,
+                    dask_chunks=dask_chunks,
                     verbose=verbose,
                     quiet=quiet,
                     offline=offline,
@@ -286,6 +331,12 @@ def cli(
     default="auto",
     show_default=True,
     help="Computation backend",
+)
+@click.option(
+    "--dask-chunks",
+    type=_DaskChunksParam(),
+    default=None,
+    help=_DASK_CHUNKS_HELP,
 )
 @click.option(
     "--latitude",
@@ -388,6 +439,7 @@ def simulate(
     output: str | None,
     output_format: str,
     backend: BackendStrategy,
+    dask_chunks: DaskChunks | None,
     latitude: float,
     longitude: float,
     height: float,
@@ -425,6 +477,7 @@ def simulate(
             output=output,
             output_format=output_format,
             backend=backend,
+            dask_chunks=dask_chunks,
             latitude=latitude,
             longitude=longitude,
             height=height,
@@ -500,6 +553,7 @@ def run_config_mode(
     verbose: int,
     quiet: bool,
     offline: bool | None = None,
+    dask_chunks: DaskChunks | None = None,
     export_pol_convention: Literal["sum", "avg"] | None = None,
     export_feed_label_order: Literal["x_east", "x_north"] | None = None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
@@ -547,6 +601,7 @@ def run_config_mode(
             config_path,
             overrides=SimulationOverrides(
                 backend=backend,
+                dask_chunks=dask_chunks,
                 offline=offline,
                 instrument_source=antenna_override,
             ),
@@ -665,6 +720,7 @@ def run_simulate_mode(
     height: float,
     start_time: str,
     duration_seconds: float = 1.0,
+    dask_chunks: DaskChunks | None = None,
     time_step_seconds: float = 1.0,
     export_pol_convention: Literal["sum", "avg"] | None = None,
     export_feed_label_order: Literal["x_east", "x_north"] | None = None,
@@ -717,6 +773,7 @@ def run_simulate_mode(
         from radiosim.core.instrument_resolution import DiameterResolutionError
         from radiosim.core.sky.registry import loader_registry
         from radiosim.io.config import (
+            DaskExecutionConfig,
             ExecutionConfig,
             PrecisionInput,
             SkyModelConfig,
@@ -825,6 +882,11 @@ def run_simulate_mode(
             execution = ExecutionConfig(
                 backend=backend,
                 precision=PrecisionInput(),
+                dask=(
+                    None
+                    if dask_chunks is None
+                    else DaskExecutionConfig(chunks=dask_chunks)
+                ),
             )
         except ValidationError as error:
             raise ConfigSchemaError(

@@ -2553,6 +2553,21 @@ class MModeExecutionConfig(StrictFrozenModel):
         return self
 
 
+class DaskExecutionConfig(StrictFrozenModel):
+    """The strict ``execution.dask`` block, required with ``backend: dask``.
+
+    ``backend: dask`` always computes on Dask arrays; this block says how they
+    are chunked, and has no default because the choice can change results:
+    ``"whole_array"`` makes each array one chunk, a positive integer is the
+    largest chunk in bytes, and a reduction spanning several chunks is summed
+    in Dask's order, not NumPy's.  The block is echoed into the resolved
+    configuration and the backend name (``dask-cpu[...]``) into the result's
+    backend provenance; it does not enter ``scientific_sha256``.
+    """
+
+    chunks: Literal["whole_array"] | Annotated[int, Field(strict=True, ge=1)]
+
+
 class ExecutionConfig(StrictFrozenModel):
     """Declared execution strategy; no backend construction occurs here."""
 
@@ -2569,6 +2584,18 @@ class ExecutionConfig(StrictFrozenModel):
     offline: bool = False
     sky_loading: SkyLoadingConfig = Field(default_factory=SkyLoadingConfig)
     solver: SolverExecutionConfig = Field(default_factory=SolverExecutionConfig)
+    #: Required with ``backend='dask'`` and forbidden with any other backend.
+    #: ``None`` stays out of every dump, so a document without it keeps its
+    #: provenance digest.
+    dask: DaskExecutionConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_dask(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``execution.dask`` block out of every dump."""
+        data = handler(self)
+        if isinstance(data, dict) and self.dask is None:
+            cast(dict[str, Any], data).pop("dask", None)
+        return data
 
     @model_validator(mode="before")
     @classmethod
@@ -3919,6 +3946,32 @@ def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return issues
 
 
+def _dask_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """``execution.dask`` is required with ``backend: dask``, refused otherwise."""
+    execution = config.execution
+    if execution.backend == "dask" and execution.dask is None:
+        return [
+            ConfigIssue(
+                "execution.dask",
+                "dask_block_required",
+                "execution.backend='dask' requires an explicit execution.dask "
+                "block naming its chunks.",
+                "Set execution.dask.chunks to 'whole_array' (one chunk per "
+                "array) or to the largest chunk in bytes; the choice can change "
+                "the last bits of a result, so it has no default.",
+            )
+        ]
+    if execution.backend != "dask" and execution.dask is not None:
+        return [
+            ConfigIssue(
+                "execution.dask",
+                "dask_block_forbidden",
+                "execution.dask is only valid when execution.backend='dask'.",
+            )
+        ]
+    return []
+
+
 def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     """Collect every pure cross-field issue from a valid input model."""
     issues: list[ConfigIssue] = _stage1_semantic_issues(config)
@@ -3929,6 +3982,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     # decide which time variant belongs to which simulator.
     issues.extend(_mmode_semantic_issues(config))
     issues.extend(_noise_semantic_issues(config))
+    issues.extend(_dask_semantic_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
         config.obs_time.time_step_seconds > config.obs_time.duration_seconds
     ):
@@ -4443,6 +4497,7 @@ _KNOWN_FIELDS_BY_PARENT: dict[str, tuple[str, ...]] = {
     "workflow": tuple(CliWorkflowConfig.model_fields),
     "execution": tuple(ExecutionConfig.model_fields),
     "execution.mmode": tuple(MModeExecutionConfig.model_fields),
+    "execution.dask": tuple(DaskExecutionConfig.model_fields),
     "execution.precision": tuple(PrecisionInput.model_fields),
     "visibility": tuple(VisibilityConfig.model_fields),
 }

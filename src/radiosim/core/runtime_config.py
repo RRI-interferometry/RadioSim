@@ -362,9 +362,15 @@ class ResolvedExecutionConfig:
     #: direct run may carry -- means the document declared no m-mode block, and
     #: an absent block never changes a direct run.
     mmode: Any = None
+    #: The resolved ``execution.dask`` block: required with
+    #: ``backend_strategy='dask'`` and ``None`` otherwise.  ``None`` stays out
+    #: of the JSON echo, so a run on another backend keeps its digest.
+    dask: Any = None
+
+    _JSON_OMIT_WHEN_NONE = ("dask",)
 
     def __post_init__(self) -> None:
-        from radiosim.io.config import MModeExecutionConfig
+        from radiosim.io.config import DaskExecutionConfig, MModeExecutionConfig
 
         if self.backend_strategy not in {"auto", "numpy", "jax", "dask"}:
             raise ValueError("backend_strategy is not supported")
@@ -379,6 +385,12 @@ class ResolvedExecutionConfig:
                 "execution.mmode is required with simulator='mmode' and "
                 "forbidden otherwise"
             )
+        if self.dask is not None and type(self.dask) is not DaskExecutionConfig:
+            raise TypeError("dask must be a DaskExecutionConfig or None")
+        if (self.dask is None) != (self.backend_strategy != "dask"):
+            raise ValueError(
+                "execution.dask is required with backend='dask' and forbidden otherwise"
+            )
         if type(self.offline) is not bool:
             raise TypeError("offline must be a boolean")
         if type(self.sky_loading) is not ResolvedSkyLoadingConfig:
@@ -389,6 +401,15 @@ class ResolvedExecutionConfig:
     @property
     def backend(self) -> Literal["auto", "numpy", "jax", "dask"]:
         return self.backend_strategy
+
+    def backend_options(self) -> dict[str, Any]:
+        """Keyword arguments for ``get_backend(backend_strategy, ...)``.
+
+        Empty except for ``dask``, whose chunking choice is required.
+        """
+        if self.dask is None:
+            return {}
+        return {"chunks": self.dask.chunks}
 
 
 @dataclass(frozen=True, slots=True)

@@ -69,12 +69,17 @@ except ImportError:  # pragma: no cover - the module has no import-time deps
 
 
 try:
-    from radiosim.backends.dask_backend import DaskBackend, is_dask_available
+    from radiosim.backends.dask_backend import (
+        _REMOVED_USE_DASK_ARRAYS_GUIDANCE,
+        DaskBackend,
+        is_dask_available,
+    )
 
     DASK_AVAILABLE = is_dask_available()
 except ImportError:  # pragma: no cover - exercised only without Dask installed
     DaskBackend = None
     DASK_AVAILABLE = False
+    _REMOVED_USE_DASK_ARRAYS_GUIDANCE = ""
 
     def is_dask_available():
         return False
@@ -127,7 +132,8 @@ def get_backend(
     **kwargs
         Backend-specific options:
 
-        - For dask: mode, n_workers, scheduler_address
+        - For dask: ``chunks`` (required: ``"whole_array"`` or the largest
+          chunk in bytes), mode, n_workers, scheduler_address
         - For jax: device
 
     Returns
@@ -153,8 +159,8 @@ def get_backend(
     >>> # With precision control
     >>> backend = get_backend("numpy", precision="mixed")
 
-    >>> # NumPy operations with a local Dask cluster
-    >>> backend = get_backend("dask", mode="cpu", n_workers=4)
+    >>> # Dask arrays, one chunk per array
+    >>> backend = get_backend("dask", chunks="whole_array")
 
     >>> # JAX on an explicitly requested device, when available
     >>> from radiosim.core.precision import PrecisionConfig
@@ -182,18 +188,25 @@ def get_backend(
 
     elif name == "dask":
         resolved_precision = _require_supported_precision(precision, "dask")
-        if not DASK_AVAILABLE and kwargs.get("mode") == "distributed":
+        if not DASK_AVAILABLE:
             raise BackendNotAvailableError(
                 "Dask not available. Install with: pip install dask[complete]"
             )
-        mode = kwargs.get("mode", "cpu")
-        n_workers = kwargs.get("n_workers")
-        scheduler_address = kwargs.get("scheduler_address")
+        if "chunks" not in kwargs:
+            raise ValueError(
+                "get_backend('dask') requires chunks='whole_array' (one chunk "
+                "per array) or chunks=<largest chunk in bytes>. The choice can "
+                "change the last bits of a result, so it has no default; "
+                "execution.dask.chunks is the config spelling."
+            )
+        if "use_dask_arrays" in kwargs:
+            raise TypeError(_REMOVED_USE_DASK_ARRAYS_GUIDANCE)
         return DaskBackend(
-            mode=mode,
-            n_workers=n_workers,
-            scheduler_address=scheduler_address,
+            mode=kwargs.get("mode", "cpu"),
+            n_workers=kwargs.get("n_workers"),
+            scheduler_address=kwargs.get("scheduler_address"),
             precision=resolved_precision,
+            chunks=kwargs["chunks"],
         )
 
     elif name == "jax":
@@ -301,7 +314,7 @@ def get_backend_info() -> dict[str, dict]:
     # Dask
     if DaskBackend is not None:
         try:
-            backend = DaskBackend(mode="cpu")
+            backend = DaskBackend(mode="cpu", chunks="whole_array")
             info["dask"] = backend.get_device_info()
         except Exception as e:
             info["dask"] = {"error": str(e)}

@@ -20,10 +20,10 @@ from datetime import UTC, date, datetime
 from enum import Enum
 from importlib import import_module
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 import numpy as np
-from pydantic import ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator
 
 import radiosim.core.beam.models as resolved_beams
 import radiosim.io.beam_config as beam_input
@@ -54,6 +54,7 @@ from radiosim.io.config import (
     CliWorkflowConfig,
     ConfigIssue,
     CustomRegisteredSourceConfig,
+    DaskExecutionConfig,
     ExplicitFrequencyConfig,
     ObsFrequencyConfig,
     PrecisionInput,
@@ -411,6 +412,12 @@ class SimulationOverrides(StrictFrozenModel):
     location: InstrumentLocationConfig | None = None
     start_time: str | None = None
     simulator: Literal["rime"] | None = None
+    #: ``execution.dask.chunks`` replacement: ``"whole_array"`` or the largest
+    #: chunk in bytes.  A ``backend`` override other than ``dask`` drops the
+    #: document's ``execution.dask`` block, which belongs to that backend.
+    dask_chunks: (
+        Literal["whole_array"] | Annotated[int, Field(strict=True, ge=1)] | None
+    ) = None
 
     @field_validator("precision", mode="before")
     @classmethod
@@ -826,6 +833,20 @@ def _apply_overrides(
     if simulation.simulator is not None:
         execution_updates["simulator"] = simulation.simulator
         origins["execution.simulator"] = "override"
+    # The origin of ``execution.dask`` is recorded only when a block exists, so
+    # the provenance of a run on another backend is unchanged by the field.
+    if config.execution.dask is not None:
+        origins["execution.dask"] = "document"
+    if (
+        simulation.backend is not None
+        and simulation.backend != "dask"
+        and config.execution.dask is not None
+    ):
+        execution_updates["dask"] = None
+        origins["execution.dask"] = "override"
+    if simulation.dask_chunks is not None:
+        execution_updates["dask"] = DaskExecutionConfig(chunks=simulation.dask_chunks)
+        origins["execution.dask"] = "override"
     execution = config.execution.model_copy(update=execution_updates)
 
     instrument = config.instrument
@@ -2016,6 +2037,7 @@ def resolve_config(
                     time_sample_count=len(time_grid),
                 ),
                 mmode=candidate.execution.mmode,
+                dask=candidate.execution.dask,
             ),
         )
         return ResolvedConfiguration(
