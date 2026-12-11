@@ -494,6 +494,7 @@ class TestCombineModels:
             [sky_a, sky_b],
             brightness_conversion=BrightnessConversion.RAYLEIGH_JEANS,
             precision=precision,
+            mixed_model_policy="allow",
         )
         assert combined.brightness_conversion == BrightnessConversion.RAYLEIGH_JEANS
 
