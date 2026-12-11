@@ -192,8 +192,8 @@ def _regrid_linear_polarization(
 
     q_in = np.asarray(q_maps, dtype=np.float64)
     u_in = np.asarray(u_maps, dtype=np.float64)
-    npix_in = hp.nside2npix(nside_in)
-    npix_out = hp.nside2npix(nside_out)
+    npix_in = int(hp.nside2npix(nside_in))
+    npix_out = int(hp.nside2npix(nside_out))
     if not nest:
         # Work in NEST, where the children of parent p are p*f .. p*f+f-1.
         to_nest = hp.nest2ring(nside_in, np.arange(npix_in))
