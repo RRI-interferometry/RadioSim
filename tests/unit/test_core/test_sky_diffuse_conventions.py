@@ -168,3 +168,27 @@ def test_below_nside_32_the_rotation_never_looks_for_weights(monkeypatch):
     q_out, u_out = rotate_linear_polarization(i_row, q_row, u_row, _galactic_to_icrs())
     assert calls == []
     assert np.all(np.isfinite(q_out)) and np.all(np.isfinite(u_out))
+
+
+# ---------------------------------------------------------------------------
+# PySM3 release precision (cmp-code-10)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("version", "precision"),
+    [
+        ("3.4.0", "float32"),
+        ("3.4.1b1", "float32"),
+        ("3.4.1", "float64"),
+        ("3.4.6", "float64"),
+        ("3.5.0", "float64"),
+    ],
+)
+def test_pysm3_provenance_names_release_and_evaluation_precision(
+    monkeypatch, version, precision
+):
+    _install_fake_pysm3(monkeypatch)
+    monkeypatch.setattr(sys.modules["pysm3"], "__version__", version)
+    notes = _pysm3_provenance(["s1"]).notes
+    assert f"pysm3 {version} (models evaluated in {precision})" in notes

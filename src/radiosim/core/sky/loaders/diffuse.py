@@ -620,6 +620,35 @@ def pysm3_native_nside(components: Sequence[str]) -> int:
     return max(native)
 
 
+#: The first PySM3 release whose model kernels compute in float64 (PySM PR
+#: 196, "make sure model evaluation is done in double precision").
+PYSM3_FLOAT64_RELEASE = "3.4.1"
+
+
+def pysm3_evaluation_note(pysm3: Any) -> str:
+    """Provenance note naming the PySM3 release and its evaluation precision.
+
+    PySM3 before 3.4.1 evaluates its models in the precision of the float32
+    templates: on 3.4.0 every ``s1`` value (NSIDE 64 and 512, 150 MHz and
+    30 GHz) is exactly a float32 number, although the returned array is
+    float64. That limits a load to about 6e-8 relative, whatever the
+    precision preset.
+    """
+    import re
+
+    version = str(getattr(pysm3, "__version__", "unknown"))
+    release = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    if release is None:
+        return f"pysm3 {version} (evaluation precision not known)"
+    first = tuple(int(part) for part in PYSM3_FLOAT64_RELEASE.split("."))
+    # A pre-release of the first float64 release (3.4.1b1) is not counted.
+    final = version == release.group(0)
+    numbers = tuple(int(part) for part in release.groups())
+    double = numbers > first or (numbers == first and final)
+    precision = "float64" if double else "float32"
+    return f"pysm3 {version} (models evaluated in {precision})"
+
+
 #: PySM3 classes whose presets (``c1``-``c4`` in PySM3 3.4) are CMB maps:
 #: lensed or unlensed anisotropy with no monopole.
 PYSM3_CMB_CLASSES = frozenset({"CMBLensed", "CMBMap", "WebSkyCMB"})
@@ -874,7 +903,7 @@ def load_pysm3(
         source_subtraction=SourceSubtractionStatus.NONE,
         notes=(
             f"pysm3:{'+'.join(components_list)}; {_frame_note(frame, working)}"
-            f"{cmb_note}"
+            f"{cmb_note}; {pysm3_evaluation_note(pysm3)}"
         ),
     )
     model_provenance = generated_provenance if provenance is None else provenance
