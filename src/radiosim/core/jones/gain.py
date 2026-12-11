@@ -340,8 +340,7 @@ class GainJones(JonesTerm):
         fluctuation process, or a table with a time axis each make it ``True``.
         """
         return (
-            not self._time_model.is_constant
-            or any(not model.is_constant for model in self._feed_time_models.values())
+            not self._all_time_models_constant()
             or self._fluctuation is not None
             or (self._table is not None and self._table.has_time_axis)
         )
@@ -356,9 +355,16 @@ class GainJones(JonesTerm):
         return self._table is not None and self._table.has_frequency_axis
 
     def _all_time_models_constant(self) -> bool:
-        return self._time_model.is_constant and all(
-            model.is_constant for model in self._feed_time_models.values()
-        )
+        """``True`` when the model each feed actually uses is constant.
+
+        The array-wide model counts only if some feed has no override: a
+        drifting array model that every feed replaces with ``constant`` drifts
+        nowhere.
+        """
+        if not all(model.is_constant for model in self._feed_time_models.values()):
+            return False
+        every_feed_overridden = len(self._feed_time_models) == self._base_gains.size
+        return every_feed_overridden or self._time_model.is_constant
 
     def is_diagonal(self) -> bool:
         """``True`` always: ``G`` is ``diag(g_0, g_1)`` by construction."""

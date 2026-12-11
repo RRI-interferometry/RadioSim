@@ -47,17 +47,21 @@ variance exactly 1 at every time.  Two kernels:
 
 ``ornstein_uhlenbeck``
     ``w(x) = exp(-x / 16)`` for ``0 <= x < 640`` (one-sided, 40 ``tau``), zero
-    otherwise.  On the lattice this is exactly the AR(1) chain with
-    ``corr(u(t), u(t + m h)) = exp(-m h / tau)``, so the correlation function is
-    ``exp(-|dt| / tau)`` at every lattice multiple; the truncation leaves a
-    relative variance tail of ``exp(-80)``.  Between lattice points the value is
-    the same weighted sum with continuous weights.
+    otherwise.  For any two times whose separation is a multiple of the lattice
+    step ``h``, the correlation is ``exp(-|dt| / tau)`` (measured: within
+    3.3e-16 at 41 phases and six such lags up to 3 ``tau``).  For a separation that is
+    not a multiple of ``h`` it is a shot-noise approximation of OU: measured
+    deviation from ``exp(-|dt| / tau)`` up to 0.055 (21 phases, 641 lags in
+    ``[0, 4 tau]``), at a lag of about
+    ``0.9 h``.  Choose ``tau`` so the integration cadence is a multiple of
+    ``tau / 16`` when the exact OU correlation matters.  The truncation leaves
+    a relative variance tail of ``exp(-80)``.
 ``squared_exponential``
     ``w(x) = exp(-(x / 16)^2)`` for ``|x| <= 96`` (six ``tau`` either side).  The
     convolution of two such kernels gives
-    ``corr(u(t), u(t + dt)) = exp(-dt^2 / (2 tau^2))`` up to the lattice and the
-    truncation, which ``tests/unit/test_jones/test_stochastic_gain.py``
-    measures.
+    ``corr(u(t), u(t + dt)) = exp(-dt^2 / (2 tau^2))``; the lattice and the
+    truncation leave a measured deviation of at most 3.3e-16 (41 phases, lags
+    ``tau / 16`` to ``3 tau``).
 
 Neither process is stationary in the frozen-sky sense m-mode needs: its values
 change from one integration to the next by construction.
