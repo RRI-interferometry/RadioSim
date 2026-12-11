@@ -440,10 +440,18 @@ class GainTableConfig(StrictFrozenModel):
         ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``
         (interpolate the modulus, and the phase along the shorter arc).
         Required exactly when an axis is ``linear``.
+    unused_antennas
+        Required, no default: what to do with an antenna the file lists but
+        the run does not use.  ``ignore`` reads a whole-array calibration table
+        for a subset run; ``refuse`` stops the run, as the noise receiver
+        tables do, so a table written for another array is not applied by
+        accident.  A ``*`` row is a default, not an antenna, and is never
+        unused.
     """
 
     format: Literal["csv", "uvcal"]
     path: Path
+    unused_antennas: Literal["ignore", "refuse"]
     value_convention: JonesValueConvention | None = None
     feed_jones: tuple[int, int] | None = None
     time_interpolation: Literal["exact", "linear"] | None = None

@@ -12,9 +12,10 @@ read once, at resolution, from one of two formats (``jones.G.table.format``):
     writes the row for both feeds.  The rows of one ``(antenna, feed)`` form a
     full grid of its time nodes by its frequency nodes, each cell exactly once,
     and an axis is either ``*`` or explicit nodes, never both.  One departure
-    from the noise tables: an antenna listed in the file but absent from the
-    run is ignored rather than refused, because a calibration table describes
-    the whole array and a run may use a subset of it.
+    from the noise tables is a required choice, ``unused_antennas``: an
+    antenna listed in the file but absent from the run is ignored (a whole-array
+    calibration table driving a subset run) or refused (as the noise tables
+    always do).
 ``uvcal``
     Anything ``pyuvdata.UVCal.read`` opens, with ``cal_type == "gain"`` and no
     flagged value for an antenna and feed the run uses.  Times are converted
@@ -255,6 +256,7 @@ def _read_uvcal(
     feed_jones: tuple[int, int],
     antenna_numbers: Sequence[int],
     run_times_mjd: npt.NDArray[np.float64],
+    unused_antennas: Literal["ignore", "refuse"],
 ) -> dict[tuple[int | None, int], _FeedGrid]:
     import importlib
 
@@ -336,6 +338,7 @@ def _read_uvcal(
         float(f) for f in np.asarray(calibration.freq_array).reshape(-1)
     )
     file_antennas = [int(a) for a in np.asarray(calibration.ant_array).reshape(-1)]
+    _reject_unused_antennas(file_antennas, antenna_numbers, unused_antennas)
     out: dict[tuple[int | None, int], _FeedGrid] = {}
     for number in antenna_numbers:
         if number not in file_antennas:
@@ -498,6 +501,25 @@ class ResolvedGainTable:
         return out
 
 
+def _reject_unused_antennas(
+    file_antennas: Sequence[int],
+    antenna_numbers: Sequence[int],
+    unused_antennas: Literal["ignore", "refuse"],
+) -> None:
+    """Raise ``gain_table_unused_antenna`` under ``refuse`` for a file antenna the run lacks."""
+    if unused_antennas == "ignore":
+        return
+    run = set(antenna_numbers)
+    unused = sorted({int(number) for number in file_antennas} - run)
+    if unused:
+        raise GainTableError(
+            "gain_table_unused_antenna",
+            f"the table lists antenna(s) {unused} that the run does not use, and "
+            "unused_antennas is 'refuse'; remove those rows or set "
+            "unused_antennas: ignore",
+        )
+
+
 def read_gain_table(
     *,
     file_format: Literal["csv", "uvcal"],
@@ -509,6 +531,7 @@ def read_gain_table(
     complex_interpolation: ComplexRule | None,
     antenna_numbers: Sequence[int],
     run_times_mjd: npt.ArrayLike,
+    unused_antennas: Literal["ignore", "refuse"],
 ) -> ResolvedGainTable:
     """Read one gain table and check it against the run's antennas and axes.
 
@@ -533,6 +556,11 @@ def read_gain_table(
                 "gain_table_unreadable", f"{path} is not UTF-8 text"
             ) from exc
         parsed = _read_csv(text)
+        _reject_unused_antennas(
+            [number for number, _ in parsed if number is not None],
+            numbers,
+            unused_antennas,
+        )
         if value_convention == "pyuvdata":
             parsed = {
                 key: _FeedGrid(
@@ -549,6 +577,7 @@ def read_gain_table(
             feed_jones=feed_jones,
             antenna_numbers=numbers,
             run_times_mjd=times,
+            unused_antennas=unused_antennas,
         )
     grids: dict[tuple[int, int], _FeedGrid] = {}
     for number in numbers:

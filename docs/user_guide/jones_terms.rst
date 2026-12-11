@@ -588,6 +588,7 @@ frequency axis, ``G`` is frequency dependent.
        table:
          format: csv
          path: gains.csv              # relative to the document
+         unused_antennas: refuse      # required: ignore or refuse
          value_convention: casa_disk  # required for csv
          time_interpolation: linear   # required when the file has time nodes
          frequency_interpolation: exact
@@ -601,9 +602,13 @@ frequency axis, ``G`` is frequency dependent.
    ``frequency_hz`` is one value for every time or channel, and ``#`` and blank
    lines are skipped. ``*`` in ``feed`` writes both feeds. The rows of one
    antenna and feed form a full grid of its times by its frequencies, and an
-   axis is either ``*`` or explicit nodes, never both. Unlike the noise tables,
-   an antenna in the file that the run does not have is ignored: a calibration
-   table describes the whole array and a run may use part of it.
+   axis is either ``*`` or explicit nodes, never both.
+``unused_antennas``
+   Required for both formats, no default: an antenna the file lists but the
+   run does not use is either ignored (``ignore``: a whole-array calibration
+   table driving a subset run) or refused (``refuse``: the noise receiver
+   tables' rule, so a table written for another array is not applied by
+   accident). A ``*`` row is a default, never an unused antenna.
 ``uvcal``
    Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits), ``cal_type: gain``,
    not wide-band, with no flagged value for an antenna and feed the run uses.

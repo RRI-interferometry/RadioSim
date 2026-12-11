@@ -772,6 +772,7 @@ def _resolve_gain_term(
                 time_interpolation=block.time_interpolation,
                 frequency_interpolation=block.frequency_interpolation,
                 complex_interpolation=block.complex_interpolation,
+                unused_antennas=block.unused_antennas,
                 antenna_numbers=antenna_numbers,
                 run_times_mjd=np.asarray(
                     [reference_time_mjd] if times_mjd is None else times_mjd

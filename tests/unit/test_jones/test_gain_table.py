@@ -34,7 +34,16 @@ def _run_times(tmp_path: Path) -> np.ndarray:
 
 
 def _table_block(path: Path, **fields: Any) -> dict[str, Any]:
-    return {"G": {"table": {"format": "csv", "path": str(path), **fields}}}
+    return {
+        "G": {
+            "table": {
+                "format": "csv",
+                "unused_antennas": "ignore",
+                "path": str(path),
+                **fields,
+            }
+        }
+    }
 
 
 def _full_grid_csv(
@@ -100,6 +109,7 @@ def test_a_table_multiplies_the_rest_of_g(tmp_path) -> None:
                     "phase_error_rad": 0.3,
                     "table": {
                         "format": "csv",
+                        "unused_antennas": "ignore",
                         "path": str(path),
                         "value_convention": "casa_disk",
                     },
@@ -246,20 +256,28 @@ def test_a_wrong_header_is_refused(tmp_path) -> None:
 @pytest.mark.parametrize(
     ("table", "message"),
     [
-        ({"format": "csv", "path": "g.csv"}, "needs value_convention"),
+        (
+            {"format": "csv", "unused_antennas": "ignore", "path": "g.csv"},
+            "needs value_convention",
+        ),
         (
             {
                 "format": "csv",
+                "unused_antennas": "ignore",
                 "path": "g.csv",
                 "value_convention": "casa_disk",
                 "feed_jones": [-5, -6],
             },
             "feed_jones applies to a uvcal table only",
         ),
-        ({"format": "uvcal", "path": "g.calh5"}, "needs feed_jones"),
+        (
+            {"format": "uvcal", "unused_antennas": "ignore", "path": "g.calh5"},
+            "needs feed_jones",
+        ),
         (
             {
                 "format": "uvcal",
+                "unused_antennas": "ignore",
                 "path": "g.calh5",
                 "feed_jones": [-5, -6],
                 "value_convention": "pyuvdata",
@@ -267,12 +285,18 @@ def test_a_wrong_header_is_refused(tmp_path) -> None:
             "remove value_convention",
         ),
         (
-            {"format": "uvcal", "path": "g.calh5", "feed_jones": [-5, -5]},
+            {
+                "format": "uvcal",
+                "unused_antennas": "ignore",
+                "path": "g.calh5",
+                "feed_jones": [-5, -5],
+            },
             "two different jones codes",
         ),
         (
             {
                 "format": "csv",
+                "unused_antennas": "ignore",
                 "path": "g.csv",
                 "value_convention": "casa_disk",
                 "frequency_interpolation": "linear",
@@ -282,6 +306,7 @@ def test_a_wrong_header_is_refused(tmp_path) -> None:
         (
             {
                 "format": "csv",
+                "unused_antennas": "ignore",
                 "path": "g.csv",
                 "value_convention": "casa_disk",
                 "complex_interpolation": "real_imaginary",
@@ -372,6 +397,7 @@ def test_a_relative_path_resolves_against_the_document(tmp_path) -> None:
             "G": {
                 "table": {
                     "format": "csv",
+                    "unused_antennas": "ignore",
                     "path": "g.csv",
                     "value_convention": "casa_disk",
                 }
@@ -460,6 +486,7 @@ def test_a_uvcal_file_gives_the_conjugated_multiply_gains(
                 "G": {
                     "table": {
                         "format": "uvcal",
+                        "unused_antennas": "ignore",
                         "path": str(path),
                         "feed_jones": [-6, -5],
                         "time_interpolation": "exact",
@@ -492,6 +519,7 @@ def test_a_flagged_uvcal_gain_is_refused(tmp_path) -> None:
                 "G": {
                     "table": {
                         "format": "uvcal",
+                        "unused_antennas": "ignore",
                         "path": str(path),
                         "feed_jones": [-5, -6],
                         "time_interpolation": "exact",
@@ -541,6 +569,7 @@ def _uvcal_block(path: Path, **fields: Any) -> dict[str, Any]:
         "G": {
             "table": {
                 "format": "uvcal",
+                "unused_antennas": "ignore",
                 "path": str(path),
                 "feed_jones": [-5, -6],
                 **fields,
@@ -650,3 +679,99 @@ def test_a_uvcal_time_range_ending_on_the_last_run_time_covers_it(tmp_path) -> N
     )
     got = term.gains_at_time(float(times[-1]), _FREQUENCIES[0])
     np.testing.assert_array_equal(got[0], np.conj(gains[0, 0, 0, [0, 1]]))
+
+
+# ---------------------------------------------------------------------------
+# Row 59 (owner question Q13): an antenna the run does not use is a required choice
+# ---------------------------------------------------------------------------
+
+
+def _unused_antenna_csv(tmp_path: Path) -> Path:
+    path = tmp_path / "unused.csv"
+    path.write_text(
+        "antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag\n"
+        "*,*,*,*,1.1,0.0\n"
+        "9,0,*,*,0.8,0.0\n"
+    )
+    return path
+
+
+def test_a_gain_table_without_unused_antennas_is_refused(tmp_path) -> None:
+    path = _unused_antenna_csv(tmp_path)
+    with pytest.raises(ConfigSchemaError, match="unused_antennas"):
+        resolve_for(
+            tmp_path,
+            {
+                "G": {
+                    "table": {
+                        "format": "csv",
+                        "path": str(path),
+                        "value_convention": "casa_disk",
+                    }
+                }
+            },
+        )
+
+
+def test_refuse_stops_a_csv_table_that_lists_an_antenna_outside_the_run(
+    tmp_path,
+) -> None:
+    path = _unused_antenna_csv(tmp_path)
+    block = {
+        "format": "csv",
+        "path": str(path),
+        "value_convention": "casa_disk",
+        "unused_antennas": "refuse",
+    }
+    with pytest.raises(InvalidJonesConfigError, match=r"antenna\(s\) \[9\]"):
+        resolve_for(tmp_path, {"G": {"table": block}})
+    ignored = _term(
+        resolve_for(tmp_path, {"G": {"table": {**block, "unused_antennas": "ignore"}}}),
+        "G",
+    )
+    np.testing.assert_array_equal(
+        ignored.gains_at_time(60676.0), np.full((2, 2), 1.1 + 0.0j)
+    )
+
+
+def test_refuse_stops_a_uvcal_table_with_an_antenna_outside_the_run(tmp_path) -> None:
+    """The fixture file holds antennas 0, 1 and 2; the run uses 0 and 1."""
+    start_jd = float(_run_times(tmp_path)[0]) + 2400000.5
+    path = _write_uvcal(
+        tmp_path,
+        gain_convention="multiply",
+        gains=_one_solution_gains(),
+        time_range_jd=[[start_jd - 1.0, start_jd + 1.0]],
+    )
+    block = _uvcal_block(path, frequency_interpolation="exact")
+    block["G"]["table"]["unused_antennas"] = "refuse"
+    with pytest.raises(InvalidJonesConfigError, match=r"antenna\(s\) \[2\]"):
+        resolve_for(tmp_path, block)
+
+
+def test_unused_antennas_enters_the_fingerprint(tmp_path) -> None:
+    path = _unused_antenna_csv(tmp_path)
+    path.write_text(
+        "antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag\n"
+        "*,*,*,*,1.1,0.0\n"
+    )
+    digests = set()
+    for choice in ("ignore", "refuse"):
+        resolved = resolve_for(
+            tmp_path,
+            {
+                "G": {
+                    "table": {
+                        "format": "csv",
+                        "path": str(path),
+                        "value_convention": "casa_disk",
+                        "unused_antennas": choice,
+                    }
+                }
+            },
+        )
+        assert resolved.provenance.term_snapshots["G"]["table"]["unused_antennas"] == (
+            choice
+        )
+        digests.add(resolved.provenance.jones_sha256)
+    assert len(digests) == 2

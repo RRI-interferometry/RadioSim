@@ -2536,6 +2536,7 @@
           "amplitude_error": {
             "anyOf": [
               {
+                "exclusiveMinimum": -1.0,
                 "type": "number"
               },
               {
@@ -2634,7 +2635,7 @@
       },
       "GainTableConfig": {
         "additionalProperties": false,
-        "description": "Complex gains read from a file, multiplied into ``G``.\n\nTwo formats:\n\n``csv``\n    Header exactly\n    ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``.\n    ``*`` in ``antenna_number`` is the default for every antenna the file\n    does not list; ``*`` in ``time_mjd`` or ``frequency_hz`` is one value\n    for every time or channel.  The rows of one ``(antenna, feed)`` form a\n    full grid of its times by its frequencies.  Lines starting with ``#``\n    and blank lines are skipped.  See ``docs/user_guide/jones_terms.rst``.\n``uvcal``\n    Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits, ...), gain\n    type only.  ``gain_convention`` is honoured (``divide`` is inverted)\n    and the values are in pyuvdata's convention.\n\nParameters\n----------\nformat\n    ``csv`` or ``uvcal``.\npath\n    The file, resolved against the document's directory.\nvalue_convention\n    ``casa_disk`` or ``pyuvdata``: the convention the file's complex\n    numbers are written in.  Required for ``csv``; refused for ``uvcal``,\n    whose convention is pyuvdata's by definition.\nfeed_jones\n    ``uvcal`` only, and required there: the UVCal ``jones_array`` code\n    that becomes feed 0 and the one that becomes feed 1 (for example\n    ``[-5, -6]`` for ``xx``, ``yy``).\ntime_interpolation, frequency_interpolation\n    ``exact`` (a sample must equal a table node: frequencies to a relative\n    ``1e-12``, times to ``1e-9`` day) or ``linear``.  Required exactly when\n    the file gives explicit nodes on that axis, even a single node, and\n    refused when the axis is ``*`` (or, for ``uvcal``, one solution whose\n    ``time_range`` covers the run); resolution checks this against the\n    file.  Nothing is ever extrapolated.\ncomplex_interpolation\n    ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``\n    (interpolate the modulus, and the phase along the shorter arc).\n    Required exactly when an axis is ``linear``.",
+        "description": "Complex gains read from a file, multiplied into ``G``.\n\nTwo formats:\n\n``csv``\n    Header exactly\n    ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``.\n    ``*`` in ``antenna_number`` is the default for every antenna the file\n    does not list; ``*`` in ``time_mjd`` or ``frequency_hz`` is one value\n    for every time or channel.  The rows of one ``(antenna, feed)`` form a\n    full grid of its times by its frequencies.  Lines starting with ``#``\n    and blank lines are skipped.  See ``docs/user_guide/jones_terms.rst``.\n``uvcal``\n    Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits, ...), gain\n    type only.  ``gain_convention`` is honoured (``divide`` is inverted)\n    and the values are in pyuvdata's convention.\n\nParameters\n----------\nformat\n    ``csv`` or ``uvcal``.\npath\n    The file, resolved against the document's directory.\nvalue_convention\n    ``casa_disk`` or ``pyuvdata``: the convention the file's complex\n    numbers are written in.  Required for ``csv``; refused for ``uvcal``,\n    whose convention is pyuvdata's by definition.\nfeed_jones\n    ``uvcal`` only, and required there: the UVCal ``jones_array`` code\n    that becomes feed 0 and the one that becomes feed 1 (for example\n    ``[-5, -6]`` for ``xx``, ``yy``).\ntime_interpolation, frequency_interpolation\n    ``exact`` (a sample must equal a table node: frequencies to a relative\n    ``1e-12``, times to ``1e-9`` day) or ``linear``.  Required exactly when\n    the file gives explicit nodes on that axis, even a single node, and\n    refused when the axis is ``*`` (or, for ``uvcal``, one solution whose\n    ``time_range`` covers the run); resolution checks this against the\n    file.  Nothing is ever extrapolated.\ncomplex_interpolation\n    ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``\n    (interpolate the modulus, and the phase along the shorter arc).\n    Required exactly when an axis is ``linear``.\nunused_antennas\n    Required, no default: what to do with an antenna the file lists but\n    the run does not use.  ``ignore`` reads a whole-array calibration table\n    for a subset run; ``refuse`` stops the run, as the noise receiver\n    tables do, so a table written for another array is not applied by\n    accident.  A ``*`` row is a default, not an antenna, and is never\n    unused.",
         "properties": {
           "complex_interpolation": {
             "anyOf": [
@@ -2719,6 +2720,14 @@
             "default": null,
             "title": "Time Interpolation"
           },
+          "unused_antennas": {
+            "enum": [
+              "ignore",
+              "refuse"
+            ],
+            "title": "Unused Antennas",
+            "type": "string"
+          },
           "value_convention": {
             "anyOf": [
               {
@@ -2738,17 +2747,19 @@
         },
         "required": [
           "format",
-          "path"
+          "path",
+          "unused_antennas"
         ],
         "title": "GainTableConfig",
         "type": "object"
       },
       "GainTermConfig": {
         "additionalProperties": false,
-        "description": "The ``G`` term: complex electronic gain.\n\n``g_pf(t) = (1 + a_pf) * exp(i phi_pf) * s_pf(t)``, times an optional\nelevation gain curve shared by both feeds.\n\nParameters\n----------\namplitude_error\n    The array-wide fractional amplitude error ``a``.\nphase_error_rad\n    The array-wide phase error ``phi``, in radians.\nper_antenna\n    Ordered per-``(antenna, feed)`` overrides.  An explicit entry beats the\n    array-wide default; there is no third source and no environment or CLI\n    override for a Jones parameter.\nelevation_curve\n    Optional polynomial coefficients ``c_k`` of the elevation gain curve\n    ``g_el(el) = sum_k c_k el^k``, with ``el`` in **degrees**, lowest order\n    first.  ``None`` disables the curve entirely.\ntime_model\n    The reproducible time variation ``s(t)``.  None of the three kinds draws\n    a random number: every one is exactly reproducible from configuration.\n    A ``per_antenna`` entry may replace it for one feed.\nscatter\n    Optional seeded static random errors on ``a`` and ``phi``.\nfluctuation\n    Optional seeded stochastic time process with a correlation time.\ntable\n    Optional complex gains read from a file, per antenna, feed, time and\n    frequency, multiplied into the gain.  With a table that has a\n    frequency axis, ``G`` is frequency dependent.\n\nThe full gain is\n``g_pf(t, nu) = (1 + a_pf) exp(i phi_pf) s_pf(t) g_el\n(1 + sigma_a u_a,pf(t)) exp(i sigma_phi u_phi,pf(t)) T_pf(t, nu)``,\neach factor present only when configured.",
+        "description": "The ``G`` term: complex electronic gain.\n\n``g_pf(t) = (1 + a_pf) * exp(i phi_pf) * s_pf(t)``, times an optional\nelevation gain curve shared by both feeds.\n\nParameters\n----------\namplitude_error\n    The array-wide fractional amplitude error ``a``; must exceed ``-1``.\n    Resolution also refuses any other real amplitude factor at or below\n    zero: a scatter draw, a time model anywhere between the first and last\n    sample, the elevation gain, a fluctuation sample.\nphase_error_rad\n    The array-wide phase error ``phi``, in radians.\nper_antenna\n    Ordered per-``(antenna, feed)`` overrides.  An explicit entry beats the\n    array-wide default; there is no third source and no environment or CLI\n    override for a Jones parameter.\nelevation_curve\n    Optional polynomial coefficients ``c_k`` of the elevation gain curve\n    ``g_el(el) = sum_k c_k el^k``, with ``el`` in **degrees**, lowest order\n    first.  ``None`` disables the curve entirely.\ntime_model\n    The reproducible time variation ``s(t)``.  None of the three kinds draws\n    a random number: every one is exactly reproducible from configuration.\n    A ``per_antenna`` entry may replace it for one feed.\nscatter\n    Optional seeded static random errors on ``a`` and ``phi``.\nfluctuation\n    Optional seeded stochastic time process with a correlation time.\ntable\n    Optional complex gains read from a file, per antenna, feed, time and\n    frequency, multiplied into the gain.  With a table that has a\n    frequency axis, ``G`` is frequency dependent.\n\nThe full gain is\n``g_pf(t, nu) = (1 + a_pf) exp(i phi_pf) s_pf(t) g_el\n(1 + sigma_a u_a,pf(t)) exp(i sigma_phi u_phi,pf(t)) T_pf(t, nu)``,\neach factor present only when configured.",
         "properties": {
           "amplitude_error": {
             "default": 0.0,
+            "exclusiveMinimum": -1.0,
             "title": "Amplitude Error",
             "type": "number"
           },

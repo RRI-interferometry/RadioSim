@@ -511,6 +511,7 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "format",
         "path",
         "feed_jones",
+        "unused_antennas",
         "time_interpolation",
         "frequency_interpolation",
         "complex_interpolation",
