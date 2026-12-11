@@ -101,7 +101,14 @@ def _build_point_catalog_provenance(
         else info.footprint_asset
     )
     if footprint_asset:
-        coverage_footprint = load_catalog_footprint_asset(footprint_asset)
+        coverage_footprint = load_catalog_footprint_asset(
+            footprint_asset,
+            expected_hpx_sha256=(
+                info.resolve_footprint_hpx_sha256(row_selection)
+                if isinstance(info, VizierCatalogEntry)
+                else None
+            ),
+        )
         if region is not None:
             coverage_footprint = coverage_footprint.intersect_mask(
                 region.healpix_mask(

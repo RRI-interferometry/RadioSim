@@ -1485,6 +1485,18 @@ class VizierCatalogEntry(_CatalogBase):
             return selection.footprint_asset
         return self.footprint_asset
 
+    def resolve_footprint_hpx_sha256(self, row_selection: str | None) -> str | None:
+        """Pixel-list SHA-256 of :meth:`resolve_footprint_asset`'s asset.
+
+        Taken from the same record (selection or catalog) that names the
+        asset, so the two never come from different places.
+        """
+        name = self.resolve_selection_name(row_selection)
+        selection = self.row_selections.get(name) if name is not None else None
+        if selection is not None and selection.footprint_asset is not None:
+            return selection.footprint_hpx_sha256
+        return self.footprint_hpx_sha256
+
     def resolve_splits_part_overlap(self, row_selection: str | None) -> bool:
         """Whether a load with ``row_selection`` takes the overlap of the
         catalog's ``survey_parts`` from one part (False without parts).

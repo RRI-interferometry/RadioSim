@@ -60,6 +60,7 @@ from .facade import (
     SkyLoaderRegistry,
     loader_registry,
 )
+from .footprint_assets import FootprintAssetIntegrityError, footprint_hpx_sha256
 
 __all__ = [
     "VLASS_QUALITY_BITS",
@@ -111,6 +112,8 @@ __all__ = [
     "build_vizier_family_aliases",
     "diffuse_sky_loader_registration",
     "j2000_name_position_deg",
+    "FootprintAssetIntegrityError",
+    "footprint_hpx_sha256",
     "load_catalog_footprint_asset",
     "loader_registry",
     "racs_loader_registration",

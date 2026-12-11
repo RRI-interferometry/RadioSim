@@ -10,6 +10,7 @@ published survey areas.
 from __future__ import annotations
 
 import hashlib
+from types import SimpleNamespace
 
 import healpy as hp
 import numpy as np
@@ -28,7 +29,11 @@ from radiosim.core.sky.registry.catalogs import (
     VIZIER_POINT_CATALOGS,
     load_catalog_footprint_asset,
 )
-from radiosim.core.sky.registry.footprint_assets import _FOOTPRINT_RESOURCE_PATH
+from radiosim.core.sky.registry.footprint_assets import (
+    _FOOTPRINT_RESOURCE_PATH,
+    FootprintAssetIntegrityError,
+    footprint_hpx_sha256,
+)
 
 NSIDE = 256
 PIXEL_AREA_DEG2 = hp.nside2pixarea(NSIDE, degrees=True)
@@ -379,7 +384,13 @@ class TestSelectionFootprint:
             selections[name] = entry.row_selections[name].model_copy(
                 update={
                     "footprint_asset": asset,
-                    "footprint_hpx_sha256": None if asset is None else "0" * 64,
+                    "footprint_hpx_sha256": (
+                        None
+                        if asset is None
+                        else footprint_hpx_sha256(
+                            load_catalog_footprint_asset(asset).hpx_inds
+                        )
+                    ),
                 }
             )
         update = {"row_selections": selections, "footprint_asset": catalog_asset}
@@ -605,3 +616,124 @@ class TestMals:
         images = load_catalog_footprint_asset("mals_dr2.npz").to_mask()
         inner = load_catalog_footprint_asset("mals_dr2_within_1p1deg.npz").to_mask()
         assert images[inner].all()
+
+
+def _registry_footprints() -> list[tuple[str, str | None, str, str]]:
+    """(catalog key, row selection, asset, pixel hash) for every footprint
+    the VizieR registry records a hash for."""
+    found = []
+    for key, entry in VIZIER_POINT_CATALOGS.items():
+        if entry.footprint_hpx_sha256 is not None:
+            assert entry.footprint_asset is not None
+            found.append((key, None, entry.footprint_asset, entry.footprint_hpx_sha256))
+        for name, selection in entry.row_selections.items():
+            if selection.footprint_hpx_sha256 is not None:
+                assert selection.footprint_asset is not None
+                found.append(
+                    (
+                        key,
+                        name,
+                        selection.footprint_asset,
+                        selection.footprint_hpx_sha256,
+                    )
+                )
+    return found
+
+
+class TestLoadIntegrity:
+    """A load checks the pixels against the hashes the asset and registry
+    record, and refuses a mismatch naming the asset."""
+
+    @pytest.fixture
+    def asset_dir(self, tmp_path, monkeypatch):
+        """Point the loader's package root at ``tmp_path``."""
+        from radiosim.core.sky.registry import footprint_assets
+
+        folder = tmp_path.joinpath(*_FOOTPRINT_RESOURCE_PATH)
+        folder.mkdir(parents=True)
+        # Replace the module's ``resources`` binding only, not the shared
+        # ``importlib.resources`` module the other helpers read through.
+        monkeypatch.setattr(
+            footprint_assets,
+            "resources",
+            SimpleNamespace(files=lambda _package: tmp_path),
+        )
+        load_catalog_footprint_asset.cache_clear()
+        yield folder
+        load_catalog_footprint_asset.cache_clear()
+
+    def test_every_recorded_hash_matches_its_asset_at_load(self):
+        cases = _registry_footprints()
+        # Six entry-level assets and the five MALS selections.
+        assert len(cases) == 11
+        for key, selection, asset, sha in cases:
+            entry = VIZIER_POINT_CATALOGS[key]
+            assert entry.resolve_footprint_asset(selection) == asset
+            assert entry.resolve_footprint_hpx_sha256(selection) == sha
+            footprint = load_catalog_footprint_asset(asset, expected_hpx_sha256=sha)
+            assert footprint_hpx_sha256(footprint.hpx_inds) == sha
+
+    def test_registry_mismatch_names_the_asset(self):
+        with pytest.raises(FootprintAssetIntegrityError) as info:
+            load_catalog_footprint_asset("gleam_egc.npz", expected_hpx_sha256="0" * 64)
+        assert info.value.asset_name == "gleam_egc.npz"
+        assert info.value.recorded_by == "registry"
+        assert "'gleam_egc.npz'" in str(info.value)
+
+    def test_tampered_asset_disagrees_with_its_own_hash(self, asset_dir):
+        original = _asset_payload("vlssr.npz")
+        payload = dict(original)
+        payload["hpx_inds"] = payload["hpx_inds"][:-1]
+        np.savez(asset_dir / "tampered.npz", **payload)
+        with pytest.raises(FootprintAssetIntegrityError) as info:
+            load_catalog_footprint_asset("tampered.npz")
+        assert info.value.asset_name == "tampered.npz"
+        assert info.value.recorded_by == "asset"
+        assert info.value.expected == str(original["hpx_inds_sha256"])
+
+    def test_asset_without_a_hash_is_checked_against_the_registry(self, asset_dir):
+        np.savez(
+            asset_dir / "bare.npz",
+            nside=np.int64(NSIDE),
+            coordinate_frame=np.array("icrs"),
+            hpx_inds=np.arange(10, dtype=np.int64),
+        )
+        good = footprint_hpx_sha256(np.arange(10, dtype=np.int64))
+        assert load_catalog_footprint_asset("bare.npz").hpx_inds.size == 10
+        assert (
+            load_catalog_footprint_asset(
+                "bare.npz", expected_hpx_sha256=good
+            ).hpx_inds.size
+            == 10
+        )
+        with pytest.raises(FootprintAssetIntegrityError, match="'bare.npz'"):
+            load_catalog_footprint_asset("bare.npz", expected_hpx_sha256="f" * 64)
+
+    def test_catalog_load_passes_the_registry_hash(self):
+        entry = VIZIER_POINT_CATALOGS["gleam_egc"].model_copy(
+            update={"footprint_hpx_sha256": "0" * 64}
+        )
+        with pytest.raises(FootprintAssetIntegrityError, match="registry"):
+            _build_point_catalog_provenance(
+                info=entry,
+                flux_limit_jy=1.0,
+                flux_jy=np.array([2.0, 5.0]),
+                catalog_key="gleam_egc",
+            )
+
+    def test_selection_load_passes_the_selection_hash(self):
+        entry = VIZIER_POINT_CATALOGS["mals_dr1"]
+        spw9 = entry.row_selections["spw9"].model_copy(
+            update={"footprint_hpx_sha256": "0" * 64}
+        )
+        tampered = entry.model_copy(
+            update={"row_selections": {**entry.row_selections, "spw9": spw9}}
+        )
+        with pytest.raises(FootprintAssetIntegrityError, match="mals_dr1_spw9"):
+            _build_point_catalog_provenance(
+                info=tampered,
+                flux_limit_jy=1.0,
+                flux_jy=np.array([2.0, 5.0]),
+                catalog_key="mals_dr1",
+                row_selection="spw9",
+            )
