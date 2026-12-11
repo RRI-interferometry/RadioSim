@@ -1162,6 +1162,8 @@ def _resolve_illumination(
             illumination.focal_ratio,
             illumination.b_over_lambda,
             illumination.pattern,
+            illumination.form,
+            illumination.narrow_wall_over_lambda,
         )
     if isinstance(illumination, beam_input.DipoleGroundPlaneIlluminationConfig):
         return resolved_beams.ResolvedDipoleGroundPlaneIllumination(
@@ -1169,6 +1171,7 @@ def _resolve_illumination(
             illumination.focal_ratio,
             illumination.height_wavelengths,
             illumination.pattern,
+            illumination.form,
         )
     raise TypeError(f"unsupported illumination type {type(illumination).__name__}")
 
@@ -1230,7 +1233,6 @@ def _resolve_analytic_model(
             "numerical_illumination",
             _resolve_illumination(model.illumination),
             _resolve_reflector(model.reflector),
-            256,
         )
     raise TypeError(f"unsupported analytic beam model {type(model).__name__}")
 

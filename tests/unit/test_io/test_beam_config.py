@@ -93,12 +93,20 @@ def test_omitted_beams_defaults_to_direct_circular_gaussian_ten_db(tmp_path):
         ),
         (
             "IlluminationConfig",
-            {"kind": "open_waveguide", "pattern": "aperture"},
+            {
+                "kind": "open_waveguide",
+                "form": "geometric_mean_te10_v1",
+                "pattern": "aperture",
+            },
             "OpenWaveguideIlluminationConfig",
         ),
         (
             "IlluminationConfig",
-            {"kind": "dipole_ground_plane", "pattern": "feed"},
+            {
+                "kind": "dipole_ground_plane",
+                "form": "e_plane_element_v1",
+                "pattern": "feed",
+            },
             "DipoleGroundPlaneIlluminationConfig",
         ),
         (
@@ -149,7 +157,11 @@ def test_leaf_unions_are_discriminated(name, data, expected):
         (
             {
                 "kind": "numerical_illumination",
-                "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
+                "illumination": {
+                    "kind": "open_waveguide",
+                    "form": "geometric_mean_te10_v1",
+                    "pattern": "aperture",
+                },
             },
             "NumericalIlluminationBeamModelConfig",
         ),

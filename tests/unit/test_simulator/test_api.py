@@ -501,7 +501,11 @@ def test_fits_runtime_activates_from_every_document_entry_point(
         },
         {
             "kind": "numerical_illumination",
-            "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
+            "illumination": {
+                "kind": "open_waveguide",
+                "form": "geometric_mean_te10_v1",
+                "pattern": "aperture",
+            },
         },
     ],
 )

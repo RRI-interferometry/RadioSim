@@ -123,10 +123,9 @@ def _analytic_definition(kind="circular_aperture", **values):
         model = models.ResolvedNumericalIlluminationBeamModel(
             "numerical_illumination",
             models.ResolvedOpenWaveguideIllumination(
-                "open_waveguide", 0.4, 0.7, "aperture"
+                "open_waveguide", 0.4, 0.7, "aperture", "geometric_mean_te10_v1", None
             ),
             models.ResolvedPrimeFocusReflector("prime_focus"),
-            256,
         )
     else:  # pragma: no cover - test helper guard
         raise AssertionError(kind)

@@ -179,12 +179,37 @@ class CorrugatedHornIlluminationConfig(_BeamInputModel):
 
 
 class OpenWaveguideIlluminationConfig(_BeamInputModel):
-    """Open-waveguide illumination parameters."""
+    """Open-waveguide illumination parameters.
+
+    ``form`` is required, with no default (row 62): ``te10_ground_plane_bor1_v1``
+    is the TE10 aperture on a ground plane (Balanis section 12.5.2) reduced to
+    the BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;
+    ``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an
+    E-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.
+    ``b_over_lambda`` is the broad wall, the H-plane dimension.
+    """
 
     kind: Literal["open_waveguide"] = "open_waveguide"
     pattern: IlluminationPatternConfig
+    form: Literal["te10_ground_plane_bor1_v1", "geometric_mean_te10_v1"]
     focal_ratio: _StrictPositiveFiniteFloat = 0.4
     b_over_lambda: _StrictPositiveFiniteFloat = 0.7
+    narrow_wall_over_lambda: _StrictPositiveFiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def _narrow_wall_belongs_to_its_form(self) -> OpenWaveguideIlluminationConfig:
+        if self.form == "te10_ground_plane_bor1_v1":
+            if self.narrow_wall_over_lambda is None:
+                raise ValueError(
+                    "form te10_ground_plane_bor1_v1 needs narrow_wall_over_lambda, "
+                    "the waveguide's E-plane (narrow-wall) width in wavelengths"
+                )
+        elif self.narrow_wall_over_lambda is not None:
+            raise ValueError(
+                "narrow_wall_over_lambda belongs to form te10_ground_plane_bor1_v1; "
+                "form geometric_mean_te10_v1 has no E-plane width"
+            )
+        return self
 
 
 class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
@@ -196,6 +221,11 @@ class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
 
     kind: Literal["dipole_ground_plane"] = "dipole_ground_plane"
     pattern: IlluminationPatternConfig
+    #: Required, no default (row 62): ``short_dipole_bor1_v1`` reduces the
+    #: short dipole's E-plane (``cos psi``) and H-plane (``1``) factors to the
+    #: BOR1 co-polar mean; ``e_plane_element_v1`` applies the E-plane factor in
+    #: every plane, the earlier form.
+    form: Literal["short_dipole_bor1_v1", "e_plane_element_v1"]
     focal_ratio: _StrictPositiveFiniteFloat = 0.4
     height_wavelengths: _DipoleHeightWavelengths = 0.25
 

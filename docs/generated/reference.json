@@ -1747,6 +1747,14 @@
             "title": "Focal Ratio",
             "type": "number"
           },
+          "form": {
+            "enum": [
+              "short_dipole_bor1_v1",
+              "e_plane_element_v1"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
           "height_wavelengths": {
             "default": 0.25,
             "exclusiveMaximum": 0.5,
@@ -1770,7 +1778,8 @@
           }
         },
         "required": [
-          "pattern"
+          "pattern",
+          "form"
         ],
         "title": "DipoleGroundPlaneIlluminationConfig",
         "type": "object"
@@ -3623,7 +3632,7 @@
       },
       "OpenWaveguideIlluminationConfig": {
         "additionalProperties": false,
-        "description": "Open-waveguide illumination parameters.",
+        "description": "Open-waveguide illumination parameters.\n\n``form`` is required, with no default (row 62): ``te10_ground_plane_bor1_v1``\nis the TE10 aperture on a ground plane (Balanis section 12.5.2) reduced to\nthe BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;\n``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an\nE-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.\n``b_over_lambda`` is the broad wall, the H-plane dimension.",
         "properties": {
           "b_over_lambda": {
             "default": 0.7,
@@ -3637,11 +3646,32 @@
             "title": "Focal Ratio",
             "type": "number"
           },
+          "form": {
+            "enum": [
+              "te10_ground_plane_bor1_v1",
+              "geometric_mean_te10_v1"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
           "kind": {
             "const": "open_waveguide",
             "default": "open_waveguide",
             "title": "Kind",
             "type": "string"
+          },
+          "narrow_wall_over_lambda": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Narrow Wall Over Lambda"
           },
           "pattern": {
             "enum": [
@@ -3653,7 +3683,8 @@
           }
         },
         "required": [
-          "pattern"
+          "pattern",
+          "form"
         ],
         "title": "OpenWaveguideIlluminationConfig",
         "type": "object"

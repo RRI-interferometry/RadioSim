@@ -12,6 +12,7 @@ from scipy.special import j0, j1, jv  # pyright: ignore[reportMissingTypeStubs]
 
 from radiosim.core.beam.aperture import (
     ApertureSpecification,
+    _gauss_legendre,  # pyright: ignore[reportPrivateUsage]
     build_aperture_specification,
     evaluate_aperture_response,
 )
@@ -25,6 +26,8 @@ from radiosim.core.beam.errors import (
 )
 from radiosim.core.beam.models import (
     ANALYTICAL_ILLUMINATION_GAP_METHOD,
+    DIPOLE_FORM_BOR1,
+    WAVEGUIDE_FORM_BOR1,
     AnalyticalIlluminationGap,
     LoadedBeamHandlerState,
     ResolvedAnalyticalIlluminationBeamModel,
@@ -566,23 +569,74 @@ def _corrugated_horn(
     )
 
 
+def _te10_h_plane_factor(x: np.ndarray, *, real_dtype: np.dtype[Any]) -> np.ndarray:
+    """Return ``cos(pi x) / (1 - 4 x^2)`` with no singular point.
+
+    With ``t = 1 - 2x``, ``cos(pi x) = sin(pi t / 2)`` and
+    ``1 - 4 x^2 = t (1 + 2x)``, so the factor is exactly
+    ``(pi/2) sinc(t/2) / (1 + 2x)`` (``sinc(z) = sin(pi z)/(pi z)``): the
+    removable singularity at ``x = 1/2`` (value ``pi/4``) disappears instead of
+    being patched inside a tolerance band.
+    """
+    # The factor is even in x, so |x| keeps 1 + 2x away from zero.
+    values = np.abs(np.asarray(x, dtype=real_dtype))
+    one = real_dtype.type(1.0)
+    two = real_dtype.type(2.0)
+    t = one - two * values
+    half_t = t / two
+    pi = _pi(real_dtype)
+    argument = pi * half_t
+    sinc = np.ones_like(argument)
+    nonzero = argument != real_dtype.type(0.0)
+    sinc[nonzero] = np.sin(argument[nonzero]) / argument[nonzero]
+    return (pi / two) * sinc / (one + two * values)
+
+
 def _open_waveguide(
     theta_illumination: np.ndarray,
     b_over_lambda: float,
     *,
     real_dtype: np.dtype[Any],
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Return the ``geometric_mean_te10_v1`` waveguide planes ``(E, H)``.
+
+    E-plane ``cos(psi)``, H-plane ``cos(pi x)/(1 - 4x^2)`` with
+    ``x = (b/lambda) sin(psi)``: the form this project used before the
+    published form was added, kept under its own literal.
+    """
     theta = np.asarray(theta_illumination, dtype=real_dtype)
     e_plane = np.cos(theta)
     x = real_dtype.type(b_over_lambda) * np.sin(theta)
-    denominator = real_dtype.type(1.0) - (real_dtype.type(2.0) * x) ** 2
-    singular = np.abs(denominator) < real_dtype.type(1e-12)
-    safe_denominator = np.where(singular, real_dtype.type(1.0), denominator)
-    h_plane = np.where(
-        singular,
-        _pi(real_dtype) / real_dtype.type(4.0),
-        np.cos(_pi(real_dtype) * x) / safe_denominator,
+    return e_plane, _te10_h_plane_factor(x, real_dtype=real_dtype)
+
+
+def _open_waveguide_te10_ground_plane(
+    theta_illumination: np.ndarray,
+    b_over_lambda: float,
+    narrow_wall_over_lambda: float,
+    *,
+    real_dtype: np.dtype[Any],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the TE10 aperture-on-ground-plane planes ``(E, H)``, 1 on axis.
+
+    Balanis, *Antenna Theory* (4th ed.), section 12.5.2: a TE10 aperture of
+    broad wall ``a`` (here ``b_over_lambda``, the H-plane dimension) and narrow
+    wall ``b`` (``narrow_wall_over_lambda``) radiates
+
+        E-plane:  sin(Y)/Y,                          Y = (k b / 2) sin(psi),
+        H-plane:  cos(psi) cos(X) / (1 - (2X/pi)^2), X = (k a / 2) sin(psi),
+
+    each normalized to its on-axis value.  ``X = pi x`` with
+    ``x = (a/lambda) sin(psi)``, so the H-plane is ``cos(psi)`` times
+    :func:`_te10_h_plane_factor`.
+    """
+    theta = np.asarray(theta_illumination, dtype=real_dtype)
+    sin_theta = np.sin(theta)
+    e_plane = _sinc(
+        real_dtype.type(narrow_wall_over_lambda) * sin_theta, real_dtype=real_dtype
     )
+    x = real_dtype.type(b_over_lambda) * sin_theta
+    h_plane = np.cos(theta) * _te10_h_plane_factor(x, real_dtype=real_dtype)
     return e_plane, h_plane
 
 
@@ -597,18 +651,45 @@ def _dipole_ground_plane(
     ``cos(theta) sin(2 pi h cos(theta)) / sin(2 pi h)``: the ground-plane array
     factor is measured against its boresight value, as WODEN does
     (``primary_beam_cpu.c``), so ``h = 1/4`` is unchanged and every other
-    height in ``(0, 1/2)`` is 1 on axis.
+    height in ``(0, 1/2)`` is 1 on axis.  This is ``e_plane_element_v1``: the
+    dipole's E-plane element factor ``cos(theta)`` applied in every plane.
     """
     theta = np.asarray(theta_illumination, dtype=real_dtype)
     phase = real_dtype.type(2.0) * _pi(real_dtype) * real_dtype.type(height_wavelengths)
     return np.cos(theta) * np.sin(phase * np.cos(theta)) / np.sin(phase)
 
 
+def _ground_plane_array_factor(
+    theta: np.ndarray,
+    height_wavelengths: float,
+    *,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Return the image-pair factor ``sin(2 pi h cos theta) / sin(2 pi h)``."""
+    phase = real_dtype.type(2.0) * _pi(real_dtype) * real_dtype.type(height_wavelengths)
+    return np.sin(phase * np.cos(theta)) / np.sin(phase)
+
+
+def _bor1_co_polar(e_plane: np.ndarray, h_plane: np.ndarray) -> np.ndarray:
+    """Return the BOR1 co-polar 45-degree pattern ``(E + H)/2``.
+
+    For a BOR1 radiator (one azimuthal variation, Kildal and Sipus 1995, IEEE
+    Antennas Propag. Mag. 37(6) 114) the Ludwig-3 co-polar field is
+    ``G_co(psi, phi) = G_co45(psi) - G_xp45(psi) cos(2 phi)`` with
+    ``G_co45 = (G_E + G_H)/2`` (Kildal, 2009 IVS tutorial, Wettzell, "the BOR1
+    relations").  The azimuthal average of the co-polar dish field is therefore
+    ``(E + H)/2``, signed; the ``cos(2 phi)`` part radiates nothing on axis and
+    has no circularly symmetric share.
+    """
+    return (e_plane + h_plane) / e_plane.dtype.type(2.0)
+
+
 @dataclass(frozen=True, slots=True)
 class _AnalyticScience:
     diameter_max_m: float
     derived_edge_taper_db: float | None
-    n_radial: int | None
+    #: The converged Hankel quadrature literal of a numerical illumination.
+    hankel_quadrature: str | None
     #: ``secondary_diameter_m / D`` of a Cassegrain pair, ``None`` for prime focus.
     blockage_ratio: float | None = None
     illumination_gap: AnalyticalIlluminationGap | None = None
@@ -685,6 +766,16 @@ def _illumination_response(
             real_dtype=real_dtype,
         )
     if type(illumination) is ResolvedOpenWaveguideIllumination:
+        if illumination.form == WAVEGUIDE_FORM_BOR1:
+            e_plane, h_plane = _open_waveguide_te10_ground_plane(
+                theta_illumination,
+                b_over_lambda=illumination.b_over_lambda,
+                narrow_wall_over_lambda=cast(
+                    float, illumination.narrow_wall_over_lambda
+                ),
+                real_dtype=real_dtype,
+            )
+            return _bor1_co_polar(e_plane, h_plane)
         e_plane, h_plane = _open_waveguide(
             theta_illumination,
             b_over_lambda=illumination.b_over_lambda,
@@ -692,6 +783,16 @@ def _illumination_response(
         )
         return np.sqrt(np.abs(e_plane) * np.abs(h_plane))
     if type(illumination) is ResolvedDipoleGroundPlaneIllumination:
+        if illumination.form == DIPOLE_FORM_BOR1:
+            # A short dipole's E-plane element factor is cos(theta), its
+            # H-plane factor 1 (Balanis 4th ed. section 4.7: horizontal dipole
+            # above a ground plane, |E| ~ sqrt(1 - sin^2 theta sin^2 phi) times
+            # the image-pair factor); the image pair multiplies both planes.
+            theta = np.asarray(theta_illumination, dtype=real_dtype)
+            factor = _ground_plane_array_factor(
+                theta, illumination.height_wavelengths, real_dtype=real_dtype
+            )
+            return _bor1_co_polar(np.cos(theta) * factor, factor)
         return _dipole_ground_plane(
             theta_illumination,
             height_wavelengths=illumination.height_wavelengths,
@@ -884,7 +985,7 @@ def _science(
         return _AnalyticScience(
             antenna_diameter_m,
             None,
-            model.n_radial,
+            _HANKEL_QUADRATURE,
             _blockage_ratio(model, antenna_diameter_m),
         )
     raise TypeError("analytic definition contains an unsupported beam model")
@@ -1077,7 +1178,9 @@ def _scientific_fingerprint(
             antenna_diameter_m,
         ),
         "derived_edge_taper_db": science.derived_edge_taper_db,
-        "n_radial": science.n_radial,
+        # The retired fixed-node count: always None now, kept so a handler
+        # without numerical illumination keeps its identity.
+        "n_radial": None,
         "observation_frequencies_hz": frequencies,
         "voltage_feature_scale_by_frequency": feature_scales,
     }
@@ -1089,6 +1192,8 @@ def _scientific_fingerprint(
         ResolvedNumericalIlluminationBeamModel,
     ):
         payload["illumination_field"] = _ILLUMINATION_FIELD
+        if science.hankel_quadrature is not None:
+            payload["hankel_quadrature"] = science.hankel_quadrature
         if science.blockage_ratio is not None:
             payload["secondary_shadow"] = _SECONDARY_SHADOW
     aperture = _aperture_payload(aperture_physics)
@@ -1309,48 +1414,148 @@ def _evaluate_taper(
     return np.asarray(ring, dtype=real_dtype)
 
 
+#: Gauss-Legendre order of one radial panel of the illumination Hankel
+#: transform, and the most panel doublings before the quadrature gives up.
+_HANKEL_PANEL_ORDER = 24
+_HANKEL_MAX_DOUBLINGS = 8
+#: Two successive panel doublings must agree within this many units of the
+#: working precision, absolute on the boresight-normalized response.
+_HANKEL_TOLERANCE_EPS = 256
+#: Largest ``directions x nodes`` block evaluated at once.
+_HANKEL_BLOCK_ELEMENTS = 1 << 21
+
+#: The convention literal of the converged illumination quadrature; it joins
+#: the scientific fingerprint of exactly the numerical-illumination handlers.
+_HANKEL_QUADRATURE = "radiosim.illumination_hankel_gauss_legendre_converged.v1"
+
+
+def _hankel_tolerance(real_dtype: np.dtype[Any]) -> float:
+    return float(_HANKEL_TOLERANCE_EPS * np.finfo(real_dtype).eps)
+
+
+def _panel_nodes(
+    lower: float,
+    panels: int,
+    *,
+    real_dtype: np.dtype[Any],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``panels`` equal Gauss-Legendre panels on ``[lower, 1]``."""
+    nodes, weights = _gauss_legendre(_HANKEL_PANEL_ORDER, real_dtype)
+    edges = np.linspace(
+        real_dtype.type(lower), real_dtype.type(1.0), panels + 1, dtype=real_dtype
+    )
+    half = (edges[1:] - edges[:-1]) / real_dtype.type(2.0)
+    centre = (edges[1:] + edges[:-1]) / real_dtype.type(2.0)
+    radii = (centre[:, None] + half[:, None] * nodes[None, :]).reshape(-1)
+    jacobian = (half[:, None] * weights[None, :]).reshape(-1)
+    return radii, jacobian
+
+
+def _hankel_level(
+    field: Any,
+    u_beam: np.ndarray,
+    lower: float,
+    panels: int,
+    *,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Return ``int_lower^1 f(r) J0(pi u r) r dr`` on one panel set."""
+    radii, jacobian = _panel_nodes(lower, panels, real_dtype=real_dtype)
+    weighted = np.asarray(field(radii), dtype=real_dtype) * radii * jacobian
+    result = np.empty(u_beam.shape, dtype=real_dtype)
+    block = max(1, _HANKEL_BLOCK_ELEMENTS // radii.size)
+    pi = _pi(real_dtype)
+    for start in range(0, u_beam.size, block):
+        chunk = u_beam[start : start + block]
+        bessel = _bessel_j_integer(
+            0, pi * chunk[:, None] * radii[None, :], real_dtype=real_dtype
+        )
+        result[start : start + block] = bessel @ weighted
+    return result
+
+
+def _converged_hankel(
+    field: Any,
+    u_beam: np.ndarray,
+    lower: float,
+    *,
+    real_dtype: np.dtype[Any],
+) -> np.ndarray:
+    """Return ``int_lower^1 f(r) J0(pi u r) r dr``, converged per direction group.
+
+    ``r`` is the aperture radius in units of ``D/2`` and ``u = D sin(theta) /
+    lambda``.  Directions are grouped by ``ceil(log2 u)``; a group starts with
+    one 24-node Gauss-Legendre panel per unit of ``u (1 - lower)`` (about two
+    periods of ``J0``, at least two panels) and doubles the panel count until
+    two successive levels agree within ``256 eps`` absolute, the finer level
+    being returned.  A group that has not converged after eight doublings
+    raises rather than return an unconverged value.
+    """
+    u = np.asarray(u_beam, dtype=real_dtype)
+    result = np.empty(u.shape, dtype=real_dtype)
+    if u.size == 0:
+        return result
+    tolerance = _hankel_tolerance(real_dtype)
+    magnitude = np.abs(u).astype(np.float64)
+    groups = np.where(
+        magnitude <= 1.0, 0, np.ceil(np.log2(np.maximum(magnitude, 1.0)))
+    ).astype(np.int64)
+    span = 1.0 - float(lower)
+    for group in np.unique(groups):
+        members = np.flatnonzero(groups == group)
+        bandwidth = float(2.0 ** int(group))
+        panels = max(2, math.ceil(bandwidth * span))
+        values = u[members]
+        previous = _hankel_level(field, values, lower, panels, real_dtype=real_dtype)
+        for _ in range(_HANKEL_MAX_DOUBLINGS):
+            panels *= 2
+            current = _hankel_level(field, values, lower, panels, real_dtype=real_dtype)
+            if float(np.max(np.abs(current - previous))) <= tolerance:
+                result[members] = current
+                break
+            previous = current
+        else:
+            raise BeamSamplingDerivationError(
+                "The numerical illumination Hankel transform did not converge "
+                f"to {tolerance:.3g} within {_HANKEL_MAX_DOUBLINGS} panel "
+                f"doublings for u up to {bandwidth:g}."
+            )
+    return result
+
+
 def _numerical_voltage(
     model: ResolvedNumericalIlluminationBeamModel,
-    theta_rad: np.ndarray,
+    sin_theta: np.ndarray,
     diameter_m: float,
     frequency_hz: float,
     *,
     blockage_ratio: float | None = None,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
-    """Return the trapezoidal Hankel transform of the dish field.
+    """Return the converged Hankel transform of the dish field.
 
-    The normalization is the unblocked aperture integral on ``n_radial`` nodes
-    over ``[0, R]``.  A Cassegrain second mirror shadows ``[0, epsilon R]``, and
-    the transform then integrates ``n_radial`` nodes over the lit ring
-    ``[epsilon R, R]``, so the boresight response carries the blockage loss.
+    The normalization is the unblocked aperture integral ``int_0^1 f r dr``.
+    A Cassegrain second mirror shadows ``[0, epsilon]`` and the transform then
+    integrates the lit ring ``[epsilon, 1]``, so the boresight response carries
+    the blockage loss.  Both integrals use :func:`_converged_hankel`.
     """
-    diameter = real_dtype.type(diameter_m)
-    radius_m = diameter / real_dtype.type(2.0)
-    rho_m = np.linspace(
-        real_dtype.type(0.0),
-        radius_m,
-        model.n_radial,
-        dtype=real_dtype,
-    )
+    radius_m = real_dtype.type(diameter_m) / real_dtype.type(2.0)
 
     def field(radii: np.ndarray) -> np.ndarray:
         return _dish_field(
             model.illumination,
             _illumination_edge_angles(
                 model,
-                radii,
+                radii * radius_m,
                 diameter_m,
                 real_dtype=real_dtype,
             ),
             real_dtype=real_dtype,
         )
 
-    illumination = field(rho_m)
-    normalization = np.asarray(
-        np.trapezoid(illumination * rho_m, rho_m),
-        dtype=real_dtype,
-    )[()]
+    normalization = _converged_hankel(
+        field, np.zeros(1, dtype=real_dtype), 0.0, real_dtype=real_dtype
+    )[0]
     if (
         not np.isfinite(normalization)
         or abs(normalization) <= np.finfo(real_dtype).tiny
@@ -1358,36 +1563,15 @@ def _numerical_voltage(
         raise BeamSamplingDerivationError(
             "Numerical illumination has a zero or non-finite Hankel normalization."
         )
-    if blockage_ratio is not None:
-        rho_m = np.linspace(
-            real_dtype.type(blockage_ratio) * radius_m,
-            radius_m,
-            model.n_radial,
-            dtype=real_dtype,
-        )
-        illumination = field(rho_m)
     u_beam = (
-        diameter
-        * np.sin(theta_rad)
+        real_dtype.type(diameter_m)
+        * np.asarray(sin_theta, dtype=real_dtype)
         * real_dtype.type(frequency_hz)
         / real_dtype.type(_C_M_PER_S)
     )
-    argument = (
-        real_dtype.type(2.0)
-        * _pi(real_dtype)
-        * u_beam[:, None]
-        * rho_m[None, :]
-        / diameter
-    )
-    integrand = (
-        illumination[None, :]
-        * _bessel_j_integer(0, argument, real_dtype=real_dtype)
-        * rho_m[None, :]
-    )
-    return np.asarray(
-        np.trapezoid(integrand, rho_m, axis=1) / normalization,
-        dtype=real_dtype,
-    )
+    lower = 0.0 if blockage_ratio is None else float(blockage_ratio)
+    transform = _converged_hankel(field, u_beam, lower, real_dtype=real_dtype)
+    return np.asarray(transform / normalization, dtype=real_dtype)
 
 
 class _AnalyticScalarEvaluator:
@@ -1491,7 +1675,10 @@ class _AnalyticScalarEvaluator:
         voltage = np.zeros(altitude.shape, dtype=self._real_dtype)
         visible = altitude >= self._real_dtype.type(0.0)
         if np.any(visible):
-            theta = half_pi - altitude[visible]
+            # sin(theta) = cos(alt), formed from the altitude itself: the
+            # subtraction fl(pi/2) - alt would carry fl(pi/2)'s 6e-17 offset
+            # and the subtraction's own rounding into u = D sin(theta)/lambda.
+            sin_theta = np.cos(altitude[visible])
             visible_azimuth = azimuth[visible]
             wavelength_m = self._real_dtype.type(_C_M_PER_S) / self._real_dtype.type(
                 frequency_hz
@@ -1500,7 +1687,7 @@ class _AnalyticScalarEvaluator:
             if type(model) is ResolvedCircularApertureBeamModel:
                 u_beam = (
                     self._real_dtype.type(self._antenna_diameter_m)
-                    * np.sin(theta)
+                    * sin_theta
                     / wavelength_m
                 )
                 if self._taper is None:
@@ -1512,7 +1699,7 @@ class _AnalyticScalarEvaluator:
                         real_dtype=self._real_dtype,
                     )
             elif type(model) is ResolvedRectangularApertureBeamModel:
-                direction_radius = np.sin(theta)
+                direction_radius = sin_theta
                 north_u = (
                     self._real_dtype.type(model.north_length_m)
                     * direction_radius
@@ -1548,13 +1735,13 @@ class _AnalyticScalarEvaluator:
                     ** 2
                 )
                 evaluated = _uniform_taper(
-                    effective_diameter * np.sin(theta) / wavelength_m,
+                    effective_diameter * sin_theta / wavelength_m,
                     real_dtype=self._real_dtype,
                 )
             elif type(model) is ResolvedAnalyticalIlluminationBeamModel:
                 u_beam = (
                     self._real_dtype.type(self._antenna_diameter_m)
-                    * np.sin(theta)
+                    * sin_theta
                     / wavelength_m
                 )
                 evaluated = _evaluate_taper(
@@ -1565,7 +1752,7 @@ class _AnalyticScalarEvaluator:
             elif type(model) is ResolvedNumericalIlluminationBeamModel:
                 evaluated = _numerical_voltage(
                     model,
-                    theta,
+                    sin_theta,
                     self._antenna_diameter_m,
                     frequency_hz,
                     blockage_ratio=self._science.blockage_ratio,
@@ -1577,9 +1764,7 @@ class _AnalyticScalarEvaluator:
             if self._science.blockage_ratio is None:
                 # A shadowed centre's boresight is the ring's own exact value,
                 # 1 - inner_scale, not 1.
-                evaluated[theta == self._real_dtype.type(0.0)] = self._real_dtype.type(
-                    1.0
-                )
+                evaluated[altitude[visible] == half_pi] = self._real_dtype.type(1.0)
             voltage[visible] = evaluated
 
         if not np.all(np.isfinite(voltage)):
