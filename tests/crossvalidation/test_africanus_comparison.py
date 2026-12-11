@@ -47,16 +47,21 @@ The convention mapping, stated before any number is looked at
 Tolerance
 =========
 
-The bound is ten times ``rho64`` plus a basis-angle allowance: an angle error
-``d`` moves a source's polarized response by at most ``2 d |P| / 2``, so the
-bound adds ``2 * ANGLE_ERROR_RAD * sum |P| / 2 / max|V|``.
-``ANGLE_ERROR_RAD = 1e-11`` covers this test's own difference quotient:
-RadioSim pushes the tangents through an exact analytic derivative of the
-astropy transform (``core/apparent_tangents.py``), while the reference angle
-here comes from differences of astropy positions, whose rounding noise of order
-1e-15 rad is divided by the ``2h = 2**-11`` rad span of the difference (about
-1e-12 rad, with a factor of ten of margin).  On this
-case the measured residuals are 1.3 to 1.8 times ``rho64`` (docs table); the
+The bound is ten times one derived floor, ``rho64`` plus a basis-angle term:
+an angle error ``d`` moves a source's polarized response by at most
+``2 d |P| / 2``, so the floor adds ``2 * ANGLE_ERROR_RAD * sum |P| / 2 / max|V|``.
+Both ``chi`` sides are now closed forms (RadioSim pushes the tangents through
+an exact analytic derivative of the astropy transform,
+``core/apparent_tangents.py``; the reference carries them through the ERFA
+steps by ``crossval_shared.closed_form_transport``), so the angle error is a
+rounding error: the two agree to 1.3e-15 rad (12 u) on five sources at three
+epochs, and ``ANGLE_ERROR_RAD = 16 u``.  The allowance carries no margin of
+its own; the factor of ten is applied once, to the sum.  The previous
+difference-quotient angle (1e-11 rad allowance, then times ten) made the
+``az_za`` bound 1.2e-10, about 370 times the measured residual.  On this case
+the measured residuals are 2.0e-14 to 2.1e-14, 0.084 to 0.087 times
+``rho64`` (this Mac, 2026-12-11); with the difference-quotient angle they were
+3.0e-13 to 4.3e-13, so that quotient, not the RIME, set the old residual.  The
 audit measured 4.1e-13 to 6.3e-13 on its polarized rows.  Controls: the
 unmapped cube, a sky with the sign of V flipped, the reference without the
 ICRS-to-apparent transport (1e-3 here: precession since J2000) and the
@@ -102,7 +107,7 @@ SOURCE_COUNT = 30
 SKY_SEED = 20261118
 MIN_ALTITUDE_DEG = 25.0
 FLOOR_MULTIPLE = 10.0
-ANGLE_ERROR_RAD = 1e-11
+ANGLE_ERROR_RAD = 16.0 * shared.UNIT_ROUNDOFF
 
 
 @pytest.fixture(autouse=True)
@@ -165,10 +170,11 @@ def _directions_and_angles(geometry, ra, dec):
     ``chi`` is the rotation of each source's ICRS (North, East) pair into the
     apparent equatorial pair about the site's pole ``P = (0, cos lat, sin lat)``
     in ENU: the rotation part ``atan2(c - b, a + d)`` of the 2x2 tangent map
-    ``[[a, b], [c, d]]`` whose columns are the images of ICRS North and East.
-    The images come from astropy (``AltAz``, pressure 0) by a central
-    difference with one Richardson step, ``(4 D(h/2) - D(h)) / 3``, ``h = 2**-12``.
-    ``psi`` is the position angle of the zenith seen from the source, North
+    ``[[a, b], [c, d]]`` whose columns are the images of ICRS North and East,
+    in closed form (``crossval_shared.closed_form_transport``: the ERFA steps of
+    astropy's pressure-zero ``AltAz`` path, with the tangents carried through
+    light deflection and aberration by their invariance about each step's
+    centre; no difference quotient).  ``psi`` is the position angle of the zenith seen from the source, North
     through East in that apparent pair.
     """
     from astropy import units
@@ -190,18 +196,6 @@ def _directions_and_angles(geometry, ra, dec):
             [np.cos(alt) * np.sin(az), np.cos(alt) * np.cos(az), np.sin(alt)], axis=-1
         )
 
-    def image(frame, position_angle_deg, step):
-        def central(h):
-            plus = coords.directional_offset_by(
-                position_angle_deg * units.deg, h * units.rad
-            )
-            minus = coords.directional_offset_by(
-                position_angle_deg * units.deg, -h * units.rad
-            )
-            return (enu(frame, plus) - enu(frame, minus)) / (2.0 * np.sin(h))
-
-        return (4.0 * central(step / 2.0) - central(step)) / 3.0
-
     for index, (jd1, jd2) in enumerate(zip(geometry.jd1, geometry.jd2, strict=True)):
         frame = AltAz(
             obstime=Time(jd1, jd2, format="jd", scale="utc"),
@@ -214,13 +208,9 @@ def _directions_and_angles(geometry, ra, dec):
         local_north /= np.linalg.norm(local_north, axis=1)[:, None]
         local_east = np.cross(np.broadcast_to(pole, direction.shape), direction)
         local_east /= np.linalg.norm(local_east, axis=1)[:, None]
-        north_image = image(frame, 0.0, 2.0**-12)
-        east_image = image(frame, 90.0, 2.0**-12)
-        a = np.sum(north_image * local_north, axis=1)
-        c = np.sum(north_image * local_east, axis=1)
-        b = np.sum(east_image * local_north, axis=1)
-        d = np.sum(east_image * local_east, axis=1)
-        chi[index] = np.arctan2(c - b, a + d)
+        chi[index] = shared.closed_form_transport(
+            ra, dec, frame.obstime, shared.earth_location()
+        )
         zenith = np.array([0.0, 0.0, 1.0])
         towards_zenith = zenith[None, :] - direction[:, 2:3] * direction
         psi[index] = np.arctan2(

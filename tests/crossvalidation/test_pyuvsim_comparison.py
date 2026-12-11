@@ -662,112 +662,16 @@ def _sci007_frame_angles(
     return public, exact
 
 
-def _carry_about_centre(
-    position: np.ndarray,
-    tangents: tuple[np.ndarray, ...],
-    image: np.ndarray,
-    centre: np.ndarray,
-) -> tuple[np.ndarray, ...]:
-    """Carry tangent vectors through a map that is radial about ``centre``.
-
-    Light deflection by the Sun and aberration each move a direction along the
-    great circle through it and one fixed centre (the Sun-to-observer vector,
-    the observer's velocity), by an amount that depends only on the angle to
-    that centre.  Such a map sends the unit tangent toward the centre, ``g``,
-    and the one across it, ``h = s x g``, to positive multiples of the same pair
-    at the image.  Its Jacobian is therefore diagonal in those two frames, and
-    the rotation part of a diagonal map is zero: a tangent keeps its angle to
-    the direction of the centre.  The arguments have a trailing axis of 3.
-    """
-
-    def frame(point: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        toward = centre - np.sum(centre * point, axis=-1, keepdims=True) * point
-        toward /= np.linalg.norm(toward, axis=-1, keepdims=True)
-        return toward, np.cross(point, toward)
-
-    g_before, h_before = frame(position)
-    g_after, h_after = frame(image)
-    return tuple(
-        np.sum(tangent * g_before, axis=-1, keepdims=True) * g_after
-        + np.sum(tangent * h_before, axis=-1, keepdims=True) * h_after
-        for tangent in tangents
-    )
-
-
 def _closed_form_transport(sky, time) -> np.ndarray:
-    """The rotation part of the catalogue-to-operational tangent map, in closed form.
+    """The closed-form transport angle, from ``crossval_shared``."""
+    import crossval_shared
 
-    Astropy's pressure-zero ``ICRS -> AltAz`` path for a direction with no
-    distance is, step by step, ``erfa.ld`` (light deflection by the Sun,
-    radial about the Sun-to-observer unit vector ``eh``), ``erfa.ab``
-    (aberration, radial about the observer's velocity ``v``), the rotation
-    ``bpn`` into CIRS and ``erfa.atioq``, which ``apco`` reduces to a rotation
-    (its diurnal-aberration term is switched off and the refraction constants
-    are zero at zero pressure).  Catalogue North and East are carried through
-    the two radial steps by :func:`_carry_about_centre`, rotated with the
-    points, and read in the operational pair about the site pole
-    ``(0, cos(lat), sin(lat))`` in East-North-Up.  The angle is
-    ``atan2(c - b, a + d)`` of that 2x2 map: the rotation part, whose
-    composition over the steps is additive up to the product of two shears
-    (light deflection's is about 1e-8, so the product is below 1e-16).
-
-    No difference quotient is taken: every quantity is an ERFA astrometry
-    parameter, an ERFA image point, or a dot or cross product of unit vectors,
-    so the floor is a few float64 ulps.  No RadioSim code is called.
-    """
-    import erfa
-    from astropy import units as u
-    from astropy.coordinates import AltAz
-    from astropy.coordinates.erfa_astrom import erfa_astrom
-
-    location = _earth_location()
-    frame = AltAz(obstime=time, location=location, pressure=0.0 * u.hPa)
-    astrom = erfa_astrom.get().apco(frame)
-    assert float(astrom["diurab"]) == 0.0
-    assert float(astrom["refa"]) == 0.0 and float(astrom["refb"]) == 0.0
-
-    ra = np.asarray(sky.skycoord.ra.rad, dtype=np.float64)
-    dec = np.asarray(sky.skycoord.dec.rad, dtype=np.float64)
-    position = erfa.s2c(ra, dec)
-    north = np.stack(
-        (-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)), axis=-1
+    return crossval_shared.closed_form_transport(
+        np.asarray(sky.skycoord.ra.rad, dtype=np.float64),
+        np.asarray(sky.skycoord.dec.rad, dtype=np.float64),
+        time,
+        _earth_location(),
     )
-    east = np.stack((-np.sin(ra), np.cos(ra), np.zeros_like(ra)), axis=-1)
-
-    deflected = erfa.ld(1.0, position, position, astrom["eh"], astrom["em"], 1e-6)
-    north, east = _carry_about_centre(
-        position, (north, east), deflected, np.asarray(astrom["eh"])
-    )
-    aberrated = erfa.ab(deflected, astrom["v"], astrom["em"], astrom["bm1"])
-    velocity = np.asarray(astrom["v"]) / np.linalg.norm(astrom["v"])
-    north, east = _carry_about_centre(deflected, (north, east), aberrated, velocity)
-
-    # CIRS -> East-North-Up, read off atioq for the three CIRS axes.  With
-    # diurab = 0 and no refraction atioq is a rotation, so its columns are the
-    # images of the axes.
-    axes_ra, axes_dec = erfa.c2s(np.eye(3))
-    azimuth, zenith_distance, *_ = erfa.atioq(axes_ra, axes_dec, astrom)
-    cirs_to_enu = np.stack(
-        (
-            np.sin(zenith_distance) * np.sin(azimuth),
-            np.sin(zenith_distance) * np.cos(azimuth),
-            np.cos(zenith_distance),
-        ),
-        axis=0,
-    )
-    rotation = cirs_to_enu @ np.asarray(astrom["bpn"])
-    point, north, east = (vector @ rotation.T for vector in (aberrated, north, east))
-
-    latitude = location.lat.rad
-    pole = np.array([0.0, np.cos(latitude), np.sin(latitude)])
-    operational_north = pole - (point @ pole)[:, None] * point
-    operational_north /= np.linalg.norm(operational_north, axis=-1, keepdims=True)
-    operational_east = np.cross(operational_north, point)
-    a = np.sum(north * operational_north, axis=-1)
-    c = np.sum(north * operational_east, axis=-1)
-    b = np.sum(east * operational_north, axis=-1)
-    d = np.sum(east * operational_east, axis=-1)
-    return np.arctan2(c - b, a + d)
 
 
 def _remaining_frame_angles(result, sky, exact_angles: np.ndarray) -> np.ndarray:
