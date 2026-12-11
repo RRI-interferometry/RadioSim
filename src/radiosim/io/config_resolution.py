@@ -1547,6 +1547,7 @@ def _resolve_time_grid(config: Any) -> ObservationTimeGrid:
     from radiosim.io.config import FullSiderealObsTimeConfig
 
     if not isinstance(config, FullSiderealObsTimeConfig):
+        _require_start_inside_iers_table(config.start_time)
         return build_observation_time_grid(
             start_time=config.start_time,
             duration_seconds=config.duration_seconds,
@@ -1571,6 +1572,30 @@ def _resolve_time_grid(config: Any) -> ObservationTimeGrid:
         duration_seconds=duration,
         cadence_seconds=cadence,
     )
+
+
+def _iers_range_error(error: Exception) -> ConfigSemanticError:
+    from radiosim.core.iers import IERS_RANGE_CODE
+
+    return ConfigSemanticError(
+        [ConfigIssue("obs_time.start_time", IERS_RANGE_CODE, str(error))]
+    )
+
+
+def _require_start_inside_iers_table(start_time: str) -> None:
+    """Reject a start before the pinned IERS table before the grid is built.
+
+    The exact grid needs a whole-second TAI-UTC offset and refuses UTC before
+    1972.  The pinned table starts later than that, so every such start is
+    also outside the table; checking the start's date first gives the user the
+    actionable ``iers_range`` message instead of the grid's narrower refusal.
+    The full per-sample check still runs on the built grid.
+    """
+    from radiosim.core.iers import IersCoverageError, iers_table_coverage
+
+    canonical = canonical_start_time_iso(start_time)
+    if canonical[:10] < iers_table_coverage().first_utc_iso:
+        raise _iers_range_error(IersCoverageError())
 
 
 def _require_rime_iers_coverage(config: Any, time_grid: ObservationTimeGrid) -> None:
