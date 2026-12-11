@@ -608,8 +608,10 @@ Phase centre (``visibility.phase_center``)
 Without ``visibility.phase_center`` the direct-sum solvers phase to the fixed
 local zenith (zenith drift), exactly as before the block existed:
 ``K = exp(-2 pi i (u l + v m + w (n - 1)))`` with ``(u, v, w)`` the ENU baseline
-in wavelengths. ``kind: zenith_drift`` says the same thing in words and gives
-the same result and the same ``scientific_sha256``.
+in wavelengths. ``kind: zenith_drift`` says the same thing in words. It is
+dropped from the configuration dump and the resolved echo just as an absent
+block is, so it gives the same result, the same ``scientific_sha256`` and the
+same ``provenance_sha256``.
 
 ``kind: tracked`` phases every sample to a fixed right ascension and
 declination:

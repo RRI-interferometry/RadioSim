@@ -312,15 +312,25 @@ def test_mmode_refuses_a_tracked_centre_at_the_config_stage(tmp_path) -> None:
 def test_an_explicit_zenith_drift_block_is_the_absent_block(
     tmp_path, monkeypatch, unit_beam
 ):
+    # Both runs share one folder: provenance binds the resolved input paths.
+    root = tmp_path / "run"
     common = {"ra_rad": [0.3, 1.1], "dec_rad": [-0.6, -0.2], "flux": [1.0, 2.0]}
-    absent = _point_run(tmp_path / "a", monkeypatch, phase_center=None, **common)
+    absent = _point_run(root, monkeypatch, phase_center=None, **common)
     stated = _point_run(
-        tmp_path / "b", monkeypatch, phase_center={"kind": "zenith_drift"}, **common
+        root, monkeypatch, phase_center={"kind": "zenith_drift"}, **common
     )
     assert type(stated.phase_center) is PhaseCenter
     assert stated.solver.convention == "radiosim.rime-zenith-drift.v1"
     assert stated.scientific_sha256 == absent.scientific_sha256
+    assert stated.provenance_sha256 == absent.provenance_sha256
     np.testing.assert_array_equal(stated.visibilities, absent.visibilities)
+    # The block is dropped from the dump exactly as an absent one is.
+    stated_config = VisibilityConfig.model_validate(
+        {"phase_center": {"kind": "zenith_drift"}}
+    )
+    assert stated_config.phase_center is not None
+    assert "phase_center" not in stated_config.model_dump()
+    assert stated_config.model_dump() == VisibilityConfig().model_dump()
 
 
 def test_the_tracked_identity_validates_its_fields() -> None:

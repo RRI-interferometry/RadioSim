@@ -2321,8 +2321,11 @@ ObsFrequencyConfig = Annotated[
 class ZenithDriftPhaseCenterConfig(StrictFrozenModel):
     """``visibility.phase_center`` stated explicitly as the fixed zenith drift.
 
-    Equivalent to leaving the block out: the same phase, the same result
-    identity.  It exists so a document can say so in words.
+    Equivalent to leaving the block out: the same phase and the same result
+    identity.  :class:`VisibilityConfig` drops it from every dump, as it drops
+    an absent block, so the document dump, the resolved echo and therefore
+    both fingerprints match the run without it.  It exists so a document can
+    say so in words.
     """
 
     kind: Literal["zenith_drift"]
@@ -2403,16 +2406,20 @@ class VisibilityConfig(StrictFrozenModel):
     #: silent.  Prefer
     #: ``sky_representation: hybrid``, which sums both components losslessly.
     allow_lossy_point_rasterization: bool = False
-    #: The phase centre.  ``None`` -- the block left out -- is the fixed
-    #: zenith drift, and it is dropped from every dump so a document without
-    #: it keeps its ``provenance_sha256``.
+    #: The phase centre.  ``None`` -- the block left out -- and an explicit
+    #: ``kind: zenith_drift`` are both the fixed zenith drift; either is
+    #: dropped from every dump, so the document keeps its
+    #: ``provenance_sha256``.
     phase_center: PhaseCenterConfig | None = None
 
     @model_serializer(mode="wrap")
-    def omit_absent_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
-        """Leave an absent ``phase_center`` out of every dump."""
+    def omit_default_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent or zenith-drift ``phase_center`` out of every dump."""
         data: Any = handler(self)
-        if self.phase_center is None and isinstance(data, dict):
+        is_default = self.phase_center is None or isinstance(
+            self.phase_center, ZenithDriftPhaseCenterConfig
+        )
+        if is_default and isinstance(data, dict):
             cast(dict[str, Any], data).pop("phase_center", None)
         return cast(Any, data)
 
