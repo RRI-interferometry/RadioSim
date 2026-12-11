@@ -9,6 +9,31 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **The test session pins the BLAS kernel and NumPy's SIMD level.**
+  ``tests/conftest.py`` sets ``OPENBLAS_CORETYPE`` and
+  ``NPY_ENABLE_CPU_FEATURES`` before NumPy is imported and refuses to start a
+  session whose loaded OpenBLAS core (``openblas_get_corename()``) or NumPy
+  dispatch list differs (``tests/support/cpu_pin.py``): ``Haswell`` and AVX2/FMA
+  on linux-64, ``Nehalem`` and SSE4.2 on osx-64 (the level Rosetta 2 reports),
+  NumPy held at an Apple M1's targets on osx-arm64, whose OpenBLAS has one
+  kernel. On linux-64 it also refuses a CPU without AVX2/FMA and a
+  ``GLIBC_TUNABLES`` that sets ``glibc.cpu.hwcaps``. Measured on
+  ``compute04`` (AMD Ryzen 9 5900X) against its native run, 31 tier-6 digests
+  and 20 sky draws per Python environment: forcing ``Haswell`` moved nothing,
+  ``Nehalem`` or ``Sandybridge`` moved 11 digests, NumPy at SSE4.2 moved 12,
+  glibc's SSE2 libm variants moved 4 digests and 16 draws, 8 BLAS threads moved
+  nothing. The forced ``Nehalem``/``Sandybridge`` kernels reproduce byte for byte
+  the second linux-64-py311 value in six cells, so the unidentified "individual
+  runner" axis of the tier-6 pins was, for those values, the OpenBLAS kernel; a
+  third, AVX-512 class could not be run on this CPU. Under the pin each linux-64 cell holds one
+  value: nine linux-64-py311 values of the unpinned classes were removed from
+  those six cells, listed in the tier-6 module. The pin applies to the whole
+  pytest session (``pixi run test``, ``python -m pytest``, every xdist worker,
+  CI) and to nothing else: a simulation outside pytest runs the kernel and
+  dispatch level of its CPU, and its cube can differ from the pinned digests at
+  round-off. ``pyproject.toml`` disables zarr's pytest plugin (``-p no:zarr``),
+  which imported NumPy before ``tests/conftest.py``.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
