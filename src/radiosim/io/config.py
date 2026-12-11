@@ -2411,10 +2411,10 @@ class VisibilityConfig(StrictFrozenModel):
     @model_serializer(mode="wrap")
     def omit_absent_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
         """Leave an absent ``phase_center`` out of every dump."""
-        data = handler(self)
-        if isinstance(data, dict) and self.phase_center is None:
+        data: Any = handler(self)
+        if self.phase_center is None and isinstance(data, dict):
             cast(dict[str, Any], data).pop("phase_center", None)
-        return data
+        return cast(Any, data)
 
 
 class SkyModelPrecisionInput(StrictFrozenModel):

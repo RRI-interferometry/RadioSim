@@ -946,7 +946,7 @@ def _write_hdf5_content(
     )
 
     phase = result.phase_center
-    if type(phase) is TrackedPhaseCenter:
+    if isinstance(phase, TrackedPhaseCenter):
         for name in _TRACKED_PHASE_TEXT:
             path = f"phase_center/{name}"
             _string_dataset(
@@ -1614,7 +1614,8 @@ def _metadata_specs(
 def _phase_center_text_payloads(result: SimulationResult) -> dict[str, bytes]:
     """The phase-centre text datasets of either identity, encoded."""
     phase = result.phase_center
-    if type(phase) is TrackedPhaseCenter:
+    values: dict[str, str]
+    if isinstance(phase, TrackedPhaseCenter):
         values = {
             "kind": phase.kind,
             "frame": phase.frame,

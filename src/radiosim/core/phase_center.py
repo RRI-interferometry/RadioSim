@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from importlib import import_module
 from typing import Any, Final, Literal
 
 from radiosim.core.result import InvalidPhaseCenterError
@@ -191,12 +192,18 @@ class TrackedPhaseCenter:
 
     def sky_coordinate(self) -> Any:
         """Return the fixed coordinate as an Astropy ``SkyCoord``."""
-        from astropy import units as u
-        from astropy.coordinates import FK5, ICRS, SkyCoord
-        from astropy.time import Time
+        u: Any = import_module("astropy.units")
+        coordinates: Any = import_module("astropy.coordinates")
+        time: Any = import_module("astropy.time")
 
-        frame: Any = ICRS() if self.frame == "icrs" else FK5(equinox=Time(self.equinox))
-        return SkyCoord(ra=self.ra_deg * u.deg, dec=self.dec_deg * u.deg, frame=frame)
+        frame: Any = (
+            coordinates.ICRS()
+            if self.frame == "icrs"
+            else coordinates.FK5(equinox=time.Time(self.equinox))
+        )
+        return coordinates.SkyCoord(
+            ra=self.ra_deg * u.deg, dec=self.dec_deg * u.deg, frame=frame
+        )
 
     def to_snapshot(self) -> FrozenMapping:
         """Return an immutable JSON-safe identity snapshot."""
@@ -259,10 +266,10 @@ def phase_center_enu(
     The caller supplies the pinned Earth-orientation context.
     """
     import numpy as np
-    from astropy.coordinates import AltAz
 
+    coordinates: Any = import_module("astropy.coordinates")
     altaz: Any = phase_center.sky_coordinate().transform_to(
-        AltAz(obstime=obstime, location=location)
+        coordinates.AltAz(obstime=obstime, location=location)
     )
     alt = np.atleast_1d(np.asarray(altaz.alt.rad, dtype=np.float64))
     az = np.atleast_1d(np.asarray(altaz.az.rad, dtype=np.float64))
@@ -290,8 +297,6 @@ def phase_center_uvw_axes(
     onto the phase frame's north.
     """
     import numpy as np
-    from astropy import units as u
-    from astropy.coordinates import AltAz
 
     from radiosim.core.apparent_tangents import (
         apparent_enu_tangents,
@@ -301,7 +306,11 @@ def phase_center_uvw_axes(
 
     w_hat = phase_center_enu(phase_center, obstime, location)
     position, _east, north = icrs_unit_vectors(phase_center.sky_coordinate())
-    frame = AltAz(obstime=single_time(obstime), location=location, pressure=0 * u.hPa)
+    u: Any = import_module("astropy.units")
+    coordinates: Any = import_module("astropy.coordinates")
+    frame = coordinates.AltAz(
+        obstime=single_time(obstime), location=location, pressure=0 * u.hPa
+    )
     (north_enu,) = apparent_enu_tangents(
         np.asarray(position, dtype=np.float64).reshape(1, 3),
         (np.asarray(north, dtype=np.float64).reshape(1, 3),),

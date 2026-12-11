@@ -447,6 +447,51 @@ def test_healpix_tracked_equals_rephased_zenith_drift(tmp_path, unit_beam) -> No
     )
 
 
+def test_hybrid_tracked_equals_rephased_zenith_drift(tmp_path, unit_beam) -> None:
+    sources = [
+        {
+            "kind": "test_sources",
+            "representation": "healpix_map",
+            "nside": 4,
+            "num_sources": 20,
+            "distribution": "random",
+            "seed": 11,
+            "dec_deg": -35.0,
+            "dec_range_deg": 25.0,
+        },
+        {
+            "kind": "test_sources",
+            "num_sources": 4,
+            "distribution": "random",
+            "seed": 12,
+            "dec_deg": -35.0,
+            "dec_range_deg": 10.0,
+        },
+    ]
+
+    def run(root: Path, phase_center):
+        mapping = _mapping(
+            root,
+            phase_center=phase_center,
+            sky_sources=sources,
+            representation="hybrid",
+        )
+        # Two synthetic skies of the same population: disjointness is asserted
+        # here, not derived, because only the phase is under test.
+        mapping["sky_model"]["assume_disjoint"] = True
+        return Simulator.from_mapping(mapping, base_dir=root).run(progress=False)
+
+    drift = run(tmp_path / "d", None)
+    tracked = run(tmp_path / "t", _tracked_block())
+    assert tracked.solver.components == ("point", "healpix")
+    centre = SkyCoord(ra=30.0 * u.deg, dec=-35.0 * u.deg, frame="icrs")
+    expected = _rephase_drift(drift, centre)
+    autos = [i for i, b in enumerate(drift.selection.baselines) if b.ant1 == b.ant2]
+    scale = float(np.max(np.abs(np.asarray(drift.visibilities)[:, autos])))
+    bound = _rounding_bound(drift, scale)
+    np.testing.assert_allclose(tracked.visibilities, expected, rtol=0.0, atol=bound)
+
+
 # ---------------------------------------------------------------------------
 # Q: residual delay and fringe rate measured from the centre
 # ---------------------------------------------------------------------------
