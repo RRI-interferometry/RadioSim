@@ -404,7 +404,7 @@ class SkyCircleRegion(SkyRegion):
 
 def _require_finite(**values: float) -> None:
     for name, value in values.items():
-        if isinstance(value, bool) or not math.isfinite(float(value)):
+        if isinstance(value, (bool, np.bool_)) or not math.isfinite(float(value)):
             raise ValueError(f"{name} must be a finite number, got {value!r}")
 
 

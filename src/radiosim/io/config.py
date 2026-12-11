@@ -280,7 +280,11 @@ def _finite_number_map(
 
 
 def _is_valid_nside(value: int) -> bool:
-    return not isinstance(value, bool) and value > 0 and value & (value - 1) == 0
+    return (
+        not isinstance(value, (bool, np.bool_))
+        and value > 0
+        and value & (value - 1) == 0
+    )
 
 
 def _validate_nside(value: int) -> int:
@@ -1374,7 +1378,7 @@ def _validate_catalog_option(name: str, value: Any) -> Any:
             raise ValueError("max_rows must be a positive integer")
         return value
     if name == "flux_limit":
-        if isinstance(value, bool):
+        if isinstance(value, (bool, np.bool_)):
             raise ValueError("flux_limit must be a nonnegative finite number")
         result = float(value)
         if not math.isfinite(result) or result < 0.0:
@@ -1396,7 +1400,7 @@ def _validate_poisson_option(name: str, value: Any) -> Any:
     if name in {"reference_frequency", "area_sr"}:
         if value is None and name == "area_sr":
             return None
-        if isinstance(value, bool):
+        if isinstance(value, (bool, np.bool_)):
             raise ValueError(f"{name} must be numeric")
         result = float(value)
         if not math.isfinite(result) or result <= 0.0:

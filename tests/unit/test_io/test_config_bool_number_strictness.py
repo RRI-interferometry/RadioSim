@@ -25,6 +25,7 @@ from pydantic_core import ValidationError as CoreValidationError
 from radiosim.io import config as config_module
 from radiosim.io.config import ObsTimeConfig, RadioSimConfig, load_config
 from radiosim.io.config_resolution import ConfigSchemaError
+from radiosim.io.model_base import StrictFrozenModel
 
 _NUMBER = {"float", "int"}
 _WRAPPERS = {
@@ -376,6 +377,10 @@ def test_loader_option_refuses_booleans(
 ) -> None:
     """A loader option that takes a number takes no boolean, alone or in a pair.
 
+    Python and NumPy booleans are both probed: several options are checked by
+    hand-written code rather than a schema, and ``numpy.bool_`` is not a
+    ``bool`` subclass, so a bare ``isinstance(value, bool)`` lets it through.
+
     The catalogue conventions and the VizieR host are required per load; they
     are switched off here so one option can be checked on its own.
     """
@@ -386,9 +391,14 @@ def test_loader_option_refuses_booleans(
         pytest.skip("the host is text, checked by its own validator")
     for number, probe in (
         (4, True),
+        (4, np.True_),
+        (1, np.True_),
         (2.5, True),
+        (2.5, np.True_),
         ([1.0, 2.0], [True, 2.0]),
         ([1.0, 2.0], [1.0, False]),
+        ([1.0, 2.0], [np.True_, 2.0]),
+        ([1.0, 2.0], [1.0, np.False_]),
     ):
         if _option_accepts(kind, name, number):
             assert not _option_accepts(kind, name, probe), (number, probe)
@@ -403,3 +413,137 @@ def test_loader_bool_option_refuses_numbers(monkeypatch: pytest.MonkeyPatch) -> 
     )
     assert _option_accepts("vlass", "load_duplicate_partners", True)
     assert not _option_accepts("vlass", "load_duplicate_partners", 1)
+
+
+# A synthetic model built from every shape the rewrite has to reach. It is the
+# canary for a Pydantic upgrade: the rewrite walks Pydantic's core-schema dicts,
+# so if a future release renames a node key or a node type, the rewrite stops
+# taking effect without any error, and this test is what says so.
+
+
+class _Canary(StrictFrozenModel):
+    number: float
+    count: int
+    flag: bool
+    numbers: list[float]
+    pair: tuple[int, float]
+    by_count: dict[int, str]
+    by_name: dict[str, float]
+    either: float | str
+    maybe: int | None = None
+    nested: frozenset[int] = frozenset()
+
+
+_CANARY_VALID: dict[str, Any] = {
+    "number": 1.5,
+    "count": 2,
+    "flag": False,
+    "numbers": [1.0, 2],
+    "pair": (1, 2.0),
+    "by_count": {3: "a"},
+    "by_name": {"a": 1.0},
+    "either": 2.0,
+    "maybe": 4,
+    "nested": frozenset({5}),
+}
+
+_CANARY_PROBES: list[tuple[str, Any]] = [
+    ("number", True),
+    ("count", False),
+    ("numbers", [1.0, True]),
+    ("pair", (1, np.True_)),
+    ("pair", (True, 2.0)),
+    ("by_count", {True: "a"}),
+    ("by_count", {np.True_: "a"}),
+    ("by_name", {"a": True}),
+    ("either", True),
+    ("maybe", np.False_),
+    ("nested", frozenset({True})),
+    ("flag", 1),
+    ("flag", "true"),
+]
+
+
+def test_canary_model_accepts_valid_input() -> None:
+    assert _Canary.model_validate(_CANARY_VALID).by_count == {3: "a"}
+
+
+@pytest.mark.parametrize(
+    ("field", "probe"),
+    _CANARY_PROBES,
+    ids=[f"{field}-{probe!r}" for field, probe in _CANARY_PROBES],
+)
+def test_canary_model_refuses_crossed_types(field: str, probe: Any) -> None:
+    """Every shape the rewrite reaches, dict keys included, refuses the swap."""
+    with pytest.raises(ValidationError) as info:
+        _Canary.model_validate({**_CANARY_VALID, field: probe})
+    assert info.value.errors()[0]["loc"][0] == field
+
+
+def test_rewrite_marks_every_number_node_of_the_canary() -> None:
+    """The guard is present in the built schema, not only in its behaviour.
+
+    Counted on the finished core schema: one guard per float or int node.
+    Should a Pydantic release change the node layout so that the walk no
+    longer finds them, this count drops and the test fails before any
+    user-facing check does.
+    """
+    text = repr(_Canary.__pydantic_core_schema__)
+    assert text.count("radiosim_bool_not_number_guard") == 10
+
+
+def _hand_checked_number_calls() -> list[Any]:
+    """Each hand-written number check that once let ``numpy.bool_`` through.
+
+    ``numpy.bool_`` is not a ``bool`` subclass, and ``float``, ``int`` and
+    ordering all accept it, so a bare ``isinstance(value, bool)`` passed it on
+    as 1 or 0. Each call here refused ``True`` before; with ``numpy.bool_`` it
+    must refuse just the same.
+    """
+    from radiosim.core.phase_center import PhaseCenter
+    from radiosim.core.sky.loaders.vizier import core as vizier_core
+    from radiosim.core.sky.operations import region, subtraction
+
+    def inpaint(**changed: Any) -> Any:
+        arguments: dict[str, Any] = {
+            "inpaint_mask_sigma": 3.0,
+            "inpaint_method": "harmonic",
+            "inpaint_lmax": 2,
+            "inpaint_max_iterations": 10,
+            "inpaint_rtol": 1e-6,
+            "nside": 4,
+        }
+        return subtraction._resolve_inpaint_settings(**{**arguments, **changed})
+
+    mals = vizier_core.VIZIER_POINT_CATALOGS["mals_dr1"].resolve_repeat_detections(
+        "spw9"
+    )
+    assert mals is not None and mals.image_noise
+    return [
+        pytest.param(lambda v: region._require_finite(radius=v), id="region"),
+        pytest.param(lambda v: inpaint(inpaint_lmax=v), id="inpaint_lmax"),
+        pytest.param(
+            lambda v: inpaint(inpaint_max_iterations=v), id="inpaint_max_iterations"
+        ),
+        pytest.param(vizier_core.check_row_limit, id="max_rows"),
+        pytest.param(
+            lambda v: vizier_core._with_coverage_noise_ratio("mals", mals, v),
+            id="coverage_noise_ratio",
+        ),
+        pytest.param(
+            lambda v: vizier_core._with_winner_noise_ratio("mals", mals, v),
+            id="winner_noise_ratio",
+        ),
+        pytest.param(lambda v: PhaseCenter(azimuth_rad=v), id="phase_azimuth"),
+    ]
+
+
+@pytest.mark.parametrize("call", _hand_checked_number_calls())
+@pytest.mark.parametrize("probe", [True, np.True_, False, np.False_])
+def test_hand_checked_numbers_refuse_numpy_booleans(
+    call: Callable[[Any], Any], probe: Any
+) -> None:
+    from radiosim.core.result import InvalidPhaseCenterError
+
+    with pytest.raises((ValueError, TypeError, InvalidPhaseCenterError)):
+        call(probe)
