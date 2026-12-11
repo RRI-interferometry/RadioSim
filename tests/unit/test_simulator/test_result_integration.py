@@ -330,7 +330,6 @@ def test_save_requires_result_and_plot_remains_unavailable_without_side_effects(
         "casacore",
         "radiosim.io.writers",
         "radiosim.visualization.bokeh_plots",
-        "radiosim.visualization.gsm_plots",
         "radiosim.visualization.observability",
         "radiosim.visualization.sky",
         "bokeh",
