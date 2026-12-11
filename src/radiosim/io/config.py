@@ -1294,7 +1294,8 @@ class TestSourcesConfig(SkySourceConfig):
     #: ``dec_deg +- dec_range_deg``, clipped to the poles; see
     #: ``create_test_sources``.
     distribution: Literal["uniform", "random"] = "uniform"
-    #: Seed of the ``random`` draw; omitted draws fresh OS entropy.
+    #: Seed of the ``random`` draw. Omitted, the document needs
+    #: ``sky_model.unseeded_random_sources``.
     seed: int | None = None
     #: Flux bounds, given together; neither draws 1 to 10 Jy.
     flux_min: NonNegativeFiniteFloat | None = None
@@ -1720,6 +1721,7 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
             kwargs["diffuse_kwargs"] = dict(self.diffuse_kwargs)
         if self.bright_catalog_kwargs is not None:
             kwargs["bright_catalog_kwargs"] = dict(self.bright_catalog_kwargs)
+        scale_nested_flux_options(kwargs, context.flux_multiplier)
         return self.kind, kwargs
 
 
@@ -2017,6 +2019,68 @@ _LEGACY_SKY_MODEL_SECTIONS = frozenset(
 )
 
 
+#: Source options that are themselves a nested loader's options. Their
+#: ``flux_limit`` / ``flux_min`` / ``flux_max`` are in ``sky_model.flux_unit``
+#: exactly as the same names are at the top level of a source.
+NESTED_LOADER_OPTION_FIELDS: Final = ("diffuse_kwargs", "bright_catalog_kwargs")
+SCALED_FLUX_OPTIONS: Final = ("flux_limit", "flux_min", "flux_max")
+
+
+def scale_nested_flux_options(kwargs: dict[str, Any], multiplier: float) -> None:
+    """Scale the flux options of every nested loader-option mapping to Jy.
+
+    ``kwargs`` is a loader request built from one source; each mapping under a
+    name in :data:`NESTED_LOADER_OPTION_FIELDS` is replaced by a copy whose
+    :data:`SCALED_FLUX_OPTIONS` values are multiplied by ``multiplier`` (the
+    ``flux_unit`` factor). Names that state their unit (``..._jy``) are not
+    touched.
+    """
+    for field_name in NESTED_LOADER_OPTION_FIELDS:
+        nested = kwargs.get(field_name)
+        if not isinstance(nested, Mapping):
+            continue
+        copied = dict(cast(Mapping[str, Any], nested))
+        for name in SCALED_FLUX_OPTIONS:
+            value = copied.get(name)
+            if value is not None:
+                copied[name] = value * multiplier
+        kwargs[field_name] = copied
+
+
+#: The two readings of a stochastic source without a ``seed``.
+UnseededRandomSourcesPolicy = Literal["refuse", "draw_and_record"]
+
+
+def unseeded_random_source(kind: str, options: Mapping[str, Any]) -> bool:
+    """Whether a source with these resolved options draws random numbers
+    without a seed.
+
+    ``options`` is the source's option mapping as resolved (``test_sources``
+    and ``realistic_foreground`` carry ``seed`` in it too). The stochastic
+    sources are ``test_sources`` with ``distribution: random``,
+    ``poisson_confusion``, ``extragalactic_point_sources`` and
+    ``realistic_foreground`` with a confusion band.
+    """
+    from radiosim.core.sky.registry import loader_registry
+
+    if options.get("seed") is not None:
+        return False
+    canonical = loader_registry.resolve_name(kind)
+    if canonical == "test_sources":
+        return options.get("distribution") == "random"
+    if canonical in ("poisson_confusion", "extragalactic_point_sources"):
+        return True
+    if canonical == "realistic_foreground":
+        return options.get("confusion_flux_range_jy") is not None
+    return False
+
+
+def _source_option_view(source: SkySourceConfig) -> Mapping[str, Any]:
+    if isinstance(source, CustomRegisteredSourceConfig):
+        return source.options
+    return source.model_dump(mode="python")
+
+
 class SkyModelConfig(StrictFrozenModel):
     """Strict immutable sky-model input."""
 
@@ -2031,6 +2095,45 @@ class SkyModelConfig(StrictFrozenModel):
     #: this far apart. 1 Hz unless set; ``0`` asks for exact equality. Recorded
     #: in the run's resolved configuration.
     frequency_match_tolerance_hz: NonNegativeFiniteFloat = 1.0
+    #: What a stochastic source without a ``seed`` means: ``refuse`` (the
+    #: document is refused; every draw is seeded) or ``draw_and_record`` (a
+    #: seed is drawn from OS entropy at setup and written into the result's
+    #: resolved configuration). Required when such a source exists; left out
+    #: of every dump when absent.
+    unseeded_random_sources: UnseededRandomSourcesPolicy | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_unseeded_policy(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> Any:
+        """Leave an absent ``unseeded_random_sources`` out of every dump."""
+        data: Any = handler(self)
+        if self.unseeded_random_sources is None and isinstance(data, dict):
+            cast(dict[str, Any], data).pop("unseeded_random_sources", None)
+        return cast(Any, data)
+
+    @model_validator(mode="after")
+    def require_a_seed_or_a_draw_policy(self) -> SkyModelConfig:
+        """Refuse an unseeded stochastic source unless the document asks for
+        a recorded draw."""
+        unseeded = [
+            f"sources[{index}] ({source.kind})"
+            for index, source in enumerate(self.sources)
+            if unseeded_random_source(source.kind, _source_option_view(source))
+        ]
+        if unseeded and self.unseeded_random_sources != "draw_and_record":
+            stated = (
+                "sky_model.unseeded_random_sources is 'refuse'"
+                if self.unseeded_random_sources == "refuse"
+                else "sky_model.unseeded_random_sources is not set"
+            )
+            raise ValueError(
+                f"{', '.join(unseeded)} draw random numbers without a seed, and "
+                f"{stated}. Give each a seed, or set "
+                "sky_model.unseeded_random_sources: draw_and_record to draw one "
+                "at setup and record it in the result's resolved configuration."
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod
