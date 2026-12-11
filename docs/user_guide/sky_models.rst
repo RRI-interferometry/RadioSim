@@ -1631,9 +1631,15 @@ Rayleigh-Jeans regridding keeps the existing direct temperature operation,
 including signed and zero pixels. Regridding preserves the coordinate frame,
 frequency grid, RING/NEST ordering and storage precision, and keeps the
 existing restrictions on changing payloads with attached native evidence.
-The Stokes-I correction does not change Q/U/V's component-wise spatial
-resampling. Spin-aware transport between pixel directions remains a separate
-design decision.
+Stokes V is resampled like a Rayleigh-Jeans Stokes-I map. Q and U are a
+spin-2 field and are resampled together: each value is parallel-transported
+along the great circle into the North/East basis of the pixel it is averaged
+into (downgrade) or copied to (upgrade), then averaged or copied as
+``healpy.ud_grade`` does for a scalar. Resampling Q and U as two scalars
+ignores that the basis turns across a pixel; on a smooth field (l up to 24)
+downgraded from NSIDE 64 to 32 that left an error of 7.7e-2 of the peak
+polarized intensity within 15 degrees of the poles, against 1.7e-3 with the
+transport, measured against healpy's spin-2 harmonic synthesis.
 
 Alias forms resolve through the loader registry. For example,
 ``kind: gsm2008`` becomes ``diffuse_sky`` with ``model: gsm2008``,
@@ -1763,11 +1769,21 @@ are ``rayleigh-jeans`` the kelvins are added directly, which is exact. A
 under either target, and a ``planck`` target rejects a negative summed
 intensity (for example a mean-subtracted RJ map); both raise ``ValueError``
 rather than clip. Stokes Q/U/V maps are K_RJ by convention under either label
-and are added with the linear Rayleigh-Jeans factor. A declared
-``monopole_k`` is dropped from the combined provenance when the inputs'
-labels differ from the target (a sum of kelvins in different labels is not a
-temperature in either); the measured monopole of a full-sky result stands in.
-A single input is returned unchanged with its own label.
+and are added with the linear Rayleigh-Jeans factor. Combined into a
+``healpix_map``, a hybrid input contributes both its map and its point
+sources, binned with the same nearest-pixel rule as
+``materialize_healpix_model``. Declared ``monopole_k`` values (each the mean
+of the input's first channel, in its own label) are merged the same way:
+each is converted to intensity at the first channel of the combined grid, the
+intensities are added, and the sum is read back in the target label. Planck
+temperatures do not add (Planck 50 mK + 30 mK is 0.0766 K at 150 MHz, not
+0.08 K). When a value cannot be merged, the measured monopole of a full-sky
+result stands in. A single input is returned unchanged with its own label.
+
+Two inputs that each declare ``monopole_convention: absolute_with_cmb`` are
+refused under every policy and with ``assume_disjoint``: each carries the
+CMB, and their sum would count it twice. Keep the CMB in one input only, for
+example by loading the others with ``include_cmb=False``.
 
 Mixing point catalogs with diffuse HEALPix models is blocked by default
 because it can double-count bright sources. If disjointness was verified
