@@ -11,9 +11,14 @@ rather than redefining antenna identity.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from radiosim.io.instrument_config import (
     AntennaNameReference,
@@ -102,6 +107,18 @@ class FeedPairConfig(StrictFrozenModel):
     second: FeedEllipseConfig
 
 
+def _omit_absent_feeds(model: StrictFrozenModel, data: object) -> object:
+    """Leave an absent ``feeds`` key out of every dump.
+
+    The document dump is part of the configuration provenance, so a document
+    without a general pair must dump exactly as it did before the field
+    existed; ``feeds: null`` would change its ``provenance_sha256``.
+    """
+    if isinstance(data, dict) and getattr(model, "feeds", None) is None:
+        data.pop("feeds", None)  # pyright: ignore[reportUnknownMemberType]
+    return data
+
+
 def _reject_pair_with_ideal_fields(model: StrictFrozenModel, where: str) -> None:
     """A ``feeds`` block replaces ``basis`` and ``feed_rotation_deg``."""
     clashing = [
@@ -162,6 +179,10 @@ class ReceptorDefinitionConfig(StrictFrozenModel):
         _reject_pair_with_ideal_fields(self, "receptors.default")
         return self
 
+    @model_serializer(mode="wrap")
+    def omit_absent_feeds(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return _omit_absent_feeds(self, handler(self))
+
 
 class ReceptorOverrideConfig(StrictFrozenModel):
     """One partial per-antenna receptor override.
@@ -192,6 +213,10 @@ class ReceptorOverrideConfig(StrictFrozenModel):
     def reject_mixed_forms(self) -> Self:
         _reject_pair_with_ideal_fields(self, "a receptors.overrides[] entry")
         return self
+
+    @model_serializer(mode="wrap")
+    def omit_absent_feeds(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return _omit_absent_feeds(self, handler(self))
 
 
 class ReceptorsConfig(StrictFrozenModel):
