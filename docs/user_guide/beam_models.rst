@@ -159,22 +159,68 @@ The other active analytic variants are:
        kind: numerical_illumination
        illumination:
          kind: open_waveguide
+         form: te10_ground_plane_bor1_v1   # required
          pattern: feed
          focal_ratio: 0.4
-         b_over_lambda: 0.7
+         b_over_lambda: 0.7                # broad wall (H-plane)
+         narrow_wall_over_lambda: 0.35     # this form only
        reflector:
          kind: cassegrain
          magnification: 2.0
          secondary_diameter_m: 1.4   # required
 
 Both illumination models accept ``corrugated_horn`` (``focal_ratio``, ``q``),
-``open_waveguide`` (``focal_ratio``, ``b_over_lambda``), and
-``dipole_ground_plane`` (``focal_ratio``, ``height_wavelengths``). Each formula
+``open_waveguide`` (``form``, ``focal_ratio``, ``b_over_lambda``, and
+``narrow_wall_over_lambda`` under one form), and ``dipole_ground_plane``
+(``form``, ``focal_ratio``, ``height_wavelengths``). Each formula
 :math:`P(\psi)` is a function of the angle :math:`\psi` from the axis as seen
 from the focus, and every one is normalized to its on-axis value,
-:math:`P(0) = 1`. For the dipole that means
-:math:`P(\psi) = \cos\psi\,\sin(2\pi h\cos\psi)/\sin(2\pi h)`: the ground-plane
-factor is measured against its boresight value, as WODEN does. A point at
+:math:`P(0) = 1`; the dipole's ground-plane factor
+:math:`\sin(2\pi h\cos\psi)/\sin(2\pi h)` is measured against its boresight
+value, as WODEN does.
+
+**The waveguide and dipole forms: ``form``.** These two have an E-plane and an
+H-plane pattern, and a circular beam needs one circularly symmetric number at
+each :math:`\psi`. ``form`` is required, with no default, and enters the
+scientific fingerprint:
+
+- ``open_waveguide``, ``form: te10_ground_plane_bor1_v1`` — the TE10 aperture on
+  a ground plane (Balanis, *Antenna Theory*, 4th ed., section 12.5.2):
+  E-plane :math:`\sin Y / Y`, :math:`Y = \pi (b_n/\lambda)\sin\psi` with
+  ``narrow_wall_over_lambda`` :math:`= b_n/\lambda`; H-plane
+  :math:`\cos\psi\,\cos X / (1 - (2X/\pi)^2)`, :math:`X = \pi (a/\lambda)\sin\psi`
+  with ``b_over_lambda`` :math:`= a/\lambda` (the broad wall). The two planes
+  are reduced to the BOR1 co-polar pattern
+  :math:`P = (P_E + P_H)/2`, signed: for a radiator with a single azimuthal
+  variation the Ludwig-3 co-polar field is
+  :math:`G_{co45}(\psi) - G_{xp45}(\psi)\cos 2\phi` with
+  :math:`G_{co45} = (G_E + G_H)/2` (P.-S. Kildal and Z. Sipus, IEEE Antennas
+  Propag. Mag. 37(6), 114, 1995; Kildal's 2009 IVS tutorial calls these "the
+  BOR1 relations"), so :math:`(P_E + P_H)/2` is its azimuthal average, and the
+  :math:`\cos 2\phi` part has no circularly symmetric share.
+- ``open_waveguide``, ``form: geometric_mean_te10_v1`` — the form RadioSim used
+  before: E-plane :math:`\cos\psi`, H-plane
+  :math:`\cos X/(1-(2X/\pi)^2)` without the :math:`\cos\psi` factor, combined
+  as :math:`\sqrt{|P_E|\,|P_H|}`. It has no published source and the absolute
+  values fold negative lobes up; it refuses ``narrow_wall_over_lambda``. At
+  :math:`b/\lambda = 0.7`, 1.4 GHz on a 14 m dish, it differed from a 2-D BOR1
+  co-polar aperture model by 7.6e-2 in the 2026-11 audit (comparison W2-12).
+- ``dipole_ground_plane``, ``form: short_dipole_bor1_v1`` — a short dipole's
+  E-plane factor :math:`\cos\psi` and H-plane factor 1 (Balanis, section 4.7,
+  horizontal dipole above a ground plane), each times the ground-plane factor,
+  reduced to :math:`(P_E + P_H)/2 = \tfrac{1}{2}(1+\cos\psi)\,
+  \sin(2\pi h\cos\psi)/\sin(2\pi h)`.
+- ``dipole_ground_plane``, ``form: e_plane_element_v1`` — the earlier form,
+  :math:`\cos\psi\,\sin(2\pi h\cos\psi)/\sin(2\pi h)`: the E-plane factor
+  applied in every plane.
+
+The waveguide H-plane factor has a removable singularity at :math:`X = \pi/2`
+(value :math:`\pi/4`); it is evaluated as
+:math:`(\pi/2)\,\mathrm{sinc}\bigl((1-2x)/2\bigr)/(1+2x)`, the same function with
+no singular point, so it is accurate to a few ulp next to it (the earlier patch
+erred by 2.1e-5 relative at :math:`x = 1/2 + 2\times10^{-12}`).
+
+A point at
 fractional radius :math:`r` of a dish of effective focal ratio :math:`M f/D`
 sees the focus at :math:`\psi = 2\arctan\bigl(r/(4 M f/D)\bigr)`, with
 :math:`M = 1` for prime focus.
@@ -211,8 +257,22 @@ centre cannot be represented by those profiles and is rejected with a message
 naming ``numerical_illumination``; this happens for a dipole between a quarter
 and half a wavelength high when the rim comes out brighter. ``numerical_illumination``
 is the model faithful to the formula: it integrates :math:`A(\psi(r))` itself
-with a fixed 256-point radial trapezoidal rule (not a user-authored tuning
-field) and accepts any rim brightness.
+and accepts any rim brightness. The Hankel transform
+:math:`\int A(r) J_0(\pi u r)\, r\,dr`, :math:`u = D\sin\theta/\lambda`, is a
+composite 24-node Gauss-Legendre rule: directions are grouped by
+:math:`\lceil\log_2 u\rceil`, each group starts with about one panel per unit of
+:math:`u` and doubles the panel count until two successive levels agree to
+:math:`256\,\epsilon` of the boresight-normalized response (5.7e-14 in double
+precision, 3.1e-5 in single), and an unconverged group raises
+``BeamSamplingDerivationError``. Against adaptive ``scipy.integrate.quad`` on
+144 cases (three formulas, both patterns, prime focus and Cassegrain,
+:math:`D/\lambda` 7 to 1000, main lobe to :math:`u = 0.9\,D/\lambda`) the
+largest error was 2.2e-16; the fixed 256-point trapezoid it replaced erred by
+up to 5.7e-5 and had the wrong sign far out at :math:`D/\lambda \ge 233`. The
+cost grows with :math:`u`: inside three half-power widths it is unchanged
+(about 2 ms per 1000 directions), and over the whole sky it is about 0.6 s per
+1000 directions at :math:`D/\lambda = 1000` against 4 ms before (measured on
+this project's M1 Max under heavy load).
 
 **The analytical model reports its gap.** Every ``analytical_illumination``
 handler carries an ``illumination_gap`` record (in ``LoadedBeamState``, so in
@@ -630,8 +690,8 @@ the realized-edge pedestal :math:`C + (1-C)(1-\rho^2)^n` of
 ``radiosim.circular_stage1_pupil_profiles.v2``), so the unmasked, unaberrated
 transform is exactly the scalar beam. The Gaussian and cosine profiles are not
 members of this frozen profile set, and the numerical illumination response is
-a fixed 256-node trapezoidal Hankel rule rather than the continuum transform of
-a retained pupil. Those, along with the rectangular and elliptical families and
+a converged numerical Hankel transform of the illumination formula, not a
+retained pupil profile. Those, along with the rectangular and elliptical families and
 every BeamFITS source, are rejected with a typed ``UnsupportedConfigError``. A
 FITS file already contains its own aperture physics; applying this block on top
 would double count it.
@@ -1001,7 +1061,18 @@ directions by
 
    \sin\delta = \frac{\lambda \sin\theta_0}{4\pi F}
 
-(N. A. Adatia and A. W. Rudge, Electron. Lett. 11, 513, 1975): ``R`` toward
+(Duan and Rahmat-Samii, IEEE Trans. Antennas Propag. 39, 612, 1991, as
+printed in J. M. Uson and W. D. Cotton, arXiv:0807.0026, Eq. 1; the same
+formula as :math:`\sin\theta_s = \sin\theta_0/(2Fk)` in T. Cwik and V.
+Jamnejad, TDA Progress Report 42-128, 1997). The convention literal is named
+after N. A. Adatia and A. W. Rudge, "Beam squint in circularly polarised
+offset-reflector antennas", Electron. Lett. 11(21), 513, 1975
+(doi:10.1049/el:19750396), whose abstract announces a simple squint formula
+for this case; their text could not be read for this release, so the formula is
+cited from the two sources above. With the (E)VLA equivalent paraboloid
+(:math:`F_{eq} = 59.1` m, :math:`\theta_0 = 58.8^\circ`) it gives 50.87 arcsec
+per hand at 1.4 GHz, Uson and Cotton's 237.56 arcsec per metre of wavelength.
+``R`` toward
 position angle ``phi_off + 90 deg`` and ``L`` toward ``phi_off - 90 deg``,
 with RadioSim's receive phase ``exp(+i k x.s)`` and rows
 ``R = (N + iE)/sqrt 2``, ``L = (N - iE)/sqrt 2``. ``E`` is the squint
@@ -1026,11 +1097,19 @@ The plane of symmetry is fixed to the dish, so no Nasmyth term enters.
 is ``jones.D``), and ``tau`` linear in ``y``. The load computes the exact
 geometric-optics ``tau`` over the antenna's aperture and refuses a geometry
 whose relative departure ``max|tau - kappa y| / max|kappa y|`` exceeds 0.1
-(``OffsetReflectorError``). Against a physical-optics integration of the
+(``OffsetReflectorError``). The bound limits the departure of ``tau`` from
+its linear part, not where the feed points, and the accuracy below holds for a
+feed aimed at the rim bisector. Against a physical-optics integration of the
 exact geometric-optics aperture field (19 geometries, F/D 0.25 to 1.0,
-clearance 0 to 0.3 D, 12 dB Gaussian feed taper), the 10 geometries the bound
-accepts kept the squint angle within 1.71 % and the peak cross-polar level
-within 0.12 dB;
+clearance 0 to 0.3 D, 12 dB Gaussian feed taper, every feed aimed at the rim
+bisector), the 10 geometries the bound accepts kept the squint angle within
+1.71 % and the peak cross-polar level within 0.12 dB. For feeds the bound
+accepts but that are not aimed at the bisector the squint error is larger: on
+six such geometries at D = 40 lambda (F/D 0.5 to 1.0, tilts 20 to 45 degrees)
+the physical-optics squint differed from the formula by -3.07 % to +2.54 %,
+against -0.25 % to -1.68 % for four bisector-aimed ones with the same code,
+and the row-29 verification measured -4.0 % to -4.5 % for three others with an
+independent integration;
 at F/D 1 with a clearance of 0.1 D the peak cross-polar level is -28.25 dB
 (PO) against -28.23 dB (closed form), and at F/D 0.6 with no clearance
 -22.38 dB against -22.31 dB. The co-polar pattern is the authored symmetric

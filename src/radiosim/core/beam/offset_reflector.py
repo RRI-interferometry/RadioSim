@@ -11,7 +11,11 @@ phase and its beam is the co-polar pattern displaced by ``delta`` with::
 
     sin(delta) = lambda sin(theta_0) / (4 pi F)
 
-(N. A. Adatia and A. W. Rudge, Electron. Lett. 11, 513, 1975).  The two hands
+(Duan and Rahmat-Samii, IEEE Trans. Antennas Propag. 39, 612, 1991, as printed
+in Uson and Cotton, arXiv:0807.0026, Eq. 1; also Cwik and Jamnejad, TDA Progress
+Report 42-128, 1997).  The convention literal names N. A. Adatia and A. W.
+Rudge, Electron. Lett. 11(21), 513, 1975, whose abstract announces a squint
+formula for this case; their text was not read.  The two hands
 move in opposite directions perpendicular to the plane of symmetry: with the
 offset direction at body-frame position angle ``phi_off``, ``R`` peaks toward
 ``phi_off + 90 deg`` and ``L`` toward ``phi_off - 90 deg`` under this
@@ -32,9 +36,12 @@ computes the exact geometric-optics ``tau`` over the projected aperture and
 refuses a geometry whose relative non-linearity
 ``max |tau - kappa y| / max |kappa y|`` exceeds :data:`NONLINEARITY_BOUND`.
 On the 10 of 19 measured geometries the bound accepts (F/D 0.25 to 1.0,
-clearance 0 to 0.3 D, 12 dB Gaussian feed taper), the closed form's squint
-angle was within 1.71 % and its peak cross-polar level within 0.12 dB of a
-physical-optics integration of the exact geometric-optics aperture field.
+clearance 0 to 0.3 D, 12 dB Gaussian feed taper, feed aimed at the rim
+bisector), the closed form's squint angle was within 1.71 % and its peak
+cross-polar level within 0.12 dB of a physical-optics integration of the exact
+geometric-optics aperture field.  The bound does not look at where the feed
+points: on six accepted geometries not aimed at the bisector (D = 40 lambda)
+the squint differed by -3.07 % to +2.54 % (row 62 measurement).
 """
 
 from __future__ import annotations

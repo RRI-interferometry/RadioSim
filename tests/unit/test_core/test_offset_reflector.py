@@ -449,18 +449,75 @@ def _po_jones(
     return np.einsum("rp,npq->nrq", basis, g) / norm
 
 
+class _PhysicalOpticsCopolar:
+    """A scalar evaluator whose pattern is the PO co-polar pattern of the dish.
+
+    Fixed zenith-pointing body frame: ``s_N = cos(alt) cos(az)``,
+    ``s_E = cos(alt) sin(az)``.  It stands in for the scalar analytic
+    evaluator the shipped :class:`OffsetReflectorEvaluator` wraps, so the
+    shipped displacement, squint angle and circular composition are what is
+    compared with the depolarizing physical-optics integration.
+    """
+
+    def __init__(
+        self,
+        focal: float,
+        diameter: float,
+        centre: float,
+        wavelength: float,
+        phi: float,
+    ) -> None:
+        self._args = (focal, diameter, centre, wavelength, phi)
+
+    def voltage_feature_scale_rad(self, frequency_hz: float) -> float:
+        return 1.0
+
+    def evaluate_numpy(self, altitude, azimuth, frequency_hz, time_mjd):
+        s_ne = np.stack(
+            (np.cos(altitude) * np.cos(azimuth), np.cos(altitude) * np.sin(azimuth)),
+            axis=-1,
+        )
+        copolar = _po_jones(*self._args, s_ne, depolarize=False)[:, 0, 0]
+        out = np.zeros((altitude.size, 2, 2), dtype=np.complex128)
+        out[:, 0, 0] = copolar
+        out[:, 1, 1] = copolar
+        return out
+
+
 def test_physical_optics_confirms_the_squint_direction_magnitude_and_cross_level() -> (
     None
 ):
-    """F/D 1, clearance 0.1 D, D/lambda 20: measured 8e-5 of peak in the
-    row-29 note; asserted here with margin."""
+    """F/D 1, clearance 0.1 D, D/lambda 20, feed at the rim bisector.
+
+    The shipped evaluator (its squint sine, great-circle displacement and
+    circular composition) wraps the PO co-polar pattern and is compared with
+    the depolarizing PO integration of the same dish.
+    """
+    from radiosim.core.beam.models import ResolvedOffsetReflector
+    from radiosim.core.beam.offset_reflector import (
+        OffsetReflectorEvaluator,
+        squint_sine,
+    )
+
     focal, diameter, centre = 1.0, 1.0, 0.6
     wavelength = diameter / 20.0
     phi = math.radians(30.0)
     upper = 2.0 * math.atan((centre + 0.5) / 2.0)
     lower = 2.0 * math.atan((centre - 0.5) / 2.0)
     tilt = 0.5 * (upper + lower)
-    sin_delta = wavelength * math.sin(tilt) / (4 * math.pi * focal)
+    frequency = 299_792_458.0 / wavelength
+    offset = ResolvedOffsetReflector(
+        "adatia_rudge_squint_equivalent_v1",
+        "single_offset",
+        focal,
+        math.degrees(tilt),
+        centre,
+        30.0,
+    )
+    sin_delta = squint_sine(offset, frequency)
+    assert sin_delta == pytest.approx(
+        wavelength * math.sin(tilt) / (4 * math.pi * focal), rel=1e-14
+    )
     u_r = np.array([math.cos(phi + np.pi / 2), math.sin(phi + np.pi / 2)])
     t = np.linspace(-2.0, 2.0, 201) * wavelength / diameter
     s = t[:, None] * u_r
@@ -472,22 +529,40 @@ def test_physical_optics_confirms_the_squint_direction_magnitude_and_cross_level
     peak = t[i] + (t[1] - t[0]) * 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2)
     assert peak > 0.0
     assert abs(peak / sin_delta - 1.0) < 5e-3
-    # The closed form built from the same aperture's co-polar pattern.
-    p_r = _po_jones(
-        focal, diameter, centre, wavelength, phi, s - sin_delta * u_r, depolarize=False
-    )
-    p_l = _po_jones(
-        focal, diameter, centre, wavelength, phi, s + sin_delta * u_r, depolarize=False
-    )
-    diag = np.zeros_like(exact)
-    diag[:, 0, 0] = p_r[:, 0, 0]
-    diag[:, 1, 1] = p_l[:, 0, 0]
-    closed = _C_CIRC.conj().T @ diag @ _C_CIRC
-    assert np.max(np.abs(exact - closed)) < 5e-4
+    # The shipped composition around the same aperture's co-polar pattern.
+    altitude = np.arccos(np.hypot(s[:, 0], s[:, 1]))
+    azimuth = np.arctan2(s[:, 1], s[:, 0])
+    shipped = OffsetReflectorEvaluator(
+        _PhysicalOpticsCopolar(focal, diameter, centre, wavelength, phi), offset
+    ).evaluate_numpy(altitude, azimuth, frequency, 60_000.0)
+    assert np.max(np.abs(exact - shipped)) < 5e-4
     cross_exact = np.max(np.abs(exact[:, 0, 1]))
-    cross_closed = np.max(np.abs(closed[:, 0, 1]))
-    assert abs(20 * math.log10(cross_closed / cross_exact)) < 0.05
+    cross_shipped = np.max(np.abs(shipped[:, 0, 1]))
+    assert abs(20 * math.log10(cross_shipped / cross_exact)) < 0.05
     assert -30.0 < 20 * math.log10(cross_exact) < -26.0  # -28.25 dB measured
+
+
+def test_dual_offset_equivalent_paraboloid_reproduces_the_evla_squint() -> None:
+    """Uson and Cotton (2008, arXiv:0807.0026) Eq. 1 with the (E)VLA equivalent
+    paraboloid of Napier (1994): F_eq = 59.1 m, |theta_beta - alpha| =
+    59.8 - 1 = 58.8 deg, which they print as 237.56 arcsec per metre of
+    wavelength; at 1.4 GHz each hand is displaced 50.87 arcsec."""
+    from radiosim.core.beam.models import ResolvedOffsetReflector
+    from radiosim.core.beam.offset_reflector import squint_sine
+
+    offset = ResolvedOffsetReflector(
+        "adatia_rudge_squint_equivalent_v1",
+        "dual_offset_equivalent_paraboloid",
+        59.1,
+        58.8,
+        0.0,
+        0.0,
+    )
+    frequency = 1.4e9
+    delta_arcsec = math.degrees(math.asin(squint_sine(offset, frequency))) * 3600.0
+    wavelength = 299_792_458.0 / frequency
+    assert delta_arcsec == pytest.approx(237.56 * wavelength, abs=0.01)
+    assert round(delta_arcsec, 2) == 50.87
 
 
 # --- solver level: backend parity and the effect on visibilities -------------------

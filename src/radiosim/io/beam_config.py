@@ -270,7 +270,9 @@ ReflectorConfig = Annotated[
 
 #: The one closed form the offset-reflector block selects: the
 #: squint-equivalent cross-polarization of an offset paraboloid with a balanced
-#: feed, ``sin(delta) = lambda sin(theta_0) / (4 pi F)`` (Adatia & Rudge 1975).
+#: feed, ``sin(delta) = lambda sin(theta_0) / (4 pi F)`` (Duan and Rahmat-Samii
+#: 1991, as printed in Uson and Cotton 2008 Eq. 1; the literal names Adatia and
+#: Rudge 1975, whose text was not read).
 OffsetReflectorConvention = Literal["adatia_rudge_squint_equivalent_v1"]
 
 
