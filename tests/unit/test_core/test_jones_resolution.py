@@ -1305,12 +1305,30 @@ def test_a_mount_rejection_stops_setup_before_the_first_side_effect(
 NONTRIVIAL_TROPOSPHERE: dict[str, Any] = {
     "zenith_delay": {
         "kind": "saastamoinen",
-        "surface_pressure_hpa": 1013.25,
+        "wet_model": "explicit",
         "zenith_wet_delay_m": 0.1,
     },
+    "surface_meteorology": {
+        "pressure_hpa": 1013.25,
+        "temperature_k": 288.15,
+        "relative_humidity_percent": 0.0,
+        "saturation_vapour_pressure": "itu_r_p453_water",
+        "temperature_lapse_rate_k_per_km": 6.5,
+    },
+    "geoid_undulation_m": 0.0,
     "mapping_function": "niell",
     "minimum_elevation_deg": 1.0,
 }
+
+
+def _per_channel_opacity(value: float) -> dict[str, Any]:
+    """One opacity at each of the fixture's three channels."""
+    return {
+        "model": "per_channel",
+        "zenith_opacity": [value] * 3,
+        "mapping_component": "hydrostatic",
+    }
+
 
 NONTRIVIAL_IONOSPHERE: dict[str, Any] = {
     "tec": {"kind": "constant", "vertical_tec_tecu": 12.0},
@@ -1390,12 +1408,18 @@ def test_all_eight_configurable_terms_resolve_in_canonical_order(tmp_path) -> No
 def test_the_saastamoinen_delay_is_resolved_per_antenna_from_the_instrument(
     tmp_path,
 ) -> None:
-    """The pressure is configured; the latitude and heights are not.
+    """The pressure is configured at the site; the latitude and heights are not.
 
     The resolved zenith delay is checked against the closed form evaluated at the
     fixture site, written out here, so a term that quietly used sea level or the
-    wrong latitude would be caught by a number rather than by a shape.
+    wrong latitude would be caught by a number rather than by a shape.  Each
+    antenna's height is its own WGS84 ellipsoidal height, computed here with
+    pyuvdata's ENU-to-ECEF and ECEF-to-geodetic conversions (an independent
+    library), and its pressure is the barometric formula from the site height
+    to that height, written out.
     """
+    from pyuvdata import utils as uvutils
+
     simulator = simulator_for(tmp_path, {"T": NONTRIVIAL_TROPOSPHERE})
     instrument = simulator._instrument_state.instrument
     resolved = resolve_jones_terms(
@@ -1411,11 +1435,25 @@ def test_the_saastamoinen_delay_is_resolved_per_antenna_from_the_instrument(
     term = resolved.term("T")
     assert term is not None
     latitude_deg = instrument.location.latitude_deg
+    site = instrument.location
     for row, antenna in enumerate(instrument.antennas):
-        height_m = instrument.location.height_m + antenna.position_enu_m[2]
+        geocentric = uvutils.ECEF_from_ENU(
+            np.array([antenna.position_enu_m]),
+            latitude=math.radians(site.latitude_deg),
+            longitude=math.radians(site.longitude_deg),
+            altitude=site.height_m,
+        )
+        height_m = float(uvutils.LatLonAlt_from_XYZ(geocentric[0])[2])
+        temperature = 288.15 - 6.5e-3 * (height_m - site.height_m)
+        pressure = 1013.25 * (temperature / 288.15) ** (
+            9.80665 * 0.0289644 / (8.31432 * 6.5e-3)
+        )
+        assert float(term.orthometric_heights_m[row]) == pytest.approx(
+            height_m, abs=1e-6
+        )
         expected = (
             0.0022768
-            * 1013.25
+            * pressure
             / (
                 1.0
                 - 0.00266 * math.cos(2.0 * math.radians(latitude_deg))
@@ -1435,6 +1473,7 @@ def test_an_explicit_zenith_delay_is_used_as_written(tmp_path) -> None:
         {
             "T": {
                 "mapping_function": "niell",
+                "geoid_undulation_m": 0.0,
                 "zenith_delay": {
                     "kind": "explicit",
                     "zenith_hydrostatic_delay_m": 2.15,
@@ -1450,7 +1489,7 @@ def test_an_explicit_zenith_delay_is_used_as_written(tmp_path) -> None:
     assert list(term.zenith_hydrostatic_delay_m) == [2.15, 2.15]
     assert list(term.zenith_wet_delay_m) == [0.35, 0.35]
     assert term.mapping_function == "niell"
-    assert term.zenith_opacity is None
+    assert term.opacity is None
 
 
 def test_a_per_antenna_rotation_measure_beats_the_array_wide_default(
@@ -1573,7 +1612,11 @@ def test_a_negative_zenith_opacity_gets_the_r10_message(tmp_path) -> None:
             {
                 "T": {
                     **NONTRIVIAL_TROPOSPHERE,
-                    "opacity": {"zenith_opacity": -0.02},
+                    "opacity": {
+                        "model": "per_channel",
+                        "zenith_opacity": [0.01, -0.02, 0.01],
+                        "mapping_component": "hydrostatic",
+                    },
                 }
             },
         )
@@ -1593,7 +1636,7 @@ def test_a_zero_opacity_is_accepted_and_a_zero_screen_is_not(tmp_path) -> None:
     """
     resolved = resolve_for(
         tmp_path,
-        {"T": {**NONTRIVIAL_TROPOSPHERE, "opacity": {"zenith_opacity": 0.0}}},
+        {"T": {**NONTRIVIAL_TROPOSPHERE, "opacity": _per_channel_opacity(0.0)}},
     )
     term = resolved.term("T")
     assert term is not None
@@ -1604,10 +1647,10 @@ def test_a_zero_opacity_is_accepted_and_a_zero_screen_is_not(tmp_path) -> None:
             tmp_path,
             {
                 "T": {
-                    "mapping_function": "niell",
+                    "mapping_function": "simple",
                     "zenith_delay": {"kind": "explicit"},
                     "minimum_elevation_deg": 1.0,
-                    "opacity": {"zenith_opacity": 0.0},
+                    "opacity": _per_channel_opacity(0.0),
                 }
             },
         )
@@ -1681,10 +1724,10 @@ def test_the_range_rejections_precede_the_identity_check(tmp_path) -> None:
             tmp_path,
             {
                 "T": {
-                    "mapping_function": "niell",
+                    "mapping_function": "simple",
                     "zenith_delay": {"kind": "explicit"},
                     "minimum_elevation_deg": 1.0,
-                    "opacity": {"zenith_opacity": -1.0},
+                    "opacity": _per_channel_opacity(-1.0),
                 }
             },
         )
@@ -1722,10 +1765,10 @@ def test_every_7g_rejection_precedes_the_first_side_effect(tmp_path) -> None:
         },
         {
             "T": {
-                "mapping_function": "niell",
+                "mapping_function": "simple",
                 "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
                 "minimum_elevation_deg": 1.0,
-                "opacity": {"zenith_opacity": -0.5},
+                "opacity": _per_channel_opacity(-0.5),
             }
         },
     ):

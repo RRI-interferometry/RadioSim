@@ -4,20 +4,21 @@
 antenna-side factor -- excess path delay and opacity attenuation -- and both are
 scalars times the identity::
 
-    T_p(s, nu) = a_opacity(s) * exp( -2 pi i nu tau_trop(s) ) * I2
+    T_p(s, nu) = a_opacity(s, nu) * exp( -2 pi i nu tau_trop(s) ) * I2
 
-    tau_trop(s) = ( ZHD m_h(el) + ZWD m_w(el) ) / c
-    a_opacity(s) = exp( -tau_0 / (2 sin el) )
+    tau_trop(s)      = ( ZHD m_h(el) + ZWD m_w(el) ) / c
+    a_opacity(s, nu) = exp( -( tau_h(nu) m_h(el) + tau_w(nu) m_w(el) ) / 2 )
 
 so ``T`` commutes with every other term.  That is stated *and* tested rather
-than assumed.
+than assumed.  ``m_h`` and ``m_w`` are the configured mapping functions, the
+same ones for the delay and the opacity.
 
 The factor of two in the opacity exponent
 -----------------------------------------
 It is deliberate, and it is the single easiest sign-class error in this term.
-``T`` is a **voltage** Jones matrix while the opacity ``tau_0`` is defined on
-**power**, so the voltage attenuation is ``exp(-tau/2)`` per antenna and the
-visibility of a baseline of two identical antennas is scaled by ``exp(-tau)``.
+``T`` is a **voltage** Jones matrix while the opacities ``tau`` are defined on
+**power**, so the voltage attenuation is ``exp(-tau m / 2)`` per antenna and the
+visibility of a baseline of two identical antennas is scaled by ``exp(-tau m)``.
 Invariant I10 pins exactly that product.
 
 The delay is non-dispersive
@@ -30,19 +31,35 @@ through the elevation while an instrumental delay is one number per feed.  A
 three-way discrimination test asserts all of that in
 ``tests/unit/test_jones/test_troposphere.py``.
 
+Heights and surface weather
+---------------------------
+Every height here is the antenna's **own**: its ENU offset carried to the WGS84
+ellipsoid through the reference position's frame, not the site height plus the
+Up offset (the tangent plane leaves the ellipsoid by ``d^2 / (2 R)``, 7.8 m at
+10 km).  The resolved instrument carries ellipsoidal heights; the Saastamoinen
+and Niell formulae want heights above mean sea level, so ``jones.T`` takes the
+site's geoid undulation ``N`` and reads ``H = h - N``.  RadioSim ships no geoid
+model, and the field is required wherever a height above sea level is read.
+
+The surface weather (total pressure, temperature, relative humidity) is given
+at the reference position and carried to each antenna: the temperature by the
+configured lapse rate, the pressure by the barometric formula of the US
+Standard Atmosphere 1976 at that lapse rate, and the vapour pressure from the
+relative humidity, held fixed, at the antenna's temperature, by the configured
+saturation formula (ITU-R P.453-14 over water or ice, or Bolton 1980).
+
 Zenith delays
 -------------
 ``ZHD``, the zenith hydrostatic delay, is either configured directly or computed
-by the Saastamoinen formula::
+by the Saastamoinen formula in the Davis et al. (1985) form::
 
-    ZHD = 0.0022768 P_0 / (1 - 0.00266 cos(2 lat) - 0.00028 h_km)
+    ZHD = 0.0022768 P / (1 - 0.00266 cos(2 lat) - 0.00028 H_km)
 
-with the surface pressure ``P_0`` in hPa, the site's geodetic latitude, and the
-antenna's height above sea level in kilometres -- both of which the resolved
-instrument already carries.  ``ZWD``, the zenith wet delay, is configured
-directly and has **no** model: every credible wet model needs humidity and
-temperature profiles RadioSim does not have, and inventing one would be a
-configuration surface with nothing behind it.
+from each antenna's own total pressure ``P`` in hPa and height ``H`` above mean
+sea level.  The pressure lapse matters: 100 m of height is about 12 hPa and
+27 mm of dry delay, against the 0.065 mm the ``H_km`` term alone gives.
+``ZWD`` is configured directly or computed by Saastamoinen's wet formula,
+``ZWD = 0.002277 (1255 / T + 0.05) e``.
 
 Mapping functions
 -----------------
@@ -56,26 +73,41 @@ amplitude subtracted, so the mapping function peaks in the local winter (day
 horizon, which is why a direction below ``minimum_elevation_deg`` is **rejected**
 rather than allowed to produce an unbounded delay (R13).
 
-RadioSim models the zenith opacity as one configured number per run: a
-frequency-dependent ``tau_0(nu)`` would need an atmospheric absorption model,
-which is an atmospheric data ingestion that is out of scope.  The number is applied at
-every channel, and the docstring says so rather than the field pretending
-otherwise.
+Opacity
+-------
+The zenith opacity is resolved once per antenna and channel
+(:class:`ZenithOpacityTable`) by one of two models:
+
+* ``itu_r_p676_12_annex2`` -- ITU-R P.676: the Annex 1 line-by-line specific
+  attenuation and the P.676-12 Annex 2 equivalent heights, at each antenna's
+  own weather (:mod:`radiosim.core.jones.gaseous_absorption`).  Oxygen is
+  mapped by ``m_h`` and water vapour by ``m_w``.  Refused outside 1-350 GHz,
+  within 0.5 GHz of a line centre, above 10 km and below 5 degrees elevation,
+  the Recommendation's own limits.
+* ``per_channel`` -- one zenith opacity per channel, written out, mapped by the
+  component the user names.
+
+Emission -- the sky brightness the absorbing gas adds -- is not modelled: ``T``
+removes power and adds none.
 
 Delay and opacity are one term with two sub-blocks, not two classes: the model
-is a field, not a subclass.  Stochastic turbulent screens are out
-of scope.
+is a field, not a subclass.  Stochastic turbulent screens are out of scope.
 
 References
 ----------
 Saastamoinen (1972), in *The Use of Artificial Satellites for Geodesy*,
-Geophys. Monogr. Ser. 15, 247 -- the zenith hydrostatic delay.
+Geophys. Monogr. Ser. 15, 247 -- the zenith hydrostatic and wet delays; Davis et
+al. (1985), Radio Sci. 20, 1593 -- the hydrostatic constant 0.0022768.
 Niell (1996), J. Geophys. Res. 101, 3227, Tables 3 and 4 -- the mapping
 functions and their coefficients.  His printed eqs. (4) and (5) carry
 misprints, noted in the header of RTKLIB's ``tropmapf()`` (``rtkcmn.c``: "original
 JGR paper of [5] has bugs in eq.(4) and (5)"); the corrected forms used here are
 the ones Foelsche & Kirchengast (2002), GRL 29(10), 1473, eqs. 9-10 print, and
 Mangum & Wallace (2015), PASP 127, 74 (arXiv:1411.1617) discuss eq. (4).
+Recommendation ITU-R P.453-14 (08/2019), eq. (9) -- saturation vapour pressure.
+Bolton (1980), Mon. Wea. Rev. 108, 1046, eq. (10).
+U.S. Standard Atmosphere, 1976 (NOAA/NASA/USAF) -- the barometric formula.
+Recommendation ITU-R P.676-12 (08/2019) -- gaseous attenuation.
 Thompson, Moran & Swenson (2017), *Interferometry and Synthesis in Radio
 Astronomy*, 3rd ed., Sections 13.1-13.2.
 """
@@ -88,6 +120,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 import numpy as np
 import numpy.typing as npt
 
+from radiosim.core.jones import gaseous_absorption as absorption
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones_errors import (
     InvalidJonesConfigError,
@@ -98,16 +131,26 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from radiosim.core.jones.directions import DirectionBatch
 
 __all__ = [
+    "AntennaSurfaceMeteorology",
     "MAPPING_FUNCTIONS",
     "NIELL_HEIGHT_CORRECTION",
     "NIELL_LATITUDES_DEG",
     "NIELL_PHASE_DAY_OF_YEAR",
+    "SATURATION_VAPOUR_PRESSURE_FORMULAS",
     "SPEED_OF_LIGHT_M_PER_S",
     "TroposphereJones",
+    "ZenithOpacityTable",
+    "antenna_surface_meteorology",
     "day_of_year_from_mjd",
+    "itu_r_p676_zenith_opacity_table",
     "niell_mapping_function",
+    "pressure_at_height_hpa",
     "saastamoinen_zenith_hydrostatic_delay_m",
+    "saastamoinen_zenith_wet_delay_m",
+    "saturation_vapour_pressure_hpa",
     "simple_mapping_function",
+    "temperature_at_height_k",
+    "wgs84_ellipsoidal_height_m",
 ]
 
 #: The speed of light in vacuum, in metres per second.
@@ -433,7 +476,7 @@ def niell_mapping_function(
         The site's geodetic latitude.  Its sign selects the seasonal phase; its
         magnitude interpolates the tables.
     height_m : float
-        The site's height above sea level, in metres.  Used only by the
+        The site's height above mean sea level, in metres.  Used only by the
         hydrostatic component's published height correction, which is linear in
         the height.  It is applied to a negative height as well, as RTKLIB's
         ``nmf()`` and GNSSTk apply it; Orekit replaces a negative height by zero,
@@ -550,6 +593,431 @@ def saastamoinen_zenith_hydrostatic_delay_m(
     )
 
 
+#: Saastamoinen (1972): the wet zenith delay coefficient, in metres per hPa,
+#: in ``ZWD = 0.002277 (1255 / T + 0.05) e``.
+SAASTAMOINEN_WET_COEFFICIENT_M_PER_HPA: Final[float] = 0.002277
+
+
+def saastamoinen_zenith_wet_delay_m(
+    *, temperature_k: float, vapour_pressure_hpa: float
+) -> float:
+    """Return the Saastamoinen (1972) zenith wet delay, in metres.
+
+    ``ZWD = 0.002277 (1255 / T + 0.05) e`` with the surface temperature ``T``
+    in kelvin and the water-vapour partial pressure ``e`` in hPa: the wet part
+    of Saastamoinen's total zenith delay, without the gravity factor that
+    Davis et al. (1985) attach to the hydrostatic part only (the form RTKLIB's
+    ``tropmodel()`` evaluates).  About 0.100 m for ``T = 288.15 K`` and
+    ``e = 10 hPa``.
+    """
+    temperature = float(temperature_k)
+    vapour = float(vapour_pressure_hpa)
+    if not (temperature > 0.0 and vapour >= 0.0):
+        raise ValueError(
+            "saastamoinen_zenith_wet_delay_m needs T > 0 and e >= 0; got "
+            f"T={temperature!r}, e={vapour!r}"
+        )
+    return (
+        SAASTAMOINEN_WET_COEFFICIENT_M_PER_HPA * (1255.0 / temperature + 0.05) * vapour
+    )
+
+
+#: The saturation vapour pressure formulae the ``jones.T`` schema names, in
+#: the documented order.  No default: which one a run uses is stated.
+SATURATION_VAPOUR_PRESSURE_FORMULAS: Final[tuple[str, ...]] = (
+    "itu_r_p453_water",
+    "itu_r_p453_ice",
+    "bolton_1980",
+)
+
+#: Each formula's published validity range, in degrees Celsius, both ends
+#: included: P.453-14 eq. (9) "valid between -40 to +50" over water and
+#: "-80 to 0" over ice; Bolton (1980) eq. (10), stated to 0.1 % for
+#: ``-30 <= T <= 35`` degrees Celsius.
+SATURATION_VALIDITY_CELSIUS: Final[dict[str, tuple[float, float]]] = {
+    "itu_r_p453_water": (-40.0, 50.0),
+    "itu_r_p453_ice": (-80.0, 0.0),
+    "bolton_1980": (-30.0, 35.0),
+}
+
+#: P.453-14 eq. (9) coefficients ``(a, b, c, d)`` and the enhancement-factor
+#: constants ``(k0, k1, k2)`` of ``EF = 1 + 1e-4 (k0 + P (k1 + k2 t^2))``.
+_P453_COEFFICIENTS: Final[
+    dict[str, tuple[tuple[float, float, float, float], tuple[float, float, float]]]
+] = {
+    "itu_r_p453_water": ((6.1121, 18.678, 257.14, 234.5), (7.2, 0.0320, 5.9e-6)),
+    "itu_r_p453_ice": ((6.1115, 23.036, 279.82, 333.7), (2.2, 0.0383, 6.4e-6)),
+}
+
+
+def saturation_vapour_pressure_hpa(
+    *, temperature_k: float, total_pressure_hpa: float, formula: str
+) -> float:
+    """Return the saturation vapour pressure ``e_s`` in hPa.
+
+    ``itu_r_p453_water`` / ``itu_r_p453_ice``: Recommendation ITU-R P.453-14
+    eq. (9), ``e_s = EF a exp((b - t / d) t / (t + c))`` with the enhancement
+    factor ``EF``, which reads the total pressure.  ``bolton_1980``: Bolton
+    (1980), Mon. Wea. Rev. 108, 1046, eq. (10), ``e_s = 6.112 exp(17.67 t /
+    (t + 243.5))``, which does not.  ``t`` is in degrees Celsius.
+
+    Raises
+    ------
+    ValueError
+        An unknown formula, or a temperature outside the formula's published
+        range (the formula is not extrapolated).
+    """
+    if formula not in SATURATION_VAPOUR_PRESSURE_FORMULAS:
+        raise ValueError(
+            f"saturation vapour pressure formula must be one of "
+            f"{SATURATION_VAPOUR_PRESSURE_FORMULAS}, got {formula!r}"
+        )
+    celsius = float(temperature_k) - 273.15
+    low, high = SATURATION_VALIDITY_CELSIUS[formula]
+    if not (low <= celsius <= high):
+        raise ValueError(
+            f"the {formula} saturation vapour pressure is published for "
+            f"{low} to {high} degrees Celsius; got {celsius!r} degrees Celsius "
+            f"({float(temperature_k)!r} K)"
+        )
+    if formula == "bolton_1980":
+        return 6.112 * math.exp(17.67 * celsius / (celsius + 243.5))
+    (a, b, c, d), (k0, k1, k2) = _P453_COEFFICIENTS[formula]
+    enhancement = 1.0 + 1e-4 * (k0 + float(total_pressure_hpa) * (k1 + k2 * celsius**2))
+    return enhancement * a * math.exp((b - celsius / d) * celsius / (celsius + c))
+
+
+#: US Standard Atmosphere 1976 constants of the barometric formula: standard
+#: gravity (m s^-2), the molar mass of dry air (kg mol^-1) and the 1976 value
+#: of the universal gas constant (J mol^-1 K^-1).
+STANDARD_GRAVITY_M_PER_S2: Final[float] = 9.80665
+DRY_AIR_MOLAR_MASS_KG_PER_MOL: Final[float] = 0.0289644
+GAS_CONSTANT_US1976_J_PER_MOL_K: Final[float] = 8.31432
+
+
+def temperature_at_height_k(
+    *,
+    reference_temperature_k: float,
+    lapse_rate_k_per_km: float,
+    height_above_reference_m: float,
+) -> float:
+    """Return ``T = T_ref - L dH`` for a constant lapse rate ``L``."""
+    return float(reference_temperature_k) - float(lapse_rate_k_per_km) * (
+        float(height_above_reference_m) / 1000.0
+    )
+
+
+def pressure_at_height_hpa(
+    *,
+    reference_pressure_hpa: float,
+    reference_temperature_k: float,
+    lapse_rate_k_per_km: float,
+    height_above_reference_m: float,
+) -> float:
+    """Return the hydrostatic pressure ``dH`` metres above a reference level.
+
+    The barometric formula of a layer with constant lapse rate ``L`` (the US
+    Standard Atmosphere 1976 form)::
+
+        P = P_ref (T / T_ref) ^ (g0 M / (R L)),   T = T_ref - L dH
+        P = P_ref exp(-g0 M dH / (R T_ref))        for L = 0
+
+    with constant gravity, so ``dH`` is read as a geometric height difference
+    (the standard atmosphere tabulates geopotential height; the two differ by
+    ``dH^2 / R_earth``, 4 mm over 100 m).  ``L`` may be negative (an
+    inversion).
+    """
+    lapse_k_per_m = float(lapse_rate_k_per_km) / 1000.0
+    reference_temperature = float(reference_temperature_k)
+    rise = float(height_above_reference_m)
+    gravity_ratio = (
+        STANDARD_GRAVITY_M_PER_S2
+        * DRY_AIR_MOLAR_MASS_KG_PER_MOL
+        / (GAS_CONSTANT_US1976_J_PER_MOL_K)
+    )
+    if lapse_k_per_m == 0.0:
+        return float(reference_pressure_hpa) * math.exp(
+            -gravity_ratio * rise / reference_temperature
+        )
+    temperature = reference_temperature - lapse_k_per_m * rise
+    if not temperature > 0.0:
+        raise ValueError(
+            f"a lapse rate of {float(lapse_rate_k_per_km)!r} K/km over "
+            f"{rise!r} m takes {reference_temperature!r} K to {temperature!r} K"
+        )
+    return float(reference_pressure_hpa) * (temperature / reference_temperature) ** (
+        gravity_ratio / lapse_k_per_m
+    )
+
+
+#: The WGS84 ellipsoid: semi-major axis (m) and flattening.
+WGS84_SEMI_MAJOR_AXIS_M: Final[float] = 6_378_137.0
+WGS84_FLATTENING: Final[float] = 1.0 / 298.257223563
+
+
+def wgs84_ellipsoidal_height_m(geocentric_m: Any) -> npt.NDArray[np.float64]:
+    """Return the WGS84 ellipsoidal height of geocentric ``(n, 3)`` positions.
+
+    Heikkinen's (1982) exact closed-form conversion, as Zhu (1994), IEEE Trans.
+    Aerosp. Electron. Syst. 30, 957, writes it: no iteration, and correct to
+    well below a millimetre at any height near the Earth's surface.  Checked
+    against pyuvdata's ``LatLonAlt_from_XYZ`` in the resolution tests.
+    """
+    xyz = np.atleast_2d(np.asarray(geocentric_m, dtype=np.float64))
+    a = WGS84_SEMI_MAJOR_AXIS_M
+    b = a * (1.0 - WGS84_FLATTENING)
+    e2 = WGS84_FLATTENING * (2.0 - WGS84_FLATTENING)
+    x, y, z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+    p = np.hypot(x, y)
+    big_f = 54.0 * b * b * z * z
+    g = p * p + (1.0 - e2) * z * z - e2 * (a * a - b * b)
+    c = e2 * e2 * big_f * p * p / (g * g * g)
+    s = np.cbrt(1.0 + c + np.sqrt(c * c + 2.0 * c))
+    k = s + 1.0 + 1.0 / s
+    big_p = big_f / (3.0 * k * k * g * g)
+    q = np.sqrt(1.0 + 2.0 * e2 * e2 * big_p)
+    r0 = -(big_p * e2 * p) / (1.0 + q) + np.sqrt(
+        0.5 * a * a * (1.0 + 1.0 / q)
+        - big_p * (1.0 - e2) * z * z / (q * (1.0 + q))
+        - 0.5 * big_p * p * p
+    )
+    u = np.hypot(p - e2 * r0, z)
+    v = np.sqrt((p - e2 * r0) ** 2 + (1.0 - e2) * z * z)
+    return u * (1.0 - b * b / (a * v))
+
+
+class ZenithOpacityTable:
+    """The resolved zenith opacity of every antenna row at every channel.
+
+    The opacity is on **power** and split by the mapping function that
+    carries it to a slant path: ``hydrostatic`` is mapped by the hydrostatic
+    mapping function, ``wet`` by the wet one.  ITU-R P.676 fills both (oxygen
+    and water vapour); a ``per_channel`` table fills the one the user named.
+
+    Parameters
+    ----------
+    model
+        The configured opacity model's name, recorded in the term's config.
+    frequencies_hz
+        ``(n_freq,)`` channel centres; a lookup at a channel whose frequency is
+        not this exact value is refused.
+    hydrostatic, wet
+        ``(n_rows, n_freq)`` non-negative zenith opacities.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: str,
+        frequencies_hz: Any,
+        hydrostatic: Any,
+        wet: Any,
+    ) -> None:
+        frequencies = np.array(frequencies_hz, dtype=np.float64, copy=True)
+        if frequencies.ndim != 1 or frequencies.size < 1:
+            raise ValueError("ZenithOpacityTable frequencies_hz must be 1-D, non-empty")
+        tables: list[npt.NDArray[np.float64]] = []
+        for name, values in (("hydrostatic", hydrostatic), ("wet", wet)):
+            table = np.array(values, dtype=np.float64, copy=True, order="C")
+            if table.ndim != 2 or table.shape[1] != frequencies.size:
+                raise ValueError(
+                    f"ZenithOpacityTable {name} must be (n_rows, {frequencies.size}), "
+                    f"got {table.shape}"
+                )
+            if not bool(np.isfinite(table).all()) or bool((table < 0.0).any()):
+                raise ValueError(
+                    f"ZenithOpacityTable {name} must be finite and non-negative; a "
+                    "negative opacity would amplify"
+                )
+            table.setflags(write=False)
+            tables.append(table)
+        if tables[0].shape != tables[1].shape:
+            raise ValueError("ZenithOpacityTable hydrostatic and wet shapes differ")
+        frequencies.setflags(write=False)
+        self.model: str = str(model)
+        self.frequencies_hz: npt.NDArray[np.float64] = frequencies
+        self.hydrostatic: npt.NDArray[np.float64] = tables[0]
+        self.wet: npt.NDArray[np.float64] = tables[1]
+
+    @property
+    def rows(self) -> int:
+        """The number of antenna rows."""
+        return int(self.hydrostatic.shape[0])
+
+    @property
+    def is_zero(self) -> bool:
+        """``True`` when every entry of both tables is exactly zero."""
+        return not bool(np.any(self.hydrostatic != 0.0) or np.any(self.wet != 0.0))
+
+    @property
+    def varies_with_frequency(self) -> bool:
+        """``True`` when some row's opacity differs between two channels."""
+        return bool(
+            np.any(self.hydrostatic != self.hydrostatic[:, :1])
+            or np.any(self.wet != self.wet[:, :1])
+        )
+
+    def at(self, row: int, freq_idx: int, frequency_hz: float) -> tuple[float, float]:
+        """Return ``(tau_h, tau_w)`` for one row at one resolved channel."""
+        index = int(freq_idx)
+        if not 0 <= index < self.frequencies_hz.size:
+            raise IndexError(
+                f"the troposphere's opacity table has {self.frequencies_hz.size} "
+                f"channels; channel {index} is out of range"
+            )
+        if float(self.frequencies_hz[index]) != float(frequency_hz):
+            raise ValueError(
+                f"channel {index} of the troposphere's opacity table is at "
+                f"{float(self.frequencies_hz[index])!r} Hz, not {float(frequency_hz)!r} Hz"
+            )
+        return float(self.hydrostatic[row, index]), float(self.wet[row, index])
+
+
+class AntennaSurfaceMeteorology:
+    """Each antenna row's total pressure, temperature and vapour pressure.
+
+    Built by :func:`antenna_surface_meteorology` from one reference
+    measurement; every array is ``(n_rows,)`` and read-only.
+    """
+
+    def __init__(
+        self,
+        *,
+        total_pressure_hpa: Any,
+        temperature_k: Any,
+        vapour_pressure_hpa: Any,
+    ) -> None:
+        def frozen(values: Any) -> npt.NDArray[np.float64]:
+            array = np.array(values, dtype=np.float64, copy=True)
+            array.setflags(write=False)
+            return array
+
+        self.total_pressure_hpa: npt.NDArray[np.float64] = frozen(total_pressure_hpa)
+        self.temperature_k: npt.NDArray[np.float64] = frozen(temperature_k)
+        self.vapour_pressure_hpa: npt.NDArray[np.float64] = frozen(vapour_pressure_hpa)
+
+    @property
+    def dry_pressure_hpa(self) -> npt.NDArray[np.float64]:
+        """``p = P - e``, the dry-air pressure ITU-R P.676 reads."""
+        return self.total_pressure_hpa - self.vapour_pressure_hpa
+
+
+def antenna_surface_meteorology(
+    *,
+    pressure_hpa: float,
+    temperature_k: float,
+    relative_humidity_percent: float,
+    saturation_vapour_pressure: str,
+    temperature_lapse_rate_k_per_km: float,
+    heights_above_reference_m: Any,
+) -> AntennaSurfaceMeteorology:
+    """Carry one reference measurement to every antenna's own height.
+
+    ``T_i = T - L dH_i``; ``P_i`` from :func:`pressure_at_height_hpa`; the
+    relative humidity is held fixed and ``e_i = RH e_s(T_i, P_i) / 100``, the
+    reading RTKLIB's ``tropmodel()`` uses for a station off its reference
+    height.  ``dH_i`` is the antenna's ellipsoidal height minus the reference
+    position's; a constant geoid undulation cancels in the difference.
+
+    Raises
+    ------
+    ValueError
+        A temperature that leaves the saturation formula's published range at
+        some antenna, or a lapse that takes it to or below 0 K.
+    """
+    rises = np.asarray(heights_above_reference_m, dtype=np.float64)
+    pressures: list[float] = []
+    temperatures: list[float] = []
+    vapours: list[float] = []
+    for rise in rises:
+        temperature = temperature_at_height_k(
+            reference_temperature_k=temperature_k,
+            lapse_rate_k_per_km=temperature_lapse_rate_k_per_km,
+            height_above_reference_m=float(rise),
+        )
+        pressure = pressure_at_height_hpa(
+            reference_pressure_hpa=pressure_hpa,
+            reference_temperature_k=temperature_k,
+            lapse_rate_k_per_km=temperature_lapse_rate_k_per_km,
+            height_above_reference_m=float(rise),
+        )
+        saturation = saturation_vapour_pressure_hpa(
+            temperature_k=temperature,
+            total_pressure_hpa=pressure,
+            formula=saturation_vapour_pressure,
+        )
+        vapour = float(relative_humidity_percent) / 100.0 * saturation
+        if not vapour < pressure:
+            raise ValueError(
+                f"the vapour pressure {vapour!r} hPa is not below the total "
+                f"pressure {pressure!r} hPa"
+            )
+        pressures.append(pressure)
+        temperatures.append(temperature)
+        vapours.append(vapour)
+    return AntennaSurfaceMeteorology(
+        total_pressure_hpa=pressures,
+        temperature_k=temperatures,
+        vapour_pressure_hpa=vapours,
+    )
+
+
+def itu_r_p676_zenith_opacity_table(
+    *,
+    meteorology: AntennaSurfaceMeteorology,
+    orthometric_heights_m: Any,
+    frequencies_hz: Any,
+    water_vapour: Literal["surface_density", "integrated_water_vapour"],
+    integrated_water_vapour_kg_per_m2: float | None,
+) -> ZenithOpacityTable:
+    """Return the ITU-R P.676-12 Annex 2 zenith opacity of every row and channel.
+
+    Oxygen goes to the ``hydrostatic`` table and water vapour to the ``wet``
+    one.  Each row is evaluated at its own surface conditions; with the
+    integrated-water-vapour method the one column is read at every antenna,
+    with that antenna's height above mean sea level as the station height.
+
+    Raises
+    ------
+    ValueError
+        A channel outside the Recommendation's range (see
+        :func:`~radiosim.core.jones.gaseous_absorption.refuse_outside_annex2_range`)
+        or an antenna above 10 km.
+    """
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    frequency_ghz = absorption.refuse_outside_annex2_range(
+        frequencies / 1e9, context="jones.T.opacity itu_r_p676_12_annex2"
+    )
+    heights = np.asarray(orthometric_heights_m, dtype=np.float64)
+    limit_km = absorption.ANNEX2_MAXIMUM_STATION_HEIGHT_KM
+    if bool((heights / 1000.0 > limit_km).any()):
+        raise ValueError(
+            "jones.T.opacity itu_r_p676_12_annex2 is stated for earth stations up "
+            f"to {limit_km} km above mean sea level; an antenna is at "
+            f"{float(heights.max())!r} m"
+        )
+    oxygen_rows: list[npt.NDArray[np.float64]] = []
+    water_rows: list[npt.NDArray[np.float64]] = []
+    for row in range(heights.size):
+        oxygen_db, water_db = absorption.zenith_attenuation_db(
+            frequency_ghz,
+            dry_pressure_hpa=float(meteorology.dry_pressure_hpa[row]),
+            vapour_pressure_hpa=float(meteorology.vapour_pressure_hpa[row]),
+            temperature_k=float(meteorology.temperature_k[row]),
+            water_vapour=water_vapour,
+            integrated_water_vapour_kg_per_m2=integrated_water_vapour_kg_per_m2,
+            station_height_km=float(heights[row]) / 1000.0,
+        )
+        oxygen_rows.append(oxygen_db * absorption.DB_TO_POWER_OPACITY)
+        water_rows.append(water_db * absorption.DB_TO_POWER_OPACITY)
+    return ZenithOpacityTable(
+        model="itu_r_p676_12_annex2",
+        frequencies_hz=frequencies,
+        hydrostatic=oxygen_rows,
+        wet=water_rows,
+    )
+
+
 def _per_row_table(field: str, values: Any, rows: int) -> npt.NDArray[np.float64]:
     """Return a validated, read-only ``(rows,)`` float array."""
     table = np.array(values, dtype=np.float64, copy=True, order="C")
@@ -569,25 +1037,29 @@ class TroposphereJones(JonesTerm):
 
     Constructed only by
     :func:`~radiosim.core.jones_terms.resolve_jones_terms`, from a validated
-    ``jones.T`` block plus the resolved instrument's latitude and antenna
-    heights.
+    ``jones.T`` block plus the resolved instrument's latitude, antenna heights
+    and channels.
 
     Parameters
     ----------
     zenith_hydrostatic_delay_m, zenith_wet_delay_m : ndarray
         ``(n_antenna_rows,)`` zenith delays in metres, in solver antenna-row
-        order.  They are per antenna and not per array because the Saastamoinen
-        formula reads each antenna's own height.
+        order.  They are per antenna and not per array because the
+        Saastamoinen formulae read each antenna's own pressure, temperature,
+        humidity and height.
     mapping_function : {"simple", "niell"}
-        Which mapping function both components use.
+        Which mapping function family carries both the delay and the opacity
+        from zenith to the slant path.
     latitude_deg : float
         The array's geodetic latitude, for the Niell tables.
-    heights_m : ndarray
-        ``(n_antenna_rows,)`` heights above sea level in metres, for the Niell
-        hydrostatic height correction.
-    zenith_opacity : float or None
-        The dimensionless zenith opacity on **power**.  ``None`` is no opacity
-        at all, which is the case in which ``T`` is unitary.
+    orthometric_heights_m : ndarray or None
+        ``(n_antenna_rows,)`` heights above mean sea level (the geoid) in
+        metres, for the Niell hydrostatic height correction.  Required with
+        ``niell``; ``None`` with ``simple``, which reads no height.
+    opacity : ZenithOpacityTable or None
+        The resolved zenith power opacity per antenna row and channel, split
+        into a hydrostatic-mapped and a wet-mapped part.  ``None`` is no
+        opacity at all, which is the case in which ``T`` is unitary.
     minimum_elevation_deg : float
         The elevation below which the mapping function is refused (R13).  ``0``
         accepts every direction the horizon mask passes.
@@ -595,8 +1067,8 @@ class TroposphereJones(JonesTerm):
     Raises
     ------
     ValueError
-        A shape mismatch, an unknown mapping function, a negative opacity, or a
-        minimum elevation outside ``[0, 90)``.
+        A shape mismatch, an unknown mapping function, a missing height for
+        ``niell``, or a minimum elevation outside ``[0, 90)``.
     """
 
     def __init__(
@@ -606,8 +1078,8 @@ class TroposphereJones(JonesTerm):
         zenith_wet_delay_m: npt.NDArray[np.float64],
         mapping_function: str,
         latitude_deg: float,
-        heights_m: npt.NDArray[np.float64],
-        zenith_opacity: float | None,
+        orthometric_heights_m: npt.NDArray[np.float64] | None,
+        opacity: ZenithOpacityTable | None,
         minimum_elevation_deg: float,
     ) -> None:
         hydrostatic = np.array(
@@ -632,11 +1104,10 @@ class TroposphereJones(JonesTerm):
         latitude = float(latitude_deg)
         if not math.isfinite(latitude) or not -90.0 <= latitude <= 90.0:
             raise ValueError("TroposphereJones latitude_deg must be in [-90, 90]")
-        opacity = None if zenith_opacity is None else float(zenith_opacity)
-        if opacity is not None and (not math.isfinite(opacity) or opacity < 0.0):
+        if opacity is not None and opacity.rows != rows:
             raise ValueError(
-                "TroposphereJones zenith_opacity must be non-negative; a negative "
-                "opacity would amplify"
+                f"TroposphereJones opacity has {opacity.rows} antenna rows, the "
+                f"zenith delays {rows}"
             )
         minimum_elevation = float(minimum_elevation_deg)
         if not math.isfinite(minimum_elevation) or not 0.0 <= minimum_elevation < 90.0:
@@ -647,10 +1118,21 @@ class TroposphereJones(JonesTerm):
         self._zenith_wet_delay_m = _per_row_table(
             "zenith_wet_delay_m", zenith_wet_delay_m, rows
         )
-        self._heights_m = _per_row_table("heights_m", heights_m, rows)
+        if orthometric_heights_m is None:
+            if mapping_function == "niell":
+                raise ValueError(
+                    "TroposphereJones needs orthometric_heights_m with the niell "
+                    "mapping function, whose hydrostatic part has a height "
+                    "correction"
+                )
+            self._heights_m = None
+        else:
+            self._heights_m = _per_row_table(
+                "orthometric_heights_m", orthometric_heights_m, rows
+            )
         self._mapping_function = str(mapping_function)
         self._latitude_deg = latitude
-        self._zenith_opacity = opacity
+        self._opacity = opacity
         self._minimum_elevation_deg = minimum_elevation
 
     # ------------------------------------------------------------------ shape
@@ -670,9 +1152,14 @@ class TroposphereJones(JonesTerm):
         return self._mapping_function
 
     @property
-    def zenith_opacity(self) -> float | None:
-        """The resolved zenith opacity on power, or ``None`` for no opacity."""
-        return self._zenith_opacity
+    def opacity(self) -> ZenithOpacityTable | None:
+        """The resolved zenith opacity table, or ``None`` for no opacity."""
+        return self._opacity
+
+    @property
+    def orthometric_heights_m(self) -> npt.NDArray[np.float64] | None:
+        """One height above mean sea level per antenna row, or ``None``."""
+        return self._heights_m
 
     @property
     def minimum_elevation_deg(self) -> float:
@@ -701,14 +1188,17 @@ class TroposphereJones(JonesTerm):
 
     @property
     def is_frequency_dependent(self) -> bool:
-        """``True`` for any non-zero zenith delay, and ``False`` for opacity alone.
+        """``True`` for any non-zero zenith delay or a channel-varying opacity.
 
-        The delay is a phase slope in frequency; the opacity, as RadioSim models
-        it, is one number for the whole band.  A ``T`` configured with opacity
-        only really is achromatic, so claiming chromaticity for it would be a
-        false ``True`` -- the vacuous-flag failure mode.
+        The delay is a phase slope in frequency.  The opacity is chromatic under
+        ITU-R P.676 and under a ``per_channel`` table whose values differ; a
+        ``per_channel`` table with one value at every channel really is
+        achromatic, and with no delay ``T`` then reports ``False`` rather than a
+        vacuous ``True``.
         """
-        return self._has_delay
+        return self._has_delay or (
+            self._opacity is not None and self._opacity.varies_with_frequency
+        )
 
     @property
     def _has_delay(self) -> bool:
@@ -719,7 +1209,7 @@ class TroposphereJones(JonesTerm):
 
     @property
     def _has_opacity(self) -> bool:
-        return self._zenith_opacity is not None and self._zenith_opacity != 0.0
+        return self._opacity is not None and not self._opacity.is_zero
 
     def is_diagonal(self) -> bool:
         """``True`` always: ``T`` is a scalar times ``I2`` by construction."""
@@ -788,6 +1278,7 @@ class TroposphereJones(JonesTerm):
             simple = simple_mapping_function(alt_rad)
             return simple, simple
         day_of_year = day_of_year_from_mjd(time_mjd)
+        assert self._heights_m is not None
         hydrostatic = niell_mapping_function(
             alt_rad,
             component="hydrostatic",
@@ -857,16 +1348,47 @@ class TroposphereJones(JonesTerm):
         contributes exactly zero.  Every other direction keeps the plain sum and
         its rounding.
         """
+        return self._mapped_sum(
+            row,
+            alt_rad,
+            time_mjd,
+            hydrostatic_weight=float(self._zenith_hydrostatic_delay_m[row]),
+            wet_weight=float(self._zenith_wet_delay_m[row]),
+            divisor=SPEED_OF_LIGHT_M_PER_S,
+        )
+
+    def _mapped_sum(
+        self,
+        row: int,
+        alt_rad: Any,
+        time_mjd: float,
+        *,
+        hydrostatic_weight: float,
+        wet_weight: float,
+        divisor: float,
+    ) -> npt.NDArray[np.float64]:
+        """Return ``(w_h m_h + w_w m_w) / divisor`` with the near-horizon rewrite.
+
+        The one evaluation both slant quantities share: the delay is
+        ``(ZHD m_h + ZWD m_w) / c`` and the opacity exponent is
+        ``(tau_h m_h + tau_w m_w) / 2``, each carried from zenith by the
+        configured mapping functions.  Where the plain sum is not a finite
+        ``float64`` it is formed again as
+        ``(w_h A_h + w_w A_w) / divisor + ((w_h B_h + w_w B_w) / divisor) / sin(el)``
+        (see :meth:`_delay_seconds`).
+        """
         mapping_name = f"{self._mapping_function}_mapping_function"
         sine_elevation = _sine_above_horizon(mapping_name, alt_rad)
-        hydrostatic_m = float(self._zenith_hydrostatic_delay_m[row])
-        wet_m = float(self._zenith_wet_delay_m[row])
-        height_km = float(self._heights_m[row]) / 1000.0
+        hydrostatic_m = float(hydrostatic_weight)
+        wet_m = float(wet_weight)
         day_of_year = NIELL_PHASE_DAY_OF_YEAR
+        height_km = 0.0
         if self._mapping_function == "simple":
             simple = _flat_mapping(sine_elevation)
             hydrostatic = wet = simple
         else:
+            assert self._heights_m is not None
+            height_km = float(self._heights_m[row]) / 1000.0
             day_of_year = day_of_year_from_mjd(time_mjd)
             hydrostatic = _niell_from_sine(
                 sine_elevation,
@@ -883,7 +1405,7 @@ class TroposphereJones(JonesTerm):
             )
         with np.errstate(over="ignore", invalid="ignore"):
             excess_path_m = hydrostatic_m * hydrostatic + wet_m * wet
-            delay = excess_path_m / SPEED_OF_LIGHT_M_PER_S
+            delay = excess_path_m / divisor
             overflowed = ~np.isfinite(delay)
             if not bool(overflowed.any()):
                 return delay
@@ -906,24 +1428,34 @@ class TroposphereJones(JonesTerm):
                 )
                 inverse_sine_m = hydrostatic_m * height_km
             near_horizon = (
-                finite_part / SPEED_OF_LIGHT_M_PER_S
-                + (inverse_sine_m / SPEED_OF_LIGHT_M_PER_S) / sine_elevation
+                finite_part / divisor + (inverse_sine_m / divisor) / sine_elevation
             )
             return np.where(overflowed, near_horizon, delay)
 
     def opacity_attenuation(
         self,
+        antenna_idx: int,
         directions: DirectionBatch,
+        *,
+        freq_idx: int,
+        frequency_hz: float,
+        time_mjd: float,
     ) -> npt.NDArray[np.float64]:
-        """Return the **voltage** attenuation ``exp(-tau_0 / (2 sin el))``.
+        """Return the **voltage** attenuation ``exp(-(tau_h m_h + tau_w m_w) / 2)``.
 
-        One factor of two, stated once: ``tau_0`` is a power opacity and this is
-        a voltage Jones matrix, so a baseline of two identical antennas is scaled
-        by ``exp(-tau_0 / sin el)`` in visibility amplitude.
+        One factor of two, stated once: the zenith opacities are on power and
+        this is a voltage Jones matrix, so a baseline of two identical antennas
+        is scaled by ``exp(-(tau_h m_h + tau_w m_w))`` in visibility amplitude.
 
-        Just above the horizon the airmass ``1 / sin el`` passes the largest
-        ``float64``; the exponent is then evaluated as ``(tau_0 / 2) / sin el``,
-        and the factor is the exact limit ``0`` unless ``tau_0`` is small enough
+        The airmasses are the configured mapping functions, the same ones that
+        carry the delay: ``1 / sin el`` for both parts under ``simple`` (ITU-R
+        P.676-12 eq. 40, the cosecant law), and Niell's hydrostatic and wet
+        functions under ``niell``.  The opacities are this antenna's at this
+        channel, from the resolved :class:`ZenithOpacityTable`.
+
+        Just above the horizon an airmass can pass the largest ``float64``; the
+        exponent is then formed with the diverging part divided out last, and
+        the factor is the exact limit ``0`` unless the opacity is small enough
         for that quotient to stay finite.
 
         Raises
@@ -932,23 +1464,26 @@ class TroposphereJones(JonesTerm):
             A direction at or below the horizon, or a ``nan`` elevation, whether
             or not an opacity is set.  Below the horizon ``sin el`` is negative
             and the factor would be a gain (152 at -0.57 degrees for
-            ``tau_0 = 0.1``).
+            ``tau_0 = 0.1``).  A channel whose frequency is not the table's.
         """
-        sine_elevation = _sine_above_horizon(
+        row = self._require_row(antenna_idx)
+        _ = _sine_above_horizon(
             "TroposphereJones.opacity_attenuation", directions.alt_rad
         )
         if not self._has_opacity:
             return np.ones(directions.n_dir, dtype=np.float64)
-        assert self._zenith_opacity is not None
-        airmass = _flat_mapping(sine_elevation)
+        assert self._opacity is not None
+        hydrostatic, wet = self._opacity.at(row, freq_idx, frequency_hz)
+        half_exponent = self._mapped_sum(
+            row,
+            directions.alt_rad,
+            time_mjd,
+            hydrostatic_weight=0.5 * hydrostatic,
+            wet_weight=0.5 * wet,
+            divisor=1.0,
+        )
         with np.errstate(over="ignore", invalid="ignore"):
-            exponent = -0.5 * self._zenith_opacity * airmass
-            overflowed = ~np.isfinite(airmass)
-            if bool(overflowed.any()):
-                exponent = np.where(
-                    overflowed, -(0.5 * self._zenith_opacity) / sine_elevation, exponent
-                )
-        return np.exp(exponent)
+            return np.exp(-half_exponent)
 
     def _require_row(self, antenna_idx: int) -> int:
         row = int(antenna_idx)
@@ -1009,7 +1544,13 @@ class TroposphereJones(JonesTerm):
             )
         self.reject_low_elevation(directions)
         row = self._require_row(antenna_idx)
-        attenuation = self.opacity_attenuation(directions)
+        attenuation = self.opacity_attenuation(
+            row,
+            directions,
+            freq_idx=freq_idx,
+            frequency_hz=frequency,
+            time_mjd=time_mjd,
+        )
         delay = self._delay_seconds(row, directions.alt_rad, time_mjd)
         with np.errstate(over="ignore", invalid="ignore"):
             argument = -2j * np.pi * frequency * delay
@@ -1042,6 +1583,17 @@ class TroposphereJones(JonesTerm):
         ]
         config["mapping_function"] = self._mapping_function
         config["latitude_deg"] = self._latitude_deg
-        config["zenith_opacity"] = self._zenith_opacity
+        config["orthometric_heights_m"] = (
+            None if self._heights_m is None else [float(h) for h in self._heights_m]
+        )
+        if self._opacity is None:
+            config["opacity"] = None
+        else:
+            config["opacity"] = {
+                "model": self._opacity.model,
+                "frequencies_hz": [float(f) for f in self._opacity.frequencies_hz],
+                "hydrostatic_zenith_opacity": self._opacity.hydrostatic.tolist(),
+                "wet_zenith_opacity": self._opacity.wet.tolist(),
+            }
         config["minimum_elevation_deg"] = self._minimum_elevation_deg
         return config

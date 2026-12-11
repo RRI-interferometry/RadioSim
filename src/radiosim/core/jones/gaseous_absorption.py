@@ -51,7 +51,7 @@ atmospheric gases and related effects*, International Telecommunication Union.
 from __future__ import annotations
 
 import math
-from typing import Final, Literal
+from typing import Final
 
 import numpy as np
 import numpy.typing as npt
@@ -481,7 +481,7 @@ def zenith_attenuation_db(
     dry_pressure_hpa: float,
     vapour_pressure_hpa: float,
     temperature_k: float,
-    water_vapour: Literal["surface_density", "integrated_water_vapour"],
+    water_vapour: str,
     integrated_water_vapour_kg_per_m2: float | None = None,
     station_height_km: float | None = None,
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:

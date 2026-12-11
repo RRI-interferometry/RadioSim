@@ -34,14 +34,17 @@ from radiosim.io.jones_config import (
     GainTermConfig,
     GradientTecModel,
     IonosphereTermConfig,
+    ItuRP676OpacityConfig,
     IXRLeakageModel,
     JonesConfig,
     LeakageTermConfig,
     LinearDriftTimeModel,
+    PerChannelOpacityConfig,
     SaastamoinenZenithDelay,
     SinusoidalTimeModel,
     SmearingTermConfig,
     StaticTimeModel,
+    SurfaceMeteorologyConfig,
     TroposphereTermConfig,
     as_complex,
 )
@@ -467,6 +470,14 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "opacity",
         "zenith_delay",
         "zenith_opacity",
+        # ``surface_meteorology`` is a sub-block; ``saturation_vapour_pressure``,
+        # ``wet_model``, ``water_vapour``, ``model`` and ``mapping_component``
+        # name a formula or a method rather than carrying a value.
+        "surface_meteorology",
+        "saturation_vapour_pressure",
+        "wet_model",
+        "water_vapour",
+        "mapping_component",
         "T",
         "Z",
         # ``matrix``, ``antennas`` and ``per_baseline`` carry no
@@ -490,7 +501,19 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
     # ``_hpa`` (surface pressure) join the table with the ``T`` and ``Z`` terms.  The
     # rule is that the unit is in the name, not that the
     # list of units is closed.
-    suffixes = ("_rad", "_deg", "_hz", "_s", "_m", "_km", "_tecu", "_m2", "_hpa")
+    suffixes = (
+        "_rad",
+        "_deg",
+        "_hz",
+        "_s",
+        "_m",
+        "_km",
+        "_tecu",
+        "_m2",
+        "_hpa",
+        "_k",
+        "_percent",
+    )
     for model in (
         JonesConfig,
         GainTermConfig,
@@ -510,6 +533,9 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         TroposphereTermConfig,
         ExplicitZenithDelay,
         SaastamoinenZenithDelay,
+        SurfaceMeteorologyConfig,
+        ItuRP676OpacityConfig,
+        PerChannelOpacityConfig,
         IonosphereTermConfig,
         ConstantTecModel,
         GradientTecModel,
@@ -644,13 +670,151 @@ jones:
   T:
     zenith_delay:
       kind: saastamoinen
-      surface_pressure_hpa: 1013.25
+      wet_model: explicit
       zenith_wet_delay_m: 0.05
+    surface_meteorology:
+      pressure_hpa: 1013.25
+      temperature_k: 288.15
+      relative_humidity_percent: 50.0
+      saturation_vapour_pressure: itu_r_p453_water
+      temperature_lapse_rate_k_per_km: 6.5
+    geoid_undulation_m: 0.0
     mapping_function: niell
     opacity:
-      zenith_opacity: 0.02
+      model: itu_r_p676_12_annex2
+      water_vapour: integrated_water_vapour
+      integrated_water_vapour_kg_per_m2: 20.0
     minimum_elevation_deg: 5.0
 """
+
+_SURFACE_METEOROLOGY: dict[str, Any] = {
+    "pressure_hpa": 1013.25,
+    "temperature_k": 288.15,
+    "relative_humidity_percent": 50.0,
+    "saturation_vapour_pressure": "itu_r_p453_water",
+    "temperature_lapse_rate_k_per_km": 6.5,
+}
+
+_P676 = {"model": "itu_r_p676_12_annex2", "water_vapour": "surface_density"}
+
+
+def _troposphere(**fields: Any) -> dict[str, Any]:
+    """A minimal valid ``T`` block: explicit delay, flat mapping, no opacity."""
+    block: dict[str, Any] = {
+        "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
+        "mapping_function": "simple",
+        "minimum_elevation_deg": 5.0,
+    }
+    block.update(fields)
+    return block
+
+
+def _without(key: str) -> dict[str, Any]:
+    return {name: value for name, value in _SURFACE_METEOROLOGY.items() if name != key}
+
+
+_SAASTAMOINEN = {"kind": "saastamoinen", "wet_model": "saastamoinen"}
+_WITH_WEATHER = {"surface_meteorology": _SURFACE_METEOROLOGY, "geoid_undulation_m": 0.0}
+
+
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        # Inputs a model reads are required ...
+        ({"zenith_delay": _SAASTAMOINEN}, "surface_meteorology is required"),
+        (
+            {"opacity": _P676, "geoid_undulation_m": 0.0},
+            "surface_meteorology is required",
+        ),
+        ({"mapping_function": "niell"}, "geoid_undulation_m is required"),
+        # ... and refused where nothing reads them.
+        ({"surface_meteorology": _SURFACE_METEOROLOGY}, "delete it"),
+        ({"geoid_undulation_m": 30.0}, "delete it"),
+        # The wet model and the column say exactly what they read.
+        (
+            {
+                "zenith_delay": {"kind": "saastamoinen", "wet_model": "explicit"},
+                **_WITH_WEATHER,
+            },
+            "needs zenith_wet_delay_m",
+        ),
+        (
+            {
+                "zenith_delay": {**_SAASTAMOINEN, "zenith_wet_delay_m": 0.1},
+                **_WITH_WEATHER,
+            },
+            "read only with wet_model",
+        ),
+        (
+            {
+                "opacity": {**_P676, "water_vapour": "integrated_water_vapour"},
+                **_WITH_WEATHER,
+            },
+            "needs integrated_water_vapour_kg_per_m2",
+        ),
+        (
+            {
+                "opacity": {**_P676, "integrated_water_vapour_kg_per_m2": 20.0},
+                **_WITH_WEATHER,
+            },
+            "read only with water_vapour",
+        ),
+        # ITU-R P.676-12 Annex 2 is stated for 5 degrees and above.
+        (
+            {"opacity": _P676, **_WITH_WEATHER, "minimum_elevation_deg": 4.9},
+            "5 degrees and above",
+        ),
+        # No default for the saturation formula, the lapse rate or the
+        # opacity's mapping component.
+        (
+            {
+                "zenith_delay": _SAASTAMOINEN,
+                "surface_meteorology": _without("saturation_vapour_pressure"),
+                "geoid_undulation_m": 0.0,
+            },
+            "saturation_vapour_pressure",
+        ),
+        (
+            {
+                "zenith_delay": _SAASTAMOINEN,
+                "surface_meteorology": _without("temperature_lapse_rate_k_per_km"),
+                "geoid_undulation_m": 0.0,
+            },
+            "temperature_lapse_rate_k_per_km",
+        ),
+        (
+            {"opacity": {"model": "per_channel", "zenith_opacity": [0.1]}},
+            "mapping_component",
+        ),
+        (
+            {
+                "zenith_delay": _SAASTAMOINEN,
+                "surface_meteorology": {
+                    **_SURFACE_METEOROLOGY,
+                    "relative_humidity_percent": 100.5,
+                },
+                "geoid_undulation_m": 0.0,
+            },
+            "relative_humidity_percent",
+        ),
+        # The removed fields are refused, not ignored.
+        (
+            {
+                "zenith_delay": {**_SAASTAMOINEN, "surface_pressure_hpa": 1013.25},
+                **_WITH_WEATHER,
+            },
+            "surface_pressure_hpa",
+        ),
+        ({"opacity": {"zenith_opacity": 0.1}}, "model"),
+    ],
+)
+def test_the_troposphere_block_reads_exactly_what_it_states(
+    fields: dict[str, Any], match: str
+) -> None:
+    """Every input a ``T`` model reads is required; every one it does not is refused."""
+    with pytest.raises(ValidationError, match=match):
+        TroposphereTermConfig.model_validate(_troposphere(**fields))
+
 
 _IONOSPHERE = """
 jones:
@@ -676,11 +840,15 @@ def test_the_accepted_troposphere_block_parses(tmp_path) -> None:
     block = config.jones.T
     assert block is not None
     assert block.zenith_delay.kind == "saastamoinen"
-    assert block.zenith_delay.surface_pressure_hpa == 1013.25
+    assert block.zenith_delay.wet_model == "explicit"
     assert block.zenith_delay.zenith_wet_delay_m == 0.05
+    assert block.surface_meteorology is not None
+    assert block.surface_meteorology.pressure_hpa == 1013.25
+    assert block.surface_meteorology.saturation_vapour_pressure == "itu_r_p453_water"
+    assert block.geoid_undulation_m == 0.0
     assert block.mapping_function == "niell"
-    assert block.opacity is not None
-    assert block.opacity.zenith_opacity == 0.02
+    assert isinstance(block.opacity, ItuRP676OpacityConfig)
+    assert block.opacity.integrated_water_vapour_kg_per_m2 == 20.0
     assert block.minimum_elevation_deg == 5.0
     assert config.jones.configured_terms == ("T",)
 
@@ -726,7 +894,7 @@ def test_the_configured_letters_are_reported_in_canonical_chain_order(
             ExplicitZenithDelay,
         ),
         (
-            {"kind": "saastamoinen", "surface_pressure_hpa": 900.0},
+            {"kind": "saastamoinen", "wet_model": "saastamoinen"},
             SaastamoinenZenithDelay,
         ),
     ],
@@ -735,11 +903,18 @@ def test_each_zenith_delay_kind_selects_its_own_model(
     block: dict[str, Any], expected: type
 ) -> None:
     """The union is discriminated by Pydantic, not by a hand-written branch."""
+    weather = (
+        {"surface_meteorology": _SURFACE_METEOROLOGY}
+        if block["kind"] == "saastamoinen"
+        else {}
+    )
     config = TroposphereTermConfig.model_validate(
         {
             "mapping_function": "niell",
+            "geoid_undulation_m": 0.0,
             "zenith_delay": block,
             "minimum_elevation_deg": 5.0,
+            **weather,
         }
     )
     assert type(config.zenith_delay) is expected
@@ -823,6 +998,7 @@ def test_the_minimum_elevation_is_required_and_bounded(model: type) -> None:
     base: dict[str, Any] = (
         {
             "mapping_function": "niell",
+            "geoid_undulation_m": 0.0,
             "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
         }
         if model is TroposphereTermConfig
@@ -868,6 +1044,9 @@ def test_a_negative_range_value_parses_and_is_rejected_at_resolution(
         IonosphereTermConfig,
         ExplicitZenithDelay,
         SaastamoinenZenithDelay,
+        SurfaceMeteorologyConfig,
+        ItuRP676OpacityConfig,
+        PerChannelOpacityConfig,
         ConstantTecModel,
         GradientTecModel,
     ],
