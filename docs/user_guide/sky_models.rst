@@ -1912,28 +1912,31 @@ grid (``SkyRegion.coordinate_range(0, 360, -90, 90)``, a circle of radius 180
 deg) gives ``FULL_SKY`` coverage. RACS, which is fetched through CASDA TAP with its own
 ``max_rows`` default, has no such guard and is called as before.
 
-``bright_catalog_flux_min_jy`` cannot be lowered freely. For a template
-subtracted with ``gate_mode="reference"`` it must be at least the diffuse
-template's subtraction threshold scaled (alpha = -0.7) to the
-catalogue's frequency, or the sources between the two would be counted twice.
-For a template subtracted with ``gate_mode="per_channel"`` it is the other way
-round: the combine cuts the catalogue to the map's channels, so a lower floor
-counts nothing twice, and the floor must be at most the lowest of the
-per-channel thresholds scaled from the recipe's channels to the catalogue's
-frequency, or a source removed from the map in some channel may be in neither
-layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the floor is at least
-3.294 Jy for ``gleam`` at 200 MHz and
-4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``. With a
-VizieR or RACS catalogue and a pygdsm template it does so before anything is
-downloaded when the floor fails at every frequency the catalogue's flux limit
+``bright_catalog_flux_min_jy`` is not free. For a template subtracted with
+``gate_mode="reference"`` it must equal the diffuse template's subtraction
+threshold scaled with the power law (alpha = -0.7) to the catalogue's
+frequency, to a relative 1e-12: a lower floor counts the sources between the
+two twice, a higher one leaves them in neither layer, and both raise
+``ValueError`` naming the scaled threshold. For a template subtracted with
+``gate_mode="per_channel"`` the combine cuts the catalogue to the map's
+channels, so a lower floor counts nothing twice, and the floor must be at most
+the lowest of the per-channel thresholds scaled from the recipe's channels to
+the catalogue's frequency, or a source removed from the map in some channel
+may be in neither layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the
+floor is ``2 * (200/408)**-0.7`` = 3.2943604304344283 Jy for ``gleam`` at
+200 MHz and 4.029 Jy at 150 MHz (``tgss``). The former 3.3 Jy floor beside
+``gleam`` lost 4 GLEAM EGC sources whole-sky, with ``Fpwide`` from 3.2947
+to 3.2997 Jy and 13.19 Jy in total (the CfA mirror's answer of 2026-11-26 to
+the whole table down to 3.0 Jy, kept in ``tests/fixtures``). With a
+VizieR or RACS catalogue and a pygdsm template a floor is refused before
+anything is downloaded when it fits no frequency the catalogue's flux limit
 can be at. That is one frequency for every catalogue but WENSS, whose loaded
 rows decide between its parts' 325 and 352 MHz: with ``haslam`` a WENSS floor
-below 2.2177 Jy fails at both and is refused first, while one from 2.2177 to
-just below 2.3452 Jy fails at 325 MHz only and is refused after the download
-if the loaded rows are at 325 MHz. A confusion band that does not end at the
+must be 2.2177 Jy (352 MHz) or 2.3452 Jy (325 MHz), and one that is the
+first is refused after the download if the loaded rows are at 325 MHz. A confusion band that does not end at the
 floor and a dN/dS preset of another frequency are refused before any download
-too. A lower floor fetches more rows only with a
-template subtracted deeper, declared through
+too. Another floor needs a template subtracted at that floor, declared
+through
 ``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` (or ``flux_min``) in
 ``bright_catalog_kwargs`` overrides the floor sent to the catalogue, and that
 floor is checked too, before any download, in two ways:

@@ -2116,10 +2116,18 @@ Fixed
     passes only when the scaled threshold equals the catalogue's
     completeness floor (relative 1e-12). Its gap branch was unreachable: a
     4 Jy threshold beside a 10 to 20 Jy catalogue passed, losing every source
-    from 4 to 10 Jy. **Breaking:** a floor above the scaled threshold now
-    raises (the ``realistic_foreground`` recipe's default floor, 3.3 Jy
-    against Haslam's 2 Jy at 408 MHz scaled to 3.2944 Jy at 200 MHz, is
-    one).
+    from 4 to 10 Jy. ``realistic_foreground`` applies the same rule before
+    any download: ``bright_catalog_flux_min_jy`` (and a ``flux_limit`` sent
+    in ``bright_catalog_kwargs``) must equal the template's cut scaled to the
+    catalogue's frequency with alpha -0.7, and a floor above it is now refused
+    with the scaled value in the message, as one below it already was. For
+    ``haslam`` and ``gleam`` that is ``2 * (200/408)**-0.7`` =
+    3.2943604304344283 Jy; the former 3.3 Jy floor lost 4 GLEAM EGC sources
+    whole-sky (``Fpwide`` 3.2947 to 3.2997 Jy, 13.19 Jy in total), counted on
+    the CfA mirror's recorded answer of 2026-11-26 down to 3.0 Jy. The shipped
+    ``configs/realistic_foreground_example.yaml`` now states that floor
+    (it stated 3.5 Jy). **Breaking:** a floor above the scaled threshold now
+    raises, in the combination and in the recipe.
   - ``SkyProvenance`` refuses an unordered ``flux_completeness_jy`` (it
     accepted ``(5.0, 3.0)``; a unit test reached the gap branch only through
     that inverted band, and now tests the real gap) and an unordered or
