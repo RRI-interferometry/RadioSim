@@ -153,7 +153,87 @@ _MEASURED = {
         "fdd2c65b56de3435982249a0aa4f9fb6c8a51e291b6815fce0c09579f1c20f0b",
     ),
 }
-_PINS = {"osx-arm64-py311": _MEASURED, "osx-arm64-py312": _MEASURED}
+#: The linux-64 cells, measured on 2026-12-11 on ``compute04`` (AMD Ryzen 9
+#: 5900X, AVX2/FMA3, no AVX-512) under both locked Python environments, which
+#: agree: three runs per environment (two processes with 8 xdist workers, one
+#: with 3), every value identical.  Before recording, the protocol above was
+#: run on the same machine in both environments: with this file as it stood at
+#: ``7e1b6fb``, the pre-fix code ``22c0764`` and the fix ``7e1b6fb`` give the
+#: same 11 sky, cone and box values, and only the five union values differ.
+#: The point draws differ from the osx-arm64 ones (vectorized ``exp``/``log``/
+#: ``arcsin``); the regional HEALPix draws are byte-identical to them.
+_MEASURED_LINUX_64 = {
+    "sky/poisson_point": (
+        71509,
+        "57f80c05708637ff39929d990a38b23d681e5fe8d3e71296e5e36ebe6ae227a3",
+    ),
+    "cone/poisson_point": (
+        9596,
+        "1ee31ee83016fea125e42cf5b76740ddf46634e3e43e66a766f04ef1a9b53d1e",
+    ),
+    "cone/extragalactic_point_isotropic": (
+        7635,
+        "28d88f585911ccc717722a9ceab2775c63528cb4d65fcf342c4fb014b1d9e9d5",
+    ),
+    "cone/extragalactic_point_clustered": (
+        7407,
+        "b19fb5e7dd9722da561135c3c2f8cc663d8c47750cd628ad57c1f6198c05aec7",
+    ),
+    "cone/extragalactic_healpix_isotropic": (
+        22,
+        "a9384e9f45f44790fbef07a125468914615196c634b5c50f176341311541d201",
+    ),
+    "cone/extragalactic_healpix_clustered": (
+        22,
+        "95304c847da15d381d393a60cd568e30a4be8c03f0fc85f16b3a3b0f1545f828",
+    ),
+    "box/poisson_point": (
+        6272,
+        "c53337df7af4ea3b38b7dd988b25ae127bdfce75a239e639f33876ae8e6b47dc",
+    ),
+    "box/extragalactic_point_isotropic": (
+        4959,
+        "b9e6d488d7bf0330d9e5e7a3edc4a72485f3acc4d24dfba75243fd7dfa292dd9",
+    ),
+    "box/extragalactic_point_clustered": (
+        5111,
+        "2193fab63befcc394044542de172375c2a7baefe59f7da6f5ea76ac7aabe6ea9",
+    ),
+    "box/extragalactic_healpix_isotropic": (
+        20,
+        "f30b24afd316b59f020b49b7ec35542d6698fa08b9c73d63ebda07618af98cb7",
+    ),
+    "box/extragalactic_healpix_clustered": (
+        20,
+        "d5bfe3b517aa925c613e3d42fc4d51a7b16a8cccebf46d38c393949e78dae7b1",
+    ),
+    "union/poisson_point": (
+        4236,
+        "3f7b58e2f5cc0962d21568ec6712b9def54b366660ae51cac12bb03321d2aec9",
+    ),
+    "union/extragalactic_point_isotropic": (
+        3326,
+        "e2601fe693c0a9937188634d8293e469a20b29b293c64b81e5d7dc8d338a6790",
+    ),
+    "union/extragalactic_point_clustered": (
+        3248,
+        "b13cebcf62fa7460db8b5e90e0df440bdf9a6d28bd0ebd023f7e71a39a5bea30",
+    ),
+    "union/extragalactic_healpix_isotropic": (
+        14,
+        "518ff4800c7f7e6754d4745469d1eb292b2bf512b6858b8439b2dd1dbfcb9af6",
+    ),
+    "union/extragalactic_healpix_clustered": (
+        14,
+        "fdd2c65b56de3435982249a0aa4f9fb6c8a51e291b6815fce0c09579f1c20f0b",
+    ),
+}
+_PINS = {
+    "linux-64-py311": _MEASURED_LINUX_64,
+    "linux-64-py312": _MEASURED_LINUX_64,
+    "osx-arm64-py311": _MEASURED,
+    "osx-arm64-py312": _MEASURED,
+}
 
 
 def _digest(notes: str, *arrays: np.ndarray) -> str:
