@@ -9,6 +9,30 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Catalogue positions, LoTSS sizes and NVSS polarization are stated
+  choices.** Breaking: three required fields, none with a default (the
+  migration guide says what keeps the former loads). ``position_frame``
+  (``fk5`` or ``icrs``) on every VizieR catalogue but 3C: VizieR declares the
+  J2000 columns of all 14 tables FK5 while the survey papers, in the parts
+  read, say only J2000 or name no frame, and the loaders read them as ICRS
+  without saying so. ``fk5`` rotates positions and position angles to ICRS, by
+  7.3 to 31.7 mas on the 350 recorded rows (25 per table) and at most 32 mas
+  anywhere. Rules written in a catalogue's own positions still compare those:
+  compared after the rotation, 199 of the 638 WENSS main-survey rows that the
+  polar survey supplies would have loaded a second time. ``source_sizes``
+  (``intrinsic`` or ``none``) on LoTSS DR1 and DR2 loads the published
+  deconvolved axes or points. ``linear_polarization`` (``catalogue`` or
+  ``none``) on NVSS loads Stokes Q and U from ``polFlux`` and ``polPA``, or
+  none; a row whose bias-subtracted ``polFlux`` is zero or negative loads
+  unpolarized, and a positive one without an angle is refused. The load
+  reports the rows each choice decided. The diffuse models' registry
+  resolutions are those of the maps pygdsm loads: LFSM 3.0 deg (was 5 deg, now
+  also the lower bound of its ``angular_resolution_rad``), GSM2016 56 arcmin
+  below 10 GHz and 24 above, and GSM2008 per basemap (1, 2 and 5.1 deg),
+  through ``DiffuseModelEntry.resolve_native_resolution_arcmin``, which the
+  diffuse loader does not call yet. The nine earlier footprint assets are
+  checked against a pixel hash in the registry when they load.
+
 - **Survey footprints for VLSSr, LoTSS DR2, GLEAM and MALS.** Ten packaged
   footprints (NSIDE 256, ICRS) give these catalogues a coverage footprint, so a
   load reports ``PARTIAL_SKY`` with its footprint and fraction, and a

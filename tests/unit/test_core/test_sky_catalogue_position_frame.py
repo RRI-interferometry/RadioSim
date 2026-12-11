@@ -1,7 +1,7 @@
 """The frame a VizieR J2000 table's positions are read in (audit finding F30).
 
 VizieR declares ``RAJ2000``/``DEJ2000`` as FK5 (``<COOSYS system="eq_FK5">``)
-on every J2000 table RadioSim loads, while the survey papers say only J2000.
+on every J2000 table RadioSim loads, while the survey papers say J2000 at most.
 The parent read them as ICRS without saying so. ``position_frame: fk5 | icrs``
 is now required, with no default.
 

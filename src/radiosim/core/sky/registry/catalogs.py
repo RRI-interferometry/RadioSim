@@ -1276,7 +1276,7 @@ class VizierCatalogEntry(_CatalogBase):
         description=(
             "The celestial frames the table's positions may be read in. A "
             "J2000 table has two: VizieR declares its ``RAJ2000``/``DEJ2000`` "
-            "columns FK5 (``eq_FK5``), while the survey papers say only J2000, "
+            "columns FK5 (``eq_FK5``), while the survey papers say J2000, "
             "so a load names one (``position_frame``). A single frame is the "
             "one reading, used without being asked for."
         ),
@@ -1426,19 +1426,22 @@ class VizierCatalogEntry(_CatalogBase):
                 },
             }
         merged = _with_index_fields(cast(object, data))
-        if isinstance(merged, dict):
-            raw = cast("dict[str, object]", merged)
-            frames = raw.get("position_frames", ("fk5", "icrs"))
-            if isinstance(frames, tuple | list) and len(frames) > 1:
-                fields = cast("dict[str, str]", raw["config_fields"])
-                raw["config_fields"] = {**fields, "position_frame": "position_frame"}
-            if raw.get("polarization") is not None:
-                fields = cast("dict[str, str]", raw["config_fields"])
-                raw["config_fields"] = {
-                    **fields,
-                    "linear_polarization": "linear_polarization",
-                }
-        return merged
+        if not isinstance(merged, dict):
+            return merged
+        raw = cast("dict[str, object]", merged)
+        frames = cast(
+            "tuple[str, ...]", raw.get("position_frames", POSITION_FRAMES[:2])
+        )
+        if len(frames) > 1:
+            fields = cast("dict[str, str]", raw["config_fields"])
+            raw["config_fields"] = {**fields, "position_frame": "position_frame"}
+        if raw.get("polarization") is not None:
+            fields = cast("dict[str, str]", raw["config_fields"])
+            raw["config_fields"] = {
+                **fields,
+                "linear_polarization": "linear_polarization",
+            }
+        return raw
 
     @model_validator(mode="after")
     def _validate_position_frames(self) -> VizierCatalogEntry:

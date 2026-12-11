@@ -1355,9 +1355,9 @@ def _survey_part_index(
     return index
 
 
-def _north_rotation_deg(positions: SkyCoord, frame: str) -> np.ndarray:
+def _north_rotation_deg(positions: Any, frame: str) -> np.ndarray:
     """Position angle (deg, ICRS north through east) of ``frame``'s north at
-    each of the ICRS ``positions``.
+    each of the ICRS ``positions`` (a ``SkyCoord``).
 
     Added to an angle the catalogue measures from its own frame's north, it
     gives the angle from ICRS north: 0 when the frame is ICRS. For FK5 it is
@@ -1365,8 +1365,8 @@ def _north_rotation_deg(positions: SkyCoord, frame: str) -> np.ndarray:
     where the two frames' poles are 22 mas apart.
     """
     if frame == "icrs":
-        return np.zeros(positions.shape, dtype=np.float64)
-    pole = SkyCoord(0.0 * _DEGREE, 90.0 * _DEGREE, frame=frame).icrs
+        return np.zeros(len(positions), dtype=np.float64)
+    pole: Any = SkyCoord(0.0 * _DEGREE, 90.0 * _DEGREE, frame=frame).icrs
     angle = np.asarray(positions.position_angle(pole).deg, dtype=np.float64)
     return np.where(angle > 180.0, angle - 360.0, angle)
 
@@ -1473,7 +1473,9 @@ def _extract_vizier_sources(
         )
         flux_valid = coord_ok
 
-    catalog_ra_rad, catalog_dec_rad = sc.ra.rad, sc.dec.rad
+    printed: Any = sc
+    catalog_ra_rad = np.asarray(printed.ra.rad, dtype=np.float64)
+    catalog_dec_rad = np.asarray(printed.dec.rad, dtype=np.float64)
     if position_frame != "icrs":
         sc = sc.icrs
 
@@ -2566,7 +2568,7 @@ def _load_from_vizier_catalog(
         The celestial frame the table's J2000 positions, and any position
         angle it gives, are read in. Required, with no default, on every
         J2000 table: VizieR declares its ``RAJ2000``/``DEJ2000`` columns FK5,
-        while the survey papers say only J2000. ``fk5`` rotates the positions
+        while the survey papers say J2000 at most. ``fk5`` rotates the positions
         and angles to ICRS (at most 32 mas); ``icrs`` takes them as they
         stand. Refused for 3C, whose B1950 positions are FK4.
     coverage_noise_ratio : float, optional

@@ -7,6 +7,9 @@ each row ``Q = P cos(2 chi)`` and ``U = P sin(2 chi)`` (IAU, ``chi`` from north
 through east, turned to ICRS north with the position), and ``none`` loads every
 row unpolarized.
 
+The NVSS angle is ``atan(U / Q) / 2`` of the survey's own images (Battye et al.
+2009), so the loaded Q and U have the signs of those images, taken as IAU.
+
 The published NVSS flux density has its noise bias subtracted, so it is zero or
 negative on a row without a detection; such a row, and one without a polarized
 flux density, loads unpolarized. The published angle is the one at the survey

@@ -1729,7 +1729,7 @@ class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
 
     vizier_host: str
     #: The frame the table's J2000 positions are read in; required, with no
-    #: default (VizieR declares FK5, the survey papers say only J2000).
+    #: default (VizieR declares FK5, the survey papers say J2000 at most).
     position_frame: Literal["fk5", "icrs"]
 
     @field_validator("vizier_host", mode="before")

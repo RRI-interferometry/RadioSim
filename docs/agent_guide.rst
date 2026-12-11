@@ -194,10 +194,12 @@ listed as ``network_services`` in the reference) download at setup.
   ``options.vizier_host`` is missing.
 * **No default host or conventions.** ``vizier_host`` has no default, and
   neither do the choices that change what loads (``flux_quantity``,
-  ``spectral_index``, ``row_selection``, ``source_sizes`` and the others named
+  ``position_frame``, ``spectral_index``, ``row_selection``, ``source_sizes``
+  and the others named
   in the reference). ``validate`` names each one that is missing: for
-  ``gleam``, ``flux_quantity``, ``spectral_index`` and ``vizier_host``; for
-  ``vlass`` (with a host), ``flux_quantity``, ``row_selection``,
+  ``gleam``, ``flux_quantity``, ``position_frame``, ``spectral_index`` and
+  ``vizier_host``; for ``vlass`` (with a host), ``flux_quantity``,
+  ``row_selection``, ``position_frame``,
   ``spectral_index`` and ``source_sizes`` with the values each accepts. What
   each choice means is in :doc:`user_guide/sky_models`, "Catalogue Load
   Conventions".
@@ -222,6 +224,7 @@ listed as ``network_services`` in the reference) download at setup.
          max_rows=200,
          vizier_host="vizier.cfa.harvard.edu",
          flux_quantity="peak",
+         position_frame="icrs",
          spectral_index="catalogue",
          missing_spectral_index=-0.8,
          precision=PrecisionConfig.double(),
