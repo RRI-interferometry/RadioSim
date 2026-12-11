@@ -3444,7 +3444,7 @@ def build_simulation_result(
             noisy[absent] = complex(math.nan, math.nan)
             sigma_values = np.array(sigma_values, copy=True)
             sigma_values[absent] = math.nan
-        if not np.all(np.isfinite(noisy[~flags])):
+        if not np.all(np.isfinite(noisy[np.logical_not(flags)])):
             raise InvalidResultError("noisy visibilities must be finite")
         if realisation.store_noiseless:
             noiseless_visibilities = visibilities
@@ -3638,7 +3638,7 @@ def build_loaded_simulation_result(
             raise InvalidResultError("noise sigma dtype does not match weights")
         if sigma_input.shape != visibility_array.shape:
             raise ResultShapeError("noise sigma must match the visibility shape")
-        present_sigma = sigma_input[~flag_array]
+        present_sigma = sigma_input[np.logical_not(flag_array)]
         if not np.all(np.isfinite(present_sigma)) or np.any(present_sigma < 0.0):
             raise InvalidResultError("noise sigma must be finite and nonnegative")
         sigma_array = _immutable_array(sigma_input, dtype=expected_weight_dtype)
@@ -3651,7 +3651,7 @@ def build_loaded_simulation_result(
                 raise InvalidResultError(
                     "the noiseless cube must match the visibility dtype and shape"
                 )
-            if not np.all(np.isfinite(noiseless_array[~flag_array])):
+            if not np.all(np.isfinite(noiseless_array[np.logical_not(flag_array)])):
                 raise InvalidResultError("the noiseless cube must be finite")
     elif noise_sigma is not None or noiseless_visibilities is not None:
         raise InvalidResultError("a noise sigma or noiseless cube needs a noise record")
