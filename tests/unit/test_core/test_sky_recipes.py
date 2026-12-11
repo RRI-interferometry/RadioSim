@@ -365,6 +365,8 @@ def fake_pysm3(monkeypatch):
     class _Emission:
         def __init__(self, data):
             self._data = data
+            # A Quantity's numbers in its native unit.
+            self.value = data
 
         def to(self, *_args, **_kwargs):
             return self._data

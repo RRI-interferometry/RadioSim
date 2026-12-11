@@ -208,6 +208,8 @@ def _install_fake_pysm3(
         def __init__(self, data: np.ndarray) -> None:
             self._data = data
             self.shape = data.shape
+            # A Quantity's numbers in its native unit.
+            self.value = data
 
         def to(self, *_args: object, **_kwargs: object) -> _Emission:
             return self
