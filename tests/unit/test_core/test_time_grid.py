@@ -152,3 +152,165 @@ def test_time_grid_checks_the_limit_before_allocation():
 
     assert caught.value.requested_count == MAX_TIME_SAMPLES + 1
     assert caught.value.limit == MAX_TIME_SAMPLES
+
+
+# --- exact start time, exact grid and the exposure rule (queue row 70) -----
+
+from fractions import Fraction  # noqa: E402
+
+from radiosim.core.time_grid import (  # noqa: E402
+    canonical_start_time_iso,
+    parse_utc_start_time,
+)
+
+#: 2025-01-01T00:00:00 UTC as an exact Julian date (no leap second near it).
+_JD_2025 = Fraction(2460676) + Fraction(1, 2)
+
+
+def _exact_jd(grid: ObservationTimeGrid, index: int) -> Fraction:
+    return Fraction(float(grid.utc_jd1[index])) + Fraction(float(grid.utc_jd2[index]))
+
+
+def _correctly_rounded(exact: Fraction) -> Fraction:
+    """The nearest two-part double with an integer first part."""
+    first = round(exact)
+    return Fraction(first) + Fraction(float(exact - first))
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        "2025-01-01T00:00:00.123456",
+        "2025-01-01T00:00:00.0000004",
+        "2025-01-01T00:00:00.000000000123",
+    ],
+)
+def test_start_time_keeps_every_digit(start):
+    grid = build_observation_time_grid(
+        start_time=start,
+        duration_seconds=1.0,
+        cadence_seconds=1.0,
+        exposure_rule="full_cadence",
+    )
+    exact = _JD_2025 + Fraction(start.rsplit(":", 1)[1]) / 86400
+
+    assert grid.start_time_iso == start
+    assert _exact_jd(grid, 0) == _correctly_rounded(exact)
+    # The two-part double resolves the start to half an ulp of jd2.
+    assert abs(_exact_jd(grid, 0) - exact) * 86400 <= Fraction(2.4e-12)
+
+
+def test_grid_centres_are_correctly_rounded_exact_instants():
+    grid = build_observation_time_grid(
+        start_time="2025-01-01T00:00:00",
+        duration_seconds=86400.0,
+        cadence_seconds=10.0,
+        exposure_rule="full_cadence",
+    )
+
+    assert len(grid) == 8640
+    for index in range(len(grid)):
+        exact = _JD_2025 + Fraction(10 * index, 86400)
+        assert _exact_jd(grid, index) == _correctly_rounded(exact), index
+    # Astropy's own normal form, so a round trip through Time keeps the pair.
+    assert grid.utc_jd2[0] == 0.5
+    assert np.array_equal(grid.as_astropy().jd1, grid.utc_jd1)
+    assert np.array_equal(grid.as_astropy().jd2, grid.utc_jd2)
+
+
+def test_grid_is_exact_across_a_leap_second():
+    grid = build_observation_time_grid(
+        start_time="2016-12-31T23:59:59.25",
+        duration_seconds=2.0,
+        cadence_seconds=0.5,
+        exposure_rule="full_cadence",
+    )
+    # 2016-12-31 lasts 86401 SI seconds; ERFA's quasi-JD spreads them over one
+    # day, and 2017-01-01 starts at JD 2457754.5.
+    last_day = Fraction(2457753) + Fraction(1, 2)
+    expected = [
+        last_day + Fraction(86399.25) / 86401,
+        last_day + Fraction(86399.75) / 86401,
+        last_day + Fraction(86400.25) / 86401,
+        last_day + Fraction(86400.75) / 86401,
+    ]
+
+    assert [_exact_jd(grid, k) for k in range(4)] == [
+        _correctly_rounded(value) for value in expected
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rule", "widths", "last_offset"),
+    [
+        ("full_cadence", (1.0, 1.0, 1.0), Fraction(2)),
+        ("clip_last", (1.0, 1.0, 0.5), Fraction(7, 4)),
+    ],
+)
+def test_exposure_rule_sizes_and_centres_the_last_sample(rule, widths, last_offset):
+    grid = build_observation_time_grid(
+        start_time="2025-01-01T00:00:00",
+        duration_seconds=2.5,
+        cadence_seconds=1.0,
+        exposure_rule=rule,
+    )
+
+    assert grid.exposure_rule == rule
+    assert tuple(grid.integration_time_seconds) == widths
+    # The observation is [start - 0.5 s, start + 2.0 s); clip_last ends the last
+    # exposure there and centres the sample on what is left, [1.5 s, 2.0 s).
+    assert _exact_jd(grid, 2) == _correctly_rounded(_JD_2025 + last_offset / 86400)
+
+
+def test_exposure_rules_agree_on_a_whole_number_of_cadences():
+    grids = [
+        build_observation_time_grid(
+            start_time="2025-01-01T00:00:00",
+            duration_seconds=3.0,
+            cadence_seconds=1.0,
+            exposure_rule=rule,
+        )
+        for rule in ("full_cadence", "clip_last")
+    ]
+
+    assert np.array_equal(grids[0].utc_jd1, grids[1].utc_jd1)
+    assert np.array_equal(grids[0].utc_jd2, grids[1].utc_jd2)
+    assert np.array_equal(
+        grids[0].integration_time_seconds, grids[1].integration_time_seconds
+    )
+
+
+def test_unknown_exposure_rule_is_rejected():
+    with pytest.raises(InvalidTimeGridError, match="exposure_rule"):
+        build_observation_time_grid(
+            start_time="2025-01-01T00:00:00",
+            duration_seconds=2.5,
+            cadence_seconds=1.0,
+            exposure_rule="minimum",
+        )
+
+
+@pytest.mark.parametrize(
+    ("text", "canonical"),
+    [
+        ("2025-01-01", "2025-01-01T00:00:00.000"),
+        ("2025-01-01 06:07", "2025-01-01T06:07:00.000"),
+        ("2025-01-02T12:34:56.1234567+05:30", "2025-01-02T07:04:56.1234567"),
+        ("2025-01-01T00:10:00-01:00", "2025-01-01T01:10:00.000"),
+        ("2025-01-01T00:00:00.5Z", "2025-01-01T00:00:00.500"),
+        ("2016-12-31T23:59:60.5", "2016-12-31T23:59:60.500"),
+        ("2017-01-01T05:29:60.25+05:30", "2016-12-31T23:59:60.250"),
+    ],
+)
+def test_start_time_spellings_have_one_exact_canonical_form(text, canonical):
+    assert canonical_start_time_iso(text) == canonical
+    assert parse_utc_start_time(canonical) == parse_utc_start_time(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["J2000", "2025:001:00:00:00", "2025-01-01T23:59:60", "2025-01-01T24:00:00"],
+)
+def test_start_time_outside_the_iso_utc_calendar_is_refused(text):
+    with pytest.raises(InvalidTimeGridError):
+        parse_utc_start_time(text)
