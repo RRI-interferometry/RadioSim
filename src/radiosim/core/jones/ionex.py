@@ -69,6 +69,9 @@ import numpy.typing as npt
 
 __all__ = [
     "IONEX_CONVENTION",
+    "WGS84_FLATTENING",
+    "WGS84_SEMI_MAJOR_AXIS_M",
+    "geocentric_antenna_coordinates",
     "IonexCoverageError",
     "IonexFile",
     "IonexFormatError",
@@ -103,7 +106,7 @@ def _label(line: str) -> str:
 
 
 def _float_fields(text: str, starts: tuple[int, ...], width: int) -> list[float]:
-    values = []
+    values: list[float] = []
     for start in starts:
         field = text[start : start + width].strip()
         values.append(float(field))
@@ -340,7 +343,7 @@ def read_ionex(path: str | Path) -> IonexFile:
     numbers = sorted(tec)
     if numbers != list(range(1, len(numbers) + 1)):
         raise IonexFormatError(f"{path}: TEC maps are not numbered 1..n")
-    epochs = []
+    epochs: list[float] = []
     for n in numbers:
         map_epoch = tec[n][0]
         if map_epoch is None:
@@ -379,6 +382,54 @@ def read_ionex(path: str | Path) -> IonexFile:
         tec_tecu=tec_array,
         rms_tecu=rms_array,
     )
+
+
+#: The WGS84 ellipsoid, the datum of RadioSim's site coordinates.
+WGS84_SEMI_MAJOR_AXIS_M: Final[float] = 6_378_137.0
+WGS84_FLATTENING: Final[float] = 1.0 / 298.257223563
+
+
+def geocentric_antenna_coordinates(
+    *,
+    latitude_deg: float,
+    longitude_deg: float,
+    height_m: float,
+    positions_enu_m: Any,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return each antenna's geocentric latitude and longitude, in radians.
+
+    The site's WGS84 geodetic position goes to ECEF by the closed form
+    ``((N + h) cos phi cos l, (N + h) cos phi sin l, (N (1 - e^2) + h) sin phi)``
+    with ``N = a / sqrt(1 - e^2 sin^2 phi)``; each antenna adds its ENU offset
+    rotated into ECEF.  The IONEX standard tabulates geocentric latitude.
+    """
+    phi = math.radians(float(latitude_deg))
+    lam = math.radians(float(longitude_deg))
+    height = float(height_m)
+    e2 = WGS84_FLATTENING * (2.0 - WGS84_FLATTENING)
+    prime = WGS84_SEMI_MAJOR_AXIS_M / math.sqrt(1.0 - e2 * math.sin(phi) ** 2)
+    origin = np.array(
+        [
+            (prime + height) * math.cos(phi) * math.cos(lam),
+            (prime + height) * math.cos(phi) * math.sin(lam),
+            (prime * (1.0 - e2) + height) * math.sin(phi),
+        ],
+        dtype=np.float64,
+    )
+    east = np.array([-math.sin(lam), math.cos(lam), 0.0])
+    north = np.array(
+        [-math.sin(phi) * math.cos(lam), -math.sin(phi) * math.sin(lam), math.cos(phi)]
+    )
+    up = np.array(
+        [math.cos(phi) * math.cos(lam), math.cos(phi) * math.sin(lam), math.sin(phi)]
+    )
+    enu = np.asarray(positions_enu_m, dtype=np.float64).reshape(-1, 3)
+    ecef = origin + enu[:, 0:1] * east + enu[:, 1:2] * north + enu[:, 2:3] * up
+    latitudes: npt.NDArray[np.float64] = np.arctan2(
+        ecef[:, 2], np.hypot(ecef[:, 0], ecef[:, 1])
+    )
+    longitudes: npt.NDArray[np.float64] = np.arctan2(ecef[:, 1], ecef[:, 0])
+    return latitudes, longitudes
 
 
 def ionex_pierce_point(
@@ -457,7 +508,7 @@ def _spatial(
         i = column(np.floor(p + 0.5).astype(np.int64))
         j = np.floor(q + 0.5).astype(np.int64)
         values = grid[j, i]
-    elif method == "bilinear":
+    else:
         i0 = np.floor(p).astype(np.int64)
         j0 = np.minimum(np.floor(q).astype(np.int64), max(n_lat - 2, 0))
         if not ionex.wraps_in_longitude:
@@ -474,8 +525,6 @@ def _spatial(
             + fq * (1.0 - fp) * e01
             + fp * fq * e11
         )
-    else:  # pragma: no cover - the config literal admits only the two
-        raise ValueError(f"unknown spatial interpolation {method!r}")
     if np.any(np.isnan(values)):
         raise IonexCoverageError(
             "a pierce point needs a grid value the file marks as not available (9999)"
@@ -502,7 +551,9 @@ def interpolate_ionex(
     epochs = ionex.epochs_mjd
     t = float(time_mjd)
     # Compare in seconds from the first epoch, where the map epochs are exact.
-    seconds = np.round((epochs - epochs[0]) * 86400.0, 6)
+    seconds: npt.NDArray[np.float64] = np.asarray(
+        np.rint((epochs - epochs[0]) * 86400.0 * 1e6) / 1e6, dtype=np.float64
+    )
     elapsed = (t - float(epochs[0])) * 86400.0
     if elapsed < -1e-6 or elapsed > seconds[-1] + 1e-6:
         raise IonexCoverageError(

@@ -76,7 +76,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, TypeAlias, cast
+from typing import Annotated, Literal, Self, TypeAlias, cast
 
 from pydantic import (
     Field,
@@ -1027,7 +1027,7 @@ class FrozenFlowDriftConfig(StrictFrozenModel):
                 "written as YYYY-MM-DDTHH:MM:SS with an optional fraction"
             )
         try:
-            datetime.fromisoformat(text)
+            _ = datetime.fromisoformat(text)
         except ValueError as exc:
             raise ValueError(
                 f"reference_epoch_utc={text!r} is not a calendar time: {exc}"
@@ -1039,19 +1039,20 @@ def _omit_absent_fields(
     model: StrictFrozenModel,
     handler: SerializerFunctionWrapHandler,
     names: tuple[str, ...],
-) -> Any:
+) -> object:
     """Dump ``model`` without the named fields that are ``None``.
 
     Fields added to an existing block must not change the dump of a document
     that does not use them: the dump is what ``jones_sha256`` and
     ``provenance_sha256`` hash.
     """
-    data = handler(model)
+    data: object = handler(model)
     if isinstance(data, dict):
+        mapping = cast(dict[str, object], data)
         for name in names:
             if getattr(model, name) is None:
-                cast(dict[str, Any], data).pop(name, None)
-    return data
+                _ = mapping.pop(name, None)
+    return cast(object, data)
 
 
 class ConstantTecModel(StrictFrozenModel):
@@ -1226,7 +1227,7 @@ class TurbulentTecModel(StrictFrozenModel):
     drift: FrozenFlowDriftConfig | None = None
 
     @model_serializer(mode="wrap")
-    def omit_absent_drift(self, handler: SerializerFunctionWrapHandler) -> Any:
+    def omit_absent_drift(self, handler: SerializerFunctionWrapHandler) -> object:
         return _omit_absent_fields(self, handler, ("drift",))
 
 

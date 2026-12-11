@@ -732,3 +732,36 @@ def test_ionex_backend_parity(tmp_path, linear_file: Path, backend_name: str) ->
         )
 
     assert_backend_parity(build, backend_name=backend_name)
+
+
+def test_the_geocentric_antenna_coordinates_match_astropy() -> None:
+    """The WGS84 closed form against astropy's ``EarthLocation`` ECEF."""
+    from astropy import units as u
+    from astropy.coordinates import EarthLocation
+
+    from radiosim.core.jones.ionex import geocentric_antenna_coordinates
+
+    lat, lon, height = -30.72152, 21.4283, 1073.0
+    enu = np.array(
+        [[0.0, 0.0, 0.0], [3000.0, -1200.0, 15.0], [-25000.0, 40000.0, -3.0]]
+    )
+    got_lat, got_lon = geocentric_antenna_coordinates(
+        latitude_deg=lat, longitude_deg=lon, height_m=height, positions_enu_m=enu
+    )
+    site = EarthLocation.from_geodetic(lon * u.deg, lat * u.deg, height * u.m)
+    x, y, z = (site.x.to_value(u.m), site.y.to_value(u.m), site.z.to_value(u.m))
+    phi, lam = math.radians(lat), math.radians(lon)
+    east = np.array([-math.sin(lam), math.cos(lam), 0.0])
+    north = np.array(
+        [-math.sin(phi) * math.cos(lam), -math.sin(phi) * math.sin(lam), math.cos(phi)]
+    )
+    up = np.array(
+        [math.cos(phi) * math.cos(lam), math.cos(phi) * math.sin(lam), math.sin(phi)]
+    )
+    ecef = np.array([x, y, z]) + enu @ np.vstack([east, north, up])
+    np.testing.assert_allclose(
+        got_lat, np.arctan2(ecef[:, 2], np.hypot(ecef[:, 0], ecef[:, 1])), atol=1e-14
+    )
+    np.testing.assert_allclose(got_lon, np.arctan2(ecef[:, 1], ecef[:, 0]), atol=1e-14)
+    # Geocentric latitude is closer to the equator than geodetic at -30.7 deg.
+    assert 0.0 < math.degrees(got_lat[0]) - lat < 0.2

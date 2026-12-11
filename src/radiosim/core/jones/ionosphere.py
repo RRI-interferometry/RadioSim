@@ -120,7 +120,7 @@ from __future__ import annotations
 import math
 import threading
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -555,7 +555,7 @@ class IonosphereJones(JonesTerm):
         row = self._require_row(antenna_idx)
         model = self._tec_model
         time_key = None if time_mjd is None else float(time_mjd)
-        if type(model) is ResolvedIonexTecModel:
+        if isinstance(model, ResolvedIonexTecModel):
             if time_key is None:
                 raise ValueError(
                     "IonosphereJones.slant_tec_tecu needs time_mjd for IONEX maps"
@@ -563,9 +563,13 @@ class IonosphereJones(JonesTerm):
             return model.slant_tec_tecu(
                 row, directions.alt_rad, directions.az_rad, time_key
             )
-        cache: dict[int, tuple[object, float | None, Any]] | None = None
-        if type(model) is ResolvedTurbulentTecModel:
-            cache = getattr(self._slant_cache, "rows", None)
+        cache: dict[int, tuple[object, float | None, npt.NDArray[np.float64]]] | None
+        cache = None
+        if isinstance(model, ResolvedTurbulentTecModel):
+            cache = cast(
+                "dict[int, tuple[object, float | None, npt.NDArray[np.float64]]] | None",
+                getattr(self._slant_cache, "rows", None),
+            )
             if cache is None:
                 cache = {}
                 self._slant_cache.rows = cache
@@ -573,6 +577,7 @@ class IonosphereJones(JonesTerm):
             if cached is not None and cached[0] is directions and cached[1] == time_key:
                 return cached[2]
         altitude = np.asarray(directions.alt_rad, dtype=np.float64)
+        vertical: npt.NDArray[np.float64]
         if model.is_uniform:
             vertical = np.full(
                 altitude.shape, model.vertical_tec_tecu, dtype=np.float64
@@ -585,7 +590,7 @@ class IonosphereJones(JonesTerm):
             )
             east = east_offset + float(self._positions_enu_m[row, 0])
             north = north_offset + float(self._positions_enu_m[row, 1])
-            if type(model) is ResolvedTurbulentTecModel:
+            if isinstance(model, ResolvedTurbulentTecModel):
                 vertical = model.vertical_tec_tecu_at(
                     east,
                     north,
@@ -595,9 +600,11 @@ class IonosphereJones(JonesTerm):
                 )
             else:
                 vertical = model.vertical_tec_tecu_at(east, north)
-        slant = vertical * slant_factor(altitude, shell_height_m=self._shell_height_m)
+        slant: npt.NDArray[np.float64] = vertical * slant_factor(
+            altitude, shell_height_m=self._shell_height_m
+        )
         if cache is not None:
-            slant.setflags(write=False)
+            _ = slant.setflags(write=False)
             cache[row] = (directions, time_key, slant)
         return slant
 
@@ -686,9 +693,9 @@ class IonosphereJones(JonesTerm):
         """Include the resolved screen parameters in the term's record."""
         config = super().get_config()
         model = self._tec_model
-        if type(model) is ResolvedIonexTecModel:
+        if isinstance(model, ResolvedIonexTecModel):
             config["tec_screen"] = model.as_config()
-        elif type(model) is ResolvedTecModel:
+        elif isinstance(model, ResolvedTecModel):
             config["vertical_tec_tecu"] = model.vertical_tec_tecu
             config["gradient_east_tecu_per_km"] = model.gradient_east_tecu_per_km
             config["gradient_north_tecu_per_km"] = model.gradient_north_tecu_per_km

@@ -111,6 +111,10 @@ __all__ = [
 FROZEN_FLOW_CONVENTION: Final[str] = "radiosim.ionosphere.frozen-flow.v1"
 
 
+def _empty_elapsed_cache() -> dict[float, float]:
+    return {}
+
+
 def screen_velocity_east_north(
     *,
     speed_m_per_s: float,
@@ -125,14 +129,7 @@ def screen_velocity_east_north(
     """
     speed = float(speed_m_per_s)
     azimuth = math.radians(float(azimuth_deg))
-    if azimuth_names == "toward":
-        sign = 1.0
-    elif azimuth_names == "from":
-        sign = -1.0
-    else:  # pragma: no cover - the config literal admits only the two
-        raise ValueError(
-            f"azimuth_names must be 'toward' or 'from', got {azimuth_names!r}"
-        )
+    sign = 1.0 if azimuth_names == "toward" else -1.0
     return sign * speed * math.sin(azimuth), sign * speed * math.cos(azimuth)
 
 
@@ -153,7 +150,7 @@ class ResolvedFrozenFlow:
     velocity_north_m_per_s: float
     reference_epoch_utc: str
     _elapsed_cache: dict[float, float] = field(
-        default_factory=dict, init=False, repr=False, compare=False
+        default_factory=_empty_elapsed_cache, init=False, repr=False, compare=False
     )
 
     def __post_init__(self) -> None:
@@ -166,12 +163,14 @@ class ResolvedFrozenFlow:
         object.__setattr__(self, "velocity_east_m_per_s", east)
         object.__setattr__(self, "velocity_north_m_per_s", north)
         # Parse once, so a malformed epoch fails at construction.
-        self._reference_time()
+        _ = self._reference_time()
 
-    def _reference_time(self):  # noqa: ANN202 - astropy Time
-        from astropy.time import Time
+    def _reference_time(self) -> Any:
+        """Return the reference epoch as an astropy ``Time`` (untyped library)."""
+        from astropy.time import Time  # pyright: ignore[reportMissingTypeStubs]
 
-        return Time(self.reference_epoch_utc, format="isot", scale="utc")
+        time_class: Any = Time
+        return time_class(self.reference_epoch_utc, format="isot", scale="utc")
 
     def elapsed_seconds(self, time_mjd: float) -> float:
         """Return ``t - t_ref`` in SI seconds for a UTC Modified Julian Date."""
@@ -179,13 +178,13 @@ class ResolvedFrozenFlow:
         cached = self._elapsed_cache.get(key)
         if cached is not None:
             return cached
-        from astropy.time import Time
+        from astropy.time import Time  # pyright: ignore[reportMissingTypeStubs]
 
-        elapsed = float(
-            (Time(key, format="mjd", scale="utc") - self._reference_time()).to_value(
-                "s"
-            )
+        time_class: Any = Time
+        interval: Any = (
+            time_class(key, format="mjd", scale="utc") - self._reference_time()
         )
+        elapsed = float(interval.to_value("s"))
         self._elapsed_cache[key] = elapsed
         return elapsed
 
@@ -306,14 +305,12 @@ def tec_structure_amplitude(
         )
         tecu_per_rad = frequency / (2.0 * math.pi * _TEC_PHASE_CONSTANT_HZ_PER_TECU)
         return phase_amplitude * tecu_per_rad**2
-    if strength == "differential_tec_rms":
-        if rms_tecu is None:
-            raise ValueError("differential_tec_rms needs rms_tecu")
-        rms = float(rms_tecu)
-        if not (math.isfinite(rms) and rms > 0.0):
-            raise ValueError("rms_tecu must be positive and finite")
-        return rms**2 / (STRUCTURE_FUNCTION_CONSTANT * length ** (5.0 / 3.0))
-    raise ValueError(f"unknown strength {strength!r}")
+    if rms_tecu is None:
+        raise ValueError("differential_tec_rms needs rms_tecu")
+    rms = float(rms_tecu)
+    if not (math.isfinite(rms) and rms > 0.0):
+        raise ValueError("rms_tecu must be positive and finite")
+    return rms**2 / (STRUCTURE_FUNCTION_CONSTANT * length ** (5.0 / 3.0))
 
 
 class TurbulentScreen:
@@ -356,11 +353,9 @@ class TurbulentScreen:
         if outer_scale == "von_karman":
             kappa_0 = 2.0 * math.pi / length
             start = _VON_KARMAN_START_FACTOR * kappa_0
-        elif outer_scale == "kolmogorov":
+        else:
             kappa_0 = 0.0
             start = 2.0 * math.pi / length
-        else:
-            raise ValueError(f"unknown outer_scale {outer_scale!r}")
         n_log = math.ceil(BINS_PER_DECADE * math.log10(kappa_high / start))
         edges = start * 10.0 ** (np.arange(n_log + 1) / BINS_PER_DECADE)
         if outer_scale == "von_karman":

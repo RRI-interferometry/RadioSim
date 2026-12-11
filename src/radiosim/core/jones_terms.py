@@ -86,6 +86,7 @@ from radiosim.core.jones.gain import GainJones, ResolvedGainTimeModel
 from radiosim.core.jones.ionex import (
     IonexFormatError,
     ResolvedIonexTecModel,
+    geocentric_antenna_coordinates,
     read_ionex,
 )
 from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
@@ -1163,54 +1164,6 @@ def _resolve_turbulent_tec_model(config: Any) -> ResolvedTurbulentTecModel:
     )
 
 
-def _antenna_geocentric_rad(
-    instrument: ResolvedInstrument,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return each antenna's geocentric latitude and longitude, in radians.
-
-    The antenna's ECEF position is the WGS84 site position plus its ENU offset
-    rotated into ECEF; the IONEX standard tabulates geocentric latitude.
-    """
-    from astropy import units as u
-    from astropy.coordinates import EarthLocation
-
-    location = instrument.location
-    latitude = math.radians(float(location.latitude_deg))
-    longitude = math.radians(float(location.longitude_deg))
-    site = EarthLocation.from_geodetic(
-        float(location.longitude_deg) * u.deg,
-        float(location.latitude_deg) * u.deg,
-        float(location.height_m) * u.m,
-    )
-    origin = np.array(
-        [site.x.to_value(u.m), site.y.to_value(u.m), site.z.to_value(u.m)],
-        dtype=np.float64,
-    )
-    east = np.array([-math.sin(longitude), math.cos(longitude), 0.0])
-    north = np.array(
-        [
-            -math.sin(latitude) * math.cos(longitude),
-            -math.sin(latitude) * math.sin(longitude),
-            math.cos(latitude),
-        ]
-    )
-    up = np.array(
-        [
-            math.cos(latitude) * math.cos(longitude),
-            math.cos(latitude) * math.sin(longitude),
-            math.sin(latitude),
-        ]
-    )
-    enu = np.array(
-        [antenna.position_enu_m for antenna in instrument.antennas], dtype=np.float64
-    )
-    ecef = origin + enu[:, 0:1] * east + enu[:, 1:2] * north + enu[:, 2:3] * up
-    return (
-        np.arctan2(ecef[:, 2], np.hypot(ecef[:, 0], ecef[:, 1])),
-        np.arctan2(ecef[:, 1], ecef[:, 0]),
-    )
-
-
 def _resolve_ionex_tec_model(
     config: Any,
     *,
@@ -1244,7 +1197,13 @@ def _resolve_ionex_tec_model(
             f"to {float(np.max(run_times_mjd))}, reach outside the IONEX maps, MJD "
             f"{first} to {last}; the maps are not extrapolated."
         )
-    latitudes, longitudes = _antenna_geocentric_rad(instrument)
+    location = instrument.location
+    latitudes, longitudes = geocentric_antenna_coordinates(
+        latitude_deg=float(location.latitude_deg),
+        longitude_deg=float(location.longitude_deg),
+        height_m=float(location.height_m),
+        positions_enu_m=[antenna.position_enu_m for antenna in instrument.antennas],
+    )
     return ResolvedIonexTecModel(
         ionex=ionex,
         time_interpolation=config.time_interpolation,
