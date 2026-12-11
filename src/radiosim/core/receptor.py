@@ -1191,6 +1191,100 @@ def resolve_receptors(
     )
 
 
+#: Chain terms that need two receptors on every antenna they act on.
+_PAIR_ONLY_TERMS: dict[str, str] = {
+    "D": (
+        "D is the leakage between an antenna's two receptors; a lone feed's "
+        "response to the orthogonal polarization is its own ellipse "
+        "(single_feed.ellipticity_deg and orientation_deg), so describe it there"
+    ),
+    "X": (
+        "X is the phase of receptor 1 relative to receptor 0; with one receptor "
+        "there is no relative phase, and the feed's own phase is G's"
+    ),
+}
+#: Chain terms keyed per (antenna, feed) whose overrides must name a present feed.
+_PER_FEED_TERMS = ("G", "B", "Rc", "Kd")
+
+
+def _complex_entry(value: object) -> complex:
+    if isinstance(value, tuple):
+        real, imaginary = value  # type: ignore[misc]
+        return complex(float(real), float(imaginary))  # type: ignore[arg-type]
+    return complex(float(value))  # type: ignore[arg-type]
+
+
+def check_single_feed_jones(
+    receptors: ResolvedReceptorSet,
+    jones_config: Any,
+    baselines: Any,
+) -> None:
+    """Refuse a ``jones:`` entry that would be silently unread for a single feed.
+
+    * ``D`` and ``X`` need two receptors: either one in a run with any
+      single-feed antenna is refused (their array-wide value reaches every
+      antenna).
+    * A ``per_antenna`` override of ``G``, ``B``, ``Rc`` or ``Kd`` that names the
+      absent feed of a single-feed antenna would never be read.
+    * An ``M`` entry other than ``1`` on a product a baseline does not form
+      would never be read.
+
+    ``G``, ``B``, ``Rc``, ``Kd`` on the present feed, and ``T``, ``Z``, ``Q``,
+    act on a single feed and are accepted.
+    """
+    if jones_config is None or not receptors.has_single_feed:
+        return
+    single = {
+        antenna_id.number: receptor.single_feed
+        for antenna_id, receptor in receptors.receptor_by_antenna.items()
+        if receptor.single_feed is not None
+    }
+    names = {
+        antenna_id.number: antenna_id.name
+        for antenna_id in receptors.receptor_by_antenna
+    }
+    for letter, reason in _PAIR_ONLY_TERMS.items():
+        if getattr(jones_config, letter, None) is not None:
+            first = min(single)
+            raise SingleFeedTermError(
+                f"jones.{letter} is enabled, and antenna {names[first]!r} has a "
+                f"single feed (receptors.*.single_feed). {reason}; remove "
+                f"jones.{letter} or give the antenna a feed pair."
+            )
+    for letter in _PER_FEED_TERMS:
+        block = getattr(jones_config, letter, None)
+        if block is None:
+            continue
+        for index, entry in enumerate(getattr(block, "per_antenna", ())):
+            feed = single.get(entry.antenna)
+            if feed is not None and entry.feed != feed.slot:
+                raise SingleFeedTermError(
+                    f"jones.{letter}.per_antenna[{index}] sets feed {entry.feed} of "
+                    f"antenna {names[entry.antenna]!r}, which has a single feed "
+                    f"labelled {feed.label!r} in slot {feed.slot}; the value would "
+                    "never be read. Remove the entry or key it to that slot."
+                )
+    block = getattr(jones_config, "M", None)
+    if block is None:
+        return
+    overrides = {tuple(entry.antennas): entry.matrix for entry in block.per_baseline}
+    presence = receptors.correlation_presence(baselines)
+    for row, baseline in enumerate(baselines):
+        key = (int(baseline.ant1.number), int(baseline.ant2.number))
+        matrix = overrides.get(key, block.matrix)
+        if matrix is None:
+            continue
+        for product in range(4):
+            entry = _complex_entry(matrix[product // 2][product % 2])
+            if not presence[row, product] and entry != 1.0:
+                raise SingleFeedTermError(
+                    f"jones.M sets entry [{product // 2}][{product % 2}] = {entry!r} "
+                    f"on baseline {key}, a product that baseline does not form "
+                    "because an antenna of it has a single feed; the value would "
+                    "never be read. Set that entry to 1."
+                )
+
+
 @dataclass(frozen=True, slots=True)
 class ReceptorFrameAntenna:
     """How ``receptors.frame`` acts on one antenna, resolved against its beam.
@@ -1460,6 +1554,7 @@ __all__ = [
     "SingleFeedTermError",
     "ReceptorFrameAntenna",
     "check_parked_feed_angles",
+    "check_single_feed_jones",
     "check_receptor_frame_named",
     "is_full_efield_definition",
     "receptor_frame_plan",

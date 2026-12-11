@@ -347,6 +347,7 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
+        _refuse_single_feeds(request.receptors)
         _refuse_general_feed_pairs(request.receptors)
         shapes = _request_morphology_issues(request)
         if not shapes:
@@ -548,6 +549,47 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
         source_names=getattr(metadata, "source_name", None),
         source_ids=getattr(metadata, "source_id", None),
     )
+
+
+#: The refusal code of a single-feed antenna under the m-mode strategy.
+MMODE_SINGLE_FEED_CODE = "mmode_single_feed"
+
+
+def _refuse_single_feeds(receptors: ResolvedReceptorSet) -> None:
+    """Refuse any single-feed antenna before the m-mode solver does any work.
+
+    The governed receptor cells (``core/mmode/transfer.py``) build a 2x2 ``C``
+    from each antenna's basis and feed rotation and publish all four products;
+    a one-receptor antenna would be given a second feed it does not have.
+
+    Raises
+    ------
+    radiosim.io.config_resolution.UnsupportedConfigError
+        Code :data:`MMODE_SINGLE_FEED_CODE`, when any antenna has one receptor.
+    """
+    from radiosim.io.config import ConfigIssue
+    from radiosim.io.config_resolution import UnsupportedConfigError
+
+    single = [
+        antenna.name
+        for antenna, receptor in receptors.receptor_by_antenna.items()
+        if receptor.single_feed is not None
+    ]
+    if single:
+        raise UnsupportedConfigError(
+            [
+                ConfigIssue(
+                    "receptors",
+                    MMODE_SINGLE_FEED_CODE,
+                    "execution.simulator 'mmode' cannot carry a single-feed "
+                    "antenna (receptors.*.single_feed), set for antenna(s) "
+                    f"{', '.join(repr(name) for name in single)}: its receptor "
+                    "cells build a two-feed C and publish all four products. "
+                    "Use execution.simulator 'rime'.",
+                    stage="unsupported",
+                )
+            ]
+        )
 
 
 def _refuse_general_feed_pairs(receptors: ResolvedReceptorSet) -> None:

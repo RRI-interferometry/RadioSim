@@ -59,6 +59,7 @@ from radiosim.core.precision import PrecisionConfig
 from radiosim.core.receptor import (
     ResolvedFeedPair,
     ResolvedReceptorSet,
+    ResolvedSingleFeed,
     UnsupportedFeedGeometryError,
 )
 
@@ -181,8 +182,47 @@ class _SquintPlan:
     squint: ResolvedSquint
     receptor_basis: str
     feed_rotation_rad: float
-    feed_array: tuple[str, str]
+    feed_array: tuple[str, ...]
     feed_pair: ResolvedFeedPair | None = None
+    single_feed: ResolvedSingleFeed | None = None
+
+
+def _check_squint_inverse_precision(
+    plans: Mapping[AntennaId, _SquintPlan], precision: PrecisionConfig
+) -> None:
+    """Refuse a general pair whose squint inverse loses too much at this dtype.
+
+    ``C^-1`` amplifies rounding by about ``1/|det C|``.  Resolution's
+    :data:`~radiosim.core.receptor.MIN_FEED_PAIR_DETERMINANT` keeps the relative
+    rounding of the inverse below ``eps64 / 1e-9`` (about ``2.2e-7``) at
+    ``complex128``; the squinted beam is composed at the beam's evaluation dtype
+    (the ``default`` precision), so the same relative bound scales the
+    determinant limit by ``eps(dtype) / eps64``.  At ``complex128`` the limit is
+    the resolution bound itself; at ``complex64`` it is about ``0.54``.
+    """
+    from radiosim.core.receptor import (
+        MIN_FEED_PAIR_DETERMINANT,
+        DegenerateFeedPairError,
+    )
+
+    dtype = np.dtype(precision.get_complex_dtype("default"))
+    limit = MIN_FEED_PAIR_DETERMINANT * float(
+        np.finfo(dtype).eps / np.finfo(np.float64).eps
+    )
+    for antenna_id, plan in plans.items():
+        if plan.feed_pair is None:
+            continue
+        determinant = plan.feed_pair.determinant_magnitude()
+        if determinant < limit:
+            raise DegenerateFeedPairError(
+                "beams.squint: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} has a "
+                f"general feed pair with |det C| = {determinant!r}, below "
+                f"{limit!r}, the bound at which the squinted beam's C^-1, "
+                f"composed at {dtype.name}, keeps the relative rounding of the "
+                "double-precision bound (about 2.2e-7). Use a higher 'default' "
+                "precision or a pair closer to orthogonal."
+            )
 
 
 def _squint_arcsine_argument(
@@ -1398,6 +1438,14 @@ def _evaluate_squinted_response(
         samples.append(np.asarray(sampled)[:, 0, 0])
 
     result_dtype = np.dtype(samples[0].dtype)
+    if squint_plan.single_feed is not None:
+        # One feed sees its own displaced beam: ``C E = d C`` on its one row is
+        # met by the scalar ``E = d I2`` (the zero row of ``C`` reads nothing).
+        single = np.zeros((samples[0].size, 2, 2), dtype=result_dtype, order="C")
+        single[:, 0, 0] = samples[0]
+        single[:, 1, 1] = samples[0]
+        single.setflags(write=False)
+        return single
     diagonal = np.zeros((samples[0].size, 2, 2), dtype=result_dtype, order="C")
     diagonal[:, 0, 0] = samples[0]
     diagonal[:, 1, 1] = samples[1]
@@ -1881,6 +1929,7 @@ def _squint_plans(
             feed_rotation_rad=receptor.feed_rotation_rad,
             feed_array=receptor.feed_array,
             feed_pair=receptor.feed_pair,
+            single_feed=receptor.single_feed,
         )
     return plans
 
@@ -1942,6 +1991,16 @@ def _efield_receptor_expectations(
                 "receptor and beam resolution disagree."
             )
         canonical = AntennaId(antenna_id.number, antenna_id.name)
+        if receptor.single_feed is not None:
+            raise UnsupportedFeedGeometryError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} has a "
+                "single feed (receptors.*.single_feed) and a full-efield beam. "
+                "The beam describes a native feed pair; choosing one of its feeds "
+                "for a one-receptor antenna is not implemented, and the single "
+                "feed's ellipse would be read a second time. Use a scalar or "
+                "squinted beam with a single feed."
+            )
         if receptor.feed_pair is not None:
             raise UnsupportedFeedGeometryError(
                 "beams: canonical antenna "
@@ -2107,6 +2166,7 @@ def _load_beam_system(
         observation_frequencies_hz=observation_frequencies_hz,
         receptors=receptors,
     )
+    _check_squint_inverse_precision(squint_by_antenna, precision)
     efield_latitude_rad = _efield_site_latitude(
         site_latitude_rad,
         required=bool(efield_expectations),

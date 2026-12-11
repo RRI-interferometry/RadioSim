@@ -620,6 +620,14 @@ class Simulator:
             baseline_selection=self._instrument_state.selection,
             precision=self._precision,
         )
+        if self._receptor_set is not None:
+            from radiosim.core.receptor import check_single_feed_jones
+
+            check_single_feed_jones(
+                self._receptor_set,
+                self._resolved.jones,
+                self._instrument_state.selection.baselines,
+            )
 
     def _noise_pairs(self) -> tuple[tuple[int, int], ...]:
         if self._instrument_state is None:

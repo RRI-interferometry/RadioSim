@@ -2539,7 +2539,10 @@ def noise_summary_block(
     """
     if not snapshot or sigma is None:
         return {}
-    nonzero = sigma[sigma > 0.0]
+    # A product a single-feed antenna cannot form has a NaN sigma and is left
+    # out of both bounds.
+    present = sigma[~np.isnan(sigma)]
+    nonzero = present[present > 0.0]
     return {
         "noise": {
             "generator": snapshot["generator"],
@@ -2550,7 +2553,7 @@ def noise_summary_block(
             "bandwidth_factor": snapshot["bandwidth_factor"],
             "noiseless_scientific_sha256": snapshot["noiseless_scientific_sha256"],
             "sigma_minimum_jy": float(nonzero.min()) if nonzero.size else 0.0,
-            "sigma_maximum_jy": float(sigma.max()),
+            "sigma_maximum_jy": float(present.max()) if present.size else 0.0,
         }
     }
 
