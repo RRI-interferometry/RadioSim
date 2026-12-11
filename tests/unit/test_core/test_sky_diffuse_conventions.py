@@ -261,6 +261,13 @@ def _rj_cmb(nu: float) -> float:
     return _T0 * x / np.expm1(x)
 
 
+def _linearized_cmb(nu: float) -> float:
+    """``T0 dB/dT`` of the 2.725 K CMB in K_RJ, closed form, CODATA 2018."""
+    h, k, _ = _codata()
+    x = h * nu / (k * _T0)
+    return _T0 * x**2 * np.exp(x) / np.expm1(x) ** 2
+
+
 def _k_rj_per_mjysr(nu: float) -> float:
     _, k, c = _codata()
     return 1e-20 * c**2 / (2.0 * k * nu**2)
@@ -416,7 +423,7 @@ def test_haslam_frequencies_outside_its_range_are_refused(frequency):
 
 
 @pytest.mark.parametrize("frequency", [10e6, 150e6, 94e9])
-def test_gsm2008_cmb_in_both_forms(frequency):
+def test_gsm2008_cmb_in_each_form(frequency):
     _require_cached("GSM_DATA_URL")
     without = np.asarray(
         _pygdsm("GlobalSkyModel", include_cmb=False).generate(frequency),
@@ -436,10 +443,16 @@ def test_gsm2008_cmb_in_both_forms(frequency):
     np.testing.assert_allclose(
         rayleigh_jeans - without, _rj_cmb(frequency), rtol=1e-9, atol=0
     )
+    linearized = _load(
+        "gsm2008", frequency, 512, include_cmb=True, cmb_brightness="linearized"
+    )
+    np.testing.assert_allclose(
+        linearized - without, _linearized_cmb(frequency), rtol=1e-9, atol=0
+    )
 
 
 @pytest.mark.parametrize("frequency", [10e6, 408e6])
-def test_lfsm_cmb_in_both_forms(frequency):
+def test_lfsm_cmb_in_each_form(frequency):
     """pygdsm subtracts 2.725 K from each LFSM map unless include_cmb."""
     _require_cached("LFSM_DATA_URL")
     pygdsm_without = np.asarray(
@@ -460,6 +473,33 @@ def test_lfsm_cmb_in_both_forms(frequency):
     np.testing.assert_allclose(
         rayleigh_jeans - pygdsm_without, _T0 - _rj_cmb(frequency), rtol=0, atol=spacing
     )
+    linearized = _load("lfsm", frequency, 256, cmb_brightness="linearized")
+    np.testing.assert_allclose(
+        linearized - pygdsm_without,
+        _T0 - _linearized_cmb(frequency),
+        rtol=0,
+        atol=spacing,
+    )
+
+
+def test_linearized_is_pygdsm_gsm2016_include_cmb_term():
+    """pygdsm's GSM2016 adds ``K_CMB2MJysr(T0, nu)``: in K_RJ that is the
+    linearized form, 2.1795 K at 94 GHz, not 2.725 K. Agreement is limited
+    by pygdsm's truncated constants (about 4e-6)."""
+    pytest.importorskip("pygdsm")
+    from pygdsm.gsm16 import K_CMB2MJysr, K_RJ2MJysr
+
+    from radiosim.core.sky.loaders.diffuse import cmb_brightness_k
+
+    for nu in (10e6, 150e6, 1e9, 30e9, 94e9, 300e9):
+        pygdsm_term = K_CMB2MJysr(_T0, nu) / K_RJ2MJysr(1.0, nu)
+        assert cmb_brightness_k("linearized", nu) == pytest.approx(
+            pygdsm_term, rel=1e-5
+        )
+        assert cmb_brightness_k("linearized", nu) == pytest.approx(
+            _linearized_cmb(nu), rel=1e-12
+        )
+    assert cmb_brightness_k("linearized", 94e9) == pytest.approx(2.1795, abs=1e-4)
 
 
 @pytest.mark.parametrize(

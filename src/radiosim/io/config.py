@@ -772,7 +772,9 @@ class DiffuseSkySourceConfig(SkySourceConfig):
     #: Required for ``model: haslam``, refused otherwise; no default.
     haslam_spectral_index: FiniteFloat | None = None
     #: How the CMB enters the map; required where it matters (see the loader).
-    cmb_brightness: Literal["rayleigh_jeans", "thermodynamic"] | None = None
+    cmb_brightness: Literal["rayleigh_jeans", "thermodynamic", "linearized"] | None = (
+        None
+    )
 
     @field_validator("nside")
     @classmethod
@@ -1482,10 +1484,11 @@ def _validate_haslam_spectral_index(value: Any) -> float:
 
 
 def _validate_cmb_brightness(value: Any) -> str:
-    """``cmb_brightness``: ``rayleigh_jeans`` or ``thermodynamic``."""
-    if value not in ("rayleigh_jeans", "thermodynamic"):
+    """``cmb_brightness``: ``rayleigh_jeans``, ``thermodynamic`` or ``linearized``."""
+    if value not in ("rayleigh_jeans", "thermodynamic", "linearized"):
         raise ValueError(
-            f"cmb_brightness must be 'rayleigh_jeans' or 'thermodynamic', got {value!r}"
+            "cmb_brightness must be 'rayleigh_jeans', 'thermodynamic' or "
+            f"'linearized', got {value!r}"
         )
     return str(value)
 

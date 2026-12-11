@@ -246,12 +246,16 @@ def load_diffuse_sky(
         to every frequency. There is no default; pygdsm's own -2.6 is one
         choice, measured values run from about -2.5 to -2.9 with frequency
         and sky position.
-    cmb_brightness : {"rayleigh_jeans", "thermodynamic"} or None
+    cmb_brightness : {"rayleigh_jeans", "thermodynamic", "linearized"} or None
         How the CMB at ``T0 = 2.725 K`` (pygdsm's value) enters the
-        Rayleigh-Jeans map. ``"rayleigh_jeans"``: as its Rayleigh-Jeans
-        brightness ``T0 x / (exp(x) - 1)``, ``x = h nu / (k T0)`` (CODATA
-        2018 constants). ``"thermodynamic"``: as ``T0`` itself, which is
-        what pygdsm adds and subtracts. Required when ``include_cmb`` is
+        Rayleigh-Jeans map, with ``x = h nu / (k T0)`` (CODATA 2018
+        constants). ``"rayleigh_jeans"``: as its Rayleigh-Jeans brightness
+        ``T0 x / (exp(x) - 1)``. ``"thermodynamic"``: as ``T0`` itself, which
+        is what pygdsm adds for GSM2008 and removes from Haslam and LFSM.
+        ``"linearized"``: as ``T0 x**2 exp(x) / (exp(x) - 1)**2``, the
+        brightness of a small CMB temperature change scaled to ``T0``, which
+        is what pygdsm's GSM2016 ``include_cmb`` adds (2.1795 K at 94 GHz).
+        The three agree to 0.01 K below 1 GHz. Required when ``include_cmb`` is
         True, and for ``"haslam"`` and ``"lfsm"`` always, because pygdsm
         removes the CMB from those templates (from the 408 MHz Haslam map
         before scaling, from each LFSM map); refused otherwise.
@@ -448,8 +452,8 @@ def load_diffuse_sky(
 
 
 #: How the CMB enters a Rayleigh-Jeans map (``cmb_brightness``).
-CmbBrightness = Literal["rayleigh_jeans", "thermodynamic"]
-_CMB_BRIGHTNESS: tuple[str, ...] = ("rayleigh_jeans", "thermodynamic")
+CmbBrightness = Literal["rayleigh_jeans", "thermodynamic", "linearized"]
+_CMB_BRIGHTNESS: tuple[str, ...] = ("rayleigh_jeans", "thermodynamic", "linearized")
 
 #: The CMB temperature pygdsm adds and subtracts (K).
 PYGDSM_T_CMB_K = 2.725
@@ -463,6 +467,28 @@ def cmb_rayleigh_jeans_k(frequency_hz: float, t_cmb_k: float = PYGDSM_T_CMB_K) -
     """
     x = H_PLANCK * frequency_hz / (K_BOLTZMANN * t_cmb_k)
     return float(t_cmb_k * x / np.expm1(x))
+
+
+def cmb_linearized_k(frequency_hz: float, t_cmb_k: float = PYGDSM_T_CMB_K) -> float:
+    """``T dB/dT`` of a blackbody at ``t_cmb_k``, in Rayleigh-Jeans kelvin.
+
+    ``T x**2 exp(x) / (exp(x) - 1)**2``: the brightness of a small temperature
+    change, applied to the whole of ``t_cmb_k``. This is pygdsm's GSM2016
+    ``include_cmb`` term (``K_CMB2MJysr(T0, nu)``), with CODATA 2018 constants.
+    """
+    x = H_PLANCK * frequency_hz / (K_BOLTZMANN * t_cmb_k)
+    return float(t_cmb_k * x * x * np.exp(x) / np.expm1(x) ** 2)
+
+
+def cmb_brightness_k(form: str, frequency_hz: float) -> float:
+    """The CMB at ``T0 = 2.725 K`` in Rayleigh-Jeans kelvin, in a named form."""
+    if form == "rayleigh_jeans":
+        return cmb_rayleigh_jeans_k(frequency_hz)
+    if form == "linearized":
+        return cmb_linearized_k(frequency_hz)
+    if form == "thermodynamic":
+        return PYGDSM_T_CMB_K
+    raise ValueError(f"unknown cmb_brightness {form!r}")
 
 
 def diffuse_convention_issues(
@@ -506,8 +532,9 @@ def diffuse_convention_issues(
         )
         issues.append(
             f"'cmb_brightness' is required ({why}): 'rayleigh_jeans' (the CMB's "
-            "Rayleigh-Jeans brightness T0 x/(exp(x)-1)) or 'thermodynamic' "
-            "(T0 = 2.725 K itself, as pygdsm does)"
+            "Rayleigh-Jeans brightness T0 x/(exp(x)-1)), 'thermodynamic' "
+            "(T0 = 2.725 K itself, as pygdsm's GSM2008, Haslam and LFSM) or "
+            "'linearized' (T0 x^2 e^x/(e^x-1)^2, as pygdsm's GSM2016)"
         )
     elif cmb_brightness is not None and cmb_brightness not in _CMB_BRIGHTNESS:
         issues.append(
@@ -602,27 +629,25 @@ def _cmb_adjustment_k(
     """What RadioSim adds (K) to pygdsm's CMB-free map at one frequency.
 
     pygdsm removed ``T0`` (thermodynamic) from the Haslam 408 MHz map and from
-    each LFSM map; under ``rayleigh_jeans`` the removed amount becomes the
-    RJ brightness, carried by the Haslam power law. ``include_cmb`` then adds
-    the CMB in the stated form.
+    each LFSM map; under another form the removed amount becomes that form's
+    brightness (carried by the Haslam power law), and under ``thermodynamic``
+    nothing changes. ``include_cmb`` then adds the CMB in the stated form.
     """
     if cmb_brightness is None:
         return 0.0
     t0 = PYGDSM_T_CMB_K
     adjustment = 0.0
-    if cmb_brightness == "rayleigh_jeans":
+    if cmb_brightness != "thermodynamic":
         if info.template_cmb == "subtracted_at_reference":
             reference = info.template_cmb_frequency_hz
             assert reference is not None and haslam_spectral_index is not None
-            adjustment += (t0 - cmb_rayleigh_jeans_k(reference)) * (
+            adjustment += (t0 - cmb_brightness_k(cmb_brightness, reference)) * (
                 frequency_hz / reference
             ) ** float(haslam_spectral_index)
         elif info.template_cmb == "subtracted_per_frequency":
-            adjustment += t0 - cmb_rayleigh_jeans_k(frequency_hz)
-        if include_cmb:
-            adjustment += cmb_rayleigh_jeans_k(frequency_hz)
-    elif include_cmb:
-        adjustment += t0
+            adjustment += t0 - cmb_brightness_k(cmb_brightness, frequency_hz)
+    if include_cmb:
+        adjustment += cmb_brightness_k(cmb_brightness, frequency_hz)
     return adjustment
 
 
