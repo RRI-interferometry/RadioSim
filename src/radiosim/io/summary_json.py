@@ -8,12 +8,14 @@ import os
 import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import cast
+from types import MappingProxyType
+from typing import Final, cast
 
 import numpy as np
 
 from radiosim.core.result import SimulationResult, noise_summary_block
 from radiosim.core.runtime_config import FrozenMapping
+from radiosim.core.time_grid import MMODE_EXPOSURE_RULE as MMODE_GRID_EXPOSURE_RULE
 from radiosim.io.atomic_paths import (
     create_sibling_temporary,
     fsync_directory,
@@ -339,16 +341,26 @@ def _json_tree(value: object) -> object:
 #: The registry key of the m-mode arm of the tagged solver union.
 MMODE_SOLVER_KEY = "mmode"
 
-#: The exposure rule a direct UTC-uniform grid follows, unchanged.
-DIRECT_EXPOSURE_RULE = "minimum of cadence_seconds and remaining observation duration"
-
-#: The exact turn coordinate is authoritative and UTC is an *output and
-#: provenance* coordinate: an m-mode grid's per-sample widths are mapped from
-#: its retained exposure edges, so they are neither a cadence nor a
-#: remaining-duration clamp.  Publishing the direct rule beside them would be
-#: wrong.
-MMODE_EXPOSURE_RULE = (
-    "exact ERA top-hat exposure edges mapped to UTC (radiosim.mmode-era-turn-grid.v1)"
+#: What each grid exposure rule means, published beside its name.
+EXPOSURE_RULE_DESCRIPTIONS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "full_cadence": (
+            "every sample is cadence_seconds wide; the last may run past the "
+            "end of the observation interval"
+        ),
+        "clip_last": (
+            "every sample is cadence_seconds wide except the last, which ends at "
+            "the end of the observation interval"
+        ),
+        # The exact turn coordinate is authoritative and UTC is an *output and
+        # provenance* coordinate: an m-mode grid's per-sample widths are mapped
+        # from its retained exposure edges, so they are neither a cadence nor a
+        # remaining-duration clamp.
+        MMODE_GRID_EXPOSURE_RULE: (
+            "exact ERA top-hat exposure edges mapped to UTC "
+            "(radiosim.mmode-era-turn-grid.v1)"
+        ),
+    }
 )
 
 
@@ -374,10 +386,12 @@ def _observation_summary(
         "cadence_seconds": result.time_grid.cadence_seconds,
         "duration_seconds": result.time_grid.duration_seconds,
         "interval_semantics": result.time_grid.interval_semantics,
-        "exposure_rule": DIRECT_EXPOSURE_RULE,
+        "exposure_rule": result.time_grid.exposure_rule,
+        "exposure_rule_description": EXPOSURE_RULE_DESCRIPTIONS[
+            result.time_grid.exposure_rule
+        ],
     }
-    if result.solver.solver == MMODE_SOLVER_KEY:
-        block["exposure_rule"] = MMODE_EXPOSURE_RULE
+    if result.solver.solver == MMODE_SOLVER_KEY or len(np.unique(widths)) > 1:
         block["minimum_integration_time_seconds"] = float(np.min(widths))
         block["maximum_integration_time_seconds"] = float(np.max(widths))
         block["distinct_integration_time_count"] = int(np.unique(widths).size)

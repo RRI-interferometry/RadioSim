@@ -1921,6 +1921,7 @@ def test_simulator_visibilities_use_real_rows_once_at_their_frequency(
         "start_time": start,
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
+        "exposure_rule": "full_cadence",
     }
     loaded = np.asarray(
         Simulator.from_mapping(mapping, base_dir=tmp_path)

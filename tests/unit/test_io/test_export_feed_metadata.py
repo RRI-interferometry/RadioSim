@@ -231,6 +231,7 @@ def _mapping(
             "start_time": START_ISO,
             "duration_seconds": 200.0,
             "time_step_seconds": 200.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",

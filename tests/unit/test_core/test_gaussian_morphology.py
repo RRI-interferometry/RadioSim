@@ -58,6 +58,7 @@ def _run(root: Path, sky, backend, monkeypatch):
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2400,
             "time_step_seconds": 1200,
+            "exposure_rule": "full_cadence",
         },
     )
     # A rime run whose result the receptor frame can change names it; ``celestial``

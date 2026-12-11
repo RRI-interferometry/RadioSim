@@ -78,6 +78,7 @@ def _from_parameters(
         start_time=observation["start_time"],
         duration_seconds=observation["duration_seconds"],
         time_step_seconds=observation["time_step_seconds"],
+        exposure_rule="full_cadence",
         sky_model=data["sky_model"],
         beams=data["beams"],
         visibility=data["visibility"],

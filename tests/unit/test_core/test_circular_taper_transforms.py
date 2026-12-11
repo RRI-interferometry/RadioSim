@@ -417,6 +417,7 @@ def _single_channel_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         baseline_selection={"correlations": "auto"},
     )

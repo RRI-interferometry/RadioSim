@@ -189,6 +189,7 @@ def _export(work: Path, *, source: SkyCoord, basis: str) -> ExportedRun:
             "start_time": START_ISO,
             "duration_seconds": DURATION_SECONDS,
             "time_step_seconds": TIME_STEP_SECONDS,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",

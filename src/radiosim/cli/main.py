@@ -332,6 +332,17 @@ def cli(
     help="Observation cadence in seconds",
 )
 @click.option(
+    "--exposure-rule",
+    required=True,
+    type=click.Choice(["full_cadence", "clip_last"]),
+    help=(
+        "How the last sample is sized when the duration is not a whole number "
+        "of cadences (required): full_cadence keeps every sample one cadence "
+        "wide, so the last runs past the end of the observation; clip_last "
+        "ends the last sample at the end of the observation"
+    ),
+)
+@click.option(
     "--export-pol-convention",
     type=click.Choice(["sum", "avg"]),
     default=None,
@@ -394,6 +405,7 @@ def simulate(
     start_time: str,
     duration_seconds: float,
     time_step_seconds: float,
+    exposure_rule: Literal["full_cadence", "clip_last"],
     export_pol_convention: Literal["sum", "avg"] | None,
     export_feed_label_order: Literal["x_east", "x_north"] | None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
@@ -431,6 +443,7 @@ def simulate(
             start_time=start_time,
             duration_seconds=duration_seconds,
             time_step_seconds=time_step_seconds,
+            exposure_rule=exposure_rule,
             export_pol_convention=export_pol_convention,
             export_feed_label_order=export_feed_label_order,
             uvfits_antenna_numbers=uvfits_antenna_numbers,
@@ -664,6 +677,7 @@ def run_simulate_mode(
     longitude: float,
     height: float,
     start_time: str,
+    exposure_rule: Literal["full_cadence", "clip_last"],
     duration_seconds: float = 1.0,
     time_step_seconds: float = 1.0,
     export_pol_convention: Literal["sum", "avg"] | None = None,
@@ -839,6 +853,7 @@ def run_simulate_mode(
             start_time=start_time,
             duration_seconds=duration_seconds,
             time_step_seconds=time_step_seconds,
+            exposure_rule=exposure_rule,
             sky_model=sky_input,
             visibility=visibility,
             execution=execution,

@@ -21,6 +21,7 @@ def _grid(*, duration: float = 3.0, cadence: float = 1.0) -> ObservationTimeGrid
         start_time="2025-01-01T00:00:00",
         duration_seconds=duration,
         cadence_seconds=cadence,
+        exposure_rule="full_cadence",
     )
 
 
@@ -90,6 +91,7 @@ def test_time_grid_preserves_two_part_utc_across_a_leap_second():
         start_time="2016-12-31T23:59:59",
         duration_seconds=3.0,
         cadence_seconds=1.0,
+        exposure_rule="full_cadence",
     )
     rendered = tuple(grid.as_astropy().isot)
 
@@ -124,6 +126,7 @@ def test_time_grid_rejects_subclasses_and_invalid_inputs():
             "start_time": "2025-01-01",
             "duration_seconds": 1.0,
             "cadence_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         }
         arguments[field] = value
         with pytest.raises(InvalidTimeGridError):
@@ -134,6 +137,7 @@ def test_time_grid_rejects_subclasses_and_invalid_inputs():
             start_time="not-a-time",
             duration_seconds=1.0,
             cadence_seconds=1.0,
+            exposure_rule="full_cadence",
         )
 
 
@@ -143,6 +147,7 @@ def test_time_grid_checks_the_limit_before_allocation():
             start_time="2025-01-01",
             duration_seconds=float(MAX_TIME_SAMPLES + 1),
             cadence_seconds=1.0,
+            exposure_rule="full_cadence",
         )
 
     assert caught.value.requested_count == MAX_TIME_SAMPLES + 1

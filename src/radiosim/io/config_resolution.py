@@ -18,7 +18,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import Enum
-from importlib import import_module
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -28,6 +27,7 @@ from pydantic import ValidationError, field_validator
 import radiosim.core.beam.models as resolved_beams
 import radiosim.io.beam_config as beam_input
 from radiosim.core.precision import PrecisionConfig
+from radiosim.core.result import InvalidTimeGridError
 from radiosim.core.runtime_config import (
     ConfigurationProvenance,
     FrozenMapping,
@@ -49,6 +49,7 @@ from radiosim.core.sky.registry import loader_registry
 from radiosim.core.time_grid import (
     ObservationTimeGrid,
     build_observation_time_grid,
+    canonical_start_time_iso,
 )
 from radiosim.io.config import (
     CliWorkflowConfig,
@@ -1529,7 +1530,7 @@ def resolve_canonical_era_grid(config: Any) -> Any:
     return build_canonical_era_grid(
         sidereal_samples=config.sidereal_samples,
         integration_fraction=config.integration_fraction,
-        start_time=_normalize_start_time(config.start_time),
+        start_time=canonical_start_time_iso(config.start_time),
     )
 
 
@@ -1547,9 +1548,10 @@ def _resolve_time_grid(config: Any) -> ObservationTimeGrid:
 
     if not isinstance(config, FullSiderealObsTimeConfig):
         return build_observation_time_grid(
-            start_time=_normalize_start_time(config.start_time),
+            start_time=config.start_time,
             duration_seconds=config.duration_seconds,
             cadence_seconds=config.time_step_seconds,
+            exposure_rule=config.exposure_rule,
         )
 
     era_grid = resolve_canonical_era_grid(config)
@@ -1602,11 +1604,6 @@ def _require_rime_iers_coverage(config: Any, time_grid: ObservationTimeGrid) -> 
                 )
             ]
         ) from error
-
-
-def _normalize_start_time(value: str) -> str:
-    time_module: Any = import_module("astropy.time")
-    return str(time_module.Time(value).utc.isot)
 
 
 def _resolution_issue(path: str, code: str, message: str) -> ConfigIssue:
@@ -1730,6 +1727,9 @@ def _child_source_path(path: str, item: str | int) -> str:
     return f"{path}.{item}" if path else item
 
 
+_START_TIME_OFFSET = re.compile(r"(?:Z|[+-]\d{2}:\d{2})$")
+
+
 def _normalize_source_value(
     value: object,
     *,
@@ -1750,14 +1750,13 @@ def _normalize_source_value(
     if isinstance(value, np.generic):
         return _normalize_source_value(value.item(), path=path, issues=issues)
     if isinstance(value, str):
-        if path == "obs_time.start_time":
+        if path == "obs_time.start_time" and _START_TIME_OFFSET.search(value.strip()):
+            # Converted exactly; datetime would truncate to microseconds.  An
+            # invalid value is left for validation to report.
             try:
-                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            except ValueError:
+                return canonical_start_time_iso(value)
+            except InvalidTimeGridError:
                 pass
-            else:
-                if parsed.tzinfo is not None and parsed.utcoffset() is not None:
-                    return parsed.astimezone(UTC).replace(tzinfo=None).isoformat()
         return value
     if value is None or isinstance(value, (bool, int, float)):
         return value

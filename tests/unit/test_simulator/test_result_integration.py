@@ -36,6 +36,7 @@ def _mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": duration_seconds,
             "time_step_seconds": time_step_seconds,
+            "exposure_rule": "full_cadence",
         },
         frequency={
             "mode": "explicit",

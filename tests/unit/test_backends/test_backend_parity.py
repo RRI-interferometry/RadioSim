@@ -48,10 +48,16 @@ FREQUENCIES = np.array([100e6, 101e6], dtype=np.float64)
 LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m)
 OBSTIME = Time("2025-01-01T00:00:00")
 TIME_GRID = build_observation_time_grid(
-    start_time=OBSTIME.isot, duration_seconds=2.0, cadence_seconds=1.0
+    start_time=OBSTIME.isot,
+    duration_seconds=2.0,
+    cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 SINGLE_TIME_GRID = build_observation_time_grid(
-    start_time=OBSTIME.isot, duration_seconds=1.0, cadence_seconds=1.0
+    start_time=OBSTIME.isot,
+    duration_seconds=1.0,
+    cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 LST_RAD = OBSTIME.sidereal_time("apparent", longitude=LOCATION.lon).rad
 

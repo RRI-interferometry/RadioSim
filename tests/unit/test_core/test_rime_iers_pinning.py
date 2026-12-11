@@ -254,6 +254,7 @@ def test_out_of_coverage_config_is_rejected_before_any_solver_work(
             "start_time": start_time,
             "duration_seconds": 2.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
     )
     with pytest.raises(ConfigSemanticError) as raised:
@@ -280,7 +281,10 @@ def test_solver_entry_guard_rejects_an_out_of_coverage_grid(
     )
     simulator.setup()
     far_future = build_observation_time_grid(
-        start_time="2100-01-01T00:00:00", duration_seconds=2.0, cadence_seconds=1.0
+        start_time="2100-01-01T00:00:00",
+        duration_seconds=2.0,
+        cadence_seconds=1.0,
+        exposure_rule="full_cadence",
     )
     request = dataclasses.replace(simulator.build_solve_request(), time_grid=far_future)
     calls: list[str] = []
@@ -431,6 +435,7 @@ def _long_baseline_mapping(tmp_path: Path) -> dict[str, Any]:
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         frequency={
             "mode": "explicit",
@@ -625,6 +630,7 @@ def test_ambient_state_is_restored_after_a_coverage_rejection(tmp_path: Path) ->
             start_time="2100-01-01T00:00:00",
             duration_seconds=2.0,
             cadence_seconds=1.0,
+            exposure_rule="full_cadence",
         ),
     )
     ambient_table = _perturbed_table(ut1_seconds=0.1)

@@ -60,6 +60,7 @@ Local formats also require explicit identity and geodetic location:
      start_time: "2025-01-01T00:00:00"
      duration_seconds: 60.0
      time_step_seconds: 10.0
+     exposure_rule: full_cadence
 
    obs_frequency:
      mode: explicit
@@ -251,6 +252,7 @@ input and is unchanged:
      start_time: "2025-01-01T00:00:00"
      duration_seconds: 60.0
      time_step_seconds: 10.0
+     exposure_rule: full_cadence
 
 Every sample centre must lie inside the pinned offline IERS Earth-orientation
 table; one outside it is rejected during resolution with issue code

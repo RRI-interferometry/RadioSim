@@ -100,6 +100,7 @@ def test_point_and_healpix_use_the_same_canonical_time_count(
         start_time=START_ISO,
         duration_seconds=duration,
         cadence_seconds=cadence,
+        exposure_rule="full_cadence",
     )
 
     point = calculate_visibility(
@@ -146,6 +147,7 @@ def _canonical_simulator(tmp_path: Path) -> Simulator:
             "start_time": START_ISO,
             "duration_seconds": 2.5,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
     )
     return Simulator.from_mapping(data, base_dir=tmp_path)

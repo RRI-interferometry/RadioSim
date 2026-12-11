@@ -867,11 +867,13 @@ WORKLOAD_TIME_GRID = build_observation_time_grid(
     start_time=WORKLOAD_OBSTIME.isot,
     duration_seconds=2.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 WORKLOAD_SINGLE_TIME_GRID = build_observation_time_grid(
     start_time=WORKLOAD_OBSTIME.isot,
     duration_seconds=1.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 _WORKLOAD_LST_RAD = WORKLOAD_OBSTIME.sidereal_time(
     "apparent", longitude=WORKLOAD_LOCATION.lon
