@@ -459,10 +459,10 @@ class TestRecipeDefaultsAndOptions:
         )
         assert sky.healpix is not None
 
-    def test_pysm3_include_cmb_rejected_with_component_hint(
+    def test_pysm3_include_cmb_rejected_naming_the_missing_monopole(
         self, precision, fake_pysm3
     ):
-        with pytest.raises(ValueError, match="'c1'"):
+        with pytest.raises(ValueError, match="PySM3 has no CMB monopole"):
             realistic_foreground_sky(
                 diffuse_kwargs={"output_frame": "icrs"},
                 diffuse="pysm3",

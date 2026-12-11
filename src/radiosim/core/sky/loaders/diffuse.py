@@ -620,6 +620,31 @@ def pysm3_native_nside(components: Sequence[str]) -> int:
     return max(native)
 
 
+#: PySM3 classes whose presets (``c1``-``c4`` in PySM3 3.4) are CMB maps:
+#: lensed or unlensed anisotropy with no monopole.
+PYSM3_CMB_CLASSES = frozenset({"CMBLensed", "CMBMap", "WebSkyCMB"})
+
+
+def pysm3_cmb_presets(components: Sequence[str]) -> list[str]:
+    """The presets in ``components`` that PySM3 builds from a CMB class.
+
+    Decided by each preset's ``class`` in PySM3's ``presets.cfg``, not by its
+    name: ``co1`` (CO lines) and ``cib1`` (CIB) are not CMB.
+    """
+    import importlib
+
+    presets: dict[str, dict[str, Any]] = importlib.import_module(
+        "pysm3.sky"
+    ).PRESET_MODELS
+    found: list[str] = []
+    for name in components:
+        if name not in presets:
+            raise ValueError(f"Unknown PySM3 preset {name!r}; known: {sorted(presets)}")
+        if presets[name].get("class") in PYSM3_CMB_CLASSES:
+            found.append(name)
+    return found
+
+
 @loader_registry.register_loader(
     "pysm3",
     config_section="pysm3",
@@ -816,14 +841,19 @@ def load_pysm3(
         f"{', stokes=IQU' if include_polarization else ''}"
     )
 
-    # PySM3 components are absolute, CMB-free brightness templates (unless "c1"
-    # is requested, which adds CMB).  Detect the CMB component to set the
-    # monopole convention; otherwise fall back to ABSOLUTE_NO_CMB.
-    includes_cmb = any(c.lower().startswith("c") for c in components_list)
+    # No PySM3 preset carries the 2.725 K CMB monopole: the CMB presets are
+    # anisotropy maps with zero mean, every other preset an absolute,
+    # CMB-free brightness.
+    cmb_presets = pysm3_cmb_presets(components_list)
     monopole_convention = (
-        MonopoleConvention.ABSOLUTE_WITH_CMB
-        if includes_cmb
+        MonopoleConvention.MEAN_SUBTRACTED
+        if len(cmb_presets) == len(components_list)
         else MonopoleConvention.ABSOLUTE_NO_CMB
+    )
+    cmb_note = (
+        f"; CMB anisotropy only ({'+'.join(cmb_presets)}), no 2.725 K monopole"
+        if cmb_presets
+        else ""
     )
 
     # PySM3's native resolution depends on the chosen preset; as a conservative
@@ -842,7 +872,10 @@ def load_pysm3(
         monopole_convention=monopole_convention,
         monopole_k=monopole_k,
         source_subtraction=SourceSubtractionStatus.NONE,
-        notes=f"pysm3:{'+'.join(components_list)}; {_frame_note(frame, working)}",
+        notes=(
+            f"pysm3:{'+'.join(components_list)}; {_frame_note(frame, working)}"
+            f"{cmb_note}"
+        ),
     )
     model_provenance = generated_provenance if provenance is None else provenance
 
