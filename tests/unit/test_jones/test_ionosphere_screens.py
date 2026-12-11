@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import pytest
 from pydantic import ValidationError
-from scipy import special
+from scipy import integrate, special
 
 from radiosim.backends import get_backend
 from radiosim.core.jones.directions import DirectionBatch
@@ -281,28 +281,76 @@ def _measured_structure_function(
     return samples.mean(axis=0), samples.std(axis=0, ddof=1) / math.sqrt(n_realisations)
 
 
-def test_the_kolmogorov_structure_function_is_frieds_law() -> None:
-    """``D_phi(r) = 6.8839 (r / r0)^(5/3)`` within 4 standard errors.
+def _one_minus_j0_over_x2(x: float) -> float:
+    """``(1 - J0(x)) / x^2``, by its power series below 0.5 (no cancellation)."""
+    if x >= 0.5:
+        return float((1.0 - special.j0(x)) / (x * x))
+    term, total, k = 0.25, 0.0, 1
+    while abs(term) > 1e-18:
+        total += term
+        k += 1
+        term *= -((x / 2.0) ** 2) / (k * k)
+    return total
 
-    300 realisations, 64 random pairs each, at separations from 50 m to 20 km;
-    ``r0 = 5 km`` at 150 MHz, ``L_max = 1e8 m``.  The cut-off deficit
-    ``0.0315 (2 pi r / L_max)^(1/3)`` is below 0.2 % at 20 km.
+
+def _band_limited_fraction(r: float, kappa_low: float, kappa_high: float) -> float:
+    """``D_band(r) / D_pure(r)`` for a Kolmogorov band ``[kappa_low, kappa_high]``.
+
+    ``D_pure = 4 pi A r^(5/3) I`` with ``I = Int_0^inf x^(-8/3)(1 - J0(x)) dx =
+    -2^(-8/3) Gamma(-5/6) / Gamma(11/6)``; the band removes ``Int_0^a`` (written
+    as ``x^(-2/3)`` times the smooth ``(1 - J0) / x^2``, by quadrature) and
+    ``Int_b^inf``, which is ``(3/5) b^(-5/3)`` up to the ``J0`` part, bounded
+    by ``b^(-8/3)`` and below 1e-7 of ``I`` for ``b > 300``.
+    """
+    total = -(2.0 ** (-8.0 / 3.0)) * math.gamma(-5.0 / 6.0) / math.gamma(11.0 / 6.0)
+    a, b = kappa_low * r, kappa_high * r
+    assert b > 300.0
+    low, _ = integrate.quad(
+        _one_minus_j0_over_x2, 0.0, a, weight="alg", wvar=(-2.0 / 3.0, 0.0)
+    )
+    high = 0.6 * b ** (-5.0 / 3.0)
+    return (total - low - high) / total
+
+
+def test_the_kolmogorov_structure_function_is_the_band_limited_law() -> None:
+    """The mode sum's ensemble ``D_phi`` is Fried's law cut to the modelled band.
+
+    ``r0 = 5 km`` at 150 MHz and ``L_max = 1e6 m``, chosen so the cut is large:
+    the band-limited law is 4.6 %, 12.4 % and 19 % below ``6.8839 (r/r0)^(5/3)``
+    at 50 m, 1 km and 3 km.  800 realisations x 32 random pairs.  The mean must
+    sit within 4 standard errors of the band-limited law and at least 6 from the
+    pure law at 1 and 3 km, so a wrong shortfall of a few percent is visible.
     """
     r0 = 5000.0
-    separations = np.array([50.0, 500.0, 5000.0, 20000.0])
+    separations = np.array([50.0, 1000.0, 3000.0])
     mean, error = _measured_structure_function(
-        lambda seed: _screen(seed=seed, r0_m=r0),
+        lambda seed: _screen(seed=seed, r0_m=r0, length_m=1.0e6),
         separations,
-        n_realisations=300,
-        n_pairs=64,
+        n_realisations=800,
+        n_pairs=32,
     )
-    expected = _FRIED * (separations / r0) ** (5.0 / 3.0)
+    kappa_low, kappa_high = _screen(seed=0, r0_m=r0, length_m=1.0e6).wavenumber_range
+    pure = _FRIED * (separations / r0) ** (5.0 / 3.0)
+    band = pure * np.array(
+        [_band_limited_fraction(r, kappa_low, kappa_high) for r in separations]
+    )
     measured = mean * _RAD_PER_TECU**2
     standard_error = error * _RAD_PER_TECU**2
-    assert np.all(np.abs(measured - expected) < 4.0 * standard_error), (
-        measured / expected,
-        standard_error / expected,
+    assert np.all(np.abs(measured - band) < 4.0 * standard_error), (
+        measured / band,
+        standard_error / band,
     )
+    assert np.all(np.abs(measured - pure)[1:] > 6.0 * standard_error[1:]), (
+        measured / pure,
+        standard_error / pure,
+    )
+    # The documented two-term shortfall agrees with the quadrature.
+    two_term = (
+        1.0
+        - 0.6706 * (kappa_low * separations) ** (1.0 / 3.0)
+        - 0.5365 * (kappa_high * separations) ** (-5.0 / 3.0)
+    )
+    np.testing.assert_allclose(two_term, band / pure, atol=2e-4)
 
 
 def test_the_von_karman_structure_function_is_the_closed_form() -> None:

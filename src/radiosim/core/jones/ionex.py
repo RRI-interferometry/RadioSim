@@ -15,7 +15,14 @@ may also appear inside the data section and holds until changed); ``9999`` is
 "not available" and is kept as NaN.  Auxiliary data blocks are skipped.
 
 Refused, with the reason: three-dimensional maps (``MAP DIMENSION 3`` or
-``HGT1 != HGT2``) and height maps, which are not a thin shell.
+``HGT1 != HGT2``), which are not a thin shell.
+
+Height maps (``START OF HEIGHT MAP``; the standard's own two-dimensional example
+carries them) give the single-layer height at each grid point as ``HGT1`` plus
+the map value, in ``10**k`` km.  They are read: a file whose height maps are
+zero everywhere describes the one shell at ``HGT1`` and is accepted, with the
+maps' presence recorded; a non-zero or unavailable value describes a layer of
+varying height, which this thin-shell term does not model, and is refused.
 
 The ``MAPPING FUNCTION`` record (``COSZ``, ``QFAC``, ``NONE``, or absent) says
 how the producer reduced slant to vertical TEC while *estimating* the maps; the
@@ -56,7 +63,10 @@ standard tabulates geocentric latitude) and longitude ``l_a``::
     b_p = asin( sin b_a cos psi + cos b_a sin psi cos A )
     l_p = l_a + atan2( sin A sin psi cos b_a, cos psi - sin b_a sin b_p )
 
-and the slant column is the vertical one times ``1 / cos z'``.  The azimuth and
+and the slant column is the vertical one times a required slant mapping:
+``thin_shell``, ``1 / cos z'`` on that layer, or ``modified_single_layer``
+(MSLM), ``1 / cos z''`` with ``sin z'' = R sin(alpha z) / (R + H_m)`` for a
+configured ``H_m`` and ``alpha`` (CODE: 506.7 km and 0.9782).  The azimuth and
 elevation are the solver's, measured to the geodetic vertical; the geocentric
 and geodetic verticals differ by at most 0.19 degrees, which this thin-shell
 model does not distinguish.
@@ -82,7 +92,9 @@ __all__ = [
     "IonexFile",
     "IonexFormatError",
     "ResolvedIonexTecModel",
+    "interpolate_ionex",
     "ionex_pierce_point",
+    "modified_single_layer_factor",
     "read_ionex",
 ]
 
@@ -168,6 +180,7 @@ class IonexFile:
     epochs_mjd: npt.NDArray[np.float64]
     tec_tecu: npt.NDArray[np.float64]
     rms_tecu: npt.NDArray[np.float64] | None
+    height_maps: bool = False
 
     @property
     def n_maps(self) -> int:
@@ -257,6 +270,7 @@ def read_ionex(path: str | Path) -> IonexFile:
     maps: dict[str, dict[int, tuple[float | None, npt.NDArray[np.float64]]]] = {
         "TEC": {},
         "RMS": {},
+        "HEIGHT": {},
     }
     n_lat, n_lon = latitudes.size, longitudes.size
     kind: str | None = None
@@ -273,19 +287,17 @@ def read_ionex(path: str | Path) -> IonexFile:
         if label == "EXPONENT":
             exponent = int(line[0:6])
             continue
-        if label in ("START OF TEC MAP", "START OF RMS MAP"):
+        if label in ("START OF TEC MAP", "START OF RMS MAP", "START OF HEIGHT MAP"):
             kind = label.split()[2]
             number = int(line[0:6])
             epoch = None
             grid = np.full((n_lat, n_lon), np.nan, dtype=np.float64)
             filled = set()
             continue
-        if label == "START OF HEIGHT MAP":
-            raise IonexFormatError(f"{path}: height maps are not a thin shell")
         if label == "EPOCH OF CURRENT MAP":
             epoch = _epoch_mjd(line, where=f"{path} map {number}")
             continue
-        if label in ("END OF TEC MAP", "END OF RMS MAP"):
+        if label in ("END OF TEC MAP", "END OF RMS MAP", "END OF HEIGHT MAP"):
             if kind is None or grid is None or int(line[0:6]) != number:
                 raise IonexFormatError(f"{path}: unmatched {label!r} record")
             if len(filled) != n_lat:
@@ -365,6 +377,13 @@ def read_ionex(path: str | Path) -> IonexFile:
             raise IonexFormatError(f"{path}: RMS maps do not match the TEC maps 1..n")
         rms_array = np.stack([maps["RMS"][n][1] for n in numbers])
         rms_array.setflags(write=False)
+    for n, (_epoch, heights) in sorted(maps["HEIGHT"].items()):
+        if not bool(np.all(heights == 0.0)):
+            raise IonexFormatError(
+                f"{path}: height map {n} holds a non-zero or unavailable value; a "
+                "layer of varying height is not the single thin shell at HGT1 "
+                "this term models"
+            )
     tec_array = np.stack([tec[n][1] for n in numbers])
     for array in (latitudes, longitudes, epochs_array, tec_array):
         array.setflags(write=False)
@@ -381,6 +400,7 @@ def read_ionex(path: str | Path) -> IonexFile:
         epochs_mjd=epochs_array,
         tec_tecu=tec_array,
         rms_tecu=rms_array,
+        height_maps=bool(maps["HEIGHT"]),
     )
 
 
@@ -467,6 +487,20 @@ def ionex_pierce_point(
     )
     slant = 1.0 / np.sqrt(1.0 - sine_shell**2)
     return np.degrees(pierce_lat), np.degrees(pierce_lon), slant
+
+
+def modified_single_layer_factor(
+    alt_rad: Any,
+    *,
+    base_radius_m: float,
+    height_m: float,
+    alpha: float,
+) -> npt.NDArray[np.float64]:
+    """Return the MSLM slant factor ``1 / sqrt(1 - (R sin(alpha z) / (R + H))^2)``."""
+    zenith = 0.5 * np.pi - np.asarray(alt_rad, dtype=np.float64)
+    sine = base_radius_m / (base_radius_m + height_m) * np.sin(alpha * zenith)
+    factor: npt.NDArray[np.float64] = 1.0 / np.sqrt(1.0 - sine**2)
+    return factor
 
 
 def _spatial(
@@ -603,6 +637,8 @@ class ResolvedIonexTecModel:
         The configured choices.
     antenna_latitudes_rad, antenna_longitudes_rad
         Geocentric latitude and longitude of each antenna row.
+    mslm_height_m, mslm_alpha
+        ``None`` for the thin shell; the MSLM height and ``alpha`` otherwise.
     """
 
     ionex: IonexFile
@@ -610,6 +646,8 @@ class ResolvedIonexTecModel:
     spatial_interpolation: IonexSpatialInterpolation
     antenna_latitudes_rad: npt.NDArray[np.float64]
     antenna_longitudes_rad: npt.NDArray[np.float64]
+    mslm_height_m: float | None = None
+    mslm_alpha: float | None = None
 
     def __post_init__(self) -> None:
         if type(self.ionex) is not IonexFile:
@@ -633,6 +671,14 @@ class ResolvedIonexTecModel:
             object.__setattr__(self, name, array)
         if self.antenna_latitudes_rad.shape != self.antenna_longitudes_rad.shape:
             raise ValueError("one latitude and one longitude per antenna row")
+        if (self.mslm_height_m is None) != (self.mslm_alpha is None):
+            raise ValueError("the MSLM needs both a height and an alpha")
+        if self.mslm_height_m is not None and self.mslm_alpha is not None:
+            height, alpha = float(self.mslm_height_m), float(self.mslm_alpha)
+            if not (math.isfinite(height) and height > 0.0):
+                raise ValueError("the MSLM height must be positive")
+            if not (math.isfinite(alpha) and 0.0 < alpha <= 1.0):
+                raise ValueError("the MSLM alpha must be in (0, 1]")
 
     @property
     def is_uniform(self) -> bool:
@@ -656,7 +702,7 @@ class ResolvedIonexTecModel:
         time_mjd: float,
     ) -> npt.NDArray[np.float64]:
         """Return the slant column of one antenna row per direction, in TECU."""
-        lat, lon, slant = ionex_pierce_point(
+        lat, lon, thin_shell = ionex_pierce_point(
             latitude_rad=float(self.antenna_latitudes_rad[row]),
             longitude_rad=float(self.antenna_longitudes_rad[row]),
             alt_rad=alt_rad,
@@ -672,7 +718,14 @@ class ResolvedIonexTecModel:
             time_interpolation=self.time_interpolation,
             spatial_interpolation=self.spatial_interpolation,
         )
-        return vertical * slant
+        if self.mslm_height_m is None or self.mslm_alpha is None:
+            return vertical * thin_shell
+        return vertical * modified_single_layer_factor(
+            alt_rad,
+            base_radius_m=self.ionex.base_radius_m,
+            height_m=self.mslm_height_m,
+            alpha=self.mslm_alpha,
+        )
 
     def as_config(self) -> dict[str, object]:
         """Return the JSON-safe record of the resolved maps."""
@@ -690,6 +743,16 @@ class ResolvedIonexTecModel:
             "first_epoch_mjd": float(ionex.epochs_mjd[0]),
             "last_epoch_mjd": float(ionex.epochs_mjd[-1]),
             "rms_maps": ionex.rms_tecu is not None,
+            "height_maps": ionex.height_maps,
             "time_interpolation": self.time_interpolation,
             "spatial_interpolation": self.spatial_interpolation,
+            "slant_mapping": (
+                {"kind": "thin_shell"}
+                if self.mslm_height_m is None
+                else {
+                    "kind": "modified_single_layer",
+                    "height_m": self.mslm_height_m,
+                    "alpha": self.mslm_alpha,
+                }
+            ),
         }

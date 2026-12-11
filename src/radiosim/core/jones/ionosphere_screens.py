@@ -21,7 +21,11 @@ times a run holds.
 A drift is offered on the turbulent screen and not on the linear gradient:
 translating a linear gradient adds a uniform column, which is common to every
 antenna for a given direction and cancels exactly in every correlation (measured
-on the parent workload: a relative cube change of 1.4e-12, round-off).
+on the parent workload: a relative cube change of 1.4e-12, round-off).  That
+reason holds only while the Faraday rotation is configured apart from the
+column: when the rotation measure is derived from the slant TEC (queue row 21),
+the uniform column change rotates the polarization of every antenna alike, which
+polarized visibilities do see, and the refusal must be revisited.
 
 The turbulent screen
 --------------------
@@ -71,10 +75,23 @@ inverse CDF).  For that draw ``E[sigma^2 cos(kappa.r)]`` is the cell's exact
 integral, so the ensemble structure function equals the continuous one over the
 modelled band, with no quadrature bias.  What a finite mode count costs is
 ergodicity: one realisation's spatial average of ``(dTEC(x+r)-dTEC(x))^2`` is not
-exactly ``D(r)``, only its ensemble mean is.  Outside the band the screen lacks
-the structure below ``1 m`` (a relative excess error of
-``0.0252 (2 pi r / 1 m)^(-5/3)`` in ``D(r)``) and, for the Kolmogorov law, the
-structure above ``L_max`` (a relative deficit of about ``0.0315 (2 pi r / L_max)^(1/3)``).
+exactly ``D(r)``, only its ensemble mean is.
+
+Outside the band the screen lacks structure, and both cuts make ``D(r)`` fall
+*short* of the pure law.  To leading order the relative shortfall is
+
+    (3 pi / K_D) (kappa_low r)^(1/3) + (12 pi / (5 K_D)) (kappa_high r)^(-5/3)
+    = 0.6706 (kappa_low r)^(1/3) + 0.5365 (kappa_high r)^(-5/3)
+
+with ``kappa_high = 2 pi / 1 m`` and, for the Kolmogorov law,
+``kappa_low = 2 pi / L_max`` (from ``1 - J0(x) ~ x^2 / 4`` below the band and
+``~ 1`` above it).  The first term is large: with ``L_max = 1e8 m`` the
+structure function is 2.7 % short at 1 km and 7.2 % short at 20 km; with
+``L_max = 1e6 m``, 12.4 % short at 1 km.  It shrinks only as ``L_max^(-1/3)``:
+1 % at 20 km needs ``L_max`` near ``1e12 m``, which costs a few hundred more
+modes because the bins are logarithmic.  (The two-term form agrees with the
+exact band-limited quadrature to 1e-4.)  A von Karman screen has no low cut
+(its band reaches ``kappa = 0``), so only the 1 m term applies to it.
 
 Every random number comes from Philox4x32-10 (the counter-based generator of
 :mod:`radiosim.core.noise`) under this screen's own key, the first 64 bits of

@@ -68,6 +68,7 @@ def write_ionex(
     dimension: int = 2,
     heights: tuple[float, float, float] = (450.0, 450.0, 0.0),
     exponent: int | None = -1,
+    height_maps: list[np.ndarray] | None = None,
 ) -> Path:
     """Write an IONEX 1.0 file in the layout of the standard's tables."""
     out = [
@@ -110,7 +111,11 @@ def write_ionex(
         _line("DIFFERENTIAL CODE BIASES", "END OF AUX DATA"),
         _line("", "END OF HEADER"),
     ]
-    for kind, block in (("TEC", maps), ("RMS", rms or [])):
+    for kind, block in (
+        ("TEC", maps),
+        ("RMS", rms or []),
+        ("HEIGHT", height_maps or []),
+    ):
         for number, grid in enumerate(block, start=1):
             out.append(_line(f"{number:6d}", f"START OF {kind} MAP"))
             out.append(
@@ -500,7 +505,9 @@ def test_the_slant_column_is_the_interpolated_vertical_times_the_slant_factor(
 # ---------------------------------------------------------------------------
 
 
-def _ionex_block(path: Path, **extra: Any) -> dict[str, Any]:
+def _ionex_block(
+    path: Path, slant_mapping: dict[str, Any] | None = None, **extra: Any
+) -> dict[str, Any]:
     return {
         "Z": {
             "tec": {
@@ -508,6 +515,7 @@ def _ionex_block(path: Path, **extra: Any) -> dict[str, Any]:
                 "file": str(path),
                 "time_interpolation": "rotated_linear",
                 "spatial_interpolation": "bilinear",
+                "slant_mapping": slant_mapping or {"kind": "thin_shell"},
             },
             "minimum_elevation_deg": 0.0,
             **extra,
@@ -567,7 +575,7 @@ def test_a_written_shell_height_is_refused_with_ionex(linear_file: Path) -> None
 
 
 @pytest.mark.parametrize(
-    "missing", ["time_interpolation", "spatial_interpolation", "file"]
+    "missing", ["time_interpolation", "spatial_interpolation", "file", "slant_mapping"]
 )
 def test_every_ionex_choice_is_required(linear_file: Path, missing: str) -> None:
     from pydantic import ValidationError
@@ -781,3 +789,122 @@ def test_the_geocentric_antenna_coordinates_match_astropy() -> None:
     np.testing.assert_allclose(got_lon, np.arctan2(ecef[:, 1], ecef[:, 0]), atol=1e-14)
     # Geocentric latitude is closer to the equator than geodetic at -30.7 deg.
     assert 0.0 < math.degrees(got_lat[0]) - lat < 0.2
+
+
+# ---------------------------------------------------------------------------
+# Height maps and the modified single-layer mapping
+# ---------------------------------------------------------------------------
+
+
+def test_zero_height_maps_are_read_and_recorded(tmp_path) -> None:
+    """The standard's own 2-D example carries height maps of zeros: one shell."""
+    zero = [np.zeros((_LATS.size, _LONS.size), dtype=int)] * 3
+    path = write_ionex(
+        tmp_path / "h.25i", [_linear_map(k) for k in range(3)], height_maps=zero
+    )
+    ionex = read_ionex(path)
+    assert ionex.height_maps
+    assert ionex.shell_height_m == 450_000.0
+    np.testing.assert_allclose(ionex.tec_tecu[2], _linear_map(2) * 0.1)
+    assert not read_ionex(
+        write_ionex(tmp_path / "n.25i", [_linear_map(0)] * 3)
+    ).height_maps
+
+
+@pytest.mark.parametrize("value", [3, 9999])
+def test_a_varying_or_unknown_layer_height_is_refused(tmp_path, value: int) -> None:
+    heights = [np.zeros((_LATS.size, _LONS.size), dtype=int) for _ in range(3)]
+    heights[1][10, 20] = value
+    path = write_ionex(
+        tmp_path / "v.25i", [_linear_map(k) for k in range(3)], height_maps=heights
+    )
+    with pytest.raises(IonexFormatError, match="height map 2"):
+        read_ionex(path)
+
+
+def _mslm_by_hand(alt: float, radius: float, height: float, alpha: float) -> float:
+    zenith = math.pi / 2 - alt
+    return 1.0 / math.cos(
+        math.asin(radius / (radius + height) * math.sin(alpha * zenith))
+    )
+
+
+def test_the_mslm_factor_is_the_published_formula() -> None:
+    from radiosim.core.jones.ionex import modified_single_layer_factor
+
+    alts = np.radians([90.0, 60.0, 30.0, 10.0, 0.0])
+    got = modified_single_layer_factor(
+        alts, base_radius_m=6_371_000.0, height_m=506_700.0, alpha=0.9782
+    )
+    expected = [_mslm_by_hand(a, 6_371_000.0, 506_700.0, 0.9782) for a in alts]
+    np.testing.assert_allclose(got, expected, rtol=1e-14)
+    assert got[0] == 1.0
+    # With alpha = 1 and the layer height it is the thin shell of the ray-sphere oracle.
+    thin = modified_single_layer_factor(
+        alts[1:4], base_radius_m=6_371_000.0, height_m=450_000.0, alpha=1.0
+    )
+    for k, alt in enumerate(alts[1:4]):
+        assert thin[k] == pytest.approx(
+            _ray_sphere(0.3, 0.2, alt, 0.7, 6_371_000.0, 450_000.0)[2], rel=1e-12
+        )
+
+
+def test_the_mslm_changes_only_the_slant_factor(tmp_path, linear_file: Path) -> None:
+    from tests.unit.test_core.test_jones_resolution import resolve_for
+
+    mslm = {"kind": "modified_single_layer", "height_km": 506.7, "alpha": 0.9782}
+    thin_term = resolve_for(_dir(tmp_path, "t"), _ionex_block(linear_file)).term("Z")
+    mslm_resolved = resolve_for(_dir(tmp_path, "m"), _ionex_block(linear_file, mslm))
+    mslm_term = mslm_resolved.term("Z")
+    assert isinstance(thin_term, IonosphereJones) and isinstance(
+        mslm_term, IonosphereJones
+    )
+    assert mslm_resolved.provenance.term_snapshots["Z"]["tec"]["slant_mapping"] == mslm
+    assert mslm_term.get_config()["tec_screen"]["slant_mapping"] == {
+        "kind": "modified_single_layer",
+        "height_m": 506_700.0,
+        "alpha": 0.9782,
+    }
+    alt = np.radians([80.0, 40.0, 15.0])
+    az = np.radians([30.0, 150.0, 260.0])
+    directions = DirectionBatch.from_horizontal(
+        alt_rad=alt,
+        az_rad=az,
+        dir_l=np.cos(alt) * np.sin(az),
+        dir_m=np.cos(alt) * np.cos(az),
+        dir_n=np.sin(alt),
+        latitude_rad=math.radians(-30.72152),
+        local_sidereal_time_rad=0.0,
+    )
+    t = _MJD0 + 0.25 / 24
+    thin = thin_term.slant_tec_tecu(0, directions, time_mjd=t)
+    mapped = mslm_term.slant_tec_tecu(0, directions, time_mjd=t)
+    for k, a in enumerate(alt):
+        ratio = _mslm_by_hand(a, 6_371_000.0, 506_700.0, 0.9782) / _mslm_by_hand(
+            a, 6_371_000.0, 450_000.0, 1.0
+        )
+        assert float(mapped[k] / thin[k]) == pytest.approx(ratio, rel=1e-12)
+    assert abs(float(mapped[2] / thin[2]) - 1.0) > 1e-3
+
+
+@pytest.mark.parametrize(
+    ("mapping", "match"),
+    [
+        ({"kind": "modified_single_layer", "height_km": 506.7}, "alpha"),
+        ({"kind": "modified_single_layer", "alpha": 0.9782}, "height_km"),
+        (
+            {"kind": "modified_single_layer", "height_km": 506.7, "alpha": 1.2},
+            "less than or equal to 1",
+        ),
+        ({"kind": "cosz"}, "thin_shell"),
+    ],
+)
+def test_an_incomplete_slant_mapping_is_refused(
+    linear_file: Path, mapping, match
+) -> None:
+    from pydantic import ValidationError
+
+    from radiosim.io.jones_config import IonosphereTermConfig
+
+    with pytest.raises(ValidationError, match=match):
+        IonosphereTermConfig.model_validate(_ionex_block(linear_file, mapping)["Z"])

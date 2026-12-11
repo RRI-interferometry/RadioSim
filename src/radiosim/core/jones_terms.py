@@ -1210,6 +1210,16 @@ def _resolve_ionex_tec_model(
         spatial_interpolation=config.spatial_interpolation,
         antenna_latitudes_rad=latitudes,
         antenna_longitudes_rad=longitudes,
+        mslm_height_m=(
+            None
+            if config.slant_mapping.kind == "thin_shell"
+            else 1000.0 * float(config.slant_mapping.height_km)
+        ),
+        mslm_alpha=(
+            None
+            if config.slant_mapping.kind == "thin_shell"
+            else float(config.slant_mapping.alpha)
+        ),
     )
 
 

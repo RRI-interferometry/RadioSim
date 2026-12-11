@@ -1442,8 +1442,16 @@ choice is required:
 ``outer_scale``
     ``von_karman`` with ``outer_scale_m`` (:math:`\kappa_0 = 2\pi/L_0`), or
     ``kolmogorov`` with ``largest_scale_m``: the pure law down to
-    :math:`2\pi/L_\mathrm{max}`, short of it by about
-    :math:`0.0315\,(2\pi r/L_\mathrm{max})^{1/3}` at separation :math:`r`.
+    :math:`2\pi/L_\mathrm{max}`. The missing large scales make the structure
+    function fall short of the pure law by a relative
+    :math:`(3\pi/K_D)\,(2\pi r/L_\mathrm{max})^{1/3} = 0.6706\,(2\pi
+    r/L_\mathrm{max})^{1/3}` at separation :math:`r`: 2.7 % at 1 km and 7.2 % at
+    20 km for :math:`L_\mathrm{max} = 10^8` m, 12.4 % at 1 km for
+    :math:`10^6` m. It falls only as :math:`L_\mathrm{max}^{-1/3}`, so 1 % at
+    20 km needs :math:`L_\mathrm{max} \approx 10^{12}` m (a few hundred more
+    modes). The 1 m inner cut adds a shortfall of
+    :math:`(12\pi/5K_D)\,(2\pi r/1\,\mathrm{m})^{-5/3} = 0.5365\,(\dots)^{-5/3}`,
+    below :math:`10^{-4}` beyond 5 m.
 ``screen_plane``
     ``ground_projected`` (the plane the ``gradient`` uses) or ``shell`` (arcs on
     the shell, :math:`(R_E+h)/R_E` longer). The screen's lengths and its drift
@@ -1460,9 +1468,12 @@ spectral weight, a wavenumber drawn inside the cell with density
 therefore equals the continuous one over that band; one realisation is not
 ergodic. Every draw comes from Philox4x32-10 under this screen's own key, so the
 screen depends on the seed alone — not on the backend, the worker count, or the
-antennas and times of the run. Measured: over 300 realisations the structure
-function agrees with :math:`6.8839\,(r/r_0)^{5/3}` from 50 m to 20 km, and with
-the von Kármán closed form to 40 km, within four standard errors.
+antennas and times of the run. Measured: with :math:`L_\mathrm{max} = 10^6` m,
+over 800 realisations, the structure function equals the band-limited law
+(Fried's law minus the shortfall above) to within 0.6 % ± 0.9 % at 50 m, 1 km
+and 3 km, where that law is 4.6 %, 12.4 % and 18 % below Fried's; a von Kármán
+screen agrees with its closed form from 200 m to 40 km within four standard
+errors.
 
 An optional ``drift`` moves the screen rigidly. Its value at position
 :math:`x` and time :math:`t` is the static value at
@@ -1476,7 +1487,11 @@ convention).
 
 A ``gradient`` takes no drift. Translating a linear gradient adds a uniform
 column, and a uniform column cancels in every correlation, so a drifting
-gradient would be a configured effect with no effect.
+gradient would be a configured effect with no effect. This rests on the
+rotation measure being configured apart from the column; if it is ever derived
+from the slant TEC, a uniform column change becomes a common Faraday rotation,
+which polarized visibilities see, and a drifting gradient would then be
+visible.
 
 .. code-block:: yaml
 
@@ -1511,19 +1526,34 @@ rotation since its epoch, 360° per day, then weighted linearly), ``linear``,
 
 The shell is the file's own: its ``BASE RADIUS`` and single-layer ``HGT1``. The
 pierce point is found on that sphere from the antenna's geocentric latitude
-(the standard tabulates geocentric latitude), and the slant column is the
-interpolated vertical one times :math:`1/\cos z'`. ``shell_height_km`` is
-therefore refused with ``ionex``. The file enters ``jones_sha256`` by its
-SHA-256, not by its path; a relative path resolves against the document.
+(the standard tabulates geocentric latitude). ``shell_height_km`` is therefore
+refused with ``ionex``. The file enters ``jones_sha256`` by its SHA-256, not by
+its path; a relative path resolves against the document.
+
+``slant_mapping`` is required and turns the interpolated vertical column into
+the slant one. ``thin_shell`` is :math:`1/\cos z'` on the file's layer.
+``modified_single_layer`` is the MSLM of Schaer and CODE,
+:math:`1/\cos z''` with :math:`\sin z'' = R \sin(\alpha z)/(R + H)`, where
+``height_km`` (:math:`H`) and ``alpha`` are required: CODE estimates its global
+maps with :math:`H = 506.7` km and :math:`\alpha = 0.9782`, a fit to JPL's
+extended slab model. The pierce point stays on the file's layer either way;
+with :math:`\alpha = 1` and :math:`H` the layer height the MSLM is the thin
+shell.
 
 The file's ``MAPPING FUNCTION`` record (``COSZ``, ``QFAC``, ``NONE`` or absent)
 describes how the producer estimated the maps and is recorded; it does not gate
 the file, because the values are vertical TEC in every case. CODE's production
 maps say ``NONE``.
 
-Refused: three-dimensional or height maps; a map with a negative value; a run whose times reach outside
-the maps (they are not extrapolated); a pierce point outside the map's
-latitudes, or one whose interpolation needs a ``9999`` value.
+Height maps, which the standard's own two-dimensional example carries, are
+read: maps of zeros describe the one shell at ``HGT1`` and are accepted and
+recorded; a non-zero or unavailable height describes a layer of varying height,
+which a thin shell does not model, and is refused.
+
+Refused: three-dimensional maps; height maps that are not zero everywhere; a
+map with a negative value; a run whose times reach outside the maps (they are
+not extrapolated); a pierce point outside the map's latitudes, or one whose
+interpolation needs a ``9999`` value.
 
 .. code-block:: yaml
 
@@ -1531,9 +1561,13 @@ latitudes, or one whose interpolation needs a ``9999`` value.
      Z:
        tec:
          kind: ionex
-         file: CODG0010.25I
+         file: COD0OPSFIN_20250010000_01D_01H_GIM.INX
          time_interpolation: rotated_linear
          spatial_interpolation: bilinear
+         slant_mapping:
+           kind: modified_single_layer
+           height_km: 506.7
+           alpha: 0.9782
        minimum_elevation_deg: 10.0
 
 Faraday rotation, and the boundary with the sky

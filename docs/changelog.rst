@@ -18,9 +18,13 @@ Added
   ``seed`` are required. The screen is a Fourier-mode sum evaluated exactly at
   every pierce point (no grid), drawn from Philox4x32-10 under its own key, so
   it does not depend on the backend, worker count, antennas or times of a run.
-  Over 300 realisations its structure function agrees with
-  ``6.8839 (r/r0)^(5/3)`` from 50 m to 20 km, and with the von Karman closed
-  form from 200 m to 40 km, within four standard errors. An optional ``drift``
+  The modelled band (``2 pi / L_max`` or ``0`` to ``2 pi / 1 m``) makes a
+  Kolmogorov screen's structure function fall short of ``6.8839 (r/r0)^(5/3)``
+  by ``0.6706 (2 pi r / L_max)^(1/3)`` to leading order: 2.7 % at 1 km and
+  7.2 % at 20 km for ``L_max = 1e8 m``, 12.4 % at 1 km for ``1e6 m``. Over 800
+  realisations with ``L_max = 1e6 m`` the mode sum equals that band-limited law
+  to within 0.6 % +- 0.9 % at 50 m, 1 km and 3 km; a von Karman screen agrees
+  with its closed form from 200 m to 40 km within four standard errors. An optional ``drift``
   translates it with frozen flow from a required ``reference_epoch_utc``; the
   velocity is ``east_north`` or ``speed_azimuth`` with a required
   ``azimuth_names: toward | from``. A ``gradient`` takes no drift, because a
@@ -28,11 +32,16 @@ Added
   on the fixture workload). ``ionex`` reads IONEX 1.x TEC and RMS maps with a
   reader in RadioSim; ``time_interpolation`` (``rotated_linear``, ``linear``,
   ``rotated_nearest``, ``nearest``) and ``spatial_interpolation``
-  (``bilinear``, ``nearest``) are required; the shell is the file's own, so
-  ``shell_height_km`` is refused with it; the file enters ``jones_sha256`` by
-  its SHA-256. The file's ``MAPPING FUNCTION`` record is recorded and does not
-  gate the file (CODE's production maps say ``NONE``). Three-dimensional and
-  height maps, negative map values and runs outside the maps are refused. Documents that do not use the
+  (``bilinear``, ``nearest``) are required, and so is ``slant_mapping``:
+  ``thin_shell`` or ``modified_single_layer`` with a required ``height_km``
+  and ``alpha`` (CODE uses 506.7 km and 0.9782). The pierce layer is the
+  file's own, so ``shell_height_km`` is refused with it; the file enters
+  ``jones_sha256`` by its SHA-256. The file's ``MAPPING FUNCTION`` record is
+  recorded and does not gate the file (CODE's production maps say ``NONE``);
+  height maps of zeros are read and recorded. Three-dimensional maps, height
+  maps that are not zero, negative map values and runs outside the maps are
+  refused. A CODE final map file (2025-01-01) was read and checked against
+  values taken from its text by hand. Documents that do not use the
   new kinds keep their cube, ``scientific_sha256``, ``provenance_sha256`` and
   ``jones_sha256`` (measured against the parent on four documents with no
   ``jones``, ``constant`` with Faraday, ``gradient`` and ``T`` with ``Z``).

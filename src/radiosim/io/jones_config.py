@@ -131,13 +131,16 @@ __all__ = [
     "LeakageOverrideConfig",
     "LeakageTermConfig",
     "LinearDriftTimeModel",
+    "ModifiedSingleLayerSlantMapping",
     "OuterScaleConfig",
     "SaastamoinenZenithDelay",
     "ScreenVelocityConfig",
     "SinusoidalTimeModel",
+    "SlantMappingConfig",
     "SmearingTermConfig",
     "SpeedAzimuthScreenVelocity",
     "StaticTimeModel",
+    "ThinShellSlantMapping",
     "TroposphereTermConfig",
     "TroposphericOpacityConfig",
     "TurbulenceStrengthConfig",
@@ -1100,6 +1103,12 @@ class GradientTecModel(StrictFrozenModel):
     in every correlation: a drifting gradient is a different matrix but the
     same visibilities.  A configured effect that cannot change the run is
     refused, so the drift belongs to the screens on which it is visible.
+
+    This holds only while the Faraday rotation is configured independently of
+    the column.  Once the rotation measure is derived from the slant TEC (queue
+    row 21), a translated gradient changes the rotation every antenna shares,
+    a common rotation does change polarized visibilities (``F C F^H`` rotates
+    ``Q`` and ``U``), and this refusal must be revisited.
     """
 
     kind: Literal["gradient"]
@@ -1175,9 +1184,12 @@ class KolmogorovOuterScale(StrictFrozenModel):
 
     ``largest_scale_m`` is the largest scale the realisation models.  The
     structure function then falls short of the pure law by a relative
-    ``0.0315 (2 pi r / L_max)^(1/3)``, so ``L_max`` is chosen far above the
-    largest separation of interest; wavenumbers are log-spaced, so a large
-    ``L_max`` costs little.
+    ``(3 pi / K_D) (2 pi r / L_max)^(1/3) = 0.6706 (2 pi r / L_max)^(1/3)``
+    (``K_D = 14.0534``): 7.2 % at 20 km for ``L_max = 1e8 m``, 12.4 % at 1 km
+    for ``1e6 m``.  The shortfall falls only as ``L_max^(-1/3)``, so ``L_max``
+    must be many orders of magnitude above the largest separation of interest
+    (about ``1e12 m`` for 1 % at 20 km); wavenumbers are log-spaced, so that
+    costs a few hundred more modes.
     """
 
     kind: Literal["kolmogorov"]
@@ -1231,6 +1243,34 @@ class TurbulentTecModel(StrictFrozenModel):
         return _omit_absent_fields(self, handler, ("drift",))
 
 
+class ThinShellSlantMapping(StrictFrozenModel):
+    """Vertical to slant TEC by ``1 / cos z'`` on the file's own layer."""
+
+    kind: Literal["thin_shell"]
+
+
+class ModifiedSingleLayerSlantMapping(StrictFrozenModel):
+    """The modified single-layer mapping (MSLM) of Schaer and CODE.
+
+    ``F(z) = 1 / cos z'`` with ``sin z' = R sin(alpha z) / (R + H)``, ``R`` the
+    file's base radius.  CODE's global maps are estimated with
+    ``H = 506.7 km`` and ``alpha = 0.9782``, the fit to JPL's extended slab
+    model; both are written here rather than assumed.  ``alpha = 1`` with ``H``
+    the file's height is the thin shell.  The pierce point stays on the file's
+    own layer: only the slant factor uses ``H`` and ``alpha``.
+    """
+
+    kind: Literal["modified_single_layer"]
+    height_km: _StrictPositiveFloat
+    alpha: Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0, le=1.0)]
+
+
+SlantMappingConfig = Annotated[
+    ThinShellSlantMapping | ModifiedSingleLayerSlantMapping,
+    Field(discriminator="kind"),
+]
+
+
 class IonexTecModel(StrictFrozenModel):
     """Vertical TEC from an IONEX 1.x global map file.
 
@@ -1248,6 +1288,9 @@ class IonexTecModel(StrictFrozenModel):
         ``rotated_nearest`` or ``nearest``.  Required: no scheme is a default.
     spatial_interpolation
         ``bilinear`` (the standard's 4-point formula) or ``nearest``.
+    slant_mapping
+        ``thin_shell`` or ``modified_single_layer`` (with its height and alpha).
+        Required: a producer's maps may have been estimated with either.
     """
 
     kind: Literal["ionex"]
@@ -1256,6 +1299,7 @@ class IonexTecModel(StrictFrozenModel):
         "rotated_linear", "linear", "rotated_nearest", "nearest"
     ]
     spatial_interpolation: Literal["bilinear", "nearest"]
+    slant_mapping: SlantMappingConfig
 
 
 TecModelConfig = Annotated[
