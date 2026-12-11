@@ -6,10 +6,15 @@ the centre, and the projected ``uvw`` frame (``w`` toward the apparent centre,
 ``v`` toward the declared frame's north) measured from Astropy.
 
 The phasing inside a standard file is pyuvdata's: the export undoes RadioSim's
-tracked phase with the solver's own ``s0(t)`` and calls ``UVData.phase``, whose
-apparent place comes from erfa.  Its ``w`` agrees with Astropy's direction to
-about 6e-10 rad, so a source at the centre keeps a file phase of about
-``2 pi |b|/lambda * 6e-10``; the tolerances below are set from that.
+tracked phase with the solver's own ``s0(t)`` and calls ``UVData.phase``, which
+recomputes the apparent centre with erfa at the times in its ``time_array``.
+That array is a single float64 Julian date, which rounds a sample time by up to
+about 1e-5 s on an ordinary grid; the centre then moves by about 7e-10 rad and
+the file phase by ``2 pi |b|/lambda`` times that.  The grid here (start at JD
+2460676.5, step 675 s = 2**-7 day) is one float64 holds exactly, and on it the
+file equals the solver cube to rounding: erfa's apparent place and Astropy's
+agree to about 1e-12 rad (measured 8.8e-13 rad against pyuvsim 1.4.2 and
+pyuvdata 3.2.4).
 """
 
 from __future__ import annotations
@@ -93,8 +98,9 @@ def _run(root: Path, monkeypatch, frame: str):
         },
         obs_time={
             "start_time": "2025-01-01T00:00:00",
-            "duration_seconds": 1800,
-            "time_step_seconds": 600,
+            # 2**-7 day: every sample time is exact as a float64 Julian date.
+            "duration_seconds": 2025,
+            "time_step_seconds": 675,
         },
     )
     mapping.setdefault("receptors", {})["frame"] = "celestial"
@@ -205,16 +211,25 @@ def test_standard_files_declare_and_hold_the_tracked_centre(
         atol=1e-9,
     )
 
-    # A source at the centre is real in the file, to pyuvdata's apparent place.
+    # The file holds the solver cube, conjugated to pyuvdata's sign convention.
     data = np.asarray(uvdata.data_array).reshape(n_time, n_baseline, -1, 4)
     pols = [int(code) for code in np.atleast_1d(uvdata.polarization_array)]
     xx = data[..., pols.index(-5)]
-    cross = [i for i, b in enumerate(result.selection.baselines) if b.ant1 != b.ant2]
+    solver_xx = np.asarray(result.visibilities)[..., 0]
+    scale = float(np.max(np.abs(solver_xx)))
     cycles = np.max(lengths) * max(FREQUENCIES_HZ) / SPEED_OF_LIGHT_M_PER_S
-    phase_tolerance = 2.0 * np.pi * cycles * 2e-9
-    if frame == "fk5":
-        # The source is the ICRS (30, -35) and the centre the FK5 one: the
-        # frame bias (~20 mas) is a real offset of the source from the centre.
-        phase_tolerance = 2.0 * np.pi * cycles * 2e-7
-    assert np.max(np.abs(np.angle(xx[:, cross]))) <= phase_tolerance
-    np.testing.assert_allclose(np.abs(xx), 1.0, rtol=1e-6)
+    # UVFITS stores float64: the residual is a pointing difference of at most
+    # 1e-12 rad between erfa and Astropy (1.7e-13 rad measured here).  The
+    # Measurement Set stores complex64.
+    tolerance = 2.0 * np.pi * cycles * 1e-12 if file_format == "uvfits" else 2e-7
+    assert np.max(np.abs(xx - np.conj(solver_xx))) <= tolerance * scale
+
+    # A source at the centre is real in the file.  Under fk5 the source is the
+    # ICRS (30, -35) and the centre the FK5 one: the frame bias (~20 mas) is a
+    # real offset of the source from the centre.
+    cross = [i for i, b in enumerate(result.selection.baselines) if b.ant1 != b.ant2]
+    offset_rad = 2e-7 if frame == "fk5" else 1e-11
+    if file_format == "ms" and frame == "icrs":
+        offset_rad = 1e-11 + 2e-7 / (2.0 * np.pi * cycles)
+    assert np.max(np.abs(np.angle(xx[:, cross]))) <= 2.0 * np.pi * cycles * offset_rad
+    np.testing.assert_allclose(np.abs(xx), 1.0, rtol=2e-7)

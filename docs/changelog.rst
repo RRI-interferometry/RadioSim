@@ -17,8 +17,10 @@ Added
   are required, and ``equinox`` is required for ``fk5``. A document without
   the block, or with ``kind: zenith_drift``, keeps the fixed zenith drift and
   both fingerprints. ``Q`` measures its residual delay and fringe rate from
-  ``s0(t)``; the beam, every direction-dependent term and ``G``'s elevation
-  curve are unchanged (a tracked phase centre is not a tracking pointing). The
+  ``s0(t)``; the beam and every direction-dependent term are unchanged, since
+  a tracked phase centre is not a tracking pointing. In particular ``G``'s
+  elevation curve stays fixed under a tracked centre: it follows the pointing,
+  and the beam does not track, so the curve does not start to vary. The
   result carries a ``TrackedPhaseCenter`` and the solver convention
   ``radiosim.rime-tracked-phase-center.v1``; HDF5 stores it in its own exact
   ``phase_center/`` dataset set; UVFITS and Measurement Set exports undo the
@@ -30,10 +32,15 @@ Added
   ``F/2`` on both parallel hands; for six point sources the tracked cube equals
   the zenith-drift cube times the analytic rotation to 1.7e-12 Jy absolute
   (|V| up to 7.9 Jy); for five unpolarized sources against pyuvsim 1.4.2 run
-  unprojected and phased by pyuvdata 3.2.4, the tracked XX and YY agree to
-  1.0e-6 of the largest visibility, which is the 6.4e-10 rad between
-  pyuvdata's erfa apparent place and Astropy's, while the zenith-drift cubes
-  agree to 2.2e-13.
+  unprojected and phased by pyuvdata 3.2.4, the zenith-drift cubes agree to
+  2.2e-13 of the largest visibility, and the tracked XX and YY to 4.3e-10 on a
+  grid float64 Julian dates hold exactly (nine samples 675 s = 2**-7 day
+  apart from JD 2460676.5), a pointing difference of 8.8e-13 rad. On the
+  600 s grid they agree to 1.0e-6: pyuvdata keeps sample times as one float64
+  Julian date, which rounds them by up to 1.8e-5 s, and ``UVData.phase``
+  computes the centre at the rounded times. UVFITS and Measurement Set
+  exports are phased at those stored times, so on such a grid they differ
+  from the solver cube by the same amount.
   The Measurement Set reader now reads a ``J2000`` ``PHASE_DIR`` reference as
   ``fk5`` and ``ICRS`` as ``icrs`` (it read both as ``icrs``).
 
