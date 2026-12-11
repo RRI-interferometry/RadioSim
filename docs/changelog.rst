@@ -2135,6 +2135,32 @@ Changed
 Fixed
 ^^^^^
 
+- **The HEALPix solver reads every brightness label of the sky model.** It
+  read only ``brightness_conversion`` (Stokes I). Now Stokes Q/U/V follow
+  ``polarization_brightness_conversion``: under ``planck`` each Stokes map is
+  the temperature ``T_X`` with ``X_nu = B_nu(T_X) Omega_pix``, the reading
+  ``materialize_healpix_model`` and ``materialize_point_sources_model`` already
+  use, and a Q/U/V pixel that is not finite and strictly positive at any
+  simulated channel is refused before any visibility work.
+  ``coherent_brightness_conversion=True`` now reads Stokes I and Q/U/V with
+  Rayleigh-Jeans, as those two conversions do; the solver had read Stokes I
+  under the model's own label. The hybrid driver passes the model through, so
+  it is covered too. Measured on a 12-pixel nside-1 map, one channel, the
+  default test array: a Planck-labelled Q/U/V map read as Rayleigh-Jeans was
+  off by 5.7e-4 of the largest cross-hand visibility at 50 MHz
+  (``T_Q`` 1 to 3 K) and by 0.82 of it at 1.4 GHz (``T_Q`` 25 to 75 mK); a
+  coherent Planck-labelled Stokes-I map was off by 1.4e-5 (50 MHz, 50 to
+  200 K) and 0.38 (1.4 GHz, 50 to 200 mK) of the largest visibility. Both are
+  now equal to the cube of a Rayleigh-Jeans model holding the closed-form
+  equivalent temperatures to 2.6e-16 of the largest visibility, and the
+  coherent cubes are bit-identical to the Rayleigh-Jeans ones. HEALPix
+  combination still refuses polarized maps not labelled ``rayleigh-jeans``.
+- **Breaking:** ``calculate_visibility_healpix(..., output_units="K.sr")``
+  with polarized maps and ``include_polarization=True`` raises ``ValueError``.
+  It returned the Jy cube, bit-identical to ``output_units="Jy"``. The
+  Stokes-I path keeps ``K.sr``. ``Simulator`` runs always ask for Jy and are
+  unaffected.
+
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to
   the brightest pixel, and on a sky map a few bright pixels set the top of the

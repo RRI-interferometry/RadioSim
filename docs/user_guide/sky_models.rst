@@ -1576,13 +1576,20 @@ select Planck for an RJ map: for ``T`` comparable to ``h nu / k`` (5.76 mK at
 comes out at about 0.53 of its RJ value), and over the CMB-free sky it lowers
 flux density by ``x / (e^x - 1)`` with ``x = h nu / k T``.
 
-Stokes Q, U and V are always converted with the linear Rayleigh-Jeans factor
-in the HEALPix solver and in HEALPix combination, under either Stokes-I
-convention, because polarized brightness can be negative.
-``materialize_healpix_model`` / ``materialize_point_sources_model`` use the
-model's ``polarization_brightness_conversion`` (default ``rayleigh-jeans``);
-its ``"planck"`` setting requires every Q/U/V value to be strictly positive
-and raises otherwise.
+Stokes Q, U and V follow the model's ``polarization_brightness_conversion``
+(default ``rayleigh-jeans``, because polarized brightness can be negative).
+Its ``"planck"`` setting reads each Stokes map as the temperature ``T_X`` with
+``X_nu = B_nu(T_X) Omega_pix``, the Planck law applied to each Stokes parameter
+on its own. ``materialize_healpix_model`` / ``materialize_point_sources_model``
+write and read that reading, and the HEALPix solver uses it too; there every
+Q/U/V pixel of every simulated channel must be finite and strictly positive,
+or the run raises ``ValueError`` before any visibility work. HEALPix
+combination refuses polarized maps not labelled ``rayleigh-jeans``. A model with
+``coherent_brightness_conversion=True`` is read with Rayleigh-Jeans for Stokes I
+and Q/U/V alike, whatever its two labels say, by the conversions and by the
+HEALPix solver. The solver's ``output_units="K.sr"`` exists only on the
+Stokes-I path; asking for it with polarized maps and ``include_polarization``
+raises ``ValueError``.
 
 **skyh5 files.** pyradiosky defines a skyh5 file's kelvin as Rayleigh-Jeans,
 and ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5`` always read
