@@ -38,6 +38,7 @@ from radiosim.core.sky import create_from_arrays
 from radiosim.core.sky.operations import parallel
 from radiosim.io.hdf5 import load_result_hdf5, write_result_hdf5
 from radiosim.io.measurement_set import read_measurement_set, write_measurement_set
+from radiosim.io.result_errors import FormatRepresentationError
 from radiosim.io.uvfits import read_uvfits, write_uvfits
 from tests.fixtures.configs import valid_config_mapping
 
@@ -54,7 +55,7 @@ CENTRE_DEC_RAD = float(np.deg2rad(-35.0))
 EXPORT_CHOICES = {"export_pol_convention": "sum", "export_feed_label_order": "x_east"}
 
 
-def _block(frame: str) -> dict[str, Any]:
+def _block(frame: str, equinox: str = "J2000.0") -> dict[str, Any]:
     block: dict[str, Any] = {
         "kind": "tracked",
         "frame": frame,
@@ -63,11 +64,11 @@ def _block(frame: str) -> dict[str, Any]:
         "name": "FIELD-A",
     }
     if frame == "fk5":
-        block["equinox"] = "J2000.0"
+        block["equinox"] = equinox
     return block
 
 
-def _run(root: Path, monkeypatch, frame: str):
+def _run(root: Path, monkeypatch, frame: str, equinox: str = "J2000.0"):
     monkeypatch.setattr(
         BeamSystem,
         "evaluate_jones",
@@ -104,7 +105,7 @@ def _run(root: Path, monkeypatch, frame: str):
         },
     )
     mapping.setdefault("receptors", {})["frame"] = "celestial"
-    mapping["visibility"] = {"phase_center": _block(frame)}
+    mapping["visibility"] = {"phase_center": _block(frame, equinox)}
     Path(mapping["instrument"]["source"]["path"]).write_text(LAYOUT)
     return Simulator.from_mapping(mapping, base_dir=root).run(progress=False)
 
@@ -233,3 +234,24 @@ def test_standard_files_declare_and_hold_the_tracked_centre(
         offset_rad = 1e-11 + 2e-7 / (2.0 * np.pi * cycles)
     assert np.max(np.abs(np.angle(xx[:, cross]))) <= 2.0 * np.pi * cycles * offset_rad
     np.testing.assert_allclose(np.abs(xx), 1.0, rtol=2e-7)
+
+
+def test_fk5_at_another_equinox_goes_to_uvfits_and_is_refused_by_ms(
+    tmp_path, monkeypatch
+) -> None:
+    result = _run(tmp_path / "run", monkeypatch, "fk5", equinox="J1950")
+    path = write_uvfits(
+        result,
+        tmp_path / "export.uvfits",
+        uvfits_antenna_numbers="add_one",
+        uvfits_precision="float64",
+        **EXPORT_CHOICES,
+    )
+    catalog = next(iter(_read(path).phase_center_catalog.values()))
+    assert catalog["cat_frame"] == "fk5"
+    assert float(catalog["cat_epoch"]) == 1950.0
+
+    target = tmp_path / "export.ms"
+    with pytest.raises(FormatRepresentationError, match="J1950.0"):
+        write_measurement_set(result, target, **EXPORT_CHOICES)
+    assert not target.exists()

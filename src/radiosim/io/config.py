@@ -2364,7 +2364,13 @@ class TrackedPhaseCenterConfig(StrictFrozenModel):
             )
         if not self.name.strip():
             raise ValueError("visibility.phase_center.name must not be blank")
-        self.to_phase_center()
+        from radiosim.core.phase_center import InvalidPhaseCenterError
+
+        try:
+            self.to_phase_center()
+        except InvalidPhaseCenterError as error:
+            # A config issue, not a traceback: Pydantic reports ValueError only.
+            raise ValueError(str(error)) from error
         return self
 
     def to_phase_center(self) -> Any:

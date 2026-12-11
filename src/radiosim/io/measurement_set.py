@@ -1154,6 +1154,30 @@ def _write_noise_sigma_columns(
 
 
 @runs_under_pinned_earth_orientation
+def _require_ms_phase_frame(phase_center: object) -> None:
+    """Refuse a phase centre the ``PHASE_DIR`` reference cannot name.
+
+    casacore's direction references hold ICRS and FK5 only at the J2000.0
+    equinox (``J2000``); ``B1950`` is FK4 and ``JMEAN``/``JTRUE`` are of date.
+    An fk5 centre at any other equinox therefore has no Measurement Set
+    frame, and pyuvdata would refuse it deep inside the atomic write.
+    """
+    from radiosim.core.phase_center import TrackedPhaseCenter
+
+    if (
+        isinstance(phase_center, TrackedPhaseCenter)
+        and phase_center.frame == "fk5"
+        and phase_center.epoch_year != 2000.0
+    ):
+        raise FormatRepresentationError(
+            "Measurement Set export: the tracked phase centre is fk5 at equinox "
+            f"{phase_center.equinox}, and a Measurement Set PHASE_DIR can state "
+            "fk5 only at J2000.0 (casacore's 'J2000'; 'B1950' is FK4); write "
+            "UVFITS, which records the equinox, or state the centre in icrs or "
+            "fk5 J2000.0"
+        )
+
+
 def write_measurement_set(
     result: SimulationResult,
     path: str | Path,
@@ -1189,6 +1213,7 @@ def write_measurement_set(
         raise FormatRepresentationError(
             "Measurement Set export choices: " + "; ".join(convention_failures)
         )
+    _require_ms_phase_frame(typed.phase_center)
     file_convention = cast(ExportPolConvention, export_pol_convention)
     _ = normalize_autocorrelations(typed)
     require_atomic_directory_support()

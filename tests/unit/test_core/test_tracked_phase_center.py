@@ -24,6 +24,7 @@ import pytest
 from astropy import units as u
 from astropy.coordinates import FK5, ICRS, AltAz, EarthLocation, SkyCoord
 from astropy.time import Time
+from pydantic import ValidationError
 
 from radiosim import Simulator
 from radiosim.core.beam import BeamSystem
@@ -649,3 +650,17 @@ def test_tracked_and_drift_results_have_different_fingerprints(
     snapshot = dict(tracked.phase_center.to_snapshot())
     assert snapshot["frame"] == "icrs"
     assert snapshot["kind"] == "tracked"
+
+
+@pytest.mark.parametrize("equinox", ["B1950", "2000", "Jnan"])
+def test_an_equinox_that_is_not_a_julian_epoch_is_a_config_issue(equinox) -> None:
+    block = {
+        "kind": "tracked",
+        "frame": "fk5",
+        "equinox": equinox,
+        "ra_deg": 30.0,
+        "dec_deg": -35.0,
+        "name": "F",
+    }
+    with pytest.raises(ValidationError, match="equinox"):
+        VisibilityConfig.model_validate({"phase_center": block})

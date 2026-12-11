@@ -648,9 +648,13 @@ What it means, exactly:
 * The result records the centre (``result.phase_center``, a
   ``TrackedPhaseCenter``) and the solver convention
   ``radiosim.rime-tracked-phase-center.v1``. UVFITS and Measurement Set exports
-  declare one sidereal catalogue entry in the stated frame (``cat_epoch``
-  2000.0), and their ``uvw`` follow pyuvdata's projected frame: ``w`` toward
-  the apparent centre, ``v`` toward the declared frame's north.
+  declare one sidereal catalogue entry in the stated frame, with ``cat_epoch``
+  2000.0 for ``icrs`` and the equinox's Julian epoch for ``fk5`` (1950.0 for
+  ``J1950.0``), and their ``uvw`` follow pyuvdata's projected frame: ``w``
+  toward the apparent centre, ``v`` toward the declared frame's north. A
+  Measurement Set can state ``fk5`` only at ``J2000.0`` (casacore's ``J2000``
+  reference; its ``B1950`` is FK4), so its export refuses an ``fk5`` centre at
+  any other equinox before writing anything; UVFITS writes it.
 * ``execution.simulator: mmode`` refuses a tracked centre at the config stage
   (issue ``mmode_phase_center``): its frozen-frame transfer is stationary only
   for the fixed zenith.

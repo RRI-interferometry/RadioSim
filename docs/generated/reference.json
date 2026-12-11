@@ -5345,7 +5345,7 @@
       },
       "ZenithDriftPhaseCenterConfig": {
         "additionalProperties": false,
-        "description": "``visibility.phase_center`` stated explicitly as the fixed zenith drift.\n\nEquivalent to leaving the block out: the same phase, the same result\nidentity.  It exists so a document can say so in words.",
+        "description": "``visibility.phase_center`` stated explicitly as the fixed zenith drift.\n\nEquivalent to leaving the block out: the same phase and the same result\nidentity.  :class:`VisibilityConfig` drops it from every dump, as it drops\nan absent block, so the document dump, the resolved echo and therefore\nboth fingerprints match the run without it.  It exists so a document can\nsay so in words.",
         "properties": {
           "kind": {
             "const": "zenith_drift",

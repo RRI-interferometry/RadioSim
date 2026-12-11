@@ -25,7 +25,11 @@ Added
   ``radiosim.rime-tracked-phase-center.v1``; HDF5 stores it in its own exact
   ``phase_center/`` dataset set; UVFITS and Measurement Set exports undo the
   tracked phase with the solver's ``s0(t)`` and let pyuvdata phase to one
-  sidereal catalogue entry in the stated frame. ``execution.simulator: mmode``
+  sidereal catalogue entry in the stated frame; a Measurement Set export
+  refuses an ``fk5`` centre at an equinox other than ``J2000.0`` up front,
+  since casacore has no such ``PHASE_DIR`` reference (UVFITS writes it). An
+  ``equinox`` that is not a Julian epoch, such as ``B1950``, is a config
+  issue. ``execution.simulator: mmode``
   refuses the block at the config stage (``mmode_phase_center``). Measured on
   one four-antenna layout (six cross baselines up to 923 m, six samples 600 s
   apart, 120 and 150 MHz, unit beam): a source at an ICRS centre gives exactly
