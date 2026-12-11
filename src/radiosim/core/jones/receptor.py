@@ -51,6 +51,14 @@ nor, for a non-orthogonal pair, a scaled unitary.  Its products are reported
 natively under the labels the pair declares, so ``H_p = I2``; resolution
 refuses an output basis other than those labels.
 
+Single feeds
+------------
+An antenna with one receptor (``ResolvedReceptor.single_feed``) has the one
+response row ``c`` in its label's slot and an exact zero row in the other:
+``C_p = [c; 0]`` or ``[0; c]``.  Every product that would read the zero row is
+absent from the result (flagged, zero weight, NaN), and ``H_p = I2``: a basis
+change needs both components of the field, which one feed does not measure.
+
 ``H_p @ C_p`` collapses to ``S R(chi)`` for a circular output basis regardless
 of the native basis.  The two terms are nonetheless kept separate because they
 answer different questions -- what the receptor physically is, and what basis
@@ -169,9 +177,14 @@ def receptor_matrix(basis: str, chi_rad: float) -> npt.NDArray[np.complex128]:
 def resolved_receptor_matrix(receptor: ResolvedReceptor) -> npt.NDArray[np.complex128]:
     """Return one resolved antenna's ``C`` at ``complex128``.
 
-    The ideal pair's ``M(basis) R(chi)`` exactly as before, or a general
-    pair's own response rows.
+    The ideal pair's ``M(basis) R(chi)`` exactly as before, a general pair's
+    own response rows, or a single feed's row in its label's slot with an
+    exact zero row in the other.
     """
+    if receptor.single_feed is not None:
+        return np.asarray(
+            receptor.single_feed.matrix(np.complex128), dtype=np.complex128
+        )
     if receptor.feed_pair is not None:
         return np.asarray(receptor.feed_pair.matrix(np.complex128), dtype=np.complex128)
     return receptor_matrix(receptor.basis, receptor.feed_rotation_rad)
@@ -182,13 +195,19 @@ def resolved_basis_transform_matrix(
 ) -> npt.NDArray[np.complex128]:
     """Return one resolved antenna's ``H`` at ``complex128``.
 
-    ``I2`` for a general pair reported under its own labels; refused for any
-    other output basis, which no unitary transform defines.
+    ``I2`` for a general pair or a single feed reported under its own labels;
+    refused for any other output basis, which no transform defines (a single
+    feed measures one component of the field, so none exists at all).
     """
-    if receptor.feed_pair is not None:
+    if receptor.feed_pair is not None or receptor.single_feed is not None:
         if _NATIVE_OUTPUT_BASIS[receptor.basis] != output_basis:
+            kind = (
+                "a single feed"
+                if receptor.single_feed is not None
+                else ("a general feed pair")
+            )
             raise UnsupportedBasisTransformError(
-                f"a general feed pair labelled {receptor.basis!r} is reported "
+                f"{kind} labelled {receptor.basis!r} is reported "
                 f"natively; no transform into output basis {output_basis!r} is "
                 "defined for it."
             )
@@ -354,7 +373,10 @@ class _ReceptorTermBase(JonesTerm):
         ideal matrix is a product of unitaries); otherwise each general
         antenna's ``M M^H`` is compared with ``I2`` to ``1e-12`` absolute.
         """
-        if all(receptor.feed_pair is None for receptor in self._resolved):
+        if all(
+            receptor.feed_pair is None and receptor.single_feed is None
+            for receptor in self._resolved
+        ):
             return True
         return all(
             bool(

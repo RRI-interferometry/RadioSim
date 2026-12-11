@@ -84,6 +84,15 @@ _OUTPUT_BASIS_BY_NATIVE: dict[str, PolarizationBasis] = {
     "linear": "linear_xy",
     "circular": "circular_rl",
 }
+#: The correlation slot of a single feed's label: the index of the label in its
+#: basis's ``feed_array``.
+SINGLE_FEED_SLOT: dict[str, int] = {"x": 0, "y": 1, "r": 0, "l": 1}
+_SINGLE_FEED_BASIS: dict[str, ReceptorBasis] = {
+    "x": "linear",
+    "y": "linear",
+    "r": "circular",
+    "l": "circular",
+}
 
 
 class ReceptorError(RuntimeError):
@@ -135,6 +144,17 @@ class AmbiguousOutputBasisError(InvalidReceptorConfigError):
 
 class ReceptorAssignmentError(InvalidReceptorConfigError):
     """An override does not name exactly one unclaimed canonical antenna."""
+
+
+class SingleFeedTermError(InvalidReceptorConfigError):
+    """A Jones term that needs two receptors was enabled for a one-feed antenna.
+
+    ``D`` (leakage between an antenna's two receptors) and ``X`` (the phase of
+    receptor 1 relative to receptor 0) are defined only for a pair.  A lone
+    feed's response to the orthogonal polarization is its own ellipse
+    (``receptors.*.single_feed``), and its own phase is ``G``'s, so either term
+    would act as the identity or as a bare phase without saying so.
+    """
 
 
 class UnsupportedBasisTransformError(ReceptorError):
@@ -228,6 +248,91 @@ class ResolvedFeed:
             raise ValueError("ellipticity_rad must lie in [-pi/4, pi/4]")
 
 
+def _feed_response_row(feed: ResolvedFeed, handedness: str, complex_dtype: Any) -> Any:
+    """Return one feed's ``(2,)`` response row in ``(North, East)`` at a dtype."""
+    import numpy as np
+
+    real = np.empty(0, dtype=complex_dtype).real.dtype.type
+    sign = real(_HANDEDNESS_SIGN[handedness])
+    theta = real(feed.orientation_rad)
+    eps = real(feed.ellipticity_rad)
+    cos_t, sin_t = np.cos(theta), np.sin(theta)
+    major = np.cos(eps)
+    minor = sign * np.sin(eps)
+    return np.array(
+        [
+            major * cos_t - 1j * minor * sin_t,
+            major * sin_t + 1j * minor * cos_t,
+        ],
+        dtype=complex_dtype,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedSingleFeed:
+    """One receptor: the antenna's only feed, its label and its ellipse.
+
+    The response row is the one-feed form of :class:`ResolvedFeedPair`'s rows,
+    ``c = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)`` in the sky
+    columns ``(North, East)``.  Inside the 2x2 chain it is held as ``C = [c; 0]``
+    (label slot 0) or ``[0; c]`` (slot 1): the zero row is no receptor, and
+    every product that would read it is absent from the result.
+    """
+
+    label: str
+    handedness: str
+    feed: ResolvedFeed
+
+    def __post_init__(self) -> None:
+        if self.label not in SINGLE_FEED_SLOT:
+            raise InvalidReceptorConfigError(
+                f"single_feed.label={self.label!r} is not one of "
+                f"{', '.join(SINGLE_FEED_SLOT)}."
+            )
+        if self.handedness not in HANDEDNESS_CONVENTIONS:
+            raise InvalidReceptorConfigError(
+                f"handedness={self.handedness!r} is not one of "
+                f"{', '.join(HANDEDNESS_CONVENTIONS)}."
+            )
+        if type(self.feed) is not ResolvedFeed:
+            raise TypeError("feed must be a ResolvedFeed value")
+
+    @property
+    def slot(self) -> int:
+        """Return the correlation slot, ``0`` for ``x``/``r``, ``1`` for ``y``/``l``."""
+        return SINGLE_FEED_SLOT[self.label]
+
+    @property
+    def basis(self) -> ReceptorBasis:
+        """Return the basis the label reports in."""
+        return _SINGLE_FEED_BASIS[self.label]
+
+    def row(self, dtype: Any = None) -> Any:
+        """Return the ``(2,)`` response row ``c`` at ``dtype`` (``complex128``)."""
+        import numpy as np
+
+        complex_dtype = np.dtype(np.complex128 if dtype is None else dtype)
+        return _feed_response_row(self.feed, self.handedness, complex_dtype)
+
+    def matrix(self, dtype: Any = None) -> Any:
+        """Return ``C`` as a fresh ``(2, 2)`` array: ``c`` in its slot, zeros else."""
+        import numpy as np
+
+        complex_dtype = np.dtype(np.complex128 if dtype is None else dtype)
+        matrix = np.zeros((2, 2), dtype=complex_dtype)
+        matrix[self.slot] = self.row(complex_dtype)
+        return matrix
+
+    def to_payload(self) -> dict[str, Any]:
+        """Return the canonical JSON-safe fingerprint payload."""
+        return {
+            "label": self.label,
+            "handedness": self.handedness,
+            "orientation_rad": self.feed.orientation_rad,
+            "ellipticity_rad": self.feed.ellipticity_rad,
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedFeedPair:
     """A general receptor pair: labels, handedness reading and two feeds.
@@ -265,24 +370,10 @@ class ResolvedFeedPair:
         import numpy as np
 
         complex_dtype = np.dtype(np.complex128 if dtype is None else dtype)
-        real = np.empty(0, dtype=complex_dtype).real.dtype.type
-        sign = real(_HANDEDNESS_SIGN[self.handedness])
-        rows: list[Any] = []
-        for feed in (self.first, self.second):
-            theta = real(feed.orientation_rad)
-            eps = real(feed.ellipticity_rad)
-            cos_t, sin_t = np.cos(theta), np.sin(theta)
-            major = np.cos(eps)
-            minor = sign * np.sin(eps)
-            rows.append(
-                np.array(
-                    [
-                        major * cos_t - 1j * minor * sin_t,
-                        major * sin_t + 1j * minor * cos_t,
-                    ],
-                    dtype=complex_dtype,
-                )
-            )
+        rows = [
+            _feed_response_row(feed, self.handedness, complex_dtype)
+            for feed in (self.first, self.second)
+        ]
         return np.stack(rows).astype(complex_dtype, copy=False)
 
     def determinant_magnitude(self) -> float:
@@ -337,6 +428,10 @@ class ResolvedReceptor:
         orientations and ``feed_rotation_rad`` the second feed's orientation
         (for an ideal pair the same quantities: ``y``'s angle, or the common
         angle of ``r`` and ``l``); the physics is the pair's own ``C``.
+    single_feed
+        The antenna's only feed, or ``None`` for a pair.  When set, ``basis``
+        is the label's basis, ``feed_array`` the one label, ``feed_angle_rad``
+        and ``feed_rotation_rad`` the feed's orientation.
     """
 
     basis: ReceptorBasis
@@ -347,6 +442,7 @@ class ResolvedReceptor:
     mount_type: str | None = None
     parked_feed_angle_rad: float | None = None
     feed_pair: ResolvedFeedPair | None = None
+    single_feed: ResolvedSingleFeed | None = None
 
     def __post_init__(self) -> None:
         basis = _require_basis(self.basis, field_name="basis")
@@ -356,16 +452,34 @@ class ResolvedReceptor:
         if not -math.pi < rotation <= math.pi:
             raise ValueError("feed_rotation_rad must lie in (-pi, pi]")
         feed_array = tuple(self.feed_array)
-        if feed_array != _NOMINAL_FEED_ARRAY[basis]:
-            raise ValueError(
-                f"feed_array must be exactly {_NOMINAL_FEED_ARRAY[basis]!r} for a "
-                f"{basis!r} receptor"
-            )
         angles = tuple(self.feed_angle_rad)
-        if len(angles) != 2 or any(
-            type(angle) is not float or not math.isfinite(angle) for angle in angles
-        ):
-            raise ValueError("feed_angle_rad must be two finite floats")
+        single = self.single_feed
+        if single is not None:
+            if type(single) is not ResolvedSingleFeed:
+                raise TypeError("single_feed must be a ResolvedSingleFeed or None")
+            if self.feed_pair is not None:
+                raise ValueError("an antenna has either a feed_pair or a single_feed")
+            if basis != single.basis:
+                raise ValueError("basis must be the single feed label's basis")
+            if feed_array != (single.label,):
+                raise ValueError("feed_array must be the single feed's label alone")
+            if angles != (single.feed.orientation_rad,) or (
+                rotation != single.feed.orientation_rad
+            ):
+                raise ValueError(
+                    "feed_angle_rad and feed_rotation_rad must be the single "
+                    "feed's orientation"
+                )
+        else:
+            if feed_array != _NOMINAL_FEED_ARRAY[basis]:
+                raise ValueError(
+                    f"feed_array must be exactly {_NOMINAL_FEED_ARRAY[basis]!r} "
+                    f"for a {basis!r} receptor"
+                )
+            if len(angles) != 2 or any(
+                type(angle) is not float or not math.isfinite(angle) for angle in angles
+            ):
+                raise ValueError("feed_angle_rad must be two finite floats")
         if not isinstance(self.source, AntennaFieldSource):
             raise TypeError("source must be an AntennaFieldSource")
         if self.mount_type is not None and type(self.mount_type) is not str:
@@ -402,6 +516,13 @@ class ResolvedReceptor:
         object.__setattr__(self, "feed_array", feed_array)
         object.__setattr__(self, "feed_angle_rad", angles)
 
+    @property
+    def receptor_slots(self) -> tuple[bool, bool]:
+        """Return which of the two correlation slots carry a receptor."""
+        if self.single_feed is None:
+            return (True, True)
+        return (self.single_feed.slot == 0, self.single_feed.slot == 1)
+
 
 @dataclass(frozen=True, slots=True)
 class ReceptorOverrideApplication:
@@ -413,6 +534,7 @@ class ReceptorOverrideApplication:
     feed_rotation_applied: bool
     parked_feed_angle_applied: bool = False
     feeds_applied: bool = False
+    single_feed_applied: bool = False
 
     def __post_init__(self) -> None:
         if type(self.index) is not int or self.index < 0:
@@ -427,6 +549,8 @@ class ReceptorOverrideApplication:
             raise TypeError("parked_feed_angle_applied must be a bool")
         if type(self.feeds_applied) is not bool:
             raise TypeError("feeds_applied must be a bool")
+        if type(self.single_feed_applied) is not bool:
+            raise TypeError("single_feed_applied must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,6 +604,9 @@ def _receptor_row_payload(
     # keeps its receptor fingerprint.
     if receptor.feed_pair is not None:
         row["feed_pair"] = receptor.feed_pair.to_payload()
+    # And for a single feed.
+    if receptor.single_feed is not None:
+        row["single_feed"] = receptor.single_feed.to_payload()
     return row
 
 
@@ -528,9 +655,10 @@ def _compute_receptor_sha256(
 class ResolvedReceptorSet:
     """One array-wide receptor inventory and its single common output basis.
 
-    Every antenna carries exactly two feeds: an ideal orthogonal pair sharing
-    one basis, or a general pair (``feed_pair``) reported natively under its
-    own labels.  The whole array is reported in exactly one ``output_basis``.
+    Every antenna carries an ideal orthogonal pair sharing one basis, a
+    general pair (``feed_pair``) reported natively under its own labels, or a
+    single feed (``single_feed``) reported natively in its label's slot.  The
+    whole array is reported in exactly one ``output_basis``.
 
     Basis semantics
     ---------------
@@ -596,6 +724,36 @@ class ResolvedReceptorSet:
         )
 
     @property
+    def has_single_feed(self) -> bool:
+        """Return whether any antenna has one receptor."""
+        return any(
+            receptor.single_feed is not None
+            for receptor in self.receptor_by_antenna.values()
+        )
+
+    def correlation_presence(self, baselines: Any) -> Any:
+        """Return the ``(B, 4)`` boolean mask of the products that exist.
+
+        Product ``(a, b)`` in row-major order ``aa, ab, ba, bb`` exists on
+        baseline ``pq`` when slot ``a`` carries a receptor on ``p`` and slot
+        ``b`` one on ``q``.  ``baselines`` is a sequence of objects with
+        ``ant1``/``ant2`` antenna identifiers (or ``(number, number)``-keyed
+        ones resolvable to this set).  An array of pairs only is all ``True``.
+        """
+        import numpy as np
+
+        slots_by_number = {
+            antenna_id.number: receptor.receptor_slots
+            for antenna_id, receptor in self.receptor_by_antenna.items()
+        }
+        rows: list[list[bool]] = []
+        for baseline in baselines:
+            p_slots = slots_by_number[int(baseline.ant1.number)]
+            q_slots = slots_by_number[int(baseline.ant2.number)]
+            rows.append([p_slots[a] and q_slots[b] for a in (0, 1) for b in (0, 1)])
+        return np.array(rows, dtype=np.bool_).reshape(len(rows), 4)
+
+    @property
     def native_basis_counts(self) -> dict[str, int]:
         """Return a fresh count of native receptor bases present in the array."""
         counts = {"linear": 0, "circular": 0}
@@ -635,6 +793,8 @@ def _override_application_snapshot(
         snapshot["parked_feed_angle_applied"] = True
     if item.feeds_applied:
         snapshot["feeds_applied"] = True
+    if item.single_feed_applied:
+        snapshot["single_feed_applied"] = True
     return snapshot
 
 
@@ -680,6 +840,27 @@ def _resolve_feed_pair(pair_config: Any, *, field_name: str) -> ResolvedFeedPair
             "singular; give two feeds with different polarization ellipses."
         )
     return pair
+
+
+def _resolve_single_feed(config: Any, *, field_name: str) -> ResolvedSingleFeed:
+    """Resolve one ``single_feed`` block."""
+    orientation_deg = _normalize_rotation_deg(
+        config.orientation_deg, field_name=f"{field_name}.orientation_deg"
+    )
+    ellipticity_deg = config.ellipticity_deg
+    if type(ellipticity_deg) is not float or not -45.0 <= ellipticity_deg <= 45.0:
+        raise InvalidReceptorConfigError(
+            f"{field_name}.ellipticity_deg={ellipticity_deg!r} must be a float in "
+            "[-45, 45]."
+        )
+    return ResolvedSingleFeed(
+        label=config.label,
+        handedness=config.handedness,
+        feed=ResolvedFeed(
+            orientation_rad=math.radians(orientation_deg),
+            ellipticity_rad=math.radians(ellipticity_deg),
+        ),
+    )
 
 
 def _shown_reference(reference: object) -> str:
@@ -776,8 +957,16 @@ def resolve_receptors(
             config.default.feeds, field_name="receptors.default.feeds"
         )
     )
+    default_single = (
+        None
+        if config.default.single_feed is None
+        else _resolve_single_feed(
+            config.default.single_feed, field_name="receptors.default.single_feed"
+        )
+    )
     staged: dict[AntennaId, tuple[ReceptorBasis, float, AntennaFieldSource]] = {}
     pair_by_antenna: dict[AntennaId, ResolvedFeedPair | None] = {}
+    single_by_antenna: dict[AntennaId, ResolvedSingleFeed | None] = {}
     parked_override_deg: dict[AntennaId, float] = {}
     for antenna in instrument.antennas:
         antenna_id = AntennaId(antenna.id.number, antenna.id.name)
@@ -787,6 +976,7 @@ def resolve_receptors(
             AntennaFieldSource.CONFIG_DEFAULT,
         )
         pair_by_antenna[antenna_id] = default_pair
+        single_by_antenna[antenna_id] = default_single
 
     by_number = {antenna.id.number: antenna.id for antenna in instrument.antennas}
     by_name = {antenna.id.name: antenna.id for antenna in instrument.antennas}
@@ -822,17 +1012,31 @@ def resolve_receptors(
             pair_by_antenna[antenna_id] = _resolve_feed_pair(
                 override.feeds, field_name=f"receptors.overrides[{index}].feeds"
             )
-        elif pair_by_antenna[antenna_id] is not None and (
-            override.basis is not None or override.feed_rotation_deg is not None
-        ):
+            single_by_antenna[antenna_id] = None
+        elif override.single_feed is not None:
+            single_by_antenna[antenna_id] = _resolve_single_feed(
+                override.single_feed,
+                field_name=f"receptors.overrides[{index}].single_feed",
+            )
+            pair_by_antenna[antenna_id] = None
+        elif (
+            pair_by_antenna[antenna_id] is not None
+            or single_by_antenna[antenna_id] is not None
+        ) and (override.basis is not None or override.feed_rotation_deg is not None):
+            replaced, origin = (
+                ("general feed pair", "receptors.default.feeds")
+                if pair_by_antenna[antenna_id] is not None
+                else ("single feed", "receptors.default.single_feed")
+            )
             if override.basis is None or override.feed_rotation_deg is None:
                 raise InvalidReceptorConfigError(
-                    f"receptors.overrides[{index}] replaces the general feed pair "
-                    f"of antenna {antenna_id.name!r} (from receptors.default.feeds) "
+                    f"receptors.overrides[{index}] replaces the {replaced} "
+                    f"of antenna {antenna_id.name!r} (from {origin}) "
                     "with an ideal pair, so it must give both 'basis' and "
                     "'feed_rotation_deg'; there is no default to inherit."
                 )
             pair_by_antenna[antenna_id] = None
+            single_by_antenna[antenna_id] = None
         if override.basis is not None:
             basis = _require_basis(
                 override.basis,
@@ -868,6 +1072,7 @@ def resolve_receptors(
                 feed_rotation_applied=override.feed_rotation_deg is not None,
                 parked_feed_angle_applied=override.parked_feed_angle_deg is not None,
                 feeds_applied=override.feeds is not None,
+                single_feed_applied=override.single_feed is not None,
             )
         )
 
@@ -890,18 +1095,29 @@ def resolve_receptors(
         if parked_deg is None and mount_type in _ROTATING_MOUNTS:
             parked_deg = default_parked_deg
         pair = pair_by_antenna[antenna_id]
-        if pair is not None:
+        single = single_by_antenna[antenna_id]
+        feed_array: tuple[str, ...]
+        angles: tuple[float, ...]
+        if single is not None:
+            basis = single.basis
+            rotation_rad = single.feed.orientation_rad
+            angles = (single.feed.orientation_rad,)
+            feed_array = (single.label,)
+        elif pair is not None:
             basis = pair.labels
             rotation_rad = pair.second.orientation_rad
             angles = (pair.first.orientation_rad, pair.second.orientation_rad)
+            feed_array = _NOMINAL_FEED_ARRAY[basis]
         else:
             angles = _feed_angles(basis, rotation_rad)
+            feed_array = _NOMINAL_FEED_ARRAY[basis]
         receptor_by_antenna[antenna_id] = ResolvedReceptor(
             basis=basis,
             feed_rotation_rad=rotation_rad,
-            feed_array=_NOMINAL_FEED_ARRAY[basis],
-            feed_angle_rad=angles,
+            feed_array=feed_array,  # type: ignore[arg-type]
+            feed_angle_rad=angles,  # type: ignore[arg-type]
             feed_pair=pair,
+            single_feed=single,
             source=source,
             mount_type=mount_type,
             parked_feed_angle_rad=(
@@ -929,8 +1145,21 @@ def resolve_receptors(
         rule = f"explicit_{requested_output}"  # type: ignore[assignment]
 
     # A general pair is reported natively: there is no ideal native basis and
-    # no reference rotation to define a change into another basis.
+    # no reference rotation to define a change into another basis.  A single
+    # feed has no partner, so no basis change exists for it at all.
     for antenna_id, receptor in receptor_by_antenna.items():
+        if (
+            receptor.single_feed is not None
+            and _OUTPUT_BASIS_BY_NATIVE[receptor.basis] != output_basis
+        ):
+            raise UnsupportedBasisTransformError(
+                f"antenna {antenna_id.name!r} has a single feed labelled "
+                f"{receptor.single_feed.label!r} ({receptor.basis}), and "
+                f"receptors.output_basis resolves to {output_basis!r}. A basis "
+                "change needs both orthogonal components of the incoming field, "
+                "and a single feed measures one; set receptors.output_basis to "
+                f"{receptor.basis!r} (or 'auto' for a homogeneous array)."
+            )
         if (
             receptor.feed_pair is not None
             and _OUTPUT_BASIS_BY_NATIVE[receptor.basis] != output_basis
@@ -1226,6 +1455,9 @@ __all__ = [
     "MIN_FEED_PAIR_DETERMINANT",
     "ResolvedFeed",
     "ResolvedFeedPair",
+    "ResolvedSingleFeed",
+    "SINGLE_FEED_SLOT",
+    "SingleFeedTermError",
     "ReceptorFrameAntenna",
     "check_parked_feed_angles",
     "check_receptor_frame_named",

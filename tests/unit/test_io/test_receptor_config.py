@@ -276,7 +276,8 @@ def test_empty_override_is_rejected():
 
     assert (
         "receptors.overrides[0] must set at least one of 'basis', "
-        "'feed_rotation_deg', 'parked_feed_angle_deg' or 'feeds'" in str(error.value)
+        "'feed_rotation_deg', 'parked_feed_angle_deg', 'feeds' or 'single_feed'"
+        in str(error.value)
     )
 
 

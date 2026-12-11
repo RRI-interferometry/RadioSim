@@ -40,6 +40,9 @@ ReceptorFrameName = Literal["celestial", "az_za", "ludwig3"]
 #: reading (Born and Wolf), so positive ellipticity is IAU left-handed.  There is
 #: no default.
 HandednessConvention = Literal["ieee", "iau", "optics"]
+#: The correlation slot of a single feed: ``x``/``r`` is slot 0, ``y``/``l``
+#: slot 1, the order of a pair's ``feed_array``.
+SingleFeedLabel = Literal["x", "y", "r", "l"]
 
 _StrictFiniteFloat = Annotated[
     float,
@@ -107,31 +110,80 @@ class FeedPairConfig(StrictFrozenModel):
     second: FeedEllipseConfig
 
 
+class SingleFeedConfig(StrictFrozenModel):
+    """One receptor: an antenna with a single feed.
+
+    The feed's response row in the canonical sky columns ``(North, East)`` is
+    the one-feed form of :class:`FeedPairConfig`::
+
+        c = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)
+
+    The antenna has no second receptor, so every correlation product that would
+    need one is absent from its baselines: flagged, with zero weight and no
+    value (NaN), never a zero.
+
+    Parameters
+    ----------
+    label
+        The correlation slot the feed reports under: ``x`` or ``y`` (products
+        ``XX..YY``), ``r`` or ``l`` (``RR..LL``).  ``receptors.output_basis``
+        must resolve to the label's basis: a lone feed has no partner, so no
+        basis change exists for it.
+    handedness
+        The reading of the ellipticity sign; see :data:`HandednessConvention`.
+    orientation_deg
+        Position angle of the ellipse's major axis, North through East, as for
+        :class:`FeedEllipseConfig`.  An ideal ``x`` feed of an unrotated
+        linear array is ``90`` (``X`` is East), an ideal ``y`` is ``0``.
+    ellipticity_deg
+        Ellipticity angle in ``[-45, 45]``: ``0`` linear, ``+-45`` circular.
+    """
+
+    label: SingleFeedLabel
+    handedness: HandednessConvention
+    orientation_deg: _StrictFiniteFloat
+    ellipticity_deg: _EllipticityDeg
+
+
+#: Optional receptor-geometry blocks that are left out of every dump when unset.
+_OPTIONAL_GEOMETRY_KEYS = ("feeds", "single_feed")
+
+
 def _omit_absent_feeds(model: StrictFrozenModel, data: Any) -> Any:
-    """Leave an absent ``feeds`` key out of every dump.
+    """Leave absent ``feeds`` and ``single_feed`` keys out of every dump.
 
     The document dump is part of the configuration provenance, so a document
-    without a general pair must dump exactly as it did before the field
-    existed; ``feeds: null`` would change its ``provenance_sha256``.
+    without a general pair or a single feed must dump exactly as it did before
+    the fields existed; ``feeds: null`` would change its ``provenance_sha256``.
     """
     result: Any = data
-    if isinstance(result, dict) and getattr(model, "feeds", None) is None:
-        cast("dict[str, Any]", result).pop("feeds", None)
+    if isinstance(result, dict):
+        for key in _OPTIONAL_GEOMETRY_KEYS:
+            if getattr(model, key, None) is None:
+                cast("dict[str, Any]", result).pop(key, None)
     return data
 
 
 def _reject_pair_with_ideal_fields(model: StrictFrozenModel, where: str) -> None:
-    """A ``feeds`` block replaces ``basis`` and ``feed_rotation_deg``."""
+    """``feeds`` or ``single_feed`` replaces ``basis`` and ``feed_rotation_deg``."""
     clashing = [
         name
         for name in ("basis", "feed_rotation_deg")
         if name in model.model_fields_set
     ]
-    if getattr(model, "feeds", None) is not None and clashing:
+    has_pair = getattr(model, "feeds", None) is not None
+    has_single = getattr(model, "single_feed", None) is not None
+    if has_pair and has_single:
         raise ValueError(
-            f"{where} sets both 'feeds' and {', '.join(repr(n) for n in clashing)}; "
-            "a general feed pair carries its own labels and orientations, so "
-            "give either 'feeds' or the ideal 'basis'/'feed_rotation_deg' form."
+            f"{where} sets both 'feeds' and 'single_feed'; an antenna has either "
+            "two feeds or one, so give one of them."
+        )
+    if (has_pair or has_single) and clashing:
+        key = "feeds" if has_pair else "single_feed"
+        raise ValueError(
+            f"{where} sets both {key!r} and {', '.join(repr(n) for n in clashing)}; "
+            f"{key!r} carries its own labels and orientations, so give either "
+            f"{key!r} or the ideal 'basis'/'feed_rotation_deg' form."
         )
 
 
@@ -168,12 +220,15 @@ class ReceptorDefinitionConfig(StrictFrozenModel):
     feeds
         A general feed pair (:class:`FeedPairConfig`), elliptical and/or
         non-orthogonal, in place of ``basis`` and ``feed_rotation_deg``.
+    single_feed
+        One receptor (:class:`SingleFeedConfig`) in place of a pair.
     """
 
     basis: ReceptorBasis = "linear"
     feed_rotation_deg: _StrictFiniteFloat = 0.0
     parked_feed_angle_deg: _StrictFiniteFloat | None = None
     feeds: FeedPairConfig | None = None
+    single_feed: SingleFeedConfig | None = None
 
     @model_validator(mode="after")
     def reject_mixed_forms(self) -> Self:
@@ -202,6 +257,10 @@ class ReceptorOverrideConfig(StrictFrozenModel):
         Optional replacement general feed pair.  It replaces the antenna's
         whole pair; it cannot be combined with ``basis`` or
         ``feed_rotation_deg`` in the same override.
+    single_feed
+        Optional replacement: the antenna has one receptor.  It replaces the
+        antenna's whole receptor definition, under the same exclusions as
+        ``feeds``.
     """
 
     antenna: AntennaReference
@@ -209,6 +268,7 @@ class ReceptorOverrideConfig(StrictFrozenModel):
     feed_rotation_deg: _StrictFiniteFloat | None = None
     parked_feed_angle_deg: _StrictFiniteFloat | None = None
     feeds: FeedPairConfig | None = None
+    single_feed: SingleFeedConfig | None = None
 
     @model_validator(mode="after")
     def reject_mixed_forms(self) -> Self:
@@ -279,11 +339,12 @@ class ReceptorsConfig(StrictFrozenModel):
                 and override.feed_rotation_deg is None
                 and override.parked_feed_angle_deg is None
                 and override.feeds is None
+                and override.single_feed is None
             ):
                 raise ValueError(
                     f"receptors.overrides[{index}] must set at least one of "
-                    "'basis', 'feed_rotation_deg', 'parked_feed_angle_deg' or "
-                    "'feeds'"
+                    "'basis', 'feed_rotation_deg', 'parked_feed_angle_deg', "
+                    "'feeds' or 'single_feed'"
                 )
         return self
 
@@ -331,4 +392,6 @@ __all__ = [
     "ReceptorDefinitionConfig",
     "ReceptorOverrideConfig",
     "ReceptorsConfig",
+    "SingleFeedConfig",
+    "SingleFeedLabel",
 ]
