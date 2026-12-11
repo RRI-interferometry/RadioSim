@@ -2318,6 +2318,71 @@ ObsFrequencyConfig = Annotated[
 ]
 
 
+class ZenithDriftPhaseCenterConfig(StrictFrozenModel):
+    """``visibility.phase_center`` stated explicitly as the fixed zenith drift.
+
+    Equivalent to leaving the block out: the same phase, the same result
+    identity.  It exists so a document can say so in words.
+    """
+
+    kind: Literal["zenith_drift"]
+
+
+class TrackedPhaseCenterConfig(StrictFrozenModel):
+    """``visibility.phase_center`` fixed in right ascension and declination.
+
+    Every field except ``equinox`` is required, and ``equinox`` is required
+    exactly when ``frame`` is ``fk5``: which catalogue frame the coordinate is
+    meant in is a convention with two legitimate readings, so it is never
+    defaulted.  The phase is ``exp(-2 pi i b.(s - s0(t)) / lambda)`` with
+    ``s0(t)`` this coordinate carried through the same transform as every
+    source; the beam does not move (see
+    :class:`radiosim.core.phase_center.TrackedPhaseCenter`).
+    """
+
+    kind: Literal["tracked"]
+    frame: Literal["icrs", "fk5"]
+    ra_deg: Annotated[float, Field(ge=0.0, lt=360.0, allow_inf_nan=False)]
+    dec_deg: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+    name: Annotated[str, Field(min_length=1)]
+    equinox: str | None = None
+
+    @model_validator(mode="after")
+    def require_equinox_for_fk5(self) -> TrackedPhaseCenterConfig:
+        if self.frame == "fk5" and self.equinox is None:
+            raise ValueError(
+                "visibility.phase_center.equinox is required for frame 'fk5' "
+                "(a Julian epoch such as 'J2000.0')"
+            )
+        if self.frame == "icrs" and self.equinox is not None:
+            raise ValueError(
+                "visibility.phase_center.equinox is only valid for frame 'fk5'; "
+                "icrs has no equinox"
+            )
+        if not self.name.strip():
+            raise ValueError("visibility.phase_center.name must not be blank")
+        self.to_phase_center()
+        return self
+
+    def to_phase_center(self) -> Any:
+        """Return the canonical :class:`TrackedPhaseCenter` this block states."""
+        from radiosim.core.phase_center import TrackedPhaseCenter
+
+        return TrackedPhaseCenter(
+            frame=self.frame,
+            ra_deg=float(self.ra_deg),
+            dec_deg=float(self.dec_deg),
+            name=self.name,
+            equinox=self.equinox,
+        )
+
+
+PhaseCenterConfig = Annotated[
+    ZenithDriftPhaseCenterConfig | TrackedPhaseCenterConfig,
+    Field(discriminator="kind"),
+]
+
+
 class VisibilityConfig(StrictFrozenModel):
     """Visibility calculation input.
 
@@ -2338,6 +2403,18 @@ class VisibilityConfig(StrictFrozenModel):
     #: silent.  Prefer
     #: ``sky_representation: hybrid``, which sums both components losslessly.
     allow_lossy_point_rasterization: bool = False
+    #: The phase centre.  ``None`` -- the block left out -- is the fixed
+    #: zenith drift, and it is dropped from every dump so a document without
+    #: it keeps its ``provenance_sha256``.
+    phase_center: PhaseCenterConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``phase_center`` out of every dump."""
+        data = handler(self)
+        if isinstance(data, dict) and self.phase_center is None:
+            cast(dict[str, Any], data).pop("phase_center", None)
+        return data
 
 
 class SkyModelPrecisionInput(StrictFrozenModel):
@@ -3848,6 +3925,18 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     # offset is non-zero, so its presence is the displacement.
     if getattr(config.beams, "pointing", None) is not None:
         issues.append(_mmode_issue("beams.pointing", "mmode_phase_center"))
+    # A tracked phase centre moves s0(t) through the sky, so the phase is not
+    # stationary in the m-mode solver's frozen frame.
+    if isinstance(config.visibility.phase_center, TrackedPhaseCenterConfig):
+        issues.append(
+            _mmode_issue(
+                "visibility.phase_center",
+                "mmode_phase_center",
+                "a tracked phase centre is not stationary in the m-mode frozen "
+                "frame; remove visibility.phase_center or use "
+                "execution.simulator='rime'; issue code mmode_phase_center.",
+            )
+        )
 
     if issues or not full_sidereal:
         return issues
