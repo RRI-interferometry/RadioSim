@@ -38,6 +38,17 @@ POISSON: dict[str, Any] = {
         "reference_frequency": 1.54e8,
     },
 }
+EXTRAGALACTIC: dict[str, Any] = {"kind": "extragalactic_point_sources"}
+FOREGROUND: dict[str, Any] = {
+    "kind": "realistic_foreground",
+    "diffuse_kwargs": {"output_frame": "icrs"},
+    "bright_catalog_kwargs": {
+        "vizier_host": "vizier.idia.ac.za",
+        **stated("gleam_egc"),
+    },
+    "bright_catalog_flux_min_jy": 3.3,
+    "confusion_flux_range_jy": [0.1, 3.3],
+}
 
 
 def _mapping(
@@ -56,7 +67,11 @@ def _run(mapping: dict[str, Any], tmp_path: Path) -> Any:
 
 
 @pytest.mark.parametrize("policy", [None, "refuse"])
-@pytest.mark.parametrize("source", [RANDOM_SOURCES, POISSON], ids=["test", "poisson"])
+@pytest.mark.parametrize(
+    "source",
+    [RANDOM_SOURCES, POISSON, EXTRAGALACTIC, FOREGROUND],
+    ids=["test", "poisson", "extragalactic", "foreground-confusion"],
+)
 def test_an_unseeded_stochastic_source_is_refused_unless_a_draw_is_asked_for(
     tmp_path: Path, policy: str | None, source: dict[str, Any]
 ) -> None:
