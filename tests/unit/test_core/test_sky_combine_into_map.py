@@ -87,3 +87,117 @@ class TestRegridDropsStaleIndices:
             else:
                 expected = expected_nest
             np.testing.assert_allclose(row_out, expected, rtol=0, atol=1e-14)
+
+
+# Exact SI values (2019 redefinition): independent of RadioSim's constants.
+_K_B = 1.380649e-23
+_C = 299792458.0
+
+
+def _jy_per_kelvin(freq_hz: float, nside: int) -> float:
+    omega = 4.0 * np.pi / hp.nside2npix(nside)
+    return 2.0 * _K_B * freq_hz**2 * omega / _C**2 * 1e26
+
+
+def _full_sky_provenance():
+    from radiosim.core.sky import (
+        MonopoleConvention,
+        SkyCoverage,
+        SkyProvenance,
+        SourceSubtractionStatus,
+    )
+
+    return SkyProvenance(
+        angular_resolution_rad=(0.01, float(np.pi)),
+        sky_coverage=SkyCoverage.FULL_SKY,
+        coverage_fraction=1.0,
+        monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
+        source_subtraction=SourceSubtractionStatus.ALL,
+    )
+
+
+def _uniform_map(value_k, *, nside, freqs, precision, name, provenance=None):
+    npix = hp.nside2npix(nside)
+    return SkyModel(
+        healpix=HealpixData(
+            maps=np.full((len(freqs), npix), value_k, dtype=np.float64),
+            nside=nside,
+            frequencies=freqs,
+            coordinate_frame="icrs",
+        ),
+        model_name=name,
+        provenance=_full_sky_provenance() if provenance is None else provenance,
+        precision=precision,
+    )
+
+
+class TestHybridPointsEnterTheMap:
+    """(a) medium 25: a hybrid input's point flux reached the map as 0 Jy."""
+
+    def test_flux_density_is_conserved_per_frequency(self, precision):
+        from radiosim.core.sky import create_from_arrays, prepare_sky_model
+
+        nside = 8
+        freqs = np.array([100e6, 150e6, 230e6])
+        ref = 150e6
+        # Source 0 (theta = pi/2, phi = 0) lies on the edge between pixels
+        # 336 and 400 at nside 8; the others are generic, two in one pixel.
+        ra = np.array([0.0, 1.0, 1.0 + 1e-4, 4.2])
+        dec = np.array([0.0, 0.3, 0.3, -1.1])
+        flux = np.array([100.0, 7.0, 3.0, 40.0])
+        alpha = np.array([-0.7, 0.0, -2.1, 0.5])
+        q = np.array([10.0, -1.0, 0.5, 4.0])
+        u = np.array([-5.0, 2.0, 0.0, -3.0])
+        v = np.array([1.0, 0.0, -0.25, 2.0])
+        points = create_from_arrays(
+            ra_rad=ra,
+            dec_rad=dec,
+            flux=flux,
+            spectral_index=alpha,
+            stokes_q=q,
+            stokes_u=u,
+            stokes_v=v,
+            reference_frequency=ref,
+            precision=precision,
+        )
+        hybrid = _uniform_map(
+            2.0, nside=nside, freqs=freqs, precision=precision, name="hybrid"
+        ).replace(point=points.point)
+        other = _uniform_map(
+            1.0, nside=nside, freqs=freqs, precision=precision, name="other"
+        )
+
+        with pytest.warns(UserWarning, match="assume_disjoint"):
+            combined = prepare_sky_model(
+                [hybrid, other],
+                representation="healpix_map",
+                precision=precision,
+                assume_disjoint=True,
+            )
+
+        healpix = combined.healpix
+        assert healpix is not None and combined.point is None
+        assert healpix.q_maps is not None
+        npix = hp.nside2npix(nside)
+        for k, freq in enumerate(freqs):
+            scale = (freq / ref) ** alpha
+            to_jy = _jy_per_kelvin(freq, nside)
+            map_jy = 3.0 * npix * to_jy
+            total_i = float(np.sum(healpix.maps[k])) * to_jy
+            np.testing.assert_allclose(
+                total_i, map_jy + np.sum(flux * scale), rtol=1e-12
+            )
+            for stokes_map, column in (
+                (healpix.q_maps, q),
+                (healpix.u_maps, u),
+                (healpix.v_maps, v),
+            ):
+                total = float(np.sum(stokes_map[k])) * to_jy
+                np.testing.assert_allclose(
+                    total, np.sum(column * scale), rtol=1e-12, atol=1e-12
+                )
+        # Every source lands in the pixel healpy assigns to its direction.
+        ipix = hp.ang2pix(nside, np.pi / 2 - dec, ra)
+        excess_jy = (healpix.maps[1] - 3.0) * _jy_per_kelvin(freqs[1], nside)
+        expected = np.bincount(ipix, weights=flux, minlength=npix)
+        np.testing.assert_allclose(excess_jy, expected, rtol=1e-12, atol=1e-10)
