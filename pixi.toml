@@ -139,6 +139,9 @@ pyuvsim = "==1.4.0"
 [feature.crossval-matvis.pypi-dependencies]
 matvis = "==1.3.3"
 
+[feature.crossval-matvis.tasks]
+crossval-matvis = "python -m pytest tests/crossvalidation/test_matvis_comparison.py -m crossval -p no:cacheprovider"
+
 # fftvis needs finufft; its 2.5.1 PyPI wheel is tagged macOS >= 14, above
 # pixi's macOS 13 default, so pixi would build it from source. conda-forge's
 # finufft is used instead. Its fftw and llvm-openmp versions would move
@@ -153,17 +156,29 @@ finufft = "==2.5.1"
 fftvis = "==1.1.2"
 matvis = "==1.3.3"
 
+[feature.crossval-fftvis.tasks]
+crossval-fftvis = "python -m pytest tests/crossvalidation/test_fftvis_comparison.py -m crossval -p no:cacheprovider"
+
 [feature.crossval-africanus.pypi-dependencies]
 codex-africanus = "==0.4.5"
 
+[feature.crossval-africanus.tasks]
+crossval-africanus = "python -m pytest tests/crossvalidation/test_africanus_comparison.py -m crossval -p no:cacheprovider"
+
 [feature.crossval-ehtim.pypi-dependencies]
 ehtim = "==1.3.2"
+
+[feature.crossval-ehtim.tasks]
+crossval-ehtim = "python -m pytest tests/crossvalidation/test_ehtim_comparison.py -m crossval -p no:cacheprovider"
 
 # hera-sim 4.3.4 requires pyuvdata >=3.2.6, above the 3.2.1 pin; 4.3.1 (the
 # audit's version) accepts it.
 [feature.crossval-herasim.pypi-dependencies]
 hera-sim = "==4.3.1"
 pyuvsim = "==1.4.0"
+
+[feature.crossval-herasim.tasks]
+crossval-herasim = "python -m pytest tests/crossvalidation/test_herasim_comparison.py -m crossval -p no:cacheprovider"
 
 # CASA from conda-forge (casatools 6.7.2.42 is the newest build casatasks
 # accepts). The PyPI wheels the audit used (6.7.6.14) are cp312 macOS >= 14 only,
@@ -181,6 +196,9 @@ casatasks = "==6.7.2.42"
 [feature.crossval-casa.pypi-dependencies]
 casadata = "==2025.9.22"
 
+[feature.crossval-casa.tasks]
+crossval-casa = "python -m pytest tests/crossvalidation/test_casa_comparison.py -m crossval -p no:cacheprovider"
+
 # OSKAR is on neither conda-forge nor PyPI. This feature carries only its build
 # dependencies; `tests/crossvalidation/build_oskar.sh` (task
 # `crossval-oskar-build`) compiles it into `.pixi/crossval-build/oskar`. cmake
@@ -193,6 +211,10 @@ cmake = "*"
 ninja = "*"
 hdf5 = "*"
 setuptools = "*"
+
+[feature.crossval-oskar.tasks]
+crossval-oskar = "python -m pytest tests/crossvalidation/test_oskar_comparison.py -m crossval -p no:cacheprovider"
+crossval-oskar-build = "bash tests/crossvalidation/build_oskar.sh"
 
 [feature.crossval-oskar.target.osx-arm64.dependencies]
 llvm-openmp = "*"
