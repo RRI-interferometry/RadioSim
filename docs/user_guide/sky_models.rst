@@ -1525,10 +1525,14 @@ The Q/U rotation integrates with healpy's pixel weights. healpy reads the
 weight file for the working NSIDE from its cache or downloads it, which
 ``execution.offline`` does not govern. The file for NSIDE 4096 is 101 MB and
 the one for NSIDE 8192 is 403 MB; healpy's main data site lacks the NSIDE
-8192 file and healpy fetches it from its GitHub mirror. healpy publishes no weight file below NSIDE 32: there, or when the
-file cannot be fetched, healpy logs a warning and rotates without weights,
-and an exact l = 2 test field then comes back to 3.9e-3 of its peak (NSIDE
-16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
+8192 file and healpy fetches it from its GitHub mirror. From NSIDE 32 the
+file is required: when it is neither cached nor fetchable the load raises
+``PixelWeightsUnavailableError`` rather than rotating without weights, which
+on PySM3 ``s1`` at working NSIDE 64 moved Q and U by 1.7e-3 and 1.9e-3 of
+their peaks. A polarized ICRS load is therefore the same whatever the cache
+holds. healpy publishes no weight file below NSIDE 32, and there the rotation
+always runs without weights: an exact l = 2 test field then comes back to
+3.9e-3 of its peak (NSIDE 16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
 accepted, with a warning: the map is rotated at that NSIDE and then upgraded
 by pixel duplication.
 

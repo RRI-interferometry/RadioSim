@@ -117,3 +117,54 @@ def test_pysm3_galaxy_plus_cmb_anisotropy_has_no_cmb_monopole(monkeypatch):
     provenance = _pysm3_provenance(["s1", "c1"])
     assert provenance.monopole_convention is MonopoleConvention.ABSOLUTE_NO_CMB
     assert "CMB anisotropy only (c1)" in provenance.notes
+
+
+# ---------------------------------------------------------------------------
+# Q/U rotation and healpy's pixel-weight cache (cmp-code-9)
+# ---------------------------------------------------------------------------
+
+
+def _iqu(nside: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(73)
+    npix = hp.nside2npix(nside)
+    return tuple(rng.normal(size=npix) for _ in range(3))  # type: ignore[return-value]
+
+
+def _galactic_to_icrs() -> np.ndarray:
+    from radiosim.core.sky.operations.frame_conversion import frame_rotation_matrix
+
+    return frame_rotation_matrix("galactic", "icrs")
+
+
+def test_missing_pixel_weights_refuse_instead_of_dropping_the_weights(monkeypatch):
+    """healpy would log a warning and rotate unweighted; that changes Q/U."""
+    from astropy.utils import data
+
+    from radiosim.core.sky import rotate_linear_polarization
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("not cached, no network")
+
+    monkeypatch.setattr(data, "get_pkg_data_filename", unavailable)
+    i_row, q_row, u_row = _iqu(32)
+    with pytest.raises(RuntimeError, match="pixel-weight file for NSIDE 32"):
+        rotate_linear_polarization(i_row, q_row, u_row, _galactic_to_icrs())
+
+
+def test_below_nside_32_the_rotation_never_looks_for_weights(monkeypatch):
+    """healpy publishes no weight file below NSIDE 32: no lookup, no download."""
+    from astropy.utils import data
+
+    from radiosim.core.sky import rotate_linear_polarization
+
+    calls: list[str] = []
+
+    def record(name, *_args, **_kwargs):
+        calls.append(name)
+        raise OSError("not available")
+
+    monkeypatch.setattr(data, "get_pkg_data_filename", record)
+    i_row, q_row, u_row = _iqu(16)
+    q_out, u_out = rotate_linear_polarization(i_row, q_row, u_row, _galactic_to_icrs())
+    assert calls == []
+    assert np.all(np.isfinite(q_out)) and np.all(np.isfinite(u_out))
