@@ -212,7 +212,9 @@ def _check_monopole_consistency(
     - **Numerically wrong** — combining
       ``{ABSOLUTE_WITH_CMB | ABSOLUTE_NO_CMB}`` with ``MEAN_SUBTRACTED``
       always raises regardless of policy. The result of summing those is
-      undefined.
+      undefined. So does combining two or more ``ABSOLUTE_WITH_CMB``
+      inputs: each carries the CMB, and their sum would count it once per
+      input.
     - **Cannot verify** — at least one model has
       ``MonopoleConvention.UNKNOWN``. Under ``mixed_model_policy="error"``
       (the default) this also raises, since silently combining models
@@ -255,6 +257,22 @@ def _check_monopole_consistency(
                     "or add the monopole back to the mean-subtracted model "
                     "(with_monopole) before combining."
                 )
+
+    with_cmb = [
+        m
+        for m in models
+        if m.provenance.monopole_convention == MonopoleConvention.ABSOLUTE_WITH_CMB
+    ]
+    if len(with_cmb) > 1:
+        names = ", ".join(repr(m.model_name) for m in with_cmb)
+        raise ValueError(
+            "Cannot combine sky models that each include the CMB: "
+            f"{names} each declare monopole_convention='absolute_with_cmb', and "
+            "adding them would count the CMB once per model. Keep the CMB in "
+            "one input only: load the others without it (include_cmb=False), "
+            "or remove it from them and declare "
+            "monopole_convention='absolute_no_cmb'."
+        )
 
     unknown_models = [
         m

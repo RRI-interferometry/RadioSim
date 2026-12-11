@@ -201,3 +201,60 @@ class TestHybridPointsEnterTheMap:
         excess_jy = (healpix.maps[1] - 3.0) * _jy_per_kelvin(freqs[1], nside)
         expected = np.bincount(ipix, weights=flux, minlength=npix)
         np.testing.assert_allclose(excess_jy, expected, rtol=1e-12, atol=1e-10)
+
+
+class TestTwoCmbInputsRefused:
+    """(b) cmp-code-11: 3 K + 4 K absolute-with-CMB maps combined to 7 K."""
+
+    def _with_cmb(self, value_k, name, precision):
+        from radiosim.core.sky import MonopoleConvention
+
+        provenance = _full_sky_provenance().replace(
+            monopole_convention=MonopoleConvention.ABSOLUTE_WITH_CMB,
+            monopole_k=value_k,
+        )
+        return _uniform_map(
+            value_k,
+            nside=4,
+            freqs=np.array([150e6]),
+            precision=precision,
+            name=name,
+            provenance=provenance,
+        )
+
+    @pytest.mark.parametrize("policy", ["error", "warn", "allow"])
+    @pytest.mark.parametrize("assume_disjoint", [False, True])
+    def test_refused_under_every_policy(self, precision, policy, assume_disjoint):
+        from radiosim.core.sky.combine.engine import _combine_models
+
+        a = self._with_cmb(3.0, "a", precision)
+        b = self._with_cmb(4.0, "b", precision)
+        with pytest.raises(ValueError, match="count the CMB once per model"):
+            _combine_models(
+                [a, b],
+                representation="healpix_map",
+                precision=precision,
+                mixed_model_policy=policy,
+                assume_disjoint=assume_disjoint,
+            )
+
+    def test_refused_through_prepare_sky_model(self, precision):
+        from radiosim.core.sky import prepare_sky_model
+
+        a = self._with_cmb(3.0, "a", precision)
+        b = self._with_cmb(4.0, "b", precision)
+        with pytest.raises(ValueError, match="include_cmb=False"):
+            prepare_sky_model([a, b], representation="healpix_map", precision=precision)
+
+    def test_one_cmb_input_still_combines(self, precision):
+        from radiosim.core.sky.combine.engine import _combine_models
+
+        a = self._with_cmb(3.0, "a", precision)
+        b = _uniform_map(
+            4.0, nside=4, freqs=np.array([150e6]), precision=precision, name="b"
+        )
+        combined = _combine_models(
+            [a, b], representation="healpix_map", precision=precision
+        )
+        assert combined.healpix is not None
+        np.testing.assert_array_equal(combined.healpix.maps, 7.0)
