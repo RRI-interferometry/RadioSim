@@ -283,6 +283,7 @@ def test_screened_keeps_an_index_only_where_every_stated_criterion_holds(fake_vi
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         row_selection=former_selection("mals_dr2"),
+        position_frame="icrs",
         flux_quantity="integrated",
         spectral_index="screened",
         missing_spectral_index=-0.75,
@@ -316,6 +317,7 @@ def test_catalogue_takes_mals_dr2_spindex_as_published(fake_vizier):  # noqa: F8
         precision=PRECISION,
         vizier_host=VIZIER_HOST,
         row_selection=former_selection("mals_dr2"),
+        position_frame="icrs",
         flux_quantity="integrated",
         spectral_index="catalogue",
         missing_spectral_index=-0.75,
@@ -353,6 +355,7 @@ def test_yaml_states_the_policy_and_passes_the_simulated_frequencies():
         "vizier_host": VIZIER_HOST,
         "flux_limit": 0.001,
         "flux_quantity": "integrated",
+        "position_frame": "icrs",
         "row_selection": "all",
     }
     with pytest.raises(ValueError, match="spectral_index"):
@@ -381,6 +384,7 @@ def test_yaml_states_the_policy_and_passes_the_simulated_frequencies():
                 "vizier_host": VIZIER_HOST,
                 "flux_limit": 0.01,
                 "flux_quantity": "integrated",
+                "position_frame": "icrs",
                 "source_sizes": "none",
                 "spectral_index": "fixed",
                 "fixed_spectral_index": -0.7,

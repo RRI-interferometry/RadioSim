@@ -63,6 +63,8 @@ def no_request(monkeypatch):
 
 def _load(key: str, **options: Any):
     options.setdefault("flux_quantity", "integrated")
+    if key != "3c":
+        options.setdefault("position_frame", "icrs")
     if not options.get("spectral_index"):
         options.setdefault("spectral_index", "fixed")
         options.setdefault("fixed_spectral_index", -0.7)
@@ -581,6 +583,7 @@ def _yaml(kind: str, **options: Any):
             "options": {
                 "vizier_host": VIZIER_HOST,
                 "flux_quantity": "integrated",
+                "position_frame": "icrs",
                 "flux_limit": 0.01,
                 "spectral_index": "fixed",
                 "fixed_spectral_index": -0.7,

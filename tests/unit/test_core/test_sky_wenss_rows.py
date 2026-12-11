@@ -1443,6 +1443,7 @@ def _wenss_fluxes(column: Column) -> np.ndarray:
     integer = np.asarray(column).dtype.kind == "i"
     flux = info.resolve_flux("integrated").model_copy(update={"integer": integer})
     return vizier_core._extract_vizier_sources(
+        position_frame="icrs",
         catalog_key="wenss",
         info=info,
         catalog=table,

@@ -68,6 +68,10 @@ sky_model:
         # wideband image's Fpwide in Jy/beam, or integrated, the fitted
         # 200 MHz flux (Fintwide where the fit is missing).
         flux_quantity: peak
+        # The frame the J2000 positions are read in (required, no default):
+        # fk5, the frame VizieR declares for them, rotated to ICRS (by at most
+        # 32 mas), or icrs, taken as they stand.
+        position_frame: icrs
         # The spectral index (required, no default): catalogue (GLEAM's
         # fitted alpha, with a stated index for a row without one), or fixed
         # (one stated index for every row).

@@ -169,6 +169,9 @@ def test_catalogue_conventions_the_loaders_refuse_without_are_required(
     ):
         for key in ("flux_limit", "flux_quantity", "spectral_index"):
             assert options[(loader, key)]["required"] is True, (loader, key)
+        if loader not in ("3c", "racs"):
+            assert options[(loader, "position_frame")]["required"] is True, loader
+    assert ("3c", "position_frame") not in options
     for loader in ("mals", "vlass", "wenss"):
         assert options[(loader, "row_selection")]["required"] is True
         catalogue = loader if loader != "mals" else "mals_dr2"

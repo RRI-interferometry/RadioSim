@@ -42,6 +42,9 @@ def stated(catalog_key: str) -> dict[str, Any]:
     conventions: dict[str, Any] = {
         "flux_quantity": _FORMER_FLUX_QUANTITY.get(catalog_key, "integrated")
     }
+    if catalog_key != "3c":
+        # The loaders read every J2000 position as ICRS (3C is FK4 alone).
+        conventions["position_frame"] = "icrs"
     if catalog_key in _SIZE_CATALOGS:
         conventions["source_sizes"] = "none"
     conventions.update(former_index(catalog_key))
@@ -138,6 +141,8 @@ def expected_notes(
     details.append(
         f"flux_quantity={stated(catalog_key)['flux_quantity']} ({flux.column})"
     )
+    if catalog_key != "3c":
+        details.append("position_frame=icrs")
     if catalog_key in _SIZE_CATALOGS:
         details.append("source_sizes=none")
     details.extend(index_settings(catalog_key))

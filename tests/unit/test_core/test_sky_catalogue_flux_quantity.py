@@ -109,6 +109,7 @@ def _load_gleam(flux_quantity: str | None, flux_limit: float = 0.5):
         vizier_host=VIZIER_HOST,
         allow_full_catalog=True,
         flux_quantity=flux_quantity,
+        position_frame="icrs",
         spectral_index="catalogue",
         missing_spectral_index=-0.8,
     )
@@ -202,6 +203,7 @@ def test_yaml_catalogue_sources_require_flux_quantity():
             "options": {
                 "vizier_host": VIZIER_HOST,
                 "flux_quantity": "integrated",
+                "position_frame": "icrs",
                 "flux_limit": 0.01,
                 "source_sizes": "none",
                 "spectral_index": "fixed",
@@ -240,6 +242,7 @@ def test_peak_and_integrated_load_their_own_columns(model_server):
             vizier_host=VIZIER_HOST,
             allow_full_catalog=True,
             flux_quantity=quantity,
+            position_frame="icrs",
             source_sizes="none",
             spectral_index="fixed",
             fixed_spectral_index=-0.7,

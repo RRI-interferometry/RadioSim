@@ -94,7 +94,8 @@ def get_point_catalog_metadata(catalog_key: str) -> dict[str, Any]:
         - ``"spectral_index_col"`` : str or None -- published spectral index
           column (a load states its spectral-index policy; none is built in)
         - ``"spectral_index_error_col"`` : str or None -- its error column
-        - ``"coord_frame"`` : str -- coordinate frame (e.g. ``"icrs"``, ``"fk4"``)
+        - ``"position_frames"`` : tuple[str, ...] -- the frames the positions
+          may be read in; with more than one, a load states ``position_frame``
 
     Raises
     ------
@@ -130,7 +131,7 @@ def get_point_catalog_metadata(catalog_key: str) -> dict[str, Any]:
         "spectral_index_error_col": (
             None if info.spectral_index is None else info.spectral_index.error_col
         ),
-        "coord_frame": info.coord_frame,
+        "position_frames": info.position_frames,
     }
 
 

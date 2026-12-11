@@ -23,6 +23,7 @@ from ...registry import (
 from .conventions import (
     FlaggedPointings,
     FluxQuantity,
+    PositionFrame,
     ResolvedTest,
     SizeUpperLimits,
     SourceSizes,
@@ -85,6 +86,7 @@ def load_gleam(
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
     flux_quantity: FluxQuantity | None = None,
+    position_frame: PositionFrame | None = None,
     spectral_index: SpectralIndexPolicy | None = None,
     fixed_spectral_index: float | None = None,
     missing_spectral_index: float | None = None,
@@ -107,6 +109,10 @@ def load_gleam(
     vizier_host : str
         The VizieR server to ask, such as ``"vizier.cfa.harvard.edu"``;
         required, no default.
+    position_frame : {"fk5", "icrs"}
+        Required, with no default: read the J2000 positions as FK5, the frame
+        VizieR declares for them, and rotate them to ICRS, or take them as
+        ICRS.
 
     Returns
     -------
@@ -123,6 +129,7 @@ def load_gleam(
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
         flux_quantity=flux_quantity,
+        position_frame=position_frame,
         spectral_index=spectral_index,
         fixed_spectral_index=fixed_spectral_index,
         missing_spectral_index=missing_spectral_index,
@@ -148,6 +155,7 @@ def load_mals(
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
     flux_quantity: FluxQuantity | None = None,
+    position_frame: PositionFrame | None = None,
     spectral_index: SpectralIndexPolicy | None = None,
     fixed_spectral_index: float | None = None,
     missing_spectral_index: float | None = None,
@@ -205,6 +213,10 @@ def load_mals(
     vizier_host : str
         The VizieR server to ask, such as ``"vizier.cfa.harvard.edu"``;
         required, no default.
+    position_frame : {"fk5", "icrs"}
+        Required, with no default: read the J2000 positions as FK5, the frame
+        VizieR declares for them, and rotate them to ICRS, or take them as
+        ICRS.
 
     Returns
     -------
@@ -226,6 +238,7 @@ def load_mals(
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
         flux_quantity=flux_quantity,
+        position_frame=position_frame,
         spectral_index=spectral_index,
         fixed_spectral_index=fixed_spectral_index,
         missing_spectral_index=missing_spectral_index,
@@ -320,6 +333,18 @@ def _size_doc(catalog_key: str) -> str:
     return "".join(lines)
 
 
+def _position_frame_doc(catalog_key: str) -> str:
+    """Docstring text for ``position_frame`` (empty for a one-frame table)."""
+    if len(VIZIER_POINT_CATALOGS[catalog_key].position_frames) == 1:
+        return ""
+    return (
+        "position_frame : {'fk5', 'icrs'}\n"
+        "    Required, with no default: read the J2000 positions as FK5, the\n"
+        "    frame VizieR declares for them, and rotate them to ICRS, or take\n"
+        "    them as ICRS.\n"
+    )
+
+
 def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
     """Docstring of the factory-built loader for *catalog_key*."""
     info = VIZIER_POINT_CATALOGS[catalog_key]
@@ -337,6 +362,7 @@ def _simple_loader_doc(catalog_key: str, selection_doc: str) -> str:
         f"vizier_host : str\n"
         f"    The VizieR server to ask, such as 'vizier.cfa.harvard.edu';\n"
         f"    required, no default.\n"
+        f"{_position_frame_doc(catalog_key)}"
         f"region : SkyRegion, optional\n"
         f"    Spatial filter.\n"
         f"{_size_doc(catalog_key)}"
@@ -365,6 +391,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
         flux_quantity: FluxQuantity | None = None,
+        position_frame: PositionFrame | None = None,
         row_selection: str | None = None,
         load_duplicate_partners: bool = False,
         source_sizes: SourceSizes | None = None,
@@ -389,6 +416,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
             flux_quantity=flux_quantity,
+            position_frame=position_frame,
             row_selection=row_selection,
             load_duplicate_partners=load_duplicate_partners,
             source_sizes=source_sizes,
@@ -437,6 +465,7 @@ def _make_simple_vizier_loader(catalog_key: str):
         max_rows: int | None = None,
         allow_full_catalog: bool = False,
         flux_quantity: FluxQuantity | None = None,
+        position_frame: PositionFrame | None = None,
         source_sizes: SourceSizes | None = None,
         size_upper_limits: SizeUpperLimits | None = None,
         resolved_test: ResolvedTest | None = None,
@@ -459,6 +488,7 @@ def _make_simple_vizier_loader(catalog_key: str):
             max_rows=max_rows,
             allow_full_catalog=allow_full_catalog,
             flux_quantity=flux_quantity,
+            position_frame=position_frame,
             source_sizes=source_sizes,
             size_upper_limits=size_upper_limits,
             resolved_test=resolved_test,
@@ -514,6 +544,7 @@ def load_lotss(
     max_rows: int | None = None,
     allow_full_catalog: bool = False,
     flux_quantity: FluxQuantity | None = None,
+    position_frame: PositionFrame | None = None,
     spectral_index: SpectralIndexPolicy | None = None,
     fixed_spectral_index: float | None = None,
     report_frequencies_hz: Any = None,
@@ -538,6 +569,10 @@ def load_lotss(
     vizier_host : str
         The VizieR server to ask, such as ``"vizier.cfa.harvard.edu"``;
         required, no default.
+    position_frame : {"fk5", "icrs"}
+        Required, with no default: read the J2000 positions as FK5, the frame
+        VizieR declares for them, and rotate them to ICRS, or take them as
+        ICRS.
 
     Returns
     -------
@@ -559,6 +594,7 @@ def load_lotss(
         max_rows=max_rows,
         allow_full_catalog=allow_full_catalog,
         flux_quantity=flux_quantity,
+        position_frame=position_frame,
         spectral_index=spectral_index,
         fixed_spectral_index=fixed_spectral_index,
         report_frequencies_hz=report_frequencies_hz,

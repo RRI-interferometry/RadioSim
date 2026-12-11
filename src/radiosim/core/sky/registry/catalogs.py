@@ -63,6 +63,7 @@ __all__ = [
     "CatalogSizes",
     "DuplicatePartnerRule",
     "GMRT_LATITUDE_DEG",
+    "POSITION_FRAMES",
     "RESOLVED_TESTS",
     "SIZE_UPPER_LIMIT_RULES",
     "SOURCE_SIZES",
@@ -432,6 +433,10 @@ SIZE_UPPER_LIMIT_RULES = ("zero", "half", "limit")
 #: ``resolved_test``: how a row of a catalogue whose sizes include the beam is
 #: judged resolved (and so deconvolved) or unresolved (and so a point).
 RESOLVED_TESTS = ("size_errors", "flux_ratio")
+
+#: ``position_frame``: the celestial frame a load reads a catalogue's J2000
+#: positions in (``fk4`` is the one reading of a B1950 table).
+POSITION_FRAMES = ("fk5", "icrs", "fk4")
 
 #: Latitude of the GMRT in degrees (19 deg 05' 47.5"), the declination that
 #: divides the TGSS ADR1 circular mosaic beam from its elongated one.
@@ -1226,7 +1231,16 @@ class VizierCatalogEntry(_CatalogBase):
     coords_sexagesimal: bool = Field(
         False, description="True if coordinates are sexagesimal strings"
     )
-    coord_frame: str = Field("icrs", description="Coordinate frame ('icrs' or 'fk4')")
+    position_frames: tuple[str, ...] = Field(
+        default=("fk5", "icrs"),
+        description=(
+            "The celestial frames the table's positions may be read in. A "
+            "J2000 table has two: VizieR declares its ``RAJ2000``/``DEJ2000`` "
+            "columns FK5 (``eq_FK5``), while the survey papers say only J2000, "
+            "so a load names one (``position_frame``). A single frame is the "
+            "one reading, used without being asked for."
+        ),
+    )
     sizes: CatalogSizes | None = Field(
         default=None,
         description=(
@@ -1364,7 +1378,56 @@ class VizierCatalogEntry(_CatalogBase):
                     "vizier_host": "vizier_host",
                 },
             }
-        return _with_index_fields(cast(object, data))
+        merged = _with_index_fields(cast(object, data))
+        if isinstance(merged, dict):
+            raw = cast("dict[str, object]", merged)
+            frames = raw.get("position_frames", ("fk5", "icrs"))
+            if isinstance(frames, tuple | list) and len(frames) > 1:
+                fields = cast("dict[str, str]", raw["config_fields"])
+                raw["config_fields"] = {**fields, "position_frame": "position_frame"}
+        return merged
+
+    @model_validator(mode="after")
+    def _validate_position_frames(self) -> VizierCatalogEntry:
+        frames = self.position_frames
+        if (
+            not frames
+            or len(set(frames)) != len(frames)
+            or not set(frames) <= set(POSITION_FRAMES)
+        ):
+            raise ValueError(
+                f"VizierCatalogEntry({self.vizier_id}): position_frames must be "
+                f"distinct frames among {POSITION_FRAMES}, got {frames}"
+            )
+        return self
+
+    def resolve_position_frame(self, position_frame: object) -> str:
+        """The frame a load reads the table's positions in.
+
+        A table with two readings requires ``position_frame``, with no
+        default; a table with one reading uses it and refuses the option.
+        """
+        frames = self.position_frames
+        if len(frames) == 1:
+            if position_frame is not None:
+                raise ValueError(
+                    f"Catalog {self.vizier_id}: the positions have one reading "
+                    f"({frames[0]}), so position_frame is refused"
+                )
+            return frames[0]
+        if position_frame is None:
+            raise ValueError(
+                f"Catalog {self.vizier_id}: position_frame is required, with no "
+                "default: give 'fk5' (the frame VizieR declares for its J2000 "
+                "columns; positions are rotated to ICRS, by at most 32 mas) or "
+                "'icrs' (the positions are taken as ICRS as they stand)"
+            )
+        if position_frame not in frames:
+            raise ValueError(
+                f"Catalog {self.vizier_id}: position_frame must be one of "
+                f"{list(frames)}, got {position_frame!r}"
+            )
+        return str(position_frame)
 
     @model_validator(mode="after")
     def _validate_size_fields(self) -> VizierCatalogEntry:
@@ -2700,7 +2763,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
         freq_mhz=178.0,
         coords_sexagesimal=True,
-        coord_frame="fk4",
+        position_frames=("fk4",),
         beam_fwhm_arcsec=300.0,
     ),
     # --- GLEAM family ---

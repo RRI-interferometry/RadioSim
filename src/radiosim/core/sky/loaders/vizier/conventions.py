@@ -38,6 +38,9 @@ SpectralIndexPolicy = Literal["catalogue", "fixed", "screened"]
 #: catalogue's authors flag (MALS DR1).
 FlaggedPointings = Literal["include", "exclude"]
 
+#: ``position_frame``: the frame a J2000 table's positions are read in.
+PositionFrame = Literal["fk5", "icrs"]
+
 #: The spectral-index options, in signature order.
 INDEX_OPTIONS = (
     "spectral_index",
@@ -64,6 +67,7 @@ def annotate_conventions(loader: Any) -> Any:
     real = {
         "flux_limit": float | None,
         "flux_quantity": FluxQuantity | None,
+        "position_frame": PositionFrame | None,
         "table": RacsTableKind | None,
         "coverage_noise_ratio": float | None,
         "load_duplicate_partners": bool,
@@ -89,6 +93,7 @@ def annotate_conventions(loader: Any) -> Any:
 
 __all__ = [
     "SIZE_OPTIONS",
+    "PositionFrame",
     "ResolvedTest",
     "SizeUpperLimits",
     "SourceSizes",
@@ -97,6 +102,7 @@ __all__ = [
     "SpectralIndexPolicy",
     "keep_options",
     "pointing_option_messages",
+    "position_frame_messages",
     "FlaggedPointings",
     "FluxQuantity",
     "RacsTableKind",
@@ -107,8 +113,8 @@ __all__ = [
 
 
 def keep_options(loader: Any, kept: Mapping[str, str]) -> Any:
-    """Drop from ``loader``'s signature each size and spectral-index option
-    not in ``kept`` (a catalogue's config fields), so configuration
+    """Drop from ``loader``'s signature each size, spectral-index and
+    position-frame option not in ``kept`` (a catalogue's config fields), so configuration
     validation offers exactly the options that apply to that catalogue."""
     import inspect
 
@@ -117,7 +123,8 @@ def keep_options(loader: Any, kept: Mapping[str, str]) -> Any:
         parameters=[
             param
             for name, param in signature.parameters.items()
-            if (name not in SIZE_OPTIONS and name not in INDEX_OPTIONS) or name in kept
+            if name not in (*SIZE_OPTIONS, *INDEX_OPTIONS, "position_frame")
+            or name in kept
         ]
     )
     return loader
@@ -173,7 +180,8 @@ def missing_catalogue_options(
 ) -> list[str]:
     """Messages for each stated convention ``options`` lacks for ``entry``.
 
-    Every catalogue load states ``flux_limit`` and ``flux_quantity``; a RACS
+    Every catalogue load states ``flux_limit`` and ``flux_quantity``, and a
+    VizieR J2000 table its ``position_frame``; a RACS
     load also states its ``table``, every load its spectral-index policy,
     and a catalogue with size columns its size choices (an option given
     where it does not apply is named too). ``exempt`` names options another part of
@@ -219,6 +227,7 @@ def missing_catalogue_options(
         )
     )
     if not isinstance(entry, RacsCatalogEntry):
+        missing.extend(position_frame_messages(entry, options))
         missing.extend(pointing_option_messages(entry, options))
         from .sizes import size_option_messages
 
@@ -226,6 +235,16 @@ def missing_catalogue_options(
             size_option_messages(entry.sizes, options, catalog=_catalog_label(entry))
         )
     return missing
+
+
+def position_frame_messages(entry: Any, options: Mapping[str, object]) -> list[str]:
+    """Why ``options`` do not state ``entry``'s ``position_frame``
+    (:meth:`VizierCatalogEntry.resolve_position_frame`)."""
+    try:
+        entry.resolve_position_frame(options.get("position_frame"))
+    except ValueError as error:
+        return [str(error).removeprefix(f"{_catalog_label(entry)}: ")]
+    return []
 
 
 def pointing_option_messages(entry: Any, options: Mapping[str, object]) -> list[str]:

@@ -1728,6 +1728,9 @@ class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
     default, and every request of the load goes there."""
 
     vizier_host: str
+    #: The frame the table's J2000 positions are read in; required, with no
+    #: default (VizieR declares FK5, the survey papers say only J2000).
+    position_frame: Literal["fk5", "icrs"]
 
     @field_validator("vizier_host", mode="before")
     @classmethod
@@ -1738,6 +1741,7 @@ class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
     def _build_catalog_kwargs(self, context: SkyLoaderRequestContext) -> dict[str, Any]:
         kwargs = super()._build_catalog_kwargs(context)
         kwargs[_VIZIER_HOST_OPTION] = self.vizier_host
+        kwargs["position_frame"] = self.position_frame
         return kwargs
 
 

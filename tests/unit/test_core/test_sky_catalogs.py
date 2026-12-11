@@ -161,9 +161,13 @@ class TestTypeCorrectness:
 
 class TestFieldConstraints:
     @pytest.mark.parametrize("name", list(VIZIER_POINT_CATALOGS.keys()))
-    def test_vizier_coord_frame_valid(self, name):
+    def test_vizier_position_frames(self, name):
+        """3CR lists B1950 positions (FK4); every other table J2000 ones,
+        which a load reads as FK5 or ICRS."""
         entry = VIZIER_POINT_CATALOGS[name]
-        assert entry.coord_frame in ("icrs", "fk4")
+        expected = ("fk4",) if name == "3c" else ("fk5", "icrs")
+        assert entry.position_frames == expected
+        assert ("position_frame" in entry.config_fields) is (name != "3c")
 
     @pytest.mark.parametrize("name", list(VIZIER_POINT_CATALOGS.keys()))
     def test_vizier_flux_units_valid(self, name):
@@ -232,7 +236,7 @@ class TestDefaults:
         assert entry.resolve_flux("integrated").unit == "Jy"
         assert entry.spectral_index is None
         assert entry.coords_sexagesimal is False
-        assert entry.coord_frame == "icrs"
+        assert entry.position_frames == ("fk5", "icrs")
         assert entry.sizes is None
         assert entry.footprint_asset is None
         assert entry.reference_url == ""

@@ -443,6 +443,17 @@ class _VizierSources:
     def n_sources(self) -> int:
         return len(self.flux_jy)
 
+    @property
+    def catalog_positions(self) -> tuple[np.ndarray, np.ndarray]:
+        """Each row's RA and Dec (rad) as the catalogue prints them, in its own
+        frame: what a rule written in the catalogue's positions (a listed row,
+        an image named by its centre) compares, whatever frame the load reads
+        them in. ``ra_rad`` / ``dec_rad`` where the rows carry none."""
+        return (
+            self.extras.get("catalog_ra_rad", self.ra_rad),
+            self.extras.get("catalog_dec_rad", self.dec_rad),
+        )
+
     def arrays(self) -> dict[str, np.ndarray | None]:
         """The per-row arrays by field name."""
         return {
@@ -1338,6 +1349,22 @@ def _survey_part_index(
     return index
 
 
+def _north_rotation_deg(positions: SkyCoord, frame: str) -> np.ndarray:
+    """Position angle (deg, ICRS north through east) of ``frame``'s north at
+    each of the ICRS ``positions``.
+
+    Added to an angle the catalogue measures from its own frame's north, it
+    gives the angle from ICRS north: 0 when the frame is ICRS. For FK5 it is
+    at most 1.3e-5 deg within 60 deg of the equator and grows towards the pole,
+    where the two frames' poles are 22 mas apart.
+    """
+    if frame == "icrs":
+        return np.zeros(positions.shape, dtype=np.float64)
+    pole = SkyCoord(0.0 * _DEGREE, 90.0 * _DEGREE, frame=frame).icrs
+    angle = np.asarray(positions.position_angle(pole).deg, dtype=np.float64)
+    return np.where(angle > 180.0, angle - 360.0, angle)
+
+
 def _extract_vizier_sources(
     *,
     catalog_key: str,
@@ -1352,6 +1379,7 @@ def _extract_vizier_sources(
     report_masks: Mapping[str, tuple[VizierRowRule, ...]] | None = None,
     sizes: SizeRule | None = None,
     index_rule: IndexRule | None = None,
+    position_frame: str,
 ) -> _VizierSources:
     n_rows = len(catalog)
     logger.info(f"Downloaded {n_rows:,} rows, processing...")
@@ -1364,7 +1392,6 @@ def _extract_vizier_sources(
         )
 
     is_sexagesimal = info.coords_sexagesimal
-    coord_frame = info.coord_frame
 
     if not is_sexagesimal and len(catalog) > 0:
         sample_ra = catalog[0][info.ra_col]
@@ -1425,7 +1452,9 @@ def _extract_vizier_sources(
     if is_sexagesimal:
         ra_strs = [str(value) for value in catalog[info.ra_col][flux_valid]]
         dec_strs = [str(value) for value in catalog[info.dec_col][flux_valid]]
-        sc = SkyCoord(ra_strs, dec_strs, unit=(_HOURANGLE, _DEGREE), frame=coord_frame)
+        sc = SkyCoord(
+            ra_strs, dec_strs, unit=(_HOURANGLE, _DEGREE), frame=position_frame
+        )
     else:
         ra_raw = _extract_masked_column(catalog, info.ra_col, catalog_key=catalog_key)
         dec_raw = _extract_masked_column(catalog, info.dec_col, catalog_key=catalog_key)
@@ -1433,11 +1462,12 @@ def _extract_vizier_sources(
         sc = SkyCoord(
             ra=ra_raw[coord_ok] * _DEGREE,
             dec=dec_raw[coord_ok] * _DEGREE,
-            frame=coord_frame,
+            frame=position_frame,
         )
         flux_valid = coord_ok
 
-    if coord_frame != "icrs":
+    catalog_ra_rad, catalog_dec_rad = sc.ra.rad, sc.dec.rad
+    if position_frame != "icrs":
         sc = sc.icrs
 
     flux_jy = flux_jy_raw[flux_valid]
@@ -1497,7 +1527,13 @@ def _extract_vizier_sources(
             if column in limit_cols
         }
         loaded = load_sizes(sizes, numeric, flags, catalog=f"Catalog '{catalog_key}'")
-        gauss_major, gauss_minor, gauss_pa = loaded.major, loaded.minor, loaded.pa
+        gauss_major, gauss_minor = loaded.major, loaded.minor
+        # A row without an extent has no orientation to turn.
+        gauss_pa = np.where(
+            loaded.major > 0.0,
+            loaded.pa + _north_rotation_deg(sc, position_frame),
+            loaded.pa,
+        )
         size_extras = {
             "size_case": loaded.case,
             "size_limit_major": loaded.limit_major,
@@ -1527,7 +1563,12 @@ def _extract_vizier_sources(
                 "so their flux cannot be placed in frequency."
             )
 
-    extras: dict[str, np.ndarray] = {**size_extras, **index_extras}
+    extras: dict[str, np.ndarray] = {
+        "catalog_ra_rad": catalog_ra_rad,
+        "catalog_dec_rad": catalog_dec_rad,
+        **size_extras,
+        **index_extras,
+    }
     for name, rules in (report_masks or {}).items():
         mask = np.ones(len(catalog), dtype=np.bool_)
         for rule in rules:
@@ -1625,8 +1666,9 @@ def _superseded_row_keys(
     0.1 arcsec (the precision VizieR prints them with, recovered from the
     parsed positions) and the row's ``key_flux_column`` value (an integer in
     that column's unit), whatever flux quantity the load uses."""
-    ra_cs = np.rint(np.rad2deg(sources.ra_rad) * (360_000.0 / 15.0))
-    dec_ds = np.rint(np.rad2deg(sources.dec_rad) * 36_000.0)
+    ra_rad, dec_rad = sources.catalog_positions
+    ra_cs = np.rint(np.rad2deg(ra_rad) * (360_000.0 / 15.0))
+    dec_ds = np.rint(np.rad2deg(dec_rad) * 36_000.0)
     flux = sources.extras["part_key_flux"]
     return np.stack([ra_cs, dec_ds, flux], axis=1).astype(np.int64)
 
@@ -1882,7 +1924,9 @@ def _keep_one_detection(
         return sources, 0
     if sources.n_sources == 0:
         return sources, 0
-    labels = _repeat_groups(sources.ra_rad, sources.dec_rad, image, radius)
+    # The images are named by their centres in the catalogue's own positions.
+    ra_rad, dec_rad = sources.catalog_positions
+    labels = _repeat_groups(ra_rad, dec_rad, image, radius)
     _, group = np.unique(labels, return_inverse=True)
 
     def winners(*keys: np.ndarray) -> np.ndarray:
@@ -1917,8 +1961,8 @@ def _keep_one_detection(
     if repeats.image_centres:
         covered = keep & _covered_by_nearer_image(
             catalog_key=catalog_key,
-            ra_rad=sources.ra_rad,
-            dec_rad=sources.dec_rad,
+            ra_rad=ra_rad,
+            dec_rad=dec_rad,
             image=image,
             group=group.astype(np.intp),
             repeats=repeats,
@@ -2106,6 +2150,7 @@ def _selection_report(
     selection: str | None,
     vizier_host: str,
     freq_mhz: float,
+    position_frame: str,
     selected: _VizierSources,
 ) -> str | None:
     """What ``selection`` removed against the catalogue's ``all`` selection.
@@ -2151,6 +2196,7 @@ def _selection_report(
             row_rules=all_rules,
             # The rows only are counted; the repeat rule is not applied.
             repeats=None,
+            position_frame=position_frame,
         )
         every = _apply_region_and_dedup(sources=every, region=region)
     n_removed = every.n_sources - selected.n_sources
@@ -2198,6 +2244,7 @@ def _with_duplicate_partners(
     allow_full_catalog: bool,
     selection: str | None,
     vizier_host: str,
+    position_frame: str,
     sources: _VizierSources,
     sizes: SizeRule | None = None,
     index_rule: IndexRule | None = None,
@@ -2276,6 +2323,7 @@ def _with_duplicate_partners(
             report_masks=masks,
             sizes=row_sizes,
             index_rule=row_index,
+            position_frame=position_frame,
         )
 
     # Every flux, even zero or negative (an empty island's is 0).
@@ -2418,13 +2466,14 @@ def _load_from_vizier_catalog(
     winner_noise_ratio: float | None = None,
     flagged_pointings: str | None = None,
     max_pointing_noise_ujy: float | None = None,
+    position_frame: str | None = None,
 ) -> SkyModel:
     """
     Load a point-source catalog from VizieR using unified metadata.
 
     This private helper is called by all public load_*() VizieR wrappers.
     It handles flux unit conversion (mJy->Jy), coordinate parsing
-    (decimal/sexagesimal, ICRS/FK4), and spectral index extraction.
+    (decimal/sexagesimal, ICRS/FK5/FK4), and spectral index extraction.
 
     Parameters
     ----------
@@ -2489,6 +2538,13 @@ def _load_from_vizier_catalog(
         the fitted 200 MHz flux where the fit exists and the wideband
         ``Fintwide`` elsewhere; how many rows used ``Fintwide`` is reported
         and recorded in the provenance ``notes``.
+    position_frame : {"fk5", "icrs"}
+        The celestial frame the table's J2000 positions, and any position
+        angle it gives, are read in. Required, with no default, on every
+        J2000 table: VizieR declares its ``RAJ2000``/``DEJ2000`` columns FK5,
+        while the survey papers say only J2000. ``fk5`` rotates the positions
+        and angles to ICRS (at most 32 mas); ``icrs`` takes them as they
+        stand. Refused for 3C, whose B1950 positions are FK4.
     coverage_noise_ratio : float, optional
         For a catalogue whose repeat rule takes each piece of sky from one
         image (MALS): an image claims a row only if its noise is at most this
@@ -2552,6 +2608,9 @@ def _load_from_vizier_catalog(
             )
         )
     settings: list[str] = [f"flux_quantity={flux_quantity} ({flux.column})"]
+    frame = info.resolve_position_frame(position_frame)
+    if position_frame is not None:
+        settings.append(f"position_frame={frame}")
     reports: list[str] = []
     size_rule = resolve_size_rule(
         info.sizes,
@@ -2650,6 +2709,7 @@ def _load_from_vizier_catalog(
             selection=resolved_selection,
             vizier_host=vizier_host,
             freq_mhz=freq_mhz,
+            position_frame=frame,
             selected=_empty_vizier_sources(),
         )
         if selection_report is not None:
@@ -2692,6 +2752,7 @@ def _load_from_vizier_catalog(
             outer_column=None if outer is None else outer.column,
             sizes=size_rule,
             index_rule=index_rule,
+            position_frame=frame,
         )
     )
     selection_report = _selection_report(
@@ -2705,6 +2766,7 @@ def _load_from_vizier_catalog(
         selection=resolved_selection,
         vizier_host=vizier_host,
         freq_mhz=freq_mhz,
+        position_frame=frame,
         selected=_apply_region_and_dedup(sources=sources, region=region),
     )
     if selection_report is not None:
@@ -2722,6 +2784,7 @@ def _load_from_vizier_catalog(
             allow_full_catalog=allow_full_catalog,
             selection=resolved_selection,
             vizier_host=vizier_host,
+            position_frame=frame,
             sources=sources,
             sizes=size_rule,
             index_rule=index_rule,
