@@ -335,7 +335,9 @@ def measured(tmp_path_factory) -> BenchmarkDocument:
             records.append(
                 build_record(
                     environment=environment,
-                    backend_facts=describe_backend(backend, requested=requested),
+                    backend_facts=describe_backend(
+                        backend, requested=requested, timing=timing
+                    ),
                     shape=WorkloadShape(
                         workload=workload.name,
                         n_antennas=len(instrument.antenna_numbers),

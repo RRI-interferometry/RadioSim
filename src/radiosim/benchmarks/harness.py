@@ -119,9 +119,18 @@ __all__ = [
 #: Steady state is the median of at least 5 iterations.
 DEFAULT_STEADY_STATE_ITERATIONS = 5
 
-#: Backend-parity tolerance for float64 accumulation.
+#: Backend-parity tolerance for float64 accumulation. ``atol`` is this scale
+#: times the largest NumPy visibility magnitude, so the predicate is the same
+#: relative statement for a faint and a bright workload.
 FLOAT64_RTOL = 1e-12
 FLOAT64_ATOL_SCALE = 1e-12
+
+#: Floor on the magnitude ``atol`` scales with: the smallest positive normal
+#: float64. It only matters for an all-zero reference, where it makes ``atol``
+#: subnormal, so the candidate must be zero to within subnormal values. It is
+#: not a data-unit floor: any nonzero visibility a float64 cube can hold above
+#: the subnormal range sets the scale itself.
+FLOAT64_ATOL_MAGNITUDE_FLOOR = float(np.finfo(np.float64).tiny)
 
 _LOWER_HEX_40 = re.compile(r"[0-9a-f]{40}\Z")
 _LOWER_HEX_64 = re.compile(r"[0-9a-f]{64}\Z")
@@ -868,8 +877,16 @@ def _backend_version(backend: ArrayBackend) -> str:
     return str(np.__version__)
 
 
-def describe_backend(backend: ArrayBackend, *, requested: str) -> BackendFacts:
+def describe_backend(
+    backend: ArrayBackend, *, requested: str, timing: TimingMeasurement
+) -> BackendFacts:
     """Describe ``backend`` for a record, including what it did **not** measure.
+
+    ``compilation_used`` is whether a compiled kernel ran during ``timing``,
+    read from the calls the backend counted into functions it compiled
+    (:attr:`radiosim.backends.jax_backend.JAXBackend.compiled_calls`), not
+    whether the backend could compile. A JAX backend that never reached the
+    contraction kernel therefore records ``False``.
 
     ``accelerator`` is derived from the backend's own ``device_kind``, never from
     the requested name: asking for JAX on a CPU-only build must not produce a
@@ -893,7 +910,7 @@ def describe_backend(backend: ArrayBackend, *, requested: str) -> BackendFacts:
         backend_actual=backend.name,
         backend_version=_backend_version(backend),
         device_kind=device_kind or "cpu",
-        compilation_used=bool(backend.supports_compilation),
+        compilation_used=timing.compiled_calls > 0,
         accelerator=accelerator,
         accelerator_driver=accelerator_driver,
         memory_info=dict(backend.memory_info()),
@@ -940,6 +957,16 @@ class TimingMeasurement:
     host_transfer_seconds: float
     peak_host_bytes: int
     host_result: np.ndarray
+    compiled_calls: int
+
+
+def _compiled_call_count(backend: ArrayBackend) -> int:
+    """Calls the backend has counted into functions it compiled, so far.
+
+    Only a compiling backend counts (``JAXBackend.compiled_calls``); every
+    other backend has compiled nothing and reads ``0``.
+    """
+    return int(getattr(backend, "compiled_calls", 0))
 
 
 def time_backend_call(
@@ -966,7 +993,10 @@ def time_backend_call(
     -------
     TimingMeasurement
         Setup, compile, steady-state, transfer, and peak-memory figures, plus
-        the host-side result so the caller can compare it against the reference.
+        the host-side result so the caller can compare it against the reference,
+        and ``compiled_calls``: how many calls into backend-compiled functions
+        the ``iterations + 2`` calls made, which is what a record's
+        ``compilation_used`` reports.
     """
     if iterations < DEFAULT_STEADY_STATE_ITERATIONS:
         raise ValueError(
@@ -975,6 +1005,7 @@ def time_backend_call(
             f"got {iterations}."
         )
 
+    compiled_calls_before = _compiled_call_count(backend)
     start = time.perf_counter()
     result = call()
     backend.synchronize(result)
@@ -997,6 +1028,7 @@ def time_backend_call(
     backend.synchronize(traced)
     peak_host_bytes = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
+    compiled_calls = _compiled_call_count(backend) - compiled_calls_before
 
     start = time.perf_counter()
     host_result = np.asarray(backend.to_numpy(result))
@@ -1012,6 +1044,7 @@ def time_backend_call(
         host_transfer_seconds=host_transfer_seconds,
         peak_host_bytes=int(peak_host_bytes),
         host_result=host_result,
+        compiled_calls=compiled_calls,
     )
 
 
@@ -1043,14 +1076,22 @@ def compare_to_reference(
     """Apply the backend-parity predicate and report the measured deviation.
 
     ``|V_candidate - V_reference| <= atol + rtol * |V_reference|`` with
-    ``atol = atol_scale * max(1, max|V_reference|)``.
+    ``atol = atol_scale * max(max|V_reference|, FLOAT64_ATOL_MAGNITUDE_FLOOR)``.
+
+    ``atol`` is relative to the largest reference visibility, so the predicate
+    says the same thing in any flux unit and at any brightness. (An earlier
+    ``max(1, max|V_reference|)`` held ``atol`` at ``atol_scale`` data units for
+    every workload fainter than 1, which accepted a candidate wrong by 1e-6 of
+    ``max|V|`` once ``max|V|`` fell to about 1e-6.) The floor only takes effect
+    for an all-zero reference; see :data:`FLOAT64_ATOL_MAGNITUDE_FLOOR`.
     """
     if candidate.shape != reference.shape:
         raise ValueError(
             f"shape mismatch: candidate {candidate.shape} vs "
             f"reference {reference.shape}"
         )
-    scale = max(1.0, float(np.max(np.abs(reference))))
+    peak = float(np.max(np.abs(reference))) if reference.size else 0.0
+    scale = max(peak, FLOAT64_ATOL_MAGNITUDE_FLOOR)
     atol = atol_scale * scale
     difference = np.abs(candidate - reference)
     allowed = atol + rtol * np.abs(reference)
@@ -1288,7 +1329,7 @@ def build_perf001_workload_record(
         fixture_manifest,
         logical_inputs,
     )
-    backend_facts = describe_backend(backend, requested=requested)
+    backend_facts = describe_backend(backend, requested=requested, timing=timing)
     from radiosim.core.precision import PrecisionConfig
 
     if backend.precision != PrecisionConfig.double():
@@ -2850,6 +2891,7 @@ def measure_retracing(
     from radiosim.core.contraction import baseline_contraction_for
 
     compiled = baseline_contraction_for(backend)
+    compiled_calls_before = _compiled_call_count(backend)
 
     def inputs(n_sources: int) -> tuple[Any, ...]:
         rng = np.random.default_rng(20260731 + n_sources)
@@ -2904,7 +2946,7 @@ def measure_retracing(
         schema_version=RETRACING_SCHEMA_VERSION,
         recorded_at_utc=datetime.now(UTC).isoformat(timespec="seconds"),
         backend_actual=backend.name,
-        compilation_used=bool(backend.supports_compilation),
+        compilation_used=_compiled_call_count(backend) > compiled_calls_before,
         source_counts=tuple(int(count) for count in source_counts),
         distinct_source_counts=len(set(source_counts)),
         steps=len(tuple(source_counts)),

@@ -362,7 +362,10 @@ the backend design, the parity tests and those runs establish is:
   bit-identical.
 - JAX-CPU is checked against NumPy within the tolerance
   ``|dV| <= atol + rtol*|V|``, ``rtol = 1e-12``,
-  ``atol = 1e-12 * max(1, max|V|)``. Bit-identity is neither required nor
+  ``atol = 1e-12 * max|V|`` with ``max|V|`` the largest NumPy visibility
+  magnitude, floored at the smallest normal float64 (2.2e-308) so that only an
+  all-zero cube meets the floor. The atol is relative, so a faint workload is
+  held to the same fraction of its peak as a bright one. Bit-identity is neither required nor
   asserted: XLA may fuse and reorder the source reduction.
 - On CPU-only hosts, JAX has been observed to be slower than NumPy, most
   noticeably on small workloads where per-call dispatch dominates, and

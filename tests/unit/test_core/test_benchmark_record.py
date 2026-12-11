@@ -240,7 +240,8 @@ def test_p2_every_backend_on_this_host_describes_itself_as_no_accelerator(
         if requested == "dask"
         else get_backend(requested)
     )
-    facts = describe_backend(backend, requested=requested)
+    timing = time_backend_call(_tiny_kernel_call(backend), backend=backend)
+    facts = describe_backend(backend, requested=requested, timing=timing)
 
     assert facts.accelerator == "none"
     assert facts.accelerator_driver is None
@@ -250,24 +251,144 @@ def test_p2_every_backend_on_this_host_describes_itself_as_no_accelerator(
     assert "distributed" in facts.unmeasured
 
 
-def test_p2_only_the_jax_backend_reports_compilation() -> None:
-    """``compilation_used`` reports what happened, not what was requested."""
+def _timed_facts(backend: Any, call: Any, requested: str) -> Any:
+    timing = time_backend_call(call, backend=backend)
+    return describe_backend(backend, requested=requested, timing=timing)
+
+
+def test_p2_only_a_jax_run_that_reached_the_compiled_kernel_reports_compilation() -> (
+    None
+):
+    """``compilation_used`` reports what ran, not what the backend could do."""
+    numpy_backend = get_backend("numpy")
+    dask_backend = get_backend("dask", chunks="whole_array")
+    jax_backend = get_backend("jax", device="cpu")
+
     assert (
-        describe_backend(get_backend("numpy"), requested="numpy").compilation_used
-        is False
-    )
-    assert (
-        describe_backend(
-            get_backend("dask", chunks="whole_array"), requested="dask"
+        _timed_facts(
+            numpy_backend, _tiny_kernel_call(numpy_backend), "numpy"
         ).compilation_used
         is False
     )
     assert (
-        describe_backend(
-            get_backend("jax", device="cpu"), requested="jax"
+        _timed_facts(
+            dask_backend, _tiny_kernel_call(dask_backend), "dask"
+        ).compilation_used
+        is False
+    )
+    # The kernel is built (and compiled) before timing starts; the record
+    # still sees its calls, because the count lives in the compiled function.
+    assert (
+        _timed_facts(
+            jax_backend, _tiny_kernel_call(jax_backend), "jax"
         ).compilation_used
         is True
     )
+
+
+def test_p2_a_jax_run_that_never_calls_the_compiled_kernel_reports_none() -> None:
+    """A capable backend that did no compiled work must not claim compilation.
+
+    The parent harness recorded ``supports_compilation`` here, i.e. ``True``.
+    """
+    backend = get_backend("jax", device="cpu")
+    operand = backend.asarray(np.arange(8.0) + 1j)
+
+    def uncompiled_call() -> Any:
+        return backend.xp.sum(operand * operand)
+
+    timing = time_backend_call(uncompiled_call, backend=backend)
+
+    assert timing.compiled_calls == 0
+    assert (
+        describe_backend(backend, requested="jax", timing=timing).compilation_used
+        is False
+    )
+
+
+def test_p2_the_compiled_call_count_covers_every_timed_and_traced_call() -> None:
+    """Setup, five steady-state calls and the tracemalloc pass: seven leaf calls."""
+    backend = get_backend("jax", device="cpu")
+    timing = time_backend_call(_tiny_kernel_call(backend), backend=backend)
+
+    assert timing.steady_state_iterations == 5
+    assert timing.compiled_calls == 7
+
+
+def test_p2_the_retracing_record_reports_whether_the_kernel_was_compiled() -> None:
+    numpy_record = measure_retracing(get_backend("numpy"), source_counts=(4, 4))
+    jax_record = measure_retracing(
+        get_backend("jax", device="cpu"), source_counts=(4, 4)
+    )
+
+    assert numpy_record.compilation_used is False
+    assert jax_record.compilation_used is True
+
+
+# =========================================================================
+# The backend-parity predicate is relative to the reference's brightness
+# =========================================================================
+
+
+def _unit_peak_reference() -> np.ndarray:
+    """A real contraction cube from the NumPy backend, scaled to max|V| = 1."""
+    backend = get_backend("numpy")
+    cube = np.asarray(backend.to_numpy(_tiny_kernel_call(backend)()))
+    return cube / float(np.max(np.abs(cube)))
+
+
+def _unit_perturbation(shape: tuple[int, ...]) -> np.ndarray:
+    phases = np.random.default_rng(81).uniform(0.0, 2.0 * np.pi, shape)
+    return np.exp(1j * phases)
+
+
+def test_parity_atol_is_1e_12_of_the_largest_reference_visibility() -> None:
+    reference = _unit_peak_reference() * 3.0e-7
+
+    deviation = compare_to_reference(reference, reference)
+
+    # Independent oracle: the peak is 3e-7 by construction.
+    assert deviation.tolerance_atol == pytest.approx(3.0e-19, rel=1e-15)
+
+
+def test_parity_rejects_a_faint_candidate_wrong_by_1e_6_of_max_v() -> None:
+    """A faint workload: visibilities linear in flux, sky scaled by 1e-9.
+
+    Under the parent rule ``atol = 1e-12 * max(1, max|V|)`` the allowed error
+    was 1e-12 data units, i.e. 1e3 of ``max|V|`` here, so this candidate --
+    wrong by 1e-6 of the largest visibility -- was accepted.
+    """
+    reference = _unit_peak_reference() * 1e-9
+    candidate = reference + 1e-6 * 1e-9 * _unit_perturbation(reference.shape)
+
+    assert compare_to_reference(reference, candidate).within_tolerance is False
+
+
+def test_parity_accepts_a_faint_candidate_at_rounding_level() -> None:
+    reference = _unit_peak_reference() * 1e-9
+    candidate = reference * (1.0 + 4.0e-16)
+
+    assert compare_to_reference(reference, candidate).within_tolerance is True
+
+
+@pytest.mark.parametrize("peak", [1.0, 1.0e6])
+def test_parity_decides_a_bright_workload_by_the_same_relative_rule(
+    peak: float,
+) -> None:
+    """At ``max|V| >= 1`` the parent rule already scaled; the answer is kept."""
+    reference = _unit_peak_reference() * peak
+    wrong = reference + 1e-10 * peak * _unit_perturbation(reference.shape)
+    rounding = reference * (1.0 + 4.0e-16)
+
+    assert compare_to_reference(reference, wrong).within_tolerance is False
+    assert compare_to_reference(reference, rounding).within_tolerance is True
+
+
+def test_parity_floor_only_admits_zero_against_an_all_zero_reference() -> None:
+    reference = np.zeros((3, 1, 1, 2, 2), dtype=np.complex128)
+
+    assert compare_to_reference(reference, reference).within_tolerance is True
+    assert compare_to_reference(reference, reference + 1e-300).within_tolerance is False
 
 
 # =========================================================================
@@ -287,7 +408,7 @@ def test_p3_the_harness_produces_a_complete_record_for_a_tiny_numpy_workload(
     deviation = compare_to_reference(reference, timing.host_result)
     record = build_record(
         environment=describe_environment(),
-        backend_facts=describe_backend(backend, requested="numpy"),
+        backend_facts=describe_backend(backend, requested="numpy", timing=timing),
         shape=WorkloadShape(
             workload="tiny_contraction",
             n_antennas=3,
