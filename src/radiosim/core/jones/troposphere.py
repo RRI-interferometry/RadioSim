@@ -745,8 +745,14 @@ def pressure_at_height_hpa(
             f"a lapse rate of {float(lapse_rate_k_per_km)!r} K/km over "
             f"{rise!r} m takes {reference_temperature!r} K to {temperature!r} K"
         )
-    return float(reference_pressure_hpa) * (temperature / reference_temperature) ** (
-        gravity_ratio / lapse_k_per_m
+    # ``(T / T_ref)^(g0 M / (R L))`` evaluated as ``exp(k log1p(-L dH / T_ref))``:
+    # for a small lapse the exponent is large and the base within rounding of
+    # one, and the plain power would lose ``k * eps`` (1.7e-8 at 1e-7 K/km);
+    # ``log1p`` keeps the product correct to a few ulps and the isothermal
+    # branch its limit.
+    return float(reference_pressure_hpa) * math.exp(
+        (gravity_ratio / lapse_k_per_m)
+        * math.log1p(-lapse_k_per_m * rise / reference_temperature)
     )
 
 
