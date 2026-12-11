@@ -182,8 +182,8 @@ def get_backend(
     elif name == "numba":
         raise ValueError(
             "Unknown backend 'numba': removed before v1.0; the backend never "
-            "compiled any kernel. Use get_backend('dask') for the NumPy/Dask "
-            "backend or get_backend('numpy')."
+            "compiled any kernel. Use get_backend('dask', chunks=...) for the "
+            "Dask-array backend or get_backend('numpy')."
         )
 
     elif name == "dask":

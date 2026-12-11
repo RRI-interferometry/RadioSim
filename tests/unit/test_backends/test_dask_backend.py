@@ -104,7 +104,7 @@ def test_numba_is_not_constructible_and_the_error_names_dask() -> None:
 
     message = str(exc_info.value)
     assert "removed before v1.0" in message
-    assert "get_backend('dask')" in message
+    assert "get_backend('dask', chunks=...)" in message
 
 
 def test_synchronize_computes_a_lazy_array() -> None:
