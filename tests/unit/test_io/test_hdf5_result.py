@@ -609,7 +609,7 @@ def test_independent_h5py_inspection_matches_exact_schema(
             assert type(value) is np.bytes_
             root_values[name] = bytes(value).decode("utf-8", errors="strict")
         assert root_values["schema_name"] == "radiosim.visibility"
-        assert root_values["schema_version"] == "5.0.0"
+        assert root_values["schema_version"] == "6.0.0"
         assert root_values["dimension_order"] == "time,baseline,frequency,correlation"
         assert root_values["visibility_unit"] == "Jy"
         assert root_values["pol_convention"] == "sum"
@@ -1189,6 +1189,13 @@ def test_coordinate_storage_contract_rejects_hostile_metadata(
             np.array([np.nan, np.nan], dtype="<f8"),
         ),
         ("coordinates/time/utc_jd2", np.array([0.5, 0.4], dtype="<f8")),
+        # Finite and increasing, so only the re-derivation from the stored
+        # start and cadence (and ``provenance_sha256``) can catch it now that
+        # the stored resolved configuration no longer repeats the arrays.
+        (
+            "coordinates/time/utc_jd2",
+            np.array([0.25, 0.25 + 2.0 / 86_400.0], dtype="<f8"),
+        ),
         (
             "coordinates/time/integration_time_seconds",
             np.array([1.0, 0.0], dtype="<f8"),
@@ -2140,9 +2147,9 @@ def test_frequency_snapshot_mismatch_is_rejected_before_science_read(
 CIRCULAR = {"default": {"basis": "circular"}}
 
 
-def test_schema_version_is_five_zero_zero() -> None:
-    """The declared-Stokes-convention schema bump."""
-    assert hdf5_module.SCHEMA_VERSION == "5.0.0"
+def test_schema_version_is_six_zero_zero() -> None:
+    """The schema bump that stores the per-sample time arrays once."""
+    assert hdf5_module.SCHEMA_VERSION == "6.0.0"
     assert not hasattr(hdf5_module, "CORRELATIONS")
     assert not hasattr(hdf5_module, "AIPS_CODES")
 
@@ -2261,14 +2268,14 @@ def _restamp_schema_version(output: Path, version: bytes) -> None:
         )
 
 
-@pytest.mark.parametrize("version", [b"1.0.0", b"2.0.0", b"3.0.0", b"4.0.0"])
+@pytest.mark.parametrize("version", [b"1.0.0", b"2.0.0", b"3.0.0", b"4.0.0", b"5.0.0"])
 def test_every_superseded_schema_version_is_rejected_naming_the_tier(
     tmp_path,
     version,
 ):
     """No upgrade path, and the message says so.
 
-    ``4.0.0`` is in the rejected set and the guidance names the current schema,
+    ``5.0.0`` is in the rejected set and the guidance names the current schema,
     because the guidance's job is to tell a user *what changed most
     recently*, not to accumulate a changelog.
     """
@@ -2282,7 +2289,8 @@ def test_every_superseded_schema_version_is_rejected_naming_the_tier(
     message = str(caught.value)
     decoded = version.decode("ascii")
     assert decoded in message
-    assert "Schema 5.0.0" in message
+    assert "Schema 6.0.0" in message
+    assert "coordinates/time datasets" in message
     assert "pol_convention" in message
     assert "re-run the simulation" in message
     assert caught.value.version == decoded
@@ -2518,7 +2526,7 @@ def test_every_representation_round_trips_component_provenance_and_timings(
     point_seconds,
     healpix_seconds,
 ):
-    """Point-only, healpix-only, and hybrid all survive 5.0.0 exactly."""
+    """Point-only, healpix-only, and hybrid all survive 6.0.0 exactly."""
     result = _component_result(
         tmp_path,
         representation=representation,
@@ -2533,7 +2541,7 @@ def test_every_representation_round_trips_component_provenance_and_timings(
         groups, datasets = _object_paths(handle)
         assert groups == GROUPS
         assert datasets == DATASETS
-        assert bytes(handle.attrs["schema_version"]).decode() == "5.0.0"
+        assert bytes(handle.attrs["schema_version"]).decode() == "6.0.0"
         solver_json = json.loads(
             bytes(handle["provenance/solver_json"][()]).rstrip(b"\x00").decode("utf-8")
         )
@@ -2867,7 +2875,7 @@ def test_hdf5_round_trips_a_full_efield_run_with_exact_scientific_equality(
     assert provenance["stored_grid_peak_by_frequency"]
 
     with h5py.File(output, "r") as handle:
-        assert handle.attrs["schema_version"] == np.bytes_(b"5.0.0")
+        assert handle.attrs["schema_version"] == np.bytes_(b"6.0.0")
         names: list[str] = []
         handle.visit(names.append)
     assert set(names) == DATASETS | GROUPS
@@ -3073,3 +3081,131 @@ def test_a_hostile_tangent_frame_literal_is_rejected_before_science_payload(
     with pytest.raises(UnsafeResultInputError, match=_POST_SOURCE_HDF5_EARLY_PATTERN):
         load_result_hdf5(target)
     assert not any(name.startswith("/data/") for name in reads)
+
+
+# ---------------------------------------------------------------------------
+# Schema 6.0.0: the per-sample time arrays are stored once, as datasets
+# ---------------------------------------------------------------------------
+
+#: More time samples than schema 5.0.0 could publish.  At 5.0.0 the three
+#: per-sample arrays were repeated inside ``provenance/resolved_config_json``,
+#: one string bounded by ``max_single_string_bytes`` (1 MiB); with this
+#: module's two-antenna config at 1 s steps the writer's own read-back refused
+#: every run from 30,435 samples on.
+_LONG_RUN_SAMPLES = 40_000
+_TIME_ARRAY_KEYS = ("utc_jd1", "utc_jd2", "integration_time_seconds")
+
+
+def _long_result(tmp_path: Path, samples: int):
+    """A synthetic ``samples``-long result: no solve, a seeded random cube."""
+    simulator, backend, provenance, solver, performance, _ = _parts(tmp_path)
+    mapping = _mapping(tmp_path / "long")
+    mapping["obs_time"]["duration_seconds"] = float(samples)
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator._ensure_instrument_state()
+    simulator._ensure_receptor_set()
+    simulator._ensure_beam_system()
+    grid = simulator.config.observation.time_grid
+    assert len(grid) == samples
+    rng = np.random.default_rng(68)
+    shape = (samples, 1, 2, 2, 2)
+    receptor = rng.standard_normal(shape) + 1j * rng.standard_normal(shape)
+    return build_simulation_result(
+        receptor_visibilities=receptor.astype("complex128"),
+        backend=backend,
+        time_grid=grid,
+        frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
+        channel_widths_hz=simulator.config.frequency.channel_widths_hz,
+        instrument=simulator.instrument,
+        selection=simulator._instrument_state.selection,
+        beam_state=simulator.beam_state,
+        receptors=simulator.receptors,
+        phase_center=PhaseCenter(),
+        backend_provenance=provenance,
+        solver_provenance=solver,
+        resolved_config=simulator.config.to_json_safe(),
+        configuration_provenance=None,
+        performance=performance,
+        history=("long-run",),
+    )
+
+
+def test_a_run_longer_than_the_old_string_limit_publishes_and_reads_back_exactly(
+    tmp_path,
+):
+    result = _long_result(tmp_path, _LONG_RUN_SAMPLES)
+    output = write_result_hdf5(result, tmp_path / "long.h5")
+
+    with h5py.File(output, "r") as handle:
+        assert bytes(handle.attrs["schema_version"]).decode() == "6.0.0"
+        for key in _TIME_ARRAY_KEYS:
+            dataset = handle[f"coordinates/time/{key}"]
+            assert dataset.shape == (_LONG_RUN_SAMPLES,)
+            assert dataset.dtype == np.dtype("<f8")
+            np.testing.assert_array_equal(
+                dataset[:], getattr(result.time_grid, key), strict=True
+            )
+        stored = handle["provenance/resolved_config_json"]
+        stored_bytes = stored.dtype.itemsize
+        time_grid = json.loads(stored.asstr()[()])["observation"]["time_grid"]
+    # The stored JSON no longer grows with the sample count.
+    assert stored_bytes < 16_384
+    assert not set(_TIME_ARRAY_KEYS) & set(time_grid)
+
+    loaded = load_result_hdf5(output)
+    assert loaded.scientific_sha256 == result.scientific_sha256
+    assert loaded.provenance_sha256 == result.provenance_sha256
+    assert loaded.visibilities.tobytes() == result.visibilities.tobytes()
+    for key in _TIME_ARRAY_KEYS:
+        assert (
+            getattr(loaded.time_grid, key).tobytes()
+            == getattr(result.time_grid, key).tobytes()
+        )
+    restored = loaded.resolved_config_snapshot["observation"]["time_grid"]
+    for key in _TIME_ARRAY_KEYS:
+        assert list(restored[key]) == getattr(result.time_grid, key).tolist()
+
+
+def test_the_stored_resolved_configuration_omits_only_the_time_arrays(tmp_path):
+    result = _result(tmp_path)
+    output = write_result_hdf5(result, tmp_path / "stored-config.h5")
+    with h5py.File(output, "r") as handle:
+        stored = json.loads(handle["provenance/resolved_config_json"].asstr()[()])
+
+    expected = json.loads(
+        json.dumps(hdf5_module._json_tree(result.resolved_config), sort_keys=True)
+    )
+    for key in _TIME_ARRAY_KEYS:
+        del expected["observation"]["time_grid"][key]
+    assert stored == expected
+
+
+def test_a_file_that_repeats_the_time_arrays_in_the_configuration_is_refused(
+    tmp_path,
+):
+    result = _result(tmp_path)
+    output = write_result_hdf5(result, tmp_path / "repeated-time.h5")
+    with h5py.File(output, "r") as handle:
+        snapshot = json.loads(handle["provenance/resolved_config_json"].asstr()[()])
+    time_grid = snapshot["observation"]["time_grid"]
+    time_grid["utc_jd1"] = result.time_grid.utc_jd1.tolist()
+    time_grid["utc_jd2"] = result.time_grid.utc_jd2.tolist()
+    time_grid["integration_time_seconds"] = (
+        result.time_grid.integration_time_seconds.tolist()
+    )
+    _replace_fixed_dataset(
+        output,
+        "provenance/resolved_config_json",
+        json.dumps(
+            snapshot,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8"),
+    )
+
+    with pytest.raises(
+        UnsafeResultInputError,
+        match="must not repeat integration_time_seconds, utc_jd1, utc_jd2",
+    ):
+        load_result_hdf5(output)

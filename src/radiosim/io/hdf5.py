@@ -66,7 +66,21 @@ from radiosim.io.result_errors import (
 )
 
 SCHEMA_NAME: Final = "radiosim.visibility"
-SCHEMA_VERSION: Final = "5.0.0"
+SCHEMA_VERSION: Final = "6.0.0"
+#: The per-sample time arrays of ``resolved_config.observation.time_grid``,
+#: each with the ``coordinates/time`` dataset that stores it.  Schema ``6.0.0``
+#: stores each array once, as that dataset: the copy inside
+#: ``provenance/resolved_config_json`` grew by about 35 bytes per sample and,
+#: being one bounded JSON string, made a run of about 30,000 samples
+#: unpublishable.  The writer leaves the three keys out of the stored JSON and
+#: the reader puts the dataset values back before the fingerprints are checked,
+#: so the in-memory ``resolved_config`` and ``provenance_sha256`` are the same
+#: as before.
+_TIME_GRID_ARRAY_DATASETS: Final = {
+    "utc_jd1": "coordinates/time/utc_jd1",
+    "utc_jd2": "coordinates/time/utc_jd2",
+    "integration_time_seconds": "coordinates/time/integration_time_seconds",
+}
 DIMENSION_ORDER: Final = "time,baseline,frequency,correlation"
 VISIBILITY_UNIT: Final = "Jy"
 #: pyuvdata's name for how the correlations relate to Stokes I: the in-memory
@@ -190,7 +204,7 @@ _JSON_PATHS: Final = {
     "provenance/history_json": "history",
 }
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-#: A schema-``5.0.0`` result solves at most two components, so a longer
+#: A schema-``6.0.0`` result solves at most two components, so a longer
 #: component list is forged.  The bound is checked before the sequence is walked, so a hostile
 #: file cannot make the reader iterate an attacker-sized list.
 _MAX_SOLVED_COMPONENTS: Final = 2
@@ -468,7 +482,7 @@ def _prepare_text_payloads(
         "beam_json": beam,
         "backend_json": backend,
         "solver_json": solver,
-        "resolved_config_json": resolved_config,
+        "resolved_config_json": _stored_resolved_config(resolved_config),
         "configuration_source_json": configuration_source,
         "performance_json": performance,
         "history_json": history,
@@ -492,6 +506,41 @@ def _prepare_text_payloads(
     return payloads
 
 
+def _stored_resolved_config(resolved_config: dict[str, object]) -> dict[str, object]:
+    """Return ``resolved_config`` as stored: without the per-sample time arrays.
+
+    Only ``observation.time_grid`` is rebuilt; every other branch is shared
+    with the caller's tree, which is not modified.  The arrays are written once,
+    as the ``coordinates/time`` datasets, and :func:`_restore_time_grid_arrays`
+    puts them back on read.  A result whose snapshot does not hold the three
+    arrays is refused: the reader could not rebuild it.
+    """
+    observation = resolved_config.get("observation")
+    time_grid = (
+        cast(Mapping[str, object], observation).get("time_grid")
+        if isinstance(observation, Mapping)
+        else None
+    )
+    if not isinstance(time_grid, Mapping) or not set(_TIME_GRID_ARRAY_DATASETS) <= set(
+        cast(Mapping[str, object], time_grid)
+    ):
+        raise FormatRepresentationError(
+            "resolved configuration has no observation.time_grid with the "
+            "per-sample time arrays"
+        )
+    grid = cast(Mapping[str, object], time_grid)
+    stored_grid = {
+        key: value
+        for key, value in grid.items()
+        if key not in _TIME_GRID_ARRAY_DATASETS
+    }
+    stored_observation = {
+        **cast(Mapping[str, object], observation),
+        "time_grid": stored_grid,
+    }
+    return {**resolved_config, "observation": stored_observation}
+
+
 def _prepare_result(result: object) -> _PreparedResult:
     if type(result) is not SimulationResult:
         raise TypeError("result must be an exact SimulationResult")
@@ -501,11 +550,12 @@ def _prepare_result(result: object) -> _PreparedResult:
     dtype = typed.visibilities.dtype
     if dtype.kind == "c" and dtype.itemsize == 32:
         raise FormatRepresentationError(
-            "complex256 is not representable in radiosim.visibility HDF5 5.0.0"
+            f"complex256 is not representable in radiosim.visibility HDF5 "
+            f"{SCHEMA_VERSION}"
         )
     if dtype not in {np.dtype("complex64"), np.dtype("complex128")}:
         raise FormatRepresentationError(
-            "HDF5 5.0.0 requires complex64 or complex128 visibilities"
+            f"HDF5 {SCHEMA_VERSION} requires complex64 or complex128 visibilities"
         )
     instrument = _mapping_tree(
         typed.instrument.to_snapshot(),
@@ -1110,7 +1160,7 @@ def write_result_hdf5(
     *,
     overwrite: bool = False,
 ) -> Path:
-    """Write a complete ``radiosim.visibility`` 5.0.0 result atomically.
+    """Write a complete ``radiosim.visibility`` 6.0.0 result atomically.
 
     Parameters
     ----------
@@ -2021,6 +2071,42 @@ def _snapshot_list(
     return cast(list[object], value)
 
 
+def _restore_time_grid_arrays(
+    resolved_config: dict[str, object],
+    utc_jd1: np.ndarray,
+    utc_jd2: np.ndarray,
+    integration: np.ndarray,
+) -> None:
+    """Put the per-sample time arrays back into the stored ``resolved_config``.
+
+    Schema ``6.0.0`` stores them only as the ``coordinates/time`` datasets.  A
+    stored snapshot that still carries any of them is refused rather than
+    compared, so the file has one copy of each array.  The rebuilt snapshot is
+    exactly the in-memory one (float64 values, JSON arrays), and
+    ``provenance_sha256`` binds it, so an edited time dataset is still caught.
+    """
+    observation = _snapshot_mapping(
+        resolved_config,
+        "observation",
+        context="resolved_config",
+    )
+    stored = _snapshot_mapping(observation, "time_grid", context="observation")
+    repeated = sorted(set(stored) & set(_TIME_GRID_ARRAY_DATASETS))
+    if repeated:
+        raise UnsafeResultInputError(
+            f"HDF5 {SCHEMA_VERSION} stores the per-sample time arrays only as "
+            "coordinates/time datasets; resolved_config_json must not repeat "
+            + ", ".join(repeated)
+        )
+    restored: dict[str, object] = {
+        **stored,
+        "utc_jd1": utc_jd1.tolist(),
+        "utc_jd2": utc_jd2.tolist(),
+        "integration_time_seconds": integration.tolist(),
+    }
+    observation["time_grid"] = {key: restored[key] for key in sorted(restored)}
+
+
 def _build_time_grid(
     resolved_config: Mapping[str, object],
     utc_jd1: np.ndarray,
@@ -2038,9 +2124,11 @@ def _build_time_grid(
     re-derivation from ``(start, duration, cadence)`` can reproduce them.  The
     stored arrays are therefore the authority for that arm, exactly as
     ``core/time_grid.py``'s own m-mode factory treats them, and the direct arm
-    keeps its unchanged strict re-derivation.  Both arms still require the
-    structured datasets and the resolved-configuration snapshot to agree
-    element for element, which is what makes a forged coordinate detectable.
+    keeps its unchanged strict re-derivation.  Under schema ``6.0.0`` the
+    snapshot's per-sample arrays are the structured datasets themselves (see
+    :func:`_restore_time_grid_arrays`); the element-for-element comparison is
+    kept as a guard, and a forged coordinate is detected by the
+    re-derivation (direct arm) and by ``provenance_sha256``.
     """
     observation = _snapshot_mapping(
         resolved_config,
@@ -2344,7 +2432,7 @@ def _validate_component_provenance(snapshots: Mapping[str, object]) -> None:
 
     The solved components,
     their element counts, and the two per-component timings part of schema
-    ``5.0.0``.  The canonical model validates them again when the result is
+    ``6.0.0``.  The canonical model validates them again when the result is
     built, but that happens after the visibility cube has been allocated, so
     the checks are also made here, from the parsed and already byte-bounded
     JSON, while the reader has allocated nothing but metadata.
@@ -2436,6 +2524,7 @@ def _validate_structured_identity(
     ):
         raise UnsafeResultInputError("HDF5 time coordinates are invalid")
     resolved_config = cast(dict[str, object], snapshots["resolved_config"])
+    _restore_time_grid_arrays(resolved_config, utc_jd1, utc_jd2, integration)
     solver_snapshot = cast(dict[str, object], snapshots["solver"])
     time_grid = _build_time_grid(
         resolved_config,
@@ -2816,14 +2905,14 @@ def load_result_hdf5(
     *,
     limits: HDF5ReadLimits = HDF5ReadLimits(),
 ) -> LoadedSimulationResult:
-    """Load and fully validate a ``radiosim.visibility`` 5.0.0 result.
+    """Load and fully validate a ``radiosim.visibility`` 6.0.0 result.
 
     No partial result is returned. Structural metadata and all allocation
     limits are validated before science payloads are read.
 
     Compatibility is keyed on the file's *format* (``schema_version``), never on
-    the RadioSim release that wrote it: a ``5.0.0`` file written by any release
-    loads under any release that reads ``5.0.0``, and an unknown format is
+    the RadioSim release that wrote it: a ``6.0.0`` file written by any release
+    loads under any release that reads ``6.0.0``, and an unknown format is
     refused with :class:`UnsupportedSchemaVersionError`.  The producer release
     (``radiosim_version``) is metadata: it is verified as part of
     ``provenance_sha256``, reported as ``LoadedSimulationResult.radiosim_version``,
