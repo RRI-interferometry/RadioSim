@@ -1789,8 +1789,20 @@ Changed
   "an integer"); a boolean position accepts only ``true`` / ``false``.
   ``radiosim validate`` lists the refusal as a schema issue naming the field.
   Sky-loader options checked against the loader's own parameter annotation
-  follow the same rule, and so do the ``poisson_confusion`` pairs
-  ``flux_range_jy`` and ``spectral_index_dist``, which have their own check.
+  follow the same rule, and so do the options checked by hand: the
+  ``poisson_confusion`` pairs ``flux_range_jy`` and ``spectral_index_dist``,
+  ``nside`` (seven loaders), ``flux_limit`` (``bbs``, ``pyradiosky_file``,
+  ``racs``) and ``reference_frequency`` / ``area_sr`` (``poisson_confusion``).
+  Those hand-written checks tested ``isinstance(value, bool)``, which
+  ``numpy.bool_`` is not, so ``numpy.True_`` passed as ``1``; they now refuse
+  both. The same fix applies to the Python arguments that call ``float`` or
+  ``int`` after a bare ``bool`` test: ``region`` radii and centres,
+  ``subtract_bright_sources`` ``inpaint_lmax`` and
+  ``inpaint_max_iterations``, the VizieR ``max_rows`` and
+  ``coverage_noise_ratio``. The VizieR ``winner_noise_ratio`` argument, which
+  had no check in Python and was only checked in a configuration, is now
+  refused unless it is a finite positive number that is not a boolean, like
+  ``coverage_noise_ratio``.
   Measured at the parent commit ``f34f5c9`` by walking the core schema of
   every model reachable from ``RadioSimConfig`` and the sky-source and
   sky-region adapters (93 models, 269 number positions, 21 boolean positions):
@@ -1812,6 +1824,19 @@ Changed
   ``configs/receptor_circular_example.yaml`` gives the same
   ``provenance_sha256`` and ``scientific_sha256`` as at the parent when loaded
   from the same path.
+  The guard is a Python function run before each number check, so a long
+  number list costs about 0.1 to 0.2 microseconds more per element. Measured on
+  one machine as the best of five runs: a 1,000,000-index
+  ``coverage_footprint`` validates in 478 ms against 282 ms at the parent, and
+  a 65,536-channel explicit frequency grid in 70 ms against 57 ms; a bare
+  ``list[float]`` of 600,000 items, which has no per-element validator of its
+  own, is about 13 times slower (102 ms against 8 ms). The rule is applied by
+  rewriting Pydantic's core schema, which is not a public Pydantic interface;
+  it was built and checked on Pydantic 2.12.5. A canary model in
+  ``tests/unit/test_io/test_config_bool_number_strictness.py`` counts the
+  guards in its built schema and probes every container shape, so a Pydantic
+  release that changes the schema layout fails that test instead of silently
+  turning the rule off.
 
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for
