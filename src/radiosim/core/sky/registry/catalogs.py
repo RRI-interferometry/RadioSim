@@ -1891,9 +1891,6 @@ CASDA_TAP_URL = "https://casda.csiro.au/casda_vo_tools/tap"
 # VizieR point-source catalogs
 # =============================================================================
 
-# TODO(scientific-coverage): Curate true release masks or official MOCs for the
-# irregular survey footprints that still lack exact packaged coverage assets:
-# mals_*.
 # The WENSS source types (VizieR ReadMe of VIII/62, note on flg1).
 _WENSS_SOURCE_TYPES = ("S", "M", "C", "E")
 # The MALS DR2 flag rule, shared by the selections that keep real rows only.
@@ -2830,6 +2827,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     semi_axes_arcsec=(4920.0, 5146.0),
                     sigma20=MALS_DR1_SIGMA20_SPW2,
                 ),
+                footprint_asset="mals_dr1_spw2.npz",
+                footprint_hpx_sha256="c1f0fd0eb0aa27b964f8afc2ec3547e15413d6c74faa99271381f0fccd2a6762",
             ),
             "spw9": VizierRowSelection(
                 description=(
@@ -2852,6 +2851,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     semi_axes_arcsec=(3465.0, 3618.0),
                     sigma20=MALS_DR1_SIGMA20_SPW9,
                 ),
+                footprint_asset="mals_dr1_spw9.npz",
+                footprint_hpx_sha256="d10394f418dcd2648c91ce1789a4edca3a79e29a41526520fc1e0252689a5975",
             ),
         },
     ),
@@ -2929,6 +2930,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "with its error"
             ),
         ),
+        footprint_asset="mals_dr2.npz",
+        footprint_hpx_sha256="29574f977d475601da2227dc9a36efc706982445346789af154d75d93eed61f9",
         # The paper's central frequency of the wideband images; each row's
         # ``ref_freq`` is its own ``RefFreq``.
         freq_mhz=1270.0,
@@ -2970,6 +2973,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                         ),
                     ),
                 ),
+                footprint_asset="mals_dr2_within_1p1deg.npz",
+                footprint_hpx_sha256="9dfac194db7bb8edeaa9b7dcc27855c8fcc995654fb7fed4c4585464f7b48e94",
             ),
             "all": VizierRowSelection(
                 description=(

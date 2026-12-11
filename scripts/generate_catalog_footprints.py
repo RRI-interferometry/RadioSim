@@ -472,6 +472,71 @@ class FootprintSpec:
     source_url: str = ""
 
 
+def _mals_images(
+    key: str, selection: str | None
+) -> Callable[[], tuple[list[tuple[float, float]], ImageShape, float]]:
+    """The pointing centres and image shape the registry gives a MALS release.
+
+    The geometry is the registry's own (``repeat_detections`` of the entry or
+    of the row selection), so the footprint and the loader's coverage rule
+    agree.
+    """
+
+    def build() -> tuple[list[tuple[float, float]], ImageShape, float]:
+        from radiosim.core.sky.registry.catalogs import (
+            VIZIER_POINT_CATALOGS,
+            j2000_name_position_deg,
+        )
+
+        entry = VIZIER_POINT_CATALOGS[key]
+        repeats = (
+            entry.repeat_detections
+            if selection is None
+            else entry.row_selections[selection].repeat_detections
+        )
+        assert repeats is not None
+        centres = [j2000_name_position_deg(name) for name in repeats.image_centres]
+        if repeats.image_semi_axes_arcsec is not None:
+            east, north = repeats.image_semi_axes_arcsec
+            return centres, _sin_ellipse(east, north), max(east, north) / 3600.0 * 1.01
+        assert repeats.image_half_side_arcsec is not None
+        half = repeats.image_half_side_arcsec
+        return centres, _sin_square(half), half * np.sqrt(2.0) / 3600.0 * 1.01
+
+    return build
+
+
+def _mals_circles(key: str, radius_deg: float):
+    def build() -> tuple[list[tuple[float, float]], ImageShape, float]:
+        from radiosim.core.sky.registry.catalogs import (
+            VIZIER_POINT_CATALOGS,
+            j2000_name_position_deg,
+        )
+
+        repeats = VIZIER_POINT_CATALOGS[key].repeat_detections
+        assert repeats is not None
+        centres = [j2000_name_position_deg(name) for name in repeats.image_centres]
+        return centres, _sky_circle(radius_deg), radius_deg * 1.01
+
+    return build
+
+
+_MALS_DR1_CITATION = (
+    "Deka et al. 2024, ApJS 270, 33, Sects. 2 and 3.2: 391 pointings, each "
+    "imaged in SPW2 and SPW9 to where the primary beam falls to 0.05 ('images "
+    "of extent ~1.92 deg and ~2.73 deg in diameter'). The image used is the "
+    "registry's SIN-plane ellipse about each pointing (VIZIER_POINT_CATALOGS"
+    "['mals_dr1'].row_selections[...].repeat_detections), which the rows of "
+    "every pointing fill; the paper's rounded circles leave out 60 (SPW2) and "
+    "13 (SPW9) catalogued rows"
+)
+_MALS_DR2_CITATION = (
+    "Wagenveld et al. 2024, A&A 690, A163, Sect. 2: 391 pointings, each imaged "
+    "on 6000 x 6000 pixels of 2 arcsec (SIN projection), the squares of "
+    "VIZIER_POINT_CATALOGS['mals_dr2'].repeat_detections"
+)
+
+
 _V2_SPECS: dict[str, FootprintSpec] = {
     "vlssr.npz": FootprintSpec(
         release="VLSSr",
@@ -580,6 +645,63 @@ _V2_SPECS: dict[str, FootprintSpec] = {
         region=_gleam_x_dr2,
         published_area_deg2=12892.0,
         published_area_source="Ross et al. 2024, abstract and Sect. 4: 12,892 deg2",
+    ),
+    "mals_dr1_spw2.npz": FootprintSpec(
+        release="MALS DR1, SPW2 (1006.0 MHz)",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2024ApJS..270...33D/abstract",
+        citation=_MALS_DR1_CITATION + "; SPW2 semi-axes 4920 x 5146 arcsec",
+        source_kind="image_union",
+        images=_mals_images("mals_dr1", "spw2"),
+        published_area_deg2=2289.0,
+        published_area_source=(
+            "Deka et al. 2024, Sect. 2: 2289 deg2 (391 images, overlaps counted "
+            "in each)"
+        ),
+    ),
+    "mals_dr1_spw9.npz": FootprintSpec(
+        release="MALS DR1, SPW9 (1380.9 MHz)",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2024ApJS..270...33D/abstract",
+        citation=_MALS_DR1_CITATION + "; SPW9 semi-axes 3465 x 3618 arcsec",
+        source_kind="image_union",
+        images=_mals_images("mals_dr1", "spw9"),
+        published_area_deg2=1132.0,
+        published_area_source=(
+            "Deka et al. 2024, Sect. 2: 1132 deg2 (391 images, overlaps counted "
+            "in each)"
+        ),
+    ),
+    "mals_dr2.npz": FootprintSpec(
+        release="MALS DR2 wideband continuum (1.27 GHz), whole images",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2024A&A...690A.163W/abstract",
+        citation=_MALS_DR2_CITATION,
+        source_kind="image_union",
+        images=_mals_images("mals_dr2", None),
+        published_area_deg2=4344.0,
+        published_area_source=(
+            "Wagenveld et al. 2024, abstract and Sect. 2: 4344 deg2 (391 images "
+            "of 3.33 x 3.33 deg, overlaps counted in each)"
+        ),
+    ),
+    "mals_dr2_within_1p1deg.npz": FootprintSpec(
+        release="MALS DR2 wideband continuum (1.27 GHz), within 1.1 deg of each pointing",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2024A&A...690A.163W/abstract",
+        citation=(
+            "Wagenveld et al. 2024, A&A 690, A163, Sect. 4.1: 'we limit the "
+            "inclusion of sources out to a radius of 1.1 deg from each MALS "
+            "pointing centre' (DistPtg <= 66 arcmin), about the 391 pointings of "
+            "VIZIER_POINT_CATALOGS['mals_dr2'].repeat_detections"
+        ),
+        source_kind="image_union",
+        images=_mals_circles("mals_dr2", 1.1),
+        published_area_deg2=391
+        * 2.0
+        * np.pi
+        * (1.0 - np.cos(np.radians(1.1)))
+        * (180.0 / np.pi) ** 2,
+        published_area_source=(
+            "not stated in the paper; 391 caps of radius 1.1 deg, overlaps "
+            "counted in each"
+        ),
     ),
 }
 

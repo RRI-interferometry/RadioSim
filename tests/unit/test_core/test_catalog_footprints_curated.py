@@ -418,3 +418,162 @@ class TestSelectionFootprint:
         entry = self._entry_with_selection_assets(catalog_asset=None)
         with pytest.raises(ValueError, match="row_selection is required"):
             entry.resolve_footprint_asset(None)
+
+
+#: (catalog, row selection, asset). MALS DR1 has no catalog-level footprint:
+#: its two spectral windows image different sky about the same pointings.
+MALS_SELECTIONS = (
+    ("mals_dr1", "spw2", "mals_dr1_spw2.npz"),
+    ("mals_dr1", "spw9", "mals_dr1_spw9.npz"),
+    ("mals_dr2", "real", "mals_dr2.npz"),
+    ("mals_dr2", "all", "mals_dr2.npz"),
+    ("mals_dr2", "real_within_1.1deg", "mals_dr2_within_1p1deg.npz"),
+)
+
+#: Asset -> (published area in deg2 counting each of the 391 images whole,
+#: smallest and largest angular distance (deg) of an image edge from its
+#: pointing centre).
+MALS_GEOMETRY = {
+    # Deka et al. 2024, Sect. 2; registry SIN ellipses (east x north, arcsec).
+    "mals_dr1_spw2.npz": (2289.0, 4920.0 / 3600.0, 5146.0 / 3600.0),
+    "mals_dr1_spw9.npz": (1132.0, 3465.0 / 3600.0, 3618.0 / 3600.0),
+    # Wagenveld et al. 2024: 6000 x 6000 pixels of 2 arcsec; Sect. 4.1: 1.1 deg.
+    "mals_dr2.npz": (4344.0, 6000.0 / 3600.0, np.sqrt(2.0) * 6000.0 / 3600.0),
+    "mals_dr2_within_1p1deg.npz": (
+        391 * 2.0 * np.pi * (1.0 - np.cos(np.radians(1.1))) * (180.0 / np.pi) ** 2,
+        1.1,
+        1.1,
+    ),
+}
+
+#: Catalogued MALS rows (VizieR _RAJ2000/_DEJ2000) in pixels the image shape
+#: only partly covers: a footprint that tests sub-pixel centres alone drops them.
+MALS_EDGE_ROWS = {
+    "mals_dr1_spw2.npz": [
+        (351.9008, 14.1663),
+        (243.4587, 15.2599),
+        (106.3376, -37.3573),
+        (165.8532, -12.4084),
+    ],
+    "mals_dr1_spw9.npz": [
+        (182.6111, 12.5049),
+        (160.6841, 5.6928),
+        (121.6112, 5.1055),
+        (39.5331, 9.1509),
+    ],
+    "mals_dr2.npz": [
+        (222.5341, -24.2831),
+        (260.7683, -61.1799),
+        (121.1107, -25.7741),
+        (90.8593, -22.4948),
+    ],
+    "mals_dr2_within_1p1deg.npz": [
+        (16.6133, 4.5525),
+        (156.2039, -2.0046),
+        (356.5654, -3.8082),
+        (60.4733, -15.4116),
+    ],
+}
+
+
+def _pointing_centres(key: str) -> np.ndarray:
+    from radiosim.core.sky.registry.catalogs import j2000_name_position_deg
+
+    entry = VIZIER_POINT_CATALOGS[key]
+    repeats = (
+        entry.repeat_detections
+        or next(iter(entry.row_selections.values())).repeat_detections
+    )
+    assert repeats is not None
+    return np.array([j2000_name_position_deg(n) for n in repeats.image_centres])
+
+
+class TestMals:
+    @pytest.mark.parametrize(("key", "selection", "asset"), MALS_SELECTIONS)
+    def test_selection_resolves_to_its_asset(self, key, selection, asset):
+        entry = VIZIER_POINT_CATALOGS[key]
+        assert entry.resolve_footprint_asset(selection) == asset
+        own = entry.row_selections[selection]
+        pinned = (
+            own.footprint_hpx_sha256
+            if own.footprint_asset is not None
+            else entry.footprint_hpx_sha256
+        )
+        payload = _asset_payload(asset)
+        digest = hashlib.sha256(
+            np.asarray(payload["hpx_inds"], dtype="<i8").tobytes()
+        ).hexdigest()
+        assert pinned == digest == str(payload["hpx_inds_sha256"])
+        provenance = _build_point_catalog_provenance(
+            info=entry,
+            flux_limit_jy=1.0,
+            flux_jy=None,
+            catalog_key=key,
+            row_selection=selection,
+        )
+        assert provenance.coverage_footprint == load_catalog_footprint_asset(asset)
+
+    def test_dr1_has_no_catalog_level_footprint(self):
+        assert VIZIER_POINT_CATALOGS["mals_dr1"].footprint_asset is None
+
+    @pytest.mark.parametrize("asset", sorted(MALS_GEOMETRY))
+    def test_asset_records_its_source(self, asset):
+        payload = _asset_payload(asset)
+        assert str(payload["source_kind"]) == "image_union"
+        assert int(payload["source_order"]) == 11
+        assert int(payload["footprint_order"]) == 8
+        assert str(payload["retrieval_date"]) == "2026-12-11"
+        assert str(payload["generator_version"]) == "catalog_footprints_v2"
+        assert float(payload["published_area_deg2"]) == pytest.approx(
+            MALS_GEOMETRY[asset][0], abs=1e-3
+        )
+
+    @pytest.mark.parametrize("asset", sorted(MALS_GEOMETRY))
+    def test_edge_rows_lie_inside(self, asset):
+        mask = load_catalog_footprint_asset(asset).to_mask()
+        ra, dec = np.array(MALS_EDGE_ROWS[asset]).T
+        assert mask[hp.ang2pix(NSIDE, ra, dec, lonlat=True)].all()
+
+    @pytest.mark.parametrize("asset", sorted(MALS_GEOMETRY))
+    def test_images_about_the_pointings(self, asset):
+        """Kept: every pixel wholly within the inscribed circle of an image.
+        Not kept: every pixel wholly beyond the circumscribed circle of all."""
+        key = "mals_dr1" if asset.startswith("mals_dr1") else "mals_dr2"
+        _, inner, outer = MALS_GEOMETRY[asset]
+        mask = load_catalog_footprint_asset(asset).to_mask()
+        near = np.zeros_like(mask)
+        reachable = np.zeros_like(mask)
+        for ra0, dec0 in _pointing_centres(key):
+            vec = hp.ang2vec(ra0, dec0, lonlat=True)
+            radius = np.radians(inner) - hp.max_pixrad(NSIDE)
+            near[hp.query_disc(NSIDE, vec, radius)] = True
+            reachable[
+                hp.query_disc(
+                    NSIDE, vec, np.radians(outer) + 1.01 * hp.max_pixrad(NSIDE)
+                )
+            ] = True
+        assert mask[near].all()
+        assert not mask[~reachable].any()
+
+    @pytest.mark.parametrize("asset", sorted(MALS_GEOMETRY))
+    def test_area(self, asset):
+        payload = _asset_payload(asset)
+        exact = float(payload["exact_area_deg2"])
+        published = MALS_GEOMETRY[asset][0]
+        mask = load_catalog_footprint_asset(asset).to_mask()
+        neighbours = hp.get_all_neighbours(NSIDE, np.flatnonzero(mask))
+        edge = np.any(~mask[np.where(neighbours < 0, 0, neighbours)], axis=0)
+        assert (
+            exact
+            <= mask.sum() * PIXEL_AREA_DEG2
+            <= exact + edge.sum() * PIXEL_AREA_DEG2
+        )
+        # The published areas count every image whole, overlaps included; the
+        # union is smaller, except that the DR1 SPW9 ellipse the rows fill is
+        # 1.4% larger than the paper's rounded 1.92-deg circle.
+        assert 0.90 * published <= exact <= 1.015 * published
+
+    def test_dr2_inner_selection_lies_within_the_images(self):
+        images = load_catalog_footprint_asset("mals_dr2.npz").to_mask()
+        inner = load_catalog_footprint_asset("mals_dr2_within_1p1deg.npz").to_mask()
+        assert images[inner].all()
