@@ -28,7 +28,7 @@
 #SBATCH --partition=cpu
 #SBATCH --nodelist=compute04
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=12G
+#SBATCH --mem=6G
 #SBATCH --time=01:00:00
 #SBATCH --output=/mnt/agents/radiosim/logs/%x-%j.log
 set -uo pipefail
@@ -110,7 +110,7 @@ reference() {
         casa) package=casatools ;;
         oskar)
             awk '/^OSKAR commit:/ { print "OSKAR " substr($3, 1, 7) }' \
-                .pixi/crossval-build/oskar/BUILD-INFO.txt
+                "${OSKAR_ROOT:-.pixi/crossval-build/oskar}/BUILD-INFO.txt"
             return
             ;;
         *) package=$1 ;;

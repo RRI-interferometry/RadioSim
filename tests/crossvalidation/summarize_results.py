@@ -13,6 +13,8 @@ For each ``NAME`` it reads ``DIRECTORY/NAME.xml`` (``pytest --junitxml``, run wi
 ``error``), writes ``DIRECTORY/NAME.json``, and prints one Markdown table for all
 of them.  The exit status is 0 only when every name passed.
 
+The "Residuals" column spans the bounded residuals of the passing tests.
+
 A name passes when its run left a JUnit file, at least one test passed, none
 failed, none was skipped, and pytest's own exit status (when recorded) was 0.
 Skips count against it because every comparison module skips at import when its
@@ -29,8 +31,17 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-#: Metric keys shown in the table; the JSON file keeps every metric.
-_HEADLINE_KEYS = ("headline_relative", "residual")
+#: The metrics the table's "Residuals" column spans: each is a residual its test
+#: bounds by a derived floor.  Controls, floors and uncorrected intermediate
+#: values stay in the JSON file only.
+_RESIDUAL_KEYS = (
+    "headline_relative",
+    "residual",
+    "measured_relative",
+    "measured_intensity_relative",
+    "measured_circular_relative_after_explicit_v_mapping",
+    "measured_linear_relative_exact_source_time",
+)
 
 
 def _meta(path: Path) -> dict[str, str]:
@@ -74,6 +85,7 @@ def read_result(directory: Path, name: str, allow_skips: bool) -> dict[str, Any]
         "seconds": float(meta["wall_s"]) if "wall_s" in meta else None,
         "reference": meta.get("reference", ""),
         "problems": [meta["error"]] if "error" in meta else [],
+        "residuals": [],
         "metrics": [],
     }
     junit = directory / f"{name}.xml"
@@ -89,6 +101,8 @@ def read_result(directory: Path, name: str, allow_skips: bool) -> dict[str, Any]
 
     for case in root.iter("testcase"):
         label = case.get("name", "?")
+        printed = _metrics(case.findtext("system-out") or "")
+        result["metrics"] += printed
         # A test that fails and then errors in teardown carries both elements.
         bad = case.findall("failure") + case.findall("error")
         skip = case.find("skipped")
@@ -97,13 +111,18 @@ def read_result(directory: Path, name: str, allow_skips: bool) -> dict[str, Any]
             result["problems"] += [f"{label}: {_first_line(item)}" for item in bad]
         elif skip is None:
             result["passed"] += 1
+            result["residuals"] += [
+                float(record[key])
+                for record in printed
+                for key in _RESIDUAL_KEYS
+                if key in record
+            ]
         elif skip.get("type") == "pytest.xfail":
             result["xfailed"] += 1
         else:
             result["skipped"] += 1
             if not allow_skips:
                 result["problems"].append(f"{label} skipped: {_first_line(skip)}")
-        result["metrics"] += _metrics(case.findtext("system-out") or "")
     if result["seconds"] is None:
         result["seconds"] = sum(
             float(suite.get("time", 0.0)) for suite in root.iter("testsuite")
@@ -124,14 +143,7 @@ def read_result(directory: Path, name: str, allow_skips: bool) -> dict[str, Any]
     return result
 
 
-def _headlines(metrics: list[dict[str, Any]]) -> str:
-    values = [
-        float(value)
-        for record in metrics
-        for key, value in record.items()
-        if key in _HEADLINE_KEYS or key.startswith("measured_")
-        if isinstance(value, int | float)
-    ]
+def _span(values: list[float]) -> str:
     if not values:
         return ""
     low, high = min(values), max(values)
@@ -155,7 +167,7 @@ def render(results: list[dict[str, Any]]) -> str:
         seconds = "" if item["seconds"] is None else f"{item['seconds']:.0f}"
         counts = (item[key] for key in ("passed", "failed", "skipped", "xfailed"))
         cells = [label, item["status"], *map(str, counts), seconds]
-        cells.append(_headlines(item["metrics"]))
+        cells.append(_span(item["residuals"]))
         lines.append("| " + " | ".join(_cell(cell) for cell in cells) + " |")
     problems = [
         f"- **{item['name']}**: {problem}"

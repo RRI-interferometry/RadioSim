@@ -78,6 +78,7 @@ def test_the_summary_carries_the_measured_residual_and_the_allowed_skip(tmp_path
     run, result = _summarize(tmp_path, _PASS + _SKIP, "", "--allow-skips", "ref")
     assert run.returncode == 0
     assert "| ref | passed | 1 | 0 | 1 | 0 | 3 | 1.5e-14 |" in run.stdout
+    assert result["residuals"] == [1.5e-14]
     assert result["metrics"] == [{"case": "c", "headline_relative": 1.5e-14}]
 
 
@@ -114,3 +115,13 @@ def test_every_checkpoint_name_is_an_environment_with_its_task():
     assert tasks == environments
     for task in tasks:
         assert task in manifest["feature"][task]["tasks"]
+
+
+def test_the_residual_column_leaves_out_expected_failures(tmp_path):
+    known = _XFAIL.replace(
+        "</testcase>",
+        '<system-out>{"case": "x", "residual": 4.5e-5}\n</system-out></testcase>',
+    )
+    run, result = _summarize(tmp_path, _PASS + known)
+    assert "| 1.5e-14 |" in run.stdout
+    assert [record["case"] for record in result["metrics"]] == ["c", "x"]
