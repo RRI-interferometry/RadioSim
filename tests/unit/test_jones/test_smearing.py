@@ -327,6 +327,56 @@ def test_the_time_envelope_matches_the_fringe_averaged_at_astropy_positions(
     np.testing.assert_allclose(factor, oracle.real, rtol=0.0, atol=10.0 * floor)
 
 
+def test_the_sky_rotation_is_the_exact_angle_turned_per_second() -> None:
+    """``omega`` against the rotation angle itself, not a difference quotient.
+
+    The oracle takes ERFA's celestial-to-terrestrial matrix 5 s either side of
+    the sample and reads the angle of the rotation between them with
+    ``arctan2``, which is exact for any angle; over 10 s the rate is constant
+    far below the bound. A plain 1 s central difference is low by
+    ``(omega h)^2 / 6 = 8.9e-10`` of the rate, so the 4e-10 bound holds only
+    with the Richardson step. Rounding in the time scales moves the two apart by
+    up to 2.1e-10 (measured at 14 epochs in 2024-2026; 1.2e-10 at this one).
+    """
+    import erfa
+    from astropy import units as u
+    from astropy.time import Time, TimeDelta
+    from astropy.utils import iers
+
+    from radiosim.core.iers import pinned_earth_orientation
+    from radiosim.core.jones.baseline_errors import apparent_sky_motion_enu
+
+    half = 5.0
+    with pinned_earth_orientation():
+        times = Time(_TIMES_MJD[0], format="mjd", scale="utc") + TimeDelta(
+            [-half, half], format="sec"
+        )
+        tt, ut1 = times.tt, times.ut1
+        xp, yp = iers.earth_orientation_table.get().pm_xy(times)
+        before, after = erfa.c2t06a(
+            tt.jd1, tt.jd2, ut1.jd1, ut1.jd2, xp.to_value(u.rad), yp.to_value(u.rad)
+        )
+    turned = after @ before.T
+    axial = 0.5 * np.array(
+        [
+            turned[2, 1] - turned[1, 2],
+            turned[0, 2] - turned[2, 0],
+            turned[1, 0] - turned[0, 1],
+        ]
+    )
+    angle = math.atan2(float(np.linalg.norm(axial)), 0.5 * (np.trace(turned) - 1.0))
+
+    omega, _ = apparent_sky_motion_enu(
+        _TIMES_MJD[:1],
+        longitude_rad=_LONGITUDE_RAD,
+        latitude_rad=_LATITUDE_RAD,
+        height_m=_HEIGHT_M,
+    )
+    assert float(np.linalg.norm(omega[0])) == pytest.approx(
+        angle / (2.0 * half), rel=4e-10, abs=0.0
+    )
+
+
 def test_the_two_envelopes_multiply() -> None:
     """``Q = Q_bandwidth * Q_time``, and each is selectable on its own."""
     uvw = np.array([[500.0, 300.0, -20.0]], dtype=np.float64)
