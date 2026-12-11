@@ -229,7 +229,9 @@ class TestTwoCmbInputsRefused:
 
         a = self._with_cmb(3.0, "a", precision)
         b = self._with_cmb(4.0, "b", precision)
-        with pytest.raises(ValueError, match="count the CMB once per model"):
+        # Both full sky, so they share every pixel (row 49: the refusal now
+        # follows the footprints; disjoint patches pass, see test_sky_combine_disjointness).
+        with pytest.raises(ValueError, match="count the CMB twice"):
             _combine_models(
                 [a, b],
                 representation="healpix_map",

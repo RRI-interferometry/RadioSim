@@ -398,6 +398,7 @@ class TestNoChannelIsUsedAsAReference:
         )
         combined = prepare_sky_model(
             [flat, sloped],
+            mixed_model_policy="allow",  # two catalogues sharing sky; this test is about the merge, not the gate
             frequency=100e6,
             frequencies=np.array([100e6, 200e6]),
             precision=PRECISION,
@@ -409,7 +410,10 @@ class TestNoChannelIsUsedAsAReference:
         )
 
         both_flat = prepare_sky_model(
-            [flat, flat], frequency=100e6, precision=PRECISION
+            [flat, flat],
+            frequency=100e6,
+            precision=PRECISION,
+            mixed_model_policy="allow",
         )
         assert np.array_equal(both_flat.point.ref_freq, np.zeros(4))
         assert both_flat.reference_frequency is None
@@ -491,6 +495,8 @@ class TestNoChannelIsUsedAsAReference:
                     "channel_widths_hz": [1e6] * len(channels),
                 },
             )
+            # Two synthetic catalogues share sky; the gate is not under test.
+            data["sky_model"]["mixed_model_policy"] = "allow"
             result = Simulator.from_mapping(data, base_dir=tmp_path).run(progress=False)
             return np.asarray(result.visibilities)
 

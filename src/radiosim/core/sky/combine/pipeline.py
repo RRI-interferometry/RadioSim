@@ -18,7 +18,9 @@ from ..operations.operations import (
     materialize_point_sources_model,
 )
 from ..support.precision import resolve_combine_precision
+from .disjointness import resolve_brightness_conversion
 from .engine import (
+    _combine_as_healpix_merge,
     _combine_models,
     resolve_target_representation,
 )
@@ -179,6 +181,16 @@ def prepare_sky_model(
     if target == SkyFormat.HEALPIX:
         if sky.healpix is not None:
             _validate_requested_healpix_grid([sky], nside, requested_freqs)
+            if sky.point is not None and not sky.point.is_empty:
+                # A single hybrid input: bin its point sources into its own
+                # map, by the rule combining several inputs into a map uses.
+                sky = _combine_as_healpix_merge(
+                    [sky],
+                    resolve_brightness_conversion([sky], brightness_conversion),
+                    precision,
+                    memmap_path=memmap_path,
+                    backend=backend,
+                ).replace(model_name=sky.model_name)
             return sky
         return materialize_healpix_model(
             sky,

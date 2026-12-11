@@ -258,7 +258,11 @@ class TestCombineModels:
     def test_point_models_combine_as_point_sources(self, precision):
         sky_a = make_point_model(12, precision=precision, seed=10)
         sky_b = make_point_model(18, precision=precision, seed=20)
-        result = _combine_models([sky_a, sky_b], precision=precision)
+        result = _combine_models(
+            [sky_a, sky_b],
+            precision=precision,
+            mixed_model_policy="allow",  # two catalogues sharing sky; this test is about the merge, not the gate
+        )
         assert result.formats == {SkyFormat.POINT_SOURCES}
         assert result.n_point_sources == 30
 
@@ -272,6 +276,7 @@ class TestCombineModels:
             nside=8,
             frequencies=freqs,
             precision=precision,
+            mixed_model_policy="allow",  # two catalogues sharing sky; this test is about the merge, not the gate
         )
         assert result.healpix is not None
         np.testing.assert_array_equal(result.healpix.frequencies, freqs)
@@ -446,7 +451,11 @@ class TestCombineModels:
             precision=precision,
             provenance=prov,
         )
-        combined = _combine_models([sky_a, sky_b], precision=precision)
+        combined = _combine_models(
+            [sky_a, sky_b],
+            precision=precision,
+            mixed_model_policy="allow",  # two catalogues sharing sky; this test is about the merge, not the gate
+        )
         np.testing.assert_array_equal(
             combined.point.ref_freq, np.array([200e6, 1400e6])
         )
@@ -475,7 +484,11 @@ class TestCombineModels:
         )
 
         with pytest.raises(ValueError, match="brightness_conversion"):
-            _combine_models([sky_a, sky_b], precision=precision)
+            _combine_models(
+                [sky_a, sky_b],
+                precision=precision,
+                mixed_model_policy="allow",  # two catalogues sharing sky; this test is about the merge, not the gate
+            )
 
         combined = _combine_models(
             [sky_a, sky_b],
