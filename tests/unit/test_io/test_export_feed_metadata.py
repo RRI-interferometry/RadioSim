@@ -907,6 +907,8 @@ def test_simulate_refuses_the_missing_order_before_the_run(tmp_path: Path) -> No
         "1073",
         "--start-time",
         START_ISO,
+        "--exposure-rule",
+        "full_cadence",
         "--format",
         "ms",
         "--output",

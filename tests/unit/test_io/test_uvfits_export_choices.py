@@ -139,6 +139,8 @@ def _simulate(layout: Path, target: Path, *options: str) -> Any:
             "1073",
             "--start-time",
             "2025-01-01T00:00:00",
+            "--exposure-rule",
+            "full_cadence",
             "--format",
             "uvfits",
             "--output",

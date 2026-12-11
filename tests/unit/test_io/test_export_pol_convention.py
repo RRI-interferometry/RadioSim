@@ -532,6 +532,8 @@ def test_simulate_refuses_the_missing_choice_before_the_run(tmp_path: Path) -> N
         "1073",
         "--start-time",
         START_ISO,
+        "--exposure-rule",
+        "full_cadence",
         "--format",
         "ms",
         "--output",

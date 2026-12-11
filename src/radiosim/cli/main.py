@@ -335,9 +335,11 @@ def cli(
     "--exposure-rule",
     required=True,
     type=click.Choice(["full_cadence", "clip_last"]),
+    metavar="RULE",
     help=(
-        "How the last sample is sized when the duration is not a whole number "
-        "of cadences (required): full_cadence keeps every sample one cadence "
+        "Exposure rule (required): how the last sample is sized when the "
+        "duration is not a whole number of cadences. full_cadence keeps every "
+        "sample one cadence "
         "wide, so the last runs past the end of the observation; clip_last "
         "ends the last sample at the end of the observation"
     ),

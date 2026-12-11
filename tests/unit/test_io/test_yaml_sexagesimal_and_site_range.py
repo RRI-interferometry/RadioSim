@@ -363,6 +363,8 @@ def _cli_args(antenna_path: Path, lon: str, lat: str, output: Path) -> list[str]
         "1073",
         "--start-time",
         "2025-01-01T00:00:00",
+        "--exposure-rule",
+        "full_cadence",
         "--sky-model",
         "test",
         "--backend",

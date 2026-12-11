@@ -3538,12 +3538,20 @@
       },
       "ObsTimeConfig": {
         "additionalProperties": false,
-        "description": "Required observation start, duration, and cadence.\n\nThis untagged UTC interval remains the only ``rime`` time input.  The\nmodel and every serialized ``rime`` snapshot stay\nbyte-identical when the full-sidereal variant is absent.",
+        "description": "Required observation start, duration, cadence, and exposure rule.\n\nThis untagged UTC interval remains the only ``rime`` time input.\n``start_time`` is the centre of the first sample, an ISO-8601 UTC calendar\ntimestamp read exactly; the observation interval is\n``[start_time - time_step_seconds/2, start_time - time_step_seconds/2 +\nduration_seconds)``.  ``exposure_rule`` decides the last sample when the\nduration is not a whole number of cadences (see\n:data:`radiosim.core.time_grid.ExposureRule`).",
         "properties": {
           "duration_seconds": {
             "exclusiveMinimum": 0.0,
             "title": "Duration Seconds",
             "type": "number"
+          },
+          "exposure_rule": {
+            "enum": [
+              "full_cadence",
+              "clip_last"
+            ],
+            "title": "Exposure Rule",
+            "type": "string"
           },
           "start_time": {
             "title": "Start Time",
@@ -3558,7 +3566,8 @@
         "required": [
           "start_time",
           "duration_seconds",
-          "time_step_seconds"
+          "time_step_seconds",
+          "exposure_rule"
         ],
         "title": "ObsTimeConfig",
         "type": "object"

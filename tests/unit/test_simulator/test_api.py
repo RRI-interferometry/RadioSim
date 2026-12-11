@@ -124,6 +124,7 @@ def test_public_constructor_signatures_are_disjoint_and_explicit():
             "start_time",
             "duration_seconds",
             "time_step_seconds",
+            "exposure_rule",
             "sky_model",
             "beams",
             "visibility",

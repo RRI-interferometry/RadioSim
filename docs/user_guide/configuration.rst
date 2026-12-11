@@ -244,15 +244,53 @@ The full-sidereal time variant
 ------------------------------
 
 ``obs_time`` has two shapes. The untagged UTC interval is the only ``rime``
-input and is unchanged:
+input:
 
 .. code-block:: yaml
 
    obs_time:
      start_time: "2025-01-01T00:00:00"
-     duration_seconds: 60.0
+     duration_seconds: 65.0
      time_step_seconds: 10.0
-     exposure_rule: full_cadence
+     exposure_rule: clip_last
+
+``start_time`` is an ISO-8601 UTC calendar timestamp, ``YYYY-MM-DD``
+optionally followed by ``Thh:mm``, ``:ss`` and any number of fractional
+digits, with an optional ``Z`` or ``+hh:mm`` / ``-hh:mm`` offset (converted to
+UTC). It is read exactly, digit for digit, and the result records it with every
+fractional digit (at least three). Other spellings astropy accepts, such as
+``2025:001:00:00:00`` or ``J2025.0``, are refused. ``start_time`` is the centre
+of the first sample, so the observation interval is
+``[start_time - time_step_seconds/2, start_time - time_step_seconds/2 +
+duration_seconds)`` and holds ``ceil(duration_seconds / time_step_seconds)``
+samples (a quotient within 32 ulp of an integer counts as that integer).
+Sample ``k`` is centred ``k * time_step_seconds`` after ``start_time``.
+
+``exposure_rule`` is required and decides the last sample when the duration is
+not a whole number of cadences:
+
+``full_cadence``
+   Every sample is ``time_step_seconds`` wide. The example above gets seven
+   10 s samples, 70 s of exposure, the last running 5 s past the interval.
+``clip_last``
+   The last sample ends at the end of the interval. In the example it is 5 s
+   wide and centred on the middle of those 5 s, 57.5 s after ``start_time``;
+   65 s of exposure in all.
+
+The two give the same grid when the duration is a whole number of cadences. The
+last sample's width is the ``integration_time`` every consumer uses: the Q
+time-smearing term, the noise stage's ``tau``, and the integration time each
+export writes. ``weights`` stay a sample count (1 per sample) under both rules;
+a noisy UVFITS or Measurement Set export with ``weights_export:
+inverse_variance`` follows the shorter ``tau``.
+
+Each sample centre is the exact instant (the decimal start plus an exact
+multiple of the binary cadence, through any leap second, on a TAI timeline)
+rounded once to the nearest two-part Julian date, an integer ``jd1`` and a
+``jd2`` in ``(-0.5, 0.5]``: at most 2.4e-12 s from the exact instant. The HDF5
+result keeps that pair and the exact ``start_time`` spelling. UVFITS and
+Measurement Set exports pass through pyuvdata, whose ``time_array`` is a
+one-part float64 Julian date, so their times are good to about 2e-5 s.
 
 Every sample centre must lie inside the pinned offline IERS Earth-orientation
 table; one outside it is rejected during resolution with issue code

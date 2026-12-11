@@ -31,6 +31,8 @@ def _simulate_args(antenna_path, *extra: str) -> list[str]:
         "1073",
         "--start-time",
         "2025-01-01T00:00:00",
+        "--exposure-rule",
+        "full_cadence",
         "--output",
         str(antenna_path.parent / "direct-result"),
         *extra,
@@ -267,6 +269,7 @@ def test_simulate_help_documents_required_observation_inputs():
         "--height",
         "--start-time",
         "--channel-widths-mhz",
+        "--exposure-rule",
     ):
         line = next(line for line in result.output.splitlines() if option in line)
         assert "required" in line.lower()
