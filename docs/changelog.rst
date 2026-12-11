@@ -9,6 +9,36 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **General receptor feed pairs.** ``receptors.default`` and each override may
+  give ``feeds`` in place of ``basis`` and ``feed_rotation_deg``: the product
+  ``labels`` (``linear`` or ``circular``), a required ``handedness`` reading
+  (``ieee`` and ``iau`` are the same reading, ``optics`` the opposite), and two
+  feed ellipses (``orientation_deg``, ``ellipticity_deg`` in ``[-45, 45]``),
+  so a feed pair may be elliptical, non-orthogonal or both. ``C`` is the pair's
+  own response rows and ``H = I2``: the products are reported natively under
+  the pair's labels, and another ``output_basis`` is refused
+  (``UnsupportedBasisTransformError``). A pair whose feeds match the same
+  polarization (``|det C| < 1e-9``) is refused (``DegenerateFeedPairError``).
+  Measured on a two-antenna, one-baseline run with a polarized source at the
+  zenith and a unit beam (Stokes ``2, 0.3, -0.25, 0.15``): both direct-sum
+  solvers agree with a hand-written ``V = C_p B C_q^H`` to at most ``2e-15``
+  absolute; Dask is bit-identical to NumPy and JAX-CPU within ``rtol=1e-12``.
+  Ellipticity ``0`` and ``+-45`` reproduce the ideal linear and circular ``C``
+  to at most ``4e-16`` per element. Four ideal-pair documents (default linear,
+  circular rotated 23 degrees under ``az_za``, a mixed array reported in
+  circular, a squinted linear beam), each with a polarized six-source sky, keep
+  the cube bytes, ``scientific_sha256``, ``provenance_sha256`` and
+  ``receptor_sha256`` of the parent commit.
+- **The squinted beam composes with** ``C^-1``. For a general pair the
+  squinted ``E`` is ``C^-1 D_b C``; ``C^dagger`` stood in for the inverse,
+  which is exact only for a unitary ``C`` (for linear feeds at 80 and 0
+  degrees and ``D_b = diag(0.9, 0.7)``, ``max|C E - D_b C|`` was ``0.15``). Ideal pairs keep ``C^dagger``.
+- ``UnsupportedFeedGeometryError`` **now has raisers.** A general pair is
+  refused by a full-efield beam (whose efield already is the feed response),
+  the ``mmode`` solver (whose governed receptor cells rebuild an ideal ``C``),
+  and the UVData, UVFITS and Measurement Set exports (whose feed metadata can
+  record only an ideal feed). ``ReceptorConfigJones.is_unitary()`` is now
+  computed from the matrices instead of returning ``True``.
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

@@ -1564,8 +1564,8 @@ The whole section is optional. Omitting it is exactly equivalent to::
      output_basis: auto
 
 ``default.basis`` is exactly ``linear`` (feeds ``x``, ``y``) or ``circular``
-(feeds ``r``, ``l``, IAU sense). Every antenna carries exactly two ideal
-orthogonal feeds. ``default.feed_rotation_deg`` is a finite static offset from
+(feeds ``r``, ``l``, IAU sense). Every antenna carries exactly two feeds:
+an ideal orthogonal pair, or a general pair given by ``feeds`` (below). ``default.feed_rotation_deg`` is a finite static offset from
 the nominal orientation of the selected basis, in degrees.
 ``output_basis`` is ``auto``, ``linear``, or ``circular``, and selects the one
 basis every reported visibility is expressed in.
@@ -1626,8 +1626,49 @@ Circular-native receptors reported in a linear basis:
 ``instrument.diameter_overrides`` and ``beams.assignments``, so
 ``{kind: number, number: N}`` and ``{kind: name, name: NAME}`` are both
 accepted. Each entry must set at least one of ``basis``,
-``feed_rotation_deg`` or ``parked_feed_angle_deg``, and no two entries may
-resolve to the same canonical antenna.
+``feed_rotation_deg``, ``parked_feed_angle_deg`` or ``feeds``, and no two
+entries may resolve to the same canonical antenna.
+
+.. _receptor-feed-pairs:
+
+**General feed pairs.** In place of ``basis`` and ``feed_rotation_deg``, the
+default block or an override may give ``feeds``: two feeds that are elliptical,
+not orthogonal, or both. Every field is required.
+
+.. code-block:: yaml
+
+   receptors:
+     default:
+       feeds:
+         labels: linear        # products reported as XX, XY, YX, YY
+         handedness: iau       # ieee | iau | optics
+         first:  {orientation_deg: 88.0, ellipticity_deg: 2.5}   # the x feed
+         second: {orientation_deg: -1.0, ellipticity_deg: -1.5}  # the y feed
+     frame: az_za
+
+``orientation_deg`` is the position angle of the feed's polarization ellipse,
+North through East, in the same frame and sense as ``feed_rotation_deg``.
+``ellipticity_deg`` is in ``[-45, 45]``: ``tan|eps|`` is the axis ratio, ``0``
+a linear feed and ``+-45`` a circular one. Its sign is the handedness, read
+under ``handedness``: ``ieee`` and ``iau`` are the same reading (positive is
+right-handed, the feed whose auto-correlation is ``(I + V)/2`` with IAU Stokes
+``V``); ``optics`` is the opposite (Born and Wolf). The feed's response row in
+``(North, East)`` is
+``cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)`` with ``s = +1``
+(``ieee``, ``iau``) or ``-1`` (``optics``), so ``eps = 0`` at ``t = 90 + chi``
+and ``t = chi`` reproduces the ideal linear pair rotated by ``chi``, and
+``eps = +45`` and ``-45`` at ``t = chi`` the ideal circular pair.
+
+A general pair is reported **natively**: its four products carry the labels
+``labels`` names, and ``output_basis`` must resolve to that basis (another
+basis is refused with ``UnsupportedBasisTransformError``, because no unitary
+transform is defined for a pair without an ideal native basis). Two feeds
+matched to the same polarization (``|det C|`` below ``1e-9``) are refused with
+``DegenerateFeedPairError``. An override that turns a general-pair antenna back
+into an ideal one must give both ``basis`` and ``feed_rotation_deg``. A general
+pair is refused, with ``UnsupportedFeedGeometryError``, by full-efield beams,
+the ``mmode`` solver and the UVData, UVFITS and Measurement Set exports; see
+:doc:`jones_matrices`.
 
 .. _receptor-frame-config:
 

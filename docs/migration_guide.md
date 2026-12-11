@@ -3,6 +3,18 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## General receptor feed pairs
+
+`receptors.default` and `receptors.overrides[]` accept a `feeds` block (labels,
+a required `handedness`, two feed ellipses) as an alternative to `basis` and
+`feed_rotation_deg`; see `docs/user_guide/configuration.rst`. Documents without
+it keep all fingerprints. Changes for code: `ResolvedReceptor` has a new
+`feed_pair` field (`None` for an ideal pair) and `ReceptorOverrideApplication`
+a new `feeds_applied` field; `UnsupportedFeedGeometryError` is now raised (full-efield
+beams, `mmode`, pyuvdata exports with a general pair) and has a new sibling
+`DegenerateFeedPairError`; `ReceptorConfigJones.is_unitary()` can return
+`False`. An empty override's error message now also names `feeds`.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see

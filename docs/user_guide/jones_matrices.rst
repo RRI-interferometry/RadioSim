@@ -158,7 +158,7 @@ maps the same sky columns to unitary circular rows ordered :math:`(R, L)`.
 :math:`H=M_\mathrm{output}M_\mathrm{native}^H`.  This gives :math:`I_2` when
 native and output bases match, :math:`SP` for linear native into
 ``circular_rl``, and :math:`PS^H` for circular native into ``linear_xy``. Both
-terms are unitary and always present. For the default unrotated linear array,
+terms are always present, and unitary for an ideal pair. For the default unrotated linear array,
 :math:`C=P` and :math:`H=I_2`.
 
 For two antennas sharing one basis with zero rotation, the resulting
@@ -220,9 +220,40 @@ native output-basis antenna. To inspect receptor-frame quantities directly, set
 ``receptors.output_basis`` to the antennas' own basis, which makes ``H`` the
 identity.
 
-Elliptical and non-orthogonal feed pairs are still rejected rather than
-approximated: those would break the *receptor* model itself, not merely the
-reporting basis.
+General feed pairs
+~~~~~~~~~~~~~~~~~~
+
+An antenna with a general pair (``receptors.*.feeds``, see
+:ref:`receptor-feed-pairs`) has one response row per feed,
+
+.. math::
+
+   r(t, \epsilon) = \cos\epsilon\,(\cos t, \sin t)
+   + i s \sin\epsilon\,(-\sin t, \cos t), \qquad
+   C_p = \begin{bmatrix} r_1 \\ r_2 \end{bmatrix},
+
+which is not unitary when the feeds are elliptical and not orthogonal, and not
+even a scaled unitary when they are not orthogonal. The chain carries it
+unchanged: :math:`V_{pq} = \ldots C_p E_p P_p \ldots B \ldots (C_q E_q P_q)^H`.
+Three places used to rely on :math:`C^H = C^{-1}`:
+
+* ``H``: :math:`H C = M_\mathrm{out} R(\chi)` needs an ideal native basis. A
+  general pair has none, so ``H = I_2`` and the products are reported natively
+  under the pair's labels; another output basis is refused.
+* The squinted beam: the native feeds see their own displaced beams,
+  :math:`C E = D_b C`, so :math:`E = C^{-1} D_b C` -- a change of coordinates,
+  which equals :math:`C^H D_b C` only for unitary ``C``. An ideal pair keeps the
+  :math:`C^H` form and its bits.
+* The full-efield beam: :math:`C E = J_\mathrm{native} R(\psi)` makes ``C``
+  cancel, so a feed ellipse would never be read. The file's native-feed efield
+  already is the feeds' polarization response; a general pair is refused there.
+
+The ``mmode`` solver (its governed receptor cells rebuild an ideal ``C``) and
+the pyuvdata exports (feed metadata records only an ideal feed at an angle)
+refuse a general pair too. The noise stage reads each receptor's power from the
+run's own auto-correlations, which carry ``C``, so the per-correlation variance
+keeps its form; the inter-product covariance it already omits is, for a
+non-orthogonal pair, nonzero even for an unpolarized sky.
 
 Parallactic-angle boundary
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
