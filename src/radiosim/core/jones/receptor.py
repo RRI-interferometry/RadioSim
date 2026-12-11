@@ -1,7 +1,7 @@
 """Receptor configuration (``C``) and basis transform (``H``) Jones terms.
 
-Both terms are direction-, time-, and frequency-independent unitary factors in
-the sky-linear basis.  Row index is
+Both terms are direction-, time-, and frequency-independent factors in the
+sky-linear basis; for an ideal pair both are unitary.  Row index is
 the receptor feed, column index the sky component (``jones[feed, sky_basis]``).
 
 Building blocks
@@ -41,6 +41,15 @@ The basis transform is defined by::
     T(circular -> circular_rl) = I2
     T(linear   -> circular_rl) = S P
     T(circular -> linear_xy)   = P S^H
+
+General feed pairs
+------------------
+An antenna with a general pair (``ResolvedReceptor.feed_pair``) has
+``C_p = [r_first; r_second]``, one response row per feed (see
+:class:`~radiosim.core.receptor.ResolvedFeedPair`), which is neither unitary
+nor, for a non-orthogonal pair, a scaled unitary.  Its products are reported
+natively under the labels the pair declares, so ``H_p = I2``; resolution
+refuses an output basis other than those labels.
 
 ``H_p @ C_p`` collapses to ``S R(chi)`` for a circular output basis regardless
 of the native basis.  The two terms are nonetheless kept separate because they
@@ -155,6 +164,36 @@ def receptor_matrix(basis: str, chi_rad: float) -> npt.NDArray[np.complex128]:
             "only 'linear' and 'circular' are supported."
         ) from None
     return np.asarray(leading @ basis_rotation_matrix(chi_rad), dtype=np.complex128)
+
+
+def resolved_receptor_matrix(receptor: ResolvedReceptor) -> npt.NDArray[np.complex128]:
+    """Return one resolved antenna's ``C`` at ``complex128``.
+
+    The ideal pair's ``M(basis) R(chi)`` exactly as before, or a general
+    pair's own response rows.
+    """
+    if receptor.feed_pair is not None:
+        return np.asarray(receptor.feed_pair.matrix(np.complex128), dtype=np.complex128)
+    return receptor_matrix(receptor.basis, receptor.feed_rotation_rad)
+
+
+def resolved_basis_transform_matrix(
+    receptor: ResolvedReceptor, output_basis: str
+) -> npt.NDArray[np.complex128]:
+    """Return one resolved antenna's ``H`` at ``complex128``.
+
+    ``I2`` for a general pair reported under its own labels; refused for any
+    other output basis, which no unitary transform defines.
+    """
+    if receptor.feed_pair is not None:
+        if _NATIVE_OUTPUT_BASIS[receptor.basis] != output_basis:
+            raise UnsupportedBasisTransformError(
+                f"a general feed pair labelled {receptor.basis!r} is reported "
+                f"natively; no transform into output basis {output_basis!r} is "
+                "defined for it."
+            )
+        return np.array(_IDENTITY_2, dtype=np.complex128, copy=True)
+    return basis_transform_matrix(receptor.basis, output_basis)
 
 
 def basis_transform_matrix(
@@ -309,8 +348,20 @@ class _ReceptorTermBase(JonesTerm):
         return False
 
     def is_unitary(self) -> bool:
-        """Always ``True``: every accepted matrix is a product of unitaries."""
-        return True
+        """Whether every antenna's matrix is unitary.
+
+        ``True`` without arithmetic when no antenna has a general pair (every
+        ideal matrix is a product of unitaries); otherwise each general
+        antenna's ``M M^H`` is compared with ``I2`` to ``1e-12`` absolute.
+        """
+        if all(receptor.feed_pair is None for receptor in self._resolved):
+            return True
+        return all(
+            bool(
+                np.allclose(matrix @ matrix.conj().T, _IDENTITY_2, rtol=0.0, atol=1e-12)
+            )
+            for matrix in self._matrices
+        )
 
     def _antenna_id(self, antenna_idx: int) -> AntennaId:
         if type(antenna_idx) is not int:
@@ -363,7 +414,7 @@ class ReceptorConfigJones(_ReceptorTermBase):
     """Receptor term ``C``.
 
     ``C_p = M(basis_p) @ R(chi_p)``, with ``M(linear) = P`` and
-    ``M(circular) = S``.
+    ``M(circular) = S``, or a general pair's own response rows.
 
     Parameters
     ----------
@@ -388,7 +439,7 @@ class ReceptorConfigJones(_ReceptorTermBase):
         return "C"
 
     def _matrix_for(self, receptor: ResolvedReceptor) -> npt.NDArray[np.complex128]:
-        return receptor_matrix(receptor.basis, receptor.feed_rotation_rad)
+        return resolved_receptor_matrix(receptor)
 
     def is_diagonal(self) -> bool:
         """Whether every resolved ``C`` matrix is exactly diagonal."""
@@ -437,7 +488,7 @@ class BasisTransformJones(_ReceptorTermBase):
         return "H"
 
     def _matrix_for(self, receptor: ResolvedReceptor) -> npt.NDArray[np.complex128]:
-        return basis_transform_matrix(receptor.basis, self._receptors.output_basis)
+        return resolved_basis_transform_matrix(receptor, self._receptors.output_basis)
 
     def is_diagonal(self) -> bool:
         """``True`` only when every antenna's native basis is the output basis.
@@ -463,4 +514,6 @@ __all__ = [
     "basis_rotation_matrix",
     "basis_transform_matrix",
     "receptor_matrix",
+    "resolved_basis_transform_matrix",
+    "resolved_receptor_matrix",
 ]

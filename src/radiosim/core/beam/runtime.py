@@ -56,7 +56,11 @@ from radiosim.core.beam.models import (
 )
 from radiosim.core.instrument import AntennaId
 from radiosim.core.precision import PrecisionConfig
-from radiosim.core.receptor import ResolvedReceptorSet
+from radiosim.core.receptor import (
+    ResolvedFeedPair,
+    ResolvedReceptorSet,
+    UnsupportedFeedGeometryError,
+)
 
 if TYPE_CHECKING:
     from radiosim.backends.base import ArrayBackend
@@ -178,6 +182,7 @@ class _SquintPlan:
     receptor_basis: str
     feed_rotation_rad: float
     feed_array: tuple[str, str]
+    feed_pair: ResolvedFeedPair | None = None
 
 
 def _squint_arcsine_argument(
@@ -1396,13 +1401,29 @@ def _evaluate_squinted_response(
     diagonal = np.zeros((samples[0].size, 2, 2), dtype=result_dtype, order="C")
     diagonal[:, 0, 0] = samples[0]
     diagonal[:, 1, 1] = samples[1]
-    receptor = _native_receptor_matrix(
-        squint_plan.receptor_basis,
-        squint_plan.feed_rotation_rad,
-        result_dtype,
-    )
+    if squint_plan.feed_pair is None:
+        receptor = _native_receptor_matrix(
+            squint_plan.receptor_basis,
+            squint_plan.feed_rotation_rad,
+            result_dtype,
+        )
+        # Unitary: ``C^-1 = C^dagger`` exactly, and the ideal pair keeps the
+        # bits it always had.
+        inverse = receptor.conj().T
+    else:
+        # A general pair: ``C E = D_b C`` needs ``E = C^-1 D_b C``, a change
+        # of coordinates.  The explicit 2x2 inverse keeps any complex width.
+        receptor = squint_plan.feed_pair.matrix(result_dtype)
+        determinant = receptor[0, 0] * receptor[1, 1] - receptor[0, 1] * receptor[1, 0]
+        inverse = (
+            np.array(
+                [[receptor[1, 1], -receptor[0, 1]], [-receptor[1, 0], receptor[0, 0]]],
+                dtype=result_dtype,
+            )
+            / determinant
+        )
     composed = np.array(
-        receptor.conj().T @ diagonal @ receptor,
+        inverse @ diagonal @ receptor,
         dtype=result_dtype,
         copy=True,
         order="C",
@@ -1859,6 +1880,7 @@ def _squint_plans(
             receptor_basis=receptor.basis,
             feed_rotation_rad=receptor.feed_rotation_rad,
             feed_array=receptor.feed_array,
+            feed_pair=receptor.feed_pair,
         )
     return plans
 
@@ -1920,6 +1942,16 @@ def _efield_receptor_expectations(
                 "receptor and beam resolution disagree."
             )
         canonical = AntennaId(antenna_id.number, antenna_id.name)
+        if receptor.feed_pair is not None:
+            raise UnsupportedFeedGeometryError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} has a "
+                "general feed pair (receptors.*.feeds) and a full-efield beam. "
+                "The beam's native-feed efield already is the feeds' "
+                "polarization response, so the feed ellipses would be either "
+                "unread or counted twice; use the ideal basis/feed_rotation_deg "
+                "form with this beam, or a scalar or squinted beam with the pair."
+            )
         if _is_short_dipole_definition(assignment.definition) and (
             receptor.basis != "linear"
         ):
