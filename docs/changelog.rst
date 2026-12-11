@@ -9,6 +9,26 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Offset-reflector cross-polarization (D18, L3).** A ``circular_aperture``
+  beam takes an optional ``offset_reflector`` block (convention
+  ``adatia_rudge_squint_equivalent_v1``; ``system``, ``focal_length_m``,
+  ``feed_tilt_deg``, ``aperture_centre_offset_m`` and
+  ``offset_direction_position_angle_deg`` all required). The two circular
+  hands are the authored pattern displaced by
+  ``sin(delta) = lambda sin(theta_0) / (4 pi F)`` perpendicular to the plane
+  of symmetry, composed as ``E = C_c^H diag(P_R, P_L) C_c``: a cross-polar
+  lobe pair for linear receptors, a squint for circular ones. ``E`` commutes
+  with rotations, so the block works on every mount and receptor frame. A zero
+  tilt is rejected as the identity; a geometry whose aperture polarization
+  rotation departs from linear by more than 0.1 of its largest value, an
+  antenna that also carries ``beams.squint``, and ``mmode`` runs are refused.
+  Measured against a physical-optics integration of the exact
+  geometric-optics aperture field for 19 geometries (F/D 0.25 to 1.0,
+  clearance 0 to 0.3 D, feed aimed at the rim bisector, 12 dB Gaussian feed
+  taper, D/lambda 20 and 100): on the 10 the bound accepts, the closed form's
+  circular squint angle was within 1.71 % and its peak linear cross-polar
+  level within 0.12 dB of the integration. Documents without the block are
+  unchanged.
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

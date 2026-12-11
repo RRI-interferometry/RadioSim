@@ -488,7 +488,9 @@ are applied around the evaluator rather than inside it. They do enter the
 per-antenna ``assignment_fingerprint`` and therefore the beam state fingerprint
 and ``scientific_sha256``.
 
-Beam squint is modeled (see `Beam squint`_ below), as is full
+Beam squint is modeled (see `Beam squint`_ below), as is the
+cross-polarization of an offset paraboloid (see
+`Offset-reflector cross-polarization`_ below) and full
 cross-polarization for the full-efield BeamFITS subset (see
 `Full-efield BeamFITS`_ below); the deterministic Ruze error-beam
 decomposition remains unmodeled.
@@ -944,6 +946,102 @@ prove it does not, so every ``shared_fits``, ``per_antenna_fits``, and
 ``mixed`` document that also carries a squint block is rejected. An antenna
 without squint keeps today's byte-identical response, call surface, and
 result.
+
+Offset-reflector cross-polarization
+-----------------------------------
+
+``beams.model.offset_reflector`` adds, to a ``circular_aperture`` beam, the
+cross-polarization an offset paraboloid generates when its balanced feed is
+tilted from the parent axis (T. S. Chu and R. H. Turrin, IEEE Trans.
+Antennas Propag. 21, 339, 1973; A. W. Rudge and N. A. Adatia, Proc. IEEE 66,
+1592, 1978). This is level L3 of owner decision D18.
+
+.. code-block:: yaml
+
+   beams:
+     mode: analytic
+     model:
+       kind: circular_aperture
+       taper: {kind: gaussian, edge_taper_db: 12.0}
+       offset_reflector:
+         convention: adatia_rudge_squint_equivalent_v1
+         system: single_offset
+         focal_length_m: 14.0
+         feed_tilt_deg: 31.67
+         aperture_centre_offset_m: 8.4
+         offset_direction_position_angle_deg: 30.0
+
+Every field is required.
+
+- ``system``: ``single_offset`` (``focal_length_m`` and ``feed_tilt_deg``
+  describe the parent paraboloid) or ``dual_offset_equivalent_paraboloid``
+  (they describe the equivalent paraboloid of an offset dual-reflector system,
+  W. V. T. Rusch et al., IEEE Trans. Antennas Propag. 38, 1141, 1990). Both
+  use the same formula. A Mizuguchi-compensated pair has zero equivalent tilt,
+  so its block would be the identity and is rejected.
+- ``feed_tilt_deg``: the angle between the feed axis and the parent axis,
+  positive toward the aperture centre, nonzero and inside (-90, 90). A feed
+  aimed at the rim bisector has
+  ``theta_0 = (theta_U + theta_L)/2`` with
+  ``tan(theta_{U,L}/2) = (h_c +/- D/2)/(2F)``.
+- ``aperture_centre_offset_m``: ``h_c``, the distance of the projected
+  aperture centre from the parent axis. ``D`` is the antenna diameter.
+- ``offset_direction_position_angle_deg``: the direction from the parent axis
+  toward the aperture centre in the aperture plane, North through East in the
+  dish body frame, looking out along the boresight.
+
+**The model.** A balanced feed's aperture field is its polarization turned by
+an angle ``tau`` that is, to first order, ``kappa y`` with
+``kappa = sin(theta_0)/(2F)`` and ``y`` the aperture coordinate perpendicular
+to the plane of symmetry. A circular feed then sees a linear aperture phase,
+so the two hands are the authored pattern ``P`` displaced in opposite
+directions by
+
+.. math::
+
+   \sin\delta = \frac{\lambda \sin\theta_0}{4\pi F}
+
+(N. A. Adatia and A. W. Rudge, Electron. Lett. 11, 513, 1975): ``R`` toward
+position angle ``phi_off + 90 deg`` and ``L`` toward ``phi_off - 90 deg``,
+with RadioSim's receive phase ``exp(+i k x.s)`` and rows
+``R = (N + iE)/sqrt 2``, ``L = (N - iE)/sqrt 2``. ``E`` is the squint
+composition with the circular pair, whatever the receptor basis:
+
+.. math::
+
+   E = C_c^\dagger \operatorname{diag}(P_R, P_L)\, C_c
+     = a\,I_2 + b \begin{pmatrix}0 & 1\\ -1 & 0\end{pmatrix},
+   \quad a = \tfrac{P_R + P_L}{2},\ b = \tfrac{i(P_R - P_L)}{2}.
+
+For linear receptors ``b`` is the cross-polar lobe pair: zero in the plane of
+symmetry, opposite in sign across it, in quadrature with the co-polar beam,
+largest near the half-power points. For circular receptors the same ``E`` is
+a beam squint. In both, an unpolarized source off boresight gains Stokes V.
+``E`` commutes with every rotation of the tangent pair, so it is the same in
+every receptor frame and commutes with ``P``; the block therefore needs no
+receptor input and is accepted on every mount, unlike the full-efield subset.
+The plane of symmetry is fixed to the dish, so no Nasmyth term enters.
+
+**Validity.** Geometric optics, a balanced feed (its own cross-polarization
+is ``jones.D``), and ``tau`` linear in ``y``. The load computes the exact
+geometric-optics ``tau`` over the antenna's aperture and refuses a geometry
+whose relative departure ``max|tau - kappa y| / max|kappa y|`` exceeds 0.1
+(``OffsetReflectorError``). Against a physical-optics integration of the
+exact geometric-optics aperture field (19 geometries, F/D 0.25 to 1.0,
+clearance 0 to 0.3 D, 12 dB Gaussian feed taper), the 10 geometries the bound
+accepts kept the squint angle within 1.71 % and the peak cross-polar level
+within 0.12 dB;
+at F/D 1 with a clearance of 0.1 D the peak cross-polar level is -28.25 dB
+(PO) against -28.23 dB (closed form), and at F/D 0.6 with no clearance
+-22.38 dB against -22.31 dB. The co-polar pattern is the authored symmetric
+beam: the offset dish's asymmetric illumination is not modelled, and the
+illumination models do not take the block.
+
+**Exclusions.** An antenna may not carry both the block and ``beams.squint``
+(the same mechanism twice; ``OffsetReflectorError``), and
+``execution.simulator: mmode`` refuses the block
+(``mmode_offset_reflector``). A document without the block keeps its
+handlers, cube and fingerprints.
 
 .. _stage3-full-efield:
 

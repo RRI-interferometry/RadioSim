@@ -31,8 +31,9 @@ Validity.  The closed form keeps only the linear part of ``tau``.  The load
 computes the exact geometric-optics ``tau`` over the projected aperture and
 refuses a geometry whose relative non-linearity
 ``max |tau - kappa y| / max |kappa y|`` exceeds :data:`NONLINEARITY_BOUND`.
-Over the geometries measured in the row-29 hand-over note, that bound kept the
-squint angle within 2.2 % and the peak cross-polar level within 0.16 dB of a
+On the 10 of 19 measured geometries the bound accepts (F/D 0.25 to 1.0,
+clearance 0 to 0.3 D, 12 dB Gaussian feed taper), the closed form's squint
+angle was within 1.71 % and its peak cross-polar level within 0.12 dB of a
 physical-optics integration of the exact geometric-optics aperture field.
 """
 
