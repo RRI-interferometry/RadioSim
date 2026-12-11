@@ -255,6 +255,8 @@ def _healpix_sky(
         ),
         has_polarized_healpix_maps=polarized,
         brightness_conversion="rayleigh-jeans",
+        polarization_brightness_conversion="rayleigh-jeans",
+        coherent_brightness_conversion=False,
         model_name="tier3f-one-pixel",
     )
 
@@ -629,6 +631,8 @@ def test_horizon_and_below_horizon_batches_skip_beam_evaluation(
             healpix=_NonVisibleHealpix(),
             has_polarized_healpix_maps=True,
             brightness_conversion="rayleigh-jeans",
+            polarization_brightness_conversion="rayleigh-jeans",
+            coherent_brightness_conversion=False,
             model_name="tier3f-non-visible",
         ),
         instrument=view,

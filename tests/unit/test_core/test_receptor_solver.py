@@ -152,6 +152,8 @@ def _healpix_sky(stokes: tuple[float, float, float, float], *, polarized: bool):
         healpix=_OnePixelHealpix(stokes),
         has_polarized_healpix_maps=polarized,
         brightness_conversion="rayleigh-jeans",
+        polarization_brightness_conversion="rayleigh-jeans",
+        coherent_brightness_conversion=False,
         model_name="tier5d-one-pixel",
     )
 
