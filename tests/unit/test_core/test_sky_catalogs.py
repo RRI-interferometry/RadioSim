@@ -376,7 +376,6 @@ class TestFootprintAssets:
             "gleam_gal",
             "gleam_x_dr1",
             "gleam_x_dr2",
-            "mals_dr2",
         ],
     )
     def test_vizier_curated_footprint_assets_load(self, name):
@@ -388,8 +387,8 @@ class TestFootprintAssets:
 
     @pytest.mark.parametrize(
         "name",
-        # mals_dr1: its two spectral windows carry their own footprints.
-        ["mals_dr1", "3c"],
+        # mals_dr1, mals_dr2: each row selection carries its own footprint.
+        ["mals_dr1", "mals_dr2", "3c"],
     )
     def test_vizier_without_curated_footprint_assets_stay_unset(self, name):
         assert VIZIER_POINT_CATALOGS[name].footprint_asset is None

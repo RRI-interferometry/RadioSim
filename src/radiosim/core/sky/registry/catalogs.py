@@ -1378,6 +1378,29 @@ class VizierCatalogEntry(_CatalogBase):
                     f"{columns} repeat a column or a flux column "
                     f"{list(self.flux_columns)}"
                 )
+        # Selections that cover different sky each name their own footprint,
+        # all of them, with no catalog-level footprint to fall back to.
+        selection_assets = [s.footprint_asset for s in self.row_selections.values()]
+        if any(asset is not None for asset in selection_assets):
+            if any(asset is None for asset in selection_assets):
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): when one row "
+                    "selection names a footprint_asset, every selection must"
+                )
+            if self.footprint_asset is not None:
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): give the footprint "
+                    "on every row selection or on the catalog, not both"
+                )
+        for name, selection in self.row_selections.items():
+            if (selection.footprint_asset is None) != (
+                selection.footprint_hpx_sha256 is None
+            ):
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): row selection "
+                    f"{name!r} gives one of footprint_asset and "
+                    "footprint_hpx_sha256 without the other"
+                )
         return self
 
     def resolve_selection_name(self, row_selection: str | None) -> str | None:
@@ -2930,8 +2953,6 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "with its error"
             ),
         ),
-        footprint_asset="mals_dr2.npz",
-        footprint_hpx_sha256="29574f977d475601da2227dc9a36efc706982445346789af154d75d93eed61f9",
         # The paper's central frequency of the wideband images; each row's
         # ``ref_freq`` is its own ``RefFreq``.
         freq_mhz=1270.0,
@@ -2950,6 +2971,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "al. 2024, Sects. 2.1.4, 2.1.6 and 4.1)."
                 ),
                 rules=(_MALS_DR2_REAL,),
+                footprint_asset="mals_dr2.npz",
+                footprint_hpx_sha256="29574f977d475601da2227dc9a36efc706982445346789af154d75d93eed61f9",
             ),
             "real_within_1.1deg": VizierRowSelection(
                 description=(
@@ -2984,6 +3007,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "(Wagenveld et al. 2024, Sect. 2.1.4), so it can also "
                     "flag a faint real source near a bright one."
                 ),
+                footprint_asset="mals_dr2.npz",
+                footprint_hpx_sha256="29574f977d475601da2227dc9a36efc706982445346789af154d75d93eed61f9",
             ),
         },
         outer_flux_report=OuterFluxReport(

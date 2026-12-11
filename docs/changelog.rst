@@ -34,8 +34,9 @@ Added
   vizier.cfa.harvard.edu on 2026-12-11 (92,965 to 4,396,228 rows per table),
   lies inside its footprint. A VizieR row selection may name its own
   footprint (``VizierRowSelection.footprint_asset``,
-  ``VizierCatalogEntry.resolve_footprint_asset``); ``mals_dr1`` has none at
-  catalogue level. ``scripts/generate_catalog_footprints.py`` rebuilds and
+  ``VizierCatalogEntry.resolve_footprint_asset``); when one selection names a
+  footprint every selection must, and the catalogue names none (both MALS
+  releases), so a load never falls back to a footprint of other sky. ``scripts/generate_catalog_footprints.py`` rebuilds and
   checks them (``--moc-dir`` for the two MOC-derived ones). The
   realistic-foreground recipe's coverage with GLEAM and layers of different
   regions is now that union instead of ``UNKNOWN``.

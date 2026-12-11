@@ -369,22 +369,27 @@ class TestCombination:
 
 
 class TestSelectionFootprint:
-    """A row selection that names its own footprint replaces the catalog's."""
+    """Row selections that cover different sky each name their own footprint."""
 
     @staticmethod
-    def _entry_with_selection_assets(catalog_asset):
+    def _entry(spw2_asset, spw9_asset, catalog_asset, *, validate):
         entry = VIZIER_POINT_CATALOGS["mals_dr1"]
-        selections = {
-            "spw2": entry.row_selections["spw2"].model_copy(
-                update={"footprint_asset": "wenss.npz"}
-            ),
-            "spw9": entry.row_selections["spw9"].model_copy(
-                update={"footprint_asset": None}
-            ),
+        selections = {}
+        for name, asset in (("spw2", spw2_asset), ("spw9", spw9_asset)):
+            selections[name] = entry.row_selections[name].model_copy(
+                update={
+                    "footprint_asset": asset,
+                    "footprint_hpx_sha256": None if asset is None else "0" * 64,
+                }
+            )
+        update = {"row_selections": selections, "footprint_asset": catalog_asset}
+        if not validate:
+            return entry.model_copy(update=update)
+        payload = {**entry.model_dump(), **update}
+        payload["row_selections"] = {
+            name: selection.model_dump() for name, selection in selections.items()
         }
-        return entry.model_copy(
-            update={"row_selections": selections, "footprint_asset": catalog_asset}
-        )
+        return type(entry).model_validate(payload)
 
     def _footprint(self, entry, selection):
         provenance = _build_point_catalog_provenance(
@@ -396,32 +401,53 @@ class TestSelectionFootprint:
         )
         return provenance.coverage_footprint
 
-    def test_selection_asset_is_used(self):
-        entry = self._entry_with_selection_assets(catalog_asset="sumss.npz")
+    def test_each_selection_gets_its_own(self):
+        entry = self._entry("wenss.npz", "sumss.npz", None, validate=True)
         assert entry.resolve_footprint_asset("spw2") == "wenss.npz"
+        assert entry.resolve_footprint_asset("spw9") == "sumss.npz"
         assert self._footprint(entry, "spw2") == load_catalog_footprint_asset(
             "wenss.npz"
         )
-
-    def test_selection_without_asset_uses_the_catalogs(self):
-        entry = self._entry_with_selection_assets(catalog_asset="sumss.npz")
-        assert entry.resolve_footprint_asset("spw9") == "sumss.npz"
         assert self._footprint(entry, "spw9") == load_catalog_footprint_asset(
             "sumss.npz"
         )
 
+    def test_selections_without_their_own_use_the_catalogs(self):
+        entry = self._entry(None, None, "sumss.npz", validate=True)
+        for selection in ("spw2", "spw9"):
+            assert entry.resolve_footprint_asset(selection) == "sumss.npz"
+            assert self._footprint(entry, selection) == load_catalog_footprint_asset(
+                "sumss.npz"
+            )
+
     def test_no_asset_anywhere_gives_no_footprint(self):
-        entry = self._entry_with_selection_assets(catalog_asset=None)
+        entry = self._entry(None, None, None, validate=True)
         assert self._footprint(entry, "spw9") is None
 
+    def test_one_selection_alone_is_refused(self):
+        with pytest.raises(ValueError, match="every selection must"):
+            self._entry("wenss.npz", None, None, validate=True)
+
+    def test_selection_and_catalog_footprints_together_are_refused(self):
+        with pytest.raises(ValueError, match="not both"):
+            self._entry("wenss.npz", "sumss.npz", "nvss.npz", validate=True)
+
+    def test_an_asset_without_its_pixel_hash_is_refused(self):
+        entry = VIZIER_POINT_CATALOGS["mals_dr1"]
+        payload = entry.model_dump()
+        payload["row_selections"]["spw9"]["footprint_hpx_sha256"] = None
+        with pytest.raises(ValueError, match="without the other"):
+            type(entry).model_validate(payload)
+
     def test_selection_is_still_required(self):
-        entry = self._entry_with_selection_assets(catalog_asset=None)
+        entry = self._entry(None, None, None, validate=True)
         with pytest.raises(ValueError, match="row_selection is required"):
             entry.resolve_footprint_asset(None)
 
 
-#: (catalog, row selection, asset). MALS DR1 has no catalog-level footprint:
-#: its two spectral windows image different sky about the same pointings.
+#: (catalog, row selection, asset). Neither MALS release has a catalog-level
+#: footprint: the selections of each cover different sky (DR1's two spectral
+#: windows; DR2's 1.1 deg selection), so every selection names its own.
 MALS_SELECTIONS = (
     ("mals_dr1", "spw2", "mals_dr1_spw2.npz"),
     ("mals_dr1", "spw9", "mals_dr1_spw9.npz"),
@@ -493,12 +519,7 @@ class TestMals:
     def test_selection_resolves_to_its_asset(self, key, selection, asset):
         entry = VIZIER_POINT_CATALOGS[key]
         assert entry.resolve_footprint_asset(selection) == asset
-        own = entry.row_selections[selection]
-        pinned = (
-            own.footprint_hpx_sha256
-            if own.footprint_asset is not None
-            else entry.footprint_hpx_sha256
-        )
+        pinned = entry.row_selections[selection].footprint_hpx_sha256
         payload = _asset_payload(asset)
         digest = hashlib.sha256(
             np.asarray(payload["hpx_inds"], dtype="<i8").tobytes()
@@ -513,8 +534,15 @@ class TestMals:
         )
         assert provenance.coverage_footprint == load_catalog_footprint_asset(asset)
 
-    def test_dr1_has_no_catalog_level_footprint(self):
-        assert VIZIER_POINT_CATALOGS["mals_dr1"].footprint_asset is None
+    @pytest.mark.parametrize("key", ["mals_dr1", "mals_dr2"])
+    def test_no_catalog_level_footprint(self, key):
+        entry = VIZIER_POINT_CATALOGS[key]
+        assert entry.footprint_asset is None
+        assert entry.footprint_hpx_sha256 is None
+        assert all(
+            selection.footprint_asset is not None
+            for selection in entry.row_selections.values()
+        )
 
     @pytest.mark.parametrize("asset", sorted(MALS_GEOMETRY))
     def test_asset_records_its_source(self, asset):
