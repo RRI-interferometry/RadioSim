@@ -2096,6 +2096,40 @@ Changed
 Fixed
 ^^^^^
 
+- **Combining sky models into a HEALPix map, and regridding one.** Five
+  defects, each reproduced on ``f34f5c9``:
+
+  - A hybrid input's point sources are now binned into the combined
+    ``healpix_map`` (nearest pixel, the rule ``materialize_healpix_model``
+    uses). They were dropped: a hybrid of a 0 K map and a 100 Jy source,
+    combined with a 1 K map, added 0 Jy at 150 and 160 MHz.
+  - Two inputs that each declare ``monopole_convention: absolute_with_cmb``
+    are refused, under every ``mixed_model_policy`` and with
+    ``assume_disjoint``, with guidance to keep the CMB in one input. Full-sky
+    maps of 3 K and 4 K combined to a 7 K map labelled
+    ``absolute_with_cmb``, counting the CMB twice. **Breaking:** such a
+    combination now raises ``ValueError``.
+  - ``regrid_healpix_model`` drops the pixel index array of a map whose
+    ``hpx_inds`` lists every pixel in order. It kept the array sized for the
+    old NSIDE, and regridding such a map from NSIDE 8 to 4, RING or NEST,
+    raised a validation error. Partial or reordered maps are still refused.
+  - ``regrid_healpix_model`` regrids Q and U as a spin-2 field: each value is
+    parallel-transported into the basis of the pixel it is averaged into or
+    copied to. V stays a scalar. On a smooth field (E and B, l up to 24)
+    compared with healpy's spin-2 harmonic synthesis, the largest error in
+    polarized intensity within 15 degrees of the poles, as a fraction of its
+    peak, was 8.7e-2 (NSIDE 32 to 16) and 7.7e-2 (64 to 32) with ``ud_grade``
+    on Q and U separately, and is now 4.0e-3 and 1.7e-3, the size of the
+    smoothing error of a scalar map on the same grid. Regridded Q/U values
+    change wherever the basis turns across a pixel.
+  - Declared ``monopole_k`` values are merged as intensities at the first
+    channel of the combined grid and read back in the target label. Planck
+    monopoles were added in kelvin: Planck 50 mK + 30 mK gave 0.08 K, while
+    the Planck temperature of the summed intensity is 0.07976 K at 10 MHz,
+    0.07657 K at 150 MHz and 0.06290 K at 1 GHz (errors 2.4e-4, 3.4e-3 and
+    1.7e-2 K). Inputs whose labels differ from the target now get a merged
+    value instead of none.
+
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to
   the brightest pixel, and on a sky map a few bright pixels set the top of the
