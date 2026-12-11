@@ -524,3 +524,76 @@ def test_hpbw_finder_measures_the_full_width_at_half_its_own_peak(peak: float) -
         airy, frequency, _D, search_range_rad=0.05, n_samples=200_001
     )[0]
     assert abs(got - expected) <= 1e-9
+
+
+# --- backend parity on the solver path ------------------------------------------
+
+
+@pytest.mark.parametrize("backend_name", ["dask", "jax"])
+@pytest.mark.parametrize(
+    "model",
+    [
+        {
+            "kind": "numerical_illumination",
+            "illumination": {
+                "kind": "open_waveguide",
+                "form": "te10_ground_plane_bor1_v1",
+                "pattern": "feed",
+                "b_over_lambda": 0.7,
+                "narrow_wall_over_lambda": 0.35,
+            },
+            "reflector": {
+                "kind": "cassegrain",
+                "magnification": 2.0,
+                "secondary_diameter_m": 1.4,
+            },
+        },
+        {
+            "kind": "analytical_illumination",
+            "illumination": {
+                "kind": "dipole_ground_plane",
+                "form": "short_dipole_bor1_v1",
+                "pattern": "aperture",
+                "height_wavelengths": 0.2,
+            },
+        },
+        {"kind": "circular_aperture", "taper": {"kind": "uniform"}},
+    ],
+)
+def test_point_path_backend_parity(
+    tmp_path: Path, backend_name: str, model: dict[str, Any]
+) -> None:
+    from radiosim.core.visibility import calculate_visibility
+    from tests.characterization.test_tier6_current_behavior import (
+        WORKLOAD_LOCATION,
+        WORKLOAD_TIME_GRID,
+        _solver_components,
+        _workload_point_sources,
+    )
+    from tests.unit.test_jones.test_backend_parity import assert_backend_parity
+
+    frequencies = np.array([1.0e8, 1.01e8])
+    instrument, beam_system, receptors = _solver_components(
+        tmp_path,
+        frequency={
+            "mode": "explicit",
+            "channel_frequencies_hz": list(frequencies),
+            "channel_widths_hz": [1.0e6, 1.0e6],
+        },
+        beams={"mode": "analytic", "model": model},
+    )
+    sources = _workload_point_sources(polarized=True, gaussian=False)
+
+    def build(backend: Any) -> Any:
+        return calculate_visibility(
+            instrument=instrument,
+            beam_system=beam_system,
+            source_arrays=sources,
+            location=WORKLOAD_LOCATION,
+            time_grid=WORKLOAD_TIME_GRID,
+            frequencies=frequencies,
+            backend=backend,
+            receptors=receptors,
+        )
+
+    assert_backend_parity(build, backend_name=backend_name)
