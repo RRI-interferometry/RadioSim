@@ -1454,8 +1454,10 @@ Stated choices, precision and the CMB
 
 Every pygdsm load refuses a frequency outside the model's range
 (``freq_range_hz`` of ``get_diffuse_model_info``: GSM2008 10 MHz to 94 GHz,
-GSM2016 10 MHz to 5 THz, LFSM 10 to 408 MHz, Haslam 10 MHz to 100 GHz). The
-Haslam range is RadioSim's own; pygdsm sets none for it.
+GSM2016 10 MHz to 5 THz, LFSM 10 to 408 MHz, Haslam 10 MHz to 100 GHz), and
+``radiosim validate`` reports a source whose model does not cover every
+observation channel. The Haslam range is RadioSim's own; pygdsm sets none for
+it.
 
 ``haslam_spectral_index`` is required for ``haslam`` and has no default: the
 brightness-temperature index ``beta`` of the one power law
@@ -1466,38 +1468,71 @@ from -2.46 to -2.61 between 50 and 190 MHz (EDGES, by sidereal time) and
 map by a factor 0.81 at 50 MHz.
 
 ``cmb_brightness`` states how the CMB at ``T0 = 2.725 K`` (pygdsm's value)
-enters these Rayleigh-Jeans maps:
+enters these Rayleigh-Jeans maps, with ``x = h nu / (k T0)`` and CODATA 2018
+constants:
 
 * ``rayleigh_jeans``: as its Rayleigh-Jeans brightness ``T0 x / (exp(x) - 1)``,
-  ``x = h nu / (k T0)`` (CODATA 2018), which is 2.7214 K at 150 MHz and
-  1.0650 K at 94 GHz;
-* ``thermodynamic``: as ``T0`` itself, which is what pygdsm adds. It exceeds
-  the Rayleigh-Jeans brightness by 0.24 mK at 10 MHz, 3.6 mK at 150 MHz and
-  1.66 K at 94 GHz.
+  2.7214 K at 150 MHz and 1.0650 K at 94 GHz;
+* ``thermodynamic``: as ``T0`` itself. It exceeds the Rayleigh-Jeans
+  brightness by 0.24 mK at 10 MHz, 3.6 mK at 150 MHz and 1.66 K at 94 GHz;
+* ``linearized``: as ``T0 x**2 exp(x) / (exp(x) - 1)**2``, the brightness of a
+  small CMB temperature change applied to the whole of ``T0``: 2.7250 K at
+  150 MHz, 2.7249 K at 1 GHz, 2.6625 K at 30 GHz and 2.1795 K at 94 GHz.
 
-It is required when ``include_cmb`` adds the CMB, and for ``haslam`` and
-``lfsm`` whether or not it does: pygdsm removes 2.725 K from the 408 MHz
-Haslam map before scaling it and from every LFSM map, and under
-``rayleigh_jeans`` RadioSim puts back ``2.725 K - T_RJ`` (9.8 mK at 408 MHz,
-carried by the Haslam power law). RadioSim adds the CMB itself and never
-uses pygdsm's ``include_cmb``, whose GSM2016 term is a linearised
-``dB/dT * T0``. The provenance notes name the index and the CMB form.
+The three differ by less than 0.01 K up to 408 MHz (0.024 K at 1 GHz). Which
+one pygdsm itself uses depends on the model: GSM2008's ``include_cmb`` adds ``thermodynamic``,
+GSM2016's adds ``linearized`` (pygdsm's ``K_CMB2MJysr(T0, nu)``), and the 2.725 K
+pygdsm removes from the 408 MHz Haslam map and from every LFSM map is
+``thermodynamic``. So ``thermodynamic`` reproduces pygdsm for gsm2008, haslam
+and lfsm, and ``linearized`` for gsm2016.
+
+``cmb_brightness`` is required when ``include_cmb`` adds the CMB, and for
+``haslam`` and ``lfsm`` whether or not it does: under ``rayleigh_jeans`` or
+``linearized`` RadioSim replaces the 2.725 K pygdsm removed by that form's
+brightness (``2.725 K - T_RJ`` is 9.8 mK at 408 MHz, carried by the Haslam
+power law). RadioSim adds the CMB itself and never uses pygdsm's
+``include_cmb``. The provenance notes name the index and the CMB form.
 
 GSM2016 is evaluated by RadioSim from pygdsm's own PCA components, in
 float64, and converted from MJy/sr to K_RJ with CODATA 2018 constants.
 pygdsm's ``generate`` rounds the sum to float32 (5.96e-8 relative, 4.9 K on
 the 10 MHz map) and converts with a truncated ``k`` and ``c`` that bias the
-result by -3.78e-6; RadioSim's maps agree with pygdsm's MJy/sr output,
-converted with CODATA, to within that float32 rounding.
+result by -3.78e-6. The frequency is converted to GHz through astropy units,
+as pygdsm does, and the float64 sum rounded to float32 equals pygdsm's
+``generate`` bit for bit in all 60 cases measured (hi and low resolution,
+pchip and cubic, 15 frequencies from 10 MHz to 5 THz).
 
-PySM3 releases before 3.4.1 evaluate their models in the float32 precision of
-their templates: on 3.4.0 every ``s1`` value is exactly a float32 number
-although the returned array is float64, a floor of about 6e-8 relative. 3.4.1
-and later compute in float64 (PySM pull request 196). The provenance notes of
-a ``pysm3`` load name the release and which precision it used. None of the
+The provenance notes of a ``pysm3`` load name the PySM3 release and count how
+many of the values it emitted (native units, every Stokes row and frequency)
+are exact float32 numbers. When all of them are, the load carries no more than
+float32 precision, about 6e-8 relative, whatever the precision preset. On
+PySM3 3.4.0 that holds for ``s1``, ``d1`` and ``s1`` + ``c1`` (PySM3 sums the
+components in float32) and for none of ``c1``'s values, although the returned
+array is float64 in every case. PySM3's changelog lists "Make sure models are
+evaluated in double precision" (galsci/pysm pull request 196) under 3.4.1; the
+pull request changes the CMB, CO line, dust, interpolating, power-law,
+spinning-dust and WebSky models. That release is not installed in RadioSim's
+environment and has not been measured here. None of the
 PySM3 presets carries the 2.725 K CMB monopole: ``c1`` to ``c4`` are
 zero-mean anisotropy maps, so a load of CMB presets alone is
 ``mean_subtracted`` and any other load ``absolute_no_cmb``, with a note.
+(``tsz1`` and ``ksz1``, the SZ distortions, are not CMB-class presets and load
+as ``absolute_no_cmb``.)
+
+Two consequences for combining models. First, the combination refuses a
+``mean_subtracted`` model beside an absolute one under every
+``mixed_model_policy``, so a CMB-only PySM3 load (``c1``) cannot be combined
+with a pygdsm template or a catalogue as it stands, although adding a
+zero-mean anisotropy map to an absolute map is well defined; load ``c1``
+together with the foreground presets in one ``pysm3`` source, or relabel it
+before combining with ``with_monopole(sky, 0.0, "absolute_no_cmb")``, which
+keeps the map. (``with_monopole`` adds one scalar to every channel, so it
+cannot add a CMB monopole whose Rayleigh-Jeans brightness changes with
+frequency.) Second, the CMB form is
+recorded only in the provenance notes: two models labelled
+``absolute_with_cmb`` are combined whether their CMB is ``rayleigh_jeans``,
+``thermodynamic`` or ``linearized``, so state the same form for every source
+that adds the CMB.
 
 Output frame
 ^^^^^^^^^^^^
@@ -1571,16 +1606,20 @@ with ``working_nside=512``), the error the ``icrs`` route removes. Convert
 the native-NSIDE map (512 for Haslam; converted and then averaged to 64 it
 equals the ``icrs`` load), or load in the frame you need.
 
-The Q/U rotation integrates with healpy's pixel weights. healpy reads the
-weight file for the working NSIDE from its cache or downloads it, which
-``execution.offline`` does not govern. The file for NSIDE 4096 is 101 MB and
+The Q/U rotation integrates with healpy's pixel weights. RadioSim looks the
+weight file for the working NSIDE up as healpy does: in the astropy download
+cache, then on healpy's data site and its mirror, except under the offline
+policy (``execution.offline``), where it reads the cache only and makes no
+network attempt. The file for NSIDE 4096 is 101 MB and
 the one for NSIDE 8192 is 403 MB; healpy's main data site lacks the NSIDE
 8192 file and healpy fetches it from its GitHub mirror. From NSIDE 32 the
 file is required: when it is neither cached nor fetchable the load raises
-``PixelWeightsUnavailableError`` rather than rotating without weights, which
-on PySM3 ``s1`` at working NSIDE 64 moved Q and U by 1.7e-3 and 1.9e-3 of
-their peaks. A polarized ICRS load is therefore the same whatever the cache
-holds. healpy publishes no weight file below NSIDE 32, and there the rotation
+``PixelWeightsUnavailableError`` rather than rotating without weights.
+Dropping the weights moves the result, as max|unweighted - weighted| over
+max|weighted| (PySM3 3.4.0 ``s1``, 150 MHz, Galactic to ICRS), by 5.1e-3 in Q
+and 5.2e-3 in U at working and output NSIDE 64, 1.7e-3 and 1.9e-3 at working
+NSIDE 64 with output NSIDE 32, and 3.8e-3 and 4.8e-3 at NSIDE 128. A
+polarized ICRS load is therefore the same whatever the cache holds. healpy publishes no weight file below NSIDE 32, and there the rotation
 always runs without weights: an exact l = 2 test field then comes back to
 3.9e-3 of its peak (NSIDE 16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
 accepted, with a warning: the map is rotated at that NSIDE and then upgraded

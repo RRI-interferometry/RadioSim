@@ -255,7 +255,7 @@ def load_diffuse_sky(
         ``"linearized"``: as ``T0 x**2 exp(x) / (exp(x) - 1)**2``, the
         brightness of a small CMB temperature change scaled to ``T0``, which
         is what pygdsm's GSM2016 ``include_cmb`` adds (2.1795 K at 94 GHz).
-        The three agree to 0.01 K below 1 GHz. Required when ``include_cmb`` is
+        The three agree to 0.01 K up to 408 MHz. Required when ``include_cmb`` is
         True, and for ``"haslam"`` and ``"lfsm"`` always, because pygdsm
         removes the CMB from those templates (from the 408 MHz Haslam map
         before scaling, from each LFSM map); refused otherwise.

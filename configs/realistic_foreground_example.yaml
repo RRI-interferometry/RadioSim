@@ -65,7 +65,8 @@ sky_model:
         haslam_spectral_index: -2.6
         # Required for Haslam: pygdsm removed the 2.725 K CMB from the 408 MHz
         # map. rayleigh_jeans counts it as its Rayleigh-Jeans brightness
-        # (2.7152 K at 408 MHz); thermodynamic as 2.725 K, as pygdsm does.
+        # (2.7152 K at 408 MHz); thermodynamic as 2.725 K, as pygdsm does;
+        # linearized as T0 x^2 e^x/(e^x-1)^2 (2.7250 K at 408 MHz).
         cmb_brightness: rayleigh_jeans
       bright_catalogs: gleam
       bright_catalog_kwargs:

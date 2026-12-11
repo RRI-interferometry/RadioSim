@@ -12,18 +12,25 @@ Changed (diffuse loaders)
 - **pygdsm loads state their conventions (breaking).** ``haslam`` requires
   ``haslam_spectral_index`` (pygdsm's built-in -2.6 is no longer applied
   silently; -2.5 against -2.6 is a factor 0.81 at 50 MHz) and refuses it for
-  other models. ``cmb_brightness`` (``rayleigh_jeans`` or ``thermodynamic``)
-  is required when ``include_cmb`` adds the CMB and, for ``haslam`` and
-  ``lfsm``, always, because pygdsm removes 2.725 K from those templates. On
-  the parent ``include_cmb`` added the thermodynamic 2.725 K, which exceeds the
-  CMB's Rayleigh-Jeans brightness by 0.24 mK at 10 MHz, 3.6 mK at 150 MHz,
-  9.8 mK at 408 MHz and 1.66 K at 94 GHz (median over the map: 10 and
-  150 MHz on gsm2008, haslam and lfsm, 408 MHz on lfsm, 94 GHz on gsm2008); ``thermodynamic`` keeps that value, ``rayleigh_jeans``
-  uses the closed form with CODATA 2018 constants and also puts back
-  ``2.725 K - T_RJ`` where pygdsm removed the CMB. RadioSim now adds the CMB
-  itself and never passes ``include_cmb`` to pygdsm. Every pygdsm model
-  refuses frequencies outside its registry range; the parent loaded Haslam at
-  1 MHz and 200 GHz. Configs, ``realistic_foreground`` ``diffuse_kwargs`` and
+  other models. ``cmb_brightness`` is required when ``include_cmb`` adds the
+  CMB and, for ``haslam`` and ``lfsm``, always, because pygdsm removes 2.725 K
+  from those templates. It takes three values, with ``x = h nu / (k T0)``:
+  ``rayleigh_jeans`` (``T0 x / (e^x - 1)``, CODATA 2018), ``thermodynamic``
+  (``T0`` itself) and ``linearized`` (``T0 x^2 e^x / (e^x - 1)^2``).
+  ``thermodynamic`` is what pygdsm's GSM2008 ``include_cmb`` adds and what it
+  removes from Haslam and LFSM; ``linearized`` is what its GSM2016
+  ``include_cmb`` adds (2.1795 K at 94 GHz, 2.6625 K at 30 GHz). On the
+  parent ``include_cmb`` used pygdsm's own form for each model; the
+  thermodynamic 2.725 K exceeds the CMB's Rayleigh-Jeans brightness by 0.24 mK
+  at 10 MHz, 3.6 mK at 150 MHz, 9.8 mK at 408 MHz and 1.66 K at 94 GHz
+  (closed form; also the median difference over the map at 10 and 150 MHz on
+  gsm2008, haslam and lfsm, 408 MHz on lfsm, 94 GHz on gsm2008). Under
+  ``rayleigh_jeans`` or ``linearized`` RadioSim also replaces the 2.725 K
+  pygdsm removed by that form's brightness. RadioSim now adds the CMB itself
+  and never passes ``include_cmb`` to pygdsm. Every pygdsm model refuses
+  frequencies outside its registry range, and ``radiosim validate`` reports
+  it; the parent loaded Haslam at 1 MHz and 200 GHz and validated LFSM at
+  450 MHz. Configs, ``realistic_foreground`` ``diffuse_kwargs`` and
   ``configs/realistic_foreground_example.yaml`` (now ``-2.6`` and
   ``rayleigh_jeans``) state both fields.
 - **GSM2016 in float64 with CODATA constants.** The loader sums pygdsm's
@@ -31,8 +38,12 @@ Changed (diffuse loaders)
   On the parent the map was pygdsm's float32 output (5.96e-8 relative, at most
   4.9 K on the 10 MHz map at NSIDE 1024) converted with pygdsm's truncated
   ``k`` and ``c``, a -3.78e-6 relative bias (median over the map at 10 MHz,
-  150 MHz, 1 GHz and 100 GHz). ``np.single`` of the new sum equals pygdsm's
-  output bit for bit at those four frequencies.
+  150 MHz, 1 GHz and 100 GHz). The frequency is converted to GHz through
+  astropy units, as pygdsm does (``150e6 / 1e9`` differs in the last bit and
+  moved 2 of 12.6 million pixels by one float32 ulp at 150 MHz, cubic);
+  ``np.single`` of the new sum equals pygdsm's ``generate`` bit for bit in
+  all 60 cases measured (hi and low resolution, pchip and cubic, 15
+  frequencies from 10 MHz to 5 THz).
 - **PySM3 CMB presets.** The monopole convention no longer comes from the
   first letter of a preset: ``co1``-``co3`` (CO lines) and ``cib1`` were
   labelled ``absolute_with_cmb``. No PySM3 preset carries the CMB monopole;
@@ -40,18 +51,26 @@ Changed (diffuse loaders)
   ``mean_subtracted``, any other load ``absolute_no_cmb``, with a note naming
   the CMB anisotropy presets. The ``realistic_foreground`` refusal of
   ``include_cmb`` with ``pysm3`` no longer suggests adding ``c1`` for the
-  monopole.
-- **PySM3 release in provenance.** A ``pysm3`` load's notes name the PySM3
-  release and whether it evaluates its models in float32 (before 3.4.1; on
-  3.4.0 every ``s1`` value is exactly a float32 number) or float64.
+  monopole. A CMB-only load is therefore refused by the combination beside an
+  absolute model; the user guide says how to relabel it.
+- **PySM3 precision in provenance.** A ``pysm3`` load's notes name the PySM3
+  release and count how many of its emitted values are exact float32
+  numbers; when all are, the load is float32-limited (about 6e-8 relative).
+  On 3.4.0 all ``s1``, ``d1`` and ``s1`` + ``c1`` values are, and no ``c1``
+  value is. PySM3's changelog lists double-precision model evaluation under
+  3.4.1 (galsci/pysm pull request 196); that release is not measured here.
 - **Q/U rotation needs healpy's pixel weights.** From NSIDE 32,
   ``rotate_linear_polarization`` (the polarized ``icrs`` route of ``pysm3``)
   raises ``PixelWeightsUnavailableError`` when healpy's weight file is neither
-  cached nor fetchable, instead of rotating without weights; on PySM3 ``s1``
-  at working NSIDE 64 and 150 MHz that fallback moved Q by 1.7e-3 and U by
-  1.9e-3 of their peaks. Below NSIDE 32 (no published file) the rotation runs
-  unweighted with no lookup. With the weight files cached, the output is
-  unchanged bit for bit (``s1``, NSIDE 32 out, working NSIDE 64 and 16).
+  cached nor fetchable, instead of rotating without weights. Under the
+  offline policy the lookup reads the cache only and makes no network
+  attempt. Dropping the weights moved the result, as max|unweighted -
+  weighted| over max|weighted| on PySM3 3.4.0 ``s1`` at 150 MHz, Galactic to
+  ICRS, by 5.1e-3 (Q) and 5.2e-3 (U) at working and output NSIDE 64, and by
+  1.7e-3 and 1.9e-3 at working NSIDE 64 with output NSIDE 32. Below NSIDE 32
+  (no published file) the rotation runs unweighted with no lookup. With the
+  weight files cached, the output is unchanged bit for bit (``s1``, NSIDE 32
+  out, working NSIDE 64 and 16).
 
 Added
 ^^^^^
