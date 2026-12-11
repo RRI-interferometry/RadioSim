@@ -8,15 +8,9 @@
    * - Issue code
      - Field
      - Message
-   * - ``mmode_public_components``
-     - ``sky_model``
-     - execution.simulator='mmode' supports point-source components only in this phase; a HEALPix-bearing sky requires a future accepted phase.
    * - ``mmode_public_jones``
      - ``jones``
      - execution.simulator='mmode' does not yet support optional Jones terms; use rime or remove the jones configuration.
-   * - ``mmode_public_spectrum``
-     - ``sky_model``
-     - execution.simulator='mmode' supports power-law and piecewise power-law point-source spectra, with a rotation measure and polarization tables; sampled, log-polynomial and ordinary-polynomial spectra require rime.
    * - ``mmode_public_beam``
      - ``beams``
      - execution.simulator='mmode' does not support beams.squint; use rime or remove the squint. Scalar beams, full-efield FITS beams and the analytic short_dipole are supported.

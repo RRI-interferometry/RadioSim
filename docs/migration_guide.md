@@ -29,6 +29,30 @@ keeps both fingerprints. With it:
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
 
+## m-mode: HEALPix and hybrid skies, every point spectrum, `mmax` below `2 * quadrature_nside`
+
+- `mmode_public_components` and `mmode_public_spectrum` are removed. An
+  `execution.simulator: mmode` run now integrates `healpix_map` and `hybrid`
+  skies and sampled, log-polynomial and ordinary-polynomial point spectra. A
+  run the frame certificate or the truncation gate cannot certify still fails
+  with `MModeFrameCertificateFailed` or `MModeTruncationGateFailed`; a sky that
+  reaches the horizon usually does (see `docs/user_guide/configuration.rst`).
+- New config rule `mmode_quadrature_azimuth`: `execution.mmode.mmax` must be
+  less than `2 * execution.mmode.quadrature_nside`. A document with
+  `lmax = mmax = 2 * quadrature_nside` (for example 16, 16 and 8) is refused;
+  lower `mmax` by one or double `quadrature_nside`. The derived `qcheck` is now
+  `next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))`.
+- `mmode_m1_scalar_only` and `MModeSimulator.validate_scalar_sky_payload` are
+  removed; nothing called them.
+- The public coefficient functions of `radiosim.core.mmode.sky` take
+  `tangent_frame=MMODE_EXPANSION_TANGENT_FRAME` for a payload with `Q` or `U`,
+  and refuse a canonical `icrs` or `galactic` block: `Q` and `U` must already be
+  stated in the expansion frame's basis.
+- `build_direction_ledger` no longer takes `native_solid_angle`: a pixel row
+  carries its flux density in Jy with weight one.
+- Every m-mode `scientific_sha256` changes (the governed sources changed);
+  regenerate persisted m-mode fingerprints.
+
 ## Public construction
 
 Use `Simulator.from_yaml(path)`, `from_config(model, base_dir=...)`,

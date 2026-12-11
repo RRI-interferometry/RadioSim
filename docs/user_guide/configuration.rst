@@ -211,8 +211,13 @@ deterministic scheduling; it does not enter the scientific fingerprint, while
 the resolved chunk schedule and the measured peak do enter provenance.
 
 Validation requires ``4 <= lmax <= 4088``, ``0 <= mmax <= lmax``,
-``lmax <= 2 * quadrature_nside``, and a ``quadrature_nside`` that is a power of
-two, at least 2. The ``4`` floor is the smallest ``lmax`` for which the
+``lmax <= 2 * quadrature_nside``, ``mmax < 2 * quadrature_nside``
+(``mmode_quadrature_azimuth``), and a ``quadrature_nside`` that is a power of
+two, at least 2. The transfer grid has ``4 * quadrature_nside`` equally spaced
+azimuths, on which ``exp(+2i nside phi)`` and ``exp(-2i nside phi)`` are the
+same function, so ``m = 2 * quadrature_nside`` cannot be told from its
+negative; ``lmax = mmax = 16`` with ``quadrature_nside: 8`` is therefore
+refused (use ``mmax: 15``, or ``quadrature_nside: 16``). The ``4`` floor is the smallest ``lmax`` for which the
 truncation gate's tier-2 convergence levels are well posed; an ``lmax`` outside
 the range is rejected with ``mmode_truncation_check`` when the document is
 validated.
@@ -233,7 +238,7 @@ Every run then derives its own validation grid without configuration knobs::
 
    lcheck = min(lmax + max(8, lmax // 8), 4096)
    mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8)))
-   qcheck = next_power_of_two(max(2 * quadrature_nside, ceil(lcheck / 2)))
+   qcheck = next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))
 
 ``lmax: 4096``, and every value above ``4088``, is a typed rejection rather than
 a claim of convergence: the ceiling reserves at least eight further multipoles
@@ -296,21 +301,52 @@ the exact text of the rejection:
 Every rule in the table fails during config validation, before backend
 allocation, output-path creation, or any harmonic work.
 
-The public m-mode scope is point and Gaussian sources with power-law or
-piecewise power-law spectra, with optional validity bounds and a rotation
-measure (Q, U and V scaled with Stokes I, held fixed in Jy on rows marked
-``fixed_polarization_mask``, or read from an independent polarization table;
-every form is evaluated by the evaluator the ``rime`` solver uses), scalar beams (aperture-physics blockages, support
-legs and Zernike surfaces included) and full-efield beams (the analytic
-``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), every
-``receptors.frame``, and no optional Jones terms. The following payload checks
-raise ``UnsupportedConfigError`` at ``run()`` rather than at config time:
+The public m-mode scope is point, Gaussian, HEALPix and hybrid skies; every
+point spectrum the ``rime`` solver evaluates (power law, piecewise power law,
+sampled per-channel Stokes tables, log-polynomial and ordinary-polynomial
+``spectral_coeffs``, with optional validity bounds and a rotation measure, Q, U
+and V scaled with Stokes I, held fixed in Jy on rows marked
+``fixed_polarization_mask``, or read from an independent polarization table),
+through the ``rime`` point solver's own steps; scalar beams (aperture-physics
+blockages, support legs and Zernike surfaces included) and full-efield beams
+(the analytic ``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``);
+every ``receptors.frame``; and no optional Jones terms.
+
+A HEALPix map enters as the pixel-measure sky the ``rime`` HEALPix solver
+integrates: each stored pixel is a delta function at its centre carrying its
+flux density, converted per channel from kelvin with the pixel solid angle
+(the model's ``brightness_conversion`` for Stokes I, Rayleigh-Jeans for Q, U
+and V; under ``planck`` every Stokes-I pixel of every channel must be finite
+and above zero kelvin). RING, NEST and sparse maps give the same ledger,
+ordered by RING index; a pixel whose Stokes values are zero at every channel
+contributes nothing and is left out of the ledger, though it still counts in
+``component_element_counts``. Q and U are carried from the map's ``icrs`` or
+``galactic`` basis into the frozen ``CIRS(t0)`` basis, as for point sources.
+A hybrid sky adds the point and pixel coefficients before the transfer
+product. For a map, the frame certificate and the truncation gate treat the
+pixels as they treat point sources: tier 1c compares the horizon-free
+harmonic cube with the horizon-free direct sum over the same pixel centres,
+so it measures how well ``lmax`` resolves the kernel (beam times fringe) at
+those centres, not how smooth the map is, and the map's own ``nside`` is not
+bound by ``lmax``; ``mmode_quadrature`` (``lmax <= 2 * quadrature_nside``)
+concerns the transfer grid only. The horizon cut is in tier 2's deficit
+against the frozen Gauss-128 direct cube, which has no absolute bound: on the
+three-antenna fixture at ``lmax = 16``, ``mmax = 15``, ``quadrature_nside = 8``,
+every cap map measured (scalar and polarized, RING, NEST, sparse, ``planck``,
+hybrid) passed with a deficit of 0.71 to 0.74 per cent of the largest
+visibility, and the cube differed from ``rime`` averaged over each exposure by
+the same amount. The one full-sky map measured (``nside = 4``) was refused by
+the frame certificate: the bound on its frozen and operational direct cubes
+(their difference plus both Gauss-64/128 error estimates) reached 1.1e3 Jy
+against a 7.5e-2 Jy limit, with no horizon-membership mismatch.
+
+The following payload checks raise ``UnsupportedConfigError`` at ``run()``
+rather than at config time:
 
 .. include:: ../generated/mmode_run_rules.rst.inc
 
-``mmode_public_components`` covers a ``hybrid`` sky as well as a
-``healpix_map`` one, and ``mmode_public_jones`` the baseline terms ``M`` and
-``Q`` as well as the chain terms. A Gaussian is too extended when its
+``mmode_public_jones`` covers the baseline terms ``M`` and ``Q`` as well as
+the chain terms. A Gaussian is too extended when its
 quadrature cloud would reach beyond the tangent plane's hemisphere or would
 need more than ``GAUSSIAN_CLOUD_MAX_ORDER`` (64) nodes per axis.
 
@@ -318,11 +354,9 @@ At ``run()`` these checks run after setup has resolved the instrument, loaded
 the beams and the sky, and allocated the backend, but before the frame
 certificate or any harmonic work. ``radiosim validate`` (through
 ``Simulator.preflight()``) applies the same rule set to what the document
-decides on its own -- a ``healpix_map`` or ``hybrid`` representation, a
-nonempty ``jones:`` inventory, or ``beams.squint`` -- and reports those before
-any data is read. The spectrum and source-shape rules need the loaded source
-columns, so ``validate`` lists them as not checked and only a run decides
-them. Use ``rime`` for the unsupported inputs other than a malformed shape,
+decides on its own -- a nonempty ``jones:`` inventory or ``beams.squint`` --
+and reports those before any data is read. The source-shape rules need the
+loaded source columns, so only a run decides them. Use ``rime`` for the unsupported inputs other than a malformed shape,
 which needs correcting. The two source-shape rules are checked by
 ``MModeSimulator.solve()``, not by the solver itself, so they guard
 ``Simulator.run()`` only.
@@ -493,11 +527,6 @@ Fourier envelope of the same model at the source centre.
 ``rime`` and ``mmode`` therefore differ for an extended source by the
 variation of the beam and the ``w`` term across it; see the measurements in
 the changelog.
-
-``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
-(``validate_scalar_sky_payload``), but the public run path does not call it.
-The full-Stokes m-mode path admits non-zero Stokes ``Q``, ``U`` and ``V``, so
-``mmode_m1_scalar_only`` is no longer raised.
 
 Worker policy
 -------------

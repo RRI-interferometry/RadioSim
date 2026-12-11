@@ -9,6 +9,55 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **m-mode: HEALPix and hybrid skies, every point spectrum, and four harmonic
+  fixes (breaking; every m-mode** ``scientific_sha256`` **moves).**
+  ``execution.simulator: mmode`` now integrates ``healpix_map`` and ``hybrid``
+  skies: every stored pixel with a non-zero Stokes value is a delta function at
+  its centre carrying its flux density, converted per channel as the ``rime``
+  HEALPix solver converts it (the model's ``brightness_conversion`` for Stokes
+  I, Rayleigh-Jeans for Q, U and V, the whole-map ``T > 0`` rule under
+  ``planck``), in canonical RING order for RING, NEST and sparse maps alike,
+  with Q and U carried from the map's ``icrs`` or ``galactic`` basis into the
+  frozen ``CIRS(t0)`` one; point and pixel coefficients are added before the
+  transfer product. Sampled, log-polynomial and ordinary-polynomial point
+  spectra are evaluated by the ``rime`` point solver's own steps
+  (``tabulate_source_arrays``, then ``evaluate_point_flux_at_freq``).
+  ``mmode_public_components`` and ``mmode_public_spectrum`` are removed; the
+  frame certificate and the truncation gate decide such runs as they decide
+  point ones. Measured against
+  ``rime`` averaged over each exposure (three antennas, a full sidereal day,
+  ``lmax = 16``, ``mmax = 15``, ``quadrature_nside = 8``, maps zero outside a
+  circumpolar cap): every map and hybrid case passed the gate and differed from
+  ``rime`` by 0.71 to 0.74 per cent of the largest visibility, equal to the
+  gate's recorded tier-2 deficit to within the frozen-frame floor; the point
+  cases at the same settings differ by 8.6 to 9.7 per cent, as before this
+  change (tier 2 has no absolute bound). Polarized ``ludwig3`` point skies,
+  sampled and polynomial spectra included, fail tier 1a at these settings, as
+  they did before. The one full-sky map measured (``nside = 4``) was refused by
+  the frame certificate (``cube_max`` 1.1e3 Jy against a 7.5e-2 Jy limit).
+  New config rule ``mmode_quadrature_azimuth``: ``mmax`` must be below
+  ``2 * quadrature_nside``. On the ``nside = 8`` transfer grid the overlap of
+  ``Y_{16,16}`` and ``Y_{16,-16}`` was ``1.0000000000000029`` (exactly ``0`` on
+  the sphere), so ``lmax = mmax = 16`` there projected two modes onto one; the
+  characterization families moved to ``mmax = 15``, and ``qcheck`` is now
+  ``next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))`` so the check
+  level stays off the alias too. The harmonic seeds are carried as a mantissa
+  and a binary exponent: the spin-2 Wigner seed was exactly ``0`` at
+  ``|m| = 1000``, 1023 and 1024 (``theta = 0.7``) and raised ``OverflowError``
+  at ``|m| = 1031`` and 1100, and the scalar column for ``m = 1000`` at ``theta = 0.3`` was
+  zero at every ``l <= 4000``; against 900-digit Wigner sums the columns now
+  agree to ``1.6e-13`` relative or better at ``l = 1200..2100``, ``m`` up to
+  1100, and the seed to ``5e-13`` at ``m = 4088``. The ``ut1_manifest`` states
+  UT1 exposure edges (it carried the UTC ones under the UT1 label). The public
+  coefficient functions of ``radiosim.core.mmode.sky`` refuse ``Q``/``U``
+  declared in a catalogue basis (``icrs``, ``galactic``), which they expanded
+  untransported, and take ``MMODE_EXPANSION_TANGENT_FRAME`` instead. The
+  module and ``DirectGateRecord`` docstrings no longer claim a ``1e-8`` bound of
+  the cube against the direct oracle or a tier-1a check of the shared
+  pipeline. ``mmode_m1_scalar_only`` and
+  ``MModeSimulator.validate_scalar_sky_payload``, which nothing called, are
+  removed. See ``docs/migration_guide.md``.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

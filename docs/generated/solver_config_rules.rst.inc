@@ -25,6 +25,10 @@
      - ``mmode``
      - ``execution.mmode.lmax``
      - execution.mmode.lmax must be at most 2 \* execution.mmode.quadrature_nside.
+   * - ``mmode_quadrature_azimuth``
+     - ``mmode``
+     - ``execution.mmode.mmax``
+     - execution.mmode.mmax must be less than 2 \* execution.mmode.quadrature_nside: the transfer quadrature's 4 \* quadrature_nside equally spaced azimuths cannot tell m = 2 \* quadrature_nside from m = -2 \* quadrature_nside.
    * - ``mmode_nyquist``
      - ``mmode``
      - ``obs_time.sidereal_samples``

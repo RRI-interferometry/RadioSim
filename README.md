@@ -265,9 +265,10 @@ Read these before using RadioSim for science.
 - It is not fast. The time and frequency loops run in Python. JAX on CPU has
   been slower than NumPy in every benchmark run so far, and no GPU or TPU run
   has been made. Run `pixi run bench` to measure your own machine.
-- `mmode` refuses at `run()`: HEALPix or hybrid skies, any optional Jones
-  term, sampled, log-polynomial and ordinary-polynomial spectra, and
-  `beams.squint`. A polarized `mmode` run must name `receptors.frame`. Use
+- `mmode` refuses at `run()` any optional Jones term and `beams.squint`, and
+  its frame certificate or truncation gate refuses a sky that comes within
+  about a degree of the horizon or crosses it, so a full-sky HEALPix map
+  needs `rime`. A polarized `mmode` run must name `receptors.frame`. Use
   `rime` for these inputs.
 - Not supported: single-feed or multi-feed antennas, elliptical or
   non-orthogonal feed pairs, a receptor basis that changes with frequency or

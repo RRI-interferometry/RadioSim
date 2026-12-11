@@ -7074,6 +7074,14 @@
           "stage": "config validation"
         },
         {
+          "code": "mmode_quadrature_azimuth",
+          "error": "ConfigSemanticError",
+          "field": "execution.mmode.mmax",
+          "message": "execution.mmode.mmax must be less than 2 * execution.mmode.quadrature_nside: the transfer quadrature's 4 * quadrature_nside equally spaced azimuths cannot tell m = 2 * quadrature_nside from m = -2 * quadrature_nside.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
           "code": "mmode_nyquist",
           "error": "ConfigSemanticError",
           "field": "obs_time.sidereal_samples",
@@ -7179,30 +7187,10 @@
       "run_rules": [
         {
           "called_in_package": true,
-          "code": "mmode_public_components",
-          "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "execution.simulator='mmode' supports point-source components only in this phase; a HEALPix-bearing sky requires a future accepted phase.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
-          "solver": "mmode",
-          "stage": "run"
-        },
-        {
-          "called_in_package": true,
           "code": "mmode_public_jones",
           "error": "UnsupportedConfigError",
           "field": "jones",
           "message": "execution.simulator='mmode' does not yet support optional Jones terms; use rime or remove the jones configuration.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
-          "solver": "mmode",
-          "stage": "run"
-        },
-        {
-          "called_in_package": true,
-          "code": "mmode_public_spectrum",
-          "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "execution.simulator='mmode' supports power-law and piecewise power-law point-source spectra, with a rotation measure and polarization tables; sampled, log-polynomial and ordinary-polynomial spectra require rime.",
           "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
           "solver": "mmode",
           "stage": "run"
@@ -7214,16 +7202,6 @@
           "field": "beams",
           "message": "execution.simulator='mmode' does not support beams.squint; use rime or remove the squint. Scalar beams, full-efield FITS beams and the analytic short_dipole are supported.",
           "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
-          "solver": "mmode",
-          "stage": "run"
-        },
-        {
-          "called_in_package": false,
-          "code": "mmode_m1_scalar_only",
-          "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V requires full-Stokes support.",
-          "raised_in": "radiosim.simulator.mmode.MModeSimulator.validate_scalar_sky_payload",
           "solver": "mmode",
           "stage": "run"
         },

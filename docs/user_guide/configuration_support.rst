@@ -131,16 +131,17 @@ basis are not implemented. Arbitrary BeamFITS variants and explicit Measurement
 Set phase centres are also not implemented; worker policy is configurable
 through ``execution.sky_loading`` and ``execution.solver``.
 
-The registered ``mmode`` forward model supports point and Gaussian sources with
-power-law or piecewise power-law spectra (validity bounds, polarization tables
-and a rotation measure included), scalar beams (aperture physics included), full-efield
-beams (``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), the
-three receptor frames, and no optional Jones terms. At ``run()``, after setup
-but before solver computation, ``UnsupportedConfigError`` rejects
-HEALPix-bearing skies, optional Jones inventories, sampled per-channel Stokes
-spectra, log-polynomial and ordinary-polynomial (BBS ``LogarithmicSI=false``)
-spectra, ``beams.squint``, malformed source shapes, and
-Gaussian sources too extended for their tangent plane. See
+The registered ``mmode`` forward model supports point, Gaussian, HEALPix and
+hybrid skies, every point spectrum the ``rime`` solver evaluates (power law,
+piecewise power law, sampled per-channel Stokes tables, log-polynomial and
+ordinary-polynomial (BBS ``LogarithmicSI=false``) spectra, with validity
+bounds, polarization tables and a rotation measure), scalar beams (aperture
+physics included), full-efield beams (``short_dipole`` and BeamFITS under
+``uvbeam_peak_common_v1``), the three receptor frames, and no optional Jones
+terms. At ``run()``, after setup but before solver computation,
+``UnsupportedConfigError`` rejects optional Jones inventories,
+``beams.squint``, malformed source shapes, and Gaussian sources too extended
+for their tangent plane. See
 :doc:`configuration` for the exact issue codes. Use ``rime`` for these inputs,
 except a malformed source shape, which needs correcting. The truncation gate
 then refuses, with ``MModeTruncationGateFailed``, a run whose horizon-free
@@ -149,7 +150,9 @@ celestial pole in the beam, or a polarized ``az_za`` run; use ``ludwig3``, a
 full-efield beam or ``rime`` for those.
 A source that crosses the horizon is refused by the frame certificate, and one
 that comes within about a degree of it by the gate's tier 2, under full-efield
-and scalar beams alike; see :doc:`configuration`.
+and scalar beams alike; see :doc:`configuration`. HEALPix maps follow the
+same rule pixel by pixel: a map that is zero outside a circumpolar cap passed,
+and the one full-sky map measured was refused by the frame certificate.
 
 Receptor support by mode
 ------------------------

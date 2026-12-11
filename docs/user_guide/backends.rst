@@ -171,16 +171,14 @@ call it, and ``execution.solver.workers`` has no effect on an m-mode run.
 Backend performance of the m-mode solver remains a roadmap item; nothing here
 licenses a speedup, accelerator support, or a performance gate for it.
 
-The public m-mode path accepts point and Gaussian sources with power-law or
-piecewise power-law spectra (validity bounds, polarization tables and a
-rotation measure included), scalar beams (aperture physics included) and full-efield beams (the
-analytic ``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), every
-``receptors.frame``, and no optional Jones terms. At ``run()``, after setup but
-before solver computation, typed ``UnsupportedConfigError`` issues refuse
-HEALPix-bearing skies (``mmode_public_components``), nonempty optional Jones
-inventories (``mmode_public_jones``), sampled per-channel Stokes spectra and
-log-polynomial or ordinary-polynomial spectra (``mmode_public_spectrum``),
-``beams.squint`` (``mmode_public_beam``), malformed source shapes
+The public m-mode path accepts point, Gaussian, HEALPix and hybrid skies with
+every point spectrum the ``rime`` solver evaluates, scalar beams (aperture
+physics included) and full-efield beams (the analytic ``short_dipole`` and
+BeamFITS under ``uvbeam_peak_common_v1``), every ``receptors.frame``, and no
+optional Jones terms. At ``run()``, after setup but before solver computation,
+typed ``UnsupportedConfigError`` issues refuse nonempty optional Jones
+inventories (``mmode_public_jones``), ``beams.squint``
+(``mmode_public_beam``), malformed source shapes
 (``mmode_point_morphology_malformed``) and Gaussian sources too extended for
 their tangent plane (``mmode_gaussian_extent``). Use ``rime`` for these inputs,
 except a malformed source shape, which needs correcting. The two source-shape
