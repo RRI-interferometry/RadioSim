@@ -2119,9 +2119,11 @@ Fixed
     compared with healpy's spin-2 harmonic synthesis, the largest error in
     polarized intensity within 15 degrees of the poles, as a fraction of its
     peak, was 8.7e-2 (NSIDE 32 to 16) and 7.7e-2 (64 to 32) with ``ud_grade``
-    on Q and U separately, and is now 4.0e-3 and 1.7e-3, the size of the
-    smoothing error of a scalar map on the same grid. Regridded Q/U values
-    change wherever the basis turns across a pixel.
+    on Q and U separately, and is now 4.0e-3 and 1.7e-3. Over the whole sky
+    the largest error is now 1.16e-2 and 5.5e-3, against 1.16e-2 and 5.4e-3
+    for a scalar field regridded by ``ud_grade`` on the same grids (the
+    smoothing of pixel averaging). Regridded Q/U values change wherever the
+    basis turns across a pixel.
   - Declared ``monopole_k`` values are merged as intensities at the first
     channel of the combined grid and read back in the target label. Planck
     monopoles were added in kelvin: Planck 50 mK + 30 mK gave 0.08 K, while
