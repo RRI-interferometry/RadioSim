@@ -2096,6 +2096,69 @@ Changed
 Fixed
 ^^^^^
 
+- **The sky-combination disjointness check.** Reproduced on ``8670780``
+  with a script of two-input checks (``check_physical_disjointness``, policy
+  ``error``) on NSIDE 8 maps and four-source catalogues:
+
+  - Hybrid inputs are checked. Each input contributes a diffuse layer (its
+    map) and a point layer (its sources), and every layer pair from two
+    inputs is checked; a hybrid's map was never treated as diffuse, so a
+    hybrid with an unsubtracted map plus a catalogue passed. Two catalogues
+    that share sky are now refused unless their completeness bands, scaled to
+    one frequency with ``subtraction_scaling_alpha``, do not overlap; they
+    always passed. Two maps still always pass, now as a stated rule:
+    provenance does not name a map's emission components. Inputs whose
+    ``coverage_footprint`` values share no pixel pass before any rule; a
+    full-sky input, or one with no footprint, shares sky with every other.
+    **Breaking:** two catalogues with overlapping or undeclared bands on
+    shared sky, and a hybrid beside a catalogue, now raise under ``error``.
+  - Rule 2.2 (a map subtracted at a reference frequency, beside a catalogue)
+    passes only when the scaled threshold equals the catalogue's
+    completeness floor (relative 1e-12). Its gap branch was unreachable: a
+    4 Jy threshold beside a 10 to 20 Jy catalogue passed, losing every source
+    from 4 to 10 Jy. **Breaking:** a floor above the scaled threshold now
+    raises (the ``realistic_foreground`` recipe's default floor, 3.3 Jy
+    against Haslam's 2 Jy at 408 MHz scaled to 3.2944 Jy at 200 MHz, is
+    one).
+  - ``SkyProvenance`` refuses an unordered ``flux_completeness_jy`` (it
+    accepted ``(5.0, 3.0)``; a unit test reached the gap branch only through
+    that inverted band, and now tests the real gap) and an unordered or
+    negative ``angular_resolution_rad`` (it accepted ``(1.0, 0.1)``).
+  - Rule 2.3 is removed. It passed a map with no source subtraction whenever
+    the map's largest angular scale was below the catalogue's smallest: a
+    map with ``theta_max`` 2e-4 rad beside a catalogue with ``theta_min``
+    5.8e-4 rad passed, though the map still held every source. **Breaking:**
+    that pair is now refused.
+  - A merged ``angular_resolution_rad`` is the union of the inputs' ranges.
+    It took the smaller upper bound: (1 deg, pi) and (2', 10') merged to
+    (2', 10').
+  - A catalogue with no map need not declare a ``monopole_convention``. An
+    undeclared catalogue beside a fully subtracted map was refused under
+    ``error``; a map that declares none still is.
+  - New ``monopole_convention: no_monopole`` for a component with no
+    sky-average level of its own (CMB anisotropy). It combines with every
+    convention; ``mean_subtracted`` beside an absolute map is still refused.
+  - New ``SkyProvenance.cmb_brightness`` (``rayleigh_jeans`` or
+    ``thermodynamic``). When two or more inputs carry CMB
+    (``absolute_with_cmb`` or a declared form), different forms are refused
+    under every policy and an undeclared one follows ``mixed_model_policy``.
+    The two forms of the 2.725 K monopole differ by 3.598 mK at 150 MHz and
+    1.660 K at 94 GHz (closed form, CODATA constants).
+  - Two ``absolute_with_cmb`` inputs are refused only where they share sky.
+    North and south half-sky patches of 3 K and 4 K, each declaring the CMB,
+    were refused even with ``assume_disjoint``; they now combine to 3 K and
+    4 K in their own pixels, their full-sky union included. Overlapping
+    footprints, an unknown footprint or a full-sky input beside another
+    carrier are still refused under every policy.
+  - ``merge_monopole_in_intensity`` returns ``None`` for any non-finite
+    declared monopole. A NaN or infinite Rayleigh-Jeans value with a Planck
+    target raised ``ValueError``.
+  - A single hybrid input prepared as a ``healpix_map`` has its sources
+    binned into its own map. It kept its point payload and returned the map
+    unchanged: a 2 K map with a 100 Jy and a 30 Jy source added 0 Jy to the
+    map; it now adds 130 Jy at 150 and 160 MHz (to a relative 1e-12, read
+    back with the Rayleigh-Jeans law).
+
 - **Combining sky models into a HEALPix map, and regridding one.** Five
   defects, each reproduced on ``f34f5c9``:
 
@@ -2105,24 +2168,31 @@ Fixed
     combined with a 1 K map, added 0 Jy at 150 and 160 MHz.
   - Two inputs that each declare ``monopole_convention: absolute_with_cmb``
     are refused, under every ``mixed_model_policy`` and with
-    ``assume_disjoint``, with guidance to keep the CMB in one input. Full-sky
-    maps of 3 K and 4 K combined to a 7 K map labelled
-    ``absolute_with_cmb``, counting the CMB twice. **Breaking:** such a
-    combination now raises ``ValueError``.
+    ``assume_disjoint``, with guidance to keep the CMB in one input, when
+    their footprints overlap or are not known (narrowed by the next entry to
+    leave disjoint patches alone). Full-sky maps of 3 K and 4 K combined to a
+    7 K map labelled ``absolute_with_cmb``, counting the CMB twice.
+    **Breaking:** such a combination now raises ``ValueError``.
   - ``regrid_healpix_model`` drops the pixel index array of a map whose
     ``hpx_inds`` lists every pixel in order. It kept the array sized for the
     old NSIDE, and regridding such a map from NSIDE 8 to 4, RING or NEST,
     raised a validation error. Partial or reordered maps are still refused.
   - ``regrid_healpix_model`` regrids Q and U as a spin-2 field: each value is
     parallel-transported into the basis of the pixel it is averaged into or
-    copied to. V stays a scalar. On a smooth field (E and B, l up to 24)
-    compared with healpy's spin-2 harmonic synthesis, the largest error in
-    polarized intensity within 15 degrees of the poles, as a fraction of its
-    peak, was 8.7e-2 (NSIDE 32 to 16) and 7.7e-2 (64 to 32) with ``ud_grade``
-    on Q and U separately, and is now 4.0e-3 and 1.7e-3. Over the whole sky
-    the largest error is now 1.16e-2 and 5.5e-3, against 1.16e-2 and 5.4e-3
-    for a scalar field regridded by ``ud_grade`` on the same grids (the
-    smoothing of pixel averaging). Regridded Q/U values change wherever the
+    copied to. V stays a scalar. Sample: the field of
+    ``test_sky_combine_into_map.py`` (T, E and B harmonic coefficients drawn
+    as complex standard normals with NumPy ``default_rng(1)`` for l from 2 to
+    24, each times ``exp(-(l/6)**2)``), synthesized by healpy at both
+    resolutions. Metric: the largest ``|P_regridded - P_true|`` within 15
+    degrees of either pole, over the largest ``|P_true|``. It was 8.7e-2
+    (NSIDE 32 to 16) and 7.7e-2 (64 to 32) with ``ud_grade`` on Q and U
+    separately, and is now 4.0e-3 and 1.7e-3. With seeds 2 and 3 of the same
+    spectrum the two-scalar figures are 3.8e-2 to 6.5e-2 and 3.0e-2 to
+    6.1e-2, the new ones 4.1e-3 to 5.2e-3 and 1.7e-3 to 2.4e-3; other spectra
+    give other values. Over the whole sky the seed-1 field's largest error is
+    now 1.16e-2 and 5.5e-3, against 1.16e-2 and 5.4e-3 for a scalar field
+    regridded by ``ud_grade`` on the same grids (the smoothing of pixel
+    averaging). Regridded Q/U values change wherever the
     basis turns across a pixel.
   - Declared ``monopole_k`` values are merged as intensities at the first
     channel of the combined grid and read back in the target label. Planck
