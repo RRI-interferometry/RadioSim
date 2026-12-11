@@ -160,3 +160,97 @@ def test_q_time_smearing_uses_the_clipped_width(tmp_path):
     assert np.all(
         factor["clip_last"][2][cross[2]] > factor["full_cadence"][2][cross[2]]
     )
+
+
+def _single_source_run(
+    tmp_path: Path,
+    *,
+    start_time: str,
+    duration: float,
+    cadence: float,
+    rule: str,
+    smear: bool,
+) -> np.ndarray:
+    mapping = valid_config_mapping(
+        tmp_path,
+        obs_time={
+            "start_time": start_time,
+            "duration_seconds": duration,
+            "time_step_seconds": cadence,
+            "exposure_rule": rule,
+        },
+        sky_model={
+            "sources": [
+                {
+                    "kind": "test_sources",
+                    "num_sources": 1,
+                    "distribution": "uniform",
+                    "dec_deg": -30.72,
+                }
+            ]
+        },
+    )
+    if smear:
+        mapping["jones"] = {"Q": {"bandwidth_smearing": False, "time_smearing": True}}
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    return np.asarray(simulator.run(progress=False).visibilities)
+
+
+def test_q_time_smearing_matches_the_phase_average_over_the_clipped_exposure(
+    tmp_path,
+):
+    """Q at a clipped sample equals the fringe average over that exposure alone.
+
+    1500 s at a 600 s cadence under ``clip_last`` gives widths 600, 600 and
+    300 s; the last exposure runs from 900 to 1200 s after the first lower
+    edge.  The reference is independent of Q's sinc formula: the unsmeared
+    phase, sampled at the midpoints of 60 five-second steps across exactly
+    that exposure, averaged as ``mean(exp(i (phi(t) - phi(t_c))))``.  The beam
+    is a real amplitude, so taking the phase alone removes it; Q does not model
+    the beam.  The smearing deficit ``1 - factor`` grows as the width squared,
+    so a Q fed the 600 s cadence instead of the 300 s exposure is off by about
+    4x, not by the 3e-4 that the linearised fringe rate leaves.
+    """
+    # The single ring source (RA 0) transits near 15:48:05 UTC; the clipped
+    # sample is centred there.
+    start = "2025-01-01T15:30:35"
+    smeared = _single_source_run(
+        tmp_path,
+        start_time=start,
+        duration=1500.0,
+        cadence=600.0,
+        rule="clip_last",
+        smear=True,
+    )
+    plain = _single_source_run(
+        tmp_path,
+        start_time=start,
+        duration=1500.0,
+        cadence=600.0,
+        rule="clip_last",
+        smear=False,
+    )
+    fine = _single_source_run(
+        tmp_path,
+        start_time="2025-01-01T15:45:37.5",
+        duration=300.0,
+        cadence=5.0,
+        rule="full_cadence",
+        smear=False,
+    )
+    assert fine.shape[0] == 60
+
+    last = plain[2]
+    used = np.abs(last) > 1e-6 * np.abs(last).max()
+    factor = smeared[2][used] / last[used]
+    np.testing.assert_allclose(factor.imag, 0.0, atol=1e-12)
+    reference = np.mean(
+        np.exp(1j * (np.angle(fine[:, used]) - np.angle(last[used])[None])), axis=0
+    )
+    deficit = 1.0 - factor.real
+    reference_deficit = 1.0 - reference.real
+    measurable = reference_deficit > 1e-4
+    assert np.any(measurable)
+    np.testing.assert_allclose(
+        deficit[measurable], reference_deficit[measurable], rtol=5e-3
+    )
