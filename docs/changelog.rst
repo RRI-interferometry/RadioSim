@@ -6,6 +6,14 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Dead code and stale text removed.**
+
+  - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
+    and ``radiosim.utils.validation`` (three array validators) are gone.
+    Nothing in the package, tests or documentation imported either; the
+    pre-flight check that collects every configuration error is
+    ``collect_config_issues`` in ``radiosim.io.config``.
+
 Added
 ^^^^^
 

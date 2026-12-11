@@ -3,6 +3,16 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Removed dead modules and members
+
+- `radiosim.io.readers` (`read_hdf5_file`, `print_attributes`,
+  `print_contents`) is removed. To inspect a result file, load it with
+  `radiosim.io.hdf5.load_result_hdf5`, or browse it with `h5py` or `h5ls`.
+- `radiosim.utils.validation` (`validate_antenna_positions`,
+  `validate_frequencies`, `validate_stokes_parameters`) is removed. Inputs are
+  validated by the typed config models and the sky containers; the collector
+  of every configuration error is `radiosim.io.config.collect_config_issues`.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see
