@@ -807,7 +807,10 @@ def test_noise_has_the_radiometer_variance_on_present_products(
     )
     noiseless = result.noiseless_visibilities
     assert noiseless is not None and result.noise_sigma is not None
-    present = ~result.flags
+    present = np.broadcast_to(
+        _MIXED_PRESENCE[None, :, None, :], result.visibilities.shape
+    )
+    np.testing.assert_array_equal(result.flags, ~present)
     assert np.all(np.isnan(result.noise_sigma[~present]))
     assert np.all(np.isnan(result.visibilities[~present]))
     # Independent sigma from the noiseless autocorrelations: P = SEFD/2 + auto.
