@@ -99,17 +99,33 @@ class UnsupportedReceptorBasisError(InvalidReceptorConfigError):
 
 
 class UnsupportedFeedGeometryError(InvalidReceptorConfigError):
-    """A feed geometry that is explicitly not supported.
+    """A general feed pair reached a path that cannot carry it.
 
-    A rotating mount is not a deferral but a configuration question, answered by
-    :class:`~radiosim.core.jones_errors.UnsupportedMountTypeError` (rejections
-    R12 and R15) at Jones resolution.  The remaining unsupported geometries --
-    single-feed and multi-feed antennas, elliptical and non-orthogonal feed
-    pairs, independent per-feed angles -- have no field in the strict
-    ``receptors:`` schema at all and are rejected by Pydantic before resolution,
-    so this class currently has no raiser.  It is kept because it is a public
-    exported name, and because the next receptor geometry RadioSim declines will
-    need exactly it.
+    A general pair (``receptors.*.feeds``: elliptical and/or non-orthogonal
+    feeds) is carried by both direct-sum solvers, every optional Jones term,
+    analytic beams, squinted beams, the noise stage and the HDF5 result.  It is
+    refused, with this error, exactly where a second description of the feeds
+    or an ideal-pair assumption would silently override it:
+
+    * a full-efield beam (``uvbeam_peak_common_v1`` BeamFITS or the analytic
+      ``short_dipole``), whose native-feed efield already is the feeds'
+      polarization response;
+    * the ``mmode`` solver, whose governed receptor cells rebuild an ideal
+      ``C`` from the basis and feed rotation alone;
+    * the pyuvdata-based exports (UVData, UVFITS, Measurement Set), whose feed
+      metadata can say only "ideal feed at this angle".
+
+    Single-feed and multi-feed antennas still have no field in the strict
+    ``receptors:`` schema and are rejected by Pydantic before resolution.
+    """
+
+
+class DegenerateFeedPairError(InvalidReceptorConfigError):
+    """The two feeds of a general pair are matched to the same polarization.
+
+    Their receptor matrix ``C`` is singular (``|det C|`` below
+    :data:`MIN_FEED_PAIR_DETERMINANT`), so the pair measures one polarization
+    twice and the squint composition ``E = C^-1 D C`` is undefined.
     """
 
 
@@ -142,6 +158,18 @@ class ReceptorFrameDomainError(ReceptorError):
     """
 
 
+#: The smallest ``|det C|`` a general feed pair may have.  Both response rows
+#: have unit norm, so ``|det C|`` lies in ``[0, 1]``: ``1`` for an orthogonal
+#: pair, ``0`` for two feeds matched to the same polarization.  ``C^-1`` (used
+#: by a squinted beam) amplifies rounding by about ``1/|det C|``, so below this
+#: bound a result would keep fewer than about seven significant digits.
+MIN_FEED_PAIR_DETERMINANT: float = 1.0e-9
+
+#: The ellipticity-sign readings a general feed pair accepts.  ``ieee`` and
+#: ``iau`` are the same reading; ``optics`` is its opposite.
+HANDEDNESS_CONVENTIONS: tuple[str, ...] = ("ieee", "iau", "optics")
+_HANDEDNESS_SIGN: dict[str, int] = {"ieee": 1, "iau": 1, "optics": -1}
+
 #: The three receptor-frame values ``receptors.frame`` accepts.
 RECEPTOR_FRAMES: tuple[str, ...] = ("celestial", "az_za", "ludwig3")
 
@@ -169,6 +197,116 @@ def _require_basis(value: object, *, field_name: str) -> ReceptorBasis:
     return value  # type: ignore[return-value]
 
 
+def _finite_float(value: object, *, field_name: str) -> float:
+    if type(value) is not float or not math.isfinite(value):
+        raise ValueError(f"{field_name} must be a finite float")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedFeed:
+    """One feed of a general pair, as declared.
+
+    Parameters
+    ----------
+    orientation_rad
+        Major-axis position angle, North through East, in ``(-pi, pi]``.
+    ellipticity_rad
+        Declared ellipticity angle in ``[-pi/4, pi/4]``, signed under the
+        pair's handedness convention.
+    """
+
+    orientation_rad: float
+    ellipticity_rad: float
+
+    def __post_init__(self) -> None:
+        orientation = _finite_float(self.orientation_rad, field_name="orientation_rad")
+        if not -math.pi < orientation <= math.pi:
+            raise ValueError("orientation_rad must lie in (-pi, pi]")
+        ellipticity = _finite_float(self.ellipticity_rad, field_name="ellipticity_rad")
+        if not -math.pi / 4.0 <= ellipticity <= math.pi / 4.0:
+            raise ValueError("ellipticity_rad must lie in [-pi/4, pi/4]")
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedFeedPair:
+    """A general receptor pair: labels, handedness reading and two feeds.
+
+    The receptor matrix is ``C = [r(first); r(second)]`` with the response row
+    ``r = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)`` in the sky
+    columns ``(North, East)``, ``s = +1`` under ``ieee``/``iau`` and ``-1``
+    under ``optics``.
+    """
+
+    labels: ReceptorBasis
+    handedness: str
+    first: ResolvedFeed
+    second: ResolvedFeed
+
+    def __post_init__(self) -> None:
+        _require_basis(self.labels, field_name="labels")
+        if self.handedness not in HANDEDNESS_CONVENTIONS:
+            raise InvalidReceptorConfigError(
+                f"handedness={self.handedness!r} is not one of "
+                f"{', '.join(HANDEDNESS_CONVENTIONS)}."
+            )
+        if (
+            type(self.first) is not ResolvedFeed
+            or type(self.second) is not ResolvedFeed
+        ):
+            raise TypeError("first and second must be ResolvedFeed values")
+
+    def matrix(self, dtype: Any = None) -> Any:
+        """Return ``C`` as a fresh ``(2, 2)`` array at ``dtype``.
+
+        ``dtype`` defaults to ``complex128``; any NumPy complex dtype is
+        honoured, so an ``extended`` composition is not narrowed.
+        """
+        import numpy as np
+
+        complex_dtype = np.dtype(np.complex128 if dtype is None else dtype)
+        real = np.empty(0, dtype=complex_dtype).real.dtype.type
+        sign = real(_HANDEDNESS_SIGN[self.handedness])
+        rows = []
+        for feed in (self.first, self.second):
+            theta = real(feed.orientation_rad)
+            eps = real(feed.ellipticity_rad)
+            cos_t, sin_t = np.cos(theta), np.sin(theta)
+            major = np.cos(eps)
+            minor = sign * np.sin(eps)
+            rows.append(
+                np.array(
+                    [
+                        major * cos_t - 1j * minor * sin_t,
+                        major * sin_t + 1j * minor * cos_t,
+                    ],
+                    dtype=complex_dtype,
+                )
+            )
+        return np.stack(rows).astype(complex_dtype, copy=False)
+
+    def determinant_magnitude(self) -> float:
+        """Return ``|det C|`` at ``complex128``, in ``[0, 1]``."""
+
+        matrix = self.matrix()
+        return float(abs(matrix[0, 0] * matrix[1, 1] - matrix[0, 1] * matrix[1, 0]))
+
+    def to_payload(self) -> dict[str, Any]:
+        """Return the canonical JSON-safe fingerprint payload."""
+        return {
+            "labels": self.labels,
+            "handedness": self.handedness,
+            "first": {
+                "orientation_rad": self.first.orientation_rad,
+                "ellipticity_rad": self.first.ellipticity_rad,
+            },
+            "second": {
+                "orientation_rad": self.second.orientation_rad,
+                "ellipticity_rad": self.second.ellipticity_rad,
+            },
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedReceptor:
     """One antenna's canonical receptor pair in the topocentric frame.
@@ -193,6 +331,12 @@ class ResolvedReceptor:
         The parked feed angle of a rotating dish parked at the zenith, in
         ``(-pi, pi]``, or ``None``.  Set only on ``alt-az`` and Nasmyth
         antennas.
+    feed_pair
+        The general feed pair, or ``None`` for an ideal pair.  When set,
+        ``basis`` is the pair's labels, ``feed_angle_rad`` the two feeds'
+        orientations and ``feed_rotation_rad`` the second feed's orientation
+        (for an ideal pair the same quantities: ``y``'s angle, or the common
+        angle of ``r`` and ``l``); the physics is the pair's own ``C``.
     """
 
     basis: ReceptorBasis
@@ -202,6 +346,7 @@ class ResolvedReceptor:
     source: AntennaFieldSource
     mount_type: str | None = None
     parked_feed_angle_rad: float | None = None
+    feed_pair: ResolvedFeedPair | None = None
 
     def __post_init__(self) -> None:
         basis = _require_basis(self.basis, field_name="basis")
@@ -236,6 +381,23 @@ class ResolvedReceptor:
                     "parked_feed_angle_rad is defined only for an alt-az or "
                     "Nasmyth mount"
                 )
+        pair = self.feed_pair
+        if pair is not None:
+            if type(pair) is not ResolvedFeedPair:
+                raise TypeError("feed_pair must be a ResolvedFeedPair or None")
+            if pair.labels != basis:
+                raise ValueError("basis must equal feed_pair.labels")
+            if angles != (pair.first.orientation_rad, pair.second.orientation_rad):
+                raise ValueError("feed_angle_rad must be the feed_pair orientations")
+            if rotation != pair.second.orientation_rad:
+                raise ValueError(
+                    "feed_rotation_rad must be the second feed's orientation"
+                )
+            if pair.determinant_magnitude() < MIN_FEED_PAIR_DETERMINANT:
+                raise DegenerateFeedPairError(
+                    "the two feeds of the pair are matched to the same "
+                    "polarization (|det C| < MIN_FEED_PAIR_DETERMINANT)"
+                )
         object.__setattr__(self, "basis", basis)
         object.__setattr__(self, "feed_array", feed_array)
         object.__setattr__(self, "feed_angle_rad", angles)
@@ -250,6 +412,7 @@ class ReceptorOverrideApplication:
     basis_applied: bool
     feed_rotation_applied: bool
     parked_feed_angle_applied: bool = False
+    feeds_applied: bool = False
 
     def __post_init__(self) -> None:
         if type(self.index) is not int or self.index < 0:
@@ -262,6 +425,8 @@ class ReceptorOverrideApplication:
             raise TypeError("feed_rotation_applied must be a bool")
         if type(self.parked_feed_angle_applied) is not bool:
             raise TypeError("parked_feed_angle_applied must be a bool")
+        if type(self.feeds_applied) is not bool:
+            raise TypeError("feeds_applied must be a bool")
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,6 +476,10 @@ def _receptor_row_payload(
     # receptor fingerprint it had before the field existed.
     if receptor.parked_feed_angle_rad is not None:
         row["parked_feed_angle_rad"] = receptor.parked_feed_angle_rad
+    # Likewise present only for a general pair, so every ideal-pair document
+    # keeps its receptor fingerprint.
+    if receptor.feed_pair is not None:
+        row["feed_pair"] = receptor.feed_pair.to_payload()
     return row
 
 
@@ -359,8 +528,9 @@ def _compute_receptor_sha256(
 class ResolvedReceptorSet:
     """One array-wide receptor inventory and its single common output basis.
 
-    Every antenna carries exactly two ideal orthogonal feeds sharing one basis.
-    The whole array is reported in exactly one ``output_basis``.
+    Every antenna carries exactly two feeds: an ideal orthogonal pair sharing
+    one basis, or a general pair (``feed_pair``) reported natively under its
+    own labels.  The whole array is reported in exactly one ``output_basis``.
 
     Basis semantics
     ---------------
@@ -463,6 +633,8 @@ def _override_application_snapshot(
     }
     if item.parked_feed_angle_applied:
         snapshot["parked_feed_angle_applied"] = True
+    if item.feeds_applied:
+        snapshot["feeds_applied"] = True
     return snapshot
 
 
@@ -471,6 +643,43 @@ def _feed_angles(basis: ReceptorBasis, rotation_rad: float) -> tuple[float, floa
     if basis == "linear":
         return (math.pi / 2.0 + rotation_rad, rotation_rad)
     return (rotation_rad, rotation_rad)
+
+
+def _resolve_feed_pair(pair_config: Any, *, field_name: str) -> ResolvedFeedPair:
+    """Resolve one ``feeds`` block, refusing a degenerate pair."""
+    feeds = []
+    for key in ("first", "second"):
+        feed = getattr(pair_config, key)
+        orientation_deg = _normalize_rotation_deg(
+            feed.orientation_deg, field_name=f"{field_name}.{key}.orientation_deg"
+        )
+        ellipticity_deg = feed.ellipticity_deg
+        if type(ellipticity_deg) is not float or not -45.0 <= ellipticity_deg <= 45.0:
+            raise InvalidReceptorConfigError(
+                f"{field_name}.{key}.ellipticity_deg={ellipticity_deg!r} must be a "
+                "float in [-45, 45]."
+            )
+        feeds.append(
+            ResolvedFeed(
+                orientation_rad=math.radians(orientation_deg),
+                ellipticity_rad=math.radians(ellipticity_deg),
+            )
+        )
+    pair = ResolvedFeedPair(
+        labels=_require_basis(pair_config.labels, field_name=f"{field_name}.labels"),
+        handedness=pair_config.handedness,
+        first=feeds[0],
+        second=feeds[1],
+    )
+    determinant = pair.determinant_magnitude()
+    if determinant < MIN_FEED_PAIR_DETERMINANT:
+        raise DegenerateFeedPairError(
+            f"{field_name}: the two feeds are matched to the same polarization "
+            f"(|det C| = {determinant!r} < {MIN_FEED_PAIR_DETERMINANT!r}), so the "
+            "pair measures one polarization twice and its receptor matrix is "
+            "singular; give two feeds with different polarization ellipses."
+        )
+    return pair
 
 
 def _shown_reference(reference: object) -> str:
@@ -560,7 +769,15 @@ def resolve_receptors(
         for antenna in instrument.antennas
     }
 
+    default_pair = (
+        None
+        if config.default.feeds is None
+        else _resolve_feed_pair(
+            config.default.feeds, field_name="receptors.default.feeds"
+        )
+    )
     staged: dict[AntennaId, tuple[ReceptorBasis, float, AntennaFieldSource]] = {}
+    pair_by_antenna: dict[AntennaId, ResolvedFeedPair | None] = {}
     parked_override_deg: dict[AntennaId, float] = {}
     for antenna in instrument.antennas:
         antenna_id = AntennaId(antenna.id.number, antenna.id.name)
@@ -569,6 +786,7 @@ def resolve_receptors(
             default_rotation_deg,
             AntennaFieldSource.CONFIG_DEFAULT,
         )
+        pair_by_antenna[antenna_id] = default_pair
 
     by_number = {antenna.id.number: antenna.id for antenna in instrument.antennas}
     by_name = {antenna.id.name: antenna.id for antenna in instrument.antennas}
@@ -600,6 +818,21 @@ def resolve_receptors(
         claimed_by[antenna_id] = index
 
         basis, rotation_deg, _source = staged[antenna_id]
+        if override.feeds is not None:
+            pair_by_antenna[antenna_id] = _resolve_feed_pair(
+                override.feeds, field_name=f"receptors.overrides[{index}].feeds"
+            )
+        elif pair_by_antenna[antenna_id] is not None and (
+            override.basis is not None or override.feed_rotation_deg is not None
+        ):
+            if override.basis is None or override.feed_rotation_deg is None:
+                raise InvalidReceptorConfigError(
+                    f"receptors.overrides[{index}] replaces the general feed pair "
+                    f"of antenna {antenna_id.name!r} (from receptors.default.feeds) "
+                    "with an ideal pair, so it must give both 'basis' and "
+                    "'feed_rotation_deg'; there is no default to inherit."
+                )
+            pair_by_antenna[antenna_id] = None
         if override.basis is not None:
             basis = _require_basis(
                 override.basis,
@@ -634,6 +867,7 @@ def resolve_receptors(
                 basis_applied=override.basis is not None,
                 feed_rotation_applied=override.feed_rotation_deg is not None,
                 parked_feed_angle_applied=override.parked_feed_angle_deg is not None,
+                feeds_applied=override.feeds is not None,
             )
         )
 
@@ -655,11 +889,19 @@ def resolve_receptors(
         parked_deg = parked_override_deg.get(antenna_id)
         if parked_deg is None and mount_type in _ROTATING_MOUNTS:
             parked_deg = default_parked_deg
+        pair = pair_by_antenna[antenna_id]
+        if pair is not None:
+            basis = pair.labels
+            rotation_rad = pair.second.orientation_rad
+            angles = (pair.first.orientation_rad, pair.second.orientation_rad)
+        else:
+            angles = _feed_angles(basis, rotation_rad)
         receptor_by_antenna[antenna_id] = ResolvedReceptor(
             basis=basis,
             feed_rotation_rad=rotation_rad,
             feed_array=_NOMINAL_FEED_ARRAY[basis],
-            feed_angle_rad=_feed_angles(basis, rotation_rad),
+            feed_angle_rad=angles,
+            feed_pair=pair,
             source=source,
             mount_type=mount_type,
             parked_feed_angle_rad=(
@@ -685,6 +927,23 @@ def resolve_receptors(
     else:
         output_basis = _OUTPUT_BASIS_BY_NATIVE[requested_output]
         rule = f"explicit_{requested_output}"  # type: ignore[assignment]
+
+    # A general pair is reported natively: there is no ideal native basis and
+    # no reference rotation to define a change into another basis.
+    for antenna_id, receptor in receptor_by_antenna.items():
+        if (
+            receptor.feed_pair is not None
+            and _OUTPUT_BASIS_BY_NATIVE[receptor.basis] != output_basis
+        ):
+            raise UnsupportedBasisTransformError(
+                f"antenna {antenna_id.name!r} has a general feed pair labelled "
+                f"{receptor.basis!r}, and receptors.output_basis resolves to "
+                f"{output_basis!r}. A general pair's products are reported "
+                "natively under its own labels: converting them into the other "
+                "basis needs an ideal native basis and a reference rotation, "
+                "which a general pair does not have. Set receptors.output_basis "
+                f"to {receptor.basis!r} (or 'auto' for a homogeneous array)."
+            )
 
     provenance = ReceptorProvenance(
         schema_version=_RECEPTOR_SCHEMA_VERSION,
@@ -961,7 +1220,12 @@ def check_receptor_frame_named(
 
 __all__ = [
     "AmbiguousOutputBasisError",
+    "DegenerateFeedPairError",
+    "HANDEDNESS_CONVENTIONS",
     "InvalidReceptorConfigError",
+    "MIN_FEED_PAIR_DETERMINANT",
+    "ResolvedFeed",
+    "ResolvedFeedPair",
     "ReceptorFrameAntenna",
     "check_parked_feed_angles",
     "check_receptor_frame_named",

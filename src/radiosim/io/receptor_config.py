@@ -28,11 +28,93 @@ OutputBasisRequest = Literal["auto", "linear", "circular"]
 #: own (a scalar beam, or a squinted one built from it).  There is no default;
 #: see :class:`ReceptorsConfig`.
 ReceptorFrameName = Literal["celestial", "az_za", "ludwig3"]
+#: Which reading of "right-handed" a feed's ellipticity sign follows.  ``ieee``
+#: and ``iau`` are the same reading (the IAU adopted the IEEE definition in
+#: 1973): positive ellipticity is right-handed, the feed whose parallel-hand
+#: response is ``(I + V)/2`` with IAU Stokes ``V``.  ``optics`` is the opposite
+#: reading (Born and Wolf), so positive ellipticity is IAU left-handed.  There is
+#: no default.
+HandednessConvention = Literal["ieee", "iau", "optics"]
 
 _StrictFiniteFloat = Annotated[
     float,
     Field(strict=True, allow_inf_nan=False),
 ]
+_EllipticityDeg = Annotated[
+    float,
+    Field(strict=True, allow_inf_nan=False, ge=-45.0, le=45.0),
+]
+
+
+class FeedEllipseConfig(StrictFrozenModel):
+    """The polarization ellipse one feed is matched to.
+
+    Parameters
+    ----------
+    orientation_deg
+        Position angle of the ellipse's major axis, in degrees, North through
+        East, in the same topocentric frame and sense as ``feed_rotation_deg``
+        (so the frame rotation ``P`` acts on it exactly as on an ideal pair).
+        Normalized into ``(-180, 180]`` at resolution; a feed at ``theta`` and
+        one at ``theta + 180`` differ in the sign of their voltage.
+    ellipticity_deg
+        Ellipticity angle ``epsilon`` in ``[-45, 45]``: ``tan|epsilon|`` is the
+        minor-to-major axis ratio, ``0`` a linear feed, ``+-45`` a circular one.
+        The sign is the handedness, read under the pair's ``handedness``.
+    """
+
+    orientation_deg: _StrictFiniteFloat
+    ellipticity_deg: _EllipticityDeg
+
+
+class FeedPairConfig(StrictFrozenModel):
+    """A general receptor pair: two feeds, each its own polarization ellipse.
+
+    The pair need be neither orthogonal nor ideal.  Feed ``k``'s response row
+    in the canonical sky columns ``(North, East)`` is::
+
+        r_k = cos(eps_k) (cos t_k, sin t_k) + i s sin(eps_k) (-sin t_k, cos t_k)
+
+    with ``t_k`` the orientation, ``eps_k`` the ellipticity and ``s = +1``
+    under ``ieee``/``iau``, ``-1`` under ``optics``; the receptor matrix is
+    ``C = [r_first; r_second]``.  ``eps = 0`` reproduces a linear feed at
+    ``t`` and ``eps = +-45`` (IAU sense) the circular ``R``/``L`` feeds,
+    including the phase ``exp(-+i t)`` an ideal circular pair rotated by
+    ``t`` carries.
+
+    Parameters
+    ----------
+    labels
+        The correlation labels the pair's native products are reported
+        under: ``linear`` (feeds ``x``, ``y``; products ``XX..YY``) or
+        ``circular`` (``r``, ``l``; ``RR..LL``).  A general pair is always
+        reported natively, so ``receptors.output_basis`` must resolve to this
+        basis; a conversion into the other basis is refused.
+    handedness
+        The reading of the ellipticity sign; see :data:`HandednessConvention`.
+    first, second
+        The ``x`` (or ``r``) feed and the ``y`` (or ``l``) feed.
+    """
+
+    labels: ReceptorBasis
+    handedness: HandednessConvention
+    first: FeedEllipseConfig
+    second: FeedEllipseConfig
+
+
+def _reject_pair_with_ideal_fields(model: StrictFrozenModel, where: str) -> None:
+    """A ``feeds`` block replaces ``basis`` and ``feed_rotation_deg``."""
+    clashing = [
+        name
+        for name in ("basis", "feed_rotation_deg")
+        if name in model.model_fields_set
+    ]
+    if getattr(model, "feeds", None) is not None and clashing:
+        raise ValueError(
+            f"{where} sets both 'feeds' and {', '.join(repr(n) for n in clashing)}; "
+            "a general feed pair carries its own labels and orientations, so "
+            "give either 'feeds' or the ideal 'basis'/'feed_rotation_deg' form."
+        )
 
 
 def _reference_identity(reference: AntennaReference) -> tuple[str, int | str]:
@@ -65,11 +147,20 @@ class ReceptorDefinitionConfig(StrictFrozenModel):
         exactly the zenith when ``receptors.frame`` is ``ludwig3``: such a dish
         has no azimuth, so nothing else fixes which way its feeds point.  It is
         rejected wherever it would not be read.
+    feeds
+        A general feed pair (:class:`FeedPairConfig`), elliptical and/or
+        non-orthogonal, in place of ``basis`` and ``feed_rotation_deg``.
     """
 
     basis: ReceptorBasis = "linear"
     feed_rotation_deg: _StrictFiniteFloat = 0.0
     parked_feed_angle_deg: _StrictFiniteFloat | None = None
+    feeds: FeedPairConfig | None = None
+
+    @model_validator(mode="after")
+    def reject_mixed_forms(self) -> Self:
+        _reject_pair_with_ideal_fields(self, "receptors.default")
+        return self
 
 
 class ReceptorOverrideConfig(StrictFrozenModel):
@@ -85,12 +176,22 @@ class ReceptorOverrideConfig(StrictFrozenModel):
         Optional replacement rotation offset; ``None`` keeps the default.
     parked_feed_angle_deg
         Optional replacement parked feed angle; ``None`` keeps the default.
+    feeds
+        Optional replacement general feed pair.  It replaces the antenna's
+        whole pair; it cannot be combined with ``basis`` or
+        ``feed_rotation_deg`` in the same override.
     """
 
     antenna: AntennaReference
     basis: ReceptorBasis | None = None
     feed_rotation_deg: _StrictFiniteFloat | None = None
     parked_feed_angle_deg: _StrictFiniteFloat | None = None
+    feeds: FeedPairConfig | None = None
+
+    @model_validator(mode="after")
+    def reject_mixed_forms(self) -> Self:
+        _reject_pair_with_ideal_fields(self, "a receptors.overrides[] entry")
+        return self
 
 
 class ReceptorsConfig(StrictFrozenModel):
@@ -151,10 +252,12 @@ class ReceptorsConfig(StrictFrozenModel):
                 override.basis is None
                 and override.feed_rotation_deg is None
                 and override.parked_feed_angle_deg is None
+                and override.feeds is None
             ):
                 raise ValueError(
                     f"receptors.overrides[{index}] must set at least one of "
-                    "'basis', 'feed_rotation_deg' or 'parked_feed_angle_deg'"
+                    "'basis', 'feed_rotation_deg', 'parked_feed_angle_deg' or "
+                    "'feeds'"
                 )
         return self
 
@@ -193,6 +296,9 @@ class ReceptorsConfig(StrictFrozenModel):
 
 
 __all__ = [
+    "FeedEllipseConfig",
+    "FeedPairConfig",
+    "HandednessConvention",
     "OutputBasisRequest",
     "ReceptorBasis",
     "ReceptorFrameName",
