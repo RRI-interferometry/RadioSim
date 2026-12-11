@@ -2096,6 +2096,42 @@ Changed
 Fixed
 ^^^^^
 
+- **Observability geometry.** The planner, its snapshots and the drift-scan
+  lightcurve now place the zenith and every sky direction with Astropy's
+  pressure-zero ``ICRS -> AltAz`` at the sample's UTC instant, under the pinned
+  IERS table, as the solvers do. They used the apparent sidereal time as the
+  zenith's ICRS RA and the geodetic latitude as its Dec; against
+  ``AltAz(alt=90 deg) -> ICRS`` that zenith was off by up to 1221 arcsec over
+  four sites (HERA, LOFAR, MWA, the South Pole) and three dates from
+  2000-01-01 to 2026-06-15, and is now within 1e-6 arcsec. An LST window (and
+  each lightcurve LST) is placed at the first UTC instant at or after its
+  ``beam_evaluation_time_mjd`` with that apparent LST, because an LST alone
+  does not fix the zenith among the ICRS sources. The ``beam_threshold``
+  footprint keeps directions at or above half the beam's true peak, not at an
+  absolute power of 0.5: for a Gaussian of peak 0.8 and sigma 5 deg its
+  radius was 4.83 deg against the closed-form 5.887 deg. The beam projection
+  and the lightcurve beam are relative to that true peak (a hemisphere search
+  refined by Nelder-Mead, ``reference_beam_peak_power``) instead of the
+  largest sampled value; on a 2-degree grid with a sigma 2 deg, peak 0.8
+  Gaussian the best node read 0 dB where the closed form gives -0.27 dB, and
+  ``power_db`` now agrees with the closed form within 1e-9 dB.
+  ``visible_fraction`` is a time-weighted (trapezoidal) share of the window, so
+  a short last interval no longer counts as a full step. The lightcurve reads
+  the map's own ordering and frame: on an nside-32 sky the NEST copy differed
+  from the RING copy by up to 314 % and a Galactic-sampled copy by up to
+  366 %, and both now match a direct healpy and Astropy sum within a relative
+  1e-10. ``draw_observability_overlay`` and ``draw_za_rings_on_figure`` pass
+  their ICRS points to healpy as ``coord="C"``, so healpy rotates them into the
+  axes' frame (they were drawn unrotated on Galactic axes), and refuse an axes
+  drawn without a ``coord``. The sky plotters now declare the map's own frame
+  to healpy, and a ``coord`` letter different from it rotates the map instead
+  of only relabelling it. Breaking: ``ObservabilityPlan`` gains
+  ``track_utc_mjd``, ``track_dec_deg``, ``beam_time_reference_utc_mjd`` and
+  ``beam_time_reference_dec_deg`` and no longer checks a zenith against its
+  LST; ``compute_beam_power_on_full_sky_grid`` and
+  ``compute_beam_map_on_healpix`` take the site and UTC instant instead of a
+  zenith RA/Dec, and the latter the map's ``nest`` and ``coordinate_frame``.
+
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to
   the brightest pixel, and on a sky map a few bright pixels set the top of the
