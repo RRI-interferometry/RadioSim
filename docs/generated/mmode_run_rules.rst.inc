@@ -26,3 +26,6 @@
    * - ``mmode_gaussian_extent``
      - ``sky_model``
      - execution.simulator='mmode' integrates a Gaussian source on its orthographic tangent plane, and this source is too extended for it: its quadrature reaches beyond the plane's hemisphere or needs more nodes than the solver allows; use rime or a smaller source.
+   * - ``mmode_offset_reflector``
+     - ``beams``
+     - execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.

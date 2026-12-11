@@ -1255,13 +1255,24 @@
       },
       "CircularApertureBeamModelConfig": {
         "additionalProperties": false,
-        "description": "Circular aperture using each resolved antenna diameter.",
+        "description": "Circular aperture using each resolved antenna diameter.\n\n``offset_reflector`` adds the cross-polarization of an offset paraboloid to\nthe authored scalar pattern; without it the beam is the scalar ``e I2``.",
         "properties": {
           "kind": {
             "const": "circular_aperture",
             "default": "circular_aperture",
             "title": "Kind",
             "type": "string"
+          },
+          "offset_reflector": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OffsetReflectorConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "taper": {
             "discriminator": {
@@ -3561,6 +3572,53 @@
           "time_step_seconds"
         ],
         "title": "ObsTimeConfig",
+        "type": "object"
+      },
+      "OffsetReflectorConfig": {
+        "additionalProperties": false,
+        "description": "The cross-polarization of an offset paraboloid (owner decision D18, L3).\n\nEvery field is required.  ``system`` states what ``focal_length_m`` and\n``feed_tilt_deg`` describe: the parent paraboloid of a single offset\nreflector, or the equivalent paraboloid of an offset dual-reflector system\n(Rusch et al. 1990).  The two readings use the same closed form.\n``feed_tilt_deg`` is the angle between the feed axis and the parent axis,\npositive toward the aperture centre; zero is the identity and is rejected.\n``aperture_centre_offset_m`` is the distance of the projected aperture\ncentre from the parent axis.  ``offset_direction_position_angle_deg`` is the\ndirection from the parent axis toward the aperture centre in the aperture\nplane, North through East in the dish body frame, seen looking out along the\nboresight.",
+        "properties": {
+          "aperture_centre_offset_m": {
+            "minimum": 0.0,
+            "title": "Aperture Centre Offset M",
+            "type": "number"
+          },
+          "convention": {
+            "const": "adatia_rudge_squint_equivalent_v1",
+            "title": "Convention",
+            "type": "string"
+          },
+          "feed_tilt_deg": {
+            "title": "Feed Tilt Deg",
+            "type": "number"
+          },
+          "focal_length_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Focal Length M",
+            "type": "number"
+          },
+          "offset_direction_position_angle_deg": {
+            "title": "Offset Direction Position Angle Deg",
+            "type": "number"
+          },
+          "system": {
+            "enum": [
+              "single_offset",
+              "dual_offset_equivalent_paraboloid"
+            ],
+            "title": "System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "convention",
+          "system",
+          "focal_length_m",
+          "feed_tilt_deg",
+          "aperture_centre_offset_m",
+          "offset_direction_position_angle_deg"
+        ],
+        "title": "OffsetReflectorConfig",
         "type": "object"
       },
       "OpenWaveguideIlluminationConfig": {
@@ -7244,6 +7302,16 @@
           "field": "sky_model",
           "message": "execution.simulator='mmode' integrates a Gaussian source on its orthographic tangent plane, and this source is too extended for it: its quadrature reaches beyond the plane's hemisphere or needs more nodes than the solver allows; use rime or a smaller source.",
           "raised_in": "radiosim.simulator.mmode._request_gaussian_extent_issues",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_offset_reflector",
+          "error": "UnsupportedConfigError",
+          "field": "beams",
+          "message": "execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.",
+          "raised_in": "radiosim.simulator.mmode._offset_reflector_issues",
           "solver": "mmode",
           "stage": "run"
         }
