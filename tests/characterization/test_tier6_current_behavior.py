@@ -142,6 +142,7 @@ from radiosim.simulator.rime import RIMESimulator
 from radiosim.utils import network as network_module
 from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
 from tests.support.catalogue_conventions import stated
+from tests.support.cpu_pin import verify_running_process
 from tests.support.repo_scan import PYTHON_SUFFIXES, iter_tracked_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -409,6 +410,18 @@ def _numpy_runtime() -> str:
     return "unavailable"
 
 
+def _cpu_pin_state() -> str:
+    """Report whether this process runs the session's pinned BLAS core and dispatch.
+
+    ``tests/conftest.py`` refuses a session without the pin, so a record that
+    says anything but the pinned state came from outside that session.
+    """
+    try:
+        return verify_running_process()
+    except Exception as error:  # pragma: no cover - evidence path only
+        return f"NOT PINNED: {error}"
+
+
 def _cpu_topology() -> str:
     """Report the CPU count and the scheduler affinity actually granted."""
     try:
@@ -488,6 +501,7 @@ def _machine_fingerprint() -> str:
         f"libc: {_libc_fingerprint()}\n"
         f"runner image: {_runner_image()}\n"
         f"numpy runtime: {_numpy_runtime()}\n"
+        f"cpu pin: {_cpu_pin_state()}\n"
         f"cpu topology: {_cpu_topology()}\n"
         f"cache topology: {_cache_topology()}\n"
         f"python {platform.python_version()}, numpy {np.__version__}, "
