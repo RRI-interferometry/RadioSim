@@ -236,6 +236,8 @@ def test_p2_every_backend_on_this_host_describes_itself_as_no_accelerator(
     backend = (
         get_backend("jax", device="cpu")
         if requested == "jax"
+        else get_backend("dask", chunks="whole_array")
+        if requested == "dask"
         else get_backend(requested)
     )
     facts = describe_backend(backend, requested=requested)

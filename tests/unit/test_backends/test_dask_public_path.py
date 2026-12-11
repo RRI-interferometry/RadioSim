@@ -95,6 +95,7 @@ def _run(
     jones: bool,
     chunks: object | None,
 ) -> Any:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     mapping = _mapping(tmp_path, sky, polarized, jones)
     if chunks is None:
         mapping["execution"]["backend"] = "numpy"
