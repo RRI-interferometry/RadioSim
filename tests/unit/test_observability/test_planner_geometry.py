@@ -405,9 +405,11 @@ class TestLightcurveReadsMapOrderingAndFrame:
                 )
             za, az = _oracle_za_az(ra, dec, instant)
             beam = np.where(za <= np.pi / 2, power_of(za, az) / 0.6, 0.0)
-            assert result.integrated_flux[index] == pytest.approx(
-                float(np.sum(values * beam)), rel=1e-10
+            # Beam-weighted integral in K sr: each pixel weighs its solid angle.
+            assert result.beam_integral[index] == pytest.approx(
+                float(np.sum(values * beam)) * 4.0 * np.pi / npix, rel=1e-10
             )
+        assert result.beam_integral_unit == "K sr"
 
 
 class TestOverlayIsPlacedInTheAxesFrame:
@@ -458,3 +460,68 @@ class TestOverlayIsPlacedInTheAxesFrame:
         with pytest.raises(ValueError, match="declares no coordinate frame"):
             draw_observability_overlay(fig, plan)
         plt.close(fig)
+
+
+class TestLightcurveBeamIntegralUnits:
+    @pytest.mark.parametrize("unit", ["K", "Jy/sr"])
+    def test_uniform_sky_gives_brightness_times_beam_solid_angle(
+        self, unit, tmp_path, monkeypatch
+    ):
+        from scipy.integrate import quad
+
+        simulator = _simulator(tmp_path)
+        sigma_deg = 10.0
+        evaluate, _power = _gaussian_beam(1.0, sigma_deg)
+        monkeypatch.setattr(BeamSystem, "evaluate_jones", evaluate)
+        sigma = math.radians(sigma_deg)
+        solid_angle, _error = quad(
+            lambda theta: (
+                2.0 * math.pi * math.exp(-0.5 * (theta / sigma) ** 2) * math.sin(theta)
+            ),
+            0.0,
+            math.pi / 2.0,
+        )
+        brightness_k = 7.0
+        # A Jy/sr map is held in K: 7 K written as Jy/sr through the
+        # Rayleigh-Jeans relation I = 2 k T nu^2 / c^2.
+        written = (
+            brightness_k
+            if unit == "K"
+            else 2.0
+            * 1.380649e-23
+            * brightness_k
+            * FREQUENCY_HZ**2
+            / 299_792_458.0**2
+            / 1e-26
+        )
+        integrals = []
+        for nside in (32, 64):
+            sky = SkyModel(
+                healpix=HealpixData(
+                    maps=np.full((1, hp.nside2npix(nside)), written),
+                    nside=nside,
+                    frequencies=np.array([FREQUENCY_HZ]),
+                    i_unit=unit,
+                ),
+                model_name="uniform_units",
+                brightness_conversion="rayleigh-jeans",
+                precision=PrecisionConfig.double(),
+            )
+            result = compute_drift_scan_lightcurve(
+                sky,
+                beam_system=simulator.beam_system,
+                reference_antenna=simulator.instrument.antennas[0].id,
+                location=simulator.instrument.location,
+                frequency_hz=FREQUENCY_HZ,
+                lst_hours=np.array([3.0]),
+                beam_evaluation_time_mjd=60_676.0,
+                area_normalize=True,
+            )
+            assert result.beam_integral_unit == "K sr"
+            assert result.mean_brightness[0] == pytest.approx(brightness_k, rel=1e-9)
+            integrals.append(float(result.beam_integral[0]))
+        # Brightness x beam solid angle, independent of nside (it was the
+        # pixel sum, which grew from 4.1 at nside 8 to 26.9 at nside 32 for a
+        # 1 K sky).
+        for value in integrals:
+            assert value == pytest.approx(brightness_k * solid_angle, rel=2e-3)

@@ -43,12 +43,13 @@ def _uniform_sky(
     )
 
 
-def _lightcurve(lst_hours: np.ndarray, integrated_flux: np.ndarray):
+def _lightcurve(lst_hours: np.ndarray, beam_integral: np.ndarray):
     from radiosim.core.instrument import AntennaId
 
     return DriftScanLightcurve(
         lst_hours=lst_hours,
-        integrated_flux=integrated_flux,
+        beam_integral=beam_integral,
+        beam_integral_unit="K sr",
         mean_brightness=None,
         horizon_masked=True,
         frequency_hz=150_000_000.0,
@@ -81,7 +82,8 @@ class TestComputeDriftScanLightcurveValidation:
     @pytest.mark.parametrize(
         ("changes", "match"),
         [
-            ({"integrated_flux": np.array([3.0, np.nan])}, "finite"),
+            ({"beam_integral": np.array([3.0, np.nan])}, "finite"),
+            ({"beam_integral_unit": "K"}, "beam_integral_unit"),
             ({"reference_scientific_fingerprint": "g" * 64}, "SHA-256"),
             ({"reference_handler_id": " handler "}, "stripped"),
             ({"frequency_hz": 0.0}, "positive"),
@@ -91,7 +93,8 @@ class TestComputeDriftScanLightcurveValidation:
     def test_public_model_rejects_hostile_state(self, changes, match):
         values = {
             "lst_hours": np.array([1.0, 2.0]),
-            "integrated_flux": np.array([3.0, 4.0]),
+            "beam_integral": np.array([3.0, 4.0]),
+            "beam_integral_unit": "K sr",
             "mean_brightness": np.array([1.5, 2.0]),
             "horizon_masked": True,
             "frequency_hz": 150_000_000.0,
@@ -266,7 +269,7 @@ class TestTier3GDriftScanContract:
         assert result.reference_scientific_fingerprint
         assert result.power_convention == "half_trace_unpolarized"
         np.testing.assert_allclose(result.mean_brightness, 7.0)
-        for value in (result.lst_hours, result.integrated_flux):
+        for value in (result.lst_hours, result.beam_integral):
             assert value.flags.owndata
             assert not value.flags.writeable
 
