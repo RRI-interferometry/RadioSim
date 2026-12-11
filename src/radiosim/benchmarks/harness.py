@@ -16,8 +16,10 @@ Timing discipline, implemented literally:
   is why both are mandatory;
 - steady state is the median of at least five iterations, with the min and max
   recorded, because one sample is not a measurement;
-- every timed call ends with ``backend.synchronize(result)`` before the clock
-  stops. Without it a JAX measurement times dispatch, not work;
+- every timed call ends with ``result = backend.synchronize(result)`` before
+  the clock stops. Without it a JAX measurement times dispatch, not work. The
+  returned array is kept: for Dask it is the computed array, and transferring
+  the unkept graph would compute it a second time inside the transfer timing;
 - host transfer is timed around ``backend.to_numpy`` alone, which is the single
   transfer point;
 - peak host memory is a ``tracemalloc`` peak taken in a **separate**, untimed
@@ -1007,15 +1009,13 @@ def time_backend_call(
 
     compiled_calls_before = _compiled_call_count(backend)
     start = time.perf_counter()
-    result = call()
-    backend.synchronize(result)
+    result = backend.synchronize(call())
     setup_seconds = time.perf_counter() - start
 
     samples: list[float] = []
     for _ in range(iterations):
         start = time.perf_counter()
-        result = call()
-        backend.synchronize(result)
+        result = backend.synchronize(call())
         samples.append(time.perf_counter() - start)
 
     median = statistics.median(samples)
@@ -1024,8 +1024,8 @@ def time_backend_call(
     # perturbs wall clock by a large factor, and a record that reported both
     # from one pass would be reporting a traced runtime as a steady state.
     tracemalloc.start()
-    traced = call()
-    backend.synchronize(traced)
+    traced = backend.synchronize(call())
+    del traced
     peak_host_bytes = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     compiled_calls = _compiled_call_count(backend) - compiled_calls_before

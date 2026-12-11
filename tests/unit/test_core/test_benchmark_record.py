@@ -325,6 +325,32 @@ def test_p2_the_retracing_record_reports_whether_the_kernel_was_compiled() -> No
     assert jax_record.compilation_used is True
 
 
+def test_p3_the_dask_graph_is_computed_once_per_call_not_again_at_transfer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Host transfer must time the transfer, not a second compute of the graph.
+
+    The parent harness discarded what ``synchronize`` returned, so
+    ``to_numpy`` computed the last call's graph again: 8 computes for 7 calls.
+    """
+    import dask.array
+
+    backend = get_backend("dask", chunks="whole_array")
+    call = _tiny_kernel_call(backend)
+    computes: list[int] = []
+    original = dask.array.Array.compute
+
+    def counted(self: Any, *args: Any, **kwargs: Any) -> Any:
+        computes.append(1)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(dask.array.Array, "compute", counted)
+    timing = time_backend_call(call, backend=backend)
+
+    assert len(computes) == timing.steady_state_iterations + 2
+    assert isinstance(timing.host_result, np.ndarray)
+
+
 # =========================================================================
 # The backend-parity predicate is relative to the reference's brightness
 # =========================================================================
