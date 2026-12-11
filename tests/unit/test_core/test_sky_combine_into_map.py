@@ -370,3 +370,130 @@ class TestMonopoleMergedInIntensity:
             [a, b], representation="healpix_map", precision=precision
         )
         assert combined.provenance.monopole_k == 0.1 + 0.2
+
+
+def _smooth_alms(seed: int, lmax: int = 24, scale: float = 6.0):
+    rng = np.random.default_rng(seed)
+    size = hp.Alm.getsize(lmax)
+    ell, _ = hp.Alm.getlm(lmax)
+
+    def draw():
+        alm = rng.normal(size=size) + 1j * rng.normal(size=size)
+        alm[ell < 2] = 0.0
+        return alm * np.exp(-((ell / scale) ** 2))
+
+    return [draw(), draw(), draw()], lmax
+
+
+def _iau_qu(alms, lmax: int, nside: int):
+    """healpy's harmonic synthesis, with COSMO U turned into IAU U."""
+    t, q, u_cosmo = hp.alm2map(alms, nside, lmax=lmax, pol=True)
+    return t, q, -u_cosmo
+
+
+def _polarized_model(t, q, u, *, nside, ordering, precision):
+    if ordering == "nest":
+        to_nest = hp.nest2ring(nside, np.arange(hp.nside2npix(nside)))
+        t, q, u = t[to_nest], q[to_nest], u[to_nest]
+    return SkyModel(
+        healpix=HealpixData(
+            maps=t[None, :] + 10.0,
+            q_maps=q[None, :],
+            u_maps=u[None, :],
+            v_maps=np.zeros((1, t.size)),
+            nside=nside,
+            frequencies=np.array([150e6]),
+            coordinate_frame="icrs",
+            ordering=ordering,
+        ),
+        model_name="polarized",
+        precision=precision,
+    )
+
+
+def _ring(values, *, nside, ordering):
+    if ordering == "nest":
+        return values[hp.ring2nest(nside, np.arange(hp.nside2npix(nside)))]
+    return values
+
+
+def _cap_error(q, u, q_true, u_true, nside):
+    """Largest |delta P| / max |P| within 15 deg of either pole."""
+    theta, _ = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+    cap = (theta < np.radians(15)) | (theta > np.radians(165))
+    amplitude = np.max(np.hypot(q_true, u_true))
+    return float(np.max(np.hypot(q - q_true, u - u_true)[cap]) / amplitude)
+
+
+class TestSpinTwoRegrid:
+    """(d) T4:sky-combine-region-F18: Q/U were regridded as two scalars.
+
+    The oracle is healpy's spin-2 harmonic synthesis of one smooth field
+    (l <= 24) at both resolutions. Pixel averaging differs from the value at
+    a pixel centre by a smoothing term that halves with the pixel size; a
+    scalar treatment of Q/U adds an error near the poles that does not.
+    """
+
+    @pytest.mark.parametrize("ordering", ["ring", "nest"])
+    def test_downgrade_matches_the_harmonic_field(self, precision, ordering):
+        alms, lmax = _smooth_alms(1)
+        errors = []
+        for nside_out in (16, 32):
+            nside_in = 2 * nside_out
+            t_in, q_in, u_in = _iau_qu(alms, lmax, nside_in)
+            t_true, q_true, u_true = _iau_qu(alms, lmax, nside_out)
+            model = _polarized_model(
+                t_in, q_in, u_in, nside=nside_in, ordering=ordering, precision=precision
+            )
+            out = regrid_healpix_model(model, nside=nside_out).healpix
+            assert out is not None
+            q = _ring(out.q_maps[0], nside=nside_out, ordering=ordering)
+            u = _ring(out.u_maps[0], nside=nside_out, ordering=ordering)
+            t = _ring(out.maps[0], nside=nside_out, ordering=ordering) - 10.0
+            amplitude = np.max(np.hypot(q_true, u_true))
+            error = np.hypot(q - q_true, u - u_true) / amplitude
+            scalar_baseline = np.max(np.abs(t - t_true)) / np.max(np.abs(t_true))
+            # No error beyond the smoothing a scalar map has at this grid
+            # (measured: 1.16e-2 vs 1.16e-2 at 32->16, 5.5e-3 vs 5.4e-3 at
+            # 64->32); the two-scalar treatment reached 8.7e-2 and 7.7e-2
+            # in the polar caps.
+            assert np.max(error) <= 1.2 * scalar_baseline
+            errors.append(_cap_error(q, u, q_true, u_true, nside_out))
+        # The polar-cap error falls with the pixel size (measured 4.0e-3 ->
+        # 1.7e-3; the two-scalar treatment 8.7e-2 -> 7.7e-2).
+        assert errors[1] <= 0.6 * errors[0]
+        assert errors[0] < 1e-2
+
+    def test_upgrade_converges_at_the_poles(self, precision):
+        alms, lmax = _smooth_alms(2)
+        errors = []
+        for nside_in in (16, 32):
+            nside_out = 2 * nside_in
+            t_in, q_in, u_in = _iau_qu(alms, lmax, nside_in)
+            _, q_true, u_true = _iau_qu(alms, lmax, nside_out)
+            model = _polarized_model(
+                t_in, q_in, u_in, nside=nside_in, ordering="ring", precision=precision
+            )
+            out = regrid_healpix_model(model, nside=nside_out).healpix
+            assert out is not None
+            errors.append(
+                _cap_error(out.q_maps[0], out.u_maps[0], q_true, u_true, nside_out)
+            )
+        # Copying a parent's value is first order in the pixel size; with
+        # the basis change the polar error halves (measured: 6.9e-2 ->
+        # 3.6e-2), without it it barely falls (1.8e-1 -> 1.4e-1).
+        assert errors[1] <= 0.6 * errors[0]
+        assert errors[1] < 0.1
+
+    def test_up_then_down_is_the_identity(self, precision):
+        alms, lmax = _smooth_alms(3)
+        t, q, u = _iau_qu(alms, lmax, 8)
+        model = _polarized_model(t, q, u, nside=8, ordering="nest", precision=precision)
+        back = regrid_healpix_model(regrid_healpix_model(model, nside=32), nside=8)
+        assert back.healpix is not None
+        np.testing.assert_allclose(
+            back.healpix.q_maps, model.healpix.q_maps, atol=1e-13
+        )
+        np.testing.assert_allclose(
+            back.healpix.u_maps, model.healpix.u_maps, atol=1e-13
+        )
