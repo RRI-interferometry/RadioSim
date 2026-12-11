@@ -65,6 +65,36 @@ class UnsupportedPolarizationBasisError(FormatRepresentationError):
     """A correlation coordinate set is outside the two output bases."""
 
 
+class UnrepresentableResultDtypeError(FormatRepresentationError):
+    """A result format cannot store the visibility dtype the run will produce.
+
+    Raised before the run, from the configured output precision, so a refused
+    combination costs no solve.  ``formats`` names, in a fixed order, the
+    result formats that can store ``result_dtype``.
+    """
+
+    def __init__(
+        self,
+        format_name: str,
+        result_dtype: str,
+        formats: tuple[str, ...],
+    ) -> None:
+        self.format_name = format_name
+        self.result_dtype = result_dtype
+        self.formats = formats
+        can = ", ".join(formats) if formats else "none"
+        super().__init__(
+            f"result format {format_name} cannot store {result_dtype} "
+            "visibilities, which execution.precision.output float128 (the "
+            "'extended' preset) produces; the run is refused before it is "
+            f"solved. Formats that can store {result_dtype}: {can} (summary_json "
+            "records the result's metadata and fingerprints, not the "
+            "visibilities). To save the visibilities in "
+            f"{format_name}, set execution.precision.output to float64 "
+            "(complex128) or float32 (complex64)."
+        )
+
+
 class UnsafeResultInputError(ResultIOError):
     """An input file violates the safe canonical result contract."""
 

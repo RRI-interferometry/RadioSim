@@ -419,10 +419,15 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
                 "export_pol_convention": "sum",
             },
             {"output": "float128"},
-            "uvfits cannot represent the configured output precision",
+            "result format uvfits cannot store complex256 visibilities",
+        ),
+        (
+            {"save_results": True, "result_format": "hdf5"},
+            {"preset": "extended"},
+            "result format hdf5 cannot store complex256 visibilities",
         ),
     ],
-    ids=["plot_renderer", "result_format_precision"],
+    ids=["plot_renderer", "result_format_precision", "hdf5_extended_precision"],
 )
 def test_validate_and_config_mode_agree_on_workflow_rejections(
     tmp_path: Path,
@@ -465,11 +470,17 @@ def test_check_workflow_document_reports_plot_and_format_rejections_together(
 
     rejections = check_workflow_document(bundle.workflow, runtime=bundle.runtime)
 
-    assert [str(error) for error in rejections] == [
+    messages = [str(error) for error in rejections]
+    assert len(messages) == 2
+    assert messages[0] == (
         "only the bokeh result renderer is implemented; "
-        "workflow.plotting_backend='matplotlib'",
-        "uvfits cannot represent the configured output precision",
-    ]
+        "workflow.plotting_backend='matplotlib'"
+    )
+    # The output-precision rule moved from the CLI's own Measurement Set and
+    # UVFITS check into the shared writer rules, which cover every format.
+    assert messages[1].startswith(
+        "result format uvfits cannot store complex256 visibilities"
+    )
 
 
 @pytest.mark.parametrize("source_format", ["uvfits", "measurement_set"])

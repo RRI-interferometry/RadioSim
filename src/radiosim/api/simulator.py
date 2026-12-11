@@ -2469,7 +2469,9 @@ class Simulator:
         refused); a UVFITS run that writes an antenna ``fixed`` gives its
         :class:`~radiosim.io.standard_visibility.UvfitsFixedMountWarning`
         here, and :meth:`save` does not repeat it.  Refusals that depend on
-        the computed visibilities still come from :meth:`save`.
+        the computed visibilities still come from :meth:`save`.  An output
+        precision of ``float128`` (the ``extended`` preset, a ``complex256``
+        result) is refused here for every format but ``summary_json``.
 
         Parameters
         ----------
@@ -2491,6 +2493,8 @@ class Simulator:
 
         Raises
         ------
+        radiosim.io.result_errors.UnrepresentableResultDtypeError
+            The format cannot store the configured output precision.
         radiosim.io.result_errors.FormatRepresentationError
             The format cannot hold this instrument or frequency axis.
         radiosim.io.result_errors.OptionalResultDependencyError
