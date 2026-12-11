@@ -756,6 +756,30 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
     }
 }
 
+#: A seeded turbulent screen drifting with frozen flow: the screen's column
+#: is computed on the host and must reach every backend unchanged.
+_PARITY_IONOSPHERE_TURBULENT: dict[str, Any] = {
+    "Z": {
+        "tec": {
+            "kind": "turbulent",
+            "vertical_tec_tecu": 25.0,
+            "strength": {"kind": "r0", "r0_m": 600.0, "reference_frequency_hz": 1.5e8},
+            "outer_scale": {"kind": "von_karman", "outer_scale_m": 20000.0},
+            "screen_plane": "shell",
+            "seed": 20261211,
+            "drift": {
+                "velocity": {
+                    "kind": "east_north",
+                    "east_m_per_s": 180.0,
+                    "north_m_per_s": -60.0,
+                },
+                "reference_epoch_utc": "2024-12-31T23:00:00",
+            },
+        },
+        "minimum_elevation_deg": 0.0,
+    }
+}
+
 #: The two baseline-dependent terms.  ``M`` carries a full 2x2 -- every
 #: entry different, and the cross-hand entries not zero -- so a parity failure
 #: in the Hadamard multiply cannot hide in a diagonal; ``Q`` has no parameter to
@@ -799,6 +823,7 @@ _PARITY_7G_CASES = [
     ("T-simple", _PARITY_TROPOSPHERE_SIMPLE),
     ("Z", _PARITY_IONOSPHERE),
     ("Z-gradient", _PARITY_IONOSPHERE_GRADIENT),
+    ("Z-turbulent", _PARITY_IONOSPHERE_TURBULENT),
     ("T+Z", {**_PARITY_TROPOSPHERE, **_PARITY_IONOSPHERE}),
 ]
 

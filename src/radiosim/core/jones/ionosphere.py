@@ -108,6 +108,7 @@ Sotomayor-Beltran et al. (2013), A&A 552, A58 -- ``RMextract`` conventions.
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -115,6 +116,7 @@ import numpy as np
 import numpy.typing as npt
 
 from radiosim.core.jones.base import JonesTerm
+from radiosim.core.jones.ionosphere_screens import ResolvedTurbulentTecModel
 from radiosim.core.jones_errors import (
     InvalidJonesConfigError,
     require_finite_jones_block,
@@ -309,7 +311,7 @@ class IonosphereJones(JonesTerm):
 
     Parameters
     ----------
-    tec_model : ResolvedTecModel
+    tec_model : ResolvedTecModel or ResolvedTurbulentTecModel
         The vertical-TEC model, already resolved and range-checked.
     antenna_positions_enu_m : ndarray
         ``(n_antenna_rows, 3)`` topocentric East, North, Up positions in metres,
@@ -335,14 +337,17 @@ class IonosphereJones(JonesTerm):
     def __init__(
         self,
         *,
-        tec_model: ResolvedTecModel,
+        tec_model: ResolvedTecModel | ResolvedTurbulentTecModel,
         antenna_positions_enu_m: npt.NDArray[np.float64],
         shell_height_m: float,
         rotation_measures_rad_m2: npt.NDArray[np.float64],
         minimum_elevation_deg: float,
     ) -> None:
-        if type(tec_model) is not ResolvedTecModel:
-            raise TypeError("IonosphereJones tec_model must be a ResolvedTecModel")
+        if type(tec_model) not in (ResolvedTecModel, ResolvedTurbulentTecModel):
+            raise TypeError(
+                "IonosphereJones tec_model must be a ResolvedTecModel or a "
+                "ResolvedTurbulentTecModel"
+            )
         positions = np.array(
             antenna_positions_enu_m, dtype=np.float64, copy=True, order="C"
         )
@@ -377,6 +382,13 @@ class IonosphereJones(JonesTerm):
         self._shell_height_m = height
         self._rotation_measures_rad_m2 = rotation_measures
         self._minimum_elevation_deg = minimum_elevation
+        # One cached slant column per antenna row and solver thread, keyed by
+        # the direction batch object itself (held, so its identity cannot be
+        # reused) and the time: the solver builds one batch per time step and
+        # evaluates every channel against it, and a screen's column does not
+        # depend on frequency.  Thread-local because solver workers are
+        # threads sharing this term.
+        self._slant_cache = threading.local()
 
     # ------------------------------------------------------------------ shape
 
@@ -390,7 +402,7 @@ class IonosphereJones(JonesTerm):
         return "implemented"
 
     @property
-    def tec_model(self) -> ResolvedTecModel:
+    def tec_model(self) -> ResolvedTecModel | ResolvedTurbulentTecModel:
         """The resolved vertical-TEC model."""
         return self._tec_model
 
@@ -499,18 +511,34 @@ class IonosphereJones(JonesTerm):
         self,
         antenna_idx: int,
         directions: DirectionBatch,
+        *,
+        time_mjd: float | None = None,
     ) -> npt.NDArray[np.float64]:
         """Return this antenna's slant electron column per direction, in TECU.
 
         Public because it is the quantity the invariant tests compare against the
         transcribed closed form, and because a diagnostic of an ionospheric
         screen wants the column rather than the matrix.
+
+        ``time_mjd`` (UTC Modified Julian Date) is required exactly when the
+        screen varies with time; a static screen ignores it.
         """
         row = self._require_row(antenna_idx)
+        model = self._tec_model
+        time_key = None if time_mjd is None else float(time_mjd)
+        cache: dict[int, tuple[object, float | None, Any]] | None = None
+        if type(model) is ResolvedTurbulentTecModel:
+            cache = getattr(self._slant_cache, "rows", None)
+            if cache is None:
+                cache = {}
+                self._slant_cache.rows = cache
+            cached = cache.get(row)
+            if cached is not None and cached[0] is directions and cached[1] == time_key:
+                return cached[2]
         altitude = np.asarray(directions.alt_rad, dtype=np.float64)
-        if self._tec_model.is_uniform:
+        if model.is_uniform:
             vertical = np.full(
-                altitude.shape, self._tec_model.vertical_tec_tecu, dtype=np.float64
+                altitude.shape, model.vertical_tec_tecu, dtype=np.float64
             )
         else:
             east_offset, north_offset = pierce_point_offset_m(
@@ -518,17 +546,31 @@ class IonosphereJones(JonesTerm):
                 directions.az_rad,
                 shell_height_m=self._shell_height_m,
             )
-            vertical = self._tec_model.vertical_tec_tecu_at(
-                east_offset + float(self._positions_enu_m[row, 0]),
-                north_offset + float(self._positions_enu_m[row, 1]),
-            )
-        return vertical * slant_factor(altitude, shell_height_m=self._shell_height_m)
+            east = east_offset + float(self._positions_enu_m[row, 0])
+            north = north_offset + float(self._positions_enu_m[row, 1])
+            if type(model) is ResolvedTurbulentTecModel:
+                vertical = model.vertical_tec_tecu_at(
+                    east,
+                    north,
+                    shell_scale=(EARTH_RADIUS_M + self._shell_height_m)
+                    / EARTH_RADIUS_M,
+                    time_mjd=time_key,
+                )
+            else:
+                vertical = model.vertical_tec_tecu_at(east, north)
+        slant = vertical * slant_factor(altitude, shell_height_m=self._shell_height_m)
+        if cache is not None:
+            slant.setflags(write=False)
+            cache[row] = (directions, time_key, slant)
+        return slant
 
     def dispersive_phase_rad(
         self,
         antenna_idx: int,
         directions: DirectionBatch,
         frequency_hz: float,
+        *,
+        time_mjd: float | None = None,
     ) -> npt.NDArray[np.float64]:
         """Return ``+2 pi k_TEC sTEC / nu`` per direction, in radians.
 
@@ -542,7 +584,7 @@ class IonosphereJones(JonesTerm):
             2.0
             * math.pi
             * TEC_PHASE_CONSTANT_HZ_PER_TECU
-            * self.slant_tec_tecu(antenna_idx, directions)
+            * self.slant_tec_tecu(antenna_idx, directions, time_mjd=time_mjd)
             / float(frequency_hz)
         )
 
@@ -577,16 +619,20 @@ class IonosphereJones(JonesTerm):
         """Return this antenna's ``(n_dir, 2, 2)`` ionospheric matrices.
 
         Direction-dependent, so the return is one matrix per direction.
-        The time enters through the direction batch's own
+        The geometry's time dependence enters through the direction batch's own
         altitudes rather than through ``time_mjd``: the batch is what the solver
         resolved at this step, and re-deriving the geometry from the clock would
-        be a second, silently divergent copy of it.
+        be a second, silently divergent copy of it.  ``time_mjd`` is read only
+        by a screen that itself changes with time (frozen-flow drift), and only
+        as an absolute UTC time.
 
         All trigonometry runs on the host over the batch's ``float64`` arrays; no
         array value is branched on and no device value is read back.
         """
         self.reject_low_elevation(directions)
-        phase = self.dispersive_phase_rad(antenna_idx, directions, frequency_hz)
+        phase = self.dispersive_phase_rad(
+            antenna_idx, directions, frequency_hz, time_mjd=time_mjd
+        )
         phasor = np.exp(1j * phase)
         angle = self.faraday_angle_rad(antenna_idx, frequency_hz)
         cosine = math.cos(angle)
@@ -602,11 +648,13 @@ class IonosphereJones(JonesTerm):
     def get_config(self) -> dict[str, Any]:
         """Include the resolved screen parameters in the term's record."""
         config = super().get_config()
-        config["vertical_tec_tecu"] = self._tec_model.vertical_tec_tecu
-        config["gradient_east_tecu_per_km"] = self._tec_model.gradient_east_tecu_per_km
-        config["gradient_north_tecu_per_km"] = (
-            self._tec_model.gradient_north_tecu_per_km
-        )
+        model = self._tec_model
+        config["vertical_tec_tecu"] = model.vertical_tec_tecu
+        if type(model) is ResolvedTecModel:
+            config["gradient_east_tecu_per_km"] = model.gradient_east_tecu_per_km
+            config["gradient_north_tecu_per_km"] = model.gradient_north_tecu_per_km
+        else:
+            config["tec_screen"] = model.as_config()
         config["shell_height_m"] = self._shell_height_m
         config["rotation_measures_rad_m2"] = [
             float(value) for value in self._rotation_measures_rad_m2

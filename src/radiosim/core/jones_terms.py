@@ -84,6 +84,13 @@ from radiosim.core.jones.crosshand import CrosshandJones
 from radiosim.core.jones.delay import CableReflectionJones, DelayJones
 from radiosim.core.jones.gain import GainJones, ResolvedGainTimeModel
 from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
+from radiosim.core.jones.ionosphere_screens import (
+    ResolvedFrozenFlow,
+    ResolvedTurbulentTecModel,
+    TurbulentScreen,
+    screen_velocity_east_north,
+    tec_structure_amplitude,
+)
 from radiosim.core.jones.parallactic import SUPPORTED_MOUNT_TYPES
 from radiosim.core.jones.polarization_leakage import (
     LeakageCoefficient,
@@ -1088,6 +1095,69 @@ def _resolve_troposphere_term(
     )
 
 
+def _resolve_screen_drift(config: Any) -> ResolvedFrozenFlow | None:
+    """Return the resolved frozen-flow drift of a ``jones.Z`` screen, or ``None``."""
+    if config is None:
+        return None
+    velocity = config.velocity
+    if velocity.kind == "east_north":
+        east, north = float(velocity.east_m_per_s), float(velocity.north_m_per_s)
+    else:
+        east, north = screen_velocity_east_north(
+            speed_m_per_s=float(velocity.speed_m_per_s),
+            azimuth_deg=float(velocity.azimuth_deg),
+            azimuth_names=velocity.azimuth_names,
+        )
+    return ResolvedFrozenFlow(
+        velocity_east_m_per_s=east,
+        velocity_north_m_per_s=north,
+        reference_epoch_utc=str(config.reference_epoch_utc),
+    )
+
+
+def _resolve_turbulent_tec_model(config: Any) -> ResolvedTurbulentTecModel:
+    """Return the resolved ``turbulent`` screen of a ``jones.Z`` block."""
+    strength = config.strength
+    if strength.kind == "r0":
+        amplitude = tec_structure_amplitude(
+            "r0",
+            length_m=float(strength.r0_m),
+            reference_frequency_hz=float(strength.reference_frequency_hz),
+        )
+    elif strength.kind == "diffractive_scale":
+        amplitude = tec_structure_amplitude(
+            "diffractive_scale",
+            length_m=float(strength.diffractive_scale_m),
+            reference_frequency_hz=float(strength.reference_frequency_hz),
+        )
+    else:
+        amplitude = tec_structure_amplitude(
+            "differential_tec_rms",
+            length_m=float(strength.separation_m),
+            rms_tecu=float(strength.rms_tecu),
+        )
+    outer = config.outer_scale
+    length_m = float(
+        outer.outer_scale_m if outer.kind == "von_karman" else outer.largest_scale_m
+    )
+    try:
+        screen = TurbulentScreen(
+            amplitude=amplitude,
+            outer_scale=outer.kind,
+            length_m=length_m,
+            seed=int(config.seed),
+        )
+    except ValueError as exc:
+        raise InvalidJonesConfigError(f"jones.Z.tec.outer_scale: {exc}") from exc
+    return ResolvedTurbulentTecModel(
+        vertical_tec_tecu=float(config.vertical_tec_tecu),
+        screen=screen,
+        screen_plane=config.screen_plane,
+        drift=_resolve_screen_drift(config.drift),
+        strength=strength.model_dump(mode="json"),
+    )
+
+
 def _resolve_ionosphere_term(
     config: IonosphereTermConfig,
     *,
@@ -1097,15 +1167,19 @@ def _resolve_ionosphere_term(
 ) -> IonosphereJones:
     """Build the ``Z`` term from a validated ``jones.Z`` block."""
     tec_config = config.tec
-    tec_model = ResolvedTecModel(
-        vertical_tec_tecu=float(tec_config.vertical_tec_tecu),
-        gradient_east_tecu_per_km=float(
-            getattr(tec_config, "gradient_east_tecu_per_km", 0.0)
-        ),
-        gradient_north_tecu_per_km=float(
-            getattr(tec_config, "gradient_north_tecu_per_km", 0.0)
-        ),
-    )
+    tec_model: ResolvedTecModel | ResolvedTurbulentTecModel
+    if tec_config.kind == "turbulent":
+        tec_model = _resolve_turbulent_tec_model(tec_config)
+    else:
+        tec_model = ResolvedTecModel(
+            vertical_tec_tecu=float(tec_config.vertical_tec_tecu),
+            gradient_east_tecu_per_km=float(
+                getattr(tec_config, "gradient_east_tecu_per_km", 0.0)
+            ),
+            gradient_north_tecu_per_km=float(
+                getattr(tec_config, "gradient_north_tecu_per_km", 0.0)
+            ),
+        )
     default_rotation_measure = (
         0.0 if config.faraday is None else float(config.faraday.rotation_measure_rad_m2)
     )
