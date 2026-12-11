@@ -124,18 +124,22 @@ bench-gpu = { cmd = "python -m pytest tests/performance/ -m performance", env = 
 # satisfiable against this repository's `pyuvdata ==3.2.1`; `1.4.2` requires
 # `pyuvdata >=3.2.3`. The wheel is `pyuvsim-1.4.0-py3-none-any.whl`, pure
 # Python, so every platform resolves. This feature is carried by exactly one
-# environment, which no CI job builds and no gate runs: the comparison it
-# supports is a non-gating comparison.
+# environment, which no gate runs: only the scheduled, non-gating workflow
+# `.github/workflows/crossval.yml` and the checkpoint job build it.
 [feature.crossval.pypi-dependencies]
 pyuvsim = "==1.4.0"
 
+[feature.crossval.tasks]
+crossval = "python -m pytest tests/crossvalidation/test_pyuvsim_comparison.py tests/crossvalidation/test_closed_form_oracles.py -m crossval -p no:cacheprovider"
+
 # One optional feature per further reference simulator. Each is carried by
 # exactly one `crossval-<name>` environment, none by `default`, and no CI job
-# builds them. The comparison modules under `tests/crossvalidation/` skip at
-# import when their simulator is absent, so `pixi run test` in `default` collects
-# no failure. Versions are the ones the 2026-11 audit measured. Environments
-# that share the `py311` solve group are `default` plus their reference and
-# nothing else; the lock of every pre-existing environment is unchanged by them.
+# builds them; the Slurm job `tests/crossvalidation/checkpoint.sbatch` runs them
+# all. The comparison modules under `tests/crossvalidation/` skip at import when
+# their simulator is absent, so `pixi run test` in `default` collects no
+# failure. Versions are the ones the 2026-11 audit measured. Environments that
+# share the `py311` solve group are `default` plus their reference and nothing
+# else; the lock of every pre-existing environment is unchanged by them.
 [feature.crossval-matvis.pypi-dependencies]
 matvis = "==1.3.3"
 
