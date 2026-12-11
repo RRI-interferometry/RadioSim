@@ -1,4 +1,4 @@
-"""Cross-simulator comparison of the G, B, Kd, D and X terms against CASA.
+"""Cross-simulator comparison of G, B, Kd, D, X and circular P against CASA.
 
 Runs only in the optional ``crossval-casa`` pixi environment (conda-forge
 ``casatools`` 6.8.0.3 with casacore 3.8.1 and the ``casadata`` measures
@@ -42,6 +42,41 @@ audit W2-07), so with ``jones.value_convention: casa_disk``:
   ``exp(i phi) diag(exp(-i phi), 1)``; CASA's ``Xf`` puts its phase on feed 0,
   so ``Xf = exp(-i phi)`` plus a scalar ``G`` table of ``exp(i phi)`` on both
   feeds.
+
+Circular receptors with ``parang=True`` (audit item w3-nc-6)
+============================================================
+
+RadioSim's ``U`` (circular, ``celestial``) and ``C`` (circular, ``az_za``) of
+one polarized source; CASA corrupts ``U`` with ``setapply(type='P')`` (what
+``applycal(parang=True)`` adds) after setting its copy's ``MOUNT`` to
+``ALT-AZ`` (RadioSim writes ``other`` for a layout file with no mount) and its
+``FIELD`` to the source, because CASA rotates by the parallactic angle of the
+field direction, RadioSim by each source's.  Mapping, stated first:
+
+* Both write the circular rotation as ``P = diag(exp(-i a), exp(+i a))`` on
+  ``(R, L)`` applied as ``P V P^H``, ``a`` the angle plus the receptor angle
+  (0 here).  RadioSim's ``a`` is the site's apparent parallactic angle ``psi``
+  for every antenna; CASA's is each antenna's own ``chi_a``, at its own ITRF
+  position.  ``chi_a`` comes from CASA's ``measures`` tool (worker op
+  ``parangle``: position angle of the ``HADEC`` pole in ``AZEL``; it equals
+  what ``corrupt`` applies to 3e-8 rad), ``psi`` from astropy, and
+  ``D_p C D_q^H`` with ``D = diag(exp(-i d), exp(+i d))``,
+  ``d = chi_a - psi``, is compared with CASA: the reference's angle
+  transferred, never fitted.
+* casacore's ``AZEL`` zenith is geocentric; RadioSim's vertical (and an
+  alt-az mount's axis) is geodetic.  At the shared site (-30.72 deg) that puts
+  CASA's angle 2.5e-3 rad from astropy's apparent one, and astropy's angle
+  recomputed with the geocentric latitude leaves 1.2e-5 rad (a prototype run,
+  2026-12-11).  The case therefore runs at latitude 0, where the two
+  latitudes coincide.
+* What is left of ``chi_a - q_a`` (astropy at antenna ``a``, geocentric
+  latitude) is casacore-versus-astropy astrometry, 2.1e-6 rad for this source
+  (6.3e-6 for another direction in the prototype; casadata's dUT1 is within
+  1.7e-4 s of the pinned table, so not that).  It is checked against
+  ``1e-5`` rad, a stated tolerance, not a derived floor.
+
+Controls: the cube without the per-antenna transfer (2.3e-5, 19 times the
+bound), the opposite rotation sense, and CASA against the unrotated ``U``.
 
 Tolerance
 =========
@@ -310,7 +345,17 @@ def _caltables(term: str, mapping: str, work: Path, frequencies: np.ndarray):
     return tables
 
 
-def _write_ms(tmp_path: Path, name: str, jones: dict | None, ra, dec, stokes) -> Path:
+def _write_ms(
+    tmp_path: Path,
+    name: str,
+    jones: dict | None,
+    ra,
+    dec,
+    stokes,
+    *,
+    basis: str = "linear",
+    frame: str = "celestial",
+) -> Path:
     from radiosim.io.measurement_set import write_measurement_set
 
     frequencies = np.array(FREQUENCIES_HZ)
@@ -332,19 +377,20 @@ def _write_ms(tmp_path: Path, name: str, jones: dict | None, ra, dec, stokes) ->
         beams={"mode": "shared_fits", "beam": {"kind": "fits", "path": str(beamfits)}},
     )
     mapping["receptors"] = {
-        "default": {"basis": "linear", "feed_rotation_deg": 0.0},
+        "default": {"basis": basis, "feed_rotation_deg": 0.0},
         "output_basis": "auto",
-        "frame": "celestial",
+        "frame": frame,
     }
     if jones is not None:
         mapping["jones"] = jones
     result = shared.run_radiosim(mapping)
+    feed_order = {"export_feed_label_order": "x_east"} if basis == "linear" else {}
     return write_measurement_set(
         result,
         work / f"{name}.ms",
         overwrite=True,
         export_pol_convention="sum",
-        export_feed_label_order="x_east",
+        **feed_order,
     )
 
 
@@ -425,3 +471,212 @@ def test_term_agrees_with_casa_corrupt(term, sky, uncorrupted, casa_environment)
     )
     assert residual <= BOUND
     assert control > 1e-3
+
+
+#: The parallactic-angle case is run at the equator: casacore's ``AZEL`` frame
+#: has a geocentric zenith, RadioSim's vertical is geodetic, and only at latitude
+#: 0 (and the poles) do the two coincide (module docstring).
+PARANG_LATITUDE_DEG = 0.0
+PARANG_SOURCE_IQUV = (2.0, 0.4, -0.3, 0.1)
+#: Astrometry, not a convention: casacore's measures and astropy put the
+#: direction's parallactic angle 2.1e-6 rad apart here (module docstring).
+#: A stated tolerance, checked loosely, never at machine precision.
+PARANG_ASTROMETRY_TOLERANCE_RAD = 1e-5
+
+
+def _site_parallactic_angle(ra, dec, times_s: np.ndarray) -> np.ndarray:
+    """Astropy's apparent parallactic angle at the array's site, one per time.
+
+    From the pressure-zero ``AltAz`` direction, the hour angle and declination
+    about the site pole, then ``atan2(sin H, tan(lat) cos(dec) - sin(dec) cos H)``
+    with the geodetic latitude.  No RadioSim code.
+    """
+    from astropy import units
+    from astropy.coordinates import AltAz, SkyCoord
+    from astropy.time import Time
+
+    location = shared.earth_location()
+    latitude = location.lat.rad
+    source = SkyCoord(ra=ra * units.rad, dec=dec * units.rad, frame="icrs")
+    angles = np.zeros(times_s.size)
+    for index, time in enumerate(times_s):
+        frame = AltAz(
+            obstime=Time(time / 86400.0, format="mjd", scale="utc"),
+            location=location,
+            pressure=0.0 * units.hPa,
+        )
+        horizontal = source.transform_to(frame)
+        alt, az = float(horizontal.alt.rad[0]), float(horizontal.az.rad[0])
+        sin_dec = np.sin(latitude) * np.sin(alt) + np.cos(latitude) * np.cos(
+            alt
+        ) * np.cos(az)
+        dec_app = np.arcsin(sin_dec)
+        hour = np.arctan2(
+            -np.cos(alt) * np.sin(az),
+            np.cos(latitude) * np.sin(alt)
+            - np.sin(latitude) * np.cos(alt) * np.cos(az),
+        )
+        angles[index] = np.arctan2(
+            np.sin(hour),
+            np.tan(latitude) * np.cos(dec_app) - np.sin(dec_app) * np.cos(hour),
+        )
+    return angles
+
+
+def _circular_rotation(data, ant1, ant2, time_index, delta) -> np.ndarray:
+    """``D_p V D_q^H`` with ``D(d) = diag(exp(-i d), exp(+i d))`` on ``[RR, RL, LR, LL]``.
+
+    ``delta`` is ``(time, antenna)``; ``data`` is ``(row, chan, corr)``.
+    """
+    dp = delta[time_index, ant1][:, None]
+    dq = delta[time_index, ant2][:, None]
+    factors = np.stack(
+        [
+            np.exp(-1j * (dp - dq)),
+            np.exp(-1j * (dp + dq)),
+            np.exp(1j * (dp + dq)),
+            np.exp(1j * (dp - dq)),
+        ],
+        axis=-1,
+    )
+    return data * factors
+
+
+def test_circular_parallactic_rotation_agrees_with_casa_parang(
+    tmp_path, casa_environment, monkeypatch
+):
+    """Circular receptors on an alt-az mount against CASA's ``parang=True``.
+
+    RadioSim's ``U`` (``celestial``) and ``C`` (``az_za``) cubes of one
+    polarized source; CASA corrupts ``U`` with ``setapply(type='P')`` (what
+    ``applycal(parang=True)`` adds) after its copy's ``MOUNT`` is set to
+    ``ALT-AZ`` and its ``FIELD`` to the source.  CASA rotates each antenna by
+    its own angle ``chi_a``; RadioSim rotates every antenna by the site's
+    ``psi``.  ``chi_a`` comes from CASA's own ``measures`` tool, ``psi`` from
+    astropy; their difference is transferred onto ``C`` by
+    :func:`_circular_rotation`, never fitted.
+    """
+    monkeypatch.setattr(shared, "LATITUDE_DEG", PARANG_LATITUDE_DEG)
+    ra, dec = shared.sources_above_horizon(START_TIME_ISO, 1, SKY_SEED + 11, 50.0)
+    stokes = np.zeros((4, len(FREQUENCIES_HZ), 1))
+    stokes[:, :, 0] = np.array(PARANG_SOURCE_IQUV)[:, None]
+    plain_ms = _write_ms(
+        tmp_path, "parang-u", None, ra, dec, stokes, basis="circular", frame="celestial"
+    )
+    rotated_ms = _write_ms(
+        tmp_path, "parang-c", None, ra, dec, stokes, basis="circular", frame="az_za"
+    )
+    ours = _casa(
+        casa_environment, {"op": "read", "ms": str(rotated_ms)}, tmp_path / "r"
+    )
+    theirs = _casa(
+        casa_environment,
+        {
+            "op": "corrupt",
+            "ms": str(plain_ms),
+            "tables": [],
+            "parang": True,
+            "mount": "ALT-AZ",
+            "field_dir": [float(ra[0]), float(dec[0])],
+        },
+        tmp_path / "p",
+    )
+    for key in ("time", "ant1", "ant2"):
+        assert np.array_equal(ours[key], theirs[key])
+    times = np.unique(ours["time"])
+    chi = _casa(
+        casa_environment,
+        {
+            "op": "parangle",
+            "ms": str(plain_ms),
+            "times": [float(t) for t in times],
+            "ra": float(ra[0]),
+            "dec": float(dec[0]),
+        },
+        tmp_path / "a",
+    )["parallactic_angle_rad"]
+    psi = _site_parallactic_angle(ra, dec, times)
+    time_index = np.searchsorted(times, ours["time"])
+    mapped = _circular_rotation(
+        ours["data"], ours["ant1"], ours["ant2"], time_index, chi - psi[:, None]
+    )
+    residual = shared.headline_relative(mapped, theirs["data"])
+    control_unmapped = shared.headline_relative(ours["data"], theirs["data"])
+    control_opposite = shared.headline_relative(
+        _circular_rotation(
+            ours["data"], ours["ant1"], ours["ant2"], time_index, -chi - psi[:, None]
+        ),
+        theirs["data"],
+    )
+    control_unrotated = shared.headline_relative(
+        _casa(casa_environment, {"op": "read", "ms": str(plain_ms)}, tmp_path / "u")[
+            "data"
+        ],
+        theirs["data"],
+    )
+    astrometry = _per_antenna_astrometry_gap(
+        plain_ms, casa_environment, ra, dec, chi, times, tmp_path
+    )
+    shared.emit_metrics(
+        "casa_parang_circular",
+        {
+            "headline_relative": residual,
+            "bound": BOUND,
+            "max_abs_chi_minus_psi_rad": float(np.max(np.abs(chi - psi[:, None]))),
+            "casa_minus_astropy_per_antenna_rad": astrometry,
+            "control_without_per_antenna_transfer": control_unmapped,
+            "control_opposite_rotation_sense": control_opposite,
+            "control_casa_vs_unrotated": control_unrotated,
+        },
+    )
+    assert residual <= BOUND
+    assert control_unmapped > BOUND
+    assert control_opposite > 1e-2
+    assert control_unrotated > 1e-2
+    assert astrometry < PARANG_ASTROMETRY_TOLERANCE_RAD
+
+
+def _per_antenna_astrometry_gap(ms, environment, ra, dec, chi, times, tmp_path):
+    """``max |chi_a(CASA) - q_a(astropy)|``, each at antenna ``a``'s own position.
+
+    astropy's angle uses the geocentric latitude of the antenna, as casacore's
+    ``AZEL`` does; at latitude 0 that equals the geodetic one to 1e-8 rad over
+    the array.
+    """
+    from astropy import units
+    from astropy.coordinates import AltAz, EarthLocation, SkyCoord
+    from astropy.time import Time
+
+    positions = _casa(
+        environment, {"op": "read_antennas", "ms": str(ms)}, tmp_path / "ant"
+    )["position_m"]
+    source = SkyCoord(ra=ra * units.rad, dec=dec * units.rad, frame="icrs")
+    gap = 0.0
+    for index, time in enumerate(times):
+        for antenna, position in enumerate(positions):
+            location = EarthLocation.from_geocentric(*position, unit=units.m)
+            frame = AltAz(
+                obstime=Time(time / 86400.0, format="mjd", scale="utc"),
+                location=location,
+                pressure=0.0 * units.hPa,
+            )
+            horizontal = source.transform_to(frame)
+            alt, az = float(horizontal.alt.rad[0]), float(horizontal.az.rad[0])
+            geodetic = location.lat.rad
+            x, y, z = (float(v.to_value(units.m)) for v in location.geocentric)
+            geocentric = np.arctan2(z, np.hypot(x, y))
+            dec_app = np.arcsin(
+                np.sin(geodetic) * np.sin(alt)
+                + np.cos(geodetic) * np.cos(alt) * np.cos(az)
+            )
+            hour = np.arctan2(
+                -np.cos(alt) * np.sin(az),
+                np.cos(geodetic) * np.sin(alt)
+                - np.sin(geodetic) * np.cos(alt) * np.cos(az),
+            )
+            q = np.arctan2(
+                np.sin(hour),
+                np.tan(geocentric) * np.cos(dec_app) - np.sin(dec_app) * np.cos(hour),
+            )
+            gap = max(gap, abs(float(chi[index, antenna] - q)))
+    return gap

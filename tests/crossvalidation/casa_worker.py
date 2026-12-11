@@ -21,9 +21,25 @@ Requests (``{"op": ...}``):
              observation midpoint), applies them with ``calibrater.setapply``
              + ``corrupt`` (``interp='nearest'``, no parallactic angle), and
              saves ``MODEL_DATA`` -- ``J_i V J_j^H`` with CASA's own Jones
-             matrices -- as ``(row, chan, corr)``.
+             matrices -- as ``(row, chan, corr)``.  Optional keys for the
+             parallactic-angle case: ``"mount"`` rewrites every row of the
+             copy's ``ANTENNA.MOUNT``, ``"field_dir"`` (``[ra, dec]`` rad,
+             J2000) rewrites its ``FIELD`` direction columns, and
+             ``"parang": true`` adds ``setapply(type='P')`` -- what CASA's
+             ``applycal(parang=True)`` does -- so CASA rotates each antenna
+             by its own parallactic angle of the field direction plus the
+             ``FEED.RECEPTOR_ANGLE``.  ``"tables"`` may then be empty.
+``parangle`` ``{"ms": path, "times": [s], "ra": rad, "dec": rad}`` -> CASA's
+             own parallactic angle of an ICRS direction for every antenna of
+             the MS at each UTC ``TIME``, ``(time, antenna)`` in rad: with the
+             ``measures`` tool, the position angle at the direction (in
+             ``AZEL``) of the ``HADEC`` pole (converted to ``AZEL``).  This is
+             the angle ``corrupt`` applies under ``parang`` (to 3e-8 rad, the
+             complex64 floor of reading it back off ``MODEL_DATA``).
 ``read``     ``{"ms": path}`` -> ``DATA``, ``TIME``, ``ANTENNA1``,
              ``ANTENNA2`` as ``(row, chan, corr)``.
+``read_antennas`` ``{"ms": path}`` -> ``ANTENNA.POSITION`` (ITRF metres),
+             ``(antenna, 3)``.
 
 The result is written to ``request["out"]`` as an ``.npz`` file.
 """
@@ -51,6 +67,14 @@ def _read(ms: str, column: str) -> dict[str, np.ndarray]:
         "ant1": table.getcol("ANTENNA1"),
         "ant2": table.getcol("ANTENNA2"),
     }
+    table.close()
+    return out
+
+
+def _read_antennas(request: dict) -> dict[str, np.ndarray]:
+    table = casatools.table()
+    table.open(f"{request['ms']}/ANTENNA")
+    out = {"position_m": np.transpose(table.getcol("POSITION"))}
     table.close()
     return out
 
@@ -127,12 +151,26 @@ def _corrupt(request: dict) -> dict[str, np.ndarray]:
     )
     table.flush()
     table.close()
+    if request.get("mount") is not None:
+        table.open(f"{ms}/ANTENNA", nomodify=False)
+        table.putcol("MOUNT", np.array([request["mount"]] * table.nrows()))
+        table.flush()
+        table.close()
+    if request.get("field_dir") is not None:
+        table.open(f"{ms}/FIELD", nomodify=False)
+        direction = np.array(request["field_dir"], dtype=np.float64).reshape(2, 1, 1)
+        for column in ("PHASE_DIR", "DELAY_DIR", "REFERENCE_DIR"):
+            table.putcol(column, np.repeat(direction, table.nrows(), axis=2))
+        table.flush()
+        table.close()
     paths = [
         _make_caltable(ms, str(work / f"t{index}.tab"), viscal, np.load(values), single)
         for index, (viscal, values, single) in enumerate(request["tables"])
     ]
     calibrater = casatools.calibrater()
     calibrater.open(ms, addcorr=False, addmodel=False)
+    if request.get("parang"):
+        calibrater.setapply(type="P")
     for path in paths:
         calibrater.setapply(table=path, interp="nearest", calwt=False)
     calibrater.corrupt()
@@ -140,12 +178,55 @@ def _corrupt(request: dict) -> dict[str, np.ndarray]:
     return _read(ms, "MODEL_DATA")
 
 
+def _parangle(request: dict) -> dict[str, np.ndarray]:
+    measures = casatools.measures()
+    quanta = casatools.quanta()
+    table = casatools.table()
+    table.open(f"{request['ms']}/ANTENNA")
+    positions = np.transpose(table.getcol("POSITION"))
+    table.close()
+    angles = np.zeros((len(request["times"]), positions.shape[0]))
+    for index, time in enumerate(request["times"]):
+        for antenna, (x, y, z) in enumerate(positions):
+            measures.doframe(measures.epoch("UTC", quanta.quantity(time, "s")))
+            measures.doframe(
+                measures.position(
+                    "ITRF",
+                    quanta.quantity(x, "m"),
+                    quanta.quantity(y, "m"),
+                    quanta.quantity(z, "m"),
+                )
+            )
+            source = measures.measure(
+                measures.direction(
+                    "ICRS",
+                    quanta.quantity(request["ra"], "rad"),
+                    quanta.quantity(request["dec"], "rad"),
+                ),
+                "AZEL",
+            )
+            pole = measures.measure(
+                measures.direction(
+                    "HADEC",
+                    quanta.quantity(0.0, "rad"),
+                    quanta.quantity(np.pi / 2, "rad"),
+                ),
+                "AZEL",
+            )
+            angles[index, antenna] = quanta.convert(
+                measures.posangle(source, pole), "rad"
+            )["value"]
+    return {"parallactic_angle_rad": angles}
+
+
 def main() -> None:
     request = json.loads(Path(sys.argv[1]).read_text())
     operation = {
         "kref": _kref,
         "corrupt": _corrupt,
+        "parangle": _parangle,
         "read": lambda r: _read(r["ms"], "DATA"),
+        "read_antennas": _read_antennas,
     }
     result = operation[request["op"]](request)
     np.savez(request["out"], **result)
