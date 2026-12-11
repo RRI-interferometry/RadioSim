@@ -144,25 +144,37 @@ def test_frequency_renderer_uses_exact_canonical_frequency_coordinates(
 
 
 def test_heatmap_renderer_uses_exact_canonical_coordinate_extents(canonical_result):
-    from bokeh.models import GlyphRenderer
+    from bokeh.models import GlyphRenderer, Quad
 
     from radiosim.visualization.bokeh_plots import plot_heatmaps
 
     document = plot_heatmaps(canonical_result)
     times = canonical_result.time_grid.to_mjd()
     frequencies = canonical_result.frequencies_hz
-    images = [
+    # This pinned the first and last sample centres as the edges of one image
+    # stretched over the grid.  The fixture's channels (100, 101.5, 103 MHz,
+    # widths 1, 0.5, 1 MHz) neither share a width nor touch, so each cell is
+    # now drawn at its own interval: the sample's integration time and the
+    # channel's width, centred on the sample.
+    integration_days = canonical_result.time_grid.integration_time_seconds / 86400.0
+    widths = canonical_result.channel_widths_hz
+    expected_left, expected_bottom = np.meshgrid(
+        times - integration_days / 2.0, frequencies - widths / 2.0
+    )
+    expected_right, expected_top = np.meshgrid(
+        times + integration_days / 2.0, frequencies + widths / 2.0
+    )
+    quads = [
         model.data_source.data
         for model in document.select({"type": GlyphRenderer})
-        if "image" in model.data_source.data
+        if isinstance(model.glyph, Quad)
     ]
-
-    assert images
-    for data in images:
-        assert data["x"] == [float(times[0])]
-        assert data["dw"] == [float(times[-1] - times[0])]
-        assert data["y"] == [float(frequencies[0])]
-        assert data["dh"] == [float(frequencies[-1] - frequencies[0])]
+    assert quads
+    for data in quads:
+        np.testing.assert_allclose(data["left"], expected_left.ravel(), atol=1e-12)
+        np.testing.assert_allclose(data["right"], expected_right.ravel(), atol=1e-12)
+        np.testing.assert_allclose(data["bottom"], expected_bottom.ravel())
+        np.testing.assert_allclose(data["top"], expected_top.ravel())
 
 
 # ---------------------------------------------------------------------------

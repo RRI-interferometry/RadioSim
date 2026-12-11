@@ -39,6 +39,7 @@ from radiosim.core.observability import (
 )
 from radiosim.utils.coordinates import (
     axis_from_ra_deg,
+    grid_extent,
     split_wrapped_path,
 )
 
@@ -55,6 +56,11 @@ def _create_blue_to_white_palette(n: int = 256) -> list[str]:
 
 
 _SOURCE_PALETTE = _create_blue_to_white_palette(256)
+
+#: The beam overlay's colour scale in dB relative to the true peak; the image
+#: and its colour bar share it, so the bar shows the range actually painted.
+_BEAM_VMIN_DB = -40.0
+_BEAM_VMAX_DB = 0.0
 
 
 class _SourceTableRow(TypedDict):
@@ -270,10 +276,17 @@ class ObservabilityBokehRenderer:
             return (-12, 12), "Sidereal Hours (wrapped)"
         return (-180, 180), "RA (wrapped deg)"
 
-    def _full_image_extent(self) -> tuple[float, float]:
+    def _full_image_extent(self) -> tuple[float, float, float, float]:
+        """Return the cell-edge ``(x, dw, y, dh)`` of the plan's grid images.
+
+        The plan grid holds sample centres, so each image cell spans half a
+        step either side of its centre; on the LST axis, degrees become hours.
+        """
+        x, dw = grid_extent(self.plan.ra_grid_deg)
+        y, dh = grid_extent(self.plan.dec_grid_deg)
         if self.plan.x_axis == "lst":
-            return -12.0, 24.0
-        return -180.0, 360.0
+            return x / 15.0, dw / 15.0, y, dh
+        return x, dw, y, dh
 
     def _to_x(self, ra_deg: np.ndarray | float) -> np.ndarray | float:
         return axis_from_ra_deg(ra_deg, self.plan.x_axis)
@@ -288,7 +301,7 @@ class ObservabilityBokehRenderer:
         if len(valid) == 0:
             return
 
-        x, dw = self._full_image_extent()
+        x, dw, y, dh = self._full_image_extent()
         mapper = LogColorMapper(
             palette="Inferno256",
             low=float(np.percentile(valid, 40)),
@@ -297,9 +310,9 @@ class ObservabilityBokehRenderer:
         renderer = plot.image(
             image=[self.plan.projected_background],
             x=x,
-            y=-90,
+            y=y,
             dw=dw,
-            dh=180,
+            dh=dh,
             color_mapper=mapper,
         )
         plot.add_tools(
@@ -326,13 +339,13 @@ class ObservabilityBokehRenderer:
         mask: np.ndarray,
         legend_label: str,
     ) -> None:
-        x, dw = self._full_image_extent()
+        x, dw, y, dh = self._full_image_extent()
         plot.image_rgba(
             image=[self._mask_to_rgba(mask)],
             x=x,
-            y=-90,
+            y=y,
             dw=dw,
-            dh=180,
+            dh=dh,
         )
 
         reference_label = (
@@ -385,17 +398,17 @@ class ObservabilityBokehRenderer:
         rgba = create_rgba_overlay(
             self.plan.beam_projection,
             cmap="RdBu_r",
-            vmin_db=-40.0,
-            vmax_db=0.0,
+            vmin_db=_BEAM_VMIN_DB,
+            vmax_db=_BEAM_VMAX_DB,
             alpha_scale=0.7,
         )
-        x, dw = self._full_image_extent()
+        x, dw, y, dh = self._full_image_extent()
         plot.image_rgba(
             image=[rgba["image"]],
             x=x,
-            y=-90,
+            y=y,
             dw=dw,
-            dh=180,
+            dh=dh,
         )
 
         contour_styles = [
@@ -432,10 +445,6 @@ class ObservabilityBokehRenderer:
                             **arguments,
                         )
 
-        finite = self.plan.beam_projection.power_db[
-            np.isfinite(self.plan.beam_projection.power_db)
-        ]
-        low = float(finite.min()) if len(finite) else -40.0
         import matplotlib.pyplot as plt
 
         cmap_fn = plt.get_cmap("RdBu_r")
@@ -445,7 +454,9 @@ class ObservabilityBokehRenderer:
         ]
         plot.add_layout(
             ColorBar(
-                color_mapper=LinearColorMapper(palette=cmap, low=low, high=0.0),
+                color_mapper=LinearColorMapper(
+                    palette=cmap, low=_BEAM_VMIN_DB, high=_BEAM_VMAX_DB
+                ),
                 label_standoff=12,
                 border_line_color=None,
                 location=(0, 0),
