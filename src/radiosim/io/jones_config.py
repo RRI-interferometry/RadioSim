@@ -616,10 +616,13 @@ class BandpassPolynomialModel(StrictFrozenModel):
         Complex polynomial coefficients, lowest order first.  A bare real
         number is accepted for a real coefficient.
     reference_frequency_hz
-        ``nu_ref``.  ``None`` resolves to the band centre.
+        ``nu_ref``.  ``None`` resolves to the midpoint of the first and last
+        channel centres.
     scale_frequency_hz
-        ``nu_scale``.  ``None`` resolves to the half-bandwidth, so that ``x``
-        spans ``[-1, 1]`` across the observed band and a low-order polynomial is
+        ``nu_scale``.  ``None`` resolves to half the difference of the first
+        and last channel centres (not the band edges), so that ``x``
+        spans ``[-1, 1]`` from the first to the last channel centre and a
+        low-order polynomial is
         well conditioned.  A single-channel observation has no half-bandwidth,
         and resolution rejects a scale it cannot derive.
     """
@@ -648,7 +651,8 @@ class BandpassTabulatedModel(StrictFrozenModel):
     ----------
     node_frequencies_hz
         Strictly increasing node frequencies, at least four of them, which is
-        the minimum a cubic spline is determined by.
+        the minimum a cubic spline is determined by.  The spline is SciPy's
+        ``CubicSpline`` with its default not-a-knot end condition.
     gains
         One complex gain per node, in the same order.
     """
@@ -1045,9 +1049,10 @@ class FrequencyPolynomialLeakageModel(StrictFrozenModel):
     coefficients0, coefficients1
         Complex coefficients for each feed, lowest order first.
     reference_frequency_hz, scale_frequency_hz
-        ``nu_ref`` and ``nu_scale``.  ``None`` resolves to the band centre and
-        the half-bandwidth respectively, exactly as for ``B``, so that ``x``
-        spans ``[-1, 1]`` across the observed band.
+        ``nu_ref`` and ``nu_scale``.  ``None`` resolves to the midpoint of the
+        first and last channel centres and half their difference, exactly as
+        for ``B``, so that ``x`` spans ``[-1, 1]`` from the first to the last
+        channel centre.
     """
 
     kind: Literal["frequency_polynomial"]

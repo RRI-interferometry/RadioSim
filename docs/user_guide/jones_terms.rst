@@ -652,7 +652,8 @@ curve does not make ``G`` direction-dependent.
    RadioSim's only phase convention is zenith drift, so the pointing elevation
    is exactly 90 degrees at every time sample and the curve evaluates to a
    single constant for the whole run. It is a real, non-identity gain — it
-   scales every visibility by :math:`g_\mathrm{el}(90)` — but it does not vary,
+   multiplies each antenna's voltage by :math:`g_\mathrm{el}(90)`, so every
+   visibility by :math:`g_\mathrm{el}(90)^2` — but it does not vary,
    and it will not until RadioSim gains a steerable phase centre. If you want a
    gain that changes over the observation today, use ``time_model``.
 
@@ -667,10 +668,27 @@ What ``G`` does and does not do
 * ``G`` is frequency independent unless a ``table`` has a frequency axis.
 * A common real amplitude error :math:`a` on both feeds of both antennas scales
   every correlation of a baseline by exactly :math:`(1+a)^2`.
+* The elevation gain :math:`g_\mathrm{el}` is a voltage factor like
+  :math:`1+a`: it scales every visibility by :math:`g_\mathrm{el}^2`
+  (``elevation_curve: [1.1]`` scales the cube by 1.21).
+* Every real amplitude factor must stay positive: ``amplitude_error`` must
+  exceed ``-1``, and a scatter draw, the elevation gain, a time model anywhere
+  between the first and last sample, or a fluctuation sample at or below zero
+  is refused. A negative amplitude is a phase of :math:`\pi` and belongs in
+  ``phase_error_rad``; a zero is a dead antenna.
 * A pure phase error leaves all four correlation amplitudes unchanged and
   changes only phases; a phase common to the whole array cancels entirely.
-* Antenna-based gains leave the **closure phase** invariant. That is what
-  distinguishes a Jones term from a baseline-dependent error.
+* Antenna-based gains leave the **parallel-hand closure phase** invariant when
+  every antenna's receptors are in the output basis (all linear reported as
+  ``linear_xy``, or all circular as ``circular_rl``). That is what
+  distinguishes a Jones term from a baseline-dependent error. It does not hold
+  on a mixed array: ``G`` is diagonal in each antenna's own basis, and an
+  antenna converted to another output basis mixes its two gains into both
+  hands. Measured on a three-antenna triangle with per-feed phase errors: all
+  linear, the ``XX`` and ``YY`` closure phases move by at most 1.4e-16 rad;
+  with antenna 0 circular and the output linear, by 1.0e-3 rad. A cross-hand
+  closure phase is not invariant on any array (0.97 rad on the all-linear
+  triangle), because each hand carries a different feed's gain.
 * ``G`` commutes with ``B``.
 
 
@@ -714,9 +732,11 @@ A per-antenna override replaces that feed's whole ``model``.
    \qquad
    x = \frac{\nu - \nu_\mathrm{ref}}{\nu_\mathrm{scale}}
 
-``reference_frequency_hz`` defaults to the band centre and
-``scale_frequency_hz`` to the half-bandwidth, so :math:`x` runs from exactly
-:math:`-1` to :math:`+1` across the observed band and a low-order polynomial
+``reference_frequency_hz`` defaults to the midpoint of the first and last
+channel **centres**, and ``scale_frequency_hz`` to half their difference, so
+:math:`x` runs from exactly :math:`-1` at the first channel centre to
+:math:`+1` at the last (not at the band edges, which lie half a channel width
+further out) and a low-order polynomial
 stays well conditioned wherever in the spectrum the band sits. Coefficients may
 be complex.
 
@@ -739,8 +759,12 @@ different band widths — resolution rejects it and asks for
          gains: [[0.9, 0.0], [1.0, 0.05], [0.98, -0.02], [0.9, 0.0]]
 
 Complex gains at explicit node frequencies, interpolated by cubic spline in the
-real and imaginary parts separately. At least four strictly increasing nodes are
-required, and one gain per node.
+real and imaginary parts separately, with SciPy's ``CubicSpline`` default
+**not-a-knot** end condition (the third derivative is continuous at the
+second and second-to-last nodes; checked: equal to
+``CubicSpline(..., bc_type="not-a-knot")`` exactly, and 0.021 away from the
+natural spline on a five-node example). At least four strictly increasing nodes
+are required, and one gain per node.
 
 Frequencies outside the node range are **rejected, not extrapolated**. A
 bandpass continued past its own measurement is a fabricated number, and
@@ -913,8 +937,11 @@ What ``Kd`` does and does not do
   do something, it has to be *differential*.
 * A differential delay is a pure baseline phase slope: every correlation
   amplitude is unchanged and the phase is exactly linear in frequency.
-* ``Kd`` is antenna-based, so it leaves the **closure phase** invariant. A fringe
-  slope looks like a baseline property and is not one.
+* ``Kd`` is antenna-based, so it leaves the **parallel-hand closure phase**
+  invariant when every antenna's receptors are in the output basis, as for
+  ``G`` (measured with per-feed delays: at most 1.1e-16 rad all linear, 4.3e-3
+  rad with antenna 0 circular and the output linear). A fringe slope looks like
+  a baseline property and is not one.
 * A delay shared by an antenna's two feeds is a *scalar* phase on that antenna,
   and RadioSim reports it as such.
 
@@ -1116,8 +1143,8 @@ The three kinds
     :math:`d(\nu) = \sum_k c_k x^k` with
     :math:`x = (\nu - \nu_\mathrm{ref})/\nu_\mathrm{scale}`, written as
     ``coefficients0`` and ``coefficients1``. ``reference_frequency_hz`` and
-    ``scale_frequency_hz`` default to the band centre and half-bandwidth, exactly
-    as for ``B``.
+    ``scale_frequency_hz`` default to the midpoint of the first and last channel
+    centres and half their difference, exactly as for ``B``.
 
 What ``D`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

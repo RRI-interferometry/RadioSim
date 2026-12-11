@@ -14,12 +14,13 @@ It has two models, which are the two former subclasses:
 
 ``polynomial``
     ``b(nu) = sum_k c_k x^k``, ``x = (nu - nu_ref) / nu_scale``, with ``nu_ref``
-    defaulting to the band centre and ``nu_scale`` to the half-bandwidth so that
-    ``x`` spans ``[-1, 1]`` across the observed band.  Complex coefficients are
-    accepted.
+    defaulting to the midpoint of the first and last channel centres and
+    ``nu_scale`` to half their difference, so that ``x`` spans ``[-1, 1]`` from
+    the first to the last channel centre.  Complex coefficients are accepted.
 ``tabulated``
     Complex gains at explicit node frequencies, cubic-spline interpolated in the
-    real and imaginary parts separately.  Frequencies outside the node range are
+    real and imaginary parts separately, with SciPy's default not-a-knot end
+    condition.  Frequencies outside the node range are
     **rejected** at resolution (R11), never extrapolated: a bandpass continued
     past its own measurement is a fabricated number.
 
@@ -111,8 +112,9 @@ class PolynomialBandpassResponse(BandpassResponse):
         Complex coefficients, lowest order first.
     reference_frequency_hz, scale_frequency_hz
         The resolved ``nu_ref`` and ``nu_scale``.  Both are resolved values, not
-        optional inputs: the band-centre and half-bandwidth defaults are applied
-        once, at resolution, so this class has no notion of "unspecified".
+        optional inputs: the channel-centre midpoint and half-span defaults are
+        applied once, at resolution, so this class has no notion of
+        "unspecified".
     """
 
     coefficients: tuple[complex, ...]

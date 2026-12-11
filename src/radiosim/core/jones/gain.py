@@ -70,8 +70,10 @@ exactly), so the pointing elevation is **90 degrees at every time sample** and
 the curve evaluates to a single constant for the whole run.  A tracked phase
 centre does not change this: phasing to a moving direction is a correlator
 choice, and the beam does not track, so the pointing stays at the zenith and
-``G`` stays the constant ``g_el(90)``.  It is a real, non-identity gain -- it
-scales every visibility by ``g_el(90)`` -- but it does not vary, and it will
+``G`` stays the constant ``g_el(90)``.  It is a real, non-identity gain -- a
+voltage factor, multiplying each antenna's voltage by ``g_el(90)`` and so
+every visibility by ``g_el(90)**2`` (measured: ``elevation_curve: [1.1]``
+scales the fixture cube by 1.21 to 4e-16) -- but it does not vary, and it will
 not until the pointing itself can move.  This is said here, in
 :meth:`GainJones.is_time_dependent`, and in the user guide, rather than left for
 a user to discover from a flat plot: an elevation *curve* that never moves is
