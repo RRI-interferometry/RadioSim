@@ -1388,11 +1388,17 @@ not settle is required and has no default:
 Rules checked before the run:
 
 - ``receiver`` takes exactly one of ``sefd_per_receptor_jy`` and ``t_rx_k``.
-  ``t_rx_k`` needs ``effective_area_m2``; an SEFD refuses it.
-- Each receiver quantity is a number, an inline table (``default``,
-  ``antennas`` keyed by antenna number, ``interpolation``) or a ``file``
-  (with ``interpolation``). ``interpolation`` (``exact`` or ``linear``) is
-  required for a file or an inline frequency table and refused otherwise.
+  ``t_rx_k`` needs ``effective_area_m2``, a configured area or
+  ``from_beam_solid_angle`` (the area the run's own beam implies); an SEFD
+  refuses it.
+- Each receiver quantity is a number, a receptor pair (``{x: ..., y: ...}``
+  or ``{r: ..., l: ...}``, always both receptors), an inline table
+  (``default``, ``antennas`` keyed by antenna number, ``interpolation``; each
+  value a number, a frequency table or a pair) or a ``file`` (with
+  ``interpolation``, and an optional ``receptor`` column).
+  ``interpolation`` (``exact`` or ``linear``) is required for a file or an
+  inline frequency table and refused otherwise. See
+  :doc:`thermal_noise` for the receptor and beam-area rules.
 - ``autocorrelations`` is required unless ``baseline_selection.correlations``
   is ``cross``, and refused when it is.
 - ``weights_export: inverse_variance`` with ``receiver_bias_only`` is refused

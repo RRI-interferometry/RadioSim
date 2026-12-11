@@ -9,6 +9,47 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Thermal noise: separate receptors and an effective area from the beam.**
+  A ``noise.receiver`` quantity may give the two receptors of one antenna their
+  own values, as a receptor pair keyed by feed letter (``{x: ..., y: ...}`` or
+  ``{r: ..., l: ...}``, each a number or a frequency table) inline, or through a
+  ``receptor`` column in a table file (``antenna_number,receptor,frequency_hz,
+  value``). A shared value stays the other form; a pair always gives both
+  receptors, and one antenna takes one form or the other, never half of each.
+  The letters must match the antenna's resolved basis
+  (``noise_receptor_feed_mismatch``), and two different values on an antenna
+  reported in another basis are refused
+  (``noise_receptor_values_basis_transform``), because the reported products
+  would then carry correlated noise. Correlation ``ab`` on baseline ``pq`` now
+  uses ``P_pa P_qb`` with each receptor's own receiver power, and each
+  parallel-hand auto carries its own receptor's bias.
+  ``effective_area_m2: from_beam_solid_angle`` (with ``t_rx_k``) derives
+  ``A_a = lambda^2 / Omega_a`` per antenna, receptor and channel, with
+  ``Omega_a`` the integral of ``sum_j |(C E)_aj|^2`` over the visible
+  hemisphere for the run's own beam and receptor matrix, the Ruze factor
+  divided out (it is a uniform scale with the scattered power discarded) and
+  blockage, legs, tapers, squint, pointing and full-efield responses kept.
+  The quadrature accepts at a relative ``1e-10`` change under separate
+  doublings of the azimuth and zenith-angle resolution. Against independent
+  values: the short dipole's ``3 lambda^2 / (4 pi)`` to ``1.6e-15`` at
+  150 MHz; a QUADPACK hemisphere integral of a uniform and a 10 dB Gaussian
+  14 m aperture at 100 and 600 MHz to ``1.1e-13``; and the small-angle closed
+  forms ``eta A_geo`` to at most ``0.032 lambda / D`` over ``D / lambda`` from
+  4.7 to 65 (the hemisphere and the infinite plane differ by a term of that
+  order). ``Simulator.run`` now builds its plan through ``build_noise_plan``,
+  and ``ThermalNoisePlan`` itself refuses a generator other than the
+  implemented one (``noise_generator_unknown``), a receiver whose beam area is
+  still pending and a missing internal autocorrelation. A receiver with one
+  shared value per antenna keeps its noise record, so the pinned noisy digest
+  of the hybrid test run is unchanged; a receiver with separate values records
+  3-D ``(antenna, channel, receptor)`` lists with ``receptor_values:
+  per_receptor`` and ``receptor_feeds``, and a beam-derived area adds
+  ``effective_area_source`` and ``beam_area_quadrature``.
+  ``resolve_receiver`` now requires ``receptor_feeds`` and
+  ``native_is_output_basis``, ``ResolvedReceiver`` arrays are
+  ``(antenna, channel, 2)``, and ``build_noise_plan`` takes the resolved
+  receiver instead of resolving it.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

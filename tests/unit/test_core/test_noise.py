@@ -30,7 +30,12 @@ from radiosim.core.noise import (
     resolve_receiver,
 )
 from radiosim.io.config import RadioSimConfig, collect_semantic_issues
-from radiosim.io.noise_config import NoiseConfig, ReceiverConfig
+from radiosim.io.noise_config import (
+    NoiseConfig,
+    PerReceptorValueConfig,
+    ReceiverConfig,
+    ReceiverTableConfig,
+)
 from tests.fixtures.configs import valid_config_mapping
 
 SEFD = 400.0
@@ -738,7 +743,7 @@ def test_every_yaml_block_of_the_thermal_noise_guide_loads(tmp_path: Path) -> No
     from radiosim.io.yaml_loader import safe_load
 
     blocks = _yaml_blocks(_GUIDE)
-    assert len(blocks) == 3
+    assert len(blocks) == 5
     complete = next(block for block in blocks if block.startswith("noise:"))
     (tmp_path / "receiver_temperature.csv").write_text(
         "antenna_number,frequency_hz,value\n*,*,50\n3,1.0e8,62\n3,2.0e8,58\n",
@@ -763,10 +768,16 @@ def test_every_yaml_block_of_the_thermal_noise_guide_loads(tmp_path: Path) -> No
         ).config.noise
         assert from_mapping == from_yaml
         sefd = from_yaml.receiver.sefd_per_receptor_jy
-        if block.startswith("receiver:") and "antennas" in block:
-            assert not isinstance(sefd, float) and sefd is not None
+        if block.startswith("receiver:") and "3: 450.0" in block:
+            assert isinstance(sefd, ReceiverTableConfig)
             assert sorted(sefd.antennas) == [3, 5]
             assert sefd.antennas[3] == 450.0
+        if block.startswith("receiver:") and "x: 380.0" in block:
+            assert isinstance(sefd, ReceiverTableConfig)
+            assert sefd.antennas[3] == PerReceptorValueConfig(x=380.0, y=455.0)
+            assert isinstance(sefd.antennas[5], PerReceptorValueConfig)
+        if block.startswith("receiver:") and "{x: 400.0, y: 430.0}" in block:
+            assert sefd == PerReceptorValueConfig(x=400.0, y=430.0)
 
 
 def _inline_mapping(tmp_path: Path, antennas: dict[object, object]) -> dict[str, Any]:

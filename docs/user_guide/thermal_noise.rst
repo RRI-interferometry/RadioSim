@@ -38,13 +38,16 @@ Two choices set ``P``:
   where ``V_pp,aa`` is the run's own noiseless parallel-hand autocorrelation.
   The sky enters through the beam the run uses, so the noise follows the LST
   and the frequency. This needs no beam area. It assumes
-  ``A_e * Omega_A = lambda^2`` for that beam. A point-source sky gives an
+  ``A_e * Omega_A = lambda^2`` for that beam, which
+  ``effective_area_m2: from_beam_solid_angle`` makes true by construction (see
+  `Effective area from the beam`_). A point-source sky gives an
   autocorrelation far below the real sky temperature; add a diffuse component
   for realistic levels.
 - ``sky_temperature: excluded``: ``P_pa = SEFD/2``, the receiver only.
 
-Baseline ``pq`` uses both antennas' powers, so antennas with different skies or
-receivers are handled exactly.
+Baseline ``pq`` uses both antennas' powers, and correlation ``ab`` uses the
+power of receptor ``a`` of antenna ``p`` and receptor ``b`` of antenna ``q``, so
+antennas and receptors with different skies or receivers are handled exactly.
 
 When the sky is included and the baseline selection does not publish an
 autocorrelation the noise needs (``correlations: cross``, or a length filter
@@ -67,8 +70,9 @@ default:
   ``YX = conj(XY)`` exactly.
 - ``receiver_bias_only`` (as hera_sim does): no noise, sigma zero.
 
-Both add the receiver-power bias ``SEFD/2`` to each published parallel-hand
-auto. The noiseless auto already holds the sky part.
+Both add the receiver-power bias ``SEFD_a/2`` of the hand's own receptor to
+each published parallel-hand auto. The noiseless auto already holds the sky
+part.
 
 The receiver
 ------------
@@ -79,9 +83,10 @@ Give exactly one of:
   SEFD.
 - ``t_rx_k`` with ``effective_area_m2``: the receiver temperature in K and the
   effective area in m^2. RadioSim uses ``SEFD = 2 k_B T_rx / A_e``.
+  ``effective_area_m2: from_beam_solid_angle`` derives the area from the run's
+  own beam instead (see `Effective area from the beam`_).
 
-Each antenna's two receptors share the value. Each quantity is a number, an
-inline table, or a CSV file:
+Each quantity is a number, a receptor pair, an inline table, or a CSV file:
 
 .. code-block:: yaml
 
@@ -116,6 +121,66 @@ A relative path is resolved against the configuration's directory.
    3,1.0e8,62
    3,2.0e8,58
 
+Separate receptors
+^^^^^^^^^^^^^^^^^^
+
+A number, a frequency table, or a file row with no receptor column is shared by
+both receptors of an antenna. To give the two receptors their own values, use a
+receptor pair keyed by feed letter: ``x`` and ``y`` for a linear antenna, ``r``
+and ``l`` for a circular one. A pair always gives both receptors, so for each
+antenna the value is either shared or given per receptor, never half of each.
+A per-antenna entry replaces the default whole, so the two forms may differ
+from antenna to antenna:
+
+.. code-block:: yaml
+
+   receiver:
+     sefd_per_receptor_jy:
+       default: 400.0
+       antennas:
+         3: {x: 380.0, y: 455.0}
+         5:
+           x: 410.0
+           y:
+             frequencies_hz: [1.0e+8, 2.0e+8]
+             values: [470.0, 455.0]
+       interpolation: linear
+
+.. code-block:: yaml
+
+   receiver:
+     sefd_per_receptor_jy: {x: 400.0, y: 430.0}
+
+A pair at the top level holds numbers only; a pair with a frequency table goes
+inside a table, which carries ``interpolation``. The letters must be the
+antenna's own feeds: ``x`` and ``y`` on a circular antenna are refused. With
+``t_rx_k`` and ``effective_area_m2`` each quantity takes either form, and the
+SEFD of each receptor is ``2 k_B T_rx,a / A_e,a``.
+
+A file names the receptor in a fourth column, ``x``, ``y``, ``r``, ``l``, or
+``*`` for both. One antenna uses either ``*`` rows or rows for both receptors
+of one pair, never both forms and never one receptor alone:
+
+.. code-block:: text
+
+   antenna_number,receptor,frequency_hz,value
+   *,*,*,400
+   3,x,1.0e8,380
+   3,x,2.0e8,390
+   3,y,*,455
+
+Two different values on one antenna need the run to report that antenna in its
+own basis (a linear antenna with ``output_basis`` linear, a circular one with
+circular). Reported in the other basis, every correlation mixes both receptors
+and the noise of the four products becomes correlated, which the independent
+model does not draw; the run is refused with
+``noise_receptor_values_basis_transform``. Equal values pass.
+
+The record keeps 2-D ``(antenna, channel)`` lists when every antenna shares one
+value, as before. When any antenna has a pair, it holds 3-D
+``(antenna, channel, receptor)`` lists in feed order, ``receptor_values:
+per_receptor`` and ``receptor_feeds``.
+
 ``antennas`` is keyed by antenna number. Write the number bare (``3:``), as
 above; a quoted ``"3":`` and a mapping passed to ``Simulator.from_mapping``
 with the text ``"3"`` mean the same antenna. Any other spelling (``"03"``,
@@ -130,6 +195,73 @@ channel to be a table frequency (to a relative ``1e-12``). ``linear``
 interpolates inside the table. No table is extrapolated. Every antenna needs a
 value, and a table entry for an antenna the instrument does not have is
 refused. These checks run in ``setup()``, before any beam, sky or solver work.
+
+Effective area from the beam
+----------------------------
+
+``effective_area_m2: from_beam_solid_angle`` (with ``t_rx_k``) takes the area
+of every antenna, receptor and channel from the beam the run itself uses:
+
+.. code-block:: text
+
+   A_a = lambda^2 / Omega_a        Omega_a = integral of P_a(s) dOmega
+   P_a(s) = sum_j |(C E)_aj(s)|^2
+
+``E`` is the antenna's beam Jones matrix as the solver evaluates it and ``C``
+its receptor matrix, composed as the chain composes them, so ``P_a`` is the
+power receptor ``a`` takes from unit unpolarized brightness (both incident
+polarizations summed). For a scalar beam ``E = e I2`` this is ``|e|^2`` for
+both receptors; for the short dipole and full-efield beams each receptor has
+its own pattern.
+
+Which beam and why:
+
+- The integral runs over the visible hemisphere, the sky the run's own
+  autocorrelations integrate. A uniform sky of temperature ``T`` then gives
+  the parallel-hand auto ``k T / A_a`` in the ``sum`` convention, so the
+  receiver power ``k T_rx / A_a`` and the sky power from
+  ``sky_temperature: run_autocorrelations`` are on one scale.
+- Blockage, support legs, illumination tapers, squint, pointing offsets and
+  full-efield responses all enter through the pattern.
+- The Ruze surface-error factor is divided out. RadioSim applies Ruze as a
+  uniform scale ``eta_s`` on the power pattern and keeps none of the scattered
+  power, so the run's flux scale is that of the smooth surface. The area that
+  scale needs is the smooth-surface one, and the signal still carries
+  ``eta_s``, so the signal-to-noise ratio carries the Ruze loss once.
+- The area does not depend on the pattern's peak value: a pattern peaking at
+  1 gives the textbook peak area ``lambda^2 / Omega_A``.
+- The beam is fixed to the ground, so the area does not depend on time.
+
+The integral is a product rule on the hemisphere: Gauss-Legendre in zenith
+angle (8 nodes per panel, panels half the beam's feature scale ``lambda/D``
+wide) and the periodic trapezoid in azimuth (at least four points per feature
+scale of arc). It doubles the azimuth count and the panel count separately
+and accepts when each doubling changes both receptors' integrals by at most a
+relative ``1e-10``; it refuses with ``noise_beam_area_unconverged`` after six
+rounds. The record names the method, the tolerance and the largest observed
+change.
+
+Checks against independent values:
+
+- Short dipole: the receptor pattern ``1 - sin^2(za) cos^2(az)`` integrates to
+  ``4 pi / 3``, so ``A = 3 lambda^2 / (4 pi)``. Measured: relative
+  ``1.6e-15`` at 150 MHz.
+- Circular aperture, against the same hemisphere integral computed with
+  QUADPACK and SciPy's Bessel functions: relative ``1.1e-13`` at most, for a
+  uniform and a 10 dB Gaussian taper on a 14 m dish at 100 and 600 MHz.
+- Circular aperture, against the small-angle closed form ``A = eta A_geo``
+  (``eta = 1`` uniform, ``(2/alpha) tanh(alpha/2)`` for a truncated Gaussian
+  ``exp(-alpha rho^2)``): the closed form integrates the infinite plane rather
+  than the hemisphere, so the two differ by a term of order ``lambda / D``.
+  Measured over ``D / lambda`` from 4.7 to 65: at most ``0.032 lambda / D``,
+  for example ``-2.9e-3`` (uniform) and ``-6.7e-3`` (Gaussian) at
+  ``D / lambda = 4.7``.
+
+Cost: the rule resolves the whole hemisphere at the beam's feature scale, so
+it grows as ``(D / lambda)^2`` per distinct antenna response and channel.
+Antennas with identical responses share one integral. A 14 m dish took 0.3 to
+0.5 s per channel at ``D / lambda = 28`` and 1.5 to 2.5 s at 65 on an M1 Max
+(uniform and 10 dB Gaussian taper).
 
 The generator
 -------------
@@ -248,5 +380,4 @@ A complete section
 
 Not yet available: correlated noise between the products of one baseline
 (a polarized sky or leakage correlates them), the strong-source correction,
-different values for the two receptors of one antenna, deriving ``A_e`` from
-the beam's solid angle, and an OSKAR bit-compatible generator.
+and an OSKAR bit-compatible generator.
