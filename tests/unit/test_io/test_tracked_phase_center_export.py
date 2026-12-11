@@ -36,8 +36,6 @@ from radiosim.io.measurement_set import read_measurement_set, write_measurement_
 from radiosim.io.uvfits import read_uvfits, write_uvfits
 from tests.fixtures.configs import valid_config_mapping
 
-pytestmark = pytest.mark.integration
-
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 FREQUENCIES_HZ = (120.0e6, 120.1e6)
 LAYOUT = (

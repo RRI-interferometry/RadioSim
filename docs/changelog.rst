@@ -9,6 +9,34 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Tracked phase centre.** ``visibility.phase_center`` with ``kind: tracked``
+  phases both direct-sum solvers (point, HEALPix and hybrid) to a fixed right
+  ascension and declination: ``K = exp(-2 pi i b.(s - s0(t)) / lambda)``, with
+  ``s0(t)`` the coordinate carried through the same Astropy transform as the
+  sources. ``frame`` (``icrs`` or ``fk5``), ``ra_deg``, ``dec_deg`` and ``name``
+  are required, and ``equinox`` is required for ``fk5``. A document without
+  the block, or with ``kind: zenith_drift``, keeps the fixed zenith drift and
+  both fingerprints. ``Q`` measures its residual delay and fringe rate from
+  ``s0(t)``; the beam, every direction-dependent term and ``G``'s elevation
+  curve are unchanged (a tracked phase centre is not a tracking pointing). The
+  result carries a ``TrackedPhaseCenter`` and the solver convention
+  ``radiosim.rime-tracked-phase-center.v1``; HDF5 stores it in its own exact
+  ``phase_center/`` dataset set; UVFITS and Measurement Set exports undo the
+  tracked phase with the solver's ``s0(t)`` and let pyuvdata phase to one
+  sidereal catalogue entry in the stated frame. ``execution.simulator: mmode``
+  refuses the block at the config stage (``mmode_phase_center``). Measured on
+  one four-antenna layout (six cross baselines up to 923 m, six samples 600 s
+  apart, 120 and 150 MHz, unit beam): a source at an ICRS centre gives exactly
+  ``F/2`` on both parallel hands; for six point sources the tracked cube equals
+  the zenith-drift cube times the analytic rotation to 1.7e-12 Jy absolute
+  (|V| up to 7.9 Jy); for five unpolarized sources against pyuvsim 1.4.2 run
+  unprojected and phased by pyuvdata 3.2.4, the tracked XX and YY agree to
+  1.0e-6 of the largest visibility, which is the 6.4e-10 rad between
+  pyuvdata's erfa apparent place and Astropy's, while the zenith-drift cubes
+  agree to 2.2e-13.
+  The Measurement Set reader now reads a ``J2000`` ``PHASE_DIR`` reference as
+  ``fk5`` and ``ICRS`` as ``icrs`` (it read both as ``icrs``).
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

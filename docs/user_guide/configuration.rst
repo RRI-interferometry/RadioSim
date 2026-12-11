@@ -602,6 +602,60 @@ keys of the simulator registry — ``rime`` and ``mmode``. A document
 that still sets ``visibility.calculation_type`` is rejected with removed-field
 guidance; see :doc:`../migration_guide`.
 
+Phase centre (``visibility.phase_center``)
+------------------------------------------
+
+Without ``visibility.phase_center`` the direct-sum solvers phase to the fixed
+local zenith (zenith drift), exactly as before the block existed:
+``K = exp(-2 pi i (u l + v m + w (n - 1)))`` with ``(u, v, w)`` the ENU baseline
+in wavelengths. ``kind: zenith_drift`` says the same thing in words and gives
+the same result and the same ``scientific_sha256``.
+
+``kind: tracked`` phases every sample to a fixed right ascension and
+declination:
+
+.. code-block:: yaml
+
+   visibility:
+     phase_center:
+       kind: tracked
+       frame: icrs          # or fk5, which then also needs equinox
+       ra_deg: 30.0
+       dec_deg: -35.0
+       name: FIELD-A        # the catalogue name written to UVFITS and MS
+
+Every field is required; ``equinox`` (a Julian epoch such as ``J2000.0``) is
+required for ``fk5`` and refused for ``icrs``. Which frame the coordinate is
+meant in has two legitimate readings, so it is never defaulted.
+
+What it means, exactly:
+
+* The coordinate is held fixed. Its direction ``s0(t)`` at each sample centre is
+  that coordinate carried through the same pressure-zero Astropy transform, at
+  the same site and under the same pinned Earth-orientation table, as every sky
+  source. A source at the centre's ICRS coordinate therefore has
+  ``s - s0 = 0`` exactly, and its visibility is real and constant.
+* The geometric phase becomes ``exp(-2 pi i b.(s - s0(t)) / lambda)``, with
+  ``b`` the ENU baseline ``x_q - x_p``; ``Q`` measures its residual delay and
+  fringe rate from ``s0(t)`` (see :doc:`jones_terms`).
+* Nothing else moves. The beam still points where the mount points (the zenith,
+  or a static ``beams.pointing`` offset), every direction-dependent term sees
+  the same directions, and ``G``'s elevation curve still uses the pointing
+  elevation. A tracked phase centre is a correlator choice, not a tracking
+  telescope; a pointing that follows the sky is not modelled.
+* The result records the centre (``result.phase_center``, a
+  ``TrackedPhaseCenter``) and the solver convention
+  ``radiosim.rime-tracked-phase-center.v1``. UVFITS and Measurement Set exports
+  declare one sidereal catalogue entry in the stated frame (``cat_epoch``
+  2000.0), and their ``uvw`` follow pyuvdata's projected frame: ``w`` toward
+  the apparent centre, ``v`` toward the declared frame's north.
+* ``execution.simulator: mmode`` refuses a tracked centre at the config stage
+  (issue ``mmode_phase_center``): its frozen-frame transfer is stationary only
+  for the fixed zenith.
+
+Apparent-of-date coordinates (a "fixed apparent RA/Dec") are not offered: no
+pyuvdata phase frame can label them, so a file could not state what it holds.
+
 .. _output-and-result-formats:
 
 Output and result formats

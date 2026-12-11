@@ -3,6 +3,30 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Tracked phase centre
+
+A document can now carry `visibility.phase_center` (see
+`docs/user_guide/configuration.rst`). Without it a run phases to the fixed
+zenith as before and keeps both fingerprints. Changes visible to code:
+
+- `SimulationResult.phase_center` and `LoadedSimulationResult.phase_center` are
+  a `PhaseCenter` or a `TrackedPhaseCenter`. `build_simulation_result` and
+  `build_loaded_simulation_result` refuse a centre that the solver record's
+  `convention` does not name (`radiosim.rime-zenith-drift.v1` or
+  `radiosim.rime-tracked-phase-center.v1`); the m-mode arm takes only
+  `PhaseCenter`.
+- `SkySolveRequest` has a `phase_center` field (`None` for zenith drift);
+  `calculate_visibility`, `calculate_visibility_healpix`,
+  `RIMESimulator.calculate_visibilities` and `core.hybrid.solve_sky` take
+  `phase_center=`; `geometric_phase` and `evaluate_baseline_factors` take
+  `phase_center_enu=`. All default to the zenith-drift behaviour.
+- `ProjectedPhaseCenter.frame` may be `fk5`, and a tracked export records
+  `transformation` `TRACKED_PROJECTION_TRANSFORMATION`.
+- The Measurement Set reader reports a `J2000` `PHASE_DIR` reference as
+  catalogue frame `fk5` (it reported `icrs`).
+- A tracked HDF5 file has a different `phase_center/` dataset set; older
+  readers reject it as an allowlist mismatch.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see

@@ -459,12 +459,13 @@ curve does not make ``G`` direction-dependent.
 
 .. warning::
 
-   RadioSim's only phase convention is zenith drift, so the pointing elevation
-   is exactly 90 degrees at every time sample and the curve evaluates to a
-   single constant for the whole run. It is a real, non-identity gain — it
-   scales every visibility by :math:`g_\mathrm{el}(90)` — but it does not vary,
-   and it will not until RadioSim gains a steerable phase centre. If you want a
-   gain that changes over the observation today, use ``time_model``.
+   RadioSim's pointing centre is the fixed zenith (a tracked
+   ``visibility.phase_center`` moves the correlator phase, not the beam), so the
+   pointing elevation is exactly 90 degrees at every time sample and the curve
+   evaluates to a single constant for the whole run. It is a real, non-identity
+   gain — it scales every visibility by :math:`g_\mathrm{el}(90)` — but it does
+   not vary, and it will not until RadioSim models a pointing that tracks. If you
+   want a gain that changes over the observation today, use ``time_model``.
 
 What ``G`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1633,6 +1634,18 @@ site latitude. The first bracket is :math:`\omega_E \cos\delta \cos H`, the
 textbook fringe rate of an East-West baseline; the other two terms are what a
 non-coplanar array adds.
 
+With a tracked ``visibility.phase_center`` the correlator removes
+:math:`\mathbf{b}\cdot\mathbf{s}_0(t)` instead of the zenith term, and
+:math:`\mathbf{s}_0` turns with the sky. Both envelopes are then the same
+expressions evaluated on :math:`\mathbf{s} - \mathbf{s}_0`:
+:math:`\tau_\mathrm{res} = \mathbf{b}\cdot(\mathbf{s} - \mathbf{s}_0)/c` and
+:math:`\nu_f = \omega_E\, \mathbf{b}\cdot(\mathbf{p} \times (\mathbf{s} -
+\mathbf{s}_0))/\lambda`, with :math:`\mathbf{p}` the celestial pole in ENU. A
+source at the tracked centre has both factors exactly ``1``. Against a central
+finite difference of Astropy directions the time envelope agrees to about
+:math:`5 \times 10^{-6}`, the same order as the zenith-drift formula; the
+residual is the rigid-rotation model both share.
+
 Configuration
 ~~~~~~~~~~~~~
 
@@ -1672,12 +1685,12 @@ What to expect
 * The bandwidth factor is exactly ``1`` at the phase centre and on any
   zero-length baseline, because ``sinc(0)`` is exactly ``1``. Autocorrelations
   are therefore bit-identical with ``Q`` enabled.
-* The **time** factor is ``1`` at the phase centre only for a baseline with no
-  East-West component. RadioSim's phase centre is the fixed zenith rather than a
-  tracked source, so a source at the zenith still drifts through it during an
-  integration and decorrelates by
+* Under zenith drift the **time** factor is ``1`` at the phase centre only for
+  a baseline with no East-West component: a source at the zenith still drifts
+  through it during an integration and decorrelates by
   :math:`\operatorname{sinc}(\pi \Delta t\, \omega_E u \cos\varphi)`. That
-  is what a drift-scan correlator does; unity there would mean the array tracks.
+  is what a drift-scan correlator does. With a tracked phase centre the time
+  factor is exactly ``1`` at the centre on every baseline.
 * Smearing reduces the amplitude of a source's contribution and leaves its phase
   alone. A visibility summed over *several* sources that decorrelate by
   different amounts does move in phase, which is the arithmetic of an average

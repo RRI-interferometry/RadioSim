@@ -5147,6 +5147,63 @@
         "title": "TangentPolarizationFrameConfig",
         "type": "object"
       },
+      "TrackedPhaseCenterConfig": {
+        "additionalProperties": false,
+        "description": "``visibility.phase_center`` fixed in right ascension and declination.\n\nEvery field except ``equinox`` is required, and ``equinox`` is required\nexactly when ``frame`` is ``fk5``: which catalogue frame the coordinate is\nmeant in is a convention with two legitimate readings, so it is never\ndefaulted.  The phase is ``exp(-2 pi i b.(s - s0(t)) / lambda)`` with\n``s0(t)`` this coordinate carried through the same transform as every\nsource; the beam does not move (see\n:class:`radiosim.core.phase_center.TrackedPhaseCenter`).",
+        "properties": {
+          "dec_deg": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Dec Deg",
+            "type": "number"
+          },
+          "equinox": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Equinox"
+          },
+          "frame": {
+            "enum": [
+              "icrs",
+              "fk5"
+            ],
+            "title": "Frame",
+            "type": "string"
+          },
+          "kind": {
+            "const": "tracked",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "ra_deg": {
+            "exclusiveMaximum": 360.0,
+            "minimum": 0.0,
+            "title": "Ra Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "frame",
+          "ra_deg",
+          "dec_deg",
+          "name"
+        ],
+        "title": "TrackedPhaseCenterConfig",
+        "type": "object"
+      },
       "TroposphereTermConfig": {
         "additionalProperties": false,
         "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-tau_0 / (2 sin el)) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  Required, with\n    no default: which atmosphere model a run uses is a scientific decision.\n    ``niell`` is what a block without the field used to get.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required, and not\n    defaulted: where a model stops being trusted is a scientific decision,\n    and a default would make it RadioSim's rather than the user's.  ``0``\n    accepts every direction the horizon mask passes and is the explicit way\n    to say \"I accept the divergence\".\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
@@ -5246,6 +5303,32 @@
             "title": "Allow Lossy Point Rasterization",
             "type": "boolean"
           },
+          "phase_center": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "tracked": "#/$defs/TrackedPhaseCenterConfig",
+                    "zenith_drift": "#/$defs/ZenithDriftPhaseCenterConfig"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/ZenithDriftPhaseCenterConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/TrackedPhaseCenterConfig"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Phase Center"
+          },
           "sky_representation": {
             "default": "point_sources",
             "enum": [
@@ -5258,6 +5341,22 @@
           }
         },
         "title": "VisibilityConfig",
+        "type": "object"
+      },
+      "ZenithDriftPhaseCenterConfig": {
+        "additionalProperties": false,
+        "description": "``visibility.phase_center`` stated explicitly as the fixed zenith drift.\n\nEquivalent to leaving the block out: the same phase, the same result\nidentity.  It exists so a document can say so in words.",
+        "properties": {
+          "kind": {
+            "const": "zenith_drift",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ZenithDriftPhaseCenterConfig",
         "type": "object"
       },
       "ZernikeModeConfig": {
@@ -7117,6 +7216,14 @@
           "code": "mmode_phase_center",
           "error": "ConfigSemanticError",
           "field": "beams.pointing",
+          "message": "execution.simulator='mmode' requires the canonical fixed zenith-drift phase centre.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
+          "code": "mmode_phase_center",
+          "error": "ConfigSemanticError",
+          "field": "visibility.phase_center",
           "message": "execution.simulator='mmode' requires the canonical fixed zenith-drift phase centre.",
           "solver": "mmode",
           "stage": "config validation"
