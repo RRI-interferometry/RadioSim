@@ -1523,13 +1523,12 @@ through East and a required ``azimuth_names``: ``toward`` (the direction the
 screen moves to) or ``from`` (the direction it comes from, the wind
 convention).
 
-A ``gradient`` takes no drift. Translating a linear gradient adds a uniform
-column, and a uniform column cancels in every correlation, so a drifting
-gradient would be a configured effect with no effect. This rests on the
-rotation measure being configured apart from the column; if it is ever derived
-from the slant TEC, a uniform column change becomes a common Faraday rotation,
-which polarized visibilities see, and a drifting gradient would then be
-visible.
+A ``gradient`` takes the same ``drift``, but only together with
+``faraday_from_tec`` (below). Translating a linear gradient adds a uniform
+column. Through the dispersive phase a uniform column cancels in every
+correlation, so the drift would be a configured effect with no effect and is
+refused; through a rotation measure derived from the column it turns the
+polarization of every antenna, which polarized visibilities see.
 
 .. code-block:: yaml
 
@@ -1611,10 +1610,16 @@ interpolation needs a ``9999`` value.
 Faraday rotation, and the boundary with the sky
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:math:`\mathrm{RM_{ion}}` is configured directly, per array or per antenna. It
-is **not** derived from the electron column and a geomagnetic field model:
-RadioSim has no magnetic-field model and does not ingest one. ``RMextract`` is
-the tool that produces the number to write here.
+The ionospheric rotation measure :math:`\mathrm{RM_{ion}}` has two readings, and
+a ``Z`` block carries at most one:
+
+``faraday``
+    The number itself, per array or per antenna, used as written in every
+    direction and at every time. This is where a value computed elsewhere goes,
+    with ``RMextract`` for example.
+``faraday_from_tec``
+    Derived, per antenna, direction and time, from this block's own slant column
+    and the geomagnetic field.
 
 ``jones.Z`` owns *ionospheric* rotation only. A source's own
 ``rotation_measure`` is intrinsic, belongs to the sky model, and is applied
@@ -1622,6 +1627,79 @@ there (:doc:`sky_models`). The two live in different objects and different
 frames: they **compose**, rotating the observed polarization angle by
 :math:`(\mathrm{RM_{src}} + \mathrm{RM_{ion}}) \lambda^2`, and they cannot be
 configured twice by accident.
+
+Faraday rotation from the TEC and the geomagnetic field
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With every electron on the thin shell, the line-of-sight integral is a product
+at the pierce point:
+
+.. math::
+
+   \mathrm{RM_{ion}} = \frac{e^3}{8 \pi^2 \epsilon_0 m_e^2 c^3}
+       \int n_e B_\parallel\, \mathrm{d}l
+       = 2.6312 \times 10^{-13}\; \mathrm{sTEC}\; B_\parallel
+       \quad [\mathrm{rad\,m^{-2}};\ \mathrm{m^{-2}},\ \mathrm{T}].
+
+:math:`B_\parallel` is the field along the direction of propagation, **positive
+toward the observer**. A positive :math:`\mathrm{RM}` raises the IAU position
+angle (North through East) by :math:`\mathrm{RM}\,\lambda^2`, as a source's own
+``rotation_measure`` does. The field points down in the northern hemisphere and
+up in the southern one, so for 10 TECU overhead on 2025-01-01 the derived value
+is +1.04 rad m⁻² at LOFAR and −0.55 rad m⁻² at HERA. At HERA it runs from −0.81 to
+−0.29 rad m⁻² around the 45° circle: one number for the whole field is not a good
+description of a wide one.
+
+``sTEC`` is this block's own slant column, from any of the four TEC kinds, so the
+rotation follows a drifting screen or a series of IONEX maps in time. Every
+choice is required:
+
+``field_model``
+    ``igrf14``, the 14th generation International Geomagnetic Reference Field
+    (1900.0 to 2030.0, degree 13), evaluated from IAGA's own coefficient table,
+    which ships with RadioSim and is checked against its SHA-256.
+``field_epoch``
+    ``{kind: observation_time}`` reads the field at each sample's UTC date:
+    linear in decimal year between the model's five-year epochs, and with its
+    secular variation after 2025.0. ``{kind: fixed, decimal_year: 2025.0}`` freezes
+    it at one epoch.
+``pierce_point_coordinates``
+    ``geocentric`` finds the pierce point on the thin shell's own spherical
+    Earth, with the site at its geocentric latitude. ``geodetic`` follows the true
+    ray from the WGS84 site to the height above the ellipsoid.
+``field_height``
+    ``{kind: screen_height}`` reads the field at the screen's shell (the file's
+    with ``ionex``). ``{kind: explicit, height_km: 450.0}`` reads it where the same
+    ray reaches another height; the column is unchanged.
+``slant_tec``
+    Asked only with the ``ionex`` ``modified_single_layer`` mapping, the one
+    screen with two slant factors, and refused elsewhere:
+    ``screen_slant_mapping`` uses the same column as the dispersive phase,
+    ``thin_shell`` the geometric factor of the file's layer.
+
+For 10 TECU, over a grid of 36 azimuths at 90°, 70°, 45° and 20° elevation, the
+largest change of the derived value was 0.004 (HERA) and 0.007 rad m⁻² (LOFAR)
+between the two coordinate readings, 0.013 at both sites between 2025.0 and
+2029.0, and 0.033 and 0.094 rad m⁻² between field heights of 350 and 450 km.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: constant
+         vertical_tec_tecu: 10.0
+       shell_height_km: 350.0
+       minimum_elevation_deg: 5.0
+       faraday_from_tec:
+         field_model: igrf14
+         field_epoch: {kind: observation_time}
+         pierce_point_coordinates: geodetic
+         field_height: {kind: screen_height}
+
+The IGRF-14 coefficients are those of IAGA Working Group V-MOD,
+`doi:10.5281/zenodo.14218973 <https://doi.org/10.5281/zenodo.14218973>`_
+(CC BY 4.0).
 
 Configuration
 ~~~~~~~~~~~~~
@@ -1631,11 +1709,11 @@ Configuration
    jones:
      Z:
        tec:
-         kind: constant             # constant | gradient
+         kind: constant             # constant | gradient | turbulent | ionex
          vertical_tec_tecu: 10.0
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
-       faraday:                     # optional; absent means phase only
+       faraday:                     # optional; or faraday_from_tec, never both
          rotation_measure_rad_m2: 0.5
          per_antenna:
            - antenna: 1
@@ -1659,7 +1737,8 @@ smallest one with a closure-visible dispersive effect.
 
 The Faraday half is not scalar, so it survives even when both antennas share it:
 :math:`F C F^H` rotates :math:`(Q, U)` and leaves an unpolarized sky untouched.
-A ``Z`` configured with a rotation measure changes a polarized run on any array.
+A ``Z`` with a rotation measure, configured or derived, changes a polarized run
+on any array.
 
 Rejections
 ~~~~~~~~~~
@@ -1668,8 +1747,11 @@ Rejections
   negative electron column. The same holds for the background of a
   ``turbulent`` screen and for any value of an IONEX map.
 * A ``Z`` with no electrons and no rotation measure is rejected as an identity,
-  including IONEX maps that are zero everywhere. A drift with zero velocity is
+  including IONEX maps that are zero everywhere and a ``faraday_from_tec`` over a
+  column of zero. A drift with zero velocity is
   refused, and a turbulent strength must be positive.
+* A ``faraday_from_tec`` whose run, or whose fixed epoch, lies outside 1900.0 to
+  2030.0 is refused; the field model is not extrapolated.
 * A direction below ``minimum_elevation_deg`` is rejected when the solver
   evaluates it, exactly as for ``T``; the message names the thin-shell
   approximation rather than a divergence, because the slant factor does not

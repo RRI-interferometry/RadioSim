@@ -1965,6 +1965,28 @@
         "title": "ExplicitFeedLeakage",
         "type": "object"
       },
+      "ExplicitFieldHeight": {
+        "additionalProperties": false,
+        "description": "The field is read where the line of sight reaches ``height_km``.\n\nThe column still comes from the screen's shell: only the point at which\n``B`` is evaluated moves along the ray.",
+        "properties": {
+          "height_km": {
+            "exclusiveMinimum": 0.0,
+            "title": "Height Km",
+            "type": "number"
+          },
+          "kind": {
+            "const": "explicit",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "height_km"
+        ],
+        "title": "ExplicitFieldHeight",
+        "type": "object"
+      },
       "ExplicitFrequencyConfig": {
         "additionalProperties": false,
         "description": "Immutable explicit channel frequencies, always expressed in Hz.",
@@ -2183,6 +2205,106 @@
           "path"
         ],
         "title": "FITSBeamSourceConfig",
+        "type": "object"
+      },
+      "FaradayFromTecConfig": {
+        "additionalProperties": false,
+        "description": "Ionospheric Faraday rotation derived from the slant TEC and the IGRF.\n\n``RM = K_F sTEC B_par`` with ``K_F = 2.6312e-13`` rad m^-2 per (m^-2 T) and\n``B_par`` the field along the line of sight at the pierce point, positive\ntoward the observer.  A positive ``RM`` raises the IAU position angle by\n``RM lambda^2``.  See :mod:`radiosim.core.jones.geomagnetic`.\n\nParameters\n----------\nfield_model\n    ``igrf14``: the 14th generation International Geomagnetic Reference\n    Field, 1900.0 to 2030.0.\nfield_epoch\n    ``{kind: observation_time}`` reads the field at each sample's date, with\n    the secular variation; ``{kind: fixed, decimal_year: ...}`` freezes it.\npierce_point_coordinates\n    ``geocentric``: the pierce point on the thin shell's own spherical Earth,\n    the site at its geocentric latitude.  ``geodetic``: the point where the\n    true ray from the WGS84 site reaches the height above the ellipsoid.\nfield_height\n    ``{kind: screen_height}`` or ``{kind: explicit, height_km: ...}``.\nslant_tec\n    Which slant factor ``sTEC`` carries in ``RM``: ``screen_slant_mapping``\n    (the same column as the dispersive phase) or ``thin_shell``.  Required\n    with an ``ionex`` ``modified_single_layer`` mapping, the one screen on\n    which the two differ, and refused elsewhere.",
+        "properties": {
+          "field_epoch": {
+            "discriminator": {
+              "mapping": {
+                "fixed": "#/$defs/FixedFieldEpoch",
+                "observation_time": "#/$defs/ObservationTimeFieldEpoch"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ObservationTimeFieldEpoch"
+              },
+              {
+                "$ref": "#/$defs/FixedFieldEpoch"
+              }
+            ],
+            "title": "Field Epoch"
+          },
+          "field_height": {
+            "discriminator": {
+              "mapping": {
+                "explicit": "#/$defs/ExplicitFieldHeight",
+                "screen_height": "#/$defs/ScreenFieldHeight"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ScreenFieldHeight"
+              },
+              {
+                "$ref": "#/$defs/ExplicitFieldHeight"
+              }
+            ],
+            "title": "Field Height"
+          },
+          "field_model": {
+            "const": "igrf14",
+            "title": "Field Model",
+            "type": "string"
+          },
+          "pierce_point_coordinates": {
+            "enum": [
+              "geocentric",
+              "geodetic"
+            ],
+            "title": "Pierce Point Coordinates",
+            "type": "string"
+          },
+          "slant_tec": {
+            "anyOf": [
+              {
+                "enum": [
+                  "screen_slant_mapping",
+                  "thin_shell"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Slant Tec"
+          }
+        },
+        "required": [
+          "field_model",
+          "field_epoch",
+          "pierce_point_coordinates",
+          "field_height"
+        ],
+        "title": "FaradayFromTecConfig",
+        "type": "object"
+      },
+      "FixedFieldEpoch": {
+        "additionalProperties": false,
+        "description": "The field frozen at one decimal year, for every sample.\n\nWhat a run that keeps a model's published epoch uses, 2025.0 for example.",
+        "properties": {
+          "decimal_year": {
+            "title": "Decimal Year",
+            "type": "number"
+          },
+          "kind": {
+            "const": "fixed",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "decimal_year"
+        ],
+        "title": "FixedFieldEpoch",
         "type": "object"
       },
       "FrequencyGridConfig": {
@@ -2650,8 +2772,19 @@
       },
       "GradientTecModel": {
         "additionalProperties": false,
-        "description": "A vertical column with a linear gradient across the array's sky.\n\nTwo antennas looking at the same direction see different columns.  That is\nthe minimal model that changes a visibility through the dispersive phase, and\nit is why this variant exists rather than being expressible as a constant.\n\nParameters\n----------\nvertical_tec_tecu\n    The column at the array reference position, in TECU.\ngradient_east_tecu_per_km, gradient_north_tecu_per_km\n    The gradient with topocentric East and North offset, in TECU per\n    kilometre.  Signed.  At least one must be non-zero: a\n    gradient model with no gradient is the constant model written the long\n    way, and accepting it would let a document say ``gradient`` while meaning\n    something else.\nevaluated_at\n    What \"per kilometre\" is measured along.  ``pierce_point_shell``: the arc\n    on the shell to the antenna's own pierce point.\n    ``pierce_point_ground_projected``: that arc projected to the ground,\n    ``R_E / (R_E + h)`` as long.  ``antenna``: the antenna's own offset, so\n    each antenna has one vertical column for every direction.  Required: at\n    20 degrees elevation the differential column of the ``antenna`` reading\n    is 33 % larger than the shell reading's (350 km shell, baseline along\n    the azimuth).\n\nNotes\n-----\nA gradient takes no frozen-flow ``drift``.  Translating a linear gradient\nby ``v dt`` adds the uniform column ``-g . v dt``, and a uniform column\nis common to every antenna for a given direction, so it cancels exactly\nin every correlation: a drifting gradient is a different matrix but the\nsame visibilities.  A configured effect that cannot change the run is\nrefused, so the drift belongs to the screens on which it is visible.\n\nThis holds only while the Faraday rotation is configured independently of\nthe column.  Once the rotation measure is derived from the slant TEC (queue\nrow 21), a translated gradient changes the rotation every antenna shares,\na common rotation does change polarized visibilities (``F C F^H`` rotates\n``Q`` and ``U``), and this refusal must be revisited.",
+        "description": "A vertical column with a linear gradient across the array's sky.\n\nTwo antennas looking at the same direction see different columns.  That is\nthe minimal model that changes a visibility through the dispersive phase, and\nit is why this variant exists rather than being expressible as a constant.\n\nParameters\n----------\nvertical_tec_tecu\n    The column at the array reference position, in TECU.\ngradient_east_tecu_per_km, gradient_north_tecu_per_km\n    The gradient with topocentric East and North offset, in TECU per\n    kilometre.  Signed.  At least one must be non-zero: a\n    gradient model with no gradient is the constant model written the long\n    way, and accepting it would let a document say ``gradient`` while meaning\n    something else.\nevaluated_at\n    What \"per kilometre\" is measured along.  ``pierce_point_shell``: the arc\n    on the shell to the antenna's own pierce point.\n    ``pierce_point_ground_projected``: that arc projected to the ground,\n    ``R_E / (R_E + h)`` as long.  ``antenna``: the antenna's own offset, so\n    each antenna has one vertical column for every direction.  Required: at\n    20 degrees elevation the differential column of the ``antenna`` reading\n    is 33 % larger than the shell reading's (350 km shell, baseline along\n    the azimuth).\n\nNotes\n-----\n``drift`` is accepted only with ``jones.Z.faraday_from_tec``.  Translating a\nlinear gradient by ``v dt`` adds the uniform column ``-g . v dt``, which is\ncommon to every antenna for a given direction: through the dispersive phase\nit cancels in every correlation, and a configured effect that cannot change\nthe run is refused.  Through a rotation measure derived from the column it\nturns the polarization of every antenna alike, and ``F C F^H`` rotates ``Q``\nand ``U``.",
         "properties": {
+          "drift": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FrozenFlowDriftConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "evaluated_at": {
             "enum": [
               "antenna",
@@ -2892,12 +3025,23 @@
       },
       "IonosphereTermConfig": {
         "additionalProperties": false,
-        "description": "The ``Z`` term: ionospheric dispersive phase and Faraday rotation.\n\n``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the\nplasma's refractive index is below one, so the dispersive factor is a\nphase *advance* (positive phase for a positive slant TEC).\n\nParameters\n----------\ntec\n    The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a\n    seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).\nshell_height_km\n    The thin shell's height above the surface, in kilometres.  350 km is the\n    conventional value and the default.  Not written with ``ionex``, whose\n    file defines its own shell.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the thin-shell\n    mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s\n    ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about\n    3.14 for a 350 km shell -- so what fails at low elevation is the\n    thin-shell approximation rather than the arithmetic.\nfaraday\n    The optional Faraday sub-block.  Absent means dispersive phase only, in\n    which case ``Z`` is a scalar phase and commutes with everything.",
+        "description": "The ``Z`` term: ionospheric dispersive phase and Faraday rotation.\n\n``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the\nplasma's refractive index is below one, so the dispersive factor is a\nphase *advance* (positive phase for a positive slant TEC).\n\nParameters\n----------\ntec\n    The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a\n    seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).\nshell_height_km\n    The thin shell's height above the surface, in kilometres.  350 km is the\n    conventional value and the default.  Not written with ``ionex``, whose\n    file defines its own shell.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the thin-shell\n    mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s\n    ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about\n    3.14 for a 350 km shell -- so what fails at low elevation is the\n    thin-shell approximation rather than the arithmetic.\nfaraday\n    A configured rotation measure, used as written.  Optional; with neither\n    Faraday block ``Z`` is a scalar phase and commutes with everything.\nfaraday_from_tec\n    A rotation measure derived from this block's own slant column and the\n    geomagnetic field.  Optional, and exclusive with ``faraday``; an absent\n    block is left out of the dump.",
         "properties": {
           "faraday": {
             "anyOf": [
               {
                 "$ref": "#/$defs/IonosphericFaradayConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "faraday_from_tec": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FaradayFromTecConfig"
               },
               {
                 "type": "null"
@@ -2953,7 +3097,7 @@
       },
       "IonosphericFaradayConfig": {
         "additionalProperties": false,
-        "description": "The optional Faraday sub-block of ``jones.Z``.\n\nParameters\n----------\nrotation_measure_rad_m2\n    The array-wide ionospheric rotation measure ``RM_ion``, in rad m^-2.\n    Configured directly and **not** derived from the electron column and a\n    geomagnetic field model: RadioSim has no magnetic-field model and\n    does not ingest the data for one.  ``RMextract`` is\n    the tool that produces the number to write here.\nper_antenna\n    Ordered per-antenna overrides, keyed by antenna number alone.\n\nNotes\n-----\nThis is *ionospheric* rotation only.  A source's intrinsic rotation measure\nbelongs to the sky model, is applied there, and composes with this one; the\ntwo live in different objects, so they cannot be configured twice by accident.",
+        "description": "The optional Faraday sub-block of ``jones.Z``.\n\nParameters\n----------\nrotation_measure_rad_m2\n    The array-wide ionospheric rotation measure ``RM_ion``, in rad m^-2.\n    Used as written, in every direction and at every time: the total along\n    the line of sight, computed with ``RMextract`` for example.  To derive it\n    from the electron column and the geomagnetic field, write\n    ``faraday_from_tec`` instead of ``faraday``.\nper_antenna\n    Ordered per-antenna overrides, keyed by antenna number alone.\n\nNotes\n-----\nThis is *ionospheric* rotation only.  A source's intrinsic rotation measure\nbelongs to the sky model, is applied there, and composes with this one; the\ntwo live in different objects, so they cannot be configured twice by accident.",
         "properties": {
           "per_antenna": {
             "default": [],
@@ -3837,6 +3981,22 @@
         "title": "ObsTimeConfig",
         "type": "object"
       },
+      "ObservationTimeFieldEpoch": {
+        "additionalProperties": false,
+        "description": "The field at each sample's own UTC date, secular variation included.",
+        "properties": {
+          "kind": {
+            "const": "observation_time",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ObservationTimeFieldEpoch",
+        "type": "object"
+      },
       "OpenWaveguideIlluminationConfig": {
         "additionalProperties": false,
         "description": "Open-waveguide illumination parameters.",
@@ -4489,6 +4649,22 @@
           "kind"
         ],
         "title": "SaastamoinenZenithDelay",
+        "type": "object"
+      },
+      "ScreenFieldHeight": {
+        "additionalProperties": false,
+        "description": "The field is read at the height of the screen's own thin shell.",
+        "properties": {
+          "kind": {
+            "const": "screen_height",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ScreenFieldHeight",
         "type": "object"
       },
       "SharedFITSBeamsConfig": {

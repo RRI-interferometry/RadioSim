@@ -9,6 +9,29 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Ionospheric Faraday rotation derived from the TEC.**
+  ``jones.Z.faraday_from_tec`` computes ``RM = K_F sTEC B_par`` per antenna,
+  direction and time from the block's own slant column (any ``tec`` kind) and
+  the IGRF-14 field at the pierce point, positive toward the observer;
+  ``K_F = e^3 / (8 pi^2 eps_0 m_e^2 c^3)`` from CODATA 2022. Required, with no
+  default: ``field_model`` (``igrf14``), ``field_epoch`` (``observation_time``, or
+  ``fixed`` at a decimal year), ``pierce_point_coordinates`` (``geocentric`` or
+  ``geodetic``) and ``field_height`` (``screen_height`` or ``explicit``);
+  ``slant_tec`` is asked only with the ``ionex`` ``modified_single_layer``
+  mapping. ``faraday``, the configured rotation measure, is the other reading
+  and is unchanged; a block takes one or the other. IAGA's coefficient table
+  ships with the package (no new dependency). Measured: the field equals
+  ``ppigrf`` 2.2.0 to 7e-11 nT at 40 random points at each of 1900.0, 1995.0,
+  2020.0 and 2025.0 (between epochs ``ppigrf`` interpolates in days, the IGRF
+  definition in decimal years, up to 0.13 nT apart in 2012 and 2026); an axial
+  dipole over a uniform column equals its closed form to 1e-8; and the size and
+  sense of the rotation equal those of a wave propagated through a magnetized
+  electron gas at 1 GHz to 2e-5. A ``gradient`` screen accepts the frozen-flow
+  ``drift`` with ``faraday_from_tec``, where it changes polarized visibilities.
+  ``mmode`` refuses it like every optional Jones term. Documents without the
+  block keep their cube and every fingerprint (six documents, with and without
+  ``jones.Z``).
+
 - **Ionosphere: turbulent screens, frozen flow and IONEX maps.** ``jones.Z.tec``
   gains two kinds. ``turbulent`` is a seeded von Karman or Kolmogorov
   vertical-TEC screen added to a background column; ``strength`` (``r0`` or
@@ -27,9 +50,10 @@ Added
   with its closed form from 200 m to 40 km within four standard errors. An optional ``drift``
   translates it with frozen flow from a required ``reference_epoch_utc``; the
   velocity is ``east_north`` or ``speed_azimuth`` with a required
-  ``azimuth_names: toward | from``. A ``gradient`` takes no drift, because a
-  translated linear gradient changes no visibility (measured: 1.4e-12 relative
-  on the fixture workload). ``ionex`` reads IONEX 1.x TEC and RMS maps with a
+  ``azimuth_names: toward | from``. A ``gradient`` without a
+  derived rotation measure takes no drift, because a translated linear gradient
+  then changes no visibility (measured: 1.4e-12 relative on the fixture
+  workload). ``ionex`` reads IONEX 1.x TEC and RMS maps with a
   reader in RadioSim; ``time_interpolation`` (``rotated_linear``, ``linear``,
   ``rotated_nearest``, ``nearest``) and ``spatial_interpolation``
   (``bilinear``, ``nearest``) are required, and so is ``slant_mapping``:
