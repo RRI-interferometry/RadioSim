@@ -29,6 +29,39 @@ keeps both fingerprints. With it:
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
 
+## Troposphere (`jones.T`)
+
+The `T` term now computes its delays from surface weather carried to each
+antenna's own height, and its opacity per channel. A document without `jones.T`
+is unaffected (same cube bytes and both fingerprints). A document with it must
+be rewritten; the old fields are refused, not ignored.
+
+| Old | New |
+| --- | --- |
+| `zenith_delay: {kind: saastamoinen, surface_pressure_hpa: P, zenith_wet_delay_m: W}` | `zenith_delay: {kind: saastamoinen, wet_model: explicit, zenith_wet_delay_m: W}` plus `surface_meteorology: {pressure_hpa: P, temperature_k, relative_humidity_percent, saturation_vapour_pressure, temperature_lapse_rate_k_per_km}` and `geoid_undulation_m` |
+| (no wet model) | `wet_model: saastamoinen`: Saastamoinen's wet delay from the weather |
+| `surface_pressure_hpa` defaulting to 1013.25 | `surface_meteorology.pressure_hpa`, required, the total barometric pressure at the reference position |
+| `opacity: {zenith_opacity: t}` (one value at every channel, airmass `1/sin(el)`) | `opacity: {model: per_channel, zenith_opacity: [t, t, ...], mapping_component: hydrostatic \| wet}` (one value per channel), or `opacity: {model: itu_r_p676_12_annex2, water_vapour: surface_density \| integrated_water_vapour}` (1-350 GHz) |
+| `mapping_function: niell` with no height reference | add `geoid_undulation_m` (`0` keeps reading ellipsoidal heights as heights above sea level) |
+
+Results change for every document that keeps `T`:
+
+- The pressure is reduced to each antenna's height by the barometric formula,
+  so the Saastamoinen dry delay falls by about 27 mm per 100 m of height
+  instead of rising by 0.065 mm. The configured pressure was previously applied
+  at every height.
+- Each antenna's height is its own WGS84 ellipsoidal height, not the site
+  height plus its Up offset (they differ by 0.078 m at 1 km and 7.8 m at 10 km
+  from the reference position), minus `geoid_undulation_m` wherever a height
+  above sea level is read.
+- The opacity is carried to the slant path by the configured mapping function:
+  under `niell` the airmass at 10 degrees is 5.556 (hydrostatic) or 5.657 (wet)
+  instead of 5.759, so the same zenith opacity attenuates less at low
+  elevation. Under `simple` the opacity factor is unchanged.
+- `TroposphereJones` takes `orthometric_heights_m` and an `opacity`
+  (`ZenithOpacityTable`) instead of `heights_m` and `zenith_opacity`, and
+  `opacity_attenuation()` takes the antenna row, the channel and the time.
+
 ## Public construction
 
 Use `Simulator.from_yaml(path)`, `from_config(model, base_dir=...)`,

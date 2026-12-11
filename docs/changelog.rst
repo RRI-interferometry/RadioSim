@@ -9,6 +9,36 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Troposphere from surface weather, with chromatic opacity (breaking for
+  ``jones.T``).** ``jones.T`` takes ``surface_meteorology`` (total pressure,
+  temperature, relative humidity, a required saturation formula --
+  ``itu_r_p453_water``, ``itu_r_p453_ice`` or ``bolton_1980`` -- and a required
+  temperature lapse rate) at the reference position and carries it to each
+  antenna by the 1976 standard-atmosphere barometric formula. On a two-antenna
+  layout at the test fixture's site (30.7 degrees South, 1073 m) with one
+  antenna 100 m above the other (15 degrees Celsius, 1013.25 hPa, 6.5 K/km),
+  the upper antenna's Saastamoinen zenith hydrostatic delay is 27.2 mm shorter;
+  before, one pressure was used at every height and it was 0.065 mm longer. ``wet_model: saastamoinen`` computes
+  Saastamoinen's wet delay from the same weather. Heights are each antenna's own
+  WGS84 ellipsoidal height (at the fixture site, 7.83 m above the site height
+  for an antenna 10 km East on the tangent plane, which site plus Up read as
+  0 m) minus a required
+  ``geoid_undulation_m``, wherever a height above sea level is read. The
+  opacity is resolved per antenna and channel, from ITU-R P.676 (the Annex 1
+  line-by-line specific attenuation and the P.676-12 Annex 2 equivalent heights,
+  ``model: itu_r_p676_12_annex2``, refused outside 1-350 GHz, within 0.5 GHz of
+  a line centre, above 10 km and below 5 degrees) or from a ``per_channel``
+  table, and is carried to the slant path by the configured mapping function
+  instead of ``1 / sin(el)`` (at 10 degrees, 45 degrees North, sea level, day
+  28: Niell hydrostatic 5.556 against 5.759). The new module reproduces the
+  ITU validation examples for P.676-12 (24 specific-attenuation frequencies, 64
+  slant-path totals, 18 integrated-water-vapour zenith values) to their six
+  printed decimals. ``surface_pressure_hpa`` and the scalar
+  ``opacity.zenith_opacity`` are removed; inputs a model reads are required and
+  inputs it does not read are refused. Gaseous emission is not modelled. A
+  document without ``jones.T`` keeps its cube bytes and both fingerprints
+  (checked on the fixture document with no ``jones:`` and with ``G`` and ``Z``).
+  See ``docs/migration_guide.md``.
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

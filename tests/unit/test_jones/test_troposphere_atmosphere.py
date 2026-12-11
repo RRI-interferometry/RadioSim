@@ -511,8 +511,8 @@ def test_under_the_cosecant_law_the_slant_attenuation_is_p676_eq_40(tmp_path) ->
 def test_the_opacity_depends_on_frequency(tmp_path) -> None:
     """cmp-design-7: the 21.4 GHz channel, next to the water line, is the most opaque.
 
-    Measured zenith opacities at the standard 15 degree, 60 % site: about
-    0.0071 at 1.4 GHz, 0.10 at 21.4 GHz and 0.11 at 41.4 GHz; the parent
+    Measured zenith opacities at the 15 degree, 60 %, 1013.25 hPa site:
+    0.0073 at 1.4 GHz, 0.096 at 21.4 GHz and 0.101 at 41.4 GHz; the parent
     applied one number at every channel.
     """
     resolved = resolve_for(

@@ -1977,7 +1977,7 @@
       },
       "ExplicitZenithDelay": {
         "additionalProperties": false,
-        "description": "Both zenith delays written out in metres.\n\nParameters\n----------\nzenith_hydrostatic_delay_m\n    ``ZHD``, the dry excess path at zenith.  About 2.31 m at sea level,\n    mid latitude.\nzenith_wet_delay_m\n    ``ZWD``, the wet excess path at zenith.  Typically 0.05-0.4 m.  There is\n    no wet *model* on either variant, because every credible one needs\n    humidity and temperature profiles RadioSim does not have, and\n    a model field with nothing behind it would be a surface that cannot be honoured.\n\nBoth default to zero so a block naming one is legal; a block that resolves to\nzero everywhere with no opacity is rejected as the identity.",
+        "description": "Both zenith delays written out in metres.\n\nParameters\n----------\nzenith_hydrostatic_delay_m\n    ``ZHD``, the dry excess path at zenith.  About 2.31 m at sea level,\n    mid latitude.\nzenith_wet_delay_m\n    ``ZWD``, the wet excess path at zenith.  Typically 0.05-0.4 m.\n\nThe values are applied unchanged at every antenna, whatever its height:\nthey are the user's numbers, not a model RadioSim reduces.  Both default to\nzero so a block naming one is legal; a block that resolves to zero\neverywhere with no opacity is rejected as the identity.",
         "properties": {
           "kind": {
             "const": "explicit",
@@ -2767,6 +2767,44 @@
           "rotation_measure_rad_m2"
         ],
         "title": "IonosphericFaradayOverrideConfig",
+        "type": "object"
+      },
+      "ItuRP676OpacityConfig": {
+        "additionalProperties": false,
+        "description": "Opacity from ITU-R P.676-12 Annex 2 and ``surface_meteorology``.\n\nEach antenna's zenith attenuation is ``gamma_o h_o + gamma_w h_w`` at its\nown pressure, temperature and humidity (Annex 1 line-by-line specific\nattenuation, Annex 2 equivalent heights).  Oxygen is carried to the slant\npath by the hydrostatic mapping function and water vapour by the wet one.\nRefused at every channel outside 1-350 GHz or within 0.5 GHz of a line\ncentre, at an antenna above 10 km, and with ``minimum_elevation_deg``\nbelow 5, which are the Recommendation's own limits.  Gaseous emission is\nnot modelled.\n\nParameters\n----------\nwater_vapour\n    ``surface_density``: the water-vapour equivalent height of eq. (35b)\n    from the surface humidity.  ``integrated_water_vapour``: the\n    section 2.3 method from a measured column.  Required: the\n    Recommendation offers both, and prefers the second when a column is\n    known.\nintegrated_water_vapour_kg_per_m2\n    The column ``V_t`` in kg/m^2 (mm); required with\n    ``integrated_water_vapour`` and refused otherwise.",
+        "properties": {
+          "integrated_water_vapour_kg_per_m2": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Integrated Water Vapour Kg Per M2"
+          },
+          "model": {
+            "const": "itu_r_p676_12_annex2",
+            "title": "Model",
+            "type": "string"
+          },
+          "water_vapour": {
+            "enum": [
+              "surface_density",
+              "integrated_water_vapour"
+            ],
+            "title": "Water Vapour",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "water_vapour"
+        ],
+        "title": "ItuRP676OpacityConfig",
         "type": "object"
       },
       "JonesConfig": {
@@ -3709,6 +3747,40 @@
         "title": "PerAntennaFITSBeamsConfig",
         "type": "object"
       },
+      "PerChannelOpacityConfig": {
+        "additionalProperties": false,
+        "description": "Zenith opacities written out, one per observation channel.\n\nParameters\n----------\nzenith_opacity\n    The dimensionless zenith opacity on **power**, one value per channel in\n    channel order; the count must equal the run's channel count.  The\n    voltage factor is ``exp(-tau m / 2)``, so a baseline of two identical\n    antennas at zenith is scaled by ``exp(-tau)``.  Applied at every\n    antenna.  A negative value is rejected (it would amplify).\nmapping_component\n    Which mapping function carries this opacity to the slant path:\n    ``hydrostatic`` or ``wet``.  Required: a measured total opacity mixes\n    both, and only the user knows which dominates.  Under\n    ``mapping_function: simple`` both are ``1 / sin(el)``.",
+        "properties": {
+          "mapping_component": {
+            "enum": [
+              "hydrostatic",
+              "wet"
+            ],
+            "title": "Mapping Component",
+            "type": "string"
+          },
+          "model": {
+            "const": "per_channel",
+            "title": "Model",
+            "type": "string"
+          },
+          "zenith_opacity": {
+            "items": {
+              "type": "number"
+            },
+            "minItems": 1,
+            "title": "Zenith Opacity",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "zenith_opacity",
+          "mapping_component"
+        ],
+        "title": "PerChannelOpacityConfig",
+        "type": "object"
+      },
       "PointingOffsetConfig": {
         "additionalProperties": false,
         "description": "The array-wide default deterministic pointing offset, in a named form.\n\n``form`` is required: it states how the two angles are meant, so nothing\nis guessed.\n\n``azimuth_tilt`` (every mount)\n    ``azimuth_offset_deg`` turns the dish about the local vertical, North\n    through East; ``elevation_offset_deg`` then tilts the boresight that\n    far away from the zenith.  The boresight lands at topocentric azimuth\n    ``azimuth_offset_deg`` and zenith angle ``elevation_offset_deg``, so the\n    peak moves by exactly that great-circle angle and a pure azimuth offset\n    moves it not at all.  On an equatorial mount the boresight is converted\n    to hour angle and declination and the dish is turned by its own axes.\n``hour_angle_declination`` (equatorial mounts only)\n    ``hour_angle_offset_deg`` turns the dish about its polar axis, west\n    positive; ``declination_offset_deg`` tilts it about its declination\n    axis, toward the celestial pole positive.  The boresight lands at hour\n    angle ``hour_angle_offset_deg`` and declination\n    ``latitude + declination_offset_deg``.\n\nA field of the other form is rejected.  An omitted angle of the stated form\nis zero.",
@@ -4192,27 +4264,37 @@
       },
       "SaastamoinenZenithDelay": {
         "additionalProperties": false,
-        "description": "``ZHD`` from the Saastamoinen (1972) formula, ``ZWD`` written out.\n\n``ZHD = 0.0022768 P_0 / (1 - 0.00266 cos(2 lat) - 0.00028 h_km)``: the\nsurface pressure is configured, while the latitude and each antenna's height\ncome from the resolved instrument, which is why they are not fields here.\n\nParameters\n----------\nsurface_pressure_hpa\n    ``P_0``, the surface pressure in hectopascals.  Positive.\nzenith_wet_delay_m\n    ``ZWD`` in metres, exactly as on the explicit variant.",
+        "description": "Zenith delays from the Saastamoinen (1972) formulae and ``surface_meteorology``.\n\n``ZHD = 0.0022768 P / (1 - 0.00266 cos(2 lat) - 0.00028 H_km)`` from each\nantenna's own total pressure ``P`` and height above mean sea level ``H``;\nthe pressure follows the barometric formula from the reference position to\nthe antenna, which is the lapse an array on a slope really has.\n\nParameters\n----------\nwet_model\n    ``saastamoinen``: ``ZWD = 0.002277 (1255 / T + 0.05) e`` from each\n    antenna's temperature and vapour pressure.  ``explicit``: the one\n    ``zenith_wet_delay_m`` below, at every antenna (for a wet delay\n    measured by a radiometer or GNSS).  Required.\nzenith_wet_delay_m\n    ``ZWD`` in metres; required with ``wet_model: explicit`` and refused\n    otherwise.",
         "properties": {
           "kind": {
             "const": "saastamoinen",
             "title": "Kind",
             "type": "string"
           },
-          "surface_pressure_hpa": {
-            "default": 1013.25,
-            "exclusiveMinimum": 0.0,
-            "title": "Surface Pressure Hpa",
-            "type": "number"
+          "wet_model": {
+            "enum": [
+              "saastamoinen",
+              "explicit"
+            ],
+            "title": "Wet Model",
+            "type": "string"
           },
           "zenith_wet_delay_m": {
-            "default": 0.0,
-            "title": "Zenith Wet Delay M",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Zenith Wet Delay M"
           }
         },
         "required": [
-          "kind"
+          "kind",
+          "wet_model"
         ],
         "title": "SaastamoinenZenithDelay",
         "type": "object"
@@ -5097,6 +5179,50 @@
         "title": "SurfaceErrorConfig",
         "type": "object"
       },
+      "SurfaceMeteorologyConfig": {
+        "additionalProperties": false,
+        "description": "The surface weather at the array reference position, for ``jones.T``.\n\nEvery value is the one measured at the resolved instrument location (its\nlatitude, longitude and ellipsoidal height).  Each antenna's own values\nfollow from them at its own height, by the stated lapse rate and the\nbarometric formula; the relative humidity is held fixed and the vapour\npressure recomputed from each antenna's temperature.\n\nParameters\n----------\npressure_hpa\n    The total (barometric) pressure in hPa: dry air plus water vapour, what\n    a barometer reads.  Required: a sea-level default at a mountain site\n    was a 1.08 m zenith delay error at 5 km.\ntemperature_k\n    The air temperature in kelvin.\nrelative_humidity_percent\n    The relative humidity over the formula's surface, in percent,\n    ``0 <= RH <= 100``.\nsaturation_vapour_pressure\n    Which published saturation formula turns ``RH`` into a vapour\n    pressure: ``itu_r_p453_water`` or ``itu_r_p453_ice`` (ITU-R P.453-14\n    eq. 9, with its enhancement factor), or ``bolton_1980`` (Bolton 1980,\n    eq. 10).  No default: the formulae differ, and each is refused outside\n    its published temperature range.\ntemperature_lapse_rate_k_per_km\n    ``L`` in ``T(h) = T - L (h - h_ref)``, which also fixes the pressure at\n    another height through the barometric formula.  The US Standard\n    Atmosphere's tropospheric value is 6.5; ``0`` is an isothermal layer and\n    a negative value an inversion.",
+        "properties": {
+          "pressure_hpa": {
+            "exclusiveMinimum": 0.0,
+            "title": "Pressure Hpa",
+            "type": "number"
+          },
+          "relative_humidity_percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Relative Humidity Percent",
+            "type": "number"
+          },
+          "saturation_vapour_pressure": {
+            "enum": [
+              "itu_r_p453_water",
+              "itu_r_p453_ice",
+              "bolton_1980"
+            ],
+            "title": "Saturation Vapour Pressure",
+            "type": "string"
+          },
+          "temperature_k": {
+            "exclusiveMinimum": 0.0,
+            "title": "Temperature K",
+            "type": "number"
+          },
+          "temperature_lapse_rate_k_per_km": {
+            "title": "Temperature Lapse Rate K Per Km",
+            "type": "number"
+          }
+        },
+        "required": [
+          "pressure_hpa",
+          "temperature_k",
+          "relative_humidity_percent",
+          "saturation_vapour_pressure",
+          "temperature_lapse_rate_k_per_km"
+        ],
+        "title": "SurfaceMeteorologyConfig",
+        "type": "object"
+      },
       "TangentPolarizationFrameConfig": {
         "additionalProperties": false,
         "description": "The declared per-source tangent-polarization frame.\n\nExactly six fields are fixed, and every point or HEALPix payload with\nnon-zero ``Q`` or ``U`` must carry them.  A document declares the *source*\nconvention, which is why ``position_angle`` admits the HEALPix/CMB\n``north_through_west`` sense beside the canonical IAU one: a HEALPix/CMB\n``U`` convention is converted explicitly to RadioSim IAU North-through-East\nbefore canonical storage.  The stored frame is always canonical; only the\ndeclaration may differ.\n\nThe declaration describes the source's *loader output*.  ``Simulator``\nsetup applies it to that output, after the loader returns and before\ncombination or either solver: ``north_through_west`` negates ``U`` (point\npayloads, their per-channel spectrum, and HEALPix maps alike), and a\nlinearly polarized HEALPix payload then carries the canonical frame.\n``coordinate_frame`` must be the frame the payload's ``Q``/``U`` are written\nin -- ``icrs`` for every point payload, the map's own frame for HEALPix --\nand any other value is rejected rather than relabelled.  A loader whose\noutput already carries a canonical frame (``pysm3`` with polarization)\nadmits only that canonical declaration.",
@@ -5149,8 +5275,20 @@
       },
       "TroposphereTermConfig": {
         "additionalProperties": false,
-        "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-tau_0 / (2 sin el)) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  Required, with\n    no default: which atmosphere model a run uses is a scientific decision.\n    ``niell`` is what a block without the field used to get.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required, and not\n    defaulted: where a model stops being trusted is a scientific decision,\n    and a default would make it RadioSim's rather than the user's.  ``0``\n    accepts every direction the horizon mask passes and is the explicit way\n    to say \"I accept the divergence\".\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
+        "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  It carries both\n    the delay and the opacity.  Required, with no default.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required.  ``0`` accepts\n    every direction the horizon mask passes; ITU-R P.676 opacity needs\n    at least 5.\nsurface_meteorology\n    The surface weather at the array reference position.  Required by\n    ``zenith_delay.kind: saastamoinen`` and by ITU-R P.676 opacity, refused\n    when nothing reads it.\ngeoid_undulation_m\n    ``N``, the height of the geoid above the WGS84 ellipsoid at the site,\n    in metres (EGM2008 or another geoid model; RadioSim ships none).  Each\n    antenna's height above mean sea level is its own ellipsoidal height\n    minus ``N``.  Required when a height above sea level is read\n    (Saastamoinen, Niell, ITU-R P.676) and refused otherwise.  ``0`` states\n    that the ellipsoidal heights are used as heights above sea level.\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
         "properties": {
+          "geoid_undulation_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Geoid Undulation M"
+          },
           "mapping_function": {
             "enum": [
               "simple",
@@ -5168,7 +5306,33 @@
           "opacity": {
             "anyOf": [
               {
-                "$ref": "#/$defs/TroposphericOpacityConfig"
+                "discriminator": {
+                  "mapping": {
+                    "itu_r_p676_12_annex2": "#/$defs/ItuRP676OpacityConfig",
+                    "per_channel": "#/$defs/PerChannelOpacityConfig"
+                  },
+                  "propertyName": "model"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/ItuRP676OpacityConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/PerChannelOpacityConfig"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opacity"
+          },
+          "surface_meteorology": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SurfaceMeteorologyConfig"
               },
               {
                 "type": "null"
@@ -5201,21 +5365,6 @@
           "minimum_elevation_deg"
         ],
         "title": "TroposphereTermConfig",
-        "type": "object"
-      },
-      "TroposphericOpacityConfig": {
-        "additionalProperties": false,
-        "description": "The optional opacity sub-block of ``jones.T``.\n\nParameters\n----------\nzenith_opacity\n    The dimensionless zenith opacity ``tau_0``, defined on **power**.  The\n    voltage attenuation is ``exp(-tau_0 / (2 sin el))``, so a baseline of two\n    identical antennas at zenith is scaled by ``exp(-tau_0)`` in visibility\n    amplitude (invariant I10).  A negative value is rejected at resolution\n    rather than here, so the message names the physics: a negative\n    opacity would amplify.\n\n    RadioSim applies one number at every channel.  A frequency-dependent\n    ``tau_0(nu)`` would need an atmospheric absorption model, which is the\n    data ingestion RadioSim does not do; the field says what it does.",
-        "properties": {
-          "zenith_opacity": {
-            "title": "Zenith Opacity",
-            "type": "number"
-          }
-        },
-        "required": [
-          "zenith_opacity"
-        ],
-        "title": "TroposphericOpacityConfig",
         "type": "object"
       },
       "UniformTaperConfig": {
