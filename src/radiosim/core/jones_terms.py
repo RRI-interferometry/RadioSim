@@ -72,6 +72,7 @@ from radiosim.core.jones.bandpass import (
     BandpassJones,
     BandpassResponse,
     PolynomialBandpassResponse,
+    ScatteredBandpassResponse,
     TabulatedBandpassResponse,
 )
 from radiosim.core.jones.base import JonesTerm
@@ -82,7 +83,17 @@ from radiosim.core.jones.baseline_errors import (
 )
 from radiosim.core.jones.crosshand import CrosshandJones
 from radiosim.core.jones.delay import CableReflectionJones, DelayJones
-from radiosim.core.jones.gain import GainJones, ResolvedGainTimeModel
+from radiosim.core.jones.draws import (
+    JONES_DRAW_GENERATOR,
+    UnitProcess,
+    standard_normal_pair,
+)
+from radiosim.core.jones.gain import (
+    GainJones,
+    ResolvedGainFluctuation,
+    ResolvedGainTimeModel,
+)
+from radiosim.core.jones.gain_table import GainTableError, read_gain_table
 from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
 from radiosim.core.jones.parallactic import SUPPORTED_MOUNT_TYPES
 from radiosim.core.jones.polarization_leakage import (
@@ -180,6 +191,15 @@ BASELINE_TERM_ORDER: tuple[str, ...] = ("M", "Q")
 #: The key under which a governed term's snapshot records the
 #: ``jones.value_convention`` its complex values were written in.
 VALUE_CONVENTION_SNAPSHOT_KEY = "value_convention"
+
+#: The key under which a ``G``, ``B`` or ``Kd`` snapshot whose block draws
+#: random numbers records the generator that drew them.  Present only when a
+#: ``scatter`` or ``fluctuation`` block is configured, so a block without one
+#: keeps its digest.
+DRAW_GENERATOR_SNAPSHOT_KEY = "draw_generator"
+
+#: Seconds per hour, for the fluctuation correlation time.
+_SECONDS_PER_HOUR = 3600.0
 
 # --------------------------------------------------------------- resolved model
 
@@ -633,6 +653,24 @@ def _resolve_gain_time_model(config: Any) -> ResolvedGainTimeModel:
     )
 
 
+def _scatter_normals(
+    seed: int, term: str, antenna_numbers: Sequence[int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the ``(n_antenna_rows, 2)`` static draws ``z0, z1`` of one term.
+
+    Stream 0, index 0, addressed by antenna number and feed: the value of one
+    antenna does not depend on which other antennas the run holds.
+    """
+    return standard_normal_pair(
+        seed,
+        term,
+        stream=0,
+        antenna=np.asarray(antenna_numbers, dtype=np.int64)[:, None],
+        feed=np.arange(2, dtype=np.int64)[None, :],
+        index=0,
+    )
+
+
 def _resolve_gain_term(
     config: GainTermConfig,
     *,
@@ -640,9 +678,17 @@ def _resolve_gain_term(
     overrides: Mapping[tuple[int, int], Any],
     reference_time_mjd: float,
     pointing_elevation_deg: float,
+    times_mjd: np.ndarray | None = None,
+    frequencies_hz: np.ndarray | None = None,
 ) -> GainJones:
     """Build the ``G`` term from a validated ``jones.G`` block."""
+    amplitude_draws = phase_draws = None
+    if config.scatter is not None:
+        amplitude_draws, phase_draws = _scatter_normals(
+            config.scatter.seed, "G", antenna_numbers
+        )
     base = np.empty((len(antenna_numbers), 2), dtype=np.complex128)
+    feed_time_models: dict[tuple[int, int], ResolvedGainTimeModel] = {}
     for row, number in enumerate(antenna_numbers):
         for feed in (0, 1):
             override = overrides.get((number, feed))
@@ -653,6 +699,18 @@ def _resolve_gain_term(
                     amplitude = override.amplitude_error
                 if override.phase_error_rad is not None:
                     phase = override.phase_error_rad
+                if override.time_model is not None:
+                    feed_time_models[(row, feed)] = _resolve_gain_time_model(
+                        override.time_model
+                    )
+            if config.scatter is not None:
+                assert amplitude_draws is not None and phase_draws is not None
+                amplitude = float(amplitude) + config.scatter.amplitude_sigma * float(
+                    amplitude_draws[row, feed]
+                )
+                phase = float(phase) + config.scatter.phase_sigma_rad * float(
+                    phase_draws[row, feed]
+                )
             base[row, feed] = (1.0 + float(amplitude)) * np.exp(1j * float(phase))
 
     elevation_gain = 1.0
@@ -667,12 +725,57 @@ def _resolve_gain_term(
                 "polynomial order or rescale the coefficients."
             )
 
-    return GainJones(
-        base_gains=base,
-        time_model=_resolve_gain_time_model(config.time_model),
-        reference_time_mjd=reference_time_mjd,
-        elevation_gain=elevation_gain,
-    )
+    fluctuation = None
+    if config.fluctuation is not None:
+        block = config.fluctuation
+        fluctuation = ResolvedGainFluctuation(
+            process=UnitProcess(
+                kind=block.kind,
+                correlation_time_s=float(block.correlation_time_hours)
+                * _SECONDS_PER_HOUR,
+                seed=block.seed,
+                term="G",
+                stream=1,
+            ),
+            amplitude_sigma=float(block.amplitude_sigma),
+            phase_sigma_rad=float(block.phase_sigma_rad),
+            antenna_numbers=tuple(int(number) for number in antenna_numbers),
+        )
+
+    table = None
+    if config.table is not None:
+        block = config.table
+        try:
+            table = read_gain_table(
+                file_format=block.format,
+                path=block.path,
+                value_convention=block.value_convention,
+                feed_jones=block.feed_jones,
+                time_interpolation=block.time_interpolation,
+                frequency_interpolation=block.frequency_interpolation,
+                complex_interpolation=block.complex_interpolation,
+                antenna_numbers=antenna_numbers,
+                run_times_mjd=np.asarray(
+                    [reference_time_mjd] if times_mjd is None else times_mjd
+                ),
+            )
+        except GainTableError as exc:
+            raise InvalidJonesConfigError(str(exc)) from exc
+
+    try:
+        return GainJones(
+            base_gains=base,
+            time_model=_resolve_gain_time_model(config.time_model),
+            reference_time_mjd=reference_time_mjd,
+            elevation_gain=elevation_gain,
+            feed_time_models=feed_time_models or None,
+            fluctuation=fluctuation,
+            table=table,
+            times_mjd=times_mjd,
+            frequencies_hz=frequencies_hz,
+        )
+    except GainTableError as exc:
+        raise InvalidJonesConfigError(str(exc)) from exc
 
 
 def _resolve_bandpass_response(
@@ -752,7 +855,51 @@ def _resolve_bandpass_term(
                     )
                 )
         responses.append((pair[0], pair[1]))
+    if config.scatter is not None:
+        responses = _scattered_bandpass_responses(
+            config.scatter, responses, antenna_numbers=antenna_numbers
+        )
     return BandpassJones(responses=tuple(responses), frequencies_hz=frequencies_hz)
+
+
+def _scattered_bandpass_responses(
+    scatter: Any,
+    responses: Sequence[tuple[BandpassResponse, BandpassResponse]],
+    *,
+    antenna_numbers: Sequence[int],
+) -> list[tuple[BandpassResponse, BandpassResponse]]:
+    """Wrap every feed's response in its drawn perturbation polynomial.
+
+    Coefficient ``k`` of antenna ``p`` feed ``f`` is drawn at stream 0, index
+    ``k``: ``complex`` uses ``sigma_k (z0 + i z1) / sqrt(2)``, ``real`` uses
+    ``sigma_k z0``.
+    """
+    sigmas = np.asarray(scatter.coefficient_sigmas, dtype=np.float64)
+    z0, z1 = standard_normal_pair(
+        scatter.seed,
+        "B",
+        stream=0,
+        antenna=np.asarray(antenna_numbers, dtype=np.int64)[:, None, None],
+        feed=np.arange(2, dtype=np.int64)[None, :, None],
+        index=np.arange(sigmas.size, dtype=np.int64)[None, None, :],
+    )
+    if scatter.draw == "complex":
+        coefficients = sigmas * (z0 + 1j * z1) / math.sqrt(2.0)
+    else:
+        coefficients = sigmas * z0 + 0.0j
+    out: list[tuple[BandpassResponse, BandpassResponse]] = []
+    for row, pair in enumerate(responses):
+        wrapped = tuple(
+            ScatteredBandpassResponse(
+                base=pair[feed],
+                coefficients=tuple(complex(value) for value in coefficients[row, feed]),
+                reference_frequency_hz=float(scatter.reference_frequency_hz),
+                scale_frequency_hz=float(scatter.scale_frequency_hz),
+            )
+            for feed in (0, 1)
+        )
+        out.append((wrapped[0], wrapped[1]))
+    return out
 
 
 # --------------------------------------------------------------- Rc, Kd, X, D
@@ -819,6 +966,10 @@ def _resolve_delay_term(
             override = overrides.get((number, feed))
             delay = config.delay_s if override is None else override.delay_s
             delays[row, feed] = float(delay)
+    if config.scatter is not None:
+        # Stream 0, index 0, ``z0``: tau -> tau + sigma * z0, per antenna number.
+        draws, _ = _scatter_normals(config.scatter.seed, "Kd", antenna_numbers)
+        delays = delays + float(config.scatter.delay_sigma_s) * draws
     return DelayJones(
         delays_s=delays,
         reference_frequency_hz=float(config.reference_frequency_hz),
@@ -1304,7 +1455,37 @@ def _resolved_dtypes(precision: PrecisionConfig | None) -> ResolvedJonesDtypes:
     )
 
 
-def _term_snapshots(written: JonesConfig) -> dict[str, Any]:
+def _draw_and_table_records(
+    written: JonesConfig, built: Mapping[str, JonesTerm]
+) -> dict[str, dict[str, Any]]:
+    """Return the extra snapshot keys of ``G``, ``B`` and ``Kd``.
+
+    A block that draws records :data:`JONES_DRAW_GENERATOR` beside its seed (the
+    seed is already in the written block).  A ``G`` table records the SHA-256
+    of the file's bytes and drops the path, so the fingerprint follows the
+    content and not where the file happens to be.  Nothing is added for a block
+    without these fields, so its digest is unchanged.
+    """
+    extras: dict[str, dict[str, Any]] = {}
+    gain = written.G
+    if gain is not None and (gain.scatter is not None or gain.fluctuation is not None):
+        extras.setdefault("G", {})[DRAW_GENERATOR_SNAPSHOT_KEY] = JONES_DRAW_GENERATOR
+    if gain is not None and gain.table is not None:
+        term = built.get("G")
+        assert isinstance(term, GainJones) and term.table is not None
+        extras.setdefault("G", {})["table_file_sha256"] = term.table.file_sha256
+    for letter in ("B", "Kd"):
+        block = getattr(written, letter)
+        if block is not None and block.scatter is not None:
+            extras.setdefault(letter, {})[DRAW_GENERATOR_SNAPSHOT_KEY] = (
+                JONES_DRAW_GENERATOR
+            )
+    return extras
+
+
+def _term_snapshots(
+    written: JonesConfig, extras: Mapping[str, Mapping[str, Any]] | None = None
+) -> dict[str, Any]:
     """Return each configured term's snapshot, values exactly as written.
 
     A governed term whose block carries a complex value also records the
@@ -1322,6 +1503,10 @@ def _term_snapshots(written: JonesConfig) -> dict[str, Any]:
         snapshot = getattr(written, letter).model_dump(mode="json")
         if letter in complex_terms:
             snapshot[VALUE_CONVENTION_SNAPSHOT_KEY] = written.value_convention
+        if extras is not None and letter in extras:
+            if letter == "G" and isinstance(snapshot.get("table"), dict):
+                cast(dict[str, Any], snapshot["table"]).pop("path", None)
+            snapshot.update(extras[letter])
         snapshots[letter] = snapshot
     return snapshots
 
@@ -1549,7 +1734,8 @@ def resolve_jones_terms(
         from radiosim.core.phase_center import PhaseCenter
 
         pointing_elevation_deg = math.degrees(PhaseCenter().altitude_rad)
-    reference_time_mjd = float(np.asarray(time_grid.as_astropy().mjd).reshape(-1)[0])
+    run_times_mjd = np.asarray(time_grid.as_astropy().mjd, dtype=np.float64).reshape(-1)
+    reference_time_mjd = float(run_times_mjd[0])
 
     built: dict[str, JonesTerm] = {}
     if "G" in configured:
@@ -1561,6 +1747,8 @@ def resolve_jones_terms(
             overrides=overrides_by_term["G"],
             reference_time_mjd=reference_time_mjd,
             pointing_elevation_deg=float(pointing_elevation_deg),
+            times_mjd=run_times_mjd,
+            frequencies_hz=frequencies,
         )
     if "B" in configured:
         bandpass_config = config.B
@@ -1671,7 +1859,7 @@ def resolve_jones_terms(
     enabled_terms = chain_order + tuple(
         letter for letter in BASELINE_TERM_ORDER if letter in built_baseline
     )
-    term_snapshots = _term_snapshots(written)
+    term_snapshots = _term_snapshots(written, _draw_and_table_records(written, built))
     provenance = JonesProvenance(
         schema_version=JONES_SCHEMA_VERSION,
         enabled_terms=enabled_terms,

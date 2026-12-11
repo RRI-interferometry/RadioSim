@@ -73,9 +73,15 @@ read in the internal convention under either setting.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self, TypeAlias
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self, TypeAlias, cast
 
-from pydantic import Field, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from radiosim.io.model_base import StrictFrozenModel
 
@@ -93,14 +99,19 @@ __all__ = [
     "ConstantTecModel",
     "CrosshandOverrideConfig",
     "CrosshandTermConfig",
+    "BandpassScatterConfig",
     "DelayOverrideConfig",
+    "DelayScatterConfig",
     "DelayTermConfig",
     "ExplicitFeedLeakage",
     "ExplicitLeakageModel",
     "ExplicitZenithDelay",
     "FrequencyPolynomialFeedLeakage",
     "FrequencyPolynomialLeakageModel",
+    "GainFluctuationConfig",
     "GainOverrideConfig",
+    "GainScatterConfig",
+    "GainTableConfig",
     "GainTermConfig",
     "GainTimeModelConfig",
     "GradientTecModel",
@@ -131,6 +142,26 @@ _StrictPositiveFloat = Annotated[float, Field(strict=True, allow_inf_nan=False, 
 _StrictNonNegativeFloat = Annotated[
     float, Field(strict=True, allow_inf_nan=False, ge=0.0)
 ]
+#: A draw seed: required wherever a block draws, non-negative and below 2**63
+#: so every file format and JSON reader carries it exactly (the noise rule).
+_Seed = Annotated[int, Field(strict=True, ge=0, lt=2**63)]
+
+
+def _omit_absent(data: Any, model: object, names: tuple[str, ...]) -> Any:
+    """Drop each field in ``names`` that is ``None`` from one dumped model.
+
+    The stochastic, per-antenna-time and table fields arrived after the blocks
+    they live in, so a block written without them must dump exactly as it did
+    before they existed: its term snapshot is part of ``jones_sha256`` and the
+    document dump is part of ``provenance_sha256``.
+    """
+    if isinstance(data, dict):
+        mapping = cast(dict[str, Any], data)
+        for name in names:
+            if getattr(model, name) is None:
+                mapping.pop(name, None)
+    return data
+
 
 #: A complex configuration value: ``[re, im]``, or a bare real number.
 ComplexInput: TypeAlias = (
@@ -263,6 +294,165 @@ GainTimeModelConfig = Annotated[
 ]
 
 
+class GainScatterConfig(StrictFrozenModel):
+    """Seeded static random gain errors, one draw per ``(antenna, feed)``.
+
+    ``a_pf -> a_pf + amplitude_sigma * z_a`` and
+    ``phi_pf -> phi_pf + phase_sigma_rad * z_phi``, with ``z_a`` and ``z_phi``
+    independent standard normals drawn by counter from ``seed``, the antenna
+    number and the feed (``radiosim.core.jones.draws``: term ``G``, stream 0,
+    index 0, ``z0`` for the amplitude and ``z1`` for the phase).  The draws are
+    made in RadioSim's internal value convention under either
+    ``jones.value_convention``; a circular phase error has the same
+    distribution in both.
+
+    Parameters
+    ----------
+    seed
+        Required, no default; written to provenance.
+    amplitude_sigma
+        Standard deviation of the fractional amplitude error.
+    phase_sigma_rad
+        Standard deviation of the phase error, in radians.  At least one of the
+        two must be positive: a scatter that cannot draw anything is refused.
+    """
+
+    seed: _Seed
+    amplitude_sigma: _StrictNonNegativeFloat = 0.0
+    phase_sigma_rad: _StrictNonNegativeFloat = 0.0
+
+    @model_validator(mode="after")
+    def require_a_variance(self) -> Self:
+        if self.amplitude_sigma == 0.0 and self.phase_sigma_rad == 0.0:
+            raise ValueError(
+                "a scatter block with amplitude_sigma and phase_sigma_rad both "
+                "zero draws nothing; remove it"
+            )
+        return self
+
+
+class GainFluctuationConfig(StrictFrozenModel):
+    """A seeded stochastic gain process with a stated correlation time.
+
+    ``g_pf(t) -> g_pf(t) * (1 + amplitude_sigma * u_a,pf(t))
+    * exp(i phase_sigma_rad * u_phi,pf(t))``, where ``u_a`` and ``u_phi`` are
+    independent stationary zero-mean unit-variance Gaussian processes of the
+    named ``kind`` on absolute time (``radiosim.core.jones.draws.UnitProcess``:
+    term ``G``, stream 1, lattice index as the draw index).
+
+    Parameters
+    ----------
+    kind
+        ``ornstein_uhlenbeck``: correlation ``exp(-|dt| / tau)``.
+        ``squared_exponential``: correlation ``exp(-dt^2 / (2 tau^2))``.
+    seed
+        Required, no default; written to provenance.
+    correlation_time_hours
+        ``tau``, in hours (the unit of the gain time models).
+    amplitude_sigma, phase_sigma_rad
+        Marginal standard deviations; at least one must be positive.
+    """
+
+    kind: Literal["ornstein_uhlenbeck", "squared_exponential"]
+    seed: _Seed
+    correlation_time_hours: _StrictPositiveFloat
+    amplitude_sigma: _StrictNonNegativeFloat = 0.0
+    phase_sigma_rad: _StrictNonNegativeFloat = 0.0
+
+    @model_validator(mode="after")
+    def require_a_variance(self) -> Self:
+        if self.amplitude_sigma == 0.0 and self.phase_sigma_rad == 0.0:
+            raise ValueError(
+                "a fluctuation block with amplitude_sigma and phase_sigma_rad "
+                "both zero is a constant; remove it"
+            )
+        return self
+
+
+class GainTableConfig(StrictFrozenModel):
+    """Complex gains read from a file, multiplied into ``G``.
+
+    Two formats:
+
+    ``csv``
+        Header exactly
+        ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``.
+        ``*`` in ``antenna_number`` is the default for every antenna the file
+        does not list; ``*`` in ``time_mjd`` or ``frequency_hz`` is one value
+        for every time or channel.  The rows of one ``(antenna, feed)`` form a
+        full grid of its times by its frequencies.  Lines starting with ``#``
+        and blank lines are skipped.  See ``docs/user_guide/jones_terms.rst``.
+    ``uvcal``
+        Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits, ...), gain
+        type only.  ``gain_convention`` is honoured (``divide`` is inverted)
+        and the values are in pyuvdata's convention.
+
+    Parameters
+    ----------
+    format
+        ``csv`` or ``uvcal``.
+    path
+        The file, resolved against the document's directory.
+    value_convention
+        ``casa_disk`` or ``pyuvdata``: the convention the file's complex
+        numbers are written in.  Required for ``csv``; refused for ``uvcal``,
+        whose convention is pyuvdata's by definition.
+    feed_jones
+        ``uvcal`` only, and required there: the UVCal ``jones_array`` code
+        that becomes feed 0 and the one that becomes feed 1 (for example
+        ``[-5, -6]`` for ``xx``, ``yy``).
+    time_interpolation, frequency_interpolation
+        ``exact`` (a sample must equal a table node to a relative ``1e-12``) or
+        ``linear``.  Required exactly when the file has more than one value on
+        that axis, refused otherwise; resolution checks this against the file.
+        Nothing is ever extrapolated.
+    complex_interpolation
+        ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``
+        (interpolate the modulus, and the phase along the shorter arc).
+        Required exactly when an axis is ``linear``.
+    """
+
+    format: Literal["csv", "uvcal"]
+    path: Path
+    value_convention: JonesValueConvention | None = None
+    feed_jones: tuple[int, int] | None = None
+    time_interpolation: Literal["exact", "linear"] | None = None
+    frequency_interpolation: Literal["exact", "linear"] | None = None
+    complex_interpolation: Literal["real_imaginary", "amplitude_phase"] | None = None
+
+    @model_validator(mode="after")
+    def require_format_fields(self) -> Self:
+        if self.format == "csv":
+            if self.value_convention is None:
+                raise ValueError("a csv gain table needs value_convention")
+            if self.feed_jones is not None:
+                raise ValueError("feed_jones applies to a uvcal table only")
+        else:
+            if self.value_convention is not None:
+                raise ValueError(
+                    "a uvcal table is in pyuvdata's convention by definition; "
+                    "remove value_convention"
+                )
+            if self.feed_jones is None:
+                raise ValueError(
+                    "a uvcal table needs feed_jones: the jones codes of feed 0 "
+                    "and feed 1"
+                )
+            if self.feed_jones[0] == self.feed_jones[1]:
+                raise ValueError("feed_jones must name two different jones codes")
+        linear = "linear" in (self.time_interpolation, self.frequency_interpolation)
+        if linear and self.complex_interpolation is None:
+            raise ValueError(
+                "complex_interpolation (real_imaginary or amplitude_phase) is "
+                "required when an axis interpolates linearly"
+            )
+        if not linear and self.complex_interpolation is not None:
+            raise ValueError(
+                "complex_interpolation applies only when an axis interpolates linearly"
+            )
+        return self
+
+
 class GainOverrideConfig(StrictFrozenModel):
     """One per-``(antenna, feed)`` gain override.
 
@@ -280,20 +470,34 @@ class GainOverrideConfig(StrictFrozenModel):
     amplitude_error, phase_error_rad
         Optional replacements for the array-wide defaults.  ``None`` keeps the
         default, so an override may change only one of the two.
+    time_model
+        Optional replacement for the array-wide ``time_model``, for this feed
+        alone.  ``None`` keeps the array-wide model.
     """
 
     antenna: int
     feed: int
     amplitude_error: _StrictFiniteFloat | None = None
     phase_error_rad: _StrictFiniteFloat | None = None
+    time_model: GainTimeModelConfig | None = None
 
     @model_validator(mode="after")
     def require_override_content(self) -> Self:
-        if self.amplitude_error is None and self.phase_error_rad is None:
+        if (
+            self.amplitude_error is None
+            and self.phase_error_rad is None
+            and self.time_model is None
+        ):
             raise ValueError(
-                "must set at least one of 'amplitude_error' or 'phase_error_rad'"
+                "must set at least one of 'amplitude_error', 'phase_error_rad' "
+                "or 'time_model'"
             )
         return self
+
+    @model_serializer(mode="wrap")
+    def omit_absent_time_model(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent per-feed ``time_model`` out of every dump."""
+        return _omit_absent(handler(self), self, ("time_model",))
 
 
 class GainTermConfig(StrictFrozenModel):
@@ -319,6 +523,20 @@ class GainTermConfig(StrictFrozenModel):
     time_model
         The reproducible time variation ``s(t)``.  None of the three kinds draws
         a random number: every one is exactly reproducible from configuration.
+        A ``per_antenna`` entry may replace it for one feed.
+    scatter
+        Optional seeded static random errors on ``a`` and ``phi``.
+    fluctuation
+        Optional seeded stochastic time process with a correlation time.
+    table
+        Optional complex gains read from a file, per antenna, feed, time and
+        frequency, multiplied into the gain.  With a table that has a
+        frequency axis, ``G`` is frequency dependent.
+
+    The full gain is
+    ``g_pf(t, nu) = (1 + a_pf) exp(i phi_pf) s_pf(t) g_el
+    (1 + sigma_a u_a,pf(t)) exp(i sigma_phi u_phi,pf(t)) T_pf(t, nu)``,
+    each factor present only when configured.
     """
 
     amplitude_error: _StrictFiniteFloat = 0.0
@@ -326,6 +544,14 @@ class GainTermConfig(StrictFrozenModel):
     per_antenna: tuple[GainOverrideConfig, ...] = ()
     elevation_curve: tuple[_StrictFiniteFloat, ...] | None = None
     time_model: GainTimeModelConfig = Field(default_factory=StaticTimeModel)
+    scatter: GainScatterConfig | None = None
+    fluctuation: GainFluctuationConfig | None = None
+    table: GainTableConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_draws(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave absent ``scatter``, ``fluctuation`` and ``table`` out of dumps."""
+        return _omit_absent(handler(self), self, ("scatter", "fluctuation", "table"))
 
     @model_validator(mode="after")
     def require_nonempty_elevation_curve(self) -> Self:
@@ -435,6 +661,53 @@ class BandpassOverrideConfig(StrictFrozenModel):
     model: BandpassModelConfig
 
 
+class BandpassScatterConfig(StrictFrozenModel):
+    """Seeded random bandpass shape errors, one polynomial per ``(antenna, feed)``.
+
+    ``b_pf(nu) -> b_pf(nu) * (1 + sum_k c_k,pf x^k)`` with
+    ``x = (nu - reference_frequency_hz) / scale_frequency_hz`` and
+
+    ``draw: complex``
+        ``c_k = coefficient_sigmas[k] * (z0 + i z1) / sqrt(2)``, a circular
+        complex normal with ``E|c_k|^2 = coefficient_sigmas[k]^2``;
+    ``draw: real``
+        ``c_k = coefficient_sigmas[k] * z0``, a real normal;
+
+    ``z0, z1`` drawn by counter (term ``B``, stream 0, index ``k``).  The
+    perturbation multiplies whichever model the feed has, polynomial or
+    tabulated.  The draws are made in the internal value convention.
+
+    Parameters
+    ----------
+    seed
+        Required, no default; written to provenance.
+    draw
+        ``complex`` or ``real``.  Required: both are legitimate error models.
+    coefficient_sigmas
+        One standard deviation per polynomial order, lowest first; at least one
+        must be positive.
+    reference_frequency_hz, scale_frequency_hz
+        ``nu_ref`` and ``nu_scale`` of the perturbation polynomial.  Required,
+        not derived from the band, so the same seed gives the same shape on any
+        channel subset.
+    """
+
+    seed: _Seed
+    draw: Literal["complex", "real"]
+    coefficient_sigmas: tuple[_StrictNonNegativeFloat, ...]
+    reference_frequency_hz: _StrictPositiveFloat
+    scale_frequency_hz: _StrictPositiveFloat
+
+    @model_validator(mode="after")
+    def require_a_variance(self) -> Self:
+        if not any(sigma > 0.0 for sigma in self.coefficient_sigmas):
+            raise ValueError(
+                "coefficient_sigmas must hold at least one positive value; a "
+                "scatter that draws nothing must be removed"
+            )
+        return self
+
+
 class BandpassTermConfig(StrictFrozenModel):
     """The ``B`` term: frequency-dependent bandpass.
 
@@ -445,10 +718,18 @@ class BandpassTermConfig(StrictFrozenModel):
         override.
     per_antenna
         Ordered per-``(antenna, feed)`` overrides, same shape as ``G``'s.
+    scatter
+        Optional seeded random shape errors on top of every feed's model.
     """
 
     model: BandpassModelConfig
     per_antenna: tuple[BandpassOverrideConfig, ...] = ()
+    scatter: BandpassScatterConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_scatter(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``scatter`` out of every dump."""
+        return _omit_absent(handler(self), self, ("scatter",))
 
 
 # -------------------------------------------------------------------------- Rc
@@ -537,6 +818,24 @@ class DelayOverrideConfig(StrictFrozenModel):
     delay_s: _StrictFiniteFloat
 
 
+class DelayScatterConfig(StrictFrozenModel):
+    """Seeded random delay errors, one draw per ``(antenna, feed)``.
+
+    ``tau_pf -> tau_pf + delay_sigma_s * z0``, ``z0`` drawn by counter (term
+    ``Kd``, stream 0, index 0).
+
+    Parameters
+    ----------
+    seed
+        Required, no default; written to provenance.
+    delay_sigma_s
+        Standard deviation of the delay error, in seconds; must be positive.
+    """
+
+    seed: _Seed
+    delay_sigma_s: _StrictPositiveFloat
+
+
 class DelayTermConfig(StrictFrozenModel):
     """The ``Kd`` term: instrumental delay offset.
 
@@ -558,11 +857,19 @@ class DelayTermConfig(StrictFrozenModel):
         frequency, which is what every release before this field did.
     per_antenna
         Ordered per-``(antenna, feed)`` overrides.
+    scatter
+        Optional seeded random delay errors on top of every feed's delay.
     """
 
     delay_s: _StrictFiniteFloat = 0.0
     reference_frequency_hz: _StrictNonNegativeFloat
     per_antenna: tuple[DelayOverrideConfig, ...] = ()
+    scatter: DelayScatterConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_scatter(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``scatter`` out of every dump."""
+        return _omit_absent(handler(self), self, ("scatter",))
 
 
 # --------------------------------------------------------------------------- X

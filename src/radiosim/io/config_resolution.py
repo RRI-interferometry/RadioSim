@@ -74,6 +74,7 @@ from radiosim.io.instrument_config import (
     KnownTelescopeSourceConfig,
     LayoutFileSourceConfig,
 )
+from radiosim.io.jones_config import JonesConfig
 from radiosim.io.noise_config import NoiseConfig
 from radiosim.io.result_format import ResultFormat
 
@@ -1888,6 +1889,34 @@ def _resolve_noise_paths(
     )
 
 
+def _resolve_jones_paths(
+    jones: JonesConfig | None,
+    resolver: _PathResolver,
+) -> JonesConfig | None:
+    """Return the ``jones:`` section with the ``G`` gain-table file absolute.
+
+    Resolved against the document's directory like every other input path and
+    recorded in the configuration provenance.  The term snapshot records the
+    file's SHA-256 rather than this path.
+    """
+    if jones is None or jones.G is None or jones.G.table is None:
+        return jones
+    table = jones.G.table
+    resolved = resolver.path(
+        table.path,
+        logical_path="jones.G.table.path",
+        origin="document",
+        expected="file",
+    )
+    return jones.model_copy(
+        update={
+            "G": jones.G.model_copy(
+                update={"table": table.model_copy(update={"path": resolved})}
+            )
+        }
+    )
+
+
 def resolve_config(
     config: RadioSimConfig | Mapping[str, object],
     *,
@@ -1950,6 +1979,7 @@ def resolve_config(
         )
     beam_config = _resolve_beam_input(candidate.beams, path_resolver)
     noise_config = _resolve_noise_paths(candidate.noise, path_resolver)
+    jones_config = _resolve_jones_paths(candidate.jones, path_resolver)
     sources = tuple(
         _resolve_sky_source(source_config, index=index, resolver=path_resolver)
         for index, source_config in enumerate(candidate.sky_model.sources)
@@ -1986,7 +2016,7 @@ def resolve_config(
             beams=beam_config,
             baseline_selection=candidate.baseline_selection,
             receptors=candidate.receptors,
-            jones=candidate.jones,
+            jones=jones_config,
             noise=noise_config,
             sky_model=ResolvedSkyModelConfig(
                 sources=sources,
