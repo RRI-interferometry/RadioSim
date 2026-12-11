@@ -19,12 +19,46 @@ Added
   module states its convention mapping and bounds the residual by a floor
   derived for its case; on an Apple M1 Max the headline residuals
   (``max|ours - theirs| / max|theirs|``) were 1.1e-14 (matvis), 3.6e-14
-  (fftvis), 3.0e-13 to 4.3e-13 (codex-africanus), 5.1e-16 (eht-imaging),
+  (fftvis), 2.0e-14 to 2.1e-14 (codex-africanus), about 5e-16 (eht-imaging),
   4.9e-16 (hera_sim), 8.4e-13 (OSKAR) and 9.6e-8 to 1.6e-7 (CASA, against
   complex64 Measurement Set data). None of these environments is part of
   ``default``, and the resolved packages of ``default``, ``py312``,
   ``crossval`` and ``gpu`` are unchanged; ``fftvis``, ``oskar`` and ``casa``
-  have their own solve groups, and ``crossval-casa`` carries no JAX.
+  have their own solve groups, and ``crossval-casa`` carries no JAX. The
+  seven environments are locked for linux-64 as well as osx-arm64, but have
+  been installed and run only on osx-arm64.
+
+- **Tighter cross-simulator bounds and three new oracles.** In
+  ``tests/crossvalidation/``: the polarized pyuvsim comparison keeps the ``w``
+  term of the fringe mapping (its UVFITS array is not exactly coplanar, up to
+  9.2e-11 m of Up) and takes the frame-transport angle from a closed form
+  (``crossval_shared.closed_form_transport``: the ERFA steps of astropy's
+  ``AltAz`` path, tangents carried through light deflection and aberration by
+  their invariance about each step's centre), which agrees with RadioSim's
+  exact-derivative angle to 1.3e-15 rad (five sources, three epochs).  Its
+  linear-polarization residual was 1.7e-8 against a 5e-10 bound with the old
+  difference-quotient angle, a failure at ``9b180f6``; it is now 2.6e-14
+  against 10 times a derived floor of 1.7e-13, intensity 3.1e-14 against
+  10 x 3.1e-14.  codex-africanus uses the same closed form: 2.0e-14 to
+  2.1e-14 (was 3.0e-13 to 4.3e-13; the old ``az_za`` bound 1.2e-10 is now
+  2.4e-12).  eht-imaging's gain draw is now the same in every process (its
+  hash seed shadowed by a SHA-256), residual 5.1e-16 against a derived
+  worst-case floor of 1.4e-14; hera_sim is bounded element by element by a
+  derived worst-case floor (headline 4.9e-16 against 2.9e-14, was 2.1e-13).
+  New: CASA ``corrupt`` with ``parang`` on circular receptors against
+  RadioSim's ``az_za`` (1.6e-7, complex64; at latitude 0, because casacore's
+  ``AZEL`` zenith is geocentric, which moves CASA's angle 2.5e-3 rad at
+  -30.7 deg); RadioSim's ``Q`` time envelope against the fringe averaged at
+  astropy positions; circular beam squint against Uson and Cotton's two
+  displaced Airy hands (2.1e-14 against 4.1e-12); and the open-waveguide
+  H-plane factor against a quadrature of the TE10 aperture (8e-16 on a
+  41-point grid, 7.3e-15 at 1e-3 from its removable singularity; bound 1.8e-14). Two of them disagree and are marked
+  ``xfail(strict=True)``: the ``Q`` envelope misses the averaged fringe by
+  3.2e-7 on a 9 km array with 1 s integrations (bound 3.5e-9; RadioSim's
+  fringe rate is up to 1.1e-6 relative off, partly because it rotates about
+  the geodetic pole instead of the CIP), and the open-waveguide formula
+  cancels near ``2 b sin(theta) / lambda = 1`` (4.5e-5 at a distance of 1e-12,
+  bound 1.8e-14). All figures are from one run on an Apple M1 Max.
 
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
