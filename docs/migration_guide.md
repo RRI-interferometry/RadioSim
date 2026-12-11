@@ -3,6 +3,25 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Analytic beam numerics (row 62)
+
+- `open_waveguide` and `dipole_ground_plane` illuminations need `form`, with no
+  default. To keep the earlier response, write `form: geometric_mean_te10_v1`
+  (waveguide) or `form: e_plane_element_v1` (dipole). The published forms are
+  `te10_ground_plane_bor1_v1`, which also needs `narrow_wall_over_lambda` (the
+  E-plane width in wavelengths; `b_over_lambda` stays the broad wall), and
+  `short_dipole_bor1_v1`.
+- `ResolvedNumericalIlluminationBeamModel` has no `n_radial` field; construct
+  it as `(kind, illumination, reflector)`.
+- `ResolvedOpenWaveguideIllumination` takes `form` and
+  `narrow_wall_over_lambda` after `pattern`;
+  `ResolvedDipoleGroundPlaneIllumination` takes `form` after `pattern`.
+- `compute_hpbw_numerical` raises `ValueError` instead of returning
+  `2 * search_range_rad` when the pattern never falls to half power, and when
+  its peak is not on boresight; widen `search_range_rad` for wide beams.
+- Analytic-beam visibilities change at the last bits (at most 5.2e-15 of the
+  cube peak on the pinned workloads) because `sin(theta)` is now `cos(alt)`.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see

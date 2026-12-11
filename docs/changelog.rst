@@ -9,6 +9,40 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Analytic beam numerics (row 62).** ``numerical_illumination`` now
+  integrates its Hankel transform with converged composite Gauss-Legendre
+  panels (two successive panel doublings agree within 256 eps of the
+  boresight-normalized response, else ``BeamSamplingDerivationError``) instead
+  of a fixed 256-node trapezoid; on 144 cases against adaptive
+  ``scipy.integrate.quad`` (three formulas, both patterns, prime focus and
+  Cassegrain, D/lambda 7 to 1000) the largest error fell from 5.7e-5 to
+  2.2e-16, and far-sidelobe values at D/lambda >= 233 no longer have the
+  wrong sign. Whole-sky cost grows with D/lambda (0.6 s against 4 ms per 1000
+  directions at D/lambda 1000, measured under heavy load); inside three
+  half-power widths it is unchanged. The resolved model loses ``n_radial``.
+  Every scalar analytic beam forms ``sin(theta)`` as ``cos(alt)`` instead of
+  ``sin(fl(pi/2) - alt)``: the float64 Airy error at D/lambda 233 over 3000
+  random altitudes fell from 1.57e-14 to 2.2e-16, and float32 ``sin(theta)``
+  one ulp below the zenith was 58 % off. ``open_waveguide`` and
+  ``dipole_ground_plane`` take a required ``form``:
+  ``te10_ground_plane_bor1_v1`` (Balanis TE10 planes on a ground plane, with a
+  new ``narrow_wall_over_lambda``) and ``short_dipole_bor1_v1`` reduce the E-
+  and H-plane patterns to the BOR1 co-polar mean ``(E + H)/2`` (Kildal and
+  Sipus 1995); ``geometric_mean_te10_v1`` and ``e_plane_element_v1`` keep the
+  earlier forms. The waveguide H-plane is evaluated without its removable
+  singularity (relative error at ``x = 1/2 + 2e-12`` from 2.1e-5 to a few
+  ulp). ``compute_hpbw_numerical`` measures half power against the pattern's
+  own peak and raises ``ValueError`` when there is no crossing or the peak is
+  off boresight (it returned ``2 * search_range_rad``). The float32 aperture
+  support-leg saturation anchor is kept (the float32 panel set had lost it;
+  no accuracy change was measurable above float32 rounding). The
+  offset-reflector squint formula is now cited from Duan and Rahmat-Samii
+  (1991) as printed by Uson and Cotton (2008, Eq. 1), with the (E)VLA check
+  50.87 arcsec at 1.4 GHz; the bisector qualifier of its accuracy is stated.
+  Analytic-beam cubes moved by at most 5.2e-15 of their peak on the pinned
+  workloads; a ``short_dipole`` document kept its cube, ``scientific_sha256``
+  and ``provenance_sha256``, and the pinned full-efield BeamFITS workloads
+  kept their cube digests.
 - **Offset-reflector cross-polarization (D18, L3).** A ``circular_aperture``
   beam takes an optional ``offset_reflector`` block (convention
   ``adatia_rudge_squint_equivalent_v1``; ``system``, ``focal_length_m``,
