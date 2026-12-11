@@ -1865,7 +1865,7 @@ CASDA_TAP_URL = "https://casda.csiro.au/casda_vo_tools/tap"
 
 # TODO(scientific-coverage): Curate true release masks or official MOCs for the
 # irregular survey footprints that still lack exact packaged coverage assets:
-# gleam_*, and mals_*.
+# mals_*.
 # The WENSS source types (VizieR ReadMe of VIII/62, note on flg1).
 _WENSS_SOURCE_TYPES = ("S", "M", "C", "E")
 # The MALS DR2 flag rule, shared by the selections that keep real rows only.
@@ -2593,6 +2593,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         spectral_index=_GLEAM_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=120.0,
+        footprint_asset="gleam_egc.npz",
+        footprint_hpx_sha256="5013b70ea57373c273d2a2ed3fcc6d6527d8baf86e4d8bf0e39f25305c4b7639",
     ),
     "gleam_x_dr1": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_x_dr1"),
@@ -2625,6 +2627,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         spectral_index=_GLEAM_X_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=45.0,
+        footprint_asset="gleam_x_dr1.npz",
+        footprint_hpx_sha256="22c53c6e9c3b6037bacea4983475ab98d8378acf899a092776e8dc74926d599d",
     ),
     "gleam_x_dr2": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_x_dr2"),
@@ -2657,6 +2661,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         spectral_index=_GLEAM_X_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=45.0,
+        footprint_asset="gleam_x_dr2.npz",
+        footprint_hpx_sha256="b11446f754f9d974da11aa4e894626671156c88f6f5b37e6cd14d6be97158b6c",
     ),
     "gleam_gal": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_gal"),
@@ -2689,6 +2695,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         spectral_index=_GLEAM_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=120.0,
+        footprint_asset="gleam_gal.npz",
+        footprint_hpx_sha256="d3f59d09fd38c0728aa373001005efcfdc1fd2c627a908d13ec9a83455c374b7",
     ),
     # --- MALS family ---
     # The DR1 table (735,646 rows) is the SPW2 catalogue (495,325 sources at

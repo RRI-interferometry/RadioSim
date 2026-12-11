@@ -363,7 +363,20 @@ def test_load_racs_names_its_table_and_region_on_a_network_error(
 class TestFootprintAssets:
     @pytest.mark.parametrize(
         "name",
-        ["tgss", "wenss", "sumss", "nvss", "vlass", "lotss_dr1", "vlssr", "lotss_dr2"],
+        [
+            "tgss",
+            "wenss",
+            "sumss",
+            "nvss",
+            "vlass",
+            "lotss_dr1",
+            "vlssr",
+            "lotss_dr2",
+            "gleam_egc",
+            "gleam_gal",
+            "gleam_x_dr1",
+            "gleam_x_dr2",
+        ],
     )
     def test_vizier_curated_footprint_assets_load(self, name):
         entry = VIZIER_POINT_CATALOGS[name]
@@ -374,15 +387,7 @@ class TestFootprintAssets:
 
     @pytest.mark.parametrize(
         "name",
-        [
-            "gleam_egc",
-            "gleam_gal",
-            "gleam_x_dr1",
-            "gleam_x_dr2",
-            "mals_dr1",
-            "mals_dr2",
-            "3c",
-        ],
+        ["mals_dr1", "mals_dr2", "3c"],
     )
     def test_vizier_without_curated_footprint_assets_stay_unset(self, name):
         assert VIZIER_POINT_CATALOGS[name].footprint_asset is None

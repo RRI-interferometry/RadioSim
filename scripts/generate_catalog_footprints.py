@@ -240,6 +240,61 @@ def _ra_within(
 RegionPredicate = Callable[[np.ndarray, np.ndarray, np.ndarray, float], np.ndarray]
 
 
+# GLEAM EGC (Hurley-Walker et al. 2017, MNRAS 464, 1146, Sect. 4.2, Table 3).
+_CEN_A = (_hms_deg(13, 25, 28), _dms_deg(-1, 43, 1, 9), 9.0)
+_LMC = (_hms_deg(5, 23, 35), _dms_deg(-1, 69, 45, 22), 5.5)
+_SMC = (_hms_deg(0, 52, 38), _dms_deg(-1, 72, 48, 1), 2.5)
+
+
+def _gleam_egc(vec: np.ndarray, ra: np.ndarray, dec: np.ndarray, reach: float):
+    _, lat = _galactic_deg(vec)
+    keep = (dec < 30.0 + reach) & (np.abs(lat) >= 10.0 - reach)
+    # The excluded boxes and circles shrink by ``reach``.
+    ionosphere = (
+        (dec > 0.0 + reach)
+        & (dec < 30.0 - reach)
+        & ~_ra_within(ra, dec, 0.0, 330.0, reach)
+    )
+    cen_a_sidelobe = (
+        (dec > 20.0 + reach)
+        & (dec < 30.0 - reach)
+        & ~_ra_within(ra, dec, _hms_deg(13, 53, 0), _hms_deg(13, 7, 0), reach)
+    )
+    keep &= ~ionosphere & ~cen_a_sidelobe
+    for ra0, dec0, radius in (_CEN_A, _LMC, _SMC):
+        keep &= _separation_deg(ra, dec, ra0, dec0) >= radius - reach
+    return keep
+
+
+def _gleam_gal(vec: np.ndarray, ra: np.ndarray, dec: np.ndarray, reach: float):
+    lon, lat = _galactic_deg(vec)
+    abs_lat = np.abs(lat)
+    lon_reach = reach / np.cos(np.radians(10.0 + reach))
+    inner = (
+        ((lon >= 345.0 - lon_reach) | (lon <= 67.0 + lon_reach))
+        & (abs_lat >= 1.0 - reach)
+        & (abs_lat <= 10.0 + reach)
+    )
+    outer = (
+        (lon >= 180.0 - lon_reach)
+        & (lon <= 240.0 + lon_reach)
+        & (abs_lat <= 10.0 + reach)
+    )
+    return (inner | outer) & (dec <= 30.0 + reach)
+
+
+def _gleam_x_dr1(vec: np.ndarray, ra: np.ndarray, dec: np.ndarray, reach: float):
+    return (
+        _ra_within(ra, dec, 60.0, 195.0, reach)
+        & (dec >= -32.7 - reach)
+        & (dec <= -20.7 + reach)
+    )
+
+
+def _gleam_x_dr2(vec: np.ndarray, ra: np.ndarray, dec: np.ndarray, reach: float):
+    return _ra_within(ra, dec, 310.0, 100.0, reach) & (dec <= 30.0 + reach)
+
+
 def _region_footprint(predicate: RegionPredicate) -> tuple[np.ndarray, float]:
     """RING pixels overlapping the region, and the region's area in deg2.
 
@@ -462,6 +517,69 @@ _V2_SPECS: dict[str, FootprintSpec] = {
                 "(DATE 2020-03-06)"
             ),
         ),
+    ),
+    "gleam_egc.npz": FootprintSpec(
+        release="GLEAM EGC (extragalactic catalogue, version 2)",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2017MNRAS.464.1146H/abstract",
+        citation=(
+            "Hurley-Walker et al. 2017, MNRAS 464, 1146, Sect. 4.2 and Table 3: "
+            "Dec < +30 deg, minus |b| < 10 deg, the ionospherically distorted "
+            "0 < Dec < +30 deg and 22h < RA < 0h, Centaurus A (13h25m28s "
+            "-43d01m09s, r = 9 deg), its sidelobe reflection 13h07m < RA < 13h53m "
+            "and 20 < Dec < +30 deg, the LMC (05h23m35s -69d45m22s, r = 5.5 deg) "
+            "and the SMC (00h52m38s -72d48m01s, r = 2.5 deg). Not applied: the "
+            "10-arcmin circles about peeled sources (Table 3: < 1 deg2, no list "
+            "given)"
+        ),
+        source_kind="paper_region",
+        region=_gleam_egc,
+        published_area_deg2=24831.0,
+        published_area_source=(
+            "Hurley-Walker et al. 2017, Table 3: final catalogue area 24,831 deg2 "
+            "(its Galactic-plane row, 4,776 deg2, is 178 deg2 below the |b| < 10 "
+            "deg area within Dec < +30 deg, 4,954 deg2)"
+        ),
+    ),
+    "gleam_gal.npz": FootprintSpec(
+        release="GLEAM Galactic plane catalogue",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2019PASA...36...47H/abstract",
+        citation=(
+            "Hurley-Walker et al. 2019, PASA 36, e047, abstract, Sects. 2.1, 3 and "
+            "3.5: 345 deg < l < 67 deg with 1 deg <= |b| <= 10 deg, and 180 deg < l "
+            "< 240 deg with |b| <= 10 deg, within the GLEAM survey limit Dec <= "
+            "+30 deg (Sect. 1)"
+        ),
+        source_kind="paper_region",
+        region=_gleam_gal,
+        published_area_deg2=2670.0,
+        published_area_source=(
+            "Hurley-Walker et al. 2019, Sect. 3.5: 22,037 sources over 2,670 deg2"
+        ),
+    ),
+    "gleam_x_dr1.npz": FootprintSpec(
+        release="GLEAM-X DR1",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2022PASA...39...35H/abstract",
+        citation=(
+            "Hurley-Walker et al. 2022, PASA 39, e035, abstract and Sect. 1: "
+            "4h <= RA <= 13h, -32.7 deg <= Dec <= -20.7 deg"
+        ),
+        source_kind="paper_region",
+        region=_gleam_x_dr1,
+        published_area_deg2=1447.0,
+        published_area_source="Hurley-Walker et al. 2022, abstract: 1,447 deg2",
+    ),
+    "gleam_x_dr2.npz": FootprintSpec(
+        release="GLEAM-X DR2",
+        reference_url="https://ui.adsabs.harvard.edu/abs/2024PASA...41...54R/abstract",
+        citation=(
+            "Ross et al. 2024, PASA 41, e054, abstract and Sects. 4-5: 20h40m <= "
+            "RA <= 6h40m, -90 deg <= Dec <= +30 deg ('The catalogue is filtered "
+            "to contain only sources within the defined region')"
+        ),
+        source_kind="paper_region",
+        region=_gleam_x_dr2,
+        published_area_deg2=12892.0,
+        published_area_source="Ross et al. 2024, abstract and Sect. 4: 12,892 deg2",
     ),
 }
 
