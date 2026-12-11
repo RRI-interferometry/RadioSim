@@ -5959,6 +5959,12 @@
           "required_by": "loader signature"
         },
         {
+          "argument": "source_sizes",
+          "config_key": "source_sizes",
+          "required": true,
+          "required_by": "catalogue conventions"
+        },
+        {
           "argument": "spectral_index",
           "config_key": "spectral_index",
           "required": true,

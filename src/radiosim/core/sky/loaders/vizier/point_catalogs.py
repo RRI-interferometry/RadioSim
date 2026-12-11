@@ -545,6 +545,7 @@ def load_lotss(
     allow_full_catalog: bool = False,
     flux_quantity: FluxQuantity | None = None,
     position_frame: PositionFrame | None = None,
+    source_sizes: SourceSizes | None = None,
     spectral_index: SpectralIndexPolicy | None = None,
     fixed_spectral_index: float | None = None,
     report_frequencies_hz: Any = None,
@@ -573,6 +574,11 @@ def load_lotss(
         Required, with no default: read the J2000 positions as FK5, the frame
         VizieR declares for them, and rotate them to ICRS, or take them as
         ICRS.
+    source_sizes : {"intrinsic", "none"}
+        Required, with no default: the catalogue's beam-deconvolved Gaussian
+        axes (``DCMaj``, ``DCMin``, ``DCPA``), or every row a point. The
+        catalogue gives a nonzero deconvolved size to many rows the survey
+        papers call unresolved; ``intrinsic`` loads it as published.
 
     Returns
     -------
@@ -595,6 +601,7 @@ def load_lotss(
         allow_full_catalog=allow_full_catalog,
         flux_quantity=flux_quantity,
         position_frame=position_frame,
+        source_sizes=source_sizes,
         spectral_index=spectral_index,
         fixed_spectral_index=fixed_spectral_index,
         report_frequencies_hz=report_frequencies_hz,

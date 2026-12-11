@@ -177,7 +177,7 @@ def test_catalogue_conventions_the_loaders_refuse_without_are_required(
         catalogue = loader if loader != "mals" else "mals_dr2"
         assert reference["vizier_row_selections"][catalogue]["default"] is None
     assert options[("racs", "table")]["required"] is True
-    for loader in ("nvss", "sumss", "tgss", "vlass"):
+    for loader in ("lotss", "nvss", "sumss", "tgss", "vlass"):
         assert options[(loader, "source_sizes")]["required"] is True
     assert options[("mals", "flagged_pointings")]["required"] == "depends on kind"
     assert options[("diffuse_sky", "nside")]["loader_default"] == 32

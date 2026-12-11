@@ -1834,6 +1834,7 @@ def _vizier_registry_identity(
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
+                "source_sizes": "source_sizes",
             },
         }
     identity: _VizierRegistryIdentity = {
@@ -2160,6 +2161,18 @@ _GLEAM_X_ALPHA = CatalogSpectralIndex(
     column="alpha-SP",
     error_col="e_alpha-SP",
     description="Fitted power-law spectral index (alpha-SP) and its error",
+)
+
+
+# Both LoTSS releases publish the same three columns.
+_LOTSS_SIZES = CatalogSizes(
+    major_col="DCMaj",
+    minor_col="DCMin",
+    pa_col="DCPA",
+    description=(
+        "Axes after deconvolution from the 6 arcsec LOFAR beam, 0 where the "
+        "catalogue gives no extent (VizieR DCMaj, DCMin, DCPA, east of north)"
+    ),
 )
 
 
@@ -2705,6 +2718,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             ),
         },
         freq_mhz=144.0,
+        sizes=_LOTSS_SIZES,
         beam_fwhm_arcsec=6.0,
         footprint_asset="lotss_dr1.npz",
         footprint_hpx_sha256="11a514d25ed856858e57dfbb9761ba68ce30b63c83e842fbf10e836f4f698c6b",
@@ -2736,6 +2750,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             ),
         },
         freq_mhz=144.0,
+        sizes=_LOTSS_SIZES,
         beam_fwhm_arcsec=6.0,
         footprint_asset="lotss_dr2.npz",
         footprint_hpx_sha256="6e27704b7397103f4f25c2ede0ec58eeef7f003bdf40ad5bcd7a7aef905dc91a",

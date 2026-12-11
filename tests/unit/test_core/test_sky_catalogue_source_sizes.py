@@ -30,7 +30,7 @@ from radiosim.io.config import parse_sky_source_config
 
 VIZIER_HOST = "vizier.example.invalid"
 PRECISION = PrecisionConfig.double()
-SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass")
+SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass", "lotss_dr1", "lotss_dr2")
 # The GMRT latitude, 19 deg 05' 47.5", north of which the TGSS beam is a
 # 25 arcsec circle (Intema et al. 2017, Sect. 3.3.3).
 GMRT_LAT = 19 + 5 / 60 + 47.5 / 3600
@@ -97,7 +97,7 @@ def test_a_load_without_source_sizes_is_refused_before_any_request(key, no_reque
         _load(key)
 
 
-@pytest.mark.parametrize("key", ["wenss", "vlssr", "3c", "gleam_egc", "lotss_dr2"])
+@pytest.mark.parametrize("key", ["wenss", "vlssr", "3c", "gleam_egc"])
 def test_source_sizes_is_refused_on_a_catalogue_without_size_columns(key, no_request):
     with pytest.raises(ValueError, match="has no size columns, so source_sizes"):
         _load(
@@ -173,6 +173,7 @@ def test_each_loader_offers_exactly_the_size_options_of_its_catalogue():
         "sumss": {"source_sizes"},
         "nvss": {"source_sizes", "size_upper_limits"},
         "vlass": {"source_sizes"},
+        "lotss": {"source_sizes"},
         "wenss": set(),
         "vlssr": set(),
         "3c": set(),
@@ -569,6 +570,101 @@ def test_the_registry_states_the_tgss_beam_and_its_meaning():
         assert entry.sizes is not None and entry.sizes.beam_convolved is None
     nvss = VIZIER_POINT_CATALOGS["nvss"].sizes
     assert (nvss.major_limit_col, nvss.minor_limit_col) == ("l_MajAxis", "l_MinAxis")
+
+
+# ---------------------------------------------------------------------------
+# LoTSS: the catalogue's own deconvolved axes
+# ---------------------------------------------------------------------------
+
+#: Rows VizieR served for a cone at (180, +50) deg on 2026-11-18
+#: (vizier.cfa.harvard.edu): RA, Dec, integrated mJy, fitted Maj and Min
+#: (which include the 6 arcsec beam), then DCMaj, DCMin, DCPA. The catalogue
+#: gives the third row of each no size although its fitted major axis is above
+#: the beam (its fitted minor axis is below it).
+LOTSS_ROWS = {
+    "lotss_dr1": (
+        "Sint",
+        [
+            (180.0597, 49.8409, 4.8, 6.0, 5.9, 0.0, 0.0, 0.0),
+            (180.16, 49.8014, 4.0, 6.0, 5.8, 0.0, 0.0, 0.0),
+            (180.4161, 49.9502, 0.6, 7.8, 5.7, 0.0, 0.0, 0.0),
+            (179.8, 50.0612, 2.5, 7.7, 6.0, 4.9, 0.0, 126.0),
+            (179.5568, 50.0598, 1.9, 6.1, 6.0, 1.2, 0.0, 139.3),
+            (179.9763, 49.8849, 62.4, 6.7, 6.4, 2.9, 2.2, 49.6),
+            (179.6412, 49.9911, 39.8, 8.7, 7.1, 6.2, 3.9, 141.0),
+        ],
+    ),
+    "lotss_dr2": (
+        "SpeakTot",
+        [
+            (180.2716, 49.76773, 0.873, 6.0, 5.61, 0.0, 0.0, 0.0),
+            (179.63608, 50.02491, 0.375, 5.7, 4.87, 0.0, 0.0, 0.0),
+            (180.41603, 49.95031, 0.508, 7.14, 5.33, 0.0, 0.0, 0.0),
+            (179.82596, 49.77498, 1.13, 7.48, 6.0, 4.47, 0.0, 79.43),
+            (179.87219, 49.88556, 0.643, 6.84, 5.98, 3.29, 0.0, 113.36),
+            (179.97636, 49.88488, 66.73, 7.11, 6.56, 3.81, 2.65, 68.8),
+            (179.90433, 49.8027, 21.967, 47.22, 26.05, 46.84, 25.35, 35.92),
+        ],
+    ),
+}
+
+
+def _lotss(key: str) -> Table:
+    flux, rows = LOTSS_ROWS[key]
+    names = ["RAJ2000", "DEJ2000", flux, "Maj", "Min", "DCMaj", "DCMin", "DCPA"]
+    return Table(rows=rows, names=names)
+
+
+@pytest.mark.parametrize(("key", "printed"), [("lotss_dr1", 0.05), ("lotss_dr2", 5e-3)])
+def test_lotss_loads_its_deconvolved_axes(served, key, printed):
+    """A point where both axes are 0, else the published FWHM and angle. Where
+    the catalogue gives a size, it is the fitted one less the 6 arcsec beam in
+    quadrature, to the rounding of the two printed values."""
+    asked = served(_lotss(key))
+    sky = _load(key, source_sizes="intrinsic")
+    assert asked == [("DCMaj", "DCMin", "DCPA")]
+    rows = LOTSS_ROWS[key][1]
+    np.testing.assert_allclose(
+        _morphology(sky), [row[5:8] for row in rows], rtol=0, atol=1e-12
+    )
+    for loaded, row in zip(_morphology(sky), rows, strict=True):
+        if row[5] == 0.0:
+            continue
+        for axis, fitted in zip(loaded[:2], row[3:5], strict=True):
+            lowest = math.sqrt(max((fitted - printed) ** 2 - 36.0, 0.0))
+            highest = math.sqrt(max((fitted + printed) ** 2 - 36.0, 0.0))
+            assert lowest - printed <= axis <= highest + printed
+    n_gaussian = sum(row[5] > 0 for row in rows)
+    assert (
+        f"source sizes: {n_gaussian} of {len(rows)} rows Gaussian"
+        in sky.provenance.notes
+    )
+
+
+@pytest.mark.parametrize("key", ["lotss_dr1", "lotss_dr2"])
+def test_lotss_none_loads_points(served, key):
+    asked = served(_lotss(key))
+    sky = _load(key, source_sizes="none")
+    assert asked == [()]
+    assert sky.point.morphology is None
+    assert "source_sizes=none" in sky.provenance.notes
+
+
+def test_a_lotss_yaml_source_states_its_sizes():
+    base = {
+        "kind": "lotss",
+        "vizier_host": VIZIER_HOST,
+        "flux_limit": 0.01,
+        "flux_quantity": "integrated",
+        "position_frame": "icrs",
+        "spectral_index": "fixed",
+        "fixed_spectral_index": -0.7,
+    }
+    with pytest.raises(ValueError, match="source_sizes"):
+        parse_sky_source_config(base)
+    for choice in ("intrinsic", "none"):
+        config = parse_sky_source_config(base | {"source_sizes": choice})
+        assert config.to_loader_request()[1]["source_sizes"] == choice
 
 
 # ---------------------------------------------------------------------------

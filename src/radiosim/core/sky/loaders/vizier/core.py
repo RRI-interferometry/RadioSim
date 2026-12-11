@@ -2561,7 +2561,7 @@ def _load_from_vizier_catalog(
         written; recorded in the provenance ``notes`` with the rows it added.
     source_sizes : {"intrinsic", "none"}
         Required, with no default, on a catalogue with size columns (registry
-        ``sizes``: TGSS, SUMSS, NVSS, VLASS) and refused on any other:
+        ``sizes``: TGSS, SUMSS, NVSS, VLASS, LoTSS) and refused on any other:
         ``intrinsic`` loads each row's beam-deconvolved Gaussian FWHM axes and
         position angle, ``none`` every row as a point. See
         :mod:`radiosim.core.sky.loaders.vizier.sizes`.

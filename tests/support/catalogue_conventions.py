@@ -95,7 +95,7 @@ def index_settings(catalog_key: str) -> list[str]:
 # TGSS axes and the NVSS upper limits, both loaded as intrinsic sizes), so
 # tests that exercise something else load points; tests of sizes state their
 # own choices.
-_SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass")
+_SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass", "lotss_dr1", "lotss_dr2")
 
 
 def without_index_report(notes: str | None) -> str | None:

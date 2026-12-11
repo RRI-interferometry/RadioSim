@@ -1843,6 +1843,8 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
 class LotssSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["lotss"] = "lotss"
     release: str = "dr2"
+    #: Deconvolved Gaussian sizes or points; required, with no default.
+    source_sizes: Literal["intrinsic", "none"]
 
     @override
     def _catalogue_identity(self) -> dict[str, Any]:
@@ -1854,6 +1856,7 @@ class LotssSourceConfig(VizierCatalogSourceConfig):
     ) -> tuple[str, dict[str, Any]]:
         kwargs = self._build_catalog_kwargs(context)
         kwargs["release"] = self.release
+        kwargs["source_sizes"] = self.source_sizes
         return self.kind, kwargs
 
 
