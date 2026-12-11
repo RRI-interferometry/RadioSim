@@ -860,16 +860,109 @@ def _hemisphere_rule(
     )
 
 
+#: Two cut circles closer than this to parallel share their intersections.
+_CUT_PARALLEL_TOLERANCE: Final = 1e-12
+
+
+def _cut_longitudes(zeniths: np.ndarray) -> np.ndarray:
+    """Return the azimuths at which the iterated integral has a kink.
+
+    The cuts are the true horizon and the horizon of every sampled frame
+    (normal ``zeniths[k]``).  Along a meridian the inner integral is split at
+    each cut, so the outer integrand is smooth except where two cuts cross
+    in the visible sky (their order along the meridian swaps) or a cut meets
+    the true horizon (its crossing leaves the meridian).  Both are pairwise
+    intersections of the circles; their azimuths are returned, sorted.
+    """
+    circles = np.vstack([zeniths, np.array([[0.0, 0.0, 1.0]])])
+    longitudes: list[float] = []
+    for first in range(circles.shape[0]):
+        for second in range(first + 1, circles.shape[0]):
+            line = np.cross(circles[first], circles[second])
+            length = float(np.linalg.norm(line))
+            if length <= _CUT_PARALLEL_TOLERANCE:
+                continue
+            for point in (line / length, -line / length):
+                east, north, up = (float(value) for value in point)
+                if up < -_CUT_PARALLEL_TOLERANCE:
+                    continue
+                if math.hypot(east, north) <= _CUT_PARALLEL_TOLERANCE:
+                    continue  # the zenith: every meridian starts there
+                longitudes.append(math.atan2(east, north) % (2.0 * math.pi))
+    return np.unique(np.asarray(longitudes, dtype=np.float64))
+
+
+def _cut_hemisphere_rule(
+    panels: int,
+    azimuth_factor: int,
+    feature_scale_rad: float,
+    zeniths: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return ``(altitude, azimuth, weight)`` of a hemisphere rule split at cuts.
+
+    The integral is iterated: azimuth outside, zenith angle inside along each
+    meridian.  The inner interval ``[0, pi/2]`` is split into ``panels``
+    equal panels and, in addition, at the exact zenith angle where the
+    meridian crosses each sampled frame's horizon, so every piece carries a
+    smooth integrand.  The outer interval ``[0, 2 pi)`` is split into panels
+    no wider than half the feature scale (a power of two count, times
+    ``azimuth_factor``) and, in addition, at :func:`_cut_longitudes`.  Every
+    piece uses ``_BEAM_AREA_GL_ORDER`` Gauss-Legendre nodes, so the rule
+    converges spectrally however the cuts lie.
+    """
+    nodes, node_weights = np.polynomial.legendre.leggauss(_BEAM_AREA_GL_ORDER)
+
+    def gauss(edges: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        low = edges[:-1, None]
+        half = 0.5 * np.diff(edges)[:, None]
+        return (
+            (low + half * (nodes[None, :] + 1.0)).ravel(),
+            (half * node_weights[None, :]).ravel(),
+        )
+
+    needed = max(8, math.ceil(2.0 * math.pi / (0.5 * feature_scale_rad)))
+    count = (1 << (needed - 1).bit_length()) * azimuth_factor
+    outer_edges = np.union1d(
+        np.linspace(0.0, 2.0 * math.pi, count + 1), _cut_longitudes(zeniths)
+    )
+    phi, phi_weight = gauss(outer_edges)
+    base_edges = np.linspace(0.0, math.pi / 2.0, panels + 1)
+    altitudes: list[np.ndarray] = []
+    azimuths: list[np.ndarray] = []
+    out_weights: list[np.ndarray] = []
+    for meridian, meridian_weight in zip(phi, phi_weight, strict=True):
+        # n . s(theta) = a sin(theta) + n_up cos(theta) along the meridian,
+        # which changes sign at most once on [0, pi/2].
+        along = zeniths[:, 0] * math.sin(meridian) + zeniths[:, 1] * math.cos(meridian)
+        crossing = np.arctan2(zeniths[:, 2], -along) % math.pi
+        inside = crossing[(crossing > 0.0) & (crossing < math.pi / 2.0)]
+        theta, theta_weight = gauss(np.union1d(base_edges, inside))
+        altitudes.append(math.pi / 2.0 - theta)
+        azimuths.append(np.full(theta.size, meridian))
+        out_weights.append(meridian_weight * theta_weight * np.sin(theta))
+    return (
+        np.concatenate(altitudes),
+        np.concatenate(azimuths),
+        np.concatenate(out_weights),
+    )
+
+
 def _receptor_solid_angles(
     response: Callable[[np.ndarray, np.ndarray], np.ndarray],
     panels: int,
     azimuth_factor: int,
     feature_scale_rad: float,
+    zeniths: np.ndarray | None = None,
 ) -> np.ndarray:
     """Return ``integral P_a dOmega`` for both receptors under one rule."""
-    altitude, azimuth, weight = _hemisphere_rule(
-        panels, azimuth_factor, feature_scale_rad
-    )
+    if zeniths is None or zeniths.shape[0] == 0:
+        altitude, azimuth, weight = _hemisphere_rule(
+            panels, azimuth_factor, feature_scale_rad
+        )
+    else:
+        altitude, azimuth, weight = _cut_hemisphere_rule(
+            panels, azimuth_factor, feature_scale_rad, zeniths
+        )
     total = np.zeros(2, dtype=np.float64)
     for start in range(0, altitude.size, _BEAM_AREA_CHUNK):
         stop = min(altitude.size, start + _BEAM_AREA_CHUNK)
@@ -883,11 +976,16 @@ def beam_receptor_solid_angle(
     *,
     feature_scale_rad: float,
     relative_tolerance: float = BEAM_AREA_RTOL,
+    zeniths: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float]:
     """Return ``Omega_a = integral P_a dOmega`` over the visible hemisphere.
 
     ``response(altitude, azimuth)`` returns the ``(n, 2)`` receptor power
-    pattern.  The rule is :func:`_hemisphere_rule`; starting from panels of
+    pattern.  ``zeniths`` are the topocentric zeniths of the frames the
+    response is sampled in (:meth:`BeamSystem.sampled_frame_zeniths`); the
+    response is cut at each frame's horizon.  Without any the rule is
+    :func:`_hemisphere_rule`, otherwise :func:`_cut_hemisphere_rule`, which
+    splits at the cuts.  Starting from panels of
     half the feature scale it doubles the azimuth count and, separately, the
     panel count, and accepts when each doubling changes both receptors'
     integrals by at most ``relative_tolerance``.  It returns the integrals of
@@ -900,13 +998,15 @@ def beam_receptor_solid_angle(
         raise ValueError("feature_scale_rad must be finite and positive")
     panels = max(4, math.ceil((math.pi / 2.0) / (0.5 * feature_scale_rad)))
     factor = 1
-    current = _receptor_solid_angles(response, panels, factor, feature_scale_rad)
+    current = _receptor_solid_angles(
+        response, panels, factor, feature_scale_rad, zeniths
+    )
     for _ in range(_BEAM_AREA_MAX_ROUNDS):
         finer_azimuth = _receptor_solid_angles(
-            response, panels, 2 * factor, feature_scale_rad
+            response, panels, 2 * factor, feature_scale_rad, zeniths
         )
         finer_theta = _receptor_solid_angles(
-            response, 2 * panels, factor, feature_scale_rad
+            response, 2 * panels, factor, feature_scale_rad, zeniths
         )
         if np.any(current <= 0.0):
             raise NoiseResolutionError(
@@ -922,7 +1022,9 @@ def beam_receptor_solid_angle(
             factor *= 2
         if theta_change > relative_tolerance:
             panels *= 2
-        current = _receptor_solid_angles(response, panels, factor, feature_scale_rad)
+        current = _receptor_solid_angles(
+            response, panels, factor, feature_scale_rad, zeniths
+        )
     raise NoiseResolutionError(
         "noise.receiver.effective_area_m2",
         "noise_beam_area_unconverged",
@@ -939,6 +1041,7 @@ def beam_effective_area_m2(
     frequencies_hz: np.ndarray,
     time_mjd: float,
     relative_tolerance: float = BEAM_AREA_RTOL,
+    aperture_physics: Literal["in_pattern", "divided_out"] | None = None,
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Return ``A_a = lambda^2 / Omega_a`` per antenna, channel and receptor.
 
@@ -953,18 +1056,29 @@ def beam_effective_area_m2(
     with ``SEFD = 2 k T_rx / A_a``.
 
     Aperture blockage, support legs, illumination tapers, squint, pointing
-    offsets and full-efield responses all enter through the pattern.  The Ruze
+    offsets and full-efield responses all enter through the pattern.  A
+    pointing offset or squint cuts the pattern at the horizon of each frame it
+    is sampled in (:meth:`BeamSystem.sampled_frame_zeniths`), inside the
+    visible sky; the rule then splits at every cut
+    (:func:`_cut_hemisphere_rule`), so it converges as fast as for a
+    zenith-pointed beam.  The Ruze
     factor does not: RadioSim applies it as a uniform scale ``eta_s`` on the
     power pattern and keeps none of the scattered power, so the run's flux
     scale is that of the smooth surface, and dividing it out gives the
     smooth-surface area that scale implies.  The signal keeps its ``eta_s``,
     so the signal-to-noise ratio carries the Ruze loss once.
 
-    ``Omega_a`` does not depend on the peak value of ``P_a``: a pattern that
-    peaks at 1 gives the textbook peak effective area ``lambda^2 / Omega_A``,
-    and one normalized otherwise gives the area that matches its own scale.
+    ``Omega_a`` scales with ``P_a``: a pattern scaled by ``g`` gives ``g``
+    times the solid angle and ``1 / g`` times the area.  A pattern that peaks
+    at 1 gives the textbook ``lambda^2 / Omega_A``; any loss that lowers the
+    pattern below the unmodified aperture's raises the area.
+
     The beam is fixed to the ground for every phase centre RadioSim has, so
     one time (``time_mjd``) serves the whole run.
+
+    ``aperture_physics`` is the choice :func:`aperture_physics_choice`
+    returned, recorded and nothing else: under ``divided_out`` the caller
+    passes the beam system of the unmodified ideal aperture.
     """
     from radiosim.core.beam.runtime import ruze_power_efficiency
 
@@ -1052,6 +1166,9 @@ def beam_effective_area_m2(
                 response,
                 feature_scale_rad=float(scale),
                 relative_tolerance=relative_tolerance,
+                zeniths=beam_system.sampled_frame_zeniths(
+                    antenna, frequency_hz=float(frequency)
+                ),
             )
             worst = max(worst, change)
             value = wavelength * wavelength / solid_angle
@@ -1064,7 +1181,58 @@ def beam_effective_area_m2(
         "relative_tolerance": relative_tolerance,
         "max_estimated_relative_error": worst,
     }
+    if aperture_physics is not None:
+        record["aperture_physics"] = aperture_physics
     return areas, record
+
+
+def aperture_physics_choice(
+    *,
+    present: bool,
+    choice: Literal["in_pattern", "divided_out"] | None,
+) -> Literal["in_pattern", "divided_out"] | None:
+    """Check ``noise.receiver.aperture_physics`` against the run's beams.
+
+    A ``beams.aperture_physics`` block (blockage, support legs, a Zernike
+    surface) changes the pattern while the unmodified ideal aperture stays its
+    normalization, and RadioSim keeps none of the power the block removes or
+    scatters.  Two areas then follow from the beam, and each is right for one
+    thing:
+
+    ``in_pattern``
+        ``lambda^2 / Omega`` of the modified pattern.  The run's own
+        autocorrelation of a uniform sky and the receiver power stay on one
+        scale; a point source's signal-to-noise ratio is off by the factor
+        ``Omega_ideal / Omega_modified``: high for a blockage, which removes
+        power, and slightly low for a measured Zernike defocus, which spreads
+        more of it into the visible hemisphere.
+    ``divided_out``
+        ``lambda^2 / Omega`` of the unmodified ideal aperture, the scale the
+        pattern is normalized to.  A point source's signal-to-noise ratio
+        carries the aperture loss once, in the signal, as the Ruze factor
+        does; the sky autocorrelation is off against the receiver by the same
+        factor.
+
+    The choice is required exactly when the block is present and refused
+    otherwise.
+    """
+    path = "noise.receiver.aperture_physics"
+    if present and choice is None:
+        raise NoiseResolutionError(
+            path,
+            "noise_beam_area_aperture_choice_required",
+            "the beams carry aperture_physics, which changes the pattern the "
+            "effective area integrates; choose in_pattern (the modified "
+            "pattern's area) or divided_out (the unmodified aperture's)",
+        )
+    if not present and choice is not None:
+        raise NoiseResolutionError(
+            path,
+            "noise_beam_area_aperture_choice_unused",
+            "noise.receiver.aperture_physics is set, but the beams carry no "
+            "aperture_physics block for it to apply to",
+        )
+    return choice
 
 
 # ------------------------------------------------------------------- the stage
@@ -1314,6 +1482,7 @@ __all__ = [
     "ResolvedReceiverQuantity",
     "ThermalNoisePlan",
     "autocorrelation_antennas",
+    "aperture_physics_choice",
     "beam_effective_area_m2",
     "beam_receptor_solid_angle",
     "build_noise_plan",

@@ -28,15 +28,29 @@ Added
   ``Omega_a`` the integral of ``sum_j |(C E)_aj|^2`` over the visible
   hemisphere for the run's own beam and receptor matrix, the Ruze factor
   divided out (it is a uniform scale with the scattered power discarded) and
-  blockage, legs, tapers, squint, pointing and full-efield responses kept.
+  tapers, squint, pointing and full-efield responses kept.
   The quadrature accepts at a relative ``1e-10`` change under separate
-  doublings of the azimuth and zenith-angle resolution. Against independent
+  doublings of the azimuth and zenith-angle resolution. A pointed or squinted
+  beam is zero below the horizon of each frame it is sampled in, a great
+  circle inside the visible sky; the rule splits exactly there (new
+  ``BeamSystem.sampled_frame_zeniths`` gives those frames), so such a beam
+  converges in seconds instead of being refused with
+  ``noise_beam_area_unconverged``. With ``beams.aperture_physics`` the run
+  requires ``noise.receiver.aperture_physics``: ``in_pattern`` integrates the
+  modified pattern (sky and receiver power on one scale) and ``divided_out``
+  the unmodified ideal aperture the pattern is normalized to (point-source
+  signal-to-noise ratio right, as for Ruze); the two differed by 4.5 % for a
+  0.2 central blockage and by -2.1 % for a 0.15 m Zernike defocus at 100 MHz
+  (``noise_beam_area_aperture_choice_required``
+  and ``noise_beam_area_aperture_choice_unused``). Against independent
   values: the short dipole's ``3 lambda^2 / (4 pi)`` to ``1.6e-15`` at
   150 MHz; a QUADPACK hemisphere integral of a uniform and a 10 dB Gaussian
-  14 m aperture at 100 and 600 MHz to ``1.1e-13``; and the small-angle closed
-  forms ``eta A_geo`` to at most ``0.032 lambda / D`` over ``D / lambda`` from
-  4.7 to 65 (the hemisphere and the infinite plane differ by a term of that
-  order). ``Simulator.run`` now builds its plan through ``build_noise_plan``,
+  14 m aperture at 100 and 600 MHz to ``1.1e-13``; a QUADPACK integral of
+  pointed (1 and 50 degrees off the zenith), squinted (1 and 4 degrees) and
+  pointed-and-squinted 14 m apertures at 300 MHz to ``4.7e-15``; and the
+  small-angle closed forms ``eta A_geo`` to at most ``0.032 lambda / D`` over
+  ``D / lambda`` from 4.7 to 65 (the hemisphere and the infinite plane differ
+  by a term of that order). ``Simulator.run`` now builds its plan through ``build_noise_plan``,
   and ``ThermalNoisePlan`` itself refuses a generator other than the
   implemented one (``noise_generator_unknown``), a receiver whose beam area is
   still pending and a missing internal autocorrelation. A receiver with one

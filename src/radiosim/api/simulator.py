@@ -726,15 +726,44 @@ class Simulator:
         if not receiver.complete:
             # ``effective_area_m2: from_beam_solid_angle``: the area is the run's
             # own beam's, so it is derived here, after the beam has loaded.
+            import dataclasses
+
+            from radiosim.core.beam import load_beam_system, resolve_beam_assignments
             from radiosim.core.jones.receptor import receptor_matrix
-            from radiosim.core.noise import beam_effective_area_m2
+            from radiosim.core.noise import (
+                aperture_physics_choice,
+                beam_effective_area_m2,
+            )
 
             if self._beam_system is None or self._instrument_state is None:
                 raise RuntimeError("Simulation setup did not load the beams")
+            aperture = aperture_physics_choice(
+                present=self._resolved.beams.aperture_physics is not None,
+                choice=noise.receiver.aperture_physics,
+            )
+            area_beams = self._beam_system
+            if aperture == "divided_out":
+                # The unmodified ideal aperture: the pattern's normalization.
+                area_beams = load_beam_system(
+                    resolve_beam_assignments(
+                        dataclasses.replace(
+                            self._resolved.beams, aperture_physics=None
+                        ),
+                        self.instrument,
+                    ),
+                    observation_frequencies_hz=(
+                        self._resolved.frequency.channel_frequencies_hz
+                    ),
+                    precision=self._precision,
+                    receptors=self._receptor_set,
+                    site_latitude_rad=math.radians(
+                        self.instrument.location.latitude_deg
+                    ),
+                )
             antennas = [a.id for a in self._instrument_state.instrument.antennas]
             receptors = self.receptors.receptor_by_antenna
             area, quadrature = beam_effective_area_m2(
-                self._beam_system,
+                area_beams,
                 antennas=antennas,
                 receptor_matrices=[
                     receptor_matrix(
@@ -746,6 +775,7 @@ class Simulator:
                     self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
                 ),
                 time_mjd=float(self._resolved.observation.time_grid.to_mjd()[0]),
+                aperture_physics=aperture,
             )
             receiver = receiver.with_beam_area(area, quadrature)
         internal: dict[int, np.ndarray] = {}

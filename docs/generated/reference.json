@@ -3933,6 +3933,22 @@
         "additionalProperties": false,
         "description": "The receiver: a per-receptor SEFD, or a temperature and an area.\n\n``sefd_per_receptor_jy`` is the SEFD of one receptor, never a Stokes I\nSEFD.  ``t_rx_k`` with ``effective_area_m2`` gives the same quantity as\n``2 k_B T_rx / A_e`` in Jy.  ``effective_area_m2`` is a configured area or\n``from_beam_solid_angle``, the area the run's own beam implies.  A value\nshared by an antenna's two receptors and a receptor pair are both\naccepted, per antenna.",
         "properties": {
+          "aperture_physics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "in_pattern",
+                  "divided_out"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Aperture Physics"
+          },
           "effective_area_m2": {
             "anyOf": [
               {

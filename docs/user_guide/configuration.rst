@@ -1391,6 +1391,10 @@ Rules checked before the run:
   ``t_rx_k`` needs ``effective_area_m2``, a configured area or
   ``from_beam_solid_angle`` (the area the run's own beam implies); an SEFD
   refuses it.
+- ``aperture_physics`` (``in_pattern`` or ``divided_out``) is accepted only
+  with ``from_beam_solid_angle``. The run requires it when ``beams`` carries an
+  ``aperture_physics`` block (``noise_beam_area_aperture_choice_required``) and
+  refuses it otherwise (``noise_beam_area_aperture_choice_unused``).
 - Each receiver quantity is a number, a receptor pair (``{x: ..., y: ...}``
   or ``{r: ..., l: ...}``, always both receptors), an inline table
   (``default``, ``antennas`` keyed by antenna number, ``interpolation``; each

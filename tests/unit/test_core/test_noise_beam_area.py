@@ -54,6 +54,16 @@ def _areas(
     tmp_path: Path, frequency_mhz: float, beams: dict[str, Any], **sections: Any
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Return the first channel's ``(antenna, receptor)`` areas and the record."""
+    return _areas_with_noise(tmp_path, frequency_mhz, beams, _noise(), **sections)
+
+
+def _areas_with_noise(
+    tmp_path: Path,
+    frequency_mhz: float,
+    beams: dict[str, Any],
+    noise: dict[str, Any],
+    **sections: Any,
+) -> tuple[np.ndarray, dict[str, Any]]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     mapping = valid_config_mapping(
         tmp_path,
@@ -68,7 +78,7 @@ def _areas(
         },
         **sections,
     )
-    mapping["noise"] = _noise()
+    mapping["noise"] = noise
     result = Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
     receiver = dict(result.noise["receiver"])
     area = np.asarray(receiver["effective_area_m2"], dtype=np.float64)
@@ -83,21 +93,44 @@ def _circular(taper: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _visible_arc(theta: float, tilt: float) -> float:
+    """Azimuthal length of the beam-frame ring ``theta`` above the true horizon.
+
+    A beam whose own zenith is tilted by ``tilt`` from the true zenith sees
+    the true zenith at beam-frame zenith angle ``tilt``; a ring point at
+    beam azimuth ``phi`` (measured from that direction) has true height
+    ``cos(theta) cos(tilt) + sin(theta) sin(tilt) cos(phi)``, which is
+    non-negative on an arc of length ``2 acos(-cot(theta) cot(tilt))``.
+    """
+    if tilt == 0.0 or theta == 0.0:
+        return 2.0 * math.pi
+    bound = -1.0 / (math.tan(theta) * math.tan(tilt))
+    return 2.0 * math.pi if bound <= -1.0 else 2.0 * math.acos(bound)
+
+
 def _independent_hemisphere_area(
-    voltage: Any, diameter_over_wavelength: float, wavelength: float
+    voltage: Any, diameter_over_wavelength: float, wavelength: float, tilt: float = 0.0
 ) -> float:
-    """``lambda^2 / (2 pi int_0^{pi/2} E(pi D sin t / lambda)^2 sin t dt)``."""
+    """``lambda^2 / int E(pi D sin t / lambda)^2 sin t arc(t) dt``, t in [0, pi/2].
+
+    ``t`` is the beam-frame zenith angle: the pattern is cut at its own
+    horizon (``t = pi/2``) and, for a tilted beam, at the true horizon through
+    :func:`_visible_arc`, whose kink at ``t = pi/2 - tilt`` is a breakpoint.
+    """
 
     def integrand(theta: float) -> float:
         argument = math.pi * diameter_over_wavelength * math.sin(theta)
-        return float(voltage(np.array([argument]))[0]) ** 2 * math.sin(theta)
+        power = float(voltage(np.array([argument]))[0]) ** 2
+        return power * math.sin(theta) * _visible_arc(theta, tilt)
 
     edges = np.linspace(0.0, math.pi / 2.0, int(40 * diameter_over_wavelength) + 51)
+    if tilt != 0.0:
+        edges = np.union1d(edges, [math.pi / 2.0 - tilt])
     total = sum(
         integrate.quad(integrand, low, high, epsabs=0.0, epsrel=1e-13, limit=200)[0]
         for low, high in zip(edges[:-1], edges[1:], strict=True)
     )
-    return wavelength**2 / (2.0 * math.pi * total)
+    return wavelength**2 / total
 
 
 def _airy(x: np.ndarray) -> np.ndarray:
@@ -173,3 +206,195 @@ def test_the_ruze_factor_is_divided_out(tmp_path: Path) -> None:
     # eta_s = exp(-(4 pi 0.02 / 0.4997)^2) = 0.776: kept in the pattern, the
     # area would rise by 1 / eta_s = 1.29.
     np.testing.assert_allclose(rough, smooth, rtol=1e-13, atol=0.0)
+
+
+#: A pointed beam is zeroed below its own horizon, a great circle tilted
+#: against the true one; squint does the same for each native feed.  These
+#: runs integrate across both cuts and must converge under the default rule.
+POINTED_MHZ = 300.0
+
+
+def _tilted_reference(tilt: float) -> float:
+    wavelength = SPEED_OF_LIGHT / (POINTED_MHZ * 1e6)
+    return _independent_hemisphere_area(
+        _airy, DIAMETER_M / wavelength, wavelength, tilt
+    )
+
+
+@pytest.mark.parametrize(
+    ("azimuth_offset_deg", "elevation_offset_deg"), [(0.3, -1.0), (20.0, -50.0)]
+)
+def test_a_pointed_beam_integrates_its_tilted_pattern(
+    tmp_path: Path, azimuth_offset_deg: float, elevation_offset_deg: float
+) -> None:
+    beams = _circular({"kind": "uniform"})
+    beams["pointing"] = {
+        "per_antenna": [
+            {
+                "antenna": {"kind": "number", "number": 0},
+                "form": "azimuth_tilt",
+                "azimuth_offset_deg": azimuth_offset_deg,
+                "elevation_offset_deg": elevation_offset_deg,
+            }
+        ]
+    }
+    area, receiver = _areas(
+        tmp_path, POINTED_MHZ, beams, receptors={"frame": "celestial"}
+    )
+    # Antenna 0's boresight is tilted by |elevation offset| from the zenith.
+    tilted = _tilted_reference(math.radians(abs(elevation_offset_deg)))
+    np.testing.assert_allclose(area[0], tilted, rtol=1e-11, atol=0.0)
+    np.testing.assert_allclose(area[1], _tilted_reference(0.0), rtol=1e-11, atol=0.0)
+    assert area[0, 0] != area[1, 0]
+    quadrature = dict(receiver["beam_area_quadrature"])
+    assert quadrature["max_estimated_relative_error"] <= 1e-10
+    assert quadrature["relative_tolerance"] == 1e-10
+
+
+@pytest.mark.parametrize("offset_deg", [1.0, 4.0])
+def test_a_squinted_beam_integrates_each_displaced_feed(
+    tmp_path: Path, offset_deg: float
+) -> None:
+    # Circular receptors under C E = D C: each receptor sees one native feed's
+    # pattern, |d_a|^2, displaced by the squint offset (the reference
+    # frequency is the channel, so the offset is exactly ``offset_deg``).
+    beams = _circular({"kind": "uniform"})
+    beams["squint"] = {
+        "default": {
+            "convention": "cotton_uson_exact_v1",
+            "reference_frequency_hz": POINTED_MHZ * 1e6,
+            "per_feed_offset_deg_at_reference": offset_deg,
+            "mechanical_feed_position_angle_deg": 35.0,
+            "positive_native_feed": "r",
+        }
+    }
+    area, _ = _areas(
+        tmp_path,
+        POINTED_MHZ,
+        beams,
+        receptors={
+            "default": {"basis": "circular"},
+            "output_basis": "circular",
+            "frame": "celestial",
+        },
+    )
+    np.testing.assert_allclose(
+        area, _tilted_reference(math.radians(offset_deg)), rtol=1e-11, atol=0.0
+    )
+
+
+def test_a_pointed_and_squinted_beam_integrates_both_feeds(tmp_path: Path) -> None:
+    # Boresight tilted t = 30 deg; each feed displaced by d = 4 deg along the
+    # squint direction, at position angle 35 + 90 = 125 deg from body North,
+    # which points away from the zenith.  The feed whose displacement makes
+    # angle g with the direction to the zenith (position angle 180 deg) sits at
+    # cos(tau) = cos t cos d + sin t sin d cos g from it: g = 55 and 125 deg.
+    beams = _circular({"kind": "uniform"})
+    beams["pointing"] = {
+        "default": {
+            "form": "azimuth_tilt",
+            "azimuth_offset_deg": 20.0,
+            "elevation_offset_deg": -30.0,
+        }
+    }
+    beams["squint"] = {
+        "default": {
+            "convention": "cotton_uson_exact_v1",
+            "reference_frequency_hz": POINTED_MHZ * 1e6,
+            "per_feed_offset_deg_at_reference": 4.0,
+            "mechanical_feed_position_angle_deg": 35.0,
+            "positive_native_feed": "r",
+        }
+    }
+    area, _ = _areas(
+        tmp_path,
+        POINTED_MHZ,
+        beams,
+        receptors={
+            "default": {"basis": "circular"},
+            "output_basis": "circular",
+            "frame": "celestial",
+        },
+    )
+    t, d = math.radians(30.0), math.radians(4.0)
+    expected = sorted(
+        _tilted_reference(
+            math.acos(
+                math.cos(t) * math.cos(d)
+                + math.sin(t) * math.sin(d) * math.cos(math.radians(g))
+            )
+        )
+        for g in (55.0, 125.0)
+    )
+    for antenna in range(2):
+        np.testing.assert_allclose(
+            np.sort(area[antenna]), expected, rtol=1e-11, atol=0.0
+        )
+
+
+#: A central blockage: it lowers the pattern below the unmodified aperture's,
+#: which stays its normalization (``unmodified_ideal_aperture_v1``).
+_BLOCKAGE: dict[str, Any] = {
+    "normalization": "unmodified_ideal_aperture_v1",
+    "blockage": {"central_diameter_ratio": 0.2, "support_legs": []},
+}
+
+
+def _noise_with(**receiver: Any) -> dict[str, Any]:
+    noise = _noise()
+    noise["receiver"] = {**noise["receiver"], **receiver}
+    return noise
+
+
+def test_divided_out_aperture_physics_takes_the_ideal_apertures_area(
+    tmp_path: Path,
+) -> None:
+    plain, _ = _areas(tmp_path / "plain", 100.0, _circular({"kind": "uniform"}))
+    blocked_beams = _circular({"kind": "uniform"})
+    blocked_beams["aperture_physics"] = _BLOCKAGE
+    blocked, receiver = _areas_with_noise(
+        tmp_path / "blocked",
+        100.0,
+        blocked_beams,
+        _noise_with(aperture_physics="divided_out"),
+    )
+    np.testing.assert_array_equal(blocked, plain)
+    assert dict(receiver["beam_area_quadrature"])["aperture_physics"] == ("divided_out")
+
+
+def test_aperture_physics_needs_an_explicit_area_choice(tmp_path: Path) -> None:
+    from radiosim.core.noise import NoiseResolutionError
+
+    blocked_beams = _circular({"kind": "uniform"})
+    blocked_beams["aperture_physics"] = _BLOCKAGE
+    with pytest.raises(NoiseResolutionError) as error:
+        _areas_with_noise(tmp_path, 100.0, blocked_beams, _noise())
+    assert error.value.code == "noise_beam_area_aperture_choice_required"
+
+
+def test_an_area_choice_without_aperture_physics_is_refused(tmp_path: Path) -> None:
+    from radiosim.core.noise import NoiseResolutionError
+
+    with pytest.raises(NoiseResolutionError) as error:
+        _areas_with_noise(
+            tmp_path,
+            100.0,
+            _circular({"kind": "uniform"}),
+            _noise_with(aperture_physics="in_pattern"),
+        )
+    assert error.value.code == "noise_beam_area_aperture_choice_unused"
+
+
+def test_an_area_choice_needs_the_beam_derived_area() -> None:
+    from pydantic import ValidationError
+
+    from radiosim.io.noise_config import ReceiverConfig
+
+    with pytest.raises(ValidationError, match="applies only to effective_area_m2"):
+        ReceiverConfig.model_validate(
+            {
+                "t_rx_k": 50.0,
+                "effective_area_m2": 150.0,
+                "aperture_physics": "in_pattern",
+            }
+        )

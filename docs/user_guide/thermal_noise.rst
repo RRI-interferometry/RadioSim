@@ -222,14 +222,21 @@ Which beam and why:
   receiver power ``k T_rx / A_a`` and the sky power from
   ``sky_temperature: run_autocorrelations`` are on one scale.
 - Blockage, support legs, illumination tapers, squint, pointing offsets and
-  full-efield responses all enter through the pattern.
+  full-efield responses all enter through the pattern. A pointing offset or
+  squint makes the beam zero below the horizon of the frame it is sampled in
+  (the pointed beam's, or each native feed's), a great circle tilted against
+  the true horizon; the integral is split along it (below).
 - The Ruze surface-error factor is divided out. RadioSim applies Ruze as a
   uniform scale ``eta_s`` on the power pattern and keeps none of the scattered
   power, so the run's flux scale is that of the smooth surface. The area that
   scale needs is the smooth-surface one, and the signal still carries
   ``eta_s``, so the signal-to-noise ratio carries the Ruze loss once.
-- The area does not depend on the pattern's peak value: a pattern peaking at
-  1 gives the textbook peak area ``lambda^2 / Omega_A``.
+- The area scales inversely with the pattern: a pattern lowered by a factor
+  ``g`` everywhere gives ``g`` times the solid angle and ``1 / g`` times the
+  area. A pattern peaking at 1 gives the textbook ``lambda^2 / Omega_A``.
+- ``beams.aperture_physics`` (blockage, support legs, a Zernike surface)
+  needs a choice, ``noise.receiver.aperture_physics``; see
+  `Aperture physics`_.
 - The beam is fixed to the ground, so the area does not depend on time.
 
 The integral is a product rule on the hemisphere: Gauss-Legendre in zenith
@@ -240,6 +247,17 @@ and accepts when each doubling changes both receptors' integrals by at most a
 relative ``1e-10``; it refuses with ``noise_beam_area_unconverged`` after six
 rounds. The record names the method, the tolerance and the largest observed
 change.
+
+A pointed or squinted beam is cut along each sampled frame's horizon, and a
+rule that does not follow the cut converges only as fast as the jump it
+straddles allows: before this was handled, a 14 m dish pointed 1 degree off
+the zenith stalled near ``1e-8`` and was refused. For such a beam the rule is
+iterated instead: azimuth outside, Gauss-Legendre panels no wider than half
+the feature scale and split at every azimuth where two cuts cross or a cut
+meets the horizon; zenith angle inside, along each meridian, split at the
+exact angle where the meridian crosses each cut. Every piece then carries a
+smooth integrand and the same doubling test applies. A zenith-pointed beam
+without squint keeps the first rule, and its areas are unchanged.
 
 Checks against independent values:
 
@@ -256,12 +274,61 @@ Checks against independent values:
   Measured over ``D / lambda`` from 4.7 to 65: at most ``0.032 lambda / D``,
   for example ``-2.9e-3`` (uniform) and ``-6.7e-3`` (Gaussian) at
   ``D / lambda = 4.7``.
+- Pointed and squinted circular apertures (uniform, 14 m, 300 MHz), against a
+  QUADPACK integral in the beam's own frame, where the true horizon cuts each
+  ring to an arc of closed-form length: relative ``4.7e-15`` at most, for
+  pointing offsets of (0.3, -1) and (20, -50) degrees in azimuth and
+  elevation, squints of 1 and 4 degrees on circular receptors, and a 4 degree
+  squint on a beam pointed 30 degrees off the zenith; ``2.2e-14`` for the
+  4 degree squint at 150 MHz. Each converged in 1 to 3.5 s.
 
 Cost: the rule resolves the whole hemisphere at the beam's feature scale, so
 it grows as ``(D / lambda)^2`` per distinct antenna response and channel.
 Antennas with identical responses share one integral. A 14 m dish took 0.3 to
 0.5 s per channel at ``D / lambda = 28`` and 1.5 to 2.5 s at 65 on an M1 Max
-(uniform and 10 dB Gaussian taper).
+(uniform and 10 dB Gaussian taper). Evaluating a pattern with aperture
+physics is far slower: at ``D / lambda = 4.7`` (100 MHz) the same dish took
+1311 s for one channel with a 0.2 central blockage and 1860 s with a Zernike
+defocus, against 0.01 s without either.
+``aperture_physics: divided_out`` integrates the unmodified aperture and so
+costs the plain dish's time.
+
+Aperture physics
+^^^^^^^^^^^^^^^^
+
+RadioSim normalizes a beam with ``beams.aperture_physics`` to the unmodified
+ideal aperture (``unmodified_ideal_aperture_v1``) and keeps none of the power
+the block removes or scatters. The pattern then lies below the ideal one, and
+two areas follow from it, each right for one purpose. The choice is
+``noise.receiver.aperture_physics``. It is required when ``beams`` carries the
+block and refused otherwise.
+
+- ``in_pattern``: ``lambda^2 / Omega`` of the modified pattern. The run's own
+  autocorrelation of a uniform sky and the receiver power stay on one scale.
+  A point source's signal-to-noise ratio is off by the factor
+  ``Omega_ideal / Omega_modified``.
+- ``divided_out``: ``lambda^2 / Omega`` of the unmodified ideal aperture, the
+  pattern's own normalization, as for the Ruze factor. A point source's
+  signal-to-noise ratio carries the aperture loss once, through the signal's
+  lower peak. The sky autocorrelation is off against the receiver by the
+  same factor.
+
+The two readings differ by ``Omega_ideal / Omega_modified``. Measured on a
+14 m uniform dish at 100 MHz (``D / lambda = 4.7``):
+
+- A central blockage of diameter ratio 0.2 removes power. The peak power is
+  ``0.9216 = (1 - 0.04)^2``, and the ``in_pattern`` area is 1.0454 times the
+  ``divided_out`` one. The unblocked area fraction alone predicts
+  ``1 / 0.96 = 1.042``; the rest is the hemisphere. ``in_pattern`` therefore
+  puts a point source's signal-to-noise ratio 4.5 % high. With two 0.5 m
+  support legs as well, review measured 10.9 %.
+- A Zernike surface only redistributes power. A defocus (``n = 2, m = 0``)
+  with a 0.15 m coefficient drops the peak power to 0.662, and the
+  ``in_pattern`` area is 0.9786 times the ``divided_out`` one. The defocused
+  beam is broader and puts more of its power in the visible hemisphere, so
+  here ``in_pattern`` puts the signal-to-noise ratio 2.1 % low.
+
+The record carries the choice as ``beam_area_quadrature.aperture_physics``.
 
 The generator
 -------------

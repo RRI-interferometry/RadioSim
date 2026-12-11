@@ -253,6 +253,11 @@ class ReceiverConfig(StrictFrozenModel):
     effective_area_m2: (
         ReceiverQuantityConfig | Literal["from_beam_solid_angle"] | None
     ) = None
+    #: With ``from_beam_solid_angle`` and a ``beams.aperture_physics`` block:
+    #: integrate the modified pattern (``in_pattern``) or the unmodified ideal
+    #: aperture's (``divided_out``).  Required exactly then; see
+    #: :func:`radiosim.core.noise.aperture_physics_choice`.
+    aperture_physics: Literal["in_pattern", "divided_out"] | None = None
 
     @model_validator(mode="after")
     def check_form(self) -> Self:
@@ -275,6 +280,14 @@ class ReceiverConfig(StrictFrozenModel):
                     "interpolation; write it as the default of a table with "
                     "interpolation"
                 )
+        if (
+            self.aperture_physics is not None
+            and self.effective_area_m2 != BEAM_SOLID_ANGLE_AREA
+        ):
+            raise ValueError(
+                "aperture_physics applies only to effective_area_m2: "
+                "from_beam_solid_angle"
+            )
         if self.sefd_per_receptor_jy is not None and self.effective_area_m2 is not None:
             raise ValueError(
                 "effective_area_m2 applies only to t_rx_k; an SEFD already "
