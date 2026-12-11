@@ -1675,7 +1675,10 @@ class _AnalyticScalarEvaluator:
         voltage = np.zeros(altitude.shape, dtype=self._real_dtype)
         visible = altitude >= self._real_dtype.type(0.0)
         if np.any(visible):
-            sin_theta = np.sin(half_pi - altitude[visible])
+            # sin(theta) = cos(alt), formed from the altitude itself: the
+            # subtraction fl(pi/2) - alt would carry fl(pi/2)'s 6e-17 offset
+            # and the subtraction's own rounding into u = D sin(theta)/lambda.
+            sin_theta = np.cos(altitude[visible])
             visible_azimuth = azimuth[visible]
             wavelength_m = self._real_dtype.type(_C_M_PER_S) / self._real_dtype.type(
                 frequency_hz
