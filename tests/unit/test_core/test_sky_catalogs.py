@@ -1,5 +1,7 @@
 """Tests for catalog metadata Pydantic models and entries."""
 
+import inspect
+import re
 from typing import NoReturn
 
 import pytest
@@ -460,3 +462,61 @@ class TestSimpleVizierLoaderRegistration:
         # depends on (flux_limit + max_rows + allow_full_catalog).
         meta = loader_registry.meta(name)
         assert "flux_limit" in meta["config_fields"]
+
+
+# =========================================================================
+# Native resolution of the diffuse models
+# =========================================================================
+
+
+class TestDiffuseNativeResolution:
+    """Resolutions as the model papers and the loaded data files state them."""
+
+    @pytest.mark.parametrize(
+        ("basemap", "degrees"), [("haslam", 1.0), ("wmap", 2.0), ("5deg", 5.1)]
+    )
+    def test_gsm2008_resolution_follows_the_basemap(self, basemap, degrees):
+        entry = DIFFUSE_MODELS["gsm2008"]
+        assert entry.resolve_native_resolution_arcmin(basemap=basemap) == (
+            pytest.approx(60.0 * degrees, rel=1e-15)
+        )
+
+    def test_gsm2008_default_is_its_own_basemap(self):
+        entry = DIFFUSE_MODELS["gsm2008"]
+        assert entry.init_kwargs["basemap"] == "haslam"
+        assert entry.resolve_native_resolution_arcmin() == 60.0
+
+    def test_gsm2008_lists_every_basemap_pygdsm_offers(self):
+        pygdsm = pytest.importorskip("pygdsm")
+        source = inspect.getsource(pygdsm.GlobalSkyModel.__init__)
+        offered = re.search(r"assert basemap in \{(.*?)\}", source)
+        assert offered is not None
+        assert set(re.findall(r'"(\w+)"', offered.group(1))) == set(
+            DIFFUSE_MODELS["gsm2008"].basemap_resolution_arcmin
+        )
+
+    def test_gsm2016_is_finer_above_10_ghz(self):
+        """Zheng et al. 2017: 56 arcmin below 10 GHz, 24 arcmin above."""
+        entry = DIFFUSE_MODELS["gsm2016"]
+        assert entry.resolve_native_resolution_arcmin(max_frequency_hz=150e6) == 56.0
+        assert entry.resolve_native_resolution_arcmin(max_frequency_hz=10e9) == 56.0
+        assert entry.resolve_native_resolution_arcmin(max_frequency_hz=23e9) == 24.0
+
+    def test_lfsm_resolution_is_that_of_the_maps_pygdsm_reads(self):
+        pygdsm = pytest.importorskip("pygdsm")
+        source = inspect.getsource(pygdsm.LowFrequencySkyModel.__init__)
+        read = re.search(r"lfsm_component_maps_([\d.]+)deg", source)
+        assert read is not None
+        entry = DIFFUSE_MODELS["lfsm"]
+        assert entry.native_resolution_arcmin == 60.0 * float(read.group(1)) == 180.0
+
+    def test_unknown_basemap_raises(self):
+        for model in ("gsm2008", "lfsm"):
+            with pytest.raises(ValueError, match="no resolution for basemap"):
+                DIFFUSE_MODELS[model].resolve_native_resolution_arcmin(basemap="nope")
+
+    def test_basemap_table_must_agree_with_the_models_own(self):
+        payload = DIFFUSE_MODELS["gsm2008"].model_dump()
+        payload["native_resolution_arcmin"] = 56.0
+        with pytest.raises(ValidationError, match="not the resolution of its own"):
+            DiffuseModelEntry(**payload)

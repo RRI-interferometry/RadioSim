@@ -178,8 +178,23 @@ class DiffuseModelEntry(_CatalogBase):
     native_resolution_arcmin: float | None = Field(
         default=None,
         description=(
-            "Native angular resolution (arcmin) of the underlying template — "
-            "used as the lower bound of ``SkyProvenance.angular_resolution_rad``."
+            "Native angular resolution (arcmin, FWHM) of the underlying template "
+            "under the model's own ``init_kwargs`` — used as the lower bound of "
+            "``SkyProvenance.angular_resolution_rad``."
+        ),
+    )
+    basemap_resolution_arcmin: dict[str, float] = Field(
+        default_factory=dict,
+        description=(
+            "Native resolution (arcmin) per ``basemap``, for a model that "
+            "offers several (GSM2008); empty otherwise"
+        ),
+    )
+    high_frequency_resolution: tuple[float, float] | None = Field(
+        default=None,
+        description=(
+            "(frequency in Hz, resolution in arcmin) above which the model is "
+            "finer than ``native_resolution_arcmin`` (GSM2016), or None"
         ),
     )
     default_monopole_convention: MonopoleConvention = Field(
@@ -202,6 +217,45 @@ class DiffuseModelEntry(_CatalogBase):
             "Reference frequency (Hz) at which ``source_subtracted_above_jy`` was evaluated."
         ),
     )
+
+    @model_validator(mode="after")
+    def _validate_resolutions(self) -> DiffuseModelEntry:
+        if self.basemap_resolution_arcmin:
+            basemap = self.init_kwargs.get("basemap")
+            own = self.basemap_resolution_arcmin.get(str(basemap))
+            if own is None or own != self.native_resolution_arcmin:
+                raise ValueError(
+                    f"DiffuseModelEntry({self.class_path}): native_resolution_arcmin "
+                    f"{self.native_resolution_arcmin} is not the resolution of "
+                    f"its own basemap {basemap!r} ({own})"
+                )
+        return self
+
+    def resolve_native_resolution_arcmin(
+        self, *, basemap: str | None = None, max_frequency_hz: float | None = None
+    ) -> float | None:
+        """Finest native resolution (arcmin, FWHM) of a load of this model.
+
+        ``basemap`` is the load's basemap (``None``: the model's own) and
+        ``max_frequency_hz`` its highest frequency, which decides whether the
+        model's finer high-frequency templates enter. A basemap the model
+        does not list raises.
+        """
+        resolution = self.native_resolution_arcmin
+        if basemap is not None:
+            if basemap not in self.basemap_resolution_arcmin:
+                raise ValueError(
+                    f"{self.class_path}: no resolution for basemap {basemap!r}; "
+                    f"known: {sorted(self.basemap_resolution_arcmin)}"
+                )
+            resolution = self.basemap_resolution_arcmin[basemap]
+        if (
+            self.high_frequency_resolution is not None
+            and max_frequency_hz is not None
+            and max_frequency_hz > self.high_frequency_resolution[0]
+        ):
+            resolution = self.high_frequency_resolution[1]
+        return resolution
 
 
 class CatalogFluxColumn(BaseModel):
@@ -1857,7 +1911,7 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         description=(
             "Global Sky Model 2008 (de Oliveira-Costa et al. 2008). "
             "PCA-based all-sky diffuse Galactic emission, 10 MHz - 94 GHz, "
-            "nside=512. Basemaps: haslam (1 deg), wmap (2 deg), 5deg."
+            "nside=512. Basemaps: haslam (1 deg), wmap (2 deg), 5deg (5.1 deg)."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2008MNRAS.388..247D/abstract",
         freq_range=(10e6, 94e9),
@@ -1867,7 +1921,11 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
             "interpolation": "pchip",
             "include_cmb": False,
         },
+        # de Oliveira-Costa et al. 2008: the maps are fitted at a common 5.1
+        # deg (Sect. 2). pygdsm's ``basemap`` docstring: locking to the Haslam
+        # map gives 1 deg, locking to the WMAP 23 GHz map 2 deg.
         native_resolution_arcmin=60.0,
+        basemap_resolution_arcmin={"haslam": 60.0, "wmap": 120.0, "5deg": 306.0},
         default_monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
     ),
     "gsm2016": DiffuseModelEntry(
@@ -1882,7 +1940,13 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2017MNRAS.464.3486Z/abstract",
         freq_range=(10e6, 5e12),
         init_kwargs={"freq_unit": "Hz", "data_unit": "TRJ", "include_cmb": False},
+        # Zheng et al. 2017, conclusions: "56' resolution at frequencies below
+        # 10 GHz, and 24' resolution above 10 GHz". pygdsm's docstring says 48
+        # arcmin below 10 GHz for the same templates; its synchrotron map falls
+        # off with multipole as the 56 arcmin Haslam map does, not as a 48
+        # arcmin one would.
         native_resolution_arcmin=56.0,
+        high_frequency_resolution=(10e9, 24.0),
         default_monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
     ),
     "lfsm": DiffuseModelEntry(
@@ -1897,7 +1961,10 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2017MNRAS.469.4537D/abstract",
         freq_range=(10e6, 408e6),
         init_kwargs={"freq_unit": "Hz", "include_cmb": False},
-        native_resolution_arcmin=300.0,
+        # pygdsm reads the file's 3.0 deg component maps
+        # (``lfsm_component_maps_3.0deg.dat``), not its 5.1 deg ones, the
+        # resolution Dowell et al. state for the published model.
+        native_resolution_arcmin=180.0,
         default_monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
     ),
     "haslam": DiffuseModelEntry(
