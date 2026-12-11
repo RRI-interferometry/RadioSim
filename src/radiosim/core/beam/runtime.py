@@ -2032,6 +2032,25 @@ def _preload_plans(
         observation_frequencies_hz=frequencies,
         receptors=receptors,
     )
+    for assignment in resolved_state.assignments:
+        # D18 L3: the offset reflector's validity range needs the resolved
+        # diameter and the band, and no handler.
+        offset = getattr(
+            getattr(assignment.definition, "model", None), "offset_reflector", None
+        )
+        if offset is not None:
+            from radiosim.core.beam.offset_reflector import check_offset_reflector
+
+            antenna_id = assignment.antenna_id
+            check_offset_reflector(
+                offset,
+                diameter_m=assignment.antenna_diameter_m,
+                observation_frequencies_hz=frequencies,
+                identity=(
+                    f"beams: canonical antenna number={antenna_id.number}, "
+                    f"name={antenna_id.name!r}"
+                ),
+            )
     efield_expectations = _efield_receptor_expectations(
         resolved_state,
         receptors=receptors,
