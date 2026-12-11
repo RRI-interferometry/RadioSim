@@ -161,6 +161,7 @@ def test_simple_example_help_and_offline_smoke(tmp_path):
     )
     assert help_result.returncode == 0, help_result.stderr
     assert "--progress" in help_result.stdout
+    assert "--dask-chunks" in help_result.stdout
     assert "--save" not in help_result.stdout
     assert "--plot" not in help_result.stdout
 

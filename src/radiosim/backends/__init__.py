@@ -6,8 +6,9 @@ parity for every high-level simulation kernel.
 
 Backends:
 - numpy: CPU baseline, always available
-- dask: NumPy operations with optional Dask arrays and client (formerly
-  named ``numba``; it never compiled anything)
+- dask: NumPy operations on Dask arrays, computed once at the host transfer;
+  the chunking choice is required (formerly named ``numba``; it never
+  compiled anything)
 - jax: JAX array operations on a device supported by the installed JAX runtime
 
 Usage:
@@ -115,7 +116,8 @@ def get_backend(
         - "auto": deterministic NumPy selection. It never imports or probes
           JAX and never selects Dask.
         - "numpy" or "cpu": NumPy CPU backend (always available)
-        - "dask": NumPy operations with optional Dask arrays and client
+        - "dask": NumPy operations on Dask arrays; requires ``chunks``
+          (``"whole_array"`` or a positive byte limit)
         - "jax": JAX arrays on the requested available device
         - "gpu": Request the JAX GPU device
         - "tpu": Request the JAX TPU device
