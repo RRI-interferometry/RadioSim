@@ -9,6 +9,46 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Single-feed antennas.** ``receptors.default`` and each override may give
+  ``single_feed`` (required ``label`` ``x``/``y``/``r``/``l``, ``handedness``,
+  ``orientation_deg``, ``ellipticity_deg``) in place of a pair. ``C`` is the
+  feed's response row in its label's slot and an exact zero row in the other;
+  ``H = I2`` and ``output_basis`` must be the label's basis
+  (``UnsupportedBasisTransformError`` otherwise). A product a baseline does not
+  form is absent: ``flags`` ``True``, ``weights`` ``0``, value NaN, and with
+  noise ``noise_sigma`` NaN; ``stokes_i()`` is NaN where a parallel hand is
+  absent. Measured: both direct-sum solvers agree with a hand-written
+  ``V = C_p B C_q^H`` (one-row ``C``) to ``2e-15`` absolute, at a zenith source
+  with a unit beam (Stokes ``2, 0.3, -0.25, 0.15``), for all-``x``, ``x``/``y``
+  (one ``optics``), elliptical ``r`` and single ``l`` with a dual circular
+  antenna, point and HEALPix (every case measured 0); Dask bit-identical to
+  NumPy, JAX-CPU within ``rtol=1e-12``. Six pair-only documents (default
+  linear, circular rotated 23 degrees under ``az_za``, mixed reported in
+  circular, squinted linear under ``ludwig3``, thermal noise, every ``G B Rc
+  Kd X D T`` term), each with a polarized two-source sky, keep the cube bytes,
+  flags, weights, ``scientific_sha256``, ``provenance_sha256`` and
+  ``receptor_sha256`` of the parent commit. ``G``, ``B``,
+  ``Rc``, ``Kd``, ``P``, ``T``, ``Z``, ``M`` and ``Q`` act on a single feed;
+  a squinted single feed sees its own displaced beam (``E = d I2``). ``D`` and
+  ``X``, a per-antenna override of the absent feed and an ``M`` entry other than
+  ``1`` on an absent product are refused with the new ``SingleFeedTermError``;
+  full-efield beams, the UVData, UVFITS and Measurement Set exports
+  (``UnsupportedFeedGeometryError``) and the ``mmode`` solver (code
+  ``mmode_single_feed``) refuse a single feed. HDF5 round-trips the cube,
+  flags, weights and both digests; the summary JSON names the formed
+  correlations.
+- **The HDF5 receptor table carries the feed geometry.** A new
+  ``receptors/feed_geometry_json`` dataset, written only when an antenna has a
+  general pair or a single feed, holds each such antenna's ellipses and
+  handedness; the result's receptor projection includes them, so a general
+  pair's ``scientific_sha256`` now binds its ellipses directly (on one
+  general-pair document the cube is unchanged and ``scientific_sha256`` and
+  ``provenance_sha256`` move). Ideal-pair files keep their exact objects.
+- **The squint inverse bound follows the beam precision.** A squinted general
+  pair is refused when ``|det C|`` is below ``1e-9 * eps(dtype) / eps64`` for
+  the beam's ``default`` complex dtype (``1e-9`` at ``complex128``, about
+  ``0.54`` at ``complex64``); a pair with ``|det C| = sin 10 deg`` passes at
+  ``double`` and is refused at ``single``.
 - **General receptor feed pairs.** ``receptors.default`` and each override may
   give ``feeds`` in place of ``basis`` and ``feed_rotation_deg``: the product
   ``labels`` (``linear`` or ``circular``), a required ``handedness`` reading

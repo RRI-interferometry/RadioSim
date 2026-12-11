@@ -255,6 +255,54 @@ run's own auto-correlations, which carry ``C``, so the per-correlation variance
 keeps its form; the inter-product covariance it already omits is, for a
 non-orthogonal pair, nonzero even for an unpolarized sky.
 
+Single feeds
+~~~~~~~~~~~~
+
+An antenna with one receptor (``receptors.*.single_feed``, see
+:ref:`receptor-single-feeds`) has the one response row :math:`c = r(t,
+\epsilon)` in its label's slot :math:`a` and an exact zero row in the other:
+:math:`C_p = [c; 0]` or :math:`[0; c]`. The 2x2 chain runs unchanged; every
+product that would read the zero row is absent from the result (flagged, zero
+weight, NaN). For a baseline whose antennas carry slots :math:`a` and
+:math:`b`,
+
+.. math::
+
+   V_{pq}[a, b] = c_p\,E_p P_p \ldots B \ldots (c_q\,E_q P_q)^H .
+
+With :math:`B = \tfrac12\begin{bmatrix} I+Q & U+iV \\ U-iV & I-Q
+\end{bmatrix}` in ``(North, East)``, an ideal ``x`` feed (East) measures
+:math:`XX = (I-Q)/2`, an ideal ``y`` feed (North) :math:`YY = (I+Q)/2`, an
+``x`` with a ``y`` :math:`XY = (U-iV)/2`, and an IAU ``r`` feed
+:math:`RR = (I+V)/2`. ``stokes_i()`` of a result whose baselines lack a
+parallel hand is therefore NaN there, not one hand.
+
+What each term does with one feed:
+
+* ``G``, ``B``, ``Rc``, ``Kd`` act on the feed's own diagonal entry; a
+  ``per_antenna`` entry naming the absent feed would never be read and is
+  refused.
+* ``P``, ``T``, ``Z`` and a scalar ``E`` act on the sky side, through ``c``.
+* A squinted beam: the feed sees its own displaced beam, :math:`c E = d\,c`,
+  so :math:`E = d\,I_2` with :math:`d` the sample of the beam displaced for
+  the feed's label (the ``positive_native_feed`` sign rule).
+* ``D`` is the leakage between an antenna's two receptors and ``X`` the phase
+  of receptor 1 relative to receptor 0; neither exists with one receptor (a
+  lone feed's response to the orthogonal polarization is its ellipse, its own
+  phase is ``G``'s), so either is refused in a run with a single-feed antenna.
+* ``M`` multiplies the products a baseline forms; an entry other than ``1`` on
+  a product it does not form is refused. ``Q`` acts.
+* Full-efield beams describe a native feed pair, and choosing one of its feeds
+  is not implemented: refused, as are the ``mmode`` solver and the UVData,
+  UVFITS and Measurement Set exports. ``H = I_2``: a basis change needs both
+  components of the field, so ``output_basis`` must be the label's basis.
+
+Noise is drawn per receptor as for a pair: a formed product ``ab`` has
+:math:`E|n|^2 = P_{pa} P_{qb} / (\Delta\nu\,\tau)`, and the counter-based
+generator gives each formed product the unit draw a dual array gives it at the
+same time, channel, antenna pair and product (only the scale, through
+:math:`P`, differs).
+
 Parallactic-angle boundary
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 

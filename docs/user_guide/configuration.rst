@@ -1564,8 +1564,9 @@ The whole section is optional. Omitting it is exactly equivalent to::
      output_basis: auto
 
 ``default.basis`` is exactly ``linear`` (feeds ``x``, ``y``) or ``circular``
-(feeds ``r``, ``l``, IAU sense). Every antenna carries exactly two feeds:
-an ideal orthogonal pair, or a general pair given by ``feeds`` (below). ``default.feed_rotation_deg`` is a finite static offset from
+(feeds ``r``, ``l``, IAU sense). Every antenna carries an ideal orthogonal
+pair, a general pair given by ``feeds``, or one feed given by ``single_feed``
+(both below). ``default.feed_rotation_deg`` is a finite static offset from
 the nominal orientation of the selected basis, in degrees.
 ``output_basis`` is ``auto``, ``linear``, or ``circular``, and selects the one
 basis every reported visibility is expressed in.
@@ -1626,8 +1627,8 @@ Circular-native receptors reported in a linear basis:
 ``instrument.diameter_overrides`` and ``beams.assignments``, so
 ``{kind: number, number: N}`` and ``{kind: name, name: NAME}`` are both
 accepted. Each entry must set at least one of ``basis``,
-``feed_rotation_deg``, ``parked_feed_angle_deg`` or ``feeds``, and no two
-entries may resolve to the same canonical antenna.
+``feed_rotation_deg``, ``parked_feed_angle_deg``, ``feeds`` or
+``single_feed``, and no two entries may resolve to the same canonical antenna.
 
 .. _receptor-feed-pairs:
 
@@ -1668,6 +1669,43 @@ matched to the same polarization (``|det C|`` below ``1e-9``) are refused with
 into an ideal one must give both ``basis`` and ``feed_rotation_deg``. A general
 pair is refused, with ``UnsupportedFeedGeometryError``, by full-efield beams,
 the ``mmode`` solver and the UVData, UVFITS and Measurement Set exports; see
+:doc:`jones_matrices`.
+
+.. _receptor-single-feeds:
+
+**Single feeds.** An antenna with one receptor gives ``single_feed`` in place
+of ``basis``, ``feed_rotation_deg`` and ``feeds`` (in ``default`` or an
+override). Every field is required.
+
+.. code-block:: yaml
+
+   receptors:
+     default:
+       basis: linear
+     overrides:
+       - antenna: {kind: number, number: 0}
+         single_feed:
+           label: x              # x | y (XX..YY) or r | l (RR..LL)
+           handedness: iau       # ieee | iau | optics
+           orientation_deg: 90.0 # an ideal x feed: X is East
+           ellipticity_deg: 0.0
+     frame: az_za
+
+``label`` is the correlation slot the feed reports under (``x`` and ``r`` are
+slot 0, ``y`` and ``l`` slot 1); the ellipse fields are those of one feed of a
+``feeds`` pair. ``C`` is the feed's response row in its slot and an exact zero
+row in the other. A baseline forms only the products both its antennas have a
+receptor for: one between two single feeds, two between a single feed and a
+pair, four between pairs. A product a baseline does not form is **absent**:
+``flags`` is ``True``, ``weights`` is ``0`` and the value is NaN (with noise,
+``noise_sigma`` is NaN there too); it is never a zero. ``output_basis`` must
+resolve to the label's basis, because a lone feed measures one component of
+the field and no basis change exists for it. ``D`` and ``X`` are refused in a
+run with a single-feed antenna, as is a ``per_antenna`` entry of ``G``, ``B``,
+``Rc`` or ``Kd`` that names the absent feed, or an ``M`` entry other than ``1``
+on a product a baseline does not form (``SingleFeedTermError``). Full-efield
+beams, the ``mmode`` solver and the UVData, UVFITS and Measurement Set exports
+refuse a single feed; HDF5 keeps the absent products flagged. See
 :doc:`jones_matrices`.
 
 .. _receptor-frame-config:
