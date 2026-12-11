@@ -24,6 +24,14 @@ one typed source and does not preserve compatibility aliases.
   `backend.compile(func)` for compilation, or call `jax.grad` / `jax.vmap`
   directly.
 - `JonesBaselineTerm.term_status` is abstract; a subclass must define it.
+- `result.backend.compilation_used` now means the compiled kernel was called
+  during the solve, and an `mmode` result's `actual_precision` is the float64
+  precision the pipeline computed at. Both change `provenance_sha256`, not
+  `scientific_sha256`; a stored provenance digest of such a run does not match
+  a rerun.
+- `Simulator.get_memory_estimate()` passes the run's precision to the strategy
+  and returns `precision_factor: 1.0`; a custom strategy's
+  `get_memory_estimate` must accept a `precision` keyword.
 
 ## Thermal noise
 

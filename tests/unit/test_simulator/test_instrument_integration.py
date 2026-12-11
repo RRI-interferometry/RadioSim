@@ -417,6 +417,7 @@ def test_memory_estimation_uses_canonical_selected_inventory_counts(tmp_path):
         "kernel_n_sources": 4,
         "n_frequencies": 5,
         "n_times": 1,
+        "precision": None,
     }
     assert estimate["precision_factor"] == 1.0
 

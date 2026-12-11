@@ -28,6 +28,7 @@ import numpy as np
 
 from radiosim.core.immutable import readonly_array, readonly_array_mapping
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
+from radiosim.core.precision import PrecisionConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,6 +398,7 @@ class VisibilitySimulator(ABC):
         polarized: bool = True,
         *,
         kernel_n_sources: int | None = None,
+        precision: PrecisionConfig | None = None,
     ) -> dict[str, Any]:
         """
         Estimate memory requirements for the simulation.
@@ -424,6 +426,10 @@ class VisibilitySimulator(ABC):
             Source-axis size actually presented to backend kernels. ``None``
             uses the logical source count. A compiling backend may use a
             larger scheduling bucket without changing ``n_sources``.
+        precision : PrecisionConfig, optional
+            The run's precision: the output is sized at its ``output`` dtype
+            and the working arrays at its ``accumulation`` dtype. ``None``
+            means :meth:`PrecisionConfig.double`.
 
         Returns
         -------
@@ -450,8 +456,11 @@ class VisibilitySimulator(ABC):
             n_sources,
             kernel_n_sources,
         )
-        # Bytes per complex number (complex128 = 16 bytes)
-        bytes_per_complex = 16
+        resolved = precision if precision is not None else PrecisionConfig.double()
+        output_complex = int(np.dtype(resolved.get_complex_dtype("output")).itemsize)
+        bytes_per_complex = int(
+            np.dtype(resolved.get_complex_dtype("accumulation")).itemsize
+        )
 
         # Every shipped visibility path returns a 2x2 receptor matrix, including
         # an I-only sky. ``polarized`` can affect source-only storage in a
@@ -460,7 +469,7 @@ class VisibilitySimulator(ABC):
 
         # Output visibilities: n_baselines × n_freq × n_times × 2 × 2
         output_bytes = (
-            n_baselines * n_frequencies * n_times * matrix_factor * bytes_per_complex
+            n_baselines * n_frequencies * n_times * matrix_factor * output_complex
         )
 
         # Working memory estimate (varies by algorithm)

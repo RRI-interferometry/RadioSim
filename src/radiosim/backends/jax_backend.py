@@ -18,6 +18,7 @@ Note: JAX does not support float128/complex256. Precision configurations
 requesting float128 will automatically fall back to float64 with a warning.
 """
 
+import functools
 import importlib.util
 from typing import TYPE_CHECKING, Any, Union
 
@@ -145,6 +146,7 @@ class JAXBackend(ArrayBackend):
 
         self._device_type = device
         self._xp = jnp
+        self._compiled_calls = 0
 
         # Query no platform when the caller requested JAX's runtime default.
         # Named devices are requirements, not preferences.
@@ -222,8 +224,30 @@ class JAXBackend(ArrayBackend):
         This is the *only* compilation entry point in RadioSim, and the solvers
         apply it to exactly one function: the per-(time, frequency)
         baseline-batched contraction. The uncompiled function remains the reference.
+
+        The returned function counts its calls in :attr:`compiled_calls`, so a
+        run can record whether the compiled kernel actually ran rather than
+        whether it could have.
         """
-        return jax.jit(func)
+        compiled = jax.jit(func)
+
+        @functools.wraps(func)
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            self._compiled_calls += 1
+            return compiled(*args, **kwargs)
+
+        return counted
+
+    @property
+    def compiled_calls(self) -> int:
+        """Calls made so far to functions this backend compiled.
+
+        The count only grows. Solver worker threads share it without a lock, so
+        two concurrent calls may count once; it is exact about whether any
+        compiled call happened between two readings, which is what
+        ``compilation_used`` in a result records.
+        """
+        return self._compiled_calls
 
     def is_available(self) -> bool:
         """Check if JAX is available with devices."""

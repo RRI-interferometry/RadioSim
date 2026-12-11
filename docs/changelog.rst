@@ -34,6 +34,35 @@ All notable changes to RadioSim are documented here.
     enhancements for v0.3.0+" and cited a ``LEGACY_CODE.md`` that does not exist
     is removed.
 
+- **Backend provenance states what the run did.** These change
+  ``provenance_sha256`` and never ``scientific_sha256``; measured on fixed-path
+  runs of a three-source sky before and after, ``scientific_sha256`` was equal
+  in all seven cases and ``provenance_sha256`` moved in exactly the two below.
+
+  - ``compilation_used`` is ``True`` only when the compiled contraction kernel
+    was called during the solve. It used to copy the backend's capability, so a
+    JAX ``rime`` run whose sources never rose recorded ``True`` with no kernel
+    call; it now records ``False``. ``JAXBackend.compile`` counts calls of the
+    functions it returns (``JAXBackend.compiled_calls``), and the result
+    compares the count before and after the solve.
+  - ``actual_precision`` of an ``mmode`` run is the precision the m-mode
+    pipeline computed at (``float64`` in every role), not the requested
+    precision. A ``mixed`` m-mode run recorded ``float32`` for ``default`` and
+    ``output``; only the output cube is cast to the requested dtype, which
+    ``result_dtype`` already states.
+  - ``RIMESimulator.get_memory_estimate`` and
+    ``VisibilitySimulator.get_memory_estimate`` take a ``precision`` keyword and
+    size each array at its role's dtype (the phase path stays ``complex128``);
+    without it they size as ``double``, which is the old estimate byte for
+    byte. ``Simulator.get_memory_estimate`` passes the run's precision and no
+    longer scales the result by the weighted ``estimate_memory_factor``, so its
+    ``precision_factor`` is always ``1.0``.
+  - Not changed: ``execution_path`` still reads ``"polarized"`` when the point
+    solver ran its Stokes-I specialization for an unpolarized sky. The field is
+    part of ``scientific_sha256`` and the result model accepts only
+    ``"scalar"`` and ``"polarized"``, so correcting it moves scientific pins and
+    needs a result-model change; it is left for a separate decision.
+
 Added
 ^^^^^
 
