@@ -10,23 +10,23 @@ Added
 ^^^^^
 
 - **Survey footprints for VLSSr, LoTSS DR2, GLEAM and MALS.** Ten packaged
-  footprints (NSIDE 256, ICRS) give these catalogues a coverage footprint, so
-  a load reports ``PARTIAL_SKY`` with its footprint and fraction, and a
+  footprints (NSIDE 256, ICRS) give these catalogues a coverage footprint, so a
+  load reports ``PARTIAL_SKY`` with its footprint and fraction, and a
   combination that includes one reports the union of the footprints where it
-  reported ``UNKNOWN``. Each comes from a citable source and records its
-  source URL and SHA-256, the retrieval date (2026-12-11), its orders, the
-  citation, and the exact and published areas; the registry pins each pixel
-  list (``footprint_hpx_sha256``). ``vlssr``: the CDS HiPS MOC of the VLSSr
-  images (order 10), 30,786.8 deg2 against the 9.38 sr (30,792.7 deg2) of
-  Lane et al. 2014; the images reach Dec -35.9 while the paper states the
-  catalogue covers Dec > -30, so 976 deg2 (3.2%) of this footprint lies south
-  of the catalogue's stated limit. ``lotss_dr2``: the MOC of the survey's own
-  DR2 mosaic HiPS (order 14), 5,639.6 deg2 against 5,634. ``gleam_egc``,
-  ``gleam_gal``, ``gleam_x_dr1`` and ``gleam_x_dr2``: the regions their papers
-  state, 24,657.5, 2,617.7, 1,445.3 and 12,893.4 deg2 against 24,831, 2,670,
-  1,447 and 12,892 (the GLEAM EGC paper's own Galactic-plane row subtracts
-  4,776 deg2 for a band of 4,954). MALS: the union of each release's images
-  about its 391 pointings, per row selection: DR1 SPW2 and SPW9 (2,263.3 and 1,147.2 deg2;
+  reported ``UNKNOWN``. Each comes from a citable source and records its source
+  URL and SHA-256, the retrieval date (2026-12-11), its orders, the citation,
+  and the exact and published areas; the registry pins each pixel list
+  (``footprint_hpx_sha256``). ``vlssr``: the CDS HiPS MOC of the VLSSr images
+  (order 10), 30,786.8 deg2 against the 9.38 sr (30,792.7 deg2) of Lane et al.
+  2014; the images reach Dec -35.9 while the paper states the catalogue covers
+  Dec > -30, so 976 deg2 (3.2%) of this footprint lies south of the catalogue's
+  stated limit. ``lotss_dr2``: the MOC of the survey's own DR2 mosaic HiPS
+  (order 14), 5,639.6 deg2 against 5,634. ``gleam_egc``, ``gleam_gal``,
+  ``gleam_x_dr1`` and ``gleam_x_dr2``: the regions their papers state,
+  24,657.5, 2,617.7, 1,445.3 and 12,893.4 deg2 against 24,831, 2,670, 1,447 and
+  12,892 (the GLEAM EGC paper's own Galactic-plane row subtracts 4,776 deg2 for
+  a band of 4,954). MALS: the union of each release's images about its 391
+  pointings, per row selection: DR1 SPW2 and SPW9 (2,263.3 and 1,147.2 deg2;
   the paper counts 2,289 and 1,132 image by image), DR2 whole images (3,946.2
   against 4,344 counted image by image) and DR2 ``real_within_1.1deg`` (the
   1.1-deg circles, 1,427.0). A pixel is kept when any part of it overlaps the
@@ -34,16 +34,16 @@ Added
   0.2% (VLSSr) to 3.4% (GLEAM-X DR1) for the surveys, 19.1% to 33.9% for the
   small MALS images. Every row of the eight VizieR tables, read once from
   vizier.cfa.harvard.edu on 2026-12-11 (92,965 to 4,396,228 rows per table),
-  lay inside its footprint; the tests keep only the rows nearest each
-  boundary. A VizieR row selection may name its own footprint
+  lay inside its footprint; the tests keep only the rows nearest each boundary.
+  A VizieR row selection may name its own footprint
   (``VizierRowSelection.footprint_asset``,
   ``VizierCatalogEntry.resolve_footprint_asset``); when one selection names a
   footprint every selection must, and the catalogue names none (both MALS
   releases), so a load never falls back to a footprint of other sky. A load
   checks the pixel list against the SHA-256 the asset stores and the one the
   registry records, and raises ``FootprintAssetIntegrityError`` naming the
-  asset on a mismatch. ``scripts/generate_catalog_footprints.py`` rebuilds
-  and checks them (``--moc-dir`` for the two MOC-derived ones). The
+  asset on a mismatch. ``scripts/generate_catalog_footprints.py`` rebuilds and
+  checks them (``--moc-dir`` for the two MOC-derived ones). The
   realistic-foreground recipe's coverage with GLEAM and layers of different
   regions is now that union instead of ``UNKNOWN``.
 
