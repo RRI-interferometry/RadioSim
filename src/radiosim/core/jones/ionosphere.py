@@ -92,8 +92,18 @@ rotations to *add* rather than to fight, which fixes ``F`` and not ``R`` here.
 measure belongs to the sky model and is applied there, inside the solver's
 frequency loop; the two live in different objects and different frames, they
 compose, and they cannot be configured twice by accident.
-Stochastic turbulent
-screens and IONEX/GPS ingestion are out of scope.
+
+Turbulent screens, frozen flow and IONEX maps
+---------------------------------------------
+Two further vertical-TEC models make the column a function of time and of a
+random realisation.  ``turbulent`` adds a seeded von Karman or Kolmogorov
+fluctuation, evaluated exactly at each pierce point, and may drift with
+frozen flow from an absolute UTC epoch
+(:mod:`radiosim.core.jones.ionosphere_screens`).  ``ionex`` reads the vertical
+column from IONEX 1.x global maps, with the file's own shell
+(:mod:`radiosim.core.jones.ionex`).  Both read ``time_mjd``; the ``constant``
+and ``gradient`` models do not.  A linear gradient takes no drift: the
+translation adds a uniform column, which cancels in every correlation.
 
 References
 ----------
@@ -116,6 +126,7 @@ import numpy as np
 import numpy.typing as npt
 
 from radiosim.core.jones.base import JonesTerm
+from radiosim.core.jones.ionex import ResolvedIonexTecModel
 from radiosim.core.jones.ionosphere_screens import ResolvedTurbulentTecModel
 from radiosim.core.jones_errors import (
     InvalidJonesConfigError,
@@ -311,8 +322,10 @@ class IonosphereJones(JonesTerm):
 
     Parameters
     ----------
-    tec_model : ResolvedTecModel or ResolvedTurbulentTecModel
-        The vertical-TEC model, already resolved and range-checked.
+    tec_model : ResolvedTecModel, ResolvedTurbulentTecModel or ResolvedIonexTecModel
+        The vertical-TEC model, already resolved and range-checked.  An IONEX
+        model brings its own shell (the file's base radius and height), and
+        ``shell_height_m`` must equal the file's height.
     antenna_positions_enu_m : ndarray
         ``(n_antenna_rows, 3)`` topocentric East, North, Up positions in metres,
         in solver antenna-row order.  Only the horizontal pair is used, and only
@@ -337,16 +350,20 @@ class IonosphereJones(JonesTerm):
     def __init__(
         self,
         *,
-        tec_model: ResolvedTecModel | ResolvedTurbulentTecModel,
+        tec_model: ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel,
         antenna_positions_enu_m: npt.NDArray[np.float64],
         shell_height_m: float,
         rotation_measures_rad_m2: npt.NDArray[np.float64],
         minimum_elevation_deg: float,
     ) -> None:
-        if type(tec_model) not in (ResolvedTecModel, ResolvedTurbulentTecModel):
+        if type(tec_model) not in (
+            ResolvedTecModel,
+            ResolvedTurbulentTecModel,
+            ResolvedIonexTecModel,
+        ):
             raise TypeError(
-                "IonosphereJones tec_model must be a ResolvedTecModel or a "
-                "ResolvedTurbulentTecModel"
+                "IonosphereJones tec_model must be a ResolvedTecModel, a "
+                "ResolvedTurbulentTecModel or a ResolvedIonexTecModel"
             )
         positions = np.array(
             antenna_positions_enu_m, dtype=np.float64, copy=True, order="C"
@@ -372,6 +389,16 @@ class IonosphereJones(JonesTerm):
         height = float(shell_height_m)
         if not math.isfinite(height) or height <= 0.0:
             raise ValueError("IonosphereJones shell_height_m must be positive")
+        if type(tec_model) is ResolvedIonexTecModel:
+            if tec_model.antenna_latitudes_rad.shape != (positions.shape[0],):
+                raise ValueError(
+                    "IonosphereJones IONEX model must have one antenna row per "
+                    "position row"
+                )
+            if height != tec_model.shell_height_m:
+                raise ValueError(
+                    "IonosphereJones shell_height_m must be the IONEX file's height"
+                )
         minimum_elevation = float(minimum_elevation_deg)
         if not math.isfinite(minimum_elevation) or not 0.0 <= minimum_elevation < 90.0:
             raise ValueError("IonosphereJones minimum_elevation_deg must be in [0, 90)")
@@ -402,7 +429,9 @@ class IonosphereJones(JonesTerm):
         return "implemented"
 
     @property
-    def tec_model(self) -> ResolvedTecModel | ResolvedTurbulentTecModel:
+    def tec_model(
+        self,
+    ) -> ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel:
         """The resolved vertical-TEC model."""
         return self._tec_model
 
@@ -526,6 +555,14 @@ class IonosphereJones(JonesTerm):
         row = self._require_row(antenna_idx)
         model = self._tec_model
         time_key = None if time_mjd is None else float(time_mjd)
+        if type(model) is ResolvedIonexTecModel:
+            if time_key is None:
+                raise ValueError(
+                    "IonosphereJones.slant_tec_tecu needs time_mjd for IONEX maps"
+                )
+            return model.slant_tec_tecu(
+                row, directions.alt_rad, directions.az_rad, time_key
+            )
         cache: dict[int, tuple[object, float | None, Any]] | None = None
         if type(model) is ResolvedTurbulentTecModel:
             cache = getattr(self._slant_cache, "rows", None)
@@ -649,11 +686,14 @@ class IonosphereJones(JonesTerm):
         """Include the resolved screen parameters in the term's record."""
         config = super().get_config()
         model = self._tec_model
-        config["vertical_tec_tecu"] = model.vertical_tec_tecu
-        if type(model) is ResolvedTecModel:
+        if type(model) is ResolvedIonexTecModel:
+            config["tec_screen"] = model.as_config()
+        elif type(model) is ResolvedTecModel:
+            config["vertical_tec_tecu"] = model.vertical_tec_tecu
             config["gradient_east_tecu_per_km"] = model.gradient_east_tecu_per_km
             config["gradient_north_tecu_per_km"] = model.gradient_north_tecu_per_km
         else:
+            config["vertical_tec_tecu"] = model.vertical_tec_tecu
             config["tec_screen"] = model.as_config()
         config["shell_height_m"] = self._shell_height_m
         config["rotation_measures_rad_m2"] = [

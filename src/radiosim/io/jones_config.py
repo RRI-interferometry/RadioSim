@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal, Self, TypeAlias, cast
 
 from pydantic import (
@@ -118,6 +119,7 @@ __all__ = [
     "GradientTecModel",
     "IXRFeedLeakage",
     "IXRLeakageModel",
+    "IonexTecModel",
     "IonosphereTermConfig",
     "IonosphericFaradayConfig",
     "IonosphericFaradayOverrideConfig",
@@ -1228,8 +1230,35 @@ class TurbulentTecModel(StrictFrozenModel):
         return _omit_absent_fields(self, handler, ("drift",))
 
 
+class IonexTecModel(StrictFrozenModel):
+    """Vertical TEC from an IONEX 1.x global map file.
+
+    The file's own single-layer height and base radius define the shell, so
+    ``jones.Z.shell_height_km`` must not be written with this model.  The file
+    enters the fingerprint by its SHA-256, not by its path.  See
+    :mod:`radiosim.core.jones.ionex` for the reader and the interpolation.
+
+    Parameters
+    ----------
+    file
+        The IONEX file, resolved against the document's directory.
+    time_interpolation
+        ``rotated_linear`` (the standard's recommendation), ``linear``,
+        ``rotated_nearest`` or ``nearest``.  Required: no scheme is a default.
+    spatial_interpolation
+        ``bilinear`` (the standard's 4-point formula) or ``nearest``.
+    """
+
+    kind: Literal["ionex"]
+    file: Path
+    time_interpolation: Literal[
+        "rotated_linear", "linear", "rotated_nearest", "nearest"
+    ]
+    spatial_interpolation: Literal["bilinear", "nearest"]
+
+
 TecModelConfig = Annotated[
-    ConstantTecModel | GradientTecModel | TurbulentTecModel,
+    ConstantTecModel | GradientTecModel | TurbulentTecModel | IonexTecModel,
     Field(discriminator="kind"),
 ]
 
@@ -1287,10 +1316,12 @@ class IonosphereTermConfig(StrictFrozenModel):
     Parameters
     ----------
     tec
-        The vertical-TEC model, ``constant`` or ``gradient``.
+        The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a
+        seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).
     shell_height_km
         The thin shell's height above the surface, in kilometres.  350 km is the
-        conventional value and the default.
+        conventional value and the default.  Not written with ``ionex``, whose
+        file defines its own shell.
     minimum_elevation_deg
         The elevation below which this run declines to evaluate the thin-shell
         mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s
@@ -1308,6 +1339,15 @@ class IonosphereTermConfig(StrictFrozenModel):
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
     faraday: IonosphericFaradayConfig | None = None
+
+    @model_validator(mode="after")
+    def refuse_a_second_shell_for_ionex(self) -> Self:
+        if self.tec.kind == "ionex" and "shell_height_km" in self.model_fields_set:
+            raise ValueError(
+                "shell_height_km must not be set with tec.kind: ionex; the IONEX "
+                "file's own HGT1 and BASE RADIUS define the shell"
+            )
+        return self
 
 
 # ------------------------------------------------------------------------- M

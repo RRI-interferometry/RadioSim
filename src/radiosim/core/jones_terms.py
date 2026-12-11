@@ -83,6 +83,11 @@ from radiosim.core.jones.baseline_errors import (
 from radiosim.core.jones.crosshand import CrosshandJones
 from radiosim.core.jones.delay import CableReflectionJones, DelayJones
 from radiosim.core.jones.gain import GainJones, ResolvedGainTimeModel
+from radiosim.core.jones.ionex import (
+    IonexFormatError,
+    ResolvedIonexTecModel,
+    read_ionex,
+)
 from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
 from radiosim.core.jones.ionosphere_screens import (
     ResolvedFrozenFlow,
@@ -1158,17 +1163,115 @@ def _resolve_turbulent_tec_model(config: Any) -> ResolvedTurbulentTecModel:
     )
 
 
+def _antenna_geocentric_rad(
+    instrument: ResolvedInstrument,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return each antenna's geocentric latitude and longitude, in radians.
+
+    The antenna's ECEF position is the WGS84 site position plus its ENU offset
+    rotated into ECEF; the IONEX standard tabulates geocentric latitude.
+    """
+    from astropy import units as u
+    from astropy.coordinates import EarthLocation
+
+    location = instrument.location
+    latitude = math.radians(float(location.latitude_deg))
+    longitude = math.radians(float(location.longitude_deg))
+    site = EarthLocation.from_geodetic(
+        float(location.longitude_deg) * u.deg,
+        float(location.latitude_deg) * u.deg,
+        float(location.height_m) * u.m,
+    )
+    origin = np.array(
+        [site.x.to_value(u.m), site.y.to_value(u.m), site.z.to_value(u.m)],
+        dtype=np.float64,
+    )
+    east = np.array([-math.sin(longitude), math.cos(longitude), 0.0])
+    north = np.array(
+        [
+            -math.sin(latitude) * math.cos(longitude),
+            -math.sin(latitude) * math.sin(longitude),
+            math.cos(latitude),
+        ]
+    )
+    up = np.array(
+        [
+            math.cos(latitude) * math.cos(longitude),
+            math.cos(latitude) * math.sin(longitude),
+            math.sin(latitude),
+        ]
+    )
+    enu = np.array(
+        [antenna.position_enu_m for antenna in instrument.antennas], dtype=np.float64
+    )
+    ecef = origin + enu[:, 0:1] * east + enu[:, 1:2] * north + enu[:, 2:3] * up
+    return (
+        np.arctan2(ecef[:, 2], np.hypot(ecef[:, 0], ecef[:, 1])),
+        np.arctan2(ecef[:, 1], ecef[:, 0]),
+    )
+
+
+def _resolve_ionex_tec_model(
+    config: Any,
+    *,
+    instrument: ResolvedInstrument,
+    run_times_mjd: np.ndarray,
+) -> ResolvedIonexTecModel:
+    """Return the resolved ``ionex`` maps of a ``jones.Z`` block.
+
+    Refuses a file this reader cannot use, a map with a negative column (R9),
+    and a run that reaches outside the file's epochs.
+    """
+    try:
+        ionex = read_ionex(config.file)
+    except (OSError, IonexFormatError) as exc:
+        raise InvalidJonesConfigError(f"jones.Z.tec.file: {exc}") from exc
+    finite = ionex.tec_tecu[np.isfinite(ionex.tec_tecu)]
+    if finite.size and float(np.min(finite)) < 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.Z.tec.file: the IONEX maps hold a negative column "
+            f"({float(np.min(finite))} TECU); a vertical electron column must be "
+            "non-negative."
+        )
+    first, last = float(ionex.epochs_mjd[0]), float(ionex.epochs_mjd[-1])
+    tolerance_days = 1e-6 / 86400.0
+    if (
+        float(np.min(run_times_mjd)) < first - tolerance_days
+        or float(np.max(run_times_mjd)) > last + tolerance_days
+    ):
+        raise InvalidJonesConfigError(
+            f"jones.Z.tec.file: the run's times, MJD {float(np.min(run_times_mjd))} "
+            f"to {float(np.max(run_times_mjd))}, reach outside the IONEX maps, MJD "
+            f"{first} to {last}; the maps are not extrapolated."
+        )
+    latitudes, longitudes = _antenna_geocentric_rad(instrument)
+    return ResolvedIonexTecModel(
+        ionex=ionex,
+        time_interpolation=config.time_interpolation,
+        spatial_interpolation=config.spatial_interpolation,
+        antenna_latitudes_rad=latitudes,
+        antenna_longitudes_rad=longitudes,
+    )
+
+
 def _resolve_ionosphere_term(
     config: IonosphereTermConfig,
     *,
     instrument: ResolvedInstrument,
     antenna_numbers: Sequence[int],
     overrides: Mapping[int, Any],
+    run_times_mjd: np.ndarray,
 ) -> IonosphereJones:
     """Build the ``Z`` term from a validated ``jones.Z`` block."""
     tec_config = config.tec
-    tec_model: ResolvedTecModel | ResolvedTurbulentTecModel
-    if tec_config.kind == "turbulent":
+    tec_model: ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel
+    shell_height_m = 1000.0 * float(config.shell_height_km)
+    if tec_config.kind == "ionex":
+        tec_model = _resolve_ionex_tec_model(
+            tec_config, instrument=instrument, run_times_mjd=run_times_mjd
+        )
+        shell_height_m = tec_model.shell_height_m
+    elif tec_config.kind == "turbulent":
         tec_model = _resolve_turbulent_tec_model(tec_config)
     else:
         tec_model = ResolvedTecModel(
@@ -1197,7 +1300,7 @@ def _resolve_ionosphere_term(
     return IonosphereJones(
         tec_model=tec_model,
         antenna_positions_enu_m=positions,
-        shell_height_m=1000.0 * float(config.shell_height_km),
+        shell_height_m=shell_height_m,
         rotation_measures_rad_m2=rotation_measures,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
     )
@@ -1588,7 +1691,8 @@ def resolve_jones_terms(
     if "Z" in configured:
         ionosphere_config = config.Z
         assert ionosphere_config is not None
-        _reject_negative_tec(float(ionosphere_config.tec.vertical_tec_tecu))
+        if ionosphere_config.tec.kind != "ionex":
+            _reject_negative_tec(float(ionosphere_config.tec.vertical_tec_tecu))
     if "Q" in configured:
         smearing_config = config.Q
         assert smearing_config is not None
@@ -1692,6 +1796,9 @@ def resolve_jones_terms(
             instrument=instrument,
             antenna_numbers=antenna_numbers,
             overrides=ionosphere_overrides,
+            run_times_mjd=np.asarray(
+                time_grid.as_astropy().mjd, dtype=np.float64
+            ).reshape(-1),
         )
 
     built_baseline: dict[str, JonesBaselineTerm] = {}
@@ -1746,6 +1853,18 @@ def resolve_jones_terms(
         letter for letter in BASELINE_TERM_ORDER if letter in built_baseline
     )
     term_snapshots = _term_snapshots(written)
+    ionosphere_term = built.get("Z")
+    if (
+        isinstance(ionosphere_term, IonosphereJones)
+        and type(ionosphere_term.tec_model) is ResolvedIonexTecModel
+    ):
+        # The IONEX file enters the fingerprint by its content, not its path.
+        z_snapshot = dict(term_snapshots["Z"])
+        tec_snapshot = dict(z_snapshot["tec"])
+        tec_snapshot.pop("file")
+        tec_snapshot["file_sha256"] = ionosphere_term.tec_model.ionex.sha256
+        z_snapshot["tec"] = tec_snapshot
+        term_snapshots["Z"] = z_snapshot
     provenance = JonesProvenance(
         schema_version=JONES_SCHEMA_VERSION,
         enabled_terms=enabled_terms,
