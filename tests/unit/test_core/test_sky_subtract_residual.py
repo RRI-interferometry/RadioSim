@@ -451,12 +451,17 @@ def test_recipe_per_channel_threshold_is_scaled_from_every_channel() -> None:
         _chain("per_channel", lowest * (1.0 + 1e-6), channels)
 
 
-@pytest.mark.parametrize(("floor_jy", "refused"), [(5.0, True), (50.0, False)])
+# Row 49: a reference-mode floor must equal the scaled cut; 50 Jy above the
+# 10 Jy cut (it used to pass) loses the sources between and is refused.
+@pytest.mark.parametrize(
+    ("floor_jy", "refusal"),
+    [(5.0, "below the diffuse"), (50.0, "missing from the catalog"), (10.0, None)],
+)
 def test_recipe_reference_map_keeps_the_single_frequency_rule(
-    floor_jy: float, refused: bool
+    floor_jy: float, refusal: str | None
 ) -> None:
-    if refused:
-        with pytest.raises(ValueError, match="below the diffuse"):
+    if refusal is not None:
+        with pytest.raises(ValueError, match=refusal):
             _chain("reference", floor_jy, (FREQ_HZ,))
     else:
         _chain("reference", floor_jy, (FREQ_HZ,))

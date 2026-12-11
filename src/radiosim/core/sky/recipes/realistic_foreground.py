@@ -45,6 +45,7 @@ from ..containers import (
 )
 from ..containers.constants import (
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
+    SYNCHROTRON_SPECTRAL_INDEX,
 )
 from ..containers.model import SkyFormat, SkyModel
 from ..loaders.diffuse import declared_diffuse_provenance
@@ -830,7 +831,7 @@ def _check_threshold_chain(
             )
         return
     threshold_freq_hz = diffuse_provenance.source_subtraction_freq_hz
-    thresh_at_cat, freq_hz = min(
+    scaled = [
         (
             scale_flux_power_law(
                 threshold_jy,
@@ -840,17 +841,38 @@ def _check_threshold_chain(
             freq_hz,
         )
         for freq_hz in bright_catalog_freqs_hz
-    )
-    if bright_catalog_flux_min_jy < thresh_at_cat - 1e-12:
+    ]
+    # The map lacks every source at or above the scaled threshold and keeps
+    # every one below it, so the floor must sit exactly there (to the
+    # combination's relative 1e-12): lower counts sources twice, higher loses
+    # them. Raise only when no candidate frequency fits.
+    if any(
+        np.isclose(bright_catalog_flux_min_jy, thresh, rtol=1e-12, atol=0.0)
+        for thresh, _ in scaled
+    ):
+        return
+    thresh_at_cat, freq_hz = min(scaled)
+    if bright_catalog_flux_min_jy < thresh_at_cat:
         raise ValueError(
             f"Threshold-chain violation: {floor_name}="
             f"{bright_catalog_flux_min_jy:g} Jy is below the diffuse "
             f"subtraction threshold scaled to the catalog's "
             f"{freq_hz / 1e6:.1f} MHz reference "
-            f"(~{thresh_at_cat:g} Jy).  Raise {floor_name} "
-            "to at least the scaled threshold, or lower "
+            f"({thresh_at_cat!r} Jy).  Set {floor_name} "
+            "to the scaled threshold, or lower "
             "diffuse_subtraction_threshold_jy."
         )
+    shown = " or ".join(
+        f"{thresh!r} Jy at {freq / 1e6:.1f} MHz" for thresh, freq in scaled
+    )
+    raise ValueError(
+        f"Threshold-chain violation: {floor_name}="
+        f"{bright_catalog_flux_min_jy!r} Jy is above the diffuse subtraction "
+        f"threshold of {threshold_jy:g} Jy scaled to the catalog's reference "
+        f"({shown}, power law alpha={SYNCHROTRON_SPECTRAL_INDEX:+.2f}): sources "
+        "between the two are removed from the map and missing from the "
+        f"catalog. Set {floor_name} to the scaled threshold."
+    )
 
 
 def _check_confusion_frequency(
@@ -964,8 +986,9 @@ def realistic_foreground_sky(
         refused before any request. The other keyword arguments override what
         the recipe passes. Without ``region`` the recipe passes
         ``allow_full_catalog=True`` to a loader that has that guard (the VizieR
-        catalogs), so the whole sky is loaded down to the flux floor (1,745
-        GLEAM EGC rows at the default 3.3 Jy). An explicit
+        catalogs), so the whole sky is loaded down to the flux floor (1,749
+        GLEAM EGC rows at the 3.2944 Jy that tiles with ``haslam``, read from
+        a recorded 3.0 Jy answer with the server's cut). An explicit
         ``allow_full_catalog``, ``max_rows`` or ``region`` here replaces that
         opt-in: ``{"allow_full_catalog": False}`` restores the loader's
         refusal, and ``{"max_rows": n}`` loads the first ``n`` rows the server
@@ -983,11 +1006,15 @@ def realistic_foreground_sky(
     bright_catalog_flux_min_jy
         Flux floor (Jy) for the bright catalog at its native reference
         frequency, sent to the catalogue as its ``flux_limit``; required, with
-        no default. Must be at least the diffuse subtraction threshold scaled
-        to that frequency (3.294 Jy for ``haslam``'s 2 Jy at 408 MHz scaled to
-        ``gleam``'s 200 MHz with ``SYNCHROTRON_SPECTRAL_INDEX``), and a lower
-        floor raises, before any request when the registry states both the
-        diffuse subtraction and the catalog's frequency. The floor also bounds
+        no default. For a template subtracted at one reference frequency it
+        must equal the diffuse subtraction threshold scaled to that frequency
+        with ``SYNCHROTRON_SPECTRAL_INDEX`` (to a relative 1e-12;
+        ``scale_flux_power_law(2.0, 408e6, 200e6)``, 3.2943604304344283 Jy, for
+        ``haslam``'s 2 Jy at 408 MHz and ``gleam``'s 200 MHz): a lower floor
+        counts sources twice and a higher one loses them, and either raises,
+        with the scaled threshold in the message, before any request when the
+        registry states both the diffuse subtraction and the catalog's
+        frequency. The floor also bounds
         the whole-sky download. A ``flux_limit`` (or ``flux_min``) in
         ``bright_catalog_kwargs`` replaces the floor sent to the loader, and
         that floor is held to the threshold chain too, before any request:
