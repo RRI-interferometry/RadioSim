@@ -314,7 +314,9 @@ class TestMonopoleDeclarations:
             source_subtraction=SourceSubtractionStatus.ALL,
         )
         p = _model("point", "overlapping", "b")
-        assert "carry a HEALPix map with monopole_convention=UNKNOWN" in _gate([m, p])
+        assert "have monopole_convention=UNKNOWN. Each carries a HEALPix map" in _gate(
+            [m, p]
+        )
         with pytest.warns(UserWarning, match="monopole_convention=UNKNOWN"):
             check_physical_disjointness([m, p], "warn")
         assert _gate([m, p], policy="allow") == "pass"

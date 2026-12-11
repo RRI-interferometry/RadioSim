@@ -458,9 +458,9 @@ def _check_monopole_consistency(
     names = ", ".join(repr(m.model_name) for m in unknown_models)
     _escalate(
         "Sky model(s) "
-        f"{names} carry a HEALPix map with monopole_convention=UNKNOWN. "
-        "Combining a map whose sky-average level is undeclared produces an "
-        "undefined sky-mean. Declare provenance.monopole_convention "
+        f"{names} have monopole_convention=UNKNOWN. Each carries a HEALPix "
+        "map, and combining a map whose sky-average level is undeclared "
+        "produces an undefined sky-mean. Declare provenance.monopole_convention "
         "('absolute_with_cmb', 'absolute_no_cmb', 'mean_subtracted' or "
         "'no_monopole'; for a file that does not state it, pass the loader a "
         "provenance), or pass mixed_model_policy='warn' / 'allow' to override.",
