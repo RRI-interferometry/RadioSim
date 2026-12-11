@@ -40,10 +40,12 @@ The convention mapping, stated before any number is looked at
   ``d0 = dR``, ``d1 = dL`` (``value_convention: casa_disk``), and a gain ``g``
   is ``amplitude_error = |g| - 1``, ``phase_error_rad = arg g``.  eht-imaging
   cannot take explicit gains: it draws them from a seed hashed with Python's
-  ``hash()``, which is randomised per process.  The test reads the gains off
-  eht-imaging's own ``make_jones`` in *this* process and hands them to
-  RadioSim, so the same physical gains enter both codes, transferred, never
-  fitted.
+  ``hash()`` (``observing/obs_helpers.py``, ``hashrandn``), which is randomised
+  per process.  The test shadows that module's ``hash`` with a SHA-256 of the
+  same string (fixture ``_deterministic_ehtim_draw``), so eht-imaging's own
+  generator draws the same gains in every process, reads them off its own
+  ``make_jones`` and hands them to RadioSim: the same physical gains enter
+  both codes, transferred, never fitted.
 * **Geometry.**  eht-imaging derives the parallactic angle and elevation from
   its own station XYZ, sidereal time and catalogue coordinates.  To compare the
   algebra, every station is placed at ``R (cos lat, 0, sin lat)`` (so
@@ -60,12 +62,27 @@ The convention mapping, stated before any number is looked at
 Tolerance
 =========
 
-Only 2x2 products and the rotation phases are compared.  Each output element
-is a sum of a few products of order-one factors, and each phase
-``exp(i phi)`` carries ``u * |phi|`` with ``|phi| <= 2 pi``.  The bound
-``1e-14`` (about 90 ``u``) covers that with margin; the audit measured
-1.8e-15.  Controls (each must fail): the opposite field-rotation sign, the
-Nasmyth sign flipped, and ``dR``/``dL`` swapped.
+Only 2x2 products and the rotation phases are compared; the uncorrupted cube
+``U`` is handed to eht-imaging as is, so it carries no error of its own.  The
+floor is a first-order worst case, in units of ``u = 2**-53``, per code:
+
+* a Jones entry ``g * d * exp(+-i phi)`` is two complex products
+  (``sqrt(5) u`` each) and one phase.  The phase carries ``u |phi|`` from the
+  argument, ``|phi| <= pi + pi/2 + pi/4`` (parallactic angle, elevation,
+  ``fr_off``), plus 8 u for each of the two angles (each code derives them
+  from the same direction by a different route), plus 1 u for ``exp``;
+* an output element is a sum of four terms ``J_p[i, k] V[k, l] conj(J_q[j, l])``,
+  two more complex products each, and three additions.
+
+That is ``2 (2 sqrt(5) + 7 pi / 4 + 17) + 2 sqrt(5) + 3`` u per term, doubled
+for the two codes (about 123 u), times ``max sum_kl |J_p||V||J_q|`` over the
+elements, divided by ``max|V'|`` (``_floor``; 1.4e-14 on this case).  Because
+it is already a worst case, not an rms, the bound is the floor itself
+(multiple 1).  The previous fixed bound 1e-14 had the same size but no
+derivation.  Measured: about 5e-16 (``5.06e-16`` and ``5.4e-16`` in two runs
+before the draw was made deterministic; the value with the deterministic draw
+is in the docs table).  Controls (each must fail): the opposite field-rotation
+sign, the Nasmyth sign flipped, and ``dR``/``dL`` swapped.
 """
 
 from __future__ import annotations
@@ -126,7 +143,7 @@ TIME_SAMPLES = 3
 CADENCE_S = 900.0
 SOURCE_IQUV = (2.0, 0.3, -0.5, 0.15)
 SOURCE_SEED = 7
-BOUND = 1e-14
+FLOOR_MULTIPLE = 1.0
 STATION_RADIUS_M = 6371000.0
 
 
@@ -135,6 +152,59 @@ def _pinned_earth_orientation():
     """Every reference-side astropy transform uses RadioSim's pinned IERS table."""
     with shared.pinned_earth_orientation():
         yield
+
+
+def _stable_hash(text: str) -> int:
+    """A process-independent stand-in for ``hash(str)``."""
+    import hashlib
+
+    return int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:8], "little")
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_ehtim_draw(monkeypatch):
+    """Make eht-imaging's hash-seeded draws the same in every process.
+
+    ``obs_helpers.hashrandn`` and its siblings seed NumPy with
+    ``hash(",".join(map(repr, args))) % 4294967295``; the name ``hash`` is looked
+    up in that module's globals first, so shadowing it there changes only the
+    seed, not eht-imaging's generator or its use.
+    """
+    from ehtim.observing import obs_helpers
+
+    monkeypatch.setattr(obs_helpers, "hash", _stable_hash, raising=False)
+
+
+def _floor(plain: np.ndarray, gains, ours: np.ndarray) -> float:
+    """The first-order worst-case float64 floor of the corruption, relative."""
+    u = shared.UNIT_ROUNDOFF
+    root5 = math.sqrt(5.0)
+    phase = math.pi + math.pi / 2.0 + math.pi / 4.0
+    jones_entry = 2.0 * root5 + phase + 2.0 * 8.0 + 1.0
+    per_code = 2.0 * jones_entry + 2.0 * root5 + 3.0
+    lookup = np.abs(
+        np.array(
+            [
+                [[abs(g_r), abs(g_r) * abs(d_r)], [abs(g_l) * abs(d_l), abs(g_l)]]
+                for (g_r, g_l), d_r, d_l in zip(gains, D_R, D_L, strict=True)
+            ]
+        )
+    )
+    return float(2.0 * per_code * u * _envelope(plain, lookup) / np.max(np.abs(ours)))
+
+
+def _envelope(plain: np.ndarray, jones_abs: np.ndarray) -> float:
+    """``max sum_kl |J_p[i,k]| |V[k,l]| |J_q[j,l]|`` over the cube's elements.
+
+    Baselines follow antenna order (the layout numbers 0..3 in ``SITES`` order).
+    """
+    pairs = [(i, j) for i in range(len(SITES)) for j in range(i + 1, len(SITES))]
+    value = np.abs(plain).reshape(plain.shape[:-1] + (2, 2))
+    largest = 0.0
+    for baseline, (first, second) in enumerate(pairs):
+        envelope = jones_abs[first] @ value[:, baseline] @ jones_abs[second].T
+        largest = max(largest, float(np.max(envelope)))
+    return largest
 
 
 def _eht_gains() -> list[tuple[complex, complex]]:
@@ -430,14 +500,20 @@ def test_circular_field_rotation_leakage_and_gains_agree_with_ehtim(tmp_path):
         )
         for name in ("flip_par", "flip_nasmyth", "swap_d")
     }
+    assert [tuple(int(n) for n in pair) for pair in geometry.pairs] == [
+        (i, j) for i in range(len(SITES)) for j in range(i + 1, len(SITES))
+    ]
+    bound = FLOOR_MULTIPLE * _floor(np.asarray(plain.visibilities), gains, ours)
     shared.emit_metrics(
         "ehtim_circular_P_D_G",
         {
             "headline_relative": residual,
-            "bound": BOUND,
+            "floor": bound / FLOOR_MULTIPLE,
+            "bound": bound,
+            "gains": [str(g) for pair in gains for g in pair],
             **{f"control_{k}": v for k, v in controls.items()},
         },
     )
-    assert residual <= BOUND
+    assert residual <= bound
     for value in controls.values():
         assert value > 1e-3
