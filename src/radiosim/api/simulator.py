@@ -687,11 +687,20 @@ class Simulator:
                     )
                 ]
             )
+        receptors = self.receptors
+        native_output = {"linear": "linear_xy", "circular": "circular_rl"}
+        antennas = self._instrument_state.instrument.antennas
         self._noise_receiver = resolve_receiver(
             noise.receiver,
-            antenna_numbers=[
-                antenna.id.number
-                for antenna in self._instrument_state.instrument.antennas
+            antenna_numbers=[antenna.id.number for antenna in antennas],
+            receptor_feeds=[
+                receptors.receptor_by_antenna[antenna.id].feed_array
+                for antenna in antennas
+            ],
+            native_is_output_basis=[
+                native_output[receptors.receptor_by_antenna[antenna.id].basis]
+                == receptors.output_basis
+                for antenna in antennas
             ],
             frequencies_hz=np.asarray(
                 self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
@@ -710,9 +719,35 @@ class Simulator:
         noise = self._resolved.noise
         if noise is None:
             return None
-        from radiosim.core.noise import ThermalNoisePlan
+        from radiosim.core.noise import build_noise_plan
 
         self._ensure_noise_receiver()
+        receiver = self._noise_receiver
+        if not receiver.complete:
+            # ``effective_area_m2: from_beam_solid_angle``: the area is the run's
+            # own beam's, so it is derived here, after the beam has loaded.
+            from radiosim.core.jones.receptor import receptor_matrix
+            from radiosim.core.noise import beam_effective_area_m2
+
+            if self._beam_system is None or self._instrument_state is None:
+                raise RuntimeError("Simulation setup did not load the beams")
+            antennas = [a.id for a in self._instrument_state.instrument.antennas]
+            receptors = self.receptors.receptor_by_antenna
+            area, quadrature = beam_effective_area_m2(
+                self._beam_system,
+                antennas=antennas,
+                receptor_matrices=[
+                    receptor_matrix(
+                        receptors[antenna].basis, receptors[antenna].feed_rotation_rad
+                    )
+                    for antenna in antennas
+                ],
+                frequencies_hz=np.asarray(
+                    self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
+                ),
+                time_mjd=float(self._resolved.observation.time_grid.to_mjd()[0]),
+            )
+            receiver = receiver.with_beam_area(area, quadrature)
         internal: dict[int, np.ndarray] = {}
         missing = self._missing_noise_autocorrelations()
         if missing:
@@ -758,9 +793,9 @@ class Simulator:
                     axis=-1,
                 ).astype(np.float64)
         time_grid = self._resolved.observation.time_grid
-        return ThermalNoisePlan(
-            config=noise,
-            receiver=self._noise_receiver,
+        return build_noise_plan(
+            noise,
+            receiver=receiver,
             pairs=self._noise_pairs(),
             integration_time_seconds=np.array(
                 time_grid.integration_time_seconds, dtype=np.float64, copy=True

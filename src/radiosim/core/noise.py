@@ -44,22 +44,27 @@ selection holds.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import hashlib
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
 
 if TYPE_CHECKING:
+    from radiosim.core.beam.runtime import BeamSystem
+    from radiosim.core.instrument import AntennaId
     from radiosim.io.noise_config import (
         FrequencyTableConfig,
         NoiseConfig,
         ReceiverConfig,
         ReceiverQuantityConfig,
+        ReceiverValueConfig,
     )
 
 #: The schema of the noise record a result carries.
@@ -207,21 +212,46 @@ def complex_unit_normals(
 
 @dataclass(frozen=True, slots=True)
 class _ValueTable:
-    """One antenna's value: a constant, or a frequency table."""
+    """One receptor's value: a constant, or a frequency table."""
 
     constant: float | None
     frequencies_hz: tuple[float, ...] = ()
     values: tuple[float, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _AntennaValue:
+    """One antenna's value: shared by its receptors, or one per receptor.
+
+    ``feeds`` is ``None`` for a shared value and the two feed letters (in
+    receptor order) for a receptor pair; ``tables`` then holds one table per
+    receptor.
+    """
+
+    tables: tuple[_ValueTable, ...]
+    feeds: tuple[str, str] | None = None
+
+
 def _value_from_config(value: float | FrequencyTableConfig) -> _ValueTable:
-    if isinstance(value, float):
+    if isinstance(value, (int, float)):
         return _ValueTable(constant=float(value))
     return _ValueTable(
         constant=None,
         frequencies_hz=tuple(float(item) for item in value.frequencies_hz),
         values=tuple(float(item) for item in value.values),
     )
+
+
+def _antenna_value_from_config(value: ReceiverValueConfig) -> _AntennaValue:
+    from radiosim.io.noise_config import PerReceptorValueConfig
+
+    if isinstance(value, PerReceptorValueConfig):
+        first, second = value.values()
+        return _AntennaValue(
+            tables=(_value_from_config(first), _value_from_config(second)),
+            feeds=value.feeds,
+        )
+    return _AntennaValue(tables=(_value_from_config(value),))
 
 
 def _parse_positive(text: str, *, path: str, line: int, column: str) -> float:
@@ -240,17 +270,46 @@ def _parse_positive(text: str, *, path: str, line: int, column: str) -> float:
     return number
 
 
+_FILE_HEADERS: Final = (
+    ("antenna_number", "frequency_hz", "value"),
+    ("antenna_number", "receptor", "frequency_hz", "value"),
+)
+_FEED_PAIR_OF: Final = {
+    "x": ("x", "y"),
+    "y": ("x", "y"),
+    "r": ("r", "l"),
+    "l": ("r", "l"),
+}
+
+
+def _table_from_rows(entry: dict[float | None, float]) -> _ValueTable:
+    if None in entry:
+        return _ValueTable(constant=entry[None])
+    ordered = sorted(cast(dict[float, float], entry).items())
+    return _ValueTable(
+        constant=None,
+        frequencies_hz=tuple(item[0] for item in ordered),
+        values=tuple(item[1] for item in ordered),
+    )
+
+
 def read_receiver_table_file(
     file: Path, *, path: str
-) -> tuple[_ValueTable | None, dict[int, _ValueTable]]:
+) -> tuple[_AntennaValue | None, dict[int, _AntennaValue]]:
     """Read a receiver CSV table into a default and per-antenna values.
 
-    The header must be exactly ``antenna_number,frequency_hz,value``.  ``*`` in
-    the antenna column is the default for every antenna not listed; ``*`` in
-    the frequency column is a value for every channel.  One antenna (or the
-    default) uses either one ``*`` row or one or more frequency rows, never
-    both, and a frequency appears at most once per antenna.  Lines starting
-    with ``#`` and blank lines are skipped.
+    The header is exactly ``antenna_number,frequency_hz,value`` (one value
+    shared by each antenna's two receptors) or
+    ``antenna_number,receptor,frequency_hz,value``.  ``*`` in the antenna
+    column is the default for every antenna not listed; ``*`` in the frequency
+    column is a value for every channel; ``*`` in the receptor column is a
+    value shared by both receptors, and a feed letter (``x``, ``y``, ``r``,
+    ``l``) is a value for that receptor alone.  One antenna (or the default)
+    uses either ``*`` receptor rows or rows for both receptors of one feed
+    pair, never both forms and never one receptor alone.  One receptor uses
+    either one ``*`` frequency row or one or more frequency rows, never both,
+    and a frequency appears at most once per receptor.  Lines starting with
+    ``#`` and blank lines are skipped.
     """
     try:
         text = file.read_text(encoding="utf-8")
@@ -264,23 +323,35 @@ def read_receiver_table_file(
         if not stripped or stripped.startswith("#"):
             continue
         rows.append((line_number, next(csv.reader([stripped]))))
-    if not rows or [cell.strip() for cell in rows[0][1]] != [
-        "antenna_number",
-        "frequency_hz",
-        "value",
-    ]:
+    header = tuple(cell.strip() for cell in rows[0][1]) if rows else ()
+    if header not in _FILE_HEADERS:
         raise NoiseResolutionError(
             path,
             "noise_table_header",
-            "the first row must be exactly antenna_number,frequency_hz,value",
+            "the first row must be exactly antenna_number,frequency_hz,value or "
+            "antenna_number,receptor,frequency_hz,value",
         )
-    grouped: dict[int | None, dict[float | None, float]] = {}
+    has_receptor = len(header) == 4
+    grouped: dict[int | None, dict[str, dict[float | None, float]]] = {}
     for line_number, cells in rows[1:]:
-        if len(cells) != 3:
+        if len(cells) != len(header):
             raise NoiseResolutionError(
-                path, "noise_table_row", f"line {line_number}: expected 3 columns"
+                path,
+                "noise_table_row",
+                f"line {line_number}: expected {len(header)} columns",
             )
-        antenna_text, frequency_text, value_text = (cell.strip() for cell in cells)
+        stripped_cells = [cell.strip() for cell in cells]
+        if has_receptor:
+            antenna_text, receptor, frequency_text, value_text = stripped_cells
+            if receptor != "*" and receptor not in _FEED_PAIR_OF:
+                raise NoiseResolutionError(
+                    path,
+                    "noise_table_row",
+                    f"line {line_number}: receptor must be x, y, r, l or *",
+                )
+        else:
+            antenna_text, frequency_text, value_text = stripped_cells
+            receptor = "*"
         if antenna_text == "*":
             antenna: int | None = None
         else:
@@ -306,34 +377,61 @@ def read_receiver_table_file(
             )
         )
         value = _parse_positive(value_text, path=path, line=line_number, column="value")
-        entry = grouped.setdefault(antenna, {})
+        by_receptor = grouped.setdefault(antenna, {})
+        named = [key for key in by_receptor if key != "*"]
+        if (receptor == "*" and named) or (receptor != "*" and "*" in by_receptor):
+            raise NoiseResolutionError(
+                path,
+                "noise_table_mixed_receptors",
+                f"line {line_number}: one antenna mixes a * receptor row with "
+                "rows for single receptors",
+            )
+        if receptor != "*" and any(
+            _FEED_PAIR_OF[key] != _FEED_PAIR_OF[receptor] for key in named
+        ):
+            raise NoiseResolutionError(
+                path,
+                "noise_table_mixed_receptors",
+                f"line {line_number}: one antenna names receptors of two feed pairs",
+            )
+        entry = by_receptor.setdefault(receptor, {})
         if frequency in entry:
             raise NoiseResolutionError(
                 path,
                 "noise_table_duplicate",
-                f"line {line_number}: a repeated row for one antenna and frequency",
+                f"line {line_number}: a repeated row for one antenna, receptor "
+                "and frequency",
             )
         if (frequency is None and entry) or (frequency is not None and None in entry):
             raise NoiseResolutionError(
                 path,
                 "noise_table_mixed",
-                f"line {line_number}: one antenna mixes a * frequency row with "
+                f"line {line_number}: one receptor mixes a * frequency row with "
                 "frequency rows",
             )
         entry[frequency] = value
-    tables: dict[int | None, _ValueTable] = {}
-    for antenna, entry in grouped.items():
-        if None in entry:
-            tables[antenna] = _ValueTable(constant=entry[None])
+    values: dict[int | None, _AntennaValue] = {}
+    for antenna, by_receptor in grouped.items():
+        if "*" in by_receptor:
+            values[antenna] = _AntennaValue(
+                tables=(_table_from_rows(by_receptor["*"]),)
+            )
             continue
-        ordered = sorted(cast(dict[float, float], entry).items())
-        tables[antenna] = _ValueTable(
-            constant=None,
-            frequencies_hz=tuple(item[0] for item in ordered),
-            values=tuple(item[1] for item in ordered),
+        pair = _FEED_PAIR_OF[next(iter(by_receptor))]
+        if set(by_receptor) != set(pair):
+            shown = "*" if antenna is None else str(antenna)
+            raise NoiseResolutionError(
+                path,
+                "noise_table_receptor_missing",
+                f"antenna {shown} gives receptor {sorted(by_receptor)} but not "
+                f"both of {list(pair)}; give both receptors or one * row",
+            )
+        values[antenna] = _AntennaValue(
+            tables=tuple(_table_from_rows(by_receptor[feed]) for feed in pair),
+            feeds=pair,
         )
-    default = tables.pop(None, None)
-    return default, cast(dict[int, _ValueTable], tables)
+    default = values.pop(None, None)
+    return default, cast(dict[int, _AntennaValue], values)
 
 
 def _table_on_channels(
@@ -384,34 +482,65 @@ def _table_on_channels(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ResolvedReceiverQuantity:
+    """One receiver quantity on every antenna, channel and receptor.
+
+    ``values`` is ``(antenna, channel, 2)`` float64 in receptor order (the
+    order of each antenna's feed letters).  ``per_receptor`` says which
+    antennas were given a receptor pair rather than one shared value.
+    """
+
+    values: np.ndarray
+    per_receptor: tuple[bool, ...]
+
+
 def resolve_receiver_quantity(
     quantity: ReceiverQuantityConfig,
     *,
     path: str,
     antenna_numbers: Sequence[int],
+    receptor_feeds: Sequence[tuple[str, str]],
     frequencies_hz: np.ndarray,
-) -> np.ndarray:
-    """Return one receiver quantity as an ``(antenna, channel)`` array.
+) -> ResolvedReceiverQuantity:
+    """Return one receiver quantity as an ``(antenna, channel, 2)`` array.
 
-    Rows follow ``antenna_numbers``.  Every antenna needs a value (its own or
-    the default), and a per-antenna entry for an antenna the instrument does
-    not have is refused.
+    Rows follow ``antenna_numbers``; ``receptor_feeds`` gives each antenna's
+    resolved feed letters in receptor order (``("x", "y")`` or
+    ``("r", "l")``).  Every antenna needs a value (its own or the default),
+    and a per-antenna entry for an antenna the instrument does not have is
+    refused.  A receptor pair must name the antenna's own feeds; a shared
+    value fills both receptors.
     """
+    from radiosim.io.noise_config import PerReceptorValueConfig
+
     frequencies = np.asarray(frequencies_hz, dtype=np.float64)
-    if isinstance(quantity, float):
-        return np.full((len(antenna_numbers), frequencies.size), float(quantity))
-    if quantity.file is not None:
+    if len(receptor_feeds) != len(antenna_numbers):
+        raise ValueError("receptor_feeds must give one feed pair per antenna")
+    interpolation: Literal["exact", "linear"] | None = None
+    default: _AntennaValue | None
+    if isinstance(quantity, (int, float)):
+        default = _AntennaValue(tables=(_ValueTable(constant=float(quantity)),))
+        per_antenna: dict[int, _AntennaValue] = {}
+    elif isinstance(quantity, PerReceptorValueConfig):
+        default = _antenna_value_from_config(quantity)
+        per_antenna = {}
+    elif quantity.file is not None:
         default, per_antenna = read_receiver_table_file(
             Path(quantity.file), path=f"{path}.file"
         )
+        interpolation = quantity.interpolation
     else:
         default = (
-            None if quantity.default is None else _value_from_config(quantity.default)
+            None
+            if quantity.default is None
+            else _antenna_value_from_config(quantity.default)
         )
         per_antenna = {
-            int(number): _value_from_config(value)
+            int(number): _antenna_value_from_config(value)
             for number, value in quantity.antennas.items()
         }
+        interpolation = quantity.interpolation
     unknown = sorted(set(per_antenna) - set(antenna_numbers))
     if unknown:
         raise NoiseResolutionError(
@@ -419,42 +548,140 @@ def resolve_receiver_quantity(
             "noise_table_unknown_antenna",
             f"antenna numbers {unknown} are not in the instrument",
         )
-    rows = []
-    for number in antenna_numbers:
-        table = per_antenna.get(number, default)
-        if table is None:
+    rows: list[np.ndarray] = []
+    flags: list[bool] = []
+    for number, feeds in zip(antenna_numbers, receptor_feeds, strict=True):
+        value = per_antenna.get(number, default)
+        if value is None:
             raise NoiseResolutionError(
                 path,
                 "noise_table_antenna_missing",
                 f"antenna {number} has no value and the table has no default",
             )
-        rows.append(
-            _table_on_channels(table, frequencies, quantity.interpolation, path=path)
-        )
-    return np.asarray(rows, dtype=np.float64).reshape(
-        len(antenna_numbers), frequencies.size
+        if value.feeds is not None and value.feeds != tuple(feeds):
+            raise NoiseResolutionError(
+                path,
+                "noise_receptor_feed_mismatch",
+                f"antenna {number} has receptors {list(feeds)} but its value "
+                f"names receptors {list(value.feeds)}",
+            )
+        on_channels = [
+            _table_on_channels(table, frequencies, interpolation, path=path)
+            for table in value.tables
+        ]
+        if len(on_channels) == 1:
+            on_channels = on_channels * 2
+        rows.append(np.stack(on_channels, axis=-1))
+        flags.append(value.feeds is not None)
+    values = np.asarray(rows, dtype=np.float64).reshape(
+        len(antenna_numbers), frequencies.size, 2
     )
+    return ResolvedReceiverQuantity(values=values, per_receptor=tuple(flags))
+
+
+#: The quantity the receiver was given as.
+ReceiverQuantityName = Literal["sefd_per_receptor_jy", "t_rx_k"]
+
+
+def _sefd_from_temperature(t_rx_k: np.ndarray, area_m2: np.ndarray) -> np.ndarray:
+    return 2.0 * BOLTZMANN_J_PER_K * t_rx_k / area_m2 / JANSKY
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedReceiver:
-    """The receiver of every antenna on every channel, frozen for one run."""
+    """The receiver of every antenna on every channel, frozen for one run.
 
-    quantity: Literal["sefd_per_receptor_jy", "t_rx_k"]
+    Every array is ``(antenna, channel, 2)``: the last axis is the antenna's
+    two receptors in feed order (``receptor_feeds``).  ``per_receptor`` says
+    whether any antenna's two receptors were given separate values (a
+    receptor pair, or an effective area derived from the beam).
+
+    With ``effective_area_source == "beam_solid_angle"`` the area comes from
+    the run's own beam and is set by :meth:`with_beam_area` once the beam is
+    loaded; until then ``sefd_per_receptor_jy`` and ``effective_area_m2`` are
+    ``None`` and the receiver cannot drive a noise plan.
+    """
+
+    quantity: ReceiverQuantityName
     antenna_numbers: tuple[int, ...]
-    sefd_per_receptor_jy: np.ndarray
+    receptor_feeds: tuple[tuple[str, str], ...]
+    native_is_output_basis: tuple[bool, ...]
+    per_receptor: bool
+    sefd_per_receptor_jy: np.ndarray | None
     t_rx_k: np.ndarray | None
     effective_area_m2: np.ndarray | None
+    effective_area_source: Literal["configured", "beam_solid_angle"] | None
+    beam_area_quadrature: Mapping[str, object] | None = None
+
+    @property
+    def complete(self) -> bool:
+        """Whether every receptor of every antenna has its SEFD."""
+        return self.sefd_per_receptor_jy is not None
+
+    def with_beam_area(
+        self, area_m2: np.ndarray, quadrature: Mapping[str, object]
+    ) -> ResolvedReceiver:
+        """Return the receiver completed by the beam-derived effective area."""
+        if self.effective_area_source != "beam_solid_angle" or self.t_rx_k is None:
+            raise ValueError("this receiver does not take its area from the beam")
+        area = np.array(area_m2, dtype=np.float64, copy=True)
+        if area.shape != self.t_rx_k.shape:
+            raise ValueError("the beam area must be (antenna, channel, 2)")
+        if not np.all(np.isfinite(area)) or np.any(area <= 0.0):
+            raise NoiseResolutionError(
+                "noise.receiver.effective_area_m2",
+                "noise_beam_area_nonpositive",
+                "the beam gives a nonpositive or nonfinite effective area",
+            )
+        # A beam whose two receptors differ beyond rounding cannot be drawn
+        # independently on an antenna reported in another basis; a scalar
+        # beam's two receptors agree to rounding and pass.
+        _refuse_unequal_receptors_off_basis(
+            self.antenna_numbers,
+            self.native_is_output_basis,
+            area,
+            path="noise.receiver.effective_area_m2",
+            relative_tolerance=BEAM_AREA_RECEPTOR_RTOL,
+        )
+        sefd = _sefd_from_temperature(self.t_rx_k, area)
+        area.setflags(write=False)
+        sefd.setflags(write=False)
+        return dataclasses.replace(
+            self,
+            per_receptor=True,
+            sefd_per_receptor_jy=sefd,
+            effective_area_m2=area,
+            beam_area_quadrature=MappingProxyType(dict(quadrature)),
+        )
 
     def to_snapshot(self) -> dict[str, object]:
+        """Return the JSON-safe receiver record.
+
+        A receiver whose two receptors share every value records 2-D
+        ``(antenna, channel)`` lists, exactly as before separate receptor
+        values existed; one with separate values records 3-D
+        ``(antenna, channel, receptor)`` lists and names the feeds.
+        """
+        if self.sefd_per_receptor_jy is None:
+            raise ValueError("the receiver's beam-derived area is not resolved yet")
+
+        def shown(array: np.ndarray) -> object:
+            return array.tolist() if self.per_receptor else array[:, :, 0].tolist()
+
         snapshot: dict[str, object] = {
             "quantity": self.quantity,
             "antenna_numbers": list(self.antenna_numbers),
-            "sefd_per_receptor_jy": self.sefd_per_receptor_jy.tolist(),
+            "sefd_per_receptor_jy": shown(self.sefd_per_receptor_jy),
         }
+        if self.per_receptor:
+            snapshot["receptor_values"] = "per_receptor"
+            snapshot["receptor_feeds"] = [list(feeds) for feeds in self.receptor_feeds]
         if self.t_rx_k is not None and self.effective_area_m2 is not None:
-            snapshot["t_rx_k"] = self.t_rx_k.tolist()
-            snapshot["effective_area_m2"] = self.effective_area_m2.tolist()
+            snapshot["t_rx_k"] = shown(self.t_rx_k)
+            snapshot["effective_area_m2"] = shown(self.effective_area_m2)
+        if self.effective_area_source == "beam_solid_angle":
+            snapshot["effective_area_source"] = "beam_solid_angle"
+            snapshot["beam_area_quadrature"] = dict(self.beam_area_quadrature or {})
         return snapshot
 
 
@@ -462,10 +689,25 @@ def resolve_receiver(
     receiver: ReceiverConfig,
     *,
     antenna_numbers: Sequence[int],
+    receptor_feeds: Sequence[tuple[str, str]],
+    native_is_output_basis: Sequence[bool],
     frequencies_hz: np.ndarray,
 ) -> ResolvedReceiver:
-    """Resolve the receiver to a per-receptor SEFD in Jy per antenna and channel."""
+    """Resolve the receiver to a per-receptor SEFD in Jy per antenna and channel.
+
+    ``receptor_feeds`` gives each antenna's feed letters and
+    ``native_is_output_basis`` whether the run reports that antenna in its own
+    receptor basis.  Two receptors with different values are refused on an
+    antenna reported in another basis: the reported correlations then mix
+    both receptors, and their noise is no longer independent per product
+    (stage S4).  With ``effective_area_m2: from_beam_solid_angle`` the SEFD is
+    left for :meth:`ResolvedReceiver.with_beam_area`.
+    """
     numbers = tuple(int(number) for number in antenna_numbers)
+    feeds = tuple((str(pair[0]), str(pair[1])) for pair in receptor_feeds)
+    native = tuple(bool(flag) for flag in native_is_output_basis)
+    if len(feeds) != len(numbers) or len(native) != len(numbers):
+        raise ValueError("give one feed pair and one basis flag per antenna")
     out_of_range = [n for n in numbers if not 0 <= n <= MAX_ANTENNA_NUMBER]
     if out_of_range:
         raise NoiseUnsupportedError(
@@ -475,35 +717,354 @@ def resolve_receiver(
             "generator keys each draw by antenna number in 30 bits",
         )
 
-    def resolve(name: str) -> np.ndarray:
-        quantity = getattr(receiver, name)
+    def resolve(name: str) -> ResolvedReceiverQuantity:
         return resolve_receiver_quantity(
-            quantity,
+            getattr(receiver, name),
             path=f"noise.receiver.{name}",
             antenna_numbers=numbers,
+            receptor_feeds=feeds,
             frequencies_hz=frequencies_hz,
         )
 
+    area_source: Literal["configured", "beam_solid_angle"] | None = None
     if receiver.sefd_per_receptor_jy is not None:
-        sefd = resolve("sefd_per_receptor_jy")
+        sefd_quantity = resolve("sefd_per_receptor_jy")
+        sefd: np.ndarray | None = sefd_quantity.values
+        flags = sefd_quantity.per_receptor
         t_rx = None
         area = None
-        quantity: Literal["sefd_per_receptor_jy", "t_rx_k"] = "sefd_per_receptor_jy"
+        quantity: ReceiverQuantityName = "sefd_per_receptor_jy"
     else:
-        t_rx = resolve("t_rx_k")
-        area = resolve("effective_area_m2")
-        sefd = 2.0 * BOLTZMANN_J_PER_K * t_rx / area / JANSKY
+        t_rx_quantity = resolve("t_rx_k")
+        t_rx = t_rx_quantity.values
+        flags = t_rx_quantity.per_receptor
         quantity = "t_rx_k"
+        if receiver.effective_area_m2 == "from_beam_solid_angle":
+            area = None
+            sefd = None
+            area_source = "beam_solid_angle"
+        else:
+            area_quantity = resolve("effective_area_m2")
+            area = area_quantity.values
+            flags = tuple(
+                a or b for a, b in zip(flags, area_quantity.per_receptor, strict=True)
+            )
+            sefd = _sefd_from_temperature(t_rx, area)
+            area_source = "configured"
     for array in (sefd, t_rx, area):
         if array is not None:
             array.setflags(write=False)
+    _refuse_unequal_receptors_off_basis(
+        numbers, native, (sefd if sefd is not None else t_rx), path="noise.receiver"
+    )
     return ResolvedReceiver(
         quantity=quantity,
         antenna_numbers=numbers,
+        receptor_feeds=feeds,
+        native_is_output_basis=native,
+        per_receptor=any(flags),
         sefd_per_receptor_jy=sefd,
         t_rx_k=t_rx,
         effective_area_m2=area,
+        effective_area_source=area_source,
     )
+
+
+def _refuse_unequal_receptors_off_basis(
+    numbers: Sequence[int],
+    native_is_output_basis: Sequence[bool],
+    values: np.ndarray | None,
+    *,
+    path: str,
+    relative_tolerance: float = 0.0,
+) -> None:
+    """Refuse two different receptor values on an antenna reported in another basis.
+
+    Configured values must be equal exactly; a beam-derived area within
+    ``relative_tolerance`` counts as equal.
+    """
+    if values is None:
+        return
+    for row, (number, native) in enumerate(
+        zip(numbers, native_is_output_basis, strict=True)
+    ):
+        if native:
+            continue
+        if not np.allclose(
+            values[row, :, 0], values[row, :, 1], rtol=relative_tolerance, atol=0.0
+        ):
+            raise NoiseUnsupportedError(
+                path,
+                "noise_receptor_values_basis_transform",
+                f"antenna {number} is reported in a basis other than its own "
+                "receptors, so each reported correlation mixes both receptors; "
+                "different values for its two receptors would correlate the "
+                "noise between products, which the independent model does not "
+                "draw.  Give both receptors one value, or report the antenna in "
+                "its own basis",
+            )
+
+
+# ------------------------------------------------- effective area from the beam
+
+#: The method literal of the beam-derived effective area, recorded with it.
+BEAM_AREA_METHOD: Final = "radiosim.noise.beam-solid-angle.v1"
+#: The relative accuracy the beam solid-angle quadrature must reach, judged by
+#: doubling the azimuth and zenith-angle resolutions separately.
+BEAM_AREA_RTOL: Final = 1e-10
+#: Two beam-derived receptor areas of one antenna this close count as equal
+#: when the antenna is reported in another basis: rounding, nothing wider.
+BEAM_AREA_RECEPTOR_RTOL: Final = 1e-12
+#: Gauss-Legendre nodes per zenith-angle panel.
+_BEAM_AREA_GL_ORDER: Final = 8
+#: Directions evaluated per beam call; bounds the working memory.
+_BEAM_AREA_CHUNK: Final = 1 << 18
+#: Refinement rounds before the quadrature gives up.
+_BEAM_AREA_MAX_ROUNDS: Final = 6
+_SPEED_OF_LIGHT_M_PER_S: Final = 299_792_458.0
+
+
+def _hemisphere_rule(
+    panels: int, azimuth_factor: int, feature_scale_rad: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return ``(altitude, azimuth, weight)`` of one hemisphere quadrature.
+
+    Zenith angle ``theta`` in ``[0, pi/2]`` is split into ``panels`` equal
+    panels with Gauss-Legendre nodes; each ring at ``theta`` has ``M`` equally
+    spaced azimuths (the periodic trapezoid rule), ``M`` the power of two that
+    gives at least four points per ``feature_scale_rad`` of arc
+    ``2 pi sin(theta)`` (at least 8), times ``azimuth_factor``.  The weights
+    include ``sin(theta)``, so ``sum(weight * f)`` approximates the integral
+    of ``f`` over the solid angle of the visible hemisphere.
+    """
+    nodes, weights = np.polynomial.legendre.leggauss(_BEAM_AREA_GL_ORDER)
+    width = (math.pi / 2.0) / panels
+    starts = width * np.arange(panels, dtype=np.float64)
+    theta = (starts[:, None] + 0.5 * width * (nodes[None, :] + 1.0)).ravel()
+    theta_weight = np.tile(0.5 * width * weights, panels) * np.sin(theta)
+    altitudes: list[np.ndarray] = []
+    azimuths: list[np.ndarray] = []
+    out_weights: list[np.ndarray] = []
+    for ring_theta, ring_weight in zip(theta, theta_weight, strict=True):
+        needed = max(
+            8, math.ceil(4.0 * 2.0 * math.pi * math.sin(ring_theta) / feature_scale_rad)
+        )
+        count = (1 << (needed - 1).bit_length()) * azimuth_factor
+        azimuths.append(2.0 * math.pi * np.arange(count, dtype=np.float64) / count)
+        altitudes.append(np.full(count, math.pi / 2.0 - ring_theta))
+        out_weights.append(np.full(count, ring_weight * 2.0 * math.pi / count))
+    return (
+        np.concatenate(altitudes),
+        np.concatenate(azimuths),
+        np.concatenate(out_weights),
+    )
+
+
+def _receptor_solid_angles(
+    response: Callable[[np.ndarray, np.ndarray], np.ndarray],
+    panels: int,
+    azimuth_factor: int,
+    feature_scale_rad: float,
+) -> np.ndarray:
+    """Return ``integral P_a dOmega`` for both receptors under one rule."""
+    altitude, azimuth, weight = _hemisphere_rule(
+        panels, azimuth_factor, feature_scale_rad
+    )
+    total = np.zeros(2, dtype=np.float64)
+    for start in range(0, altitude.size, _BEAM_AREA_CHUNK):
+        stop = min(altitude.size, start + _BEAM_AREA_CHUNK)
+        power = response(altitude[start:stop], azimuth[start:stop])
+        total += weight[start:stop] @ power
+    return total
+
+
+def beam_receptor_solid_angle(
+    response: Callable[[np.ndarray, np.ndarray], np.ndarray],
+    *,
+    feature_scale_rad: float,
+    relative_tolerance: float = BEAM_AREA_RTOL,
+) -> tuple[np.ndarray, float]:
+    """Return ``Omega_a = integral P_a dOmega`` over the visible hemisphere.
+
+    ``response(altitude, azimuth)`` returns the ``(n, 2)`` receptor power
+    pattern.  The rule is :func:`_hemisphere_rule`; starting from panels of
+    half the feature scale it doubles the azimuth count and, separately, the
+    panel count, and accepts when each doubling changes both receptors'
+    integrals by at most ``relative_tolerance``.  It returns the integrals of
+    the accepted (coarser) rule and the sum of the two observed relative
+    changes, which bounds its error when the doubled rules are much closer to
+    the integral, as they are for a converging rule.  It refuses after
+    ``_BEAM_AREA_MAX_ROUNDS`` rounds.
+    """
+    if not math.isfinite(feature_scale_rad) or feature_scale_rad <= 0.0:
+        raise ValueError("feature_scale_rad must be finite and positive")
+    panels = max(4, math.ceil((math.pi / 2.0) / (0.5 * feature_scale_rad)))
+    factor = 1
+    current = _receptor_solid_angles(response, panels, factor, feature_scale_rad)
+    for _ in range(_BEAM_AREA_MAX_ROUNDS):
+        finer_azimuth = _receptor_solid_angles(
+            response, panels, 2 * factor, feature_scale_rad
+        )
+        finer_theta = _receptor_solid_angles(
+            response, 2 * panels, factor, feature_scale_rad
+        )
+        if np.any(current <= 0.0):
+            raise NoiseResolutionError(
+                "noise.receiver.effective_area_m2",
+                "noise_beam_area_nonpositive",
+                "a receptor's beam power integrates to zero over the visible sky",
+            )
+        azimuth_change = float(np.max(np.abs(finer_azimuth - current) / current))
+        theta_change = float(np.max(np.abs(finer_theta - current) / current))
+        if azimuth_change <= relative_tolerance and theta_change <= relative_tolerance:
+            return current, azimuth_change + theta_change
+        if azimuth_change > relative_tolerance:
+            factor *= 2
+        if theta_change > relative_tolerance:
+            panels *= 2
+        current = _receptor_solid_angles(response, panels, factor, feature_scale_rad)
+    raise NoiseResolutionError(
+        "noise.receiver.effective_area_m2",
+        "noise_beam_area_unconverged",
+        f"the beam solid angle did not converge to a relative {relative_tolerance} "
+        f"in {_BEAM_AREA_MAX_ROUNDS} refinement rounds",
+    )
+
+
+def beam_effective_area_m2(
+    beam_system: BeamSystem,
+    *,
+    antennas: Sequence[AntennaId],
+    receptor_matrices: Sequence[np.ndarray],
+    frequencies_hz: np.ndarray,
+    time_mjd: float,
+    relative_tolerance: float = BEAM_AREA_RTOL,
+) -> tuple[np.ndarray, dict[str, object]]:
+    """Return ``A_a = lambda^2 / Omega_a`` per antenna, channel and receptor.
+
+    The beam is the run's own: ``beam_system.evaluate_jones`` for each
+    antenna, composed with the antenna's receptor matrix ``C`` exactly as the
+    canonical chain composes them, so receptor ``a`` receives
+    ``P_a(s) = sum_j |(C E)_aj(s)|^2`` from unit unpolarized brightness (both
+    incident polarizations summed).  ``Omega_a`` integrates ``P_a`` over the
+    visible hemisphere, the sky the run's autocorrelations integrate, so a
+    uniform sky of temperature ``T`` gives the parallel-hand auto
+    ``k T / A_a`` (sum convention) and ``P = V + SEFD_rx/2`` stays consistent
+    with ``SEFD = 2 k T_rx / A_a``.
+
+    Aperture blockage, support legs, illumination tapers, squint, pointing
+    offsets and full-efield responses all enter through the pattern.  The Ruze
+    factor does not: RadioSim applies it as a uniform scale ``eta_s`` on the
+    power pattern and keeps none of the scattered power, so the run's flux
+    scale is that of the smooth surface, and dividing it out gives the
+    smooth-surface area that scale implies.  The signal keeps its ``eta_s``,
+    so the signal-to-noise ratio carries the Ruze loss once.
+
+    ``Omega_a`` does not depend on the peak value of ``P_a``: a pattern that
+    peaks at 1 gives the textbook peak effective area ``lambda^2 / Omega_A``,
+    and one normalized otherwise gives the area that matches its own scale.
+    The beam is fixed to the ground for every phase centre RadioSim has, so
+    one time (``time_mjd``) serves the whole run.
+    """
+    from radiosim.core.beam.runtime import ruze_power_efficiency
+
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    if len(receptor_matrices) != len(antennas):
+        raise ValueError("give one receptor matrix per antenna")
+    state = beam_system.state
+    handler_of = dict(state.assignment_handler_ids)
+    scales_of = {
+        handler.handler_id: handler.voltage_feature_scale_by_frequency
+        for handler in state.handlers
+    }
+    surface_of = {
+        assignment.antenna_id: assignment.surface_error
+        for assignment in state.resolved.assignments
+    }
+    areas = np.empty((len(antennas), frequencies.size, 2), dtype=np.float64)
+    worst = 0.0
+    cache: dict[tuple[str, bytes, int], np.ndarray] = {}
+    for row, (antenna, matrix) in enumerate(
+        zip(antennas, receptor_matrices, strict=True)
+    ):
+        receptor = np.asarray(matrix, dtype=np.complex128)
+        scale_table = scales_of[handler_of[antenna]]
+        surface = surface_of.get(antenna)
+        key_base = (beam_system.response_key(antenna), receptor.tobytes())
+        for channel, frequency in enumerate(frequencies):
+            key = (*key_base, channel)
+            if key in cache:
+                areas[row, channel] = cache[key]
+                continue
+            scale = next(
+                (
+                    value
+                    for nominal, value in scale_table
+                    if abs(nominal - frequency) <= EXACT_FREQUENCY_RTOL * frequency
+                ),
+                None,
+            )
+            if scale is None:
+                raise NoiseResolutionError(
+                    "noise.receiver.effective_area_m2",
+                    "noise_beam_area_frequency",
+                    f"the beam has no feature scale at channel {frequency!r} Hz",
+                )
+            wavelength = _SPEED_OF_LIGHT_M_PER_S / float(frequency)
+            ruze = (
+                1.0
+                if surface is None
+                else ruze_power_efficiency(
+                    rms_surface_error_m=surface.rms_surface_error_m,
+                    wavelength_m=wavelength,
+                )
+            )
+            if ruze <= 0.0:
+                raise NoiseResolutionError(
+                    "noise.receiver.effective_area_m2",
+                    "noise_beam_area_nonpositive",
+                    f"antenna {antenna.number}'s Ruze efficiency underflows to "
+                    f"zero at {frequency!r} Hz",
+                )
+
+            def response(
+                altitude: np.ndarray,
+                azimuth: np.ndarray,
+                antenna: AntennaId = antenna,
+                frequency: float = float(frequency),
+                receptor: np.ndarray = receptor,
+                ruze: float = ruze,
+            ) -> np.ndarray:
+                jones = np.asarray(
+                    beam_system.evaluate_jones(
+                        antenna,
+                        altitude_rad=altitude,
+                        azimuth_rad=azimuth,
+                        frequency_hz=frequency,
+                        time_mjd=float(time_mjd),
+                    ),
+                    dtype=np.complex128,
+                )
+                composed = receptor[None, :, :] @ jones
+                return np.sum(np.abs(composed) ** 2, axis=2) / ruze
+
+            solid_angle, change = beam_receptor_solid_angle(
+                response,
+                feature_scale_rad=float(scale),
+                relative_tolerance=relative_tolerance,
+            )
+            worst = max(worst, change)
+            value = wavelength * wavelength / solid_angle
+            cache[key] = value
+            areas[row, channel] = value
+    record: dict[str, object] = {
+        "method": BEAM_AREA_METHOD,
+        "domain": "visible_hemisphere",
+        "ruze": "divided_out",
+        "relative_tolerance": relative_tolerance,
+        "max_estimated_relative_error": worst,
+    }
+    return areas, record
 
 
 # ------------------------------------------------------------------- the stage
@@ -545,6 +1106,10 @@ class ThermalNoisePlan:
     antenna the published selection uses but whose autocorrelation it does not
     publish.  It is empty when the sky is excluded or the selection already
     publishes every needed autocorrelation.
+
+    Construction refuses a generator this module does not implement, a
+    receiver whose beam-derived area is still pending, and a missing internal
+    autocorrelation, so no plan that could draw the wrong noise exists.
     """
 
     config: NoiseConfig
@@ -553,6 +1118,32 @@ class ThermalNoisePlan:
     integration_time_seconds: np.ndarray
     channel_widths_hz: np.ndarray
     internal_autocorrelations: Mapping[int, np.ndarray]
+
+    def __post_init__(self) -> None:
+        if self.config.generator != NOISE_GENERATOR:
+            raise NoiseUnsupportedError(
+                "noise.generator",
+                "noise_generator_unknown",
+                f"generator {self.config.generator!r} is not implemented; the one "
+                f"implemented generator is {NOISE_GENERATOR!r}",
+            )
+        if not self.receiver.complete:
+            raise ValueError(
+                "the receiver's effective area from the beam is not resolved yet"
+            )
+        if self.config.sky_temperature == "run_autocorrelations":
+            missing = set(needed_power_antennas(self.pairs)) - set(
+                autocorrelation_antennas(self.pairs)
+            )
+            if missing - set(self.internal_autocorrelations):
+                raise ValueError(
+                    "internal autocorrelations are missing for antennas "
+                    f"{sorted(missing - set(self.internal_autocorrelations))}"
+                )
+
+    @property
+    def _sefd(self) -> np.ndarray:
+        return cast(np.ndarray, self.receiver.sefd_per_receptor_jy)
 
     def record(self) -> dict[str, object]:
         """Return the JSON-safe noise record, without the noiseless digest."""
@@ -577,9 +1168,10 @@ class ThermalNoisePlan:
         published = {pair: index for index, pair in enumerate(self.pairs)}
         powers: dict[int, np.ndarray] = {}
         for number in needed_power_antennas(self.pairs):
-            receiver = 0.5 * self.receiver.sefd_per_receptor_jy[row_of[number]]
+            # (F, 2): each receptor's own receiver power, SEFD_a / 2.
+            receiver = 0.5 * self._sefd[row_of[number]]
             power = np.broadcast_to(
-                receiver[None, :, None],
+                receiver[None, :, :],
                 (host_cube.shape[0], host_cube.shape[2], 2),
             ).astype(np.float64)
             if self.config.sky_temperature == "run_autocorrelations":
@@ -664,9 +1256,10 @@ class ThermalNoisePlan:
                         draws[:, :, hand] = math.sqrt(2.0) * draws[:, :, hand].real
                     draws[:, :, 2] = np.conj(draws[:, :, 1])
             if p == q:
-                bias = 0.5 * self.receiver.sefd_per_receptor_jy[row_of[p]]
-                draws[:, :, 0] += bias[None, :]
-                draws[:, :, 3] += bias[None, :]
+                # Each parallel hand carries its own receptor's bias.
+                bias = 0.5 * self._sefd[row_of[p]]
+                draws[:, :, 0] += bias[None, :, 0]
+                draws[:, :, 3] += bias[None, :, 1]
             noise[:, baseline] = draws
             sigma[:, baseline] = cell_sigma
         noise.setflags(write=False)
@@ -682,35 +1275,19 @@ class ThermalNoisePlan:
 def build_noise_plan(
     config: NoiseConfig,
     *,
-    antenna_numbers: Sequence[int],
+    receiver: ResolvedReceiver,
     pairs: Sequence[tuple[int, int]],
-    frequencies_hz: np.ndarray,
     channel_widths_hz: np.ndarray,
     integration_time_seconds: np.ndarray,
     internal_autocorrelations: Mapping[int, np.ndarray] | None = None,
 ) -> ThermalNoisePlan:
-    """Resolve the receiver and freeze one plan for this run."""
-    if config.generator != NOISE_GENERATOR:
-        raise NoiseUnsupportedError(
-            "noise.generator",
-            "noise_generator_unknown",
-            f"generator {config.generator!r} is not implemented",
-        )
-    receiver = resolve_receiver(
-        config.receiver,
-        antenna_numbers=antenna_numbers,
-        frequencies_hz=np.asarray(frequencies_hz, dtype=np.float64),
-    )
-    internal = dict(internal_autocorrelations or {})
-    if config.sky_temperature == "run_autocorrelations":
-        missing = set(needed_power_antennas(pairs)) - set(
-            autocorrelation_antennas(pairs)
-        )
-        if missing - set(internal):
-            raise ValueError(
-                "internal autocorrelations are missing for antennas "
-                f"{sorted(missing - set(internal))}"
-            )
+    """Freeze one plan for this run: the one way ``Simulator.run`` builds it.
+
+    ``receiver`` is the receiver :func:`resolve_receiver` resolved in setup,
+    completed by :meth:`ResolvedReceiver.with_beam_area` when its area comes
+    from the beam.  The plan's own construction checks the generator, the
+    receiver and the internal autocorrelations.
+    """
     return ThermalNoisePlan(
         config=config,
         receiver=receiver,
@@ -719,11 +1296,13 @@ def build_noise_plan(
             integration_time_seconds, dtype=np.float64, copy=True
         ),
         channel_widths_hz=np.array(channel_widths_hz, dtype=np.float64, copy=True),
-        internal_autocorrelations=internal,
+        internal_autocorrelations=dict(internal_autocorrelations or {}),
     )
 
 
 __all__ = [
+    "BEAM_AREA_METHOD",
+    "BEAM_AREA_RTOL",
     "BOLTZMANN_J_PER_K",
     "NOISE_CONVENTION",
     "NOISE_GENERATOR",
@@ -732,8 +1311,11 @@ __all__ = [
     "NoiseResolutionError",
     "NoiseUnsupportedError",
     "ResolvedReceiver",
+    "ResolvedReceiverQuantity",
     "ThermalNoisePlan",
     "autocorrelation_antennas",
+    "beam_effective_area_m2",
+    "beam_receptor_solid_angle",
     "build_noise_plan",
     "complex_unit_normals",
     "needed_power_antennas",

@@ -21,6 +21,7 @@ from radiosim.core.noise import (
     BOLTZMANN_J_PER_K,
     NOISE_GENERATOR,
     NoiseResolutionError,
+    ResolvedReceiver,
     ThermalNoisePlan,
     build_noise_plan,
     complex_unit_normals,
@@ -64,12 +65,29 @@ def _plan(
     frequencies = 1.0e8 + 1.0e6 * np.arange(channels)
     return build_noise_plan(
         config,
-        antenna_numbers=antennas,
+        receiver=_resolve(config.receiver, antennas, frequencies),
         pairs=pairs,
-        frequencies_hz=frequencies,
         channel_widths_hz=np.full(channels, 1.0e5) if widths is None else widths,
         integration_time_seconds=np.full(times, 10.0) if tau is None else tau,
         internal_autocorrelations=internal,
+    )
+
+
+def _resolve(
+    receiver: ReceiverConfig,
+    antennas: tuple[int, ...],
+    frequencies: Any,
+    *,
+    feeds: tuple[str, str] = ("x", "y"),
+    native: bool = True,
+) -> ResolvedReceiver:
+    """Resolve a receiver for linear antennas reported in their own basis."""
+    return resolve_receiver(
+        receiver,
+        antenna_numbers=antennas,
+        receptor_feeds=[feeds] * len(antennas),
+        native_is_output_basis=[native] * len(antennas),
+        frequencies_hz=np.asarray(frequencies, dtype=np.float64),
     )
 
 
@@ -421,18 +439,20 @@ def _receiver(**fields: Any) -> ReceiverConfig:
 
 
 def test_receiver_temperature_and_area_give_the_sefd() -> None:
-    receiver = resolve_receiver(
+    receiver = _resolve(
         _receiver(t_rx_k=50.0, effective_area_m2=150.0),
-        antenna_numbers=(0, 1),
-        frequencies_hz=np.array([1e8]),
+        (0, 1),
+        np.array([1e8]),
     )
     expected = 2 * BOLTZMANN_J_PER_K * 50.0 / 150.0 / 1e-26
+    assert receiver.sefd_per_receptor_jy is not None
+    assert receiver.sefd_per_receptor_jy.shape == (2, 1, 2)
     np.testing.assert_allclose(receiver.sefd_per_receptor_jy, expected, rtol=1e-15)
     assert receiver.to_snapshot()["quantity"] == "t_rx_k"
 
 
 def test_inline_tables_resolve_per_antenna_and_per_frequency() -> None:
-    receiver = resolve_receiver(
+    receiver = _resolve(
         _receiver(
             sefd_per_receptor_jy={
                 "default": 400.0,
@@ -442,12 +462,16 @@ def test_inline_tables_resolve_per_antenna_and_per_frequency() -> None:
                 "interpolation": "linear",
             }
         ),
-        antenna_numbers=(1, 3),
-        frequencies_hz=np.array([1e8, 1.5e8, 2e8]),
+        (1, 3),
+        np.array([1e8, 1.5e8, 2e8]),
     )
-    np.testing.assert_array_equal(
-        receiver.sefd_per_receptor_jy, [[400.0] * 3, [500.0, 600.0, 700.0]]
-    )
+    assert receiver.sefd_per_receptor_jy is not None
+    for receptor in (0, 1):
+        np.testing.assert_array_equal(
+            receiver.sefd_per_receptor_jy[..., receptor],
+            [[400.0] * 3, [500.0, 600.0, 700.0]],
+        )
+    assert not receiver.per_receptor
 
 
 def test_a_file_table_resolves_like_the_inline_form(tmp_path: Path) -> None:
@@ -459,14 +483,17 @@ def test_a_file_table_resolves_like_the_inline_form(tmp_path: Path) -> None:
         "3,1e8,500\n"
         "3,2e8,700\n"
     )
-    receiver = resolve_receiver(
+    receiver = _resolve(
         _receiver(sefd_per_receptor_jy={"file": str(table), "interpolation": "exact"}),
-        antenna_numbers=(1, 3),
-        frequencies_hz=np.array([1e8, 2e8]),
+        (1, 3),
+        np.array([1e8, 2e8]),
     )
-    np.testing.assert_array_equal(
-        receiver.sefd_per_receptor_jy, [[400.0, 400.0], [500.0, 700.0]]
-    )
+    assert receiver.sefd_per_receptor_jy is not None
+    for receptor in (0, 1):
+        np.testing.assert_array_equal(
+            receiver.sefd_per_receptor_jy[..., receptor],
+            [[400.0, 400.0], [500.0, 700.0]],
+        )
 
 
 @pytest.mark.parametrize(
@@ -488,12 +515,12 @@ def test_a_malformed_file_table_is_refused(
     table = tmp_path / "bad.csv"
     table.write_text(text)
     with pytest.raises(NoiseResolutionError) as error:
-        resolve_receiver(
+        _resolve(
             _receiver(
                 sefd_per_receptor_jy={"file": str(table), "interpolation": "exact"}
             ),
-            antenna_numbers=(3,),
-            frequencies_hz=np.array([1e8]),
+            (3,),
+            np.array([1e8]),
         )
     assert error.value.code == code
 
@@ -524,10 +551,10 @@ def test_a_table_that_does_not_cover_the_run_is_refused(
     table: dict[str, Any], frequencies: list[float], code: str
 ) -> None:
     with pytest.raises(NoiseResolutionError) as error:
-        resolve_receiver(
+        _resolve(
             _receiver(sefd_per_receptor_jy=table),
-            antenna_numbers=(0, 1),
-            frequencies_hz=np.array(frequencies),
+            (0, 1),
+            np.array(frequencies),
         )
     assert error.value.code == code
 
@@ -811,3 +838,270 @@ def test_the_model_refuses_two_keys_for_one_antenna() -> None:
     assert table.antennas == {3: 450.0}
     # A JSON dump keys the table by text; it validates back to the same table.
     assert ReceiverTableConfig.model_validate(table.model_dump(mode="json")) == table
+
+
+# ------------------------------------------------- separate receptor values
+
+#: Two antennas whose four receptors all differ, in Jy.
+RECEPTOR_SEFD = {0: (300.0, 500.0), 1: (400.0, 700.0)}
+
+
+def _per_receptor_config(**overrides: Any) -> NoiseConfig:
+    return _noise_config(
+        receiver={
+            "sefd_per_receptor_jy": {
+                "antennas": {
+                    number: {"x": x, "y": y} for number, (x, y) in RECEPTOR_SEFD.items()
+                }
+            }
+        },
+        **overrides,
+    )
+
+
+def test_each_product_uses_its_own_two_receptors() -> None:
+    """``E|n_ab|^2 = S_pa S_qb / (4 N)`` with four different receptor SEFDs.
+
+    The oracle is the radiometer equation evaluated by hand.  Each product
+    has ``M = 2000 * 50 = 1e5`` cells; ``|n|^2`` is exponential (relative
+    standard deviation 1), so the sample mean is held to ``5 / sqrt(M)``.
+    A parallel-hand auto is real with variance ``P^2 / N``
+    (``(n - bias)^2`` has relative standard deviation ``sqrt(2)``) and carries
+    its own receptor's bias ``S/2``.
+    """
+    times, channels = 2000, 50
+    plan = _plan(
+        _per_receptor_config(),
+        pairs=[(0, 1), (0, 0), (1, 1)],
+        antennas=(0, 1),
+        times=times,
+        channels=channels,
+    )
+    realisation = plan.realise(_cube(times, 3, channels))
+    n = 1.0e5 * 10.0
+    m = times * channels
+    tolerance = 5.0 / math.sqrt(m)
+    products = ((0, 0), (0, 1), (1, 0), (1, 1))
+    for index, (a, b) in enumerate(products):
+        expected = RECEPTOR_SEFD[0][a] * RECEPTOR_SEFD[1][b] / (4.0 * n)
+        cells = realisation.noise[:, 0, :, index].ravel()
+        assert abs(np.mean(np.abs(cells) ** 2) / expected - 1.0) < tolerance
+        np.testing.assert_allclose(
+            realisation.sigma[:, 0, :, index], math.sqrt(expected), rtol=1e-15
+        )
+    # The four products of the cross baseline really differ: 300*400 against
+    # 500*700 is a factor 2.9 in variance.
+    assert len({float(realisation.sigma[0, 0, 0, k]) for k in range(4)}) == 4
+    for baseline, antenna in ((1, 0), (2, 1)):
+        x, y = RECEPTOR_SEFD[antenna]
+        powers = (x / 2.0, y / 2.0)
+        for index, hand in ((0, 0), (3, 1)):
+            cells = realisation.noise[:, baseline, :, index].ravel()
+            assert np.all(cells.imag == 0.0)
+            centred = cells.real - powers[hand]
+            assert abs(np.mean(centred**2) / (powers[hand] ** 2 / n) - 1.0) < (
+                math.sqrt(2.0) * tolerance
+            )
+            assert abs(np.mean(centred)) < 5.0 * powers[hand] / math.sqrt(n * m)
+        cross_hand = realisation.noise[:, baseline, :, 1].ravel()
+        expected = powers[0] * powers[1] / n
+        assert abs(np.mean(np.abs(cross_hand) ** 2) / expected - 1.0) < tolerance
+        assert np.array_equal(
+            realisation.noise[:, baseline, :, 2],
+            np.conj(realisation.noise[:, baseline, :, 1]),
+        )
+
+
+def test_the_sky_power_adds_to_each_receptor_separately() -> None:
+    plan = _plan(
+        _per_receptor_config(sky_temperature="run_autocorrelations"),
+        pairs=[(0, 0), (0, 1), (1, 1)],
+        antennas=(0, 1),
+    )
+    cube = _cube(4, 3, 3)
+    sky = {0: (20.0, 30.0), 1: (40.0, 50.0)}
+    for baseline, antenna in ((0, 0), (2, 1)):
+        cube[:, baseline, :, 0, 0] = sky[antenna][0]
+        cube[:, baseline, :, 1, 1] = sky[antenna][1]
+    realisation = plan.realise(cube)
+    n = 1.0e5 * 10.0
+    power = {
+        antenna: tuple(
+            sky[antenna][k] + RECEPTOR_SEFD[antenna][k] / 2.0 for k in (0, 1)
+        )
+        for antenna in (0, 1)
+    }
+    for index, (a, b) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+        np.testing.assert_allclose(
+            realisation.sigma[:, 1, :, index],
+            math.sqrt(power[0][a] * power[1][b] / n),
+            rtol=1e-15,
+        )
+
+
+def test_shared_values_keep_the_two_dimensional_record() -> None:
+    record = _plan(_noise_config(), pairs=[(0, 1)]).record()["receiver"]
+    assert np.asarray(record["sefd_per_receptor_jy"]).shape == (3, 3)
+    assert "receptor_values" not in record
+    separate = _plan(_per_receptor_config(), pairs=[(0, 1)], antennas=(0, 1)).record()[
+        "receiver"
+    ]
+    assert np.asarray(separate["sefd_per_receptor_jy"]).shape == (2, 3, 2)
+    assert separate["receptor_values"] == "per_receptor"
+    assert separate["receptor_feeds"] == [["x", "y"], ["x", "y"]]
+
+
+def test_a_receptor_pair_and_a_shared_value_mix_per_antenna() -> None:
+    receiver = _resolve(
+        _receiver(
+            t_rx_k={"default": 50.0, "antennas": {1: {"r": 40.0, "l": 60.0}}},
+            effective_area_m2={"r": 100.0, "l": 200.0},
+        ),
+        (0, 1),
+        [1e8],
+        feeds=("r", "l"),
+    )
+    assert receiver.sefd_per_receptor_jy is not None
+    k = 2.0 * BOLTZMANN_J_PER_K / 1e-26
+    np.testing.assert_allclose(
+        receiver.sefd_per_receptor_jy[:, 0, :],
+        [[k * 50.0 / 100.0, k * 50.0 / 200.0], [k * 40.0 / 100.0, k * 60.0 / 200.0]],
+        rtol=1e-15,
+    )
+    assert receiver.per_receptor
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ({"x": 400.0}, "a receptor pair gives exactly x and y"),
+        ({"x": 400.0, "l": 300.0}, "a receptor pair gives exactly x and y"),
+        (
+            {"x": 400.0, "y": 300.0, "r": 200.0, "l": 100.0},
+            "a receptor pair gives exactly x and y",
+        ),
+        (
+            {"x": {"frequencies_hz": [1.0e8], "values": [4.0]}, "y": 3.0},
+            "a receptor pair with a frequency table needs interpolation",
+        ),
+    ],
+)
+def test_a_half_or_mixed_receptor_pair_is_refused(
+    value: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _receiver(sefd_per_receptor_jy=value)
+
+
+def test_a_pair_must_name_the_antennas_own_feeds() -> None:
+    with pytest.raises(NoiseResolutionError) as error:
+        _resolve(
+            _receiver(sefd_per_receptor_jy={"x": 400.0, "y": 300.0}),
+            (0,),
+            [1e8],
+            feeds=("r", "l"),
+        )
+    assert error.value.code == "noise_receptor_feed_mismatch"
+
+
+def test_unequal_receptors_are_refused_on_an_antenna_reported_in_another_basis() -> (
+    None
+):
+    with pytest.raises(NoiseResolutionError) as error:
+        _resolve(
+            _receiver(sefd_per_receptor_jy={"x": 400.0, "y": 300.0}),
+            (0,),
+            [1e8],
+            native=False,
+        )
+    assert error.value.code == "noise_receptor_values_basis_transform"
+    # Equal values through the pair form are the same physics as a shared
+    # value and pass.
+    _resolve(
+        _receiver(sefd_per_receptor_jy={"x": 400.0, "y": 400.0}),
+        (0,),
+        [1e8],
+        native=False,
+    )
+
+
+def test_a_file_table_with_a_receptor_column_resolves(tmp_path: Path) -> None:
+    table = tmp_path / "sefd.csv"
+    table.write_text(
+        "antenna_number,receptor,frequency_hz,value\n"
+        "*,*,*,400\n"
+        "3,x,1e8,500\n"
+        "3,x,2e8,700\n"
+        "3,y,*,450\n"
+    )
+    receiver = _resolve(
+        _receiver(sefd_per_receptor_jy={"file": str(table), "interpolation": "exact"}),
+        (1, 3),
+        [1e8, 2e8],
+    )
+    assert receiver.sefd_per_receptor_jy is not None
+    np.testing.assert_array_equal(
+        receiver.sefd_per_receptor_jy,
+        [[[400.0, 400.0], [400.0, 400.0]], [[500.0, 450.0], [700.0, 450.0]]],
+    )
+    assert receiver.per_receptor
+
+
+@pytest.mark.parametrize(
+    ("rows", "code"),
+    [
+        ("3,*,*,1\n3,x,*,2\n", "noise_table_mixed_receptors"),
+        ("3,x,*,1\n3,r,*,2\n", "noise_table_mixed_receptors"),
+        ("3,x,*,1\n", "noise_table_receptor_missing"),
+        ("3,z,*,1\n", "noise_table_row"),
+        ("3,x,*,1\n3,x,*,2\n3,y,*,1\n", "noise_table_duplicate"),
+    ],
+)
+def test_a_malformed_receptor_column_is_refused(
+    tmp_path: Path, rows: str, code: str
+) -> None:
+    table = tmp_path / "bad.csv"
+    table.write_text("antenna_number,receptor,frequency_hz,value\n" + rows)
+    with pytest.raises(NoiseResolutionError) as error:
+        _resolve(
+            _receiver(
+                sefd_per_receptor_jy={"file": str(table), "interpolation": "exact"}
+            ),
+            (3,),
+            [1e8],
+        )
+    assert error.value.code == code
+
+
+# ------------------------------------------------- the plan's own checks
+
+
+def test_a_plan_refuses_a_generator_it_does_not_implement() -> None:
+    config = _noise_config().model_copy(update={"generator": "oskar.philox2x32.v1"})
+    receiver = _resolve(config.receiver, (0, 1), [1e8])
+    with pytest.raises(NoiseResolutionError) as error:
+        ThermalNoisePlan(
+            config=config,
+            receiver=receiver,
+            pairs=((0, 1),),
+            integration_time_seconds=np.ones(1),
+            channel_widths_hz=np.ones(1),
+            internal_autocorrelations={},
+        )
+    assert error.value.code == "noise_generator_unknown"
+
+
+def test_a_plan_refuses_a_receiver_whose_beam_area_is_pending() -> None:
+    config = _noise_config(
+        receiver={"t_rx_k": 50.0, "effective_area_m2": "from_beam_solid_angle"}
+    )
+    receiver = _resolve(config.receiver, (0, 1), [1e8])
+    assert not receiver.complete
+    with pytest.raises(ValueError, match="not resolved"):
+        build_noise_plan(
+            config,
+            receiver=receiver,
+            pairs=[(0, 1)],
+            channel_widths_hz=np.ones(1),
+            integration_time_seconds=np.ones(1),
+        )
