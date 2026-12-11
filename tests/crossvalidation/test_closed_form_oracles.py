@@ -486,3 +486,121 @@ def test_circular_squint_matches_uson_cotton_displaced_hands(tmp_path):
     assert worst <= bound
     for value in controls.values():
         assert value > bound
+
+
+# ---------------------------------------------------------------------------
+# Open waveguide: the H-plane factor of the TE10 aperture
+# ---------------------------------------------------------------------------
+
+#: Broad-wall widths in wavelengths: 0.7 (the documented default) puts the
+#: removable singularity at sin(theta) = 0.714, 1.2 at 0.417.
+WAVEGUIDE_B_OVER_LAMBDA = (0.7, 1.2)
+#: Distances ``1 - 2 b sin(theta) / lambda`` from the removable singularity.
+WAVEGUIDE_NEAR = (1e-6, 1e-9, 1e-11, 1e-12, 1e-13)
+WAVEGUIDE_GAUSS_NODES = 64
+
+
+def _te10_h_plane(x: np.ndarray) -> np.ndarray:
+    """The TE10 aperture's H-plane factor by quadrature, normalized to 1 on axis.
+
+    The field across the broad wall is ``cos(pi t)``, ``t`` in ``[-1/2, 1/2]``
+    of the width ``b``; the far field at ``x = b sin(theta) / lambda`` is its
+    Fourier transform ``int cos(pi t) cos(2 pi x t) dt``, and at ``x = 0`` it is
+    ``2 / pi``.  The integrand is entire, so 64-node Gauss-Legendre is exact to
+    rounding: ``u (log2 64 + 4)`` relative, the sum's growth plus the cosines.
+    """
+    nodes, weights = np.polynomial.legendre.leggauss(WAVEGUIDE_GAUSS_NODES)
+    t = 0.5 * nodes
+    integrand = np.cos(np.pi * t)[None, :] * np.cos(
+        2.0 * np.pi * np.asarray(x, dtype=np.float64)[:, None] * t[None, :]
+    )
+    return (0.5 * integrand @ weights) / (2.0 / np.pi)
+
+
+def _waveguide_cases(near: bool):
+    from radiosim.core.beam.analytic import _open_waveguide
+    from radiosim.core.jones.beam.analytic import open_waveguide_illumination
+
+    rows = []
+    for b_over_lambda in WAVEGUIDE_B_OVER_LAMBDA:
+        singular = 1.0 / (2.0 * b_over_lambda)
+        if near:
+            sines = np.array([singular * (1.0 - d) for d in WAVEGUIDE_NEAR])
+        else:
+            sines = np.concatenate(
+                [
+                    np.linspace(0.0, 1.0, 41),
+                    [singular * (1.0 - 1e-3), singular],
+                ]
+            )
+        theta = np.arcsin(np.clip(sines, 0.0, 1.0))
+        expected = _te10_h_plane(b_over_lambda * np.sin(theta))
+        _, runtime = _open_waveguide(
+            theta, b_over_lambda, real_dtype=np.dtype(np.float64)
+        )
+        _, public = open_waveguide_illumination(theta, b_over_lambda)
+        rows.append((b_over_lambda, expected, runtime, public))
+    return rows
+
+
+def _waveguide_bound() -> float:
+    """Ten times the floor: the quadrature's ``u (log2 N + 4)`` plus ``4 u`` for
+    the input ``b sin(theta)`` (``|dF/dx| <= 1.6``), both relative to ``F <= 1``."""
+    u = shared.UNIT_ROUNDOFF
+    return 10.0 * u * (math.log2(WAVEGUIDE_GAUSS_NODES) + 4.0 + 4.0 * 1.6)
+
+
+def test_open_waveguide_h_plane_matches_the_te10_aperture_transform():
+    """RadioSim's H-plane factor against the Fourier transform of the TE10 mode.
+
+    Both RadioSim implementations, the runtime ``core/beam/analytic.py``
+    ``_open_waveguide`` and the public ``open_waveguide_illumination``, on a
+    41-point grid of ``sin(theta)`` for two widths, plus the point ``1e-3``
+    from the removable singularity and the singularity itself (where RadioSim
+    substitutes the limit ``pi/4``).  Control: the factor of
+    a uniform aperture, ``sinc(x)``, must fail.
+    """
+    bound = _waveguide_bound()
+    worst = 0.0
+    control = np.inf
+    for b_over_lambda, expected, runtime, public in _waveguide_cases(near=False):
+        worst = max(worst, float(np.max(np.abs(runtime - expected))))
+        worst = max(worst, float(np.max(np.abs(public - expected))))
+        x = b_over_lambda * np.sin(np.arcsin(np.linspace(0.0, 1.0, 41)))
+        control = min(control, float(np.max(np.abs(np.sinc(x) - expected[: x.size]))))
+    shared.emit_metrics(
+        "oracle_open_waveguide_h_plane",
+        {"residual": worst, "bound": bound, "control_uniform_aperture": control},
+    )
+    assert worst <= bound
+    assert control > 1e-2
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "core/beam/analytic.py:571-579 (and the public copy in "
+        "core/jones/beam/analytic/illumination.py:110-121) evaluates "
+        "cos(pi x) / (1 - (2 x)^2) as written and switches to pi/4 only "
+        "below |1 - (2x)^2| < 1e-12, so it cancels near the removable "
+        "singularity: measured 2.0e-11 (b/lambda 0.7) at 1 - 2x = 1e-6, "
+        "7.2e-9 at 1e-9, 1.2e-6 at 1e-11 and 4.5e-5 at 1e-12; inside the "
+        "switch, at 1e-13, the substituted limit is 3.9e-14 off.  The function "
+        "is smooth there; the bound is 1.8e-14"
+    ),
+)
+def test_open_waveguide_h_plane_near_the_removable_singularity():
+    """The same comparison at ``1 - 2x`` of 1e-6, 1e-9, 1e-11, 1e-12 and 1e-13."""
+    bound = _waveguide_bound()
+    worst = 0.0
+    for _, expected, runtime, public in _waveguide_cases(near=True):
+        worst = max(
+            worst,
+            float(np.max(np.abs(runtime - expected))),
+            float(np.max(np.abs(public - expected))),
+        )
+    shared.emit_metrics(
+        "oracle_open_waveguide_h_plane_near_singularity",
+        {"residual": worst, "bound": bound},
+    )
+    assert worst <= bound
