@@ -269,3 +269,220 @@ def test_time_smearing_envelope_equals_the_averaged_fringe(q_case):
     rounding of Simpson's sum.
     """
     assert q_case["residual_real"] <= q_case["bound"], q_case
+
+
+# ---------------------------------------------------------------------------
+# Beam squint: Uson and Cotton's two displaced hands
+# ---------------------------------------------------------------------------
+
+SQUINT_DIAMETER_M = 14.0
+SQUINT_FREQUENCIES_HZ = (1.2e8, 1.5e8, 1.8e8)
+SQUINT_REFERENCE_HZ = 1.5e8
+SQUINT_OFFSET_DEG = 1.0
+SQUINT_MECHANICAL_DEG = 35.0
+SQUINT_SOURCE_COUNT = 4
+#: Sources within 6 deg of the zenith, inside the main lobe at every channel
+#: (the first null at 180 MHz is asin(3.83 lambda / (pi D)) = 8.3 deg from each
+#: hand's pointing, which is 1.25 deg or less from the zenith).
+SQUINT_MIN_ALTITUDE_DEG = 84.0
+
+
+def _squint_run(tmp_path, ra, dec, stokes, *, squint: bool):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    frequencies = np.array(SQUINT_FREQUENCIES_HZ)
+    shared.write_point_skyh5(tmp_path / "sky.skyh5", ra, dec, stokes, frequencies)
+    layout = shared.write_layout(
+        tmp_path / "layout.txt",
+        ((0.0, 0.0, 0.0), (21.0, 8.0, 0.3), (-6.0, 17.0, -0.2)),
+        SQUINT_DIAMETER_M,
+    )
+    beams = {
+        "mode": "analytic",
+        "model": {"kind": "circular_aperture", "taper": {"kind": "uniform"}},
+    }
+    if squint:
+        beams["squint"] = {
+            "default": {
+                "convention": "cotton_uson_exact_v1",
+                "reference_frequency_hz": SQUINT_REFERENCE_HZ,
+                "per_feed_offset_deg_at_reference": SQUINT_OFFSET_DEG,
+                "mechanical_feed_position_angle_deg": SQUINT_MECHANICAL_DEG,
+                "positive_native_feed": "r",
+            }
+        }
+    mapping = shared.base_mapping(
+        layout=layout,
+        diameter_m=SQUINT_DIAMETER_M,
+        skyh5=tmp_path / "sky.skyh5",
+        start_time_iso="2025-01-01T00:00:00",
+        time_samples=2,
+        cadence_s=600.0,
+        frequencies_hz=frequencies,
+        channel_width_hz=1.0e5,
+        output=tmp_path / "out",
+        beams=beams,
+    )
+    mapping["receptors"] = {
+        "default": {"basis": "circular", "feed_rotation_deg": 0.0},
+        "output_basis": "auto",
+        "frame": "celestial",
+    }
+    result = shared.run_radiosim(mapping)
+    return result, shared.resolved_geometry(result)
+
+
+def _airy_voltage(theta: np.ndarray, frequency_hz: float) -> np.ndarray:
+    """``2 J1(x) / x``, ``x = pi D sin(theta) / lambda``: a uniformly lit disc."""
+    from scipy.special import j1
+
+    x = np.pi * SQUINT_DIAMETER_M * np.sin(theta) * frequency_hz / shared.C_LIGHT
+    return np.where(x == 0.0, 1.0, 2.0 * j1(x) / np.where(x == 0.0, 1.0, x))
+
+
+def _angle_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """``atan2(|a x b|, a . b)``: accurate at small angles, unlike ``arccos``."""
+    return np.arctan2(np.linalg.norm(np.cross(a, b), axis=-1), np.sum(a * b, axis=-1))
+
+
+def _squint_oracle(geometry, ra, dec, *, law="exact", sense=1.0, along_ray=False):
+    """``(e_R / e_0)^2``, ``(e_L / e_0)^2`` (``(time, source, frequency)``), slope.
+
+    The third value is the largest ``|d ln e / d theta|`` over the angles used.
+
+    Uson and Cotton: the two circular hands are the scalar beam pointed
+    ``+/- delta(nu)`` apart, perpendicular to the plane of the feed offset,
+    with ``sin delta(nu) = (nu_ref / nu) sin delta_ref`` (``law="small"``
+    takes ``delta = delta_ref nu_ref / nu`` instead, for a control).  Which
+    hand moves which way is RadioSim's input definition, not physics: the
+    ``positive_native_feed`` hand (``r``) moves by ``+delta`` along the feed ray
+    at body position angle ``beta`` turned by a further ``+90`` deg, North
+    through East (``sense=-1`` and ``along_ray=True`` are the controls).
+    Directions are astropy's pressure-zero ``AltAz`` at RadioSim's instants.
+    """
+    from astropy import units
+    from astropy.coordinates import AltAz, SkyCoord
+    from astropy.time import Time
+
+    beta = math.radians(SQUINT_MECHANICAL_DEG) + (0.0 if along_ray else math.pi / 2)
+    unit = np.array([math.sin(beta), math.cos(beta), 0.0])  # East, North, Up
+    zenith = np.array([0.0, 0.0, 1.0])
+    source = SkyCoord(ra=ra * units.rad, dec=dec * units.rad, frame="icrs")
+    frequencies = np.array(SQUINT_FREQUENCIES_HZ)
+    out_r = np.zeros((geometry.jd1.size, ra.size, frequencies.size))
+    out_l = np.zeros_like(out_r)
+    sensitivity = 0.0
+    reference = math.radians(SQUINT_OFFSET_DEG)
+    for index, (jd1, jd2) in enumerate(zip(geometry.jd1, geometry.jd2, strict=True)):
+        frame = AltAz(
+            obstime=Time(jd1, jd2, format="jd", scale="utc"),
+            location=shared.earth_location(),
+            pressure=0.0 * units.hPa,
+        )
+        horizontal = source.transform_to(frame)
+        alt, az = np.asarray(horizontal.alt.rad), np.asarray(horizontal.az.rad)
+        direction = np.stack(
+            [np.cos(alt) * np.sin(az), np.cos(alt) * np.cos(az), np.sin(alt)], axis=-1
+        )
+        theta_0 = _angle_between(direction, zenith[None, :])
+        for channel, frequency in enumerate(frequencies):
+            ratio = SQUINT_REFERENCE_HZ / frequency
+            delta = (
+                math.asin(ratio * math.sin(reference))
+                if law == "exact"
+                else reference * ratio
+            )
+            delta *= sense
+            e_0 = _airy_voltage(theta_0, frequency)
+            sensitivity = max(sensitivity, _log_slope(theta_0, frequency))
+            for sign, out in ((1.0, out_r), (-1.0, out_l)):
+                pointing = math.cos(delta) * zenith + sign * math.sin(delta) * unit
+                theta = _angle_between(direction, pointing[None, :])
+                sensitivity = max(sensitivity, _log_slope(theta, frequency))
+                out[index, :, channel] = (_airy_voltage(theta, frequency) / e_0) ** 2
+    return out_r, out_l, sensitivity
+
+
+def _log_slope(theta: np.ndarray, frequency_hz: float) -> float:
+    """``max |d ln e / d theta| = |J2(x) / J1(x)| pi D cos(theta) / lambda``."""
+    from scipy.special import j1, jv
+
+    scale = np.pi * SQUINT_DIAMETER_M * frequency_hz / shared.C_LIGHT
+    x = scale * np.sin(theta)
+    return float(np.max(np.abs(jv(2, x) / j1(x)) * scale * np.cos(theta)))
+
+
+def test_circular_squint_matches_uson_cotton_displaced_hands(tmp_path):
+    """RadioSim's ``RR`` and ``LL`` under squint against two displaced Airy beams.
+
+    A source of Stokes ``I`` and ``V`` only (``V`` does not depend on the
+    receptor frame) gives ``RR = (I + V)/2 e_R^2 K`` and ``LL = (I - V)/2 e_L^2
+    K`` for circular feeds; dividing by the unsquinted run leaves
+    ``(e_R / e_0)^2`` and ``(e_L / e_0)^2`` on every baseline.  ``RL`` and ``LR``
+    stay zero.  The floor of each ratio is rounding: each of the four Airy
+    values carries a few ``u`` of its own plus its argument's rounding
+    (``4 u`` rad of angle) times ``|d ln e / d theta| = (J2/J1)(x) pi D cos(theta)
+    / lambda``, for both codes.  The bound is ten times that.  Controls: the
+    opposite sense, the displacement along the feed ray rather than across it,
+    and the small-angle ``1/nu`` law must each fail.
+    """
+    ra, dec = shared.sources_above_horizon(
+        "2025-01-01T00:00:00", SQUINT_SOURCE_COUNT, 20261212, SQUINT_MIN_ALTITUDE_DEG
+    )
+    frequencies = np.array(SQUINT_FREQUENCIES_HZ)
+    u = shared.UNIT_ROUNDOFF
+
+    worst, effect, floor, controls = 0.0, 0.0, 0.0, {}
+    for index in range(ra.size):
+        one_ra, one_dec = ra[index : index + 1], dec[index : index + 1]
+        stokes = np.zeros((4, frequencies.size, 1))
+        stokes[0] = 1.0
+        stokes[3] = -0.2 + 0.15 * index
+        squinted, geometry = _squint_run(
+            tmp_path / f"s{index}", one_ra, one_dec, stokes, squint=True
+        )
+        plain, _ = _squint_run(
+            tmp_path / f"p{index}", one_ra, one_dec, stokes, squint=False
+        )
+        assert tuple(str(c) for c in squinted.correlations) == ("RR", "RL", "LR", "LL")
+        sq = np.asarray(squinted.visibilities)
+        pl = np.asarray(plain.visibilities)
+        assert np.max(np.abs(sq[..., 1:3])) <= 1e-15 * np.max(np.abs(sq))
+        measured_r = sq[..., 0] / pl[..., 0]  # (time, baseline, frequency)
+        measured_l = sq[..., 3] / pl[..., 3]
+        assert np.max(np.abs(measured_r.imag)) <= 64.0 * u
+        assert np.max(np.abs(measured_l.imag)) <= 64.0 * u
+
+        def miss(oracle_r, oracle_l, measured_r=measured_r, measured_l=measured_l):
+            return max(
+                float(np.max(np.abs(measured_r.real - oracle_r[:, 0][:, None, :]))),
+                float(np.max(np.abs(measured_l.real - oracle_l[:, 0][:, None, :]))),
+            )
+
+        oracle_r, oracle_l, sensitivity = _squint_oracle(geometry, one_ra, one_dec)
+        # Each Airy value: a few u of its own, plus 4 u rad of angle times its
+        # log slope; two codes, a ratio of two values, each squared.
+        floor = max(floor, 2.0 * 2.0 * 2.0 * (8.0 * u + 4.0 * u * sensitivity))
+        worst = max(worst, miss(oracle_r, oracle_l))
+        effect = max(effect, float(np.max(np.abs(oracle_r - oracle_l))))
+        for name, kwargs in (
+            ("opposite_sense", {"sense": -1.0}),
+            ("along_feed_ray", {"along_ray": True}),
+            ("small_angle_law", {"law": "small"}),
+        ):
+            wrong = miss(*_squint_oracle(geometry, one_ra, one_dec, **kwargs)[:2])
+            controls[name] = min(controls.get(name, np.inf), wrong)
+    bound = 10.0 * floor
+    shared.emit_metrics(
+        "oracle_squint_circular",
+        {
+            "residual": worst,
+            "floor": floor,
+            "bound": bound,
+            "false_v_effect": effect,
+            **{f"control_{k}": v for k, v in controls.items()},
+        },
+    )
+    assert effect > 1e-3
+    assert worst <= bound
+    for value in controls.values():
+        assert value > bound
