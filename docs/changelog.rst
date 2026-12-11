@@ -24,9 +24,25 @@ Added
   complex64 Measurement Set data). None of these environments is part of
   ``default``, and the resolved packages of ``default``, ``py312``,
   ``crossval`` and ``gpu`` are unchanged; ``fftvis``, ``oskar`` and ``casa``
-  have their own solve groups, and ``crossval-casa`` carries no JAX. The
-  seven environments are locked for linux-64 as well as osx-arm64, but have
-  been installed and run only on osx-arm64.
+  have their own solve groups, and ``crossval-casa`` carries no JAX. On
+  linux-64 (one AMD Ryzen 9 5900X) every module passes too, with headline
+  residuals 1.3e-14, 3.3e-14, 3.0e-14 to 3.1e-14, 5.2e-16, 6.5e-16, 6.2e-13
+  and 9.6e-8 to 1.6e-7 in the same order.
+
+- **Two non-gating cross-validation jobs.** ``.github/workflows/crossval.yml``
+  runs the ``pyuvsim`` comparison, the closed-form oracles and the slow tests
+  that ``ci.yml`` deselects, weekly and by hand, never on a push or a pull
+  request. ``tests/crossvalidation/checkpoint.sbatch`` runs all eight reference
+  simulators as one Slurm job and writes a result file for each and a summary.
+  Both classify a run with ``tests/crossvalidation/summarize_results.py``,
+  which does not let a skipped or missing comparison count as a pass. The
+  ``crossval`` environment has a task, ``pixi run -e crossval crossval``. The
+  polarized ``pyuvsim`` comparison failed on linux-64: its check that pyuvsim's
+  whole-sky run equals the sum of pyuvsim's one-source runs had a fixed 2e-15
+  bound, but there NumPy's ``dot`` rounds the two fringe arguments one unit in
+  the last place apart and the sums differ by 3.2e-14. The bound is now twice
+  the derived fringe floor (3.8e-13). See "Cross-Validation Runs" in
+  :doc:`contributing`.
 
 - **Tighter cross-simulator bounds and three new oracles.** In
   ``tests/crossvalidation/``: the polarized pyuvsim comparison keeps the ``w``

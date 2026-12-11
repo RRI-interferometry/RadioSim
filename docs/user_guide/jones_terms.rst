@@ -1781,14 +1781,14 @@ flag is not vacuous.
 
 **An optional comparison against another simulator.** A comparison of the
 forward model against ``pyuvsim 1.4.0`` is available in an optional ``crossval``
-pixi environment that no continuous-integration job builds. It never gates, and
-no agreement with ``pyuvsim`` is claimed here:
+pixi environment. A weekly workflow runs it, outside the gate (see
+"Cross-Validation Runs" in :doc:`../contributing`), and no agreement with
+``pyuvsim`` is claimed here:
 
 .. code-block:: bash
 
    pixi install --locked -e crossval
-   pixi run --environment crossval -- \
-       python -m pytest tests/crossvalidation/ -m crossval
+   pixi run -e crossval crossval
 
 **Further reference simulators, one optional environment each.** Each module
 in ``tests/crossvalidation/`` builds one small case in RadioSim and in one
@@ -1814,9 +1814,9 @@ Measured on an Apple M1 Max (osx-arm64), 2026-12-11. "Headline" is
 ``max|ours - theirs| / max|theirs|`` over the cube after the mapping; "floor"
 is the bound's unit before its multiple, which is ten, or one where the floor is
 already a first-order worst case (eht-imaging, hera_sim) (``rho64`` is the
-float64 floor ``u (2 pi |b|max / lambda + log2 N) S1 / max|V|``).  The
-environments are locked for linux-64 too, but were installed and run only on
-osx-arm64.
+float64 floor ``u (2 pi |b|max / lambda + log2 N) S1 / max|V|``).  Every
+module also passes on linux-64 (AMD Ryzen 9 5900X), with headlines at most 1.5
+times those below.
 
 .. list-table::
    :header-rows: 1

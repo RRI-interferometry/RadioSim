@@ -126,6 +126,47 @@ Test markers:
 - ``@pytest.mark.gpu`` - GPU-required tests
 - ``@pytest.mark.integration`` - Integration tests
 
+Cross-Validation Runs
+---------------------
+
+Two jobs run ``tests/crossvalidation/``. Neither gates anything.
+
+``.github/workflows/crossval.yml`` runs on a GitHub-hosted Linux runner every
+Monday and by hand (Actions, "Cross-validation", "Run workflow"), never on a push
+or a pull request. It installs only the ``crossval`` environment and runs the
+``pyuvsim`` comparison, the closed-form oracles, and the slow tests outside
+``tests/crossvalidation/``, which ``ci.yml`` deselects. GitHub starts a schedule
+from the default branch only, and stops it after 60 days without repository
+activity. The result table is on the run's summary page; the JUnit and JSON files
+are its ``crossval-results`` artifact, kept for 30 days.
+
+The other reference simulators need an environment each, and OSKAR a source
+build, so ``tests/crossvalidation/checkpoint.sbatch`` runs all eight
+(``pyuvsim`` included) as one Slurm job. Submit it by hand from the root of the
+checkout to test, before merging work that can change visibilities:
+
+.. code-block:: bash
+
+   sbatch tests/crossvalidation/checkpoint.sbatch              # all of them
+   sbatch tests/crossvalidation/checkpoint.sbatch casa oskar   # only these
+
+It writes one ``<name>.json`` per simulator and a ``summary.md`` under
+``output/crossval-checkpoint/<commit>-<job>/``; the comments at the top of the
+script list the other files and the settings. On one machine the same runs are
+``pixi run -e crossval crossval`` and ``pixi run -e crossval-<name>
+crossval-<name>``.
+
+Read the tables this way. ``passed`` means at least one test passed and none
+failed or was skipped. ``SKIPPED`` counts as a failure, because a module skips at
+import when its simulator is missing or broken. ``no result`` means the
+environment, the build or pytest itself failed, and the line below the table says
+which. ``xfail`` counts disagreements recorded in the tests as strict expected
+failures: once such a defect is fixed the test reports ``XPASS(strict)`` and the
+run fails until its marker is removed. "Residuals" spans the residuals of the
+passing tests; each test bounds its own, so compare them with
+:doc:`user_guide/jones_terms` rather than with one another. A red run needs
+somebody to look at it, but it does not block a merge by itself.
+
 Catalogue Health Check
 ----------------------
 
