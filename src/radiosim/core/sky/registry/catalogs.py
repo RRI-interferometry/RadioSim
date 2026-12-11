@@ -1211,6 +1211,16 @@ class VizierCatalogEntry(_CatalogBase):
             "loader attaches it as ``SkyProvenance.coverage_footprint``."
         ),
     )
+    footprint_hpx_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of the asset's pixel list (``hpx_inds`` as little-endian "
+            "int64 bytes), for the assets of ``catalog_footprints_v2`` "
+            "(``scripts/generate_catalog_footprints.py``), whose files record "
+            "their source, its SHA-256, the retrieval date and the citation. "
+            "``None`` for the earlier declination-cut assets."
+        ),
+    )
     required_row_rules: tuple[VizierRowRule, ...] = Field(
         default=(),
         description=(
@@ -1855,7 +1865,7 @@ CASDA_TAP_URL = "https://casda.csiro.au/casda_vo_tools/tap"
 
 # TODO(scientific-coverage): Curate true release masks or official MOCs for the
 # irregular survey footprints that still lack exact packaged coverage assets:
-# vlssr, lotss_dr2, gleam_*, and mals_*.
+# lotss_dr2, gleam_*, and mals_*.
 # The WENSS source types (VizieR ReadMe of VIII/62, note on flg1).
 _WENSS_SOURCE_TYPES = ("S", "M", "C", "E")
 # The MALS DR2 flag rule, shared by the selections that keep real rows only.
@@ -1980,6 +1990,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         freq_mhz=73.8,
         coords_sexagesimal=True,
         beam_fwhm_arcsec=75.0,
+        footprint_asset="vlssr.npz",
+        footprint_hpx_sha256="2f766a06b0614b2ecec4946f5137f14757fc09305ba737dbbd742fdbff4504b5",
     ),
     "tgss": VizierCatalogEntry(
         **_vizier_registry_identity(
