@@ -2132,6 +2132,34 @@ Fixed
   ``compute_beam_map_on_healpix`` take the site and UTC instant instead of a
   zenith RA/Dec, and the latter the map's ``nest`` and ``coordinate_frame``.
 
+- **Plots.** The sky plotters and the power-spectrum, cross-spectrum and
+  multipole-band diagnostics hand healpy RING-ordered maps: a NEST map was
+  drawn and transformed as if RING, which on an nside-16 sky put the
+  ``plot_healpix_map`` image off by up to 3.2 K (map range 8.4 to 13.0 K) and
+  the drawn ``C_l`` off by up to 368 %; both now equal healpy on the RING map
+  within a relative 1e-10. The drift-scan lightcurve's ``integrated_flux`` is
+  replaced by ``beam_integral`` in ``beam_integral_unit`` ``"K sr"``
+  (each pixel weighed by its solid angle): the old pixel sum for a uniform
+  1 K sky grew from 4.1 at nside 8 to 26.9 at nside 32; a uniform sky now
+  gives its brightness times the beam solid angle within 2e-3 at nside 32 and
+  64. The observability renderer's beam colour bar shows the -40 to 0 dB
+  range the overlay is painted with (it ran from the grid minimum, -126 dB in
+  one plan). Grid images in the observability renderer and
+  ``create_rgba_overlay`` sit on cell edges, half a step outside the first and
+  last sample centres (on a 2-degree grid the first and last columns were
+  drawn 0.99 degrees inside their true positions); the result heatmaps span
+  each sample's integration interval and each channel's width, so a single
+  sample no longer gives a zero-size image, and a grid whose cells differ in
+  width or leave gaps is drawn one cell at a time instead of stretched.
+  ``detect_beam_features`` measures ``hpbw_deg`` as the full width at half
+  the profile peak and ``radius_minus10_deg`` 10 dB below the peak: for a
+  10-degree Gaussian it gave 5.0 (the half width) at peak 1 and 0.625 at
+  peak 0.5. ``azimuthal_radial_profile`` takes a required ``nest``. Removed:
+  ``radiosim.visualization.gsm_plots`` and its ``diffused_sky_model``, which
+  nothing called, which fixed the HERA declination and a 5-degree field
+  whatever the arguments, and whose job ``plot_observability`` with
+  ``background_layer="diffuse"`` does.
+
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to
   the brightest pixel, and on a sky map a few bright pixels set the top of the
