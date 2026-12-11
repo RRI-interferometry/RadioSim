@@ -2143,6 +2143,62 @@ Changed
 Fixed
 ^^^^^
 
+- **G and M validation, gain-process numerics (queue row 59).**
+
+  * ``jones.M`` on an autocorrelation must be Hermitian positive semidefinite:
+    ``m10 == conj(m01)``, non-negative parallel hands, and ``|m01|^2 <=
+    m00 m11`` (four ulps of slack). An autocorrelation ``<e e^H>`` is
+    Hermitian PSD for any instrument, and ``M o V`` stays so for every such
+    ``V`` exactly when ``M`` does (Schur). Before, only a complex parallel
+    hand was refused: the tier-7 matrix ``[[1.4, 0.6-0.3j], [1.2+0.5j, 0.7]]``
+    left the corrupted autos 1.8 % of the cube's scale away from Hermitian,
+    and ``[[-0.5, 1], [1, 1]]`` gave a negative auto. Cross baselines are
+    unconstrained. Pin P6 is rewritten: the tier-7 closure tests keep the
+    non-Hermitian matrix on the cross baseline and give the autos its
+    Hermitian form (``[[1.4, 0.6-0.3j], [0.6+0.3j, 0.7]]``; and
+    ``[[1.2, 0.8+0.1j], [0.8-0.1j, 1.1]]`` for the accumulation test, was
+    ``m10 = 0.9-0.2j``).
+  * Every real ``G`` amplitude factor must stay positive. ``amplitude_error``
+    (array-wide and per feed) must exceed ``-1``; resolution refuses a
+    scatter draw, an elevation gain, a fluctuation sample, or a time model
+    anywhere between the first and last sample (the exact interval minimum,
+    so a sinusoid that dips below zero between two integrations is refused)
+    at or below zero. Before, ``amplitude_error: -1`` zeroed the antenna and
+    a drift through zero flipped the cross-baseline visibility (measured:
+    ``XX(0,1)`` became ``-0.5`` times its clean value while the
+    autocorrelation showed ``0.25``).
+  * ``G`` time models read ``t - t0`` at run samples from the grid's
+    two-part UTC Julian date. The one-part MJD difference was off by up to
+    3.2e-7 s on an 8-hour, 1-second grid. Measured on the fixture: a
+    ``linear_drift`` cube moves by 4.5e-11 relative and a 36 s
+    ``sinusoidal`` cube by 1.2e-8, so those documents get new
+    ``scientific_sha256`` values.
+  * A gain-process window is summed contiguously. NumPy laid large draw
+    arrays out index-axis first (from 26 antennas for one 641-point
+    window), so the same value was summed in a different order depending on
+    the run around it: a ``squared_exponential`` value differed by 1.8e-15
+    between a 2-sample and a 12-hour run at 50 antennas. Values at 26 or more
+    antennas move by up to 1.8e-15 (``exact``), 1.3e-15 (``slot_hold``).
+  * ``sampling: exact`` evaluates all samples together, bit-identical to the
+    sample-by-sample walk (191520 values at 26 to 164 antennas, 96000 at 2
+    to 20): 0.53 ms per sample at 50 antennas against 33 ms before
+    (``slot_hold`` 0.17 ms), M1 Max, 200 samples at 10 s, ``tau = 900 s``.
+  * A UVCal ``time_range`` end is compared with the table's one time
+    tolerance, ``1e-9`` day, so a file ending on the last run time is no
+    longer refused (the JD round trip moves a time by up to 2.3e-10 day).
+  * ``jones.G.table.unused_antennas`` is required: ``ignore`` or ``refuse``
+    an antenna the file lists but the run does not use (owner question Q13).
+  * Documents unaffected by these rules keep their cube bytes and all four
+    fingerprints (measured, same working directory: no ``jones:``, G
+    amplitude and phase, B polynomial, Kd, a Hermitian M, G scatter, G
+    squared-exponential and exact OU fluctuation).
+  * Docs: ``g_el`` is a voltage factor (``elevation_curve: [1.1]`` scales
+    the cube by 1.21); antenna gains and ``Kd`` keep the parallel-hand
+    closure phase only when every antenna's receptors are in the output
+    basis (measured 1.0e-3 rad with one circular antenna in a linear
+    output); ``B`` and ``D`` polynomial defaults run between the first and
+    last channel centres; the tabulated ``B`` spline is not-a-knot.
+
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to
   the brightest pixel, and on a sky map a few bright pixels set the top of the
