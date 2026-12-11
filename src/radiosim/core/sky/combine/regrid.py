@@ -275,6 +275,10 @@ def regrid_healpix_model(
         None if source_healpix.v_maps is None else _regrid_rows(source_healpix.v_maps)
     )
 
+    # ``require_dense`` let through only a payload whose columns are every
+    # pixel in natural order, stated or not. The regridded rows are every
+    # pixel of the new grid in that same order, so the old index array (sized
+    # for the old nside) is dropped rather than carried over.
     return model.replace(
         healpix=source_healpix.replace(
             maps=maps,
@@ -283,5 +287,6 @@ def regrid_healpix_model(
             q_maps=q_maps,
             u_maps=u_maps,
             v_maps=v_maps,
+            hpx_inds=None,
         )
     )
