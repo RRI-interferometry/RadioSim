@@ -71,7 +71,7 @@ from radiosim.core.sky.containers import (
 from radiosim.core.sky.containers.constants import (
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
-from radiosim.io.model_base import StrictFrozenModel
+from radiosim.io.model_base import StrictFrozenModel, number_strict_adapter
 from radiosim.io.result_format import ResultFormat
 from radiosim.utils.vizier_host import VIZIER_HOST_FIELD as _VIZIER_HOST_OPTION
 from radiosim.utils.vizier_host import validate_vizier_host
@@ -1387,6 +1387,8 @@ def _validate_poisson_option(name: str, value: Any) -> Any:
     if name in {"flux_range_jy", "spectral_index_dist"}:
         if isinstance(value, (str, bytes)) or len(value) != 2:
             raise ValueError(f"{name} must be a two-value sequence")
+        if any(isinstance(item, (bool, np.bool_)) for item in value):
+            raise ValueError(f"{name} values must be numbers, not booleans")
         pair = tuple(float(item) for item in value)
         if not all(math.isfinite(item) for item in pair):
             raise ValueError(f"{name} values must be finite")
@@ -1538,7 +1540,9 @@ def _validate_registered_options(
                 f"loader {kind!r} option {source_name!r} lacks a usable type annotation"
             )
         try:
-            validated[source_name] = TypeAdapter(annotation).validate_python(value)
+            validated[source_name] = number_strict_adapter(annotation).validate_python(
+                value
+            )
         except ValidationError as exc:
             raise ValueError(
                 f"option {source_name!r} has an invalid value: {exc.errors()[0]['msg']}"
