@@ -155,6 +155,49 @@ def test_missing_pixel_weights_refuse_instead_of_dropping_the_weights(monkeypatc
         rotate_linear_polarization(i_row, q_row, u_row, _galactic_to_icrs())
 
 
+@pytest.mark.parametrize("offline", [True, False])
+def test_weight_lookup_makes_no_network_attempt_under_the_offline_policy(
+    monkeypatch, offline
+):
+    """A weight file that is not cached (NSIDE 8192, 400 MB, never fetched in
+    tests): offline, the lookup reads the cache only and raises with no
+    connection attempt; online it tries the network (blocked here)."""
+    import socket
+
+    from astropy.utils.data import is_url_in_cache
+
+    from radiosim.core.sky.operations.frame_conversion import (
+        PixelWeightsUnavailableError,
+        require_pixel_weights,
+    )
+    from radiosim.utils.network import offline_policy, set_offline_policy
+
+    nside = 8192
+    name = f"full_weights/healpix_full_weights_nside_{nside:04d}.fits"
+    if is_url_in_cache(f"https://healpy.github.io/healpy-data/{name}"):
+        pytest.skip("the NSIDE 8192 weight file is cached")
+    attempts: list[object] = []
+
+    def refuse(_self, address, *_args):
+        attempts.append(address)
+        raise OSError("network blocked in tests")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    previous = offline_policy()
+    set_offline_policy(offline)
+    try:
+        with pytest.raises(PixelWeightsUnavailableError) as raised:
+            require_pixel_weights(nside)
+    finally:
+        set_offline_policy(previous)
+    if offline:
+        assert attempts == []
+        assert "offline policy" in str(raised.value)
+    else:
+        assert attempts
+
+
 def test_below_nside_32_the_rotation_never_looks_for_weights(monkeypatch):
     """healpy publishes no weight file below NSIDE 32: no lookup, no download."""
     from astropy.utils import data

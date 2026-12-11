@@ -182,23 +182,35 @@ def require_pixel_weights(nside: int) -> str:
     (the package data, then the astropy download cache, then healpy's data
     server and its mirror), so a file found here is the file healpy then
     reads. Raises :class:`PixelWeightsUnavailableError` where healpy would log
-    a warning and drop the weights.
+    a warning and drop the weights. Under RadioSim's offline policy
+    (:func:`radiosim.utils.network.offline_policy`) astropy's
+    ``allow_internet`` is off for the lookup: the package data and the cache
+    are read, and no network attempt is made.
     """
+    from radiosim.utils.network import offline_policy
+
     # astropy.utils.data ships no type information.
     data: Any = importlib.import_module("astropy.utils.data")
     filename = f"full_weights/healpix_full_weights_nside_{nside:04d}.fits"
+    offline = offline_policy()
     try:
         with (
             data.conf.set_temp("dataurl", _HEALPY_DATA_URL),
             data.conf.set_temp("dataurl_mirror", _HEALPY_DATA_MIRROR),
             data.conf.set_temp("remote_timeout", 30),
+            data.conf.set_temp("allow_internet", not offline),
         ):
             return str(data.get_pkg_data_filename(filename, package="healpy"))
     except Exception as exc:
+        where = (
+            "and the offline policy forbids fetching it"
+            if offline
+            else f"and could not be fetched from {_HEALPY_DATA_URL}"
+        )
         raise PixelWeightsUnavailableError(
             f"healpy's pixel-weight file for NSIDE {nside} ({filename}) is not "
-            f"in the astropy download cache and could not be fetched from "
-            f"{_HEALPY_DATA_URL}: {exc}. The spin-2 rotation of Q/U needs it; "
+            f"in the astropy download cache {where}: {exc}. "
+            "The spin-2 rotation of Q/U needs it; "
             "without it the result would depend on what the cache holds. "
             "Fetch it once with network access (the files are 14 kB at NSIDE "
             "32, 1.6 MB at 512, 25 MB at 2048), or rotate at a working NSIDE "
@@ -227,14 +239,18 @@ def rotate_linear_polarization(
     median 1.2e-3 of the peak at NSIDE 32 (2.4e-3 at worst), 5.4e-4 at 64
     (2.2e-3) and 2.3e-4 at 128 (6.9e-4), largest near the poles.
 
-    healpy reads the weight file for the NSIDE from the astropy download
-    cache or downloads it, outside RadioSim's offline policy. From NSIDE 32,
+    The weight file for the NSIDE comes from the astropy download cache, or
+    is downloaded unless RadioSim's offline policy is on (see
+    :func:`require_pixel_weights`). From NSIDE 32,
     where healpy publishes weight files, the file is required: when it is
     neither cached nor downloadable this raises
     :class:`PixelWeightsUnavailableError` instead of letting healpy drop the
-    weights, which on PySM3 ``s1`` at NSIDE 64 moved Q and U by 1.7e-3 and
-    1.9e-3 of their peaks. The result therefore does not depend on what the
-    cache holds. Below NSIDE 32 no weight file exists and the transform runs
+    weights. Dropping them moves the result by, as max|unweighted - weighted|
+    over max|weighted| for Q and for U (PySM3 3.4.0 ``s1``, 150 MHz, K_RJ,
+    Galactic to ICRS through ``resample_stokes_to_frame``): 5.1e-3 and
+    5.2e-3 at working and output NSIDE 64; 1.7e-3 and 1.9e-3 at working
+    NSIDE 64, output 32; 3.8e-3 and 4.8e-3 at NSIDE 128. The result
+    therefore does not depend on what the cache holds. Below NSIDE 32 no weight file exists and the transform runs
     unweighted every time: the l = 2 field then rotates only to 3.9e-3 of its
     peak at NSIDE 16 (4.3e-3 at NSIDE 8).
     """
