@@ -10,9 +10,11 @@ does, by averaging, and asks whether the analytic envelope agrees.
 
 Asserted here: ``Q <= 1``
 always; ``Q > 0`` below the first sinc zero; ``Q = 1`` exactly at the phase
-centre for the *bandwidth* factor, and for the *time* factor only on a baseline
-with no East-West component, because RadioSim's phase centre is the fixed zenith
-and the sky moves through it.
+centre for the *bandwidth* factor; the *time* factor at the zenith is near 1
+only on a baseline with no East-West component, because RadioSim's phase centre
+is the fixed zenith and the sky moves through it. The time envelope's fringe
+rate is checked against the fringe averaged over the integration at Astropy's
+apparent positions, which share no code with the rate.
 """
 
 from __future__ import annotations
@@ -24,17 +26,16 @@ import numpy as np
 import pytest
 
 from radiosim.backends import get_backend
-from radiosim.core.jones.baseline_errors import (
-    EARTH_ROTATION_RAD_PER_S,
-    SmearingFactorJones,
-)
+from radiosim.core.jones.baseline_errors import SmearingFactorJones
 from radiosim.core.jones_errors import InvalidJonesConfigError, JonesEvaluationError
 from tests.unit.test_core.test_jones_resolution import resolve_for
 
 _BACKEND = get_backend("numpy")
 
-#: The shipped fixture's site latitude, in radians.
+#: The shipped fixture's site, geodetic (WGS84).
 _LATITUDE_RAD = math.radians(-30.72152)
+_LONGITUDE_RAD = math.radians(21.4283)
+_HEIGHT_M = 1073.0
 
 #: One sample grid the tests resolve every term against.
 _FREQUENCIES = np.array([1.0e8, 1.1e8], dtype=np.float64)
@@ -59,7 +60,9 @@ def _term(
         channel_widths_hz=np.asarray(widths, dtype=np.float64),
         integration_time_s=np.asarray(integrations, dtype=np.float64),
         sample_times_mjd=_TIMES_MJD,
+        longitude_rad=_LONGITUDE_RAD,
         latitude_rad=_LATITUDE_RAD,
+        height_m=_HEIGHT_M,
     )
 
 
@@ -140,17 +143,6 @@ def _residual_delay_s(uvw_wavelengths, directions, frequency_hz: float) -> np.nd
     ) / float(frequency_hz)
 
 
-def _fringe_rate_hz(uvw_wavelengths, directions) -> np.ndarray:
-    """``omega_E [ u (n cos(lat) - m sin(lat)) + l (v sin(lat) - w cos(lat)) ]``."""
-    uvw = np.asarray(uvw_wavelengths, dtype=np.float64)
-    sin_lat = math.sin(_LATITUDE_RAD)
-    cos_lat = math.cos(_LATITUDE_RAD)
-    return EARTH_ROTATION_RAD_PER_S * (
-        uvw[:, 0:1] * (directions.dir_n * cos_lat - directions.dir_m * sin_lat)
-        + directions.dir_l * (uvw[:, 1:2] * sin_lat - uvw[:, 2:3] * cos_lat)
-    )
-
-
 # ---------------------------------------------------------------------------
 # The closed forms, against the numerical average they approximate
 # ---------------------------------------------------------------------------
@@ -218,65 +210,121 @@ def test_the_bandwidth_envelope_matches_a_numerical_channel_average() -> None:
     np.testing.assert_allclose(factor[0], np.array(averaged), rtol=1e-8, atol=1e-12)
 
 
-def test_the_time_envelope_matches_a_numerically_rotated_sky() -> None:
-    """The independent oracle for the fringe rate: rotate the sky and average.
+#: Sidereal rate used only to size the first-order floor of the oracle below,
+#: with margin (the apparent rate stays within 1e-4 of it).
+_OMEGA_BOUND_RAD_S = 7.2921151e-5 * 1.0001
 
-    Nothing in this test differentiates anything.  It advances the hour angle at
-    the sidereal rate across the integration, rebuilds the direction cosines from
-    scratch at each step, averages the kernel's phase, and compares the modulus
-    of that average to the analytic ``sinc(pi dt nu_f)``.  A sign error, a
-    latitude dropped, or a ``u``/``v`` transposition in the fringe rate all fail
-    here, because the rotation itself carries none of those choices.
 
-    The agreement tolerance is ``1e-6`` rather than machine precision because
-    the envelope is the first-order (constant fringe-rate) result while the
-    average is exact: the fringe rate itself drifts across a 10-second
-    integration, and that curvature is the residual.
-    """
-    uvw = np.array([[400.0, -150.0, 25.0]], dtype=np.float64)
-    hour_angles = np.array([0.0, 0.6, -1.1])
-    decs = np.array([_LATITUDE_RAD, -0.15, 0.35])
-    directions = _directions_from_equatorial(hour_angles, decs)
-    term = _term(bandwidth=False)
+def _astropy_directions(coords, times) -> np.ndarray:
+    """``(..., 3)`` ENU direction cosines from Astropy ``AltAz`` (pressure 0)."""
+    from astropy import units as u
+    from astropy.coordinates import AltAz, EarthLocation
 
-    factor = _factor(term, uvw_wavelengths=uvw, directions=directions)
-
-    integration = float(_INTEGRATIONS[0])
-    offsets = np.linspace(-0.5, 0.5, 4_001) * integration
-    averaged = []
-    for index in range(directions.n_dir):
-        rotated = _directions_from_equatorial(
-            hour_angles[index] + EARTH_ROTATION_RAD_PER_S * offsets,
-            np.full(offsets.size, decs[index]),
-        )
-        path = (
-            uvw[0, 0] * rotated.dir_l
-            + uvw[0, 1] * rotated.dir_m
-            + uvw[0, 2] * (rotated.dir_n - 1.0)
-        )
-        phases = np.exp(-2j * np.pi * path)
-        mean = np.trapezoid(phases, offsets) / integration
-        centre = np.exp(
-            -2j
-            * np.pi
-            * (
-                uvw[0, 0] * directions.dir_l[index]
-                + uvw[0, 1] * directions.dir_m[index]
-                + uvw[0, 2] * (directions.dir_n[index] - 1.0)
-            )
-        )
-        averaged.append(abs(mean))
-        # And the average keeps the central phase: smearing is an amplitude
-        # effect, not a phase one.  The residual here is the *curvature* of the
-        # fringe rate across a ten-second integration on a 400-wavelength
-        # baseline -- an effect of the exact average that no first-order
-        # envelope models, and four orders of magnitude below the 10% amplitude
-        # loss the same geometry produces.
-        assert abs(np.angle(mean / centre)) < 1e-4
-
-    np.testing.assert_allclose(
-        np.abs(factor[0]), np.array(averaged), rtol=1e-6, atol=1e-12
+    location = EarthLocation.from_geodetic(
+        _LONGITUDE_RAD * u.rad, _LATITUDE_RAD * u.rad, _HEIGHT_M * u.m
     )
+    horizontal = coords.transform_to(
+        AltAz(obstime=times, location=location, pressure=0 * u.hPa)
+    )
+    alt = np.asarray(horizontal.alt.rad)
+    az = np.asarray(horizontal.az.rad)
+    return np.stack(
+        [np.cos(alt) * np.sin(az), np.cos(alt) * np.cos(az), np.sin(alt)], axis=-1
+    )
+
+
+def _batch(directions: np.ndarray, coords):
+    from radiosim.core.jones.directions import DirectionBatch
+
+    return DirectionBatch(
+        alt_rad=np.arcsin(directions[:, 2]),
+        az_rad=np.arctan2(directions[:, 0], directions[:, 1]),
+        dir_l=directions[:, 0],
+        dir_m=directions[:, 1],
+        dir_n=directions[:, 2],
+        ra_rad=np.asarray(coords.ra.rad),
+        dec_rad=np.asarray(coords.dec.rad),
+        hour_angle_rad=np.zeros(directions.shape[0]),
+        n_dir=directions.shape[0],
+    )
+
+
+@pytest.mark.parametrize("tracked", [False, True], ids=["zenith-drift", "tracked"])
+def test_the_time_envelope_matches_the_fringe_averaged_at_astropy_positions(
+    tracked: bool,
+) -> None:
+    """The fringe rate, against an average that differentiates nothing.
+
+    The oracle evaluates ``exp(-2 pi i b.(s(t) - c(t)) / lambda)`` at Astropy's
+    apparent positions (``AltAz``, pressure 0, under the pinned IERS table) on
+    2001 instants across the integration, with ``c`` the zenith or a tracked
+    ICRS centre carried through the same transform, averages it by Simpson's
+    rule and divides by the central phase. The envelope is the first-order
+    (constant-rate) model, so the bound is ten times its truncation floor:
+    the cubic phase term ``|phi3| dt^3 / 192`` plus the squared quadratic term
+    ``(|phi2| dt^2 / 8)^2 / 2``, with ``|phi_k| <= 2 pi (|b|/lambda) omega^k``.
+    The earlier rigid rotation about the geodetic site pole at a fixed rate
+    missed this average by 3.0e-7 (zenith drift) and 1.2e-7 (tracked) against
+    the 2.1e-9 bound; the current law meets it to 1.8e-11 and 1.3e-11.
+    """
+    from astropy import units as u
+    from astropy.coordinates import SkyCoord
+    from astropy.time import Time, TimeDelta
+    from scipy.integrate import simpson
+
+    from radiosim.core.iers import pinned_earth_orientation
+
+    # Long baselines and a short integration keep the first-order floor small
+    # (2.1e-10 here) while the envelope still smears by more than 2 %.
+    uvw = np.array(
+        [[4000.0, -1500.0, 250.0], [-1200.0, 3800.0, -100.0], [2500.0, 2500.0, 50.0]],
+        dtype=np.float64,
+    )
+    integration = 1.0
+    centre_time = Time(_TIMES_MJD[0], format="mjd", scale="utc")
+    with pinned_earth_orientation():
+        lst = centre_time.sidereal_time("apparent", longitude=21.4283 * u.deg).rad
+        coords = SkyCoord(
+            (lst + np.array([0.0, 0.6, -0.9, 0.3])) * u.rad,
+            (_LATITUDE_RAD + np.array([0.0, -0.15, 0.35, 0.5])) * u.rad,
+        )
+        phase_centre = SkyCoord(lst * u.rad, (_LATITUDE_RAD + 0.2) * u.rad)
+        directions = _astropy_directions(coords, centre_time)
+        offsets = np.linspace(-0.5, 0.5, 2001) * integration
+        instants = centre_time + TimeDelta(offsets, format="sec")
+        path = np.stack([_astropy_directions(coords, t) for t in instants])
+        if tracked:
+            centre = np.stack([_astropy_directions(phase_centre, t) for t in instants])
+            centre_now = _astropy_directions(phase_centre, centre_time)
+            relative = path - centre[:, None, :]
+        else:
+            centre_now = None
+            relative = path - np.array([0.0, 0.0, 1.0])
+    phases = np.exp(-2j * np.pi * np.einsum("ksj,bj->kbs", relative, uvw))
+    average = simpson(phases, x=offsets, axis=0) / integration
+    oracle = average / phases[offsets.size // 2]
+
+    term = _term(bandwidth=False, integrations=np.array([integration, integration]))
+    factor = np.asarray(
+        term.compute_baseline_factor(
+            baseline_pairs=((0, 1), (0, 2), (0, 3)),
+            baseline_uvw_wavelengths=uvw,
+            directions=_batch(directions, coords),
+            frequency_hz=float(_FREQUENCIES[0]),
+            freq_idx=0,
+            time_mjd=float(_TIMES_MJD[0]),
+            time_idx=0,
+            backend=_BACKEND,
+            dtype=np.float64,
+            phase_center_enu=None if centre_now is None else centre_now.reshape(3),
+        )
+    )
+    scale = 2.0 * math.pi * float(np.linalg.norm(uvw, axis=1).max())
+    phi2 = scale * _OMEGA_BOUND_RAD_S**2
+    phi3 = scale * _OMEGA_BOUND_RAD_S**3
+    floor = phi3 * integration**3 / 192.0 + 0.5 * (phi2 * integration**2 / 8.0) ** 2
+    assert float(np.min(factor)) < 0.99  # the case smears
+    np.testing.assert_allclose(factor, oracle.real, rtol=0.0, atol=10.0 * floor)
 
 
 def test_the_two_envelopes_multiply() -> None:
@@ -334,31 +382,34 @@ def test_the_time_envelope_is_one_at_zenith_only_without_an_east_west_arm() -> N
     """The time-factor clause, and the physics behind it.
 
     RadioSim's phase centre is the *fixed zenith*, not a tracked source, so a
-    source at the zenith still drifts through it during an integration.  The
-    residual fringe rate at zenith is ``omega_E u cos(lat)``, which vanishes when
-    and only when the baseline has no East-West component -- and a drift-scan
-    array with an East-West arm really does decorrelate its own zenith source.
+    source at the zenith still drifts through it during an integration. Its
+    residual fringe rate is ``omega u cos(lat)`` up to the pole's polar-motion
+    offset and diurnal aberration (a few parts in 1e6 of ``omega``), so a
+    North-South arm keeps an envelope within 1e-11 of 1 (not exactly 1: the
+    CIP is 1.6e-6 rad from the geodetic pole, so the zenith moves North-South
+    a little), while an East-West arm decorrelates its own zenith source by the
+    textbook amount.
     """
     zenith = _directions_from_equatorial(np.array([0.0]), np.array([_LATITUDE_RAD]))
     north_south = np.array([[0.0, 900.0, 250.0]], dtype=np.float64)
     east_west = np.array([[900.0, 0.0, 0.0]], dtype=np.float64)
     term = _term(bandwidth=False)
 
-    assert _factor(term, uvw_wavelengths=north_south, directions=zenith)[0, 0] == 1.0
+    north_south_factor = float(
+        _factor(term, uvw_wavelengths=north_south, directions=zenith)[0, 0]
+    )
+    assert 1.0 - 1e-11 <= north_south_factor <= 1.0
 
     east_west_factor = float(
         _factor(term, uvw_wavelengths=east_west, directions=zenith)[0, 0]
     )
-    predicted = float(
+    textbook = float(
         np.sinc(
-            float(_INTEGRATIONS[0])
-            * EARTH_ROTATION_RAD_PER_S
-            * 900.0
-            * math.cos(_LATITUDE_RAD)
+            float(_INTEGRATIONS[0]) * 7.2921151e-5 * 900.0 * math.cos(_LATITUDE_RAD)
         )
     )
-    assert east_west_factor < 1.0
-    assert east_west_factor == pytest.approx(predicted, rel=1e-14)
+    assert east_west_factor < 1.0 - 1e-3
+    assert east_west_factor == pytest.approx(textbook, rel=1e-5)
 
 
 def test_an_autocorrelation_is_never_smeared() -> None:
@@ -398,7 +449,9 @@ def test_the_envelope_approaches_one_as_the_width_and_the_integration_shrink() -
             channel_widths_hz=_WIDTHS * scale,
             integration_time_s=_INTEGRATIONS * scale,
             sample_times_mjd=_TIMES_MJD,
+            longitude_rad=_LONGITUDE_RAD,
             latitude_rad=_LATITUDE_RAD,
+            height_m=_HEIGHT_M,
         )
         losses.append(
             1.0 - float(_factor(term, uvw_wavelengths=uvw, directions=directions)[0, 0])
@@ -473,19 +526,25 @@ def test_each_channel_smears_by_its_own_declared_width() -> None:
 
 
 def test_each_sample_smears_by_its_own_integration_time() -> None:
-    """The time axis of the same rule."""
+    """The time axis of the same rule: sample ``k`` reads integration ``k``.
+
+    Swapping one sample's integration changes only that sample's envelope, bit
+    for bit, whatever the fringe-rate law.
+    """
     uvw = np.array([[700.0, -250.0, 30.0]], dtype=np.float64)
     directions = _directions_from_equatorial(np.array([0.3]), np.array([0.1]))
-    term = _term(bandwidth=False, integrations=np.array([10.0, 40.0]))
+    mixed = _term(bandwidth=False, integrations=np.array([10.0, 40.0]))
+    short = _term(bandwidth=False, integrations=np.array([10.0, 10.0]))
+    long = _term(bandwidth=False, integrations=np.array([40.0, 40.0]))
 
-    rate = _fringe_rate_hz(uvw, directions)
-    for time_idx, integration in ((0, 10.0), (1, 40.0)):
-        factor = _factor(
+    def at(term: SmearingFactorJones, time_idx: int) -> np.ndarray:
+        return _factor(
             term, uvw_wavelengths=uvw, directions=directions, time_idx=time_idx
         )
-        np.testing.assert_allclose(
-            factor, np.sinc(integration * rate), rtol=1e-14, atol=0.0
-        )
+
+    np.testing.assert_array_equal(at(mixed, 0), at(short, 0))
+    np.testing.assert_array_equal(at(mixed, 1), at(long, 1))
+    assert abs(float(at(mixed, 1)[0, 0]) - float(at(short, 1)[0, 0])) > 1e-3
 
 
 def test_a_grid_index_the_term_was_not_resolved_against_is_refused() -> None:
@@ -571,7 +630,9 @@ def test_a_term_with_both_kinds_disabled_cannot_be_constructed() -> None:
             channel_widths_hz=_WIDTHS,
             integration_time_s=_INTEGRATIONS,
             sample_times_mjd=_TIMES_MJD,
+            longitude_rad=_LONGITUDE_RAD,
             latitude_rad=_LATITUDE_RAD,
+            height_m=_HEIGHT_M,
         )
 
 
@@ -589,7 +650,9 @@ def test_the_constructor_refuses_grids_it_cannot_index() -> None:
                 channel_widths_hz=np.asarray(widths, dtype=np.float64),
                 integration_time_s=np.asarray(integrations, dtype=np.float64),
                 sample_times_mjd=_TIMES_MJD,
+                longitude_rad=_LONGITUDE_RAD,
                 latitude_rad=_LATITUDE_RAD,
+                height_m=_HEIGHT_M,
             )
 
 

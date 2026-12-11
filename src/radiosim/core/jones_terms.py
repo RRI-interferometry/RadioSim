@@ -1286,7 +1286,9 @@ def _resolve_smearing_term(
             time_grid.integration_time_seconds, dtype=np.float64
         ),
         sample_times_mjd=np.asarray(time_grid.to_mjd(), dtype=np.float64),
+        longitude_rad=math.radians(instrument.location.longitude_deg),
         latitude_rad=math.radians(instrument.location.latitude_deg),
+        height_m=float(instrument.location.height_m),
     )
 
 

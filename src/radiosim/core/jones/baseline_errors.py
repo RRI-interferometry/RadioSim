@@ -64,17 +64,121 @@ __all__ = [
     "BASELINE_FACTOR_TARGETS",
     "BaselineFactors",
     "BaselineMultiplicativeJones",
-    "EARTH_ROTATION_RAD_PER_S",
     "JonesBaselineTerm",
     "SmearingFactorJones",
+    "apparent_sky_motion_enu",
     "evaluate_baseline_factors",
 ]
 
-#: Earth's sidereal rotation rate, rad/s (IERS Conventions 2010, Table 1.1;
-#: ``omega_E``).  The *sidereal*
-#: rate and not ``2 pi / 86400``: the sky, not the Sun, is what rotates through
-#: a fringe.
-EARTH_ROTATION_RAD_PER_S: float = 7.2921150e-5
+_SPEED_OF_LIGHT_M_S = 299_792_458.0
+_ASTRONOMICAL_UNIT_M = 149_597_870_700.0
+#: Steps (s) of the two central differences combined by Richardson
+#: extrapolation; the truncation left is ``O((omega h)^4)``, below 1e-17.
+_MOTION_STEPS_S = (1.0, 2.0)
+
+
+def apparent_sky_motion_enu(
+    sample_times_mjd: Any,
+    *,
+    longitude_rad: float,
+    latitude_rad: float,
+    height_m: float,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """How apparent directions move in a site's ENU frame, per sample.
+
+    Returns ``(omega, beta_dot)``, each ``(T, 3)`` in ENU (East, North, Up):
+
+    * ``omega`` (rad/s) is the angular velocity of the GCRS-to-ENU rotation
+      ``M(t)``, read from ``dM/dt M^T``. ``M`` is ERFA's IAU 2006/2000A
+      celestial-to-terrestrial matrix (``c2t06a``: frame bias, precession,
+      nutation, the Earth rotation angle and polar motion) followed by the
+      site's geodetic ENU basis, so ``omega`` turns about the CIP at the
+      Earth-rotation-angle rate and carries the precession-nutation rate.
+    * ``beta_dot`` (1/s) is ``M d(beta)/dt``, where ``beta`` is the observer's
+      barycentric velocity over ``c`` in GCRS (Earth from ``epv00`` plus the
+      site's geocentric velocity), the velocity aberration uses.
+
+    A direction ``s`` then moves as ``ds/dt = omega x s + beta_dot -
+    (beta_dot . s) s`` (first order in ``beta``). Both are taken by central
+    differences of 1 s and 2 s combined by Richardson extrapolation, under the
+    pinned IERS table, so they follow the transform the solvers use for the
+    directions themselves (Astropy ``AltAz``, pressure 0).
+    """
+    from importlib import import_module
+
+    from radiosim.core.iers import pinned_earth_orientation
+
+    # Untyped libraries, held as ``Any`` (the repository's pattern for them).
+    erfa: Any = import_module("erfa")
+    u: Any = import_module("astropy.units")
+    coordinates: Any = import_module("astropy.coordinates")
+    time_module: Any = import_module("astropy.time")
+    iers: Any = import_module("astropy.utils.iers")
+    EarthLocation: Any = coordinates.EarthLocation
+    Time: Any = time_module.Time
+    TimeDelta: Any = time_module.TimeDelta
+
+    times = np.asarray(sample_times_mjd, dtype=np.float64).reshape(-1)
+    sin_lon, cos_lon = math.sin(longitude_rad), math.cos(longitude_rad)
+    sin_lat, cos_lat = math.sin(latitude_rad), math.cos(latitude_rad)
+    itrs_to_enu = np.array(
+        [
+            [-sin_lon, cos_lon, 0.0],
+            [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat],
+            [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat],
+        ]
+    )
+    location = EarthLocation.from_geodetic(
+        longitude_rad * u.rad, latitude_rad * u.rad, height_m * u.m
+    )
+    h1, h2 = _MOTION_STEPS_S
+    offsets = np.array([-h2, -h1, 0.0, h1, h2])
+    with pinned_earth_orientation():
+        centre = Time(times, format="mjd", scale="utc")
+        grid = centre[:, None] + TimeDelta(offsets[None, :], format="sec")
+        tt, ut1, tdb = grid.tt, grid.ut1, grid.tdb
+        xp, yp = iers.earth_orientation_table.get().pm_xy(grid)
+        gcrs_to_itrs = erfa.c2t06a(
+            tt.jd1, tt.jd2, ut1.jd1, ut1.jd2, xp.to_value(u.rad), yp.to_value(u.rad)
+        )
+        _, earth_bary = erfa.epv00(tdb.jd1, tdb.jd2)
+        _, site_velocity = location.get_gcrs_posvel(grid)
+    gcrs_to_enu = np.einsum("ij,tojk->toik", itrs_to_enu, gcrs_to_itrs)
+    beta = (
+        np.asarray(earth_bary["v"]) * (_ASTRONOMICAL_UNIT_M / 86_400.0)
+        + np.moveaxis(site_velocity.xyz.to_value(u.m / u.s), 0, -1)
+    ) / _SPEED_OF_LIGHT_M_S
+
+    def derivative(values: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        near = (values[:, 3] - values[:, 1]) / (2.0 * h1)
+        far = (values[:, 4] - values[:, 0]) / (2.0 * h2)
+        return (4.0 * near - far) / 3.0
+
+    rotation = gcrs_to_enu[:, 2]
+    generator = np.einsum("tij,tkj->tik", derivative(gcrs_to_enu), rotation)
+    skew = 0.5 * (generator - np.swapaxes(generator, 1, 2))
+    omega = np.stack([skew[:, 2, 1], skew[:, 0, 2], skew[:, 1, 0]], axis=-1)
+    beta_dot = np.einsum("tij,tj->ti", rotation, derivative(beta))
+    return omega.astype(np.float64), beta_dot.astype(np.float64)
+
+
+def _direction_rate(
+    east: Any,
+    north: Any,
+    up: Any,
+    omega: Sequence[float],
+    beta_dot: Sequence[float],
+) -> tuple[Any, Any, Any]:
+    """``ds/dt = omega x s + beta_dot - (beta_dot . s) s`` for ``s = (l, m, n)``."""
+    wx, wy, wz = (float(value) for value in omega)
+    bx, by, bz = (float(value) for value in beta_dot)
+    along = bx * east + by * north + bz * up
+    return (
+        wy * up - wz * north + bx - along * east,
+        wz * east - wx * up + by - along * north,
+        wx * north - wy * east + bz - along * up,
+    )
+
 
 #: The two points a baseline factor may attach to, and the only two values
 #: :attr:`JonesBaselineTerm.hadamard_target` may take.
@@ -526,33 +630,38 @@ class SmearingFactorJones(JonesBaselineTerm):
     The fringe rate
     ---------------
     RadioSim's baselines are constant ENU vectors and its phase centre is the
-    fixed zenith, so the whole time dependence of the phase is the sky rotating
-    through both.  With ``p = (0, cos(lat), sin(lat))`` the celestial pole in
-    ENU and ``ds/dt = -omega_E (p x s)``::
+    fixed zenith, so the whole time dependence of the phase is the motion of
+    the apparent direction ``s`` in ENU, and in cycles per second
+    ``nu_f = (u, v, w) . ds/dt``. The motion is the one the solvers' own
+    directions follow (Astropy ``AltAz`` under the pinned IERS table), from
+    :func:`apparent_sky_motion_enu`::
 
-        dl/dt = -omega_E ( n cos(lat) - m sin(lat) )
-        dm/dt = -omega_E l sin(lat)
-        dn/dt = +omega_E l cos(lat)
+        ds/dt = omega x s + beta_dot - (beta_dot . s) s
 
-    and therefore, in cycles per second::
-
-        nu_f = omega_E [ u ( n cos(lat) - m sin(lat) ) + l ( v sin(lat) - w cos(lat) ) ]
-
-    The first component is ``-dl/dt`` and equals ``omega_E cos(dec) cos(H)``,
-    which is the textbook fringe rate of an East-West baseline; the other two
-    are what a non-coplanar array adds.
+    ``omega`` turns about the Celestial Intermediate Pole at the
+    Earth-rotation-angle rate, so polar motion is included (the pole sits
+    1.6e-6 to 2.2e-6 rad from the geodetic site pole ``(0, cos lat, sin lat)``
+    on the three dates measured below), with the precession-nutation rate;
+    ``beta_dot`` is the drift of velocity aberration, mostly the site's
+    rotation (diurnal aberration, ``|beta| = 1.3e-6`` at the default test
+    site). The earlier rigid rotation about the geodetic site pole at a fixed
+    ``7.2921150e-5 rad/s`` left out both and missed Astropy's direction rates
+    by up to 3.4e-6 of ``omega`` (largest ``|ds/dt|`` error, 376 to 380 sources above
+    20 deg altitude at each of 2025-01-01T00:00, 2025-06-15T13:30 and
+    2026-03-01T06:00 UTC, latitude -30.72 deg); this law meets them to 1.1e-8
+    of ``omega`` there (oracle: 4th-order central differences of the Astropy
+    directions, self-consistent to 1e-9). Light deflection by the Sun is not
+    differentiated.
 
     A tracked phase centre
     ----------------------
     With a tracked centre ``s0(t)`` (``phase_center_enu``) the correlator
     removes ``b.s0`` instead of ``b.z``, so the residual delay is
-    ``b.(s - s0) / c`` and, because ``s0`` turns with the sky
-    (``ds0/dt = -omega_E (p x s0)``), the residual fringe rate is
-    ``omega_E b.(p x (s - s0))``: both are the zenith-drift expressions above
-    evaluated on ``s - s0`` (for the rate, in place of ``s``).  A source at the
-    centre then has both envelopes exactly ``1`` on every baseline, which is
-    what tracking means.  Precession and aberration change ``s0`` far more
-    slowly than the Earth turns and are not differentiated.
+    ``b.(s - s0) / c`` and, because ``s0`` moves by the same law as any
+    apparent direction, the residual fringe rate is ``b.(ds/dt - ds0/dt)``
+    with both rates from the expression above. A source at the centre then has
+    both envelopes exactly ``1`` on every baseline, which is what tracking
+    means.
 
     Consequences worth stating, because they are asserted rather than assumed:
     both envelopes are ``<= 1``; the bandwidth envelope is
@@ -581,9 +690,11 @@ class SmearingFactorJones(JonesBaselineTerm):
     channel_frequencies_hz, channel_widths_hz : ndarray
         ``(F,)`` resolved channel centres and their declared widths.
     integration_time_s, sample_times_mjd : ndarray
-        ``(T,)`` resolved integration times and sample centres.
-    latitude_rad : float
-        The array's geodetic latitude, for the fringe rate.
+        ``(T,)`` resolved integration times and sample centres (UTC MJD).
+    longitude_rad, latitude_rad, height_m : float
+        The array's geodetic (WGS84) site, for the fringe rate. The motion of
+        the sky in its ENU frame is evaluated once per sample here, under the
+        pinned IERS table.
 
     Raises
     ------
@@ -606,7 +717,9 @@ class SmearingFactorJones(JonesBaselineTerm):
         channel_widths_hz: Any,
         integration_time_s: Any,
         sample_times_mjd: Any,
+        longitude_rad: float,
         latitude_rad: float,
+        height_m: float,
     ) -> None:
         if type(bandwidth_smearing) is not bool or type(time_smearing) is not bool:
             raise TypeError("bandwidth_smearing and time_smearing must be booleans")
@@ -644,8 +757,14 @@ class SmearingFactorJones(JonesBaselineTerm):
         if not bool(np.all(integrations > 0.0)):
             raise ValueError("integration_time_s must be positive")
         latitude = float(latitude_rad)
-        if not math.isfinite(latitude):
-            raise ValueError("latitude_rad must be finite")
+        longitude = float(longitude_rad)
+        height = float(height_m)
+        if not (
+            math.isfinite(latitude)
+            and math.isfinite(longitude)
+            and math.isfinite(height)
+        ):
+            raise ValueError("longitude_rad, latitude_rad and height_m must be finite")
 
         self._bandwidth_smearing = bandwidth_smearing
         self._time_smearing = time_smearing
@@ -654,6 +773,21 @@ class SmearingFactorJones(JonesBaselineTerm):
         self._integration_time_s = integrations
         self._sample_times_mjd = times
         self._latitude_rad = latitude
+        self._longitude_rad = longitude
+        self._height_m = height
+        self._sky_angular_velocity_enu: npt.NDArray[np.float64] | None = None
+        self._aberration_drift_enu: npt.NDArray[np.float64] | None = None
+        if time_smearing:
+            omega, beta_dot = apparent_sky_motion_enu(
+                times,
+                longitude_rad=longitude,
+                latitude_rad=latitude,
+                height_m=height,
+            )
+            omega.setflags(write=False)
+            beta_dot.setflags(write=False)
+            self._sky_angular_velocity_enu = omega
+            self._aberration_drift_enu = beta_dot
 
     @property
     def name(self) -> str:
@@ -783,24 +917,22 @@ class SmearingFactorJones(JonesBaselineTerm):
             factor = xp.sinc(width_hz * residual_delay_s)
         if self._time_smearing:
             integration_s = self._integration(time_idx, time_mjd)
-            sin_latitude = math.sin(self._latitude_rad)
-            cos_latitude = math.cos(self._latitude_rad)
-            if phase_center_enu is None:
-                fringe_rate_hz = EARTH_ROTATION_RAD_PER_S * (
-                    bl_u * (dir_n * cos_latitude - dir_m * sin_latitude)
-                    + dir_l * (bl_v * sin_latitude - bl_w * cos_latitude)
-                )
-            else:
-                # The centre turns with the sky, so the residual rate is that
-                # of ``s - s0``: the same expression on the difference.
+            assert self._sky_angular_velocity_enu is not None
+            assert self._aberration_drift_enu is not None
+            omega = self._sky_angular_velocity_enu[int(time_idx)]
+            beta_dot = self._aberration_drift_enu[int(time_idx)]
+            rate_e, rate_n, rate_u = _direction_rate(
+                dir_l, dir_m, dir_n, omega, beta_dot
+            )
+            if phase_center_enu is not None:
+                # The centre moves by the same law, so the residual rate is
+                # that of ``s - s0``.
                 l0, m0, n0 = (float(value) for value in phase_center_enu)
-                dl = dir_l - l0
-                dm = dir_m - m0
-                dn = dir_n - n0
-                fringe_rate_hz = EARTH_ROTATION_RAD_PER_S * (
-                    bl_u * (dn * cos_latitude - dm * sin_latitude)
-                    + dl * (bl_v * sin_latitude - bl_w * cos_latitude)
-                )
+                rate0_e, rate0_n, rate0_u = _direction_rate(l0, m0, n0, omega, beta_dot)
+                rate_e = rate_e - rate0_e
+                rate_n = rate_n - rate0_n
+                rate_u = rate_u - rate0_u
+            fringe_rate_hz = bl_u * rate_e + bl_v * rate_n + bl_w * rate_u
             time_factor = xp.sinc(integration_s * fringe_rate_hz)
             factor = time_factor if factor is None else factor * time_factor
         return xp.asarray(factor, dtype=dtype)
@@ -816,5 +948,7 @@ class SmearingFactorJones(JonesBaselineTerm):
             "time_smearing": self._time_smearing,
             "channel_widths_hz": [float(value) for value in self._channel_widths_hz],
             "integration_time_s": [float(value) for value in self._integration_time_s],
+            "longitude_rad": self._longitude_rad,
             "latitude_rad": self._latitude_rad,
+            "height_m": self._height_m,
         }
