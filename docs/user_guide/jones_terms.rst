@@ -1358,14 +1358,16 @@ rotation and scales exactly as :math:`1/\nu^2` through :math:`\lambda^2`. The
 two are separable by that difference alone: halve the frequency and the phase
 doubles while the rotation angle quadruples.
 
-:math:`k_\mathrm{TEC} = 40.308 \times 10^{16} / c \approx 1.3445 \times 10^{9}`
-Hz TECU⁻¹, which is the standard :math:`40.308\, \mathrm{TEC}/\nu^2` excess path
-written as a phase, with one TECU being :math:`10^{16}` electrons m⁻².
+:math:`k_\mathrm{TEC} = K \times 10^{16} / c = 1.34453659 \times 10^{9}`
+Hz TECU⁻¹ with :math:`K = e^2 / (8 \pi^2 \epsilon_0 m_e) = 40.308193`
+m³ s⁻² from the CODATA 2022 constants: the standard
+:math:`K\, \mathrm{TEC}/\nu^2` excess path written as a phase, with one TECU
+being :math:`10^{16}` electrons m⁻².
 
 **The sign is a phase advance.** A plasma has refractive index
-:math:`n = 1 - 40.308\, N_e/\nu^2 < 1`, so the excess *phase* path is
-:math:`-40.308\, \mathrm{TEC}/\nu^2` while the excess *group* path is
-:math:`+40.308\, \mathrm{TEC}/\nu^2`: the ionosphere advances the carrier and
+:math:`n = 1 - K\, N_e/\nu^2 < 1`, so the excess *phase* path is
+:math:`-K\, \mathrm{TEC}/\nu^2` while the excess *group* path is
+:math:`+K\, \mathrm{TEC}/\nu^2`: the ionosphere advances the carrier and
 delays the envelope. RadioSim maps a delay :math:`\tau` to
 :math:`e^{-2\pi i \nu \tau}` everywhere (``Kd``, ``Rc``, ``T`` and the
 geometric :math:`K = e^{-2\pi i\, \vec b \cdot \vec s}` with
@@ -1379,7 +1381,7 @@ The visible consequence is the direction of refraction. Under a column that
 grows along :math:`\hat x` on the ground, a baseline picks up
 :math:`\phi_p - \phi_q = -2\pi k_\mathrm{TEC}(\mathrm{sTEC}_q -
 \mathrm{sTEC}_p)/\nu`, the geometric phase of a source displaced by
-:math:`\delta\theta = 40.308\, \partial\mathrm{TEC}/\partial x\,/\nu^2`
+:math:`\delta\theta = K\, \partial\mathrm{TEC}/\partial x\,/\nu^2`
 radians **toward higher TEC**: the wavefront is advanced where the column is
 larger, so it arrives as if from that side. At 150 MHz a 0.01 TECU km⁻¹
 gradient moves sources by about 37 arcsec.
@@ -1414,13 +1416,49 @@ Four vertical-TEC models are offered:
 * ``constant`` — one column for the whole array. Every antenna sees the same
   scalar phase for a given direction, so it cancels source by source on every
   baseline and changes no visibility, for a single source or a wide field.
-* ``gradient`` — a linear gradient in topocentric East and North, evaluated at
-  **each antenna's own ionospheric pierce point**. This is the minimal model
-  that makes the phase differ between antennas, and therefore the minimal model
-  with a closure-visible effect.
+* ``gradient`` — a linear gradient in topocentric East and North. This is the
+  minimal model that makes the phase differ between antennas. What "per
+  kilometre" is measured along is a required choice (below).
 * ``turbulent`` — a seeded von Kármán or Kolmogorov screen added to a background
   column, optionally drifting with frozen flow (below).
 * ``ionex`` — the vertical column read from IONEX 1.x global maps (below).
+
+Where a gradient is evaluated
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``evaluated_at`` is required with ``kind: gradient``; its three values are three
+different statements about the ionosphere:
+
+``pierce_point_shell``
+    :math:`\mathrm{VTEC} = V_0 + \vec g \cdot \vec x`, with :math:`\vec x` the
+    arc on the shell from the point above the array reference position to the
+    antenna's own pierce point.
+``pierce_point_ground_projected``
+    The same point, with the arc projected to the ground, so it is
+    :math:`R_E/(R_E+h)` as long.
+``antenna``
+    :math:`\mathrm{VTEC} = V_0 + \vec g \cdot \vec b`, with :math:`\vec b` the
+    antenna's own offset: one vertical column per antenna, the same in every
+    direction before the slant factor (the isoplanatic reading).
+
+The pierce points come from intersecting each antenna's ray with the shell in
+three dimensions. Two parallel rays a distance :math:`b` apart cross the shell
+:math:`b` apart at zenith, but only :math:`b \cos z/\cos z'` apart along the
+azimuth at zenith angle :math:`z`. So the readings differ. Differential slant
+column of an eastward 3 km baseline seen due East, for a 350 km shell and a
+gradient of (0.05, 0.03) TECU km⁻¹:
+
+=========  ======================  ==================================  ============
+Elevation  ``pierce_point_shell``  ``pierce_point_ground_projected``   ``antenna``
+=========  ======================  ==================================  ============
+90°        0.1500 TECU             0.1422 TECU                         0.1500 TECU
+70°        0.1575 TECU             0.1493 TECU                         0.1586 TECU
+45°        0.1926 TECU             0.1825 TECU                         0.2021 TECU
+20°        0.2483 TECU             0.2354 TECU                         0.3300 TECU
+=========  ======================  ==================================  ============
+
+The slant factor itself is evaluated once per direction, at the array
+reference's elevation, for every antenna.
 
 Turbulent screens and frozen flow
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1453,8 +1491,8 @@ choice is required:
     :math:`(12\pi/5K_D)\,(2\pi r/1\,\mathrm{m})^{-5/3} = 0.5365\,(\dots)^{-5/3}`,
     below :math:`10^{-4}` beyond 5 m.
 ``screen_plane``
-    ``ground_projected`` (the plane the ``gradient`` uses) or ``shell`` (arcs on
-    the shell, :math:`(R_E+h)/R_E` longer). The screen's lengths and its drift
+    ``ground_projected`` or ``shell``: arcs to each antenna's own pierce point,
+    projected to the ground or on the shell (:math:`(R_E+h)/R_E` as long). The screen's lengths and its drift
     velocity are measured in this plane.
 ``seed``
     The realisation, an integer in :math:`[0, 2^{63})`.
@@ -1605,7 +1643,8 @@ Configuration
 
 A ``gradient`` screen adds ``gradient_east_tecu_per_km`` and
 ``gradient_north_tecu_per_km``, at least one of which must be non-zero — a
-gradient model with no gradient is the constant model written the long way.
+gradient model with no gradient is the constant model written the long way —
+and the required ``evaluated_at``.
 The per-antenna override carries no ``feed``: a rotation measure is a property
 of the line of sight, not of a receptor.
 
@@ -1615,7 +1654,7 @@ What an interferometer actually sees
 The dispersive phase is a **scalar**, so a ``constant`` screen — which every
 antenna shares — cancels exactly in :math:`J_p C_s J_p^H`, on every baseline and
 for any field width. That is why the ``gradient`` model exists: it is the
-smallest model whose pierce points differ between antennas, and therefore the
+smallest model whose column differs between antennas, and therefore the
 smallest one with a closure-visible dispersive effect.
 
 The Faraday half is not scalar, so it survives even when both antennas share it:
@@ -1914,8 +1953,7 @@ knowing which claim rests on which.
 computes the reference value from the published closed form *written out in the
 test body*, not by calling the production function — a test that calls the code
 it is testing is a tautology. ``Z``'s dispersive phase is checked against
-``40.308 TEC / nu^2`` metres (TMS eq. 13.128) and ``k_TEC = 1.3445e9 Hz
-TECU^-1``, with the phase-advance sign derived from ``n < 1``, a positive group
+``K TEC / nu^2`` metres (TMS eq. 13.128) with ``K`` from CODATA, with the phase-advance sign derived from ``n < 1``, a positive group
 delay, and the refraction of a source toward higher TEC through ``Simulator.run``;
 ``D``'s ``ixr`` kind against the singular-value IXR of Carozzi & Woan (2011)
 and its unpolarized cross-hand response; ``T``'s zenith hydrostatic delay and

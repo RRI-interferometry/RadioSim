@@ -41,10 +41,11 @@ Added
   height maps of zeros are read and recorded. Three-dimensional maps, height
   maps that are not zero, negative map values and runs outside the maps are
   refused. A CODE final map file (2025-01-01) was read and checked against
-  values taken from its text by hand. Documents that do not use the
-  new kinds keep their cube, ``scientific_sha256``, ``provenance_sha256`` and
-  ``jones_sha256`` (measured against the parent on four documents with no
-  ``jones``, ``constant`` with Faraday, ``gradient`` and ``T`` with ``Z``).
+  values taken from its text by hand. Adding these kinds moved no cube,
+  ``scientific_sha256``, ``provenance_sha256`` or ``jones_sha256`` of a document
+  that does not use them (four documents: no ``jones``, ``constant`` with
+  Faraday, ``gradient``, ``T`` with ``Z``); the TEC entry under "Changed" moves
+  the three with ``Z``.
 
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
@@ -1811,6 +1812,23 @@ Added
 
 Changed
 ^^^^^^^
+
+- **Breaking:** ``jones.Z.tec`` with ``kind: gradient`` requires
+  ``evaluated_at``: ``pierce_point_shell``, ``pierce_point_ground_projected`` or
+  ``antenna``. The column was evaluated at the reference ray's ground arc plus
+  the antenna's unprojected ground offset, which is no point on the shell: for a
+  350 km shell, a (0.05, 0.03) TECU/km gradient and eastward baselines of
+  0.1 to 10.8 km seen due East, its differential column was 5.5 % above the
+  ground-projected reading's at zenith and 40 % above at 20 degrees elevation,
+  and 0.7 %, 5 % and 33 % above the shell reading's at 70, 45 and 20 degrees.
+  Each antenna's own ray is now intersected with the shell in three dimensions.
+  ``antenna`` keeps the previous differential column, as a stated choice. The
+  ``turbulent`` screen uses the same pierce points. The TEC phase constant is now derived
+  from CODATA 2022, ``e^2 / (8 pi^2 eps_0 m_e) = 40.308193`` instead of
+  ``40.308``, which raises every dispersive phase by 4.79e-6 of itself. A
+  missing ``evaluated_at`` or ``ionex.slant_mapping`` is refused with the values
+  it accepts. Runs without ``jones.Z`` are unchanged. See
+  :doc:`migration_guide`.
 
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for

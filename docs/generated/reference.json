@@ -1447,7 +1447,7 @@
       },
       "ConstantTecModel": {
         "additionalProperties": false,
-        "description": "One vertical electron column for the whole array.\n\nProduces an antenna-common but direction-varying phase: a single source at\nzenith changes no visibility, while a wide field does -- which is the\ndiscriminating test.\n\nParameters\n----------\nvertical_tec_tecu\n    The vertical column in TECU (``1 TECU = 1e16`` electrons m^-2).  A\n    negative column is rejected at resolution.",
+        "description": "One vertical electron column for the whole array.\n\nProduces an antenna-common but direction-varying phase, which cancels source\nby source on every baseline: alone, it changes no visibility.\n\nParameters\n----------\nvertical_tec_tecu\n    The vertical column in TECU (``1 TECU = 1e16`` electrons m^-2).  A\n    negative column is rejected at resolution.",
         "properties": {
           "kind": {
             "const": "constant",
@@ -1726,6 +1726,62 @@
         "title": "DerivedParabolicTaperConfig",
         "type": "object"
       },
+      "DifferentialTecStrength": {
+        "additionalProperties": false,
+        "description": "Screen strength as the rms vertical-TEC difference at a separation.\n\n``sqrt(D_TEC(separation_m)) = rms_tecu`` on the inertial-range power law.",
+        "properties": {
+          "kind": {
+            "const": "differential_tec_rms",
+            "title": "Kind",
+            "type": "string"
+          },
+          "rms_tecu": {
+            "exclusiveMinimum": 0.0,
+            "title": "Rms Tecu",
+            "type": "number"
+          },
+          "separation_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Separation M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "rms_tecu",
+          "separation_m"
+        ],
+        "title": "DifferentialTecStrength",
+        "type": "object"
+      },
+      "DiffractiveScaleStrength": {
+        "additionalProperties": false,
+        "description": "Screen strength as the diffractive scale at a reference frequency.\n\n``D_phi(r) = (r / r_diff)^(5/3)`` through the vertical column at\n``reference_frequency_hz``: the separation at which the phase structure\nfunction is one rad^2 (Mevius et al. 2016).",
+        "properties": {
+          "diffractive_scale_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Diffractive Scale M",
+            "type": "number"
+          },
+          "kind": {
+            "const": "diffractive_scale",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reference_frequency_hz": {
+            "exclusiveMinimum": 0.0,
+            "title": "Reference Frequency Hz",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "diffractive_scale_m",
+          "reference_frequency_hz"
+        ],
+        "title": "DiffractiveScaleStrength",
+        "type": "object"
+      },
       "DipoleGroundPlaneIlluminationConfig": {
         "additionalProperties": false,
         "description": "Dipole-over-ground-plane illumination parameters.\n\n``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the\npattern has a null on axis, so it has no on-axis normalization.",
@@ -1762,6 +1818,32 @@
           "pattern"
         ],
         "title": "DipoleGroundPlaneIlluminationConfig",
+        "type": "object"
+      },
+      "EastNorthScreenVelocity": {
+        "additionalProperties": false,
+        "description": "A screen velocity given by its topocentric East and North components.\n\nThe velocity of the screen itself, in metres per second, in the plane the\nscreen is defined in (see the screen's own documentation for that plane).\nSigned; at least one component must be non-zero.",
+        "properties": {
+          "east_m_per_s": {
+            "title": "East M Per S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "east_north",
+            "title": "Kind",
+            "type": "string"
+          },
+          "north_m_per_s": {
+            "title": "North M Per S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "east_m_per_s",
+          "north_m_per_s"
+        ],
+        "title": "EastNorthScreenVelocity",
         "type": "object"
       },
       "EllipticalApertureBeamModelConfig": {
@@ -2343,6 +2425,68 @@
         "title": "FrequencyTableConfig",
         "type": "object"
       },
+      "FriedLengthStrength": {
+        "additionalProperties": false,
+        "description": "Screen strength as Fried's ``r0`` of the phase at a reference frequency.\n\n``D_phi(r) = 6.8839 (r / r0)^(5/3)`` through the vertical column at\n``reference_frequency_hz``; this sets the inertial-range amplitude.",
+        "properties": {
+          "kind": {
+            "const": "r0",
+            "title": "Kind",
+            "type": "string"
+          },
+          "r0_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "R0 M",
+            "type": "number"
+          },
+          "reference_frequency_hz": {
+            "exclusiveMinimum": 0.0,
+            "title": "Reference Frequency Hz",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "r0_m",
+          "reference_frequency_hz"
+        ],
+        "title": "FriedLengthStrength",
+        "type": "object"
+      },
+      "FrozenFlowDriftConfig": {
+        "additionalProperties": false,
+        "description": "Frozen-flow drift of an ionospheric screen.\n\nThe screen is a pattern fixed in its own frame that translates rigidly with\n``velocity``: its value at position ``x`` and time ``t`` is the value the\nstatic screen has at ``x - v (t - t_ref)``.  The displacement is computed\nfrom the absolute time, so a run over a subset of the times sees the same\nvalues at the times it shares with the full run.\n\nParameters\n----------\nvelocity\n    The screen velocity, ``east_north`` or ``speed_azimuth``.\nreference_epoch_utc\n    ``t_ref``: the UTC time at which the screen sits at its undisplaced\n    position, written as ``YYYY-MM-DDTHH:MM:SS[.fff]``.  Required: the\n    first sample of a run would make the values depend on which samples the\n    run holds.",
+        "properties": {
+          "reference_epoch_utc": {
+            "title": "Reference Epoch Utc",
+            "type": "string"
+          },
+          "velocity": {
+            "discriminator": {
+              "mapping": {
+                "east_north": "#/$defs/EastNorthScreenVelocity",
+                "speed_azimuth": "#/$defs/SpeedAzimuthScreenVelocity"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/EastNorthScreenVelocity"
+              },
+              {
+                "$ref": "#/$defs/SpeedAzimuthScreenVelocity"
+              }
+            ],
+            "title": "Velocity"
+          }
+        },
+        "required": [
+          "velocity",
+          "reference_epoch_utc"
+        ],
+        "title": "FrozenFlowDriftConfig",
+        "type": "object"
+      },
       "FullSiderealObsTimeConfig": {
         "additionalProperties": false,
         "description": "The strict full-sidereal m-mode time variant.\n\n``sidereal_samples`` is a strict positive integer and\n``integration_fraction`` a strict finite float in ``(0, 1]`` that scales the\ntop-hat width without removing a sample.  No duration, UTC cadence, explicit\ntime list, flag or window weight is accepted in this variant: the sample\ncentres are a complete, unflagged, uniformly spaced Earth Rotation Angle\ncycle with no duplicated endpoint, and the exact-turn construction\nowns every centre, boundary and horizon cut.",
@@ -2506,8 +2650,17 @@
       },
       "GradientTecModel": {
         "additionalProperties": false,
-        "description": "A vertical column with a linear gradient across the array's sky.\n\nThe column is evaluated at each antenna's own ionospheric **pierce point**,\nso two antennas looking at the same direction see different columns.  That is\nthe minimal model with a closure-visible effect, and it is why this variant\nexists at all rather than being expressible as a constant.\n\nParameters\n----------\nvertical_tec_tecu\n    The column at the array reference position, in TECU.\ngradient_east_tecu_per_km, gradient_north_tecu_per_km\n    The gradient with the pierce point's topocentric East and North offset,\n    in TECU per kilometre.  Signed.  At least one must be non-zero: a\n    gradient model with no gradient is the constant model written the long\n    way, and accepting it would let a document say ``gradient`` while meaning\n    something else.",
+        "description": "A vertical column with a linear gradient across the array's sky.\n\nTwo antennas looking at the same direction see different columns.  That is\nthe minimal model that changes a visibility through the dispersive phase, and\nit is why this variant exists rather than being expressible as a constant.\n\nParameters\n----------\nvertical_tec_tecu\n    The column at the array reference position, in TECU.\ngradient_east_tecu_per_km, gradient_north_tecu_per_km\n    The gradient with topocentric East and North offset, in TECU per\n    kilometre.  Signed.  At least one must be non-zero: a\n    gradient model with no gradient is the constant model written the long\n    way, and accepting it would let a document say ``gradient`` while meaning\n    something else.\nevaluated_at\n    What \"per kilometre\" is measured along.  ``pierce_point_shell``: the arc\n    on the shell to the antenna's own pierce point.\n    ``pierce_point_ground_projected``: that arc projected to the ground,\n    ``R_E / (R_E + h)`` as long.  ``antenna``: the antenna's own offset, so\n    each antenna has one vertical column for every direction.  Required: at\n    20 degrees elevation the differential column of the ``antenna`` reading\n    is 33 % larger than the shell reading's (350 km shell, baseline along\n    the azimuth).\n\nNotes\n-----\nA gradient takes no frozen-flow ``drift``.  Translating a linear gradient\nby ``v dt`` adds the uniform column ``-g . v dt``, and a uniform column\nis common to every antenna for a given direction, so it cancels exactly\nin every correlation: a drifting gradient is a different matrix but the\nsame visibilities.  A configured effect that cannot change the run is\nrefused, so the drift belongs to the screens on which it is visible.\n\nThis holds only while the Faraday rotation is configured independently of\nthe column.  Once the rotation measure is derived from the slant TEC (queue\nrow 21), a translated gradient changes the rotation every antenna shares,\na common rotation does change polarized visibilities (``F C F^H`` rotates\n``Q`` and ``U``), and this refusal must be revisited.",
         "properties": {
+          "evaluated_at": {
+            "enum": [
+              "antenna",
+              "pierce_point_ground_projected",
+              "pierce_point_shell"
+            ],
+            "title": "Evaluated At",
+            "type": "string"
+          },
           "gradient_east_tecu_per_km": {
             "default": 0.0,
             "title": "Gradient East Tecu Per Km",
@@ -2530,7 +2683,8 @@
         },
         "required": [
           "kind",
-          "vertical_tec_tecu"
+          "vertical_tec_tecu",
+          "evaluated_at"
         ],
         "title": "GradientTecModel",
         "type": "object"
@@ -2675,9 +2829,70 @@
         "title": "InstrumentLocationConfig",
         "type": "object"
       },
+      "IonexTecModel": {
+        "additionalProperties": false,
+        "description": "Vertical TEC from an IONEX 1.x global map file.\n\nThe file's own single-layer height and base radius define the shell, so\n``jones.Z.shell_height_km`` must not be written with this model.  The file\nenters the fingerprint by its SHA-256, not by its path.  See\n:mod:`radiosim.core.jones.ionex` for the reader and the interpolation.\n\nParameters\n----------\nfile\n    The IONEX file, resolved against the document's directory.\ntime_interpolation\n    ``rotated_linear`` (the standard's recommendation), ``linear``,\n    ``rotated_nearest`` or ``nearest``.  Required: no scheme is a default.\nspatial_interpolation\n    ``bilinear`` (the standard's 4-point formula) or ``nearest``.\nslant_mapping\n    ``thin_shell`` or ``modified_single_layer`` (with its height and alpha).\n    Required: a producer's maps may have been estimated with either.",
+        "properties": {
+          "file": {
+            "format": "path",
+            "title": "File",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ionex",
+            "title": "Kind",
+            "type": "string"
+          },
+          "slant_mapping": {
+            "discriminator": {
+              "mapping": {
+                "modified_single_layer": "#/$defs/ModifiedSingleLayerSlantMapping",
+                "thin_shell": "#/$defs/ThinShellSlantMapping"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ThinShellSlantMapping"
+              },
+              {
+                "$ref": "#/$defs/ModifiedSingleLayerSlantMapping"
+              }
+            ],
+            "title": "Slant Mapping"
+          },
+          "spatial_interpolation": {
+            "enum": [
+              "bilinear",
+              "nearest"
+            ],
+            "title": "Spatial Interpolation",
+            "type": "string"
+          },
+          "time_interpolation": {
+            "enum": [
+              "rotated_linear",
+              "linear",
+              "rotated_nearest",
+              "nearest"
+            ],
+            "title": "Time Interpolation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "file",
+          "time_interpolation",
+          "spatial_interpolation",
+          "slant_mapping"
+        ],
+        "title": "IonexTecModel",
+        "type": "object"
+      },
       "IonosphereTermConfig": {
         "additionalProperties": false,
-        "description": "The ``Z`` term: ionospheric dispersive phase and Faraday rotation.\n\n``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the\nplasma's refractive index is below one, so the dispersive factor is a\nphase *advance* (positive phase for a positive slant TEC).\n\nParameters\n----------\ntec\n    The vertical-TEC model, ``constant`` or ``gradient``.\nshell_height_km\n    The thin shell's height above the surface, in kilometres.  350 km is the\n    conventional value and the default.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the thin-shell\n    mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s\n    ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about\n    3.13 for a 350 km shell -- so what fails at low elevation is the\n    thin-shell approximation rather than the arithmetic.\nfaraday\n    The optional Faraday sub-block.  Absent means dispersive phase only, in\n    which case ``Z`` is a scalar phase and commutes with everything.",
+        "description": "The ``Z`` term: ionospheric dispersive phase and Faraday rotation.\n\n``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the\nplasma's refractive index is below one, so the dispersive factor is a\nphase *advance* (positive phase for a positive slant TEC).\n\nParameters\n----------\ntec\n    The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a\n    seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).\nshell_height_km\n    The thin shell's height above the surface, in kilometres.  350 km is the\n    conventional value and the default.  Not written with ``ionex``, whose\n    file defines its own shell.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the thin-shell\n    mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s\n    ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about\n    3.14 for a 350 km shell -- so what fails at low elevation is the\n    thin-shell approximation rather than the arithmetic.\nfaraday\n    The optional Faraday sub-block.  Absent means dispersive phase only, in\n    which case ``Z`` is a scalar phase and commutes with everything.",
         "properties": {
           "faraday": {
             "anyOf": [
@@ -2706,7 +2921,9 @@
             "discriminator": {
               "mapping": {
                 "constant": "#/$defs/ConstantTecModel",
-                "gradient": "#/$defs/GradientTecModel"
+                "gradient": "#/$defs/GradientTecModel",
+                "ionex": "#/$defs/IonexTecModel",
+                "turbulent": "#/$defs/TurbulentTecModel"
               },
               "propertyName": "kind"
             },
@@ -2716,6 +2933,12 @@
               },
               {
                 "$ref": "#/$defs/GradientTecModel"
+              },
+              {
+                "$ref": "#/$defs/TurbulentTecModel"
+              },
+              {
+                "$ref": "#/$defs/IonexTecModel"
               }
             ],
             "title": "Tec"
@@ -2931,6 +3154,28 @@
           "name"
         ],
         "title": "KnownTelescopeSourceConfig",
+        "type": "object"
+      },
+      "KolmogorovOuterScale": {
+        "additionalProperties": false,
+        "description": "No outer scale: the pure ``kappa^(-11/3)`` law down to ``2 pi / L_max``.\n\n``largest_scale_m`` is the largest scale the realisation models.  The\nstructure function then falls short of the pure law by a relative\n``(3 pi / K_D) (2 pi r / L_max)^(1/3) = 0.6706 (2 pi r / L_max)^(1/3)``\n(``K_D = 14.0534``): 7.2 % at 20 km for ``L_max = 1e8 m``, 12.4 % at 1 km\nfor ``1e6 m``.  The shortfall falls only as ``L_max^(-1/3)``, so ``L_max``\nmust be many orders of magnitude above the largest separation of interest\n(about ``1e12 m`` for 1 % at 20 km); wavenumbers are log-spaced, so that\ncosts a few hundred more modes.",
+        "properties": {
+          "kind": {
+            "const": "kolmogorov",
+            "title": "Kind",
+            "type": "string"
+          },
+          "largest_scale_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Largest Scale M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "largest_scale_m"
+        ],
+        "title": "KolmogorovOuterScale",
         "type": "object"
       },
       "LayoutFileSourceConfig": {
@@ -3381,6 +3626,35 @@
           "assignments"
         ],
         "title": "MixedBeamsConfig",
+        "type": "object"
+      },
+      "ModifiedSingleLayerSlantMapping": {
+        "additionalProperties": false,
+        "description": "The modified single-layer mapping (MSLM) of Schaer and CODE.\n\n``F(z) = 1 / cos z'`` with ``sin z' = R sin(alpha z) / (R + H)``, ``R`` the\nfile's base radius.  CODE's global maps are estimated with\n``H = 506.7 km`` and ``alpha = 0.9782``, the fit to JPL's extended slab\nmodel; both are written here rather than assumed.  ``alpha = 1`` with ``H``\nthe file's height is the thin shell.  The pierce point stays on the file's\nown layer: only the slant factor uses ``H`` and ``alpha``.",
+        "properties": {
+          "alpha": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Alpha",
+            "type": "number"
+          },
+          "height_km": {
+            "exclusiveMinimum": 0.0,
+            "title": "Height Km",
+            "type": "number"
+          },
+          "kind": {
+            "const": "modified_single_layer",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "height_km",
+          "alpha"
+        ],
+        "title": "ModifiedSingleLayerSlantMapping",
         "type": "object"
       },
       "MonopoleConvention": {
@@ -4984,6 +5258,44 @@
         "title": "SourceSubtractionStatus",
         "type": "string"
       },
+      "SpeedAzimuthScreenVelocity": {
+        "additionalProperties": false,
+        "description": "A screen velocity given as a speed and an azimuth.\n\nParameters\n----------\nspeed_m_per_s\n    The screen speed in metres per second.  Positive.\nazimuth_deg\n    Azimuth measured from North through East, in ``[0, 360)`` degrees.\nazimuth_names\n    Which direction ``azimuth_deg`` names.  Both readings are in common use\n    and neither is a default: ``toward`` is the direction the screen moves\n    to (the vector convention of the velocity itself); ``from`` is the\n    direction it comes from (the meteorological wind convention), so\n    ``from`` at azimuth ``a`` is ``toward`` at ``a + 180``.",
+        "properties": {
+          "azimuth_deg": {
+            "exclusiveMaximum": 360.0,
+            "minimum": 0.0,
+            "title": "Azimuth Deg",
+            "type": "number"
+          },
+          "azimuth_names": {
+            "enum": [
+              "toward",
+              "from"
+            ],
+            "title": "Azimuth Names",
+            "type": "string"
+          },
+          "kind": {
+            "const": "speed_azimuth",
+            "title": "Kind",
+            "type": "string"
+          },
+          "speed_m_per_s": {
+            "exclusiveMinimum": 0.0,
+            "title": "Speed M Per S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "speed_m_per_s",
+          "azimuth_deg",
+          "azimuth_names"
+        ],
+        "title": "SpeedAzimuthScreenVelocity",
+        "type": "object"
+      },
       "SquintRecordConfig": {
         "additionalProperties": false,
         "description": "One complete authored native-feed squint record.\n\nThe nominal pointing is the midpoint of the two native feeds, so\n``per_feed_offset_deg_at_reference`` is the displacement of **one** hand and\nthe total feed-to-feed separation is twice it.  The mechanical position\nangle describes the physical off-axis feed location, measured North through\nEast in the dish body frame (for a Nasmyth mount, at zero elevation); it is\nnot the electrical ``receptors.*.feed_rotation_deg`` used to build ``C``.\n\n``convention`` names the effect and must match the feed pair:\n``cotton_uson_exact_v1`` for circular feeds (``r``/``l``; the Uson-Cotton\nbeam squint, Stokes I into V) and ``differential_pointing_exact_v1`` for\nlinear feeds (``x``/``y``; the X and Y beams pointed apart, Stokes I into\nQ and no V -- this project's model, not a published law).  Both use the\nexact frequency law ``delta(nu) = asin[(nu_ref / nu) sin delta_ref]``; the\nsmall-angle ``1/nu`` limit is documentation, not the production law.",
@@ -5147,6 +5459,22 @@
         "title": "TangentPolarizationFrameConfig",
         "type": "object"
       },
+      "ThinShellSlantMapping": {
+        "additionalProperties": false,
+        "description": "Vertical to slant TEC by ``1 / cos z'`` on the file's own layer.",
+        "properties": {
+          "kind": {
+            "const": "thin_shell",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ThinShellSlantMapping",
+        "type": "object"
+      },
       "TroposphereTermConfig": {
         "additionalProperties": false,
         "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-tau_0 / (2 sin el)) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  Required, with\n    no default: which atmosphere model a run uses is a scientific decision.\n    ``niell`` is what a block without the field used to get.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required, and not\n    defaulted: where a model stops being trusted is a scientific decision,\n    and a default would make it RadioSim's rather than the user's.  ``0``\n    accepts every direction the horizon mask passes and is the explicit way\n    to say \"I accept the divergence\".\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
@@ -5218,6 +5546,96 @@
         "title": "TroposphericOpacityConfig",
         "type": "object"
       },
+      "TurbulentTecModel": {
+        "additionalProperties": false,
+        "description": "A seeded Kolmogorov or von Karman vertical-TEC screen.\n\nThe vertical column at a pierce point is ``vertical_tec_tecu`` plus the\nscreen's fluctuation there.  See\n:mod:`radiosim.core.jones.ionosphere_screens` for the realisation.\n\nParameters\n----------\nvertical_tec_tecu\n    The background column, TECU.  Non-negative.\nstrength\n    ``r0``, ``diffractive_scale`` or ``differential_tec_rms``; each sets the\n    inertial-range amplitude of the spectrum.\nouter_scale\n    ``von_karman`` (a finite ``L_0``) or ``kolmogorov`` (a largest modelled\n    scale).  Required: the two give different screens at large separations.\nscreen_plane\n    ``ground_projected`` (arcs projected to the ground) or ``shell``\n    (arcs on the shell, ``(R_E + h) / R_E`` times longer).  The screen's\n    lengths and its drift velocity are measured in this plane.\nseed\n    The realisation, an integer in ``[0, 2**63)``.\ndrift\n    Optional frozen-flow drift.  Absent is a static screen; an absent block\n    is left out of the dump.",
+        "properties": {
+          "drift": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FrozenFlowDriftConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "kind": {
+            "const": "turbulent",
+            "title": "Kind",
+            "type": "string"
+          },
+          "outer_scale": {
+            "discriminator": {
+              "mapping": {
+                "kolmogorov": "#/$defs/KolmogorovOuterScale",
+                "von_karman": "#/$defs/VonKarmanOuterScale"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/VonKarmanOuterScale"
+              },
+              {
+                "$ref": "#/$defs/KolmogorovOuterScale"
+              }
+            ],
+            "title": "Outer Scale"
+          },
+          "screen_plane": {
+            "enum": [
+              "ground_projected",
+              "shell"
+            ],
+            "title": "Screen Plane",
+            "type": "string"
+          },
+          "seed": {
+            "exclusiveMaximum": 9223372036854775808,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "strength": {
+            "discriminator": {
+              "mapping": {
+                "differential_tec_rms": "#/$defs/DifferentialTecStrength",
+                "diffractive_scale": "#/$defs/DiffractiveScaleStrength",
+                "r0": "#/$defs/FriedLengthStrength"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/FriedLengthStrength"
+              },
+              {
+                "$ref": "#/$defs/DiffractiveScaleStrength"
+              },
+              {
+                "$ref": "#/$defs/DifferentialTecStrength"
+              }
+            ],
+            "title": "Strength"
+          },
+          "vertical_tec_tecu": {
+            "title": "Vertical Tec Tecu",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "vertical_tec_tecu",
+          "strength",
+          "outer_scale",
+          "screen_plane",
+          "seed"
+        ],
+        "title": "TurbulentTecModel",
+        "type": "object"
+      },
       "UniformTaperConfig": {
         "additionalProperties": false,
         "description": "Uniform direct circular-aperture illumination.",
@@ -5258,6 +5676,28 @@
           }
         },
         "title": "VisibilityConfig",
+        "type": "object"
+      },
+      "VonKarmanOuterScale": {
+        "additionalProperties": false,
+        "description": "A finite outer scale: ``Phi = A (kappa^2 + (2 pi / L_0)^2)^(-11/6)``.",
+        "properties": {
+          "kind": {
+            "const": "von_karman",
+            "title": "Kind",
+            "type": "string"
+          },
+          "outer_scale_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Outer Scale M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "outer_scale_m"
+        ],
+        "title": "VonKarmanOuterScale",
         "type": "object"
       },
       "ZernikeModeConfig": {
