@@ -51,7 +51,7 @@ class TestDrawZARingsOnFigure:
         nside = 8
         m = np.zeros(hp.nside2npix(nside), dtype=float)
         fig = plt.figure()
-        hp.mollview(m, fig=fig.number, sub=(1, 1, 1))
+        hp.mollview(m, fig=fig.number, sub=(1, 1, 1), coord="C")
         out = draw_za_rings_on_figure(
             fig,
             zenith_ra_deg=0.0,
@@ -59,6 +59,19 @@ class TestDrawZARingsOnFigure:
             theta_deg_list=[5.0, 10.0, 15.0],
         )
         assert out is fig
+        plt.close(fig)
+
+    def test_axes_without_a_declared_frame_are_refused(self):
+        m = np.zeros(hp.nside2npix(4), dtype=float)
+        fig = plt.figure()
+        hp.mollview(m, fig=fig.number, sub=(1, 1, 1))
+        with pytest.raises(ValueError, match="declares no coordinate frame"):
+            draw_za_rings_on_figure(
+                fig,
+                zenith_ra_deg=0.0,
+                zenith_dec_deg=-30.0,
+                theta_deg_list=[5.0],
+            )
         plt.close(fig)
 
     def test_empty_theta_list_is_noop(self):
@@ -76,7 +89,7 @@ class TestDrawZARingsOnFigure:
         nside = 4
         m = np.zeros(hp.nside2npix(nside), dtype=float)
         fig = plt.figure()
-        hp.mollview(m, fig=fig.number, sub=(1, 1, 1))
+        hp.mollview(m, fig=fig.number, sub=(1, 1, 1), coord="C")
         # Three thetas, two colours → cycles.
         draw_za_rings_on_figure(
             fig,

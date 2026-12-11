@@ -359,7 +359,7 @@ class ObservabilityBokehRenderer:
 
     def _add_track(self, plot: figure) -> None:
         x_values = np.asarray(self._to_x(self.plan.track_ra_deg), dtype=float)
-        y_values = np.full_like(x_values, self.plan.latitude_deg, dtype=float)
+        y_values = np.asarray(self.plan.track_dec_deg, dtype=float)
         plot.line(
             x_values,
             y_values,

@@ -153,10 +153,13 @@ class TestTier3GCanonicalBeamMap:
             "beam_system",
             "reference_antenna",
             "nside",
-            "zenith_ra_deg",
-            "zenith_dec_deg",
+            "nest",
+            "coordinate_frame",
+            "location",
+            "utc_mjd",
             "frequency_hz",
             "time_mjd",
+            "peak_power",
         )
         assert "beam_power_func" not in parameters
         assert "max_za_deg" not in parameters
@@ -192,8 +195,10 @@ class TestTier3GCanonicalBeamMap:
             beam_system=simulator.beam_system,
             reference_antenna=simulator.instrument.antennas[0].id,
             nside=8,
-            zenith_ra_deg=0.0,
-            zenith_dec_deg=-30.0,
+            nest=False,
+            coordinate_frame="icrs",
+            location=simulator.instrument.location,
+            utc_mjd=60_676.0,
             frequency_hz=150_000_000.0,
             time_mjd=60_676.0,
         )
@@ -247,8 +252,10 @@ class TestTier3GCanonicalBeamMap:
                 beam_system=simulator.beam_system,
                 reference_antenna=simulator.instrument.antennas[0].id,
                 nside=4,
-                zenith_ra_deg=0.0,
-                zenith_dec_deg=-30.0,
+                nest=False,
+                coordinate_frame="icrs",
+                location=simulator.instrument.location,
+                utc_mjd=60_676.0,
                 frequency_hz=150_000_000.0,
                 time_mjd=60_676.0,
             )

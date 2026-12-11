@@ -67,6 +67,7 @@ def plot_healpix_map(
     fig = plt.figure(figsize=figsize)
     _healpy_view(
         plot_data,
+        sky=sky,
         projection=projection,
         coord=coord,
         rot=rot,
@@ -161,6 +162,7 @@ def plot_multifreq_grid(
 
         _healpy_view(
             plot_data,
+            sky=sky,
             projection=projection,
             coord=coord,
             rot=rot,
@@ -231,6 +233,7 @@ def plot_stokes(
             cbar_label = f"{stokes_label} (K$_{{RJ}}$)"
             _healpy_view(
                 plot_data,
+                sky=sky,
                 projection=projection,
                 coord=coord,
                 rot=rot,
@@ -252,6 +255,7 @@ def plot_stokes(
                 cbar_label = _COLORBAR_LABELS["tb"]
             _healpy_view(
                 plot_data,
+                sky=sky,
                 projection=projection,
                 coord=coord,
                 rot=rot,
@@ -309,6 +313,7 @@ def plot_linear_polarization(
 
     _healpy_view(
         p_map,
+        sky=sky,
         projection=projection,
         coord=coord,
         rot=rot,
@@ -321,6 +326,7 @@ def plot_linear_polarization(
     )
     _healpy_view(
         chi_map,
+        sky=sky,
         projection=projection,
         coord=coord,
         rot=rot,

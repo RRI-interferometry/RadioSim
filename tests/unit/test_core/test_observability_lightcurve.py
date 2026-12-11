@@ -232,7 +232,9 @@ class TestTier3GDriftScanContract:
         ):
             nonlocal calls
             del self, antenna_id, azimuth_rad, frequency_hz, time_mjd, backend
-            calls += 1
+            # Count the per-LST sky-map evaluations; the true-peak search
+            # evaluates the same handler on its own grids.
+            calls += int(np.asarray(altitude_rad).size == hp.nside2npix(4))
             visible = np.asarray(altitude_rad) > 0.0
             result = np.zeros(visible.shape + (2, 2), dtype=np.complex128)
             result[..., 0, 1] = np.where(visible, np.sqrt(2.0) * 1j, 0.0)

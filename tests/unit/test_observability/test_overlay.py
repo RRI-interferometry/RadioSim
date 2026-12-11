@@ -45,7 +45,7 @@ def _single_channel_sky(nside: int = 16) -> SkyModel:
     )
 
 
-def _hera_plan(tmp_path: Path, *, beam_fits_path: str | None = None):
+def _hera_simulator(tmp_path: Path, *, beam_fits_path: str | None = None):
     antenna_path = tmp_path / "overlay-antennas.txt"
     antenna_path.write_text(
         "Name Number BeamID E N U Diameter\n"
@@ -101,7 +101,11 @@ def _hera_plan(tmp_path: Path, *, beam_fits_path: str | None = None):
         },
         base_dir=tmp_path,
     )
-    return simulator.plan_observability(
+    return simulator
+
+
+def _hera_plan(tmp_path: Path, *, beam_fits_path: str | None = None):
+    return _hera_simulator(tmp_path, beam_fits_path=beam_fits_path).plan_observability(
         footprint_step_seconds=60.0,
         grid_resolution_deg=5.0,
     )
@@ -199,41 +203,48 @@ class TestObservabilityOverlay:
             if zdec == 0.0:
                 assert abs(zas[4] - 90.0) < 1e-6
 
-    def test_healpix_beam_projection_produces_localized_spot(self):
-        """_fits_beam_power_func_healpix + compute_beam_power_on_full_sky_grid
-        give a localised projected beam (not a Dec-only stripe) when fed an
-        azimuthally symmetric Gaussian HEALPix map."""
+    def test_healpix_beam_projection_produces_localized_spot(self, tmp_path):
+        """A beam sampled by topocentric zenith angle is centred on the ICRS
+        zenith of the instant, not on a Dec-only stripe."""
         from radiosim.core.observability.geometry import (
             compute_beam_power_on_full_sky_grid,
+            zenith_icrs_deg,
         )
 
-        nside = 32
-        npix = hp.nside2npix(nside)
-        th, _ = hp.pix2ang(nside, np.arange(npix))
+        simulator = _hera_simulator(tmp_path)
+        simulator._ensure_instrument_state()
+        location = simulator.instrument.location
         sigma = np.deg2rad(8.0)
-        beam_map = np.exp(-0.5 * (th / sigma) ** 2).astype(np.float64)
-        beam_map /= beam_map.max()
 
         def power_func(za, az):
-            out = hp.get_interp_val(beam_map, za.ravel(), az.ravel())
-            return np.asarray(out).reshape(za.shape)
+            del az
+            return np.exp(-0.5 * (za / sigma) ** 2)
 
         ra_grid = np.arange(-180.0, 181.0, 1.0)
         dec_grid = np.arange(-90.0, 91.0, 1.0)
+        utc_mjd = 60_676.25
         proj = compute_beam_power_on_full_sky_grid(
-            beam_power_func=power_func,
-            zenith_ra_deg=0.0,
-            zenith_dec_deg=0.0,
+            power_func,
+            location=location,
+            utc_mjd=utc_mjd,
             ra_grid_deg=ra_grid,
             dec_grid_deg=dec_grid,
         )
-        # At Dec=0, Ra=0 → peak; Ra=90 → far from peak; Ra=180 → below horizon (NaN).
-        idx_dec = int(np.argmin(np.abs(dec_grid - 0.0)))
-        row = proj.power_db[idx_dec, :]
-        assert np.nanmax(row) == pytest.approx(0.0, abs=0.1)
-        assert row[int(np.argmin(np.abs(ra_grid - 90.0)))] < -10.0, row[
-            int(np.argmin(np.abs(ra_grid - 90.0)))
-        ]
+        zenith_ra, zenith_dec = zenith_icrs_deg(
+            location=location, utc_mjd=np.array([utc_mjd])
+        )
+        assert proj.zenith_ra_deg == float(zenith_ra[0])
+        assert proj.zenith_dec_deg == float(zenith_dec[0])
+        peak_row, peak_col = np.unravel_index(
+            np.nanargmax(proj.power_db), proj.power_db.shape
+        )
+        assert abs(dec_grid[peak_row] - zenith_dec[0]) <= 0.5
+        assert abs(((ra_grid[peak_col] - zenith_ra[0] + 180.0) % 360.0) - 180.0) <= 0.6
+        assert np.nanmax(proj.power_db) == pytest.approx(0.0, abs=0.1)
+        far = int(
+            np.argmin(np.abs(ra_grid - (((zenith_ra[0] + 270.0) % 360.0) - 180.0)))
+        )
+        assert proj.power_db[peak_row, far] < -10.0
 
 
 class TestTier3GOverlaySurface:

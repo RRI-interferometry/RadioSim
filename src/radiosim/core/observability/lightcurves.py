@@ -17,7 +17,11 @@ from .errors import (
     InvalidObservabilityReferenceError,
     ObservabilitySkyUnavailableError,
 )
-from .geometry import compute_beam_map_on_healpix
+from .geometry import (
+    anchor_lst_hours_to_utc_mjd,
+    compute_beam_map_on_healpix,
+    reference_beam_peak_power,
+)
 
 if TYPE_CHECKING:
     from radiosim.core.sky.containers.model import SkyModel
@@ -177,7 +181,18 @@ def compute_drift_scan_lightcurve(
     beam_evaluation_time_mjd: float,
     area_normalize: bool = False,
 ) -> DriftScanLightcurve:
-    """Integrate an exact HEALPix channel against one canonical reference beam."""
+    """Integrate an exact HEALPix channel against one canonical reference beam.
+
+    Each LST sample is evaluated at the first UTC instant, at or after
+    ``beam_evaluation_time_mjd``, whose local apparent sidereal time equals it
+    (:func:`~radiosim.core.observability.geometry.anchor_lst_hours_to_utc_mjd`),
+    and every pixel centre, read in the map's own ordering and coordinate frame,
+    goes through the pressure-zero ``ICRS -> AltAz`` transform at that instant.
+    The beam is relative to its true peak
+    (:func:`~radiosim.core.observability.geometry.reference_beam_peak_power`).
+    It runs under the pinned offline IERS table the solvers and the planner
+    use (:func:`radiosim.core.iers.pinned_earth_orientation`).
+    """
     from radiosim.core.sky.containers.model import SkyModel as SkyModelType
 
     if type(sky) is not SkyModelType:
@@ -225,29 +240,52 @@ def compute_drift_scan_lightcurve(
         )
     sky_map = np.asarray(healpix.maps[int(matches[0])], dtype=np.float64)
     nside = int(healpix.nside)
-    integrated = np.empty(lsts.shape, dtype=np.float64)
-    mean_brightness = np.empty(lsts.shape, dtype=np.float64) if area_normalize else None
+    if healpix.coordinate_frame not in ("icrs", "galactic"):
+        raise InvalidObservabilityContextError(
+            "Prepared HEALPix sky must use ICRS or Galactic coordinates."
+        )
+    coordinate_frame = healpix.coordinate_frame
+    from radiosim.core.iers import pinned_earth_orientation
 
-    for index, lst in enumerate(lsts):
-        zenith_ra = float(((lst * 15.0) + 180.0) % 360.0 - 180.0)
-        beam_map = compute_beam_map_on_healpix(
+    with pinned_earth_orientation():
+        instants = anchor_lst_hours_to_utc_mjd(
+            lsts,
+            location=location,
+            not_before_utc_mjd=beam_evaluation_time_mjd,
+        )
+        peak_power = reference_beam_peak_power(
             beam_system=beam_system,
             reference_antenna=reference_antenna,
-            nside=nside,
-            zenith_ra_deg=zenith_ra,
-            zenith_dec_deg=float(location.latitude_deg),
             frequency_hz=frequency_hz,
             time_mjd=beam_evaluation_time_mjd,
         )
-        product = sky_map * beam_map
-        integrated[index] = float(np.sum(product))
-        if mean_brightness is not None:
-            denominator = float(np.sum(beam_map))
-            mean_brightness[index] = (
-                float(np.sum(product) / denominator)
-                if denominator > 0.0
-                else float("nan")
+        integrated = np.empty(lsts.shape, dtype=np.float64)
+        mean_brightness = (
+            np.empty(lsts.shape, dtype=np.float64) if area_normalize else None
+        )
+
+        for index, instant in enumerate(instants):
+            beam_map = compute_beam_map_on_healpix(
+                beam_system=beam_system,
+                reference_antenna=reference_antenna,
+                nside=nside,
+                nest=bool(healpix.is_nested),
+                coordinate_frame=coordinate_frame,
+                location=location,
+                utc_mjd=float(instant),
+                frequency_hz=frequency_hz,
+                time_mjd=beam_evaluation_time_mjd,
+                peak_power=peak_power,
             )
+            product = sky_map * beam_map
+            integrated[index] = float(np.sum(product))
+            if mean_brightness is not None:
+                denominator = float(np.sum(beam_map))
+                mean_brightness[index] = (
+                    float(np.sum(product) / denominator)
+                    if denominator > 0.0
+                    else float("nan")
+                )
 
     return DriftScanLightcurve(
         lst_hours=lsts,

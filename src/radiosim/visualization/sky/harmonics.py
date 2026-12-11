@@ -273,6 +273,7 @@ def plot_multipole_bands(
         vmax = float(np.percentile(np.abs(filtered), 99)) or 1.0
         _healpy_view(
             filtered,
+            sky=sky,
             projection="mollweide",
             fig=fig.number,
             sub=(nrows, ncols, i + 1),

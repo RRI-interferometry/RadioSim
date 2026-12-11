@@ -156,15 +156,57 @@ def _rotate_coords(
     return lon, lat
 
 
+_HEALPY_FRAME_LETTERS = {"icrs": "C", "galactic": "G"}
+
+
+def _healpy_coord(map_frame: str, coord: str | list[str] | None) -> str | list[str]:
+    """Return healpy's ``coord`` for a map stored in ``map_frame``.
+
+    healpy reads a single letter as "the map is in this frame and is shown in
+    it" and ``[map, display]`` as a rotation.  The map's own frame is always
+    the first letter, so a requested display frame is a rotation, never a
+    relabelling, and the axes declare their frame (which
+    :func:`radiosim.core.observability.draw_observability_overlay` needs).
+    """
+    native = _HEALPY_FRAME_LETTERS.get(map_frame)
+    if native is None:
+        raise ValueError(
+            f"HEALPix maps in frame {map_frame!r} cannot be plotted; "
+            "the plotters read 'icrs' and 'galactic'."
+        )
+    if coord is None:
+        return native
+    if isinstance(coord, str):
+        return native if coord == native else [native, coord]
+    letters = list(coord)
+    if len(letters) != 2 or letters[0] != native:
+        raise ValueError(
+            f"coord={coord!r} must be one display frame letter or "
+            f"[{native!r}, display frame]: this map is stored in {map_frame}."
+        )
+    return letters
+
+
 def _healpy_view(
     map_data: np.ndarray,
+    *,
+    sky: SkyModel,
     projection: str = "mollweide",
     coord: str | list[str] | None = None,
     rot: tuple[float, ...] | None = None,
     **kwargs,
 ) -> None:
-    """Dispatch to the appropriate healpy view function."""
+    """Dispatch to the appropriate healpy view function.
+
+    ``sky`` is the model the map comes from; its HEALPix ``coordinate_frame``
+    is the frame the map is stored in, and ``coord`` is the display frame
+    (see :func:`_healpy_coord`).
+    """
     import healpy as hp
+
+    if sky.healpix is None:
+        raise ValueError("A HEALPix view needs a SkyModel with a HEALPix payload.")
+    map_frame = sky.healpix.coordinate_frame
 
     func_name = _HEALPY_PROJECTIONS.get(projection)
     if func_name is None:
@@ -173,7 +215,7 @@ def _healpy_view(
             f"Choose from: {list(_HEALPY_PROJECTIONS.keys())}"
         )
     view_func = getattr(hp, func_name)
-    view_func(map_data, coord=coord, rot=rot, **kwargs)
+    view_func(map_data, coord=_healpy_coord(map_frame, coord), rot=rot, **kwargs)
 
 
 def _get_stokes_map(
