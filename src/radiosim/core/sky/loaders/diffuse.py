@@ -547,13 +547,19 @@ def gsm2016_mjysr_float64(instance: Any, frequency_hz: float) -> np.ndarray:
     the overall scaling interpolated in log frequency (pchip or cubic, as the
     instance is set), then summed over the six component maps. pygdsm rounds
     that sum to float32 (``np.single``), a floor of 6e-8 relative; it is
-    kept in float64 here, and ``np.single`` of this result equals pygdsm's
-    output.
+    kept in float64 here. The frequency is converted to GHz through astropy
+    units, as pygdsm does: ``150e6 / 1e9`` is 0.15 but astropy gives
+    0.15000000000000002, and that last bit moved 2 of 12.6 million
+    float32 pixels by one ulp (hi resolution, cubic, 150 MHz). With the same
+    conversion, ``np.single`` of this result equals pygdsm's ``generate``
+    bit for bit in every case measured: both resolutions, pchip and cubic,
+    15 frequencies from 10 MHz to 5 THz.
     """
     import importlib
 
-    # scipy.interpolate ships no type information.
+    # scipy.interpolate and astropy.units ship no usable type information.
     interpolate: Any = importlib.import_module("scipy.interpolate")
+    units: Any = importlib.import_module("astropy.units")
     interp1d, pchip = interpolate.interp1d, interpolate.pchip
     spec = np.asarray(instance.spec_nf, dtype=np.float64)
     ln_freqs = np.log(spec[0])
@@ -565,7 +571,8 @@ def gsm2016_mjysr_float64(instance: Any, frequency_hz: float) -> np.ndarray:
     else:
         scaling_fn = pchip(ln_freqs, np.log(spec[1]))
         component_fns = [pchip(ln_freqs, spec[2 + i]) for i in range(6)]
-    ln_f = np.log(np.array([frequency_hz / 1e9]))
+    frequency_ghz = (np.array(frequency_hz) * units.Unit("Hz")).to("GHz").value
+    ln_f = np.log(np.array([frequency_ghz], dtype=np.float64))
     components: np.ndarray = np.vstack(
         [np.asarray(fn(ln_f), dtype=np.float64) for fn in component_fns]
     )

@@ -252,22 +252,64 @@ def _load(model: str, frequency: float, nside: int, **kwargs) -> np.ndarray:
     return np.asarray(sky.healpix.maps[0], dtype=np.float64)
 
 
+def _gsm2016_mjysr_oracle(nu: float) -> np.ndarray:
+    """GSM2016 intensity (MJy/sr, RING, default hi resolution and pchip) in
+    float64, from pygdsm's PCA tables: scipy's pchip in log frequency, a
+    matrix product over the six components, healpy's NEST->RING reorder."""
+    import astropy.units as u
+    from scipy.interpolate import pchip
+
+    gsm = _pygdsm("GlobalSkyModel16", data_unit="MJysr", include_cmb=False)
+    spec = np.asarray(gsm.spec_nf, dtype=np.float64)
+    ln_nu = np.log((np.array(nu) * u.Hz).to(u.GHz).value)
+    components = np.array(
+        [pchip(np.log(spec[0]), spec[2 + i])(ln_nu) for i in range(6)]
+    )
+    scaling = np.exp(pchip(np.log(spec[0]), np.log(spec[1]))(ln_nu))
+    nested = (np.asarray(gsm.map_ni, dtype=np.float64).T @ components) * scaling
+    return hp.reorder(nested, n2r=True)
+
+
 @pytest.mark.slow
 def test_gsm2016_is_float64_and_converted_with_codata():
     """pygdsm rounds GSM2016 to float32 and converts to K_RJ with truncated
     k and c (-3.78e-6); the load keeps float64 and uses CODATA 2018."""
     _require_cached("GSM2016_DATA_URL")
     nu = 150e6
+    loaded = _load("gsm2016", nu, 1024)
+    oracle = _gsm2016_mjysr_oracle(nu) * _k_rj_per_mjysr(nu)
+    # Equal to a float64 PCA sum far below float32 resolution: a sum rounded
+    # to float32 (up to 6e-8 relative) fails this. The two sums differ only in
+    # summation order: 7e-13 at most, in pixels where the components cancel.
+    np.testing.assert_allclose(loaded, oracle, rtol=1e-11, atol=0.0)
+    # pygdsm's own map is that sum in float32: it agrees with the load only to
+    # float32 rounding (2**-24) and differs from it by more than 1e-9.
     reference_mjysr = np.asarray(
         _pygdsm("GlobalSkyModel16", data_unit="MJysr", include_cmb=False).generate(nu)
     )
     assert reference_mjysr.dtype == np.float32
-    loaded = _load("gsm2016", nu, 1024)
     expected = reference_mjysr.astype(np.float64) * _k_rj_per_mjysr(nu)
-    # Agrees with pygdsm's float32 intensity to float32 rounding (2**-24) ...
-    assert np.max(np.abs(loaded / expected - 1.0)) <= 2.0**-24
-    # ... and is not itself float32: pygdsm's values all are.
-    assert np.mean(loaded == loaded.astype(np.float32)) < 0.01
+    relative = np.abs(loaded / expected - 1.0)
+    assert np.max(relative) <= 2.0**-24
+    assert np.max(relative) > 1e-9
+
+
+@pytest.mark.slow
+def test_gsm2016_float64_sum_rounds_to_pygdsm_bit_for_bit():
+    """Rounded to float32, the float64 sum is pygdsm's ``generate``. 150 MHz
+    with cubic interpolation is the case where converting to GHz as
+    ``150e6 / 1e9`` instead of through astropy units, as pygdsm does, moved
+    2 of 12.6 million pixels by one float32 ulp."""
+    _require_cached("GSM2016_DATA_URL")
+    from radiosim.core.sky.loaders.diffuse import gsm2016_mjysr_float64
+
+    nu = 150e6
+    gsm = _pygdsm(
+        "GlobalSkyModel16", data_unit="MJysr", include_cmb=False, interpolation="cubic"
+    )
+    np.testing.assert_array_equal(
+        np.single(gsm2016_mjysr_float64(gsm, nu)), np.asarray(gsm.generate(nu))
+    )
 
 
 def test_haslam_takes_the_stated_index_and_refuses_none():
