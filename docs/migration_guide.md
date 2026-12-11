@@ -735,6 +735,30 @@ visibility.allow_lossy_point_rasterization=true to opt in.
 move to `hybrid` (which sums both components with no loss) or set the flag and
 accept the quantization. None of the shipped configurations relied on it.
 
+### HDF5 schema `6.0.0` and `extended` output precision
+
+HDF5 results moved to schema `6.0.0`. The per-sample time arrays `utc_jd1`,
+`utc_jd2` and `integration_time_seconds` are stored once, as the
+`coordinates/time` datasets; `provenance/resolved_config_json` no longer
+repeats them inside `observation.time_grid`, which keeps only its scalar
+fields. `load_result_hdf5` puts the arrays back, so
+`LoadedSimulationResult.resolved_config_snapshot` is unchanged. Code that read
+the arrays from the stored JSON with `h5py` must read the datasets instead.
+`scientific_sha256` and `provenance_sha256` do not change. Schema `5.0.0` files
+are rejected with `UnsupportedSchemaVersionError` and are not upgraded in
+place; re-run the simulation to write a `6.0.0` file.
+
+A run with `execution.precision.output: float128` (the `extended` preset)
+produces `complex256` visibilities, which HDF5, Measurement Set and UVFITS
+cannot store. That combination is now refused before the run by
+`Simulator.check_result_format`, `radiosim validate` and config mode, with
+`UnrepresentableResultDtypeError` (a subclass of `FormatRepresentationError`).
+Save such a run as `summary_json` (metadata only), or set `output` to `float64`
+or `float32` to keep the visibilities. The CLI message `<format> cannot
+represent the configured output precision` is gone; match on the new error
+class instead. `planned_result_dtype` returns `"complex256"` for `float128`
+where it returned `None`.
+
 ### HDF5 schema `5.0.0`
 
 HDF5 results moved to schema `5.0.0`. It adds one required root attribute,
