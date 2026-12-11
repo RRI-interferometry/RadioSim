@@ -19,7 +19,7 @@ one typed source and does not preserve compatibility aliases.
 - `compute_hpbw_numerical` raises `ValueError` instead of returning
   `2 * search_range_rad` when the pattern never falls to half power, and when
   its peak is not on boresight; widen `search_range_rad` for wide beams.
-- Analytic-beam visibilities change at the last bits (at most 5.2e-15 of the
+- Analytic-beam visibilities change at the last bits (at most 6.7e-15 of the
   cube peak on the pinned workloads) because `sin(theta)` is now `cos(alt)`.
 
 ## Thermal noise
