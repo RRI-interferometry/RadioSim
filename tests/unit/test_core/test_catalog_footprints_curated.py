@@ -26,6 +26,7 @@ from radiosim.core.sky.loaders.vizier.provenance import (
 )
 from radiosim.core.sky.operations.factories import create_from_arrays
 from radiosim.core.sky.registry.catalogs import (
+    RACS_CATALOGS,
     VIZIER_POINT_CATALOGS,
     load_catalog_footprint_asset,
 )
@@ -154,9 +155,34 @@ class TestRegistryWiring:
             PUBLISHED_AREA_DEG2[key], abs=1e-3
         )
 
-    def test_earlier_assets_carry_no_pixel_hash(self):
-        for key in ("nvss", "sumss", "tgss", "wenss", "vlass", "lotss_dr1"):
-            assert VIZIER_POINT_CATALOGS[key].footprint_hpx_sha256 is None
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            *(
+                VIZIER_POINT_CATALOGS[key]
+                for key in ("lotss_dr1", "nvss", "sumss", "tgss", "vlass", "wenss")
+            ),
+            *RACS_CATALOGS.values(),
+        ],
+        ids=lambda entry: entry.footprint_asset,
+    )
+    def test_earlier_assets_are_hashed_in_the_registry_alone(self, entry):
+        payload = _asset_payload(entry.footprint_asset)
+        assert "hpx_inds_sha256" not in payload
+        digest = hashlib.sha256(payload["hpx_inds"].astype("<i8").tobytes())
+        assert entry.footprint_hpx_sha256 == digest.hexdigest()
+
+    @pytest.mark.parametrize("band", sorted(RACS_CATALOGS))
+    def test_a_racs_load_checks_its_hash(self, band):
+        entry = RACS_CATALOGS[band]
+        tampered = entry.model_copy(update={"footprint_hpx_sha256": "0" * 64})
+        with pytest.raises(FootprintAssetIntegrityError, match="registry"):
+            _build_point_catalog_provenance(
+                info=tampered,
+                flux_limit_jy=1.0,
+                flux_jy=np.array([2.0]),
+                catalog_key=f"racs_{band}",
+            )
 
     @pytest.mark.parametrize("key", CURATED)
     def test_loader_attaches_the_footprint(self, key):
@@ -625,7 +651,11 @@ def _registry_footprints() -> list[tuple[str, str | None, str, str]]:
     for key, entry in VIZIER_POINT_CATALOGS.items():
         if entry.footprint_hpx_sha256 is not None:
             assert entry.footprint_asset is not None
-            found.append((key, None, entry.footprint_asset, entry.footprint_hpx_sha256))
+            # Every selection of WENSS and VLASS shares the catalogue's own.
+            found.extend(
+                (key, name, entry.footprint_asset, entry.footprint_hpx_sha256)
+                for name in (entry.row_selections or (None,))
+            )
         for name, selection in entry.row_selections.items():
             if selection.footprint_hpx_sha256 is not None:
                 assert selection.footprint_asset is not None
@@ -664,8 +694,9 @@ class TestLoadIntegrity:
 
     def test_every_recorded_hash_matches_its_asset_at_load(self):
         cases = _registry_footprints()
-        # Six entry-level assets and the five MALS selections.
-        assert len(cases) == 11
+        # Twelve entry-level assets, two of them for the three WENSS and four
+        # VLASS selections, and the five MALS selections.
+        assert len(cases) == 10 + 3 + 4 + 5
         for key, selection, asset, sha in cases:
             entry = VIZIER_POINT_CATALOGS[key]
             assert entry.resolve_footprint_asset(selection) == asset

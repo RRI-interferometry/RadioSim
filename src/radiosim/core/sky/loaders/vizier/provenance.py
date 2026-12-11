@@ -106,7 +106,7 @@ def _build_point_catalog_provenance(
             expected_hpx_sha256=(
                 info.resolve_footprint_hpx_sha256(row_selection)
                 if isinstance(info, VizierCatalogEntry)
-                else None
+                else info.footprint_hpx_sha256
             ),
         )
         if region is not None:

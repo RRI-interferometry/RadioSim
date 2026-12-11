@@ -1232,8 +1232,9 @@ class VizierCatalogEntry(_CatalogBase):
             "SHA-256 of the asset's pixel list (``hpx_inds`` as little-endian "
             "int64 bytes), for the assets of ``catalog_footprints_v2`` "
             "(``scripts/generate_catalog_footprints.py``), whose files record "
-            "their source, its SHA-256, the retrieval date and the citation. "
-            "``None`` for the earlier declination-cut assets."
+            "their source, its SHA-256, the retrieval date and the citation, "
+            "and for the earlier cut assets of ``catalog_footprints_v1``, whose "
+            "files store no hash of their own. A load checks it."
         ),
     )
     required_row_rules: tuple[VizierRowRule, ...] = Field(
@@ -1602,6 +1603,14 @@ class RacsCatalogEntry(_CatalogBase):
         description=(
             "Packaged NPZ footprint asset for this release. When present the "
             "loader attaches it as ``SkyProvenance.coverage_footprint``."
+        ),
+    )
+
+    footprint_hpx_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of the asset's pixel list (``hpx_inds`` as little-endian "
+            "int64 bytes); a load checks it."
         ),
     )
 
@@ -2126,6 +2135,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         # south of it (see ``sizes.beam_convolved``).
         beam_fwhm_arcsec=25.0,
         footprint_asset="tgss.npz",
+        footprint_hpx_sha256="958fe66972d68e7e5018b83f875308f4c9cca755a4fc3d4a60e7f04069ba2e1e",
     ),
     # The table (229,420 rows) joins the main catalogue (211,234 rows, Frame
     # WNH..., dec +28.6 to +75.8) and the polar catalogue (18,186 rows, Frame
@@ -2183,6 +2193,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         coords_sexagesimal=True,
         beam_fwhm_arcsec=54.0,
         footprint_asset="wenss.npz",
+        footprint_hpx_sha256="0d8236b94dea71e974d97e1895f2b79a21940ff8b804accf218d58ff3663a3ff",
         survey_parts=VizierSurveyParts(
             column="Frame",
             key_flux_column="Sint",
@@ -2320,6 +2331,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         ),
         beam_fwhm_arcsec=45.0,
         footprint_asset="sumss.npz",
+        footprint_hpx_sha256="2b4fb47e1dfdda4f5dc6958ba966f564de631200614925ef4127eae160e5050d",
     ),
     "nvss": VizierCatalogEntry(
         **_vizier_registry_identity(
@@ -2368,6 +2380,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         ),
         beam_fwhm_arcsec=45.0,
         footprint_asset="nvss.npz",
+        footprint_hpx_sha256="9837fbc7885293f3f1f0c24dc3ee4a397c564333e4455f545e07d0212a5dd3bf",
     ),
     "vlass": VizierCatalogEntry(
         **_vizier_registry_identity(
@@ -2536,6 +2549,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         ),
         beam_fwhm_arcsec=2.5,
         footprint_asset="vlass.npz",
+        footprint_hpx_sha256="9837fbc7885293f3f1f0c24dc3ee4a397c564333e4455f545e07d0212a5dd3bf",
     ),
     "lotss_dr1": VizierCatalogEntry(
         **_vizier_registry_identity("lotss_dr1"),
@@ -2563,6 +2577,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         freq_mhz=144.0,
         beam_fwhm_arcsec=6.0,
         footprint_asset="lotss_dr1.npz",
+        footprint_hpx_sha256="11a514d25ed856858e57dfbb9761ba68ce30b63c83e842fbf10e836f4f698c6b",
     ),
     "lotss_dr2": VizierCatalogEntry(
         **_vizier_registry_identity("lotss_dr2"),
@@ -3134,6 +3149,7 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2020PASA...37...48M/abstract",
         beam_fwhm_arcsec=25.0,
         footprint_asset="racs_low.npz",
+        footprint_hpx_sha256="3a846c5534aa72ad6ad72ee793962e16b3fe89e8c3570d85024d684dd4a2c8a8",
     ),
     "mid": RacsCatalogEntry(
         alias="racs_mid",
@@ -3180,6 +3196,7 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2024PASA...41....3D/abstract",
         beam_fwhm_arcsec=10.0,
         footprint_asset="racs_mid.npz",
+        footprint_hpx_sha256="bdd22eb81f1d7c9a710d7efa49202bfa01afa4f02ee9cdf0bd70c9374094dc75",
     ),
     "high": RacsCatalogEntry(
         alias="racs_high",
@@ -3226,5 +3243,6 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2025PASA...42...38D/abstract",
         beam_fwhm_arcsec=8.0,
         footprint_asset="racs_high.npz",
+        footprint_hpx_sha256="fb88b0b839d836767d5ae246fe82788834ea77a5b96091b0deccf0ff5d57d6cf",
     ),
 }
