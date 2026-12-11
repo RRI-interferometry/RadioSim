@@ -15,9 +15,15 @@ may also appear inside the data section and holds until changed); ``9999`` is
 "not available" and is kept as NaN.  Auxiliary data blocks are skipped.
 
 Refused, with the reason: three-dimensional maps (``MAP DIMENSION 3`` or
-``HGT1 != HGT2``) and height maps, which are not a thin shell; a mapping
-function other than ``COSZ`` (``NONE`` and ``QFAC`` maps were not built on the
-thin-shell ``1 / cos z'`` this term applies), and a missing one.
+``HGT1 != HGT2``) and height maps, which are not a thin shell.
+
+The ``MAPPING FUNCTION`` record (``COSZ``, ``QFAC``, ``NONE``, or absent) says
+how the producer reduced slant to vertical TEC while *estimating* the maps; the
+map values are vertical TEC under every value, so the record is read and
+recorded but does not gate the file.  CODE's production maps, for example, say
+``NONE`` and describe a modified single-layer mapping in their header text.
+This term maps the vertical column to the line of sight with the thin-shell
+``1 / cos z'`` at the file's own height in every case.
 
 Interpolation (the standard's section "Application of IONEX TEC Maps")
 --------------------------------------------------------------------
@@ -233,13 +239,7 @@ def read_ionex(path: str | Path) -> IonexFile:
             "two-dimensional maps are read"
         )
     mapping = header.get("MAPPING FUNCTION")
-    mapping_function = "" if mapping is None else mapping[2:6].strip()
-    if mapping_function != "COSZ":
-        raise IonexFormatError(
-            f"{path}: MAPPING FUNCTION is {mapping_function or 'absent'!r}; this "
-            "term maps vertical to slant TEC with the thin-shell 1/cos(z') and "
-            "reads only maps built with it (COSZ)"
-        )
+    mapping_function = "absent" if mapping is None else mapping[2:6].strip()
     base_radius_km = float(required("BASE RADIUS")[0:8])
     hgt1, hgt2, dhgt = _float_fields(required("HGT1 / HGT2 / DHGT"), (2, 8, 14), 6)
     if hgt1 != hgt2 or dhgt != 0.0:

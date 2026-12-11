@@ -30,8 +30,9 @@ Added
   ``rotated_nearest``, ``nearest``) and ``spatial_interpolation``
   (``bilinear``, ``nearest``) are required; the shell is the file's own, so
   ``shell_height_km`` is refused with it; the file enters ``jones_sha256`` by
-  its SHA-256. Three-dimensional, height and non-``COSZ`` maps, negative map
-  values and runs outside the maps are refused. Documents that do not use the
+  its SHA-256. The file's ``MAPPING FUNCTION`` record is recorded and does not
+  gate the file (CODE's production maps say ``NONE``). Three-dimensional and
+  height maps, negative map values and runs outside the maps are refused. Documents that do not use the
   new kinds keep their cube, ``scientific_sha256``, ``provenance_sha256`` and
   ``jones_sha256`` (measured against the parent on four documents with no
   ``jones``, ``constant`` with Faraday, ``gradient`` and ``T`` with ``Z``).

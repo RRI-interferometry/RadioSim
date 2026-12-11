@@ -1516,8 +1516,12 @@ interpolated vertical one times :math:`1/\cos z'`. ``shell_height_km`` is
 therefore refused with ``ionex``. The file enters ``jones_sha256`` by its
 SHA-256, not by its path; a relative path resolves against the document.
 
-Refused: three-dimensional or height maps; a ``MAPPING FUNCTION`` other than
-``COSZ`` (or none); a map with a negative value; a run whose times reach outside
+The file's ``MAPPING FUNCTION`` record (``COSZ``, ``QFAC``, ``NONE`` or absent)
+describes how the producer estimated the maps and is recorded; it does not gate
+the file, because the values are vertical TEC in every case. CODE's production
+maps say ``NONE``.
+
+Refused: three-dimensional or height maps; a map with a negative value; a run whose times reach outside
 the maps (they are not extrapolated); a pierce point outside the map's
 latitudes, or one whose interpolation needs a ``9999`` value.
 

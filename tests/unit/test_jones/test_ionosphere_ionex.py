@@ -219,9 +219,6 @@ def test_a_missing_value_is_kept_as_not_available(tmp_path) -> None:
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
-        ({"mapping": "QFAC"}, "COSZ"),
-        ({"mapping": "NONE"}, "COSZ"),
-        ({"mapping": None}, "absent"),
         ({"dimension": 3}, "MAP DIMENSION 3"),
         ({"heights": (200.0, 800.0, 50.0)}, "single layer"),
         ({"epochs": [_EPOCHS[0], _EPOCHS[2], _EPOCHS[1]]}, "increasing"),
@@ -233,6 +230,25 @@ def test_a_file_this_reader_cannot_use_is_refused(tmp_path, kwargs, match) -> No
     )
     with pytest.raises(IonexFormatError, match=match):
         read_ionex(path)
+
+
+@pytest.mark.parametrize(
+    ("mapping", "recorded"),
+    [("COSZ", "COSZ"), ("QFAC", "QFAC"), ("NONE", "NONE"), (None, "absent")],
+)
+def test_every_mapping_function_record_is_read_and_recorded(
+    tmp_path, mapping, recorded
+) -> None:
+    """The record describes how the maps were estimated, not what they hold.
+
+    CODE's production maps say ``NONE``; the values are vertical TEC either way.
+    """
+    path = write_ionex(
+        tmp_path / "map.25i", [_linear_map(k) for k in range(3)], mapping=mapping
+    )
+    ionex = read_ionex(path)
+    assert ionex.mapping_function == recorded
+    np.testing.assert_allclose(ionex.tec_tecu[0], _linear_map(0) * 0.1)
 
 
 def test_a_truncated_or_foreign_file_is_refused(tmp_path, linear_file: Path) -> None:
