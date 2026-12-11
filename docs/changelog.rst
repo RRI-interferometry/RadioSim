@@ -2160,6 +2160,29 @@ Fixed
   It returned the Jy cube, bit-identical to ``output_units="Jy"``. The
   Stokes-I path keeps ``K.sr``. ``Simulator`` runs always ask for Jy and are
   unaffected.
+- **Breaking: an unseeded random sky source needs a stated reading.** A
+  ``test_sources`` source with ``distribution: random``, a
+  ``poisson_confusion`` or ``extragalactic_point_sources`` source, or a
+  ``realistic_foreground`` source with ``confusion_flux_range_jy``, written
+  without a ``seed``, drew one from OS entropy and kept it only in the sky
+  model's ``provenance.rng_seed``; no result or file recorded it, so the run
+  could not be repeated. The new ``sky_model.unseeded_random_sources`` states
+  the reading: ``refuse``, or leaving it out, refuses the document;
+  ``draw_and_record`` draws the seed at setup and writes it into the result's
+  resolved configuration as that source's ``options.seed``. Rerunning the
+  document with that seed gives a bit-identical cube and the same
+  ``scientific_sha256`` (checked on three random test sources plus a full-sky
+  Poisson confusion draw over 5 to 10 Jy at 154 MHz, on the default test array).
+  The seed enters ``provenance_sha256`` only. A document without the key keeps
+  both fingerprints (the key is left out of the dump and the resolved echo when
+  absent). Every shipped configuration already seeds its random sources.
+- ``sky_model.flux_unit`` now scales ``flux_limit``, ``flux_min`` and
+  ``flux_max`` inside a source's nested loader options (``bright_catalog_kwargs``,
+  ``diffuse_kwargs``), as it scales the same names at the top level of a source.
+  A ``realistic_foreground`` document with ``flux_unit: mJy`` and
+  ``bright_catalog_kwargs.flux_limit: 500`` sent the catalogue loader a 500 Jy
+  floor; it now sends 0.5 Jy, on both the ``Simulator`` path and
+  ``to_loader_request``.
 
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to

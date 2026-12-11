@@ -1975,6 +1975,22 @@ Configuration:
 together or not at all; with neither, fluxes span 1 to 10 Jy. ``flux_max``
 must be at least ``flux_min``.
 
+**Unseeded draws.** ``test_sources`` with ``distribution: random``,
+``poisson_confusion``, ``extragalactic_point_sources`` and
+``realistic_foreground`` with a ``confusion_flux_range_jy`` draw random
+numbers. A configuration that leaves such a source without a ``seed`` must say
+what that means in ``sky_model.unseeded_random_sources``: ``refuse`` (or
+leaving the key out) refuses the document, so every draw is seeded;
+``draw_and_record`` draws a seed from OS entropy at setup and writes it into
+the result's resolved configuration as that source's ``options.seed``, so a
+rerun with that seed reproduces the cube bit for bit. The recorded seed enters
+``provenance_sha256``, not ``scientific_sha256``, which hashes the cube itself.
+
+The flux options of a loader nested in a source's options
+(``bright_catalog_kwargs``, ``diffuse_kwargs``: ``flux_limit``, ``flux_min``,
+``flux_max``) are in ``sky_model.flux_unit`` too, like the same names at the
+top level of a source. Options whose names end in ``_jy`` are in Jy.
+
 The default provenance declares full-sky coverage whatever the declination
 band: the sources are the whole synthetic sky, and nothing exists outside the
 band. Set ``provenance_override`` to declare otherwise.

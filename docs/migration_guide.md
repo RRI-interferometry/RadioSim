@@ -27,6 +27,24 @@ zenith as before and keeps both fingerprints. Changes visible to code:
 - A tracked HDF5 file has a different `phase_center/` dataset set; older
   readers reject it as an allowlist mismatch.
 
+## Unseeded random sky sources and nested flux options
+
+A document whose `test_sources` (`distribution: random`), `poisson_confusion`,
+`extragalactic_point_sources` or `realistic_foreground` (with
+`confusion_flux_range_jy`) source has no `seed` is now refused. Give the source
+a `seed`, or set `sky_model.unseeded_random_sources: draw_and_record` to keep
+drawing one from OS entropy; the drawn seed is then written into the result's
+resolved configuration (`sky_model.sources[i].options.seed`).
+
+Under `sky_model.flux_unit: mJy` or `uJy`, `flux_limit`, `flux_min` and
+`flux_max` inside `bright_catalog_kwargs` and `diffuse_kwargs` are now scaled to
+Jy like the same names at the top level of a source. A document that wrote them
+in Jy under another `flux_unit` must write them in that unit.
+
+`calculate_visibility_healpix(..., output_units="K.sr")` with polarized maps and
+`include_polarization=True` now raises; ask for `Jy`, or turn polarization off
+for a Stokes-I `K.sr` cube.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see
