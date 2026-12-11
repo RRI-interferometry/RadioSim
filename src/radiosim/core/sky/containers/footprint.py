@@ -21,12 +21,34 @@ class MonopoleConvention(str, Enum):
 
     The enum values are the canonical strings used for serialization and for
     cross-model compatibility checks during combination.
+
+    ``MEAN_SUBTRACTED`` and ``NO_MONOPOLE`` both describe a zero-mean map and
+    differ in what the zero means. A mean-subtracted map had a sky-average
+    level that was removed, so it lacks part of the sky and cannot be added to
+    an absolute map. A ``NO_MONOPOLE`` component has no sky-average level of
+    its own (CMB anisotropy, whose monopole is a separate component), so its
+    zero mean is its true value and it adds to a map of any convention.
     """
 
     ABSOLUTE_WITH_CMB = "absolute_with_cmb"
     ABSOLUTE_NO_CMB = "absolute_no_cmb"
     MEAN_SUBTRACTED = "mean_subtracted"
+    NO_MONOPOLE = "no_monopole"
     UNKNOWN = "unknown"
+
+
+class CmbBrightness(str, Enum):
+    """How the CMB a payload carries is written into its brightness.
+
+    ``RAYLEIGH_JEANS`` is the CMB's Rayleigh-Jeans brightness at each
+    frequency (for the monopole ``T x / (exp(x) - 1)`` with ``x = h nu / k T``);
+    ``THERMODYNAMIC`` writes the thermodynamic temperature itself (2.725 K for
+    the monopole) into the map. The two differ by 3.6 mK at 150 MHz and
+    1.66 K at 94 GHz for the monopole, so a combination must not mix them.
+    """
+
+    RAYLEIGH_JEANS = "rayleigh_jeans"
+    THERMODYNAMIC = "thermodynamic"
 
 
 class SkyCoverage(str, Enum):

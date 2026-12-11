@@ -21,6 +21,7 @@ from .combine.options import PrepareSkyOptions
 from .combine.pipeline import prepare_sky_model
 from .combine.regrid import regrid_healpix_model
 from .containers import (
+    CmbBrightness,
     HealpixData,
     InpaintMethod,
     InpaintSettings,
@@ -159,6 +160,7 @@ __all__ = [
     "SkyCoverage",
     "SkyFootprint",
     "MonopoleConvention",
+    "CmbBrightness",
     "InpaintMethod",
     "InpaintSettings",
     "SourceSubtractionReport",
