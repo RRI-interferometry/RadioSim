@@ -508,3 +508,76 @@ def test_a_document_must_state_the_haslam_index_and_cmb_form():
                 "options": {"output_frame": "icrs", "include_cmb": True},
             }
         )
+
+
+def _example_recipe_source() -> dict:
+    """The ``realistic_foreground`` source of the shipped example config."""
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[3]
+    document = yaml.safe_load(
+        (root / "configs" / "realistic_foreground_example.yaml").read_text()
+    )
+    return next(
+        dict(source)
+        for source in document["sky_model"]["sources"]
+        if source["kind"] == "realistic_foreground"
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "path"),
+    [
+        (
+            {
+                "kind": "diffuse_sky",
+                "model": "lfsm",
+                "output_frame": "galactic",
+                "cmb_brightness": "thermodynamic",
+            },
+            "model",
+        ),
+        (
+            {
+                "kind": "lfsm",
+                "options": {
+                    "output_frame": "galactic",
+                    "cmb_brightness": "thermodynamic",
+                },
+            },
+            "kind",
+        ),
+        ("recipe", "diffuse"),
+    ],
+    ids=["diffuse_sky", "alias", "recipe"],
+)
+@pytest.mark.parametrize("start_mhz", [450.0, 100.0])
+def test_validate_reports_a_diffuse_model_outside_its_frequency_range(
+    tmp_path, source, path, start_mhz
+):
+    """LFSM is defined from 10 to 408 MHz: observing at 450 MHz is reported by
+    the document check, before any setup or data read."""
+    from radiosim.io.config import RadioSimConfig, collect_config_issues
+    from tests.fixtures.configs import valid_config_mapping
+
+    if source == "recipe":
+        source = _example_recipe_source()
+        source["diffuse"] = "lfsm"
+        source["diffuse_kwargs"].pop("haslam_spectral_index")
+    mapping = valid_config_mapping(tmp_path, sky_sources=[source])
+    mapping["obs_frequency"]["starting_frequency"] = start_mhz
+    config = RadioSimConfig.model_validate(mapping)
+    found = [
+        issue
+        for issue in collect_config_issues(config)
+        if issue.code == "diffuse_model_frequency_range"
+    ]
+    if start_mhz == 100.0:
+        assert found == []
+        return
+    assert [issue.path for issue in found] == [f"sky_model.sources[0].{path}"]
+    assert "lfsm is defined from 10 to 408 MHz; 3 observation channels" in (
+        found[0].message
+    )

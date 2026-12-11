@@ -1490,6 +1490,17 @@ def _validate_cmb_brightness(value: Any) -> str:
     return str(value)
 
 
+def _diffuse_model(kind: str, options: Mapping[str, Any] | None) -> str | None:
+    """The pygdsm model a ``diffuse_sky`` loader kind (or alias) loads, or None."""
+    from radiosim.core.sky.registry import loader_registry
+
+    if loader_registry.resolve_name(kind) != "diffuse_sky":
+        return None
+    definition = loader_registry.definition(kind)
+    alias = definition.alias_defaults.get(kind.lower(), {})
+    return str(dict(options or {}).get("model", alias.get("model", "gsm2008")))
+
+
 def _require_diffuse_conventions(
     kind: str,
     options: Mapping[str, Any] | None,
@@ -1504,14 +1515,11 @@ def _require_diffuse_conventions(
     the loader's own (:func:`diffuse_convention_issues`).
     """
     from radiosim.core.sky.loaders.diffuse import diffuse_convention_issues
-    from radiosim.core.sky.registry import loader_registry
 
-    if loader_registry.resolve_name(kind) != "diffuse_sky":
+    model = _diffuse_model(kind, options)
+    if model is None:
         return
     stated = dict(options or {})
-    definition = loader_registry.definition(kind)
-    alias = definition.alias_defaults.get(kind.lower(), {})
-    model = str(stated.get("model", alias.get("model", "gsm2008")))
     cmb = stated.get("include_cmb") if include_cmb is None else include_cmb
     issues = diffuse_convention_issues(
         model,
@@ -3960,6 +3968,49 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return issues
 
 
+def _diffuse_frequency_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """A pygdsm source whose model is not defined at every observation channel.
+
+    The same rule the loader applies at setup (``_require_model_frequencies``),
+    from the registry's static ranges, so ``radiosim validate`` reports it.
+    """
+    from radiosim.core.sky.registry import DIFFUSE_MODELS
+    from radiosim.io.config_resolution import (
+        _resolve_frequency,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    channels = _resolve_frequency(config.obs_frequency).channel_frequencies_hz
+    issues: list[ConfigIssue] = []
+    for index, source in enumerate(config.sky_model.sources):
+        if isinstance(source, DiffuseSkySourceConfig):
+            model, path = _diffuse_model(source.kind, {"model": source.model}), "model"
+        elif isinstance(source, RealisticForegroundSourceConfig):
+            model = _diffuse_model(source.diffuse, source.diffuse_kwargs)
+            path = "diffuse"
+        elif isinstance(source, CustomRegisteredSourceConfig):
+            model, path = _diffuse_model(source.kind, source.options), "kind"
+        else:
+            continue
+        if model is None or model not in DIFFUSE_MODELS:
+            continue
+        low, high = DIFFUSE_MODELS[model].freq_range
+        outside = [f for f in channels if not low <= f <= high]
+        if outside:
+            issues.append(
+                ConfigIssue(
+                    f"sky_model.sources[{index}].{path}",
+                    "diffuse_model_frequency_range",
+                    f"{model} is defined from {low / 1e6:g} to {high / 1e6:g} MHz; "
+                    f"{len(outside)} observation channel"
+                    f"{'' if len(outside) == 1 else 's'} outside it (first "
+                    f"{outside[0] / 1e6:g} MHz)",
+                    "Choose a model defined over the band, or observe inside "
+                    "its range.",
+                )
+            )
+    return issues
+
+
 def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     """Return the cross-section rules of the ``noise:`` section.
 
@@ -4019,6 +4070,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     # decide which time variant belongs to which simulator.
     issues.extend(_mmode_semantic_issues(config))
     issues.extend(_noise_semantic_issues(config))
+    issues.extend(_diffuse_frequency_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
         config.obs_time.time_step_seconds > config.obs_time.duration_seconds
     ):
