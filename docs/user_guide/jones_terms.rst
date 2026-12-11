@@ -1652,12 +1652,20 @@ each of 2025-01-01T00:00, 2025-06-15T13:30 and 2026-03-01T06:00 UTC, latitude
 -30.72 deg) it was off by up to 3.4e-6 of :math:`\omega` in
 :math:`|\dot{\mathbf{s}}|`. Polar motion was the largest part (the CIP sits 1.6e-6
 to 2.2e-6 rad from the geodetic pole on those dates), diurnal aberration the
-next (:math:`|\boldsymbol{\beta}| = 1.3 \times 10^{-6}` at that site), and
-precession, nutation and the annual-aberration drift left about 3e-7. The rate
+next (:math:`|\boldsymbol{\beta}| = 1.3 \times 10^{-6}` at that site), then the
+annual-aberration drift (2.6e-7 to 2.8e-7) and precession and nutation together
+(6.6e-8 to 9.5e-8). The rate
 constant itself was 1.7e-8 to 2.6e-8 below the measured Earth-rotation-angle
 rate, and the geodetic latitude was the right one: the fitted rotation axis sits
-at -30.72151 deg, against -30.55 deg geocentric. The law above meets the same
-oracle to 1.1e-8 of :math:`\omega` (Sun light deflection is not differentiated).
+at -30.72151 deg, against -30.55 deg geocentric.
+
+The law above does not differentiate the Sun's light deflection, and that sets
+how closely it meets the same difference of Astropy's directions (about 6,550
+sources above 20 deg altitude per date). On 2025-01-01T00:00, with the Sun below
+the horizon, the largest error is 1.8e-10 of :math:`\omega`. On the other two
+dates the Sun is up, and the largest error is 6.0e-10 for sources more than
+30 deg from it, 1.4e-8 beyond 5 deg, and 4.9e-7 for the nearest source sampled,
+0.8 deg away.
 
 With a tracked ``visibility.phase_center`` the correlator removes
 :math:`\mathbf{b}\cdot\mathbf{s}_0(t)` instead of the zenith term, and

@@ -648,10 +648,12 @@ class SmearingFactorJones(JonesBaselineTerm):
     ``7.2921150e-5 rad/s`` left out both and missed Astropy's direction rates
     by up to 3.4e-6 of ``omega`` (largest ``|ds/dt|`` error, 376 to 380 sources above
     20 deg altitude at each of 2025-01-01T00:00, 2025-06-15T13:30 and
-    2026-03-01T06:00 UTC, latitude -30.72 deg); this law meets them to 1.1e-8
-    of ``omega`` there (oracle: 4th-order central differences of the Astropy
-    directions, self-consistent to 1e-9). Light deflection by the Sun is not
-    differentiated.
+    2026-03-01T06:00 UTC, latitude -30.72 deg). Light deflection by the Sun is
+    not differentiated, and it sets how closely this law meets those rates
+    (4th-order central differences of the Astropy directions): 1.8e-10 of
+    ``omega`` on the first date, when the Sun is below the horizon; on the
+    other two, 6.0e-10 for sources more than 30 deg from the Sun, 1.4e-8 beyond
+    5 deg, and 4.9e-7 for the nearest source sampled, 0.8 deg away.
 
     A tracked phase centre
     ----------------------

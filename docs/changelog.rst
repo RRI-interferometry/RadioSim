@@ -2192,9 +2192,15 @@ Fixed
   which missed Astropy's direction rates by up to 3.4e-6 of the rotation rate
   (376 to 380 sources above 20 deg altitude on each of three dates, latitude
   -30.72 deg): polar motion 1.6e-6 to 2.2e-6 rad of pole offset, diurnal
-  aberration 1.3e-6, precession, nutation and annual aberration about 3e-7, the
-  rate constant only 1.7e-8 to 2.6e-8; the geodetic latitude was correct. The
-  new law meets those rates to 1.1e-8. Against the fringe averaged over the
+  aberration 1.3e-6, the drift of annual aberration 2.6e-7 to 2.8e-7,
+  precession and nutation together 6.6e-8 to 9.5e-8, the rate constant only
+  1.7e-8 to 2.6e-8; the geodetic latitude was correct. The new law meets those
+  rates to 1.8e-10 on 2025-01-01T00:00 UTC, when the Sun is below the horizon.
+  On 2025-06-15T13:30 and 2026-03-01T06:00 the Sun is up and its light
+  deflection, which the law does not differentiate, sets the residual: at most
+  6.0e-10 for sources more than 30 deg from the Sun, 1.4e-8 beyond 5 deg, and
+  4.9e-7 for the nearest source sampled (0.8 deg; about 6,550 sources above
+  20 deg altitude per date). Against the fringe averaged over the
   integration at Astropy's positions, the time envelope was off by 4.0e-7 to
   5.3e-7 and is now within the first-order model's own floor: 1.4e-11 and
   6.5e-11 (9 km baselines, 1 s, 150 MHz; floor 2.3e-10, zenith drift and a
