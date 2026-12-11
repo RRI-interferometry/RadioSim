@@ -268,6 +268,7 @@ def evaluate_baseline_factors(
     backend: Any,
     real_dtype: Any,
     complex_dtype: Any,
+    phase_center_enu: Any = None,
 ) -> BaselineFactors:
     """Evaluate every baseline term for one ``(time, frequency)`` step.
 
@@ -285,6 +286,10 @@ def evaluate_baseline_factors(
     real_dtype, complex_dtype : dtype
         The resolved dtypes handed to an ``"envelope"`` and a ``"correlation"``
         term respectively.
+    phase_center_enu : sequence of three floats, optional
+        A tracked phase centre's ENU unit vector at this step, handed to
+        :class:`SmearingFactorJones` (whose residual delay and fringe rate are
+        measured from it) and to no other term.  ``None`` is zenith drift.
 
     Returns
     -------
@@ -303,7 +308,13 @@ def evaluate_baseline_factors(
                 f"baseline term {term.name!r} declares hadamard_target "
                 f"{target!r}, which is not one of {BASELINE_FACTOR_TARGETS}."
             )
+        tracked: dict[str, Any] = (
+            {"phase_center_enu": phase_center_enu}
+            if phase_center_enu is not None and isinstance(term, SmearingFactorJones)
+            else {}
+        )
         factor = term.compute_baseline_factor(
+            **tracked,
             baseline_pairs=tuple(baseline_pairs),
             baseline_uvw_wavelengths=baseline_uvw_wavelengths,
             directions=directions,
@@ -531,6 +542,18 @@ class SmearingFactorJones(JonesBaselineTerm):
     which is the textbook fringe rate of an East-West baseline; the other two
     are what a non-coplanar array adds.
 
+    A tracked phase centre
+    ----------------------
+    With a tracked centre ``s0(t)`` (``phase_center_enu``) the correlator
+    removes ``b.s0`` instead of ``b.z``, so the residual delay is
+    ``b.(s - s0) / c`` and, because ``s0`` turns with the sky
+    (``ds0/dt = -omega_E (p x s0)``), the residual fringe rate is
+    ``omega_E b.(p x (s - s0))``: both are the zenith-drift expressions above
+    evaluated on ``s - s0`` (for the rate, in place of ``s``).  A source at the
+    centre then has both envelopes exactly ``1`` on every baseline, which is
+    what tracking means.  Precession and aberration change ``s0`` far more
+    slowly than the Earth turns and are not differentiated.
+
     Consequences worth stating, because they are asserted rather than assumed:
     both envelopes are ``<= 1``; the bandwidth envelope is
     exactly ``1`` at the phase centre and on a zero-length baseline; the time
@@ -722,8 +745,13 @@ class SmearingFactorJones(JonesBaselineTerm):
         time_idx: int,
         backend: Any,
         dtype: Any,
+        phase_center_enu: Any = None,
     ) -> Any:
         """Return the ``(B, n_dir)`` real smearing envelope.
+
+        ``phase_center_enu`` is a tracked phase centre's ENU unit vector
+        ``s0`` at this step, or ``None`` for the fixed zenith; see the class
+        docstring for what changes.
 
         Everything here runs through the backend over the same baseline
         coordinates the geometric phase uses, so the envelope never crosses the
@@ -744,18 +772,35 @@ class SmearingFactorJones(JonesBaselineTerm):
         factor: Any = None
         if self._bandwidth_smearing:
             width_hz = self._channel_width(freq_idx, frequency_hz)
-            residual_delay_s = (
-                bl_u * dir_l + bl_v * dir_m + bl_w * (dir_n - 1.0)
-            ) / float(frequency_hz)
+            if phase_center_enu is None:
+                residual = bl_u * dir_l + bl_v * dir_m + bl_w * (dir_n - 1.0)
+            else:
+                l0, m0, n0 = (float(value) for value in phase_center_enu)
+                residual = (
+                    bl_u * (dir_l - l0) + bl_v * (dir_m - m0) + bl_w * (dir_n - n0)
+                )
+            residual_delay_s = residual / float(frequency_hz)
             factor = xp.sinc(width_hz * residual_delay_s)
         if self._time_smearing:
             integration_s = self._integration(time_idx, time_mjd)
             sin_latitude = math.sin(self._latitude_rad)
             cos_latitude = math.cos(self._latitude_rad)
-            fringe_rate_hz = EARTH_ROTATION_RAD_PER_S * (
-                bl_u * (dir_n * cos_latitude - dir_m * sin_latitude)
-                + dir_l * (bl_v * sin_latitude - bl_w * cos_latitude)
-            )
+            if phase_center_enu is None:
+                fringe_rate_hz = EARTH_ROTATION_RAD_PER_S * (
+                    bl_u * (dir_n * cos_latitude - dir_m * sin_latitude)
+                    + dir_l * (bl_v * sin_latitude - bl_w * cos_latitude)
+                )
+            else:
+                # The centre turns with the sky, so the residual rate is that
+                # of ``s - s0``: the same expression on the difference.
+                l0, m0, n0 = (float(value) for value in phase_center_enu)
+                dl = dir_l - l0
+                dm = dir_m - m0
+                dn = dir_n - n0
+                fringe_rate_hz = EARTH_ROTATION_RAD_PER_S * (
+                    bl_u * (dn * cos_latitude - dm * sin_latitude)
+                    + dl * (bl_v * sin_latitude - bl_w * cos_latitude)
+                )
             time_factor = xp.sinc(integration_s * fringe_rate_hz)
             factor = time_factor if factor is None else factor * time_factor
         return xp.asarray(factor, dtype=dtype)

@@ -194,6 +194,7 @@ class RIMESimulator(VisibilitySimulator):
         receptors: "ResolvedReceptorSet",
         jones_terms: "ResolvedJonesTerms" = EMPTY_JONES_TERMS,
         solver_execution: "ResolvedSolverExecutionConfig" = SERIAL_SOLVER_EXECUTION,
+        phase_center: Any = None,
     ) -> Any:
         """
         Calculate visibilities using direct RIME summation.
@@ -238,6 +239,10 @@ class RIMESimulator(VisibilitySimulator):
             path; larger counts spread contiguous time blocks over a thread pool and
             reassemble them in time order, bit-identically.
 
+        phase_center : TrackedPhaseCenter or None
+            The tracked phase centre, or ``None`` (the default) for the fixed
+            zenith drift.
+
         Returns
         -------
         backend array
@@ -270,6 +275,7 @@ class RIMESimulator(VisibilitySimulator):
             receptors=receptors,
             jones_terms=jones_terms,
             solver_execution=solver_execution,
+            phase_center=phase_center,
         )
 
     def solve(self, request: "SkySolveRequest") -> "SkySolveOutcome":
@@ -330,6 +336,7 @@ class RIMESimulator(VisibilitySimulator):
                 receptors=request.receptors,
                 jones_terms=request.jones,
                 solver_execution=request.worker_policy,
+                phase_center=request.phase_center,
             )
         return SkySolveOutcome(
             receptor_visibilities=outcome.receptor_visibilities,

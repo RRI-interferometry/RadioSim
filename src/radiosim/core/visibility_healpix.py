@@ -56,6 +56,13 @@ from radiosim.core.jones.directions import DirectionBatch
 from radiosim.core.jones.evaluate import evaluate_antenna_jones
 from radiosim.core.jones.geometric import geometric_phase, uvw_in_wavelengths
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS, ResolvedJonesTerms
+from radiosim.core.phase_center import TrackedPhaseCenter
+from radiosim.core.phase_center import (
+    phase_center_enu as tracked_phase_center_enu,
+)
+from radiosim.core.phase_center import (
+    require_tracked_phase_center as _require_tracked_phase_center,
+)
 from radiosim.core.polarization import stokes_to_coherency
 from radiosim.core.polarization_transport import (
     tangent_basis_angle,
@@ -308,6 +315,7 @@ def _calculate_visibility_healpix(
     include_polarization: bool = False,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     *,
+    phase_center: TrackedPhaseCenter | None = None,
     _source_bucket_policy: str = PRODUCTION_SOURCE_BUCKET_POLICY,
 ) -> Any:
     """
@@ -370,6 +378,10 @@ def _calculate_visibility_healpix(
         serial path; ``workers=N`` distributes contiguous time blocks over a
         thread pool of ``N`` threads and reassembles them in time order, which
         is bit-identical to the serial result for every ``N``.
+    phase_center : TrackedPhaseCenter or None, optional
+        ``None`` (the default) phases to the fixed local zenith, exactly as
+        before; a tracked centre replaces the zenith in ``K`` and ``Q`` with
+        its direction ``s0(t)``, computed by the same transform as the pixels.
 
     Returns
     -------
@@ -409,6 +421,7 @@ def _calculate_visibility_healpix(
     jones_terms = _require_jones_terms(jones_terms)
     solver_execution = require_solver_execution(solver_execution)
     source_bucket_policy = _require_source_bucket_policy(_source_bucket_policy)
+    phase_center = _require_tracked_phase_center(phase_center)
     if sky_model.healpix is None:
         raise ValueError(
             "sky_model must contain a HEALPix payload. "
@@ -535,6 +548,14 @@ def _calculate_visibility_healpix(
                     )
                 )
             return empty_block[0]
+
+        # The tracked centre's ENU direction at this sample, through the same
+        # transform as the pixels (``None`` keeps the zenith-drift phase).
+        phase_center_enu_t = (
+            None
+            if phase_center is None
+            else tracked_phase_center_enu(phase_center, current_obstime, location)
+        )
 
         transport_angle = None
         if use_polarization:
@@ -777,6 +798,7 @@ def _calculate_visibility_healpix(
                 dir_m=dir_m_xp,
                 dir_n=dir_n_xp,
                 backend=backend,
+                phase_center_enu=phase_center_enu_t,
             )
             # The phase argument and its exponential are float64; the phasor
             # then enters the sum over pixels at the accumulation precision,
@@ -819,6 +841,7 @@ def _calculate_visibility_healpix(
                     backend=backend,
                     real_dtype=backend.default_real_dtype,
                     complex_dtype=jones_complex_dtype,
+                    phase_center_enu=phase_center_enu_t,
                 )
                 if baseline_factors.envelope is not None:
                     # The diffuse path has no Gaussian morphology envelope, so
@@ -892,6 +915,7 @@ def calculate_visibility_healpix(
     output_units: str = "Jy",
     include_polarization: bool = False,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
+    phase_center: TrackedPhaseCenter | None = None,
 ) -> Any:
     """Calculate HEALPix visibility with production source scheduling.
 
@@ -912,6 +936,7 @@ def calculate_visibility_healpix(
         output_units=output_units,
         include_polarization=include_polarization,
         solver_execution=solver_execution,
+        phase_center=phase_center,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
     )
 

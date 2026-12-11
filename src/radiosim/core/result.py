@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     )
     from radiosim.core.jones_terms import ResolvedJonesTerms
     from radiosim.core.noise import NoiseRealisation
-    from radiosim.core.phase_center import PhaseCenter
+    from radiosim.core.phase_center import PhaseCenter, TrackedPhaseCenter
     from radiosim.core.receptor import ResolvedReceptorSet
     from radiosim.core.time_grid import ObservationTimeGrid
 
@@ -215,13 +215,24 @@ def _component_counts(value: object) -> tuple[int, ...]:
     return tuple(counts)
 
 
+#: The two direct-sum phase conventions, keyed by phase-centre kind.
+RIME_CONVENTIONS: dict[str, str] = {
+    "zenith_drift": "radiosim.rime-zenith-drift.v1",
+    "tracked": "radiosim.rime-tracked-phase-center.v1",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class SolverResultProvenance:
     """Solver identity and scientific execution convention."""
 
     solver: Literal["rime"]
     sky_representation: Literal["point_sources", "healpix_map", "hybrid"]
-    convention: Literal["radiosim.rime-zenith-drift.v1"]
+    #: ``radiosim.rime-zenith-drift.v1`` for the fixed zenith drift,
+    #: ``radiosim.rime-tracked-phase-center.v1`` for a tracked RA/Dec centre.
+    convention: Literal[
+        "radiosim.rime-zenith-drift.v1", "radiosim.rime-tracked-phase-center.v1"
+    ]
     execution_path: Literal["scalar", "polarized"]
     #: The solved components, in the fixed ``("point", "healpix")`` order.
     #: Deterministic, so it enters
@@ -251,7 +262,7 @@ class SolverResultProvenance:
             raise InvalidResultError("solver must be 'rime'")
         if self.sky_representation not in {"point_sources", "healpix_map", "hybrid"}:
             raise InvalidResultError("sky_representation is unsupported")
-        if self.convention != "radiosim.rime-zenith-drift.v1":
+        if self.convention not in RIME_CONVENTIONS.values():
             raise InvalidResultError("convention is unsupported")
         if self.execution_path not in {"scalar", "polarized"}:
             raise InvalidResultError("execution_path is unsupported")
@@ -2626,7 +2637,7 @@ class _ResultMethods:
     correlations: tuple[str, str, str, str]
     polarization_basis: PolarizationBasis
     receptors: ResolvedReceptorSet | FrozenMapping
-    phase_center: PhaseCenter
+    phase_center: PhaseCenter | TrackedPhaseCenter
     radiosim_version: str
     scientific_sha256: str
     provenance_sha256: str
@@ -2814,7 +2825,7 @@ class SimulationResult(_ResultMethods):
     beam_state: LoadedBeamState
     receptors: ResolvedReceptorSet
     jones: FrozenMapping
-    phase_center: PhaseCenter
+    phase_center: PhaseCenter | TrackedPhaseCenter
     backend: BackendResultProvenance
     solver: SolverProvenanceUnion
     resolved_config: FrozenMapping
@@ -2854,7 +2865,7 @@ class LoadedSimulationResult(_ResultMethods):
     channel_widths_hz: np.ndarray
     correlations: tuple[str, str, str, str]
     polarization_basis: PolarizationBasis
-    phase_center: PhaseCenter
+    phase_center: PhaseCenter | TrackedPhaseCenter
     instrument_snapshot: FrozenMapping
     selection_snapshot: FrozenMapping
     beam_snapshot: FrozenMapping
@@ -2949,6 +2960,34 @@ def _identity_snapshots(
 def _require_exact(value: object, expected: type[Any], field_name: str) -> None:
     if type(value) is not expected:
         raise TypeError(f"{field_name} must be an exact {expected.__name__}")
+
+
+def _require_phase_center_matches_solver(
+    phase_center: object, solver_snapshot: Mapping[str, object]
+) -> None:
+    """Require an exact phase-centre identity that the solver record names.
+
+    A ``rime`` record's ``convention`` names the phase-centre kind, so a
+    tracked cube can never be published under the zenith-drift literal or the
+    other way round.  The m-mode arm runs only under zenith drift.
+    """
+    from radiosim.core.phase_center import PhaseCenter, TrackedPhaseCenter
+
+    if type(phase_center) not in (PhaseCenter, TrackedPhaseCenter):
+        raise TypeError(
+            "phase_center must be an exact PhaseCenter or TrackedPhaseCenter"
+        )
+    kind = cast(PhaseCenter | TrackedPhaseCenter, phase_center).kind
+    if solver_snapshot.get("solver") == "rime":
+        if solver_snapshot.get("convention") != RIME_CONVENTIONS[kind]:
+            raise InvalidPhaseCenterError(
+                f"a {kind} phase centre requires the solver convention "
+                f"{RIME_CONVENTIONS[kind]!r}"
+            )
+    elif kind != "zenith_drift":
+        raise InvalidPhaseCenterError(
+            "the m-mode solver runs only under the zenith-drift phase centre"
+        )
 
 
 def _require_backend(value: object) -> ArrayBackend:
@@ -3178,7 +3217,7 @@ def build_simulation_result(
     beam_state: LoadedBeamState,
     receptors: ResolvedReceptorSet,
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
-    phase_center: PhaseCenter,
+    phase_center: PhaseCenter | TrackedPhaseCenter,
     backend_provenance: BackendResultProvenance,
     solver_provenance: SolverProvenanceUnion,
     resolved_config: Mapping[str, object],
@@ -3197,7 +3236,6 @@ def build_simulation_result(
     """
     from radiosim.core.beam.models import LoadedBeamState
     from radiosim.core.instrument import ResolvedBaselineSelection, ResolvedInstrument
-    from radiosim.core.phase_center import PhaseCenter
     from radiosim.core.receptor import ResolvedReceptorSet
     from radiosim.core.time_grid import ObservationTimeGrid
 
@@ -3209,7 +3247,6 @@ def build_simulation_result(
         (selection, ResolvedBaselineSelection, "selection"),
         (beam_state, LoadedBeamState, "beam_state"),
         (receptors, ResolvedReceptorSet, "receptors"),
-        (phase_center, PhaseCenter, "phase_center"),
         (backend_provenance, BackendResultProvenance, "backend_provenance"),
         (performance, ResultPerformance, "performance"),
     ):
@@ -3224,6 +3261,7 @@ def build_simulation_result(
             "solver_provenance must be an exact SolverResultProvenance or "
             "MModeSolverResultProvenance"
         )
+    _require_phase_center_matches_solver(phase_center, solver_provenance.to_snapshot())
     if (
         selection.provenance.instrument_sha256
         != instrument.provenance.instrument_sha256
@@ -3446,7 +3484,7 @@ def build_loaded_simulation_result(
     frequencies_hz: object,
     channel_widths_hz: object,
     correlations: Sequence[str],
-    phase_center: PhaseCenter,
+    phase_center: PhaseCenter | TrackedPhaseCenter,
     instrument_snapshot: Mapping[str, object],
     selection_snapshot: Mapping[str, object],
     beam_snapshot: Mapping[str, object],
@@ -3473,11 +3511,10 @@ def build_loaded_simulation_result(
     edit to the recorded version (or to any other recorded field) still fails
     verification.
     """
-    from radiosim.core.phase_center import PhaseCenter
     from radiosim.core.time_grid import ObservationTimeGrid
 
     _require_exact(time_grid, ObservationTimeGrid, "time_grid")
-    _require_exact(phase_center, PhaseCenter, "phase_center")
+    _require_phase_center_matches_solver(phase_center, solver_snapshot)
     if isinstance(correlations, (str, bytes)) or not isinstance(correlations, Sequence):
         raise InvalidResultError("correlations must be a sequence of labels")
     correlation_labels = tuple(

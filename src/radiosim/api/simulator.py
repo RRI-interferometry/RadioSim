@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     )
     from radiosim.core.jones_terms import ResolvedJonesTerms
     from radiosim.core.observability import ObservabilityPlan
+    from radiosim.core.phase_center import AnyPhaseCenter, TrackedPhaseCenter
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.receptor import ResolvedReceptorSet
     from radiosim.core.result import SimulationResult
@@ -1752,6 +1753,36 @@ class Simulator:
             worker_policy=self._resolved.execution.solver,
             mmode=self._resolved.execution.mmode,
             era_grid=self._resolve_era_grid(),
+            phase_center=self._tracked_phase_center(),
+        )
+
+    @property
+    def phase_center(self) -> AnyPhaseCenter:
+        """The run's canonical phase-centre identity.
+
+        :class:`~radiosim.core.phase_center.PhaseCenter` (fixed zenith drift)
+        when ``visibility.phase_center`` is absent or says ``zenith_drift``;
+        :class:`~radiosim.core.phase_center.TrackedPhaseCenter` when it states
+        a tracked RA/Dec centre.
+        """
+        from radiosim.core.phase_center import PhaseCenter
+
+        tracked = self._tracked_phase_center()
+        return PhaseCenter() if tracked is None else tracked
+
+    def _tracked_phase_center(self) -> TrackedPhaseCenter | None:
+        """The tracked centre the solvers phase to, or ``None`` for zenith drift."""
+        from radiosim.core.phase_center import TrackedPhaseCenter
+
+        block = self._resolved.visibility.get("phase_center")
+        if block is None or block["kind"] == "zenith_drift":
+            return None
+        return TrackedPhaseCenter(
+            frame=block["frame"],
+            ra_deg=float(block["ra_deg"]),
+            dec_deg=float(block["dec_deg"]),
+            name=str(block["name"]),
+            equinox=block.get("equinox"),
         )
 
     def run(self, *, progress: bool = True) -> SimulationResult:
@@ -1855,7 +1886,7 @@ class Simulator:
         solver_seconds = time.perf_counter() - solver_started
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
-        from radiosim.core.phase_center import PhaseCenter
+        from radiosim.core.phase_center import TRACKED_RIME_CONVENTION
         from radiosim.core.precision import PrecisionConfig
         from radiosim.core.result import (
             BackendResultProvenance,
@@ -1896,7 +1927,7 @@ class Simulator:
             beam_state=self.beam_state,
             receptors=self.receptors,
             jones_terms=self.jones_terms,
-            phase_center=PhaseCenter(),
+            phase_center=self.phase_center,
             backend_provenance=BackendResultProvenance(
                 requested_backend=self._resolved.execution.backend_strategy,
                 actual_backend=computation_backend.name,
@@ -1920,7 +1951,11 @@ class Simulator:
                         Literal["point_sources", "healpix_map", "hybrid"],
                         sky_representation,
                     ),
-                    convention="radiosim.rime-zenith-drift.v1",
+                    convention=(
+                        "radiosim.rime-zenith-drift.v1"
+                        if self._tracked_phase_center() is None
+                        else TRACKED_RIME_CONVENTION
+                    ),
                     execution_path=outcome.execution_path,
                     components=outcome.components,
                     component_element_counts=outcome.component_element_counts,
