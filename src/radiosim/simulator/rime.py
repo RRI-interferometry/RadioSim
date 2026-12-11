@@ -2,7 +2,7 @@
 
 This module implements the RIMESimulator, which computes visibilities using
 direct summation over sources following the Radio Interferometer Measurement
-Equation (RIME). This is the proven, accurate implementation from RadioSim v0.1.x.
+Equation (RIME). It is the package's reference solver.
 
 The RIME computes:
     V_pq = Σ_sources J_p @ C_source @ J_q^H
@@ -99,9 +99,10 @@ class RIMESimulator(VisibilitySimulator):
 
     Limitations
     -----------
-    - Slower than FFT methods for large source counts (> 10,000)
+    - Cost grows linearly with the number of sources or HEALPix pixels
     - Memory scales with N_sources × N_frequencies
-    - Not optimal for dense diffuse emission (use FFT for that)
+    - No FFT/NUFFT or matrix-based solver is registered; one is a candidate
+      for a future registration
 
     Examples
     --------
@@ -198,9 +199,8 @@ class RIMESimulator(VisibilitySimulator):
         """
         Calculate visibilities using direct RIME summation.
 
-        Delegates to the core visibility calculation function which contains
-        the proven implementation from RadioSim v0.1.x with full polarization
-        support and backend abstraction.
+        Delegates to the core visibility calculation function, which has full
+        polarization support and routes its array work through the backend.
 
         Parameters
         ----------
@@ -518,8 +518,7 @@ class RIMESimulator(VisibilitySimulator):
             warning = (
                 "Very high memory usage. Consider: "
                 "(1) reducing source count, "
-                "(2) using fewer frequency channels, "
-                "(3) using an FFT-based simulator for large source counts."
+                "(2) using fewer frequency channels."
             )
         elif total_bytes > 4 * 1024**3:
             warning = "High memory usage. Ensure sufficient RAM is available."

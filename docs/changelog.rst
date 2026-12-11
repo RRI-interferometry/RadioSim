@@ -13,6 +13,26 @@ All notable changes to RadioSim are documented here.
     Nothing in the package, tests or documentation imported either; the
     pre-flight check that collects every configuration error is
     ``collect_config_issues`` in ``radiosim.io.config``.
+  - Members with no caller in the package are removed:
+    ``VisibilitySimulator.validate_inputs``, ``JonesTerm.is_baseline_dependent``,
+    ``JonesChain.remove_term``, ``JonesChain.has_term``,
+    ``JonesChain.get_enabled_effects``, and ``JAXBackend.jit``, ``grad`` and
+    ``vmap`` (compilation goes through ``ArrayBackend.compile``).
+    ``JonesBaselineTerm.term_status`` is now abstract: no class inherited its
+    ``"planned"`` default, so a new baseline term must declare its status.
+    ``JonesTerm.term_status`` keeps its ``"planned"`` default, which test
+    doubles in the suite inherit.
+  - Docstrings in ``radiosim.simulator`` no longer describe an FFT simulator as
+    a peer, name ``'fft'`` or ``'matvis'`` as simulator names, or call the
+    direct-sum solver "the implementation from RadioSim v0.1.x"; an FFT/NUFFT
+    or matrix-based solver is described as a candidate for a future
+    registration. The memory-estimate warning no longer suggests an FFT-based
+    simulator. The m-mode scope is stated as it stands: point and Gaussian
+    skies with power-law or piecewise power-law spectra, scalar and full-efield
+    beams, all three ``receptors.frame`` values, and no optional Jones terms.
+  - The header comment of ``radiosim.cli.main`` that listed "future
+    enhancements for v0.3.0+" and cited a ``LEGACY_CODE.md`` that does not exist
+    is removed.
 
 Added
 ^^^^^

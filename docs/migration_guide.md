@@ -12,6 +12,18 @@ one typed source and does not preserve compatibility aliases.
   `validate_frequencies`, `validate_stokes_parameters`) is removed. Inputs are
   validated by the typed config models and the sky containers; the collector
   of every configuration error is `radiosim.io.config.collect_config_issues`.
+- `VisibilitySimulator.validate_inputs` is removed; inputs are checked during
+  `Simulator.setup()` and by each solver's `solve()`.
+- `JonesTerm.is_baseline_dependent` is removed. Baseline-dependent effects are
+  `JonesBaselineTerm` subclasses (`M`, `Q`), never chain terms.
+- `JonesChain.remove_term`, `JonesChain.has_term` and
+  `JonesChain.get_enabled_effects` are removed. Use `chain.get_term(name) is
+  not None` for `has_term`, and `chain.get_config()["terms"]` for the per-term
+  properties.
+- `JAXBackend.jit`, `JAXBackend.grad` and `JAXBackend.vmap` are removed. Use
+  `backend.compile(func)` for compilation, or call `jax.grad` / `jax.vmap`
+  directly.
+- `JonesBaselineTerm.term_status` is abstract; a subclass must define it.
 
 ## Thermal noise
 

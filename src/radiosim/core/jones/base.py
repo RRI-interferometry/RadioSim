@@ -122,17 +122,6 @@ class JonesTerm(ABC):
         return "planned"
 
     @property
-    def is_baseline_dependent(self) -> bool:
-        """True if effect depends on baseline (rare).
-
-        Most Jones terms are per-antenna. Only exotic effects like
-        baseline-dependent correlator errors would return True.
-
-        Default: False
-        """
-        return False
-
-    @property
     def is_time_dependent(self) -> bool:
         """True if effect varies with time.
 

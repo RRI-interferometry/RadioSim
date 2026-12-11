@@ -155,22 +155,6 @@ class JonesChain:
                 f"Use 'append', 'prepend', or integer index."
             )
 
-    def remove_term(self, name: str) -> bool:
-        """Remove Jones term by name.
-
-        Args:
-            name: Short name of term to remove (e.g., 'K', 'E', 'G', 'F',
-                  'Kd', 'ff', 'X', 'DF', 'GAINCURVE', etc.)
-
-        Returns:
-            True if term was found and removed, False otherwise
-        """
-        for i, term in enumerate(self.terms):
-            if term.name == name:
-                del self.terms[i]
-                return True
-        return False
-
     def get_term(self, name: str) -> JonesTerm | None:
         """Get Jones term by name.
 
@@ -185,17 +169,6 @@ class JonesChain:
             if term.name == name:
                 return term
         return None
-
-    def has_term(self, name: str) -> bool:
-        """Check if chain contains a term with given name.
-
-        Args:
-            name: Name of term
-
-        Returns:
-            True if term exists in chain
-        """
-        return self.get_term(name) is not None
 
     def compute_antenna_jones_batch(
         self,
@@ -259,23 +232,6 @@ class JonesChain:
             J_total = self.backend.matmul(J_term, J_total)
 
         return J_total
-
-    def get_enabled_effects(self) -> dict[str, dict[str, Any]]:
-        """Get list of enabled Jones effects with metadata.
-
-        Returns:
-            Dictionary mapping effect name to properties
-        """
-        return {
-            term.name: {
-                "direction_dependent": term.is_direction_dependent,
-                "time_dependent": term.is_time_dependent,
-                "frequency_dependent": term.is_frequency_dependent,
-                "diagonal": term.is_diagonal(),
-                "scalar": term.is_scalar(),
-            }
-            for term in self.terms
-        }
 
     def get_config(self) -> dict[str, Any]:
         """Get full chain configuration.

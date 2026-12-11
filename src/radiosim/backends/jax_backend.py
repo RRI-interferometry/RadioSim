@@ -418,45 +418,6 @@ class JAXBackend(ArrayBackend):
             return None
         return jax.block_until_ready(arr)
 
-    # =========================================================================
-    # JAX-specific methods
-    # =========================================================================
-
-    def jit(self, func):
-        """Deprecated alias of :meth:`compile`, kept for JAX-specific callers.
-
-        Args:
-            func: Function to compile
-
-        Returns:
-            JIT-compiled function
-        """
-        return self.compile(func)
-
-    def grad(self, func):
-        """Get gradient function (for auto-diff).
-
-        Args:
-            func: Function to differentiate
-
-        Returns:
-            Gradient function
-        """
-        return jax.grad(func)
-
-    def vmap(self, func, in_axes=0, out_axes=0):
-        """Vectorize a function over batch dimension.
-
-        Args:
-            func: Function to vectorize
-            in_axes: Input axes to vectorize over
-            out_axes: Output axes
-
-        Returns:
-            Vectorized function
-        """
-        return jax.vmap(func, in_axes=in_axes, out_axes=out_axes)
-
 
 def is_jax_available() -> bool:
     """Check if JAX is available, without importing it.

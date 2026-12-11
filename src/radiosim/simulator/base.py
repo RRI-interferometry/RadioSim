@@ -1,8 +1,9 @@
 """Abstract base class for visibility simulators.
 
 This module defines the interface that all visibility simulators must implement,
-allowing for different algorithms (direct RIME, m-mode harmonic, and any future
-FFT- or matrix-based one) to be swapped without changing the user-facing API.
+allowing the registered algorithms (direct RIME and m-mode harmonic) to be
+swapped without changing the user-facing API. An FFT/NUFFT or matrix-based
+solver is a candidate for a future registration against the same interface.
 
 The design follows the Strategy pattern, enabling runtime selection of simulation
 algorithms based on problem characteristics (source count, array density, etc.).
@@ -146,8 +147,9 @@ class VisibilitySimulator(ABC):
 
     Current Implementations:
         - RIMESimulator: Direct RIME summation, O(N_src × N_bl × N_freq), accurate
-        - MModeSimulator: m-mode full-sidereal harmonic forward model,
-          point-source skies with scalar beams
+        - MModeSimulator: m-mode full-sidereal harmonic forward model for
+          point and Gaussian skies with scalar or full-efield beams in any of
+          the three receptor frames, and no optional Jones terms
 
     Those two are the registered ones. Other solver families -- an FFT/NUFFT
     solver, a matrix-based solver -- would be future registrations against this
@@ -186,7 +188,7 @@ class VisibilitySimulator(ABC):
         Returns
         -------
         str
-            Simulator name (e.g., 'rime', 'fft', 'matvis').
+            Simulator name ('rime' or 'mmode').
             Used for registry lookup and logging.
         """
         pass
@@ -272,8 +274,7 @@ class VisibilitySimulator(ABC):
         Calculate visibilities for all baselines.
 
         This is the core computation method that each simulator must implement.
-        The specific algorithm (direct summation, FFT, matrix multiplication)
-        depends on the implementation.
+        The specific algorithm depends on the implementation.
 
         Parameters
         ----------
@@ -385,79 +386,6 @@ class VisibilitySimulator(ABC):
             f"{type(self).__name__} does not implement the whole-SkyModel "
             "solve(request) boundary"
         )
-
-    def validate_inputs(
-        self,
-        instrument: "SolverInstrumentView",
-        sources: list[dict],
-        frequencies: np.ndarray,
-        **kwargs,
-    ) -> tuple[bool, list[str]]:
-        """
-        Validate inputs before computation.
-
-        This method checks that all required data is present and correctly
-        formatted. Override in subclasses for algorithm-specific validation.
-
-        Parameters
-        ----------
-        instrument : SolverInstrumentView
-            Canonical solver adapter (see calculate_visibilities).
-        sources : list
-            Source list (see calculate_visibilities).
-        frequencies : ndarray
-            Frequency array in Hz.
-        **kwargs : dict
-            Additional parameters to validate.
-
-        Returns
-        -------
-        tuple
-            (is_valid, errors) where:
-                - is_valid: bool, True if all inputs are valid
-                - errors: list of str, error messages (empty if valid)
-
-        Examples
-        --------
-        .. code-block:: python
-
-            sim = get_simulator("rime")
-            valid, errors = sim.validate_inputs(
-                instrument_view, baselines, sources, freqs
-            )
-            if not valid:
-                for err in errors:
-                    print(f"Validation error: {err}")
-        """
-        errors = []
-
-        from radiosim.core.instrument_adapters import SolverInstrumentView
-
-        if type(instrument) is not SolverInstrumentView:
-            errors.append("instrument must be a SolverInstrumentView")
-
-        # Check sources (empty is allowed, just returns zero visibilities)
-        if sources:
-            for i, src in enumerate(sources):
-                if "coords" not in src:
-                    errors.append(f"Source {i} missing 'coords' key")
-                if "flux" not in src:
-                    errors.append(f"Source {i} missing 'flux' key")
-                if "spectral_index" not in src:
-                    errors.append(f"Source {i} missing 'spectral_index' key")
-
-        # Check frequencies
-        if frequencies is None or len(frequencies) == 0:
-            errors.append("Frequency array is empty")
-        else:
-            # Convert to numpy array for validation
-            freq_array = np.asarray(frequencies)
-            if not np.all(np.isfinite(freq_array)):
-                errors.append("Frequency array contains non-finite values")
-            elif np.any(freq_array <= 0):
-                errors.append("Frequency array contains non-positive values")
-
-        return (len(errors) == 0, errors)
 
     def get_memory_estimate(
         self,
