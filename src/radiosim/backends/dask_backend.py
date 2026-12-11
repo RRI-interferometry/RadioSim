@@ -157,7 +157,7 @@ class DaskBackend(ArrayBackend):
     - optional Dask client/cluster management
     - precision control (float32/float64 only)
 
-    It compiles nothing; each Dask task runs a NumPy function on a chunk.
+    It compiles nothing. Each Dask task runs a NumPy function on a chunk.
 
     Modes:
 

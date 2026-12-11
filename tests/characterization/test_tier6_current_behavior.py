@@ -1464,6 +1464,9 @@ def test_execution_config_expresses_worker_policy_in_two_typed_blocks() -> None:
         "offline",
         "sky_loading",
         "solver",
+        # ``execution.dask`` is required with ``backend='dask'`` and forbidden
+        # with any other backend (queue row 12).
+        "dask",
     }
     execution = ExecutionConfig()
     assert execution.sky_loading.max_workers is None
@@ -1475,7 +1478,7 @@ def test_execution_config_expresses_worker_policy_in_two_typed_blocks() -> None:
 def test_execution_config_backend_literal_now_offers_dask() -> None:
     """The ``execution.backend`` literal offers ``dask``, not ``numba``.
 
-    ``dask`` is the name of what the class actually is (NumPy, optionally through
+    ``dask`` is the name of what the class actually is (NumPy kernels on
     Dask arrays); the removed ``numba`` literal gets the rejection asserted here
     and in ``tests/unit/test_io/test_config.py``, so no config name exists that
     the registry cannot construct.
@@ -1588,8 +1591,12 @@ def test_dask_backend_docstring_makes_no_compilation_claim() -> None:
     assert "It compiles nothing." in docstring
     module_doc = sys.modules[DaskBackend.__module__].__doc__ or ""
     assert "it never" in module_doc and "compiled a single kernel" in module_doc
-    assert DaskBackend(mode="cpu").name == "dask-cpu"
-    assert DaskBackend(mode="cpu").xp is np
+    # Since queue row 12 the backend always computes on Dask arrays, so its
+    # namespace is not plain NumPy and its name carries the chunking choice.
+    assert DaskBackend(mode="cpu", chunks="whole_array").name == (
+        "dask-cpu[whole_array]"
+    )
+    assert DaskBackend(mode="cpu", chunks="whole_array").xp is not np
 
 
 def test_rime_simulator_no_longer_claims_gpu_support() -> None:
@@ -1715,7 +1722,7 @@ def test_backend_surface_exposes_the_compilation_boundary() -> None:
         return marker
 
     numpy_backend = NumPyBackend()
-    dask_backend = DaskBackend(mode="cpu")
+    dask_backend = DaskBackend(mode="cpu", chunks="whole_array")
     for backend in (numpy_backend, dask_backend):
         assert backend.supports_compilation is False
         assert backend.compile(_reference) is _reference
