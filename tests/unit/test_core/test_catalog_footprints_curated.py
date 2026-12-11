@@ -366,3 +366,55 @@ class TestCombination:
         assert not (lotss & gleam_x).any()
         assert merged.coverage_footprint is not None
         assert merged.coverage_footprint.hpx_inds.size == lotss.sum() + gleam_x.sum()
+
+
+class TestSelectionFootprint:
+    """A row selection that names its own footprint replaces the catalog's."""
+
+    @staticmethod
+    def _entry_with_selection_assets(catalog_asset):
+        entry = VIZIER_POINT_CATALOGS["mals_dr1"]
+        selections = {
+            "spw2": entry.row_selections["spw2"].model_copy(
+                update={"footprint_asset": "wenss.npz"}
+            ),
+            "spw9": entry.row_selections["spw9"].model_copy(
+                update={"footprint_asset": None}
+            ),
+        }
+        return entry.model_copy(
+            update={"row_selections": selections, "footprint_asset": catalog_asset}
+        )
+
+    def _footprint(self, entry, selection):
+        provenance = _build_point_catalog_provenance(
+            info=entry,
+            flux_limit_jy=1.0,
+            flux_jy=None,
+            catalog_key="mals_dr1",
+            row_selection=selection,
+        )
+        return provenance.coverage_footprint
+
+    def test_selection_asset_is_used(self):
+        entry = self._entry_with_selection_assets(catalog_asset="sumss.npz")
+        assert entry.resolve_footprint_asset("spw2") == "wenss.npz"
+        assert self._footprint(entry, "spw2") == load_catalog_footprint_asset(
+            "wenss.npz"
+        )
+
+    def test_selection_without_asset_uses_the_catalogs(self):
+        entry = self._entry_with_selection_assets(catalog_asset="sumss.npz")
+        assert entry.resolve_footprint_asset("spw9") == "sumss.npz"
+        assert self._footprint(entry, "spw9") == load_catalog_footprint_asset(
+            "sumss.npz"
+        )
+
+    def test_no_asset_anywhere_gives_no_footprint(self):
+        entry = self._entry_with_selection_assets(catalog_asset=None)
+        assert self._footprint(entry, "spw9") is None
+
+    def test_selection_is_still_required(self):
+        entry = self._entry_with_selection_assets(catalog_asset=None)
+        with pytest.raises(ValueError, match="row_selection is required"):
+            entry.resolve_footprint_asset(None)

@@ -1075,6 +1075,21 @@ class VizierRowSelection(BaseModel):
             "loads such a source from one part only."
         ),
     )
+    footprint_asset: str | None = Field(
+        default=None,
+        description=(
+            "Packaged NPZ footprint asset of the sky these rows cover, when it "
+            "differs between selections (MALS DR1's two spectral windows); "
+            "None: the catalog's ``footprint_asset``."
+        ),
+    )
+    footprint_hpx_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of ``footprint_asset``'s pixel list, as for the catalog's "
+            "``footprint_hpx_sha256``."
+        ),
+    )
 
 
 class VizierCatalogEntry(_CatalogBase):
@@ -1433,6 +1448,19 @@ class VizierCatalogEntry(_CatalogBase):
         if selection is not None and selection.repeat_detections is not None:
             return selection.repeat_detections
         return self.repeat_detections
+
+    def resolve_footprint_asset(self, row_selection: str | None) -> str | None:
+        """Packaged footprint asset of the sky the rows ``row_selection`` keeps.
+
+        The selection's own ``footprint_asset`` when it names one, else the
+        catalog's. ``row_selection`` is resolved as in
+        :meth:`resolve_selection_name`, which validates it.
+        """
+        name = self.resolve_selection_name(row_selection)
+        selection = self.row_selections.get(name) if name is not None else None
+        if selection is not None and selection.footprint_asset is not None:
+            return selection.footprint_asset
+        return self.footprint_asset
 
     def resolve_splits_part_overlap(self, row_selection: str | None) -> bool:
         """Whether a load with ``row_selection`` takes the overlap of the

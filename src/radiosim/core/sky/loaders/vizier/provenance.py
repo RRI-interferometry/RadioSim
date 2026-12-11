@@ -93,7 +93,13 @@ def _build_point_catalog_provenance(
         angular_resolution_rad = None
 
     coverage_footprint = None
-    footprint_asset = getattr(info, "footprint_asset", None)
+    # A VizieR row selection may cover its own sky (MALS DR1's two spectral
+    # windows); the selection's footprint then replaces the catalog's.
+    footprint_asset = (
+        info.resolve_footprint_asset(row_selection)
+        if isinstance(info, VizierCatalogEntry)
+        else info.footprint_asset
+    )
     if footprint_asset:
         coverage_footprint = load_catalog_footprint_asset(footprint_asset)
         if region is not None:
