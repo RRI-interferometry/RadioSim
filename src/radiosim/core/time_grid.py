@@ -63,6 +63,9 @@ class _TimeDeltaValue(Protocol):
 
 
 class _TimeValue(Protocol):
+    #: Fractional-second digits of the string formats such as ``isot``.
+    precision: int
+
     @property
     def utc(self) -> _TimeValue: ...
 
