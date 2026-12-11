@@ -86,16 +86,26 @@ def mmode_horizon_free_cube(
         polarized_packed_block_table,
         scalar_packed_block_table,
     )
+    from radiosim.core.mmode.types import MMODE_EXPANSION_TANGENT_FRAME
 
     grid, frame, context = frozen_setup(request)
     cirs, stokes, icrs = solver._resolve_point_component(  # pyright: ignore[reportPrivateUsage]
         request, frame, context, lmax=lmax
     )
+    # A HEALPix payload's pixels join the point rows: the coefficients are
+    # linear in the rows, so the concatenation is the production sum.
+    native_cirs, native_stokes, _native_icrs = solver._resolve_native_component(  # pyright: ignore[reportPrivateUsage]
+        request, frame, context
+    )
+    cirs = np.concatenate((cirs, native_cirs))
+    stokes = np.concatenate((stokes, native_stokes))
     polarized = solver._payload_is_polarized(stokes)  # pyright: ignore[reportPrivateUsage]
+    # The quadrature's 4 * nside azimuths resolve |m| < 2 * nside only.
+    mmax = min(lmax, 2 * nside - 1)
     table = (
-        polarized_packed_block_table(lmax=lmax, mmax=lmax)
+        polarized_packed_block_table(lmax=lmax, mmax=mmax)
         if polarized
-        else scalar_packed_block_table(lmax=lmax, mmax=lmax)
+        else scalar_packed_block_table(lmax=lmax, mmax=mmax)
     )
     transfer = solver.build_production_transfer(
         context=context, frame=frame, nside=nside, table=table, horizon=False
@@ -105,14 +115,14 @@ def mmode_horizon_free_cube(
             table=table,
             cirs=cirs,
             stokes_per_frequency=stokes,
-            tangent_frame=solver._resolved_tangent_frame(request, stokes),  # pyright: ignore[reportPrivateUsage]
+            tangent_frame=MMODE_EXPANSION_TANGENT_FRAME,
         )
     else:
         sky = solver.point_sky_coefficients(
             table=table, cirs=cirs, flux_per_frequency=stokes[:, :, 0].T
         )
     cube = solver.contract_and_synthesize(
-        grid=grid, table=table, transfer=transfer, sky=sky, mmax=lmax
+        grid=grid, table=table, transfer=transfer, sky=sky, mmax=mmax
     )
     return cube, {
         "grid": grid,

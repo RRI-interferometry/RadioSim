@@ -17,11 +17,11 @@ input-identity digests use the namespaced domains
 ``SimulationResult`` exactly as the strict validator re-derives them; the
 solver-internal domains do not apply to a result-derived record.
 
-The public solve path supports point and Gaussian skies with scalar and
-full-efield beams, so HEALPix-bearing skies and squinted beams are refused
-with typed ``mmode_public_components`` and ``mmode_public_beam`` issues before
-any solver work.  The rejection oracles at the end of the file pin those codes and
-messages.  A family fixture must also run to completion, not merely resolve:
+The public solve path supports point, Gaussian, HEALPix and hybrid skies
+with scalar and full-efield beams; squinted beams are refused with a typed
+``mmode_public_beam`` issue before any solver work.  The rejection oracle at
+the end of the file pins that code and message, and a HEALPix-bearing family
+configuration is shown to reach the solver.  A family fixture must also run to completion, not merely resolve:
 a configuration that resolves but yields an identically zero cube would pass
 the truncation gate vacuously, so the end-to-end control runs one family.
 
@@ -35,15 +35,19 @@ observed NumPy/OpenBLAS dispatch class enters afterwards by admission.  A digest
 is therefore never a pin by itself, and this module requires the pin surface to
 *be* an observation set.
 
-**Why the family dimensions are lmax = mmax = 16 with 49 samples.** The
+**Why the family dimensions are lmax = 16, mmax = 15 with 49 samples.** The
 every-run two-tier truncation gate is unforgiving, and ``lmax = 16`` is the
 truncation the m-mode integration fixture was qualified at rather than chosen
 for convenience.  The same geometry at ``lmax = mmax = 8``,
 ``quadrature_nside = 4`` and ``33`` sidereal samples fails the tier-1a
 horizon-free shell at ``3.480803e-06`` Jy against its ``2.261455e-08`` Jy
 limit (measured under the pre-2026-11-05 Gaussian taper formula; the exact
-transform moves the single-scalar limit to ``2.327e-08`` Jy), so the family fixtures use ``49`` samples, ``lmax = mmax = 16`` and
-``quadrature_nside = 8``.  The three point families qualify at those
+transform moves the single-scalar limit to ``2.327e-08`` Jy), so the family fixtures use ``49`` samples, ``lmax = 16`` and
+``quadrature_nside = 8``.  ``mmax`` was ``16`` until 2026-12-11: the
+quadrature's ``4 * 8`` equally spaced azimuths cannot tell ``m = 16`` from
+``m = -16``, so ``mmax`` must stay below ``2 * quadrature_nside``
+(``mmode_quadrature_azimuth``) and the families moved to ``mmax = 15``.
+The three point families qualified at ``mmax = 16`` with
 dimensions with four to five orders of margin on tier 1a and convergence
 factors between ``5.157`` and ``6.090`` against the ``2.0`` floor;
 ``mmode_circular_receptor`` must be qualified by the same protocol before it
@@ -106,7 +110,7 @@ CHARACTERIZATION_INPUT_V2_DOMAIN = "radiosim.sci004.characterization-input.v2"
 #: The qualified truncation and geometry shared by every family.
 FAMILY_SIDEREAL_SAMPLES = 49
 FAMILY_LMAX = 16
-FAMILY_MMAX = 16
+FAMILY_MMAX = 15
 FAMILY_QUADRATURE_NSIDE = 8
 FAMILY_BASELINE_EAST_M = 4.0
 FAMILY_DISH_DIAMETER_M = 2.5
@@ -131,13 +135,8 @@ CANONICAL_TANGENT_FRAME: dict[str, str] = {
     "stokes_v": "iau_incoming_r_minus_l",
 }
 
-#: The exact ``mmode_public_components`` and ``mmode_public_beam`` codes and
-#: messages. The rejection oracles compare against these literally.
-MMODE_PUBLIC_COMPONENTS_CODE = "mmode_public_components"
-MMODE_PUBLIC_COMPONENTS_MESSAGE = (
-    "execution.simulator='mmode' supports point-source components only in this "
-    "phase; a HEALPix-bearing sky requires a future accepted phase."
-)
+#: The exact ``mmode_public_beam`` code and message. The rejection oracle
+#: compares against these literally.
 MMODE_PUBLIC_BEAM_CODE = "mmode_public_beam"
 MMODE_PUBLIC_BEAM_MESSAGE = (
     "execution.simulator='mmode' does not support beams.squint; use rime or "
@@ -416,10 +415,12 @@ def _semantic_layout_mutation(
 def healpix_bearing_mapping(tmp_path: Path) -> dict[str, Any]:
     """Return a public m-mode configuration whose sky carries a HEALPix payload.
 
-    This is the input ``mmode_public_components`` must refuse. Without the
-    guard the run completes in about ``107 s`` and publishes an identically
-    zero cube whose ``component_element_counts`` is ``[0]``, which the
-    truncation gate passes vacuously under its exact-zero corner.
+    ``mmode_public_components`` refused this input until 2026-12-11, when the
+    HEALPix component reached the public path.  Before that refusal existed
+    the run completed and published an identically zero cube whose
+    ``component_element_counts`` was ``[0]``, because the pipeline ignored the
+    map; the HEALPix oracles of ``tests/unit/test_core/test_mmode_healpix_sky.py``
+    measure the cube it integrates now.
     """
     mapping = family_mapping(tmp_path, "mmode_point_stokes_i")
     mapping["visibility"] = {"sky_representation": "healpix_map"}
@@ -472,9 +473,8 @@ def non_scalar_beam_mapping(tmp_path: Path) -> dict[str, Any]:
 #: The exact retained bytes of the family inventory.
 FAMILY_INVENTORY_BYTES = ("\n".join(SECTION_11_FAMILIES) + "\n").encode("utf-8")
 
-#: The exact retained bytes of the two rejection contracts.
+#: The exact retained bytes of the one remaining rejection contract.
 REJECTION_CONTRACT_BYTES = (
-    f"{MMODE_PUBLIC_COMPONENTS_CODE}: {MMODE_PUBLIC_COMPONENTS_MESSAGE}\n"
     f"{MMODE_PUBLIC_BEAM_CODE}: {MMODE_PUBLIC_BEAM_MESSAGE}\n"
 ).encode()
 
@@ -909,28 +909,38 @@ def test_a_family_pin_is_a_ci001_observation_set_not_a_bare_digest() -> None:
 # --- public-path rejection oracles --------------------------------------------
 
 
-def test_a_healpix_bearing_sky_is_rejected_before_any_solver_work(
-    tmp_path: Path,
+def test_a_healpix_bearing_sky_reaches_the_solver_with_its_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``mmode_public_components`` is raised, with its exact message.
+    """A HEALPix-bearing family document is no longer refused.
 
-    The harmonic machinery reaches the public path only for point-source
-    payloads, so a HEALPix-bearing payload is rejected with a typed issue
-    before any work.  Without the guard the run would complete and publish a
-    vacuous zero cube.
+    The pipeline is replaced by a witness, so this costs setup only: the run
+    passes the public-capability rules and hands the solver a request that
+    carries the non-zero map.
     """
+    import numpy as np
+
     from radiosim.api.simulator import Simulator
-    from radiosim.io.config_resolution import UnsupportedConfigError
+    from radiosim.core.mmode import solver
 
-    with pytest.raises(UnsupportedConfigError) as raised:
-        Simulator.from_mapping(
-            healpix_bearing_mapping(tmp_path), base_dir=tmp_path
-        ).run(progress=False)
+    reached: list[Any] = []
 
-    codes = [issue.code for issue in raised.value.issues]
-    messages = [issue.message for issue in raised.value.issues]
-    assert MMODE_PUBLIC_COMPONENTS_CODE in codes
-    assert MMODE_PUBLIC_COMPONENTS_MESSAGE in messages
+    def witness(request: Any) -> None:
+        reached.append(request)
+        raise RuntimeError("witness")
+
+    monkeypatch.setattr(solver, "_mmode_pipeline", witness)
+    simulator = Simulator.from_mapping(
+        healpix_bearing_mapping(tmp_path), base_dir=tmp_path
+    )
+    with pytest.raises(RuntimeError, match="witness"):
+        simulator.run(progress=False)
+    assert len(reached) == 1
+    request = reached[0]
+    assert request.sky_representation == "healpix_map"
+    healpix = request.sky_model.healpix
+    assert healpix is not None and healpix.nside == 16
+    assert np.any(np.asarray(healpix.maps) != 0.0)
 
 
 def test_a_squinted_beam_is_rejected_before_any_solver_work(

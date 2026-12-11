@@ -243,7 +243,7 @@ _CASES: dict[str, tuple[Builder, bool]] = {
             _mmode(p, visibility={"sky_representation": "healpix_map"}),
             sky_model=_healpix_sky(),
         ),
-        False,
+        True,
     ),
     "mmode_hybrid_sky": (
         lambda p: _with(
@@ -257,7 +257,7 @@ _CASES: dict[str, tuple[Builder, bool]] = {
                 "sources": [dict(source) for source in HYBRID_SKY_SOURCES],
             },
         ),
-        False,
+        True,
     ),
     "mmode_optional_jones": (
         lambda p: _mmode(p, jones={"G": {"amplitude_error": 0.02}}),
@@ -302,9 +302,7 @@ _CASES: dict[str, tuple[Builder, bool]] = {
 #: more.  The builder is the same document with that first rejection removed:
 #: whatever its run raises is a rejection the document already decides, so
 #: validate must have reported it on the original document too.
-_FOLLOW_UPS: dict[str, Builder] = {
-    "mmode_jones_identity_with_healpix_sky": _mmode_healpix,
-}
+_FOLLOW_UPS: dict[str, Builder] = {}
 
 
 @pytest.fixture
@@ -394,12 +392,12 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
     assert result.exit_code == 1
-    assert "4 issue(s)" in result.output
+    assert "3 issue(s)" in result.output
     assert "receptors.overrides[0] references antenna number 7" in result.output
+    # The HEALPix sky is no longer refused by m-mode.
     for code_message in (
         "does not support beams.squint",
         "does not yet support optional Jones terms",
-        "supports point-source components only",
     ):
         assert code_message in result.output
 
@@ -525,7 +523,7 @@ def test_validate_names_checks_a_failed_step_withheld(tmp_path: Path) -> None:
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
     assert result.exit_code == 1
-    assert "2 issue(s)" in result.output
+    assert "1 issue(s)" in result.output
     assert "Not checked because a step they need failed:" in result.output
     assert (
         "m-mode public scope, Jones rule: needs the Jones inventory, which did "
@@ -547,10 +545,18 @@ def test_validate_says_a_skipped_instrument_source_did_not_fail(
 
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
-    assert result.exit_code == 1
-    assert "1 issue(s)" in result.output
-    assert result.output.splitlines()[2:] == [
-        "  Not checked because setup reads the instrument source:",
+    # The HEALPix sky is accepted, so nothing fails; the deferral is still named.
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    first = (
+        "    - baseline selection, receptors, Jones terms, beam assignments and "
+        "the beam plans (squint, full-efield receptors): the instrument source "
+        "is read at setup"
+    )
+    # With nothing failed, the deferrals are listed under "Not checked".
+    start = lines.index(first)
+    assert "  Not checked (needs data or the run environment):" in lines[:start]
+    assert lines[start : start + 3] == [
         "    - baseline selection, receptors, Jones terms, beam assignments and "
         "the beam plans (squint, full-efield receptors): the instrument source "
         "is read at setup",

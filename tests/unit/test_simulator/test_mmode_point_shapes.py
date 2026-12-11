@@ -317,10 +317,12 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: the parent ``1bd0ae4``, ``d7617fc6...`` after the change's stage A and
 #: ``8b448309...`` after stage B and ``87801519...`` after the truncation
 #: gate's tier 1c, before its residual bound, and ``d96dda52...`` before both
-#: tier-1c limits became relative.  A morphology block of zero axes gives the
-#: same cube.
+#: tier-1c limits became relative, and ``f15675a7...`` before queue rows 31 and
+#: 64 (HEALPix and hybrid skies, every point spectrum, the harmonic fixes),
+#: re-measured on 2026-12-11 on osx-arm64 Python 3.11.  A morphology block of
+#: zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "f15675a7594883d4f73ff66fb56c870f7f9ba3138cd0db0bbcd020922587a6cc"
+    "5f9aaa0570f3ca7ed59e11d7c2c71db581964c19f55fee2962e3ea04c1632c0a"
 )
 
 
@@ -356,7 +358,7 @@ def _compact_mmode_mapping(tmp_path: Path) -> dict[str, Any]:
             "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
-            "mmax": 16,
+            "mmax": 15,
             "quadrature_nside": 8,
             "working_memory_bytes": 1073741824,
         },

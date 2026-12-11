@@ -34,9 +34,11 @@ canonical ordering.
 added is not the same object.
 
 **Polarized payloads carry their frame.**  Every point or HEALPix
-payload with non-zero ``Q`` or ``U`` must carry the canonical
-``TangentPolarizationFrame``; a programmatic polarized input without a declared
-source convention is rejected.
+payload with non-zero ``Q`` or ``U`` must declare the basis its ``Q`` and ``U``
+are stated in, and that basis must be the expansion frame's own North/East pair
+(``coordinate_frame: frozen_cirs_t0``): an undeclared payload is rejected, and
+so is one declared in a catalogue basis (``icrs``, ``galactic``), which these
+functions would otherwise expand untransported.
 
 The analytic complex128 residual limit is ``5e-12``.  Every expected value below
 is built in the test body from those displayed sums and from the published
@@ -65,13 +67,13 @@ ANALYTIC_RESIDUAL_LIMIT = 5e-12
 #: Non-vacuity margin.
 NON_VACUITY_FACTOR = 10.0
 
-#: Canonical six-key tangent frame, restated here so this module
+#: The expansion frame's six-key tangent block, restated here so this module
 #: declares its own source convention rather than importing one from the surface
 #: it is testing.  ``tangent_frame=None`` is the *undeclared* payload that is
 #: rejected, which is why every polarized call below passes this explicitly.
 CANONICAL_TANGENT_FRAME: dict[str, str] = {
     "schema_version": TANGENT_FRAME_SCHEMA,
-    "coordinate_frame": "icrs",
+    "coordinate_frame": "frozen_cirs_t0",
     "axes": "north_east",
     "position_angle": "north_through_east",
     "linear_complex": "q_plus_i_u",
@@ -98,8 +100,11 @@ def _spin_two_closed_form(
 ) -> complex:
     """Return ``_{s}Y_{2m}`` for ``s = +-2`` from the published closed forms.
 
-    The spin-weight ``+2``, ``l = 2`` table is Goldberg et al. (1967); the
-    negative-spin values come from the standard relation
+    The package's spin-weight ``+2``, ``l = 2`` table written here, with
+    ``(1 + cos(theta))**2`` at ``m = 2``, is Goldberg et al. (1967)'s spin
+    ``-2`` table: the package's spin labels are opposite to Goldberg's
+    (:mod:`radiosim.core.mmode.harmonics`).  The other sign's values come from
+    the relation
     ``_{-s}Y_lm = (-1)**(s+m) conj(_{s}Y_{l,-m})``.  Only ``l = 2`` is needed:
     the point oracle compares a single degree, and using one degree keeps the
     expected value a closed form rather than a second implementation.
@@ -494,4 +499,52 @@ def test_a_polarized_point_payload_without_a_frame_is_rejected() -> None:
         raised = error
     assert raised is not None, (
         "a polarized point payload without a declared tangent frame is rejected"
+    )
+
+
+def test_a_catalogue_basis_is_refused_by_the_coefficient_functions() -> None:
+    """``icrs`` and ``galactic`` Q/U would be expanded untransported (F13)."""
+    import pytest
+
+    from radiosim.core.mmode.sky import (
+        healpix_polarized_coefficients,
+        point_polarized_coefficients,
+    )
+
+    intensity, q, u, _ = SOURCE_STOKES
+    npix = 12 * NSIDE * NSIDE
+    maps = {
+        "I": np.full(npix, intensity),
+        "Q": np.full(npix, q),
+        "U": np.full(npix, u),
+        "V": np.zeros(npix),
+    }
+    for frame in ("icrs", "galactic"):
+        declared = {**CANONICAL_TANGENT_FRAME, "coordinate_frame": frame}
+        with pytest.raises(ValueError, match=frame):
+            point_polarized_coefficients(
+                ra_rad=[math.radians(SOURCE_RA_DEG)],
+                dec_rad=[math.radians(SOURCE_DEC_DEG)],
+                stokes=[[intensity, q, u, 0.0]],
+                lmax=LMAX,
+                mmax=MMAX,
+                tangent_frame=declared,
+            )
+        with pytest.raises(ValueError, match=frame):
+            healpix_polarized_coefficients(
+                maps,
+                nside=NSIDE,
+                order="ring",
+                lmax=LMAX,
+                mmax=MMAX,
+                tangent_frame=declared,
+            )
+    # An I/V-only payload needs no declaration and takes any.
+    point_polarized_coefficients(
+        ra_rad=[0.1],
+        dec_rad=[0.2],
+        stokes=[[intensity, 0.0, 0.0, 0.3]],
+        lmax=LMAX,
+        mmax=MMAX,
+        tangent_frame=None,
     )

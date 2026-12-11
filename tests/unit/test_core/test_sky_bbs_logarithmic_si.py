@@ -440,11 +440,14 @@ def test_simulator_visibilities_follow_the_ordinary_polynomial(tmp_path, backend
     np.testing.assert_allclose(cube, expected_cube, rtol=1e-6, atol=1e-9)
 
 
-def test_mmode_rejects_an_ordinary_polynomial_bbs_sky(tmp_path, monkeypatch):
-    """A one-term ordinary polynomial must not pass mmode's power-law gate."""
+def test_mmode_admits_an_ordinary_polynomial_bbs_sky(tmp_path, monkeypatch):
+    """A one-term ordinary polynomial reaches the m-mode pipeline.
+
+    ``mmode_public_spectrum`` refused it until 2026-12-11; m-mode now evaluates
+    it through the ``rime`` point solver's own evaluator.
+    """
     from radiosim.core.mmode import solver
     from radiosim.core.sky.operations import parallel
-    from radiosim.io.config_resolution import UnsupportedConfigError
     from tests.unit.test_simulator.test_mmode_public_capabilities import (
         PipelineReached,
         _mapping,
@@ -465,10 +468,9 @@ def test_mmode_rejects_an_ordinary_polynomial_bbs_sky(tmp_path, monkeypatch):
     monkeypatch.setattr(solver, "_mmode_pipeline", sentinel)
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *_args: sky)
     simulator = Simulator.from_mapping(_mapping(tmp_path), base_dir=tmp_path)
-    with pytest.raises(UnsupportedConfigError) as raised:
+    with pytest.raises(PipelineReached):
         simulator.run(progress=False)
-    assert any(issue.code == "mmode_public_spectrum" for issue in raised.value.issues)
-    assert reached == []
+    assert len(reached) == 1
 
 
 # ---------------------------------------------------------------------------

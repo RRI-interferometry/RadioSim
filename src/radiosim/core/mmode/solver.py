@@ -18,18 +18,30 @@ exposure-averaged synthesis is
     \bar V_k=\sum_{m=-m_{max}}^{m_{max}}w_m v_m e^{+i2\pi m u_k},
     \qquad w_m=\operatorname{sinc}(\pi m\,\Delta u).
 
-The authoritative truncation gate is not a fixture-only diagnostic: on
-**every production run** the synthesized cube ``V0`` is compared with the
-complete final 128-node horizon-split frozen-frame direct cube ``F128`` and its
-root-enclosure error cube ``EF``, *before any result or output path is created*,
-under
+The truncation gate (``sci004_two_tier_direct.v4``,
+:func:`evaluate_two_tier_gate`) is not a fixture-only diagnostic: it runs on
+**every production run**, *before any result or output path is created*, and
+has four parts.
 
-.. math::
-
-    \max(U)\le 10^{-8}S+10^{-10}\,\mathrm{Jy},\qquad
-    \frac{\|U\|}{\max(\|F_{128}\|,\sqrt K\,\mathrm{Jy})}\le 10^{-8},
-
-with ``U = abs(V0 - F128) + EF`` and ``S = max(1 Jy, max(abs(F128) + EF))``.
+* Tier 1a compares the same truncated, horizon-free pipeline on the production
+  and ``qcheck`` transfer quadratures, ``max|W0 - W_q| <= 1e-8 S + 1e-10 Jy``
+  and an L2 ratio of at most ``1e-8``.  Both cubes share every step but the
+  quadrature, so this bounds the transfer quadrature error and nothing else.
+* Tier 1c compares the horizon-free cube at ``lmax`` and at ``lcheck`` with the
+  exact horizon-free direct sum over the same directions and exposures; it
+  passes at a residual of at most ``1e-8`` of the largest direct visibility,
+  or at most ``1e-3`` of it with a tail that falls fast enough.  It is the
+  check that the harmonic sum has converged in ``l``.
+* Tier 1b records the with-horizon shell (production against ``qcheck``
+  quadrature) with no limit.
+* Tier 2 compares the synthesized cube ``V0`` with the complete final
+  128-node horizon-split frozen-frame direct cube ``F128`` and its
+  root-enclosure error cube ``EF``, through ``U = abs(V0 - F128) + EF``.  It
+  holds ``V0`` to **no absolute bound**: the strict horizon step makes the
+  with-horizon kernel non-band-limited, so the deficit is attributed rather
+  than called agreement, and the tier passes when ``max(U)`` falls strictly
+  from ``lmax / 4`` to ``lmax / 2`` to ``lmax`` and by at least a factor of
+  two from the first to the last.
 
 One more mandatory step comes ahead of all of it: an authenticated
 ``FrameApplicabilityCertificate``, computed in memory for every solve, before
@@ -71,6 +83,7 @@ from radiosim.core.mmode.types import (
     FIELD_ORDER,
     MMODE_CONVENTION,
     MMODE_EXECUTION_POLICY,
+    MMODE_EXPANSION_TANGENT_FRAME,
     MMODE_FRAME_MODEL,
     MMODE_HARMONIC_CONVENTION,
     MMODE_QUADRATURE_POLICY,
@@ -213,11 +226,14 @@ FRAME_CERTIFICATE_FAILURE_TEMPLATE: Final = (
 class DirectGateRecord:
     """The ``sci004_two_tier_direct.v4`` every-run gate record.
 
-    Tier 1a is the sharp half: the same pipeline evaluated with the horizon
-    factor replaced by ``H === 1`` on the production and ``qcheck`` quadratures
-    gives ``W0`` and ``W_q``, whose integrand is smooth, so Gauss-Legendre is
-    spectrally exact through the band and any sign, normalization, weight,
-    packing or dropped-mode defect in the shared pipeline fails at ``1e-8``.
+    Tier 1a: the same pipeline evaluated with the horizon factor replaced by
+    ``H === 1`` on the production and ``qcheck`` quadratures gives ``W0`` and
+    ``W_q``, and their difference is held to ``1e-8``.  The two cubes share
+    the block table, the sky coefficients, the contraction and the synthesis,
+    so a sign, normalization, weight, packing or dropped-mode defect in any of
+    those appears in both and cancels: tier 1a bounds the transfer quadrature
+    error only.  Defects of the harmonic pipeline are what tier 1c can see: its
+    direct sum shares only the kernel and the resolved sky with it.
 
     Tier 1b records the with-horizon shell.  It carries **no universal limit**:
     the strict horizon step makes no finite quadrature exact, so its bound is a
@@ -789,9 +805,13 @@ def build_direction_ledger(
     native_cirs: np.ndarray,
     native_stokes: np.ndarray,
     native_icrs: np.ndarray,
-    native_solid_angle: float,
 ) -> tuple[LedgerDirection, ...]:
     """Build the canonical direction ledger, in its fixed order.
+
+    A point row and a native HEALPix row both carry their resolved flux
+    density in Jy and an integration weight of one: a pixel's row already
+    holds its map value times the pixel solid angle, converted as the ``rime``
+    HEALPix solver converts it (:func:`_resolve_native_component`).
 
     Rows are ordered point, native, production transfer, then diagnostic
     transfer grids by increasing nside; component source indices ascend in
@@ -835,7 +855,7 @@ def build_direction_ledger(
                 icrs_dec_rad=float(native_icrs[index, 1]),
                 active_frequency_mask=tuple(bool(np.any(row != 0.0)) for row in stokes),
                 resolved_stokes_iau=stokes,
-                integration_weight=float(native_solid_angle),
+                integration_weight=1.0,
             )
         )
     frequency_count = (
@@ -1627,18 +1647,24 @@ def _sky_component_rows(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return the sky-component and direction-input row arrays.
 
-    ``polarization_frame`` is the resolved tangent block when the
-    payload carries linear polarization, and the fixed
+    Each component's ``polarization_frame`` is the canonical tangent block of
+    the basis its catalogue states ``Q`` and ``U`` in (``icrs`` for point
+    sources, the map's ``coordinate_frame`` for a HEALPix map) when that
+    component carries linear polarization, and the fixed
     ``not_applicable_no_linear_polarization`` literal otherwise.  A polarized run
     whose identity manifest claimed the literal would describe a different sky
-    from the one it integrated.
+    from the one it integrated.  Components appear in the fixed
+    ``("point", "healpix")`` order.
     """
+    from radiosim.core.sky.containers import TangentPolarizationFrame
+
+    del tangent_frame  # each component's own basis is recorded
     frequencies = [float(value) for value in frequencies_hz]
-    polarization_frame: Any = (
-        dict(tangent_frame)
-        if isinstance(tangent_frame, Mapping)
-        else NO_LINEAR_POLARIZATION_FRAME
-    )
+    healpix = getattr(getattr(request, "sky_model", None), "healpix", None)
+    coordinate_frames = {
+        "point": "icrs",
+        "native_healpix": "icrs" if healpix is None else str(healpix.coordinate_frame),
+    }
     direction_rows = [
         {
             "direction_input_manifest": direction_input_manifest(row, frequencies),
@@ -1650,14 +1676,26 @@ def _sky_component_rows(
         for row in directions
     ]
     by_kind: dict[str, list[str]] = {}
+    linear_by_kind: dict[str, bool] = {}
     for position, row in enumerate(directions):
         if row.source_kind not in ("point", "native_healpix"):
             continue
         by_kind.setdefault(row.source_kind, []).append(
             direction_rows[position]["direction_input_sha256"]
         )
+        stokes = np.asarray(row.resolved_stokes_iau, dtype=np.float64)
+        linear = stokes[:, 1:3] if stokes.size else stokes
+        linear_by_kind[row.source_kind] = linear_by_kind.get(
+            row.source_kind, False
+        ) or bool(np.any(linear[np.isfinite(linear)] != 0.0))
     component_rows: list[dict[str, Any]] = []
-    for component_index, kind in enumerate(sorted(by_kind)):
+    present = [kind for kind in ("point", "native_healpix") if kind in by_kind]
+    for component_index, kind in enumerate(present):
+        polarization_frame: Any = (
+            TangentPolarizationFrame.canonical(coordinate_frames[kind]).as_mapping()
+            if linear_by_kind[kind]
+            else NO_LINEAR_POLARIZATION_FRAME
+        )
         morphology, morphology_sha256 = _identity_manifest(
             "radiosim.mmode-morphology-identity.v1",
             kind,
@@ -1672,7 +1710,7 @@ def _sky_component_rows(
                 "representation": (
                     "point_sources" if kind == "point" else "healpix_map"
                 ),
-                "coordinate_frame": "icrs",
+                "coordinate_frame": coordinate_frames[kind],
                 "polarization_frame": polarization_frame,
                 "polarization_frame_sha256": object_digest(
                     "radiosim.sky-tangent-polarization.v1",
@@ -3909,7 +3947,17 @@ def build_production_transfer(
     and the beam are the only factors that see them -- while every harmonic is
     evaluated on the celestial angles of the same node, which is the basis
     the constant receptor cells are anchored to.
+
+    The grid's ``4 * nside`` equally spaced azimuths resolve ``abs(m) <
+    2 * nside`` only (``exp(+2i nside phi)`` equals ``exp(-2i nside phi)`` on
+    them), so a table with ``mmax >= 2 * nside`` is refused here rather than
+    projected onto an aliased pair.
     """
+    if int(table.mmax) >= 2 * int(nside):
+        raise ValueError(
+            f"a transfer on quadrature nside {int(nside)} resolves |m| < "
+            f"{2 * int(nside)} only; the table's mmax is {int(table.mmax)}"
+        )
     from radiosim.core.mmode.harmonics import (
         field_columns,
         packed_conjugate_harmonics,
@@ -4592,18 +4640,19 @@ def _beam_operator_ceiling(context: KernelContext) -> float:
 def _point_stokes_per_channel(arrays: Any, frequencies_hz: np.ndarray) -> np.ndarray:
     """Return each catalogue source's Stokes ``(I, Q, U, V)`` at every channel.
 
-    Every spectral form the m-mode solver accepts is evaluated by the one
-    evaluator the direct solver uses,
-    :func:`~radiosim.core.sky.containers.spectral.evaluate_point_flux_at_freq`,
-    at each simulated frequency: a power law or a piecewise power law for
-    Stokes ``I``, the same shape applied to ``Q``, ``U`` and ``V`` (except on
-    rows marked by ``fixed_polarization_mask``, whose polarization keeps its
-    reference value in Jy), the rotation measure turning ``Q``/``U`` from the
-    reference wavelength, and an independent polarization table, linearly
-    interpolated and turned by the rotation measure only when declared
-    intrinsic.  A frequency outside a stated validity bound or a table's range
-    raises there.  Sampled and log-polynomial spectra never reach here
-    (:func:`_rejects_public_capability`).
+    Every point spectrum is evaluated by the steps the ``rime`` point solver
+    takes, in its order and with its arguments, so the two solvers cannot
+    disagree on a source's Stokes values:
+    :func:`~radiosim.core.sky.containers.spectral.tabulate_source_arrays` turns
+    a piecewise spectrum, validity bounds or a polarization table into exact
+    per-channel tables on the run's channels (a channel past a bound or a
+    table's range raises there), and
+    :func:`~radiosim.core.sky.containers.spectral.evaluate_point_flux_at_freq`
+    then reads, at each simulated frequency, either the per-channel table (a
+    sampled ``spectrum``, or the tabulated one; a channel off the table raises
+    ``OffGridFrequencyError``) or the power law, log-polynomial or
+    ordinary-polynomial ``spectral_coeffs`` with the rotation measure and the
+    fixed-in-Jy rows.
 
     The ledger row carries ``resolved_stokes_iau`` and derives its
     ``active_frequency_mask`` from it, so all four components are resolved;
@@ -4615,19 +4664,23 @@ def _point_stokes_per_channel(arrays: Any, frequencies_hz: np.ndarray) -> np.nda
         Shape ``(N, n_frequencies, 4)``, host ``float64``, in the catalogue's
         own ICRS North/East basis.
     """
-    from radiosim.core.sky.containers.spectral import evaluate_point_flux_at_freq
+    from radiosim.core.sky.containers.spectral import (
+        evaluate_point_flux_at_freq,
+        tabulate_source_arrays,
+    )
 
-    flux = np.asarray(arrays["flux"], dtype=np.float64)
-    count = int(flux.shape[0])
     frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    resolved = tabulate_source_arrays(arrays, frequencies)
+    flux = np.asarray(resolved["flux"], dtype=np.float64)
+    count = int(flux.shape[0])
 
     def column(name: str) -> np.ndarray:
-        value = arrays.get(name)
+        value = resolved.get(name)
         if value is None or np.asarray(value).size == 0:
             return np.zeros(count, dtype=np.float64)
         return np.asarray(value, dtype=np.float64)
 
-    reference = arrays.get("ref_freq")
+    reference = resolved.get("ref_freq")
     # A synthetic source may carry no reference frequency; the container then
     # allows no spectrum on it, and the evaluator scales it by exactly 1.
     reference = (
@@ -4635,6 +4688,8 @@ def _point_stokes_per_channel(arrays: Any, frequencies_hz: np.ndarray) -> np.nda
         if reference is None
         else np.asarray(reference, dtype=np.float64)
     )
+    # ``tabulate_source_arrays`` sets this to ``None`` inside its tables.
+    rotation: Any = resolved.get("rotation_measure")
     stokes = np.zeros((count, frequencies.size, 4), dtype=np.float64)
     for channel, frequency in enumerate(frequencies):
         values = evaluate_point_flux_at_freq(
@@ -4643,19 +4698,17 @@ def _point_stokes_per_channel(arrays: Any, frequencies_hz: np.ndarray) -> np.nda
             column("stokes_u"),
             column("stokes_v"),
             column("spectral_index"),
-            arrays.get("spectral_coeffs"),
+            resolved.get("spectral_coeffs"),
             reference,
-            arrays.get("rotation_measure"),
-            None,
-            None,
-            None,
-            None,
-            None,
+            np.zeros(count, dtype=np.float64) if rotation is None else rotation,
+            resolved.get("per_channel_flux"),
+            resolved.get("per_channel_stokes_q"),
+            resolved.get("per_channel_stokes_u"),
+            resolved.get("per_channel_stokes_v"),
+            resolved.get("channel_frequencies"),
             float(frequency),
-            ordinary_polynomial_mask=arrays.get("ordinary_polynomial_mask"),
-            fixed_polarization_mask=arrays.get("fixed_polarization_mask"),
-            piecewise=arrays.get("piecewise"),
-            polarization_table=arrays.get("polarization_table"),
+            ordinary_polynomial_mask=resolved.get("ordinary_polynomial_mask"),
+            fixed_polarization_mask=resolved.get("fixed_polarization_mask"),
         )
         for index, value in enumerate(values):
             stokes[:, channel, index] = np.asarray(value, dtype=np.float64)
@@ -4787,6 +4840,146 @@ def _resolve_point_component(
     )
 
 
+def _resolve_native_component(
+    request: SkySolveRequest, frame: FrozenFrame, context: KernelContext
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Resolve the HEALPix payload into CIRS directions and per-pixel Stokes.
+
+    Each stored pixel is one delta-function direction at its centre carrying
+    the pixel's flux density, the **pixel-measure** sky the ``rime`` HEALPix
+    solver integrates: the same stored pixels (a sparse map keeps only its
+    ``hpx_inds``), the same centres, and per channel the same conversion from
+    kelvin to Jy, :func:`~radiosim.core.sky.containers.constants.brightness_temp_to_flux_density`
+    with the pixel solid angle -- the model's ``brightness_conversion`` for
+    Stokes ``I`` and Rayleigh-Jeans for ``Q``, ``U`` and ``V`` -- read through
+    ``get_stokes_maps_at_frequency`` (a channel off the cube raises).  Under
+    ``planck`` every Stokes-``I`` pixel of every channel must be finite and
+    above zero kelvin, checked over the whole stored map before any work, as
+    the ``rime`` solver checks it; nothing is zeroed.
+
+    Rows are in canonical RING order whatever the stored ordering, so a NEST
+    map and its RING twin give the same ledger, bit for bit.  A pixel whose
+    four Stokes values are exactly zero at every channel contributes exactly
+    nothing and gets no row: every row costs the certificate's horizon census
+    and the direct oracle's quadrature, and a zero row would change neither
+    cube.  The published element count is still every stored pixel, as the
+    ``rime`` solver counts it.  ``Q`` and ``U``
+    are stated in the map frame's North/East basis; they are carried into the
+    frozen ``CIRS(t0)`` basis by the rotation part of the exact tangent map, as
+    for point sources (:func:`~radiosim.core.polarization_transport.icrs_to_cirs_tangent_angle`),
+    composed for a Galactic map with the Galactic-to-ICRS basis rotation
+    (:func:`~radiosim.core.polarization_transport.icrs_to_galactic_tangent_angle`).
+
+    Returns
+    -------
+    tuple
+        ``(cirs (N, 3), stokes (N, n_frequencies, 4) in Jy, icrs (N, 2))``.
+    """
+    from radiosim.core.hybrid import component_names_for_representation
+    from radiosim.core.mmode.time import installed_iers_context
+    from radiosim.core.polarization_transport import (
+        icrs_to_cirs_tangent_angle,
+        icrs_to_galactic_tangent_angle,
+        transport_linear_stokes,
+    )
+    from radiosim.core.sky.containers.constants import (
+        BrightnessConversion,
+        brightness_temp_to_flux_density,
+        require_planck_temperatures,
+    )
+    from radiosim.core.sky.support.healpy import lazy_healpy
+
+    empty = (
+        np.zeros((0, 3), dtype=np.float64),
+        np.zeros((0, context.n_frequencies, 4), dtype=np.float64),
+        np.zeros((0, 2), dtype=np.float64),
+    )
+    sky_model = request.sky_model
+    healpix = getattr(sky_model, "healpix", None)
+    names = component_names_for_representation(str(request.sky_representation))
+    if healpix is None or "healpix" not in names:
+        return empty
+    nside = int(healpix.nside)
+    stored = np.asarray(healpix.pixel_indices, dtype=np.int64)
+    ring = (
+        np.asarray(lazy_healpy.nest2ring(nside, stored), dtype=np.int64)
+        if healpix.is_nested
+        else stored
+    )
+    order = np.argsort(ring, kind="stable")
+    theta, phi = lazy_healpy.pix2ang(nside, ring[order], nest=False)
+    longitude = np.asarray(phi, dtype=np.float64)
+    latitude = 0.5 * math.pi - np.asarray(theta, dtype=np.float64)
+    galactic = str(healpix.coordinate_frame) == "galactic"
+    if galactic:
+        from radiosim.core.sky.operations.frame_conversion import (
+            galactic_to_icrs_matrix,
+        )
+
+        # Astropy's Galactic-to-ICRS rotation, applied to the pixel vectors.
+        vectors = (
+            np.stack(
+                (
+                    np.cos(latitude) * np.cos(longitude),
+                    np.cos(latitude) * np.sin(longitude),
+                    np.sin(latitude),
+                ),
+                axis=-1,
+            )
+            @ galactic_to_icrs_matrix().T
+        )
+        ra = np.mod(np.arctan2(vectors[:, 1], vectors[:, 0]), 2.0 * math.pi)
+        dec = np.arcsin(np.clip(vectors[:, 2], -1.0, 1.0))
+    else:
+        ra, dec = longitude, latitude
+
+    frequencies = np.asarray(context.frequencies_hz, dtype=np.float64)
+    omega = float(healpix.pixel_solid_angle)
+    conversion = BrightnessConversion(sky_model.brightness_conversion)
+    if conversion is BrightnessConversion.PLANCK:
+        for frequency in frequencies:
+            require_planck_temperatures(
+                healpix.get_map_at_frequency(float(frequency)),
+                context=(
+                    "m-mode solver, HEALPix Stokes I at "
+                    f"{float(frequency) / 1e6:.6g} MHz"
+                ),
+            )
+    polarized = bool(sky_model.has_polarized_healpix_maps)
+    stokes = np.zeros((ring.shape[0], frequencies.size, 4), dtype=np.float64)
+    for channel, frequency in enumerate(frequencies):
+        maps = healpix.get_stokes_maps_at_frequency(float(frequency))
+        stokes[:, channel, 0] = brightness_temp_to_flux_density(
+            np.asarray(maps[0], dtype=np.float64)[order],
+            float(frequency),
+            omega,
+            method=conversion.value,
+        )
+        if not polarized:
+            continue
+        for index, values in enumerate(maps[1:], start=1):
+            if values is not None:
+                stokes[:, channel, index] = brightness_temp_to_flux_density(
+                    np.asarray(values, dtype=np.float64)[order],
+                    float(frequency),
+                    omega,
+                    method=BrightnessConversion.RAYLEIGH_JEANS.value,
+                )
+    active = np.any(stokes != 0.0, axis=(1, 2))
+    stokes, ra, dec = stokes[active], ra[active], dec[active]
+    if bool(np.any(stokes[:, :, 1:3] != 0.0)):
+        with installed_iers_context():
+            angle = icrs_to_cirs_tangent_angle(ra, dec, frame.cirs_frame.astropy_frame)
+        if galactic:
+            angle = angle - icrs_to_galactic_tangent_angle(ra, dec)
+        transported_q, transported_u = transport_linear_stokes(
+            stokes[:, :, 1], stokes[:, :, 2], angle[:, None], xp=np
+        )
+        stokes[:, :, 1] = transported_q
+        stokes[:, :, 2] = transported_u
+    return (frame.cirs_directions(ra, dec), stokes, np.stack((ra, dec), axis=-1))
+
+
 #: The four local attribution diagnostics, in their fixed order.
 DIAGNOSTIC_IDS: Final[tuple[str, ...]] = (
     "quadrature",
@@ -4834,23 +5027,9 @@ def build_m1_evidence(request: SkySolveRequest) -> dict[str, Any]:
     check_transfer = build_production_transfer(
         context=context, frame=frame, nside=dimensions.qcheck, table=check_table
     )
-    if polarized:
-        check_sky = polarized_point_sky_coefficients(
-            table=check_table,
-            cirs=solved["point_cirs"],
-            stokes_per_frequency=solved["point_stokes"],
-            tangent_frame=(
-                solved["tangent_polarization_frame"]
-                if isinstance(solved["tangent_polarization_frame"], Mapping)
-                else None
-            ),
-        )
-    else:
-        check_sky = point_sky_coefficients(
-            table=check_table,
-            cirs=solved["point_cirs"],
-            flux_per_frequency=solved["point_stokes"][:, :, 0].T,
-        )
+    # The pipeline's own coefficient function: point and pixel rows, with Q
+    # and U already carried into the frozen ``CIRS(t0)`` expansion basis.
+    check_sky = solved["sky_coefficients"](check_table)
 
     def synthesize(lmax: int, mmax: int) -> np.ndarray:
         level = block_table(lmax, mmax)
@@ -5296,19 +5475,23 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     point_cirs, point_stokes, point_icrs = _resolve_point_component(
         request, frame, context, lmax=dimensions.lmax
     )
+    native_cirs, native_stokes, native_icrs = _resolve_native_component(
+        request, frame, context
+    )
     ledger = build_direction_ledger(
         frame=frame,
         dimensions=dimensions,
         point_cirs=point_cirs,
         point_stokes=point_stokes,
         point_icrs=point_icrs,
-        native_cirs=np.zeros((0, 3), dtype=np.float64),
-        native_stokes=np.zeros((0, context.n_frequencies, 4), dtype=np.float64),
-        native_icrs=np.zeros((0, 2), dtype=np.float64),
-        native_solid_angle=0.0,
+        native_cirs=native_cirs,
+        native_stokes=native_stokes,
+        native_icrs=native_icrs,
     )
-    tangent_frame = _resolved_tangent_frame(request, point_stokes)
-    polarized = _payload_is_polarized(point_stokes)
+    tangent_frame = _resolved_tangent_frame(request, point_stokes, native_stokes)
+    polarized = _payload_is_polarized(point_stokes) or _payload_is_polarized(
+        native_stokes
+    )
     input_manifest, input_identity_sha256 = build_input_identity(
         request=request,
         grid=grid,
@@ -5334,21 +5517,34 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
             return polarized_packed_block_table(lmax=level_lmax, mmax=level_mmax)
         return scalar_packed_block_table(lmax=level_lmax, mmax=level_mmax)
 
-    def sky_coefficients(level_table: Any) -> np.ndarray:
+    def component_coefficients(
+        level_table: Any, cirs: np.ndarray, stokes: np.ndarray
+    ) -> np.ndarray:
         if polarized:
             return polarized_point_sky_coefficients(
                 table=level_table,
-                cirs=point_cirs,
-                stokes_per_frequency=point_stokes,
-                tangent_frame=(
-                    tangent_frame if isinstance(tangent_frame, Mapping) else None
-                ),
+                cirs=cirs,
+                stokes_per_frequency=stokes,
+                tangent_frame=MMODE_EXPANSION_TANGENT_FRAME,
             )
         return point_sky_coefficients(
-            table=level_table,
-            cirs=point_cirs,
-            flux_per_frequency=point_stokes[:, :, 0].T,
+            table=level_table, cirs=cirs, flux_per_frequency=stokes[:, :, 0].T
         )
+
+    def sky_coefficients(level_table: Any) -> np.ndarray:
+        # Point and pixel coefficients are added in the fixed
+        # ``("point", "healpix")`` order before any ``B_lm a_lm`` product; a
+        # pixel is a delta function at its centre carrying its flux density,
+        # the pixel-measure sky the direct oracle sums.
+        total = component_coefficients(level_table, point_cirs, point_stokes)
+        # Pixels in fixed blocks of rows, so the harmonic matrix of a large map
+        # (rows times packed modes) is never held whole; the sum is linear.
+        for start in range(0, native_cirs.shape[0], _NATIVE_ROW_BLOCK):
+            stop = start + _NATIVE_ROW_BLOCK
+            total = total + component_coefficients(
+                level_table, native_cirs[start:stop], native_stokes[start:stop]
+            )
+        return total
 
     table = block_table(dimensions.lmax, dimensions.mmax)
     transfer = build_production_transfer(
@@ -5495,13 +5691,21 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         # against a second, differently configured one.
         "point_icrs": point_icrs,
         "point_stokes": point_stokes,
+        "native_cirs": native_cirs,
+        "native_icrs": native_icrs,
+        "native_stokes": native_stokes,
         "tangent_polarization_frame": tangent_frame,
+        "sky_coefficients": sky_coefficients,
         "execution_path": "polarized" if polarized else "scalar",
         "deficit_max_quarter_jy": level_deficits[0],
         "deficit_max_half_jy": level_deficits[1],
         "quarter_level": quarter_level,
         "half_level": half_level,
     }
+
+
+#: Pixel rows per block of the HEALPix sky-coefficient sum.
+_NATIVE_ROW_BLOCK: Final = 1024
 
 
 def _payload_is_polarized(point_stokes: np.ndarray) -> bool:
@@ -5520,7 +5724,11 @@ def _payload_is_polarized(point_stokes: np.ndarray) -> bool:
     return bool(finite.size) and bool(np.any(finite != 0.0))
 
 
-def _resolved_tangent_frame(request: SkySolveRequest, point_stokes: np.ndarray) -> Any:
+def _resolved_tangent_frame(
+    request: SkySolveRequest,
+    point_stokes: np.ndarray,
+    native_stokes: np.ndarray | None = None,
+) -> Any:
     """Return the ``tangent_polarization_frame`` value for one run.
 
     Every point or HEALPix payload with non-zero ``Q`` or ``U`` must carry the
@@ -5537,24 +5745,32 @@ def _resolved_tangent_frame(request: SkySolveRequest, point_stokes: np.ndarray) 
     document may declare the HEALPix/CMB ``north_through_west`` *source*
     convention, but what is stored, integrated and recorded here is always the
     IAU one.
+
+    A HEALPix map states ``Q`` and ``U`` in its own ``coordinate_frame``
+    (``icrs`` or ``galactic``).  The record names one frame: the point
+    component's when it carries linear polarization, otherwise the map's.
+    Each component's own frame is in the input identity's sky-component rows.
     """
-    del request  # the resolved payload, not the declaration, is authoritative
     from radiosim.core.sky.containers import TangentPolarizationFrame
 
-    stokes = np.asarray(point_stokes, dtype=np.float64)
-    linear = stokes[:, :, 1:3] if stokes.size else stokes
-    finite = linear[np.isfinite(linear)] if linear.size else linear
-    if finite.size == 0 or not bool(np.any(finite != 0.0)):
-        return MMODE_TANGENT_FRAME_M1
-    return TangentPolarizationFrame.canonical("icrs").as_mapping()
+    if _carries_linear(point_stokes):
+        return TangentPolarizationFrame.canonical("icrs").as_mapping()
+    if native_stokes is not None and _carries_linear(native_stokes):
+        healpix = getattr(request.sky_model, "healpix", None)
+        name = "icrs" if healpix is None else str(healpix.coordinate_frame)
+        return TangentPolarizationFrame.canonical(name).as_mapping()
+    return MMODE_TANGENT_FRAME_M1
 
 
-#: The exact ``mmode_public_components`` code and message.
-MMODE_PUBLIC_COMPONENTS_CODE: Final = "mmode_public_components"
-MMODE_PUBLIC_COMPONENTS_MESSAGE: Final = (
-    "execution.simulator='mmode' supports point-source components only in this "
-    "phase; a HEALPix-bearing sky requires a future accepted phase."
-)
+def _carries_linear(stokes: np.ndarray) -> bool:
+    """Return whether a resolved payload has any finite non-zero ``Q`` or ``U``."""
+    values = np.asarray(stokes, dtype=np.float64)
+    if values.size == 0:
+        return False
+    linear = values[:, :, 1:3]
+    finite = linear[np.isfinite(linear)]
+    return bool(finite.size) and bool(np.any(finite != 0.0))
+
 
 #: The exact ``mmode_public_beam`` code and message.
 MMODE_PUBLIC_BEAM_CODE: Final = "mmode_public_beam"
@@ -5571,43 +5787,21 @@ MMODE_PUBLIC_JONES_MESSAGE: Final = (
     "use rime or remove the jones configuration."
 )
 
-#: The exact ``mmode_public_spectrum`` code and message.
-MMODE_PUBLIC_SPECTRUM_CODE: Final = "mmode_public_spectrum"
-MMODE_PUBLIC_SPECTRUM_MESSAGE: Final = (
-    "execution.simulator='mmode' supports power-law and piecewise power-law "
-    "point-source spectra, with a rotation measure and polarization tables; "
-    "sampled, log-polynomial and ordinary-polynomial spectra require rime."
-)
-
 
 def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
     """Return the issues this request must be refused with, if any.
 
-    The public kernel consumes point and Gaussian sources with power-law or
-    piecewise power-law spectra (a rotation measure, validity bounds and
-    polarization tables included), scalar and full-efield beams, the three receptor frames, and the
-    solver-owned receptor transforms. Reject every unsupported component,
-    optional Jones inventory, spectral representation, and beam subset
-    (squint) before building the frame or entering any numerical work. The
-    internal direct oracle shares the kernel and resolved point spectra, so
-    its agreement cannot detect inputs omitted by both paths.
+    The public kernel consumes point, Gaussian, HEALPix and hybrid skies with
+    every point spectrum the ``rime`` solver evaluates, scalar and full-efield
+    beams, the three receptor frames, and the solver-owned receptor
+    transforms. Reject a nonempty optional Jones inventory and a squinted beam
+    before building the frame or entering any numerical work. The internal
+    direct oracle shares the kernel and the resolved sky, so its agreement
+    cannot detect inputs omitted by both paths.
     """
     from radiosim.io.config import ConfigIssue
 
     issues: list[Any] = []
-    sky_model = request.sky_model
-    healpix_bearing = getattr(sky_model, "healpix", None) is not None or str(
-        request.sky_representation
-    ) in ("healpix_map", "hybrid")
-    if healpix_bearing:
-        issues.append(
-            ConfigIssue(
-                "sky_model",
-                MMODE_PUBLIC_COMPONENTS_CODE,
-                MMODE_PUBLIC_COMPONENTS_MESSAGE,
-                stage="unsupported",
-            )
-        )
     if not request.jones.is_empty:
         issues.append(
             ConfigIssue(
@@ -5617,29 +5811,6 @@ def _rejects_public_capability(request: SkySolveRequest) -> list[Any]:
                 stage="unsupported",
             )
         )
-
-    arrays = request.source_arrays
-    if arrays is not None:
-        sampled = any(
-            arrays.get(name) is not None
-            for name in (
-                "per_channel_flux",
-                "per_channel_stokes_q",
-                "per_channel_stokes_u",
-                "per_channel_stokes_v",
-            )
-        )
-        coefficients = arrays.get("spectral_coeffs")
-        log_polynomial = coefficients is not None and coefficients.shape[1] > 1
-        if sampled or log_polynomial:
-            issues.append(
-                ConfigIssue(
-                    "sky_model",
-                    MMODE_PUBLIC_SPECTRUM_CODE,
-                    MMODE_PUBLIC_SPECTRUM_MESSAGE,
-                    stage="unsupported",
-                )
-            )
 
     assignments = request.beam_system.state.resolved.assignments
     squinted = any(assignment.squint is not None for assignment in assignments)
@@ -5680,18 +5851,28 @@ def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
     dimensions = solved["dimensions"]
     certificate = solved["certificate"]
     cube = solved["cube"]
-    # One element per catalogue source: a Gaussian is one source however many
-    # quadrature directions integrate it.
+    # One element per catalogue source -- a Gaussian is one source however many
+    # quadrature directions integrate it -- and per stored HEALPix pixel, in the
+    # fixed component order of the representation, as the ``rime`` solver
+    # counts them.
+    from radiosim.core.hybrid import component_names_for_representation
+
+    components = component_names_for_representation(str(request.sky_representation))
     arrays = request.source_arrays
-    source_count = 0 if arrays is None else int(np.asarray(arrays["ra_rad"]).shape[0])
+    healpix = getattr(request.sky_model, "healpix", None)
+    counts = {
+        "point": 0 if arrays is None else int(np.asarray(arrays["ra_rad"]).shape[0]),
+        "healpix": 0 if healpix is None else int(healpix.n_pixels),
+    }
+    element_counts = tuple(counts[name] for name in components)
     execution_path = str(solved["execution_path"])
     snapshot = MModeSolverSnapshot(
         input_identity_sha256=solved["input_identity_sha256"],
         tangent_polarization_frame=solved["tangent_polarization_frame"],
         sky_representation=str(request.sky_representation),
         execution_path=execution_path,
-        components=("point",),
-        component_element_counts=(source_count,),
+        components=components,
+        component_element_counts=element_counts,
         sidereal_samples=grid.sidereal_samples,
         lmax=dimensions.lmax,
         mmax=dimensions.mmax,
@@ -5707,10 +5888,10 @@ def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
     receptor = cube.reshape(*cube.shape[:3], 2, 2)
     return Outcome(
         receptor_visibilities=request.backend.asarray(receptor),
-        components=("point",),
-        component_element_counts=(source_count,),
-        execution_path="scalar",
-        component_seconds=(0.0,),
+        components=components,
+        component_element_counts=element_counts,
+        execution_path="polarized" if execution_path == "polarized" else "scalar",
+        component_seconds=(0.0,) * len(components),
         solver_record=snapshot,
     )
 
@@ -6718,9 +6899,10 @@ def _fixture_sky(
         point_polarized_coefficients,
         ring_directions,
     )
-    from radiosim.core.sky.containers import TangentPolarizationFrame
 
-    frame_block = TangentPolarizationFrame.canonical("icrs").as_mapping()
+    # The fixture states its sky directly in the frozen frame, so its Q and U
+    # are already in the expansion basis.
+    frame_block = MMODE_EXPANSION_TANGENT_FRAME
     point = None
     healpix = None
     if representation in {"point", "hybrid"}:

@@ -231,41 +231,6 @@ def test_mmode_rejects_each_resolved_optional_jones_term_before_computation(
 @pytest.mark.parametrize(
     "spectrum_kind",
     [
-        "sampled_i",
-        "sampled_q",
-        "sampled_u",
-        "sampled_v",
-        "sampled_zero",
-        "polynomial",
-        "zero_polynomial",
-        "ordinary_polynomial",
-    ],
-)
-def test_mmode_rejects_unsupported_resolved_spectra_before_computation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    pipeline_sentinel: list[Any],
-    spectrum_kind: str,
-) -> None:
-    _load_sky(monkeypatch, _sky(spectrum_kind))
-    simulator = Simulator.from_mapping(_mapping(tmp_path), base_dir=tmp_path)
-    _assert_rejected(
-        simulator, pipeline_sentinel, code="mmode_public_spectrum", path="sky_model"
-    )
-
-
-def test_the_spectrum_refusal_names_every_refused_form() -> None:
-    """The message names the three refused forms, ordinary polynomials included."""
-    from radiosim.core.mmode.solver import MMODE_PUBLIC_SPECTRUM_MESSAGE
-
-    for form in ("sampled", "log-polynomial", "ordinary-polynomial"):
-        assert form in MMODE_PUBLIC_SPECTRUM_MESSAGE
-    assert "rime" in MMODE_PUBLIC_SPECTRUM_MESSAGE
-
-
-@pytest.mark.parametrize(
-    "spectrum_kind",
-    [
         "power_law",
         "one_coefficient_power_law",
         "zero_rotation_measure",
@@ -274,6 +239,14 @@ def test_the_spectrum_refusal_names_every_refused_form() -> None:
         "piecewise",
         "validity_bounds",
         "polarization_table",
+        "sampled_i",
+        "sampled_q",
+        "sampled_u",
+        "sampled_v",
+        "sampled_zero",
+        "polynomial",
+        "zero_polynomial",
+        "ordinary_polynomial",
     ],
 )
 def test_mmode_keeps_supported_point_spectra_and_stokes_on_the_public_path(
@@ -395,16 +368,13 @@ def test_mmode_aggregates_unsupported_inputs_before_computation(
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     with pytest.raises(UnsupportedConfigError) as raised:
         simulator.run(progress=False)
+    # A log-polynomial spectrum is no longer refused, so only the beam and the
+    # Jones inventory remain.
     assert [issue.code for issue in raised.value.issues] == [
         "mmode_public_beam",
         "mmode_public_jones",
-        "mmode_public_spectrum",
     ]
-    assert [issue.path for issue in raised.value.issues] == [
-        "beams",
-        "jones",
-        "sky_model",
-    ]
+    assert [issue.path for issue in raised.value.issues] == ["beams", "jones"]
     assert all(issue.stage == "unsupported" for issue in raised.value.issues)
     assert pipeline_sentinel == []
     assert simulator.result is None

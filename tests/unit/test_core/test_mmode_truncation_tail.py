@@ -17,13 +17,13 @@ circumpolar polarized sources, 49 samples, quadrature ``nside`` 8).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
+from radiosim.core.mmode.types import MMODE_EXPANSION_TANGENT_FRAME
 from tests.support import mmode_oracle as oracle
 from tests.unit.test_core.test_mmode_receptor_frames import (
     SHORT_DIPOLE,
@@ -41,8 +41,10 @@ def _ledger(request: Any, lmax: int) -> dict[str, Any]:
     from radiosim.core.mmode.types import derive_mmode_dimensions
 
     grid, frame, context = oracle.frozen_setup(request)
+    nside = int(request.mmode.quadrature_nside)
+    # mmax stays below 2 * nside, off the quadrature's azimuth alias.
     dimensions = derive_mmode_dimensions(
-        lmax=lmax, mmax=lmax, quadrature_nside=int(request.mmode.quadrature_nside)
+        lmax=lmax, mmax=min(lmax, 2 * nside - 1), quadrature_nside=nside
     )
     cirs, stokes, icrs = solver._resolve_point_component(  # pyright: ignore[reportPrivateUsage]
         request, frame, context, lmax=lmax
@@ -56,7 +58,6 @@ def _ledger(request: Any, lmax: int) -> dict[str, Any]:
         native_cirs=np.zeros((0, 3)),
         native_stokes=np.zeros((0, context.n_frequencies, 4)),
         native_icrs=np.zeros((0, 2)),
-        native_solid_angle=0.0,
     )
     return {
         "grid": grid,
@@ -84,7 +85,6 @@ def _tier_one_c(request: Any, *, lmax: int) -> Any:
     grid, frame, context = state["grid"], state["frame"], state["context"]
     dimensions, stokes = state["dimensions"], state["stokes"]
     polarized = solver._payload_is_polarized(stokes)  # pyright: ignore[reportPrivateUsage]
-    tangent = solver._resolved_tangent_frame(request, stokes)  # pyright: ignore[reportPrivateUsage]
 
     def table(level: int, orders: int) -> Any:
         builder = (
@@ -98,7 +98,7 @@ def _tier_one_c(request: Any, *, lmax: int) -> Any:
                 table=level_table,
                 cirs=state["cirs"],
                 stokes_per_frequency=stokes,
-                tangent_frame=tangent if isinstance(tangent, Mapping) else None,
+                tangent_frame=MMODE_EXPANSION_TANGENT_FRAME,
             )
         else:
             sky = solver.point_sky_coefficients(
@@ -120,7 +120,7 @@ def _tier_one_c(request: Any, *, lmax: int) -> Any:
             mmax=level_table.mmax,
         )
 
-    production = table(lmax, lmax)
+    production = table(lmax, dimensions.mmax)
     check = table(dimensions.lcheck, dimensions.mcheck)
     exact = solver.horizon_free_direct_cube(
         grid=grid, frame=frame, context=context, directions=state["ledger"], order=128
@@ -343,7 +343,9 @@ def test_tier_one_c_decides_the_same_for_a_sky_scaled_by_any_factor(
             samples=65 if long_baseline else 49,
         )
         mapping["execution"]["mmode"].update(
-            lmax=lmax, mmax=lmax, quadrature_nside=16 if long_baseline else 8
+            lmax=lmax,
+            mmax=min(lmax, 31 if long_baseline else 15),
+            quadrature_nside=16 if long_baseline else 8,
         )
         simulator = Simulator.from_mapping(mapping, base_dir=root)
         _ = simulator.setup()
