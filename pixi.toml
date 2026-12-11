@@ -180,18 +180,23 @@ pyuvsim = "==1.4.0"
 [feature.crossval-herasim.tasks]
 crossval-herasim = "python -m pytest tests/crossvalidation/test_herasim_comparison.py -m crossval -p no:cacheprovider"
 
-# CASA from conda-forge (casatools 6.7.2.42 is the newest build casatasks
-# accepts). The PyPI wheels the audit used (6.7.6.14) are cp312 macOS >= 14 only,
-# which pixi accepts only as a workspace-wide platform marker. casatools links
-# an MPI casacore, which conflicts with `default`'s, hence its own solve group.
-# The measures data come from the `casadata` wheel; nothing is downloaded at run
-# time.
+# CASA from conda-forge: casatools only (the comparison needs no casatasks).
+# casatools 6.8.0.3 is pinned with casacore 3.8.1: the solver otherwise picks
+# casacore 3.8.2, which lacks a symbol casacpp 6.8.0.3 links against, and
+# conda-forge's casatools 6.7.2.42 fails to import against the only casacore it
+# accepts. casatools needs an MPI casacore and a libabseil that conflict with
+# `default` and with jaxlib, so this environment has its own solve group and no
+# `jax-cpu` (the comparison runs the NumPy backend). The PyPI wheels the audit
+# used (6.7.6.14) are cp312 macOS >= 14 only, which pixi accepts only as a
+# workspace-wide platform marker. Measures come from the `casadata` wheel; the
+# test points CASA at them through its own site configuration, so nothing is
+# downloaded at run time.
 [feature.crossval-casa]
 platforms = ["linux-64", "osx-arm64"]
 
 [feature.crossval-casa.dependencies]
-casatools = "==6.7.2.42"
-casatasks = "==6.7.2.42"
+casatools = "==6.8.0.3"
+casacore = "==3.8.1"
 
 [feature.crossval-casa.pypi-dependencies]
 casadata = "==2025.9.22"
@@ -238,5 +243,5 @@ crossval-africanus = { features = ["py311", "jax-cpu", "crossval-africanus"], so
 crossval-ehtim = { features = ["py311", "jax-cpu", "crossval-ehtim"], solve-group = "py311" }
 crossval-herasim = { features = ["py311", "jax-cpu", "crossval-herasim"], solve-group = "py311" }
 crossval-oskar = { features = ["py311", "jax-cpu", "crossval-oskar"], solve-group = "oskar-py311" }
-crossval-casa = { features = ["py312", "jax-cpu", "crossval-casa"], solve-group = "casa-py312" }
+crossval-casa = { features = ["py311", "crossval-casa"], solve-group = "casa-py311" }
 gpu = { features = ["py311", "jax-gpu"], solve-group = "gpu-py311" }

@@ -1,0 +1,443 @@
+"""Cross-simulator comparison of circular-receptor Jones algebra against eht-imaging.
+
+Runs only in the optional ``crossval-ehtim`` pixi environment
+(``ehtim 1.3.2``); elsewhere the module skips at import.  Marked ``crossval``
+and ``slow``::
+
+    pixi run -e crossval-ehtim crossval-ehtim
+
+What is compared (audit case W2-10, tier 1)
+===========================================
+
+eht-imaging tracks a phase centre with no ``w`` term, while RadioSim is a
+zenith drift scan, so the two codes' *visibilities* cannot be compared at
+machine precision.  What they share is the 2x2 corruption algebra
+``V -> J_p V J_q^H`` for circular receptors: field rotation on alt-az, Nasmyth
+and equatorial mounts, a static feed rotation, leakage ``D`` and complex gains
+``G``.  The test therefore runs RadioSim twice on one polarized source:
+
+* ``U``: circular receptors, ``receptors.frame: celestial``, no ``jones:``
+  section -- the uncorrupted cube (fringe, unit beam, Q/U transport and the
+  1/2 coherency all included);
+* ``C``: the same with ``receptors.frame: az_za``, one antenna's
+  ``feed_rotation_deg = 45``, and ``jones: {D, G}``;
+
+and hands ``U`` to eht-imaging's own ``add_jones_and_noise`` (thermal noise
+off), which corrupts it with its own ``make_jones``.  The result must equal
+``C``.
+
+The convention mapping, stated before any number is looked at
+=============================================================
+
+* **Mount.**  eht-imaging's field rotation is
+  ``phi = fr_elev * el + fr_par * par + fr_off`` with ``J = diag(e^-i phi,
+  e^+i phi)`` (``observing/obs_simulate.py``); RadioSim's ``az_za`` angle is
+  ``psi + nasmyth * el`` plus the feed rotation, ``nasmyth = +1`` for
+  ``alt-az+nasmyth-r`` and ``-1`` for ``-l``, and ``0`` (never rotated) for an
+  equatorial mount.  So ``(fr_par, fr_elev) = (1, 0), (1, +1), (1, -1), (0, 0)``
+  and ``fr_off = feed_rotation_deg``.
+* **D and G.**  Transfer unchanged: ``D = [[1, dR], [dL, 1]]`` is RadioSim's
+  ``d0 = dR``, ``d1 = dL`` (``value_convention: casa_disk``), and a gain ``g``
+  is ``amplitude_error = |g| - 1``, ``phase_error_rad = arg g``.  eht-imaging
+  cannot take explicit gains: it draws them from a seed hashed with Python's
+  ``hash()``, which is randomised per process.  The test reads the gains off
+  eht-imaging's own ``make_jones`` in *this* process and hands them to
+  RadioSim, so the same physical gains enter both codes, transferred, never
+  fitted.
+* **Geometry.**  eht-imaging derives the parallactic angle and elevation from
+  its own station XYZ, sidereal time and catalogue coordinates.  To compare the
+  algebra, every station is placed at ``R (cos lat, 0, sin lat)`` (so
+  eht-imaging's latitude is the site's geodetic latitude), the observation uses
+  ``timetype='GMST'`` with ``ra = 0`` and the time set to ``H / HOUR``, and
+  ``dec`` is the source's apparent declination about the site pole.  ``(H,
+  dec)`` invert the astropy ``AltAz`` direction RadioSim uses, so eht-imaging's
+  ``el`` and ``par`` equal RadioSim's ``alt`` and ``psi`` up to rounding.
+  eht-imaging's ``DEGREE`` and ``HOUR`` constants use a truncated pi
+  (``3.141592653589``); the time is not wrapped into ``[0, 24)`` hours and
+  ``fr_off`` is passed as ``45 * (pi/180) / DEGREE`` degrees, so that neither
+  truncation enters (the audit named both: 2.5e-13 on ``fr_off``).
+
+Tolerance
+=========
+
+Only 2x2 products and the rotation phases are compared.  Each output element
+is a sum of a few products of order-one factors, and each phase
+``exp(i phi)`` carries ``u * |phi|`` with ``|phi| <= 2 pi``.  The bound
+``1e-14`` (about 90 ``u``) covers that with margin; the audit measured
+1.8e-15.  Controls (each must fail): the opposite field-rotation sign, the
+Nasmyth sign flipped, and ``dR``/``dL`` swapped.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytestmark = [pytest.mark.crossval, pytest.mark.slow]
+
+ehtim = pytest.importorskip(
+    "ehtim",
+    reason=(
+        "eht-imaging is only present in the optional `crossval-ehtim` pixi "
+        "environment; run `pixi run -e crossval-ehtim crossval-ehtim`"
+    ),
+)
+
+import crossval_shared as shared  # noqa: E402
+
+REFERENCE_EHTIM_VERSION = "1.3.2"
+
+DIAMETER_M = 10.0
+ANTENNA_ENU_M = (
+    (0.0, 0.0, 0.0),
+    (31.0, 12.0, 0.7),
+    (-18.0, 44.0, -1.2),
+    (52.0, -27.0, 2.1),
+)
+SITES = ("A0", "A1", "A2", "A3")
+MOUNT_TYPES = ("alt-az", "alt-az+nasmyth-r", "alt-az+nasmyth-l", "equatorial")
+FR_PAR_FR_ELEV = ((1.0, 0.0), (1.0, 1.0), (1.0, -1.0), (0.0, 0.0))
+FEED_ROTATION_DEG = (0.0, 0.0, 45.0, 0.0)
+D_R = (0.031 + 0.012j, -0.024 + 0.041j, 0.017 - 0.036j, -0.045 - 0.008j)
+D_L = (-0.019 + 0.027j, 0.038 - 0.015j, -0.029 - 0.022j, 0.011 + 0.049j)
+GAIN_KW = {
+    "ampcal": False,
+    "phasecal": False,
+    "rlgaincal": False,
+    "opacitycal": True,
+    "gainp": 0.1,
+    "gain_offset": 0.15,
+    "phase_std": 0.6,
+    "rlratio_std": 0.08,
+    "rlphase_std": 0.4,
+    "sigmat": 0.0,
+    "phasesigmat": 0.0,
+    "rlgsigmat": 0.0,
+    "rlpsigmat": 0.0,
+    "seed": 20261118,
+}
+FREQUENCIES_HZ = (1.2e8, 1.5e8)
+CHANNEL_WIDTH_HZ = 1.0e5
+START_TIME_ISO = "2025-01-01T00:00:00"
+TIME_SAMPLES = 3
+CADENCE_S = 900.0
+SOURCE_IQUV = (2.0, 0.3, -0.5, 0.15)
+SOURCE_SEED = 7
+BOUND = 1e-14
+STATION_RADIUS_M = 6371000.0
+
+
+@pytest.fixture(autouse=True)
+def _pinned_earth_orientation():
+    """Every reference-side astropy transform uses RadioSim's pinned IERS table."""
+    with shared.pinned_earth_orientation():
+        yield
+
+
+def _eht_gains() -> list[tuple[complex, complex]]:
+    """``(gR, gL)`` per station from eht-imaging's own ``make_jones`` in this process."""
+    import ehtim.const_def as ehc
+    from ehtim.obsdata import Obsdata
+    from ehtim.observing.obs_simulate import make_jones
+
+    rows = [(s, 6.0e6, 0.0, 1.0e5, 1.0, 1.0, 0j, 0j, 0.0, 0.0, 0.0) for s in SITES]
+    tarr = np.array(rows, dtype=ehc.DTARR)
+    data = []
+    for i in range(len(SITES)):
+        for j in range(i + 1, len(SITES)):
+            data.append(
+                (
+                    1.0,
+                    60.0,
+                    SITES[i],
+                    SITES[j],
+                    0,
+                    0,
+                    1,
+                    1,
+                    1 + 0j,
+                    1 + 0j,
+                    0j,
+                    0j,
+                    1,
+                    1,
+                    1,
+                    1,
+                )
+            )
+    # Ragged time groups: with numpy 2, equal-length groups make Obsdata.tlist()
+    # a 2-D object array that make_jones cannot index (audit W2-10).
+    data.append(
+        (2.0, 60.0, SITES[0], SITES[1], 0, 0, 1, 1, 1 + 0j, 1 + 0j, 0j, 0j, 1, 1, 1, 1)
+    )
+    obs = Obsdata(
+        0.0,
+        -20.0,
+        1.2e8,
+        1e6,
+        np.array(data, dtype=ehc.DTPOL_CIRC),
+        tarr,
+        polrep="circ",
+        mjd=60676,
+        timetype="GMST",
+    )
+    jones = make_jones(obs, dcal=True, frcal=True, dterm_offset=0.0, **GAIN_KW)
+    gains = []
+    for site in SITES:
+        matrix = jones[site][1.0]
+        assert matrix[0, 1] == 0 and matrix[1, 0] == 0
+        gains.append((complex(matrix[0, 0]), complex(matrix[1, 1])))
+    return gains
+
+
+def _run(tmp_path: Path, *, corrupted: bool, gains, ra, dec):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    frequencies = np.array(FREQUENCIES_HZ)
+    stokes = np.array(SOURCE_IQUV)[:, None, None] * np.ones((4, frequencies.size, 1))
+    shared.write_point_skyh5(tmp_path / "sky.skyh5", ra, dec, stokes, frequencies)
+    array = shared.write_uvfits_array(
+        tmp_path / "array.uvfits", ANTENNA_ENU_M, MOUNT_TYPES, DIAMETER_M, frequencies
+    )
+    beamfits = shared.write_unit_beamfits(tmp_path / "unit.beamfits")
+    mapping = shared.base_mapping(
+        layout=tmp_path / "unused.txt",
+        diameter_m=DIAMETER_M,
+        skyh5=tmp_path / "sky.skyh5",
+        start_time_iso=START_TIME_ISO,
+        time_samples=TIME_SAMPLES,
+        cadence_s=CADENCE_S,
+        frequencies_hz=frequencies,
+        channel_width_hz=CHANNEL_WIDTH_HZ,
+        output=tmp_path / "out",
+        beams={"mode": "shared_fits", "beam": {"kind": "fits", "path": str(beamfits)}},
+    )
+    mapping["instrument"] = {
+        "source": {"kind": "layout_file", "path": str(array), "format": "uvfits"},
+        "default_diameter_m": DIAMETER_M,
+    }
+    receptors: dict = {
+        "default": {"basis": "circular", "feed_rotation_deg": 0.0},
+        "output_basis": "auto",
+        "frame": "celestial",
+    }
+    if corrupted:
+        receptors["frame"] = "az_za"
+        receptors["overrides"] = [
+            {"antenna": {"kind": "number", "number": index}, "feed_rotation_deg": angle}
+            for index, angle in enumerate(FEED_ROTATION_DEG)
+            if angle != 0.0
+        ]
+        mapping["jones"] = {
+            "value_convention": "casa_disk",
+            "G": {
+                "per_antenna": [
+                    {
+                        "antenna": index,
+                        "feed": feed,
+                        "amplitude_error": abs(gain) - 1.0,
+                        "phase_error_rad": float(np.angle(gain)),
+                    }
+                    for index, pair in enumerate(gains)
+                    for feed, gain in enumerate(pair)
+                ]
+            },
+            "D": {
+                "d_terms": {"kind": "explicit", "d0": [0.0, 0.0], "d1": [0.0, 0.0]},
+                "per_antenna": [
+                    {
+                        "antenna": index,
+                        "feed": feed,
+                        "d_term": {"kind": "explicit", "d": [value.real, value.imag]},
+                    }
+                    for index in range(len(SITES))
+                    for feed, value in enumerate((D_R[index], D_L[index]))
+                ],
+            },
+        }
+    mapping["receptors"] = receptors
+    result = shared.run_radiosim(mapping)
+    return result, shared.resolved_geometry(result)
+
+
+def _hour_angle_and_dec(geometry, ra, dec):
+    from astropy import units
+    from astropy.coordinates import AltAz, SkyCoord
+    from astropy.time import Time
+
+    latitude = math.radians(shared.LATITUDE_DEG)
+    coords = SkyCoord(ra=ra * units.rad, dec=dec * units.rad, frame="icrs")
+    out = []
+    for jd1, jd2 in zip(geometry.jd1, geometry.jd2, strict=True):
+        frame = AltAz(
+            obstime=Time(jd1, jd2, format="jd", scale="utc"),
+            location=shared.earth_location(),
+            pressure=0.0 * units.hPa,
+        )
+        horizontal = coords.transform_to(frame)
+        alt, az = float(horizontal.alt.rad[0]), float(horizontal.az.rad[0])
+        east, north, up = (
+            math.cos(alt) * math.sin(az),
+            math.cos(alt) * math.cos(az),
+            math.sin(alt),
+        )
+        x = up * math.cos(latitude) - north * math.sin(latitude)
+        hour_angle = math.atan2(-east, x)
+        apparent_dec = math.atan2(
+            north * math.cos(latitude) + up * math.sin(latitude), math.hypot(east, x)
+        )
+        out.append((hour_angle, apparent_dec))
+    return out
+
+
+def _ehtim_corrupt(uncorrupted, geometry, angles, *, control: str = "none"):
+    import ehtim.const_def as ehc
+    from ehtim.obsdata import Obsdata
+    from ehtim.observing.obs_simulate import add_jones_and_noise
+
+    latitude = math.radians(shared.LATITUDE_DEG)
+    rows = []
+    for index, site in enumerate(SITES):
+        fr_par, fr_elev = FR_PAR_FR_ELEV[index]
+        if control == "flip_par":
+            fr_par = -fr_par
+        if control == "flip_nasmyth":
+            fr_elev = -fr_elev
+        d_r, d_l = D_R[index], D_L[index]
+        if control == "swap_d":
+            d_r, d_l = d_l, d_r
+        fr_off = FEED_ROTATION_DEG[index] * (math.pi / 180.0) / ehc.DEGREE
+        rows.append(
+            (
+                site,
+                STATION_RADIUS_M * math.cos(latitude),
+                0.0,
+                STATION_RADIUS_M * math.sin(latitude),
+                1.0,
+                1.0,
+                d_r,
+                d_l,
+                fr_par,
+                fr_elev,
+                fr_off,
+            )
+        )
+    tarr = np.array(rows, dtype=ehc.DTARR)
+    keywords = {"dcal": False, "frcal": False, "dterm_offset": 0.0, **GAIN_KW}
+    lookup = {int(n): k for k, n in enumerate(geometry.numbers)}
+    out = np.zeros_like(uncorrupted)
+    for time_index, (hour_angle, apparent_dec) in enumerate(angles):
+        hours = hour_angle / ehc.HOUR  # not wrapped into [0, 24): see the docstring
+        for freq_index, frequency in enumerate(geometry.frequencies_hz):
+            data = []
+            for baseline, (first, second) in enumerate(geometry.pairs):
+                rr, rl, lr, ll = uncorrupted[time_index, baseline, freq_index]
+                data.append(
+                    (
+                        hours,
+                        60.0,
+                        SITES[lookup[int(first)]],
+                        SITES[lookup[int(second)]],
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        rr,
+                        ll,
+                        rl,
+                        lr,
+                        1.0,
+                        1.0,
+                        1.0,
+                        1.0,
+                    )
+                )
+            data.append(
+                (
+                    hours + 0.5,
+                    60.0,
+                    SITES[0],
+                    SITES[1],
+                    0,
+                    0,
+                    0,
+                    0,
+                    0j,
+                    0j,
+                    0j,
+                    0j,
+                    1,
+                    1,
+                    1,
+                    1,
+                )
+            )
+            obs = Obsdata(
+                0.0,
+                apparent_dec / ehc.DEGREE,
+                float(frequency),
+                1e6,
+                np.array(data, dtype=ehc.DTPOL_CIRC),
+                tarr,
+                polrep="circ",
+                mjd=60676,
+                timetype="GMST",
+            )
+            corrupted = add_jones_and_noise(
+                obs, add_th_noise=False, verbose=False, **keywords
+            )
+            for baseline, (first, second) in enumerate(geometry.pairs):
+                match = corrupted[
+                    (corrupted["time"] == hours)
+                    & (corrupted["t1"] == SITES[lookup[int(first)]])
+                    & (corrupted["t2"] == SITES[lookup[int(second)]])
+                ]
+                assert len(match) == 1
+                out[time_index, baseline, freq_index] = [
+                    match["rrvis"][0],
+                    match["rlvis"][0],
+                    match["lrvis"][0],
+                    match["llvis"][0],
+                ]
+    return out
+
+
+def test_ehtim_version_is_the_pinned_reference():
+    import importlib.metadata
+
+    assert importlib.metadata.version("ehtim") == REFERENCE_EHTIM_VERSION
+
+
+def test_circular_field_rotation_leakage_and_gains_agree_with_ehtim(tmp_path):
+    ra, dec = shared.sources_above_horizon(START_TIME_ISO, 1, SOURCE_SEED, 40.0)
+    gains = _eht_gains()
+    plain, geometry = _run(tmp_path / "u", corrupted=False, gains=gains, ra=ra, dec=dec)
+    full, geometry_c = _run(tmp_path / "c", corrupted=True, gains=gains, ra=ra, dec=dec)
+    assert tuple(str(c) for c in plain.correlations) == ("RR", "RL", "LR", "LL")
+    assert np.array_equal(geometry.pairs, geometry_c.pairs)
+    angles = _hour_angle_and_dec(geometry, ra, dec)
+    ours = np.asarray(full.visibilities)
+    theirs = _ehtim_corrupt(np.asarray(plain.visibilities), geometry, angles)
+    residual = shared.headline_relative(ours, theirs)
+    controls = {
+        name: shared.headline_relative(
+            ours,
+            _ehtim_corrupt(
+                np.asarray(plain.visibilities), geometry, angles, control=name
+            ),
+        )
+        for name in ("flip_par", "flip_nasmyth", "swap_d")
+    }
+    shared.emit_metrics(
+        "ehtim_circular_P_D_G",
+        {
+            "headline_relative": residual,
+            "bound": BOUND,
+            **{f"control_{k}": v for k, v in controls.items()},
+        },
+    )
+    assert residual <= BOUND
+    for value in controls.values():
+        assert value > 1e-3

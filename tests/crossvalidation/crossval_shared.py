@@ -182,6 +182,64 @@ def write_unit_beamfits(path: Path) -> Path:
     return path
 
 
+def write_uvfits_array(
+    path: Path, enu_m, mount_types, diameter_m: float, frequencies_hz
+) -> Path:
+    """Write a metadata-only UVFITS carrying the array and per-antenna mount types.
+
+    A mount type reaches RadioSim's ``instrument:`` section only through a
+    pyuvdata dataset source -- a layout file has no column for it.  The file
+    stores ECEF, so the resolved ENU differs from ``enu_m`` by about 1e-10 m;
+    every comparison reads the *resolved* positions back from the result.
+    """
+    from pyuvdata import UVData
+    from pyuvdata.telescopes import Telescope
+    from pyuvdata.utils import ECEF_from_ENU
+
+    location = earth_location()
+    geocentric = np.array([value.to_value("m") for value in location.geocentric])
+    enu = np.asarray(enu_m, dtype=np.float64)
+    positions = ECEF_from_ENU(enu, center_loc=location) - geocentric
+    count = enu.shape[0]
+    telescope = Telescope.new(
+        name=TELESCOPE_NAME,
+        location=location,
+        antenna_names=[f"A{index:03d}" for index in range(count)],
+        antenna_numbers=np.arange(count),
+        antenna_positions=positions,
+        instrument=TELESCOPE_NAME,
+        mount_type=list(mount_types),
+        feed_array=["x", "y"],
+        feed_angle=[np.pi / 2, 0.0],
+        antenna_diameters=np.full(count, diameter_m),
+    )
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    pairs = [(a, b) for a in range(count) for b in range(a + 1, count)]
+    uvdata = UVData.new(
+        freq_array=frequencies,
+        # UVFITS wants evenly spaced channels whose width is their spacing;
+        # only the telescope table of this file is ever read back.
+        channel_width=np.full(
+            frequencies.size,
+            float(frequencies[1] - frequencies[0]) if frequencies.size > 1 else 1.0e6,
+        ),
+        polarization_array=np.array([-5, -6, -7, -8]),
+        telescope=telescope,
+        times=np.array([2460676.5, 2460676.50138889]),
+        antpairs=pairs,
+        do_blt_outer=True,
+        integration_time=60.0,
+        empty=True,
+        phase_center_catalog={
+            0: {"cat_name": "unprojected", "cat_type": "unprojected"}
+        },
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        uvdata.write_uvfits(str(path), force_phase=True)
+    return path
+
+
 def base_mapping(
     *,
     layout: Path,
