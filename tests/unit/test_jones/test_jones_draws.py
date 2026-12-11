@@ -471,3 +471,47 @@ def test_a_value_is_the_same_in_a_short_run_and_a_long_run_at_50_antennas(
         np.testing.assert_array_equal(
             short[part].view(np.uint64), full[part][:, :, :2].view(np.uint64)
         )
+
+
+def test_the_exact_bridge_draws_are_independent_per_feed_and_antenna() -> None:
+    """Row 59: the bridge innovation at a mid-cell time, recovered exactly.
+
+    With ``tau = 16 s`` the cell is 1 s, so a time whose lattice coordinate is
+    ``k + 1/2`` is one bridge level from its nodes:
+    ``u = s (x + y) + spread z`` with ``s = r / (1 + r^2)``,
+    ``spread = sqrt((1 - r^2) / (1 + r^2))``, ``r = exp(-1/32)``.  Solving for
+    ``z`` gives the level-1 draw itself.  A bridge that ignored the feed (feed
+    1 reusing feed 0's draw) gives correlation 1 between the two feeds' ``z``;
+    the row-19 tests did not notice that mutant, because their independence
+    checks sit on nodes.
+    """
+    from radiosim.core.jones.draws import UnitProcess
+
+    process = UnitProcess(
+        kind="ornstein_uhlenbeck",
+        correlation_time_s=16.0,
+        seed=31,
+        term="G",
+        stream=1,
+        sampling="exact",
+    )
+    assert process.lattice_step_s == 1.0
+    target = 60676.0 * 86400.0 + 1234.5
+    time = target / 86400.0
+    while time * 86400.0 != target:
+        time = float(np.nextafter(time, np.inf if time * 86400.0 < target else 0.0))
+    antennas = tuple(range(600))
+    u0, u1 = process.evaluate(np.array([time]), antennas)
+    x0, x1 = process._lattice_values(np.array([target - 0.5]), antennas)
+    y0, y1 = process._lattice_values(np.array([target + 0.5]), antennas)
+    r = math.exp(-1.0 / 32.0)
+    mean_scale = r / (1.0 + r * r)
+    spread = math.sqrt(-math.expm1(-2.0 / 32.0) / (1.0 + r * r))
+    for u, x, y in ((u0, x0, y0), (u1, x1, y1)):
+        z = (u[:, :, 0] - mean_scale * (x[:, :, 0] + y[:, :, 0])) / spread
+        assert 0.8 < float(np.var(z)) < 1.2
+        feeds = float(np.corrcoef(z[:, 0], z[:, 1])[0, 1])
+        neighbours = float(np.corrcoef(z[:-1, 0], z[1:, 0])[0, 1])
+        # 600 pairs: one standard error is 0.041, so 0.25 is six of them.
+        assert abs(feeds) < 0.25, feeds
+        assert abs(neighbours) < 0.25, neighbours
