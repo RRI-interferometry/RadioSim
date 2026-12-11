@@ -1184,7 +1184,11 @@ def test_visibility_admits_the_hybrid_solve_mode_and_its_rasterization_opt_in():
         (
             {
                 "kind": "realistic_foreground",
-                "diffuse_kwargs": {"output_frame": "icrs"},
+                "diffuse_kwargs": {
+                    "output_frame": "icrs",
+                    "haslam_spectral_index": -2.6,
+                    "cmb_brightness": "thermodynamic",
+                },
                 "bright_catalog_flux_min_jy": 3.3,
             },
             "bright_catalog_kwargs.vizier_host",
@@ -1192,7 +1196,11 @@ def test_visibility_admits_the_hybrid_solve_mode_and_its_rasterization_opt_in():
         (
             {
                 "kind": "realistic_foreground",
-                "diffuse_kwargs": {"output_frame": "icrs"},
+                "diffuse_kwargs": {
+                    "output_frame": "icrs",
+                    "haslam_spectral_index": -2.6,
+                    "cmb_brightness": "thermodynamic",
+                },
                 "bright_catalog_kwargs": {"max_rows": 5},
                 "bright_catalog_flux_min_jy": 3.3,
             },
@@ -1228,7 +1236,11 @@ def test_a_vizier_source_without_a_host_is_refused_by_name(
         {
             "kind": "realistic_foreground",
             "bright_catalogs": "test_sources",
-            "diffuse_kwargs": {"output_frame": "icrs"},
+            "diffuse_kwargs": {
+                "output_frame": "icrs",
+                "haslam_spectral_index": -2.6,
+                "cmb_brightness": "thermodynamic",
+            },
             "bright_catalog_flux_min_jy": 3.3,
         },
     ],
@@ -1261,7 +1273,11 @@ def test_a_source_that_loads_no_vizier_catalogue_is_not_asked_for_a_host(
         },
         {
             "kind": "realistic_foreground",
-            "diffuse_kwargs": {"output_frame": "icrs"},
+            "diffuse_kwargs": {
+                "output_frame": "icrs",
+                "haslam_spectral_index": -2.6,
+                "cmb_brightness": "thermodynamic",
+            },
             "bright_catalog_kwargs": {
                 "vizier_host": "vizier.idia.ac.za",
                 **stated("gleam_egc"),

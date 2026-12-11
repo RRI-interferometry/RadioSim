@@ -58,6 +58,12 @@ def fake_pygdsm(monkeypatch):
     monkeypatch.setattr(diffuse_mod, "_resolve_model_class", lambda _p: _FakePyGDSM)
 
 
+# The conventions a pygdsm template must state (row 73). These are pygdsm's
+# own choices, so the maps are the ones these tests were written against.
+HASLAM_STATED = {"haslam_spectral_index": -2.6, "cmb_brightness": "thermodynamic"}
+LFSM_STATED = {"cmb_brightness": "thermodynamic"}
+STATED_CONVENTIONS = {"haslam": HASLAM_STATED, "lfsm": LFSM_STATED}
+
 # The bright-catalogue floor the recipe used when none was given; it is now
 # required, and tests that do not exercise it state this value.
 FORMER_FLOOR_JY = 3.3
@@ -79,7 +85,7 @@ def test_config_and_recipe_defaults_agree():
     config = RealisticForegroundSourceConfig(
         kind="realistic_foreground",
         diffuse="haslam",
-        diffuse_kwargs={"output_frame": "icrs"},
+        diffuse_kwargs={"output_frame": "icrs", **HASLAM_STATED},
         bright_catalogs="gleam",
         bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
         bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
@@ -121,7 +127,7 @@ class TestRecipeHappyPath:
         self, precision, fake_pygdsm
     ):
         sky = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
             diffuse="haslam",
             bright_catalogs="test_sources",
             bright_catalog_kwargs=_catalog_kwargs(),
@@ -148,7 +154,7 @@ class TestRecipeHappyPath:
     ):
         base_kwargs = {
             "diffuse": "haslam",
-            "diffuse_kwargs": {"output_frame": "icrs"},
+            "diffuse_kwargs": {**HASLAM_STATED, "output_frame": "icrs"},
             "bright_catalogs": "test_sources",
             "bright_catalog_kwargs": _catalog_kwargs(seed=3),
             "bright_catalog_flux_min_jy": 3.5,
@@ -192,7 +198,7 @@ class TestThresholdChain:
     def test_catalog_floor_below_scaled_haslam_cut_raises(self, precision, fake_pygdsm):
         with pytest.raises(ValueError, match="Threshold-chain violation"):
             realistic_foreground_sky(
-                diffuse_kwargs={"output_frame": "icrs"},
+                diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
                 diffuse="haslam",
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs=_catalog_kwargs(seed=7),
@@ -205,7 +211,7 @@ class TestThresholdChain:
     def test_confusion_requires_fully_subtracted_diffuse(self, precision, fake_pygdsm):
         with pytest.raises(ValueError, match="source_subtraction=ALL"):
             realistic_foreground_sky(
-                diffuse_kwargs={"output_frame": "icrs"},
+                diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
                 diffuse="haslam",
                 bright_catalogs="test_sources",
                 bright_catalog_kwargs=_catalog_kwargs(seed=7),
@@ -237,7 +243,7 @@ class TestRegistryIntegration:
                 "bright_catalogs": "gleam",
                 "bright_catalog_flux_min_jy": 3.5,
                 "nside": 128,
-                "diffuse_kwargs": {"output_frame": "galactic"},
+                "diffuse_kwargs": {**HASLAM_STATED, "output_frame": "galactic"},
                 "bright_catalog_kwargs": {
                     "vizier_host": VIZIER_HOST,
                     **stated("gleam_egc"),
@@ -415,7 +421,7 @@ class TestRecipeDefaultsAndOptions:
         self, precision, fake_pygdsm
     ):
         sky = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
             bright_catalogs="test_sources",
             bright_catalog_kwargs=_catalog_kwargs(reference_frequency_hz=200e6),
             frequencies=np.array([150e6]),
@@ -478,7 +484,7 @@ class TestRecipeDefaultsAndOptions:
     def test_multiple_bright_catalogs_rejected(self, precision):
         with pytest.raises(ValueError, match="exactly one bright catalog"):
             realistic_foreground_sky(
-                diffuse_kwargs={"output_frame": "icrs"},
+                diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
                 bright_catalogs=["gleam", "nvss"],
                 frequencies=np.array([150e6]),
                 precision=precision,
@@ -489,7 +495,7 @@ class TestRecipeDefaultsAndOptions:
         # No fake loaders installed: the preset must fail before any load.
         with pytest.raises(KeyError, match="no_such_preset"):
             realistic_foreground_sky(
-                diffuse_kwargs={"output_frame": "icrs"},
+                diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
                 confusion_flux_range_jy=(0.1, 3.3),
                 confusion_dn_ds="no_such_preset",
                 frequencies=np.array([150e6]),
@@ -506,6 +512,7 @@ class TestRecipeDefaultsAndOptions:
             realistic_foreground_sky(
                 diffuse="haslam",
                 diffuse_kwargs={
+                    **HASLAM_STATED,
                     "output_frame": "icrs",
                     "provenance": _smooth_template_provenance(),
                 },
@@ -524,6 +531,7 @@ class TestRecipeDefaultsAndOptions:
         sky = realistic_foreground_sky(
             diffuse="haslam",
             diffuse_kwargs={
+                **HASLAM_STATED,
                 "output_frame": "icrs",
                 "provenance": _smooth_template_provenance(),
             },
@@ -761,7 +769,7 @@ class TestWholeSkyBrightCatalog:
         VizieR host and the diffuse map's output frame). Parent of fix 18: the
         loader's full-catalogue ValueError."""
         sky = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
             frequencies=np.array([150e6]),
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
@@ -789,11 +797,12 @@ class TestWholeSkyBrightCatalog:
         from radiosim.core.sky.registry import loader_registry
 
         # Every default but the settings that have none: the VizieR host, the
-        # catalogue's conventions, its flux floor and the diffuse map's frame.
+        # catalogue's conventions, its flux floor, the diffuse map's frame and
+        # the Haslam template's index and CMB form.
         loader = loader_registry.resolve_callable("realistic_foreground")
         sky: SkyModel = loader(
             frequencies=np.array([150e6]),
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={"output_frame": "icrs", **HASLAM_STATED},
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
             bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
@@ -848,7 +857,7 @@ class TestWholeSkyBrightCatalog:
                 "sources": [
                     {
                         "kind": "realistic_foreground",
-                        "diffuse_kwargs": {"output_frame": "icrs"},
+                        "diffuse_kwargs": {"output_frame": "icrs", **HASLAM_STATED},
                         "bright_catalog_kwargs": {
                             "vizier_host": VIZIER_HOST,
                             **stated("gleam_egc"),
@@ -877,7 +886,7 @@ class TestWholeSkyBrightCatalog:
     ) -> None:
         frequencies = np.array([150e6])
         default = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
             frequencies=frequencies,
             nside=16,
             precision=precision,
@@ -885,7 +894,7 @@ class TestWholeSkyBrightCatalog:
             bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
         )
         explicit = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
             frequencies=frequencies,
             nside=16,
             bright_catalog_kwargs={
@@ -911,7 +920,7 @@ class TestWholeSkyBrightCatalog:
     ) -> None:
         with pytest.raises(ValueError, match=_FULL_CATALOG_REFUSAL):
             _ = realistic_foreground_sky(
-                diffuse_kwargs={"output_frame": "icrs"},
+                diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
                 frequencies=np.array([150e6]),
                 nside=16,
                 bright_catalog_kwargs={
@@ -936,7 +945,7 @@ class TestWholeSkyBrightCatalog:
         # map subtracted above the floor can no longer be verified disjoint.
         with pytest.raises(ValueError, match="completeness metadata is incomplete"):
             _ = realistic_foreground_sky(
-                diffuse_kwargs={"output_frame": "icrs"},
+                diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
                 frequencies=np.array([150e6]),
                 nside=16,
                 bright_catalog_kwargs={
@@ -963,7 +972,7 @@ class TestWholeSkyBrightCatalog:
         """A limit above the 1,745 rows of the recorded whole-sky answer keeps
         the band, so the recipe builds with every row of that answer."""
         _ = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
             frequencies=np.array([150e6]),
             nside=16,
             bright_catalog_kwargs={
@@ -991,7 +1000,7 @@ class TestWholeSkyBrightCatalog:
         gleam_loader_calls: list[dict[str, Any]],
     ) -> None:
         sky = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
             frequencies=np.array([150e6]),
             nside=16,
             region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
@@ -1247,6 +1256,12 @@ def requests_made(monkeypatch: pytest.MonkeyPatch) -> _Requests:
     made = _Requests()
 
     class _FakePyGDSM:
+        # GSM2016's PCA inputs, which the loader sums itself: frequencies
+        # (GHz), log scaling, six spectra; six NESTED maps of 10 K.
+        spec_nf = np.vstack([np.geomspace(0.01, 5000.0, 10), np.ones((7, 10))])
+        map_ni = np.full((6, hp.nside2npix(32)), 10.0 / 6.0)
+        interpolation_method = "pchip"
+
         def __init__(self, **_kwargs: object) -> None:
             made.diffuse.append("pygdsm")
 
@@ -1285,6 +1300,7 @@ def _recipe(**kwargs: Any) -> SkyModel:
     if loader_registry_name(call.get("diffuse", "haslam")) in ("diffuse_sky", "pysm3"):
         call["diffuse_kwargs"] = {
             "output_frame": "icrs",
+            **STATED_CONVENTIONS.get(call.get("diffuse", "haslam"), {}),
             **(call.get("diffuse_kwargs") or {}),
         }
     bright = call.get("bright_catalogs", "gleam")
@@ -1500,12 +1516,14 @@ class TestChecksBeforeAnyRequest:
             frequencies=np.array([150e6]),
             output_frame="galactic",
             precision=PrecisionConfig.double(),
+            **STATED_CONVENTIONS.get(model, {}),
         )
         assert declared is not None
-        # The load also records its frame choice in the note.
-        assert loaded.provenance.notes == (
-            f"{declared.notes}; output_frame=galactic, kept Galactic, averaged "
-            "from working_nside=32"
+        # The load also records its frame choice (and its stated conventions)
+        # in the note.
+        assert loaded.provenance.notes.startswith(f"{declared.notes}; ")
+        assert loaded.provenance.notes.endswith(
+            "output_frame=galactic, kept Galactic, averaged from working_nside=32"
         )
         assert declared.replace(monopole_k=10.0) == loaded.provenance.replace(
             monopole_k=10.0, notes=declared.notes
@@ -1887,7 +1905,7 @@ def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
     spec = parse_sky_source_config(
         {
             "kind": "realistic_foreground",
-            "diffuse_kwargs": {"output_frame": "icrs"},
+            "diffuse_kwargs": {"output_frame": "icrs", **HASLAM_STATED},
             "bright_catalog_kwargs": {
                 "allow_full_catalog": False,
                 "max_rows": 5,
@@ -1913,7 +1931,7 @@ def test_a_vizier_bright_catalog_without_a_host_is_refused_before_any_request(
     ``vizier_host`` nothing is requested, neither map nor catalogue."""
     with pytest.raises(ValueError, match=r"bright_catalog_kwargs\['vizier_host'\]"):
         _ = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
@@ -1929,7 +1947,7 @@ def test_the_stated_host_reaches_the_bright_catalog_load(
     recipe_components: list[list[SkyModel]],
 ) -> None:
     _ = realistic_foreground_sky(
-        diffuse_kwargs={"output_frame": "icrs"},
+        diffuse_kwargs={**HASLAM_STATED, "output_frame": "icrs"},
         frequencies=np.array([150e6]),
         nside=16,
         precision=precision,
@@ -2383,7 +2401,7 @@ class TestLayerCoverageIsItsOwnRegion:
         precision: PrecisionConfig,
         **options: Any,
     ) -> SkyModel:
-        options.setdefault("diffuse_kwargs", {"output_frame": "icrs"})
+        options.setdefault("diffuse_kwargs", {"output_frame": "icrs", **HASLAM_STATED})
         return realistic_foreground_sky(
             diffuse="haslam",
             bright_catalogs="test_sources",
@@ -2445,6 +2463,7 @@ class TestLayerCoverageIsItsOwnRegion:
             bright_catalog_kwargs=_catalog_kwargs(flux_min=3.5),
             diffuse_kwargs={
                 "output_frame": "icrs",
+                **HASLAM_STATED,
                 "region": SkyRegion.sky_circle(*self.B),
             },
         )
@@ -2473,7 +2492,7 @@ class TestWholeSkyRegion:
         every pixel (raised in ``filter_region`` of the bright layer)."""
         options: dict[str, Any] = {
             "diffuse": "haslam",
-            "diffuse_kwargs": {"output_frame": "icrs"},
+            "diffuse_kwargs": {**HASLAM_STATED, "output_frame": "icrs"},
             "bright_catalogs": "test_sources",
             "bright_catalog_kwargs": _catalog_kwargs(flux_min=3.5),
             "bright_catalog_flux_min_jy": 3.5,

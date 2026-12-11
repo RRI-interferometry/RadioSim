@@ -28,8 +28,16 @@ class _FakeGSM:
     """Minimal pygdsm-like stand-in: ``generate(freq)`` returns a full map."""
 
     def __init__(self, nside: int, **_kwargs):
+        import healpy as hp
+
         self._nside = nside
         self._call_count = 0
+        # GSM2016's PCA inputs, which the loader sums itself in float64:
+        # frequencies (GHz), log scaling, six component spectra; six maps.
+        freqs_ghz = np.geomspace(0.01, 5000.0, 10)
+        self.spec_nf = np.vstack([freqs_ghz, np.ones(10), np.ones((6, 10))])
+        self.map_ni = np.ones((6, hp.nside2npix(nside)), dtype=np.float32)
+        self.interpolation_method = "pchip"
 
     def generate(self, freq):
         import healpy as hp
@@ -152,6 +160,8 @@ def test_load_diffuse_sky_haslam_source_subtraction_provenance(patched_diffuse):
         model="haslam",
         nside=patched_diffuse,
         frequencies=np.array([100e6, 200e6]),
+        haslam_spectral_index=-2.6,
+        cmb_brightness="thermodynamic",
         precision=PrecisionConfig.double(),
     )
     prov = sky.provenance
@@ -591,12 +601,17 @@ def test_load_diffuse_sky_defaults_to_rayleigh_jeans(patched_diffuse, model):
     from radiosim.core.sky.containers.constants import BrightnessConversion
     from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
 
+    stated = {
+        "haslam": {"haslam_spectral_index": -2.6, "cmb_brightness": "thermodynamic"},
+        "lfsm": {"cmb_brightness": "thermodynamic"},
+    }.get(model, {})
     sky = load_diffuse_sky(
         output_frame="icrs",
         model=model,
         nside=patched_diffuse,
         frequencies=np.array([100e6]),
         precision=PrecisionConfig.double(),
+        **stated,
     )
     assert sky.brightness_conversion is BrightnessConversion.RAYLEIGH_JEANS
 

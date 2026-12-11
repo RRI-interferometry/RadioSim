@@ -192,3 +192,234 @@ def test_pysm3_provenance_names_release_and_evaluation_precision(
     monkeypatch.setattr(sys.modules["pysm3"], "__version__", version)
     notes = _pysm3_provenance(["s1"]).notes
     assert f"pysm3 {version} (models evaluated in {precision})" in notes
+
+
+# ---------------------------------------------------------------------------
+# pygdsm: GSM2016 precision and units, Haslam index and range, the CMB
+# (T2:sky-diffuse-loaders-F13, F14, F18, F19)
+#
+# These read pygdsm's own data and are skipped unless it is already in the
+# astropy download cache: they never download.
+# ---------------------------------------------------------------------------
+
+_T0 = 2.725  # pygdsm's CMB temperature
+
+
+def _codata():
+    from scipy import constants
+
+    return constants.h, constants.k, constants.c
+
+
+def _rj_cmb(nu: float) -> float:
+    """Rayleigh-Jeans brightness of the 2.725 K CMB, closed form, CODATA 2018."""
+    h, k, _ = _codata()
+    x = h * nu / (k * _T0)
+    return _T0 * x / np.expm1(x)
+
+
+def _k_rj_per_mjysr(nu: float) -> float:
+    _, k, c = _codata()
+    return 1e-20 * c**2 / (2.0 * k * nu**2)
+
+
+def _require_cached(attribute: str) -> None:
+    pygdsm_data = pytest.importorskip("pygdsm.component_data")
+    from astropy.utils.data import is_url_in_cache
+
+    urls = getattr(pygdsm_data, attribute)
+    if not any(is_url_in_cache(url) for url in urls):
+        pytest.skip(f"pygdsm data {attribute} is not cached (no download in tests)")
+
+
+def _pygdsm(name: str, **kwargs):
+    import pygdsm
+
+    return getattr(pygdsm, name)(freq_unit="Hz", **kwargs)
+
+
+def _load(model: str, frequency: float, nside: int, **kwargs) -> np.ndarray:
+    from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
+
+    sky = load_diffuse_sky(
+        model=model,
+        nside=nside,
+        frequencies=np.array([frequency]),
+        output_frame="galactic",
+        precision=PrecisionConfig.double(),
+        **kwargs,
+    )
+    return np.asarray(sky.healpix.maps[0], dtype=np.float64)
+
+
+@pytest.mark.slow
+def test_gsm2016_is_float64_and_converted_with_codata():
+    """pygdsm rounds GSM2016 to float32 and converts to K_RJ with truncated
+    k and c (-3.78e-6); the load keeps float64 and uses CODATA 2018."""
+    _require_cached("GSM2016_DATA_URL")
+    nu = 150e6
+    reference_mjysr = np.asarray(
+        _pygdsm("GlobalSkyModel16", data_unit="MJysr", include_cmb=False).generate(nu)
+    )
+    assert reference_mjysr.dtype == np.float32
+    loaded = _load("gsm2016", nu, 1024)
+    expected = reference_mjysr.astype(np.float64) * _k_rj_per_mjysr(nu)
+    # Agrees with pygdsm's float32 intensity to float32 rounding (2**-24) ...
+    assert np.max(np.abs(loaded / expected - 1.0)) <= 2.0**-24
+    # ... and is not itself float32: pygdsm's values all are.
+    assert np.mean(loaded == loaded.astype(np.float32)) < 0.01
+
+
+def test_haslam_takes_the_stated_index_and_refuses_none():
+    _require_cached("HASLAM_DATA_URL")
+    nu = 50e6
+    oracle = np.asarray(
+        _pygdsm("HaslamSkyModel", spectral_index=-2.5, include_cmb=False).generate(nu),
+        dtype=np.float64,
+    )
+    loaded = _load(
+        "haslam",
+        nu,
+        512,
+        haslam_spectral_index=-2.5,
+        cmb_brightness="thermodynamic",
+    )
+    np.testing.assert_array_equal(loaded, oracle)
+    with pytest.raises(ValueError, match="haslam_spectral_index"):
+        _load("haslam", nu, 512, cmb_brightness="thermodynamic")
+
+
+def test_haslam_rayleigh_jeans_cmb_removal_is_carried_by_the_power_law():
+    """pygdsm removed 2.725 K from the 408 MHz map; under ``rayleigh_jeans``
+    the removed CMB is its RJ brightness at 408 MHz, scaled like the map."""
+    _require_cached("HASLAM_DATA_URL")
+    nu, beta = 150e6, -2.55
+    pygdsm_map = np.asarray(
+        _pygdsm("HaslamSkyModel", spectral_index=beta, include_cmb=False).generate(nu),
+        dtype=np.float64,
+    )
+    correction = (_T0 - _rj_cmb(408e6)) * (nu / 408e6) ** beta
+    loaded = _load(
+        "haslam", nu, 512, haslam_spectral_index=beta, cmb_brightness="rayleigh_jeans"
+    )
+    np.testing.assert_allclose(loaded - pygdsm_map, correction, rtol=1e-9, atol=0)
+    with_cmb = _load(
+        "haslam",
+        nu,
+        512,
+        haslam_spectral_index=beta,
+        cmb_brightness="rayleigh_jeans",
+        include_cmb=True,
+    )
+    np.testing.assert_allclose(with_cmb - loaded, _rj_cmb(nu), rtol=1e-9, atol=0)
+
+
+@pytest.mark.parametrize("frequency", [1e6, 200e9])
+def test_haslam_frequencies_outside_its_range_are_refused(frequency):
+    from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
+
+    with pytest.raises(ValueError, match="haslam is defined from 10 to 100000 MHz"):
+        load_diffuse_sky(
+            model="haslam",
+            nside=8,
+            frequencies=np.array([frequency]),
+            output_frame="galactic",
+            precision=PrecisionConfig.double(),
+            haslam_spectral_index=-2.6,
+            cmb_brightness="thermodynamic",
+        )
+
+
+@pytest.mark.parametrize("frequency", [10e6, 150e6, 94e9])
+def test_gsm2008_cmb_in_both_forms(frequency):
+    _require_cached("GSM_DATA_URL")
+    without = np.asarray(
+        _pygdsm("GlobalSkyModel", include_cmb=False).generate(frequency),
+        dtype=np.float64,
+    )
+    pygdsm_with = np.asarray(
+        _pygdsm("GlobalSkyModel", include_cmb=True).generate(frequency),
+        dtype=np.float64,
+    )
+    thermodynamic = _load(
+        "gsm2008", frequency, 512, include_cmb=True, cmb_brightness="thermodynamic"
+    )
+    np.testing.assert_array_equal(thermodynamic, pygdsm_with)
+    rayleigh_jeans = _load(
+        "gsm2008", frequency, 512, include_cmb=True, cmb_brightness="rayleigh_jeans"
+    )
+    np.testing.assert_allclose(
+        rayleigh_jeans - without, _rj_cmb(frequency), rtol=1e-9, atol=0
+    )
+
+
+@pytest.mark.parametrize("frequency", [10e6, 408e6])
+def test_lfsm_cmb_in_both_forms(frequency):
+    """pygdsm subtracts 2.725 K from each LFSM map unless include_cmb."""
+    _require_cached("LFSM_DATA_URL")
+    pygdsm_without = np.asarray(
+        _pygdsm("LowFrequencySkyModel", include_cmb=False).generate(frequency),
+        dtype=np.float64,
+    )
+    pygdsm_with = np.asarray(
+        _pygdsm("LowFrequencySkyModel", include_cmb=True).generate(frequency),
+        dtype=np.float64,
+    )
+    thermodynamic = _load(
+        "lfsm", frequency, 256, include_cmb=True, cmb_brightness="thermodynamic"
+    )
+    np.testing.assert_allclose(thermodynamic, pygdsm_with, rtol=0, atol=1e-12)
+    rayleigh_jeans = _load("lfsm", frequency, 256, cmb_brightness="rayleigh_jeans")
+    # The 0.24 mK (10 MHz) difference of two ~1e5 K maps: float64 spacing.
+    spacing = 2 * np.spacing(np.max(np.abs(pygdsm_without)))
+    np.testing.assert_allclose(
+        rayleigh_jeans - pygdsm_without, _T0 - _rj_cmb(frequency), rtol=0, atol=spacing
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "kwargs", "match"),
+    [
+        ("gsm2008", {"include_cmb": True}, "'cmb_brightness' is required"),
+        ("lfsm", {}, "pygdsm removed the CMB from the lfsm template"),
+        ("gsm2008", {"cmb_brightness": "rayleigh_jeans"}, "has no effect"),
+        ("gsm2016", {"haslam_spectral_index": -2.6}, "applies only to 'haslam'"),
+    ],
+)
+def test_cmb_brightness_and_index_are_asked_only_where_they_matter(
+    model, kwargs, match
+):
+    from radiosim.core.sky.loaders.diffuse import load_diffuse_sky
+
+    with pytest.raises(ValueError, match=match):
+        load_diffuse_sky(
+            model=model,
+            nside=8,
+            frequencies=np.array([150e6]),
+            output_frame="galactic",
+            precision=PrecisionConfig.double(),
+            **kwargs,
+        )
+
+
+def test_a_document_must_state_the_haslam_index_and_cmb_form():
+    from pydantic import ValidationError
+
+    from radiosim.io.config import parse_sky_source_config
+
+    base = {"kind": "diffuse_sky", "model": "haslam", "output_frame": "galactic"}
+    with pytest.raises(ValidationError, match="haslam_spectral_index"):
+        _ = parse_sky_source_config(base)
+    stated = parse_sky_source_config(
+        {**base, "haslam_spectral_index": -2.55, "cmb_brightness": "rayleigh_jeans"}
+    )
+    _, kwargs = stated.to_loader_request()
+    assert kwargs["haslam_spectral_index"] == -2.55
+    assert kwargs["cmb_brightness"] == "rayleigh_jeans"
+    with pytest.raises(ValidationError, match="cmb_brightness"):
+        _ = parse_sky_source_config(
+            {
+                "kind": "gsm2008",
+                "options": {"output_frame": "icrs", "include_cmb": True},
+            }
+        )

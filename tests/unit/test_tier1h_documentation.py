@@ -343,7 +343,13 @@ def test_custom_sky_alias_documentation_uses_strict_options_envelope():
                 {"kind": "gsm2016", "options": {"nside": 128, "output_frame": "icrs"}},
                 {
                     "kind": "gsm2016",
-                    "options": {"model": "haslam", "nside": 64, "output_frame": "icrs"},
+                    "options": {
+                        "model": "haslam",
+                        "nside": 64,
+                        "output_frame": "icrs",
+                        "haslam_spectral_index": -2.6,
+                        "cmb_brightness": "rayleigh_jeans",
+                    },
                 },
             ]
         }

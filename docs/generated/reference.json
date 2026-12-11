@@ -5608,6 +5608,16 @@
           "argument": "working_nside",
           "config_key": "working_nside",
           "required": "unknown"
+        },
+        {
+          "argument": "haslam_spectral_index",
+          "config_key": "haslam_spectral_index",
+          "required": "unknown"
+        },
+        {
+          "argument": "cmb_brightness",
+          "config_key": "cmb_brightness",
+          "required": "unknown"
         }
       ],
       "output_mode": "healpix_only",

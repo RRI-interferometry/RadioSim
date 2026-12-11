@@ -1656,6 +1656,8 @@ and explicit fields still win:
            model: haslam
            nside: 64
            output_frame: icrs
+           haslam_spectral_index: -2.6
+           cmb_brightness: rayleigh_jeans
 
 HEALPix NSIDE
 ^^^^^^^^^^^^^
