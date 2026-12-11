@@ -8,7 +8,7 @@ construction-time ``self._sky`` binding have been removed.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -218,12 +218,28 @@ def _healpy_view(
     view_func(map_data, coord=_healpy_coord(map_frame, coord), rot=rot, **kwargs)
 
 
+def ring_ordered(healpix: object, values: np.ndarray) -> np.ndarray:
+    """Return ``values`` (last axis = pixels) in RING order.
+
+    healpy's views and ``anafast``/``map2alm`` read a map as RING unless told
+    otherwise, so every map the plotters hand on is RING whatever the
+    payload's own ``ordering``.
+    """
+    from importlib import import_module
+
+    data = np.asarray(values)
+    if not getattr(healpix, "is_nested", False):
+        return data
+    hp: Any = import_module("healpy")
+    return np.asarray(hp.reorder(data, n2r=True), dtype=data.dtype)
+
+
 def _get_stokes_map(
     sky: SkyModel,
     stokes: str,
     frequency: float,
 ) -> tuple[np.ndarray | None, str]:
-    """Retrieve a single Stokes map and its label."""
+    """Retrieve a single Stokes map, in RING order, and its label."""
     healpix = sky.healpix
     if healpix is not None:
         healpix = healpix.require_dense("plotter")
@@ -232,7 +248,7 @@ def _get_stokes_map(
         if healpix is None:
             return None, "Stokes I"
         idx = sky.healpix.resolve_frequency_index(frequency)
-        return healpix.maps[idx], "Stokes I"
+        return ring_ordered(healpix, healpix.maps[idx]), "Stokes I"
     if healpix is None:
         return None, f"Stokes {stokes}"
 
@@ -249,12 +265,12 @@ def _get_stokes_map(
 
     idx = sky.healpix.resolve_frequency_index(frequency)
     if idx < len(stokes_maps):
-        return stokes_maps[idx], f"Stokes {stokes}"
+        return ring_ordered(healpix, stokes_maps[idx]), f"Stokes {stokes}"
     return None, f"Stokes {stokes}"
 
 
 def _get_stokes_cube(sky: SkyModel, stokes: str) -> np.ndarray:
-    """Return the full ``(n_freq, npix)`` cube for a Stokes parameter."""
+    """Return the full ``(n_freq, npix)`` cube for a Stokes parameter, RING order."""
     if sky.healpix is None:
         cube = None
     elif stokes == "I":
@@ -272,7 +288,7 @@ def _get_stokes_cube(sky: SkyModel, stokes: str) -> np.ndarray:
         cube = maps_attr[stokes]
     if cube is None:
         raise ValueError(f"Stokes {stokes} cube is not available for this SkyModel.")
-    return np.asarray(cube)
+    return ring_ordered(sky.healpix, np.asarray(cube))
 
 
 def _scatter_sky(

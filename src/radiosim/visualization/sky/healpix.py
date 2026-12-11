@@ -14,6 +14,7 @@ from .common import (
     _healpy_view,
     _resolve_plot_frequency,
     _validate_plot_mode,
+    ring_ordered,
 )
 
 if TYPE_CHECKING:
@@ -305,8 +306,8 @@ def plot_linear_polarization(
     _validate_plot_mode(sky, "healpix")
     freq = _resolve_plot_frequency(sky, frequency)
     pol = compute_linear_polarization(sky, frequency=freq)
-    p_map = pol["P"]
-    chi_map = pol["chi_deg"]
+    p_map = ring_ordered(sky.healpix, pol["P"])
+    chi_map = ring_ordered(sky.healpix, pol["chi_deg"])
     frac_pol = pol["frac_pol"]
 
     fig = plt.figure(figsize=figsize)
