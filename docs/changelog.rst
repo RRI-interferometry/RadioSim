@@ -2183,6 +2183,28 @@ Fixed
   ``bright_catalog_kwargs.flux_limit: 500`` sent the catalogue loader a 500 Jy
   floor; it now sends 0.5 Jy, on both the ``Simulator`` path and
   ``to_loader_request``.
+- **Breaking:** ``Q``'s time-smearing fringe rate now follows the apparent
+  motion of each direction as the solvers compute it (Astropy ``AltAz`` under
+  the pinned IERS table): rotation about the Celestial Intermediate Pole at the
+  Earth-rotation-angle rate, polar motion and the precession-nutation rate
+  included, plus the drift of velocity aberration (mostly diurnal). It rotated
+  the sky rigidly about the geodetic site pole at a fixed 7.2921150e-5 rad/s,
+  which missed Astropy's direction rates by up to 3.4e-6 of the rotation rate
+  (376 to 380 sources above 20 deg altitude on each of three dates, latitude
+  -30.72 deg): polar motion 1.6e-6 to 2.2e-6 rad of pole offset, diurnal
+  aberration 1.3e-6, precession, nutation and annual aberration about 3e-7, the
+  rate constant only 1.7e-8 to 2.6e-8; the geodetic latitude was correct. The
+  new law meets those rates to 1.1e-8. Against the fringe averaged over the
+  integration at Astropy's positions, the time envelope was off by 4.0e-7 to
+  5.3e-7 and is now within the first-order model's own floor: 1.4e-11 and
+  6.5e-11 (9 km baselines, 1 s, 150 MHz; floor 2.3e-10, zenith drift and a
+  tracked centre) and 4.0e-9 and 4.9e-9 (0.9 km, 10 s; floor 2.3e-8). The
+  tracked phase centre's rate uses the same law for ``s0``. The motion is
+  evaluated once per sample on the host (``apparent_sky_motion_enu``).
+  ``SmearingFactorJones`` takes ``longitude_rad``, ``latitude_rad`` and
+  ``height_m``, records the site in ``get_config()``, and
+  ``EARTH_ROTATION_RAD_PER_S`` is removed. Every cube with
+  ``jones.Q.time_smearing: true`` changes; no characterization pin holds one.
 
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to

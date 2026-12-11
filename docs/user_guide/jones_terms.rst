@@ -1620,31 +1620,60 @@ The fringe rate
 ~~~~~~~~~~~~~~~
 
 RadioSim's baselines are constant local ENU vectors and its phase centre is the
-**fixed zenith**, so the entire time dependence of the phase is the sky rotating
-through both. Differentiating at fixed catalogue coordinates gives, in cycles
-per second,
+**fixed zenith**, so the entire time dependence of the phase is the motion of
+the apparent direction :math:`\mathbf{s}` in ENU, and in cycles per second
+:math:`\nu_f = (u, v, w)\cdot \dot{\mathbf{s}}`. ``Q`` uses the motion the
+solvers' own directions follow (Astropy ``AltAz``, pressure 0, the pinned IERS
+table):
 
 .. math::
 
-   \nu_f = \omega_E \bigl[\, u\,(n \cos\varphi - m \sin\varphi)
-            + l\,(v \sin\varphi - w \cos\varphi) \,\bigr]
+   \dot{\mathbf{s}} = \boldsymbol{\Omega} \times \mathbf{s}
+       + \dot{\boldsymbol{\beta}}
+       - (\dot{\boldsymbol{\beta}}\cdot\mathbf{s})\,\mathbf{s}
 
-with :math:`\omega_E = 7.2921150 \times 10^{-5}` rad/s and :math:`\varphi` the
-site latitude. The first bracket is :math:`\omega_E \cos\delta \cos H`, the
-textbook fringe rate of an East-West baseline; the other two terms are what a
-non-coplanar array adds.
+:math:`\boldsymbol{\Omega}` is the angular velocity of the GCRS-to-ENU rotation
+(ERFA's ``c2t06a`` followed by the site's geodetic ENU basis), so it turns
+about the Celestial Intermediate Pole at the Earth-rotation-angle rate, polar
+motion and the precession-nutation rate included;
+:math:`\dot{\boldsymbol{\beta}}` is the drift of the observer's velocity over
+:math:`c` (Earth's barycentric velocity from ``epv00`` plus the site's
+rotation), which is what moves the velocity aberration. Both are evaluated once
+per sample on the host, by central differences of 1 s and 2 s combined by
+Richardson extrapolation (:func:`radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`).
+The first term alone, about the geodetic site pole
+:math:`(0, \cos\varphi, \sin\varphi)` at a fixed rate, gives the textbook
+:math:`\omega_E \cos\delta \cos H` on an East-West baseline.
+
+Until this release ``Q`` used that rigid rotation at a fixed
+:math:`7.2921150 \times 10^{-5}` rad/s. Against a 4th-order central
+difference of Astropy's directions (376 to 380 sources above 20 deg altitude on
+each of 2025-01-01T00:00, 2025-06-15T13:30 and 2026-03-01T06:00 UTC, latitude
+-30.72 deg) it was off by up to 3.4e-6 of :math:`\omega` in
+:math:`|\dot{\mathbf{s}}|`. Polar motion was the largest part (the CIP sits 1.6e-6
+to 2.2e-6 rad from the geodetic pole on those dates), diurnal aberration the
+next (:math:`|\boldsymbol{\beta}| = 1.3 \times 10^{-6}` at that site), and
+precession, nutation and the annual-aberration drift left about 3e-7. The rate
+constant itself was 1.7e-8 to 2.6e-8 below the measured Earth-rotation-angle
+rate, and the geodetic latitude was the right one: the fitted rotation axis sits
+at -30.72151 deg, against -30.55 deg geocentric. The law above meets the same
+oracle to 1.1e-8 of :math:`\omega` (Sun light deflection is not differentiated).
 
 With a tracked ``visibility.phase_center`` the correlator removes
 :math:`\mathbf{b}\cdot\mathbf{s}_0(t)` instead of the zenith term, and
-:math:`\mathbf{s}_0` turns with the sky. Both envelopes are then the same
-expressions evaluated on :math:`\mathbf{s} - \mathbf{s}_0`:
-:math:`\tau_\mathrm{res} = \mathbf{b}\cdot(\mathbf{s} - \mathbf{s}_0)/c` and
-:math:`\nu_f = \omega_E\, \mathbf{b}\cdot(\mathbf{p} \times (\mathbf{s} -
-\mathbf{s}_0))/\lambda`, with :math:`\mathbf{p}` the celestial pole in ENU. A
-source at the tracked centre has both factors exactly ``1``. Against a central
-finite difference of Astropy directions the time envelope agrees to about
-:math:`5 \times 10^{-6}`, the same order as the zenith-drift formula; the
-residual is the rigid-rotation model both share.
+:math:`\mathbf{s}_0` moves by the same law. Both envelopes are then evaluated on
+the difference: :math:`\tau_\mathrm{res} = \mathbf{b}\cdot(\mathbf{s} -
+\mathbf{s}_0)/c` and :math:`\nu_f = \mathbf{b}\cdot(\dot{\mathbf{s}} -
+\dot{\mathbf{s}}_0)/\lambda`. A source at the tracked centre has both factors
+exactly ``1``.
+
+The time envelope is still the first-order (constant-rate) model
+:math:`\operatorname{sinc}(\pi \Delta t\, \nu_f)`. Against the fringe averaged
+over the integration at Astropy's positions (2001 instants, Simpson's rule) it
+now agrees within that model's truncation floor: 1.4e-11 and 6.5e-11 (zenith
+drift and a tracked centre, baselines of 9 km, 1 s, 150 MHz; floor 2.3e-10),
+and 4.0e-9 and 4.9e-9 (0.9 km, 10 s; floor 2.3e-8). The rigid rotation missed
+the same averages by 4.0e-7 to 5.3e-7.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -1685,9 +1714,11 @@ What to expect
 * The bandwidth factor is exactly ``1`` at the phase centre and on any
   zero-length baseline, because ``sinc(0)`` is exactly ``1``. Autocorrelations
   are therefore bit-identical with ``Q`` enabled.
-* Under zenith drift the **time** factor is ``1`` at the phase centre only for
-  a baseline with no East-West component: a source at the zenith still drifts
-  through it during an integration and decorrelates by
+* Under zenith drift the **time** factor is near ``1`` at the phase centre
+  only for a baseline with no East-West component (4.6e-12 below it for 900
+  wavelengths and 10 s; not exactly ``1``, since the CIP is not the geodetic
+  pole): a source at the zenith still drifts through it during an integration
+  and decorrelates by about
   :math:`\operatorname{sinc}(\pi \Delta t\, \omega_E u \cos\varphi)`. That
   is what a drift-scan correlator does. With a tracked phase centre the time
   factor is exactly ``1`` at the centre on every baseline.

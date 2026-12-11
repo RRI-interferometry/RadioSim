@@ -45,6 +45,15 @@ in Jy under another `flux_unit` must write them in that unit.
 `include_polarization=True` now raises; ask for `Jy`, or turn polarization off
 for a Stokes-I `K.sr` cube.
 
+## Q time-smearing fringe rate
+
+`SmearingFactorJones(...)` takes the whole geodetic site (`longitude_rad`,
+`latitude_rad`, `height_m`) and evaluates the sky's apparent motion for each
+sample at construction, under the pinned IERS table, so its sample times must lie
+inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
+`radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`. Cubes with
+`jones.Q.time_smearing: true` change (see the changelog).
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see
