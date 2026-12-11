@@ -1832,9 +1832,10 @@ give no other ``region`` (one built from the same numbers counts as the same:
 a circle, range or rectangle of the same kind and numbers, a union only as the
 same object) and
 the diffuse loader declares full-sky coverage or a footprint that contains the
-region's. Otherwise, for a catalogue without a packaged survey footprint such
-as GLEAM, it is ``UNKNOWN``; that includes a ``provenance`` in
-``diffuse_kwargs`` that declares no coverage. A ``region`` in
+region's. Otherwise it is the union of the layers' footprints (each
+catalogue's packaged survey footprint cut to the region it was loaded in), or
+``UNKNOWN`` for a catalogue without a packaged survey footprint (``3c``) and
+for a ``provenance`` in ``diffuse_kwargs`` that declares no coverage. A ``region`` in
 ``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the recipe's
 ``region`` for that layer, and that layer's coverage is cut to the region it
 was loaded in, not to the recipe's. Given only in

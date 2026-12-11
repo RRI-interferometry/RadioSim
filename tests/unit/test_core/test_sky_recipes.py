@@ -1725,6 +1725,34 @@ class TestRegionCoverage:
         )
         return np.flatnonzero(axis @ centres >= math.cos(math.radians(radius)))
 
+    @classmethod
+    def _assert_union_of_layers(
+        cls,
+        sky: SkyModel,
+        catalog_cone: tuple[float, float, float] | None,
+        diffuse_pixels: np.ndarray,
+    ) -> None:
+        """The merge of the layers' footprints: GLEAM EGC's packaged survey
+        footprint (cut to ``catalog_cone``, or whole) and the diffuse layer's
+        pixels; not the recipe region alone."""
+        from radiosim.core.sky.registry import load_catalog_footprint_asset
+
+        gleam = load_catalog_footprint_asset("gleam_egc.npz")
+        catalog = gleam.hpx_inds
+        if catalog_cone is not None:
+            catalog = np.intersect1d(
+                catalog, cls._cone_pixels(gleam.nside, *catalog_cone)
+            )
+        expected = np.union1d(catalog, diffuse_pixels)
+        provenance = sky.provenance
+        assert provenance.sky_coverage is SkyCoverage.PARTIAL_SKY
+        footprint = provenance.coverage_footprint
+        assert footprint is not None and footprint.nside == gleam.nside
+        np.testing.assert_array_equal(footprint.hpx_inds, expected)
+        assert provenance.coverage_fraction == expected.size / hp.nside2npix(
+            gleam.nside
+        )
+
     def test_a_region_is_the_combined_coverage(
         self, precision: PrecisionConfig, fake_pygdsm: None, gleam_replay: _Replay
     ) -> None:
@@ -1743,12 +1771,28 @@ class TestRegionCoverage:
         assert provenance.monopole_k is None
 
     @pytest.mark.parametrize(
-        "options",
+        ("options", "catalog_cone", "diffuse_cone"),
         [
-            {"bright_catalog_kwargs": {"region": _CONE}},
-            {"bright_catalog_kwargs": {"region": None, "allow_full_catalog": True}},
-            {"diffuse_kwargs": {"region": SkyRegion.sky_circle(62.0, -30.0, 12.0)}},
-            {"diffuse_kwargs": {"region": SkyRegion.sky_circle(60.0, -30.0, 15.0)}},
+            (
+                {"bright_catalog_kwargs": {"region": _CONE}},
+                (180.0, -30.0, 10.0),
+                (60.0, -30.0, 12.0),
+            ),
+            (
+                {"bright_catalog_kwargs": {"region": None, "allow_full_catalog": True}},
+                None,
+                (60.0, -30.0, 12.0),
+            ),
+            (
+                {"diffuse_kwargs": {"region": SkyRegion.sky_circle(62.0, -30.0, 12.0)}},
+                (60.0, -30.0, 12.0),
+                (62.0, -30.0, 12.0),
+            ),
+            (
+                {"diffuse_kwargs": {"region": SkyRegion.sky_circle(60.0, -30.0, 15.0)}},
+                (60.0, -30.0, 12.0),
+                (60.0, -30.0, 15.0),
+            ),
         ],
         ids=[
             "other-catalog-region",
@@ -1763,10 +1807,17 @@ class TestRegionCoverage:
         fake_pygdsm: None,
         gleam_replay: _Replay,
         options: dict[str, Any],
+        catalog_cone: tuple[float, float, float] | None,
+        diffuse_cone: tuple[float, float, float],
     ) -> None:
+        """No layer's region is claimed for the whole sky: the coverage is the
+        union of the layers' footprints (``UNKNOWN`` while GLEAM had no
+        packaged survey footprint)."""
         region = SkyRegion.sky_circle(60.0, -30.0, 12.0)
         sky = _recipe(region=region, precision=precision, **options)
-        assert sky.provenance.sky_coverage is SkyCoverage.UNKNOWN
+        self._assert_union_of_layers(
+            sky, catalog_cone, self._cone_pixels(256, *diffuse_cone)
+        )
 
     @pytest.mark.parametrize(
         "options",
@@ -1838,11 +1889,14 @@ class TestRegionCoverage:
         gleam_replay: _Replay,
         region: SkyRegion,
     ) -> None:
-        """Regions are compared by the numbers they are built from, exactly."""
+        """Regions are compared by the numbers they are built from, exactly:
+        the coverage is the union of the layers' footprints, not the region."""
         sky = _recipe(
             region=_CONE, diffuse_kwargs={"region": region}, precision=precision
         )
-        assert sky.provenance.sky_coverage is SkyCoverage.UNKNOWN
+        self._assert_union_of_layers(
+            sky, (180.0, -30.0, 10.0), region.footprint(nside=256).hpx_inds
+        )
 
     def test_a_declared_diffuse_provenance_without_coverage_stays_unknown(
         self, precision: PrecisionConfig, fake_pygdsm: None, gleam_replay: _Replay
@@ -1867,8 +1921,9 @@ class TestRegionCoverage:
     def test_a_declared_diffuse_footprint_smaller_than_the_region_is_kept(
         self, precision: PrecisionConfig, fake_pygdsm: None, gleam_replay: _Replay
     ) -> None:
-        """A diffuse layer that does not fill the region leaves the union with
-        GLEAM unknown."""
+        """A diffuse layer that does not fill the region is not taken to: the
+        coverage is the union of its declared footprint with GLEAM's in the
+        region."""
         inner = SkyRegion.sky_circle(180.0, -30.0, 5.0).footprint()
         smooth = _smooth_template_provenance().replace(
             sky_coverage=SkyCoverage.PARTIAL_SKY,
@@ -1878,7 +1933,7 @@ class TestRegionCoverage:
         sky = _recipe(
             region=_CONE, diffuse_kwargs={"provenance": smooth}, precision=precision
         )
-        assert sky.provenance.sky_coverage is SkyCoverage.UNKNOWN
+        self._assert_union_of_layers(sky, (180.0, -30.0, 10.0), inner.hpx_inds)
 
 
 def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
