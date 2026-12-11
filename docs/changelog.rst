@@ -1812,6 +1812,30 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking: the benchmark harness judges parity relative to the cube and
+  records whether the compiled kernel ran.** ``compare_to_reference`` used
+  ``atol = 1e-12 * max(1, max|V|)``, so below ``max|V| = 1`` the absolute term
+  was a fixed 1e-12: measured on a synthetic cube with a 1e-6-of-peak error, it
+  accepted the error at ``max|V| = 1e-12`` and ``1e-6`` and rejected it from
+  ``1e-3`` up. It now uses ``atol = 1e-12 * max|V|``, floored at the smallest
+  normal float64 (2.2e-308) so that only an all-zero reference meets the floor.
+  Bright cubes (``max|V| >= 1``) get the same atol as before, so no existing
+  record changes there. ``tests/unit/test_backends/test_backend_parity.py``
+  uses the same scale. ``BenchmarkRecord.compilation_used`` and
+  ``RetracingRecord.compilation_used`` were ``backend.supports_compilation``, a
+  capability. They now record use: ``JAXBackend.compiled_calls`` counts calls of
+  a ``compile``-d function, ``TimingMeasurement.compiled_calls`` holds the count
+  over the timed and traced calls, and ``describe_backend`` takes
+  ``timing=`` (keyword only, required). A JAX run that never reaches the
+  compiled kernel now reports ``False``; before, it reported ``True``.
+- ``pixi run bench`` adds one realistic-array workload,
+  ``mwa128_catalogue_point_sky``: 128 MWA tiles (8128 cross baselines), a
+  100-source catalogue-like sky, 12 channels and 4 times. It runs on NumPy and
+  JAX. Dask is left out as a stated limit: on that array with 16 channels and 6
+  times, one Dask ``whole_array`` solve took 7351 s and 14.4 GB peak RSS, and
+  NumPy took 29.9 s (2026-12-11, M1 Max). The figures are in
+  ``docs/user_guide/backends.rst``, "Realistic-array workload".
+
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for
   any other result format. They are given as ``workflow.uvfits_antenna_numbers``
@@ -2132,6 +2156,18 @@ Changed
 
 Fixed
 ^^^^^
+
+- The benchmark harness computed a Dask graph twice per timed call, once in
+  ``synchronize`` and again in ``to_numpy``, because it dropped the
+  synchronized result. Measured on the 2-antenna point workload, 7 harness calls
+  computed 8 graphs. It now keeps the synchronized array.
+- The run banner printed ``dask-cpu`` for ``dask-cpu[whole_array]``: Rich
+  read the bracket as markup. ``print_table`` now prints keys and values
+  as plain text.
+- ``examples/scripts/simple_simulation.py`` offered ``--backend dask`` with
+  no way to choose the chunks, so that choice always failed setup. It adds
+  ``--dask-chunks`` (``whole_array`` or a byte count) and passes it to the
+  built-in and YAML paths.
 
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to

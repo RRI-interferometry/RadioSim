@@ -380,6 +380,44 @@ the backend design, the parity tests and those runs establish is:
 distributed performance number, because none has been measured. A GPU claim
 requires a real accelerator run.
 
+Realistic-array workload
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every other benchmark workload has two antennas and three baselines, so its
+records measure dispatch overhead rather than an array. ``pixi run bench``
+therefore also times ``mwa128_catalogue_point_sky``: the 128 MWA tiles of the
+bundled ``antenna_layout_examples/1101503312_metafits.fits`` (8128 cross
+baselines), a 100-source point sky drawn within 15 degrees of zenith from
+``dN/dS ~ S^-1.6`` between 0.1 and 10 Jy with spectral indices normal around
+-0.75 (spread 0.15) (fixed seed), 12 channels of 40 kHz around 150 MHz and 4
+integrations of 8 s. Its cost is ``S x B x F x T = 3.9e7``
+source-baseline-channel-time terms per call. It stays marked ``performance`` and
+``slow`` and asserts only record completeness and parity, never a time.
+
+One run (2026-12-11T21:42Z, Apple M1 Max, 10 cores, 64 GB, load average
+about 5; the record ``output/benchmarks/20261211T214254Z-darwin-arm64.json``,
+5 steady iterations each):
+
+- NumPy: 4.78 s per call (median; range 4.74 to 4.85 s), about 120 ns per term;
+  ``tracemalloc`` peak 197 MB. ``max|V| = 16.4``.
+- JAX-CPU: 44.9 s for the first call, compilation included, then 16.1 s per call
+  (median; range 16.0 to 16.3 s), 3.4 times the NumPy time.
+  ``max|dV| = 5.3e-12`` against NumPy, inside the
+  ``atol = 1.64e-11`` the relative rule gives at this ``max|V|``. Its
+  ``tracemalloc`` peak (2.5 MB) does not count XLA's own buffers.
+- The whole bench run (every workload, every backend, the m-mode record checks)
+  took 222 s, with a peak RSS of 2.3 GB.
+
+**Dask is not timed on this workload, and that is a stated limit.** One solve of
+the same array with 100 sources drawn the same way (another seed), 16 channels
+and 6 times (one ``calculate_visibility`` call per backend, timed to the
+synchronized host copy; ``whole_array`` chunks; the same M1 Max with other jobs
+running, load average falling from about 230 to 5) took 7351 s and 14.4 GB of
+peak RSS. NumPy took 29.9 s and 0.84 GB, JAX-CPU 60.8 s (compilation included)
+and 1.4 GB. All three gave ``max|V| = 20.04``. A Dask record needs seven such
+calls. The Dask rows of the smaller workloads stay in every run and are
+byte-identical to NumPy.
+
 Reproducing the records
 -----------------------
 
