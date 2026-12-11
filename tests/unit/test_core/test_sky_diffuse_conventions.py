@@ -47,7 +47,7 @@ def test_cmb_presets_are_the_cmb_classes_of_the_installed_pysm3():
     assert pysm3_cmb_presets(["co1", "co2", "co3", "cib1", "s1", "d1"]) == []
 
 
-def _install_fake_pysm3(monkeypatch) -> None:
+def _install_fake_pysm3(monkeypatch, emitted: float = 5.0) -> None:
     units = types.ModuleType("pysm3.units")
     units.Hz = 1.0
     units.K_RJ = object()
@@ -57,6 +57,10 @@ def _install_fake_pysm3(monkeypatch) -> None:
         def __init__(self, data):
             self._data = data
             self.shape = data.shape
+
+        @property
+        def value(self):
+            return self._data
 
         def to(self, *_args, **_kwargs):
             return self
@@ -69,7 +73,7 @@ def _install_fake_pysm3(monkeypatch) -> None:
             self.nside = nside
 
         def get_emission(self, _freq):
-            return Emission(np.full((1, hp.nside2npix(self.nside)), 5.0))
+            return Emission(np.full((1, hp.nside2npix(self.nside)), emitted))
 
     sky_module = types.ModuleType("pysm3.sky")
     sky_module.PRESET_MODELS = {
@@ -171,27 +175,23 @@ def test_below_nside_32_the_rotation_never_looks_for_weights(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# PySM3 release precision (cmp-code-10)
+# PySM3 evaluation precision, measured per load (cmp-code-10)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("version", "precision"),
-    [
-        ("3.4.0", "float32"),
-        ("3.4.1b1", "float32"),
-        ("3.4.1", "float64"),
-        ("3.4.6", "float64"),
-        ("3.5.0", "float64"),
-    ],
-)
-def test_pysm3_provenance_names_release_and_evaluation_precision(
-    monkeypatch, version, precision
-):
-    _install_fake_pysm3(monkeypatch)
-    monkeypatch.setattr(sys.modules["pysm3"], "__version__", version)
+def test_pysm3_provenance_counts_the_float32_exact_values_it_emitted(monkeypatch):
+    """The note reports a measurement on the load's own values, not a claim
+    about the release: 5.0 is a float32 number, 0.1 is not."""
+    npix = hp.nside2npix(8)  # the fake presets' working NSIDE (max_nside)
+    _install_fake_pysm3(monkeypatch, emitted=5.0)
+    monkeypatch.setattr(sys.modules["pysm3"], "__version__", "3.4.0")
     notes = _pysm3_provenance(["s1"]).notes
-    assert f"pysm3 {version} (models evaluated in {precision})" in notes
+    assert f"pysm3 3.4.0: all {npix} emitted values are exact float32" in notes
+    _install_fake_pysm3(monkeypatch, emitted=0.1)
+    monkeypatch.setattr(sys.modules["pysm3"], "__version__", "3.4.6")
+    notes = _pysm3_provenance(["c1"]).notes
+    assert f"pysm3 3.4.6: 0 of {npix} emitted values are exact float32" in notes
+    assert "float32-limited" not in notes
 
 
 # ---------------------------------------------------------------------------

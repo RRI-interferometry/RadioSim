@@ -896,33 +896,29 @@ def pysm3_native_nside(components: Sequence[str]) -> int:
     return max(native)
 
 
-#: The first PySM3 release whose model kernels compute in float64 (PySM PR
-#: 196, "make sure model evaluation is done in double precision").
-PYSM3_FLOAT64_RELEASE = "3.4.1"
+def pysm3_evaluation_note(version: str, n_float32_exact: int, n_values: int) -> str:
+    """Provenance note: the PySM3 release, and how many of the emitted values
+    (native units, every Stokes row and frequency of this load) are exact
+    float32 numbers.
 
-
-def pysm3_evaluation_note(pysm3: Any) -> str:
-    """Provenance note naming the PySM3 release and its evaluation precision.
-
-    PySM3 before 3.4.1 evaluates its models in the precision of the float32
-    templates: on 3.4.0 every ``s1`` value (NSIDE 64 and 512, 150 MHz and
-    30 GHz) is exactly a float32 number, although the returned array is
-    float64. That limits a load to about 6e-8 relative, whatever the
-    precision preset.
+    Measured, not inferred from the release: on PySM3 3.4.0 every ``s1`` and
+    ``d1`` value is an exact float32 number (NSIDE 64 and 512, 150 MHz and
+    30 GHz), although the returned array is float64, while no ``c1`` value
+    is. A load whose values are all float32 numbers carries no more than
+    float32 precision (about 6e-8 relative), whatever the precision preset.
+    PySM3's changelog lists "Make sure models are evaluated in double
+    precision" (galsci/pysm pull request 196) under 3.4.1; that release is
+    not installed here and was not measured.
     """
-    import re
-
-    version = str(getattr(pysm3, "__version__", "unknown"))
-    release = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
-    if release is None:
-        return f"pysm3 {version} (evaluation precision not known)"
-    first = tuple(int(part) for part in PYSM3_FLOAT64_RELEASE.split("."))
-    # A pre-release of the first float64 release (3.4.1b1) is not counted.
-    final = version == release.group(0)
-    numbers = tuple(int(part) for part in release.groups())
-    double = numbers > first or (numbers == first and final)
-    precision = "float64" if double else "float32"
-    return f"pysm3 {version} (models evaluated in {precision})"
+    if n_values > 0 and n_float32_exact == n_values:
+        return (
+            f"pysm3 {version}: all {n_values} emitted values are exact float32 "
+            "numbers (float32-limited, about 6e-8 relative)"
+        )
+    return (
+        f"pysm3 {version}: {n_float32_exact} of {n_values} emitted values are "
+        "exact float32 numbers"
+    )
 
 
 #: PySM3 classes whose presets (``c1``-``c4`` in PySM3 3.4) are CMB maps:
@@ -1090,11 +1086,18 @@ def load_pysm3(
         ) from e
     npix = hp.nside2npix(nside)
     first_full_sky_mean: float | None = None
+    # (exact float32 values, all values) over the native emission of the load.
+    float32_census = [0, 0]
 
     def _iter_stokes_rows():
         nonlocal first_full_sky_mean
         for fi, freq in enumerate(frequencies):
             emission = pysm_sky.get_emission(freq * pysm3_u.Hz)
+            native = np.asarray(emission.value, dtype=np.float64)
+            float32_census[0] += int(
+                np.count_nonzero(native == native.astype(np.float32))
+            )
+            float32_census[1] += int(native.size)
             emission_krj = emission.to(
                 pysm3_u.K_RJ,
                 equivalencies=pysm3_u.cmb_equivalencies(freq * pysm3_u.Hz),
@@ -1169,6 +1172,9 @@ def load_pysm3(
     coverage = coverage_provenance(is_full_sky=True, region=region)
     monopole_k = first_full_sky_mean if region is None else None
 
+    evaluation_note = pysm3_evaluation_note(
+        str(getattr(pysm3, "__version__", "unknown")), *float32_census
+    )
     generated_provenance = SkyProvenance(
         angular_resolution_rad=angular_resolution_rad,
         sky_coverage=coverage.sky_coverage,
@@ -1179,7 +1185,7 @@ def load_pysm3(
         source_subtraction=SourceSubtractionStatus.NONE,
         notes=(
             f"pysm3:{'+'.join(components_list)}; {_frame_note(frame, working)}"
-            f"{cmb_note}; {pysm3_evaluation_note(pysm3)}"
+            f"{cmb_note}; {evaluation_note}"
         ),
     )
     model_provenance = generated_provenance if provenance is None else provenance
