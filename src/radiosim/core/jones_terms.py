@@ -736,6 +736,7 @@ def _resolve_gain_term(
                 seed=block.seed,
                 term="G",
                 stream=1,
+                sampling=block.sampling,
             ),
             amplitude_sigma=float(block.amplitude_sigma),
             phase_sigma_rad=float(block.phase_sigma_rad),

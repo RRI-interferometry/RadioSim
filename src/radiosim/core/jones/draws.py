@@ -31,37 +31,74 @@ stream, index and output it uses.
 
 Stochastic time processes
 -------------------------
-A process ``u(t)`` here is a stationary, zero-mean, unit-variance Gaussian
-process defined on **absolute** time, so a run whose time grid is a subset of
-another's gets the same values at the shared samples.  It is white noise on a
-fixed lattice, smoothed by a kernel and normalised at each time::
+A process ``u(t)`` here is a zero-mean, unit-variance Gaussian process defined
+on **absolute** time: its value at a time is a function of that time, the key
+and the counters alone, so a run whose time grid is a subset of another's gets
+bit-identical values at the shared samples.  It starts from white noise on a
+fixed lattice, smoothed by a kernel and normalised at each lattice coordinate::
 
-    u(t) = sum_n w(q - n) xi_n / sqrt( sum_n w(q - n)^2 ),   q = t / h
+    v(q) = sum_n w(q - n) xi_n / sqrt( sum_n w(q - n)^2 ),   q = t / h
 
 ``t`` is the time in seconds since MJD 0 (``86400 * MJD`` in float64, so the
 absolute time enters at the ~1 microsecond resolution of a float64 MJD),
 ``h = tau / 16`` is the lattice step for a correlation time ``tau``, ``n`` runs
 over the integer lattice indices inside the kernel's support, and ``xi_n`` is
 the counter draw with ``index = n``.  The normalisation makes the marginal
-variance exactly 1 at every time.  Two kernels:
+variance exactly 1 at every coordinate.  Two kernels:
 
-``ornstein_uhlenbeck``
-    ``w(x) = exp(-x / 16)`` for ``0 <= x < 640`` (one-sided, 40 ``tau``), zero
-    otherwise.  For any two times whose separation is a multiple of the lattice
-    step ``h``, the correlation is ``exp(-|dt| / tau)`` (measured: within
-    3.3e-16 at 41 phases and six such lags up to 3 ``tau``).  For a separation that is
-    not a multiple of ``h`` it is a shot-noise approximation of OU: measured
-    deviation from ``exp(-|dt| / tau)`` up to 0.055 (21 phases, 641 lags in
-    ``[0, 4 tau]``), at a lag of about
-    ``0.9 h``.  Choose ``tau`` so the integration cadence is a multiple of
-    ``tau / 16`` when the exact OU correlation matters.  The truncation leaves
-    a relative variance tail of ``exp(-80)``.
 ``squared_exponential``
-    ``w(x) = exp(-(x / 16)^2)`` for ``|x| <= 96`` (six ``tau`` either side).  The
-    convolution of two such kernels gives
-    ``corr(u(t), u(t + dt)) = exp(-dt^2 / (2 tau^2))``; the lattice and the
-    truncation leave a measured deviation of at most 3.3e-16 (41 phases, lags
-    ``tau / 16`` to ``3 tau``).
+    ``u(t) = v(t / h)`` with ``w(x) = exp(-(x / 16)^2)`` for ``|x| <= 96`` (six
+    ``tau`` either side).  This process is stationary: the convolution of two
+    such kernels gives ``corr(u(t), u(t + dt)) = exp(-dt^2 / (2 tau^2))`` at any
+    time and lag; the lattice and the truncation leave a measured deviation of
+    at most 3.3e-16 (41 phases, lags ``tau / 16`` to ``3 tau``).  It takes no
+    ``sampling`` choice.
+``ornstein_uhlenbeck``
+    The kernel is one-sided, ``w(x) = exp(-x / 16)`` for ``0 <= x <= 640`` (40
+    ``tau``).  At the lattice nodes ``q = k`` the values ``v(k)`` have the OU
+    correlation ``exp(-|k - j| / 16)`` (measured: within 3.3e-16; the truncation
+    leaves a relative tail of ``exp(-80)``).  Between nodes every weight of a
+    one-sided exponential kernel shrinks by the same factor, which the
+    normalisation cancels, so ``v`` does not move inside a cell.  How ``u`` is
+    sampled between nodes is a required choice, ``sampling``:
+
+    ``slot_hold``
+        ``u(t) = v(t / h)``: a piecewise-constant process, constant on each cell
+        ``[k h, (k + 1) h)`` of absolute time counted from MJD 0, up to the
+        float64 rounding of the per-time weights (measured: 4.5e-16 relative;
+        inside the open cell the sum has 640 terms, at the node one more, of
+        weight ``exp(-40)``).  It is **not stationary**: the correlation at a fixed lag
+        depends on where the two samples fall in their cells (it is
+        cyclostationary with period ``h``).  It equals ``exp(-|dt| / tau)``
+        when both samples sit on nodes or the lag is a whole number of cells
+        with the same phase; otherwise two samples in one cell are perfectly
+        correlated, and the worst-case error is ``1 - exp(-1/16) = 0.0606``
+        (a lag just under ``h`` inside one cell).  At ``tau = 15 min`` a cell is
+        56.25 s, so a 10 s cadence sees the same value on five or six
+        consecutive integrations and then a jump.
+    ``exact``
+        A stationary OU process sampled exactly at every time.  The node values
+        are ``v(k)``, as above; between them ``u`` is the OU bridge, refined
+        dyadically.  OU is Markov, so given the values ``x`` and ``y`` at the two
+        ends of an interval of half-width ``d`` (seconds), the value at its
+        midpoint is Gaussian with mean ``r (x + y) / (1 + r^2)`` and variance
+        ``(1 - r^2) / (1 + r^2)``, ``r = exp(-d / tau)``.  For a sample at
+        ``q = k + f``, the fraction ``f`` of a float64 is a finite binary
+        fraction, ``f = 0.b1 b2 ... bL``, so the refinement walks ``L`` levels
+        from ``[k, k + 1]`` and ends exactly on ``q``: level ``l`` draws the
+        midpoint ``m`` of the current interval, then keeps the half that holds
+        ``q`` (``b_l = 1``: the right half).  The midpoint draw is ``z0`` or
+        ``z1`` of the counter with ``index = l * 2**56 + m * 2**l`` (the
+        integer numerator of ``m`` at level ``l``, below ``2**53`` because ``q``
+        is a float64), on the process's own stream; node draws have ``l = 0``.
+        Every value is a function of its own ``q`` alone, so the time-subset
+        identity holds, and the joint distribution of any set of samples is the
+        OU one: ``corr = exp(-|dt| / tau)`` at every time and lag (measured from
+        the exact linear forms of the construction, near MJD 60000: within
+        1.0e-15 at 21 phases and 1025 lags in ``[0, 4 tau]``, variance within
+        4.4e-16 of 1).  Values at nodes equal ``slot_hold``'s.  Cost: two node
+        sums and one draw per fraction bit (about 20 to 40 levels near MJD
+        60000) per sample.
 
 Neither process is stationary in the frozen-sky sense m-mode needs: its values
 change from one integration to the next by construction.
@@ -83,6 +120,7 @@ __all__ = [
     "JONES_DRAW_GENERATOR",
     "LATTICE_STEPS_PER_CORRELATION_TIME",
     "ProcessKind",
+    "ProcessSampling",
     "UnitProcess",
     "draw_key",
     "standard_normal_pair",
@@ -97,9 +135,14 @@ _OU_SUPPORT_STEPS: Final = 40 * LATTICE_STEPS_PER_CORRELATION_TIME
 _SE_SUPPORT_STEPS: Final = 6 * LATTICE_STEPS_PER_CORRELATION_TIME
 _SECONDS_PER_DAY: Final = 86400.0
 _TWO_POW_32: Final = 1 << 32
+#: Bridge draws put their dyadic level above this bit of the index.
+_BRIDGE_LEVEL_SHIFT: Final = 56
+#: Levels fit the 7 bits above the shift, so an index stays below ``2**63``.
+_MAX_BRIDGE_LEVEL: Final = 127
 _ULP53: Final = 1.0 / 9007199254740992.0
 
 ProcessKind = Literal["ornstein_uhlenbeck", "squared_exponential"]
+ProcessSampling = Literal["slot_hold", "exact"]
 
 
 def draw_key(seed: int, term: str) -> tuple[int, int]:
@@ -177,11 +220,12 @@ def standard_normal_pair(
 
 @dataclass(frozen=True, slots=True)
 class UnitProcess:
-    """A stationary unit-variance Gaussian process on absolute time.
+    """A unit-variance Gaussian process on absolute time.
 
-    See the module docstring for the exact definition.  Two independent
-    processes come out of one evaluation: ``z0`` drives the first and ``z1``
-    the second, from the same counters.
+    See the module docstring for the exact definition, and for which kind and
+    sampling is stationary.  Two independent processes come out of one
+    evaluation: ``z0`` drives the first and ``z1`` the second, from the same
+    counters.
 
     Parameters
     ----------
@@ -191,6 +235,9 @@ class UnitProcess:
         ``tau``, in seconds; positive.
     seed, term, stream
         The draw key and stream of the white-noise lattice.
+    sampling
+        ``"slot_hold"`` or ``"exact"``; required for ``ornstein_uhlenbeck`` and
+        ``None`` for ``squared_exponential``.
     """
 
     kind: ProcessKind
@@ -198,10 +245,22 @@ class UnitProcess:
     seed: int
     term: str
     stream: int
+    sampling: ProcessSampling | None
 
     def __post_init__(self) -> None:
         if self.kind not in ("ornstein_uhlenbeck", "squared_exponential"):
             raise ValueError(f"unknown process kind {self.kind!r}")
+        if self.kind == "ornstein_uhlenbeck":
+            if self.sampling not in ("slot_hold", "exact"):
+                raise ValueError(
+                    "an ornstein_uhlenbeck process needs sampling 'slot_hold' "
+                    "or 'exact'"
+                )
+        elif self.sampling is not None:
+            raise ValueError(
+                "a squared_exponential process is exact at every time and takes "
+                "no sampling choice"
+            )
         if not (
             math.isfinite(self.correlation_time_s) and self.correlation_time_s > 0.0
         ):
@@ -240,6 +299,75 @@ class UnitProcess:
         if not bool(np.isfinite(times).all()):
             raise ValueError("times_mjd must be finite")
         coordinates = times * _SECONDS_PER_DAY / self.lattice_step_s
+        if self.sampling != "exact":
+            return self._lattice_values(coordinates, antenna_numbers)
+        return self._bridged_values(coordinates, antenna_numbers)
+
+    def _bridged_values(
+        self,
+        coordinates: np.ndarray,
+        antenna_numbers: tuple[int, ...],
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return the exact OU values at lattice coordinates (module docstring)."""
+        antennas = np.asarray(antenna_numbers, dtype=np.int64)
+        out0 = np.empty((antennas.size, 2, coordinates.size), dtype=np.float64)
+        out1 = np.empty_like(out0)
+        for column, q in enumerate(coordinates):
+            q = float(q)
+            k = math.floor(q)
+            left0, left1 = self._lattice_values(np.array([float(k)]), antenna_numbers)
+            fraction = q - k  # exact: q and k are float64 with the same exponent
+            if fraction == 0.0:
+                out0[:, :, column] = left0[:, :, 0]
+                out1[:, :, column] = left1[:, :, 0]
+                continue
+            right0, right1 = self._lattice_values(
+                np.array([float(k + 1)]), antenna_numbers
+            )
+            x0, x1 = left0[:, :, 0], left1[:, :, 0]
+            y0, y1 = right0[:, :, 0], right1[:, :, 0]
+            numerator = k  # left end of the interval, as a numerator at ``level``
+            level = 0
+            while fraction != 0.0:
+                level += 1
+                midpoint = 2 * numerator + 1
+                if level > _MAX_BRIDGE_LEVEL or midpoint >= 1 << _BRIDGE_LEVEL_SHIFT:
+                    raise ValueError(
+                        f"lattice coordinate {q!r} has too many fraction bits for "
+                        "the bridge counter"
+                    )
+                half_width = 2.0**-level / LATTICE_STEPS_PER_CORRELATION_TIME
+                r = math.exp(-half_width)
+                mean_scale = r / (1.0 + r * r)
+                spread = math.sqrt(-math.expm1(-2.0 * half_width) / (1.0 + r * r))
+                z0, z1 = standard_normal_pair(
+                    self.seed,
+                    self.term,
+                    stream=self.stream,
+                    antenna=antennas[:, None],
+                    feed=np.arange(2, dtype=np.int64)[None, :],
+                    index=(level << _BRIDGE_LEVEL_SHIFT) | midpoint,
+                )
+                m0 = mean_scale * (x0 + y0) + spread * z0
+                m1 = mean_scale * (x1 + y1) + spread * z1
+                fraction *= 2.0
+                if fraction >= 1.0:
+                    fraction -= 1.0
+                    numerator = midpoint
+                    x0, x1 = m0, m1
+                else:
+                    numerator = 2 * numerator
+                    y0, y1 = m0, m1
+            out0[:, :, column] = x0
+            out1[:, :, column] = x1
+        return out0, out1
+
+    def _lattice_values(
+        self,
+        coordinates: np.ndarray,
+        antenna_numbers: tuple[int, ...],
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return ``v(q)`` (module docstring) at each lattice coordinate."""
         windows = [self._window(float(q)) for q in coordinates]
         first = min(window[0] for window in windows)
         last = max(window[1] for window in windows)
@@ -255,7 +383,7 @@ class UnitProcess:
             feed=np.arange(2, dtype=np.int64)[None, :, None],
             index=lattice[None, None, :],
         )
-        out0 = np.empty((antennas.size, 2, times.size), dtype=np.float64)
+        out0 = np.empty((antennas.size, 2, coordinates.size), dtype=np.float64)
         out1 = np.empty_like(out0)
         for column, (q, (low, high)) in enumerate(
             zip(coordinates, windows, strict=True)

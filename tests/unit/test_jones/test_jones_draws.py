@@ -152,26 +152,36 @@ _TAU_S = 16.0
 _REALISATIONS = 10_000
 
 
-def _process(kind: str) -> UnitProcess:
+#: Every process reading: OU under both samplings, and SE (no sampling).
+_VARIANTS = ["ou_slot_hold", "ou_exact", "squared_exponential"]
+
+
+def _process(variant: str) -> UnitProcess:
+    kind, sampling = {
+        "ou_slot_hold": ("ornstein_uhlenbeck", "slot_hold"),
+        "ou_exact": ("ornstein_uhlenbeck", "exact"),
+        "squared_exponential": ("squared_exponential", None),
+    }[variant]
     return UnitProcess(
         kind=kind,  # type: ignore[arg-type]
         correlation_time_s=_TAU_S,
         seed=11,
         term="G",
         stream=1,
+        sampling=sampling,  # type: ignore[arg-type]
     )
 
 
-def _samples(kind: str, lags_s: list[float]) -> tuple[np.ndarray, np.ndarray]:
+def _samples(variant: str, lags_s: list[float]) -> tuple[np.ndarray, np.ndarray]:
     times = _T0_MJD + np.asarray(lags_s) / 86400.0
-    first, second = _process(kind).evaluate(times, tuple(range(_REALISATIONS)))
+    first, second = _process(variant).evaluate(times, tuple(range(_REALISATIONS)))
     # Rows and feeds are independent realisations: 2 x 10000 = 20000.
     return first.reshape(-1, len(lags_s)), second.reshape(-1, len(lags_s))
 
 
-@pytest.mark.parametrize("kind", ["ornstein_uhlenbeck", "squared_exponential"])
-def test_a_process_has_zero_mean_and_unit_variance(kind: str) -> None:
-    first, second = _samples(kind, [0.0, 37.25])
+@pytest.mark.parametrize("variant", _VARIANTS)
+def test_a_process_has_zero_mean_and_unit_variance(variant: str) -> None:
+    first, second = _samples(variant, [0.0, 37.25])
     count = first.shape[0]
     for sample in (first, second):
         for column in range(sample.shape[1]):
@@ -180,53 +190,64 @@ def test_a_process_has_zero_mean_and_unit_variance(kind: str) -> None:
             assert abs(float(np.var(values)) - 1.0) < 5.0 * math.sqrt(2.0 / count)
 
 
+def _ou(lag: float) -> float:
+    return math.exp(-abs(lag) / _TAU_S)
+
+
 @pytest.mark.parametrize(
-    ("kind", "expected"),
+    ("variant", "lags", "expected"),
     [
-        ("ornstein_uhlenbeck", lambda lag: math.exp(-abs(lag) / _TAU_S)),
+        # Node-aligned lags: slot_hold is exact there.
+        ("ou_slot_hold", [0.0, 1.0, 4.0, 16.0, 32.0], _ou),
+        # Off-node lags inside one cell and across cells.
+        ("ou_exact", [0.0, 0.5, 0.9375, 4.25, 16.0, 32.75], _ou),
         (
             "squared_exponential",
+            [0.0, 0.5, 4.25, 16.0, 32.75],
             lambda lag: math.exp(-(lag**2) / (2.0 * _TAU_S**2)),
         ),
     ],
 )
-def test_a_process_has_its_stated_correlation_function(kind: str, expected) -> None:
-    """Sample correlation at lags 1, 4, 16 and 32 s against the closed form.
+def test_a_process_has_its_stated_correlation_function(
+    variant: str, lags: list[float], expected
+) -> None:
+    """Sample correlation against the closed form.
 
-    n = 20000 realisations; tolerance ``5 / sqrt(n) = 0.035``.  For OU the
-    lags are lattice multiples, where the definition gives the closed form
-    exactly; for SE the measured lattice and truncation error is at most
-    3.3e-16, far below the tolerance.
+    n = 20000 realisations; tolerance ``5 / sqrt(n) = 0.035``.  For
+    ``slot_hold`` the lags are lattice multiples, where the definition gives the
+    closed form exactly; ``exact`` and SE are exact at every lag (see the
+    linear-form test below for the deterministic check).
     """
-    lags = [0.0, 1.0, 4.0, 16.0, 32.0]
-    first, _ = _samples(kind, lags)
+    first, _ = _samples(variant, lags)
     count = first.shape[0]
     for column, lag in enumerate(lags[1:], start=1):
         measured = float(np.corrcoef(first[:, 0], first[:, column])[0, 1])
         assert abs(measured - expected(lag)) < 5.0 / math.sqrt(count), (lag, measured)
 
 
-@pytest.mark.parametrize("kind", ["ornstein_uhlenbeck", "squared_exponential"])
-def test_a_time_subset_reproduces_the_same_values_bit_for_bit(kind: str) -> None:
-    every = _T0_MJD + np.arange(40) * (3.0 / 86400.0)
+@pytest.mark.parametrize("variant", _VARIANTS)
+def test_a_time_subset_reproduces_the_same_values_bit_for_bit(variant: str) -> None:
+    # 1.3 s steps put most samples between nodes (the lattice step is 1 s).
+    every = _T0_MJD + np.arange(40) * (1.3 / 86400.0)
     subset_index = np.array([5, 6, 17, 39])
     antennas = (0, 4, 9)
-    full_first, full_second = _process(kind).evaluate(every, antennas)
-    part_first, part_second = _process(kind).evaluate(every[subset_index], antennas)
+    full_first, full_second = _process(variant).evaluate(every, antennas)
+    part_first, part_second = _process(variant).evaluate(every[subset_index], antennas)
     np.testing.assert_array_equal(part_first, full_first[:, :, subset_index])
     np.testing.assert_array_equal(part_second, full_second[:, :, subset_index])
 
 
 def test_an_antenna_subset_reproduces_the_same_values_bit_for_bit() -> None:
     times = _T0_MJD + np.arange(5) / 86400.0
-    full, _ = _process("ornstein_uhlenbeck").evaluate(times, (0, 1, 2))
-    part, _ = _process("ornstein_uhlenbeck").evaluate(times, (2, 0))
+    times = times + 0.4 / 86400.0
+    full, _ = _process("ou_exact").evaluate(times, (0, 1, 2))
+    part, _ = _process("ou_exact").evaluate(times, (2, 0))
     np.testing.assert_array_equal(part[0], full[2])
     np.testing.assert_array_equal(part[1], full[0])
 
 
 def test_the_two_process_outputs_and_the_two_feeds_are_independent() -> None:
-    first, second = _process("ornstein_uhlenbeck").evaluate(
+    first, second = _process("ou_slot_hold").evaluate(
         np.array([_T0_MJD]), tuple(range(_REALISATIONS))
     )
     count = 2 * _REALISATIONS
@@ -248,6 +269,7 @@ def test_a_process_value_matches_its_written_definition() -> None:
         seed=4,
         term="G",
         stream=1,
+        sampling="slot_hold",
     ).evaluate(np.array([time_mjd]), (3,))
     q = time_mjd * 86400.0 / (tau / 16.0)
     lattice = range(math.ceil(q - 640), math.floor(q) + 1)
@@ -257,3 +279,155 @@ def test_a_process_value_matches_its_written_definition() -> None:
         sum(w * w for w in weights)
     )
     assert abs(float(value[0, 0, 0]) - expected) < 1e-12
+
+
+def _node_value_oracle(seed: int, antenna: int, feed: int, node: int, tau: float):
+    lattice = range(node - 640, node + 1)
+    weights = [math.exp(-(node - n) / 16.0) for n in lattice]
+    draws = [_normal_pair_oracle(seed, "G", 1, antenna, feed, n)[0] for n in lattice]
+    return sum(w * z for w, z in zip(weights, draws, strict=True)) / math.sqrt(
+        sum(w * w for w in weights)
+    )
+
+
+def test_an_exact_ou_value_matches_its_written_bridge() -> None:
+    """One ``exact`` value rebuilt from the oracle draws and the written bridge.
+
+    ``q = k + 0.625 = k + 0.101b``: three levels.  Level ``l`` draws index
+    ``l * 2**56 + numerator``; ``b = 1`` keeps the right half.
+    """
+    tau = 16.0  # h = 1 s, so q is the time in seconds
+    node = 60000 * 86400
+    q = node + 0.625
+    value, _ = UnitProcess(
+        kind="ornstein_uhlenbeck",
+        correlation_time_s=tau,
+        seed=4,
+        term="G",
+        stream=1,
+        sampling="exact",
+    ).evaluate(np.array([q / 86400.0]), (3,))
+    assert (q / 86400.0) * 86400.0 == q
+    left = _node_value_oracle(4, 3, 0, node, tau)
+    right = _node_value_oracle(4, 3, 0, node + 1, tau)
+    numerator = node
+    for level, bit in enumerate((1, 0, 1), start=1):
+        midpoint = 2 * numerator + 1
+        half_width = 2.0**-level / 16.0
+        r = math.exp(-half_width)
+        z = _normal_pair_oracle(4, "G", 1, 3, 0, (level << 56) | midpoint)[0]
+        m = r * (left + right) / (1 + r * r) + math.sqrt((1 - r * r) / (1 + r * r)) * z
+        if bit:
+            left, numerator = m, midpoint
+        else:
+            right, numerator = m, 2 * numerator
+    assert abs(float(value[0, 0, 0]) - left) < 1e-12
+
+
+def _bridge_form(q: float) -> dict[tuple, float]:
+    """``u(q)`` as an exact linear form over nodes and bridge draws."""
+    k = math.floor(q)
+    fraction = q - k
+    left: dict[tuple, float] = {("node", k): 1.0}
+    right: dict[tuple, float] = {("node", k + 1): 1.0}
+    numerator, level = k, 0
+    while fraction != 0.0:
+        level += 1
+        midpoint = 2 * numerator + 1
+        half_width = 2.0**-level / 16.0
+        r = math.exp(-half_width)
+        middle: dict[tuple, float] = {}
+        for side in (left, right):
+            for key, coefficient in side.items():
+                middle[key] = middle.get(key, 0.0) + r / (1 + r * r) * coefficient
+        middle[("bridge", level, midpoint)] = math.sqrt((1 - r * r) / (1 + r * r))
+        fraction *= 2.0
+        if fraction >= 1.0:
+            fraction -= 1.0
+            left, numerator = middle, midpoint
+        else:
+            right, numerator = middle, 2 * numerator
+    return left
+
+
+def _node_covariance(lag: int) -> float:
+    lag = abs(lag)
+    if lag > 640:
+        return 0.0
+    ratio = math.exp(-1.0 / 16.0)
+    norm = sum(ratio ** (2 * x) for x in range(641))
+    return sum(ratio**x * ratio ** (x + lag) for x in range(641 - lag)) / norm
+
+
+def _form_covariance(first: dict, second: dict) -> float:
+    total = 0.0
+    for key, coefficient in first.items():
+        if key[0] == "node":
+            for other, other_coefficient in second.items():
+                if other[0] == "node":
+                    total += (
+                        coefficient
+                        * other_coefficient
+                        * _node_covariance(other[1] - key[1])
+                    )
+        elif key in second:
+            total += coefficient * second[key]
+    return total
+
+
+def test_exact_ou_has_the_ou_correlation_at_every_phase_and_lag() -> None:
+    """Deterministic: the covariance of the construction's linear forms.
+
+    7 phases x 129 lags in ``[0, 4 tau]`` near MJD 60000, lattice units
+    (``tau = 16``).  The measured worst case on 21 x 1025 is 1.0e-15.
+    """
+    base = 60000 * 86400.0
+    worst = 0.0
+    for phase in range(7):
+        start = base + phase / 7.0
+        first = _bridge_form(start)
+        first_variance = _form_covariance(first, first)
+        assert abs(first_variance - 1.0) < 1e-14
+        for step in range(129):
+            end = start + 64.0 * step / 128.0
+            second = _bridge_form(end)
+            correlation = _form_covariance(first, second) / math.sqrt(
+                first_variance * _form_covariance(second, second)
+            )
+            worst = max(worst, abs(correlation - math.exp(-abs(end - start) / 16.0)))
+    assert worst < 1e-14
+
+
+def test_slot_hold_is_constant_on_each_cell_of_absolute_time() -> None:
+    """The documented staircase: one value per ``tau / 16`` cell from MJD 0."""
+    cell_start = _T0_MJD  # 60000 days is a whole number of 1 s cells
+    inside = cell_start + np.array([0.1, 0.5, 0.9375]) / 86400.0
+    following = cell_start + 1.0 / 86400.0
+    process = _process("ou_slot_hold")
+    values, _ = process.evaluate(inside, (0, 1))
+    # Constant up to the rounding of the per-time weights (measured 4.5e-16).
+    for column in (1, 2):
+        np.testing.assert_allclose(values[:, :, column], values[:, :, 0], rtol=1e-14)
+    after, _ = process.evaluate(np.array([following]), (0, 1))
+    assert np.all(np.abs(after[:, :, 0] - values[:, :, 0]) > 1e-6)
+
+
+def test_an_ou_process_needs_a_sampling_choice() -> None:
+    with pytest.raises(ValueError, match="needs sampling"):
+        UnitProcess(
+            kind="ornstein_uhlenbeck",
+            correlation_time_s=1.0,
+            seed=1,
+            term="G",
+            stream=1,
+            sampling=None,
+        )
+    with pytest.raises(ValueError, match="no sampling choice"):
+        UnitProcess(
+            kind="squared_exponential",
+            correlation_time_s=1.0,
+            seed=1,
+            term="G",
+            stream=1,
+            sampling="exact",
+        )

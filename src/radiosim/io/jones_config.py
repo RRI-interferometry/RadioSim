@@ -337,15 +337,26 @@ class GainFluctuationConfig(StrictFrozenModel):
 
     ``g_pf(t) -> g_pf(t) * (1 + amplitude_sigma * u_a,pf(t))
     * exp(i phase_sigma_rad * u_phi,pf(t))``, where ``u_a`` and ``u_phi`` are
-    independent stationary zero-mean unit-variance Gaussian processes of the
-    named ``kind`` on absolute time (``radiosim.core.jones.draws.UnitProcess``:
-    term ``G``, stream 1, lattice index as the draw index).
+    independent zero-mean unit-variance Gaussian processes of the named
+    ``kind`` on absolute time (``radiosim.core.jones.draws.UnitProcess``: term
+    ``G``, stream 1, lattice index as the draw index).
 
     Parameters
     ----------
     kind
-        ``ornstein_uhlenbeck``: correlation ``exp(-|dt| / tau)``.
-        ``squared_exponential``: correlation ``exp(-dt^2 / (2 tau^2))``.
+        ``ornstein_uhlenbeck``: correlation ``exp(-|dt| / tau)``, exactly under
+        ``sampling: exact``.
+        ``squared_exponential``: stationary, correlation
+        ``exp(-dt^2 / (2 tau^2))`` at every time and lag.
+    sampling
+        ``ornstein_uhlenbeck`` only, and required there.  ``slot_hold``: a
+        piecewise-constant process, constant on each ``tau / 16`` cell of
+        absolute time counted from MJD 0; not stationary, and its correlation
+        is off by up to ``1 - exp(-1/16) = 0.061`` between samples that do not
+        sit on cell boundaries.  ``exact``: a stationary OU process sampled
+        exactly at every time (lattice nodes plus a dyadic OU bridge).  Both
+        give identical values on a time-subset run.  Refused for
+        ``squared_exponential``, which has no such choice.
     seed
         Required, no default; written to provenance.
     correlation_time_hours
@@ -357,11 +368,23 @@ class GainFluctuationConfig(StrictFrozenModel):
     kind: Literal["ornstein_uhlenbeck", "squared_exponential"]
     seed: _Seed
     correlation_time_hours: _StrictPositiveFloat
+    sampling: Literal["slot_hold", "exact"] | None = None
     amplitude_sigma: _StrictNonNegativeFloat = 0.0
     phase_sigma_rad: _StrictNonNegativeFloat = 0.0
 
     @model_validator(mode="after")
     def require_a_variance(self) -> Self:
+        if self.kind == "ornstein_uhlenbeck" and self.sampling is None:
+            raise ValueError(
+                "an ornstein_uhlenbeck fluctuation needs sampling: slot_hold "
+                "(piecewise constant on tau/16 cells) or exact (stationary OU "
+                "at every sample time)"
+            )
+        if self.kind == "squared_exponential" and self.sampling is not None:
+            raise ValueError(
+                "sampling applies to ornstein_uhlenbeck only; a "
+                "squared_exponential process is exact at every time"
+            )
         if self.amplitude_sigma == 0.0 and self.phase_sigma_rad == 0.0:
             raise ValueError(
                 "a fluctuation block with amplitude_sigma and phase_sigma_rad "
@@ -403,10 +426,12 @@ class GainTableConfig(StrictFrozenModel):
         that becomes feed 0 and the one that becomes feed 1 (for example
         ``[-5, -6]`` for ``xx``, ``yy``).
     time_interpolation, frequency_interpolation
-        ``exact`` (a sample must equal a table node to a relative ``1e-12``) or
-        ``linear``.  Required exactly when the file has more than one value on
-        that axis, refused otherwise; resolution checks this against the file.
-        Nothing is ever extrapolated.
+        ``exact`` (a sample must equal a table node: frequencies to a relative
+        ``1e-12``, times to ``1e-9`` day) or ``linear``.  Required exactly when
+        the file gives explicit nodes on that axis, even a single node, and
+        refused when the axis is ``*`` (or, for ``uvcal``, one solution whose
+        ``time_range`` covers the run); resolution checks this against the
+        file.  Nothing is ever extrapolated.
     complex_interpolation
         ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``
         (interpolate the modulus, and the phase along the shorter arc).

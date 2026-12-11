@@ -118,6 +118,7 @@ def test_a_different_seed_changes_the_fingerprint(tmp_path) -> None:
             "G": {
                 "fluctuation": {
                     "kind": "ornstein_uhlenbeck",
+                    "sampling": "exact",
                     "seed": 1,
                     "correlation_time_hours": 1.0,
                 }
@@ -151,6 +152,72 @@ def test_a_stochastic_block_with_zero_variance_is_refused(tmp_path, block) -> No
     ) as caught:
         resolve_for(tmp_path, block)
     assert "Extra inputs" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("fluctuation", "message"),
+    [
+        (
+            {"kind": "ornstein_uhlenbeck"},
+            "ornstein_uhlenbeck fluctuation needs sampling: slot_hold",
+        ),
+        (
+            {"kind": "squared_exponential", "sampling": "exact"},
+            "sampling applies to ornstein_uhlenbeck only",
+        ),
+        (
+            {"kind": "ornstein_uhlenbeck", "sampling": "linear"},
+            "slot_hold",
+        ),
+    ],
+)
+def test_the_process_sampling_choice_is_required_for_ou_only(
+    tmp_path, fluctuation, message
+) -> None:
+    block = {
+        "seed": 1,
+        "correlation_time_hours": 1.0,
+        "amplitude_sigma": 0.1,
+        **fluctuation,
+    }
+    with pytest.raises(ConfigSchemaError, match=message) as caught:
+        resolve_for(tmp_path, {"G": {"fluctuation": block}})
+    assert "Extra inputs" not in str(caught.value)
+
+
+def test_exact_and_slot_hold_sampling_agree_on_nodes_and_differ_between(
+    tmp_path,
+) -> None:
+    """tau = 16 s puts the nodes on whole seconds of absolute time.
+
+    The fixture's 1 s grid then lands on nodes, where both readings give the
+    node value; half a second later only ``exact`` moves inside the cell.
+    """
+    slot = _term(resolve_for(tmp_path, {"G": {"fluctuation": _FLUCTUATION}}), "G")
+    exact = _term(
+        resolve_for(
+            tmp_path, {"G": {"fluctuation": {**_FLUCTUATION, "sampling": "exact"}}}
+        ),
+        "G",
+    )
+    node = slot._reference_time_mjd
+    assert (node * 86400.0) % 1.0 == 0.0
+    np.testing.assert_array_equal(exact.gains_at_time(node), slot.gains_at_time(node))
+    inside = node + 0.5 / 86400.0
+    # slot_hold holds the node value through the cell, up to weight rounding.
+    np.testing.assert_allclose(
+        slot.gains_at_time(inside), slot.gains_at_time(node), rtol=1e-14
+    )
+    moved = np.abs(exact.gains_at_time(inside) - exact.gains_at_time(node))
+    assert np.all(moved > 1e-6)
+
+
+def test_the_sampling_choice_enters_the_fingerprint(tmp_path) -> None:
+    slot = resolve_for(tmp_path, {"G": {"fluctuation": _FLUCTUATION}})
+    exact = resolve_for(
+        tmp_path, {"G": {"fluctuation": {**_FLUCTUATION, "sampling": "exact"}}}
+    )
+    assert slot.provenance.jones_sha256 != exact.provenance.jones_sha256
 
 
 def test_a_seed_outside_the_carried_range_is_refused(tmp_path) -> None:
@@ -225,6 +292,7 @@ def test_every_feed_overridden_to_constant_is_the_identity(tmp_path) -> None:
 
 _FLUCTUATION = {
     "kind": "ornstein_uhlenbeck",
+    "sampling": "slot_hold",
     "seed": 31,
     "correlation_time_hours": 16.0 / 3600.0,
     "amplitude_sigma": 0.05,
@@ -284,6 +352,7 @@ def test_a_fluctuation_value_is_the_written_factor(tmp_path) -> None:
         seed=31,
         term="G",
         stream=1,
+        sampling="slot_hold",
     ).evaluate(np.array([time]), (0, 1))
     expected = (1.0 + 0.05 * amplitude[:, :, 0]) * np.exp(1j * 0.3 * phase[:, :, 0])
     np.testing.assert_allclose(term.gains_at_time(time), expected, rtol=1e-15)

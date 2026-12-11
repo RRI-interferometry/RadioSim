@@ -2471,7 +2471,7 @@
       },
       "GainFluctuationConfig": {
         "additionalProperties": false,
-        "description": "A seeded stochastic gain process with a stated correlation time.\n\n``g_pf(t) -> g_pf(t) * (1 + amplitude_sigma * u_a,pf(t))\n* exp(i phase_sigma_rad * u_phi,pf(t))``, where ``u_a`` and ``u_phi`` are\nindependent stationary zero-mean unit-variance Gaussian processes of the\nnamed ``kind`` on absolute time (``radiosim.core.jones.draws.UnitProcess``:\nterm ``G``, stream 1, lattice index as the draw index).\n\nParameters\n----------\nkind\n    ``ornstein_uhlenbeck``: correlation ``exp(-|dt| / tau)``.\n    ``squared_exponential``: correlation ``exp(-dt^2 / (2 tau^2))``.\nseed\n    Required, no default; written to provenance.\ncorrelation_time_hours\n    ``tau``, in hours (the unit of the gain time models).\namplitude_sigma, phase_sigma_rad\n    Marginal standard deviations; at least one must be positive.",
+        "description": "A seeded stochastic gain process with a stated correlation time.\n\n``g_pf(t) -> g_pf(t) * (1 + amplitude_sigma * u_a,pf(t))\n* exp(i phase_sigma_rad * u_phi,pf(t))``, where ``u_a`` and ``u_phi`` are\nindependent zero-mean unit-variance Gaussian processes of the named\n``kind`` on absolute time (``radiosim.core.jones.draws.UnitProcess``: term\n``G``, stream 1, lattice index as the draw index).\n\nParameters\n----------\nkind\n    ``ornstein_uhlenbeck``: correlation ``exp(-|dt| / tau)``, exactly under\n    ``sampling: exact``.\n    ``squared_exponential``: stationary, correlation\n    ``exp(-dt^2 / (2 tau^2))`` at every time and lag.\nsampling\n    ``ornstein_uhlenbeck`` only, and required there.  ``slot_hold``: a\n    piecewise-constant process, constant on each ``tau / 16`` cell of\n    absolute time counted from MJD 0; not stationary, and its correlation\n    is off by up to ``1 - exp(-1/16) = 0.061`` between samples that do not\n    sit on cell boundaries.  ``exact``: a stationary OU process sampled\n    exactly at every time (lattice nodes plus a dyadic OU bridge).  Both\n    give identical values on a time-subset run.  Refused for\n    ``squared_exponential``, which has no such choice.\nseed\n    Required, no default; written to provenance.\ncorrelation_time_hours\n    ``tau``, in hours (the unit of the gain time models).\namplitude_sigma, phase_sigma_rad\n    Marginal standard deviations; at least one must be positive.",
         "properties": {
           "amplitude_sigma": {
             "default": 0.0,
@@ -2497,6 +2497,22 @@
             "minimum": 0.0,
             "title": "Phase Sigma Rad",
             "type": "number"
+          },
+          "sampling": {
+            "anyOf": [
+              {
+                "enum": [
+                  "slot_hold",
+                  "exact"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sampling"
           },
           "seed": {
             "exclusiveMaximum": 9223372036854775808,
@@ -2618,7 +2634,7 @@
       },
       "GainTableConfig": {
         "additionalProperties": false,
-        "description": "Complex gains read from a file, multiplied into ``G``.\n\nTwo formats:\n\n``csv``\n    Header exactly\n    ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``.\n    ``*`` in ``antenna_number`` is the default for every antenna the file\n    does not list; ``*`` in ``time_mjd`` or ``frequency_hz`` is one value\n    for every time or channel.  The rows of one ``(antenna, feed)`` form a\n    full grid of its times by its frequencies.  Lines starting with ``#``\n    and blank lines are skipped.  See ``docs/user_guide/jones_terms.rst``.\n``uvcal``\n    Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits, ...), gain\n    type only.  ``gain_convention`` is honoured (``divide`` is inverted)\n    and the values are in pyuvdata's convention.\n\nParameters\n----------\nformat\n    ``csv`` or ``uvcal``.\npath\n    The file, resolved against the document's directory.\nvalue_convention\n    ``casa_disk`` or ``pyuvdata``: the convention the file's complex\n    numbers are written in.  Required for ``csv``; refused for ``uvcal``,\n    whose convention is pyuvdata's by definition.\nfeed_jones\n    ``uvcal`` only, and required there: the UVCal ``jones_array`` code\n    that becomes feed 0 and the one that becomes feed 1 (for example\n    ``[-5, -6]`` for ``xx``, ``yy``).\ntime_interpolation, frequency_interpolation\n    ``exact`` (a sample must equal a table node to a relative ``1e-12``) or\n    ``linear``.  Required exactly when the file has more than one value on\n    that axis, refused otherwise; resolution checks this against the file.\n    Nothing is ever extrapolated.\ncomplex_interpolation\n    ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``\n    (interpolate the modulus, and the phase along the shorter arc).\n    Required exactly when an axis is ``linear``.",
+        "description": "Complex gains read from a file, multiplied into ``G``.\n\nTwo formats:\n\n``csv``\n    Header exactly\n    ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``.\n    ``*`` in ``antenna_number`` is the default for every antenna the file\n    does not list; ``*`` in ``time_mjd`` or ``frequency_hz`` is one value\n    for every time or channel.  The rows of one ``(antenna, feed)`` form a\n    full grid of its times by its frequencies.  Lines starting with ``#``\n    and blank lines are skipped.  See ``docs/user_guide/jones_terms.rst``.\n``uvcal``\n    Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits, ...), gain\n    type only.  ``gain_convention`` is honoured (``divide`` is inverted)\n    and the values are in pyuvdata's convention.\n\nParameters\n----------\nformat\n    ``csv`` or ``uvcal``.\npath\n    The file, resolved against the document's directory.\nvalue_convention\n    ``casa_disk`` or ``pyuvdata``: the convention the file's complex\n    numbers are written in.  Required for ``csv``; refused for ``uvcal``,\n    whose convention is pyuvdata's by definition.\nfeed_jones\n    ``uvcal`` only, and required there: the UVCal ``jones_array`` code\n    that becomes feed 0 and the one that becomes feed 1 (for example\n    ``[-5, -6]`` for ``xx``, ``yy``).\ntime_interpolation, frequency_interpolation\n    ``exact`` (a sample must equal a table node: frequencies to a relative\n    ``1e-12``, times to ``1e-9`` day) or ``linear``.  Required exactly when\n    the file gives explicit nodes on that axis, even a single node, and\n    refused when the axis is ``*`` (or, for ``uvcal``, one solution whose\n    ``time_range`` covers the run); resolution checks this against the\n    file.  Nothing is ever extrapolated.\ncomplex_interpolation\n    ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``\n    (interpolate the modulus, and the phase along the shorter arc).\n    Required exactly when an axis is ``linear``.",
         "properties": {
           "complex_interpolation": {
             "anyOf": [
