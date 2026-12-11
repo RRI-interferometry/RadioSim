@@ -566,7 +566,10 @@ coordinate:
       distribution of any set of samples is the OU one: measured from the exact
       linear forms of the construction, the correlation is within 1.0e-15 of
       :math:`e^{-|\Delta t|/\tau}` (21 phases, 1025 lags in
-      :math:`[0, 4\tau]`). At nodes it equals ``slot_hold``.
+      :math:`[0, 4\tau]`). At nodes it equals ``slot_hold``. It costs about
+      three times ``slot_hold``: measured on an M1 Max with 50 antennas, 200
+      samples at a 10 s cadence and :math:`\tau = 900` s, 0.53 ms per sample
+      against 0.17 ms.
 
 The absolute time enters at the resolution of a float64 MJD, about one
 microsecond. The cost is one Philox draw per antenna, feed and lattice point

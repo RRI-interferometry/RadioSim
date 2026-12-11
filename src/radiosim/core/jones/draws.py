@@ -95,10 +95,13 @@ variance exactly 1 at every coordinate.  Two kernels:
         identity holds, and the joint distribution of any set of samples is the
         OU one: ``corr = exp(-|dt| / tau)`` at every time and lag (measured from
         the exact linear forms of the construction, near MJD 60000: within
-        1.0e-15 at 21 phases and 1025 lags in ``[0, 4 tau]``, variance within
-        4.4e-16 of 1).  Values at nodes equal ``slot_hold``'s.  Cost: two node
-        sums and one draw per fraction bit (about 20 to 40 levels near MJD
-        60000) per sample.
+        1.0e-15 at 21 phases and 1025 lags in ``[0, 4 tau]``; variance within
+        1e-15 of 1, largest measured 6.7e-16 over 60 random pairs near MJD 60000
+        at ``tau = 900 s``).  Values at nodes equal ``slot_hold``'s.  Work per
+        sample: two 641-term node sums and one draw per fraction bit (about 20
+        to 40 levels near MJD 60000), all samples advancing together.  Measured
+        on an M1 Max, 50 antennas, 200 samples at a 10 s cadence, ``tau = 900
+        s``: 0.53 ms per sample against 0.17 ms for ``slot_hold``.
 
 Neither process is stationary in the frozen-sky sense m-mode needs: its values
 change from one integration to the next by construction.
@@ -137,6 +140,8 @@ _SECONDS_PER_DAY: Final = 86400.0
 _TWO_POW_32: Final = 1 << 32
 #: Bridge draws put their dyadic level above this bit of the index.
 _BRIDGE_LEVEL_SHIFT: Final = 56
+#: Largest lattice span one node evaluation of the exact OU bridge draws.
+_NODE_GROUP_LATTICE_POINTS: Final = 1 << 14
 #: Levels fit the 7 bits above the shift, so an index stays below ``2**63``.
 _MAX_BRIDGE_LEVEL: Final = 127
 _ULP53: Final = 1.0 / 9007199254740992.0
@@ -300,7 +305,7 @@ class UnitProcess:
             raise ValueError("times_mjd must be finite")
         coordinates = times * _SECONDS_PER_DAY / self.lattice_step_s
         if self.sampling != "exact":
-            return self._lattice_values(coordinates, antenna_numbers)
+            return self._grouped_lattice_values(coordinates, antenna_numbers)
         return self._bridged_values(coordinates, antenna_numbers)
 
     def _bridged_values(
@@ -308,58 +313,102 @@ class UnitProcess:
         coordinates: np.ndarray,
         antenna_numbers: tuple[int, ...],
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Return the exact OU values at lattice coordinates (module docstring)."""
+        """Return the exact OU values at lattice coordinates (module docstring).
+
+        All samples advance together, one dyadic level per pass: the node
+        values at every ``k`` and ``k + 1`` come from a few lattice evaluations
+        (:meth:`_grouped_lattice_values`), and each level draws the midpoints
+        of every sample still refining in one call.  Every value is computed by the same elementwise operations
+        on the same draws as a sample-by-sample walk, so the result does not
+        depend on which other samples are evaluated with it.
+        """
         antennas = np.asarray(antenna_numbers, dtype=np.int64)
-        out0 = np.empty((antennas.size, 2, coordinates.size), dtype=np.float64)
-        out1 = np.empty_like(out0)
-        for column, q in enumerate(coordinates):
-            q = float(q)
-            k = math.floor(q)
-            left0, left1 = self._lattice_values(np.array([float(k)]), antenna_numbers)
-            fraction = q - k  # exact: q and k are float64 with the same exponent
-            if fraction == 0.0:
-                out0[:, :, column] = left0[:, :, 0]
-                out1[:, :, column] = left1[:, :, 0]
-                continue
-            right0, right1 = self._lattice_values(
-                np.array([float(k + 1)]), antenna_numbers
-            )
-            x0, x1 = left0[:, :, 0], left1[:, :, 0]
-            y0, y1 = right0[:, :, 0], right1[:, :, 0]
-            numerator = k  # left end of the interval, as a numerator at ``level``
-            level = 0
-            while fraction != 0.0:
-                level += 1
-                midpoint = 2 * numerator + 1
-                if level > _MAX_BRIDGE_LEVEL or midpoint >= 1 << _BRIDGE_LEVEL_SHIFT:
-                    raise ValueError(
-                        f"lattice coordinate {q!r} has too many fraction bits for "
-                        "the bridge counter"
-                    )
-                half_width = 2.0**-level / LATTICE_STEPS_PER_CORRELATION_TIME
-                r = math.exp(-half_width)
-                mean_scale = r / (1.0 + r * r)
-                spread = math.sqrt(-math.expm1(-2.0 * half_width) / (1.0 + r * r))
-                z0, z1 = standard_normal_pair(
-                    self.seed,
-                    self.term,
-                    stream=self.stream,
-                    antenna=antennas[:, None],
-                    feed=np.arange(2, dtype=np.int64)[None, :],
-                    index=(level << _BRIDGE_LEVEL_SHIFT) | midpoint,
+        count = coordinates.size
+        lefts = np.floor(coordinates)
+        fractions = coordinates - lefts  # exact: same exponent as q, or zero
+        nodes0, nodes1 = self._grouped_lattice_values(
+            np.concatenate([lefts, lefts + 1.0]), antenna_numbers
+        )
+        x0 = np.array(nodes0[:, :, :count], copy=True)
+        x1 = np.array(nodes1[:, :, :count], copy=True)
+        y0 = np.array(nodes0[:, :, count:], copy=True)
+        y1 = np.array(nodes1[:, :, count:], copy=True)
+        numerators = lefts.astype(np.int64)  # left end, as a numerator at ``level``
+        feeds = np.arange(2, dtype=np.int64)[None, :, None]
+        level = 0
+        active = np.flatnonzero(fractions != 0.0)
+        while active.size:
+            level += 1
+            midpoints = 2 * numerators[active] + 1
+            overflow = midpoints >= 1 << _BRIDGE_LEVEL_SHIFT
+            if level > _MAX_BRIDGE_LEVEL or bool(overflow.any()):
+                column = int(active[np.argmax(overflow)])
+                raise ValueError(
+                    f"lattice coordinate {float(coordinates[column])!r} has too many "
+                    "fraction bits for the bridge counter"
                 )
-                m0 = mean_scale * (x0 + y0) + spread * z0
-                m1 = mean_scale * (x1 + y1) + spread * z1
-                fraction *= 2.0
-                if fraction >= 1.0:
-                    fraction -= 1.0
-                    numerator = midpoint
-                    x0, x1 = m0, m1
-                else:
-                    numerator = 2 * numerator
-                    y0, y1 = m0, m1
-            out0[:, :, column] = x0
-            out1[:, :, column] = x1
+            half_width = 2.0**-level / LATTICE_STEPS_PER_CORRELATION_TIME
+            r = math.exp(-half_width)
+            mean_scale = r / (1.0 + r * r)
+            spread = math.sqrt(-math.expm1(-2.0 * half_width) / (1.0 + r * r))
+            z0, z1 = standard_normal_pair(
+                self.seed,
+                self.term,
+                stream=self.stream,
+                antenna=antennas[:, None, None],
+                feed=feeds,
+                index=((level << _BRIDGE_LEVEL_SHIFT) | midpoints)[None, None, :],
+            )
+            m0 = mean_scale * (x0[:, :, active] + y0[:, :, active]) + spread * z0
+            m1 = mean_scale * (x1[:, :, active] + y1[:, :, active]) + spread * z1
+            doubled = fractions[active] * 2.0
+            right = doubled >= 1.0
+            fractions[active] = np.where(right, doubled - 1.0, doubled)
+            moved_right = active[right]
+            moved_left = active[~right]
+            numerators[moved_right] = midpoints[right]
+            numerators[moved_left] = 2 * numerators[moved_left]
+            x0[:, :, moved_right] = m0[:, :, right]
+            x1[:, :, moved_right] = m1[:, :, right]
+            y0[:, :, moved_left] = m0[:, :, ~right]
+            y1[:, :, moved_left] = m1[:, :, ~right]
+            active = active[fractions[active] != 0.0]
+        return x0, x1
+
+    def _grouped_lattice_values(
+        self,
+        coordinates: np.ndarray,
+        antenna_numbers: tuple[int, ...],
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return :meth:`_lattice_values` evaluated in groups of bounded span.
+
+        Used for every sampling.  One call over samples far apart in time would
+        draw the whole lattice between them (millions of points for a short
+        ``tau`` over days).  The
+        sorted coordinates are split wherever a group's lattice would exceed
+        :data:`_NODE_GROUP_LATTICE_POINTS`.  Each value is a sum over its own
+        window's draws only, so the grouping does not change any value.
+        """
+        order = np.argsort(coordinates, kind="stable")
+        ordered = coordinates[order]
+        out0 = np.empty((len(antenna_numbers), 2, coordinates.size), dtype=np.float64)
+        out1 = np.empty_like(out0)
+        start = 0
+        while start < ordered.size:
+            low = self._window(float(ordered[start]))[0]
+            stop = start + 1
+            while (
+                stop < ordered.size
+                and self._window(float(ordered[stop]))[1] - low
+                < _NODE_GROUP_LATTICE_POINTS
+            ):
+                stop += 1
+            values0, values1 = self._lattice_values(
+                ordered[start:stop], antenna_numbers
+            )
+            out0[:, :, order[start:stop]] = values0
+            out1[:, :, order[start:stop]] = values1
+            start = stop
         return out0, out1
 
     def _lattice_values(
