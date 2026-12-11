@@ -270,7 +270,10 @@ def test_a_nearly_parallel_pair_above_the_bound_is_kept(tmp_path: Path) -> None:
     receptors = _resolved(
         tmp_path, {"default": {"feeds": pair("linear", (0.001, 0.0), (0.0, 0.0))}}
     )
-    determinant = abs(np.linalg.det(_first_c(receptors)))
+    c = _first_c(receptors)
+    # The explicit 2x2 formula: ``numpy.linalg.det`` on a complex 2x2 raised a
+    # spurious divide-by-zero RuntimeWarning on this platform.
+    determinant = abs(c[0, 0] * c[1, 1] - c[0, 1] * c[1, 0])
     assert MIN_FEED_PAIR_DETERMINANT < determinant < 1e-4
 
 
