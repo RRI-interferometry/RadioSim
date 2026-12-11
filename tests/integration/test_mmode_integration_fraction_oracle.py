@@ -24,13 +24,25 @@ Two oracles:
 2. **rime averaged by this test.**  ``rime`` samples instants; this test runs it
    at the eight Gauss-Legendre nodes of every exposure and averages.  At these
    dimensions the m-mode cube differs from ``rime`` by the gate's tier-2
-   deficit, the unresolved horizon cut at ``lmax = 16`` (measured 5.5e-2 of the
-   largest visibility at every fraction, 0.25, 0.5 and 1.0, autocorrelations
-   included; triage item medium 6, queue rows 65 and 87).  That error has
+   deficit, the unresolved horizon cut at ``lmax = 16`` (measured 5.4e-2 of the
+   largest rime visibility at ``f = 0.25`` on the cross baseline and 5.0e-2 on
+   the autocorrelations; triage item medium 6, queue rows 65 and 87).  That error has
    high-``m`` content, so it does not cancel in the difference between two
    fractions either (54 per cent of the difference).  The comparison is kept at
    the frozen-frame floor (2e-5 to 6e-5 relative, triage low 1), as a strict
-   xfail.
+   xfail that accepts only that deficit: the test raises ``HorizonDeficit``
+   when the residual lies in the measured band, passes when it is inside the
+   floor, and fails outright (``AssertionError``) on anything else, including
+   its own timing checks.
+
+   Timing: both grids are uniform in UTC (deviation from a straight line
+   1.5e-11 s for m-mode and rime, measured), so the only misalignment is
+   rime's start, which the config resolver rounds to the millisecond
+   (``_normalize_start_time``, ``io/config_resolution.py:1607``).  This test
+   rounds the start itself, so every sample is at most 0.5 ms from its node,
+   and it measures what that does to the visibilities with one extra rime run
+   shifted by exactly 1 s: at most 1.0e-7 Jy (measured), against a comparison
+   tolerance of 3.4e-4 Jy.
 """
 
 from __future__ import annotations
@@ -41,7 +53,7 @@ from typing import Any
 import numpy as np
 import pytest
 from astropy import units as u
-from astropy.time import TimeDelta
+from astropy.time import Time, TimeDelta
 
 from radiosim import Simulator
 from radiosim.core.precision import PrecisionConfig
@@ -56,6 +68,16 @@ START = "2025-01-01T00:00:00"
 #: See the module docstring for the floors these come from.
 INTERPOLATION_RTOL = 5e-9
 FRAME_FLOOR_RTOL = 1e-4
+#: rime's start is rounded to the millisecond, half a millisecond at most;
+#: 1 ns covers the two-part Julian-date arithmetic.
+START_ROUNDING_S = 0.5e-3 + 1e-9
+#: Residual of the rime comparison at f = 0.25, as a fraction of the largest
+#: averaged rime visibility: 5.384e-2 (measured).  The band is +-5 per cent.
+DEFICIT_BAND = (0.95 * 5.384e-2, 1.05 * 5.384e-2)
+
+
+class HorizonDeficit(Exception):
+    """The m-mode residual against rime is the known tier-2 horizon deficit."""
 
 
 def _sky():
@@ -154,48 +176,69 @@ def test_mmode_exposure_average_matches_an_independent_top_hat(tmp_path, monkeyp
         assert np.max(np.abs(solved - instant)) > 1e3 * INTERPOLATION_RTOL * scale
 
 
-def _rime_exposure_average(root: Path, result, monkeypatch) -> np.ndarray:
-    """Average instantaneous rime runs over each m-mode exposure (8-node GL)."""
+def _rime(root: Path, start: Time, step_s: float, monkeypatch) -> Any:
+    """Run rime at ``SAMPLES`` instants from ``start`` (a whole millisecond)."""
+    mapping = _base(root)
+    mapping["obs_time"] = {
+        "start_time": start.isot,
+        "duration_seconds": (SAMPLES - 0.5) * step_s,
+        "time_step_seconds": step_s,
+    }
+    monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: _sky())
+    return Simulator.from_mapping(mapping, base_dir=root).run(progress=False)
+
+
+def _rime_exposure_average(root: Path, result, monkeypatch) -> tuple[np.ndarray, float]:
+    """Average instantaneous rime runs over each m-mode exposure (8-node GL).
+
+    Returns the average and a bound on the error the millisecond start
+    rounding puts into it: the largest misalignment times the largest rate of
+    change of any visibility.
+    """
     times = result.time_grid.as_astropy()
     width_s = float(np.asarray(result.time_grid.integration_time_seconds)[0])
     step_s = float((times[-1] - times[0]).to_value(u.s)) / (SAMPLES - 1)
     nodes, weights = np.polynomial.legendre.leggauss(8)
-    monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: _sky())
     total: Any = 0.0
+    worst_offset = worst_rate = 0.0
     for index, (node, weight) in enumerate(zip(nodes, weights, strict=True)):
         start = times[0] + TimeDelta(node * width_s / 2.0 * u.s)
-        start.format = "isot"
-        start.precision = 9
-        mapping = _base(root / f"node{index}")
-        mapping["obs_time"] = {
-            "start_time": start.value,
-            "duration_seconds": (SAMPLES - 0.5) * step_s,
-            "time_step_seconds": step_s,
-        }
-        run = Simulator.from_mapping(mapping, base_dir=root / f"node{index}").run(
-            progress=False
-        )
-        sampled = run.time_grid.as_astropy()
-        # The m-mode centres are uniform in UTC to 1.5e-11 s here (measured).
-        offsets = (sampled - times).to_value(u.s) - node * width_s / 2.0
-        assert np.max(np.abs(offsets)) < 1e-6
-        total = total + weight / 2.0 * np.asarray(run.visibilities)
-    return total
+        start = Time(Time(start, format="isot", precision=3).value, scale="utc")
+        run = _rime(root / f"node{index}", start, step_s, monkeypatch)
+        offsets = (run.time_grid.as_astropy() - times).to_value(u.s)
+        offset = float(np.max(np.abs(offsets - node * width_s / 2.0)))
+        assert offset <= START_ROUNDING_S
+        worst_offset = max(worst_offset, offset)
+        sampled = np.asarray(run.visibilities)
+        if index == 0:
+            later = _rime(
+                root / "shifted", start + TimeDelta(1.0 * u.s), step_s, monkeypatch
+            )
+            worst_rate = float(np.max(np.abs(np.asarray(later.visibilities) - sampled)))
+        total = total + weight / 2.0 * sampled
+    return total, worst_offset * worst_rate
 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=HorizonDeficit,
     reason=(
         "medium 6 / queue rows 65 and 87: at lmax = 16 the m-mode cube differs "
         "from rime by the gate's tier-2 horizon deficit; measured max "
-        "|mmode - rime averaged by GL8| = 5.5e-2 of the largest visibility at "
-        "integration_fraction 0.25 (and at 0.5 and 1.0), against a frame-floor "
+        "|mmode - rime averaged by GL8| = 5.384e-2 of the largest "
+        "visibility at integration_fraction 0.25, against a frame-floor "
         "tolerance of 1e-4"
     ),
 )
 def test_mmode_quarter_exposure_matches_rime_averaged_here(tmp_path, monkeypatch):
     result = _mmode(tmp_path / "mmode", 0.25, monkeypatch)
     solved = np.asarray(result.visibilities)
-    reference = _rime_exposure_average(tmp_path, result, monkeypatch)
-    scale = np.max(np.abs(reference))
-    np.testing.assert_allclose(solved, reference, rtol=0, atol=FRAME_FLOOR_RTOL * scale)
+    reference, timing_error = _rime_exposure_average(tmp_path, result, monkeypatch)
+    scale = float(np.max(np.abs(reference)))
+    # The start rounding is invisible at the comparison's tolerance.
+    assert timing_error < 0.01 * FRAME_FLOOR_RTOL * scale
+    residual = float(np.max(np.abs(solved - reference))) / scale
+    if residual <= FRAME_FLOOR_RTOL:
+        return
+    assert DEFICIT_BAND[0] <= residual <= DEFICIT_BAND[1], residual
+    raise HorizonDeficit(f"max |mmode - rime| = {residual:.4e} of the largest |V|")
