@@ -553,6 +553,11 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
 
 #: The refusal code of a single-feed antenna under the m-mode strategy.
 MMODE_SINGLE_FEED_CODE = "mmode_single_feed"
+MMODE_SINGLE_FEED_MESSAGE = (
+    "execution.simulator 'mmode' cannot carry a single-feed antenna "
+    "(receptors.*.single_feed): its receptor cells build a two-feed C and "
+    "publish all four products. Use execution.simulator 'rime'."
+)
 
 
 def _refuse_single_feeds(receptors: ResolvedReceptorSet) -> None:
@@ -570,22 +575,13 @@ def _refuse_single_feeds(receptors: ResolvedReceptorSet) -> None:
     from radiosim.io.config import ConfigIssue
     from radiosim.io.config_resolution import UnsupportedConfigError
 
-    single = [
-        antenna.name
-        for antenna, receptor in receptors.receptor_by_antenna.items()
-        if receptor.single_feed is not None
-    ]
-    if single:
+    if receptors.has_single_feed:
         raise UnsupportedConfigError(
             [
                 ConfigIssue(
                     "receptors",
                     MMODE_SINGLE_FEED_CODE,
-                    "execution.simulator 'mmode' cannot carry a single-feed "
-                    "antenna (receptors.*.single_feed), set for antenna(s) "
-                    f"{', '.join(repr(name) for name in single)}: its receptor "
-                    "cells build a two-feed C and publish all four products. "
-                    "Use execution.simulator 'rime'.",
+                    MMODE_SINGLE_FEED_MESSAGE,
                     stage="unsupported",
                 )
             ]

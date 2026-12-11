@@ -2103,6 +2103,65 @@
         "title": "FITSBeamSourceConfig",
         "type": "object"
       },
+      "FeedEllipseConfig": {
+        "additionalProperties": false,
+        "description": "The polarization ellipse one feed is matched to.\n\nParameters\n----------\norientation_deg\n    Position angle of the ellipse's major axis, in degrees, North through\n    East, in the same topocentric frame and sense as ``feed_rotation_deg``\n    (so the frame rotation ``P`` acts on it exactly as on an ideal pair).\n    Normalized into ``(-180, 180]`` at resolution; a feed at ``theta`` and\n    one at ``theta + 180`` differ in the sign of their voltage.\nellipticity_deg\n    Ellipticity angle ``epsilon`` in ``[-45, 45]``: ``tan|epsilon|`` is the\n    minor-to-major axis ratio, ``0`` a linear feed, ``+-45`` a circular one.\n    The sign is the handedness, read under the pair's ``handedness``.",
+        "properties": {
+          "ellipticity_deg": {
+            "maximum": 45.0,
+            "minimum": -45.0,
+            "title": "Ellipticity Deg",
+            "type": "number"
+          },
+          "orientation_deg": {
+            "title": "Orientation Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "orientation_deg",
+          "ellipticity_deg"
+        ],
+        "title": "FeedEllipseConfig",
+        "type": "object"
+      },
+      "FeedPairConfig": {
+        "additionalProperties": false,
+        "description": "A general receptor pair: two feeds, each its own polarization ellipse.\n\nThe pair need be neither orthogonal nor ideal.  Feed ``k``'s response row\nin the canonical sky columns ``(North, East)`` is::\n\n    r_k = cos(eps_k) (cos t_k, sin t_k) + i s sin(eps_k) (-sin t_k, cos t_k)\n\nwith ``t_k`` the orientation, ``eps_k`` the ellipticity and ``s = +1``\nunder ``ieee``/``iau``, ``-1`` under ``optics``; the receptor matrix is\n``C = [r_first; r_second]``.  ``eps = 0`` reproduces a linear feed at\n``t`` and ``eps = +-45`` (IAU sense) the circular ``R``/``L`` feeds,\nincluding the phase ``exp(-+i t)`` an ideal circular pair rotated by\n``t`` carries.\n\nParameters\n----------\nlabels\n    The correlation labels the pair's native products are reported\n    under: ``linear`` (feeds ``x``, ``y``; products ``XX..YY``) or\n    ``circular`` (``r``, ``l``; ``RR..LL``).  A general pair is always\n    reported natively, so ``receptors.output_basis`` must resolve to this\n    basis; a conversion into the other basis is refused.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\nfirst, second\n    The ``x`` (or ``r``) feed and the ``y`` (or ``l``) feed.",
+        "properties": {
+          "first": {
+            "$ref": "#/$defs/FeedEllipseConfig"
+          },
+          "handedness": {
+            "enum": [
+              "ieee",
+              "iau",
+              "optics"
+            ],
+            "title": "Handedness",
+            "type": "string"
+          },
+          "labels": {
+            "enum": [
+              "linear",
+              "circular"
+            ],
+            "title": "Labels",
+            "type": "string"
+          },
+          "second": {
+            "$ref": "#/$defs/FeedEllipseConfig"
+          }
+        },
+        "required": [
+          "labels",
+          "handedness",
+          "first",
+          "second"
+        ],
+        "title": "FeedPairConfig",
+        "type": "object"
+      },
       "FrequencyGridConfig": {
         "additionalProperties": false,
         "description": "Uniform frequency grid input.",
@@ -3983,7 +4042,7 @@
       },
       "ReceptorDefinitionConfig": {
         "additionalProperties": false,
-        "description": "The receptor pair shared by every antenna without an override.\n\nParameters\n----------\nbasis\n    ``linear`` for an ``x``/``y`` pair or ``circular`` for an ``r``/``l``\n    pair.  Both feeds of an antenna are ideal, orthogonal, and share the\n    basis.\nfeed_rotation_deg\n    One rotation offset from the nominal orientation of the selected basis,\n    in degrees, in the topocentric horizontal frame.  It is normalized into\n    ``(-180, 180]`` at resolution.\nparked_feed_angle_deg\n    The rotation of a parked rotating dish's feed frame about the zenith,\n    in degrees, measured in the same sense as ``feed_rotation_deg`` (North\n    through East), and added to it.  It is required, with no default, for\n    every antenna on an ``alt-az`` or Nasmyth mount whose boresight is\n    exactly the zenith when ``receptors.frame`` is ``ludwig3``: such a dish\n    has no azimuth, so nothing else fixes which way its feeds point.  It is\n    rejected wherever it would not be read.",
+        "description": "The receptor pair shared by every antenna without an override.\n\nParameters\n----------\nbasis\n    ``linear`` for an ``x``/``y`` pair or ``circular`` for an ``r``/``l``\n    pair.  Both feeds of an antenna are ideal, orthogonal, and share the\n    basis.\nfeed_rotation_deg\n    One rotation offset from the nominal orientation of the selected basis,\n    in degrees, in the topocentric horizontal frame.  It is normalized into\n    ``(-180, 180]`` at resolution.\nparked_feed_angle_deg\n    The rotation of a parked rotating dish's feed frame about the zenith,\n    in degrees, measured in the same sense as ``feed_rotation_deg`` (North\n    through East), and added to it.  It is required, with no default, for\n    every antenna on an ``alt-az`` or Nasmyth mount whose boresight is\n    exactly the zenith when ``receptors.frame`` is ``ludwig3``: such a dish\n    has no azimuth, so nothing else fixes which way its feeds point.  It is\n    rejected wherever it would not be read.\nfeeds\n    A general feed pair (:class:`FeedPairConfig`), elliptical and/or\n    non-orthogonal, in place of ``basis`` and ``feed_rotation_deg``.\nsingle_feed\n    One receptor (:class:`SingleFeedConfig`) in place of a pair.",
         "properties": {
           "basis": {
             "default": "linear",
@@ -3999,6 +4058,17 @@
             "title": "Feed Rotation Deg",
             "type": "number"
           },
+          "feeds": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeedPairConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "parked_feed_angle_deg": {
             "anyOf": [
               {
@@ -4010,6 +4080,17 @@
             ],
             "default": null,
             "title": "Parked Feed Angle Deg"
+          },
+          "single_feed": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SingleFeedConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "ReceptorDefinitionConfig",
@@ -4017,7 +4098,7 @@
       },
       "ReceptorOverrideConfig": {
         "additionalProperties": false,
-        "description": "One partial per-antenna receptor override.\n\nParameters\n----------\nantenna\n    Exactly one tagged antenna reference.\nbasis\n    Optional replacement basis; ``None`` keeps the default.\nfeed_rotation_deg\n    Optional replacement rotation offset; ``None`` keeps the default.\nparked_feed_angle_deg\n    Optional replacement parked feed angle; ``None`` keeps the default.",
+        "description": "One partial per-antenna receptor override.\n\nParameters\n----------\nantenna\n    Exactly one tagged antenna reference.\nbasis\n    Optional replacement basis; ``None`` keeps the default.\nfeed_rotation_deg\n    Optional replacement rotation offset; ``None`` keeps the default.\nparked_feed_angle_deg\n    Optional replacement parked feed angle; ``None`` keeps the default.\nfeeds\n    Optional replacement general feed pair.  It replaces the antenna's\n    whole pair; it cannot be combined with ``basis`` or\n    ``feed_rotation_deg`` in the same override.\nsingle_feed\n    Optional replacement: the antenna has one receptor.  It replaces the\n    antenna's whole receptor definition, under the same exclusions as\n    ``feeds``.",
         "properties": {
           "antenna": {
             "discriminator": {
@@ -4065,6 +4146,17 @@
             "default": null,
             "title": "Feed Rotation Deg"
           },
+          "feeds": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeedPairConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "parked_feed_angle_deg": {
             "anyOf": [
               {
@@ -4076,6 +4168,17 @@
             ],
             "default": null,
             "title": "Parked Feed Angle Deg"
+          },
+          "single_feed": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SingleFeedConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -4293,6 +4396,49 @@
           }
         },
         "title": "ShortDipoleBeamModelConfig",
+        "type": "object"
+      },
+      "SingleFeedConfig": {
+        "additionalProperties": false,
+        "description": "One receptor: an antenna with a single feed.\n\nThe feed's response row in the canonical sky columns ``(North, East)`` is\nthe one-feed form of :class:`FeedPairConfig`::\n\n    c = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)\n\nThe antenna has no second receptor, so every correlation product that would\nneed one is absent from its baselines: flagged, with zero weight and no\nvalue (NaN), never a zero.\n\nParameters\n----------\nlabel\n    The correlation slot the feed reports under: ``x`` or ``y`` (products\n    ``XX..YY``), ``r`` or ``l`` (``RR..LL``).  ``receptors.output_basis``\n    must resolve to the label's basis: a lone feed has no partner, so no\n    basis change exists for it.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\norientation_deg\n    Position angle of the ellipse's major axis, North through East, as for\n    :class:`FeedEllipseConfig`.  An ideal ``x`` feed of an unrotated\n    linear array is ``90`` (``X`` is East), an ideal ``y`` is ``0``.\nellipticity_deg\n    Ellipticity angle in ``[-45, 45]``: ``0`` linear, ``+-45`` circular.",
+        "properties": {
+          "ellipticity_deg": {
+            "maximum": 45.0,
+            "minimum": -45.0,
+            "title": "Ellipticity Deg",
+            "type": "number"
+          },
+          "handedness": {
+            "enum": [
+              "ieee",
+              "iau",
+              "optics"
+            ],
+            "title": "Handedness",
+            "type": "string"
+          },
+          "label": {
+            "enum": [
+              "x",
+              "y",
+              "r",
+              "l"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "orientation_deg": {
+            "title": "Orientation Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "handedness",
+          "orientation_deg",
+          "ellipticity_deg"
+        ],
+        "title": "SingleFeedConfig",
         "type": "object"
       },
       "SinusoidalTimeModel": {
@@ -7244,6 +7390,16 @@
           "field": "sky_model",
           "message": "execution.simulator='mmode' integrates a Gaussian source on its orthographic tangent plane, and this source is too extended for it: its quadrature reaches beyond the plane's hemisphere or needs more nodes than the solver allows; use rime or a smaller source.",
           "raised_in": "radiosim.simulator.mmode._request_gaussian_extent_issues",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_single_feed",
+          "error": "UnsupportedConfigError",
+          "field": "receptors",
+          "message": "execution.simulator 'mmode' cannot carry a single-feed antenna (receptors.*.single_feed): its receptor cells build a two-feed C and publish all four products. Use execution.simulator 'rime'.",
+          "raised_in": "radiosim.simulator.mmode._refuse_single_feeds",
           "solver": "mmode",
           "stage": "run"
         }
