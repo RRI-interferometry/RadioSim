@@ -46,15 +46,31 @@ Tolerance
 =========
 
 Both sides start from RadioSim's own uncorrupted cube, so no fringe rounding
-enters.  What can differ is (a) the association order -- RadioSim applies the
-gains to each source before the source sum, hera_sim to the sum -- worth
-``u (n_factors + log2 N) S1 / max|V|`` with ``n_factors = 8`` (four gain
-factors per antenna, two antennas) and ``S1`` the summed source amplitude
-times the largest ``|g_i g_j|``; and (b) the rounding of the delay phase
-arguments, computed separately by each code: ``u * 2 pi nu tau`` for the
-largest ``nu tau`` (about 170 rad for the reflection here).  The bound is ten
-times their sum.  The audit measured 4.6e-15.  Controls: ``Rc`` with the phase
-not negated, and the two feeds swapped, must fail.
+enters.  The floor is a first-order worst case, evaluated for every
+``(time, baseline, channel, correlation)`` element from that element's own
+antennas and feeds (``_element_floor``).  Each code builds the corruption
+``g_i(nu) conj(g_j(nu))`` once, with a relative rounding of at most, in units
+of ``u = 2**-53``:
+
+* ``7 sqrt(5)``: seven complex products join the eight factors;
+* ``2 x 6``: each antenna's quadratic bandpass polynomial;
+* ``|phi_G,i| + |phi_G,j| + 2``: the two gain phases and their ``exp``;
+* ``2 pi nu (|tau_i| + |tau_j|) + 2``: the two delay phases;
+* ``A / (1 - A) * (2 (2 pi nu tau_Rc + 1) + |phi_Rc,i| + |phi_Rc,j|) + 2``:
+  the reflection phase rounds on a term of amplitude ``A = 0.03``, so it is
+  scaled by ``A`` relative to ``|1 + A exp(...)| >= 1 - A``, plus the ``1 +``.
+
+Call that ``e``.  RadioSim applies it to each source before the source sum and
+hera_sim to the sum, so the element is off by at most
+``e (S1 + |V|) + 2 u log2(N) S1``, with ``S1 = |g_i g_j| sum_s I_s(nu)`` (each
+correlation of a source is at most its ``I``) and the last term the two
+source sums of the two RadioSim runs.  The test asserts every element's
+difference is within that floor (multiple 1: it is already a worst case) and
+reports the headline ``max|diff| / max|V|``.  The previous bound charged the
+whole 170 rad reflection phase to a unit-amplitude term and took the worst
+antenna for every baseline: 2.1e-13, about 430 times the measured 4.9e-16.
+The audit measured 4.6e-15.  Controls: ``Rc`` with the phase not negated,
+and the two feeds swapped, must fail.
 """
 
 from __future__ import annotations
@@ -92,7 +108,7 @@ TIME_SAMPLES = 2
 CADENCE_S = 300.0
 SOURCE_COUNT = 12
 SKY_SEED = 20261117
-FLOOR_MULTIPLE = 10.0
+FLOOR_MULTIPLE = 1.0
 
 # Per (antenna, feed), written in the pyuvdata/hera_sim domain.
 GAIN_AMPLITUDE_ERROR = ((0.05, -0.03), (-0.02, 0.07), (0.11, 0.0), (-0.06, 0.04))
@@ -274,6 +290,47 @@ def _apply(uncorrupted_pyuvdata, geometry, gains, *, swap_feeds: bool = False):
     return out
 
 
+def _element_floor(geometry, gains, stokes, visibilities) -> np.ndarray:
+    """The first-order worst-case absolute floor of every element (module docstring)."""
+    u = shared.UNIT_ROUNDOFF
+    frequencies = np.asarray(geometry.frequencies_hz, dtype=np.float64)
+    feeds = ((0, 0), (0, 1), (1, 0), (1, 1))
+    lookup = {int(n): k for k, n in enumerate(geometry.numbers)}
+    amplitude = REFLECTION_AMPLITUDE / (1.0 - REFLECTION_AMPLITUDE)
+    rc_argument = 2.0 * math.pi * frequencies * REFLECTION_DELAY_S + 1.0
+    intensity = np.abs(stokes[0]).sum(axis=1)  # (n_freq,)
+    log_n = math.log2(SOURCE_COUNT)
+    floor = np.zeros(visibilities.shape, dtype=np.float64)
+    for baseline, (first, second) in enumerate(geometry.pairs):
+        i, j = lookup[int(first)], lookup[int(second)]
+        for pol, (fa, fb) in enumerate(feeds):
+            relative = (
+                7.0 * math.sqrt(5.0)
+                + 2.0 * 6.0
+                + abs(GAIN_PHASE_RAD[i][fa])
+                + abs(GAIN_PHASE_RAD[j][fb])
+                + 2.0
+                + 2.0
+                * math.pi
+                * frequencies
+                * (abs(DELAY_S[i][fa]) + abs(DELAY_S[j][fb]))
+                + 2.0
+                + amplitude
+                * (
+                    2.0 * rc_argument
+                    + abs(REFLECTION_PHASE_RAD[i][fa])
+                    + abs(REFLECTION_PHASE_RAD[j][fb])
+                )
+                + 2.0
+            ) * u
+            s1 = np.abs(gains[(i, fa)]) * np.abs(gains[(j, fb)]) * intensity
+            element = np.abs(visibilities[:, baseline, :, pol])
+            floor[:, baseline, :, pol] = (
+                relative[None, :] * (s1[None, :] + element) + 2.0 * u * log_n * s1
+            )
+    return floor
+
+
 def test_herasim_version_is_the_pinned_reference():
     assert hera_sim.__version__ == REFERENCE_HERASIM_VERSION
 
@@ -311,30 +368,20 @@ def test_g_b_kd_rc_agree_with_hera_sim_sigchain(tmp_path):
         _apply(uncorrupted, geometry, _hera_sim_gains(frequencies), swap_feeds=True),
     )
 
-    # Summed per-source amplitude after the gains: sum |I| / 2 times the
-    # largest |g_i g_j| (both feeds, all antennas and channels).
-    largest_gain = max(float(np.max(np.abs(g))) for g in gains.values())
-    s1 = float(0.5 * np.abs(stokes[0]).sum(axis=1).max()) * largest_gain**2
-    association = shared.UNIT_ROUNDOFF * (8 + math.log2(SOURCE_COUNT)) * s1
-    association /= float(np.max(np.abs(theirs)))
-    phase = (
-        shared.UNIT_ROUNDOFF
-        * 2.0
-        * math.pi
-        * float(frequencies.max())
-        * max(REFLECTION_DELAY_S, max(abs(d) for row in DELAY_S for d in row))
-    )
-    bound = FLOOR_MULTIPLE * (association + phase)
+    floor = _element_floor(geometry, gains, stokes, theirs)
+    worst = float(np.max(np.abs(ours - theirs) / floor))
+    bound = FLOOR_MULTIPLE * float(np.max(floor)) / float(np.max(np.abs(theirs)))
     shared.emit_metrics(
         "herasim_G_B_Kd_Rc",
         {
             "headline_relative": residual,
-            "bound": bound,
-            "ratio_to_bound": residual / bound,
+            "largest_element_floor_relative": bound,
+            "max_element_ratio_to_floor": worst,
             "control_rc_phase_not_negated": control_rc,
             "control_feeds_swapped": control_feeds,
         },
     )
+    assert worst <= FLOOR_MULTIPLE
     assert residual <= bound
     assert control_rc > 1e-3
     assert control_feeds > 1e-3
