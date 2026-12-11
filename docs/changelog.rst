@@ -9,6 +9,44 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Random, time-variable and file-read gains in G, B and Kd.** Optional,
+  seeded and counter-addressed: ``jones.G.scatter`` (static draws on the
+  amplitude and phase error), ``jones.G.fluctuation`` (a stationary
+  ``ornstein_uhlenbeck`` or ``squared_exponential`` Gaussian process with a
+  stated ``correlation_time_hours``, multiplying the gain by
+  ``(1 + sigma_a u_a(t)) exp(i sigma_phi u_phi(t))``), ``jones.B.scatter`` (a
+  multiplicative perturbation polynomial with ``complex`` or ``real`` drawn
+  coefficients and required ``reference_frequency_hz`` and
+  ``scale_frequency_hz``), and ``jones.Kd.scatter`` (a drawn delay error). A
+  ``per_antenna`` ``G`` entry may now carry its own ``time_model``.
+  ``jones.G.table`` multiplies ``G`` by per-antenna, per-feed, per-time and
+  per-frequency complex gains read from a CSV file (header
+  ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``, the
+  noise tables' ``*`` and ``#`` rules) or a pyuvdata ``UVCal`` file, with
+  required ``exact`` or ``linear`` interpolation per axis, a required complex
+  rule (``real_imaginary`` or ``amplitude_phase``) when an axis is linear, and
+  no extrapolation; a CSV table needs ``value_convention``, a UVCal table needs
+  ``feed_jones``. The generator
+  (``radiosim.jones-draws.philox4x32-10.box-muller.v1``) is the noise stage's
+  Philox4x32-10 with its own key per term, counted by ``(stream, feed, antenna
+  number, index)``; ``seed`` is required with no default and, with the
+  generator name, enters ``jones_sha256``. A table enters it as the SHA-256 of
+  its bytes, not its path. Measured: draws equal an independent scalar Philox
+  and Box-Muller oracle to ``rtol 1e-14`` (4 counters); 2 x 100000 draws have
+  mean, variance, fourth moment and cross-correlation within 5 sigma of a
+  standard normal; process correlations at four lags match the closed form
+  within ``5/sqrt(20000)``; ``squared_exponential`` matches
+  ``exp(-dt^2/(2 tau^2))`` to 3.3e-16 at any phase, ``ornstein_uhlenbeck``
+  matches ``exp(-|dt|/tau)`` to 3.3e-16 for separations that are multiples of
+  ``tau/16`` and deviates by up to 0.055 between them. Draws are unchanged when
+  another antenna or other time samples are removed (bit-identical, tested).
+  Dask cubes are bit-identical to NumPy and JAX-CPU within ``rtol 1e-12`` for
+  every new mode. A block that draws with zero variance, and a table of exact
+  ones, is refused. A document without the new fields gives the same cube,
+  ``scientific_sha256``, ``provenance_sha256`` and ``jones_sha256`` as before
+  (measured on the fixture with no ``jones:``, and with ``G``, ``B`` and
+  ``Kd`` blocks). The m-mode solver still refuses every optional term.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

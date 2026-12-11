@@ -448,6 +448,151 @@ from the **first sample of the observation**.
      - :math:`1 + d \sin(2\pi t / P + \varphi)`
      - ``depth``, ``period_hours``, ``phase_rad``
 
+A ``per_antenna`` entry may carry its own ``time_model``, which replaces the
+array-wide one for that antenna and feed alone (an entry may set only a
+``time_model``). A drifting array model that every feed replaces with
+``constant`` drifts nowhere, and such a block is refused as the identity.
+
+.. _jones-seeded-draws:
+
+Seeded random draws
+~~~~~~~~~~~~~~~~~~~
+
+``G``, ``B`` and ``Kd`` can draw random errors. Every draw is a pure function of
+a stable key, never of a stream position:
+
+* the generator ``radiosim.jones-draws.philox4x32-10.box-muller.v1`` is the
+  thermal-noise stage's NumPy Philox4x32-10 with its own key,
+  :math:`\mathrm{SHA256}(\texttt{radiosim.jones.draws.v1} \| \mathrm{term} \| 0 \| \mathrm{seed})`,
+  so a ``G`` seed and a noise seed of the same value give unrelated numbers;
+* one draw's counter is ``(2 * stream + feed, antenna number, index low word,
+  index high word)``, and it yields two independent standard normals
+  :math:`z_0, z_1` by Box-Muller in float64.
+
+The key holds the antenna **number**, not its row, so antenna :math:`p`'s draw
+does not change when another antenna is removed from the run; nothing depends
+on the backend, the worker count or the baseline selection. ``seed`` is
+required wherever a block draws, with no default, in :math:`[0, 2^{63})`. The
+written block (seed included) and the generator name are part of the term
+snapshot and so of ``jones_sha256`` and ``scientific_sha256``. Draws are made
+in RadioSim's internal value convention under either ``value_convention``; a
+symmetric error has the same distribution in both. A block that draws but has
+zero variance is refused: it cannot change the run.
+
+Random gain errors: ``scatter``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   jones:
+     G:
+       amplitude_error: 0.0
+       scatter:
+         seed: 271828
+         amplitude_sigma: 0.05     # sd of the fractional amplitude error
+         phase_sigma_rad: 0.1      # sd of the phase error
+
+Each antenna and feed gets :math:`a_{pf} \to a_{pf} + \sigma_a z_0` and
+:math:`\varphi_{pf} \to \varphi_{pf} + \sigma_\varphi z_1` (stream 0, index 0),
+added to the array-wide or overridden value. The draws are static: they do not
+change over the run.
+
+Stochastic gain processes: ``fluctuation``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   jones:
+     G:
+       fluctuation:
+         kind: ornstein_uhlenbeck   # or squared_exponential
+         seed: 31
+         correlation_time_hours: 0.25
+         amplitude_sigma: 0.02
+         phase_sigma_rad: 0.05
+
+The gain is multiplied by
+:math:`(1 + \sigma_a u_{a,pf}(t))\,e^{i\sigma_\varphi u_{\varphi,pf}(t)}`, where
+:math:`u_a` and :math:`u_\varphi` are independent stationary zero-mean Gaussian
+processes of **unit variance** at every time. They are defined on absolute
+time, so a run whose time grid is a subset of another's gets the same values
+at the shared samples. Each is white noise on a lattice of step
+:math:`h = \tau/16` (index :math:`n`, stream 1), smoothed by a kernel and
+normalised at each time:
+
+.. math::
+
+   u(t) = \frac{\sum_n w(q - n)\,\xi_n}{\sqrt{\sum_n w(q - n)^2}}, \qquad
+   q = \frac{86400\,\mathrm{MJD}(t)}{h}.
+
+``ornstein_uhlenbeck``
+   :math:`w(x) = e^{-x/16}` for :math:`0 \le x < 640` (40 :math:`\tau`, one
+   sided). For any two times separated by a multiple of :math:`h` the
+   correlation is :math:`e^{-|\Delta t|/\tau}` (measured within 3.3e-16). For
+   other separations it is a shot-noise approximation of OU: the measured
+   deviation is up to 0.055 (21 phases, 641 lags in :math:`[0, 4\tau]`), at a
+   lag of about :math:`0.9h`. Choose :math:`\tau` so the integration cadence is
+   a multiple of :math:`\tau/16` when the exact OU correlation matters.
+``squared_exponential``
+   :math:`w(x) = e^{-(x/16)^2}` for :math:`|x| \le 96` (six :math:`\tau` each
+   side), giving correlation :math:`e^{-\Delta t^2 / (2\tau^2)}`; measured
+   deviation at most 3.3e-16 (41 phases, lags :math:`\tau/16` to :math:`3\tau`).
+
+The absolute time enters at the resolution of a float64 MJD, about one
+microsecond. The cost is one Philox draw per antenna, feed and lattice point
+spanning the run plus the kernel support.
+
+Gains from a file: ``table``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A table multiplies the rest of ``G`` by :math:`T_{pf}(t, \nu)`. With a
+frequency axis, ``G`` is frequency dependent.
+
+.. code-block:: yaml
+
+   jones:
+     G:
+       table:
+         format: csv
+         path: gains.csv              # relative to the document
+         value_convention: casa_disk  # required for csv
+         time_interpolation: linear   # required when the file has time nodes
+         frequency_interpolation: exact
+         complex_interpolation: real_imaginary  # required when an axis is linear
+
+``csv``
+   Header exactly
+   ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``. As in the
+   thermal-noise receiver tables, ``*`` in ``antenna_number`` is the default for
+   every antenna the file does not list, ``*`` in ``time_mjd`` or
+   ``frequency_hz`` is one value for every time or channel, and ``#`` and blank
+   lines are skipped. ``*`` in ``feed`` writes both feeds. The rows of one
+   antenna and feed form a full grid of its times by its frequencies, and an
+   axis is either ``*`` or explicit nodes, never both. Unlike the noise tables,
+   an antenna in the file that the run does not have is ignored: a calibration
+   table describes the whole array and a run may use part of it.
+``uvcal``
+   Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits), ``cal_type: gain``,
+   not wide-band, with no flagged value for an antenna and feed the run uses.
+   ``feed_jones`` is required: the ``jones_array`` code for feed 0 and the one
+   for feed 1 (``[-5, -6]`` for ``xx``, ``yy``). ``value_convention`` is refused:
+   the values are pyuvdata's and are conjugated into the internal convention. A
+   ``divide`` gain convention is inverted. Times are ``JD - 2400000.5``. A file
+   with one time whose ``time_range`` covers every run time is constant in
+   time.
+
+Interpolation is a required choice per axis, needed exactly when some antenna
+has explicit nodes on it and refused otherwise. ``exact`` needs each run sample
+to equal a node (frequencies to a relative ``1e-12``, times to ``1e-9`` day).
+``linear`` interpolates between the two neighbouring nodes, frequency first
+and then time; ``real_imaginary`` interpolates the two parts and
+``amplitude_phase`` the modulus, with the phase along the shorter arc. A sample
+outside the nodes is refused: a table is never extrapolated. Every antenna and
+feed of the run needs a row of its own or a ``*`` default. The term snapshot
+records the SHA-256 of the file's bytes in place of the path, so the
+fingerprint follows the content and not the location; the path is in the
+configuration provenance. A table of exact ones is refused as the identity.
+
 The elevation gain curve
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -472,7 +617,9 @@ What ``G`` does and does not do
 * ``G`` is diagonal, always.
 * ``G`` is **not** unitary unless every amplitude error is zero, the time model
   is constant, and there is no elevation curve. A gain that attenuates cannot
-  preserve power.
+  preserve power. With a ``fluctuation`` or a ``table`` it reports itself as
+  not unitary.
+* ``G`` is frequency independent unless a ``table`` has a frequency axis.
 * A common real amplitude error :math:`a` on both feeds of both antennas scales
   every correlation of a baseline by exactly :math:`(1+a)^2`.
 * A pure phase error leaves all four correlation amplitudes unchanged and
@@ -554,6 +701,31 @@ Frequencies outside the node range are **rejected, not extrapolated**. A
 bandpass continued past its own measurement is a fabricated number, and
 RadioSim will not fabricate one silently — if the nodes do not span every
 observed channel, the run stops and says so.
+
+Random shape errors: ``scatter``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   jones:
+     B:
+       model: {kind: polynomial, coefficients: [1.0, 0.0, -0.05]}
+       scatter:
+         seed: 77
+         draw: complex              # or real; required
+         coefficient_sigmas: [0.02, 0.01, 0.005]
+         reference_frequency_hz: 1.5e8
+         scale_frequency_hz: 2.5e7
+
+Every feed's response, polynomial or tabulated, is multiplied by
+:math:`1 + \sum_k c_{k,pf}\,x^k` with
+:math:`x = (\nu - \nu_\mathrm{ref})/\nu_\mathrm{scale}`. For ``complex``,
+:math:`c_k = \sigma_k (z_0 + i z_1)/\sqrt{2}`, a circular complex normal with
+:math:`E|c_k|^2 = \sigma_k^2`; for ``real``, :math:`c_k = \sigma_k z_0`
+(stream 0, index :math:`k`; see :ref:`jones-seeded-draws`). The
+perturbation's reference and scale frequencies are required rather than
+derived from the band, so a channel subset sees the same shape. At least one
+:math:`\sigma_k` must be positive. The draws do not vary in time.
 
 What ``B`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -671,6 +843,20 @@ Configuration
 ``delay_s`` defaults to zero, so a block written with ``per_antenna`` alone means
 "these feeds only". A block that resolves to zero everywhere is rejected as the
 identity.
+
+Random delays: ``scatter``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   jones:
+     Kd:
+       reference_frequency_hz: 1.5e8
+       scatter: {seed: 5, delay_sigma_s: 2.0e-9}
+
+Every feed gets :math:`\tau_{pf} \to \tau_{pf} + \sigma_\tau z_0` (stream 0,
+index 0; see :ref:`jones-seeded-draws`), on top of the array-wide or
+overridden delay. ``delay_sigma_s`` must be positive. The draws are static.
 
 What ``Kd`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
