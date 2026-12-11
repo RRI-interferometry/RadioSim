@@ -63,6 +63,7 @@ from radiosim.core.precision import (
     validate_without_removed_fields,
 )
 from radiosim.core.sky.containers import (
+    CmbBrightness,
     MonopoleConvention,
     SkyCoverage,
     SourceSubtractionStatus,
@@ -534,6 +535,7 @@ class SkyProvenanceInput(StrictFrozenModel):
     ) = None
     coverage_footprint: SkyFootprintInput | None = None
     monopole_convention: MonopoleConvention = MonopoleConvention.UNKNOWN
+    cmb_brightness: CmbBrightness | None = None
     monopole_k: FiniteFloat | None = None
     source_subtraction: SourceSubtractionStatus = SourceSubtractionStatus.UNKNOWN
     source_subtraction_threshold_jy: NonNegativeFiniteFloat | None = None
