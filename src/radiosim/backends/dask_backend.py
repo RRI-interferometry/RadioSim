@@ -48,24 +48,38 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal, Union, cast
 
 import numpy as np
+from typing_extensions import override
 
 from radiosim.backends.base import ArrayBackend, BackendNotAvailableError
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
+_dask_module: Any
+_dask_array_module: Any
+_client_class: Any
+_local_cluster_class: Any
 try:
-    import dask
-    import dask.array as da
-    from dask.distributed import Client, LocalCluster
+    import dask as _dask_module
+    import dask.array as _dask_array_module
+    from dask.distributed import Client as _client_class
+    from dask.distributed import LocalCluster as _local_cluster_class
 
-    DASK_AVAILABLE = True
+    _dask_available = True
 except ImportError:  # pragma: no cover - exercised only without Dask installed
-    dask = None
-    da = None
-    Client = None
-    LocalCluster = None
-    DASK_AVAILABLE = False
+    _dask_module = None
+    _dask_array_module = None
+    _client_class = None
+    _local_cluster_class = None
+    _dask_available = False
+
+#: The Dask modules, typed ``Any``: the backend requires Dask at construction,
+#: so every use below runs with them present.
+dask: Any = _dask_module
+da: Any = _dask_array_module
+Client: Any = _client_class
+LocalCluster: Any = _local_cluster_class
+DASK_AVAILABLE: bool = _dask_available
 
 
 #: The modes this backend accepts. ``"gpu"`` was removed: it
@@ -257,21 +271,25 @@ class DaskBackend(ArrayBackend):
             self.precision = resolve_precision(precision)
 
     @property
+    @override
     def name(self) -> str:
         """Backend name, with the chunking choice, as provenance records it."""
         mode = "dask-distributed" if self.mode == "distributed" else "dask-cpu"
         return f"{mode}[{dask_chunks_label(self.chunks)}]"
 
     @property
+    @override
     def xp(self) -> Any:
         """NumPy namespace whose ``asarray``/``array`` return Dask arrays."""
         return self._xp
 
     @property
+    @override
     def device_kind(self) -> str:
         """Execution device kind. Always ``'cpu'``: this backend runs NumPy."""
         return "cpu"
 
+    @override
     def is_available(self) -> bool:
         """Check whether this backend can be used.
 
@@ -283,6 +301,7 @@ class DaskBackend(ArrayBackend):
     # Array Creation and Conversion
     # =========================================================================
 
+    @override
     def asarray(self, arr: Any, dtype: Any | None = None) -> Any:
         """Return ``arr`` as a Dask array chunked by :attr:`chunks`.
 
@@ -310,26 +329,32 @@ class DaskBackend(ArrayBackend):
         with dask.config.set({"array.chunk-size": f"{self.chunks}B"}):
             return da.from_array(host, chunks="auto", name=False)
 
+    @override
     def zeros(self, shape: tuple[int, ...], dtype: Any | None = None) -> Any:
         """Zeros as a Dask array chunked by :attr:`chunks`."""
         return self._wrap(super().zeros(shape, dtype=dtype))
 
+    @override
     def zeros_complex(self, shape: tuple[int, ...], dtype: Any | None = None) -> Any:
         """Complex zeros as a Dask array chunked by :attr:`chunks`."""
         return self._wrap(super().zeros_complex(shape, dtype=dtype))
 
+    @override
     def ones(self, shape: tuple[int, ...], dtype: Any | None = None) -> Any:
         """Ones as a Dask array chunked by :attr:`chunks`."""
         return self._wrap(super().ones(shape, dtype=dtype))
 
+    @override
     def eye(self, n: int, dtype: Any | None = None) -> Any:
         """Identity as a Dask array chunked by :attr:`chunks`."""
         return self._wrap(super().eye(n, dtype=dtype))
 
+    @override
     def eye_complex(self, n: int, dtype: Any | None = None) -> Any:
         """Complex identity as a Dask array chunked by :attr:`chunks`."""
         return self._wrap(super().eye_complex(n, dtype=dtype))
 
+    @override
     def batch_eye(
         self,
         batch_shape: tuple[int, ...],
@@ -342,6 +367,7 @@ class DaskBackend(ArrayBackend):
         identity = np.eye(n, dtype=dtype)
         return self._wrap(np.broadcast_to(identity, (*batch_shape, n, n)).copy())
 
+    @override
     def set_at(self, arr: Any, index: Any, value: Any) -> Any:
         """Return ``arr`` with ``value`` set at ``index``.
 
@@ -351,14 +377,17 @@ class DaskBackend(ArrayBackend):
         arr[index] = value
         return arr
 
+    @override
     def stack(self, arrays: Sequence[Any], axis: int = 0) -> Any:
         """Stack lazily; host inputs are wrapped first."""
         return da.stack([self.asarray(item) for item in arrays], axis=axis)
 
+    @override
     def add(self, a: Any, b: Any) -> Any:
         """Element-wise sum, lazy."""
         return da.add(self.asarray(a), self.asarray(b))
 
+    @override
     def bincount(
         self,
         x: Any,
@@ -379,6 +408,7 @@ class DaskBackend(ArrayBackend):
             x_backend, weights=weights_backend, minlength=max(minlength, needed)
         )
 
+    @override
     def to_numpy(self, arr: Any) -> np.ndarray:
         """Convert to NumPy array.
 
@@ -416,6 +446,7 @@ class DaskBackend(ArrayBackend):
         }
         return arr.rechunk(split) if split else arr
 
+    @override
     def matmul(self, a: Any, b: Any) -> Any:
         """Batched matrix product, lazy.
 
@@ -431,6 +462,7 @@ class DaskBackend(ArrayBackend):
             self._operand(b, whole_axes=(-2, -1)),
         )
 
+    @override
     def sum(self, x: Any, axis: int | None = None) -> Any:
         """Sum, lazy. Under ``"whole_array"`` the summed array is one chunk.
 
@@ -439,6 +471,7 @@ class DaskBackend(ArrayBackend):
         """
         return da.sum(self._operand(x), axis=axis)
 
+    @override
     def conjugate_transpose(self, a: Any) -> Any:
         """Hermitian conjugate.
 
@@ -451,6 +484,7 @@ class DaskBackend(ArrayBackend):
         a = self.asarray(a)
         return da.conj(da.swapaxes(a, -2, -1))
 
+    @override
     def exp(self, x: Any) -> Any:
         """Exponential function.
 
@@ -462,6 +496,7 @@ class DaskBackend(ArrayBackend):
         """
         return da.exp(self.asarray(x))
 
+    @override
     def sin(self, x: Any) -> Any:
         """Sine function.
 
@@ -473,6 +508,7 @@ class DaskBackend(ArrayBackend):
         """
         return da.sin(self.asarray(x))
 
+    @override
     def cos(self, x: Any) -> Any:
         """Cosine function.
 
@@ -488,6 +524,7 @@ class DaskBackend(ArrayBackend):
     # Memory Management
     # =========================================================================
 
+    @override
     def free_memory(self, arr: Any) -> None:
         """Free array memory.
 
@@ -497,6 +534,7 @@ class DaskBackend(ArrayBackend):
         # A Dask graph holds no device memory; dropping the reference is all.
         del arr
 
+    @override
     def memory_info(self) -> dict[str, Any]:
         """Get memory information.
 
@@ -526,6 +564,7 @@ class DaskBackend(ArrayBackend):
 
         return info
 
+    @override
     def get_device_info(self) -> dict[str, Any]:
         """Get device information.
 
@@ -564,6 +603,7 @@ class DaskBackend(ArrayBackend):
 
         return info
 
+    @override
     def synchronize(self, arr: Any = None) -> Any:
         """Wait for pending work and return the materialized array.
 
@@ -577,6 +617,7 @@ class DaskBackend(ArrayBackend):
             return np.asarray(arr.compute())
         return arr
 
+    @override
     def get_config(self) -> dict[str, Any]:
         """Backend configuration, with the chunking choice."""
         config = super().get_config()

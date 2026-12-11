@@ -2592,10 +2592,10 @@ class ExecutionConfig(StrictFrozenModel):
     @model_serializer(mode="wrap")
     def omit_absent_dask(self, handler: SerializerFunctionWrapHandler) -> Any:
         """Leave an absent ``execution.dask`` block out of every dump."""
-        data = handler(self)
+        data: Any = handler(self)
         if isinstance(data, dict) and self.dask is None:
             cast(dict[str, Any], data).pop("dask", None)
-        return data
+        return cast(Any, data)
 
     @model_validator(mode="before")
     @classmethod
