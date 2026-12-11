@@ -72,6 +72,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones_errors import require_finite_jones_block
@@ -251,9 +252,11 @@ class ScatteredBandpassResponse(BandpassResponse):
             value = value * normalized + coefficient
         return 1.0 + value
 
+    @override
     def evaluate(self, frequencies_hz: Any) -> npt.NDArray[np.complex128]:
         return self.base.evaluate(frequencies_hz) * self.perturbation(frequencies_hz)
 
+    @override
     def snapshot(self) -> dict[str, Any]:
         return {
             "kind": "scattered",

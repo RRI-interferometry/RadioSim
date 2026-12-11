@@ -157,8 +157,10 @@ class ResolvedGainFluctuation:
     def factors(self, times_mjd: Any) -> npt.NDArray[np.complex128]:
         """Return the ``(n_antenna_rows, 2, n_time)`` complex factors."""
         amplitude, phase = self.process.evaluate(times_mjd, self.antenna_numbers)
-        return (1.0 + self.amplitude_sigma * amplitude) * np.exp(
-            1j * (self.phase_sigma_rad * phase)
+        return np.asarray(
+            (1.0 + self.amplitude_sigma * amplitude)
+            * np.exp(1j * (self.phase_sigma_rad * phase)),
+            dtype=np.complex128,
         )
 
 

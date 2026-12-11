@@ -44,7 +44,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal, cast
+from typing import Any, Final, Literal, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -241,9 +241,12 @@ def _read_uvcal(
     antenna_numbers: Sequence[int],
     run_times_mjd: npt.NDArray[np.float64],
 ) -> dict[tuple[int | None, int], _FeedGrid]:
-    from pyuvdata import UVCal
+    import importlib
 
-    calibration = UVCal()
+    # pyuvdata ships no type stubs; the object is handled as ``Any`` and every
+    # value read from it is converted and checked below.
+    pyuvdata: Any = importlib.import_module("pyuvdata")
+    calibration: Any = pyuvdata.UVCal()
     try:
         calibration.read(str(path))
     except Exception as exc:  # pyuvdata raises many types for a bad file
@@ -381,7 +384,7 @@ def _interpolate_axis(
         amplitude = np.abs(left) + weight * (np.abs(right) - np.abs(left))
         step = np.angle(right * np.conj(left))
         phase = np.angle(left) + weight * step
-        return amplitude * np.exp(1j * phase)
+        return np.asarray(amplitude * np.exp(1j * phase), dtype=np.complex128)
     raise GainTableError(
         "gain_table_interpolation",
         f"{label}: linear interpolation needs complex_interpolation",

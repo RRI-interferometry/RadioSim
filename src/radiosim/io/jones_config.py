@@ -160,6 +160,7 @@ def _omit_absent(data: Any, model: object, names: tuple[str, ...]) -> Any:
         for name in names:
             if getattr(model, name) is None:
                 mapping.pop(name, None)
+        return mapping
     return data
 
 
