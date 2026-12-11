@@ -347,6 +347,7 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
+        _refuse_general_feed_pairs(request.receptors)
         shapes = _request_morphology_issues(request)
         if not shapes:
             shapes = _request_gaussian_extent_issues(request)
@@ -547,6 +548,35 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
         source_names=getattr(metadata, "source_name", None),
         source_ids=getattr(metadata, "source_id", None),
     )
+
+
+def _refuse_general_feed_pairs(receptors: ResolvedReceptorSet) -> None:
+    """Refuse a general feed pair before any m-mode work.
+
+    The governed receptor cells (``core/mmode/transfer.py``) rebuild each
+    antenna's ``C`` from its basis and feed rotation alone, so a general
+    pair's ellipses would be dropped without notice.
+
+    Raises
+    ------
+    radiosim.core.receptor.UnsupportedFeedGeometryError
+        Any antenna carries a general feed pair.
+    """
+    from radiosim.core.receptor import UnsupportedFeedGeometryError
+
+    general = [
+        antenna.name
+        for antenna, receptor in receptors.receptor_by_antenna.items()
+        if receptor.feed_pair is not None
+    ]
+    if general:
+        raise UnsupportedFeedGeometryError(
+            "execution.simulator 'mmode' cannot carry a general feed pair "
+            "(receptors.*.feeds), set for antenna(s) "
+            f"{', '.join(repr(name) for name in general)}: its receptor cells "
+            "rebuild an ideal C from the basis and feed rotation alone. Use "
+            "execution.simulator 'rime', or the ideal basis/feed_rotation_deg form."
+        )
 
 
 def static_public_capability_issues(

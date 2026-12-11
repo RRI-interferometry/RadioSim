@@ -2038,6 +2038,16 @@ def _exported_feed_rows(
     for antenna in instrument.antennas:
         antenna_id = ReceptorAntennaId(antenna.id.number, antenna.id.name)
         receptor = receptors.receptor_by_antenna[antenna_id]
+        if receptor.feed_pair is not None:
+            from radiosim.core.receptor import UnsupportedFeedGeometryError
+
+            raise UnsupportedFeedGeometryError(
+                f"antenna {antenna.id.name!r} has a general feed pair "
+                "(receptors.*.feeds). pyuvdata feed metadata records only an "
+                "ideal feed at an angle, so this export would label elliptical "
+                "or non-orthogonal feeds as ideal ones; write the result as "
+                "HDF5 instead."
+            )
         entry = plan[antenna_id]
         mount = receptor.mount_type
         offset = 0.0
