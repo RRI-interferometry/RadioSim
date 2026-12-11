@@ -201,7 +201,7 @@ _JONES_CASES = {
         "tec": {"kind": "constant", "vertical_tec_tecu": 12.0},
         "minimum_elevation_deg": 1.0,
     },
-    "M": {"matrix": [[[1.04, 0.0], [0.98, 0.02]], [[1.01, -0.03], [0.96, 0.0]]]},
+    "M": {"matrix": [[[1.04, 0.0], [0.98, 0.02]], [[0.98, -0.02], [0.96, 0.0]]]},
     "Q": {"bandwidth_smearing": True, "time_smearing": False},
 }
 

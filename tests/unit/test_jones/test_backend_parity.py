@@ -767,7 +767,7 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
 _PARITY_CLOSURE_ERROR: dict[str, Any] = {
     "value_convention": "casa_disk",
     "M": {
-        "matrix": [[[1.3, 0.0], [0.9, -0.1]], [[1.1, 0.25], [0.7, 0.0]]],
+        "matrix": [[[1.3, 0.0], [0.9, -0.1]], [[0.9, 0.1], [0.7, 0.0]]],
         "per_baseline": [
             {
                 "antennas": [0, 1],

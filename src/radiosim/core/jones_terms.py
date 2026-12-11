@@ -1345,6 +1345,69 @@ def _reject_complex_autocorrelation_error(
             )
 
 
+#: Relative slack on ``|m01|^2 <= m00 m11``: four float64 ulps, so a rank-one
+#: matrix written in decimal (for example ``[[0.01, 0.1], [0.1, 1.0]]``, whose
+#: ``|m01|^2`` rounds to ``0.010000000000000002`` against ``m00 m11 = 0.01``)
+#: is not refused for rounding.
+_AUTOCORRELATION_PSD_SLACK = 4.0 * float(np.finfo(np.float64).eps)
+
+
+def _reject_unphysical_autocorrelation_error(
+    pair: tuple[int, int],
+    matrix: np.ndarray,
+) -> None:
+    """Raise R17 when ``M`` on an autocorrelation is not Hermitian positive semidefinite.
+
+    An autocorrelation is ``V_pp = <e_p e_p^H>``: Hermitian and positive
+    semidefinite for every instrument and every sky, because it is the
+    covariance of one antenna's two voltages.  ``M`` acts by the Hadamard
+    product, and ``M o V`` is Hermitian PSD for *every* Hermitian PSD ``V``
+    exactly when ``M`` itself is (Schur's product theorem; for the converse,
+    take ``V`` the all-ones coherency of a fully polarized ``Stokes U``
+    source, for which ``M o V = M``).  So three conditions, in this order:
+
+    * Hermitian: ``m10 == conj(m01)`` exactly (the parallel hands are already
+      required real by :func:`_reject_complex_autocorrelation_error`);
+    * non-negative parallel hands: ``m00 >= 0`` and ``m11 >= 0``;
+    * ``|m01|^2 <= m00 m11``, with :data:`_AUTOCORRELATION_PSD_SLACK`.
+
+    A cross-baseline ``M`` is unconstrained: ``V_pq`` for ``p != q`` is not
+    Hermitian, and a non-Hermitian baseline-based error there is the ordinary
+    closure error this term exists for.  No non-Hermitian multiplicative error
+    on an autocorrelation exists to support as a choice: whatever the
+    correlator does, a product it reports as ``<e_p e_p^H>`` is Hermitian.
+    """
+    if pair[0] != pair[1]:
+        return
+    m00 = float(matrix[0, 0].real)
+    m11 = float(matrix[1, 1].real)
+    m01 = complex(matrix[0, 1])
+    m10 = complex(matrix[1, 0])
+    if m10 != m01.conjugate():
+        raise InvalidJonesConfigError(
+            f"jones.M assigns a non-Hermitian factor to autocorrelation baseline "
+            f"{pair}: entry [1][0] is {m10!r} but the conjugate of entry [0][1] "
+            f"is {m01.conjugate()!r}. An autocorrelation <e e^H> is Hermitian, "
+            "so its error must be too; give the autocorrelations a Hermitian "
+            "jones.M.per_baseline matrix or leave them out of the baseline "
+            "selection."
+        )
+    if m00 < 0.0 or m11 < 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.M assigns a negative parallel-hand factor ({m00!r}, {m11!r}) "
+            f"to autocorrelation baseline {pair}; an autocorrelation's parallel "
+            "hands are powers and cannot change sign."
+        )
+    power = m01.real * m01.real + m01.imag * m01.imag
+    if power > m00 * m11 * (1.0 + _AUTOCORRELATION_PSD_SLACK):
+        raise InvalidJonesConfigError(
+            f"jones.M on autocorrelation baseline {pair} is not positive "
+            f"semidefinite: |m01|^2 = {power!r} exceeds m00 * m11 = "
+            f"{m00 * m11!r}, so a fully polarized source would get a negative "
+            "power in one polarization."
+        )
+
+
 def _closure_matrix(value: Any) -> np.ndarray:
     """Return one configured ``2x2`` as a complex array."""
     from radiosim.io.jones_config import as_complex
@@ -1392,6 +1455,7 @@ def _reject_closure_error_values(
     )
     for pair, matrix in zip(pairs, matrices, strict=True):
         _reject_complex_autocorrelation_error(pair, matrix)
+        _reject_unphysical_autocorrelation_error(pair, matrix)
 
 
 def _resolve_closure_error_term(

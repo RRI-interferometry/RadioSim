@@ -1019,24 +1019,44 @@ def test_both_sky_paths_carry_the_closure_error(tmp_path) -> None:
     clean cube times the configured matrix, element by element, for every time
     and every channel.  A term that reached one solver and not the other would
     fail on the path it missed, which is exactly what defect D4 was.
+
+    Pin P6, rewritten for queue row 59.  Old value: the one non-Hermitian
+    ``[[1.4, 0.6-0.3j], [1.2+0.5j, 0.7]]`` on every baseline, autocorrelations
+    included, asserted as accepted.  New value: that matrix on the cross
+    baseline only, and the Hermitian positive semidefinite
+    ``[[1.4, 0.6-0.3j], [0.6+0.3j, 0.7]]`` on the two autocorrelations.
+    Reason: an autocorrelation ``<e e^H>`` is Hermitian and positive
+    semidefinite for any instrument, and the old matrix made it non-Hermitian
+    (the cross hands of the corrupted auto differed from conjugates by 1.8 %
+    of the cube's scale), so the old pin froze a cube no instrument records.
     """
     import numpy as np
 
     matrix = np.array([[1.4 + 0.0j, 0.6 - 0.3j], [1.2 + 0.5j, 0.7 + 0.0j]])
+    auto = np.array([[1.4 + 0.0j, 0.6 - 0.3j], [0.6 + 0.3j, 0.7 + 0.0j]])
+
+    def written(values):
+        return [
+            [
+                [float(values[row, col].real), float(values[row, col].imag)]
+                for col in (0, 1)
+            ]
+            for row in (0, 1)
+        ]
+
+    clean_point, clean_diffuse, pairs = _baseline_path_cubes(tmp_path, None)
+    autos = [pair for pair in pairs if pair[0] == pair[1]]
+    assert autos, "the shipped selection carries autocorrelations"
     jones = {
         "value_convention": "casa_disk",
         "M": {
-            "matrix": [
-                [
-                    [float(matrix[row, col].real), float(matrix[row, col].imag)]
-                    for col in (0, 1)
-                ]
-                for row in (0, 1)
-            ]
+            "matrix": written(matrix),
+            "per_baseline": [
+                {"antennas": list(pair), "matrix": written(auto)} for pair in autos
+            ],
         },
     }
-
-    clean_point, clean_diffuse, _ = _baseline_path_cubes(tmp_path, None)
+    factors = np.stack([auto if p == q else matrix for p, q in pairs])
     dirty_point, dirty_diffuse, _ = _baseline_path_cubes(tmp_path, jones)
 
     for clean, dirty, label in (
@@ -1045,7 +1065,7 @@ def test_both_sky_paths_carry_the_closure_error(tmp_path) -> None:
     ):
         scale = float(np.max(np.abs(clean)))
         assert scale > 0.0, label
-        np.testing.assert_array_equal(dirty, clean * matrix[None, None, None, :, :])
+        np.testing.assert_array_equal(dirty, clean * factors[None, :, None, :, :])
         assert float(np.max(np.abs(dirty - clean))) / scale > 1e-10, label
 
 
@@ -1169,7 +1189,9 @@ def test_the_closure_error_does_not_move_the_accumulation(tmp_path) -> None:
 
     jones = {
         "value_convention": "casa_disk",
-        "M": {"matrix": [[[1.2, 0.0], [0.8, 0.1]], [[0.9, -0.2], [1.1, 0.0]]]},
+        # P6 (row 59): was [[1.2, 0.8+0.1j], [0.9-0.2j, 1.1]], non-Hermitian on
+        # the autocorrelations this selection carries; now its Hermitian form.
+        "M": {"matrix": [[[1.2, 0.0], [0.8, 0.1]], [[0.8, -0.1], [1.1, 0.0]]]},
         "Q": {"bandwidth_smearing": True, "time_smearing": True},
     }
     instrument, beams, receptors, terms, frequencies = solver_components_with_jones(
