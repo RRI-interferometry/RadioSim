@@ -1775,6 +1775,44 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking: booleans and numbers no longer stand in for each other in a
+  configuration.** Pydantic's lax mode read ``True`` as ``1`` in a number
+  field and ``1``, ``0`` or ``"true"`` as a boolean in a boolean field, and
+  YAML 1.1 reads an unquoted ``yes``, ``on`` or ``true`` as a boolean, so
+  ``duration_seconds: yes`` ran a one-second observation and ``offline: 1``
+  was ``true``. Every configuration model now validates under two rules,
+  applied once in the shared model base (``radiosim.io.model_base``) to the
+  model's whole schema: a ``float`` or ``int`` position at any depth (inside
+  lists, tuples, dicts and unions) refuses a boolean, Python ``bool`` or
+  ``numpy.bool_``, with Pydantic's ``float_type`` / ``int_type`` error at the
+  field and the message "Input should be a number, not a boolean (true)" (or
+  "an integer"); a boolean position accepts only ``true`` / ``false``.
+  ``radiosim validate`` lists the refusal as a schema issue naming the field.
+  Sky-loader options checked against the loader's own parameter annotation
+  follow the same rule, and so do the ``poisson_confusion`` pairs
+  ``flux_range_jy`` and ``spectral_index_dist``, which have their own check.
+  Measured at the parent commit ``f34f5c9`` by walking the core schema of
+  every model reachable from ``RadioSimConfig`` and the sky-source and
+  sky-region adapters (93 models, 269 number positions, 21 boolean positions):
+  96 number positions accepted a Python boolean and 153 more, most of them
+  declared ``strict=True``, accepted ``numpy.True_`` as ``1.0``; every boolean
+  position but one accepted ``1``, ``0`` and ``"true"``; of the 189
+  (loader, option) pairs of the registered sky loaders, 23 number options
+  accepted ``true``, the four pair options ``flux_range_jy`` and
+  ``spectral_index_dist`` of ``extragalactic_point_sources`` and
+  ``poisson_confusion`` accepted ``[true, 2]``, and the boolean option
+  ``load_duplicate_partners`` accepted ``1``. After the change none does.
+  Nothing else moves: an integer is still accepted in a float field, a field
+  that read a numeric string such as ``"1e8"`` still does (65 float and 28
+  integer positions, the same set as before), the errors for the non-boolean
+  probes ``"xyz"``, ``-1e300``, ``null`` and ``[1]`` at every one of the 290
+  positions are unchanged except ``"xyz"`` in a boolean field (now
+  ``bool_type`` instead of ``bool_parsing``), the JSON schema of
+  ``RadioSimConfig`` is unchanged, and the shipped
+  ``configs/receptor_circular_example.yaml`` gives the same
+  ``provenance_sha256`` and ``scientific_sha256`` as at the parent when loaded
+  from the same path.
+
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for
   any other result format. They are given as ``workflow.uvfits_antenna_numbers``
