@@ -9,6 +9,33 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Ionosphere: turbulent screens, frozen flow and IONEX maps.** ``jones.Z.tec``
+  gains two kinds. ``turbulent`` is a seeded von Karman or Kolmogorov
+  vertical-TEC screen added to a background column; ``strength`` (``r0`` or
+  ``diffractive_scale`` at a reference frequency, or ``differential_tec_rms``
+  at a separation), ``outer_scale`` (``von_karman`` or ``kolmogorov`` with a
+  largest scale), ``screen_plane`` (``ground_projected`` or ``shell``) and
+  ``seed`` are required. The screen is a Fourier-mode sum evaluated exactly at
+  every pierce point (no grid), drawn from Philox4x32-10 under its own key, so
+  it does not depend on the backend, worker count, antennas or times of a run.
+  Over 300 realisations its structure function agrees with
+  ``6.8839 (r/r0)^(5/3)`` from 50 m to 20 km, and with the von Karman closed
+  form from 200 m to 40 km, within four standard errors. An optional ``drift``
+  translates it with frozen flow from a required ``reference_epoch_utc``; the
+  velocity is ``east_north`` or ``speed_azimuth`` with a required
+  ``azimuth_names: toward | from``. A ``gradient`` takes no drift, because a
+  translated linear gradient changes no visibility (measured: 1.4e-12 relative
+  on the fixture workload). ``ionex`` reads IONEX 1.x TEC and RMS maps with a
+  reader in RadioSim; ``time_interpolation`` (``rotated_linear``, ``linear``,
+  ``rotated_nearest``, ``nearest``) and ``spatial_interpolation``
+  (``bilinear``, ``nearest``) are required; the shell is the file's own, so
+  ``shell_height_km`` is refused with it; the file enters ``jones_sha256`` by
+  its SHA-256. Three-dimensional, height and non-``COSZ`` maps, negative map
+  values and runs outside the maps are refused. Documents that do not use the
+  new kinds keep their cube, ``scientific_sha256``, ``provenance_sha256`` and
+  ``jones_sha256`` (measured against the parent on four documents with no
+  ``jones``, ``constant`` with Faraday, ``gradient`` and ``T`` with ``Z``).
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

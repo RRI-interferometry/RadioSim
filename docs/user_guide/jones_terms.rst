@@ -1409,7 +1409,7 @@ for a 350 km shell — so ``Z`` cannot produce an unbounded phase. What fails at
 low elevation is the thin-shell approximation itself, which is why ``Z`` carries
 a minimum elevation too.
 
-Two vertical-TEC models are offered:
+Four vertical-TEC models are offered:
 
 * ``constant`` — one column for the whole array. Every antenna sees the same
   scalar phase for a given direction, so it cancels source by source on every
@@ -1418,6 +1418,119 @@ Two vertical-TEC models are offered:
   **each antenna's own ionospheric pierce point**. This is the minimal model
   that makes the phase differ between antennas, and therefore the minimal model
   with a closure-visible effect.
+* ``turbulent`` — a seeded von Kármán or Kolmogorov screen added to a background
+  column, optionally drifting with frozen flow (below).
+* ``ionex`` — the vertical column read from IONEX 1.x global maps (below).
+
+Turbulent screens and frozen flow
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A ``turbulent`` screen is a Gaussian random vertical-TEC fluctuation with the
+power spectrum :math:`\Phi(\kappa) = A\,(\kappa^2 + \kappa_0^2)^{-11/6}`. With
+:math:`D(r) = 2\int \mathrm{d}^2\kappa\, \Phi\,(1-\cos \kappa\cdot r)`, the pure
+power law gives :math:`D(r) = K_D A\, r^{5/3}`, :math:`K_D = 14.0534`. Every
+choice is required:
+
+``strength``
+    ``r0`` (Fried's length of the *phase* at ``reference_frequency_hz`` through
+    the vertical column, :math:`D_\phi = 6.8839\,(r/r_0)^{5/3}`),
+    ``diffractive_scale`` (:math:`D_\phi(r_\mathrm{diff}) = 1\ \mathrm{rad^2}`
+    at ``reference_frequency_hz``, the LOFAR convention) or
+    ``differential_tec_rms`` (``rms_tecu`` at ``separation_m``). All three set
+    the inertial-range amplitude :math:`A`; under a finite outer scale the
+    realised structure function at large separations is lower, as it should be.
+``outer_scale``
+    ``von_karman`` with ``outer_scale_m`` (:math:`\kappa_0 = 2\pi/L_0`), or
+    ``kolmogorov`` with ``largest_scale_m``: the pure law down to
+    :math:`2\pi/L_\mathrm{max}`, short of it by about
+    :math:`0.0315\,(2\pi r/L_\mathrm{max})^{1/3}` at separation :math:`r`.
+``screen_plane``
+    ``ground_projected`` (the plane the ``gradient`` uses) or ``shell`` (arcs on
+    the shell, :math:`(R_E+h)/R_E` longer). The screen's lengths and its drift
+    velocity are measured in this plane.
+``seed``
+    The realisation, an integer in :math:`[0, 2^{63})`.
+
+The screen is a sum of Fourier modes evaluated exactly at every pierce point,
+so it has no grid and no interpolation artefact. The wavenumber plane from the
+lowest wavenumber to :math:`2\pi / 1\ \mathrm{m}` is cut into 16 log-spaced
+radial bins per decade and 8 sectors; each cell holds one mode with its exact
+spectral weight, a wavenumber drawn inside the cell with density
+:math:`\propto \Phi`, and two standard normals. The ensemble structure function
+therefore equals the continuous one over that band; one realisation is not
+ergodic. Every draw comes from Philox4x32-10 under this screen's own key, so the
+screen depends on the seed alone — not on the backend, the worker count, or the
+antennas and times of the run. Measured: over 300 realisations the structure
+function agrees with :math:`6.8839\,(r/r_0)^{5/3}` from 50 m to 20 km, and with
+the von Kármán closed form to 40 km, within four standard errors.
+
+An optional ``drift`` moves the screen rigidly. Its value at position
+:math:`x` and time :math:`t` is the static value at
+:math:`x - v\,(t - t_\mathrm{ref})`, with :math:`t - t_\mathrm{ref}` in SI seconds
+from the required ``reference_epoch_utc``, so a run over some of the times gets
+the same values at those times as the full run. The velocity is
+``east_north`` (components) or ``speed_azimuth`` with an azimuth from North
+through East and a required ``azimuth_names``: ``toward`` (the direction the
+screen moves to) or ``from`` (the direction it comes from, the wind
+convention).
+
+A ``gradient`` takes no drift. Translating a linear gradient adds a uniform
+column, and a uniform column cancels in every correlation, so a drifting
+gradient would be a configured effect with no effect.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: turbulent
+         vertical_tec_tecu: 15.0
+         strength: {kind: r0, r0_m: 5000.0, reference_frequency_hz: 1.5e8}
+         outer_scale: {kind: von_karman, outer_scale_m: 30000.0}
+         screen_plane: shell
+         seed: 20261211
+         drift:
+           velocity:
+             kind: speed_azimuth
+             speed_m_per_s: 150.0
+             azimuth_deg: 60.0
+             azimuth_names: toward
+           reference_epoch_utc: "2025-01-01T00:00:00"
+       minimum_elevation_deg: 5.0
+
+IONEX maps
+~~~~~~~~~~
+
+``ionex`` reads two-dimensional TEC maps, and RMS maps when present, from an
+IONEX 1.x file (Schaer, Gurtner & Feltens 1998) with a reader in RadioSim and no
+new dependency. ``time_interpolation`` is required: ``rotated_linear`` (the
+standard's recommendation: each map turned about the polar axis by the Earth's
+rotation since its epoch, 360° per day, then weighted linearly), ``linear``,
+``rotated_nearest`` or ``nearest``. ``spatial_interpolation`` is required:
+``bilinear`` (the standard's 4-point formula) or ``nearest``.
+
+The shell is the file's own: its ``BASE RADIUS`` and single-layer ``HGT1``. The
+pierce point is found on that sphere from the antenna's geocentric latitude
+(the standard tabulates geocentric latitude), and the slant column is the
+interpolated vertical one times :math:`1/\cos z'`. ``shell_height_km`` is
+therefore refused with ``ionex``. The file enters ``jones_sha256`` by its
+SHA-256, not by its path; a relative path resolves against the document.
+
+Refused: three-dimensional or height maps; a ``MAPPING FUNCTION`` other than
+``COSZ`` (or none); a map with a negative value; a run whose times reach outside
+the maps (they are not extrapolated); a pierce point outside the map's
+latitudes, or one whose interpolation needs a ``9999`` value.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: ionex
+         file: CODG0010.25I
+         time_interpolation: rotated_linear
+         spatial_interpolation: bilinear
+       minimum_elevation_deg: 10.0
 
 Faraday rotation, and the boundary with the sky
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1475,8 +1588,11 @@ Rejections
 ~~~~~~~~~~
 
 * A negative ``vertical_tec_tecu`` is rejected: there is no such thing as a
-  negative electron column.
-* A ``Z`` with no electrons and no rotation measure is rejected as an identity.
+  negative electron column. The same holds for the background of a
+  ``turbulent`` screen and for any value of an IONEX map.
+* A ``Z`` with no electrons and no rotation measure is rejected as an identity,
+  including IONEX maps that are zero everywhere. A drift with zero velocity is
+  refused, and a turbulent strength must be positive.
 * A direction below ``minimum_elevation_deg`` is rejected when the solver
   evaluates it, exactly as for ``T``; the message names the thin-shell
   approximation rather than a divergence, because the slant factor does not
