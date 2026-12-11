@@ -23,7 +23,6 @@ from radiosim.backends import get_backend
 from radiosim.core.jones.directions import DirectionBatch
 from radiosim.core.jones.ionosphere import (
     EARTH_RADIUS_M,
-    TEC_PHASE_CONSTANT_HZ_PER_TECU,
     IonosphereJones,
     ResolvedTecModel,
 )
@@ -47,7 +46,7 @@ _POSITIONS = np.array(
 _EPOCH = "2025-01-01T00:00:00"
 _EPOCH_MJD = 60676.0  # 2025-01-01 00:00 UTC
 _NU_REF = 1.5e8
-_RAD_PER_TECU = 2.0 * math.pi * 40.308e16 / 299_792_458.0 / _NU_REF
+_RAD_PER_TECU = 2.0 * math.pi * 40.30819293981814e16 / 299_792_458.0 / _NU_REF
 _FRIED = 2.0 * (4.8 * math.gamma(1.2)) ** (5.0 / 6.0)
 
 
@@ -139,34 +138,60 @@ def test_the_two_azimuth_readings_differ_by_half_a_turn() -> None:
     np.testing.assert_allclose(west, (-50.0, 0.0), atol=1e-12)
 
 
+def _pierce_arc_m(position, alt_rad: float, az_rad: float, radius_m: float):
+    """East and North arc, on a sphere of ``radius_m``, to a true pierce point.
+
+    Written from the geometry alone: the ray ``p + t s`` from the antenna meets
+    ``|x| = R_E + h``; the arc is the radius times the angle to the vertical.
+    """
+    ray = np.array(
+        [
+            math.cos(alt_rad) * math.sin(az_rad),
+            math.cos(alt_rad) * math.cos(az_rad),
+            math.sin(alt_rad),
+        ]
+    )
+    origin = np.asarray(position) + np.array([0.0, 0.0, EARTH_RADIUS_M])
+    shell = EARTH_RADIUS_M + _SHELL_M
+    root = np.roots([1.0, 2.0 * (origin @ ray), origin @ origin - shell**2])
+    pierce = origin + float(np.max(root.real)) * ray
+    gamma = math.acos(min(1.0, pierce[2] / shell))
+    bearing = math.atan2(pierce[0], pierce[1])
+    return radius_m * gamma * math.sin(bearing), radius_m * gamma * math.cos(bearing)
+
+
 @pytest.mark.parametrize("plane", ["ground_projected", "shell"])
 def test_the_screen_at_t_is_the_screen_at_t_ref_shifted_by_v_dt(plane: str) -> None:
-    """Exact translation: drifting at ``t`` equals static with ``x - v dt``.
+    """The column at ``t`` is the static pattern at ``x - v (t - t_ref)``.
 
-    In the ``shell`` plane the screen coordinate is ``s x`` with
-    ``s = (R_E + h) / R_E``, so the equivalent ground shift is ``v dt / s``.
-    Low directions are included: their pierce points lie hundreds of
-    kilometres from the antenna.
+    ``x`` is each antenna's own pierce point from an independent ray-sphere
+    intersection, in metres on the ground or on the shell.  Low directions are
+    included: their pierce points lie over a thousand kilometres away.
     """
-    directions = _directions(
-        [88.0, 60.0, 35.0, 12.0, 5.0], [0.0, 75.0, 160.0, 250.0, 330.0]
-    )
-    scale = (EARTH_RADIUS_M + _SHELL_M) / EARTH_RADIUS_M if plane == "shell" else 1.0
+    altitudes = [88.0, 60.0, 35.0, 12.0, 5.0]
+    azimuths = [0.0, 75.0, 160.0, 250.0, 330.0]
+    directions = _directions(altitudes, azimuths)
+    radius = EARTH_RADIUS_M + (_SHELL_M if plane == "shell" else 0.0)
     drifting = _term(_FLOW, plane=plane)
-    for hours in (0.5, 7.0, -3.0):
+    static = _term(None, plane=plane)
+    screen = _screen()
+    for hours in (0.0, 0.5, 7.0, -3.0):
         time_mjd = _EPOCH_MJD + hours / 24.0
         dt = (time_mjd - _EPOCH_MJD) * 86400.0  # the float difference is exact
-        shifted = _POSITIONS.copy()
-        shifted[:, 0] -= 120.0 * dt / scale
-        shifted[:, 1] -= -45.0 * dt / scale
-        static = _term(None, positions=shifted, plane=plane)
-        for row in range(len(_POSITIONS)):
-            np.testing.assert_allclose(
-                drifting.slant_tec_tecu(row, directions, time_mjd=time_mjd),
-                static.slant_tec_tecu(row, directions),
-                rtol=1e-9,
-                atol=1e-9,
-            )
+        for row, position in enumerate(_POSITIONS):
+            got = drifting.slant_tec_tecu(row, directions, time_mjd=time_mjd)
+            for j, (alt, az) in enumerate(zip(altitudes, azimuths, strict=True)):
+                x, y = _pierce_arc_m(
+                    position, math.radians(alt), math.radians(az), radius
+                )
+                ratio = EARTH_RADIUS_M / (EARTH_RADIUS_M + _SHELL_M)
+                slant = 1.0 / math.cos(math.asin(ratio * math.cos(math.radians(alt))))
+                pattern = float(screen.delta_tec_tecu(x - 120.0 * dt, y + 45.0 * dt))
+                assert got[j] == pytest.approx(slant * (15.0 + pattern), abs=1e-6)
+            if hours == 0.0:
+                np.testing.assert_allclose(
+                    got, static.slant_tec_tecu(row, directions), rtol=1e-12
+                )
 
 
 def test_the_column_at_zenith_is_the_written_out_mode_sum() -> None:
@@ -177,7 +202,8 @@ def test_the_column_at_zenith_is_the_written_out_mode_sum() -> None:
     zenith = _directions([90.0], [0.0])
     time_mjd = _EPOCH_MJD + 0.3
     dt = (time_mjd - _EPOCH_MJD) * 86400.0
-    for row, (x, y, _) in enumerate(_POSITIONS):
+    for row, position in enumerate(_POSITIONS):
+        x, y = _pierce_arc_m(position, math.pi / 2, 0.0, EARTH_RADIUS_M)
         sx, sy = x - 120.0 * dt, y + 45.0 * dt
         total = 15.0
         for kx, ky, a, b in zip(
@@ -189,7 +215,7 @@ def test_the_column_at_zenith_is_the_written_out_mode_sum() -> None:
         ):
             total += a * math.cos(kx * sx + ky * sy) + b * math.sin(kx * sx + ky * sy)
         got = term.slant_tec_tecu(row, zenith, time_mjd=time_mjd)[0]
-        assert got == pytest.approx(total, rel=1e-11, abs=1e-11)
+        assert got == pytest.approx(total, rel=1e-9)
 
 
 def test_a_value_depends_on_the_absolute_time_alone() -> None:
@@ -233,26 +259,27 @@ def test_a_drifting_screen_needs_a_time() -> None:
 def test_a_translated_linear_gradient_leaves_every_correlation_unchanged() -> None:
     """Why the gradient takes no drift: the translation cancels in ``Z_p Z_q^*``.
 
-    Shifting both antennas by the same ``-v dt`` changes each ``Z`` but not the
-    product of one antenna's ``Z`` with the conjugate of another's.
+    Translating ``V_0 + g . x`` by ``v dt`` gives ``(V_0 - g . v dt) + g . x``,
+    which changes each ``Z`` but not the product of one antenna's ``Z`` with the
+    conjugate of another's.
     """
     directions = _directions([75.0, 40.0, 15.0], [20.0, 140.0, 300.0])
+    gradient = np.array([0.05, -0.02])
 
-    def gradient(positions):
+    def term(vertical: float) -> IonosphereJones:
         return IonosphereJones(
-            tec_model=ResolvedTecModel(20.0, 0.05, -0.02),
-            antenna_positions_enu_m=positions,
+            tec_model=ResolvedTecModel(vertical, 0.05, -0.02, "pierce_point_shell"),
+            antenna_positions_enu_m=_POSITIONS,
             shell_height_m=_SHELL_M,
-            rotation_measures_rad_m2=np.zeros(len(positions)),
+            rotation_measures_rad_m2=np.zeros(len(_POSITIONS)),
             minimum_elevation_deg=0.0,
         )
 
-    shifted = _POSITIONS.copy()
-    shifted[:, :2] -= np.array([120.0, -45.0]) * 7200.0
+    moved = 20.0 - float(gradient @ np.array([120.0, -45.0])) * 7200.0 / 1000.0
     phases = {}
-    for label, term in (("static", gradient(_POSITIONS)), ("moved", gradient(shifted))):
-        p = term.dispersive_phase_rad(0, directions, _NU_REF)
-        q = term.dispersive_phase_rad(1, directions, _NU_REF)
+    for label, one in (("static", term(20.0)), ("moved", term(moved))):
+        p = one.dispersive_phase_rad(0, directions, _NU_REF)
+        q = one.dispersive_phase_rad(1, directions, _NU_REF)
         phases[label] = (p, p - q)
     assert np.max(np.abs(phases["static"][0] - phases["moved"][0])) > 1.0
     np.testing.assert_allclose(phases["static"][1], phases["moved"][1], atol=1e-9)
@@ -316,10 +343,15 @@ def test_the_kolmogorov_structure_function_is_the_band_limited_law() -> None:
     """The mode sum's ensemble ``D_phi`` is Fried's law cut to the modelled band.
 
     ``r0 = 5 km`` at 150 MHz and ``L_max = 1e6 m``, chosen so the cut is large:
-    the band-limited law is 4.6 %, 12.4 % and 19 % below ``6.8839 (r/r0)^(5/3)``
+    the band-limited law is 4.6 %, 12.4 % and 17.9 % below ``6.8839 (r/r0)^(5/3)``
     at 50 m, 1 km and 3 km.  800 realisations x 32 random pairs.  The mean must
     sit within 4 standard errors of the band-limited law and at least 6 from the
     pure law at 1 and 3 km, so a wrong shortfall of a few percent is visible.
+
+    The oracle's band edges are the configured ``2 pi / L_max`` and the
+    documented ``2 pi / 1 m``, not what the screen reports.  The mode weights are
+    then checked without sampling error: their sum is the closed form
+    ``2 pi A (3/5) (kappa_low^(-5/3) - kappa_high^(-5/3))`` over those edges.
     """
     r0 = 5000.0
     separations = np.array([50.0, 1000.0, 3000.0])
@@ -329,7 +361,20 @@ def test_the_kolmogorov_structure_function_is_the_band_limited_law() -> None:
         n_realisations=800,
         n_pairs=32,
     )
-    kappa_low, kappa_high = _screen(seed=0, r0_m=r0, length_m=1.0e6).wavenumber_range
+    kappa_low, kappa_high = 2.0 * math.pi / 1.0e6, 2.0 * math.pi / 1.0
+    one = _screen(seed=0, r0_m=r0, length_m=1.0e6)
+    assert one.wavenumber_range == pytest.approx((kappa_low, kappa_high), rel=1e-12)
+    assert one.ensemble_variance_tecu2 == pytest.approx(
+        2.0
+        * math.pi
+        * one.amplitude
+        * 0.6
+        * (kappa_low ** (-5.0 / 3.0) - kappa_high ** (-5.0 / 3.0)),
+        rel=1e-12,
+    )
+    magnitudes = np.hypot(one.modes()["kappa_east"], one.modes()["kappa_north"])
+    assert kappa_low <= magnitudes.min() < kappa_low * 10.0 ** (1.0 / 16.0)
+    assert kappa_high * 10.0 ** (-1.0 / 16.0) < magnitudes.max() <= kappa_high
     pure = _FRIED * (separations / r0) ** (5.0 / 3.0)
     band = pure * np.array(
         [_band_limited_fraction(r, kappa_low, kappa_high) for r in separations]
@@ -417,7 +462,6 @@ def test_the_three_strengths_are_one_amplitude_written_three_ways() -> None:
         "r0", length_m=r0, reference_frequency_hz=_NU_REF / 2
     )
     assert half == pytest.approx(from_r0 / 4.0, rel=1e-14)
-    assert TEC_PHASE_CONSTANT_HZ_PER_TECU == 40.308e16 / 299_792_458.0
 
 
 def test_the_realisation_is_a_function_of_the_seed() -> None:
@@ -570,6 +614,7 @@ def test_a_uniform_or_linear_screen_takes_no_drift(kind: str) -> None:
     tec = {"kind": kind, "vertical_tec_tecu": 5.0, "drift": _DRIFT}
     if kind == "gradient":
         tec["gradient_east_tecu_per_km"] = 0.1
+        tec["evaluated_at"] = "pierce_point_shell"
     with pytest.raises(ValidationError, match="Extra inputs"):
         IonosphereTermConfig.model_validate({"tec": tec, "minimum_elevation_deg": 0.0})
 

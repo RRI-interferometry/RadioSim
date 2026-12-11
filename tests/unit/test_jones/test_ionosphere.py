@@ -7,7 +7,7 @@ two physically distinct halves sharing one electron column:
 
     Z_p(s, nu) = exp( i phi_TEC ) * F( psi_F )
 
-    phi_TEC = +2 pi k_TEC sTEC / nu          k_TEC = 40.308e16 / c
+    phi_TEC = +2 pi k_TEC sTEC / nu          k_TEC = K 1e16 / c
     psi_F   = RM_ion lambda^2
     sTEC(s) = VTEC / cos( arcsin( R_E cos(el) / (R_E + h) ) )
 
@@ -153,6 +153,7 @@ def _term(
     vertical_tec_tecu: float = 12.0,
     gradient_east_tecu_per_km: float = 0.0,
     gradient_north_tecu_per_km: float = 0.0,
+    evaluated_at: str = "pierce_point_shell",
     rotation_measures_rad_m2: tuple[float, ...] = (0.0, 0.0),
     minimum_elevation_deg: float = 0.0,
     shell_height_m: float = _SHELL_HEIGHT_M,
@@ -162,6 +163,11 @@ def _term(
             vertical_tec_tecu=vertical_tec_tecu,
             gradient_east_tecu_per_km=gradient_east_tecu_per_km,
             gradient_north_tecu_per_km=gradient_north_tecu_per_km,
+            evaluated_at=(
+                evaluated_at
+                if gradient_east_tecu_per_km or gradient_north_tecu_per_km
+                else None
+            ),
         ),
         antenna_positions_enu_m=_POSITIONS,
         shell_height_m=shell_height_m,
@@ -213,16 +219,26 @@ def test_the_jones_packages_speed_of_light_is_the_canonical_one() -> None:
     assert troposphere_c == float(C_LIGHT)
 
 
-def test_the_tec_phase_constant_is_the_published_one() -> None:
-    """``k_TEC`` equals ``40.308e16 / c``, which is ``1.3445e9``.
+def test_the_tec_phase_constant_is_derived_from_codata() -> None:
+    """``k_TEC = e^2 / (8 pi^2 eps_0 m_e) 1e16 / c`` with scipy's CODATA values.
 
-    Asserted as a derivation and as a number: the excess path is
-    ``40.308 TEC / nu^2`` metres (TMS eq. 13.128) and one TECU is ``1e16``
-    electrons m^-2, so a transcription slip in either would show here rather
-    than as a quietly wrong ionosphere.
+    The refraction constant is ``40.30819 m^3 s^-2``; the textbook ``40.308``
+    (TMS eq. 13.128) is 4.8e-6 below it, which is what this used to be.
     """
-    assert TEC_PHASE_CONSTANT_HZ_PER_TECU == pytest.approx(40.308e16 / C_LIGHT, rel=0.0)
-    assert TEC_PHASE_CONSTANT_HZ_PER_TECU == pytest.approx(1.3445e9, rel=5e-5)
+    from scipy import constants as codata
+
+    from radiosim.core.jones.plasma import PLASMA_REFRACTION_CONSTANT_M3_PER_S2
+
+    expected = codata.e**2 / (8.0 * np.pi**2 * codata.epsilon_0 * codata.m_e)
+    assert expected == pytest.approx(40.30819, abs=5e-6)
+    # scipy may carry another CODATA adjustment: 2018 and 2022 differ by 7e-10.
+    assert PLASMA_REFRACTION_CONSTANT_M3_PER_S2 == pytest.approx(expected, rel=2e-9)
+    assert TEC_PHASE_CONSTANT_HZ_PER_TECU == pytest.approx(
+        expected * 1e16 / C_LIGHT, rel=2e-9
+    )
+    assert 40.308e16 / C_LIGHT / TEC_PHASE_CONSTANT_HZ_PER_TECU - 1.0 == pytest.approx(
+        -4.787e-6, abs=1e-9
+    )
 
 
 def test_the_slant_factor_matches_an_independent_ray_sphere_intersection() -> None:
@@ -254,7 +270,7 @@ def test_the_slant_factor_is_one_at_zenith_and_bounded_at_the_horizon() -> None:
     """
     assert float(slant_factor(0.5 * np.pi, shell_height_m=_SHELL_HEIGHT_M)) == 1.0
     horizon = float(slant_factor(0.0, shell_height_m=_SHELL_HEIGHT_M))
-    assert 3.13 < horizon < 3.15
+    assert horizon == pytest.approx(3.13976, abs=5e-6)
     # Monotone in elevation: a lower line of sight crosses more electrons.
     altitudes = np.radians(np.arange(0.0, 90.01, 1.0))
     factors = slant_factor(altitudes, shell_height_m=_SHELL_HEIGHT_M)
@@ -492,9 +508,8 @@ def test_a_uniform_screen_is_antenna_common_but_direction_varying() -> None:
 def test_a_gradient_separates_the_two_antennas() -> None:
     """The minimal model with a closure-visible effect, and why it is not constant.
 
-    The pierce points of two antennas are separated by their baseline plus the
-    obliquity of the two lines of sight, so a gradient makes the column -- and
-    therefore the phase -- differ between them.  A constant screen cannot do
+    The pierce points of two antennas are separated, so a gradient makes the
+    column -- and therefore the phase -- differ between them.  A constant screen cannot do
     that at all, which is why both models exist.
     """
     gradient = _term(vertical_tec_tecu=20.0, gradient_east_tecu_per_km=0.5)
@@ -507,6 +522,120 @@ def test_a_gradient_separates_the_two_antennas() -> None:
     # The antenna 3 km further East sees the larger column under an eastward
     # gradient, and the difference is the baseline projection, not noise.
     assert np.all(second > first)
+
+
+def _ray_sphere_arc(
+    position_enu_m: np.ndarray, alt_deg: float, az_deg: float
+) -> tuple[float, float, float]:
+    """East and North parts of the Earth-centred angle to a pierce point, and ``U``.
+
+    Independent of the code under test: the ray is written as ``p + t s`` in an
+    Earth-centred frame, ``t`` is the positive root of ``|p + t s| = R_E + h`` from
+    ``numpy.roots``, and the angle is between the pierce point and the reference
+    vertical by the cross product.
+    """
+    alt, az = math.radians(alt_deg), math.radians(az_deg)
+    ray = np.array(
+        [math.cos(alt) * math.sin(az), math.cos(alt) * math.cos(az), math.sin(alt)]
+    )
+    origin = np.asarray(position_enu_m) + np.array([0.0, 0.0, EARTH_RADIUS_M])
+    radius = EARTH_RADIUS_M + _SHELL_HEIGHT_M
+    roots = np.roots([1.0, 2.0 * (origin @ ray), origin @ origin - radius**2])
+    pierce = origin + float(np.max(roots.real)) * ray
+    vertical = np.array([0.0, 0.0, 1.0])
+    gamma = math.atan2(
+        float(np.linalg.norm(np.cross(vertical, pierce))), float(vertical @ pierce)
+    )
+    bearing = math.atan2(pierce[0], pierce[1])
+    return gamma * math.sin(bearing), gamma * math.cos(bearing), float(pierce[2])
+
+
+@pytest.mark.parametrize("elevation", [90.0, 70.0, 45.0, 20.0, 5.0])
+@pytest.mark.parametrize(
+    ("evaluated_at", "radius_m"),
+    [
+        ("pierce_point_shell", EARTH_RADIUS_M + _SHELL_HEIGHT_M),
+        ("pierce_point_ground_projected", EARTH_RADIUS_M),
+    ],
+)
+def test_the_gradient_is_evaluated_at_each_antennas_own_pierce_point(
+    evaluated_at: str, radius_m: float, elevation: float
+) -> None:
+    """The differential column is ``g . (x_q - x_p)`` between true pierce points.
+
+    The earlier code added the antenna's ground offset to the reference ray's
+    ground arc.  Its differential column was the ``antenna`` reading's: 5 % above
+    the shell reading's at 45 degrees and 33 % above at 20, and 5.5 % above the
+    ground-projected one at zenith.
+    """
+    gradient = np.array([0.05, 0.03])
+    position = np.array([3000.0, 1000.0, 40.0])
+    directions = _directions(np.array([elevation]), np.array([75.0]))
+    term = IonosphereJones(
+        tec_model=ResolvedTecModel(
+            10.0, float(gradient[0]), float(gradient[1]), evaluated_at
+        ),
+        antenna_positions_enu_m=np.stack([np.zeros(3), position]),
+        shell_height_m=_SHELL_HEIGHT_M,
+        rotation_measures_rad_m2=np.zeros(2),
+        minimum_elevation_deg=0.0,
+    )
+    arcs = [
+        np.array(_ray_sphere_arc(p, elevation, 75.0)[:2])
+        for p in (np.zeros(3), position)
+    ]
+    slant = ray_sphere_slant_factor(np.radians([elevation]), _SHELL_HEIGHT_M)[0]
+    columns = [term.slant_tec_tecu(row, directions)[0] for row in (0, 1)]
+    for column, arc in zip(columns, arcs, strict=True):
+        expected = slant * (10.0 + gradient @ arc * radius_m / 1000.0)
+        assert column == pytest.approx(expected, rel=1e-11)
+    expected_difference = slant * (gradient @ (arcs[1] - arcs[0])) * radius_m / 1000.0
+    assert columns[1] - columns[0] == pytest.approx(expected_difference, rel=1e-7)
+    old_difference = slant * (gradient @ position[:2]) / 1000.0
+    if evaluated_at == "pierce_point_ground_projected" or elevation < 70.0:
+        assert abs(old_difference / expected_difference - 1.0) > 0.03
+
+
+def test_the_antenna_reading_gives_each_antenna_one_vertical_column() -> None:
+    """``evaluated_at: antenna`` is ``(V_0 + g . b) S(el)``, with no pierce arc."""
+    term = _term(
+        vertical_tec_tecu=10.0,
+        gradient_east_tecu_per_km=0.05,
+        gradient_north_tecu_per_km=-0.02,
+        evaluated_at="antenna",
+    )
+    altitudes = np.array([90.0, 45.0, 10.0])
+    directions = _directions(altitudes, np.array([0.0, 90.0, 200.0]))
+    slant = ray_sphere_slant_factor(np.radians(altitudes), _SHELL_HEIGHT_M)
+    np.testing.assert_allclose(
+        term.slant_tec_tecu(0, directions), 10.0 * slant, rtol=1e-12
+    )
+    np.testing.assert_allclose(
+        term.slant_tec_tecu(1, directions),
+        (10.0 + 0.05 * 3.0 - 0.02 * 1.0) * slant,
+        rtol=1e-12,
+    )
+
+
+def test_the_evaluation_point_is_required_with_a_gradient_and_only_then() -> None:
+    """No silent reading, in the config block and in the resolved model."""
+    from pydantic import ValidationError
+
+    from radiosim.io.jones_config import GradientTecModel
+
+    block = {
+        "kind": "gradient",
+        "vertical_tec_tecu": 5.0,
+        "gradient_east_tecu_per_km": 0.1,
+    }
+    with pytest.raises(ValidationError) as caught:
+        GradientTecModel.model_validate(block)
+    for choice in ("antenna", "pierce_point_ground_projected", "pierce_point_shell"):
+        assert f"'{choice}'" in str(caught.value)
+    with pytest.raises(ValueError, match="evaluated_at must be"):
+        ResolvedTecModel(5.0, 0.1)
+    with pytest.raises(ValueError, match="needs a gradient"):
+        ResolvedTecModel(5.0, evaluated_at="antenna")
 
 
 def test_the_pierce_point_offset_grows_towards_the_horizon() -> None:
@@ -872,6 +1001,7 @@ def test_each_half_of_the_ionosphere_changes_the_visibilities_alone(
                     "kind": "gradient",
                     "vertical_tec_tecu": 30.0,
                     "gradient_east_tecu_per_km": 0.5,
+                    "evaluated_at": "pierce_point_shell",
                 },
                 "minimum_elevation_deg": 0.0,
             }
@@ -991,6 +1121,7 @@ def test_the_gradient_screen_is_a_different_run_from_the_uniform_one(
                     "kind": "gradient",
                     "vertical_tec_tecu": 30.0,
                     "gradient_east_tecu_per_km": 0.5,
+                    "evaluated_at": "pierce_point_shell",
                 },
                 "minimum_elevation_deg": 0.0,
             }
@@ -1011,8 +1142,9 @@ def test_the_dispersive_phase_matches_the_published_expression(tmp_path) -> None
 
     The reference is computed in this test body from the published physics and
     not by calling the production function: the ionospheric excess *phase*
-    path is ``-40.308 TEC / nu^2`` metres with ``TEC`` in electrons per square
-    metre (the refractive index ``n = 1 - 40.308 N_e / nu^2`` is below one;
+    path is ``-K TEC / nu^2`` metres with ``TEC`` in electrons per square metre
+    (the refractive index ``n = 1 - K N_e / nu^2`` is below one, with
+    ``K = e^2 / (8 pi^2 eps_0 m_e) = 40.3081929``;
     Thompson, Moran & Swenson 2017, eq. 13.128 gives the magnitude), a path
     ``L`` is a phase ``-2 pi nu L / c`` under RadioSim's delay-sign convention,
     and one TECU is ``1e16`` electrons per square metre.  Nothing of the term's
@@ -1024,7 +1156,7 @@ def test_the_dispersive_phase_matches_the_published_expression(tmp_path) -> None
 
     for frequency in (7.5e7, 1.5e8, 3.0e8):
         electrons_per_m2 = slant_tecu * 1.0e16
-        excess_phase_path_m = -40.308 * electrons_per_m2 / frequency**2
+        excess_phase_path_m = -40.30819293981814 * electrons_per_m2 / frequency**2
         reference = -2.0 * np.pi * frequency * excess_phase_path_m / float(C_LIGHT)
 
         np.testing.assert_allclose(

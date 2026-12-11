@@ -111,6 +111,7 @@ from typing import Any, Final, Literal
 import numpy as np
 import numpy.typing as npt
 
+from radiosim.core.jones.plasma import TEC_PHASE_CONSTANT_HZ_PER_TECU
 from radiosim.core.noise import philox4x32_10
 
 __all__ = [
@@ -261,11 +262,6 @@ _VON_KARMAN_START_FACTOR: Final[float] = 0.01
 #: Directions evaluated per block; bounds the ``(points, modes)`` work array.
 _POINTS_PER_BLOCK: Final[int] = 4096
 
-#: The phase constant ``k_TEC`` in Hz per TECU, duplicated from
-#: :mod:`radiosim.core.jones.ionosphere` (which imports this module) and
-#: asserted equal there in the tests.
-_TEC_PHASE_CONSTANT_HZ_PER_TECU: Final[float] = 40.308e16 / 299_792_458.0
-
 
 def turbulent_screen_key(seed: int) -> tuple[int, int]:
     """Return the two 32-bit Philox key words of a turbulent screen's seed."""
@@ -320,7 +316,7 @@ def tec_structure_amplitude(
         phase_amplitude = (
             constant * length ** (-5.0 / 3.0) / STRUCTURE_FUNCTION_CONSTANT
         )
-        tecu_per_rad = frequency / (2.0 * math.pi * _TEC_PHASE_CONSTANT_HZ_PER_TECU)
+        tecu_per_rad = frequency / (2.0 * math.pi * TEC_PHASE_CONSTANT_HZ_PER_TECU)
         return phase_amplitude * tecu_per_rad**2
     if rms_tecu is None:
         raise ValueError("differential_tec_rms needs rms_tecu")
@@ -500,9 +496,9 @@ class ResolvedTurbulentTecModel:
     screen
         The realisation.
     screen_plane
-        ``ground_projected``: the screen lives in the plane the ``gradient``
-        model uses, the ground projection of the pierce points (antenna ENU
-        position plus ``R_E (z - z')`` along the azimuth).  ``shell``: the
+        ``ground_projected``: the screen lives in the ground projection of the
+        pierce points, ``R_E gamma`` from the array reference's vertical to
+        each antenna's own pierce point (``gamma`` the Earth-centred angle).  ``shell``: the
         screen lives on the shell, whose arcs are ``(R_E + h) / R_E`` times
         longer; its lengths (``r0``, scales, separation) and its drift velocity
         are measured there.

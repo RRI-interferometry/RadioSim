@@ -750,6 +750,7 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
             "vertical_tec_tecu": 40.0,
             "gradient_east_tecu_per_km": 0.5,
             "gradient_north_tecu_per_km": -0.3,
+            "evaluated_at": "pierce_point_shell",
         },
         "shell_height_km": 250.0,
         "minimum_elevation_deg": 0.0,

@@ -1251,6 +1251,7 @@ def _resolve_ionosphere_term(
             gradient_north_tecu_per_km=float(
                 getattr(tec_config, "gradient_north_tecu_per_km", 0.0)
             ),
+            evaluated_at=getattr(tec_config, "evaluated_at", None),
         )
     default_rotation_measure = (
         0.0 if config.faraday is None else float(config.faraday.rotation_measure_rad_m2)

@@ -584,8 +584,11 @@ def test_every_ionex_choice_is_required(linear_file: Path, missing: str) -> None
 
     block = _ionex_block(linear_file)["Z"]
     block["tec"].pop(missing)
-    with pytest.raises(ValidationError, match=missing):
+    with pytest.raises(ValidationError, match=missing) as caught:
         IonosphereTermConfig.model_validate(block)
+    if missing == "slant_mapping":
+        assert "thin_shell" in str(caught.value)
+        assert "modified_single_layer" in str(caught.value)
 
 
 def test_a_run_outside_the_maps_is_refused_at_resolution(tmp_path) -> None:

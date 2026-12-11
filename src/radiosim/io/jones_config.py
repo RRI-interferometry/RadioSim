@@ -1058,12 +1058,22 @@ def _omit_absent_fields(
     return cast(object, data)
 
 
+def _require_choice(data: object, name: str, choices: str) -> object:
+    """Refuse a mapping without ``name``, naming the values it accepts.
+
+    Pydantic's own message for a missing field is "Field required"; a required
+    choice has no default on purpose, so the message must list the choices.
+    """
+    if isinstance(data, dict) and name not in cast(dict[str, object], data):
+        raise ValueError(f"{name} is required; set it to {choices}")
+    return cast(object, data)
+
+
 class ConstantTecModel(StrictFrozenModel):
     """One vertical electron column for the whole array.
 
-    Produces an antenna-common but direction-varying phase: a single source at
-    zenith changes no visibility, while a wide field does -- which is the
-    discriminating test.
+    Produces an antenna-common but direction-varying phase, which cancels source
+    by source on every baseline: alone, it changes no visibility.
 
     Parameters
     ----------
@@ -1079,21 +1089,29 @@ class ConstantTecModel(StrictFrozenModel):
 class GradientTecModel(StrictFrozenModel):
     """A vertical column with a linear gradient across the array's sky.
 
-    The column is evaluated at each antenna's own ionospheric **pierce point**,
-    so two antennas looking at the same direction see different columns.  That is
-    the minimal model with a closure-visible effect, and it is why this variant
-    exists at all rather than being expressible as a constant.
+    Two antennas looking at the same direction see different columns.  That is
+    the minimal model that changes a visibility through the dispersive phase, and
+    it is why this variant exists rather than being expressible as a constant.
 
     Parameters
     ----------
     vertical_tec_tecu
         The column at the array reference position, in TECU.
     gradient_east_tecu_per_km, gradient_north_tecu_per_km
-        The gradient with the pierce point's topocentric East and North offset,
-        in TECU per kilometre.  Signed.  At least one must be non-zero: a
+        The gradient with topocentric East and North offset, in TECU per
+        kilometre.  Signed.  At least one must be non-zero: a
         gradient model with no gradient is the constant model written the long
         way, and accepting it would let a document say ``gradient`` while meaning
         something else.
+    evaluated_at
+        What "per kilometre" is measured along.  ``pierce_point_shell``: the arc
+        on the shell to the antenna's own pierce point.
+        ``pierce_point_ground_projected``: that arc projected to the ground,
+        ``R_E / (R_E + h)`` as long.  ``antenna``: the antenna's own offset, so
+        each antenna has one vertical column for every direction.  Required: at
+        20 degrees elevation the differential column of the ``antenna`` reading
+        is 33 % larger than the shell reading's (350 km shell, baseline along
+        the azimuth).
 
     Notes
     -----
@@ -1115,6 +1133,18 @@ class GradientTecModel(StrictFrozenModel):
     vertical_tec_tecu: _StrictFiniteFloat
     gradient_east_tecu_per_km: _StrictFiniteFloat = 0.0
     gradient_north_tecu_per_km: _StrictFiniteFloat = 0.0
+    evaluated_at: Literal[
+        "antenna", "pierce_point_ground_projected", "pierce_point_shell"
+    ]
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_evaluation_points(cls, data: object) -> object:
+        return _require_choice(
+            data,
+            "evaluated_at",
+            "'antenna', 'pierce_point_ground_projected' or 'pierce_point_shell'",
+        )
 
     @model_validator(mode="after")
     def require_a_gradient(self) -> Self:
@@ -1220,7 +1250,7 @@ class TurbulentTecModel(StrictFrozenModel):
         ``von_karman`` (a finite ``L_0``) or ``kolmogorov`` (a largest modelled
         scale).  Required: the two give different screens at large separations.
     screen_plane
-        ``ground_projected`` (the plane of the ``gradient`` model) or ``shell``
+        ``ground_projected`` (arcs projected to the ground) or ``shell``
         (arcs on the shell, ``(R_E + h) / R_E`` times longer).  The screen's
         lengths and its drift velocity are measured in this plane.
     seed
@@ -1301,6 +1331,16 @@ class IonexTecModel(StrictFrozenModel):
     spatial_interpolation: Literal["bilinear", "nearest"]
     slant_mapping: SlantMappingConfig
 
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_slant_mappings(cls, data: object) -> object:
+        return _require_choice(
+            data,
+            "slant_mapping",
+            "{kind: thin_shell} or {kind: modified_single_layer, height_km: ..., "
+            "alpha: ...}",
+        )
+
 
 TecModelConfig = Annotated[
     ConstantTecModel | GradientTecModel | TurbulentTecModel | IonexTecModel,
@@ -1371,7 +1411,7 @@ class IonosphereTermConfig(StrictFrozenModel):
         The elevation below which this run declines to evaluate the thin-shell
         mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s
         ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about
-        3.13 for a 350 km shell -- so what fails at low elevation is the
+        3.14 for a 350 km shell -- so what fails at low elevation is the
         thin-shell approximation rather than the arithmetic.
     faraday
         The optional Faraday sub-block.  Absent means dispersive phase only, in
