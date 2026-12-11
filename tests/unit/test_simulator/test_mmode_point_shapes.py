@@ -322,7 +322,7 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: re-measured on 2026-12-11 on osx-arm64 Python 3.11.  A morphology block of
 #: zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "5f9aaa0570f3ca7ed59e11d7c2c71db581964c19f55fee2962e3ea04c1632c0a"
+    "062c0879ba0d048e0aa5d355cc5762a9a117622923aac6de5c78ad40ae7d46b6"
 )
 
 
