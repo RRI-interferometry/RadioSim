@@ -20,7 +20,9 @@ Local ``radiosim``, ``casa_loc``, and ``mwa_metafits`` sources require
 ``source.telescope_name`` and ``instrument.location``. Dataset sources can
 provide embedded identity and location. An explicit matching value takes
 precedence; a conflicting identity or location fails resolution, while both
-source and explicit facts remain recorded in provenance.
+source and explicit facts remain recorded in provenance. An explicit location
+also becomes the origin of the dataset antennas' local ENU frame; 0.5 m away
+from the embedded one, it changes 300 m and 400 m baselines by about 2e-5 m.
 
 An ``mwa_metafits`` source also requires ``source.antenna_numbering``, which
 names the TILEDATA column the antenna numbers come from; it has no default and
