@@ -423,6 +423,8 @@ def _chain(gate_mode: str, floor_jy: float, channels_hz: tuple[float, ...]) -> N
         "bright_catalog_freqs_hz": (FREQ_HZ,),
         "confusion_flux_range_jy": None,
         "diffuse_provenance": provenance,
+        # One index, -0.7, so each case below is a single power law by hand.
+        "spectral_index_range": (-0.7, -0.7),
     }
     # The map's channels; a version of the check without the parameter reads
     # the threshold at one frequency only.
@@ -437,7 +439,7 @@ def test_recipe_per_channel_map_accepts_a_catalog_floor_below_the_threshold() ->
 
 
 def test_recipe_per_channel_map_refuses_a_catalog_floor_above_the_threshold() -> None:
-    with pytest.raises(ValueError, match="neither layer"):
+    with pytest.raises(ValueError, match="in some channel.*missing from the catalog"):
         _chain("per_channel", 50.0, (FREQ_HZ,))
 
 
@@ -447,15 +449,17 @@ def test_recipe_per_channel_threshold_is_scaled_from_every_channel() -> None:
     lowest = LIMIT_JY * 1.5**-0.7
     channels = (100e6, 200e6)
     _chain("per_channel", lowest * (1.0 - 1e-9), channels)
-    with pytest.raises(ValueError, match="neither layer"):
+    with pytest.raises(ValueError, match="in some channel.*missing from the catalog"):
         _chain("per_channel", lowest * (1.0 + 1e-6), channels)
 
 
-# Row 49: a reference-mode floor must equal the scaled cut; 50 Jy above the
-# 10 Jy cut (it used to pass) loses the sources between and is refused.
+# Row 49: a reference-mode floor above the scaled cut (50 Jy, 10 Jy cut) loses
+# the sources between and is refused. Row 75: one below it (5 Jy, refused
+# before as a double count) only loads more; the recipe cuts the catalogue at
+# the map's own threshold and frequency.
 @pytest.mark.parametrize(
     ("floor_jy", "refusal"),
-    [(5.0, "below the diffuse"), (50.0, "missing from the catalog"), (10.0, None)],
+    [(5.0, None), (50.0, "missing from the catalog"), (10.0, None)],
 )
 def test_recipe_reference_map_keeps_the_single_frequency_rule(
     floor_jy: float, refusal: str | None

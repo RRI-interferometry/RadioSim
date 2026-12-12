@@ -1775,6 +1775,9 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
     #: The bright catalogue's flux floor in Jy, sent to it as ``flux_limit``;
     #: required, with no default.
     bright_catalog_flux_min_jy: NonNegativeFiniteFloat
+    #: Lowest and highest source spectral index the floor has to allow for;
+    #: required beside a diffuse map subtracted above a flux threshold.
+    bright_catalog_spectral_index_range: FinitePair | None = None
     confusion_flux_range_jy: FinitePair | None = None
     confusion_dn_ds: str = "franzen2019_gleam_154mhz"
     confusion_spectral_index_dist: FinitePair = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
@@ -1853,6 +1856,23 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         )
         return self
 
+    @model_validator(mode="after")
+    def check_bright_catalog_spectral_index_range(
+        self,
+    ) -> RealisticForegroundSourceConfig:
+        """The recipe's own rule for the index range, where the document alone
+        states the diffuse map's source subtraction."""
+        from radiosim.core.sky.recipes.realistic_foreground import (
+            check_document_spectral_index_range,
+        )
+
+        check_document_spectral_index_range(
+            self.diffuse,
+            self.diffuse_kwargs,
+            self.bright_catalog_spectral_index_range,
+        )
+        return self
+
     @override
     def declared_healpix_frame(self) -> str | None:
         frame = (self.diffuse_kwargs or {}).get("output_frame")
@@ -1870,6 +1890,9 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
                 "diffuse": self.diffuse,
                 "bright_catalogs": self.bright_catalogs,
                 "bright_catalog_flux_min_jy": self.bright_catalog_flux_min_jy,
+                "bright_catalog_spectral_index_range": (
+                    self.bright_catalog_spectral_index_range
+                ),
                 "confusion_flux_range_jy": self.confusion_flux_range_jy,
                 "confusion_dn_ds": self.confusion_dn_ds,
                 "confusion_spectral_index_dist": self.confusion_spectral_index_dist,

@@ -465,6 +465,7 @@ class TestNoChannelIsUsedAsAReference:
                 nside=8,
                 precision=PRECISION,
                 bright_catalog_flux_min_jy=3.3,
+                bright_catalog_spectral_index_range=(-2.5, -0.71),
             )
 
     # Every source has the same spectrum, so each channel of every baseline is

@@ -8189,6 +8189,11 @@
           "required_by": "loader signature"
         },
         {
+          "argument": "bright_catalog_spectral_index_range",
+          "config_key": "bright_catalog_spectral_index_range",
+          "required": "unknown"
+        },
+        {
           "argument": "confusion_flux_range_jy",
           "config_key": "confusion_flux_range_jy",
           "required": "unknown"
