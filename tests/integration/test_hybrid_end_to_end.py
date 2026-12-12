@@ -203,8 +203,8 @@ def test_hybrid_result_round_trips_through_hdf5_five_zero_zero(tmp_path) -> None
     output = write_result_hdf5(result, tmp_path / "hybrid.h5")
 
     with h5py.File(output, "r") as handle:
-        assert bytes(handle.attrs["schema_version"]).decode() == "5.0.0"
-    assert SCHEMA_VERSION == "5.0.0"
+        assert bytes(handle.attrs["schema_version"]).decode() == "6.0.0"
+    assert SCHEMA_VERSION == "6.0.0"
 
     loaded = load_result_hdf5(output)
 

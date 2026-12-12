@@ -63,6 +63,7 @@ from radiosim.core.precision import (
     validate_without_removed_fields,
 )
 from radiosim.core.sky.containers import (
+    CmbBrightness,
     MonopoleConvention,
     SkyCoverage,
     SourceSubtractionStatus,
@@ -71,7 +72,7 @@ from radiosim.core.sky.containers import (
 from radiosim.core.sky.containers.constants import (
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
-from radiosim.io.model_base import StrictFrozenModel
+from radiosim.io.model_base import StrictFrozenModel, number_strict_adapter
 from radiosim.io.result_format import ResultFormat
 from radiosim.utils.vizier_host import VIZIER_HOST_FIELD as _VIZIER_HOST_OPTION
 from radiosim.utils.vizier_host import validate_vizier_host
@@ -280,7 +281,11 @@ def _finite_number_map(
 
 
 def _is_valid_nside(value: int) -> bool:
-    return not isinstance(value, bool) and value > 0 and value & (value - 1) == 0
+    return (
+        not isinstance(value, (bool, np.bool_))
+        and value > 0
+        and value & (value - 1) == 0
+    )
 
 
 def _validate_nside(value: int) -> int:
@@ -534,6 +539,7 @@ class SkyProvenanceInput(StrictFrozenModel):
     ) = None
     coverage_footprint: SkyFootprintInput | None = None
     monopole_convention: MonopoleConvention = MonopoleConvention.UNKNOWN
+    cmb_brightness: CmbBrightness | None = None
     monopole_k: FiniteFloat | None = None
     source_subtraction: SourceSubtractionStatus = SourceSubtractionStatus.UNKNOWN
     source_subtraction_threshold_jy: NonNegativeFiniteFloat | None = None
@@ -769,11 +775,32 @@ class DiffuseSkySourceConfig(SkySourceConfig):
     include_cmb: bool | None = None
     basemap: str | None = None
     interpolation: str | None = None
+    #: Required for ``model: haslam``, refused otherwise; no default.
+    haslam_spectral_index: FiniteFloat | None = None
+    #: How the CMB enters the map; required where it matters (see the loader).
+    cmb_brightness: Literal["rayleigh_jeans", "thermodynamic", "linearized"] | None = (
+        None
+    )
 
     @field_validator("nside")
     @classmethod
     def validate_nside(cls, value: int) -> int:
         return _validate_nside(value)
+
+    @model_validator(mode="after")
+    def require_stated_conventions(self) -> Self:
+        """The Haslam index and the CMB form have no default."""
+        _require_diffuse_conventions(
+            self.kind,
+            {
+                "model": self.model,
+                "include_cmb": self.include_cmb,
+                "haslam_spectral_index": self.haslam_spectral_index,
+                "cmb_brightness": self.cmb_brightness,
+            },
+            field_name="diffuse_sky",
+        )
+        return self
 
     @field_validator("working_nside")
     @classmethod
@@ -798,7 +825,14 @@ class DiffuseSkySourceConfig(SkySourceConfig):
                 "output_frame": self.output_frame,
             }
         )
-        for name in ("working_nside", "include_cmb", "basemap", "interpolation"):
+        for name in (
+            "working_nside",
+            "include_cmb",
+            "basemap",
+            "interpolation",
+            "haslam_spectral_index",
+            "cmb_brightness",
+        ):
             value = getattr(self, name)
             if value is not None:
                 kwargs[name] = value
@@ -1294,7 +1328,8 @@ class TestSourcesConfig(SkySourceConfig):
     #: ``dec_deg +- dec_range_deg``, clipped to the poles; see
     #: ``create_test_sources``.
     distribution: Literal["uniform", "random"] = "uniform"
-    #: Seed of the ``random`` draw; omitted draws fresh OS entropy.
+    #: Seed of the ``random`` draw. Omitted, the document needs
+    #: ``sky_model.unseeded_random_sources``.
     seed: int | None = None
     #: Flux bounds, given together; neither draws 1 to 10 Jy.
     flux_min: NonNegativeFiniteFloat | None = None
@@ -1374,7 +1409,7 @@ def _validate_catalog_option(name: str, value: Any) -> Any:
             raise ValueError("max_rows must be a positive integer")
         return value
     if name == "flux_limit":
-        if isinstance(value, bool):
+        if isinstance(value, (bool, np.bool_)):
             raise ValueError("flux_limit must be a nonnegative finite number")
         result = float(value)
         if not math.isfinite(result) or result < 0.0:
@@ -1387,6 +1422,8 @@ def _validate_poisson_option(name: str, value: Any) -> Any:
     if name in {"flux_range_jy", "spectral_index_dist"}:
         if isinstance(value, (str, bytes)) or len(value) != 2:
             raise ValueError(f"{name} must be a two-value sequence")
+        if any(isinstance(item, (bool, np.bool_)) for item in value):
+            raise ValueError(f"{name} values must be numbers, not booleans")
         pair = tuple(float(item) for item in value)
         if not all(math.isfinite(item) for item in pair):
             raise ValueError(f"{name} values must be finite")
@@ -1394,7 +1431,7 @@ def _validate_poisson_option(name: str, value: Any) -> Any:
     if name in {"reference_frequency", "area_sr"}:
         if value is None and name == "area_sr":
             return None
-        if isinstance(value, bool):
+        if isinstance(value, (bool, np.bool_)):
             raise ValueError(f"{name} must be numeric")
         result = float(value)
         if not math.isfinite(result) or result <= 0.0:
@@ -1444,6 +1481,66 @@ def _require_diffuse_output_frame(
         "default, then average it down) or 'galactic' (keep the Galactic "
         "pixels; average only, no interpolation). There is no default."
     )
+
+
+def _validate_haslam_spectral_index(value: Any) -> float:
+    """``haslam_spectral_index``: a finite number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("haslam_spectral_index must be a number")
+    if not math.isfinite(float(value)):
+        raise ValueError("haslam_spectral_index must be finite")
+    return float(value)
+
+
+def _validate_cmb_brightness(value: Any) -> str:
+    """``cmb_brightness``: ``rayleigh_jeans``, ``thermodynamic`` or ``linearized``."""
+    if value not in ("rayleigh_jeans", "thermodynamic", "linearized"):
+        raise ValueError(
+            "cmb_brightness must be 'rayleigh_jeans', 'thermodynamic' or "
+            f"'linearized', got {value!r}"
+        )
+    return str(value)
+
+
+def _diffuse_model(kind: str, options: Mapping[str, Any] | None) -> str | None:
+    """The pygdsm model a ``diffuse_sky`` loader kind (or alias) loads, or None."""
+    from radiosim.core.sky.registry import loader_registry
+
+    if loader_registry.resolve_name(kind) != "diffuse_sky":
+        return None
+    definition = loader_registry.definition(kind)
+    alias = definition.alias_defaults.get(kind.lower(), {})
+    return str(dict(options or {}).get("model", alias.get("model", "gsm2008")))
+
+
+def _require_diffuse_conventions(
+    kind: str,
+    options: Mapping[str, Any] | None,
+    *,
+    field_name: str,
+    include_cmb: bool | None = None,
+) -> None:
+    """Refuse a pygdsm source that leaves a stated convention out.
+
+    ``haslam_spectral_index`` (Haslam) and ``cmb_brightness`` (whenever the
+    CMB is added, and for Haslam and LFSM always) have no default; the rule is
+    the loader's own (:func:`diffuse_convention_issues`).
+    """
+    from radiosim.core.sky.loaders.diffuse import diffuse_convention_issues
+
+    model = _diffuse_model(kind, options)
+    if model is None:
+        return
+    stated = dict(options or {})
+    cmb = stated.get("include_cmb") if include_cmb is None else include_cmb
+    issues = diffuse_convention_issues(
+        model,
+        include_cmb=bool(cmb),
+        haslam_spectral_index=stated.get("haslam_spectral_index"),
+        cmb_brightness=stated.get("cmb_brightness"),
+    )
+    if issues:
+        raise ValueError(f"{field_name} for {kind!r}: " + "; ".join(issues))
 
 
 def _validate_registered_options(
@@ -1518,6 +1615,12 @@ def _validate_registered_options(
                 raise ValueError(f"{source_name} must be a boolean")
             validated[source_name] = value
             continue
+        if source_name == "haslam_spectral_index":
+            validated[source_name] = _validate_haslam_spectral_index(value)
+            continue
+        if source_name == "cmb_brightness":
+            validated[source_name] = _validate_cmb_brightness(value)
+            continue
         if source_name in {"model", "basemap", "interpolation", "components"}:
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{source_name} must be a nonempty string")
@@ -1538,7 +1641,9 @@ def _validate_registered_options(
                 f"loader {kind!r} option {source_name!r} lacks a usable type annotation"
             )
         try:
-            validated[source_name] = TypeAdapter(annotation).validate_python(value)
+            validated[source_name] = number_strict_adapter(annotation).validate_python(
+                value
+            )
         except ValidationError as exc:
             raise ValueError(
                 f"option {source_name!r} has an invalid value: {exc.errors()[0]['msg']}"
@@ -1688,6 +1793,12 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         _require_diffuse_output_frame(
             self.diffuse, self.diffuse_kwargs, field_name="diffuse_kwargs"
         )
+        _require_diffuse_conventions(
+            self.diffuse,
+            self.diffuse_kwargs,
+            field_name="diffuse_kwargs",
+            include_cmb=self.include_cmb,
+        )
         return self
 
     @override
@@ -1720,6 +1831,7 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
             kwargs["diffuse_kwargs"] = dict(self.diffuse_kwargs)
         if self.bright_catalog_kwargs is not None:
             kwargs["bright_catalog_kwargs"] = dict(self.bright_catalog_kwargs)
+        scale_nested_flux_options(kwargs, context.flux_multiplier)
         return self.kind, kwargs
 
 
@@ -1728,6 +1840,9 @@ class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
     default, and every request of the load goes there."""
 
     vizier_host: str
+    #: The frame the table's J2000 positions are read in; required, with no
+    #: default (VizieR declares FK5, the survey papers say J2000 at most).
+    position_frame: Literal["fk5", "icrs"]
 
     @field_validator("vizier_host", mode="before")
     @classmethod
@@ -1738,6 +1853,7 @@ class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
     def _build_catalog_kwargs(self, context: SkyLoaderRequestContext) -> dict[str, Any]:
         kwargs = super()._build_catalog_kwargs(context)
         kwargs[_VIZIER_HOST_OPTION] = self.vizier_host
+        kwargs["position_frame"] = self.position_frame
         return kwargs
 
 
@@ -1839,6 +1955,8 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
 class LotssSourceConfig(VizierCatalogSourceConfig):
     kind: Literal["lotss"] = "lotss"
     release: str = "dr2"
+    #: Deconvolved Gaussian sizes or points; required, with no default.
+    source_sizes: Literal["intrinsic", "none"]
 
     @override
     def _catalogue_identity(self) -> dict[str, Any]:
@@ -1850,6 +1968,7 @@ class LotssSourceConfig(VizierCatalogSourceConfig):
     ) -> tuple[str, dict[str, Any]]:
         kwargs = self._build_catalog_kwargs(context)
         kwargs["release"] = self.release
+        kwargs["source_sizes"] = self.source_sizes
         return self.kind, kwargs
 
 
@@ -1903,6 +2022,7 @@ class CustomRegisteredSourceConfig(SkySourceConfig):
     def require_diffuse_output_frame(self) -> CustomRegisteredSourceConfig:
         """A diffuse alias (``gsm2008``, ``haslam``, ...) needs its frame."""
         _require_diffuse_output_frame(self.kind, self.options, field_name="options")
+        _require_diffuse_conventions(self.kind, self.options, field_name="options")
         return self
 
     @override
@@ -2017,6 +2137,68 @@ _LEGACY_SKY_MODEL_SECTIONS = frozenset(
 )
 
 
+#: Source options that are themselves a nested loader's options. Their
+#: ``flux_limit`` / ``flux_min`` / ``flux_max`` are in ``sky_model.flux_unit``
+#: exactly as the same names are at the top level of a source.
+NESTED_LOADER_OPTION_FIELDS: Final = ("diffuse_kwargs", "bright_catalog_kwargs")
+SCALED_FLUX_OPTIONS: Final = ("flux_limit", "flux_min", "flux_max")
+
+
+def scale_nested_flux_options(kwargs: dict[str, Any], multiplier: float) -> None:
+    """Scale the flux options of every nested loader-option mapping to Jy.
+
+    ``kwargs`` is a loader request built from one source; each mapping under a
+    name in :data:`NESTED_LOADER_OPTION_FIELDS` is replaced by a copy whose
+    :data:`SCALED_FLUX_OPTIONS` values are multiplied by ``multiplier`` (the
+    ``flux_unit`` factor). Names that state their unit (``..._jy``) are not
+    touched.
+    """
+    for field_name in NESTED_LOADER_OPTION_FIELDS:
+        nested = kwargs.get(field_name)
+        if not isinstance(nested, Mapping):
+            continue
+        copied = dict(cast(Mapping[str, Any], nested))
+        for name in SCALED_FLUX_OPTIONS:
+            value = copied.get(name)
+            if value is not None:
+                copied[name] = value * multiplier
+        kwargs[field_name] = copied
+
+
+#: The two readings of a stochastic source without a ``seed``.
+UnseededRandomSourcesPolicy = Literal["refuse", "draw_and_record"]
+
+
+def unseeded_random_source(kind: str, options: Mapping[str, Any]) -> bool:
+    """Whether a source with these resolved options draws random numbers
+    without a seed.
+
+    ``options`` is the source's option mapping as resolved (``test_sources``
+    and ``realistic_foreground`` carry ``seed`` in it too). The stochastic
+    sources are ``test_sources`` with ``distribution: random``,
+    ``poisson_confusion``, ``extragalactic_point_sources`` and
+    ``realistic_foreground`` with a confusion band.
+    """
+    from radiosim.core.sky.registry import loader_registry
+
+    if options.get("seed") is not None:
+        return False
+    canonical = loader_registry.resolve_name(kind)
+    if canonical == "test_sources":
+        return options.get("distribution") == "random"
+    if canonical in ("poisson_confusion", "extragalactic_point_sources"):
+        return True
+    if canonical == "realistic_foreground":
+        return options.get("confusion_flux_range_jy") is not None
+    return False
+
+
+def _source_option_view(source: SkySourceConfig) -> Mapping[str, Any]:
+    if isinstance(source, CustomRegisteredSourceConfig):
+        return source.options
+    return source.model_dump(mode="python")
+
+
 class SkyModelConfig(StrictFrozenModel):
     """Strict immutable sky-model input."""
 
@@ -2031,6 +2213,45 @@ class SkyModelConfig(StrictFrozenModel):
     #: this far apart. 1 Hz unless set; ``0`` asks for exact equality. Recorded
     #: in the run's resolved configuration.
     frequency_match_tolerance_hz: NonNegativeFiniteFloat = 1.0
+    #: What a stochastic source without a ``seed`` means: ``refuse`` (the
+    #: document is refused; every draw is seeded) or ``draw_and_record`` (a
+    #: seed is drawn from OS entropy at setup and written into the result's
+    #: resolved configuration). Required when such a source exists; left out
+    #: of every dump when absent.
+    unseeded_random_sources: UnseededRandomSourcesPolicy | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_unseeded_policy(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> Any:
+        """Leave an absent ``unseeded_random_sources`` out of every dump."""
+        data: Any = handler(self)
+        if self.unseeded_random_sources is None and isinstance(data, dict):
+            cast(dict[str, Any], data).pop("unseeded_random_sources", None)
+        return cast(Any, data)
+
+    @model_validator(mode="after")
+    def require_a_seed_or_a_draw_policy(self) -> SkyModelConfig:
+        """Refuse an unseeded stochastic source unless the document asks for
+        a recorded draw."""
+        unseeded = [
+            f"sources[{index}] ({source.kind})"
+            for index, source in enumerate(self.sources)
+            if unseeded_random_source(source.kind, _source_option_view(source))
+        ]
+        if unseeded and self.unseeded_random_sources != "draw_and_record":
+            stated = (
+                "sky_model.unseeded_random_sources is 'refuse'"
+                if self.unseeded_random_sources == "refuse"
+                else "sky_model.unseeded_random_sources is not set"
+            )
+            raise ValueError(
+                f"{', '.join(unseeded)} draw random numbers without a seed, and "
+                f"{stated}. Give each a seed, or set "
+                "sky_model.unseeded_random_sources: draw_and_record to draw one "
+                "at setup and record it in the result's resolved configuration."
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -2104,17 +2325,71 @@ class SkyModelConfig(StrictFrozenModel):
         return _copy_region_sequence(value)
 
 
-class ObsTimeConfig(StrictFrozenModel):
-    """Required observation start, duration, and cadence.
+_EXPOSURE_RULE_GUIDANCE = (
+    "obs_time.exposure_rule is required (no default): 'full_cadence' makes every "
+    "sample time_step_seconds wide, so when duration_seconds is not a whole "
+    "number of cadences the last sample runs past the end of the observation; "
+    "'clip_last' ends the last sample at the end of the observation, its width "
+    "the remaining duration and its centre the midpoint of that exposure.  The "
+    "two give the same grid when duration_seconds is a whole number of cadences"
+)
 
-    This untagged UTC interval remains the only ``rime`` time input.  The
-    model and every serialized ``rime`` snapshot stay
-    byte-identical when the full-sidereal variant is absent.
+
+class ObsTimeConfig(StrictFrozenModel):
+    """Required observation start, duration, cadence, and exposure rule.
+
+    This untagged UTC interval remains the only ``rime`` time input.
+    ``start_time`` is the centre of the first sample, an ISO-8601 UTC calendar
+    timestamp read exactly; the observation interval is
+    ``[start_time - time_step_seconds/2, start_time - time_step_seconds/2 +
+    duration_seconds)``.  ``exposure_rule`` decides the last sample when the
+    duration is not a whole number of cadences (see
+    :data:`radiosim.core.time_grid.ExposureRule`).
     """
 
     start_time: str
     duration_seconds: PositiveFiniteFloat
     time_step_seconds: PositiveFiniteFloat
+    exposure_rule: Literal["full_cadence", "clip_last"]
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def require_exposure_rule(cls, data: Any, handler: Any) -> Any:
+        """Name both readings when ``exposure_rule`` is missing.
+
+        Every other error of the section is kept; only the bare "field
+        required" of ``exposure_rule`` is replaced by the guidance.
+        """
+        try:
+            return handler(data)
+        except ValidationError as error:
+            details = cast(list[dict[str, Any]], error.errors())
+            if not any(
+                detail["type"] == "missing" and detail["loc"] == ("exposure_rule",)
+                for detail in details
+            ):
+                raise
+            rewritten: list[Any] = []
+            for detail in details:
+                if detail["type"] == "missing" and detail["loc"] == ("exposure_rule",):
+                    rewritten.append(
+                        {
+                            "type": PydanticCustomError(
+                                "missing", _EXPOSURE_RULE_GUIDANCE
+                            ),
+                            "loc": detail["loc"],
+                            "input": detail["input"],
+                        }
+                    )
+                else:
+                    rewritten.append(
+                        {
+                            key: detail[key]
+                            for key in ("type", "loc", "input", "ctx")
+                            if key in detail
+                        }
+                    )
+            raise ValidationError.from_exception_data(error.title, rewritten) from None
 
     @field_validator("start_time")
     @classmethod
@@ -2318,6 +2593,80 @@ ObsFrequencyConfig = Annotated[
 ]
 
 
+class ZenithDriftPhaseCenterConfig(StrictFrozenModel):
+    """``visibility.phase_center`` stated explicitly as the fixed zenith drift.
+
+    Equivalent to leaving the block out: the same phase and the same result
+    identity.  :class:`VisibilityConfig` drops it from every dump, as it drops
+    an absent block, so the document dump, the resolved echo and therefore
+    both fingerprints match the run without it.  It exists so a document can
+    say so in words.
+    """
+
+    kind: Literal["zenith_drift"]
+
+
+class TrackedPhaseCenterConfig(StrictFrozenModel):
+    """``visibility.phase_center`` fixed in right ascension and declination.
+
+    Every field except ``equinox`` is required, and ``equinox`` is required
+    exactly when ``frame`` is ``fk5``: which catalogue frame the coordinate is
+    meant in is a convention with two legitimate readings, so it is never
+    defaulted.  The phase is ``exp(-2 pi i b.(s - s0(t)) / lambda)`` with
+    ``s0(t)`` this coordinate carried through the same transform as every
+    source; the beam does not move (see
+    :class:`radiosim.core.phase_center.TrackedPhaseCenter`).
+    """
+
+    kind: Literal["tracked"]
+    frame: Literal["icrs", "fk5"]
+    ra_deg: Annotated[float, Field(ge=0.0, lt=360.0, allow_inf_nan=False)]
+    dec_deg: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+    name: Annotated[str, Field(min_length=1)]
+    equinox: str | None = None
+
+    @model_validator(mode="after")
+    def require_equinox_for_fk5(self) -> TrackedPhaseCenterConfig:
+        if self.frame == "fk5" and self.equinox is None:
+            raise ValueError(
+                "visibility.phase_center.equinox is required for frame 'fk5' "
+                "(a Julian epoch such as 'J2000.0')"
+            )
+        if self.frame == "icrs" and self.equinox is not None:
+            raise ValueError(
+                "visibility.phase_center.equinox is only valid for frame 'fk5'; "
+                "icrs has no equinox"
+            )
+        if not self.name.strip():
+            raise ValueError("visibility.phase_center.name must not be blank")
+        from radiosim.core.phase_center import InvalidPhaseCenterError
+
+        try:
+            self.to_phase_center()
+        except InvalidPhaseCenterError as error:
+            # A config issue, not a traceback: Pydantic reports ValueError only.
+            raise ValueError(str(error)) from error
+        return self
+
+    def to_phase_center(self) -> Any:
+        """Return the canonical :class:`TrackedPhaseCenter` this block states."""
+        from radiosim.core.phase_center import TrackedPhaseCenter
+
+        return TrackedPhaseCenter(
+            frame=self.frame,
+            ra_deg=float(self.ra_deg),
+            dec_deg=float(self.dec_deg),
+            name=self.name,
+            equinox=self.equinox,
+        )
+
+
+PhaseCenterConfig = Annotated[
+    ZenithDriftPhaseCenterConfig | TrackedPhaseCenterConfig,
+    Field(discriminator="kind"),
+]
+
+
 class VisibilityConfig(StrictFrozenModel):
     """Visibility calculation input.
 
@@ -2338,6 +2687,22 @@ class VisibilityConfig(StrictFrozenModel):
     #: silent.  Prefer
     #: ``sky_representation: hybrid``, which sums both components losslessly.
     allow_lossy_point_rasterization: bool = False
+    #: The phase centre.  ``None`` -- the block left out -- and an explicit
+    #: ``kind: zenith_drift`` are both the fixed zenith drift; either is
+    #: dropped from every dump, so the document keeps its
+    #: ``provenance_sha256``.
+    phase_center: PhaseCenterConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_default_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent or zenith-drift ``phase_center`` out of every dump."""
+        data: Any = handler(self)
+        is_default = self.phase_center is None or isinstance(
+            self.phase_center, ZenithDriftPhaseCenterConfig
+        )
+        if is_default and isinstance(data, dict):
+            cast(dict[str, Any], data).pop("phase_center", None)
+        return cast(Any, data)
 
 
 class SkyModelPrecisionInput(StrictFrozenModel):
@@ -2553,6 +2918,21 @@ class MModeExecutionConfig(StrictFrozenModel):
         return self
 
 
+class DaskExecutionConfig(StrictFrozenModel):
+    """The strict ``execution.dask`` block, required with ``backend: dask``.
+
+    ``backend: dask`` always computes on Dask arrays; this block says how they
+    are chunked, and has no default because the choice can change results:
+    ``"whole_array"`` makes each array one chunk, a positive integer is the
+    largest chunk in bytes, and a reduction spanning several chunks is summed
+    in Dask's order, not NumPy's.  The block is echoed into the resolved
+    configuration and the backend name (``dask-cpu[...]``) into the result's
+    backend provenance; it does not enter ``scientific_sha256``.
+    """
+
+    chunks: Literal["whole_array"] | Annotated[int, Field(strict=True, ge=1)]
+
+
 class ExecutionConfig(StrictFrozenModel):
     """Declared execution strategy; no backend construction occurs here."""
 
@@ -2569,6 +2949,18 @@ class ExecutionConfig(StrictFrozenModel):
     offline: bool = False
     sky_loading: SkyLoadingConfig = Field(default_factory=SkyLoadingConfig)
     solver: SolverExecutionConfig = Field(default_factory=SolverExecutionConfig)
+    #: Required with ``backend='dask'`` and forbidden with any other backend.
+    #: ``None`` stays out of every dump, so a document without it keeps its
+    #: provenance digest.
+    dask: DaskExecutionConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_dask(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``execution.dask`` block out of every dump."""
+        data: Any = handler(self)
+        if isinstance(data, dict) and self.dask is None:
+            cast(dict[str, Any], data).pop("dask", None)
+        return cast(Any, data)
 
     @model_validator(mode="before")
     @classmethod
@@ -3142,8 +3534,8 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
     profile have an exact compact aperture-plane profile in v1.  The direct and
     derived Gaussian shortcut does not uniquely specify a compact disk pupil,
     the direct cosine shortcut declares no radial-pupil inverse, and the
-    numerical illumination response is a fixed 256-node trapezoidal Hankel rule
-    rather than the continuum transform of a retained pupil discretization.
+    numerical illumination response is a converged numerical Hankel transform
+    of the illumination formula, not a retained pupil profile.
     """
     model: object
     if isinstance(beams, (SharedFITSBeamsConfig, PerAntennaFITSBeamsConfig)):
@@ -3723,6 +4115,11 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "polarized m-mode input requires an explicit canonical "
         "tangent-polarization frame."
     ),
+    "mmode_start_time_resolution": (
+        "execution.simulator='mmode' accepts obs_time.start_time only to the whole "
+        "millisecond, because the solver anchors its celestial frame there; round "
+        "the start to the millisecond yourself, or use execution.simulator='rime'."
+    ),
     "mmode_iers_range": (
         "the full-sidereal UTC mapping is outside the available offline IERS table."
     ),
@@ -3756,6 +4153,22 @@ def _mmode_issue(path: str, code: str, hint: str | None = None) -> ConfigIssue:
     frozen text.
     """
     return ConfigIssue(path, code, MMODE_ISSUE_MESSAGES[code], hint)
+
+
+def _is_finer_than_a_millisecond(start_time: str) -> bool:
+    """Return whether a start has a nonzero part below the millisecond.
+
+    Judged by value, so ``.1230`` is a whole millisecond.  A start that does not
+    parse is left to the ``invalid_start_time`` rule.
+    """
+    from radiosim.core.result import InvalidTimeGridError
+    from radiosim.core.time_grid import parse_utc_start_time
+
+    try:
+        instant = parse_utc_start_time(start_time)
+    except InvalidTimeGridError:
+        return False
+    return (instant.seconds_of_day * 1000).denominator != 1
 
 
 def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
@@ -3798,6 +4211,12 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         issues.append(_mmode_issue("execution.mmode.mmax", "mmode_quadrature_azimuth"))
 
     if full_sidereal:
+        # The frame is anchored at the millisecond label of the ERA grid, which
+        # itself uses every digit; a finer start would put the two apart.
+        if _is_finer_than_a_millisecond(config.obs_time.start_time):
+            issues.append(
+                _mmode_issue("obs_time.start_time", "mmode_start_time_resolution")
+            )
         samples = cast(FullSiderealObsTimeConfig, time_input).sidereal_samples
         if samples < 2 * block.mmax + 1:
             issues.append(_mmode_issue("obs_time.sidereal_samples", "mmode_nyquist"))
@@ -3855,6 +4274,18 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     # offset is non-zero, so its presence is the displacement.
     if getattr(config.beams, "pointing", None) is not None:
         issues.append(_mmode_issue("beams.pointing", "mmode_phase_center"))
+    # A tracked phase centre moves s0(t) through the sky, so the phase is not
+    # stationary in the m-mode solver's frozen frame.
+    if isinstance(config.visibility.phase_center, TrackedPhaseCenterConfig):
+        issues.append(
+            _mmode_issue(
+                "visibility.phase_center",
+                "mmode_phase_center",
+                "a tracked phase centre is not stationary in the m-mode frozen "
+                "frame; remove visibility.phase_center or use "
+                "execution.simulator='rime'; issue code mmode_phase_center.",
+            )
+        )
 
     if issues or not full_sidereal:
         return issues
@@ -3874,6 +4305,49 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         return issues
     if not full_sidereal_iers_covered(resolved_time.start_time):
         issues.append(_mmode_issue("obs_time.start_time", "mmode_iers_range"))
+    return issues
+
+
+def _diffuse_frequency_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """A pygdsm source whose model is not defined at every observation channel.
+
+    The same rule the loader applies at setup (``_require_model_frequencies``),
+    from the registry's static ranges, so ``radiosim validate`` reports it.
+    """
+    from radiosim.core.sky.registry import DIFFUSE_MODELS
+    from radiosim.io.config_resolution import (
+        _resolve_frequency,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    channels = _resolve_frequency(config.obs_frequency).channel_frequencies_hz
+    issues: list[ConfigIssue] = []
+    for index, source in enumerate(config.sky_model.sources):
+        if isinstance(source, DiffuseSkySourceConfig):
+            model, path = _diffuse_model(source.kind, {"model": source.model}), "model"
+        elif isinstance(source, RealisticForegroundSourceConfig):
+            model = _diffuse_model(source.diffuse, source.diffuse_kwargs)
+            path = "diffuse"
+        elif isinstance(source, CustomRegisteredSourceConfig):
+            model, path = _diffuse_model(source.kind, source.options), "kind"
+        else:
+            continue
+        if model is None or model not in DIFFUSE_MODELS:
+            continue
+        low, high = DIFFUSE_MODELS[model].freq_range
+        outside = [f for f in channels if not low <= f <= high]
+        if outside:
+            issues.append(
+                ConfigIssue(
+                    f"sky_model.sources[{index}].{path}",
+                    "diffuse_model_frequency_range",
+                    f"{model} is defined from {low / 1e6:g} to {high / 1e6:g} MHz; "
+                    f"{len(outside)} observation channel"
+                    f"{'' if len(outside) == 1 else 's'} outside it (first "
+                    f"{outside[0] / 1e6:g} MHz)",
+                    "Choose a model defined over the band, or observe inside "
+                    "its range.",
+                )
+            )
     return issues
 
 
@@ -3926,6 +4400,32 @@ def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return issues
 
 
+def _dask_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """``execution.dask`` is required with ``backend: dask``, refused otherwise."""
+    execution = config.execution
+    if execution.backend == "dask" and execution.dask is None:
+        return [
+            ConfigIssue(
+                "execution.dask",
+                "dask_block_required",
+                "execution.backend='dask' requires an explicit execution.dask "
+                "block naming its chunks.",
+                "Set execution.dask.chunks to 'whole_array' (one chunk per "
+                "array) or to the largest chunk in bytes; the choice can change "
+                "the last bits of a result, so it has no default.",
+            )
+        ]
+    if execution.backend != "dask" and execution.dask is not None:
+        return [
+            ConfigIssue(
+                "execution.dask",
+                "dask_block_forbidden",
+                "execution.dask is only valid when execution.backend='dask'.",
+            )
+        ]
+    return []
+
+
 def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     """Collect every pure cross-field issue from a valid input model."""
     issues: list[ConfigIssue] = _stage1_semantic_issues(config)
@@ -3936,6 +4436,8 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     # decide which time variant belongs to which simulator.
     issues.extend(_mmode_semantic_issues(config))
     issues.extend(_noise_semantic_issues(config))
+    issues.extend(_dask_semantic_issues(config))
+    issues.extend(_diffuse_frequency_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
         config.obs_time.time_step_seconds > config.obs_time.duration_seconds
     ):
@@ -3946,16 +4448,17 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
                 "must be <= obs_time.duration_seconds",
             )
         )
-    try:
-        from astropy.time import Time
+    from radiosim.core.result import InvalidTimeGridError
+    from radiosim.core.time_grid import parse_utc_start_time
 
-        _ = Time(config.obs_time.start_time)
-    except Exception:
+    try:
+        _ = parse_utc_start_time(config.obs_time.start_time)
+    except InvalidTimeGridError as error:
         issues.append(
             ConfigIssue(
                 "obs_time.start_time",
                 "invalid_start_time",
-                "must be an Astropy-parseable ISO time",
+                str(error),
             )
         )
 
@@ -4450,6 +4953,7 @@ _KNOWN_FIELDS_BY_PARENT: dict[str, tuple[str, ...]] = {
     "workflow": tuple(CliWorkflowConfig.model_fields),
     "execution": tuple(ExecutionConfig.model_fields),
     "execution.mmode": tuple(MModeExecutionConfig.model_fields),
+    "execution.dask": tuple(DaskExecutionConfig.model_fields),
     "execution.precision": tuple(PrecisionInput.model_fields),
     "visibility": tuple(VisibilityConfig.model_fields),
 }
@@ -5013,6 +5517,7 @@ def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 120.0,
             "time_step_seconds": 60.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",

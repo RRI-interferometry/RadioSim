@@ -1165,6 +1165,7 @@ def test_simulator_visibilities_match_explicit_reference_stokes(tmp_path, monkey
         "start_time": start,
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
+        "exposure_rule": "full_cadence",
     }
     from_file = np.asarray(
         Simulator.from_mapping(with_receptor_frame(mapping), base_dir=tmp_path)

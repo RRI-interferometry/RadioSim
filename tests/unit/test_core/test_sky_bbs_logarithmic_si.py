@@ -398,6 +398,7 @@ def test_simulator_visibilities_follow_the_ordinary_polynomial(tmp_path, backend
         "start_time": START_ISO,
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
+        "exposure_rule": "full_cadence",
     }
     # A rime run whose result the receptor frame can change names it; ``celestial``
     # is the frame these values were pinned under.

@@ -52,6 +52,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "MMODE_GAUSSIAN_EXTENT_CODE",
     "MMODE_GAUSSIAN_EXTENT_MESSAGE",
+    "MMODE_OFFSET_REFLECTOR_CODE",
+    "MMODE_OFFSET_REFLECTOR_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_MALFORMED_CODE",
     "MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE",
     "MModeSimulator",
@@ -75,6 +77,16 @@ MMODE_GAUSSIAN_EXTENT_MESSAGE: Final = (
     "quadrature reaches beyond the plane's hemisphere or needs more nodes than "
     "the solver allows; use rime or a smaller source."
 )
+
+#: The exact ``mmode_offset_reflector`` code and message (D18 L3).
+MMODE_OFFSET_REFLECTOR_CODE: Final = "mmode_offset_reflector"
+MMODE_OFFSET_REFLECTOR_MESSAGE: Final = (
+    "execution.simulator='mmode' does not support beams.model.offset_reflector: "
+    "its two circular hands sample the scalar pattern at displaced directions, "
+    "the same structure as beams.squint, which the m-mode solver refuses; use "
+    "rime or remove the block."
+)
+
 
 #: How many offending rows a morphology hint names before it only counts.
 _NAMED_ROWS: Final = 5
@@ -301,9 +313,15 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
+        _refuse_single_feeds(request.receptors)
+        _refuse_general_feed_pairs(request.receptors)
         shapes = _request_morphology_issues(request)
         if not shapes:
             shapes = _request_gaussian_extent_issues(request)
+        shapes = (
+            *shapes,
+            *_offset_reflector_issues(request.beam_system.state.resolved),
+        )
         if shapes:
             public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
                 request
@@ -492,6 +510,72 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
     )
 
 
+#: The refusal code of a single-feed antenna under the m-mode strategy.
+MMODE_SINGLE_FEED_CODE = "mmode_single_feed"
+MMODE_SINGLE_FEED_MESSAGE = (
+    "execution.simulator 'mmode' cannot carry a single-feed antenna "
+    "(receptors.*.single_feed): its receptor cells build a two-feed C and "
+    "publish all four products. Use execution.simulator 'rime'."
+)
+
+
+def _refuse_single_feeds(receptors: ResolvedReceptorSet) -> None:
+    """Refuse any single-feed antenna before the m-mode solver does any work.
+
+    The governed receptor cells (``core/mmode/transfer.py``) build a 2x2 ``C``
+    from each antenna's basis and feed rotation and publish all four products;
+    a one-receptor antenna would be given a second feed it does not have.
+
+    Raises
+    ------
+    radiosim.io.config_resolution.UnsupportedConfigError
+        Code :data:`MMODE_SINGLE_FEED_CODE`, when any antenna has one receptor.
+    """
+    from radiosim.io.config import ConfigIssue
+    from radiosim.io.config_resolution import UnsupportedConfigError
+
+    if receptors.has_single_feed:
+        raise UnsupportedConfigError(
+            [
+                ConfigIssue(
+                    "receptors",
+                    MMODE_SINGLE_FEED_CODE,
+                    MMODE_SINGLE_FEED_MESSAGE,
+                    stage="unsupported",
+                )
+            ]
+        )
+
+
+def _refuse_general_feed_pairs(receptors: ResolvedReceptorSet) -> None:
+    """Refuse a general feed pair before any m-mode work.
+
+    The governed receptor cells (``core/mmode/transfer.py``) rebuild each
+    antenna's ``C`` from its basis and feed rotation alone, so a general
+    pair's ellipses would be dropped without notice.
+
+    Raises
+    ------
+    radiosim.core.receptor.UnsupportedFeedGeometryError
+        Any antenna carries a general feed pair.
+    """
+    from radiosim.core.receptor import UnsupportedFeedGeometryError
+
+    general = [
+        antenna.name
+        for antenna, receptor in receptors.receptor_by_antenna.items()
+        if receptor.feed_pair is not None
+    ]
+    if general:
+        raise UnsupportedFeedGeometryError(
+            "execution.simulator 'mmode' cannot carry a general feed pair "
+            "(receptors.*.feeds), set for antenna(s) "
+            f"{', '.join(repr(name) for name in general)}: its receptor cells "
+            "rebuild an ideal C from the basis and feed rotation alone. Use "
+            "execution.simulator 'rime', or the ideal basis/feed_rotation_deg form."
+        )
+
+
 def static_public_capability_issues(
     *,
     sky_representation: str,
@@ -545,4 +629,30 @@ def static_public_capability_issues(
     issues = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
         cast("SkySolveRequest", view)
     )
-    return tuple(cast("list[ConfigIssue]", issues))
+    return (
+        *cast("list[ConfigIssue]", issues),
+        *_offset_reflector_issues(resolved_beams),
+    )
+
+
+def _offset_reflector_issues(resolved_beams: object) -> tuple[ConfigIssue, ...]:
+    """Return the ``mmode_offset_reflector`` issue when any antenna carries one.
+
+    The refusal lives in this strategy because the governed solver's public
+    rule set cannot change here; it joins that rule set's issues in both the
+    ``run()`` check and the document-level check.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    for assignment in getattr(resolved_beams, "assignments", ()):
+        model = getattr(getattr(assignment, "definition", None), "model", None)
+        if getattr(model, "offset_reflector", None) is not None:
+            return (
+                ConfigIssue(
+                    "beams",
+                    MMODE_OFFSET_REFLECTOR_CODE,
+                    MMODE_OFFSET_REFLECTOR_MESSAGE,
+                    stage="unsupported",
+                ),
+            )
+    return ()

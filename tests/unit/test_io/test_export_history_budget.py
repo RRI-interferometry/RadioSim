@@ -85,6 +85,8 @@ def _simulate(layout: Path, output: Path, output_format: str, channels: int) -> 
             "1073",
             "--start-time",
             "2025-01-01T00:00:00",
+            "--exposure-rule",
+            "full_cadence",
             "--format",
             output_format,
             "--output",

@@ -317,12 +317,15 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: the parent ``1bd0ae4``, ``d7617fc6...`` after the change's stage A and
 #: ``8b448309...`` after stage B and ``87801519...`` after the truncation
 #: gate's tier 1c, before its residual bound, and ``d96dda52...`` before both
-#: tier-1c limits became relative, and ``f15675a7...`` before queue rows 31 and
-#: 64 (HEALPix and hybrid skies, every point spectrum, the harmonic fixes),
-#: re-measured on 2026-12-11 on osx-arm64 Python 3.11.  A morphology block of
-#: zero axes gives the same cube.
+#: tier-1c limits became relative, and ``f15675a7...`` before two changes made
+#: on separate branches: the analytic beam taking ``sin(theta)`` from
+#: ``cos(alt)`` (queue row 62, item b; ``b16d878a...`` with that alone) and
+#: queue rows 31 and 64 (HEALPix and hybrid skies, every point spectrum, the
+#: harmonic fixes; ``062c0879...`` with those alone).  With both merged it is
+#: the value below, on osx-arm64 Python 3.11.  A morphology block of zero axes
+#: gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "062c0879ba0d048e0aa5d355cc5762a9a117622923aac6de5c78ad40ae7d46b6"
+    "c2f8129e91306562bbae61e58703457b100d807776f948c1c08bc709baeae940"
 )
 
 

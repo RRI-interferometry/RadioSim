@@ -88,6 +88,7 @@ def _mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         baseline_selection={"correlations": "auto"},
         sky_model={"sources": sources, "mixed_model_policy": "allow"},
@@ -203,6 +204,10 @@ def offline_diffuse(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda _path: _FakeDiffuseModel,
     )
     monkeypatch.setattr(diffuse_module, "require_service", lambda *a, **k: None)
+    # The stand-in reads no data file, so an offline run must not look for one.
+    monkeypatch.setattr(
+        diffuse_module, "_offline_pygdsm_note", lambda _model: "offline: stand-in"
+    )
 
 
 def _direct_diffuse(nside: int):

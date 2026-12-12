@@ -23,8 +23,12 @@ Current Implementations
       polarized capability is not a speed claim
     - The production run computes on NumPy for every backend and only wraps
       its finished cube with the selected backend
-    - Public scope: point-source skies with scalar beams; a HEALPix-bearing
-      sky and ``beams.squint`` are refused at ``run()``
+    - Public scope: point and Gaussian skies (scalar or full Stokes) with
+      power-law or piecewise power-law spectra, scalar beams and full-efield
+      beams (``short_dipole``, FITS ``uvbeam_peak_common_v1``), all three
+      ``receptors.frame`` values, and no optional Jones terms.  HEALPix-bearing
+      and hybrid skies, nonempty optional Jones inventories, sampled and
+      polynomial spectra, and ``beams.squint`` are refused at ``run()``
 
 Registry
 --------
@@ -194,9 +198,9 @@ def list_simulators() -> dict[str, str]:
     >>> print(sims["mmode"])
     m-mode full-sidereal harmonic forward model (full Stokes)
     >>>
-    >>> # Check if a specific simulator is available
-    >>> if "fft" in list_simulators():
-    ...     sim = get_simulator("fft")
+    >>> # Check if a specific simulator is registered
+    >>> "mmode" in list_simulators()
+    True
 
     See Also
     --------

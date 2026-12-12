@@ -84,7 +84,9 @@ def open_waveguide_illumination(
     - H-plane: ``cos(pi * b * sin(theta) / lambda) / (1 - (2*b*sin(theta)/lambda)^2)``
 
     The H-plane expression has a removable singularity at
-    ``2*b*sin(theta)/lambda = +/-1`` where the limit is ``pi/4``.
+    ``2*b*sin(theta)/lambda = 1`` where the limit is ``pi/4``; it is evaluated
+    as ``(pi/2) sinc((1 - 2x)/2) / (1 + 2x)``, the same function with no
+    singular point, so no tolerance band is patched.
 
     Parameters
     ----------
@@ -104,16 +106,11 @@ def open_waveguide_illumination(
 
     sin_theta = np.sin(theta_illumination)
     x = b_over_lambda * sin_theta  # b * sin(theta) / lambda
-    denom = 1.0 - (2.0 * x) ** 2
-
-    # Evaluate cos(pi * x) / denom, handling singularity via L'Hopital
-    singular = np.abs(denom) < 1e-12
-    safe_denom = np.where(singular, 1.0, denom)
-    h_plane = np.where(
-        singular,
-        np.pi / 4.0,
-        np.cos(np.pi * x) / safe_denom,
-    )
+    # cos(pi x) = sin(pi t / 2) and 1 - 4 x^2 = t (1 + 2x) with t = 1 - 2x;
+    # np.sinc(z) = sin(pi z) / (pi z), so the quotient is exact at x = 1/2.
+    # The factor is even in x, so |x| keeps 1 + 2x away from zero.
+    ax = np.abs(x)
+    h_plane = (np.pi / 2.0) * np.sinc((1.0 - 2.0 * ax) / 2.0) / (1.0 + 2.0 * ax)
 
     return e_plane, h_plane
 

@@ -25,6 +25,7 @@ from radiosim.core.visibility_healpix import (
     calculate_visibility_healpix,
 )
 from tests.fixtures.beamfits import write_scalar_efield_beamfits
+from tests.fixtures.configs import backend_execution
 
 
 @pytest.mark.parametrize(
@@ -321,7 +322,7 @@ def test_padded_complete_solvers_keep_dummy_signal_neutral_for_beams(
         "location": LOCATION,
         "time_grid": TIME_GRID,
         "frequencies": FREQUENCIES,
-        "backend": backend,
+        **backend_execution(backend),
         "receptors": simulator.receptors,
     }
 
@@ -340,6 +341,8 @@ def test_padded_complete_solvers_keep_dummy_signal_neutral_for_beams(
         healpix=_ThreePixelHealpix(),
         has_polarized_healpix_maps=True,
         brightness_conversion="rayleigh-jeans",
+        polarization_brightness_conversion="rayleigh-jeans",
+        coherent_brightness_conversion=False,
         model_name="perf001-three-pixel",
     )
     healpix_identity = _calculate_visibility_healpix(
@@ -393,7 +396,7 @@ def test_padded_solver_with_direction_and_baseline_terms_matches_identity_contro
         "location": WORKLOAD_LOCATION,
         "time_grid": WORKLOAD_TIME_GRID,
         "frequencies": frequencies,
-        "backend": backend,
+        **backend_execution(backend),
         "receptors": receptors,
         "jones_terms": jones_terms,
         "solver_execution": execution,
@@ -471,7 +474,7 @@ def test_zero_visible_short_circuit_precedes_bucket_resolution(
         "location": LOCATION,
         "time_grid": TIME_GRID,
         "frequencies": FREQUENCIES,
-        "backend": backend,
+        **backend_execution(backend),
         "receptors": simulator.receptors,
         "_source_bucket_policy": PRODUCTION_SOURCE_BUCKET_POLICY,
     }
@@ -485,6 +488,8 @@ def test_zero_visible_short_circuit_precedes_bucket_resolution(
             healpix=_NonVisibleHealpix(),
             has_polarized_healpix_maps=False,
             brightness_conversion="rayleigh-jeans",
+            polarization_brightness_conversion="rayleigh-jeans",
+            coherent_brightness_conversion=False,
             model_name="perf001-non-visible",
         ),
         **common,
@@ -519,7 +524,9 @@ def test_fast_healpix_preserves_pre_p_b_cast_before_scale_bytes(
         tmp_path,
         {"mode": "analytic"},
     )
-    backend_kwargs = {"mode": "cpu"} if backend_name == "dask" else {}
+    backend_kwargs = (
+        {"mode": "cpu", "chunks": "whole_array"} if backend_name == "dask" else {}
+    )
     backend = get_backend(backend_name, precision="mixed", **backend_kwargs)
     scale = 1.0000000596046448
     healpix = _ThreePixelHealpix()
@@ -575,6 +582,8 @@ def test_fast_healpix_preserves_pre_p_b_cast_before_scale_bytes(
             healpix=healpix,
             has_polarized_healpix_maps=include_polarization,
             brightness_conversion="rayleigh-jeans",
+            polarization_brightness_conversion="rayleigh-jeans",
+            coherent_brightness_conversion=False,
             model_name="perf001-fast-cast-order",
         ),
         instrument=instrument,
@@ -684,6 +693,8 @@ def test_healpix_planck_converts_logical_temperatures_before_zero_flux_padding(
             healpix=_ThreePixelHealpix(),
             has_polarized_healpix_maps=True,
             brightness_conversion="planck",
+            polarization_brightness_conversion="rayleigh-jeans",
+            coherent_brightness_conversion=False,
             model_name="perf001-planck-order",
         ),
         instrument=instrument,

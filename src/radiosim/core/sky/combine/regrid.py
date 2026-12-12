@@ -135,6 +135,99 @@ def _validate_requested_healpix_grid(
         )
 
 
+def _tangent_north_east(vectors: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """IAU North and East unit vectors at unit ``vectors`` of shape ``(3, n)``.
+
+    HEALPix pixel centres never lie on a pole, so the basis is defined at
+    every one of them.
+    """
+    x, y, z = vectors
+    rho = np.hypot(x, y)
+    north = np.stack([-z * x / rho, -z * y / rho, rho])
+    east = np.stack([-y / rho, x / rho, np.zeros_like(rho)])
+    return north, east
+
+
+def _transport_angle(source: np.ndarray, target: np.ndarray) -> np.ndarray:
+    """Position angle of ``source``'s North, carried to ``target``.
+
+    The source North vector is parallel-transported along the great circle
+    from each source direction to its target direction (``(3, n)`` unit
+    vectors, never antipodal here) and its position angle is measured North
+    through East in the target basis. This is the ``angle`` of
+    :func:`~radiosim.core.polarization_transport.transport_linear_stokes`.
+    """
+    source_north, _ = _tangent_north_east(source)
+    target_north, target_east = _tangent_north_east(target)
+    cosine = np.sum(source * target, axis=0)
+    carried = source_north - (
+        np.sum(source_north * target, axis=0) / (1.0 + cosine)
+    ) * (source + target)
+    return np.arctan2(
+        np.sum(carried * target_east, axis=0),
+        np.sum(carried * target_north, axis=0),
+    )
+
+
+def _regrid_linear_polarization(
+    q_maps: np.ndarray,
+    u_maps: np.ndarray,
+    *,
+    nside_in: int,
+    nside_out: int,
+    nest: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Regrid dense IAU Q/U rows ``(n_freq, npix)`` as a spin-2 field.
+
+    The same rule as ``healpy.ud_grade(power=0)`` applies to the scalar maps,
+    with each value first expressed in the basis it is averaged or copied in.
+    A downgrade carries each child's ``Q + iU`` into its parent pixel's
+    North/East basis (parallel transport along the great circle between the
+    two centres) and averages the children; an upgrade carries the parent's
+    value into each child's basis. ``ud_grade`` on Q and U separately skips
+    the basis change, which is wrong where the basis turns across a pixel,
+    most near the poles.
+    """
+    from radiosim.core.polarization_transport import transport_linear_stokes
+
+    q_in = np.asarray(q_maps, dtype=np.float64)
+    u_in = np.asarray(u_maps, dtype=np.float64)
+    npix_in = int(hp.nside2npix(nside_in))
+    npix_out = int(hp.nside2npix(nside_out))
+    if not nest:
+        # Work in NEST, where the children of parent p are p*f .. p*f+f-1.
+        to_nest = hp.nest2ring(nside_in, np.arange(npix_in))
+        q_in, u_in = q_in[:, to_nest], u_in[:, to_nest]
+    if nside_out < nside_in:
+        factor = (nside_in // nside_out) ** 2
+        children = np.arange(npix_in)
+        angle = _transport_angle(
+            np.asarray(hp.pix2vec(nside_in, children, nest=True)),
+            np.asarray(hp.pix2vec(nside_out, children // factor, nest=True)),
+        )
+        q_t, u_t = transport_linear_stokes(q_in, u_in, angle, xp=np)
+        q_out = q_t.reshape(q_t.shape[0], npix_out, factor).mean(axis=2)
+        u_out = u_t.reshape(u_t.shape[0], npix_out, factor).mean(axis=2)
+    else:
+        factor = (nside_out // nside_in) ** 2
+        children = np.arange(npix_out)
+        parents = children // factor
+        angle = _transport_angle(
+            np.asarray(hp.pix2vec(nside_in, parents, nest=True)),
+            np.asarray(hp.pix2vec(nside_out, children, nest=True)),
+        )
+        q_out, u_out = transport_linear_stokes(
+            q_in[:, parents], u_in[:, parents], angle, xp=np
+        )
+    if not nest:
+        to_ring = hp.ring2nest(nside_out, np.arange(npix_out))
+        q_out, u_out = q_out[:, to_ring], u_out[:, to_ring]
+    return (
+        np.asarray(q_out).astype(np.asarray(q_maps).dtype, copy=False),
+        np.asarray(u_out).astype(np.asarray(u_maps).dtype, copy=False),
+    )
+
+
 def regrid_healpix_model(
     model: SkyModel,
     *,
@@ -175,8 +268,13 @@ def regrid_healpix_model(
     Planck Stokes I is converted to per-pixel Jy before resampling, with the
     input and output pixel areas accounted for, then converted back to Planck
     temperature. Rayleigh-Jeans maps retain direct temperature resampling,
-    including signed and zero values. Q/U/V retain component-wise resampling;
-    spin-aware spatial transport is not performed here.
+    including signed and zero values. V is resampled like a Rayleigh-Jeans
+    Stokes-I map. Q and U are a spin-2 field and are resampled together: each
+    value is parallel-transported along the great circle into the basis of the
+    pixel it is averaged into (downgrade) or copied to (upgrade), then
+    averaged or copied as ``healpy.ud_grade(power=0)`` does. Resampling Q and
+    U separately would ignore that the North/East basis turns across a pixel,
+    which matters most near the poles.
     """
     if model.healpix is None:
         raise ValueError("regrid_healpix_model requires a SkyModel with HEALPix data.")
@@ -265,16 +363,29 @@ def regrid_healpix_model(
         if model.brightness_conversion == BrightnessConversion.PLANCK
         else _regrid_rows(source_healpix.maps)
     )
-    q_maps = (
-        None if source_healpix.q_maps is None else _regrid_rows(source_healpix.q_maps)
-    )
-    u_maps = (
-        None if source_healpix.u_maps is None else _regrid_rows(source_healpix.u_maps)
-    )
+    if (source_healpix.q_maps is None) != (source_healpix.u_maps is None):
+        raise ValueError(
+            "regrid_healpix_model: Stokes Q and U are regridded together as a "
+            "spin-2 field; the payload carries only one of them."
+        )
+    q_maps: np.ndarray | None = None
+    u_maps: np.ndarray | None = None
+    if source_healpix.q_maps is not None and source_healpix.u_maps is not None:
+        q_maps, u_maps = _regrid_linear_polarization(
+            source_healpix.q_maps,
+            source_healpix.u_maps,
+            nside_in=source_healpix.nside,
+            nside_out=target_nside,
+            nest=source_healpix.is_nested,
+        )
     v_maps = (
         None if source_healpix.v_maps is None else _regrid_rows(source_healpix.v_maps)
     )
 
+    # ``require_dense`` let through only a payload whose columns are every
+    # pixel in natural order, stated or not. The regridded rows are every
+    # pixel of the new grid in that same order, so the old index array (sized
+    # for the old nside) is dropped rather than carried over.
     return model.replace(
         healpix=source_healpix.replace(
             maps=maps,
@@ -283,5 +394,6 @@ def regrid_healpix_model(
             q_maps=q_maps,
             u_maps=u_maps,
             v_maps=v_maps,
+            hpx_inds=None,
         )
     )

@@ -55,6 +55,8 @@ def fake_pysm3_polarized(monkeypatch: pytest.MonkeyPatch) -> None:
 
     class FakeEmission:
         shape = iqu.shape
+        # A Quantity's numbers in its native unit.
+        value = iqu
 
         def to(self, *_args: object, **_kwargs: object) -> FakeEmission:
             return self
