@@ -1152,7 +1152,6 @@ class TestCoherentBrightnessConversion:
             sky_coherent,
             nside=64,
             frequencies=np.array([80e6]),
-            clear_other=True,
         )
         # cube discards point payload — we have to use the healpix to
         # rebuild point sources. The brightness cycle alone is what
@@ -1161,7 +1160,6 @@ class TestCoherentBrightnessConversion:
             cube,
             frequency=80e6,
             lossy=True,
-            clear_other=True,
         )
         # Recovered total Stokes I flux should match the injected total
         # to bit-exact precision (linear-only conversion in coherent mode).

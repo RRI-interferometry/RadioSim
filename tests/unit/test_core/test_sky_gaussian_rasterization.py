@@ -76,9 +76,8 @@ def _assert_gaussian_rejection(action: Callable[[], object]) -> None:
 @pytest.mark.parametrize(
     ("major", "minor"), [(7200.0, 3600.0), (36.0, 0.0), (0.0, 36.0), (1e-12, 0.0)]
 )
-@pytest.mark.parametrize("clear_other", [True, False])
 def test_materialization_rejects_any_extended_axis_in_a_mixed_catalog(
-    major: float, minor: float, clear_other: bool
+    major: float, minor: float
 ) -> None:
     sky = _point_sky(major, minor)
     _assert_gaussian_rejection(
@@ -86,7 +85,6 @@ def test_materialization_rejects_any_extended_axis_in_a_mixed_catalog(
             sky,
             nside=NSIDE,
             frequencies=FREQUENCIES_HZ,
-            clear_other=clear_other,
         )
     )
     assert sky.point is not None and sky.point.morphology is not None

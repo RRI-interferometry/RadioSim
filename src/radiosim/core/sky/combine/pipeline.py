@@ -197,7 +197,6 @@ def prepare_sky_model(
             nside=64 if nside is None else nside,
             frequencies=requested_freqs,
             memmap_path=memmap_path,
-            clear_other=True,
             backend=backend,
         )
 
@@ -214,7 +213,7 @@ def prepare_sky_model(
             "evidence; preparation cannot drop or reissue the input identity."
         )
     return materialize_point_sources_model(
-        sky, frequency=frequency, lossy=True, clear_other=True, backend=backend
+        sky, frequency=frequency, lossy=True, backend=backend
     )
 
 

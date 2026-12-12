@@ -1173,14 +1173,9 @@ def test_hybrid_model_under_point_representation_is_now_rejected(
 
     def hybridize(*args: Any, **kwargs: Any):
         resolved = original_prepare(*args, **kwargs)
-        hybrid_sky = materialize_healpix_model(
-            resolved,
-            nside=8,
-            frequencies=frequencies,
-            clear_other=False,
-        )
-        inflated = np.full_like(hybrid_sky.healpix.maps, 1.0e6)
-        return hybrid_sky.replace(healpix=hybrid_sky.healpix.replace(maps=inflated))
+        maps = materialize_healpix_model(resolved, nside=8, frequencies=frequencies)
+        inflated = np.full_like(maps.healpix.maps, 1.0e6)
+        return resolved.replace(healpix=maps.healpix.replace(maps=inflated))
 
     monkeypatch_target = pipeline
     saved = monkeypatch_target.prepare_sky_model

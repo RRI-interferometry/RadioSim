@@ -46,15 +46,14 @@ def materialize_healpix_model(
     frequencies: Sequence[float] | np.ndarray | None = None,
     ordering: str = "ring",
     memmap_path: str | None = None,
-    clear_other: bool = True,
     backend: ArrayBackend | None = None,
 ) -> SkyModel:
     """Materialize a HEALPix payload from a point-source payload.
 
-    By default the result is a HEALPix-only model — the original point
-    payload is dropped so the simulator and downstream code see exactly
-    one representation. Pass ``clear_other=False`` to keep the point
-    payload alongside the new HEALPix payload (a hybrid model).
+    The result is a HEALPix-only model: the new map replaces the point payload
+    it was made from. A model holding both would carry the same emission twice,
+    because a hybrid sky is the sum of its two payloads. ``sky`` itself is not
+    changed, so keep it when the point sources are still needed.
 
     Each source's Q/U is parallel-transported along the great circle to its
     pixel's centre, in whose North/East basis a map's Q/U are written.
@@ -189,9 +188,7 @@ def materialize_healpix_model(
         )
         new_prov = sky.provenance.replace(notes=merged_notes)
 
-    if clear_other:
-        return sky.replace(point=None, healpix=new_healpix, provenance=new_prov)
-    return sky.replace(healpix=new_healpix, provenance=new_prov)
+    return sky.replace(point=None, healpix=new_healpix, provenance=new_prov)
 
 
 def _lossy_conversion_frequency(
@@ -233,15 +230,14 @@ def materialize_point_sources_model(
     flux_limit: float = 0.0,
     *,
     lossy: bool = False,
-    clear_other: bool = True,
     backend: ArrayBackend | None = None,
 ) -> SkyModel:
     """Materialize a point-source payload from a HEALPix payload.
 
-    By default the result is a point-only model — the original HEALPix
-    payload is dropped so the simulator and downstream code see exactly
-    one representation. Pass ``clear_other=False`` to keep the HEALPix
-    payload alongside the new point payload (a hybrid model).
+    The result is a point-only model: the new sources replace the map they were
+    made from. A model holding both would carry the same emission twice,
+    because a hybrid sky is the sum of its two payloads. ``sky`` itself is not
+    changed, so keep it when the map is still needed.
 
     The point fluxes are read from the map channel that is ``frequency`` (Hz);
     without it, the channel that is the model's ``reference_frequency``;
@@ -365,9 +361,7 @@ def materialize_point_sources_model(
         angular_resolution_rad=(pixel_resolution_rad, float(np.pi)),
     )
 
-    if clear_other:
-        return sky.replace(point=new_point, healpix=None, provenance=new_prov)
-    return sky.replace(point=new_point, provenance=new_prov)
+    return sky.replace(point=new_point, healpix=None, provenance=new_prov)
 
 
 def with_memmap_backing(

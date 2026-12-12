@@ -347,7 +347,6 @@ def concat_point_sources(
                 m,
                 frequency=conversion_frequency,
                 lossy=True,
-                clear_other=True,
             )
         if m.point is not None and not m.point.is_empty:
             # A table stated polarization_from_reference='fractional' is made
