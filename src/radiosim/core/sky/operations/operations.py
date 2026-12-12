@@ -22,6 +22,7 @@ from ..containers import (
 )
 from ..containers.constants import BrightnessConversion
 from ..containers.spectral import per_source_reference_frequencies
+from ..support.allocation import allocate_cube, finalize_cube
 from ..support.frequencies import validate_observation_frequencies
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_builder import point_source_data_from_mapping
@@ -398,7 +399,12 @@ def with_memmap_backing(
     sky: SkyModel,
     path: str | None = None,
 ) -> SkyModel:
-    """Return a copy with HEALPix maps backed by memory-mapped files."""
+    """Return a copy with HEALPix maps backed by memory-mapped files.
+
+    The maps go to new files in ``path`` (a new temporary directory when it is
+    omitted). Files already there are left alone, whichever model wrote them, so
+    one directory can hold several models; delete files you no longer need.
+    """
     if sky.healpix is None:
         raise ValueError(
             "No HEALPix maps to back with memmap. Materialize a HEALPix payload first."
@@ -409,12 +415,11 @@ def with_memmap_backing(
 
     os.makedirs(path, exist_ok=True)
 
-    def _to_memmap(arr: np.ndarray, name: str) -> np.memmap:
-        fpath = os.path.join(path, f"{name}.dat")
-        mm = np.memmap(fpath, dtype=arr.dtype, mode="w+", shape=arr.shape)
-        mm[:] = arr
-        mm.flush()
-        return np.memmap(fpath, dtype=arr.dtype, mode="r", shape=arr.shape)
+    def _to_memmap(arr: np.ndarray, name: str) -> np.ndarray:
+        n_freq, n_pix = arr.shape
+        cube = allocate_cube((n_freq, n_pix), arr.dtype, path, name, zero_fill=False)
+        cube[:] = arr
+        return finalize_cube(cube)
 
     healpix = sky.healpix.replace(
         maps=_to_memmap(sky.healpix.maps, "i_maps"),

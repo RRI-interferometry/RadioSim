@@ -15,7 +15,7 @@ Usage pattern (in a loader)::
     i_arr = allocate_cube((n_freq, npix), np.float32, scratch, "i_maps")
     for fi, freq in enumerate(frequencies):
         i_arr[fi] = compute_slice(freq)  # row-at-a-time write
-    i_arr = finalize_cube(i_arr, scratch, "i_maps")  # re-open read-only
+    i_arr = finalize_cube(i_arr)  # re-open read-only
 """
 
 from __future__ import annotations
@@ -76,6 +76,22 @@ def _cleanup_scratch_dirs() -> None:
 _ZERO_FILL_GUARANTEED_BY_PLATFORM = os.name == "posix"
 
 
+def _create_unique_file(directory: str, name: str) -> str:
+    """Create an empty ``<name>.dat`` or ``<name>-<n>.dat`` and return its path.
+
+    The exclusive open makes the check and the creation one step, so two
+    processes sharing a directory cannot be given the same file.
+    """
+    n = 1
+    while True:
+        path = os.path.join(directory, f"{name}.dat" if n == 1 else f"{name}-{n}.dat")
+        try:
+            with open(path, "xb"):
+                return path
+        except FileExistsError:
+            n += 1
+
+
 def allocate_cube(
     shape: tuple[int, int],
     dtype: np.dtype | type,
@@ -94,8 +110,10 @@ def allocate_cube(
         Element dtype.
     memmap_path : str or None
         If ``None``, returns ``np.zeros(shape, dtype=dtype)`` (RAM-backed).
-        If a directory path, returns ``np.memmap`` at
-        ``<memmap_path>/<name>.dat``, mode ``w+``.
+        If a directory path, returns a writable ``np.memmap`` on a new file
+        in it: ``<name>.dat``, or ``<name>-2.dat``, ``<name>-3.dat`` ... when
+        earlier names are taken. An existing file is never opened, because an
+        earlier sky model may still map it; delete files you no longer need.
     name : str
         Logical map name (``"i_maps"``, ``"q_maps"``, ``"u_maps"``,
         ``"v_maps"``).  Used as the filename stem under ``memmap_path``.
@@ -126,8 +144,9 @@ def allocate_cube(
     if memmap_path is None:
         return np.zeros(shape, dtype=dtype)
 
-    fpath = os.path.join(memmap_path, f"{name}.dat")
-    mm = np.memmap(fpath, dtype=dtype, mode="w+", shape=shape)
+    mm = np.memmap(
+        _create_unique_file(memmap_path, name), dtype=dtype, mode="w+", shape=shape
+    )
     # ``np.memmap`` with mode="w+" allocates the file but zero-fill is not
     # guaranteed on all platforms when the file is grown.  Only pay for the
     # explicit zero-fill when it is actually needed (see ``zero_fill``).
@@ -138,35 +157,23 @@ def allocate_cube(
     return mm
 
 
-def finalize_cube(
-    arr: np.ndarray,
-    memmap_path: str | None,
-    name: str,
-) -> np.ndarray:
+def finalize_cube(arr: np.ndarray) -> np.ndarray:
     """Flush and re-open a memmap-backed cube read-only.
 
-    For in-memory arrays (``memmap_path is None`` or ``arr`` is a plain
-    ndarray), returns ``arr`` unchanged.
-
-    For memmap-backed arrays, calls ``arr.flush()`` and returns a new
-    ``np.memmap`` opened in ``mode="r"`` so callers cannot accidentally
-    mutate persisted cubes.
+    An in-memory array is returned unchanged. A memmap from
+    :func:`allocate_cube` is flushed and its own file mapped again in
+    ``mode="r"``, so callers cannot accidentally mutate persisted cubes.
 
     Parameters
     ----------
     arr : np.ndarray
         Array returned by ``allocate_cube`` and subsequently filled.
-    memmap_path : str or None
-        Same value passed to ``allocate_cube``.
-    name : str
-        Same logical name passed to ``allocate_cube``.
 
     Returns
     -------
     np.ndarray
     """
-    if memmap_path is None or not isinstance(arr, np.memmap):
+    if not isinstance(arr, np.memmap) or arr.filename is None:
         return arr
     arr.flush()
-    fpath = os.path.join(memmap_path, f"{name}.dat")
-    return np.memmap(fpath, dtype=arr.dtype, mode="r", shape=arr.shape)
+    return np.memmap(arr.filename, dtype=arr.dtype, mode="r", shape=arr.shape)

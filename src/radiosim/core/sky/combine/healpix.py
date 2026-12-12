@@ -579,13 +579,13 @@ def combine_healpix(
     )
 
     # Flush and re-open read-only if memmap-backed.
-    combined_I = finalize_cube(combined_I, scratch, "i_maps")
+    combined_I = finalize_cube(combined_I)
     if combined_Q is not None:
-        combined_Q = finalize_cube(combined_Q, scratch, "q_maps")
+        combined_Q = finalize_cube(combined_Q)
     if combined_U is not None:
-        combined_U = finalize_cube(combined_U, scratch, "u_maps")
+        combined_U = finalize_cube(combined_U)
     if combined_V is not None:
-        combined_V = finalize_cube(combined_V, scratch, "v_maps")
+        combined_V = finalize_cube(combined_V)
 
     return {
         "healpix_maps": combined_I,

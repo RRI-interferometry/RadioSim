@@ -1166,13 +1166,13 @@ def _point_sources_to_healpix_maps_impl(
     )
 
     # Flush and re-open read-only if memmap-backed.
-    i_arr = finalize_cube(i_arr, scratch, "i_maps")
+    i_arr = finalize_cube(i_arr)
     if q_arr is not None:
-        q_arr = finalize_cube(q_arr, scratch, "q_maps")
+        q_arr = finalize_cube(q_arr)
     if u_arr is not None:
-        u_arr = finalize_cube(u_arr, scratch, "u_maps")
+        u_arr = finalize_cube(u_arr)
     if v_arr is not None:
-        v_arr = finalize_cube(v_arr, scratch, "v_maps")
+        v_arr = finalize_cube(v_arr)
 
     return i_arr, q_arr, u_arr, v_arr, collision_stats
 
