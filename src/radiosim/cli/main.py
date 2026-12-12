@@ -975,7 +975,7 @@ def run_validate_mode(config: str) -> int:
 
 
 def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
-    """Check and display network connectivity status.
+    """Check and display whether each network service answers at its own host.
 
     VizieR is checked at ``vizier_host`` (``--vizier-host``); it has no
     default host, so without one its row says so and it is not checked.
@@ -1009,14 +1009,7 @@ def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
     table.add_column("Endpoint", style="dim")
     table.add_column("Status")
 
-    # General internet row
-    if net_status.internet:
-        inet_status = "[bold green]Online[/bold green]"
-    else:
-        inet_status = "[bold red]Offline[/bold red]"
-    table.add_row("Internet", "8.8.8.8:53", inet_status)
-
-    # Per-service rows
+    # One row per service, each checked at its own host
     for name in SERVICE_ENDPOINTS:
         if name == "vizier" and vizier_host is None:
             host = "no host stated (--vizier-host)"

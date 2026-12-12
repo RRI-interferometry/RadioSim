@@ -183,11 +183,11 @@ def require_pixel_weights(nside: int) -> str:
     server and its mirror), so a file found here is the file healpy then
     reads. Raises :class:`PixelWeightsUnavailableError` where healpy would log
     a warning and drop the weights. Under RadioSim's offline policy
-    (:func:`radiosim.utils.network.offline_policy`) astropy's
+    (:func:`radiosim.utils.network.third_party_data_policy`) astropy's
     ``allow_internet`` is off for the lookup: the package data and the cache
     are read, and no network attempt is made.
     """
-    from radiosim.utils.network import offline_policy
+    from radiosim.utils.network import offline_policy, third_party_data_policy
 
     # astropy.utils.data ships no type information.
     data: Any = importlib.import_module("astropy.utils.data")
@@ -198,7 +198,7 @@ def require_pixel_weights(nside: int) -> str:
             data.conf.set_temp("dataurl", _HEALPY_DATA_URL),
             data.conf.set_temp("dataurl_mirror", _HEALPY_DATA_MIRROR),
             data.conf.set_temp("remote_timeout", 30),
-            data.conf.set_temp("allow_internet", not offline),
+            third_party_data_policy(),
         ):
             return str(data.get_pkg_data_filename(filename, package="healpy"))
     except Exception as exc:

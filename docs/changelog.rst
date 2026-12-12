@@ -6,6 +6,37 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+Changed (network)
+^^^^^^^^^^^^^^^^^
+
+- **Offline runs read cached pygdsm and PySM3 data.** Under
+  ``execution.offline: true`` a ``diffuse_sky`` or ``pysm3`` load reads its
+  data files from astropy's download cache (PySM3 also from its own data
+  folders) and opens no connection; before, it was refused even with every
+  file on disk. The provenance notes say so, and for pygdsm name the cached
+  URL. A file that is not cached raises the new
+  ``CachedDataUnavailableError`` (a ``ConnectionError``) naming it. Haslam and
+  polarized PySM3 ``s1`` runs of the example recipe's instrument (ICRS,
+  NSIDE 16) gave bit-identical visibilities and the same
+  ``scientific_sha256`` offline and online, with files cached and the network
+  blocked. Their ``provenance_sha256`` differs. VizieR and CASDA loads are
+  still refused offline.
+- **Only the services' own hosts are probed.** RadioSim no longer connects to
+  8.8.8.8. ``Simulator.setup()`` probes the hosts its sky sources ask (none
+  for a run without a network source), and each loader probes its own host.
+  The pygdsm host is now ``apps.datacentral.org.au``, which pygdsm asks first,
+  instead of its fallback ``zenodo.org``; the Haslam map's is
+  ``lambda.gsfc.nasa.gov``. ``radiosim status`` has no "Internet" row.
+  ``NetworkStatus.internet`` says whether any probed service host answered and
+  is ``None`` when none was probed; ``is_online()`` probes the services with a
+  fixed host until one answers.
+- **HTTP error statuses are named.** A VizieR or CASDA answer with an error
+  status (404, 503, ...) is reported as, for example, ``HTTP status 404 (Not
+  Found)``, and no longer as a possible schema change. CASDA's 400, which a
+  TAP server gives for a query it cannot run, still mentions the schema.
+  ``get_catalog_columns`` names the status too, where it said "No tables
+  returned".
+
 Changed (diffuse loaders)
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 

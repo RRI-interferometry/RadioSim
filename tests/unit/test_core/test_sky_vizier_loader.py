@@ -566,12 +566,12 @@ def _probe_with_reachable(
     monkeypatch: pytest.MonkeyPatch, *reachable: str
 ) -> list[str]:
     """Run the real availability probe against sockets that answer only for
-    the general check and the ``reachable`` hosts; return the hosts probed."""
+    the ``reachable`` hosts; return the hosts probed."""
     probed: list[str] = []
 
     def check_socket(host: str, port: int, timeout: float) -> bool:
         probed.append(host)
-        return host == "8.8.8.8" or host in reachable
+        return host in reachable
 
     network.clear_cache()
     monkeypatch.setattr(network, "_check_socket", check_socket)
@@ -751,6 +751,40 @@ def test_rows_beside_a_server_error_raise(server):
 def test_rows_with_an_http_error_status_raise(server):
     server((503, _nvss_body()))
     with pytest.raises(RuntimeError, match="HTTP status 503"):
+        _load_nvss(WHOLE_SKY)
+
+
+HTML_404 = b"<!doctype html><html><body>Not Found</body></html>"
+
+
+@pytest.mark.parametrize(
+    ("status", "named"),
+    [
+        (404, r"HTTP status 404 \(Not Found\)"),
+        (503, r"HTTP status 503 \(Service Unavailable\)"),
+    ],
+)
+@pytest.mark.parametrize("region", [WHOLE_SKY, None], ids=["cone", "no-region"])
+def test_an_http_error_status_is_not_called_a_schema_change(
+    server, status, named, region
+):
+    """The parent ended every failed request, this one too, with "the VizieR
+    schema may have changed" (cmp-code-24)."""
+    server((status, HTML_404))
+    with pytest.raises(RuntimeError, match=named) as raised:
+        _load_nvss(region, max_rows=5)
+    text = str(raised.value)
+    assert HOST in text and "VIII/65/nvss" in text
+    assert "schema" not in text and "network issue" not in text
+
+
+def test_a_renamed_column_is_still_called_a_schema_change(server):
+    warning = (
+        b'<INFO name="Warning" value="Column \'S1.4\' unknown in '
+        b"'VIII/65/nvss'\"/>\n</VOTABLE>"
+    )
+    server((200, _nvss_body().replace(b"</VOTABLE>", warning)))
+    with pytest.raises(RuntimeError, match="schema may have changed"):
         _load_nvss(WHOLE_SKY)
 
 
@@ -955,6 +989,13 @@ def test_get_catalog_columns_uses_the_loader_client_without_a_cache(
 
 def _no_service_check(*_args: object, **_kwargs: object) -> None:
     return None
+
+
+def test_get_catalog_columns_names_an_http_error_status(columns_server):
+    """The parent said "No tables returned from VizieR"."""
+    columns_server((404, HTML_404))
+    with pytest.raises(RuntimeError, match=r"HTTP status 404 \(Not Found\)"):
+        vizier_inspect.get_catalog_columns("nvss", vizier_host=VIZIER_HOST)
 
 
 def test_get_catalog_columns_retries_after_an_outage(columns_server):

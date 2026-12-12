@@ -10,10 +10,17 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.error import URLError
 
 import numpy as np
 
-from radiosim.utils.network import require_service
+from radiosim.utils.network import (
+    CachedDataUnavailableError,
+    offline_policy,
+    pygdsm_data_host,
+    require_service,
+    third_party_data_policy,
+)
 
 from ..containers import (
     MonopoleConvention,
@@ -369,7 +376,13 @@ def load_diffuse_sky(
     if interpolation is not None:
         init_kwargs["interpolation"] = interpolation
 
-    require_service("pygdsm_data", f"load {model.upper()}", strict=False)
+    require_service(
+        "pygdsm_data",
+        f"load {model.upper()}",
+        strict=False,
+        host=pygdsm_data_host(model),
+    )
+    cache_note = _offline_pygdsm_note(model) if offline_policy() else None
     pygdsm_instance = _instantiate_pygdsm(model, model_class, init_kwargs)
 
     npix = hp.nside2npix(nside)
@@ -438,6 +451,7 @@ def load_diffuse_sky(
                         cmb_brightness=cmb_brightness,
                     ),
                     _frame_note(frame, used_working_nside),
+                    *([cache_note] if cache_note is not None else []),
                 ]
             )
         )
@@ -705,10 +719,52 @@ def _frame_note(frame: HealpixFrame, working_nside: int | None) -> str:
     return f"output_frame={frame}, {route} working_nside={working_nside}"
 
 
+def pygdsm_data_urls(model: str) -> tuple[str, ...]:
+    """The URLs pygdsm tries for the data file of ``model``, in its order.
+
+    Read from ``pygdsm.component_data``; astropy's download cache files a
+    data file under the URL it came from.
+    """
+    import importlib
+
+    # pygdsm ships no type information.
+    data: Any = importlib.import_module("pygdsm.component_data")
+    name = {
+        "gsm2008": "GSM_DATA_URL",
+        "gsm2016": "GSM2016_DATA_URL",
+        "lfsm": "LFSM_DATA_URL",
+        "haslam": "HASLAM_DATA_URL",
+    }[model]
+    return tuple(str(url) for url in getattr(data, name))
+
+
+def _offline_pygdsm_note(model: str) -> str:
+    """Provenance note naming the cached file an offline load reads.
+
+    Raises :class:`CachedDataUnavailableError` when none of the model's URLs
+    is in astropy's download cache, before pygdsm is entered.
+    """
+    import importlib
+
+    # astropy.utils.data ships no type information.
+    data: Any = importlib.import_module("astropy.utils.data")
+    urls = pygdsm_data_urls(model)
+    for url in urls:
+        if data.is_url_in_cache(url):
+            return f"offline: pygdsm data read from the astropy download cache ({url})"
+    raise CachedDataUnavailableError(
+        f"Cannot load {model.upper()}: its pygdsm data file is not in the astropy "
+        f"download cache and the offline policy forbids fetching it. Load the "
+        f"model once with network access; the cache is searched for "
+        f"{' and '.join(urls)}."
+    )
+
+
 def _instantiate_pygdsm(model: str, model_class: type, init_kwargs: dict) -> Any:
     """Construct a pygdsm model instance, mapping network failures cleanly."""
     try:
-        return model_class(**init_kwargs)
+        with third_party_data_policy():
+            return model_class(**init_kwargs)
     except (TypeError, ValueError, KeyError, ImportError):
         # Bad basemap/version/argument or a missing optional dependency is a
         # configuration error, not a network failure: surface it as-is rather
@@ -719,7 +775,7 @@ def _instantiate_pygdsm(model: str, model_class: type, init_kwargs: dict) -> Any
             f"Failed to initialize {model.upper()}: {e}\n"
             "This model requires internet access to download data files "
             "on first use. Check your network connection, or verify that "
-            "Zenodo (zenodo.org) is reachable."
+            f"{pygdsm_data_host(model)} is reachable."
         ) from e
 
 
@@ -843,7 +899,8 @@ def create_pygdsm_model(
         )
     if haslam_spectral_index is not None:
         init_kwargs["spectral_index"] = float(haslam_spectral_index)
-    return model_class(**init_kwargs)
+    with third_party_data_policy():
+        return model_class(**init_kwargs)
 
 
 def create_gsm_observer(
@@ -890,13 +947,14 @@ def create_gsm_observer(
     """
     from pygdsm import GlobalSkyModel, GSMObserver08
 
-    gsm = GlobalSkyModel(
-        freq_unit="Hz",
-        basemap=basemap,
-        interpolation=interpolation,
-        include_cmb=include_cmb,
-    )
-    observer = GSMObserver08()
+    with third_party_data_policy():
+        gsm = GlobalSkyModel(
+            freq_unit="Hz",
+            basemap=basemap,
+            interpolation=interpolation,
+            include_cmb=include_cmb,
+        )
+        observer = GSMObserver08()
     observer.gsm = gsm
     return observer
 
@@ -969,6 +1027,26 @@ def pysm3_cmb_presets(components: Sequence[str]) -> list[str]:
         if presets[name].get("class") in PYSM3_CMB_CLASSES:
             found.append(name)
     return found
+
+
+#: Provenance note of a PySM3 load under the offline policy.
+PYSM3_OFFLINE_NOTE = (
+    "offline: PySM3 data read from local files only (the astropy download "
+    "cache or a PySM3 data folder)"
+)
+
+
+def _pysm3_cache_error(
+    components: Sequence[str], error: Exception
+) -> CachedDataUnavailableError:
+    """Name the data file an offline PySM3 load did not find."""
+    return CachedDataUnavailableError(
+        f"Cannot load PySM3 {list(components)}: a data file is not in the astropy "
+        f"download cache and the offline policy forbids fetching it ({error}). "
+        "Load the components once with network access at the same "
+        "'working_nside' and frequencies, which decide the files some "
+        "components need."
+    )
 
 
 @loader_registry.register_loader(
@@ -1101,8 +1179,11 @@ def load_pysm3(
     warn_if_working_below_output(working, nside, label="load_pysm3")
 
     try:
-        pysm_sky = pysm3.Sky(nside=working, preset_strings=components_list)
+        with third_party_data_policy():
+            pysm_sky = pysm3.Sky(nside=working, preset_strings=components_list)
     except Exception as e:
+        if offline_policy() and isinstance(e, URLError):
+            raise _pysm3_cache_error(components_list, e) from e
         raise ConnectionError(
             f"Failed to initialize PySM3 with components {components_list}: {e}\n"
             "PySM3 requires internet access to download data files on "
@@ -1117,7 +1198,14 @@ def load_pysm3(
     def _iter_stokes_rows():
         nonlocal first_full_sky_mean
         for fi, freq in enumerate(frequencies):
-            emission = pysm_sky.get_emission(freq * pysm3_u.Hz)
+            # Some components (the WebSky ones) read data files here.
+            try:
+                with third_party_data_policy():
+                    emission = pysm_sky.get_emission(freq * pysm3_u.Hz)
+            except URLError as e:
+                if offline_policy():
+                    raise _pysm3_cache_error(components_list, e) from e
+                raise
             native = np.asarray(emission.value, dtype=np.float64)
             float32_census[0] += int(
                 np.count_nonzero(native == native.astype(np.float32))
@@ -1211,6 +1299,7 @@ def load_pysm3(
         notes=(
             f"pysm3:{'+'.join(components_list)}; {_frame_note(frame, working)}"
             f"{cmb_note}; {evaluation_note}"
+            f"{f'; {PYSM3_OFFLINE_NOTE}' if offline_policy() else ''}"
         ),
     )
     model_provenance = generated_provenance if provenance is None else provenance

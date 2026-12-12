@@ -79,8 +79,9 @@ loads and can still reject. Read that list. It names, per run:
 Two refusals seen only at setup, not by ``validate``, on 2026-12-05: a VizieR
 catalogue load with no ``region``, ``max_rows`` or ``allow_full_catalog``
 ("requires region=..., max_rows=..., or allow_full_catalog=True before
-downloading from VizieR"), and any network loader under
-``execution.offline: true`` ("No internet connection").
+downloading from VizieR"), and any catalogue loader under
+``execution.offline: true`` ("No internet connection"). ``diffuse_sky`` and
+``pysm3`` run offline when their data files are in the local cache.
 
 Pick a solver
 -------------
@@ -184,7 +185,8 @@ listed as ``network_services`` in the reference) download at setup.
 
 * **Network.** Check the services first with
   ``radiosim status --vizier-host vizier.cfa.harvard.edu``. A document with
-  ``execution.offline: true`` passes ``validate`` and fails at setup.
+  ``execution.offline: true`` passes ``validate`` and fails at setup. A load
+  the server refuses names the HTTP status.
 * **Two source shapes.** Some kinds take their options at the source's top
   level (``kind: gleam`` with ``flux_limit: ...`` beside it), others inside an
   ``options:`` mapping (``kind: vlass`` with ``options: {flux_limit: ...}``).

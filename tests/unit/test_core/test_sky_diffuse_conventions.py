@@ -19,6 +19,17 @@ from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import MonopoleConvention
 from radiosim.core.sky.loaders.diffuse import load_pysm3
 
+
+@pytest.fixture(autouse=True)
+def _probe_no_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cached template data is read without asking whether its host answers."""
+
+    def unreachable(_host: str, _port: int, _timeout: float) -> bool:
+        return False
+
+    monkeypatch.setattr("radiosim.utils.network._check_socket", unreachable)
+
+
 # ---------------------------------------------------------------------------
 # PySM3 CMB presets (medium 49)
 # ---------------------------------------------------------------------------
@@ -184,6 +195,12 @@ def test_weight_lookup_makes_no_network_attempt_under_the_offline_policy(
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+
+    def refuse_lookup(host, *_args, **_kwargs):
+        attempts.append(host)
+        raise OSError("DNS blocked in tests")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse_lookup)
     previous = offline_policy()
     set_offline_policy(offline)
     try:

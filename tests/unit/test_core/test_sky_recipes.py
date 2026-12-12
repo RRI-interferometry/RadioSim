@@ -30,6 +30,17 @@ from radiosim.io.config import RealisticForegroundSourceConfig
 from tests.fixtures import realistic_foreground_answers as gleam_answers
 from tests.support.catalogue_conventions import former_selection, stated
 
+
+@pytest.fixture(autouse=True)
+def _probe_no_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cached template data is read without asking whether its host answers."""
+
+    def unreachable(_host: str, _port: int, _timeout: float) -> bool:
+        return False
+
+    monkeypatch.setattr("radiosim.utils.network._check_socket", unreachable)
+
+
 # The VizieR host every load of this file states (no request leaves the
 # test process: the client is replaced).
 VIZIER_HOST = "vizier.example.invalid"

@@ -3,6 +3,22 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Network checks and offline data
+
+- `execution.offline: true` no longer refuses `diffuse_sky` and `pysm3`
+  sources: they read astropy's download cache and raise
+  `CachedDataUnavailableError` (a `ConnectionError`) for a file that is not
+  there. To prepare an offline machine, run the same sources once online.
+- `require_service(..., strict=False)` returns under the offline policy
+  instead of raising. Third-party code that downloads through
+  `astropy.utils.data` must then run inside
+  `radiosim.utils.network.third_party_data_policy()`.
+- `get_network_status(offline, hosts)` probes exactly the hosts it is given;
+  `get_required_hosts()` lists those of a set of sources. Without hosts
+  `NetworkStatus.internet` is `None`, and `is_online` is `False`.
+- The probes no longer ask 8.8.8.8, so `internet` means "a probed service host
+  answered", and `radiosim status` lists services only.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see
@@ -574,8 +590,9 @@ than assumed.
 
 `execution.offline: true` is now authoritative for loaders under both
 executors. A configuration that previously reached the network from inside a
-worker despite being offline now fails fast with `ConnectionError` instead. This
-is a behavior change for any offline run that was quietly online.
+worker despite being offline now fails fast with `ConnectionError` instead,
+except for pygdsm and PySM3 data already in the local cache, which are read from
+there. This is a behavior change for any offline run that was quietly online.
 
 ### Solver accumulation restructure
 
