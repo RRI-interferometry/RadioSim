@@ -6,6 +6,31 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Q can include the non-geometric delays in its bandwidth factor.** It used the
+  geometric residual delay alone and did not say so. On one source, baselines of
+  104 m, 1.04 km and 1.08 km, a 1 MHz channel at 150 MHz and ``Kd`` delays of 0,
+  300 and -200 ns, it returned more than 0.9997 on every baseline, where the same
+  run averaged over the channel (48 Gauss-Legendre frequencies) keeps as little
+  as 0.651 of the amplitude.
+
+  - ``jones.Q.bandwidth_delay_terms`` lists which of ``Kd``, ``T`` and ``Z``
+    delay the signal before it is channelized; ``[]`` keeps the geometric delay
+    alone. It is **required** when ``bandwidth_smearing`` is on and ``Kd``,
+    ``X``, ``Rc``, ``T`` or ``Z`` carries a delay, and refused when nothing reads
+    it. With ``Kd`` listed, the case above agrees with the channel average to
+    2.2e-14. ``Z`` enters by its group delay at the channel centre, which is
+    first-order (largest error 1.5e-4 at 1 TECU/km, against 1.3e-3 without).
+  - Not covered: ``X``, ``Rc`` and a ``Kd`` whose two feeds differ are refused in
+    the list, because ``Q`` is one real factor shared by the four correlations.
+  - ``SmearingFactorJones`` takes a required ``non_geometric_delays``
+    (``NonGeometricDelays`` or ``None``), and ``DelayJones`` has a ``delays_s``
+    property.
+  - A run without a delay term keeps its visibilities and its Jones fingerprint:
+    the absent field is left out of the record.
+  - The documentation now says that the time factor is first-order (the fringe
+    rate is held at its value at the sample centre), that the factor can be
+    negative, and that the latitude in the fringe rate is geodetic.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)

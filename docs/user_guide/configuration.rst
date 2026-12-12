@@ -1653,6 +1653,7 @@ its integration time come from the observation, not from the term.
      Q:
        bandwidth_smearing: true  # both switches required; no default
        time_smearing: true
+       bandwidth_delay_terms: [Kd, T, Z]  # which delays smear the channel; or []
 
 ``Kd`` and ``X`` each require ``reference_frequency_hz``, with no default: the
 frequency at which their delays add no phase, as CASA's ``K`` and ``KCROSS``
