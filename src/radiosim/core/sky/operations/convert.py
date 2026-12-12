@@ -44,111 +44,35 @@ logger = logging.getLogger(__name__)
 _POLARIZATION_PRESENCE_ATOL: float = 1e-20
 
 
-def _fit_pixel_spectral_indices(
-    healpix_maps: np.ndarray,
-    observation_frequencies: np.ndarray,
-    valid_idx: np.ndarray,
-    ref_frequency: float,
-    omega: float,
-    brightness_conversion: str,
-) -> np.ndarray:
-    """Fit per-pixel spectral indices from multi-frequency HEALPix maps.
+def _emitting_pixels(
+    named_maps: list[tuple[str, np.ndarray | None]],
+) -> npt.NDArray[np.intp]:
+    """Return the pixels where any Stokes map is nonzero in any channel.
 
-    Uses vectorized log-log linear regression:
-    ``log10(S) = log10(S_ref) + alpha * log10(f / f_ref)``
-
-    Parameters
-    ----------
-    healpix_maps : np.ndarray
-        Stokes I brightness temperature cube, shape ``(n_freq, npix)``.
-    observation_frequencies : np.ndarray
-        Frequency array in Hz, shape ``(n_freq,)``.
-    valid_idx : np.ndarray
-        Indices of pixels with positive flux at the reference frequency.
-    ref_frequency : float
-        Reference frequency in Hz.
-    omega : float
-        Pixel solid angle in steradians.
-    brightness_conversion : str
-        ``"planck"`` or ``"rayleigh-jeans"``.
-
-    Returns
-    -------
-    np.ndarray
-        Fitted spectral indices, shape ``(n_valid,)``.
+    A pixel that is exactly zero in every map carries no emission, so leaving
+    it out changes no visibility. A non-finite or ``healpy.UNSEEN`` value is
+    not a brightness and raises ``ValueError``.
     """
-    n_freq = len(observation_frequencies)
-    n_valid = len(valid_idx)
-
-    # Convert T_b -> flux density (Jy) at each frequency for valid pixels
-    # flux_matrix shape: (n_freq, n_valid)
-    # Under Rayleigh-Jeans a non-positive temperature gives a non-positive
-    # flux, which the positive mask below excludes from the log-log fit. Under
-    # Planck the conversion rejects any T <= 0 or non-finite pixel outright.
-    flux_matrix = np.zeros((n_freq, n_valid), dtype=np.float64)
-    for fi, freq in enumerate(observation_frequencies):
-        t_vals = healpix_maps[fi][valid_idx].astype(np.float64)
-        flux_matrix[fi] = brightness_temp_to_flux_density(
-            t_vals, float(freq), omega, method=brightness_conversion
-        )
-
-    # Build mask: pixel must have positive flux at >=2 frequencies to fit
-    positive_mask = flux_matrix > 0  # (n_freq, n_valid)
-    n_positive = positive_mask.sum(axis=0)  # (n_valid,)
-    fittable = n_positive >= 2
-
-    alpha = np.zeros(n_valid, dtype=np.float64)
-
-    if not np.any(fittable):
-        return alpha
-
-    # Vectorized log-log linear regression for fittable pixels
-    log_ratio = np.log10(observation_frequencies / ref_frequency)  # (n_freq,)
-
-    # For pixels where all frequencies are valid, use the fast path
-    all_valid = n_positive == n_freq
-    if np.any(all_valid):
-        log_S = np.log10(flux_matrix[:, all_valid])  # (n_freq, n_all_valid)
-        x = log_ratio
-        N = n_freq
-        sum_x = np.sum(x)
-        sum_x2 = np.sum(x**2)
-        sum_y = np.sum(log_S, axis=0)  # (n_all_valid,)
-        sum_xy = np.sum(x[:, None] * log_S, axis=0)  # (n_all_valid,)
-        denom = N * sum_x2 - sum_x**2
-        if abs(denom) > 1e-30:
-            alpha[all_valid] = (N * sum_xy - sum_x * sum_y) / denom
-
-    # For pixels with partial frequency coverage, use masked vectorized sums.
-    partial = fittable & ~all_valid
-    if np.any(partial):
-        masked_flux = np.where(positive_mask[:, partial], flux_matrix[:, partial], 1.0)
-        log_s = np.where(positive_mask[:, partial], np.log10(masked_flux), 0.0)
-        valid = positive_mask[:, partial].astype(np.float64)
-        x = log_ratio[:, None]
-        n_fit = valid.sum(axis=0)
-        sum_x = (x * valid).sum(axis=0)
-        sum_x2 = ((x**2) * valid).sum(axis=0)
-        sum_y = log_s.sum(axis=0)
-        sum_xy = (x * log_s).sum(axis=0)
-        denom = n_fit * sum_x2 - sum_x**2
-        good = np.abs(denom) > 1e-30
-        partial_alpha = np.zeros(int(partial.sum()), dtype=np.float64)
-        partial_alpha[good] = (
-            n_fit[good] * sum_xy[good] - sum_x[good] * sum_y[good]
-        ) / denom[good]
-        alpha[partial] = partial_alpha
-
-    # Clamp non-finite values
-    bad = ~np.isfinite(alpha)
-    if np.any(bad):
-        alpha[bad] = 0.0
-        logger.warning(
-            "Clamped %d non-finite fitted spectral indices to 0.",
-            int(bad.sum()),
-        )
-
-    return alpha
+    emitting: npt.NDArray[np.bool_] | None = None
+    for name, maps in named_maps:
+        if maps is None:
+            continue
+        rows = np.atleast_2d(maps)
+        bad = np.zeros(rows.shape[1], dtype=bool)
+        nonzero = np.zeros(rows.shape[1], dtype=bool)
+        for row in rows:
+            bad |= ~np.isfinite(row) | np.asarray(hp.mask_bad(row))
+            nonzero |= row != 0
+        if np.any(bad):
+            raise ValueError(
+                f"HEALPix-to-point-source conversion: {int(bad.sum())} of "
+                f"{bad.size} pixels of the {name} map are non-finite or "
+                "healpy.UNSEEN, which is not a brightness. Leave unobserved "
+                "pixels out of the map (HealpixData.hpx_inds) or set them to 0."
+            )
+        emitting = nonzero if emitting is None else emitting | nonzero
+    assert emitting is not None
+    return np.flatnonzero(emitting)
 
 
 def healpix_map_to_point_arrays(
@@ -172,15 +96,19 @@ def healpix_map_to_point_arrays(
 ) -> dict[str, np.ndarray]:
     """Convert a HEALPix brightness temperature map to columnar point-source arrays.
 
-    Only pixels with positive flux density are stored (no flux_limit
-    filtering here -- apply that in the caller). Under an explicit
-    ``brightness_conversion="planck"`` any pixel with ``T <= 0`` or a
-    non-finite value raises ``ValueError`` instead of being dropped.
+    Every pixel with emission is stored, whatever the sign of its Stokes I:
+    zero and negative Rayleigh-Jeans temperatures (mean-subtracted or
+    interferometric maps) are converted with their Q/U/V. Only a pixel that is
+    exactly zero in every given map and channel is left out. A non-finite or
+    ``healpy.UNSEEN`` pixel raises ``ValueError``, and so does any ``T <= 0``
+    under an explicit ``brightness_conversion="planck"``. No flux limit is
+    applied here; apply one in the caller.
 
-    When ``healpix_maps`` (full multi-frequency Stokes I cube) and
-    ``observation_frequencies`` (with ≥2 entries) are provided, a per-pixel
-    spectral index is fitted via log-log linear regression of flux density
-    vs. frequency.  Otherwise all pixels receive ``alpha=0``.
+    When ``healpix_maps`` (the Stokes I cube) is given, the sources carry the
+    map's own values at every channel as per-channel tables, each converted at
+    its own frequency, and no spectral law is fitted: ``spectral_index`` is 0
+    and unused. Without the cube there is one plane, no table, and
+    ``alpha=0``.
 
     Q/U are interpreted as IAU North-through-East components in the input
     map's tangent basis. Galactic inputs rotate into the ICRS tangent basis
@@ -232,9 +160,10 @@ def healpix_map_to_point_arrays(
         itself match ``frequency``, so a plane is never converted at, or
         labelled with, another channel's frequency.
     healpix_maps : np.ndarray or None
-        Full Stokes I brightness temperature cube, shape ``(n_freq, npix)``.
-        When provided together with ``observation_frequencies`` (≥2 channels),
-        enables per-pixel spectral index fitting.
+        Full Stokes I brightness temperature cube, shape ``(n_freq, npix)``,
+        whose channels are ``observation_frequencies`` (required with it). It
+        becomes the per-channel flux table, and the Q/U/V maps become the
+        per-channel Stokes tables.
     coordinate_frame : {"icrs", "galactic"}, default "icrs"
         Coordinate frame of the input HEALPix pixel indexing. Returned point
         coordinates and linear-polarization components are always ICRS.
@@ -255,8 +184,12 @@ def healpix_map_to_point_arrays(
     dict
         TypedDict with keys: ``"ra_rad"``, ``"dec_rad"``, ``"flux"``,
         ``"spectral_index"``, ``"ref_freq"``, ``"stokes_q"``, ``"stokes_u"``,
-        ``"stokes_v"``.
-        All arrays have shape ``(N,)`` where N is the number of valid pixels.
+        ``"stokes_v"``, each of shape ``(N,)`` where N is the number of pixels
+        kept, and, when ``healpix_maps`` is given, ``"channel_frequencies"``
+        (``(n_freq,)``, ascending) with ``"per_channel_flux"`` and, for the
+        Stokes maps given, ``"per_channel_stokes_q"``, ``"..._u"`` and
+        ``"..._v"`` (``(n_freq, N)``). Optional columns are ``None`` when
+        absent.
     """
     if precision is None:
         from radiosim.core.precision import PrecisionConfig
@@ -278,9 +211,29 @@ def healpix_map_to_point_arrays(
     ref_freq_val = ref_freq_out if ref_freq_out is not None else frequency
     frame = _normalize_coordinate_frame(coordinate_frame)
 
-    # Rayleigh-Jeans is linear; Planck rejects (never zeroes) any pixel with
-    # T <= 0 or a non-finite value. Only pixels with positive flux become
-    # point sources.
+    if healpix_maps is not None and observation_frequencies is None:
+        raise ValueError(
+            "healpix_map_to_point_arrays: healpix_maps needs the frequency of "
+            "each channel; pass observation_frequencies."
+        )
+    fi = freq_index
+    if observation_frequencies is not None:
+        channels = np.asarray(observation_frequencies, dtype=np.float64)
+        matched = match_channel_index(
+            channels, frequency, label="healpix_map_to_point_arrays frequency"
+        )
+        if fi is None:
+            fi = matched
+        elif int(fi) != matched:
+            raise OffGridFrequencyError(
+                f"healpix_map_to_point_arrays: freq_index {int(fi)} is the "
+                f"{float(channels[int(fi)]):.17g} Hz channel, but frequency is "
+                f"{float(frequency):.17g} Hz (channel {matched}); a plane is "
+                "converted only at its own frequency."
+            )
+
+    # Rayleigh-Jeans is linear and sign-preserving; Planck rejects (never
+    # zeroes) any pixel with T <= 0 or a non-finite value.
     flux_jy = brightness_temp_to_flux_density(
         np.asarray(temp_map, dtype=np.float64),
         frequency,
@@ -288,9 +241,22 @@ def healpix_map_to_point_arrays(
         method=brightness_conversion,
     )
 
-    valid_idx = np.where(flux_jy > 0)[0]
+    def _used_rows(maps: np.ndarray | None) -> np.ndarray | None:
+        if maps is None or healpix_maps is not None:
+            return maps
+        return maps[fi] if fi is not None else None
+
+    valid_idx = _emitting_pixels(
+        [
+            ("Stokes I", temp_map),
+            ("Stokes I", healpix_maps),
+            ("Stokes Q", _used_rows(healpix_q_maps)),
+            ("Stokes U", _used_rows(healpix_u_maps)),
+            ("Stokes V", _used_rows(healpix_v_maps)),
+        ]
+    )
     if len(valid_idx) == 0:
-        logger.warning("No pixels with positive flux in HEALPix map")
+        logger.warning("No pixels with emission in HEALPix map")
         return _empty_source_arrays()
 
     theta, phi = hp.pix2ang(nside, valid_idx, nest=nest)
@@ -331,49 +297,12 @@ def healpix_map_to_point_arrays(
     flux_ref = flux_jy[valid_idx]
     n = len(valid_idx)
 
-    # --- Per-pixel spectral index fitting ---
-    can_fit = (
-        healpix_maps is not None
-        and observation_frequencies is not None
-        and len(observation_frequencies) >= 2
-    )
-
-    if can_fit:
-        alpha = _fit_pixel_spectral_indices(
-            healpix_maps,
-            observation_frequencies,
-            valid_idx,
-            frequency,
-            omega,
-            brightness_conversion,
+    if healpix_maps is None and warn:
+        logger.warning(
+            "HEALPix-to-point-source conversion of one map plane: no spectrum is "
+            "given, so every source gets alpha=0 (flat). Pass healpix_maps and "
+            "observation_frequencies to carry the map's own spectrum."
         )
-        logger.info(
-            "Fitted per-pixel spectral indices from %d frequency channels "
-            "(%.1f–%.1f MHz). Median alpha=%.3f.",
-            len(observation_frequencies),
-            observation_frequencies[0] / 1e6,
-            observation_frequencies[-1] / 1e6,
-            float(np.median(alpha)),
-        )
-    else:
-        alpha = np.zeros(n, dtype=np.float64)
-        n_freq = (
-            len(observation_frequencies) if observation_frequencies is not None else 0
-        )
-        if warn and n_freq <= 1:
-            logger.warning(
-                "Only %d frequency channel available — cannot fit spectral "
-                "index. All pixels assigned alpha=0 (flat spectrum). For "
-                "accurate multi-frequency results, use 'healpix_map' "
-                "representation directly.",
-                max(n_freq, 1),
-            )
-        elif warn:
-            logger.warning(
-                "HEALPix-to-point-source conversion assigns alpha=0 (flat "
-                "spectrum) to all pixels. For accurate multi-frequency "
-                "results, use 'healpix_map' representation directly.",
-            )
 
     # Position quantization warning
     resol_arcmin = np.degrees(hp.nside2resol(nside)) * 60
@@ -393,23 +322,9 @@ def healpix_map_to_point_arrays(
     # to use the same non-linear conversion as Stokes I — only valid when
     # every Q/U/V pixel is strictly positive (e.g. Stokes-I-only maps in
     # which Q/U/V are not actually polarized observables).
-    fi = freq_index
-    if observation_frequencies is not None:
-        channels = np.asarray(observation_frequencies, dtype=np.float64)
-        matched = match_channel_index(
-            channels, frequency, label="healpix_map_to_point_arrays frequency"
-        )
-        if fi is None:
-            fi = matched
-        elif int(fi) != matched:
-            raise OffGridFrequencyError(
-                f"healpix_map_to_point_arrays: freq_index {int(fi)} is the "
-                f"{float(channels[int(fi)]):.17g} Hz channel, but frequency is "
-                f"{float(frequency):.17g} Hz (channel {matched}); a plane is "
-                "converted only at its own frequency."
-            )
-
-    def _convert_pol_slice(temp_slice: np.ndarray, name: str) -> np.ndarray:
+    def _convert_pol_slice(
+        temp_slice: np.ndarray, name: str, freq_hz: float
+    ) -> np.ndarray:
         if pol_method == "planck":
             if np.any(temp_slice <= 0):
                 raise ValueError(
@@ -419,48 +334,87 @@ def healpix_map_to_point_arrays(
                     "'rayleigh-jeans' for sign-preserving linear conversion."
                 )
             return brightness_temp_to_flux_density(
-                temp_slice, frequency, omega, method="planck"
+                temp_slice, freq_hz, omega, method="planck"
             )
-        return temp_slice * rayleigh_jeans_factor(frequency, omega)
+        return temp_slice * rayleigh_jeans_factor(freq_hz, omega)
 
-    if healpix_q_maps is not None and fi is not None:
-        stokes_q = _convert_pol_slice(
-            healpix_q_maps[fi][valid_idx].astype(np.float64), "Stokes Q"
+    def _pol_plane(channel: int | None, freq_hz: float) -> tuple[np.ndarray, ...]:
+        """Return the kept pixels' Q, U and V (Jy) in one channel."""
+        planes: list[np.ndarray] = []
+        for name, maps in (
+            ("Stokes Q", healpix_q_maps),
+            ("Stokes U", healpix_u_maps),
+            ("Stokes V", healpix_v_maps),
+        ):
+            planes.append(
+                np.zeros(n, dtype=np.float64)
+                if maps is None or channel is None
+                else _convert_pol_slice(
+                    maps[channel][valid_idx].astype(np.float64), name, freq_hz
+                )
+            )
+        stokes_q, stokes_u, stokes_v = planes
+        if galactic_tangent_angle is not None:
+            from radiosim.core.polarization_transport import transport_linear_stokes
+
+            # Rotate the native-frame flux densities, not temperatures:
+            # explicit Planck conversion is nonlinear. Use full precision
+            # before storage casts; an omitted Q or U map supplies zero.
+            stokes_q, stokes_u = transport_linear_stokes(
+                stokes_q, stokes_u, galactic_tangent_angle, xp=np
+            )
+        return stokes_q, stokes_u, stokes_v
+
+    stokes_q, stokes_u, stokes_v = _pol_plane(fi, frequency)
+
+    # --- Per-channel tables: the map's own values, no fitted law ---
+    tables: dict[str, np.ndarray | None] = {
+        "per_channel_flux": None,
+        "per_channel_stokes_q": None,
+        "per_channel_stokes_u": None,
+        "per_channel_stokes_v": None,
+        "channel_frequencies": None,
+    }
+    if healpix_maps is not None:
+        channels = np.asarray(observation_frequencies, dtype=np.float64)
+        # HEALPix channels may be stored in any order; a table is ascending.
+        order = np.argsort(channels)
+        shape = (len(order), n)
+        has_linear = healpix_q_maps is not None or healpix_u_maps is not None
+        flux_table = np.empty(shape, dtype=flux_dtype)
+        q_table = np.empty(shape, dtype=flux_dtype) if has_linear else None
+        u_table = np.empty(shape, dtype=flux_dtype) if has_linear else None
+        v_table = (
+            np.empty(shape, dtype=flux_dtype) if healpix_v_maps is not None else None
         )
-    else:
-        stokes_q = np.zeros(n, dtype=np.float64)
-
-    if healpix_u_maps is not None and fi is not None:
-        stokes_u = _convert_pol_slice(
-            healpix_u_maps[fi][valid_idx].astype(np.float64), "Stokes U"
-        )
-    else:
-        stokes_u = np.zeros(n, dtype=np.float64)
-
-    if healpix_v_maps is not None and fi is not None:
-        stokes_v = _convert_pol_slice(
-            healpix_v_maps[fi][valid_idx].astype(np.float64), "Stokes V"
-        )
-    else:
-        stokes_v = np.zeros(n, dtype=np.float64)
-
-    if galactic_tangent_angle is not None and (
-        np.any(stokes_q != 0) or np.any(stokes_u != 0)
-    ):
-        from radiosim.core.polarization_transport import transport_linear_stokes
-
-        # Rotate the native-frame flux densities, not temperatures: explicit
-        # Planck conversion is nonlinear. Use full precision before storage
-        # casts, with omitted Q/U maps supplying their existing zero fallback.
-        stokes_q, stokes_u = transport_linear_stokes(
-            stokes_q, stokes_u, galactic_tangent_angle, xp=np
-        )
+        for row, channel in enumerate(order):
+            freq_hz = float(channels[channel])
+            flux_table[row] = brightness_temp_to_flux_density(
+                healpix_maps[channel][valid_idx].astype(np.float64),
+                freq_hz,
+                omega,
+                method=brightness_conversion,
+            )
+            if q_table is None and v_table is None:
+                continue
+            q_row, u_row, v_row = _pol_plane(int(channel), freq_hz)
+            if q_table is not None and u_table is not None:
+                q_table[row], u_table[row] = q_row, u_row
+            if v_table is not None:
+                v_table[row] = v_row
+        tables = {
+            "per_channel_flux": flux_table,
+            "per_channel_stokes_q": q_table,
+            "per_channel_stokes_u": u_table,
+            "per_channel_stokes_v": v_table,
+            "channel_frequencies": channels[order],
+        }
 
     return {
         "ra_rad": ra_rad.astype(pos_dtype),
         "dec_rad": dec_rad.astype(pos_dtype),
         "flux": flux_ref.astype(flux_dtype),
-        "spectral_index": alpha.astype(si_dtype),
+        "spectral_index": np.zeros(n, dtype=si_dtype),
         "ref_freq": np.full(n, ref_freq_val, dtype=flux_dtype),
         "stokes_q": stokes_q.astype(flux_dtype),
         "stokes_u": stokes_u.astype(flux_dtype),
@@ -472,11 +426,7 @@ def healpix_map_to_point_arrays(
         "spectral_coeffs": None,
         "ordinary_polynomial_mask": None,
         "fixed_polarization_mask": None,
-        "per_channel_flux": None,
-        "per_channel_stokes_q": None,
-        "per_channel_stokes_u": None,
-        "per_channel_stokes_v": None,
-        "channel_frequencies": None,
+        **tables,
     }
 
 

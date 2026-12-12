@@ -926,7 +926,7 @@ class TestSpectralOptInReplaceMaterialize:
         with pytest.raises(ValueError):
             replaced.point.assert_single_spectral_representation()
 
-    def test_materialize_point_sources_yields_power_law_only_spectral_fields(
+    def test_materialize_point_sources_yields_only_the_sampled_spectrum(
         self, precision
     ):
         from radiosim.core.sky import SpectralType, materialize_point_sources_model
@@ -940,9 +940,9 @@ class TestSpectralOptInReplaceMaterialize:
         sky = SkyModel(healpix=hpx, reference_frequency=100e6, precision=precision)
         point_sky = materialize_point_sources_model(sky, frequency=100e6, lossy=True)
 
-        assert point_sky.point.spectrum is None
+        assert point_sky.point.spectrum is not None
         assert point_sky.point.populated_spectral_fields == frozenset(
-            {SpectralType.POWER_LAW}
+            {SpectralType.POWER_LAW, SpectralType.PER_CHANNEL}
         )
         point_sky.point.assert_single_spectral_representation()
 

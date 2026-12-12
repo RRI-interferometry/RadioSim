@@ -1796,6 +1796,21 @@ class PointSourceData:
         """
         if not self.requires_frequency_evaluation():
             return self.with_explicit_polarization()
+        return self.tabulated_at(frequencies)
+
+    def tabulated_at(self, frequencies: np.ndarray) -> PointSourceData:
+        """Return the payload as Stokes tables at ``frequencies``, any spectrum.
+
+        :meth:`sampled_at` without its shortcut for payloads that need no
+        table: a power law or polynomial is tabulated too. A payload that
+        already carries a ``spectrum`` is refused, since its values exist only
+        at its own channels.
+        """
+        if self.spectrum is not None:
+            raise ValueError(
+                "PointSourceData.tabulated_at: the payload already carries a "
+                "per-channel spectrum, which has values only at its own channels."
+            )
         from .spectral import evaluate_point_flux_at_freq
 
         grid = np.unique(np.asarray(frequencies, dtype=np.float64))

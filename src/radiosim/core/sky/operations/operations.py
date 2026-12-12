@@ -18,6 +18,7 @@ import numpy as np
 from ..containers import (
     HealpixData,
     MonopoleConvention,
+    PointSpectrum,
 )
 from ..containers.constants import BrightnessConversion
 from ..containers.spectral import per_source_reference_frequencies
@@ -239,7 +240,20 @@ def materialize_point_sources_model(
     because a hybrid sky is the sum of its two payloads. ``sky`` itself is not
     changed, so keep it when the map is still needed.
 
-    The point fluxes are read from the map channel that is ``frequency`` (Hz);
+    Every pixel with emission becomes one source at the pixel centre, whatever
+    the sign of its Stokes I, with its Q/U/V; only a pixel that is exactly zero
+    in every map and channel is left out. A non-finite or ``healpy.UNSEEN``
+    pixel raises ``ValueError``. A positive ``flux_limit`` (Jy) keeps only the
+    sources with Stokes I at or above it at the reference channel, so it also
+    removes zero and negative ones.
+
+    The sources carry the map's own Stokes values at every channel in a
+    :class:`~radiosim.core.sky.containers.PointSpectrum`. No spectral law is
+    fitted, so they have no value between or outside the map's channels: asking
+    for one raises. The ``mmode`` solver refuses sampled spectra
+    (``mmode_public_spectrum``), these included.
+
+    The reference fluxes are read from the map channel that is ``frequency`` (Hz);
     without it, the channel that is the model's ``reference_frequency``;
     without either, the map's only channel. The channel is found by the D10
     frequency-match rule (1 Hz absolute): a frequency between channels or
@@ -288,8 +302,8 @@ def materialize_point_sources_model(
     warnings.warn(
         f"HEALPix-to-point-source conversion is lossy: positions are "
         f"quantized to pixel centers (nside={healpix.nside}, "
-        f"~{resol_arcmin:.1f}' resolution) and spectral indices are "
-        f"fit from {n_freq} channels. Use 'healpix_map' mode for "
+        f"~{resol_arcmin:.1f}' resolution) and the sources have values "
+        f"only at the map's {n_freq} channel(s). Use 'healpix_map' mode for "
         f"full-fidelity diffuse emission.",
         stacklevel=2,
     )
@@ -324,13 +338,15 @@ def materialize_point_sources_model(
         backend=backend,
         precision=sky.precision,
     )
-    if flux_limit > 0:
-        mask = arrays["flux"] >= flux_limit
-        arrays = {
-            key: (value[mask] if isinstance(value, np.ndarray) else value)
-            for key, value in arrays.items()
-        }
-
+    spectrum = None
+    if arrays["per_channel_flux"] is not None:
+        spectrum = PointSpectrum(
+            flux=arrays["per_channel_flux"],
+            frequencies=arrays["channel_frequencies"],
+            stokes_q=arrays["per_channel_stokes_q"],
+            stokes_u=arrays["per_channel_stokes_u"],
+            stokes_v=arrays["per_channel_stokes_v"],
+        )
     new_point = point_source_data_from_mapping(
         {
             "ra_rad": arrays["ra_rad"],
@@ -346,9 +362,12 @@ def materialize_point_sources_model(
             "minor_arcsec": arrays["minor_arcsec"],
             "pa_deg": arrays["pa_deg"],
             "spectral_coeffs": arrays["spectral_coeffs"],
+            "spectrum": spectrum,
         },
         precision=sky.precision,
     )
+    if flux_limit > 0:
+        new_point = new_point.masked(new_point.flux >= flux_limit)
 
     # Update provenance: the new point catalog has *no* sub-pixel positional
     # information.  Its effective angular resolution is the HEALPix pixel

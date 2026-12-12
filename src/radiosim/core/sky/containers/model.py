@@ -249,10 +249,11 @@ class SkyModel:
                 if not np.all(np.isfinite(point.flux)):
                     problems.append("point.flux contains non-finite values")
                 # Ordinary-polynomial (LogarithmicSI=false) rows may carry a
-                # negative reference flux (CLEAN components); only the
+                # negative reference flux (CLEAN components), and so may a
+                # sampled spectrum (a mean-subtracted map's pixels); only the
                 # logarithmic rows must be non-negative.
                 logarithmic_rows = (
-                    np.ones(point.n_sources, dtype=bool)
+                    np.full(point.n_sources, point.spectrum is None)
                     if point.ordinary_polynomial_mask is None
                     else ~point.ordinary_polynomial_mask
                 )

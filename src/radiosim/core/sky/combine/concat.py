@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -107,6 +108,58 @@ def _concat_point_spectra(models: list[SkyModel]) -> PointSpectrum | None:
         stokes_u=_stack("stokes_u"),
         stokes_v=_stack("stokes_v"),
     )
+
+
+def _on_converted_channels(
+    models: list[SkyModel], converted: list[SkyModel]
+) -> list[SkyModel]:
+    """Tabulate every model on the channels of the maps converted to points.
+
+    Sources converted from a HEALPix map have values only at the map's
+    channels. A model with a closed-form spectrum is evaluated exactly at those
+    channels, by the evaluator the solvers use, so the concatenation keeps
+    both. Models that already carry a table keep it (a different channel axis
+    is refused by :func:`_concat_point_spectra`). A Stokes table that one model
+    has and another lacks is zero there: the lacking model has no such
+    polarization, or it would have been refused at construction.
+    """
+    channels = next(
+        (
+            m.point.spectrum.frequencies
+            for m in converted
+            if m.point is not None and m.point.spectrum is not None
+        ),
+        None,
+    )
+    if channels is None:
+        return models
+    points = [
+        point if point.spectrum is not None else point.tabulated_at(channels)
+        for point in (m.point for m in models)
+        if point is not None
+    ]
+    spectra = [point.spectrum for point in points if point.spectrum is not None]
+    names = [
+        name
+        for name in ("stokes_q", "stokes_u", "stokes_v")
+        if any(getattr(spectrum, name) is not None for spectrum in spectra)
+    ]
+    return [
+        model.replace(
+            point=replace(
+                point,
+                spectrum=replace(
+                    spectrum,
+                    **{
+                        name: np.zeros_like(spectrum.flux)
+                        for name in names
+                        if getattr(spectrum, name) is None
+                    },
+                ),
+            )
+        )
+        for model, point, spectrum in zip(models, points, spectra, strict=True)
+    ]
 
 
 def _metadata_field(
@@ -314,7 +367,9 @@ def concat_point_sources(
         ``minor_arcsec``, ``pa_deg``, ``spectral_coeffs``,
         ``ordinary_polynomial_mask``, ``fixed_polarization_mask``, ``source_name``,
         ``source_id``, ``extra_columns``, ``spectrum``, and
-        ``reference_frequency``. Array values are ``np.ndarray``; optional
+        ``reference_frequency``. When a HEALPix input was converted, every
+        other model is evaluated at the map's channels, the only ones the
+        converted sources have values at. Array values are ``np.ndarray``; optional
         fields are ``None`` when no model contributes data.  An empty-model
         result has zero-length arrays. ``spectrum`` is the source-axis
         concatenation of every input's :class:`PointSpectrum`, unchanged.
@@ -332,6 +387,7 @@ def concat_point_sources(
 
     # Ensure each model has point-source arrays populated; skip empties
     populated: list[SkyModel] = []
+    converted: list[SkyModel] = []
     for m in models:
         if m.point is None and m.healpix is not None:
             if not allow_lossy_point_materialization:
@@ -348,6 +404,7 @@ def concat_point_sources(
                 frequency=conversion_frequency,
                 lossy=True,
             )
+            converted.append(m)
         if m.point is not None and not m.point.is_empty:
             # A table stated polarization_from_reference='fractional' is made
             # explicit, so its rows keep their polarization next to rows of
@@ -366,6 +423,9 @@ def concat_point_sources(
             "spectrum": None,
             "reference_frequency": None,
         }
+
+    if converted:
+        populated = _on_converted_channels(populated, converted)
 
     # Checked before any concatenation so an incompatible mix fails fast.
     spectrum = _concat_point_spectra(populated)
