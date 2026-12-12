@@ -8,12 +8,14 @@ import os
 import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import cast
+from types import MappingProxyType
+from typing import Final, cast
 
 import numpy as np
 
 from radiosim.core.result import SimulationResult, noise_summary_block
 from radiosim.core.runtime_config import FrozenMapping
+from radiosim.core.time_grid import MMODE_EXPOSURE_RULE as MMODE_GRID_EXPOSURE_RULE
 from radiosim.io.atomic_paths import (
     create_sibling_temporary,
     fsync_directory,
@@ -339,16 +341,26 @@ def _json_tree(value: object) -> object:
 #: The registry key of the m-mode arm of the tagged solver union.
 MMODE_SOLVER_KEY = "mmode"
 
-#: The exposure rule a direct UTC-uniform grid follows, unchanged.
-DIRECT_EXPOSURE_RULE = "minimum of cadence_seconds and remaining observation duration"
-
-#: The exact turn coordinate is authoritative and UTC is an *output and
-#: provenance* coordinate: an m-mode grid's per-sample widths are mapped from
-#: its retained exposure edges, so they are neither a cadence nor a
-#: remaining-duration clamp.  Publishing the direct rule beside them would be
-#: wrong.
-MMODE_EXPOSURE_RULE = (
-    "exact ERA top-hat exposure edges mapped to UTC (radiosim.mmode-era-turn-grid.v1)"
+#: What each grid exposure rule means, published beside its name.
+EXPOSURE_RULE_DESCRIPTIONS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "full_cadence": (
+            "every sample is cadence_seconds wide; the last may run past the "
+            "end of the observation interval"
+        ),
+        "clip_last": (
+            "every sample is cadence_seconds wide except the last, which ends at "
+            "the end of the observation interval"
+        ),
+        # The exact turn coordinate is authoritative and UTC is an *output and
+        # provenance* coordinate: an m-mode grid's per-sample widths are mapped
+        # from its retained exposure edges, so they are neither a cadence nor a
+        # remaining-duration clamp.
+        MMODE_GRID_EXPOSURE_RULE: (
+            "exact ERA top-hat exposure edges mapped to UTC "
+            "(radiosim.mmode-era-turn-grid.v1)"
+        ),
+    }
 )
 
 
@@ -363,21 +375,30 @@ def _observation_summary(
     grid's widths are one repeated cadence and were fully described by the
     cadence already; an m-mode grid's are not, so the block publishes the
     extremes and the count of distinct widths alongside the rule that produced
-    them.  Summary JSON stays metadata-only either way: this adds four scalars,
-    never the per-sample array.
+    them.  Summary JSON stays metadata-only either way: this adds scalars, never
+    the per-sample array.
+
+    ``start_time_iso_utc`` is the grid's own start label: for a ``rime`` run
+    every digit of the configured start, for an ``mmode`` run the millisecond
+    label its ERA anchor publishes.  ``first_center_iso_utc`` and
+    ``last_center_iso_utc`` are the sample centres rounded to the nanosecond;
+    the exact centres are the two-part Julian dates in the HDF5 result.
     """
     widths = np.asarray(result.time_grid.integration_time_seconds, dtype=np.float64)
     block: dict[str, object] = {
+        "start_time_iso_utc": result.time_grid.start_time_iso,
         "first_center_iso_utc": str(center_iso[0]),
         "last_center_iso_utc": str(center_iso[-1]),
         "count": len(result.time_grid),
         "cadence_seconds": result.time_grid.cadence_seconds,
         "duration_seconds": result.time_grid.duration_seconds,
         "interval_semantics": result.time_grid.interval_semantics,
-        "exposure_rule": DIRECT_EXPOSURE_RULE,
+        "exposure_rule": result.time_grid.exposure_rule,
+        "exposure_rule_description": EXPOSURE_RULE_DESCRIPTIONS[
+            result.time_grid.exposure_rule
+        ],
     }
-    if result.solver.solver == MMODE_SOLVER_KEY:
-        block["exposure_rule"] = MMODE_EXPOSURE_RULE
+    if result.solver.solver == MMODE_SOLVER_KEY or len(np.unique(widths)) > 1:
         block["minimum_integration_time_seconds"] = float(np.min(widths))
         block["maximum_integration_time_seconds"] = float(np.max(widths))
         block["distinct_integration_time_count"] = int(np.unique(widths).size)
@@ -389,6 +410,9 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
         raise TypeError("result must be an exact SimulationResult")
     try:
         centers = result.time_grid.as_astropy().utc
+        # Nanosecond labels; astropy's default of three digits would hide a
+        # sub-millisecond start.  ``start_time_iso_utc`` carries every digit.
+        centers.precision = 9
         center_iso = np.atleast_1d(np.asarray(centers.isot, dtype=str))
         selection_snapshot = result.selection.to_snapshot()
         payload: dict[str, object] = {

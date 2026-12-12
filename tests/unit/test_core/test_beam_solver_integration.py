@@ -43,6 +43,7 @@ TIME_GRID = build_observation_time_grid(
     start_time=OBSTIME.isot,
     duration_seconds=1.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 ALTITUDE_RAD = np.pi / 3.0
 AZIMUTH_RAD = 0.0
@@ -1013,6 +1014,7 @@ def test_removed_solver_beam_keywords_raise_ordinary_type_errors(
         "freqs": FREQUENCIES,
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
+        "exposure_rule": "full_cadence",
         "backend": get_backend("numpy"),
     }
     with pytest.raises(TypeError, match="beam_manager"):

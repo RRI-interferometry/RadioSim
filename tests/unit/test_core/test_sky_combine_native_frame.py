@@ -283,6 +283,7 @@ def _simulator(
             "start_time": "2025-01-01T15:50:00",
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         frequency={
             "mode": "explicit",

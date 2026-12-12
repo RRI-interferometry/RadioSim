@@ -277,6 +277,7 @@ class TestSparseVisibility:
             start_time=obstime.isot,
             duration_seconds=1.0,
             cadence_seconds=1.0,
+            exposure_rule="full_cadence",
         )
 
         sparse_vis = calculate_visibility_healpix(

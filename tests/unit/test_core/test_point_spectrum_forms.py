@@ -692,7 +692,10 @@ class TestDirectSumSolver:
         )
         obstime = Time("2025-01-01T00:00:00")
         grid = build_observation_time_grid(
-            start_time=obstime.isot, duration_seconds=2.0, cadence_seconds=1.0
+            start_time=obstime.isot,
+            duration_seconds=2.0,
+            cadence_seconds=1.0,
+            exposure_rule="full_cadence",
         )
         frequencies = np.array([90e6, 100e6, 200e6, 350e6])
         simulator = Simulator.from_mapping(

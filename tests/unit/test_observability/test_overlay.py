@@ -88,6 +88,7 @@ def _hera_plan(tmp_path: Path, *, beam_fits_path: str | None = None):
                 "start_time": "2025-01-01T00:00:00",
                 "duration_seconds": 60.0,
                 "time_step_seconds": 1.0,
+                "exposure_rule": "full_cadence",
             },
             "obs_frequency": {
                 "mode": "explicit",

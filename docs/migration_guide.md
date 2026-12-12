@@ -3,6 +3,35 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Time grid: exact start time and a required exposure rule
+
+- Every UTC-interval `obs_time` needs `exposure_rule: full_cadence` (the
+  earlier grid: every sample one cadence wide, the last possibly running past
+  the end of the observation) or `exposure_rule: clip_last` (the last sample
+  ends at the end of the observation). A document without it is refused with
+  both readings named. `Simulator.from_parameters(...)` takes
+  `exposure_rule=...` and `radiosim simulate` takes `--exposure-rule`; both are
+  required.
+- `build_observation_time_grid(...)` takes a required `exposure_rule`, and
+  `ObservationTimeGrid` has a new `exposure_rule` field, which the HDF5
+  time-grid snapshot carries; files written before it are refused.
+- `start_time` must be an ISO-8601 UTC calendar timestamp
+  (`YYYY-MM-DD[Thh:mm[:ss[.fff...]]]`, optional `Z` or `+hh:mm`). Year-day
+  starts, which used to be accepted, are refused: write
+  `2025:032:06:00:00` as `2025-02-01T06:00:00`. `J`-epoch starts are refused
+  too; astropy reads `J2025.0` as TT, not UTC. Sub-millisecond digits are no longer
+  dropped, so `start_time_iso` and the first centre can differ from earlier
+  results by up to 0.5 ms. An `mmode` run refuses a start finer than a
+  millisecond (`mmode_start_time_resolution`): round it yourself, or use
+  `rime`.
+- Sample centres are the correctly rounded two-part Julian dates of the exact
+  instants, so `utc_jd1` / `utc_jd2` and every `scientific_sha256` may differ
+  from earlier results by a few picoseconds' worth of rounding even where the
+  visibilities do not.
+- The JSON summary's `observation.first_center_iso_utc` and
+  `last_center_iso_utc` have nine fractional digits instead of three, and the
+  new `observation.start_time_iso_utc` is the exact start.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see

@@ -183,6 +183,7 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
                 "start_time": START_ISO,
                 "duration_seconds": 400.0,
                 "time_step_seconds": 200.0,
+                "exposure_rule": "full_cadence",
             },
             "obs_frequency": {
                 "mode": "explicit",
@@ -531,6 +532,8 @@ def test_simulate_refuses_the_missing_choice_before_the_run(tmp_path: Path) -> N
         "1073",
         "--start-time",
         START_ISO,
+        "--exposure-rule",
+        "full_cadence",
         "--format",
         "ms",
         "--output",

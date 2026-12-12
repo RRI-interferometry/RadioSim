@@ -9,6 +9,48 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Exact UTC time grid, full-precision ``start_time`` and a required
+  exposure rule (breaking).** ``obs_time.start_time`` is read digit for digit:
+  it used to be rounded to the millisecond before the grid was built
+  (``2025-01-01T00:00:00.123456`` became ``.123``, 456 us early), and it is
+  now an ISO-8601 UTC calendar timestamp with any number of fractional digits
+  and an optional ``Z`` / ``+hh:mm`` / ``-hh:mm`` offset, converted exactly
+  (the offset conversion used to truncate to microseconds). Other astropy
+  spellings (year-day, ``J`` epochs) are refused with guidance. The canonical
+  spelling in the result keeps every digit, with at least three. An ``mmode``
+  run refuses a start finer than a millisecond
+  (``mmode_start_time_resolution``), because its solver anchors the celestial
+  frame at the millisecond. Each sample
+  centre is now the exact instant -- decimal start plus an exact multiple of
+  the cadence, on an exact TAI timeline through leap seconds -- rounded once to
+  the nearest two-part Julian date (``jd1`` an integer, ``jd2`` in
+  ``(-0.5, 0.5]``). On a one-day grid at 10 s cadence from
+  2025-01-01T00:00:00, 6272 of 8640 centres used to be farther from the exact
+  instant than that rounding allows, by up to 1.12e-11 s against a correctly
+  rounded worst case of 2.38e-12 s; now none is. On the two shipped
+  configurations the centres moved by at most 4.8e-12 s and the visibility
+  cubes stayed bit-identical; their ``scientific_sha256``, which hashes the
+  time coordinates, moved. The new required ``obs_time.exposure_rule`` (no
+  default) chooses the last sample when ``duration_seconds`` is not a whole
+  number of cadences: ``full_cadence`` keeps every sample one cadence wide, the
+  last running past the interval (the earlier behaviour), and ``clip_last``
+  ends it at the end of the interval, with the remaining duration as its width
+  and its centre the middle of that exposure. The width reaches the Q
+  time-smearing term, the noise ``tau`` and every export's integration time.
+  ``start_time`` is the centre of the first sample, now documented. The summary
+  JSON used to publish "minimum of cadence_seconds and remaining observation
+  duration" for every ``rime`` grid, which its uniform widths contradicted; it
+  now publishes the grid's ``exposure_rule`` and its description, and the
+  minimum and maximum width whenever the widths differ, the exact start as
+  ``start_time_iso_utc``, and the first and last centre to the nanosecond
+  instead of the millisecond. ``ObservationTimeGrid``
+  gains ``exposure_rule`` (an m-mode grid records
+  ``full_sidereal_exact_turn_edges``), ``build_observation_time_grid`` takes a
+  required ``exposure_rule``, ``Simulator.from_parameters`` a required
+  ``exposure_rule`` and ``radiosim simulate`` a required ``--exposure-rule``.
+  UVFITS and Measurement Set times still pass through pyuvdata's one-part
+  float64 Julian date, good to about 2e-5 s.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

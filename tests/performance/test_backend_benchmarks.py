@@ -102,7 +102,10 @@ MEASURED_BACKENDS = BACKEND_SELECTION.backend_requests
 #: arithmetic, rather than the Python orchestration, dominates.
 SCALED_SOURCES = 4096
 SCALED_TIME_GRID = build_observation_time_grid(
-    start_time=parity.OBSTIME.isot, duration_seconds=4.0, cadence_seconds=1.0
+    start_time=parity.OBSTIME.isot,
+    duration_seconds=4.0,
+    cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 
 #: Baseline/source pairs for the kernel working-set measurement. Kept modest on

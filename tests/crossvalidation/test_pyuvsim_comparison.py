@@ -379,6 +379,7 @@ def _run_radiosim(
             "start_time": START_TIME_ISO,
             "duration_seconds": TIME_SAMPLES * CADENCE_SECONDS,
             "time_step_seconds": CADENCE_SECONDS,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",

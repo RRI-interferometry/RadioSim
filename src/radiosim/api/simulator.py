@@ -370,6 +370,7 @@ class Simulator:
         start_time: str,
         duration_seconds: float = 1.0,
         time_step_seconds: float = 1.0,
+        exposure_rule: Literal["full_cadence", "clip_last"],
         sky_model: SkyModelConfig | Mapping[str, object],
         beams: BeamsConfig | Mapping[str, object] | None = None,
         visibility: VisibilityConfig | Mapping[str, object] | None = None,
@@ -402,6 +403,7 @@ class Simulator:
                 "start_time": start_time,
                 "duration_seconds": duration_seconds,
                 "time_step_seconds": time_step_seconds,
+                "exposure_rule": exposure_rule,
             },
             "obs_frequency": {
                 "mode": "explicit",

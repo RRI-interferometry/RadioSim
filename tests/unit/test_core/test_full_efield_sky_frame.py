@@ -285,6 +285,7 @@ def autocorrelation_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         baseline_selection={"correlations": "auto"},
     )
@@ -673,6 +674,7 @@ def test_a_full_efield_beam_on_an_explicitly_fixed_mount_matches_no_mount(
                 "start_time": "2025-01-01T00:00:00",
                 "duration_seconds": 1.0,
                 "time_step_seconds": 1.0,
+                "exposure_rule": "full_cadence",
             },
             baseline_selection={"correlations": "auto"},
         )

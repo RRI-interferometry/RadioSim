@@ -38,6 +38,7 @@ _MULTI_TIME_OBS = {
     "start_time": "2025-01-01T00:00:00",
     "duration_seconds": 8.0,
     "time_step_seconds": 1.0,
+    "exposure_rule": "full_cadence",
 }
 
 
@@ -529,6 +530,7 @@ def _eight_sample_time_grid():
         start_time="2025-01-01T00:00:00",
         duration_seconds=8.0,
         cadence_seconds=1.0,
+        exposure_rule="full_cadence",
     )
 
 

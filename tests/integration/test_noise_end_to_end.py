@@ -103,11 +103,15 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: the noiseless run moves the second.  The noise uses NumPy's float64 ``log``,
 #: ``sqrt``, ``cos`` and ``sin``, so a platform whose libm rounds one of them
 #: differently can move the first digest without any RadioSim change.
+#: Both were re-measured on osx-arm64 py311 (two fresh processes) when the UTC
+#: grid became exact (queue row 70): the two-part Julian dates, which both
+#: digests hash, moved to their correctly rounded values, while the noisy and
+#: the noiseless cubes stayed bit-identical.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = (
-    "92ee5d26033e215c4a4283c6771fe3c9d282fcd687fa81860652bbc9af7bdea1"
+    "894c62ff9262c2c434fe47b9cbf4e6343e71ba84cc641794051264e940437364"
 )
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
-    "588de9cdd76af58913a425632a05f7eae3c1c8874542941be8368ee26ad23376"
+    "657902e04c9b3830128e4df22ad030bb06f8e3d6f4b095430345595840e4f700"
 )
 
 

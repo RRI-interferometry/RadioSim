@@ -152,6 +152,7 @@ def _run(
             "start_time": NEAR_TRANSIT_START,
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         frequency={
             "mode": "explicit",

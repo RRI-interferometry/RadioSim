@@ -1993,6 +1993,7 @@ def test_simulator_visibilities_use_one_detection_at_its_frequency(
         "start_time": start,
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
+        "exposure_rule": "full_cadence",
     }
     loaded = np.asarray(
         Simulator.from_mapping(mapping, base_dir=tmp_path)

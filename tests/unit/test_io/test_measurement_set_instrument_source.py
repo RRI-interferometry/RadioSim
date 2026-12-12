@@ -152,6 +152,7 @@ def test_pathlib_path_measurement_set_source_sets_up(
         start_time=data["obs_time"]["start_time"],
         duration_seconds=data["obs_time"]["duration_seconds"],
         time_step_seconds=data["obs_time"]["time_step_seconds"],
+        exposure_rule="full_cadence",
         sky_model=data["sky_model"],
         beams=data["beams"],
         visibility=data["visibility"],

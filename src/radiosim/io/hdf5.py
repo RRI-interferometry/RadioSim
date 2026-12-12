@@ -2052,6 +2052,7 @@ def _build_time_grid(
         "schema_version",
         "interval_semantics",
         "start_time_iso",
+        "exposure_rule",
         "duration_seconds",
         "cadence_seconds",
         "utc_jd1",
@@ -2087,11 +2088,14 @@ def _build_time_grid(
                 duration_seconds=cast(float, snapshot["duration_seconds"]),
                 cadence_seconds=cast(float, snapshot["cadence_seconds"]),
             )
+            if snapshot["exposure_rule"] != grid.exposure_rule:
+                raise ValueError("invalid m-mode exposure rule")
         else:
             grid = build_observation_time_grid(
                 start_time=cast(str, snapshot["start_time_iso"]),
                 duration_seconds=cast(float, snapshot["duration_seconds"]),
                 cadence_seconds=cast(float, snapshot["cadence_seconds"]),
+                exposure_rule=cast(str, snapshot["exposure_rule"]),
             )
     except Exception as exc:
         raise UnsafeResultInputError("HDF5 time-grid contract is invalid") from exc

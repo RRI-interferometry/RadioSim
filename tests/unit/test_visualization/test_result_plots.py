@@ -25,6 +25,7 @@ def _mapping(tmp_path: Path) -> dict[str, object]:
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 3.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         frequency={
             "mode": "explicit",

@@ -867,11 +867,13 @@ WORKLOAD_TIME_GRID = build_observation_time_grid(
     start_time=WORKLOAD_OBSTIME.isot,
     duration_seconds=2.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 WORKLOAD_SINGLE_TIME_GRID = build_observation_time_grid(
     start_time=WORKLOAD_OBSTIME.isot,
     duration_seconds=1.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 _WORKLOAD_LST_RAD = WORKLOAD_OBSTIME.sidereal_time(
     "apparent", longitude=WORKLOAD_LOCATION.lon
@@ -2057,21 +2059,29 @@ def test_recommend_executor_is_registry_driven() -> None:
 # one, and with only the declination step reverted all eight earlier values
 # reproduce.  ``receptor_circular_example.yaml`` (three sources) did not move.
 # No cell of another platform was left in these tables to drop.
+#
+# When the UTC grid became exact (each sample centre the correctly rounded
+# two-part Julian date of the exact instant, queue row 70), the
+# ``scientific_sha256`` cells of both configurations moved and were re-measured
+# in two fresh processes per Python environment: of the time coordinates, 48 of
+# 60 (``config.yaml``) and 6 of 6 (``receptor_circular_example.yaml``) centres
+# changed, by at most 4.8e-12 s, and every raw cube stayed bit-identical, so no
+# cube-digest cell moved.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "6b5b89500d6095806ec187299690a9bb6fb8e26ddad9165ce011e6cd3a6cc69a",
+            "b91ff1b0cc88709bff37c11c33ffe12706c1d04592915380f8f3fd691755bb9f",
         ),
         "osx-arm64-py312": (
-            "4484ba6b9ea5ae0f4927e029b9a4bd0f426df2ee7973aeb35fd5b3db0d2468df",
+            "fc3de00537d02b9c80d2ad68ab7584cfc80e96a5a3f1bc7891b537786a17c7fa",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "2394b8f4d15e1defebe655d7083485c7b8a2833ccf3d61c80e985bd57b2a48bd",
+            "25ca37629976f42833685b6a7355b0ffae4b5cb2aa498f77d8e02edf60244e83",
         ),
         "osx-arm64-py312": (
-            "248e7e7edcfaa0c8ee00b4453d7789c22bc6376cf4c8b9f3468fe02eaeb64ea1",
+            "4bd521e49f231d7bc15980bf09841cf59230e5d7ad2a58f862de45de0aadf151",
         ),
     },
 }
@@ -2135,18 +2145,18 @@ def _raw_cube_digest(cube: Any) -> str:
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "9b88211ff8e9080dfd02f985b2a0c9c9defc01f1fec088a5305403a2c2797c0a",
+            "b055dcce8826620629393a6b77a906696736c3758b6d60302a3c98a827bcbbd1",
         ),
         "osx-arm64-py312": (
-            "32fc194bf41d453e33b3915a2e88bb1f7929ceff6b986b9d8ce9625b0eaa894e",
+            "0e10950403026845d015dd3d8135c9f21441a27ae19cbb6d1c976d44297fad8a",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "b1aa4d756672419a3c358d9035ee389cc28c8a74a0cf1c99c2c3d10f13b4ab41",
+            "3be6c1018db62f683601b48794951b548976c9fb480cb1e1be9a649b87b8b5b3",
         ),
         "osx-arm64-py312": (
-            "48523843a66ac7361e4bea613fc4865fa753ba6577b8f92b956748aa1e9e0c4c",
+            "015add6ef92eb052a22bf8eb1c279640cff5c0cfa119cb96ed2efc6ff468f084",
         ),
     },
 }

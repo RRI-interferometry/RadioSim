@@ -2104,17 +2104,71 @@ class SkyModelConfig(StrictFrozenModel):
         return _copy_region_sequence(value)
 
 
-class ObsTimeConfig(StrictFrozenModel):
-    """Required observation start, duration, and cadence.
+_EXPOSURE_RULE_GUIDANCE = (
+    "obs_time.exposure_rule is required (no default): 'full_cadence' makes every "
+    "sample time_step_seconds wide, so when duration_seconds is not a whole "
+    "number of cadences the last sample runs past the end of the observation; "
+    "'clip_last' ends the last sample at the end of the observation, its width "
+    "the remaining duration and its centre the midpoint of that exposure.  The "
+    "two give the same grid when duration_seconds is a whole number of cadences"
+)
 
-    This untagged UTC interval remains the only ``rime`` time input.  The
-    model and every serialized ``rime`` snapshot stay
-    byte-identical when the full-sidereal variant is absent.
+
+class ObsTimeConfig(StrictFrozenModel):
+    """Required observation start, duration, cadence, and exposure rule.
+
+    This untagged UTC interval remains the only ``rime`` time input.
+    ``start_time`` is the centre of the first sample, an ISO-8601 UTC calendar
+    timestamp read exactly; the observation interval is
+    ``[start_time - time_step_seconds/2, start_time - time_step_seconds/2 +
+    duration_seconds)``.  ``exposure_rule`` decides the last sample when the
+    duration is not a whole number of cadences (see
+    :data:`radiosim.core.time_grid.ExposureRule`).
     """
 
     start_time: str
     duration_seconds: PositiveFiniteFloat
     time_step_seconds: PositiveFiniteFloat
+    exposure_rule: Literal["full_cadence", "clip_last"]
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def require_exposure_rule(cls, data: Any, handler: Any) -> Any:
+        """Name both readings when ``exposure_rule`` is missing.
+
+        Every other error of the section is kept; only the bare "field
+        required" of ``exposure_rule`` is replaced by the guidance.
+        """
+        try:
+            return handler(data)
+        except ValidationError as error:
+            details = cast(list[dict[str, Any]], error.errors())
+            if not any(
+                detail["type"] == "missing" and detail["loc"] == ("exposure_rule",)
+                for detail in details
+            ):
+                raise
+            rewritten: list[Any] = []
+            for detail in details:
+                if detail["type"] == "missing" and detail["loc"] == ("exposure_rule",):
+                    rewritten.append(
+                        {
+                            "type": PydanticCustomError(
+                                "missing", _EXPOSURE_RULE_GUIDANCE
+                            ),
+                            "loc": detail["loc"],
+                            "input": detail["input"],
+                        }
+                    )
+                else:
+                    rewritten.append(
+                        {
+                            key: detail[key]
+                            for key in ("type", "loc", "input", "ctx")
+                            if key in detail
+                        }
+                    )
+            raise ValidationError.from_exception_data(error.title, rewritten) from None
 
     @field_validator("start_time")
     @classmethod
@@ -3717,6 +3771,11 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "polarized m-mode input requires an explicit canonical "
         "tangent-polarization frame."
     ),
+    "mmode_start_time_resolution": (
+        "execution.simulator='mmode' accepts obs_time.start_time only to the whole "
+        "millisecond, because the solver anchors its celestial frame there; round "
+        "the start to the millisecond yourself, or use execution.simulator='rime'."
+    ),
     "mmode_iers_range": (
         "the full-sidereal UTC mapping is outside the available offline IERS table."
     ),
@@ -3756,6 +3815,22 @@ def _mmode_issue(path: str, code: str, hint: str | None = None) -> ConfigIssue:
     return ConfigIssue(path, code, MMODE_ISSUE_MESSAGES[code], hint)
 
 
+def _is_finer_than_a_millisecond(start_time: str) -> bool:
+    """Return whether a start has a nonzero part below the millisecond.
+
+    Judged by value, so ``.1230`` is a whole millisecond.  A start that does not
+    parse is left to the ``invalid_start_time`` rule.
+    """
+    from radiosim.core.result import InvalidTimeGridError
+    from radiosim.core.time_grid import parse_utc_start_time
+
+    try:
+        instant = parse_utc_start_time(start_time)
+    except InvalidTimeGridError:
+        return False
+    return (instant.seconds_of_day * 1000).denominator != 1
+
+
 def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     """Collect the cross-field m-mode issues from a valid input model.
 
@@ -3793,6 +3868,12 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         issues.append(_mmode_issue("execution.mmode.lmax", "mmode_quadrature"))
 
     if full_sidereal:
+        # The frame is anchored at the millisecond label of the ERA grid, which
+        # itself uses every digit; a finer start would put the two apart.
+        if _is_finer_than_a_millisecond(config.obs_time.start_time):
+            issues.append(
+                _mmode_issue("obs_time.start_time", "mmode_start_time_resolution")
+            )
         samples = cast(FullSiderealObsTimeConfig, time_input).sidereal_samples
         if samples < 2 * block.mmax + 1:
             issues.append(_mmode_issue("obs_time.sidereal_samples", "mmode_nyquist"))
@@ -3939,16 +4020,17 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
                 "must be <= obs_time.duration_seconds",
             )
         )
-    try:
-        from astropy.time import Time
+    from radiosim.core.result import InvalidTimeGridError
+    from radiosim.core.time_grid import parse_utc_start_time
 
-        _ = Time(config.obs_time.start_time)
-    except Exception:
+    try:
+        _ = parse_utc_start_time(config.obs_time.start_time)
+    except InvalidTimeGridError as error:
         issues.append(
             ConfigIssue(
                 "obs_time.start_time",
                 "invalid_start_time",
-                "must be an Astropy-parseable ISO time",
+                str(error),
             )
         )
 
@@ -5006,6 +5088,7 @@ def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 120.0,
             "time_step_seconds": 60.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",

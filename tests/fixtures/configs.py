@@ -94,6 +94,7 @@ def valid_config_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "grid",
@@ -213,6 +214,7 @@ def hybrid_config_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         sky_model={
             "flux_unit": "Jy",
@@ -272,6 +274,7 @@ def legacy_runtime_config_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "starting_frequency": 100.0,

@@ -249,6 +249,7 @@ def _mapping(directory: Path, sky_file: Path, jones: dict[str, Any] | None):
         "start_time": _START,
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
+        "exposure_rule": "full_cadence",
     }
     data["obs_frequency"] = {
         "mode": "explicit",
