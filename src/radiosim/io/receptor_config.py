@@ -345,12 +345,12 @@ class ReceptorsConfig(StrictFrozenModel):
     antenna_geometry: AntennaGeometryName | None = None
 
     @model_serializer(mode="wrap")
-    def omit_absent_geometry(self, handler: SerializerFunctionWrapHandler) -> Any:
+    def omit_absent_geometry(self, handler: SerializerFunctionWrapHandler) -> object:
         """Leave an absent ``antenna_geometry`` out of the document dump."""
-        data: Any = handler(self)
+        data: object = handler(self)
         if isinstance(data, dict) and self.antenna_geometry is None:
-            cast("dict[str, Any]", data).pop("antenna_geometry", None)
-        return data
+            _ = cast("dict[str, object]", data).pop("antenna_geometry", None)
+        return cast(object, data)
 
     @model_validator(mode="after")
     def require_geometry_exactly_when_read(self) -> Self:
