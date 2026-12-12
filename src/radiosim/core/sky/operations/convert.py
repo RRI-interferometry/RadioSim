@@ -28,7 +28,7 @@ from ..diagnostics.discovery import estimate_healpix_memory
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
 from ..support.backend_helpers import maybe_asarray
 from ..support.frequencies import OffGridFrequencyError, match_channel_index
-from ..support.healpix_geometry import pixel_solid_angle
+from ..support.healpix_geometry import pixel_solid_angle, point_to_pixel_tangent_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.precision import get_sky_storage_dtype
 
@@ -975,11 +975,11 @@ def _point_sources_to_healpix_maps_impl(
         ``"planck"`` or ``"rayleigh-jeans"``.
     coordinate_frame : {"icrs", "galactic"}, default "icrs"
         Coordinate frame of the target HEALPix pixel indexing. Input point
-        coordinates and Q/U are always interpreted as ICRS. For Galactic
-        targets, each source's evaluated Q/U is rotated into its local
-        Galactic basis before binning and brightness conversion. I/V are
-        unchanged. Pixel-position quantization does not spatially transport
-        the polarization to the pixel centre.
+        coordinates and Q/U are always interpreted as ICRS. Each source's
+        evaluated Q/U is rotated into the map frame's basis (for Galactic
+        targets) and parallel-transported along the great circle to its
+        pixel's centre, in whose basis a map's Q/U are written, before
+        binning and brightness conversion. I/V are unchanged.
     ordering : {"ring", "nest"}, default "ring"
         HEALPix pixel ordering for ``ang2pix`` and the output map layout.
     output_dtype : DTypeLike, default np.float32
@@ -1114,24 +1114,24 @@ def _point_sources_to_healpix_maps_impl(
         f"~{mem_info['total_mb']:.1f} MB"
     )
 
-    polarization_angle = None
     if frame == "galactic":
         from astropy.coordinates import SkyCoord
 
         galactic = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs").galactic
         lon_rad = galactic.l.rad
         lat_rad = galactic.b.rad
-        if has_pol:
-            from radiosim.core.polarization_transport import (
-                icrs_to_galactic_tangent_angle,
-            )
-
-            polarization_angle = icrs_to_galactic_tangent_angle(ra_rad, dec_rad)
     else:
         lon_rad = ra_rad
         lat_rad = dec_rad
 
     ipix = hp.ang2pix(nside, np.pi / 2 - lat_rad, lon_rad, nest=nest)
+    polarization_angle = (
+        point_to_pixel_tangent_angle(
+            ra_rad, dec_rad, ipix, nside, coordinate_frame=frame, nest=nest
+        )
+        if has_pol
+        else None
+    )
     collision_stats = _collision_stats(ipix, n_sources, nside)
 
     cfg = _ChannelConfig(

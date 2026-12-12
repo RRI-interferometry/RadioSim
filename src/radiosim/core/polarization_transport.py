@@ -165,6 +165,34 @@ def tangent_rotation_angle(
     return np.asarray(np.arctan2(c - b, a + d), dtype=np.float64)
 
 
+def great_circle_transport_angle(
+    source: npt.NDArray[np.float64],
+    source_north: npt.NDArray[np.float64],
+    target: npt.NDArray[np.float64],
+    target_north: npt.NDArray[np.float64],
+    target_east: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """Return the position angle of each source's North, carried to a target.
+
+    The North vector at ``source`` is parallel-transported along the great
+    circle to ``target`` and its position angle is measured North through East
+    in the target basis: the ``angle`` of :func:`transport_linear_stokes`. All
+    arguments are unit vectors in one Cartesian frame, shape ``(..., 3)``; the
+    two directions must not be antipodal.
+    """
+    cosine = np.sum(source * target, axis=-1)
+    carried = source_north - (np.sum(source_north * target, axis=-1) / (1.0 + cosine))[
+        ..., None
+    ] * (source + target)
+    return np.asarray(
+        np.arctan2(
+            np.sum(carried * target_east, axis=-1),
+            np.sum(carried * target_north, axis=-1),
+        ),
+        dtype=np.float64,
+    )
+
+
 def transport_linear_stokes(
     q: Any, u_stokes: Any, angle: Any, *, xp: Any
 ) -> tuple[Any, Any]:

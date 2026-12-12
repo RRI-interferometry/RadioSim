@@ -34,6 +34,7 @@ from radiosim.core.sky.operations.convert import (
     healpix_map_to_point_arrays,
     point_sources_to_healpix_maps,
 )
+from tests.support.great_circle import moved_polarization
 
 NSIDE = 8
 RING_PIXELS = np.array([3, 42, 137, 383, 650, 767])
@@ -250,6 +251,7 @@ def _direction_oracle(
 ) -> tuple[tuple[np.ndarray, ...], np.ndarray, np.ndarray]:
     """Transform each actual polarization direction, then accumulate explicitly.
 
+    The direction is then carried along the great circle to the pixel centre.
     The endpoint one degree along the polarization great circle determines its
     position angle in Galactic coordinates. This oracle uses neither the
     production tangent calculation nor a copied spin-rotation matrix.
@@ -273,6 +275,12 @@ def _direction_oracle(
             transformed_q[channel] = amplitude[channel] * np.cos(2 * angle)
             transformed_u[channel] = amplitude[channel] * np.sin(2 * angle)
         q_flux, u_flux = transformed_q, transformed_u
+    # The map's Q/U are written in the basis of each pixel's centre.
+    theta, phi = hp.pix2ang(NSIDE, pixels, nest=ordering == "nest")
+    centred = moved_polarization(
+        q_flux + 1j * u_flux, longitude, latitude, phi, np.pi / 2 - theta
+    )
+    q_flux, u_flux = centred.real, centred.imag
     omega_sr = 4 * np.pi / hp.nside2npix(NSIDE)
     kelvin_per_jy = c.value**2 * 1e-26 / (2 * k_B.value * FREQUENCIES_HZ**2 * omega_sr)
     expected = tuple(

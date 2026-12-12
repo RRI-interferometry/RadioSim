@@ -34,7 +34,7 @@ from ..containers.spectral import (
 )
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
 from ..support.backend_helpers import maybe_asarray
-from ..support.healpix_geometry import pixel_solid_angle
+from ..support.healpix_geometry import pixel_solid_angle, point_to_pixel_tangent_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.precision import get_sky_storage_dtype, resolve_combine_precision
 from .regrid import (
@@ -404,17 +404,20 @@ def combine_healpix(
                     point.spectrum.stokes_q,
                     point.spectrum.stokes_u,
                 ]
-            if coordinate_frame == "galactic" and any(
+            if any(
                 column is not None and bool(np.any(column != 0))
                 for column in linear_columns
             ):
-                from radiosim.core.polarization_transport import (
-                    icrs_to_galactic_tangent_angle,
-                )
-
                 polarization_angle = maybe_asarray(
                     backend,
-                    icrs_to_galactic_tangent_angle(point.ra_rad, point.dec_rad),
+                    point_to_pixel_tangent_angle(
+                        point.ra_rad,
+                        point.dec_rad,
+                        ipix_m,
+                        ref_nside,
+                        coordinate_frame=coordinate_frame,
+                        nest=nest,
+                    ),
                     dtype=np.float64,
                 )
             ps_models_data.append(

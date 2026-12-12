@@ -26,6 +26,7 @@ from radiosim.core.sky.containers.constants import (
     BrightnessConversion,
     rayleigh_jeans_factor,
 )
+from tests.support.great_circle import at_pixel_centre
 
 # --------------------------------------------------------------------------- #
 # Fixtures
@@ -224,12 +225,16 @@ class TestCombineHealpixUsesSpectrumPolarization:
         )
         assert combined.healpix.q_maps is not None
         assert combined.healpix.u_maps is not None
+        # The map holds them in the basis of the source's pixel centre.
+        expected = at_pixel_centre(
+            q_per_chan + 1j * u_per_chan, sky.point.ra_rad, sky.point.dec_rad, nside
+        )
         for fi, freq in enumerate(frequencies):
             rj_factor = rayleigh_jeans_factor(float(freq), omega_pixel)
             q_jy = combined.healpix.q_maps[fi].astype(np.float64) * rj_factor
             u_jy = combined.healpix.u_maps[fi].astype(np.float64) * rj_factor
-            assert float(q_jy.sum()) == pytest.approx(q_per_chan[fi], rel=1e-4)
-            assert float(u_jy.sum()) == pytest.approx(u_per_chan[fi], rel=1e-4)
+            assert float(q_jy.sum()) == pytest.approx(expected[fi].real, rel=1e-6)
+            assert float(u_jy.sum()) == pytest.approx(expected[fi].imag, rel=1e-6)
 
 
 class TestCombinePowerLawAndSpectrumDisjointly:

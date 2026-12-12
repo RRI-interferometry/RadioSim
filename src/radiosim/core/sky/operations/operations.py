@@ -56,6 +56,9 @@ def materialize_healpix_model(
     one representation. Pass ``clear_other=False`` to keep the point
     payload alongside the new HEALPix payload (a hybrid model).
 
+    Each source's Q/U is parallel-transported along the great circle to its
+    pixel's centre, in whose North/East basis a map's Q/U are written.
+
     Extended Gaussian components are rejected: this operation bins delta
     sources into pixels and cannot render their widths or position angles.
     Keep extended components in a point-source or hybrid representation.
