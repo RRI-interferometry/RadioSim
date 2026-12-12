@@ -732,6 +732,22 @@ Output and result formats
 ``result_format`` accepts exactly ``hdf5``, ``summary_json``, ``ms``, or
 ``uvfits``. HDF5 is complete; summary JSON is metadata-only.
 
+HDF5, Measurement Set and UVFITS store ``complex64`` or ``complex128``
+visibilities. ``execution.precision.output: float128`` (the ``extended``
+preset) gives a ``complex256`` result, so a run that saves it in one of those
+three formats is refused before it is solved, by ``radiosim validate``, by
+config mode and by ``Simulator.check_result_format``, with
+``UnrepresentableResultDtypeError`` naming ``summary_json`` as the format that
+accepts it. To keep the visibilities, set ``output`` to ``float64`` or
+``float32``.
+
+An HDF5 file (schema ``6.0.0``) stores the per-sample UTC centres and
+integration widths once, as the ``coordinates/time`` datasets, so its size
+grows with the number of samples only through datasets. Up to schema
+``5.0.0`` the same arrays were repeated inside the resolved configuration
+string, and a run of about 30,000 samples could not be saved. The layout is
+described in ``docs/api/io.rst``.
+
 ``run_subdir`` names the run directory under ``output_dir``. It is one path
 component; omitted or ``null`` derives a name from the telescope, the first
 and last channel frequency, the channel count, the start time and the duration.
@@ -782,7 +798,7 @@ RadioSim computes with the coherency
 result, HDF5, summary JSON and the ``UVData`` object of
 ``project_simulation_result`` hold it. That object declares it
 (``pol_convention="sum"``), and so does a native HDF5 file, through the root
-attribute ``pol_convention = "sum"`` of schema ``5.0.0``, and so does the
+attribute ``pol_convention = "sum"`` (added in schema ``5.0.0``), and so does the
 in-memory result (``SimulationResult.pol_convention``). CASA forms Stokes I
 as ``(XX + YY) / 2``, the ``avg`` convention, and so reads half the flux of a
 ``sum`` file:

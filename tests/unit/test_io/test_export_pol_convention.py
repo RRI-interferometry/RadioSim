@@ -686,7 +686,7 @@ def test_native_hdf5_declares_the_sum_convention(
     path = _hdf5(run, tmp_path)
     with h5py.File(path, "r") as handle:
         assert bytes(handle.attrs["pol_convention"]).decode() == "sum"
-        assert bytes(handle.attrs["schema_version"]).decode() == "5.0.0"
+        assert bytes(handle.attrs["schema_version"]).decode() == "6.0.0"
         stored = np.asarray(handle["data/visibilities"])
     # The stored cube is the result as computed, unscaled.
     loaded = load_result_hdf5(path)

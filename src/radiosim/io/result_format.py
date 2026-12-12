@@ -20,6 +20,7 @@ from radiosim.io.result_errors import (
     OptionalResultDependencyError,
     OutputPathError,
     OverwriteRefusedError,
+    UnrepresentableResultDtypeError,
     UnsafeOutputDirectoryError,
 )
 
@@ -50,6 +51,18 @@ class ResultFormat(str, Enum):
 #: The formats that require ``export_pol_convention``: the two written through
 #: pyuvdata, which declares the convention in the file.
 EXPORT_POL_CONVENTION_FORMATS: Final = frozenset({ResultFormat.MS, ResultFormat.UVFITS})
+
+
+#: The result formats that can store each visibility dtype, in enum order.
+#: HDF5, Measurement Set and UVFITS store the cube as ``complex64`` or
+#: ``complex128`` and refuse ``complex256`` at write; summary JSON stores no
+#: visibilities (only the dtype name, the shape, the fingerprints and scalar
+#: statistics), so it holds a ``complex256`` result.
+RESULT_DTYPE_FORMATS: Final = {
+    "complex64": tuple(ResultFormat),
+    "complex128": tuple(ResultFormat),
+    "complex256": (ResultFormat.SUMMARY_JSON,),
+}
 
 
 def require_result_format(value: object) -> ResultFormat:
@@ -169,12 +182,41 @@ def export_choice_arguments(
 def planned_result_dtype(precision: object) -> str | None:
     """Return the visibility dtype a run with ``precision`` will produce.
 
-    The result is ``complex64`` for ``output`` precision ``float32`` and
-    ``complex128`` for ``float64``; any other value returns ``None``, which
-    leaves the rules that need the dtype to the writer.
+    The result is ``complex64`` for ``output`` precision ``float32``,
+    ``complex128`` for ``float64`` and ``complex256`` for ``float128`` (the
+    ``extended`` preset; a platform without ``complex256`` refuses that run at
+    setup, so no run with this precision produces anything else).  Any other
+    value returns ``None``, which leaves the rules that need the dtype to the
+    writer.
     """
     output = getattr(precision, "output", None)
-    return {"float32": "complex64", "float64": "complex128"}.get(str(output))
+    return {
+        "float32": "complex64",
+        "float64": "complex128",
+        "float128": "complex256",
+    }.get(str(output))
+
+
+def require_result_dtype(format: ResultFormat, result_dtype: str | None) -> None:
+    """Refuse a format that cannot store ``result_dtype``, before the run.
+
+    ``None`` (an unknown dtype) is left to the writer.
+
+    Raises
+    ------
+    UnrepresentableResultDtypeError
+        Naming the formats that can store ``result_dtype``.
+    """
+    typed_format = require_result_format(format)
+    if result_dtype is None:
+        return
+    allowed = RESULT_DTYPE_FORMATS.get(result_dtype, ())
+    if typed_format not in allowed:
+        raise UnrepresentableResultDtypeError(
+            typed_format.value,
+            result_dtype,
+            tuple(item.value for item in allowed),
+        )
 
 
 def require_result_representation(
@@ -196,7 +238,9 @@ def require_result_representation(
 
     This applies the writer's own rules to what is known before a run: the
     frequency axis, the instrument when ``instrument`` is given, and the
-    result dtype when ``result_dtype`` is given.  Measurement Set and UVFITS
+    result dtype when ``result_dtype`` is given.  A ``complex256`` result (the
+    ``extended`` output precision) is refused first for every format but
+    summary JSON, by :func:`require_result_dtype`.  Measurement Set and UVFITS
     require ``export_pol_convention`` (``sum`` or ``avg``), refused for any
     other format.  UVFITS is the format with rules of its own and with two
     more stated choices: ``uvfits_antenna_numbers`` is required when the
@@ -218,11 +262,14 @@ def require_result_representation(
 
     Raises
     ------
+    UnrepresentableResultDtypeError
+        The format cannot store ``result_dtype``.
     FormatRepresentationError
         Naming every rule that the axes and the instrument break, or every
         export choice left unsettled.
     """
     typed_format = require_result_format(format)
+    require_result_dtype(typed_format, result_dtype)
     if typed_format not in EXPORT_POL_CONVENTION_FORMATS:
         if export_pol_convention is not None:
             raise FormatRepresentationError(

@@ -403,23 +403,16 @@ def _fsync_published_parent_or_note(
         error.add_note(f"published parent fsync failure: {sync_error!r}")
 
 
-def _validate_format_preflight(
-    workflow: CliWorkflowConfig,
-    runtime: ResolvedSimulationConfig,
-) -> None:
+def _validate_format_preflight(workflow: CliWorkflowConfig) -> None:
     if not workflow.save_results:
         return
     result_format = workflow.result_format
     if type(result_format) is not ResultFormat:
         raise TypeError("workflow.result_format must resolve to ResultFormat")
+    # The output precision each format can store is checked with the
+    # writer's other rules, by ``require_result_representation`` in
+    # ``check_workflow_document``.
     require_result_dependencies(result_format)
-    output_precision = runtime.execution.precision.output
-    if result_format in {ResultFormat.MS, ResultFormat.UVFITS} and str(
-        output_precision
-    ) in {"complex256", "float128"}:
-        raise WorkflowOutputError(
-            f"{result_format.value} cannot represent the configured output precision"
-        )
 
 
 def _validate_plot_preflight(workflow: CliWorkflowConfig) -> None:
@@ -492,7 +485,7 @@ def check_workflow_document(
     except Exception as error:
         rejections.append(error)
     try:
-        _validate_format_preflight(workflow, runtime)
+        _validate_format_preflight(workflow)
     except Exception as error:
         rejections.append(error)
     if workflow.save_results:

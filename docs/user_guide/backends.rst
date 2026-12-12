@@ -491,7 +491,8 @@ Presets are named by content:
        ``float64`` HEALPix maps and phase path. ``float128`` exists only on the
        NumPy backend on platforms with an extended long double; a beam evaluated
        at ``float128`` needs ``complex256`` (analytic) and BeamFITS beams refuse
-       it.
+       it. Its ``complex256`` result can be saved only as summary JSON; HDF5,
+       Measurement Set and UVFITS are refused before the run.
 
 The names ``fast``, ``standard``, ``precise`` and ``ultra`` were replaced by
 ``mixed``, ``double``, ``extended`` and ``extended``; a document, an override or

@@ -2593,6 +2593,40 @@ Changed
   it accepts. Runs without ``jones.Z`` are unchanged. See
   :doc:`migration_guide`.
 
+- **Breaking: HDF5 schema 6.0.0, and complex256 refused before the run.**
+  (a) An HDF5 result stores the per-sample time arrays (``utc_jd1``,
+  ``utc_jd2``, ``integration_time_seconds``) once, as the ``coordinates/time``
+  datasets. Schema ``5.0.0`` repeated them inside
+  ``provenance/resolved_config_json``, one string that the writer's own
+  read-back limits to 1 MiB (``HDF5ReadLimits.max_single_string_bytes``); for a
+  two-antenna run at 1 s steps from 2025-01-01T00:00:00, 30,434 samples
+  published and 30,435 did not (the string was 1,048,580 bytes, and the error
+  ``exceeds max_single_string_bytes``). The writer now leaves the three arrays
+  out of the stored JSON and the reader puts the dataset values back before it
+  recomputes the fingerprints. For that run the stored string is 2,492, 2,495
+  and 2,498 bytes at 1,000, 40,000 and 300,000 samples, and 40,000 and
+  300,000 samples publish and read back with the same cube, time arrays and
+  fingerprints. ``scientific_sha256`` and ``provenance_sha256`` do not change:
+  a five-sample solve gave the same two digests before and after, run from the
+  same working directory. The reader refuses ``5.0.0`` files with
+  ``UnsupportedSchemaVersionError`` and a ``6.0.0`` file whose stored
+  configuration repeats any of the three arrays. (b) An output precision of
+  ``float128`` (the ``extended`` preset) gives a ``complex256`` result, which
+  HDF5, Measurement Set and UVFITS cannot store. ``Simulator.check_result_format``,
+  ``radiosim validate`` and config mode now refuse that combination before the
+  run, with the new ``UnrepresentableResultDtypeError`` (a
+  ``FormatRepresentationError``) naming ``summary_json``, which stores no
+  visibilities, as the format that accepts it. Before, only config mode and
+  ``radiosim validate`` refused it, and only for Measurement Set and UVFITS; an
+  HDF5 run, and a run through the Python API, reached the solve and was refused
+  by the writer. That CLI message,
+  ``<format> cannot represent the configured output precision``, is replaced
+  by the shared one. ``planned_result_dtype`` returns ``complex256`` for
+  ``float128`` instead of ``None``. On a platform without ``complex256`` such a
+  run was, and still is, also refused at setup (measured on arm64 macOS with an
+  analytic beam: ``UnsupportedBeamPrecisionError``); the solve-then-fail path
+  was read from the code, not run, since this machine has no ``complex256``.
+
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for
   any other result format. They are given as ``workflow.uvfits_antenna_numbers``
