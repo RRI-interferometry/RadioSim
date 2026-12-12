@@ -260,29 +260,28 @@ def test_memory_estimate_uses_power_of_two_kernel_count_only_for_compilation(
 
 
 @pytest.mark.parametrize("preset_name", ["mixed", "extended"])
-def test_memory_precision_scaling_preserves_all_byte_invariants(
+def test_memory_estimate_hands_the_run_precision_to_the_strategy_unscaled(
     tmp_path,
     monkeypatch,
     preset_name,
 ):
+    """The strategy sizes arrays at the run's dtypes; nothing rescales after."""
     simulator = Simulator.from_mapping(_mapping(tmp_path), base_dir=tmp_path)
     simulator.setup()
     precision = getattr(PrecisionConfig, preset_name)()
-    factor = precision.estimate_memory_factor()
-    raw_output = 307
-    raw_breakdown = {"first": 101, "second": 203}
+    captured: dict[str, object] = {}
+    raw = {
+        "output_bytes": 307,
+        "working_bytes": 304,
+        "total_bytes": 611,
+        "breakdown_bytes": {"first": 101, "second": 203},
+    }
 
-    def estimate(**_kwargs):
-        working = sum(raw_breakdown.values())
+    def estimate(**kwargs):
+        captured.update(kwargs)
         return {
-            "output_bytes": raw_output,
-            "working_bytes": working,
-            "total_bytes": raw_output + working,
-            "output_human": "stale",
-            "working_human": "stale",
-            "total_human": "stale",
-            "breakdown_bytes": dict(raw_breakdown),
-            "breakdown": dict.fromkeys(raw_breakdown, "stale"),
+            key: (dict(value) if isinstance(value, dict) else value)
+            for key, value in raw.items()
         }
 
     monkeypatch.setattr(simulator._simulator, "get_memory_estimate", estimate)
@@ -291,21 +290,12 @@ def test_memory_precision_scaling_preserves_all_byte_invariants(
         precision=precision,
     )
 
-    scaled = simulator.get_memory_estimate()
+    returned = simulator.get_memory_estimate()
 
-    expected_breakdown = {
-        name: int(value * factor) for name, value in raw_breakdown.items()
-    }
-    expected_output = int(raw_output * factor)
-    assert scaled["precision_factor"] == factor
-    assert scaled["breakdown_bytes"] == expected_breakdown
-    assert scaled["working_bytes"] == sum(expected_breakdown.values())
-    assert scaled["output_bytes"] == expected_output
-    assert scaled["total_bytes"] == expected_output + sum(expected_breakdown.values())
-    assert scaled["output_human"] != "stale"
-    assert scaled["working_human"] != "stale"
-    assert scaled["total_human"] != "stale"
-    assert all(value != "stale" for value in scaled["breakdown"].values())
+    assert captured["precision"] is precision
+    assert returned["precision_factor"] == 1.0
+    for key, value in raw.items():
+        assert returned[key] == value
 
 
 def test_save_requires_result_and_plot_remains_unavailable_without_side_effects(

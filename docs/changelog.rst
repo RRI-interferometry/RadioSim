@@ -6,6 +6,63 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Dead code and stale text removed.**
+
+  - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
+    and ``radiosim.utils.validation`` (three array validators) are gone.
+    Nothing in the package, tests or documentation imported either; the
+    pre-flight check that collects every configuration error is
+    ``collect_config_issues`` in ``radiosim.io.config``.
+  - Members with no caller in the package are removed:
+    ``VisibilitySimulator.validate_inputs``, ``JonesTerm.is_baseline_dependent``,
+    ``JonesChain.remove_term``, ``JonesChain.has_term``,
+    ``JonesChain.get_enabled_effects``, and ``JAXBackend.jit``, ``grad`` and
+    ``vmap`` (compilation goes through ``ArrayBackend.compile``).
+    ``JonesBaselineTerm.term_status`` is now abstract: no class inherited its
+    ``"planned"`` default, so a new baseline term must declare its status.
+    ``JonesTerm.term_status`` keeps its ``"planned"`` default, which test
+    doubles in the suite inherit.
+  - Docstrings in ``radiosim.simulator`` no longer describe an FFT simulator as
+    a peer, name ``'fft'`` or ``'matvis'`` as simulator names, or call the
+    direct-sum solver "the implementation from RadioSim v0.1.x"; an FFT/NUFFT
+    or matrix-based solver is described as a candidate for a future
+    registration. The memory-estimate warning no longer suggests an FFT-based
+    simulator. The m-mode scope is stated as it stands: point and Gaussian
+    skies with power-law or piecewise power-law spectra, scalar and full-efield
+    beams, all three ``receptors.frame`` values, and no optional Jones terms.
+  - The header comment of ``radiosim.cli.main`` that listed "future
+    enhancements for v0.3.0+" and cited a ``LEGACY_CODE.md`` that does not exist
+    is removed.
+
+- **Backend provenance states what the run did.** These change
+  ``provenance_sha256`` and never ``scientific_sha256``; measured on fixed-path
+  runs of a three-source sky before and after, ``scientific_sha256`` was equal
+  in all seven cases and ``provenance_sha256`` moved in exactly the two below.
+
+  - ``compilation_used`` is ``True`` only when the compiled contraction kernel
+    was called during the solve. It used to copy the backend's capability, so a
+    JAX ``rime`` run whose sources never rose recorded ``True`` with no kernel
+    call; it now records ``False``. ``JAXBackend.compile`` counts calls of the
+    functions it returns (``JAXBackend.compiled_calls``), and the result
+    compares the count before and after the solve.
+  - ``actual_precision`` of an ``mmode`` run is the precision the m-mode
+    pipeline computed at (``float64`` in every role), not the requested
+    precision. A ``mixed`` m-mode run recorded ``float32`` for ``default`` and
+    ``output``; only the output cube is cast to the requested dtype, which
+    ``result_dtype`` already states.
+  - ``RIMESimulator.get_memory_estimate`` and
+    ``VisibilitySimulator.get_memory_estimate`` take a ``precision`` keyword and
+    size each array at its role's dtype (the phase path stays ``complex128``);
+    without it they size as ``double``, which is the old estimate byte for
+    byte. ``Simulator.get_memory_estimate`` passes the run's precision and no
+    longer scales the result by the weighted ``estimate_memory_factor``, so its
+    ``precision_factor`` is always ``1.0``.
+  - Not changed: ``execution_path`` still reads ``"polarized"`` when the point
+    solver ran its Stokes-I specialization for an unpolarized sky. The field is
+    part of ``scientific_sha256`` and the result model accepts only
+    ``"scalar"`` and ``"polarized"``, so correcting it moves scientific pins and
+    needs a result-model change; it is left for a separate decision.
+
 Added
 ^^^^^
 

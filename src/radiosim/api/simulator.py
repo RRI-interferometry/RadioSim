@@ -1841,6 +1841,7 @@ class Simulator:
             raise RuntimeError("Simulation setup did not publish a sky model")
 
         solver_started = time.perf_counter()
+        compiled_calls_before = getattr(backend, "compiled_calls", 0)
 
         # The high-level API calls only the *selected registered strategy*, through one
         # immutable whole-``SkyModel`` request.  ``RIMESimulator.solve`` is a
@@ -1875,7 +1876,7 @@ class Simulator:
 
             computation_backend = get_backend("numpy")
 
-        actual_precision = backend.precision or PrecisionConfig.double()
+        actual_precision = computation_backend.precision or PrecisionConfig.double()
         result_dtype = np.dtype(backend.get_complex_dtype("output")).name
         elapsed_before_result = time.perf_counter() - t_start
         performance = ResultPerformance(
@@ -1908,7 +1909,11 @@ class Simulator:
                 actual_precision=actual_precision.model_dump(mode="json"),
                 result_dtype=result_dtype,
                 device_kind=computation_backend.device_kind,
-                compilation_used=computation_backend.supports_compilation,
+                # Whether the compiled kernel ran in this solve, not whether
+                # the backend could compile: an m-mode run computes on NumPy,
+                # and a direct run whose sources never rise calls no kernel.
+                compilation_used=computation_backend is backend
+                and getattr(backend, "compiled_calls", 0) > compiled_calls_before,
             ),
             solver_provenance=(
                 # The solver record is a strict tagged union.  A direct run keeps
@@ -2536,8 +2541,8 @@ class Simulator:
         """
         Estimate memory requirements for the simulation.
 
-        For direct RIME, applies the configured approximate precision factor:
-        float32 reduces memory by ~50%, while float128 increases it by ~100%.
+        For direct RIME, the strategy sizes each array at the dtype the run's
+        precision gives its role, so ``precision_factor`` is ``1.0``.
 
         For m-mode, returns the strategy's seven-component scheduled host
         estimate and logical/scheduled dimensions. That estimator uses
@@ -2552,7 +2557,8 @@ class Simulator:
             Memory estimates with human-readable sizes, including:
             - total_bytes: Total estimated bytes
             - total_human: Human-readable size
-            - precision_factor: Memory multiplier from precision config
+            - precision_factor: Always 1.0; the strategy sizes each array
+              at the run's dtypes itself
 
         Examples
         --------
@@ -2601,56 +2607,10 @@ class Simulator:
             n_frequencies=len(self._frequencies_hz),
             n_times=len(self._resolved.observation.time_grid),
             kernel_n_sources=kernel_n_sources,
+            precision=getattr(self._backend, "precision", None),
         )
-
-        # Apply the existing approximate precision factor to every byte leaf,
-        # then derive aggregates from those scaled leaves. Scaling ``total`` in
-        # isolation made the returned breakdown internally contradictory.
-        precision = getattr(self._backend, "precision", None)
-        precision_factor = (
-            precision.estimate_memory_factor() if precision is not None else 1.0
-        )
-        estimate["precision_factor"] = precision_factor
-
-        breakdown_bytes = estimate.get("breakdown_bytes")
-        if isinstance(breakdown_bytes, Mapping):
-            scaled_breakdown = {
-                str(name): int(int(value) * precision_factor)
-                for name, value in breakdown_bytes.items()
-            }
-            estimate["breakdown_bytes"] = scaled_breakdown
-            estimate["breakdown"] = {
-                name: _format_memory_bytes(value)
-                for name, value in scaled_breakdown.items()
-            }
-            estimate["working_bytes"] = sum(scaled_breakdown.values())
-        elif "working_bytes" in estimate:
-            estimate["working_bytes"] = int(
-                int(estimate["working_bytes"]) * precision_factor
-            )
-
-        if "output_bytes" in estimate:
-            estimate["output_bytes"] = int(
-                int(estimate["output_bytes"]) * precision_factor
-            )
-
-        if "output_bytes" in estimate and "working_bytes" in estimate:
-            estimate["total_bytes"] = int(estimate["output_bytes"]) + int(
-                estimate["working_bytes"]
-            )
-        elif "total_bytes" in estimate:
-            estimate["total_bytes"] = int(
-                int(estimate["total_bytes"]) * precision_factor
-            )
-
-        for byte_key, human_key in (
-            ("output_bytes", "output_human"),
-            ("working_bytes", "working_human"),
-            ("total_bytes", "total_human"),
-        ):
-            if byte_key in estimate:
-                estimate[human_key] = _format_memory_bytes(int(estimate[byte_key]))
-
+        # The strategy already sized every array at the run's dtypes.
+        estimate["precision_factor"] = 1.0
         return estimate
 
     def __repr__(self) -> str:

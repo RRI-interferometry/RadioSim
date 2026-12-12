@@ -374,8 +374,8 @@ def test_a_removed_class_is_absent_from_every_access_path(class_name: str) -> No
 def test_todo_markers_outside_the_stub_modules() -> None:
     """Pins the true ``TODO`` inventory of ``src/radiosim``.
 
-    Only ``cli/main.py`` and ``core/sky/registry/catalogs.py`` carry ``TODO``
-    markers; neither is a Jones term.  The **beam** subsystem is TODO-free,
+    Only ``core/sky/registry/catalogs.py`` carries a ``TODO`` marker; it is not
+    a Jones term.  The **beam** subsystem is TODO-free,
     which is asserted here.
     """
     carriers = {
@@ -383,9 +383,9 @@ def test_todo_markers_outside_the_stub_modules() -> None:
         for path in iter_tracked_files(SOURCE_ROOT, suffixes=PYTHON_SUFFIXES)
         if "TODO" in path.read_text(encoding="utf-8")
     }
-    assert carriers == {"cli/main.py", "core/sky/registry/catalogs.py"}
+    assert carriers == {"core/sky/registry/catalogs.py"}
 
-    for name in ("cli/main.py", "core/sky/registry/catalogs.py"):
+    for name in ("core/sky/registry/catalogs.py",):
         assert "TODO: implement properly" not in (SOURCE_ROOT / name).read_text(
             encoding="utf-8"
         )

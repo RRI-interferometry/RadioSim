@@ -3,8 +3,9 @@ Utilities
 
 ``radiosim.utils`` holds the cross-cutting helpers the configuration, sky, and
 solver layers share: coordinate conversion, cosmology, device inspection,
-HEALPix helpers, logging configuration, the network-service policy, and the
-pre-flight validator that collects every configuration error at once.
+HEALPix helpers, logging configuration, and the network-service policy. The
+pre-flight check that collects every configuration error at once is
+``collect_config_issues`` in :mod:`radiosim.io.config`.
 
 The package facade re-exports the public surface of the submodules below, so
 ``from radiosim.utils import setup_logging`` and
@@ -17,14 +18,6 @@ Package surface
 .. automodule:: radiosim.utils
    :no-members:
    :no-special-members:
-
-Configuration validation
-------------------------
-
-.. automodule:: radiosim.utils.validation
-   :members:
-   :undoc-members:
-   :show-inheritance:
 
 Network policy
 --------------

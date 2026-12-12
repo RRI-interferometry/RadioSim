@@ -1,8 +1,9 @@
 """Abstract base class for visibility simulators.
 
 This module defines the interface that all visibility simulators must implement,
-allowing for different algorithms (direct RIME, m-mode harmonic, and any future
-FFT- or matrix-based one) to be swapped without changing the user-facing API.
+allowing the registered algorithms (direct RIME and m-mode harmonic) to be
+swapped without changing the user-facing API. An FFT/NUFFT or matrix-based
+solver is a candidate for a future registration against the same interface.
 
 The design follows the Strategy pattern, enabling runtime selection of simulation
 algorithms based on problem characteristics (source count, array density, etc.).
@@ -27,6 +28,7 @@ import numpy as np
 
 from radiosim.core.immutable import readonly_array, readonly_array_mapping
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
+from radiosim.core.precision import PrecisionConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,8 +148,9 @@ class VisibilitySimulator(ABC):
 
     Current Implementations:
         - RIMESimulator: Direct RIME summation, O(N_src × N_bl × N_freq), accurate
-        - MModeSimulator: m-mode full-sidereal harmonic forward model,
-          point-source skies with scalar beams
+        - MModeSimulator: m-mode full-sidereal harmonic forward model for
+          point and Gaussian skies with scalar or full-efield beams in any of
+          the three receptor frames, and no optional Jones terms
 
     Those two are the registered ones. Other solver families -- an FFT/NUFFT
     solver, a matrix-based solver -- would be future registrations against this
@@ -186,7 +189,7 @@ class VisibilitySimulator(ABC):
         Returns
         -------
         str
-            Simulator name (e.g., 'rime', 'fft', 'matvis').
+            Simulator name ('rime' or 'mmode').
             Used for registry lookup and logging.
         """
         pass
@@ -272,8 +275,7 @@ class VisibilitySimulator(ABC):
         Calculate visibilities for all baselines.
 
         This is the core computation method that each simulator must implement.
-        The specific algorithm (direct summation, FFT, matrix multiplication)
-        depends on the implementation.
+        The specific algorithm depends on the implementation.
 
         Parameters
         ----------
@@ -386,79 +388,6 @@ class VisibilitySimulator(ABC):
             "solve(request) boundary"
         )
 
-    def validate_inputs(
-        self,
-        instrument: "SolverInstrumentView",
-        sources: list[dict],
-        frequencies: np.ndarray,
-        **kwargs,
-    ) -> tuple[bool, list[str]]:
-        """
-        Validate inputs before computation.
-
-        This method checks that all required data is present and correctly
-        formatted. Override in subclasses for algorithm-specific validation.
-
-        Parameters
-        ----------
-        instrument : SolverInstrumentView
-            Canonical solver adapter (see calculate_visibilities).
-        sources : list
-            Source list (see calculate_visibilities).
-        frequencies : ndarray
-            Frequency array in Hz.
-        **kwargs : dict
-            Additional parameters to validate.
-
-        Returns
-        -------
-        tuple
-            (is_valid, errors) where:
-                - is_valid: bool, True if all inputs are valid
-                - errors: list of str, error messages (empty if valid)
-
-        Examples
-        --------
-        .. code-block:: python
-
-            sim = get_simulator("rime")
-            valid, errors = sim.validate_inputs(
-                instrument_view, baselines, sources, freqs
-            )
-            if not valid:
-                for err in errors:
-                    print(f"Validation error: {err}")
-        """
-        errors = []
-
-        from radiosim.core.instrument_adapters import SolverInstrumentView
-
-        if type(instrument) is not SolverInstrumentView:
-            errors.append("instrument must be a SolverInstrumentView")
-
-        # Check sources (empty is allowed, just returns zero visibilities)
-        if sources:
-            for i, src in enumerate(sources):
-                if "coords" not in src:
-                    errors.append(f"Source {i} missing 'coords' key")
-                if "flux" not in src:
-                    errors.append(f"Source {i} missing 'flux' key")
-                if "spectral_index" not in src:
-                    errors.append(f"Source {i} missing 'spectral_index' key")
-
-        # Check frequencies
-        if frequencies is None or len(frequencies) == 0:
-            errors.append("Frequency array is empty")
-        else:
-            # Convert to numpy array for validation
-            freq_array = np.asarray(frequencies)
-            if not np.all(np.isfinite(freq_array)):
-                errors.append("Frequency array contains non-finite values")
-            elif np.any(freq_array <= 0):
-                errors.append("Frequency array contains non-positive values")
-
-        return (len(errors) == 0, errors)
-
     def get_memory_estimate(
         self,
         n_antennas: int,
@@ -469,6 +398,7 @@ class VisibilitySimulator(ABC):
         polarized: bool = True,
         *,
         kernel_n_sources: int | None = None,
+        precision: PrecisionConfig | None = None,
     ) -> dict[str, Any]:
         """
         Estimate memory requirements for the simulation.
@@ -496,6 +426,10 @@ class VisibilitySimulator(ABC):
             Source-axis size actually presented to backend kernels. ``None``
             uses the logical source count. A compiling backend may use a
             larger scheduling bucket without changing ``n_sources``.
+        precision : PrecisionConfig, optional
+            The run's precision: the output is sized at its ``output`` dtype
+            and the working arrays at its ``accumulation`` dtype. ``None``
+            means :meth:`PrecisionConfig.double`.
 
         Returns
         -------
@@ -522,8 +456,11 @@ class VisibilitySimulator(ABC):
             n_sources,
             kernel_n_sources,
         )
-        # Bytes per complex number (complex128 = 16 bytes)
-        bytes_per_complex = 16
+        resolved = precision if precision is not None else PrecisionConfig.double()
+        output_complex = int(np.dtype(resolved.get_complex_dtype("output")).itemsize)
+        bytes_per_complex = int(
+            np.dtype(resolved.get_complex_dtype("accumulation")).itemsize
+        )
 
         # Every shipped visibility path returns a 2x2 receptor matrix, including
         # an I-only sky. ``polarized`` can affect source-only storage in a
@@ -532,7 +469,7 @@ class VisibilitySimulator(ABC):
 
         # Output visibilities: n_baselines × n_freq × n_times × 2 × 2
         output_bytes = (
-            n_baselines * n_frequencies * n_times * matrix_factor * bytes_per_complex
+            n_baselines * n_frequencies * n_times * matrix_factor * output_complex
         )
 
         # Working memory estimate (varies by algorithm)

@@ -2,7 +2,7 @@
 
 This module implements the RIMESimulator, which computes visibilities using
 direct summation over sources following the Radio Interferometer Measurement
-Equation (RIME). This is the proven, accurate implementation from RadioSim v0.1.x.
+Equation (RIME). It is the package's reference solver.
 
 The RIME computes:
     V_pq = Σ_sources J_p @ C_source @ J_q^H
@@ -32,6 +32,7 @@ from radiosim.core.contraction import (  # pyright: ignore[reportPrivateUsage]
     _TARGET_KERNEL_PAIRS,
 )
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
+from radiosim.core.precision import PrecisionConfig
 from radiosim.core.solver_partition import SERIAL_SOLVER_EXECUTION
 from radiosim.simulator.base import (  # pyright: ignore[reportPrivateUsage]
     SkySolveOutcome,
@@ -99,9 +100,10 @@ class RIMESimulator(VisibilitySimulator):
 
     Limitations
     -----------
-    - Slower than FFT methods for large source counts (> 10,000)
+    - Cost grows linearly with the number of sources or HEALPix pixels
     - Memory scales with N_sources × N_frequencies
-    - Not optimal for dense diffuse emission (use FFT for that)
+    - No FFT/NUFFT or matrix-based solver is registered; one is a candidate
+      for a future registration
 
     Examples
     --------
@@ -198,9 +200,8 @@ class RIMESimulator(VisibilitySimulator):
         """
         Calculate visibilities using direct RIME summation.
 
-        Delegates to the core visibility calculation function which contains
-        the proven implementation from RadioSim v0.1.x with full polarization
-        support and backend abstraction.
+        Delegates to the core visibility calculation function, which has full
+        polarization support and routes its array work through the backend.
 
         Parameters
         ----------
@@ -353,6 +354,7 @@ class RIMESimulator(VisibilitySimulator):
         polarized: bool = True,
         *,
         kernel_n_sources: int | None = None,
+        precision: PrecisionConfig | None = None,
     ) -> dict[str, Any]:
         """
         Estimate memory requirements for RIME simulation.
@@ -383,6 +385,14 @@ class RIMESimulator(VisibilitySimulator):
             uses ``n_sources``. A compiling backend can pass the next
             power-of-two bucket, which remains strictly less than twice the
             positive logical count.
+        precision : PrecisionConfig, optional
+            The run's precision. Each array is sized at the dtype its role
+            uses: the output at ``output``; Jones, beam, coherency and
+            contraction arrays at ``accumulation``; source signal and metadata
+            arrays at ``default``; per-channel Stokes at the sky-model flux
+            dtype; and the phase path (positions, direction cosines, the
+            phasor) at ``float64``/``complex128`` under every configuration.
+            ``None`` sizes every array as :meth:`PrecisionConfig.double`.
 
         Returns
         -------
@@ -393,23 +403,37 @@ class RIMESimulator(VisibilitySimulator):
             n_sources,
             kernel_n_sources,
         )
-        bytes_per_complex = 16  # complex128
-        bytes_per_real = 8  # float64
+        resolved = precision if precision is not None else PrecisionConfig.double()
+
+        def _complex_size(component: str) -> int:
+            return int(np.dtype(resolved.get_complex_dtype(component)).itemsize)
+
+        def _real_size(component: str, sub_component: str | None = None) -> int:
+            return int(
+                np.dtype(resolved.get_real_dtype(component, sub_component)).itemsize
+            )
+
+        output_complex = _complex_size("output")
+        accumulation_complex = _complex_size("accumulation")
+        phase_complex = _complex_size("phase")
+        default_real = _real_size("default")
+        phase_real = _real_size("phase")
+        flux_real = _real_size("sky_model", "flux")
         matrix_factor = 4  # every RIME visibility/Jones value is 2x2
 
         # Output: baselines × freq × time × 2 × 2, even for an I-only sky.
         output_bytes = (
-            n_baselines * n_frequencies * n_times * matrix_factor * bytes_per_complex
+            n_baselines * n_frequencies * n_times * matrix_factor * output_complex
         )
 
         # The logical catalog remains alive while one horizon-selected batch is
         # padded. Count the largest fixed-width forms used by either point or
         # HEALPix input: four per-channel Stokes arrays, l/m/n, scalar Stokes,
         # and RA/Dec plus spectral/morphology metadata.
-        source_arrays = 4 * n_sources * n_frequencies * bytes_per_real
-        direction_cosines = 3 * n_sources * bytes_per_real
-        stokes_params = 4 * n_sources * bytes_per_real
-        logical_source_metadata = 8 * n_sources * bytes_per_real
+        source_arrays = 4 * n_sources * n_frequencies * flux_real
+        direction_cosines = 3 * n_sources * phase_real
+        stokes_params = 4 * n_sources * flux_real
+        logical_source_metadata = 8 * n_sources * default_real
 
         # P-b first creates five padded horizontal/direction arrays, then
         # DirectionBatch owns eight float64 copies. The point path can also
@@ -417,31 +441,29 @@ class RIMESimulator(VisibilitySimulator):
         # morphology arrays, and four per-channel Stokes arrays. Counting all
         # fixed-width optional arrays simultaneously is deliberately
         # conservative and covers the smaller HEALPix payload as well.
-        padded_host_directions = 5 * resolved_kernel_sources * bytes_per_real
-        direction_batch_host_arrays = 8 * resolved_kernel_sources * bytes_per_real
+        padded_host_directions = 5 * resolved_kernel_sources * phase_real
+        direction_batch_host_arrays = 8 * resolved_kernel_sources * phase_real
         fixed_signal_metadata_arrays = 10 + 4 * n_frequencies
         padded_host_signal_metadata = (
-            fixed_signal_metadata_arrays * resolved_kernel_sources * bytes_per_real
+            fixed_signal_metadata_arrays * resolved_kernel_sources * default_real
         )
 
         # Backend copies coexist with the host batch. l/m/n plus the fixed
         # signal/metadata payload are included; DirectionBatch itself stays
         # host-owned and is counted immediately above.
-        backend_source_only_arrays = (
-            (3 + fixed_signal_metadata_arrays)
-            * resolved_kernel_sources
-            * bytes_per_real
+        backend_source_only_arrays = resolved_kernel_sources * (
+            3 * phase_real + fixed_signal_metadata_arrays * default_real
         )
         # Point-polarized and both HEALPix paths can materialize an explicit
         # per-source 2x2 coherency. This worst case also safely covers the point
         # I-only specialization's smaller Stokes-I vector.
         source_only_coherency_or_stokes = (
-            resolved_kernel_sources * matrix_factor * bytes_per_complex
+            resolved_kernel_sources * matrix_factor * accumulation_complex
         )
         # One time/frequency step retains per-antenna Jones evaluations at the
         # actual kernel source count before gathering the selected baselines.
         beam_arrays = (
-            n_antennas * resolved_kernel_sources * matrix_factor * bytes_per_complex
+            n_antennas * resolved_kernel_sources * matrix_factor * accumulation_complex
         )
 
         # These complete B*S inputs are constructed before P-a scheduling, so
@@ -453,11 +475,11 @@ class RIMESimulator(VisibilitySimulator):
             * n_baselines
             * resolved_kernel_sources
             * matrix_factor
-            * bytes_per_complex
+            * accumulation_complex
         )
-        caller_phase_input = n_baselines * resolved_kernel_sources * bytes_per_complex
+        caller_phase_input = n_baselines * resolved_kernel_sources * phase_complex
         caller_array_envelope = (
-            n_baselines * resolved_kernel_sources * bytes_per_complex
+            n_baselines * resolved_kernel_sources * accumulation_complex
         )
 
         if n_baselines == 0 or resolved_kernel_sources == 0:
@@ -477,12 +499,12 @@ class RIMESimulator(VisibilitySimulator):
         # scalar weight are the bounded source-dependent leaf component. This
         # is 208 bytes/pair for either polarization mode at complex128.
         contraction_leaf_working = (
-            max_kernel_pair_count * bytes_per_complex * (3 * matrix_factor + 1)
+            max_kernel_pair_count * accumulation_complex * (3 * matrix_factor + 1)
         )
         # At concatenation, retained chunk outputs and the assembled output can
         # coexist. This remains O(B) and is deliberately outside the leaf bound.
         contraction_output_assembly = (
-            2 * n_baselines * matrix_factor * bytes_per_complex
+            2 * n_baselines * matrix_factor * accumulation_complex
         )
 
         breakdown_bytes = {
@@ -518,8 +540,7 @@ class RIMESimulator(VisibilitySimulator):
             warning = (
                 "Very high memory usage. Consider: "
                 "(1) reducing source count, "
-                "(2) using fewer frequency channels, "
-                "(3) using an FFT-based simulator for large source counts."
+                "(2) using fewer frequency channels."
             )
         elif total_bytes > 4 * 1024**3:
             warning = "High memory usage. Ensure sufficient RAM is available."

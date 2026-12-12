@@ -121,16 +121,16 @@ class JonesBaselineTerm(ABC):
         """
 
     @property
+    @abstractmethod
     def term_status(self) -> str:
-        """``"implemented"`` if this term's physics exists, else ``"planned"``.
+        """``"implemented"`` once this term's physics exists.
 
         The baseline-path counterpart of
-        :attr:`~radiosim.core.jones.base.JonesTerm.term_status`, with the same
-        contract and the same honest default; see that docstring for why the
-        default is ``"planned"``.  Both ``M`` and ``Q`` override it, and no term in this package declares
-        ``"planned"``.
+        :attr:`~radiosim.core.jones.base.JonesTerm.term_status`, but abstract:
+        no class inherited the ``"planned"`` default this property used to
+        carry, so a new baseline term must state its status itself.  Both
+        ``M`` and ``Q`` declare ``"implemented"``.
         """
-        return "planned"
 
     @abstractmethod
     def compute_baseline_factor(

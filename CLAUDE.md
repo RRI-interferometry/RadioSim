@@ -208,7 +208,7 @@ To add a new Jones term: extend `JonesTerm` (or `JonesBaselineTerm`), implement 
 - `instrument_config.py` — strict frozen instrument and baseline-selection inputs
 - `beam_config.py` — strict typed loader for the `beams:` config section
 - `instrument_sources.py` — strict loaders for local layouts, datasets, and known telescopes
-- `hdf5.py` / `summary_json.py` / `standard_visibility.py` / `uvfits.py` — the result writers (HDF5, JSON summary, pyuvdata `UVData`, UVFITS). Each format's reader lives beside its writer (`load_result_hdf5`, `read_uvfits`, `read_measurement_set`); the JSON summary is write-only. `readers.py` is a legacy h5py print helper that nothing imports
+- `hdf5.py` / `summary_json.py` / `standard_visibility.py` / `uvfits.py` — the result writers (HDF5, JSON summary, pyuvdata `UVData`, UVFITS). Each format's reader lives beside its writer (`load_result_hdf5`, `read_uvfits`, `read_measurement_set`); the JSON summary is write-only.
 - `measurement_set.py` — CASA Measurement Set export (requires python-casacore)
 - `atomic_paths.py` / `result_format.py` / `workflow_artifacts.py` — atomic publication paths, `ResultFormat` selection, and the staged run directory
 - `jones_config.py` / `receptor_config.py` — strict typed loaders for the `jones:` and `receptors:` config sections
@@ -220,7 +220,6 @@ There is no `io/writers.py`; each writer is its own module in the list above.
 
 ### Utilities (`utils/`)
 
-- `validation.py` — three small array validators with no callers; the pre-flight collector that gathers every config error at once is `collect_config_issues` in `io/config.py`
 - `logging.py` — Logging configuration
 - `network.py` / `vizier_host.py` — service reachability checks and the required VizieR host setting (there is no default host)
 - `geodesy.py` / `coordinates.py` / `healpix.py` / `cosmology.py` / `device.py` — site-coordinate rules, RA/Dec and sidereal helpers, HEALPix sampling advice, 21 cm cosmology helpers, and host resource detection
