@@ -39,9 +39,15 @@ POISSON: dict[str, Any] = {
     },
 }
 EXTRAGALACTIC: dict[str, Any] = {"kind": "extragalactic_point_sources"}
+#: pygdsm's own Haslam index and CMB form, which a document must state.
+HASLAM_STATED: dict[str, Any] = {
+    "output_frame": "icrs",
+    "haslam_spectral_index": -2.6,
+    "cmb_brightness": "thermodynamic",
+}
 FOREGROUND: dict[str, Any] = {
     "kind": "realistic_foreground",
-    "diffuse_kwargs": {"output_frame": "icrs"},
+    "diffuse_kwargs": HASLAM_STATED,
     "bright_catalog_kwargs": {
         "vizier_host": "vizier.idia.ac.za",
         **stated("gleam_egc"),
@@ -55,6 +61,9 @@ def _mapping(
     tmp_path: Path, sources: list[dict[str, Any]], policy: str | None
 ) -> dict[str, Any]:
     mapping = valid_config_mapping(tmp_path, sky_sources=sources)
+    # Two synthetic skies over the same area; the seeds are under test, not the
+    # rule that refuses to add them.
+    mapping["sky_model"]["assume_disjoint"] = len(sources) > 1
     if policy is not None:
         mapping["sky_model"]["unseeded_random_sources"] = policy
     return mapping
@@ -138,7 +147,7 @@ def test_the_drawn_seed_is_recorded_and_reproduces_the_cube_bit_for_bit(
 def test_flux_unit_scales_nested_catalogue_flux_options(tmp_path: Path) -> None:
     document = {
         "kind": "realistic_foreground",
-        "diffuse_kwargs": {"output_frame": "icrs"},
+        "diffuse_kwargs": HASLAM_STATED,
         "bright_catalog_kwargs": {
             "vizier_host": "vizier.idia.ac.za",
             **stated("gleam_egc"),

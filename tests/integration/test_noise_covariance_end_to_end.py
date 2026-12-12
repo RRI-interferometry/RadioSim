@@ -11,6 +11,7 @@ import pytest
 from radiosim.api.simulator import Simulator
 from radiosim.core.result import InvalidResultError, SimulationResult
 from radiosim.io.config_resolution import UnsupportedConfigError
+from tests.fixtures.configs import backend_execution
 from tests.integration.test_noise_end_to_end import (
     _noise,
     _per_receptor_noise,
@@ -78,7 +79,7 @@ def test_correlated_noise_is_the_same_on_numpy_jax_and_dask(
         backend: _run(
             tmp_path / backend,
             noise=_weak(model=model),
-            execution={"backend": backend},
+            execution=backend_execution(backend),
         )
         for backend in ("numpy", "jax", "dask")
     }

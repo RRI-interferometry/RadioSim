@@ -56,7 +56,17 @@ _JONES = {
     "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.35},
     "Rc": {"amplitude": 0.02, "cable_delay_s": 1.5e-7},
     "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
-    "M": {"matrix": [[[1.04, 0.0], [0.98, 0.02]], [[1.01, -0.03], [0.96, 0.0]]]},
+    # Hermitian positive semidefinite on the autocorrelations, a general closure
+    # error on the cross-baseline.
+    "M": {
+        "matrix": [[[1.04, 0.0], [0.98, 0.02]], [[0.98, -0.02], [0.96, 0.0]]],
+        "per_baseline": [
+            {
+                "antennas": [0, 1],
+                "matrix": [[[1.04, 0.0], [0.98, 0.02]], [[1.01, -0.03], [0.96, 0.0]]],
+            }
+        ],
+    },
     "Q": {"bandwidth_smearing": True, "time_smearing": False},
 }
 

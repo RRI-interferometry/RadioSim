@@ -356,7 +356,11 @@ def test_a_recipe_s_bright_catalogue_states_the_frame():
         del bright[name]
     recipe = {
         "kind": "realistic_foreground",
-        "diffuse_kwargs": {"output_frame": "icrs"},
+        "diffuse_kwargs": {
+            "output_frame": "icrs",
+            "haslam_spectral_index": -2.6,
+            "cmb_brightness": "thermodynamic",
+        },
         "bright_catalog_flux_min_jy": 3.5,
         "bright_catalog_kwargs": bright,
     }
