@@ -140,6 +140,16 @@ def test_flux_limit_cuts_the_tables_with_the_columns() -> None:
     )
 
 
+def test_flux_limit_keeps_a_source_exactly_at_it() -> None:
+    cubes = _cubes()
+    flux = _points(_sky(cubes)).flux
+    limit = float(np.sort(flux)[-5])
+    assert limit > 0.0
+    kept = _points(_sky(cubes), flux_limit=limit).flux
+    np.testing.assert_array_equal(kept, flux[flux >= limit])
+    assert kept.size == 5 and kept.min() == limit
+
+
 def test_signed_sampled_sources_pass_the_model_check() -> None:
     sky = create_from_arrays(
         ra_rad=np.array([1.0, 2.0]),
@@ -188,6 +198,27 @@ def test_a_catalogue_joins_a_converted_map_on_its_channels() -> None:
     assert spectrum.stokes_q is not None
     np.testing.assert_allclose(spectrum.stokes_q[:, :2], q * scale, rtol=1e-14)
     np.testing.assert_array_equal(spectrum.stokes_q[:, 2:], 0.0)
+
+
+def test_stokes_tables_need_a_spectrum_and_fill_only_what_is_missing() -> None:
+    cubes = _cubes()
+    point = _points(_sky({"maps": cubes["maps"], "v_maps": cubes["v_maps"]}))
+    filled = point.with_stokes_tables(["stokes_q", "stokes_u", "stokes_v"]).spectrum
+    assert filled is not None and point.spectrum is not None
+    np.testing.assert_array_equal(filled.stokes_q, 0.0)
+    np.testing.assert_array_equal(filled.stokes_u, 0.0)
+    np.testing.assert_array_equal(filled.stokes_v, point.spectrum.stokes_v)
+    np.testing.assert_array_equal(filled.flux, point.spectrum.flux)
+    catalogue = create_from_arrays(
+        ra_rad=np.array([1.0]),
+        dec_rad=np.array([-0.5]),
+        flux=np.array([3.0]),
+        reference_frequency=float(FREQUENCIES[0]),
+        precision=PRECISION,
+    ).point
+    assert catalogue is not None
+    with pytest.raises(ValueError, match="carries no per-channel spectrum"):
+        catalogue.with_stokes_tables(["stokes_q"])
 
 
 def test_tabulated_at_refuses_a_payload_with_its_own_table() -> None:
