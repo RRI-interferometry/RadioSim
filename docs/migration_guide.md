@@ -203,6 +203,25 @@ inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
 - The probes no longer ask 8.8.8.8, so `internet` means "a probed service host
   answered", and `radiosim status` lists services only.
 
+## Booleans and numbers in a configuration
+
+A boolean is no longer read as a number, and a number or text is no longer
+read as a boolean, in any configuration field (`radiosim.io.model_base`).
+
+- A number field that held `true`, `yes`, `on`, `false`, `no` or `off` (YAML
+  1.1 booleans, any case) was read as `1` or `0`. It is now refused; write the
+  number. This includes list, tuple, dict and union positions and every sky
+  loader option, and in Python `True`, `False` and `numpy.bool_`.
+- In Python, the same holds for the `region` radii and centres, the
+  `subtract_bright_sources` arguments `inpaint_lmax` and
+  `inpaint_max_iterations`, and the VizieR loader arguments `max_rows`,
+  `coverage_noise_ratio` and `winner_noise_ratio`. Other loader-function
+  arguments called directly from Python keep their own checks.
+- A boolean field that held `1`, `0`, `1.0`, `"true"`, `"yes"` or `"off"` is
+  now refused; write `true` or `false`.
+- Numeric strings keep their meaning: a field that accepted `"1e8"` (a YAML
+  float without a decimal point is a string) still does.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see

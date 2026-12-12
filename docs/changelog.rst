@@ -2627,6 +2627,69 @@ Changed
   analytic beam: ``UnsupportedBeamPrecisionError``); the solve-then-fail path
   was read from the code, not run, since this machine has no ``complex256``.
 
+- **Breaking: booleans and numbers no longer stand in for each other in a
+  configuration.** Pydantic's lax mode read ``True`` as ``1`` in a number
+  field and ``1``, ``0`` or ``"true"`` as a boolean in a boolean field, and
+  YAML 1.1 reads an unquoted ``yes``, ``on`` or ``true`` as a boolean, so
+  ``duration_seconds: yes`` ran a one-second observation and ``offline: 1``
+  was ``true``. Every configuration model now validates under two rules,
+  applied once in the shared model base (``radiosim.io.model_base``) to the
+  model's whole schema: a ``float`` or ``int`` position at any depth (inside
+  lists, tuples, dicts and unions) refuses a boolean, Python ``bool`` or
+  ``numpy.bool_``, with Pydantic's ``float_type`` / ``int_type`` error at the
+  field and the message "Input should be a number, not a boolean (true)" (or
+  "an integer"); a boolean position accepts only ``true`` / ``false``.
+  ``radiosim validate`` lists the refusal as a schema issue naming the field.
+  Sky-loader options checked against the loader's own parameter annotation
+  follow the same rule, and so do the options checked by hand: the
+  ``poisson_confusion`` pairs ``flux_range_jy`` and ``spectral_index_dist``,
+  ``nside`` (seven loaders), ``flux_limit`` (``bbs``, ``pyradiosky_file``,
+  ``racs``) and ``reference_frequency`` / ``area_sr`` (``poisson_confusion``).
+  Those hand-written checks tested ``isinstance(value, bool)``, which
+  ``numpy.bool_`` is not, so ``numpy.True_`` passed as ``1``; they now refuse
+  both. The same fix applies to the Python arguments that call ``float`` or
+  ``int`` after a bare ``bool`` test: ``region`` radii and centres,
+  ``subtract_bright_sources`` ``inpaint_lmax`` and
+  ``inpaint_max_iterations``, the VizieR ``max_rows`` and
+  ``coverage_noise_ratio``. The VizieR ``winner_noise_ratio`` argument, which
+  had no check in Python and was only checked in a configuration, is now
+  refused unless it is a finite positive number that is not a boolean, like
+  ``coverage_noise_ratio``.
+  Measured at the parent commit ``f34f5c9`` by walking the core schema of
+  every model reachable from ``RadioSimConfig`` and the sky-source and
+  sky-region adapters (93 models, 269 number positions, 21 boolean positions):
+  96 number positions accepted a Python boolean and 153 more, most of them
+  declared ``strict=True``, accepted ``numpy.True_`` as ``1.0``; every boolean
+  position but one accepted ``1``, ``0`` and ``"true"``; of the 189
+  (loader, option) pairs of the registered sky loaders, 23 number options
+  accepted ``true``, the four pair options ``flux_range_jy`` and
+  ``spectral_index_dist`` of ``extragalactic_point_sources`` and
+  ``poisson_confusion`` accepted ``[true, 2]``, and the boolean option
+  ``load_duplicate_partners`` accepted ``1``. After the change none does.
+  Nothing else moves: an integer is still accepted in a float field, a field
+  that read a numeric string such as ``"1e8"`` still does (65 float and 28
+  integer positions, the same set as before), the errors for the non-boolean
+  probes ``"xyz"``, ``-1e300``, ``null`` and ``[1]`` at every one of the 290
+  positions are unchanged except ``"xyz"`` in a boolean field (now
+  ``bool_type`` instead of ``bool_parsing``), the JSON schema of
+  ``RadioSimConfig`` is unchanged, and the shipped
+  ``configs/receptor_circular_example.yaml`` gives the same
+  ``provenance_sha256`` and ``scientific_sha256`` as at the parent when loaded
+  from the same path.
+  The guard is a Python function run before each number check, so a long
+  number list costs about 0.1 to 0.2 microseconds more per element. Measured on
+  one machine as the best of five runs: a 1,000,000-index
+  ``coverage_footprint`` validates in 478 ms against 282 ms at the parent, and
+  a 65,536-channel explicit frequency grid in 70 ms against 57 ms; a bare
+  ``list[float]`` of 600,000 items, which has no per-element validator of its
+  own, is about 13 times slower (102 ms against 8 ms). The rule is applied by
+  rewriting Pydantic's core schema, which is not a public Pydantic interface;
+  it was built and checked on Pydantic 2.12.5. A canary model in
+  ``tests/unit/test_io/test_config_bool_number_strictness.py`` counts the
+  guards in its built schema and probes every container shape, so a Pydantic
+  release that changes the schema layout fails that test instead of silently
+  turning the rule off.
+
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for
   any other result format. They are given as ``workflow.uvfits_antenna_numbers``

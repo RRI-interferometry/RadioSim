@@ -956,7 +956,9 @@ def check_row_limit(max_rows: int | None) -> None:
     check needs only the argument, so callers that load later (the
     ``realistic_foreground`` recipe) run it before any request.
     """
-    if max_rows is not None and (isinstance(max_rows, bool) or max_rows < 1):
+    if max_rows is not None and (
+        isinstance(max_rows, (bool, np.bool_)) or max_rows < 1
+    ):
         raise ValueError(
             f"max_rows must be a positive integer, or None for no row limit; "
             f"got {max_rows!r}."
@@ -2156,6 +2158,10 @@ def _with_winner_noise_ratio(
             f"Catalog '{catalog_key}': winner_noise_ratio applies only to a "
             "catalogue whose images have a noise (MALS)"
         )
+    if isinstance(ratio, (bool, np.bool_)) or not math.isfinite(ratio) or ratio <= 0.0:
+        raise ValueError(
+            f"winner_noise_ratio must be a finite positive number, got {ratio!r}"
+        )
     return repeats.model_copy(update={"winner_noise_ratio": float(ratio)})
 
 
@@ -2435,7 +2441,7 @@ def _with_coverage_noise_ratio(
             "catalogue whose repeat rule takes each piece of sky from one "
             "image by noise (MALS)"
         )
-    if isinstance(ratio, bool) or not math.isfinite(ratio) or ratio <= 0.0:
+    if isinstance(ratio, (bool, np.bool_)) or not math.isfinite(ratio) or ratio <= 0.0:
         raise ValueError(
             f"coverage_noise_ratio must be a finite positive number, got {ratio!r}"
         )
