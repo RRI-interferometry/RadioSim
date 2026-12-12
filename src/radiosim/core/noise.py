@@ -1425,8 +1425,8 @@ def _hermitian_unit(draws: np.ndarray) -> np.ndarray:
     same use of the draws as the independent model's autocorrelations.
     """
     matrix = np.zeros((*draws.shape[:-1], 2, 2), dtype=np.complex128)
-    matrix[..., 0, 0] = math.sqrt(2.0) * draws[..., 0].real
-    matrix[..., 1, 1] = math.sqrt(2.0) * draws[..., 3].real
+    matrix[..., 0, 0] = math.sqrt(2.0) * np.real(draws[..., 0])
+    matrix[..., 1, 1] = math.sqrt(2.0) * np.real(draws[..., 3])
     matrix[..., 0, 1] = draws[..., 1]
     matrix[..., 1, 0] = np.conj(draws[..., 1])
     return matrix
@@ -1709,11 +1709,13 @@ class ThermalNoisePlan:
         """Draw ``L W L^H / sqrt(N)`` for a correlated model."""
         time_count, baseline_count, channel_count = cube.shape[:3]
         published = {pair: index for index, pair in enumerate(self.pairs)}
-        powers = {
-            number: np.einsum(
-                "...ii->...i", self._coherence(cube, published, number, number)
-            ).real
+        autos = {
+            number: self._coherence(cube, published, number, number)
             for number in needed_power_antennas(self.pairs)
+        }
+        powers = {
+            number: np.einsum("...ii->...i", auto).real
+            for number, auto in autos.items()
         }
         samples = self._sample_counts()
         sigma = np.zeros((time_count, baseline_count, channel_count, 4))
@@ -1729,7 +1731,7 @@ class ThermalNoisePlan:
         ):
             self._draw_array(cube, published, samples, noise)
         else:
-            self._draw_baselines(cube, published, samples, noise)
+            self._draw_baselines(cube, published, autos, samples, noise)
         for baseline, (p, q) in enumerate(self.pairs):
             if p == q:
                 cell = noise[:, baseline]
@@ -1762,6 +1764,7 @@ class ThermalNoisePlan:
         self,
         cube: np.ndarray,
         published: Mapping[tuple[int, int], int],
+        autos: Mapping[int, np.ndarray],
         samples: np.ndarray,
         noise: np.ndarray,
     ) -> None:
@@ -1776,8 +1779,7 @@ class ThermalNoisePlan:
         time_count, channel_count = samples.shape
         rows_per_block = max(1, _CELLS_PER_BLOCK // (16 * channel_count))
         for baseline, (p, q) in enumerate(self.pairs):
-            auto_p = self._coherence(cube, published, p, p)
-            auto_q = auto_p if p == q else self._coherence(cube, published, q, q)
+            auto_p, auto_q = autos[p], autos[q]
             cross = auto_p if p == q else self._coherence(cube, published, p, q)
             for start in range(0, time_count, rows_per_block):
                 rows = slice(start, min(time_count, start + rows_per_block))
