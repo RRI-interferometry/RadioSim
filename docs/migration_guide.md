@@ -32,6 +32,23 @@ one typed source and does not preserve compatibility aliases.
   `last_center_iso_utc` have nine fractional digits instead of three, and the
   new `observation.start_time_iso_utc` is the exact start.
 
+## Export geometry: files from earlier builds are refused
+
+The projection of a UVFITS or Measurement Set export now computes its own `uvw`,
+sidereal times and phasing at the two-part UTC sample times. The `transformation`
+in the `RADIOSIM_PROJECTION_JSON=` record names it:
+
+- zenith drift:
+  `radiosim-conj-times-exp-plus-2pi-i-b_up-minus-w+astropy-zenith-icrs+exact-frame-north-uvw+two-part-utc.v3`
+- tracked:
+  `radiosim-conj+radiosim-tracked-centre+exact-frame-north-uvw+two-part-utc.v2`
+
+RadioSim's readers refuse the earlier identities, so write the export again.
+The `visibility_convention=` HISTORY line ends in
+`from_radiosim=conj(V_radiosim)*exp(+2j*pi*(w_up-w)*nu/c)` for a zenith-drift file
+and `from_radiosim=conj(V_radiosim)` for a tracked one. The convention of the
+stored data has not changed.
+
 ## Removed dead modules and members
 
 - `radiosim.io.readers` (`read_hdf5_file`, `print_attributes`,

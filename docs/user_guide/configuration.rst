@@ -300,9 +300,14 @@ rounded once to the nearest two-part Julian date, an integer ``jd1`` and a
 result keeps that pair and the exact ``start_time`` spelling. The JSON summary's
 ``observation`` block has the exact start as ``start_time_iso_utc`` and the
 first and last sample centres rounded to the nanosecond. UVFITS and Measurement
-Set exports pass through pyuvdata, whose ``time_array`` is a one-part float64
-Julian date, so the times in both files are good only to about 2e-5 s. Use the
-HDF5 result where a finer time matters.
+Set exports store the same instants as finely as the format allows. UVFITS holds
+days since the first sample's UTC midnight, which resolves about 1e-11 s in a
+``float64`` file and 2e-10 s in a ``float32`` one during the first day. A
+Measurement Set's ``TIME`` is one float64 count of seconds and resolves 1e-6 s,
+so a stored time is within 4.8e-7 s. ``read_uvfits`` and
+``read_measurement_set`` return two-part Julian dates read from the file;
+pyuvdata's own ``UVData.time_array`` is a one-part Julian date and rounds the
+same file's times by up to 2.0e-5 s.
 
 Every sample centre must lie inside the pinned offline IERS Earth-orientation
 table; one outside it is rejected during resolution with issue code
@@ -713,7 +718,9 @@ What it means, exactly:
   declare one sidereal catalogue entry in the stated frame, with ``cat_epoch``
   2000.0 for ``icrs`` and the equinox's Julian epoch for ``fk5`` (1950.0 for
   ``J1950.0``), and their ``uvw`` follow pyuvdata's projected frame: ``w``
-  toward the apparent centre, ``v`` toward the declared frame's north. A
+  toward the apparent centre, ``v`` toward the declared frame's north. The
+  file's centre is the solver's own ``s0(t)``, so the stored visibilities are
+  the conjugated solver cube with no further phase. A
   Measurement Set can state ``fk5`` only at ``J2000.0`` (casacore's ``J2000``
   reference; its ``B1950`` is FK4), so its export refuses an ``fk5`` centre at
   any other equinox before writing anything; UVFITS writes it.

@@ -6,6 +6,36 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **UVFITS and Measurement Set geometry and times are exact to the format.**
+  Measured on 3 antennas (longest baseline 1.75 km), 7 samples of 613.4375 s
+  from ``2025-03-04T05:06:07.123456``, with the phase centre at seven positions
+  (three drift sites, four tracked centres), against Astropy directions at the
+  exact sample times.
+
+  - ``u`` and ``v`` point along the exact image of the phase frame's north.
+    pyuvdata's frame position angle, taken along a 1 degree chord, turned them
+    about ``w``: the error was 1.2e-5 of the longest baseline for a zenith at
+    declination -31 degrees, 8.4e-5 for a tracked centre at 69 degrees and 4e-2
+    for a zenith at 89 degrees. It is now at most 6.4e-13. The turn changes no
+    visibility, but it rotates an image made from the file.
+  - ``uvw``, sidereal time and phasing use each sample's two-part UTC instant.
+    They used pyuvdata's one-part Julian date, up to 2.0e-5 s off, which moved
+    ``w`` by up to 2.3e-6 m and the stored visibilities by up to 3.5e-6 of the
+    largest one. A tracked ``float64`` UVFITS file now holds exactly the
+    conjugated solver cube; a zenith-drift one agrees with it to 1.2e-14.
+  - The files store those instants: UVFITS ``DATE`` was up to 1.9e-5 s off and
+    is now within 1.5e-11 s, Measurement Set ``TIME``, ``TIME_CENTROID`` and the
+    ``POINTING`` times are the nearest float64 second count, within 4.8e-7 s.
+    ``read_uvfits`` and ``read_measurement_set`` return them as two-part Julian
+    dates instead of rebuilding one from pyuvdata's array.
+  - Antenna offsets are rotated from ENU to ITRS directly. Through absolute
+    geocentric coordinates they were up to 1.2e-9 m off; they are now within
+    2e-13 m in UVFITS. A Measurement Set stores absolute positions, so there
+    the limit stays about 5e-10 m. The ``uvw`` no longer depend on either.
+  - ``PROJECTION_TRANSFORMATION`` and ``TRACKED_PROJECTION_TRANSFORMATION`` have
+    new identities, and RadioSim's readers refuse files written under the old
+    ones; see the migration guide.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
