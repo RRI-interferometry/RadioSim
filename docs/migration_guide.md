@@ -3,6 +3,20 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Point loaders
+
+| Source | Before | Now |
+| --- | --- | --- |
+| `pyradiosky_file` without `flux_limit` | negative sources dropped | all kept; write `flux_limit: 0.0` to drop them |
+| `pyradiosky_file`, one-channel `full` file | flat spectrum, or refused under `spectral_loss_policy: error` | its one sample, valid at that frequency only |
+| `skyh5_multifile` fallback `spectral_index` | 0 | slope between the lowest and highest channel |
+| `bbs` Gaussian whose row does not state `OrientationIsAbsolute` true | read at the source | needs `gaussian_shape_frame`: `source` (the old reading) or `phase_center` with `gaussian_phase_center_deg: [ra, dec]` |
+| `nvss` under `size_upper_limits: half` or `limit` | two limits with an angle loaded as an ellipse | needs `limit_sizes_with_angle`: `ellipse` (the old reading) or `point` |
+| `racs` cut by `max_rows` | silent, with a completeness band | a warning, a provenance note and no band |
+
+A one-channel `full` file that a run observed at other frequencies was read as
+flat. Save it with a `flat` or `spectral_index` spectral type to keep that.
+
 ## FITS image axes and coverage
 
 - A `fits_image` cube with a velocity or wavelength axis has real channel

@@ -121,7 +121,7 @@ def test_wsclean_doc_list_is_evaluated_as_ordinary_polynomials(tmp_path):
         -8.6828e-3, abs=1e-7
     )
 
-    sky = _load(tmp_path, WSCLEAN_DOC_LIST)
+    sky = _load(tmp_path, WSCLEAN_DOC_LIST, gaussian_shape_frame="source")
     point = sky.point
     assert point is not None
     # The negative CLEAN component s0c1 is a valid ordinary-polynomial model
@@ -162,7 +162,11 @@ def _with_logarithmic_si(text: str, value: str) -> str:
 def test_same_coefficients_with_logarithmic_si_true_are_log10_polynomials(
     tmp_path, spelling
 ):
-    sky = _load(tmp_path, _with_logarithmic_si(WSCLEAN_DOC_LIST, spelling))
+    sky = _load(
+        tmp_path,
+        _with_logarithmic_si(WSCLEAN_DOC_LIST, spelling),
+        gaussian_shape_frame="source",
+    )
     point = sky.point
     assert point is not None
     assert point.ordinary_polynomial_mask is None
@@ -488,7 +492,11 @@ def test_write_bbs_round_trip_preserves_ordinary_and_log_spectra(tmp_path):
         "[-0.8,0.3], true, , , ,\n"
     )
     original = _load(
-        tmp_path, text, "original.skymodel", polarization_spectrum="follows_stokes_i"
+        tmp_path,
+        text,
+        "original.skymodel",
+        polarization_spectrum="follows_stokes_i",
+        gaussian_shape_frame="source",
     )
     written = tmp_path / "written.skymodel"
     write_bbs(original, str(written))
@@ -541,7 +549,7 @@ def test_power_law_only_paths_refuse_ordinary_polynomials(tmp_path):
     from radiosim.core.sky.io.serialization import to_pyradiosky
     from radiosim.core.sky.operations.operations import materialize_healpix_model
 
-    sky = _load(tmp_path, WSCLEAN_DOC_LIST)
+    sky = _load(tmp_path, WSCLEAN_DOC_LIST, gaussian_shape_frame="source")
     # Isolate spectral rejection from the independent Gaussian morphology guard.
     point = sky.point
     assert point is not None and point.morphology is not None

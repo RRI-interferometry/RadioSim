@@ -120,6 +120,37 @@ def test_source_sizes_is_refused_on_a_catalogue_without_size_columns(key, no_req
             {"source_sizes": "intrinsic", "size_upper_limits": "zero"},
             "flags no upper-limit axes",
         ),
+        *(
+            (
+                "nvss",
+                {"source_sizes": "intrinsic", "size_upper_limits": rule},
+                "limit_sizes_with_angle is required, with no default",
+            )
+            for rule in ("half", "limit")
+        ),
+        (
+            "nvss",
+            {
+                "source_sizes": "intrinsic",
+                "size_upper_limits": "zero",
+                "limit_sizes_with_angle": "point",
+            },
+            "limit_sizes_with_angle applies only to size_upper_limits",
+        ),
+        (
+            "nvss",
+            {
+                "source_sizes": "intrinsic",
+                "size_upper_limits": "half",
+                "limit_sizes_with_angle": "circle",
+            },
+            "limit_sizes_with_angle must be one of",
+        ),
+        (
+            "sumss",
+            {"source_sizes": "intrinsic", "limit_sizes_with_angle": "point"},
+            "flags no upper-limit axes, so limit_sizes_with_angle is refused",
+        ),
         ("tgss", {"source_sizes": "intrinsic"}, "resolved_test is required"),
         (
             "tgss",
@@ -169,13 +200,14 @@ def test_each_loader_offers_exactly_the_size_options_of_its_catalogue():
     expected = {
         "tgss": {"source_sizes", "resolved_test", "resolved_error_multiple"},
         "sumss": {"source_sizes"},
-        "nvss": {"source_sizes", "size_upper_limits"},
+        "nvss": {"source_sizes", "size_upper_limits", "limit_sizes_with_angle"},
         "vlass": {"source_sizes"},
         "wenss": set(),
         "vlssr": set(),
         "3c": set(),
     }
     sizes = {"source_sizes", "size_upper_limits", "resolved_test"}
+    sizes.add("limit_sizes_with_angle")
     sizes.add("resolved_error_multiple")
     for name, options in expected.items():
         params = set(inspect.signature(loader_registry.loader(name)).parameters)
@@ -224,6 +256,12 @@ def _nvss(rows: list[tuple[float, str, float, str, float, float | None]]) -> Tab
     )
 
 
+def _load_nvss(rule: str, with_angle: str = "ellipse"):
+    """An intrinsic NVSS load; ``zero`` refuses the two-limits-and-angle choice."""
+    choice = {} if rule == "zero" else {"limit_sizes_with_angle": with_angle}
+    return _load("nvss", source_sizes="intrinsic", size_upper_limits=rule, **choice)
+
+
 # (label, l_MajAxis, MajAxis, l_MinAxis, MinAxis, PA)
 NVSS_ROWS = [
     ("measured", "", 30.0, "", 20.0, 45.0),
@@ -247,7 +285,7 @@ NVSS_BOTH_LIMITS = ("both limits", "<", 50.0, "<", 44.0, None)
 )
 def test_nvss_upper_limit_axes_load_as_the_stated_rule_says(served, rule, expected):
     asked = served(_nvss(NVSS_ROWS))
-    sky = _load("nvss", source_sizes="intrinsic", size_upper_limits=rule)
+    sky = _load_nvss(rule)
     np.testing.assert_allclose(_morphology(sky), np.array(expected, float), rtol=1e-6)
     assert asked == [("MajAxis", "MinAxis", "PA", "l_MajAxis", "l_MinAxis")]
     notes = sky.provenance.notes
@@ -277,7 +315,7 @@ def test_a_row_with_both_axes_limits_and_no_angle_is_a_circle_at_the_minor_limit
     whose diameter is that share of its minor-axis limit (the parent refused
     the load). The other rows keep their handling."""
     served(_nvss([*NVSS_ROWS, NVSS_BOTH_LIMITS]))
-    sky = _load("nvss", source_sizes="intrinsic", size_upper_limits=rule)
+    sky = _load_nvss(rule)
     _label, _lM, _major_limit, _lm, minor_limit, _pa = NVSS_BOTH_LIMITS
     diameter = share * minor_limit
     np.testing.assert_allclose(_morphology(sky)[3], [diameter, diameter, 0.0])
@@ -295,12 +333,49 @@ def test_a_row_with_both_axes_limits_and_no_angle_is_a_circle_at_the_minor_limit
     assert "source sizes: 4 of 4 rows Gaussian, 0 points" in notes
 
 
+@pytest.mark.parametrize(
+    ("rule", "with_angle", "expected", "counted"),
+    [
+        ("half", "point", (0, 0, 0), "4 of 5 rows Gaussian, 1 points"),
+        ("limit", "point", (0, 0, 0), "4 of 5 rows Gaussian, 1 points"),
+        ("half", "ellipse", (25, 22, 70), "5 of 5 rows Gaussian, 0 points"),
+        ("limit", "ellipse", (50, 44, 70), "5 of 5 rows Gaussian, 0 points"),
+    ],
+)
+def test_a_row_with_both_axes_limits_and_an_angle_loads_as_stated(
+    served, rule, with_angle, expected, counted
+):
+    """Two limits measure no size (``point``) but with an angle they bound an
+    ellipse (``ellipse``): the load states which. A blank-angle row in the same
+    load keeps its circle."""
+    served(
+        _nvss(
+            [
+                *NVSS_ROWS,
+                ("limits, angle", "<", 50.0, "<", 44.0, 70.0),
+                NVSS_BOTH_LIMITS,
+            ]
+        )
+    )
+    sky = _load_nvss(rule, with_angle)
+    np.testing.assert_allclose(_morphology(sky)[3], expected)
+    share = 0.5 if rule == "half" else 1.0
+    np.testing.assert_allclose(_morphology(sky)[4], [share * 44, share * 44, 0])
+    notes = sky.provenance.notes
+    assert f"limit_sizes_with_angle={with_angle}" in notes
+    assert (
+        "1 rows with both axes upper limits and a position angle loaded under "
+        f"limit_sizes_with_angle={with_angle}"
+    ) in notes
+    assert f"source sizes: {counted}" in notes
+
+
 @pytest.mark.parametrize("rule", ["half", "limit"])
 def test_a_both_limits_row_with_a_zero_minor_limit_is_counted_as_a_point(served, rule):
     """Any share of a 0 arcsec minor-axis limit is a 0 x 0 circle, which is a
     point: the report counts it among the points and not among the circles."""
     served(_nvss([*NVSS_ROWS, ("zero minor limit", "<", 10.0, "<", 0.0, None)]))
-    sky = _load("nvss", source_sizes="intrinsic", size_upper_limits=rule)
+    sky = _load_nvss(rule)
     np.testing.assert_allclose(_morphology(sky)[3], [0.0, 0.0, 0.0])
     notes = sky.provenance.notes
     assert "source sizes: 3 of 4 rows Gaussian, 1 points" in notes
@@ -322,7 +397,7 @@ def test_a_blank_angle_on_a_measured_or_one_limit_row_is_still_refused(served, r
     with pytest.raises(
         ValueError, match=r"2 Gaussian row\(s\) with unequal axes have a blank PA"
     ):
-        _load("nvss", source_sizes="intrinsic", size_upper_limits=rule)
+        _load_nvss(rule)
 
 
 # ---------------------------------------------------------------------------

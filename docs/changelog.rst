@@ -6,6 +6,48 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+Changed (point loaders)
+^^^^^^^^^^^^^^^^^^^^^^^
+
+- **pyradiosky_file cuts on flux only when asked.** Its ``flux_limit`` default
+  of 0 removed every source with a negative Stokes I. Without ``flux_limit``
+  every source with a finite Stokes I now loads; ``flux_limit: 0.0`` still
+  removes the negative ones. A zero-mean model of 48 random fluxes reloaded 22
+  sources after ``save_skyh5`` and now reloads 48, with the same fluxes bit for
+  bit (power law, one channel and three channels). A source dropped because its
+  Stokes I is not finite is counted in a warning.
+- **A one-channel full skyh5 file keeps its sample.** It loaded as a flat
+  spectrum with a ``LossyConversionWarning``, or was refused under
+  ``spectral_loss_policy: error``. It now loads as a one-channel sampled
+  spectrum under both policies, so like any ``full`` file it is refused at
+  another frequency (``OffGridFrequencyError``). A one-channel ``subband`` file
+  is a band average and still follows ``spectral_loss_policy``.
+- **Both skyh5 loaders store one fallback index.** ``skyh5_multifile`` stored a
+  ``spectral_index`` of 0 beside the sampled spectrum and ``pyradiosky_file`` a
+  two-point slope. Both now store the slope between the lowest and the highest
+  channel, or 0 where the two fluxes differ in sign or one is zero. Only code
+  that drops the sampled spectrum reads it.
+- **BBS Gaussian shapes need their frame (breaking).** ``OrientationIsAbsolute``
+  was ignored and every shape read at the source. A Gaussian whose row does not
+  state it true now needs ``gaussian_shape_frame``: ``source`` (the old
+  reading, and OSKAR's) or ``phase_center`` with ``gaussian_phase_center_deg``
+  (DP3's reading of a false or missing value). ``phase_center`` converts the
+  ellipse to the source's own plane at load; the file's 100 x 40 arcsec shape
+  at 30 deg becomes 102.3 x 41.6 arcsec at 45.5 deg for a source at (48.85, 33)
+  deg and a phase centre at (25, 33) deg. It gives DP3's
+  Gaussian factor to 1e-14 on baselines with w = 0 (DP3's formula evaluated in
+  Python, 200 baselines for each of 4 shapes). DP3 leaves the w term out of
+  that factor, so other baselines differ. ``write_bbs`` files state the column
+  and load as before.
+- **NVSS rows with two upper limits and a position angle need a choice
+  (breaking).** Under ``size_upper_limits: half`` or ``limit``,
+  ``limit_sizes_with_angle`` is required: ``ellipse`` (the old reading, the
+  scaled limits at that angle) or ``point``. Rows without an angle keep their
+  circle.
+- **RACS says when max_rows cut the result.** A CASDA query that returns
+  ``max_rows`` rows now warns, is noted in provenance and declares no
+  flux-completeness band, as the VizieR loaders do.
+
 Changed (FITS images)
 ^^^^^^^^^^^^^^^^^^^^^
 

@@ -446,7 +446,10 @@ model's ``provenance.notes`` with a report of the rows it decided.
   axis flagged ``<`` loads: as 0, half the limit, or the limit; a row whose
   axes are both limits, which NVSS lists without a position angle, is a point
   under ``zero`` and under ``half`` or ``limit`` a circle whose diameter is
-  half, or all, of its minor-axis limit) and TGSS states ``resolved_test``
+  half, or all, of its minor-axis limit). ``half`` and ``limit`` also need
+  ``limit_sizes_with_angle``, for a row with two limits that does have a
+  position angle: ``point`` (two limits measure no size) or ``ellipse`` (the
+  scaled limits at that angle). TGSS states ``resolved_test``
   (``size_errors`` with ``resolved_error_multiple``, or ``flux_ratio``,
   Intema et al. 2017 Eq. 3), loading the deconvolved axes of resolved rows
   and points for the rest. TGSS sizes are deconvolved only north of the GMRT
@@ -539,7 +542,8 @@ numbers of its 179 rows, which hold 2.6 to 9.2 mJy (the cone's brightest row
 holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre.
 A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
 number or ``True`` raises before any request, also inside
-``realistic_foreground``.
+``realistic_foreground``. ``load_racs`` warns and notes a CASDA query that
+returns ``max_rows`` rows in the same way; there the limit is per table.
 
 **Which rows a region loads.** A load with a ``region`` asks the server for an
 area that contains the region, and RadioSim's own trim (the region's
@@ -2457,6 +2461,19 @@ loaders still differ is listed at the end of this section.
   0.2 milliarcsecond) on the sky between files, at any position.
 - **Channels** at most 1 Hz apart are the same channel, and a file or set that
   holds two such channels is rejected.
+- **Negative sources.** ``pyradiosky_file`` cuts on flux only when
+  ``flux_limit`` is stated, and ``skyh5_multifile`` has no flux cut, so a model
+  with negative sources (CLEAN components, the pixels of a zero-mean map) reads
+  back whole. ``flux_limit: 0.0`` removes the negative ones.
+- **One channel.** A ``full`` point file with one channel is one exact sample,
+  valid at that frequency. A one-channel ``subband`` file holds a band average:
+  ``pyradiosky_file`` loads it flat with a warning, or refuses it under
+  ``spectral_loss_policy: error``; ``skyh5_multifile`` reads it as that
+  channel's value.
+- **Fallback index.** Beside a sampled spectrum both loaders store the log-log
+  slope between its lowest and highest channel, or 0 where the fluxes differ in
+  sign or one is zero, or there is one channel. Only code that drops the sampled
+  spectrum reads it.
 - **Reference frequency.** A point file without ``reference_frequency_hz`` is
   referenced to its lowest channel, whatever the order the channels are stored in.
 - **Units.** Point files hold flux densities (``Jy`` with any prefix); ``K sr`` is
@@ -2574,6 +2591,20 @@ OSKAR refuses it:
   a row with a spectral slope and no ``RotationMeasure`` field. ``fixed`` keeps
   them at their values in the file at every frequency, as DP3 does;
   ``follows_stokes_i`` scales them by ``I(nu) / I(nu0)``, as OSKAR does.
+- ``gaussian_shape_frame`` (``source`` or ``phase_center``): where the axes and
+  orientation of a Gaussian are measured, on a row that does not state
+  ``OrientationIsAbsolute`` true. ``source`` measures them at the source, as
+  OSKAR does, which does not read the column. ``phase_center`` measures them in
+  the (l, m) plane of the observation's phase centre, as DP3 reads a false or
+  missing value. The file does not hold that phase centre, so it also needs
+  ``gaussian_phase_center_deg: [ra, dec]``. The ellipse is converted to the
+  source's own plane at load; a source 90 deg or more from the phase centre is
+  refused. DP3 evaluates the Gaussian factor at the phase centre's (u, v)
+  without the w term, so its prediction agrees with the converted shape for
+  w = 0 and departs from it as w grows: by up to 0.006, 0.025 and 0.064 of the
+  flux for a 100 x 40 arcsec source about 0.5, 2 and 5 deg away (20000 random
+  baselines, each of u, v and w within 1500 wavelengths, DP3's formula evaluated
+  in Python).
 
 .. code-block:: yaml
 
@@ -2583,6 +2614,8 @@ OSKAR refuses it:
          filename: sky.txt
          plain_angle_unit: deg
          polarization_spectrum: fixed
+         gaussian_shape_frame: phase_center
+         gaussian_phase_center_deg: [123.4, 48.2]
 
 Two rows refused only after every row is read are checked per row: an
 ordinary-polynomial row with Stokes I = 0 (in the model's flux precision) that

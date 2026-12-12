@@ -52,6 +52,7 @@ def test_a_quoted_type_is_the_type(tmp_path):
         tmp_path,
         GAUSSIAN + "a, 'GAUSSIAN', 10deg, 20deg, 1, 30, 20, \n",
         empty_field_convention="oskar",
+        gaussian_shape_frame="source",
     )
     np.testing.assert_array_equal(sky.point.morphology.pa_deg, [0.0])
     with pytest.raises(ValueError, match=r"GAUSSIAN with empty or missing Orientation"):

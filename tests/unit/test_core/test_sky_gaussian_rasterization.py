@@ -281,7 +281,13 @@ def test_simulator_lossy_rasterization_opt_in_does_not_allow_gaussian_loss(
     )
     mapping = valid_config_mapping(
         tmp_path,
-        sky_sources=[{"kind": "bbs", "filename": str(catalog)}],
+        sky_sources=[
+            {
+                "kind": "bbs",
+                "filename": str(catalog),
+                "gaussian_shape_frame": "source",
+            }
+        ],
         visibility={
             "sky_representation": "healpix_map",
             "allow_lossy_point_rasterization": True,

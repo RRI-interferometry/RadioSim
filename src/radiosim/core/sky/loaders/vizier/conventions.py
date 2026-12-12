@@ -27,6 +27,10 @@ SourceSizes = Literal["intrinsic", "none"]
 #: half the limit, or the limit.
 SizeUpperLimits = Literal["zero", "half", "limit"]
 
+#: ``limit_sizes_with_angle``: a row whose axes are both only upper limits but
+#: which has a position angle loads as a point or as the ellipse of its limits.
+LimitSizesWithAngle = Literal["point", "ellipse"]
+
 #: ``resolved_test``: how a beam-convolved row is judged resolved.
 ResolvedTest = Literal["size_errors", "flux_ratio"]
 
@@ -52,6 +56,7 @@ INDEX_OPTIONS = (
 SIZE_OPTIONS = (
     "source_sizes",
     "size_upper_limits",
+    "limit_sizes_with_angle",
     "resolved_test",
     "resolved_error_multiple",
 )
@@ -69,6 +74,7 @@ def annotate_conventions(loader: Any) -> Any:
         "load_duplicate_partners": bool,
         "source_sizes": SourceSizes | None,
         "size_upper_limits": SizeUpperLimits | None,
+        "limit_sizes_with_angle": LimitSizesWithAngle | None,
         "resolved_test": ResolvedTest | None,
         "resolved_error_multiple": float | None,
         "spectral_index": SpectralIndexPolicy | None,

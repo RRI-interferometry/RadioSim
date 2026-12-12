@@ -15,6 +15,8 @@ guide under "What the skyh5 loaders accept". The shared rules:
 * a HEALPix frame is looked up where pyradiosky looks for it, current and
   older file layouts alike; it must be ``icrs`` or ``galactic`` in lower case,
   and a file that states none is refused;
+* a sampled point file's fallback ``spectral_index``, which only code that
+  drops the sampled spectrum reads, is :func:`fallback_spectral_index`;
 * ``Data/stokes`` units are read as astropy reads them, then in the spellings
   :func:`~radiosim.core.sky.support.brightness.parse_brightness_unit` adds.
 
@@ -373,6 +375,36 @@ def point_stokes_to_jansky(stokes: Any, *, source: str) -> npt.NDArray[np.float6
 # --------------------------------------------------------------------------- #
 # Reading through pyradiosky
 # --------------------------------------------------------------------------- #
+
+
+def fallback_spectral_index(
+    flux_jy: npt.ArrayLike, frequencies_hz: npt.ArrayLike
+) -> npt.NDArray[np.float64]:
+    """Each source's one-number index for a sampled Stokes I spectrum.
+
+    ``flux_jy`` is ``(n_freq, n_sources)`` on ascending ``frequencies_hz``.
+    The index is the log-log slope between the lowest and the highest channel
+    where the two fluxes are nonzero, finite and of one sign, and 0 elsewhere
+    and for a single channel. The sampled spectrum is what RadioSim evaluates;
+    this number is read only where that spectrum is dropped.
+    """
+    flux = np.asarray(flux_jy)
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    index = np.zeros(flux.shape[1], dtype=np.float64)
+    if frequencies.size < 2:
+        return index
+    first = np.asarray(flux[0], dtype=np.float64)
+    last = np.asarray(flux[-1], dtype=np.float64)
+    usable = (
+        np.isfinite(first)
+        & np.isfinite(last)
+        & (first != 0.0)
+        & (np.sign(first) == np.sign(last))
+    )
+    index[usable] = np.log(first[usable] / last[usable]) / np.log(
+        frequencies[0] / frequencies[-1]
+    )
+    return index
 
 
 def _variable_length_strings(h5: Any, handle: Any) -> list[str]:

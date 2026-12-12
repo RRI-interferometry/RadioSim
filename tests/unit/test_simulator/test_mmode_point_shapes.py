@@ -293,7 +293,13 @@ def _bbs_mmode_config(tmp_path: Path) -> Path:
     mapping = _mapping(tmp_path)
     mapping["sky_model"] = {
         "flux_unit": "Jy",
-        "sources": [{"kind": "bbs", "filename": str(sky_file)}],
+        "sources": [
+            {
+                "kind": "bbs",
+                "filename": str(sky_file),
+                "gaussian_shape_frame": "source",
+            }
+        ],
     }
     return write_config_yaml(tmp_path, mapping, name="gauss.yaml")
 

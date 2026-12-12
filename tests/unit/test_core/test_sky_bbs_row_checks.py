@@ -48,9 +48,16 @@ def test_oskar_refuses_a_row_shorter_than_its_format_line(tmp_path):
         r"has 8 columns\. Under empty_field_convention='oskar' a row with fewer "
         r"fields than its format line is refused, as OSKAR refuses it",
     ):
-        _load(tmp_path, text, empty_field_convention="oskar")
+        _load(
+            tmp_path,
+            text,
+            gaussian_shape_frame="source",
+            empty_field_convention="oskar",
+        )
     # DP3 reads the missing fields as empty, so the same file loads under dp3.
-    sky = _load(tmp_path, text, empty_field_convention="dp3")
+    sky = _load(
+        tmp_path, text, gaussian_shape_frame="source", empty_field_convention="dp3"
+    )
     np.testing.assert_array_equal(sky.point.flux, [2.0, 3.0])
 
 
@@ -61,7 +68,9 @@ def test_a_short_row_of_dp3_default_layout_loads_under_oskar(tmp_path):
         "g, GAUSSIAN, 01:00:00, +20.00.00, 2, 0, 0, 0, , 1, 0\n"
         "p, POINT, 02:00:00, +30.00.00, 3\n"
     )
-    sky = _load(tmp_path, text, empty_field_convention="oskar")
+    sky = _load(
+        tmp_path, text, gaussian_shape_frame="source", empty_field_convention="oskar"
+    )
     np.testing.assert_array_equal(sky.point.flux, [2.0, 3.0])
 
 
@@ -69,7 +78,13 @@ def test_a_short_row_is_refused_even_when_the_flux_limit_removes_it(tmp_path):
     """OSKAR refuses the file whatever the row's flux."""
     text = GAUSSIAN + NEEDS_CONVENTION + "p, POINT, 02:00:00, +30.00.00, 0.5\n"
     with pytest.raises(ValueError, match=r"line 3: the row has 5 fields"):
-        _load(tmp_path, text, empty_field_convention="oskar", flux_limit=1.0)
+        _load(
+            tmp_path,
+            text,
+            gaussian_shape_frame="source",
+            empty_field_convention="oskar",
+            flux_limit=1.0,
+        )
 
 
 FIXED_TYPE = (
@@ -81,7 +96,9 @@ FIXED_TYPE = (
 def test_under_oskar_a_fixed_column_takes_a_field(tmp_path):
     """Eight fields for eight columns load, the Type field read as in OSKAR."""
     text = FIXED_TYPE + "g, GAUSSIAN, 01:00:00, +20.00.00, 2, 30, , 0\n"
-    morphology = _load(tmp_path, text, empty_field_convention="oskar").point.morphology
+    morphology = _load(
+        tmp_path, text, gaussian_shape_frame="source", empty_field_convention="oskar"
+    ).point.morphology
     np.testing.assert_array_equal(morphology.major_arcsec, [30.0])
     np.testing.assert_array_equal(morphology.minor_arcsec, [0.0])
 
@@ -91,9 +108,16 @@ def test_under_oskar_a_row_without_the_fixed_columns_field_is_refused(tmp_path):
     with pytest.raises(
         ValueError, match=r"line 2: the row has 7 fields and its format line has 8"
     ):
-        _load(tmp_path, text, empty_field_convention="oskar")
+        _load(
+            tmp_path,
+            text,
+            gaussian_shape_frame="source",
+            empty_field_convention="oskar",
+        )
     # DP3 gives the fixed column no field, so dp3 reads the 7 fields as before.
-    morphology = _load(tmp_path, text, empty_field_convention="dp3").point.morphology
+    morphology = _load(
+        tmp_path, text, gaussian_shape_frame="source", empty_field_convention="dp3"
+    ).point.morphology
     np.testing.assert_array_equal(morphology.minor_arcsec, [1.0])
 
 
@@ -104,7 +128,9 @@ def test_under_oskar_a_fixed_value_is_not_used(tmp_path):
         "ReferenceFrequency=fixed'150e6', MajorAxis, MinorAxis, Orientation\n"
         "g, GAUSSIAN, 01:00:00, +20.00.00, 2, [-0.7], 100e6, 30, , 0\n"
     )
-    sky = _load(tmp_path, text, empty_field_convention="oskar")
+    sky = _load(
+        tmp_path, text, gaussian_shape_frame="source", empty_field_convention="oskar"
+    )
     np.testing.assert_array_equal(sky.point.ref_freq, [100e6])
 
 
@@ -238,9 +264,13 @@ _RECORDED = {
 
 @pytest.mark.parametrize("name", list(FIXED_FILES))
 def test_under_oskar_a_complete_fixed_column_row_loads_as_in_oskar(tmp_path, name):
-    sky = _load(tmp_path, FIXED_FILES[name], empty_field_convention="oskar")
+    # Only the Gaussian's shape needs the frame it is measured in.
+    shape = {"gaussian_shape_frame": "source"} if name == "type-gaussian" else {}
+    sky = _load(tmp_path, FIXED_FILES[name], empty_field_convention="oskar", **shape)
     point = sky.point
-    assert sky.provenance.reader_conventions == _RECORDED["oskar"]
+    assert sky.provenance.reader_conventions == _RECORDED["oskar"] + tuple(
+        ("bbs:sky.skymodel", key, value) for key, value in shape.items()
+    )
     np.testing.assert_array_equal(point.flux, [2.0])
     np.testing.assert_array_equal(point.stokes_q, [0.0])
     if name == "type-gaussian":

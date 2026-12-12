@@ -562,6 +562,7 @@ def _with_index_fields(data: object, index_key: str = "spectral_index") -> objec
 _SIZE_CONFIG_FIELDS = (
     "source_sizes",
     "size_upper_limits",
+    "limit_sizes_with_angle",
     "resolved_test",
     "resolved_error_multiple",
 )
@@ -569,14 +570,15 @@ _SIZE_CONFIG_FIELDS = (
 
 def size_config_fields(sizes: CatalogSizes | None) -> dict[str, str]:
     """The config fields a catalogue with ``sizes`` exposes: ``source_sizes``
-    on any catalogue with size columns, ``size_upper_limits`` where axes may
-    be upper limits, and ``resolved_test`` / ``resolved_error_multiple`` where
-    the sizes include the beam."""
+    on any catalogue with size columns, ``size_upper_limits`` and
+    ``limit_sizes_with_angle`` where axes may be upper limits, and
+    ``resolved_test`` / ``resolved_error_multiple`` where the sizes include the
+    beam."""
     if sizes is None:
         return {}
     names = ["source_sizes"]
     if sizes.has_upper_limits:
-        names.append("size_upper_limits")
+        names.extend(["size_upper_limits", "limit_sizes_with_angle"])
     if sizes.beam_convolved is not None:
         names.extend(["resolved_test", "resolved_error_multiple"])
     return {name: name for name in names}
@@ -2276,6 +2278,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "vizier_host": "vizier_host",
                 "source_sizes": "source_sizes",
                 "size_upper_limits": "size_upper_limits",
+                "limit_sizes_with_angle": "limit_sizes_with_angle",
             },
         ),
         vizier_id="VIII/65",

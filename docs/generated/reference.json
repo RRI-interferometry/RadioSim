@@ -5520,6 +5520,16 @@
           "argument": "polarization_spectrum",
           "config_key": "polarization_spectrum",
           "required": "unknown"
+        },
+        {
+          "argument": "gaussian_shape_frame",
+          "config_key": "gaussian_shape_frame",
+          "required": "unknown"
+        },
+        {
+          "argument": "gaussian_phase_center_deg",
+          "config_key": "gaussian_phase_center_deg",
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -6144,6 +6154,11 @@
           "required": "unknown"
         },
         {
+          "argument": "limit_sizes_with_angle",
+          "config_key": "limit_sizes_with_angle",
+          "required": "unknown"
+        },
+        {
           "argument": "spectral_index",
           "config_key": "spectral_index",
           "required": true,
@@ -6259,8 +6274,7 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "loader_default": 0.0,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "reference_frequency_hz",
