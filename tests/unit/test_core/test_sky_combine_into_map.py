@@ -16,6 +16,7 @@ import pytest
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import HealpixData, SkyModel
 from radiosim.core.sky.combine.regrid import regrid_healpix_model
+from tests.support.great_circle import at_pixel_centre
 
 
 @pytest.fixture
@@ -179,6 +180,8 @@ class TestHybridPointsEnterTheMap:
         assert healpix is not None and combined.point is None
         assert healpix.q_maps is not None
         npix = hp.nside2npix(nside)
+        # A map's Q/U are written in the basis of the pixel centre.
+        centred = at_pixel_centre(q + 1j * u, ra, dec, nside)
         for k, freq in enumerate(freqs):
             scale = (freq / ref) ** alpha
             to_jy = _jy_per_kelvin(freq, nside)
@@ -188,8 +191,8 @@ class TestHybridPointsEnterTheMap:
                 total_i, map_jy + np.sum(flux * scale), rtol=1e-12
             )
             for stokes_map, column in (
-                (healpix.q_maps, q),
-                (healpix.u_maps, u),
+                (healpix.q_maps, centred.real),
+                (healpix.u_maps, centred.imag),
                 (healpix.v_maps, v),
             ):
                 total = float(np.sum(stokes_map[k])) * to_jy
