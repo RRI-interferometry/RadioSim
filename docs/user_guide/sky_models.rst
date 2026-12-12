@@ -1996,10 +1996,10 @@ Realistic Foreground Recipe
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ``realistic_foreground_sky`` (``kind: realistic_foreground``) composes a
-source-subtracted diffuse template with one bright point catalogue above a
-flux floor, tagged so ``prepare_sky_model`` can check they are disjoint. Its
-defaults build the whole sky: the ``haslam`` template, every ``gleam`` (GLEAM
-EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
+source-subtracted diffuse template with one bright point catalogue, cut where
+the template's own source subtraction starts, so ``prepare_sky_model`` can
+check they are disjoint. Its defaults build the whole sky from the ``haslam``
+template and ``gleam`` (GLEAM EGC), at NSIDE 128.
 
 .. code-block:: python
 
@@ -2010,8 +2010,20 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    sky = realistic_foreground_sky(
        frequencies=np.array([150e6]),
        precision=PrecisionConfig.double(),
-       diffuse_kwargs={"output_frame": "icrs"},
-       bright_catalog_kwargs={"vizier_host": "vizier.cfa.harvard.edu"},
+       diffuse_kwargs={
+           "output_frame": "icrs",
+           "haslam_spectral_index": -2.6,
+           "cmb_brightness": "rayleigh_jeans",
+       },
+       bright_catalog_kwargs={
+           "vizier_host": "vizier.cfa.harvard.edu",
+           "flux_quantity": "peak",
+           "position_frame": "icrs",
+           "spectral_index": "catalogue",
+           "missing_spectral_index": -0.8,
+       },
+       bright_catalog_flux_min_jy=1.0,
+       bright_catalog_spectral_index_range=(-2.5, 0.9),
    )
 
 .. code-block:: yaml
@@ -2021,8 +2033,16 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
        - kind: realistic_foreground
          diffuse_kwargs:
            output_frame: icrs
+           haslam_spectral_index: -2.6
+           cmb_brightness: rayleigh_jeans
          bright_catalog_kwargs:
            vizier_host: vizier.cfa.harvard.edu
+           flux_quantity: peak
+           position_frame: icrs
+           spectral_index: catalogue
+           missing_spectral_index: -0.8
+         bright_catalog_flux_min_jy: 1.0
+         bright_catalog_spectral_index_range: [-2.5, 0.9]
 
 The recipe does not choose the diffuse map's frame: ``diffuse_kwargs`` must
 name ``output_frame`` (see "Output frame" above), and the bright catalogue
@@ -2035,8 +2055,8 @@ server answers" above); a missing host is refused before any request.
 The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
 ``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
 accident. Without a ``region`` the recipe passes ``allow_full_catalog=True``
-itself, because its flux floor bounds the download (1,745 GLEAM EGC rows at
-3.3 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
+itself, because its flux floor bounds the download (13,283 GLEAM EGC rows at
+1 Jy, 2,080 at 3 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
 ``bright_catalog_kwargs`` replaces that choice:
 ``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
 and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
@@ -2061,32 +2081,75 @@ grid (``SkyRegion.coordinate_range(0, 360, -90, 90)``, a circle of radius 180
 deg) gives ``FULL_SKY`` coverage. RACS, which is fetched through CASDA TAP with its own
 ``max_rows`` default, has no such guard and is called as before.
 
-``bright_catalog_flux_min_jy`` is not free. For a template subtracted with
-``gate_mode="reference"`` it must equal the diffuse template's subtraction
-threshold scaled with the power law (alpha = -0.7) to the catalogue's
-frequency, to a relative 1e-12: a lower floor counts the sources between the
-two twice, a higher one leaves them in neither layer, and both raise
-``ValueError`` naming the scaled threshold. For a template subtracted with
-``gate_mode="per_channel"`` the combine cuts the catalogue to the map's
-channels, so a lower floor counts nothing twice, and the floor must be at most
-the lowest of the per-channel thresholds scaled from the recipe's channels to
-the catalogue's frequency, or a source removed from the map in some channel
-may be in neither layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the
-floor is ``2 * (200/408)**-0.7`` = 3.2943604304344283 Jy for ``gleam`` at
-200 MHz and 4.029 Jy at 150 MHz (``tgss``). The former 3.3 Jy floor beside
-``gleam`` lost 4 GLEAM EGC sources whole-sky, with ``Fpwide`` from 3.2947
-to 3.2997 Jy and 13.19 Jy in total (the CfA mirror's answer of 2026-11-26 to
-the whole table down to 3.0 Jy, kept in ``tests/fixtures``). With a
-VizieR or RACS catalogue and a pygdsm template a floor is refused before
-anything is downloaded when it fits no frequency the catalogue's flux limit
-can be at. That is one frequency for every catalogue but WENSS, whose loaded
-rows decide between its parts' 325 and 352 MHz: with ``haslam`` a WENSS floor
-must be 2.2177 Jy (352 MHz) or 2.3452 Jy (325 MHz), and one that is the
-first is refused after the download if the loaded rows are at 325 MHz. A confusion band that does not end at the
-floor and a dN/dS preset of another frequency are refused before any download
-too. Another floor needs a template subtracted at that floor, declared
-through
-``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` (or ``flux_min``) in
+**Where the layers meet.** ``haslam`` lacks every source of 2 Jy or more at
+408 MHz. The recipe evaluates each catalogue source at 408 MHz with its own
+spectrum and keeps it if it reaches 2 Jy there; the map still holds the others.
+A source loaded from the catalogue is therefore in one layer only. The same
+holds for any template subtracted with ``gate_mode="reference"``, at its own
+threshold and frequency. The cut is as good as the catalogue's spectra at that
+frequency: GLEAM's ``alpha`` is fitted inside its own 72 to 231 MHz band and
+extrapolated to 408 MHz. For one subtracted with ``gate_mode="per_channel"``
+the combine makes the cut in each channel instead. A catalogue whose spectra
+are sampled and lack the template's threshold frequency cannot be cut and is
+refused.
+
+``bright_catalog_flux_min_jy`` is how deep the catalogue is loaded, at its own
+frequency. It has to reach every source the map lacks, and how faint such a
+source can be depends on its spectral index: 2 Jy at 408 MHz is 3.29 Jy at
+GLEAM's 200 MHz for an index of -0.7, 2 Jy for 0 and 1.05 Jy for +0.9. State
+the lowest and the highest index to allow for in
+``bright_catalog_spectral_index_range``; it is required beside a template
+subtracted above a threshold, has no default, and is refused beside one with
+``source_subtraction: all``. A floor too high for that range raises
+``ValueError`` naming the highest floor that works; a lower floor only loads
+more rows. For a catalogue below the template's frequency the highest index
+decides, for one above it (``nvss``, ``racs``) the lowest. The range sets the
+floor and nothing else: it changes no spectrum and drops no source.
+
+No finite floor holds every spectrum. A source the map lacks whose index is
+outside the range can be fainter than the floor, and is then in neither layer.
+When sources that were loaded have such spectra, a ``UserWarning`` gives their
+number and the floor that would hold the most extreme of them. Counted on the
+13,283 GLEAM EGC rows at or above 1 Jy (``Fpwide``, with ``alpha`` or -0.8
+where blank), of which 1,724 reach 2 Jy at 408 MHz:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 22 18 18 20
+
+   * - Floor at 200 MHz (Jy)
+     - Highest index held
+     - In both layers
+     - In neither layer
+     - Rows loaded
+   * - 1.0
+     - +0.97
+     - 0
+     - 0
+     - 13,283
+   * - 2.0
+     - 0.00
+     - 0
+     - 44
+     - 4,354
+   * - 3.2944
+     - -0.70
+     - 0
+     - 200
+     - 1,749
+
+Rows fainter than 1 Jy were not in that sample, so it cannot show what a 1 Jy
+floor leaves out; the highest index in it is +2.01, which needs a floor of
+0.478 Jy. Before this rule the catalogue started at 3.2944 Jy and was not cut,
+which left the same 200 sources in neither layer and put 225 in both.
+
+With a VizieR or RACS catalogue and a pygdsm template a floor is refused before
+anything is downloaded when it is too high at every frequency the catalogue's
+flux limit can be at. That is one frequency for every catalogue but WENSS,
+whose loaded rows decide between its parts' 325 and 352 MHz, so a floor that
+fits only one of them can be refused after the download. A confusion band that
+does not end at the floor and a dN/dS preset of another frequency are refused
+before any download too. A ``flux_limit`` (or ``flux_min``) in
 ``bright_catalog_kwargs`` overrides the floor sent to the catalogue, and that
 floor is checked too, before any download, in two ways:
 

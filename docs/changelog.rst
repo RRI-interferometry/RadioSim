@@ -63,6 +63,30 @@ All notable changes to RadioSim are documented here.
     ``"scalar"`` and ``"polarized"``, so correcting it moves scientific pins and
     needs a result-model change; it is left for a separate decision.
 
+Changed (realistic foreground)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **The bright catalogue is cut at the diffuse map's threshold with each
+  source's own spectrum (breaking).** ``realistic_foreground`` carried
+  ``haslam``'s 2 Jy at 408 MHz to the catalogue's frequency with one index,
+  -0.7, for every source. On the 13,283 GLEAM EGC rows at or above 1 Jy at
+  200 MHz that put 225 sources in both layers (7.27 per cent of the catalogue
+  layer's flux at 150 MHz) and 200 in neither (3.58 per cent). Each source is
+  now evaluated at 408 MHz with its own spectrum and kept if it reaches 2 Jy;
+  with a 1 Jy floor the same rows give 0 and 0. The catalogue layer declares its
+  completeness from 2 Jy at 408 MHz, so the disjointness check passes without
+  ``assume_disjoint``.
+- **bright_catalog_spectral_index_range is required beside a thresholded
+  template (breaking).** ``bright_catalog_flux_min_jy`` is now only how deep the
+  catalogue is loaded, and it must reach every source the map lacks with an
+  index in the range. A floor too high for it is refused with the highest one
+  that works; a lower floor, refused before, is accepted. This replaces the rule
+  further down that the floor must equal the scaled cut. Sources outside the
+  range can still be in neither layer, and a ``UserWarning`` counts the loaded
+  ones that show it.
+- ``configs/realistic_foreground_example.yaml`` states a range of -2.5 to 2.1
+  and a 0.44 Jy floor (it was 3.2943604304344283 Jy).
+
 Changed (synthetic sources)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

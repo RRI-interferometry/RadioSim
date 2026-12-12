@@ -18,6 +18,19 @@ one typed source and does not preserve compatibility aliases.
 - `test_sources` with a total polarized fraction above 1 is refused: lower
   `polarization_fraction` or `stokes_v_fraction`.
 
+## Realistic foreground: the catalogue is cut at the map's frequency
+
+- `realistic_foreground` beside `haslam`, or any template subtracted above a
+  threshold, needs `bright_catalog_spectral_index_range: [lowest, highest]`,
+  the source spectral indices the flux floor has to allow for. There is no
+  default. It is refused beside a template with `source_subtraction: all`.
+- `bright_catalog_flux_min_jy` is now how deep the catalogue is loaded and no
+  longer where the layers meet. It must be at most the value the error message
+  names for your range: 0.98 Jy for `gleam` beside `haslam` with a highest index
+  of 1. The former 3.2943604304344283 Jy passes only for a range that ends at
+  -0.7. A lower floor, refused before, is accepted.
+- Every `realistic_foreground` map with a thresholded template changes.
+
 ## Point loaders
 
 | Source | Before | Now |
