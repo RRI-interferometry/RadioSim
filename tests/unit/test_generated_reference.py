@@ -169,13 +169,17 @@ def test_catalogue_conventions_the_loaders_refuse_without_are_required(
     ):
         for key in ("flux_limit", "flux_quantity", "spectral_index"):
             assert options[(loader, key)]["required"] is True, (loader, key)
+        if loader not in ("3c", "racs"):
+            assert options[(loader, "position_frame")]["required"] is True, loader
+    assert ("3c", "position_frame") not in options
     for loader in ("mals", "vlass", "wenss"):
         assert options[(loader, "row_selection")]["required"] is True
         catalogue = loader if loader != "mals" else "mals_dr2"
         assert reference["vizier_row_selections"][catalogue]["default"] is None
     assert options[("racs", "table")]["required"] is True
-    for loader in ("nvss", "sumss", "tgss", "vlass"):
+    for loader in ("lotss", "nvss", "sumss", "tgss", "vlass"):
         assert options[(loader, "source_sizes")]["required"] is True
+    assert options[("nvss", "linear_polarization")]["required"] is True
     assert options[("mals", "flagged_pointings")]["required"] == "depends on kind"
     assert options[("diffuse_sky", "nside")]["loader_default"] == 32
     assert options[("diffuse_sky", "nside")]["config_default"] == 64

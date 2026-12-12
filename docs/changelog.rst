@@ -108,6 +108,68 @@ Added
   UVFITS and Measurement Set times still pass through pyuvdata's one-part
   float64 Julian date, good to about 2e-5 s.
 
+- **Catalogue positions, LoTSS sizes and NVSS polarization are stated
+  choices.** Breaking: three required fields, none with a default (the
+  migration guide says what keeps the former loads). ``position_frame``
+  (``fk5`` or ``icrs``) on every VizieR catalogue but 3C: VizieR declares the
+  J2000 columns of all 14 tables FK5 while the survey papers, in the parts
+  read, say only J2000 or name no frame, and the loaders read them as ICRS
+  without saying so. ``fk5`` rotates positions and position angles to ICRS, by
+  7.3 to 31.7 mas on the 350 recorded rows (25 per table) and at most 32 mas
+  anywhere. Rules written in a catalogue's own positions still compare those:
+  compared after the rotation, 199 of the 638 WENSS main-survey rows that the
+  polar survey supplies would have loaded a second time. ``source_sizes``
+  (``intrinsic`` or ``none``) on LoTSS DR1 and DR2 loads the published
+  deconvolved axes or points. ``linear_polarization`` (``catalogue`` or
+  ``none``) on NVSS loads Stokes Q and U from ``polFlux`` and ``polPA``, or
+  none; a row whose bias-subtracted ``polFlux`` is zero or negative loads
+  unpolarized, and a positive one without an angle is refused. The load
+  reports the rows each choice decided. The diffuse models' registry
+  resolutions are those of the maps pygdsm loads: LFSM 3.0 deg (was 5 deg, now
+  also the lower bound of its ``angular_resolution_rad``), GSM2016 56 arcmin
+  below 10 GHz and 24 above, and GSM2008 per basemap (1, 2 and 5.1 deg),
+  through ``DiffuseModelEntry.resolve_native_resolution_arcmin``, which the
+  diffuse loader does not call yet. The nine earlier footprint assets are
+  checked against a pixel hash in the registry when they load.
+
+- **Survey footprints for VLSSr, LoTSS DR2, GLEAM and MALS.** Ten packaged
+  footprints (NSIDE 256, ICRS) give these catalogues a coverage footprint, so a
+  load reports ``PARTIAL_SKY`` with its footprint and fraction, and a
+  combination that includes one reports the union of the footprints where it
+  reported ``UNKNOWN``. Each comes from a citable source and records its source
+  URL and SHA-256, the retrieval date (2026-12-11), its orders, the citation,
+  and the exact and published areas; the registry pins each pixel list
+  (``footprint_hpx_sha256``). ``vlssr``: the CDS HiPS MOC of the VLSSr images
+  (order 10), 30,786.8 deg2 against the 9.38 sr (30,792.7 deg2) of Lane et al.
+  2014; the images reach Dec -35.9 while the paper states the catalogue covers
+  Dec > -30, so 976 deg2 (3.2%) of this footprint lies south of the catalogue's
+  stated limit. ``lotss_dr2``: the MOC of the survey's own DR2 mosaic HiPS
+  (order 14), 5,639.6 deg2 against 5,634. ``gleam_egc``, ``gleam_gal``,
+  ``gleam_x_dr1`` and ``gleam_x_dr2``: the regions their papers state,
+  24,657.5, 2,617.7, 1,445.3 and 12,893.4 deg2 against 24,831, 2,670, 1,447 and
+  12,892 (the GLEAM EGC paper's own Galactic-plane row subtracts 4,776 deg2 for
+  a band of 4,954). MALS: the union of each release's images about its 391
+  pointings, per row selection: DR1 SPW2 and SPW9 (2,263.3 and 1,147.2 deg2;
+  the paper counts 2,289 and 1,132 image by image), DR2 whole images (3,946.2
+  against 4,344 counted image by image) and DR2 ``real_within_1.1deg`` (the
+  1.1-deg circles, 1,427.0). A pixel is kept when any part of it overlaps the
+  coverage, so the pixel areas exceed these by the partly covered edge pixels:
+  0.2% (VLSSr) to 3.4% (GLEAM-X DR1) for the surveys, 19.1% to 33.9% for the
+  small MALS images. Every row of the eight VizieR tables, read once from
+  vizier.cfa.harvard.edu on 2026-12-11 (92,965 to 4,396,228 rows per table),
+  lay inside its footprint; the tests keep only the rows nearest each boundary.
+  A VizieR row selection may name its own footprint
+  (``VizierRowSelection.footprint_asset``,
+  ``VizierCatalogEntry.resolve_footprint_asset``); when one selection names a
+  footprint every selection must, and the catalogue names none (both MALS
+  releases), so a load never falls back to a footprint of other sky. A load
+  checks the pixel list against the SHA-256 the asset stores and the one the
+  registry records, and raises ``FootprintAssetIntegrityError`` naming the
+  asset on a mismatch. ``scripts/generate_catalog_footprints.py`` rebuilds and
+  checks them (``--moc-dir`` for the two MOC-derived ones). The
+  realistic-foreground recipe's coverage with GLEAM and layers of different
+  regions is now that union instead of ``UNKNOWN``.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

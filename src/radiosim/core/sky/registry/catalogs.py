@@ -60,9 +60,12 @@ __all__ = [
     "FLUX_QUANTITIES",
     "BeamConvolvedSizes",
     "CatalogFluxColumn",
+    "CatalogPolarization",
     "CatalogSizes",
     "DuplicatePartnerRule",
     "GMRT_LATITUDE_DEG",
+    "LINEAR_POLARIZATION",
+    "POSITION_FRAMES",
     "RESOLVED_TESTS",
     "SIZE_UPPER_LIMIT_RULES",
     "SOURCE_SIZES",
@@ -178,8 +181,23 @@ class DiffuseModelEntry(_CatalogBase):
     native_resolution_arcmin: float | None = Field(
         default=None,
         description=(
-            "Native angular resolution (arcmin) of the underlying template — "
-            "used as the lower bound of ``SkyProvenance.angular_resolution_rad``."
+            "Native angular resolution (arcmin, FWHM) of the underlying template "
+            "under the model's own ``init_kwargs`` — used as the lower bound of "
+            "``SkyProvenance.angular_resolution_rad``."
+        ),
+    )
+    basemap_resolution_arcmin: dict[str, float] = Field(
+        default_factory=dict,
+        description=(
+            "Native resolution (arcmin) per ``basemap``, for a model that "
+            "offers several (GSM2008); empty otherwise"
+        ),
+    )
+    high_frequency_resolution: tuple[float, float] | None = Field(
+        default=None,
+        description=(
+            "(frequency in Hz, resolution in arcmin) above which the model is "
+            "finer than ``native_resolution_arcmin`` (GSM2016), or None"
         ),
     )
     default_monopole_convention: MonopoleConvention = Field(
@@ -202,6 +220,45 @@ class DiffuseModelEntry(_CatalogBase):
             "Reference frequency (Hz) at which ``source_subtracted_above_jy`` was evaluated."
         ),
     )
+
+    @model_validator(mode="after")
+    def _validate_resolutions(self) -> DiffuseModelEntry:
+        if self.basemap_resolution_arcmin:
+            basemap = self.init_kwargs.get("basemap")
+            own = self.basemap_resolution_arcmin.get(str(basemap))
+            if own is None or own != self.native_resolution_arcmin:
+                raise ValueError(
+                    f"DiffuseModelEntry({self.class_path}): native_resolution_arcmin "
+                    f"{self.native_resolution_arcmin} is not the resolution of "
+                    f"its own basemap {basemap!r} ({own})"
+                )
+        return self
+
+    def resolve_native_resolution_arcmin(
+        self, *, basemap: str | None = None, max_frequency_hz: float | None = None
+    ) -> float | None:
+        """Finest native resolution (arcmin, FWHM) of a load of this model.
+
+        ``basemap`` is the load's basemap (``None``: the model's own) and
+        ``max_frequency_hz`` its highest frequency, which decides whether the
+        model's finer high-frequency templates enter. A basemap the model
+        does not list raises.
+        """
+        resolution = self.native_resolution_arcmin
+        if basemap is not None:
+            if basemap not in self.basemap_resolution_arcmin:
+                raise ValueError(
+                    f"{self.class_path}: no resolution for basemap {basemap!r}; "
+                    f"known: {sorted(self.basemap_resolution_arcmin)}"
+                )
+            resolution = self.basemap_resolution_arcmin[basemap]
+        if (
+            self.high_frequency_resolution is not None
+            and max_frequency_hz is not None
+            and max_frequency_hz > self.high_frequency_resolution[0]
+        ):
+            resolution = self.high_frequency_resolution[1]
+        return resolution
 
 
 class CatalogFluxColumn(BaseModel):
@@ -379,6 +436,10 @@ SIZE_UPPER_LIMIT_RULES = ("zero", "half", "limit")
 #: judged resolved (and so deconvolved) or unresolved (and so a point).
 RESOLVED_TESTS = ("size_errors", "flux_ratio")
 
+#: ``position_frame``: the celestial frame a load reads a catalogue's J2000
+#: positions in (``fk4`` is the one reading of a B1950 table).
+POSITION_FRAMES = ("fk5", "icrs", "fk4")
+
 #: Latitude of the GMRT in degrees (19 deg 05' 47.5"), the declination that
 #: divides the TGSS ADR1 circular mosaic beam from its elongated one.
 GMRT_LATITUDE_DEG = 19.0 + 5.0 / 60.0 + 47.5 / 3600.0
@@ -461,6 +522,44 @@ class CatalogSizes(BaseModel):
     def has_upper_limits(self) -> bool:
         """Whether the catalogue flags axes that are only upper limits."""
         return self.major_limit_col is not None
+
+
+#: ``linear_polarization``: load the published linear polarization as Stokes Q
+#: and U, or load every row unpolarized.
+LINEAR_POLARIZATION = ("catalogue", "none")
+
+
+class CatalogPolarization(BaseModel):
+    """A catalogue's linear polarization columns.
+
+    ``flux_col`` is the linearly polarized flux density (in ``unit``) and
+    ``angle_col`` the position angle of the electric vector in degrees, from
+    the catalogue frame's north through east. A row without a detection has a
+    zero or negative flux density (its noise bias is subtracted) and a blank
+    angle.
+    """
+
+    model_config = {"frozen": True}
+
+    flux_col: str = Field(..., min_length=1)
+    unit: str = Field(..., description="Unit of the flux column ('mJy', ...)")
+    angle_col: str = Field(..., min_length=1)
+    description: str = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_unit(self) -> CatalogPolarization:
+        _check_flux_unit(self.unit, f"CatalogPolarization({self.flux_col!r})")
+        return self
+
+    @property
+    def columns(self) -> tuple[str, str]:
+        """The polarized flux and angle columns."""
+        return (self.flux_col, self.angle_col)
+
+    @property
+    def decimal_exponent(self) -> int:
+        """Power of ten that converts the flux column's unit to Jy."""
+        return _FLUX_UNIT_DECIMAL_EXPONENT[self.unit]
 
 
 #: ``spectral_index``: the catalogue's published index, one stated index
@@ -1075,6 +1174,21 @@ class VizierRowSelection(BaseModel):
             "loads such a source from one part only."
         ),
     )
+    footprint_asset: str | None = Field(
+        default=None,
+        description=(
+            "Packaged NPZ footprint asset of the sky these rows cover, when it "
+            "differs between selections (MALS DR1's two spectral windows); "
+            "None: the catalog's ``footprint_asset``."
+        ),
+    )
+    footprint_hpx_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of ``footprint_asset``'s pixel list, as for the catalog's "
+            "``footprint_hpx_sha256``."
+        ),
+    )
 
 
 class VizierCatalogEntry(_CatalogBase):
@@ -1157,12 +1271,28 @@ class VizierCatalogEntry(_CatalogBase):
     coords_sexagesimal: bool = Field(
         False, description="True if coordinates are sexagesimal strings"
     )
-    coord_frame: str = Field("icrs", description="Coordinate frame ('icrs' or 'fk4')")
+    position_frames: tuple[str, ...] = Field(
+        default=("fk5", "icrs"),
+        description=(
+            "The celestial frames the table's positions may be read in. A "
+            "J2000 table has two: VizieR declares its ``RAJ2000``/``DEJ2000`` "
+            "columns FK5 (``eq_FK5``), while the survey papers say J2000, "
+            "so a load names one (``position_frame``). A single frame is the "
+            "one reading, used without being asked for."
+        ),
+    )
     sizes: CatalogSizes | None = Field(
         default=None,
         description=(
             "The catalogue's Gaussian size columns and what they mean, or None "
             "(every row loads as a point, and ``source_sizes`` is refused)"
+        ),
+    )
+    polarization: CatalogPolarization | None = Field(
+        default=None,
+        description=(
+            "The catalogue's linear polarization columns, or None (every row "
+            "loads unpolarized, and ``linear_polarization`` is refused)"
         ),
     )
     duplicate_partners: DuplicatePartnerRule | None = Field(
@@ -1209,6 +1339,17 @@ class VizierCatalogEntry(_CatalogBase):
         description=(
             "Packaged NPZ footprint asset for this release. When present the "
             "loader attaches it as ``SkyProvenance.coverage_footprint``."
+        ),
+    )
+    footprint_hpx_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of the asset's pixel list (``hpx_inds`` as little-endian "
+            "int64 bytes), for the assets of ``catalog_footprints_v2`` "
+            "(``scripts/generate_catalog_footprints.py``), whose files record "
+            "their source, its SHA-256, the retrieval date and the citation, "
+            "and for the earlier cut assets of ``catalog_footprints_v1``, whose "
+            "files store no hash of their own. A load checks it."
         ),
     )
     required_row_rules: tuple[VizierRowRule, ...] = Field(
@@ -1284,7 +1425,65 @@ class VizierCatalogEntry(_CatalogBase):
                     "vizier_host": "vizier_host",
                 },
             }
-        return _with_index_fields(cast(object, data))
+        merged = _with_index_fields(cast(object, data))
+        if not isinstance(merged, dict):
+            return merged
+        raw = cast("dict[str, object]", merged)
+        frames = cast(
+            "tuple[str, ...]", raw.get("position_frames", POSITION_FRAMES[:2])
+        )
+        if len(frames) > 1:
+            fields = cast("dict[str, str]", raw["config_fields"])
+            raw["config_fields"] = {**fields, "position_frame": "position_frame"}
+        if raw.get("polarization") is not None:
+            fields = cast("dict[str, str]", raw["config_fields"])
+            raw["config_fields"] = {
+                **fields,
+                "linear_polarization": "linear_polarization",
+            }
+        return raw
+
+    @model_validator(mode="after")
+    def _validate_position_frames(self) -> VizierCatalogEntry:
+        frames = self.position_frames
+        if (
+            not frames
+            or len(set(frames)) != len(frames)
+            or not set(frames) <= set(POSITION_FRAMES)
+        ):
+            raise ValueError(
+                f"VizierCatalogEntry({self.vizier_id}): position_frames must be "
+                f"distinct frames among {POSITION_FRAMES}, got {frames}"
+            )
+        return self
+
+    def resolve_position_frame(self, position_frame: object) -> str:
+        """The frame a load reads the table's positions in.
+
+        A table with two readings requires ``position_frame``, with no
+        default; a table with one reading uses it and refuses the option.
+        """
+        frames = self.position_frames
+        if len(frames) == 1:
+            if position_frame is not None:
+                raise ValueError(
+                    f"Catalog {self.vizier_id}: the positions have one reading "
+                    f"({frames[0]}), so position_frame is refused"
+                )
+            return frames[0]
+        if position_frame is None:
+            raise ValueError(
+                f"Catalog {self.vizier_id}: position_frame is required, with no "
+                "default: give 'fk5' (the frame VizieR declares for its J2000 "
+                "columns; positions are rotated to ICRS, by at most 32 mas) or "
+                "'icrs' (the positions are taken as ICRS as they stand)"
+            )
+        if position_frame not in frames:
+            raise ValueError(
+                f"Catalog {self.vizier_id}: position_frame must be one of "
+                f"{list(frames)}, got {position_frame!r}"
+            )
+        return str(position_frame)
 
     @model_validator(mode="after")
     def _validate_size_fields(self) -> VizierCatalogEntry:
@@ -1352,6 +1551,29 @@ class VizierCatalogEntry(_CatalogBase):
                     f"VizierCatalogEntry({self.vizier_id}): row rule columns "
                     f"{columns} repeat a column or a flux column "
                     f"{list(self.flux_columns)}"
+                )
+        # Selections that cover different sky each name their own footprint,
+        # all of them, with no catalog-level footprint to fall back to.
+        selection_assets = [s.footprint_asset for s in self.row_selections.values()]
+        if any(asset is not None for asset in selection_assets):
+            if any(asset is None for asset in selection_assets):
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): when one row "
+                    "selection names a footprint_asset, every selection must"
+                )
+            if self.footprint_asset is not None:
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): give the footprint "
+                    "on every row selection or on the catalog, not both"
+                )
+        for name, selection in self.row_selections.items():
+            if (selection.footprint_asset is None) != (
+                selection.footprint_hpx_sha256 is None
+            ):
+                raise ValueError(
+                    f"VizierCatalogEntry({self.vizier_id}): row selection "
+                    f"{name!r} gives one of footprint_asset and "
+                    "footprint_hpx_sha256 without the other"
                 )
         return self
 
@@ -1423,6 +1645,31 @@ class VizierCatalogEntry(_CatalogBase):
         if selection is not None and selection.repeat_detections is not None:
             return selection.repeat_detections
         return self.repeat_detections
+
+    def resolve_footprint_asset(self, row_selection: str | None) -> str | None:
+        """Packaged footprint asset of the sky the rows ``row_selection`` keeps.
+
+        The selection's own ``footprint_asset`` when it names one, else the
+        catalog's. ``row_selection`` is resolved as in
+        :meth:`resolve_selection_name`, which validates it.
+        """
+        name = self.resolve_selection_name(row_selection)
+        selection = self.row_selections.get(name) if name is not None else None
+        if selection is not None and selection.footprint_asset is not None:
+            return selection.footprint_asset
+        return self.footprint_asset
+
+    def resolve_footprint_hpx_sha256(self, row_selection: str | None) -> str | None:
+        """Pixel-list SHA-256 of :meth:`resolve_footprint_asset`'s asset.
+
+        Taken from the same record (selection or catalog) that names the
+        asset, so the two never come from different places.
+        """
+        name = self.resolve_selection_name(row_selection)
+        selection = self.row_selections.get(name) if name is not None else None
+        if selection is not None and selection.footprint_asset is not None:
+            return selection.footprint_hpx_sha256
+        return self.footprint_hpx_sha256
 
     def resolve_splits_part_overlap(self, row_selection: str | None) -> bool:
         """Whether a load with ``row_selection`` takes the overlap of the
@@ -1532,6 +1779,14 @@ class RacsCatalogEntry(_CatalogBase):
         ),
     )
 
+    footprint_hpx_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of the asset's pixel list (``hpx_inds`` as little-endian "
+            "int64 bytes); a load checks it."
+        ),
+    )
+
     @model_validator(mode="after")
     def _validate_tables(self) -> RacsCatalogEntry:
         if set(self.tables) != set(RACS_TABLE_KINDS):
@@ -1635,6 +1890,7 @@ def _vizier_registry_identity(
                 "max_rows": "max_rows",
                 "allow_full_catalog": "allow_full_catalog",
                 "vizier_host": "vizier_host",
+                "source_sizes": "source_sizes",
             },
         }
     identity: _VizierRegistryIdentity = {
@@ -1775,7 +2031,7 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         description=(
             "Global Sky Model 2008 (de Oliveira-Costa et al. 2008). "
             "PCA-based all-sky diffuse Galactic emission, 10 MHz - 94 GHz, "
-            "nside=512. Basemaps: haslam (1 deg), wmap (2 deg), 5deg."
+            "nside=512. Basemaps: haslam (1 deg), wmap (2 deg), 5deg (5.1 deg)."
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/2008MNRAS.388..247D/abstract",
         freq_range=(10e6, 94e9),
@@ -1785,7 +2041,11 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
             "interpolation": "pchip",
             "include_cmb": False,
         },
+        # de Oliveira-Costa et al. 2008: the maps are fitted at a common 5.1
+        # deg (Sect. 2). pygdsm's ``basemap`` docstring: locking to the Haslam
+        # map gives 1 deg, locking to the WMAP 23 GHz map 2 deg.
         native_resolution_arcmin=60.0,
+        basemap_resolution_arcmin={"haslam": 60.0, "wmap": 120.0, "5deg": 306.0},
         default_monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
     ),
     "gsm2016": DiffuseModelEntry(
@@ -1800,7 +2060,13 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2017MNRAS.464.3486Z/abstract",
         freq_range=(10e6, 5e12),
         init_kwargs={"freq_unit": "Hz", "data_unit": "TRJ", "include_cmb": False},
+        # Zheng et al. 2017, conclusions: "56' resolution at frequencies below
+        # 10 GHz, and 24' resolution above 10 GHz". pygdsm's docstring says 48
+        # arcmin below 10 GHz for the same templates; its synchrotron map falls
+        # off with multipole as the 56 arcmin Haslam map does, not as a 48
+        # arcmin one would.
         native_resolution_arcmin=56.0,
+        high_frequency_resolution=(10e9, 24.0),
         default_monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
     ),
     "lfsm": DiffuseModelEntry(
@@ -1815,7 +2081,10 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2017MNRAS.469.4537D/abstract",
         freq_range=(10e6, 408e6),
         init_kwargs={"freq_unit": "Hz", "include_cmb": False},
-        native_resolution_arcmin=300.0,
+        # pygdsm reads the file's 3.0 deg component maps
+        # (``lfsm_component_maps_3.0deg.dat``), not its 5.1 deg ones, the
+        # resolution Dowell et al. state for the published model.
+        native_resolution_arcmin=180.0,
         default_monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
     ),
     "haslam": DiffuseModelEntry(
@@ -1853,9 +2122,6 @@ CASDA_TAP_URL = "https://casda.csiro.au/casda_vo_tools/tap"
 # VizieR point-source catalogs
 # =============================================================================
 
-# TODO(scientific-coverage): Curate true release masks or official MOCs for the
-# irregular survey footprints that still lack exact packaged coverage assets:
-# vlssr, lotss_dr2, gleam_*, and mals_*.
 # The WENSS source types (VizieR ReadMe of VIII/62, note on flg1).
 _WENSS_SOURCE_TYPES = ("S", "M", "C", "E")
 # The MALS DR2 flag rule, shared by the selections that keep real rows only.
@@ -1954,6 +2220,18 @@ _GLEAM_X_ALPHA = CatalogSpectralIndex(
 )
 
 
+# Both LoTSS releases publish the same three columns.
+_LOTSS_SIZES = CatalogSizes(
+    major_col="DCMaj",
+    minor_col="DCMin",
+    pa_col="DCPA",
+    description=(
+        "Axes after deconvolution from the 6 arcsec LOFAR beam, 0 where the "
+        "catalogue gives no extent (VizieR DCMaj, DCMin, DCPA, east of north)"
+    ),
+)
+
+
 VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
     "vlssr": VizierCatalogEntry(
         **_vizier_registry_identity("vlssr"),
@@ -1980,6 +2258,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         freq_mhz=73.8,
         coords_sexagesimal=True,
         beam_fwhm_arcsec=75.0,
+        footprint_asset="vlssr.npz",
+        footprint_hpx_sha256="2f766a06b0614b2ecec4946f5137f14757fc09305ba737dbbd742fdbff4504b5",
     ),
     "tgss": VizierCatalogEntry(
         **_vizier_registry_identity(
@@ -2054,6 +2334,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         # south of it (see ``sizes.beam_convolved``).
         beam_fwhm_arcsec=25.0,
         footprint_asset="tgss.npz",
+        footprint_hpx_sha256="958fe66972d68e7e5018b83f875308f4c9cca755a4fc3d4a60e7f04069ba2e1e",
     ),
     # The table (229,420 rows) joins the main catalogue (211,234 rows, Frame
     # WNH..., dec +28.6 to +75.8) and the polar catalogue (18,186 rows, Frame
@@ -2111,6 +2392,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         coords_sexagesimal=True,
         beam_fwhm_arcsec=54.0,
         footprint_asset="wenss.npz",
+        footprint_hpx_sha256="0d8236b94dea71e974d97e1895f2b79a21940ff8b804accf218d58ff3663a3ff",
         survey_parts=VizierSurveyParts(
             column="Frame",
             key_flux_column="Sint",
@@ -2248,6 +2530,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         ),
         beam_fwhm_arcsec=45.0,
         footprint_asset="sumss.npz",
+        footprint_hpx_sha256="2b4fb47e1dfdda4f5dc6958ba966f564de631200614925ef4127eae160e5050d",
     ),
     "nvss": VizierCatalogEntry(
         **_vizier_registry_identity(
@@ -2294,8 +2577,20 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                 "or l_MinAxis is only an upper limit"
             ),
         ),
+        polarization=CatalogPolarization(
+            flux_col="polFlux",
+            unit="mJy",
+            angle_col="polPA",
+            description=(
+                "Integrated linearly polarized flux density at 1.4 GHz, its "
+                "noise bias subtracted (so some values are negative), and the "
+                "position angle of its electric vector (Condon et al. 1998; "
+                "VizieR polFlux, polPA)"
+            ),
+        ),
         beam_fwhm_arcsec=45.0,
         footprint_asset="nvss.npz",
+        footprint_hpx_sha256="9837fbc7885293f3f1f0c24dc3ee4a397c564333e4455f545e07d0212a5dd3bf",
     ),
     "vlass": VizierCatalogEntry(
         **_vizier_registry_identity(
@@ -2464,6 +2759,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         ),
         beam_fwhm_arcsec=2.5,
         footprint_asset="vlass.npz",
+        footprint_hpx_sha256="9837fbc7885293f3f1f0c24dc3ee4a397c564333e4455f545e07d0212a5dd3bf",
     ),
     "lotss_dr1": VizierCatalogEntry(
         **_vizier_registry_identity("lotss_dr1"),
@@ -2489,8 +2785,10 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             ),
         },
         freq_mhz=144.0,
+        sizes=_LOTSS_SIZES,
         beam_fwhm_arcsec=6.0,
         footprint_asset="lotss_dr1.npz",
+        footprint_hpx_sha256="11a514d25ed856858e57dfbb9761ba68ce30b63c83e842fbf10e836f4f698c6b",
     ),
     "lotss_dr2": VizierCatalogEntry(
         **_vizier_registry_identity("lotss_dr2"),
@@ -2519,7 +2817,10 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
             ),
         },
         freq_mhz=144.0,
+        sizes=_LOTSS_SIZES,
         beam_fwhm_arcsec=6.0,
+        footprint_asset="lotss_dr2.npz",
+        footprint_hpx_sha256="6e27704b7397103f4f25c2ede0ec58eeef7f003bdf40ad5bcd7a7aef905dc91a",
     ),
     "3c": VizierCatalogEntry(
         **_vizier_registry_identity("3c"),
@@ -2544,7 +2845,7 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         },
         freq_mhz=178.0,
         coords_sexagesimal=True,
-        coord_frame="fk4",
+        position_frames=("fk4",),
         beam_fwhm_arcsec=300.0,
     ),
     # --- GLEAM family ---
@@ -2579,6 +2880,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         spectral_index=_GLEAM_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=120.0,
+        footprint_asset="gleam_egc.npz",
+        footprint_hpx_sha256="5013b70ea57373c273d2a2ed3fcc6d6527d8baf86e4d8bf0e39f25305c4b7639",
     ),
     "gleam_x_dr1": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_x_dr1"),
@@ -2611,6 +2914,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         spectral_index=_GLEAM_X_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=45.0,
+        footprint_asset="gleam_x_dr1.npz",
+        footprint_hpx_sha256="22c53c6e9c3b6037bacea4983475ab98d8378acf899a092776e8dc74926d599d",
     ),
     "gleam_x_dr2": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_x_dr2"),
@@ -2643,6 +2948,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         spectral_index=_GLEAM_X_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=45.0,
+        footprint_asset="gleam_x_dr2.npz",
+        footprint_hpx_sha256="b11446f754f9d974da11aa4e894626671156c88f6f5b37e6cd14d6be97158b6c",
     ),
     "gleam_gal": VizierCatalogEntry(
         **_vizier_registry_identity("gleam_gal"),
@@ -2675,6 +2982,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
         spectral_index=_GLEAM_ALPHA,
         freq_mhz=200.0,
         beam_fwhm_arcsec=120.0,
+        footprint_asset="gleam_gal.npz",
+        footprint_hpx_sha256="d3f59d09fd38c0728aa373001005efcfdc1fd2c627a908d13ec9a83455c374b7",
     ),
     # --- MALS family ---
     # The DR1 table (735,646 rows) is the SPW2 catalogue (495,325 sources at
@@ -2780,6 +3089,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     semi_axes_arcsec=(4920.0, 5146.0),
                     sigma20=MALS_DR1_SIGMA20_SPW2,
                 ),
+                footprint_asset="mals_dr1_spw2.npz",
+                footprint_hpx_sha256="c1f0fd0eb0aa27b964f8afc2ec3547e15413d6c74faa99271381f0fccd2a6762",
             ),
             "spw9": VizierRowSelection(
                 description=(
@@ -2802,6 +3113,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     semi_axes_arcsec=(3465.0, 3618.0),
                     sigma20=MALS_DR1_SIGMA20_SPW9,
                 ),
+                footprint_asset="mals_dr1_spw9.npz",
+                footprint_hpx_sha256="d10394f418dcd2648c91ce1789a4edca3a79e29a41526520fc1e0252689a5975",
             ),
         },
     ),
@@ -2897,6 +3210,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "al. 2024, Sects. 2.1.4, 2.1.6 and 4.1)."
                 ),
                 rules=(_MALS_DR2_REAL,),
+                footprint_asset="mals_dr2.npz",
+                footprint_hpx_sha256="29574f977d475601da2227dc9a36efc706982445346789af154d75d93eed61f9",
             ),
             "real_within_1.1deg": VizierRowSelection(
                 description=(
@@ -2920,6 +3235,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                         ),
                     ),
                 ),
+                footprint_asset="mals_dr2_within_1p1deg.npz",
+                footprint_hpx_sha256="9dfac194db7bb8edeaa9b7dcc27855c8fcc995654fb7fed4c4585464f7b48e94",
             ),
             "all": VizierRowSelection(
                 description=(
@@ -2929,6 +3246,8 @@ VIZIER_POINT_CATALOGS: dict[str, VizierCatalogEntry] = {
                     "(Wagenveld et al. 2024, Sect. 2.1.4), so it can also "
                     "flag a faint real source near a bright one."
                 ),
+                footprint_asset="mals_dr2.npz",
+                footprint_hpx_sha256="29574f977d475601da2227dc9a36efc706982445346789af154d75d93eed61f9",
             ),
         },
         outer_flux_report=OuterFluxReport(
@@ -3042,6 +3361,7 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2020PASA...37...48M/abstract",
         beam_fwhm_arcsec=25.0,
         footprint_asset="racs_low.npz",
+        footprint_hpx_sha256="3a846c5534aa72ad6ad72ee793962e16b3fe89e8c3570d85024d684dd4a2c8a8",
     ),
     "mid": RacsCatalogEntry(
         alias="racs_mid",
@@ -3088,6 +3408,7 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2024PASA...41....3D/abstract",
         beam_fwhm_arcsec=10.0,
         footprint_asset="racs_mid.npz",
+        footprint_hpx_sha256="bdd22eb81f1d7c9a710d7efa49202bfa01afa4f02ee9cdf0bd70c9374094dc75",
     ),
     "high": RacsCatalogEntry(
         alias="racs_high",
@@ -3134,5 +3455,6 @@ RACS_CATALOGS: dict[str, RacsCatalogEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2025PASA...42...38D/abstract",
         beam_fwhm_arcsec=8.0,
         footprint_asset="racs_high.npz",
+        footprint_hpx_sha256="fb88b0b839d836767d5ae246fe82788834ea77a5b96091b0deccf0ff5d57d6cf",
     ),
 }

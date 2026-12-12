@@ -618,6 +618,7 @@ def test_flux_limit_applies_to_the_preferred_entry():
     )
     table.meta["name"] = "J/ApJS/255/30/comp"
     sources = vizier_core._extract_vizier_sources(
+        position_frame="icrs",
         catalog_key="vlass",
         info=VIZIER_POINT_CATALOGS["vlass"],
         flux=former_flux("vlass"),
@@ -669,6 +670,7 @@ def test_missing_flag_column_raises():
     table.remove_column("DupFlag")
     with pytest.raises(RuntimeError, match="no 'DupFlag' column"):
         vizier_core._extract_vizier_sources(
+            position_frame="icrs",
             catalog_key="vlass",
             info=VIZIER_POINT_CATALOGS["vlass"],
             flux=former_flux("vlass"),
@@ -711,6 +713,7 @@ def test_masked_flag_fails_its_rule():
         }
     )
     sources = vizier_core._extract_vizier_sources(
+        position_frame="icrs",
         catalog_key="vlass",
         info=VIZIER_POINT_CATALOGS["vlass"],
         flux=former_flux("vlass"),

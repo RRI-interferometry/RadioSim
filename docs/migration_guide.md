@@ -88,6 +88,23 @@ keeps both fingerprints. With it:
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
 
+## Catalogue positions, LoTSS sizes and NVSS polarization
+
+Three more conventions of a VizieR catalogue load are stated, with no default.
+The fields go where `flux_quantity` goes: on a `gleam`, `mals` or `lotss`
+source, in `options` of the other kinds, in `bright_catalog_kwargs` of a
+`realistic_foreground` source, and as a keyword of the loader.
+
+| Field | Where | Former behaviour | State to keep it |
+|---|---|---|---|
+| `position_frame` | every VizieR catalogue but 3C | J2000 positions read as ICRS | `icrs` (`fk5` rotates them to ICRS) |
+| `source_sizes` | LoTSS | points | `none` (`intrinsic` loads `DCMaj`, `DCMin`, `DCPA`) |
+| `linear_polarization` | NVSS | unpolarized | `none` (`catalogue` loads Q and U) |
+
+`VizierCatalogEntry.coord_frame` is now `position_frames`, the frames a load may
+read the table in, as is the `coord_frame` key of
+`get_point_catalog_metadata()`.
+
 ## Public construction
 
 Use `Simulator.from_yaml(path)`, `from_config(model, base_dir=...)`,

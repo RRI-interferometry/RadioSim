@@ -225,11 +225,12 @@ class TestLoaderPopulation:
         )
         from radiosim.core.sky.registry import VIZIER_POINT_CATALOGS
 
+        # 3C is a catalogue with no curated footprint asset.
         prov = _build_point_catalog_provenance(
-            info=VIZIER_POINT_CATALOGS["gleam_egc"],
+            info=VIZIER_POINT_CATALOGS["3c"],
             flux_limit_jy=1.0,
             flux_jy=np.array([2.0, 5.0]),
-            catalog_key="gleam_egc",
+            catalog_key="3c",
         )
 
         assert prov.sky_coverage is SkyCoverage.PARTIAL_SKY

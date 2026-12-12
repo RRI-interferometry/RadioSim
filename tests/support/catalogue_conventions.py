@@ -42,8 +42,14 @@ def stated(catalog_key: str) -> dict[str, Any]:
     conventions: dict[str, Any] = {
         "flux_quantity": _FORMER_FLUX_QUANTITY.get(catalog_key, "integrated")
     }
+    if catalog_key != "3c":
+        # The loaders read every J2000 position as ICRS (3C is FK4 alone).
+        conventions["position_frame"] = "icrs"
     if catalog_key in _SIZE_CATALOGS:
         conventions["source_sizes"] = "none"
+    if catalog_key == "nvss":
+        # The loaders gave no source a polarization.
+        conventions["linear_polarization"] = "none"
     conventions.update(former_index(catalog_key))
     if catalog_key == "mals_dr1":
         # The parent loaded every pointing's rows.
@@ -92,7 +98,7 @@ def index_settings(catalog_key: str) -> list[str]:
 # TGSS axes and the NVSS upper limits, both loaded as intrinsic sizes), so
 # tests that exercise something else load points; tests of sizes state their
 # own choices.
-_SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass")
+_SIZE_CATALOGS = ("tgss", "sumss", "nvss", "vlass", "lotss_dr1", "lotss_dr2")
 
 
 def without_index_report(notes: str | None) -> str | None:
@@ -138,8 +144,12 @@ def expected_notes(
     details.append(
         f"flux_quantity={stated(catalog_key)['flux_quantity']} ({flux.column})"
     )
+    if catalog_key != "3c":
+        details.append("position_frame=icrs")
     if catalog_key in _SIZE_CATALOGS:
         details.append("source_sizes=none")
+    if catalog_key == "nvss":
+        details.append("linear_polarization=none")
     details.extend(index_settings(catalog_key))
     repeats = VIZIER_POINT_CATALOGS[catalog_key].resolve_repeat_detections(
         row_selection

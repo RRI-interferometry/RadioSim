@@ -345,7 +345,9 @@ shape below.
            vizier_host: vizier.cfa.harvard.edu
            flux_limit: 0.01
            flux_quantity: integrated
+           position_frame: icrs
            source_sizes: none
+           linear_polarization: none
            spectral_index: fixed
            fixed_spectral_index: -0.7
 
@@ -406,6 +408,7 @@ point source positions and fluxes.
        flux_limit=1.0, max_rows=10000, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
        flux_quantity="peak", spectral_index="catalogue",
+       position_frame="icrs",
        missing_spectral_index=-0.8,
    )
 
@@ -422,6 +425,7 @@ Configuration:
          catalog: gleam_egc
          vizier_host: vizier.cfa.harvard.edu
          flux_quantity: peak
+         position_frame: icrs
          spectral_index: catalogue
          missing_spectral_index: -0.8
 
@@ -438,10 +442,25 @@ model's ``provenance.notes`` with a report of the rows it decided.
   only one refuses the other. GLEAM ``integrated`` takes ``Fintfit200``
   (``Fintfit200-SP`` for GLEAM-X), or ``Fintwide`` where the fit is blank,
   and reports how many rows did.
+* ``position_frame``: ``fk5`` or ``icrs``, on every VizieR catalogue but 3C
+  (whose B1950 positions are read as FK4). VizieR declares the
+  ``RAJ2000``/``DEJ2000`` columns of all 14 J2000 tables FK5
+  (``<COOSYS system="eq_FK5">``, in the answers recorded on 2026-12-01); the
+  survey papers, in the parts read for this choice, say "J2000" or name no
+  frame. ``fk5`` rotates the positions, and any position angle
+  with them, to ICRS: by 25 mas on average over the sky and 32 mas at most.
+  ``icrs`` takes them as they stand. A shift of 32 mas turns a source's phase
+  by 1e-3 rad at 1000 wavelengths. RACS positions come from CASDA, not
+  VizieR, and take no such option.
 * ``row_selection``: on every catalogue with more than one selection (VLASS,
   WENSS, MALS); the load reports the rows and flux the selection removed.
 * ``source_sizes``: ``intrinsic`` (beam-deconvolved Gaussian sizes) or
-  ``none`` (points), on TGSS, SUMSS, NVSS and VLASS. Under ``intrinsic``,
+  ``none`` (points), on TGSS, SUMSS, NVSS, VLASS and LoTSS. LoTSS loads its
+  own deconvolved axes (``DCMaj``, ``DCMin``, ``DCPA``) as published, and the
+  catalogue gives one to many sources its paper would not call resolved: of
+  394 DR2 rows in a cone at (180, +50) deg (CfA, 2026-11-18), 323 have a
+  nonzero ``DCMaj``, and 21 lie above the envelope of Shimwell et al. 2022,
+  Eq. 2. Under ``intrinsic``,
   NVSS states ``size_upper_limits`` (``zero``, ``half`` or ``limit``: how an
   axis flagged ``<`` loads: as 0, half the limit, or the limit; a row whose
   axes are both limits, which NVSS lists without a position angle, is a point
@@ -457,6 +476,19 @@ model's ``provenance.notes`` with a report of the rows it decided.
   the circle loads as a point, and a load is refused only when a southern row
   would be deconvolved. A Gaussian row with unequal axes
   and a blank position angle is refused.
+* ``linear_polarization``: ``catalogue`` or ``none``, on NVSS. ``catalogue``
+  loads Stokes Q and U from the published integrated polarized flux density
+  ``polFlux`` and the electric vector's position angle ``polPA``, which is half
+  the arctangent of U over Q in the survey's images (Battye et al. 2009); those
+  are taken to follow the IAU sense, from north through east, which the NVSS
+  documentation read does not state. The flux density's noise bias is already subtracted, so a row without a
+  detection has a zero or negative value and no angle (79 of 179 rows in a
+  cone at (150, +2) deg; CfA, 2026-11-18), and loads unpolarized. The
+  catalogue gives no rotation measure: the angle is the one measured at 1.4
+  GHz and stays the same at every simulated frequency, and Q and U scale with
+  the row's Stokes I. At low frequencies, where Faraday rotation and
+  depolarization change both, that is a strong assumption. ``none`` loads
+  every row unpolarized. Stokes V is 0 either way.
 * ``spectral_index``: ``catalogue`` (the published index, with
   ``missing_spectral_index`` for a row without one), ``fixed`` (every row at
   ``fixed_spectral_index``) or ``screened`` (MALS DR2: ``SpIndex`` only where
@@ -699,6 +731,7 @@ rows with ``PeakToRing < 2`` and ``NNdist > 20``; 342 rows with ``PeakToRing
    region = SkyRegion.sky_circle(150.0, 2.0, 1.0)
    stated = dict(
        flux_limit=0.0025, flux_quantity="integrated", source_sizes="intrinsic",
+       position_frame="icrs",
        spectral_index="fixed", fixed_spectral_index=-0.7,
        vizier_host="vizier.cfa.harvard.edu",
    )
@@ -720,6 +753,7 @@ rows with ``PeakToRing < 2`` and ``NNdist > 20``; 342 rows with ``PeakToRing
            row_selection: most_reliable
            vizier_host: vizier.cfa.harvard.edu
            flux_quantity: integrated
+           position_frame: icrs
            source_sizes: intrinsic
            spectral_index: fixed
            fixed_spectral_index: -0.7
@@ -872,6 +906,7 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
    region = SkyRegion.sky_circle(0.0, 75.2, 1.0)
    stated = dict(
        flux_limit=0.1, flux_quantity="integrated", spectral_index="fixed",
+       position_frame="icrs",
        fixed_spectral_index=-0.7, vizier_host="vizier.cfa.harvard.edu",
    )
    sky = load_wenss(
@@ -891,6 +926,7 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
            row_selection: components
            vizier_host: vizier.cfa.harvard.edu
            flux_quantity: integrated
+           position_frame: icrs
            spectral_index: fixed
            fixed_spectral_index: -0.7
 
@@ -1088,6 +1124,7 @@ detection from a nearer pointing.
    region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
    stated = dict(
        release="dr1", flux_limit=1e-3, flux_quantity="integrated",
+       position_frame="icrs",
        spectral_index="catalogue", missing_spectral_index=-0.75,
        flagged_pointings="exclude", vizier_host="vizier.cfa.harvard.edu",
    )
@@ -1108,6 +1145,7 @@ detection from a nearer pointing.
            row_selection: spw9
            vizier_host: vizier.cfa.harvard.edu
            flux_quantity: integrated
+           position_frame: icrs
            spectral_index: catalogue
            missing_spectral_index: -0.75
            flagged_pointings: exclude
@@ -1124,6 +1162,7 @@ or, equivalently, through the typed ``mals`` entry:
          row_selection: spw9
          vizier_host: vizier.cfa.harvard.edu
          flux_quantity: integrated
+         position_frame: icrs
          spectral_index: catalogue
          missing_spectral_index: -0.75
          flagged_pointings: exclude
@@ -1388,6 +1427,7 @@ holds them without the group's detection from a nearer pointing.
    region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
    stated = dict(
        flux_limit=1e-3, flux_quantity="integrated", spectral_index="screened",
+       position_frame="icrs",
        missing_spectral_index=-0.75, min_signal_to_noise=50.0,
        max_pointing_distance_arcmin=60.0, vizier_host="vizier.cfa.harvard.edu",
    )
@@ -1408,6 +1448,7 @@ holds them without the group's detection from a nearer pointing.
            row_selection: all
            vizier_host: vizier.cfa.harvard.edu
            flux_quantity: integrated
+           position_frame: icrs
            spectral_index: screened
            missing_spectral_index: -0.75
            min_signal_to_noise: 50
@@ -1724,6 +1765,7 @@ Combine diffuse and point source emission:
        flux_limit=1.0, max_rows=10000, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
        flux_quantity="peak", spectral_index="catalogue",
+       position_frame="icrs",
        missing_spectral_index=-0.8,
    )
    gsm = load_diffuse_sky(
@@ -1832,12 +1874,13 @@ give no other ``region`` (one built from the same numbers counts as the same:
 a circle, range or rectangle of the same kind and numbers, a union only as the
 same object) and
 the diffuse loader declares full-sky coverage or a footprint that contains the
-region's. Otherwise, for a catalogue without a packaged survey footprint such
-as GLEAM, it is ``UNKNOWN``; that includes a ``provenance`` in
-``diffuse_kwargs`` that declares no coverage. A ``region`` in
-``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the recipe's
-``region`` for that layer, and that layer's coverage is cut to the region it
-was loaded in, not to the recipe's. Given only in
+region's. Otherwise it is the union of the layers' footprints (each
+catalogue's packaged survey footprint cut to the region it was loaded in), or
+``UNKNOWN`` for a catalogue without a packaged survey footprint (``3c``) and
+for a ``provenance`` in ``diffuse_kwargs`` that declares no coverage. A
+``region`` in ``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the
+recipe's ``region`` for that layer, and that layer's coverage is cut to the
+region it was loaded in, not to the recipe's. Given only in
 ``bright_catalog_kwargs``, it restricts the catalogue alone: the diffuse layer
 still covers the whole sky, without bright sources outside the region, and the
 result says ``FULL_SKY``. A ``region`` that holds every pixel of the coverage

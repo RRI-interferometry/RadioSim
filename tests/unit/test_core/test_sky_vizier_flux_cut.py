@@ -873,6 +873,7 @@ def _wenss_table(rows: list[tuple[int, str]]) -> Table:
 def _extract(table: Table, key: str, limit: float, selection: str | None):
     info = VIZIER_POINT_CATALOGS[key]
     return vizier_core._extract_vizier_sources(
+        position_frame="icrs",
         catalog_key=key,
         info=info,
         catalog=table,

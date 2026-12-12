@@ -9,6 +9,8 @@ from .catalogs import (
     FLAGGED_POINTING_RULES,
     FLUX_QUANTITIES,
     GMRT_LATITUDE_DEG,
+    LINEAR_POLARIZATION,
+    POSITION_FRAMES,
     RACS_CATALOGS,
     RACS_TABLE_KINDS,
     RESOLVED_TESTS,
@@ -21,6 +23,7 @@ from .catalogs import (
     VLASS_QUALITY_MAX,
     BeamConvolvedSizes,
     CatalogFluxColumn,
+    CatalogPolarization,
     CatalogSizes,
     CatalogSpectralIndex,
     DiffuseModelEntry,
@@ -60,6 +63,7 @@ from .facade import (
     SkyLoaderRegistry,
     loader_registry,
 )
+from .footprint_assets import FootprintAssetIntegrityError, footprint_hpx_sha256
 
 __all__ = [
     "VLASS_QUALITY_BITS",
@@ -75,6 +79,8 @@ __all__ = [
     "BeamConvolvedSizes",
     "CatalogSizes",
     "GMRT_LATITUDE_DEG",
+    "LINEAR_POLARIZATION",
+    "POSITION_FRAMES",
     "RESOLVED_TESTS",
     "SIZE_UPPER_LIMIT_RULES",
     "SOURCE_SIZES",
@@ -82,6 +88,7 @@ __all__ = [
     "FLUX_QUANTITIES",
     "RACS_TABLE_KINDS",
     "CatalogFluxColumn",
+    "CatalogPolarization",
     "DuplicatePartnerRule",
     "OuterFluxReport",
     "RacsTable",
@@ -111,6 +118,8 @@ __all__ = [
     "build_vizier_family_aliases",
     "diffuse_sky_loader_registration",
     "j2000_name_position_deg",
+    "FootprintAssetIntegrityError",
+    "footprint_hpx_sha256",
     "load_catalog_footprint_asset",
     "loader_registry",
     "racs_loader_registration",

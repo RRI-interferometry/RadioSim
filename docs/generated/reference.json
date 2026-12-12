@@ -5893,6 +5893,12 @@
           "argument": "missing_spectral_index",
           "config_key": "missing_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",
@@ -5962,6 +5968,12 @@
           "required_by": "loader signature"
         },
         {
+          "argument": "source_sizes",
+          "config_key": "source_sizes",
+          "required": true,
+          "required_by": "catalogue conventions"
+        },
+        {
           "argument": "spectral_index",
           "config_key": "spectral_index",
           "required": true,
@@ -5971,6 +5983,12 @@
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",
@@ -6084,6 +6102,12 @@
           "argument": "missing_spectral_index",
           "config_key": "missing_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",
@@ -6152,6 +6176,18 @@
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
+        },
+        {
+          "argument": "linear_polarization",
+          "config_key": "linear_polarization",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",
@@ -6655,6 +6691,12 @@
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",
@@ -6840,6 +6882,12 @@
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",
@@ -6915,6 +6963,12 @@
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",
@@ -6972,6 +7026,12 @@
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",
@@ -7035,6 +7095,12 @@
           "argument": "fixed_spectral_index",
           "config_key": "fixed_spectral_index",
           "required": "unknown"
+        },
+        {
+          "argument": "position_frame",
+          "config_key": "position_frame",
+          "required": true,
+          "required_by": "catalogue conventions"
         }
       ],
       "output_mode": "point_only",

@@ -1024,6 +1024,7 @@ def _loaded_column(key: str, table: Table, column: str) -> np.ndarray:
     info = VIZIER_POINT_CATALOGS[key]
     if column == former_flux(key).column:
         return vizier_core._extract_vizier_sources(
+            position_frame="icrs",
             catalog_key=key,
             info=info,
             catalog=table,
@@ -1115,6 +1116,7 @@ def test_a_row_printed_at_the_typed_limit_loads(key):
     selection = "all" if "all" in info.row_selections else former_selection(key)
     for limit in sorted(set(fluxes)):
         sources = vizier_core._extract_vizier_sources(
+            position_frame="icrs",
             catalog_key=key,
             info=info,
             catalog=table,

@@ -606,7 +606,7 @@ def _apply_combined_region_coverage(
 
     The merge rule unions the layers' footprints and reports UNKNOWN when one
     is unknown, as it is for a catalog whose survey footprint RadioSim does not
-    package (GLEAM). Here the union is known anyway: every layer lies inside
+    package (``3c``). Here the union is known anyway: every layer lies inside
     the region, and the diffuse layer fills it.
     """
     footprint = diffuse_sky.provenance.coverage_footprint
@@ -1038,10 +1038,11 @@ def realistic_foreground_sky(
         coordinate range or sky rectangle built from the same numbers counts as
         the same; a union only as the same object) and the diffuse loader
         declares full-sky coverage or a footprint containing the region's.
-        Otherwise it is what the merge of the layers' footprints gives:
-        ``UNKNOWN`` beside a catalog without a packaged survey footprint
-        (GLEAM), including when a ``provenance`` in ``diffuse_kwargs`` declares
-        no coverage.
+        Otherwise it is what the merge of the layers' footprints gives: their
+        union (each catalogue's packaged survey footprint cut to its region),
+        or ``UNKNOWN`` beside a catalog without a packaged survey footprint
+        (``3c``) or when a ``provenance`` in ``diffuse_kwargs`` declares no
+        coverage.
     include_cmb
         If True, the diffuse loader is asked to include the CMB directly.
         Only the pygdsm models accept it; for ``"pysm3"`` add a ``"c1"``

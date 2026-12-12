@@ -13,10 +13,9 @@
 * Point/HEALPix agreement for the optional terms, and the baseline-dependent
   Hadamard path.
 
-The residual scan carries one documented exclusion:
-``core/sky/registry/catalogs.py`` carries a ``TODO`` marker that is neither a
-Jones stub nor related to one.  It does not use the ``TODO: implement properly``
-phrase, and the scan asserts that too, so the exclusion cannot quietly widen.
+The residual scan carries no exclusion: no module of the package holds a
+``TODO`` marker, and the scan also asserts that the ``TODO: implement properly``
+phrase is absent everywhere.
 """
 
 from __future__ import annotations
@@ -98,8 +97,8 @@ REMOVED_JONES_NAMES = (
 #: Modules deleted outright, because every class they held was deleted.
 REMOVED_JONES_MODULES = ("faraday.py", "wterm.py", "element_beam.py")
 
-#: The one non-Jones ``TODO`` carrier.
-NON_JONES_TODO_CARRIERS = frozenset({"core/sky/registry/catalogs.py"})
+#: No module carries a ``TODO`` marker, Jones or otherwise.
+NON_JONES_TODO_CARRIERS: frozenset[str] = frozenset()
 
 #: Terms whose physics exists.  It contains **every** exported term of either
 #: kind, including ``BaselineMultiplicativeJones`` and ``SmearingFactorJones``,
@@ -227,8 +226,8 @@ def test_a_module_whose_every_class_was_deleted_is_deleted(module_name: str) -> 
 def test_no_stub_marker_survives_anywhere_in_the_package() -> None:
     """No stub marker survives; this is the load-bearing half of the scan.
 
-    The assertion that the excluded ``TODO`` carrier does not use the
-    ``TODO: implement properly`` phrase is what stops the exclusion widening.
+    The ``TODO: implement properly`` phrase is asserted absent on its own, so
+    adding a ``TODO`` carrier later cannot let a stub back in.
     """
     todo_carriers = set()
     for path in _python_sources():

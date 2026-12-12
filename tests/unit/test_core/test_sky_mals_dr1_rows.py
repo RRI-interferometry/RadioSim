@@ -2035,3 +2035,36 @@ def test_simulator_visibilities_use_one_detection_at_its_frequency(
     # The 1200 MHz label alone, on the right rows, moves the 100 MHz flux of A.
     mislabelled = run(explicit([0, 3], [OLD_LABEL_HZ] * 2))
     assert np.max(np.abs(mislabelled - loaded)) > 0.05 * scale
+
+
+@pytest.mark.parametrize(("selection", "other"), [("spw2", "spw9"), ("spw9", "spw2")])
+def test_a_load_carries_its_own_windows_footprint(fake_vizier, selection, other):
+    """The two windows image different sky about the same pointings (Deka et
+    al. 2024: 2289 and 1132 deg2), so a load reports its own window's packaged
+    footprint, never the other's or their union."""
+    from radiosim.core.sky.containers import SkyCoverage
+    from radiosim.core.sky.registry import load_catalog_footprint_asset
+
+    table = _three_rows([LONE, FAR1, FAR2], [5.0, 50.0, 20.0], [0.0, 4.0, 8.0])
+    table[SPW_COLUMN] = np.array([SPW_OF[selection]] * 3)
+    table["Freq"] = np.full(3, NOMINAL_MHZ[selection], np.float32)
+    table["Freq"].unit = u.MHz
+    table["Freq"].meta["precision"] = "2"
+    fake_vizier(table)
+    sky = loader_registry.loader("mals")(
+        flux_limit=0.0,
+        release="dr1",
+        allow_full_catalog=True,
+        precision=PRECISION,
+        vizier_host=VIZIER_HOST,
+        **stated("mals_dr1"),
+        row_selection=selection,
+    )
+    own = load_catalog_footprint_asset(f"mals_dr1_{selection}.npz")
+    provenance = sky.provenance
+    assert provenance.sky_coverage is SkyCoverage.PARTIAL_SKY
+    assert provenance.coverage_footprint == own
+    assert provenance.coverage_fraction == own.coverage_fraction
+    assert provenance.coverage_footprint != load_catalog_footprint_asset(
+        f"mals_dr1_{other}.npz"
+    )
