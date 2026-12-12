@@ -20,9 +20,38 @@ import numpy as np
 from radiosim.utils.coordinates import split_wrapped_path
 
 if TYPE_CHECKING:
+    from matplotlib.axes import Axes
     from matplotlib.figure import Figure
 
     from .planner import ObservabilityPlan
+
+#: healpy's name for the frame of every coordinate this module draws: the plan's
+#: contours, tracks and rings are ICRS RA/Dec.
+_INPUT_COORD = "C"
+
+
+def _projection_axes(fig: Figure) -> list[Axes]:
+    """Return the healpy projection axes of ``fig``, refusing undeclared frames.
+
+    Points are passed to healpy in ICRS (``coord="C"``) and healpy rotates
+    them into the frame each axes was drawn in.  An axes drawn without a
+    ``coord`` does not say its frame, and the overlay would then be placed as
+    if the map were ICRS whatever it is, so it is refused.
+    """
+    axes = [
+        ax for ax in fig.axes if hasattr(ax, "projplot") or "Hpx" in type(ax).__name__
+    ]
+    for ax in axes:
+        projector = getattr(ax, "proj", None)
+        coordsys = getattr(projector, "coordsys", None)
+        if coordsys is None:
+            raise ValueError(
+                "A healpy projection axes of this figure declares no coordinate "
+                "frame, so ICRS positions cannot be placed on it; draw the map "
+                "with coord='C' (an ICRS map) or coord='G' (a Galactic map), "
+                "or coord=[map frame, display frame]."
+            )
+    return axes
 
 
 def draw_observability_overlay(
@@ -47,7 +76,9 @@ def draw_observability_overlay(
 
     Iterates through ``fig.axes`` and draws each segment of
     ``plan.footprint_contours`` (and optionally ``plan.beam_contours``)
-    onto any healpy projection axis found. Safe to call after any
+    onto any healpy projection axis found.  The plan is in ICRS; healpy
+    rotates it into each axes' declared frame, and an axes drawn without a
+    ``coord`` is refused with ``ValueError``. Safe to call after any
     plotter method that produces one or more Mollweide subplots; other
     axes (e.g. colourbars) are skipped.
 
@@ -70,8 +101,8 @@ def draw_observability_overlay(
         Per-level linewidth override, e.g. ``{-3.0: 2.0, -10.0: 1.0}``.
         Levels not listed fall back to ``linewidth``.
     draw_tracks : bool, default False
-        If True, also draw the LST zenith-track RA samples as a line of
-        ``track_color`` markers at ``plan.latitude_deg``.
+        If True, also draw the ICRS zenith track (``plan.track_ra_deg``,
+        ``plan.track_dec_deg``) as ``track_color`` markers.
     track_color, track_marker_size
         Styling for the track markers (used only when
         ``draw_tracks=True``).
@@ -92,11 +123,10 @@ def draw_observability_overlay(
     if type(plan) is not ObservabilityPlan:
         raise TypeError("plan must be an exact ObservabilityPlan")
 
-    projection_axes = [
-        ax for ax in fig.axes if hasattr(ax, "projplot") or "Hpx" in type(ax).__name__
-    ]
+    projection_axes = _projection_axes(fig)
 
     track_ra = np.asarray(plan.track_ra_deg, dtype=float) if draw_tracks else None
+    track_dec = np.asarray(plan.track_dec_deg, dtype=float)
     per_level_lw = beam_linewidths or {}
     beam_contours = plan.beam_contours if (draw_beam and plan.beam_contours) else None
 
@@ -117,7 +147,7 @@ def draw_observability_overlay(
                     linewidth=lw,
                     alpha=a,
                     lonlat=True,
-                    coord=None,
+                    coord=_INPUT_COORD,
                 )
 
     for ax in projection_axes:
@@ -144,11 +174,11 @@ def draw_observability_overlay(
         if track_ra is not None and track_ra.size > 0:
             hp.projscatter(
                 track_ra,
-                np.full_like(track_ra, plan.latitude_deg),
+                track_dec,
                 color=track_color,
                 s=track_marker_size,
                 lonlat=True,
-                coord=None,
+                coord=_INPUT_COORD,
             )
 
     return fig
@@ -211,6 +241,8 @@ def draw_za_rings_on_figure(
 
     Iterates through ``fig.axes`` and draws each ring as a polyline on any
     Mollweide/healpy projection it finds; non-projection axes are skipped.
+    The ring is in ICRS and healpy rotates it into each axes' declared frame;
+    an axes drawn without a ``coord`` is refused with ``ValueError``.
     The 180-degree wrap is handled by
     :func:`radiosim.utils.coordinates.split_wrapped_path` so each ring is
     rendered as one or more sub-segments rather than as a straight line
@@ -250,9 +282,7 @@ def draw_za_rings_on_figure(
         color_list = list(colors) or ["white"]
         ring_colors = [color_list[i % len(color_list)] for i in range(len(thetas))]
 
-    projection_axes = [
-        ax for ax in fig.axes if hasattr(ax, "projplot") or "Hpx" in type(ax).__name__
-    ]
+    projection_axes = _projection_axes(fig)
 
     for ax in projection_axes:
         plt.sca(ax)
@@ -271,7 +301,7 @@ def draw_za_rings_on_figure(
                     linewidth=linewidth,
                     alpha=alpha,
                     lonlat=True,
-                    coord=None,
+                    coord=_INPUT_COORD,
                 )
 
     return fig

@@ -28,10 +28,7 @@ from radiosim.core.jones.beam.projection import (
 )
 from radiosim.utils.coordinates import (
     SIDEREAL_DEG_PER_SECOND,
-    angular_separation_deg,
     axis_from_ra_deg,
-    normalize_ra_deg,
-    radec_to_za_az,
 )
 from radiosim.utils.geodesy import (
     SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
@@ -53,7 +50,12 @@ from .errors import (
 )
 from .geometry import (
     _evaluate_reference_power,  # pyright: ignore[reportPrivateUsage]
+    anchor_lst_hours_to_utc_mjd,
+    apparent_lst_hours,
     compute_beam_power_on_full_sky_grid,
+    reference_beam_peak_power,
+    topocentric_za_az,
+    zenith_icrs_deg,
 )
 
 AxisType = Literal["ra", "lst"]
@@ -614,7 +616,9 @@ class ObservabilityPlan:
     track_labels: tuple[str, ...]
     track_time_isos: tuple[str | None, ...]
     track_lst_hours: np.ndarray
+    track_utc_mjd: np.ndarray
     track_ra_deg: np.ndarray
+    track_dec_deg: np.ndarray
     ra_grid_deg: np.ndarray
     dec_grid_deg: np.ndarray
     background_layer: BackgroundLayer
@@ -633,7 +637,9 @@ class ObservabilityPlan:
     beam_time_reference: BeamTimeReference
     beam_time_reference_lst_hours: float
     beam_time_reference_mjd: float
+    beam_time_reference_utc_mjd: float
     beam_time_reference_ra_deg: float
+    beam_time_reference_dec_deg: float
     beam_state_fingerprint: str
     reference_antenna: AntennaId
     reference_handler_id: str
@@ -712,24 +718,24 @@ class ObservabilityPlan:
             "beam_time_reference_mjd",
         )
         del reference_mjd
+        _ = _exact_finite_float(
+            self.beam_time_reference_utc_mjd,
+            "beam_time_reference_utc_mjd",
+        )
         reference_ra = _exact_finite_float(
             self.beam_time_reference_ra_deg,
             "beam_time_reference_ra_deg",
+        )
+        reference_dec = _exact_finite_float(
+            self.beam_time_reference_dec_deg,
+            "beam_time_reference_dec_deg",
         )
         if not 0.0 <= reference_lst < 24.0:
             raise ValueError("beam_time_reference_lst_hours must be in [0, 24)")
         if not -180.0 <= reference_ra <= 180.0:
             raise ValueError("beam_time_reference_ra_deg must be in [-180, 180]")
-        expected_reference_ra = float(normalize_ra_deg(reference_lst * 15.0))
-        if not math.isclose(
-            reference_ra,
-            expected_reference_ra,
-            rel_tol=0.0,
-            abs_tol=1e-10,
-        ):
-            raise ValueError(
-                "beam_time_reference_ra_deg must match beam_time_reference_lst_hours"
-            )
+        if not -90.0 <= reference_dec <= 90.0:
+            raise ValueError("beam_time_reference_dec_deg must be in [-90, 90]")
         _ = _exact_sha256(self.beam_state_fingerprint, "beam_state_fingerprint")
         _ = _exact_nonblank_string(self.reference_handler_id, "reference_handler_id")
         _ = _exact_sha256(
@@ -748,7 +754,9 @@ class ObservabilityPlan:
 
         array_fields: tuple[tuple[str, np.dtype | type, int], ...] = (
             ("track_lst_hours", np.float64, 1),
+            ("track_utc_mjd", np.float64, 1),
             ("track_ra_deg", np.float64, 1),
+            ("track_dec_deg", np.float64, 1),
             ("ra_grid_deg", np.float64, 1),
             ("dec_grid_deg", np.float64, 1),
             ("footprint_mask", np.bool_, 2),
@@ -766,7 +774,9 @@ class ObservabilityPlan:
             )
         for name in (
             "track_lst_hours",
+            "track_utc_mjd",
             "track_ra_deg",
+            "track_dec_deg",
             "ra_grid_deg",
             "dec_grid_deg",
         ):
@@ -778,17 +788,10 @@ class ObservabilityPlan:
             raise ValueError("track_lst_hours must be in [0, 24)")
         if np.any((self.track_ra_deg < -180.0) | (self.track_ra_deg > 180.0)):
             raise ValueError("track_ra_deg must be in [-180, 180]")
-        expected_track_ra = np.asarray(
-            normalize_ra_deg(self.track_lst_hours * 15.0),
-            dtype=np.float64,
-        )
-        if not np.allclose(
-            self.track_ra_deg,
-            expected_track_ra,
-            rtol=0.0,
-            atol=1e-10,
-        ):
-            raise ValueError("track_ra_deg must match track_lst_hours")
+        if np.any((self.track_dec_deg < -90.0) | (self.track_dec_deg > 90.0)):
+            raise ValueError("track_dec_deg must be in [-90, 90]")
+        if np.any(np.diff(self.track_utc_mjd) <= 0.0):
+            raise ValueError("track_utc_mjd must be strictly increasing")
         if len(self.ra_grid_deg) == 0 or len(self.dec_grid_deg) == 0:
             raise ValueError("grid axes must be nonempty")
         if np.any(np.diff(self.ra_grid_deg) <= 0.0) or np.any(
@@ -888,16 +891,6 @@ class ObservabilityPlan:
                 atol=1e-10,
             ):
                 raise ValueError("source_metrics.x_coord must match plan x_axis")
-            visibility_counts = metrics.visible_fraction * track_count
-            if not np.allclose(
-                visibility_counts,
-                np.rint(visibility_counts),
-                rtol=0.0,
-                atol=1e-10,
-            ):
-                raise ValueError(
-                    "source_metrics.visible_fraction must match the track grid"
-                )
             object.__setattr__(self, "source_metrics", metrics)
         elif any(
             snapshot.visible_source_mask is not None for snapshot in copied_snapshots
@@ -924,7 +917,7 @@ class ObservabilityPlan:
             abs_tol=1e-10,
         ) or not math.isclose(
             projection.zenith_dec_deg,
-            self.latitude_deg,
+            self.beam_time_reference_dec_deg,
             rel_tol=0.0,
             abs_tol=1e-10,
         ):
@@ -966,8 +959,10 @@ class ObservabilityPlan:
             len(self.track_labels) != track_count
             or len(self.track_time_isos) != track_count
             or len(self.track_ra_deg) != track_count
+            or len(self.track_dec_deg) != track_count
+            or len(self.track_utc_mjd) != track_count
         ):
-            raise ValueError("track labels, times, LST, and RA lengths must match")
+            raise ValueError("track labels, times, LST, RA and Dec lengths must match")
         if self.window_source == "resolved_utc":
             for name in ("observation_start_iso", "observation_end_iso"):
                 _ = _exact_utc_iso(getattr(self, name), name)
@@ -998,21 +993,6 @@ class ObservabilityPlan:
             if any(snapshot.utc_iso is not None for snapshot in copied_snapshots):
                 raise ValueError("explicit LST snapshots cannot publish UTC values")
         for index, snapshot in enumerate(copied_snapshots):
-            expected_snapshot_ra = float(normalize_ra_deg(snapshot.lst_hours * 15.0))
-            if not math.isclose(
-                snapshot.zenith_ra_deg,
-                expected_snapshot_ra,
-                rel_tol=0.0,
-                abs_tol=1e-10,
-            ) or not math.isclose(
-                snapshot.zenith_dec_deg,
-                self.latitude_deg,
-                rel_tol=0.0,
-                abs_tol=1e-10,
-            ):
-                raise ValueError(
-                    f"snapshots[{index}] centre must match its LST and plan latitude"
-                )
             expected_snapshot_label = (
                 snapshot.utc_iso
                 if self.window_source == "resolved_utc"
@@ -1057,7 +1037,9 @@ class ObservabilityPlan:
             "beam_time_reference": self.beam_time_reference,
             "beam_time_reference_lst_hours": self.beam_time_reference_lst_hours,
             "beam_time_reference_mjd": self.beam_time_reference_mjd,
+            "beam_time_reference_utc_mjd": self.beam_time_reference_utc_mjd,
             "beam_time_reference_ra_deg": self.beam_time_reference_ra_deg,
+            "beam_time_reference_dec_deg": self.beam_time_reference_dec_deg,
             "beam_state_fingerprint": self.beam_state_fingerprint,
             "reference_antenna": {
                 "number": self.reference_antenna.number,
@@ -1093,8 +1075,10 @@ class _TrackSamples:
     labels: tuple[str, ...]
     time_isos: tuple[str | None, ...]
     lst_hours: np.ndarray
+    offsets_seconds: np.ndarray
+    utc_mjd: np.ndarray
     ra_deg: np.ndarray
-    raw_ra_deg: np.ndarray
+    dec_deg: np.ndarray
     mjd: np.ndarray
 
 
@@ -1127,6 +1111,7 @@ class ObservabilityPlanner:
             sky_model=sky_model,
             options=options,
         )
+        self._peak_power_cache: dict[float, float] = {}
 
     @staticmethod
     def _validate_context(
@@ -1291,7 +1276,9 @@ class ObservabilityPlanner:
         (
             reference_lst_hours,
             reference_mjd,
+            reference_utc_mjd,
             reference_ra_deg,
+            reference_dec_deg,
         ) = self._beam_time_reference()
 
         projected_background = self._project_background(
@@ -1322,7 +1309,7 @@ class ObservabilityPlanner:
         beam_projection, beam_contours = self._build_beam_projection(
             ra_grid_deg,
             dec_grid_deg,
-            reference_ra_deg,
+            reference_utc_mjd,
             reference_mjd,
         )
         handler = {value.handler_id: value for value in context.beam_state.handlers}[
@@ -1359,7 +1346,9 @@ class ObservabilityPlanner:
             track_labels=track.labels,
             track_time_isos=track.time_isos,
             track_lst_hours=np.asarray(track.lst_hours),
+            track_utc_mjd=np.asarray(track.utc_mjd),
             track_ra_deg=np.asarray(track.ra_deg),
+            track_dec_deg=np.asarray(track.dec_deg),
             ra_grid_deg=ra_grid_deg,
             dec_grid_deg=dec_grid_deg,
             background_layer=options.background_layer,
@@ -1379,7 +1368,9 @@ class ObservabilityPlanner:
             beam_time_reference=options.beam_time_reference,
             beam_time_reference_lst_hours=reference_lst_hours,
             beam_time_reference_mjd=reference_mjd,
+            beam_time_reference_utc_mjd=reference_utc_mjd,
             beam_time_reference_ra_deg=reference_ra_deg,
+            beam_time_reference_dec_deg=reference_dec_deg,
             beam_state_fingerprint=context.beam_state.loaded_fingerprint,
             reference_antenna=context.reference_antenna,
             reference_handler_id=context.reference_handler_id,
@@ -1403,124 +1394,128 @@ class ObservabilityPlanner:
             offsets = np.append(offsets, total_seconds)
         return offsets
 
+    def _window_start_utc_mjd(self) -> float:
+        """Return the UTC MJD of the window's first sample.
+
+        A UTC window starts at its resolved start.  An LST window starts at the
+        first UTC instant, at or after its ``beam_evaluation_time_mjd``, whose
+        local apparent sidereal time is ``start_hours``: an LST alone does not
+        fix where the zenith is among the ICRS sources.
+        """
+        context = self._context
+        window = context.window
+        if type(window) is LSTObservabilityWindow:
+            return float(
+                anchor_lst_hours_to_utc_mjd(
+                    np.array([window.start_hours]),
+                    location=context.location,
+                    not_before_utc_mjd=window.beam_evaluation_time_mjd,
+                )[0]
+            )
+        time_module: Any = import_module("astropy.time")
+        utc_window = cast(UTCObservabilityWindow, window)
+        return float(
+            time_module.Time(utc_window.start_time_iso, format="isot", scale="utc").mjd
+        )
+
     def _build_track_samples(self, step_seconds: float) -> _TrackSamples:
         context = self._context
         window = context.window
+        start_utc_mjd = self._window_start_utc_mjd()
         if type(window) is LSTObservabilityWindow:
             width_hours = (window.end_hours - window.start_hours) % 24.0
             total_seconds = width_hours * 15.0 / SIDEREAL_DEG_PER_SECOND
             offsets = self._sample_offsets(total_seconds, step_seconds)
             raw_ra = window.start_hours * 15.0 + (offsets * SIDEREAL_DEG_PER_SECOND)
-            lst_hours = (raw_ra / 15.0) % 24.0
-            ra_deg = np.asarray(normalize_ra_deg(raw_ra), dtype=np.float64)
+            lst_hours = np.asarray((raw_ra / 15.0) % 24.0, dtype=np.float64)
             labels = tuple(f"LST {value:.6f}h" for value in lst_hours)
-            time_isos = tuple(None for _value in lst_hours)
-            mjd = np.full(
+            time_isos: tuple[str | None, ...] = tuple(None for _value in lst_hours)
+            utc_mjd = start_utc_mjd + offsets / 86400.0
+            beam_mjd = np.full(
                 len(lst_hours),
                 window.beam_evaluation_time_mjd,
                 dtype=np.float64,
             )
-            return _TrackSamples(
-                labels=labels,
-                time_isos=time_isos,
-                lst_hours=np.asarray(lst_hours, dtype=np.float64),
-                ra_deg=ra_deg,
-                raw_ra_deg=np.asarray(raw_ra, dtype=np.float64),
-                mjd=mjd,
+        else:
+            utc_window = cast(UTCObservabilityWindow, window)
+            time_module: Any = import_module("astropy.time")
+            offsets = self._sample_offsets(utc_window.duration_seconds, step_seconds)
+            start = time_module.Time(
+                utc_window.start_time_iso,
+                format="isot",
+                scale="utc",
             )
-
-        utc_window = cast(UTCObservabilityWindow, window)
-        u: Any = import_module("astropy.units")
-        coordinates_module: Any = import_module("astropy.coordinates")
-        time_module: Any = import_module("astropy.time")
-
-        earth_location = coordinates_module.EarthLocation.from_geodetic(
-            context.location.longitude_deg * u.deg,
-            context.location.latitude_deg * u.deg,
-            context.location.height_m * u.m,
+            times = start + time_module.TimeDelta(offsets, format="sec")
+            utc_mjd = np.asarray(times.mjd, dtype=np.float64)
+            lst_hours = apparent_lst_hours(location=context.location, utc_mjd=utc_mjd)
+            labels = tuple(str(value) for value in np.atleast_1d(times.isot))
+            time_isos = tuple(labels)
+            beam_mjd = utc_mjd
+        zenith_ra, zenith_dec = zenith_icrs_deg(
+            location=context.location,
+            utc_mjd=utc_mjd,
         )
-        offsets = self._sample_offsets(utc_window.duration_seconds, step_seconds)
-        start = time_module.Time(
-            utc_window.start_time_iso,
-            format="isot",
-            scale="utc",
-            location=earth_location,
-        )
-        times = start + time_module.TimeDelta(offsets, format="sec")
-        lst_hours = np.asarray(
-            times.sidereal_time("apparent").hour,
-            dtype=np.float64,
-        )
-        wrapped_ra = lst_hours * 15.0
-        raw_ra = np.rad2deg(np.unwrap(np.deg2rad(wrapped_ra)))
-        ra_deg = np.asarray(normalize_ra_deg(wrapped_ra), dtype=np.float64)
-        labels = tuple(str(value) for value in np.atleast_1d(times.isot))
-        time_isos = tuple(labels)
         return _TrackSamples(
             labels=labels,
             time_isos=time_isos,
-            lst_hours=lst_hours,
-            ra_deg=ra_deg,
-            raw_ra_deg=np.asarray(raw_ra, dtype=np.float64),
-            mjd=np.asarray(times.mjd, dtype=np.float64),
+            lst_hours=np.asarray(lst_hours, dtype=np.float64),
+            offsets_seconds=np.asarray(offsets, dtype=np.float64),
+            utc_mjd=np.asarray(utc_mjd, dtype=np.float64),
+            ra_deg=np.asarray(zenith_ra, dtype=np.float64),
+            dec_deg=np.asarray(zenith_dec, dtype=np.float64),
+            mjd=np.asarray(beam_mjd, dtype=np.float64),
         )
 
-    def _beam_time_reference(self) -> tuple[float, float, float]:
+    def _beam_time_reference(
+        self,
+    ) -> tuple[float, float, float, float, float]:
+        """Return the reference LST, beam MJD, geometry UTC MJD and zenith RA/Dec."""
         context = self._context
         window = context.window
         choice = context.options.beam_time_reference
+        start_utc_mjd = self._window_start_utc_mjd()
         if type(window) is LSTObservabilityWindow:
             width = (window.end_hours - window.start_hours) % 24.0
-            offset = {
+            offset_hours = {
                 "start": 0.0,
                 "midpoint": width / 2.0,
                 "end": width,
             }[choice]
-            lst_hours = (window.start_hours + offset) % 24.0
-            return (
-                float(lst_hours),
-                window.beam_evaluation_time_mjd,
-                float(normalize_ra_deg(lst_hours * 15.0)),
-            )
-
-        utc_window = cast(UTCObservabilityWindow, window)
-        duration_offset = {
-            "start": 0.0,
-            "midpoint": utc_window.duration_seconds / 2.0,
-            "end": utc_window.duration_seconds,
-        }[choice]
-        samples = self._build_track_samples(max(utc_window.duration_seconds, 1.0))
-        if choice == "start":
-            index = 0
-        elif choice == "end":
-            index = -1
+            lst_hours = float((window.start_hours + offset_hours) % 24.0)
+            offset_seconds = offset_hours * 15.0 / SIDEREAL_DEG_PER_SECOND
+            utc_mjd = start_utc_mjd + offset_seconds / 86400.0
+            beam_mjd = window.beam_evaluation_time_mjd
         else:
-            u: Any = import_module("astropy.units")
-            coordinates_module: Any = import_module("astropy.coordinates")
+            utc_window = cast(UTCObservabilityWindow, window)
+            offset_seconds = {
+                "start": 0.0,
+                "midpoint": utc_window.duration_seconds / 2.0,
+                "end": utc_window.duration_seconds,
+            }[choice]
             time_module: Any = import_module("astropy.time")
-
-            earth_location = coordinates_module.EarthLocation.from_geodetic(
-                context.location.longitude_deg * u.deg,
-                context.location.latitude_deg * u.deg,
-                context.location.height_m * u.m,
-            )
-            obstime = time_module.Time(
+            instant = time_module.Time(
                 utc_window.start_time_iso,
                 format="isot",
                 scale="utc",
-                location=earth_location,
+            ) + time_module.TimeDelta(np.array([offset_seconds]), format="sec")
+            utc_mjd = float(np.asarray(instant.mjd)[0])
+            lst_hours = float(
+                apparent_lst_hours(
+                    location=context.location,
+                    utc_mjd=np.array([utc_mjd]),
+                )[0]
             )
-            obstime += time_module.TimeDelta(duration_offset, format="sec")
-            lst = float(obstime.sidereal_time("apparent").hour)
-            return (
-                lst,
-                float(obstime.mjd),
-                float(normalize_ra_deg(lst * 15.0)),
-            )
+            beam_mjd = utc_mjd
+        zenith_ra, zenith_dec = zenith_icrs_deg(
+            location=context.location,
+            utc_mjd=np.array([utc_mjd]),
+        )
         return (
-            float(samples.lst_hours[index]),
-            float(samples.mjd[index]),
-            float(samples.ra_deg[index]),
+            lst_hours,
+            float(beam_mjd),
+            float(utc_mjd),
+            float(zenith_ra[0]),
+            float(zenith_dec[0]),
         )
 
     def _reference_power(
@@ -1541,36 +1536,47 @@ class ObservabilityPlanner:
         )
         return np.asarray(power, dtype=np.float64)
 
+    def _peak_power(self, time_mjd: float) -> float:
+        """Return the reference beam's true peak power at one beam time."""
+        key = float(time_mjd)
+        cached = self._peak_power_cache.get(key)
+        if cached is None:
+            context = self._context
+            cached = reference_beam_peak_power(
+                beam_system=context.beam_system,
+                reference_antenna=context.reference_antenna,
+                frequency_hz=context.frequency_hz,
+                time_mjd=key,
+            )
+            self._peak_power_cache[key] = cached
+        return cached
+
     def _membership(
         self,
         ra_deg: np.ndarray,
         dec_deg: np.ndarray,
         *,
-        zenith_ra_deg: float,
+        utc_mjd: float,
         time_mjd: float,
-    ) -> np.ndarray:
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return footprint membership and zenith angle (degrees) at one instant.
+
+        ``beam_threshold`` keeps directions whose power is at least half the
+        beam's true peak; ``manual_circular`` keeps directions within
+        ``field_radius_deg`` of the zenith.
+        """
         options = self._context.options
-        if options.footprint_model == "manual_circular":
-            return angular_separation_deg(
-                ra_deg,
-                dec_deg,
-                zenith_ra_deg,
-                self._context.location.latitude_deg,
-            ) <= cast(float, options.field_radius_deg)
-        za_rad, az_rad = radec_to_za_az(
+        za_rad, az_rad = topocentric_za_az(
             ra_deg,
             dec_deg,
-            zenith_ra_deg=zenith_ra_deg,
-            zenith_dec_deg=self._context.location.latitude_deg,
+            location=self._context.location,
+            utc_mjd=float(utc_mjd),
         )
-        return (
-            self._reference_power(
-                za_rad,
-                az_rad,
-                time_mjd=time_mjd,
-            )
-            >= 0.5
-        )
+        za_deg = np.rad2deg(za_rad)
+        if options.footprint_model == "manual_circular":
+            return za_deg <= cast(float, options.field_radius_deg), za_deg
+        power = self._reference_power(za_rad, az_rad, time_mjd=time_mjd)
+        return power >= 0.5 * self._peak_power(time_mjd), za_deg
 
     def _footprint_for_track(
         self,
@@ -1580,13 +1586,14 @@ class ObservabilityPlanner:
     ) -> np.ndarray:
         ra_mesh, dec_mesh = np.meshgrid(ra_grid_deg, dec_grid_deg)
         mask = np.zeros(ra_mesh.shape, dtype=np.bool_)
-        for zenith_ra, time_mjd in zip(track.ra_deg, track.mjd, strict=True):
-            mask |= self._membership(
+        for utc_mjd, time_mjd in zip(track.utc_mjd, track.mjd, strict=True):
+            member, _za = self._membership(
                 ra_mesh,
                 dec_mesh,
-                zenith_ra_deg=float(zenith_ra),
+                utc_mjd=float(utc_mjd),
                 time_mjd=float(time_mjd),
             )
+            mask |= member
         return mask
 
     def _project_background(
@@ -1692,19 +1699,13 @@ class ObservabilityPlanner:
     ) -> tuple[np.ndarray, np.ndarray]:
         visible = np.empty((len(track.ra_deg), len(ra_deg)), dtype=np.bool_)
         separation = np.empty((len(track.ra_deg), len(ra_deg)), dtype=np.float64)
-        for index, (zenith_ra, time_mjd) in enumerate(
-            zip(track.ra_deg, track.mjd, strict=True)
+        for index, (utc_mjd, time_mjd) in enumerate(
+            zip(track.utc_mjd, track.mjd, strict=True)
         ):
-            separation[index] = angular_separation_deg(
+            visible[index], separation[index] = self._membership(
                 ra_deg,
                 dec_deg,
-                float(zenith_ra),
-                self._context.location.latitude_deg,
-            )
-            visible[index] = self._membership(
-                ra_deg,
-                dec_deg,
-                zenith_ra_deg=float(zenith_ra),
+                utc_mjd=float(utc_mjd),
                 time_mjd=float(time_mjd),
             )
         return visible, separation
@@ -1739,10 +1740,8 @@ class ObservabilityPlanner:
             dec_deg,
         )
         visible_any = visible.any(axis=0)
-        visible_fraction = (
-            visible.mean(axis=0)
-            if visible.shape[0] > 0
-            else np.zeros(len(ra_deg), dtype=np.float64)
+        visible_fraction = visible.astype(np.float64).T @ self._time_weights(
+            track.offsets_seconds
         )
         min_separation = (
             separation.min(axis=0)
@@ -1800,6 +1799,24 @@ class ObservabilityPlanner:
             snapshot_visible,
         )
 
+    @staticmethod
+    def _time_weights(offsets_seconds: np.ndarray) -> np.ndarray:
+        """Return each track sample's share of the window duration.
+
+        A sample stands for the time from the midpoint with its previous
+        neighbour to the midpoint with its next one (the trapezoidal rule), so
+        an unevenly spaced last sample counts for its own interval only.  A
+        one-sample window gives that sample the whole weight.
+        """
+        offsets = np.asarray(offsets_seconds, dtype=np.float64)
+        if offsets.size == 1:
+            return np.ones(1, dtype=np.float64)
+        steps = np.diff(offsets)
+        weights = np.zeros(offsets.shape, dtype=np.float64)
+        weights[:-1] += 0.5 * steps
+        weights[1:] += 0.5 * steps
+        return weights / float(offsets[-1] - offsets[0])
+
     def _build_snapshots(
         self,
         track: _TrackSamples,
@@ -1809,29 +1826,40 @@ class ObservabilityPlanner:
     ) -> tuple[ObservabilitySnapshot, ...]:
         ra_mesh, dec_mesh = np.meshgrid(ra_grid_deg, dec_grid_deg)
         snapshots: list[ObservabilitySnapshot] = []
-        for index, (label, utc_iso, lst_hours, zenith_ra, time_mjd) in enumerate(
+        for index, (
+            label,
+            utc_iso,
+            lst_hours,
+            zenith_ra,
+            zenith_dec,
+            utc_mjd,
+            time_mjd,
+        ) in enumerate(
             zip(
                 track.labels,
                 track.time_isos,
                 track.lst_hours,
                 track.ra_deg,
+                track.dec_deg,
+                track.utc_mjd,
                 track.mjd,
                 strict=True,
             )
         ):
+            footprint, _za = self._membership(
+                ra_mesh,
+                dec_mesh,
+                utc_mjd=float(utc_mjd),
+                time_mjd=float(time_mjd),
+            )
             snapshots.append(
                 ObservabilitySnapshot(
                     label=label,
                     utc_iso=utc_iso,
                     lst_hours=float(lst_hours),
                     zenith_ra_deg=float(zenith_ra),
-                    zenith_dec_deg=float(self._context.location.latitude_deg),
-                    footprint_mask=self._membership(
-                        ra_mesh,
-                        dec_mesh,
-                        zenith_ra_deg=float(zenith_ra),
-                        time_mjd=float(time_mjd),
-                    ),
+                    zenith_dec_deg=float(zenith_dec),
+                    footprint_mask=footprint,
                     visible_source_mask=(
                         None
                         if source_visibility is None
@@ -1845,30 +1873,31 @@ class ObservabilityPlanner:
         self,
         ra_grid_deg: np.ndarray,
         dec_grid_deg: np.ndarray,
-        reference_ra_deg: float,
+        reference_utc_mjd: float,
         reference_mjd: float,
     ) -> tuple[BeamSkyProjection, tuple[BeamContour, ...]]:
+        peak = self._peak_power(reference_mjd)
+        if not math.isfinite(peak) or peak <= 0.0:
+            raise BeamDisplayNormalizationError(
+                "Selected observability reference beam has no finite positive "
+                "peak on the visible hemisphere."
+            )
+
         def power_func(za_rad: np.ndarray, az_rad: np.ndarray) -> np.ndarray:
             power = self._reference_power(
                 za_rad,
                 az_rad,
                 time_mjd=reference_mjd,
             )
-            peak = float(np.max(power))
-            if not math.isfinite(peak) or peak <= 0.0:
-                raise BeamDisplayNormalizationError(
-                    "Selected observability reference beam has no finite positive "
-                    "sampled visible-hemisphere normalization."
-                )
             return np.asarray(power / peak, dtype=np.float64)
 
         projection = compute_beam_power_on_full_sky_grid(
             power_func,
-            reference_ra_deg,
-            float(self._context.location.latitude_deg),
-            ra_grid_deg,
-            dec_grid_deg,
-            90.0,
+            location=self._context.location,
+            utc_mjd=reference_utc_mjd,
+            ra_grid_deg=ra_grid_deg,
+            dec_grid_deg=dec_grid_deg,
+            max_za_deg=90.0,
         )
         options = self._context.options
         levels = tuple(

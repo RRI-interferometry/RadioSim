@@ -314,6 +314,28 @@ def plot_visibility(
     return document
 
 
+def _sample_cells(
+    centres: np.ndarray,
+    widths: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Return the lower and upper cell edges and whether they tile uniformly.
+
+    A time sample covers its integration interval and a channel its width,
+    centred on the sample.  The cells tile uniformly when every width is the
+    same and each cell starts where the previous one ends (within 1e-6 of a
+    width), which is when one Bokeh ``image`` can draw them.
+    """
+    lower = np.asarray(centres, dtype=np.float64) - 0.5 * np.asarray(widths)
+    upper = np.asarray(centres, dtype=np.float64) + 0.5 * np.asarray(widths)
+    width = float(upper[0] - lower[0])
+    tolerance = 1e-6 * width
+    uniform = bool(
+        np.all(np.abs((upper - lower) - width) <= tolerance)
+        and np.all(np.abs(lower[1:] - upper[:-1]) <= tolerance)
+    )
+    return lower, upper, uniform
+
+
 def plot_heatmaps(
     result: SimulationResult,
     *,
@@ -332,12 +354,22 @@ def plot_heatmaps(
     phase_label = _phase_axis_label(unit)
     modulus_label = _modulus_axis_label(canonical)
 
+    time_lower, time_upper, time_uniform = _sample_cells(
+        times,
+        np.asarray(canonical.time_grid.integration_time_seconds) / 86400.0,
+    )
+    channel_lower, channel_upper, channel_uniform = _sample_cells(
+        frequencies,
+        canonical.channel_widths_hz,
+    )
     extent = {
-        "x": [float(times[0])],
-        "y": [float(frequencies[0])],
-        "dw": [float(times[-1] - times[0])],
-        "dh": [float(frequencies[-1] - frequencies[0])],
+        "x": [float(time_lower[0])],
+        "y": [float(channel_lower[0])],
+        "dw": [float(time_upper[-1] - time_lower[0])],
+        "dh": [float(channel_upper[-1] - channel_lower[0])],
     }
+    cell_left, cell_bottom = np.meshgrid(time_lower, channel_lower)
+    cell_right, cell_top = np.meshgrid(time_upper, channel_upper)
 
     plots: list[Any] = []
     for index, label in enumerate(labels):
@@ -361,17 +393,39 @@ def plot_heatmaps(
                 low=float(values.min()),
                 high=float(values.max()),
             )
-            source = ColumnDataSource({"image": [values.T], **extent})
             panel = figure(width=800, height=300, title=title)
-            panel.image(
-                image="image",
-                x="x",
-                y="y",
-                dw="dw",
-                dh="dh",
-                color_mapper=mapper,
-                source=source,
-            )
+            if time_uniform and channel_uniform:
+                source = ColumnDataSource({"image": [values.T], **extent})
+                panel.image(
+                    image="image",
+                    x="x",
+                    y="y",
+                    dw="dw",
+                    dh="dh",
+                    color_mapper=mapper,
+                    source=source,
+                )
+            else:
+                # Cells of unequal width or with gaps: one quad per cell, at
+                # its own interval, instead of an image stretched over them.
+                source = ColumnDataSource(
+                    {
+                        "left": cell_left.ravel(),
+                        "right": cell_right.ravel(),
+                        "bottom": cell_bottom.ravel(),
+                        "top": cell_top.ravel(),
+                        "value": values.T.ravel(),
+                    }
+                )
+                _ = panel.quad(
+                    left="left",
+                    right="right",
+                    bottom="bottom",
+                    top="top",
+                    fill_color={"field": "value", "transform": mapper},
+                    line_color=None,
+                    source=source,
+                )
             panel.xaxis.axis_label = TIME_AXIS_LABEL
             panel.yaxis.axis_label = FREQUENCY_AXIS_LABEL
             color_bar = ColorBar(

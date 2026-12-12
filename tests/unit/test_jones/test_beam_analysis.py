@@ -154,10 +154,13 @@ class TestTier3GCanonicalBeamMap:
             "beam_system",
             "reference_antenna",
             "nside",
-            "zenith_ra_deg",
-            "zenith_dec_deg",
+            "nest",
+            "coordinate_frame",
+            "location",
+            "utc_mjd",
             "frequency_hz",
             "time_mjd",
+            "peak_power",
         )
         assert "beam_power_func" not in parameters
         assert "max_za_deg" not in parameters
@@ -193,8 +196,10 @@ class TestTier3GCanonicalBeamMap:
             beam_system=simulator.beam_system,
             reference_antenna=simulator.instrument.antennas[0].id,
             nside=8,
-            zenith_ra_deg=0.0,
-            zenith_dec_deg=-30.0,
+            nest=False,
+            coordinate_frame="icrs",
+            location=simulator.instrument.location,
+            utc_mjd=60_676.0,
             frequency_hz=150_000_000.0,
             time_mjd=60_676.0,
         )
@@ -248,8 +253,10 @@ class TestTier3GCanonicalBeamMap:
                 beam_system=simulator.beam_system,
                 reference_antenna=simulator.instrument.antennas[0].id,
                 nside=4,
-                zenith_ra_deg=0.0,
-                zenith_dec_deg=-30.0,
+                nest=False,
+                coordinate_frame="icrs",
+                location=simulator.instrument.location,
+                utc_mjd=60_676.0,
                 frequency_hz=150_000_000.0,
                 time_mjd=60_676.0,
             )
@@ -271,6 +278,7 @@ class TestRadialProfile:
         profile = azimuthal_radial_profile(
             beam_map,
             nside=nside,
+            nest=False,
             zenith_ra_deg=0.0,
             zenith_dec_deg=0.0,
             bin_step_deg=0.25,
@@ -289,6 +297,7 @@ class TestRadialProfile:
         profile = azimuthal_radial_profile(
             beam_map,
             nside=nside,
+            nest=False,
             zenith_ra_deg=0.0,
             zenith_dec_deg=0.0,
             bin_step_deg=1.0,
@@ -303,6 +312,7 @@ class TestRadialProfile:
             azimuthal_radial_profile(
                 np.zeros(10),
                 nside=nside,
+                nest=False,
                 zenith_ra_deg=0.0,
                 zenith_dec_deg=0.0,
             )
@@ -328,6 +338,7 @@ class TestDetectFeatures:
         profile = azimuthal_radial_profile(
             beam_map,
             nside=nside,
+            nest=False,
             zenith_ra_deg=0.0,
             zenith_dec_deg=0.0,
             bin_step_deg=0.1,
@@ -351,6 +362,51 @@ class TestDetectFeatures:
         # Sidelobe peak level should be near the analytic ~-17.6 dB.
         assert features.sidelobes_power_db[0] == pytest.approx(-17.6, abs=2.0)
 
+    @pytest.mark.parametrize("peak", [1.0, 0.5])
+    def test_hpbw_is_the_full_width_at_half_the_peak(self, peak):
+        nside = 64
+        hpbw_in = 10.0
+        theta, phi = hp.pix2ang(nside, np.arange(hp.nside2npix(nside)))
+        za_rad, az_rad = radec_to_za_az(
+            np.degrees(phi), 90.0 - np.degrees(theta), 0.0, 0.0
+        )
+        beam_map = peak * _gaussian_power(za_rad, az_rad, hpbw_deg=hpbw_in)
+        beam_map[za_rad > np.pi / 2] = 0.0
+        profile = azimuthal_radial_profile(
+            beam_map,
+            nside=nside,
+            nest=False,
+            zenith_ra_deg=0.0,
+            zenith_dec_deg=0.0,
+            bin_step_deg=0.25,
+        )
+        features = detect_beam_features(profile, prominence_db=3.0)
+        # Closed form: a Gaussian's power falls to half its peak at FWHM / 2,
+        # and to a tenth at FWHM * sqrt(ln 10 / ln 2) / 2.  The parent gave
+        # 5.0 (peak 1) and 0.625 (peak 0.5) for this 10-degree beam.
+        assert features.hpbw_deg == pytest.approx(hpbw_in, abs=0.25)
+        assert features.radius_minus10_deg == pytest.approx(
+            hpbw_in * np.sqrt(np.log(10.0) / np.log(2.0)) / 2.0, abs=0.25
+        )
+
+    def test_profile_reads_a_nest_map_in_its_own_order(self):
+        nside = 32
+        beam_map = _synthetic_beam_map(
+            lambda za, az: _gaussian_power(za, az, hpbw_deg=10.0),
+            nside=nside,
+        )
+        ring = azimuthal_radial_profile(
+            beam_map, nside=nside, nest=False, zenith_ra_deg=0.0, zenith_dec_deg=0.0
+        )
+        nest = azimuthal_radial_profile(
+            hp.reorder(beam_map, r2n=True),
+            nside=nside,
+            nest=True,
+            zenith_ra_deg=0.0,
+            zenith_dec_deg=0.0,
+        )
+        np.testing.assert_allclose(nest.power_db, ring.power_db, rtol=1e-12)
+
     def test_hpbw_field_finite_for_gaussian(self):
         nside = 64
         beam_map = _synthetic_beam_map(
@@ -360,10 +416,14 @@ class TestDetectFeatures:
         profile = azimuthal_radial_profile(
             beam_map,
             nside=nside,
+            nest=False,
             zenith_ra_deg=0.0,
             zenith_dec_deg=0.0,
             bin_step_deg=0.25,
         )
         features = detect_beam_features(profile, prominence_db=3.0)
         assert np.isfinite(features.hpbw_deg)
-        assert features.hpbw_deg == pytest.approx(5.0, abs=0.5)
+        # Pin P17 rewritten: this pinned 5.0, the half width at half maximum,
+        # for a beam whose half-power beam width is 10 degrees.  ``hpbw_deg``
+        # is now the full width, so the pin is the input FWHM.
+        assert features.hpbw_deg == pytest.approx(10.0, abs=0.5)

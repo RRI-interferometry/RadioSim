@@ -15,6 +15,7 @@ loader, or any visualisation code.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 
@@ -47,16 +48,19 @@ class BeamFeatures:
     """Peak beam power (dB) at each sidelobe."""
 
     hpbw_deg: float
-    """Empirical HPBW: zenith angle where the profile crosses ``-3 dB``."""
+    """Empirical half-power beam width: the full width, twice the zenith angle
+    where the profile first falls to half its peak (``-10 log10(2)`` dB, about
+    ``-3.0103`` dB, below the profile maximum) outward of that maximum."""
 
     radius_minus10_deg: float
-    """Zenith angle where the profile crosses ``-10 dB``."""
+    """Zenith angle where the profile first falls ``10`` dB below its peak."""
 
 
 def azimuthal_radial_profile(
     beam_map: np.ndarray,
     *,
     nside: int,
+    nest: bool,
     zenith_ra_deg: float,
     zenith_dec_deg: float,
     bin_step_deg: float = 0.25,
@@ -72,6 +76,8 @@ def azimuthal_radial_profile(
         they are not, but the dB result is dominated by the floor).
     nside
         HEALPix nside of ``beam_map``.
+    nest
+        ``True`` when ``beam_map`` is in NEST order, ``False`` for RING.
     zenith_ra_deg, zenith_dec_deg
         Pointing centre used to define zenith angle.
     bin_step_deg
@@ -96,7 +102,9 @@ def azimuthal_radial_profile(
             f"beam_map has shape {beam_map.shape}; expected ({npix},) for nside={nside}."
         )
 
-    theta, phi = hp.pix2ang(nside, np.arange(npix))
+    if type(cast(object, nest)) is not bool:
+        raise TypeError("nest must be an exact bool")
+    theta, phi = hp.pix2ang(nside, np.arange(npix), nest=nest)
     pix_ra_deg = np.degrees(phi)
     pix_dec_deg = 90.0 - np.degrees(theta)
     za_rad, _ = radec_to_za_az(
@@ -141,6 +149,11 @@ def detect_beam_features(
     pointing centre are dropped — they would otherwise pick up the main
     lobe's plateau if the bin step is small.
 
+    Both levels are relative to the profile's maximum, so a beam whose peak
+    power is not 1 is measured at its own half power.  ``hpbw_deg`` is twice
+    the outward half-power radius, the full width of a main lobe centred on
+    the profile's pointing centre.
+
     Parameters
     ----------
     profile
@@ -178,8 +191,20 @@ def detect_beam_features(
     null_za = za_finite[null_idx]
     null_db = db_finite[null_idx]
 
-    hpbw = _crossing_za(za_finite, db_finite, level_db=-3.0)
-    radius_m10 = _crossing_za(za_finite, db_finite, level_db=-10.0)
+    if db_finite.size:
+        peak_index = int(np.argmax(db_finite))
+        peak_db = float(db_finite[peak_index])
+        outward_za = za_finite[peak_index:]
+        outward_db = db_finite[peak_index:]
+        hpbw = 2.0 * _crossing_za(
+            outward_za,
+            outward_db,
+            level_db=peak_db - 10.0 * float(np.log10(2.0)),
+        )
+        radius_m10 = _crossing_za(outward_za, outward_db, level_db=peak_db - 10.0)
+    else:
+        hpbw = float("nan")
+        radius_m10 = float("nan")
 
     return BeamFeatures(
         nulls_za_deg=null_za,

@@ -8,7 +8,7 @@ construction-time ``self._sky`` binding have been removed.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -156,15 +156,57 @@ def _rotate_coords(
     return lon, lat
 
 
+_HEALPY_FRAME_LETTERS = {"icrs": "C", "galactic": "G"}
+
+
+def _healpy_coord(map_frame: str, coord: str | list[str] | None) -> str | list[str]:
+    """Return healpy's ``coord`` for a map stored in ``map_frame``.
+
+    healpy reads a single letter as "the map is in this frame and is shown in
+    it" and ``[map, display]`` as a rotation.  The map's own frame is always
+    the first letter, so a requested display frame is a rotation, never a
+    relabelling, and the axes declare their frame (which
+    :func:`radiosim.core.observability.draw_observability_overlay` needs).
+    """
+    native = _HEALPY_FRAME_LETTERS.get(map_frame)
+    if native is None:
+        raise ValueError(
+            f"HEALPix maps in frame {map_frame!r} cannot be plotted; "
+            "the plotters read 'icrs' and 'galactic'."
+        )
+    if coord is None:
+        return native
+    if isinstance(coord, str):
+        return native if coord == native else [native, coord]
+    letters = list(coord)
+    if len(letters) != 2 or letters[0] != native:
+        raise ValueError(
+            f"coord={coord!r} must be one display frame letter or "
+            f"[{native!r}, display frame]: this map is stored in {map_frame}."
+        )
+    return letters
+
+
 def _healpy_view(
     map_data: np.ndarray,
+    *,
+    sky: SkyModel,
     projection: str = "mollweide",
     coord: str | list[str] | None = None,
     rot: tuple[float, ...] | None = None,
     **kwargs,
 ) -> None:
-    """Dispatch to the appropriate healpy view function."""
+    """Dispatch to the appropriate healpy view function.
+
+    ``sky`` is the model the map comes from; its HEALPix ``coordinate_frame``
+    is the frame the map is stored in, and ``coord`` is the display frame
+    (see :func:`_healpy_coord`).
+    """
     import healpy as hp
+
+    if sky.healpix is None:
+        raise ValueError("A HEALPix view needs a SkyModel with a HEALPix payload.")
+    map_frame = sky.healpix.coordinate_frame
 
     func_name = _HEALPY_PROJECTIONS.get(projection)
     if func_name is None:
@@ -173,7 +215,23 @@ def _healpy_view(
             f"Choose from: {list(_HEALPY_PROJECTIONS.keys())}"
         )
     view_func = getattr(hp, func_name)
-    view_func(map_data, coord=coord, rot=rot, **kwargs)
+    view_func(map_data, coord=_healpy_coord(map_frame, coord), rot=rot, **kwargs)
+
+
+def ring_ordered(healpix: object, values: np.ndarray) -> np.ndarray:
+    """Return ``values`` (last axis = pixels) in RING order.
+
+    healpy's views and ``anafast``/``map2alm`` read a map as RING unless told
+    otherwise, so every map the plotters hand on is RING whatever the
+    payload's own ``ordering``.
+    """
+    from importlib import import_module
+
+    data = np.asarray(values)
+    if not getattr(healpix, "is_nested", False):
+        return data
+    hp: Any = import_module("healpy")
+    return np.asarray(hp.reorder(data, n2r=True), dtype=data.dtype)
 
 
 def _get_stokes_map(
@@ -181,7 +239,7 @@ def _get_stokes_map(
     stokes: str,
     frequency: float,
 ) -> tuple[np.ndarray | None, str]:
-    """Retrieve a single Stokes map and its label."""
+    """Retrieve a single Stokes map, in RING order, and its label."""
     healpix = sky.healpix
     if healpix is not None:
         healpix = healpix.require_dense("plotter")
@@ -190,7 +248,7 @@ def _get_stokes_map(
         if healpix is None:
             return None, "Stokes I"
         idx = sky.healpix.resolve_frequency_index(frequency)
-        return healpix.maps[idx], "Stokes I"
+        return ring_ordered(healpix, healpix.maps[idx]), "Stokes I"
     if healpix is None:
         return None, f"Stokes {stokes}"
 
@@ -207,12 +265,12 @@ def _get_stokes_map(
 
     idx = sky.healpix.resolve_frequency_index(frequency)
     if idx < len(stokes_maps):
-        return stokes_maps[idx], f"Stokes {stokes}"
+        return ring_ordered(healpix, stokes_maps[idx]), f"Stokes {stokes}"
     return None, f"Stokes {stokes}"
 
 
 def _get_stokes_cube(sky: SkyModel, stokes: str) -> np.ndarray:
-    """Return the full ``(n_freq, npix)`` cube for a Stokes parameter."""
+    """Return the full ``(n_freq, npix)`` cube for a Stokes parameter, RING order."""
     if sky.healpix is None:
         cube = None
     elif stokes == "I":
@@ -230,7 +288,7 @@ def _get_stokes_cube(sky: SkyModel, stokes: str) -> np.ndarray:
         cube = maps_attr[stokes]
     if cube is None:
         raise ValueError(f"Stokes {stokes} cube is not available for this SkyModel.")
-    return np.asarray(cube)
+    return ring_ordered(sky.healpix, np.asarray(cube))
 
 
 def _scatter_sky(
