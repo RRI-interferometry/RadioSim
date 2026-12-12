@@ -2096,6 +2096,59 @@ Changed
 Fixed
 ^^^^^
 
+- **Point and HEALPix conversion** (``materialize_healpix_model``,
+  ``materialize_point_sources_model``, the functions beneath them, and the
+  point contributions of a ``healpix_map`` combination). Old values below were
+  measured on ``730a354``.
+
+  - Point-source Q/U are parallel-transported to the pixel centre when they are
+    binned, in ICRS and Galactic maps. A map's Q/U are written, and read by the
+    HEALPix solver, in the North/East basis of the pixel centre, but each
+    source's values were binned as they stood at its own position. Sample:
+    20,000 directions uniform on the sphere (NumPy ``default_rng(50)``) and
+    four near the poles and the RA wrap, one source kept per pixel. Metric: the
+    largest error of the pixel's polarization angle against a Rodrigues
+    rotation of the polarization direction. It was 0.43 degrees at 20 to 40
+    degrees of declination and 2.9 at 60 to 80 (NSIDE 64), and 45 and 28 at 85
+    to 90 (NSIDE 16 and 64); it is now at most 2e-14 degrees at NSIDE 16, 64
+    and 256 over the same declination bands. Polarized maps made from sources
+    away from pixel centres change; I and V do not. The transport is the one
+    ``regrid_healpix_model`` already used, now shared
+    (``polarization_transport.great_circle_transport_angle``).
+  - **Breaking:** HEALPix-to-point conversion keeps zero and negative Stokes-I
+    pixels with their Q/U/V. It kept positive pixels alone, so a zero-mean
+    Rayleigh-Jeans map became a positive sky and lost the polarization of the
+    rest. Sample: NSIDE 8, 100 MHz, I drawn with a 100 K standard deviation and
+    its mean removed, Q and U with 30 K. 383 of 768 pixels were kept, the total
+    I went from 0 (8.6e-12 Jy of rounding) to 156,279 Jy and the sum of ``|Q|``
+    from 94,517 to 45,828 Jy; all 768 pixels and both sums are now kept. Only a
+    pixel that is exactly zero in every map and channel is left out. A
+    non-finite or ``healpy.UNSEEN`` pixel raises ``ValueError``; NaN and
+    ``UNSEEN`` pixels were skipped silently. The test
+    ``test_negative_temperatures_ignored`` had fixed the old count and is
+    replaced.
+  - **Breaking:** the converted sources carry the map's values at every channel
+    in a ``PointSpectrum`` instead of a least-squares power law per pixel, and
+    their ``spectral_index`` is 0 and unused. Q, U and V also keep each
+    channel's own value instead of following Stokes I. Sample: 768 pixels at
+    100, 150 and 200 MHz with log-slopes from -3 to -2 and log-curvatures
+    within 0.5. The largest relative Stokes-I error was 5.6e-2 at 150 MHz and
+    6.5e-3 at 200 MHz and is now 0. Such sources have no value between or
+    outside the map's channels: a request there raises, where the fit
+    answered. A closed-form catalogue combined with a converted map is
+    evaluated at the map's channels. The ``mmode`` solver refuses a converted
+    map with ``mmode_public_spectrum``; it took the fitted one.
+  - For a zero-mean, fully polarized NSIDE 4 sky with two independent channels,
+    the HEALPix solver on the map and the point solver on the converted sources
+    now agree to 3.1e-16 of the largest visibility (ICRS and Galactic maps, two
+    antennas, ``celestial`` receptors).
+  - **Breaking:** ``clear_other`` is removed from ``materialize_healpix_model``
+    and ``materialize_point_sources_model``. ``clear_other=False`` returned a
+    model holding the same emission as points and as a map, and a hybrid sky is
+    the sum of the two, so it was simulated twice. The input model is never
+    changed, so it still holds the original payload.
+  - ``SkyModel.check()`` accepts a negative flux on a sampled spectrum.
+
 - **The sky-combination disjointness check.** Reproduced on ``8670780``
   with a script of two-input checks (``check_physical_disjointness``, policy
   ``error``) on NSIDE 8 maps and four-source catalogues:

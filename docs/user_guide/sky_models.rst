@@ -31,7 +31,7 @@ shape that is neither a point nor a Gaussian
 Point-to-HEALPix materialization and HEALPix-targeted combination reject
 components with either Gaussian width nonzero. They currently bin delta
 sources and cannot render an extended brightness distribution. This rejection
-also applies below the pixel scale, with ``clear_other=False``, and with
+also applies below the pixel scale and with
 ``visibility.allow_lossy_point_rasterization=true``: that opt-in permits
 point-position quantization, not loss of Gaussian morphology. Exactly
 zero-width components may still be binned as delta sources.
@@ -52,9 +52,10 @@ With ``p`` the ICRS position angle of Galactic North, the convention is
 of linear polarization are invariant. An omitted Q or U map supplies zero
 before rotation; the other component can generate both ICRS outputs.
 
-This is a tangent-basis change at retained pixel centres, without map
-interpolation. The conversion still requires ``lossy=True`` for position
-quantization and spectral fitting, and keeps the existing restrictions on
+This is a tangent-basis change at the pixel centres, without map
+interpolation. The conversion still requires ``lossy=True``, because the
+sources sit at pixel centres and have values only at the map's channels, and
+keeps the existing restrictions on
 dropping attached native materialization evidence. HEALPix/COSMO input must
 already have been normalized to RadioSim's IAU convention; this frame rotation
 does not apply an additional U-sign flip.
@@ -71,10 +72,18 @@ sampled-channel selection or spectral scaling and Faraday rotation, and
 precedes brightness conversion and storage casts. Reference Q/U can be zero
 while sampled channels carry the polarization to rotate.
 
+A map's Q/U are written in the North/East basis of each pixel's *centre*, and
+the HEALPix solver reads them there. In ICRS and Galactic maps alike, every
+source's Q/U is therefore also parallel-transported along the great circle
+from the source to the centre of its pixel: ``(Q + i U)`` gains
+``exp(2 i a)``, with ``a`` the position angle, in the centre's basis, of the
+source's own North carried there. The angle is zero for a source at a pixel
+centre, small near the equator, and large near a pole, where North turns
+quickly with right ascension.
+
 I and V are unchanged by this basis change. Linear-polarization amplitude is
 preserved per source; sources sharing a pixel may cancel after their rotated
-components are summed. The change adds no HEALPix/COSMO U-sign flip and does
-not transport polarization from the source position to the pixel centre.
+components are summed. The change adds no HEALPix/COSMO U-sign flip.
 Position quantization remains lossy; use pixel-centred sources when checking
 an exact frame-conversion round-trip.
 
@@ -3021,7 +3030,29 @@ Convert a HEALPix-only model back to a point-source view explicitly:
        lossy=True,
    )
 
-``frequency`` is the channel whose map becomes the point fluxes and their
+Every pixel with emission becomes one source at the pixel centre, whatever
+the sign of its Stokes I, and keeps its Q/U/V: a mean-subtracted or
+interferometric map stays zero-mean. Only a pixel that is exactly zero in
+every map and channel is left out. A non-finite or ``healpy.UNSEEN`` pixel
+raises ``ValueError``; leave unobserved pixels out of the map with
+``hpx_inds``. A positive ``flux_limit`` keeps only the sources at or above it
+in Stokes I at the reference channel, so it also removes zero and negative
+ones.
+
+The sources carry the map's own Stokes values at every channel, as sampled
+tables; no spectral law is fitted. They have no value between or outside the
+map's channels, and asking for one raises. When the conversion is part of a
+combination (``prepare_sky_model`` with ``allow_lossy=True``), a catalogue with
+a power-law or other closed-form spectrum is evaluated at the map's channels
+and joins them there. The ``mmode`` solver refuses sampled spectra
+(``mmode_public_spectrum``), so it refuses a converted map; use ``rime``.
+
+Both conversions return a model with the new payload alone. A model holding a
+sky and its own conversion would count the emission twice, because a hybrid sky
+is the sum of its payloads; the input model is not changed and still holds the
+original.
+
+``frequency`` is the channel whose map becomes the reference fluxes and their
 reference frequency. Without it the model's ``reference_frequency`` is used,
 and without that the map's only channel; a map of several channels with
 neither is refused, so no channel is chosen for you. Under
