@@ -941,6 +941,29 @@ def test_loaded_result_rejects_nonboolean_flags_instead_of_coercing(tmp_path):
         )
 
 
+@pytest.mark.parametrize("value", [complex(np.nan, np.nan), complex(0.0, np.inf)])
+def test_a_nonfinite_value_is_refused_in_an_unflagged_sample_only(tmp_path, value):
+    """A flag is what says a product was not formed; a bare NaN says nothing.
+
+    The flagged half of the test stops at the fingerprint check, which runs
+    after the value check, so it shows that the flag alone lifts the refusal.
+    """
+    result, _ = _build(tmp_path)
+    arguments = _loaded_result_arguments(result)
+    visibilities = np.array(result.visibilities)
+    visibilities[0, 0, 0, 1] = value
+    arguments["visibilities"] = visibilities
+
+    with pytest.raises(InvalidResultError, match="contain only finite values"):
+        build_loaded_simulation_result(**arguments)
+
+    flags = np.array(result.flags)
+    flags[0, 0, 0, 1] = True
+    arguments["flags"] = flags
+    with pytest.raises(InvalidResultError, match="fingerprint"):
+        build_loaded_simulation_result(**arguments)
+
+
 def test_loaded_result_rejects_self_consistent_invalid_identity_snapshots(tmp_path):
     result, _ = _build(tmp_path)
 
