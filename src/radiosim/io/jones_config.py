@@ -1574,14 +1574,21 @@ def _omit_absent_fields(
     return cast(object, data)
 
 
-def _require_choice(data: object, name: str, choices: str) -> object:
+def _require_choice(
+    model: type[StrictFrozenModel], data: object, name: str, choices: str
+) -> object:
     """Refuse a mapping without ``name``, naming the values it accepts.
 
     Pydantic's own message for a missing field is "Field required"; a required
-    choice has no default on purpose, so the message must list the choices.
+    choice has no default on purpose, so the message must list the choices.  A
+    mapping that also holds an unknown key is left to Pydantic, which reports
+    the missing field and the unknown key together: raising here would hide the
+    key, often the misspelt choice itself.
     """
-    if isinstance(data, dict) and name not in cast(dict[str, object], data):
-        raise ValueError(f"{name} is required; set it to {choices}")
+    if isinstance(data, dict):
+        keys = set(cast(dict[str, object], data))
+        if name not in keys and keys <= set(model.model_fields):
+            raise ValueError(f"{name} is required; set it to {choices}")
     return cast(object, data)
 
 
@@ -1657,6 +1664,7 @@ class GradientTecModel(StrictFrozenModel):
     @classmethod
     def name_the_evaluation_points(cls, data: object) -> object:
         return _require_choice(
+            cls,
             data,
             "evaluated_at",
             "'antenna', 'pierce_point_ground_projected' or 'pierce_point_shell'",
@@ -1851,6 +1859,7 @@ class IonexTecModel(StrictFrozenModel):
     @classmethod
     def name_the_slant_mappings(cls, data: object) -> object:
         return _require_choice(
+            cls,
             data,
             "slant_mapping",
             "{kind: thin_shell} or {kind: modified_single_layer, height_km: ..., "
@@ -2002,7 +2011,7 @@ class FaradayFromTecConfig(StrictFrozenModel):
                 "{kind: screen_height} or {kind: explicit, height_km: ...}",
             ),
         ):
-            data = _require_choice(data, name, choices)
+            data = _require_choice(cls, data, name, choices)
         return data
 
     @model_serializer(mode="wrap")
