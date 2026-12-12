@@ -53,6 +53,8 @@ __all__ = [
     "MMODE_GAUSSIAN_EXTENT_MESSAGE",
     "MMODE_M1_SCALAR_ONLY_CODE",
     "MMODE_M1_SCALAR_ONLY_MESSAGE",
+    "MMODE_OFFSET_REFLECTOR_CODE",
+    "MMODE_OFFSET_REFLECTOR_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_MALFORMED_CODE",
     "MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE",
     "MModeSimulator",
@@ -83,6 +85,16 @@ MMODE_GAUSSIAN_EXTENT_MESSAGE: Final = (
     "quadrature reaches beyond the plane's hemisphere or needs more nodes than "
     "the solver allows; use rime or a smaller source."
 )
+
+#: The exact ``mmode_offset_reflector`` code and message (D18 L3).
+MMODE_OFFSET_REFLECTOR_CODE: Final = "mmode_offset_reflector"
+MMODE_OFFSET_REFLECTOR_MESSAGE: Final = (
+    "execution.simulator='mmode' does not support beams.model.offset_reflector: "
+    "its two circular hands sample the scalar pattern at displaced directions, "
+    "the same structure as beams.squint, which the m-mode solver refuses; use "
+    "rime or remove the block."
+)
+
 
 #: How many offending rows a morphology hint names before it only counts.
 _NAMED_ROWS: Final = 5
@@ -352,6 +364,10 @@ class MModeSimulator(VisibilitySimulator):
         shapes = _request_morphology_issues(request)
         if not shapes:
             shapes = _request_gaussian_extent_issues(request)
+        shapes = (
+            *shapes,
+            *_offset_reflector_issues(request.beam_system.state.resolved),
+        )
         if shapes:
             public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
                 request
@@ -673,4 +689,30 @@ def static_public_capability_issues(
     issues = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
         cast("SkySolveRequest", view)
     )
-    return tuple(cast("list[ConfigIssue]", issues))
+    return (
+        *cast("list[ConfigIssue]", issues),
+        *_offset_reflector_issues(resolved_beams),
+    )
+
+
+def _offset_reflector_issues(resolved_beams: object) -> tuple[ConfigIssue, ...]:
+    """Return the ``mmode_offset_reflector`` issue when any antenna carries one.
+
+    The refusal lives in this strategy because the governed solver's public
+    rule set cannot change here; it joins that rule set's issues in both the
+    ``run()`` check and the document-level check.
+    """
+    from radiosim.io.config import ConfigIssue
+
+    for assignment in getattr(resolved_beams, "assignments", ()):
+        model = getattr(getattr(assignment, "definition", None), "model", None)
+        if getattr(model, "offset_reflector", None) is not None:
+            return (
+                ConfigIssue(
+                    "beams",
+                    MMODE_OFFSET_REFLECTOR_CODE,
+                    MMODE_OFFSET_REFLECTOR_MESSAGE,
+                    stage="unsupported",
+                ),
+            )
+    return ()

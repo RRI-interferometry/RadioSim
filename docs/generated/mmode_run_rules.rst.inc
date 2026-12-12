@@ -29,3 +29,6 @@
    * - ``mmode_single_feed``
      - ``receptors``
      - execution.simulator 'mmode' cannot carry a single-feed antenna (receptors.\*.single_feed): its receptor cells build a two-feed C and publish all four products. Use execution.simulator 'rime'.
+   * - ``mmode_offset_reflector``
+     - ``beams``
+     - execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.

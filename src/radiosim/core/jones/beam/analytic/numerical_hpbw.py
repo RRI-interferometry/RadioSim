@@ -14,9 +14,13 @@ The algorithm works by:
 
 1. Sampling the voltage pattern E(theta) over a fine grid.
 2. Taking |E(theta)| to handle patterns with negative sidelobes.
-3. Finding the first angle where |E| drops to 1/sqrt(2) of the peak
-   (the voltage half-power point).
-4. Returning HPBW = 2 * theta_half_power.
+3. Finding the first angle where |E| drops to 1/sqrt(2) of its peak, the
+   voltage half-power point; the peak must be on boresight.
+4. Returning the full width HPBW = 2 * theta_half_power.
+
+A pattern whose largest sample is off boresight, or which never falls to half
+power inside ``search_range_rad``, raises ``ValueError`` instead of returning
+a width (before row 62 it silently returned ``2 * search_range_rad``).
 
 Examples
 --------
@@ -71,53 +75,58 @@ def compute_hpbw_numerical(
     Returns
     -------
     ndarray
-        HPBW in radians, one per frequency.
+        HPBW in radians (full width), one per frequency.
+
+    Raises
+    ------
+    ValueError
+        If a frequency's pattern peaks off boresight or never falls to half
+        power within ``search_range_rad``.
 
     Algorithm
     ---------
     1. Create theta grid from 0 to search_range_rad
     2. For each frequency, compute u_beam = D * sin(theta) * nu / c
     3. Evaluate beam_func(u_beam, **beam_kwargs) to get voltage pattern
-    4. Find theta where |E(theta)| = 1/sqrt(2) (voltage half-power) via np.interp
+    4. Find theta where |E(theta)| = |E|_max/sqrt(2) by linear interpolation on
+       the bracketing segment, or raise if there is none
     5. HPBW = 2 * that theta
     """
     freqs = np.atleast_1d(np.asarray(freq_hz, dtype=np.float64))
     theta = np.linspace(0.0, search_range_rad, n_samples)
     sin_theta = np.sin(theta)
 
-    half_power_level = 1.0 / np.sqrt(2.0)
     hpbw_values = np.empty(freqs.shape[0], dtype=np.float64)
 
     for i, nu in enumerate(freqs):
         u_beam = diameter * sin_theta * nu / _C
-        voltage = beam_func(u_beam, **beam_kwargs)
-        voltage_abs = np.abs(voltage)
-
-        # Interpolate to find the first crossing of the half-power level.
-        # np.interp expects xp to be increasing, so we use the decreasing
-        # |E(theta)| from peak (1.0) down, mapping voltage -> theta.
-        # We need the first crossing, so we only look at the main lobe
-        # (before the first null / first rise after a null).
-
-        # Find the first index where |E| drops below half-power
-        below_mask = voltage_abs < half_power_level
-        if np.any(below_mask):
-            first_below = np.argmax(below_mask)
-            # Interpolate between the sample just above and the sample at/below
-            # Use the segment [0, first_below] for interpolation
-            segment_theta = theta[: first_below + 1]
-            segment_voltage = voltage_abs[: first_below + 1]
-            # voltage is decreasing in this segment, so flip for np.interp
-            # which requires xp increasing
-            theta_half = np.interp(
-                half_power_level,
-                segment_voltage[::-1],
-                segment_theta[::-1],
+        voltage_abs = np.abs(beam_func(u_beam, **beam_kwargs))
+        peak_index = int(np.argmax(voltage_abs))
+        peak = float(voltage_abs[peak_index])
+        if peak_index != 0 or not peak > 0.0:
+            raise ValueError(
+                f"compute_hpbw_numerical: at {float(nu)!r} Hz the pattern's largest "
+                f"sample is at theta = {theta[peak_index]!r} rad, not on "
+                "boresight, so it has no main lobe centred on axis to measure."
             )
-        else:
-            # Half-power point not found in search range; use the endpoint
-            theta_half = search_range_rad
-
+        # Half power relative to the pattern's own peak, the convention of
+        # ``detect_beam_features`` (core/jones/beam/analysis.py).
+        half_power_level = peak / np.sqrt(2.0)
+        below = np.flatnonzero(voltage_abs < half_power_level)
+        if below.size == 0:
+            raise ValueError(
+                f"compute_hpbw_numerical: at {float(nu)!r} Hz the pattern never falls to "
+                f"half power within search_range_rad={search_range_rad!r}; "
+                "widen the search range."
+            )
+        first_below = int(below[0])
+        # Linear interpolation on the one segment that brackets the crossing.
+        upper_theta = theta[first_below]
+        lower_theta = theta[first_below - 1]
+        upper_v = voltage_abs[first_below]
+        lower_v = voltage_abs[first_below - 1]
+        fraction = (lower_v - half_power_level) / (lower_v - upper_v)
+        theta_half = lower_theta + fraction * (upper_theta - lower_theta)
         hpbw_values[i] = 2.0 * theta_half
 
     return hpbw_values

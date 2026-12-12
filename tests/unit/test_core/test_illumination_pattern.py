@@ -177,8 +177,8 @@ def _model_adapter() -> TypeAdapter[Any]:
     "illumination",
     [
         {"kind": "corrugated_horn"},
-        {"kind": "open_waveguide"},
-        {"kind": "dipole_ground_plane"},
+        {"kind": "open_waveguide", "form": "geometric_mean_te10_v1"},
+        {"kind": "dipole_ground_plane", "form": "e_plane_element_v1"},
     ],
 )
 def test_pattern_is_required_with_no_default(kind, illumination):
@@ -205,6 +205,7 @@ def test_dipole_height_of_half_a_wavelength_or_more_is_rejected(kind, height):
                 "kind": kind,
                 "illumination": {
                     "kind": "dipole_ground_plane",
+                    "form": "e_plane_element_v1",
                     "pattern": "feed",
                     "height_wavelengths": height,
                 },
@@ -298,6 +299,7 @@ def test_dipole_edge_taper_is_measured_from_the_on_axis_field(
             "kind": "analytical_illumination",
             "illumination": {
                 "kind": "dipole_ground_plane",
+                "form": "e_plane_element_v1",
                 "pattern": "aperture",
                 "focal_ratio": focal_ratio,
                 "height_wavelengths": height,
@@ -354,10 +356,11 @@ def test_space_attenuation_reproduces_ulich_at_focal_ratio_043(tmp_path: Path):
 def test_numerical_beam_is_the_transform_of_the_dish_field(
     tmp_path: Path, pattern: str
 ):
-    """The 256-node trapezoidal rule against the dense transform of the field.
+    """The converged quadrature against the dense transform of the field.
 
-    The tolerance is the trapezoidal rule's own error (Q10.7 is a separate
-    question); the parent's missing ``(1 + cos psi)/2`` under ``feed`` is 0.038.
+    Row 62 replaced the 256-node trapezoidal rule, whose own error set the old
+    2e-5 tolerance, so the tolerance is now the quadrature's stated accuracy;
+    the parent's missing ``(1 + cos psi)/2`` under ``feed`` is 0.038.
     """
     focal_ratio = 0.4
     q = 1.15
@@ -375,13 +378,14 @@ def test_numerical_beam_is_the_transform_of_the_dish_field(
     )
     zenith = np.radians(ZENITH_ANGLES_DEG)
     expected = ring_pattern(_dish_field(_horn(q), pattern, focal_ratio), _u(zenith))
-    assert float(np.max(np.abs(_voltage(simulator, zenith).real - expected))) <= 2e-5
+    assert float(np.max(np.abs(_voltage(simulator, zenith).real - expected))) <= 1e-13
 
 
 def test_analytical_rejects_a_rim_not_dimmer_than_the_centre(tmp_path: Path):
     """A dipole 0.45 wavelengths high lights the rim 2.55 dB above the centre."""
     illumination = {
         "kind": "dipole_ground_plane",
+        "form": "e_plane_element_v1",
         "pattern": "aperture",
         "focal_ratio": 0.4,
         "height_wavelengths": 0.45,
@@ -397,7 +401,7 @@ def test_analytical_rejects_a_rim_not_dimmer_than_the_centre(tmp_path: Path):
     )
     zenith = np.radians(ZENITH_ANGLES_DEG)
     expected = ring_pattern(_dish_field(_dipole(0.45), "aperture", 0.4), _u(zenith))
-    assert float(np.max(np.abs(_voltage(simulator, zenith).real - expected))) <= 2e-5
+    assert float(np.max(np.abs(_voltage(simulator, zenith).real - expected))) <= 1e-13
 
 
 # --- (c) the Cassegrain second-mirror shadow --------------------------------------
@@ -493,7 +497,7 @@ def test_cassegrain_numerical_beam_is_the_ring_transform(tmp_path: Path):
     field = _dish_field(_horn(q), "feed", magnification * focal_ratio)
     expected = ring_pattern(field, _u(zenith), secondary_m / _DIAMETER_M)
     observed = _voltage(simulator, zenith).real
-    assert float(np.max(np.abs(observed - expected))) <= 2e-5
+    assert float(np.max(np.abs(observed - expected))) <= 1e-13
 
 
 @pytest.mark.parametrize(("authored_ratio", "shadow_ratio"), [(0.05, 0.1), (0.2, 0.2)])
@@ -593,7 +597,6 @@ def test_equivalent_paraboloid_mapping_matches_a_ray_trace():
                 "corrugated_horn", focal_length / diameter, 1.15, "feed"
             ),
             models.ResolvedCassegrainReflector("cassegrain", magnification, 1.0),
-            256,
         )
         edge = 2.0 * math.atan(diameter / (4.0 * magnification * focal_length))
         feed_angles = np.linspace(1e-3, edge, 41)

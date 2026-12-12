@@ -994,7 +994,11 @@ def test_late_load_failure_publishes_nothing_and_retry_reloads_every_handler(
         },
         {
             "kind": "numerical_illumination",
-            "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
+            "illumination": {
+                "kind": "open_waveguide",
+                "form": "geometric_mean_te10_v1",
+                "pattern": "aperture",
+            },
         },
     ],
 )

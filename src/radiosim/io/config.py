@@ -3230,8 +3230,8 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
     profile have an exact compact aperture-plane profile in v1.  The direct and
     derived Gaussian shortcut does not uniquely specify a compact disk pupil,
     the direct cosine shortcut declares no radial-pupil inverse, and the
-    numerical illumination response is a fixed 256-node trapezoidal Hankel rule
-    rather than the continuum transform of a retained pupil discretization.
+    numerical illumination response is a converged numerical Hankel transform
+    of the illumination formula, not a retained pupil profile.
     """
     model: object
     if isinstance(beams, (SharedFITSBeamsConfig, PerAntennaFITSBeamsConfig)):

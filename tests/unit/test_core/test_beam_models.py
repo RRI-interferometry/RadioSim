@@ -51,6 +51,8 @@ def test_resolved_types_are_exported_only_from_core_boundaries():
         "ResolvedSupportLeg",
         "ResolvedZernikeMode",
         "ResolvedZernikeSurface",
+        # D18 L3: the offset-reflector block stops at the beam boundary too.
+        "ResolvedOffsetReflector",
     }
     assert beam_only <= set(models.__all__)
     for name in models.__all__:
@@ -131,12 +133,11 @@ def test_resolved_leaf_field_order_is_exact():
             "magnification",
             "secondary_diameter_m",
         ),
-        "ResolvedCircularApertureBeamModel": ("kind", "taper"),
+        "ResolvedCircularApertureBeamModel": ("kind", "taper", "offset_reflector"),
         "ResolvedNumericalIlluminationBeamModel": (
             "kind",
             "illumination",
             "reflector",
-            "n_radial",
         ),
         "ResolvedAnalyticBeamDefinition": (
             "kind",
@@ -294,7 +295,11 @@ def test_resolved_classes_reject_subclassing_and_nested_subclass_values():
             "mode": "analytic",
             "model": {
                 "kind": "analytical_illumination",
-                "illumination": {"kind": "dipole_ground_plane", "pattern": "feed"},
+                "illumination": {
+                    "kind": "dipole_ground_plane",
+                    "form": "e_plane_element_v1",
+                    "pattern": "feed",
+                },
                 "taper_profile": {"kind": "parabolic_squared"},
                 "reflector": {
                     "kind": "cassegrain",
@@ -307,7 +312,11 @@ def test_resolved_classes_reject_subclassing_and_nested_subclass_values():
             "mode": "analytic",
             "model": {
                 "kind": "numerical_illumination",
-                "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
+                "illumination": {
+                    "kind": "open_waveguide",
+                    "form": "geometric_mean_te10_v1",
+                    "pattern": "aperture",
+                },
             },
         },
     ],
@@ -320,8 +329,6 @@ def test_analytic_resolution_is_deterministic_and_json_safe(tmp_path, beams):
     assert first.model.definition_fingerprint == second.model.definition_fingerprint
     assert len(first.model.definition_fingerprint) == 64
     assert first.to_snapshot()["mode"] == "analytic"
-    if first.model.model.kind == "numerical_illumination":
-        assert first.model.model.n_radial == 256
 
 
 def test_analytic_fingerprint_uses_exact_float_and_is_key_order_independent(tmp_path):

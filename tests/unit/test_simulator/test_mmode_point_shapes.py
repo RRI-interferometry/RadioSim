@@ -317,10 +317,15 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: the parent ``1bd0ae4``, ``d7617fc6...`` after the change's stage A and
 #: ``8b448309...`` after stage B and ``87801519...`` after the truncation
 #: gate's tier 1c, before its residual bound, and ``d96dda52...`` before both
-#: tier-1c limits became relative.  A morphology block of zero axes gives the
-#: same cube.
+#: tier-1c limits became relative.  Re-measured again on 2026-12-11 (queue row
+#: 62, item b): the analytic beam now takes ``sin(theta)`` from ``cos(alt)``
+#: instead of ``sin(fl(pi/2) - alt)``, which moves the cube by at most 5.4e-16
+#: of its peak; it was ``f15675a7...`` before, on the parent ``b55f779``.  The
+#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``d0b7a3ea...``
+#: (``5b0dc636...`` before).  A morphology block of zero axes gives the same
+#: cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "f15675a7594883d4f73ff66fb56c870f7f9ba3138cd0db0bbcd020922587a6cc"
+    "b16d878a499dcb297ffe2c5124f460bf9f84f9dad5d6e8d659fc09cf4b6161a9"
 )
 
 

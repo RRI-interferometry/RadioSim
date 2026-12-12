@@ -179,12 +179,37 @@ class CorrugatedHornIlluminationConfig(_BeamInputModel):
 
 
 class OpenWaveguideIlluminationConfig(_BeamInputModel):
-    """Open-waveguide illumination parameters."""
+    """Open-waveguide illumination parameters.
+
+    ``form`` is required, with no default (row 62): ``te10_ground_plane_bor1_v1``
+    is the TE10 aperture on a ground plane (Balanis section 12.5.2) reduced to
+    the BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;
+    ``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an
+    E-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.
+    ``b_over_lambda`` is the broad wall, the H-plane dimension.
+    """
 
     kind: Literal["open_waveguide"] = "open_waveguide"
     pattern: IlluminationPatternConfig
+    form: Literal["te10_ground_plane_bor1_v1", "geometric_mean_te10_v1"]
     focal_ratio: _StrictPositiveFiniteFloat = 0.4
     b_over_lambda: _StrictPositiveFiniteFloat = 0.7
+    narrow_wall_over_lambda: _StrictPositiveFiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def _narrow_wall_belongs_to_its_form(self) -> OpenWaveguideIlluminationConfig:
+        if self.form == "te10_ground_plane_bor1_v1":
+            if self.narrow_wall_over_lambda is None:
+                raise ValueError(
+                    "form te10_ground_plane_bor1_v1 needs narrow_wall_over_lambda, "
+                    "the waveguide's E-plane (narrow-wall) width in wavelengths"
+                )
+        elif self.narrow_wall_over_lambda is not None:
+            raise ValueError(
+                "narrow_wall_over_lambda belongs to form te10_ground_plane_bor1_v1; "
+                "form geometric_mean_te10_v1 has no E-plane width"
+            )
+        return self
 
 
 class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
@@ -196,6 +221,11 @@ class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
 
     kind: Literal["dipole_ground_plane"] = "dipole_ground_plane"
     pattern: IlluminationPatternConfig
+    #: Required, no default (row 62): ``short_dipole_bor1_v1`` reduces the
+    #: short dipole's E-plane (``cos psi``) and H-plane (``1``) factors to the
+    #: BOR1 co-polar mean; ``e_plane_element_v1`` applies the E-plane factor in
+    #: every plane, the earlier form.
+    form: Literal["short_dipole_bor1_v1", "e_plane_element_v1"]
     focal_ratio: _StrictPositiveFiniteFloat = 0.4
     height_wavelengths: _DipoleHeightWavelengths = 0.25
 
@@ -238,11 +268,78 @@ ReflectorConfig = Annotated[
 ]
 
 
+#: The one closed form the offset-reflector block selects: the
+#: squint-equivalent cross-polarization of an offset paraboloid with a balanced
+#: feed, ``sin(delta) = lambda sin(theta_0) / (4 pi F)`` (Duan and Rahmat-Samii
+#: 1991, as printed in Uson and Cotton 2008 Eq. 1; the literal names Adatia and
+#: Rudge 1975, whose text was not read).
+OffsetReflectorConvention = Literal["adatia_rudge_squint_equivalent_v1"]
+
+
+class OffsetReflectorConfig(_BeamInputModel):
+    """The cross-polarization of an offset paraboloid (owner decision D18, L3).
+
+    Every field is required.  ``system`` states what ``focal_length_m`` and
+    ``feed_tilt_deg`` describe: the parent paraboloid of a single offset
+    reflector, or the equivalent paraboloid of an offset dual-reflector system
+    (Rusch et al. 1990).  The two readings use the same closed form.
+    ``feed_tilt_deg`` is the angle between the feed axis and the parent axis,
+    positive toward the aperture centre; zero is the identity and is rejected.
+    ``aperture_centre_offset_m`` is the distance of the projected aperture
+    centre from the parent axis.  ``offset_direction_position_angle_deg`` is the
+    direction from the parent axis toward the aperture centre in the aperture
+    plane, North through East in the dish body frame, seen looking out along the
+    boresight.
+    """
+
+    convention: OffsetReflectorConvention
+    system: Literal["single_offset", "dual_offset_equivalent_paraboloid"]
+    focal_length_m: _StrictPositiveFiniteFloat
+    feed_tilt_deg: _Stage1Float
+    aperture_centre_offset_m: _StrictNonNegativeFiniteFloat
+    offset_direction_position_angle_deg: _Stage1Float
+
+    @model_validator(mode="after")
+    def _nonzero_tilt_inside_the_half_turn(self) -> OffsetReflectorConfig:
+        if self.feed_tilt_deg == 0.0:
+            raise ValueError(
+                "offset_reflector.feed_tilt_deg is 0, which makes the block the "
+                "identity (an untilted balanced feed adds no cross-polarization); "
+                "remove the block"
+            )
+        if not -90.0 < self.feed_tilt_deg < 90.0:
+            raise ValueError(
+                "offset_reflector.feed_tilt_deg must lie strictly between -90 and "
+                f"90 degrees, got {self.feed_tilt_deg!r}"
+            )
+        if not -360.0 <= self.offset_direction_position_angle_deg <= 360.0:
+            raise ValueError(
+                "offset_reflector.offset_direction_position_angle_deg must lie in "
+                f"[-360, 360] degrees, got {self.offset_direction_position_angle_deg!r}"
+            )
+        return self
+
+
 class CircularApertureBeamModelConfig(_BeamInputModel):
-    """Circular aperture using each resolved antenna diameter."""
+    """Circular aperture using each resolved antenna diameter.
+
+    ``offset_reflector`` adds the cross-polarization of an offset paraboloid to
+    the authored scalar pattern; without it the beam is the scalar ``e I2``.
+    """
 
     kind: Literal["circular_aperture"] = "circular_aperture"
     taper: DirectTaperConfig = Field(default_factory=GaussianTaperConfig)
+    offset_reflector: OffsetReflectorConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unauthored_offset_reflector(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # A document without the block keeps its snapshot and digests.
+        dumped = cast(dict[str, Any], handler(self))
+        if self.offset_reflector is None:
+            dumped.pop("offset_reflector", None)
+        return dumped
 
 
 class RectangularApertureBeamModelConfig(_BeamInputModel):
@@ -910,6 +1007,8 @@ __all__ = [
     "MixedBeamChoiceConfig",
     "MixedBeamsConfig",
     "NumericalIlluminationBeamModelConfig",
+    "OffsetReflectorConfig",
+    "OffsetReflectorConvention",
     "OpenWaveguideIlluminationConfig",
     "ParabolicSquaredTaperConfig",
     "ParabolicTaperConfig",

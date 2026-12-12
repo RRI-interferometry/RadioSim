@@ -36,6 +36,7 @@ from radiosim.core.beam.errors import (
     BeamFrequencyDomainError,
     InconsistentBeamAssignmentError,
     NonFiniteBeamResponseError,
+    OffsetReflectorError,
     SquintFrequencyDomainError,
     SquintReceptorBasisError,
     UnsupportedBeamBasisError,
@@ -1927,6 +1928,20 @@ def _squint_plans(
     )
     if not squinting:
         return {}
+    for assignment in squinting:
+        # D18 L3: an offset reflector's circular squint is the same mechanism
+        # as beams.squint, and the squint composition reads only the scalar
+        # part of its evaluator, so one antenna may not carry both.
+        model = getattr(assignment.definition, "model", None)
+        if getattr(model, "offset_reflector", None) is not None:
+            antenna_id = assignment.antenna_id
+            raise OffsetReflectorError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} carries "
+                "both beams.squint and beams.model.offset_reflector; the offset "
+                "reflector already displaces the two circular hands, so the "
+                "squint would count the effect twice. Remove one of them."
+            )
     if receptors is None:
         raise TypeError(
             "load_beam_system requires the resolved receptor set whenever any "
@@ -2167,6 +2182,25 @@ def _preload_plans(
         observation_frequencies_hz=frequencies,
         receptors=receptors,
     )
+    for assignment in resolved_state.assignments:
+        # D18 L3: the offset reflector's validity range needs the resolved
+        # diameter and the band, and no handler.
+        offset = getattr(
+            getattr(assignment.definition, "model", None), "offset_reflector", None
+        )
+        if offset is not None:
+            from radiosim.core.beam.offset_reflector import check_offset_reflector
+
+            antenna_id = assignment.antenna_id
+            check_offset_reflector(
+                offset,
+                diameter_m=assignment.antenna_diameter_m,
+                observation_frequencies_hz=frequencies,
+                identity=(
+                    f"beams: canonical antenna number={antenna_id.number}, "
+                    f"name={antenna_id.name!r}"
+                ),
+            )
     efield_expectations = _efield_receptor_expectations(
         resolved_state,
         receptors=receptors,

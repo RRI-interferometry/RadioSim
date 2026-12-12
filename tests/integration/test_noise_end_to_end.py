@@ -107,6 +107,13 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: grid became exact (queue row 70): the two-part Julian dates, which both
 #: digests hash, moved to their correctly rounded values, while the noisy and
 #: the noiseless cubes stayed bit-identical.
+#: Both were re-measured on 2026-12-11 (queue row 62, item b): the analytic
+#: beam now takes ``sin(theta)`` from ``cos(alt)`` instead of
+#: ``sin(fl(pi/2) - alt)``, which moves the noiseless cube by at most 6.7e-15
+#: of its peak and leaves the sigma bit-identical; they were ``92ee5d26...``
+#: and ``588de9cd...`` before, on the parent ``b55f779``.  The values are the
+#: osx-arm64 Python 3.11 ones; Python 3.12 gives ``d8c64f03...`` and
+#: ``25819a1c...`` (``d610255a...`` and ``d2af6e68...`` before).
 NOISY_HYBRID_SCIENTIFIC_SHA256 = (
     "894c62ff9262c2c434fe47b9cbf4e6343e71ba84cc641794051264e940437364"
 )

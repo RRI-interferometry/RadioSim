@@ -299,6 +299,18 @@ ResolvedDerivedTaper = (
 IlluminationPattern = Literal["feed", "aperture"]
 _ILLUMINATION_PATTERNS = ("feed", "aperture")
 
+#: The open-waveguide illumination forms (row 62): the published TE10-on-ground-plane
+#: planes reduced to their BOR1 co-polar mean, and the earlier geometric mean.
+WaveguideForm = Literal["te10_ground_plane_bor1_v1", "geometric_mean_te10_v1"]
+WAVEGUIDE_FORM_BOR1 = "te10_ground_plane_bor1_v1"
+WAVEGUIDE_FORMS: tuple[str, ...] = (WAVEGUIDE_FORM_BOR1, "geometric_mean_te10_v1")
+
+#: The dipole-over-ground-plane illumination forms: the short dipole's BOR1 co-polar
+#: mean, and the earlier E-plane element factor applied in every plane.
+DipoleForm = Literal["short_dipole_bor1_v1", "e_plane_element_v1"]
+DIPOLE_FORM_BOR1 = "short_dipole_bor1_v1"
+DIPOLE_FORMS: tuple[str, ...] = (DIPOLE_FORM_BOR1, "e_plane_element_v1")
+
 #: The largest dipole height above its ground plane, in wavelengths.  At half a
 #: wavelength the pattern has a null on axis, so no on-axis normalization exists.
 DIPOLE_HEIGHT_LIMIT_WAVELENGTHS = 0.5
@@ -334,27 +346,60 @@ class ResolvedCorrugatedHornIllumination(_ResolvedValue):
 
 @dataclass(frozen=True, slots=True)
 class ResolvedOpenWaveguideIllumination(_ResolvedValue):
+    """An open rectangular waveguide illumination in one of two stated forms.
+
+    ``te10_ground_plane_bor1_v1``: Balanis's TE10 aperture on a ground plane
+    (E-plane ``sinc``, H-plane with its ``cos psi`` obliquity), reduced to the
+    circularly symmetric BOR1 co-polar pattern ``(E + H)/2``; it needs the
+    narrow-wall width.  ``geometric_mean_te10_v1``: the earlier form, E-plane
+    ``cos psi`` and the H-plane without obliquity, combined as
+    ``sqrt(|E| |H|)``; it takes no narrow-wall width.
+    """
+
     kind: Literal["open_waveguide"]
     focal_ratio: float
     b_over_lambda: float
     pattern: IlluminationPattern
+    form: WaveguideForm
+    narrow_wall_over_lambda: float | None
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "open_waveguide", "kind")
         _require_float(self.focal_ratio, "focal_ratio", positive=True)
         _require_float(self.b_over_lambda, "b_over_lambda", positive=True)
         _require_illumination_pattern(self.pattern)
+        if type(self.form) is not str or self.form not in WAVEGUIDE_FORMS:
+            raise ValueError(f"form must be one of {WAVEGUIDE_FORMS}")
+        if self.form == WAVEGUIDE_FORM_BOR1:
+            _require_float(
+                self.narrow_wall_over_lambda, "narrow_wall_over_lambda", positive=True
+            )
+        elif self.narrow_wall_over_lambda is not None:
+            raise ValueError(
+                f"narrow_wall_over_lambda belongs to form {WAVEGUIDE_FORM_BOR1!r} only"
+            )
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedDipoleGroundPlaneIllumination(_ResolvedValue):
+    """A dipole over a ground plane in one of two stated forms.
+
+    ``short_dipole_bor1_v1``: a short dipole's E-plane factor ``cos psi`` and
+    H-plane factor ``1``, times the image-pair factor, reduced to the BOR1
+    co-polar pattern ``(E + H)/2``.  ``e_plane_element_v1``: the earlier form,
+    the E-plane factor applied in every plane.
+    """
+
     kind: Literal["dipole_ground_plane"]
     focal_ratio: float
     height_wavelengths: float
     pattern: IlluminationPattern
+    form: DipoleForm
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "dipole_ground_plane", "kind")
+        if type(self.form) is not str or self.form not in DIPOLE_FORMS:
+            raise ValueError(f"form must be one of {DIPOLE_FORMS}")
         _require_float(self.focal_ratio, "focal_ratio", positive=True)
         _require_float(self.height_wavelengths, "height_wavelengths", positive=True)
         if self.height_wavelengths >= DIPOLE_HEIGHT_LIMIT_WAVELENGTHS:
@@ -447,13 +492,63 @@ def _require_effective_edge_angle_below_90_deg(
 
 
 @dataclass(frozen=True, slots=True)
+class ResolvedOffsetReflector(_ResolvedValue):
+    """The resolved offset-paraboloid cross-polarization block (D18, L3).
+
+    Angles are degrees as authored; the evaluator in
+    :mod:`radiosim.core.beam.offset_reflector` converts them.
+    """
+
+    convention: Literal["adatia_rudge_squint_equivalent_v1"]
+    system: Literal["single_offset", "dual_offset_equivalent_paraboloid"]
+    focal_length_m: float
+    feed_tilt_deg: float
+    aperture_centre_offset_m: float
+    offset_direction_position_angle_deg: float
+
+    def __post_init__(self) -> None:
+        _require_literal(
+            self.convention, "adatia_rudge_squint_equivalent_v1", "convention"
+        )
+        if self.system not in ("single_offset", "dual_offset_equivalent_paraboloid"):
+            raise ValueError(
+                "system must be 'single_offset' or 'dual_offset_equivalent_paraboloid'"
+            )
+        _require_float(self.focal_length_m, "focal_length_m", positive=True)
+        _require_float(self.feed_tilt_deg, "feed_tilt_deg")
+        if self.feed_tilt_deg == 0.0 or not -90.0 < self.feed_tilt_deg < 90.0:
+            raise ValueError("feed_tilt_deg must be nonzero and inside (-90, 90)")
+        _require_float(self.aperture_centre_offset_m, "aperture_centre_offset_m")
+        if self.aperture_centre_offset_m < 0.0:
+            raise ValueError("aperture_centre_offset_m must be non-negative")
+        _require_float(
+            self.offset_direction_position_angle_deg,
+            "offset_direction_position_angle_deg",
+        )
+        if not -360.0 <= self.offset_direction_position_angle_deg <= 360.0:
+            raise ValueError(
+                "offset_direction_position_angle_deg must lie in [-360, 360]"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class ResolvedCircularApertureBeamModel(_ResolvedValue):
     kind: Literal["circular_aperture"]
     taper: ResolvedDirectTaper
+    offset_reflector: ResolvedOffsetReflector | None = None
+
+    #: An absent block stays out of the resolved-config echo, so a document
+    #: without it keeps its provenance digest.
+    _JSON_OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = ("offset_reflector",)
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "circular_aperture", "kind")
         _require_exact(self.taper, _DIRECT_TAPER_TYPES, "taper")
+        if self.offset_reflector is not None:
+            _require_exact(
+                self.offset_reflector, (ResolvedOffsetReflector,), "offset_reflector"
+            )
+            self.offset_reflector.__post_init__()
 
 
 @dataclass(frozen=True, slots=True)
@@ -500,15 +595,12 @@ class ResolvedNumericalIlluminationBeamModel(_ResolvedValue):
     kind: Literal["numerical_illumination"]
     illumination: ResolvedIllumination
     reflector: ResolvedReflector
-    n_radial: Literal[256]
 
     def __post_init__(self) -> None:
         _require_literal(self.kind, "numerical_illumination", "kind")
         _require_exact(self.illumination, _ILLUMINATION_TYPES, "illumination")
         _require_exact(self.reflector, _REFLECTOR_TYPES, "reflector")
         _require_effective_edge_angle_below_90_deg(self.illumination, self.reflector)
-        if type(self.n_radial) is not int or self.n_radial != 256:
-            raise ValueError("n_radial must be exactly 256")
 
 
 @dataclass(frozen=True, slots=True)
@@ -2689,6 +2781,7 @@ __all__ = [
     "ResolvedMixedBeamAssignmentInput",
     "ResolvedMixedBeamsInput",
     "ResolvedNumericalIlluminationBeamModel",
+    "ResolvedOffsetReflector",
     "ResolvedShortDipoleBeamModel",
     "LoadedBeamState",
     "ResolvedOpenWaveguideIllumination",

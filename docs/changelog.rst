@@ -561,6 +561,69 @@ Added
   and the UVData, UVFITS and Measurement Set exports (whose feed metadata can
   record only an ideal feed). ``ReceptorConfigJones.is_unitary()`` is now
   computed from the matrices instead of returning ``True``.
+- **Analytic beam numerics (row 62).** ``numerical_illumination`` now
+  integrates its Hankel transform with converged composite Gauss-Legendre
+  panels (two successive panel doublings agree within 256 eps of the
+  boresight-normalized response, else ``BeamSamplingDerivationError``) instead
+  of a fixed 256-node trapezoid; on 144 cases against adaptive
+  ``scipy.integrate.quad`` (three formulas, both patterns, prime focus and
+  Cassegrain, D/lambda 7 to 1000) the largest error fell from 5.7e-5 to
+  2.2e-16, and far-sidelobe values at D/lambda >= 233 no longer have the
+  wrong sign. The old error grows with dish size and is largest at the far
+  sidelobes: an independent check over D/lambda 3 to 600, with directions out
+  to ``u = D/lambda``, measured it from 1.0e-5 at D/lambda 3 and 3.5e-5 at 100
+  to 9.1e-3 at D/lambda 600 (``u = 508``); the new rule stays within 4.4e-16
+  there. Whole-sky cost grows with D/lambda (0.6 s against 4 ms per 1000
+  directions at D/lambda 1000, measured under heavy load); inside three
+  half-power widths it is unchanged. The resolved model loses ``n_radial``.
+  Every scalar analytic beam forms ``sin(theta)`` as ``cos(alt)`` instead of
+  ``sin(fl(pi/2) - alt)``: the float64 Airy error at D/lambda 233 over 3000
+  random altitudes fell from 1.57e-14 to 2.2e-16, and float32 ``sin(theta)``
+  one ulp below the zenith was 58 % off. ``open_waveguide`` and
+  ``dipole_ground_plane`` take a required ``form``:
+  ``te10_ground_plane_bor1_v1`` (Balanis TE10 planes on a ground plane, with a
+  new ``narrow_wall_over_lambda``) and ``short_dipole_bor1_v1`` reduce the E-
+  and H-plane patterns to the BOR1 co-polar mean ``(E + H)/2`` (Kildal and
+  Sipus 1995); ``geometric_mean_te10_v1`` and ``e_plane_element_v1`` keep the
+  earlier forms. The waveguide H-plane is evaluated without its removable
+  singularity (relative error at ``x = 1/2 + 2e-12`` from 2.1e-5 to a few
+  ulp). ``compute_hpbw_numerical`` measures half power against the pattern's
+  own peak and raises ``ValueError`` when there is no crossing or the peak is
+  off boresight (it returned ``2 * search_range_rad``). At float32 the
+  aperture support-leg saturation anchor is no longer lost: the float64 leg
+  ratio is rounded to the working width before it is compared with the
+  float32 panel breakpoints (the comparison is not done in float64), so the
+  square-root panel is kept; no accuracy change was measurable above float32
+  rounding. The commit that made this change is titled "keep the support-leg
+  saturation anchor at float32", which should read: stop losing it at
+  float32. The
+  offset-reflector squint formula is now cited from Duan and Rahmat-Samii
+  (1991) as printed by Uson and Cotton (2008, Eq. 1), with the (E)VLA check
+  50.87 arcsec at 1.4 GHz; the bisector qualifier of its accuracy is stated.
+  Analytic-beam cubes moved by at most 6.7e-15 of their peak on the pinned
+  workloads (``rime`` and ``mmode``); a ``short_dipole`` document kept its cube, ``scientific_sha256``
+  and ``provenance_sha256``, and the pinned full-efield BeamFITS workloads
+  kept their cube digests.
+- **Offset-reflector cross-polarization (D18, L3).** A ``circular_aperture``
+  beam takes an optional ``offset_reflector`` block (convention
+  ``adatia_rudge_squint_equivalent_v1``; ``system``, ``focal_length_m``,
+  ``feed_tilt_deg``, ``aperture_centre_offset_m`` and
+  ``offset_direction_position_angle_deg`` all required). The two circular
+  hands are the authored pattern displaced by
+  ``sin(delta) = lambda sin(theta_0) / (4 pi F)`` perpendicular to the plane
+  of symmetry, composed as ``E = C_c^H diag(P_R, P_L) C_c``: a cross-polar
+  lobe pair for linear receptors, a squint for circular ones. ``E`` commutes
+  with rotations, so the block works on every mount and receptor frame. A zero
+  tilt is rejected as the identity; a geometry whose aperture polarization
+  rotation departs from linear by more than 0.1 of its largest value, an
+  antenna that also carries ``beams.squint``, and ``mmode`` runs are refused.
+  Measured against a physical-optics integration of the exact
+  geometric-optics aperture field for 19 geometries (F/D 0.25 to 1.0,
+  clearance 0 to 0.3 D, feed aimed at the rim bisector, 12 dB Gaussian feed
+  taper, D/lambda 20 and 100): on the 10 the bound accepts, the closed form's
+  circular squint angle was within 1.71 % and its peak linear cross-polar
+  level within 0.12 dB of the integration. Documents without the block are
+  unchanged.
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
