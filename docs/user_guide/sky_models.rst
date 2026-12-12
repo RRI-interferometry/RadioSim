@@ -1552,8 +1552,10 @@ components in float32) and for none of ``c1``'s values, although the returned
 array is float64 in every case. PySM3's changelog lists "Make sure models are
 evaluated in double precision" (galsci/pysm pull request 196) under 3.4.1; the
 pull request changes the CMB, CO line, dust, interpolating, power-law,
-spinning-dust and WebSky models. That release is not installed in RadioSim's
-environment and has not been measured here. None of the
+spinning-dust and WebSky models. RadioSim therefore requires PySM3 3.4.1 or
+later: on 3.4.6 no value of ``s1`` at 30 GHz is an exact float32 number, in I, Q
+or U (NSIDE 32), where on 3.4.0 all are. The template maps themselves remain
+float32 files. None of the
 PySM3 presets carries the 2.725 K CMB monopole: ``c1`` to ``c4`` are
 zero-mean anisotropy maps, so a load of CMB presets alone is
 ``mean_subtracted`` and any other load ``absolute_no_cmb``, with a note.

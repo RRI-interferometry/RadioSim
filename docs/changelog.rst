@@ -6,6 +6,24 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Linux and Intel macOS defects found by the hosted CI run of 2026-12-12.**
+
+  - A HEALPix map made from point sources of the ``extended`` precision preset
+    raised ``TypeError`` on x86-64, where ``float128`` is wider than float64 and
+    ``np.bincount`` refuses it. The per-source values are now rounded to float64
+    before they are summed into pixels. Other presets and arm64 are unchanged.
+  - ``SkyRegion`` masks and covers of a coordinate range in NESTED order ended
+    the process under healpy 1.18.1 (the version locked for linux-64, Python
+    3.11), which throws an uncaught C++ exception in
+    ``query_strip(nest=True)``. RadioSim now queries in RING order and renumbers;
+    on healpy 1.19.0 the pixels are the same in 1000 random strips.
+  - ``get_catalog_columns`` names an HTTP error as ``HTTP status 404 (Not
+    Found)`` with astroquery 0.4.11 too, which raises its own error first.
+  - Dependencies: ``pysm3>=3.4.1`` (models evaluated in float64) and
+    ``pydantic>=2.12.5,<2.13`` (the boolean guard rewrites Pydantic's internal
+    core schema, whose layout belongs to one minor version). The lock file moves
+    only ``pysm3``, ``pydantic`` and ``pydantic-core``.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
@@ -172,7 +190,7 @@ Changed (diffuse loaders)
   numbers; when all are, the load is float32-limited (about 6e-8 relative).
   On 3.4.0 all ``s1``, ``d1`` and ``s1`` + ``c1`` values are, and no ``c1``
   value is. PySM3's changelog lists double-precision model evaluation under
-  3.4.1 (galsci/pysm pull request 196); that release is not measured here.
+  3.4.1 (galsci/pysm pull request 196), which is now the minimum version.
 - **Q/U rotation needs healpy's pixel weights.** From NSIDE 32,
   ``rotate_linear_polarization`` (the polarized ``icrs`` route of ``pysm3``)
   raises ``PixelWeightsUnavailableError`` when healpy's weight file is neither
@@ -774,7 +792,7 @@ Added
   apart, 120 and 150 MHz, unit beam): a source at an ICRS centre gives exactly
   ``F/2`` on both parallel hands; for six point sources the tracked cube equals
   the zenith-drift cube times the analytic rotation to 1.7e-12 Jy absolute
-  (|V| up to 7.9 Jy); for five unpolarized sources against pyuvsim 1.4.2 run
+  (``|V|`` up to 7.9 Jy); for five unpolarized sources against pyuvsim 1.4.2 run
   unprojected and phased by pyuvdata 3.2.4, the zenith-drift cubes agree to
   2.2e-13 of the largest visibility, and the tracked XX and YY to 4.3e-10 on a
   grid float64 Julian dates hold exactly (nine samples 675 s = 2**-7 day
