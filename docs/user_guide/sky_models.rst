@@ -1858,9 +1858,11 @@ Realistic Foreground Recipe
 
 ``realistic_foreground_sky`` (``kind: realistic_foreground``) composes a
 source-subtracted diffuse template with one bright point catalogue above a
-flux floor, tagged so ``prepare_sky_model`` can check they are disjoint. Its
-defaults build the whole sky: the ``haslam`` template, every ``gleam`` (GLEAM
-EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
+flux floor, tagged so ``prepare_sky_model`` can check they are disjoint. The
+floor, ``bright_catalog_flux_min_jy``, is required. The other defaults build
+the whole sky at NSIDE 128 from the ``haslam`` template and the ``gleam``
+(GLEAM EGC) catalogue; the floor that tiles with them is
+3.2943604304344283 Jy at 200 MHz (derived below).
 
 .. code-block:: python
 
@@ -1873,6 +1875,7 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
        precision=PrecisionConfig.double(),
        diffuse_kwargs={"output_frame": "icrs"},
        bright_catalog_kwargs={"vizier_host": "vizier.cfa.harvard.edu"},
+       bright_catalog_flux_min_jy=3.2943604304344283,
    )
 
 .. code-block:: yaml
@@ -1880,6 +1883,7 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    sky_model:
      sources:
        - kind: realistic_foreground
+         bright_catalog_flux_min_jy: 3.2943604304344283
          diffuse_kwargs:
            output_frame: icrs
          bright_catalog_kwargs:
@@ -1896,8 +1900,8 @@ server answers" above); a missing host is refused before any request.
 The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
 ``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
 accident. Without a ``region`` the recipe passes ``allow_full_catalog=True``
-itself, because its flux floor bounds the download (1,745 GLEAM EGC rows at
-3.3 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
+itself, because its flux floor bounds the download (1,749 GLEAM EGC rows at
+3.2944 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
 ``bright_catalog_kwargs`` replaces that choice:
 ``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
 and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
