@@ -18,14 +18,14 @@ from radiosim.io.config_resolution import (
     SimulationOverrides,
     resolve_config,
 )
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax", "dask", "auto"])
 def test_requested_backend_strategy_is_preserved_without_construction(
     tmp_path, backend
 ):
-    data = valid_config_mapping(tmp_path, execution={"backend": backend})
+    data = valid_config_mapping(tmp_path, execution=backend_execution(backend))
 
     bundle = resolve_config(
         data,

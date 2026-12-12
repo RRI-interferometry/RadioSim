@@ -53,7 +53,7 @@ def _optional_backend(name: str):
         kwargs: dict[str, Any] = {"device": "cpu"}
     elif name == "dask":
         pytest.importorskip("dask")
-        kwargs = {"mode": "cpu"}
+        kwargs = {"mode": "cpu", "chunks": "whole_array"}
     else:
         kwargs = {}
     try:
@@ -711,17 +711,53 @@ def test_healpix_path_parity_with_the_receptor_frame(
 # fraction of a degree above the horizon, and the low-elevation guard would refuse the whole run at
 # any positive floor.  That is the guard working, not a tolerance being widened.
 
+#: A humid, warm site with both Saastamoinen delays computed from the weather,
+#: and a chromatic per-channel opacity carried by the wet mapping function.
+_PARITY_SURFACE_METEOROLOGY: dict[str, Any] = {
+    "pressure_hpa": 1013.25,
+    "temperature_k": 300.0,
+    "relative_humidity_percent": 85.0,
+    "saturation_vapour_pressure": "itu_r_p453_water",
+    "temperature_lapse_rate_k_per_km": 6.5,
+}
+
 _PARITY_TROPOSPHERE: dict[str, Any] = {
     "T": {
-        "zenith_delay": {
-            "kind": "saastamoinen",
-            "surface_pressure_hpa": 1013.25,
-            "zenith_wet_delay_m": 0.35,
-        },
+        "zenith_delay": {"kind": "saastamoinen", "wet_model": "saastamoinen"},
+        "surface_meteorology": _PARITY_SURFACE_METEOROLOGY,
+        "geoid_undulation_m": 25.0,
         "mapping_function": "niell",
         "minimum_elevation_deg": 0.0,
-        "opacity": {"zenith_opacity": 0.4},
+        "opacity": {
+            "model": "per_channel",
+            "zenith_opacity": [0.4, 0.43, 0.46],
+            "mapping_component": "wet",
+        },
     }
+}
+
+#: ITU-R P.676 opacity needs channels inside 1-350 GHz and a 5 degree floor,
+#: which the HEALPix workload's every-pixel batch would refuse, so this case
+#: runs on the point path only.
+_PARITY_TROPOSPHERE_P676: dict[str, Any] = {
+    "T": {
+        "zenith_delay": {"kind": "saastamoinen", "wet_model": "saastamoinen"},
+        "surface_meteorology": _PARITY_SURFACE_METEOROLOGY,
+        "geoid_undulation_m": 25.0,
+        "mapping_function": "niell",
+        "minimum_elevation_deg": 5.0,
+        "opacity": {"model": "itu_r_p676_12_annex2", "water_vapour": "surface_density"},
+    }
+}
+#: Channels at 1.4, 21.4 and 41.4 GHz: the second near the 22 GHz water line
+#: (0.84 GHz from it, outside Annex 2's 0.5 GHz exclusion).
+_PARITY_P676_FREQUENCY: dict[str, Any] = {
+    "mode": "grid",
+    "starting_frequency": 1.4,
+    "frequency_interval": 20.0,
+    "frequency_bandwidth": 40.0,
+    "channel_width": 0.001,
+    "frequency_unit": "GHz",
 }
 
 _PARITY_TROPOSPHERE_SIMPLE: dict[str, Any] = {
@@ -755,9 +791,49 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
             "vertical_tec_tecu": 40.0,
             "gradient_east_tecu_per_km": 0.5,
             "gradient_north_tecu_per_km": -0.3,
+            "evaluated_at": "pierce_point_shell",
         },
         "shell_height_km": 250.0,
         "minimum_elevation_deg": 0.0,
+    }
+}
+
+#: A seeded turbulent screen drifting with frozen flow: the screen's column
+#: is computed on the host and must reach every backend unchanged.
+_PARITY_IONOSPHERE_TURBULENT: dict[str, Any] = {
+    "Z": {
+        "tec": {
+            "kind": "turbulent",
+            "vertical_tec_tecu": 25.0,
+            "strength": {"kind": "r0", "r0_m": 600.0, "reference_frequency_hz": 1.5e8},
+            "outer_scale": {"kind": "von_karman", "outer_scale_m": 20000.0},
+            "screen_plane": "shell",
+            "seed": 20261211,
+            "drift": {
+                "velocity": {
+                    "kind": "east_north",
+                    "east_m_per_s": 180.0,
+                    "north_m_per_s": -60.0,
+                },
+                "reference_epoch_utc": "2024-12-31T23:00:00",
+            },
+        },
+        "minimum_elevation_deg": 0.0,
+    }
+}
+
+#: A rotation measure derived from the column and the IGRF: one angle per
+#: antenna and direction, computed on the host.
+_PARITY_IONOSPHERE_DERIVED_FARADAY: dict[str, Any] = {
+    "Z": {
+        "tec": {"kind": "constant", "vertical_tec_tecu": 60.0},
+        "minimum_elevation_deg": 0.0,
+        "faraday_from_tec": {
+            "field_model": "igrf14",
+            "field_epoch": {"kind": "observation_time"},
+            "pierce_point_coordinates": "geodetic",
+            "field_height": {"kind": "screen_height"},
+        },
     }
 }
 
@@ -772,7 +848,7 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
 _PARITY_CLOSURE_ERROR: dict[str, Any] = {
     "value_convention": "casa_disk",
     "M": {
-        "matrix": [[[1.3, 0.0], [0.9, -0.1]], [[1.1, 0.25], [0.7, 0.0]]],
+        "matrix": [[[1.3, 0.0], [0.9, -0.1]], [[0.9, 0.1], [0.7, 0.0]]],
         "per_baseline": [
             {
                 "antennas": [0, 1],
@@ -804,6 +880,8 @@ _PARITY_7G_CASES = [
     ("T-simple", _PARITY_TROPOSPHERE_SIMPLE),
     ("Z", _PARITY_IONOSPHERE),
     ("Z-gradient", _PARITY_IONOSPHERE_GRADIENT),
+    ("Z-turbulent", _PARITY_IONOSPHERE_TURBULENT),
+    ("Z-faraday-from-tec", _PARITY_IONOSPHERE_DERIVED_FARADAY),
     ("T+Z", {**_PARITY_TROPOSPHERE, **_PARITY_IONOSPHERE}),
 ]
 
@@ -880,6 +958,42 @@ def test_healpix_path_parity_with_a_propagation_term(
             pixel_measure="catalogue_flux",
         )
 
+    assert_backend_parity(build, backend_name=backend_name)
+
+
+@pytest.mark.parametrize("backend_name", ["dask", "jax"])
+def test_point_path_parity_with_itu_r_p676_opacity(
+    tmp_path,
+    backend_name: str,
+) -> None:
+    """``T`` with ITU-R P.676 opacity, at three channels from 1.4 to 41.4 GHz."""
+    from tests.unit.test_core.test_jones_resolution import (
+        solver_components_with_jones,
+    )
+
+    instrument, beam_system, receptors, jones_terms, frequencies = (
+        solver_components_with_jones(
+            tmp_path, _PARITY_TROPOSPHERE_P676, obs_frequency=_PARITY_P676_FREQUENCY
+        )
+    )
+    sources = _workload_point_sources(polarized=True, gaussian=False)
+
+    def build(backend):
+        return calculate_visibility(
+            instrument=instrument,
+            beam_system=beam_system,
+            source_arrays=sources,
+            location=WORKLOAD_LOCATION,
+            time_grid=WORKLOAD_TIME_GRID,
+            frequencies=frequencies,
+            backend=backend,
+            receptors=receptors,
+            jones_terms=jones_terms,
+        )
+
+    numpy_backend = get_backend("numpy")
+    reference = np.asarray(numpy_backend.to_numpy(build(numpy_backend)))
+    assert float(np.max(np.abs(reference))) > 0.0
     assert_backend_parity(build, backend_name=backend_name)
 
 

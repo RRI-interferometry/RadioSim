@@ -13,10 +13,9 @@
 * Point/HEALPix agreement for the optional terms, and the baseline-dependent
   Hadamard path.
 
-The residual scan carries two documented exclusions: ``cli/main.py`` and
-``core/sky/registry/catalogs.py`` each carry a ``TODO`` marker that is neither a
-Jones stub nor related to one.  Neither uses the ``TODO: implement properly``
-phrase, and the scan asserts that too, so the exclusion cannot quietly widen.
+The residual scan carries no exclusion: no module of the package holds a
+``TODO`` marker, and the scan also asserts that the ``TODO: implement properly``
+phrase is absent everywhere.
 """
 
 from __future__ import annotations
@@ -98,8 +97,8 @@ REMOVED_JONES_NAMES = (
 #: Modules deleted outright, because every class they held was deleted.
 REMOVED_JONES_MODULES = ("faraday.py", "wterm.py", "element_beam.py")
 
-#: The two non-Jones ``TODO`` carriers.
-NON_JONES_TODO_CARRIERS = frozenset({"cli/main.py", "core/sky/registry/catalogs.py"})
+#: No module carries a ``TODO`` marker, Jones or otherwise.
+NON_JONES_TODO_CARRIERS: frozenset[str] = frozenset()
 
 #: Terms whose physics exists.  It contains **every** exported term of either
 #: kind, including ``BaselineMultiplicativeJones`` and ``SmearingFactorJones``,
@@ -227,8 +226,8 @@ def test_a_module_whose_every_class_was_deleted_is_deleted(module_name: str) -> 
 def test_no_stub_marker_survives_anywhere_in_the_package() -> None:
     """No stub marker survives; this is the load-bearing half of the scan.
 
-    The assertion that neither excluded ``TODO`` carrier uses the
-    ``TODO: implement properly`` phrase is what stops the exclusion widening.
+    The ``TODO: implement properly`` phrase is asserted absent on its own, so
+    adding a ``TODO`` carrier later cannot let a stub back in.
     """
     todo_carriers = set()
     for path in _python_sources():
@@ -828,6 +827,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
                 "kind": "gradient",
                 "vertical_tec_tecu": 40.0,
                 "gradient_east_tecu_per_km": 0.6,
+                "evaluated_at": "pierce_point_shell",
             },
             "minimum_elevation_deg": 0.0,
         }
@@ -837,7 +837,11 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
             "zenith_delay": {"kind": "explicit"},
             "mapping_function": "simple",
             "minimum_elevation_deg": 0.0,
-            "opacity": {"zenith_opacity": 0.3},
+            "opacity": {
+                "model": "per_channel",
+                "zenith_opacity": [0.3] * 3,
+                "mapping_component": "hydrostatic",
+            },
         }
     }
 
@@ -1029,24 +1033,44 @@ def test_both_sky_paths_carry_the_closure_error(tmp_path) -> None:
     clean cube times the configured matrix, element by element, for every time
     and every channel.  A term that reached one solver and not the other would
     fail on the path it missed, which is exactly what defect D4 was.
+
+    Pin P6, rewritten for queue row 59.  Old value: the one non-Hermitian
+    ``[[1.4, 0.6-0.3j], [1.2+0.5j, 0.7]]`` on every baseline, autocorrelations
+    included, asserted as accepted.  New value: that matrix on the cross
+    baseline only, and the Hermitian positive semidefinite
+    ``[[1.4, 0.6-0.3j], [0.6+0.3j, 0.7]]`` on the two autocorrelations.
+    Reason: an autocorrelation ``<e e^H>`` is Hermitian and positive
+    semidefinite for any instrument, and the old matrix made it non-Hermitian
+    (the cross hands of the corrupted auto differed from conjugates by 1.8 %
+    of the cube's scale), so the old pin froze a cube no instrument records.
     """
     import numpy as np
 
     matrix = np.array([[1.4 + 0.0j, 0.6 - 0.3j], [1.2 + 0.5j, 0.7 + 0.0j]])
+    auto = np.array([[1.4 + 0.0j, 0.6 - 0.3j], [0.6 + 0.3j, 0.7 + 0.0j]])
+
+    def written(values):
+        return [
+            [
+                [float(values[row, col].real), float(values[row, col].imag)]
+                for col in (0, 1)
+            ]
+            for row in (0, 1)
+        ]
+
+    clean_point, clean_diffuse, pairs = _baseline_path_cubes(tmp_path, None)
+    autos = [pair for pair in pairs if pair[0] == pair[1]]
+    assert autos, "the shipped selection carries autocorrelations"
     jones = {
         "value_convention": "casa_disk",
         "M": {
-            "matrix": [
-                [
-                    [float(matrix[row, col].real), float(matrix[row, col].imag)]
-                    for col in (0, 1)
-                ]
-                for row in (0, 1)
-            ]
+            "matrix": written(matrix),
+            "per_baseline": [
+                {"antennas": list(pair), "matrix": written(auto)} for pair in autos
+            ],
         },
     }
-
-    clean_point, clean_diffuse, _ = _baseline_path_cubes(tmp_path, None)
+    factors = np.stack([auto if p == q else matrix for p, q in pairs])
     dirty_point, dirty_diffuse, _ = _baseline_path_cubes(tmp_path, jones)
 
     for clean, dirty, label in (
@@ -1055,7 +1079,7 @@ def test_both_sky_paths_carry_the_closure_error(tmp_path) -> None:
     ):
         scale = float(np.max(np.abs(clean)))
         assert scale > 0.0, label
-        np.testing.assert_array_equal(dirty, clean * matrix[None, None, None, :, :])
+        np.testing.assert_array_equal(dirty, clean * factors[None, :, None, :, :])
         assert float(np.max(np.abs(dirty - clean))) / scale > 1e-10, label
 
 
@@ -1179,7 +1203,9 @@ def test_the_closure_error_does_not_move_the_accumulation(tmp_path) -> None:
 
     jones = {
         "value_convention": "casa_disk",
-        "M": {"matrix": [[[1.2, 0.0], [0.8, 0.1]], [[0.9, -0.2], [1.1, 0.0]]]},
+        # P6 (row 59): was [[1.2, 0.8+0.1j], [0.9-0.2j, 1.1]], non-Hermitian on
+        # the autocorrelations this selection carries; now its Hermitian form.
+        "M": {"matrix": [[[1.2, 0.0], [0.8, 0.1]], [[0.8, -0.1], [1.1, 0.0]]]},
         "Q": {"bandwidth_smearing": True, "time_smearing": True},
     }
     instrument, beams, receptors, terms, frequencies = solver_components_with_jones(

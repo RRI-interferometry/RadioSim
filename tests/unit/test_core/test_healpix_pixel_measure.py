@@ -164,7 +164,9 @@ def _solve(
     polarized: bool = False,
 ) -> np.ndarray:
     instrument, beam, receptors = components
-    selected = get_backend(backend)
+    selected = get_backend(
+        backend, **({"chunks": "whole_array"} if backend == "dask" else {})
+    )
     return np.asarray(
         selected.to_numpy(
             calculate_visibility_healpix(
@@ -173,7 +175,10 @@ def _solve(
                 beam_system=beam,
                 location=LOCATION,
                 time_grid=build_observation_time_grid(
-                    start_time=epoch, duration_seconds=1.0, cadence_seconds=1.0
+                    start_time=epoch,
+                    duration_seconds=1.0,
+                    cadence_seconds=1.0,
+                    exposure_rule="full_cadence",
                 ),
                 frequencies=np.array([FREQUENCY_HZ]),
                 backend=selected,
@@ -251,7 +256,10 @@ def test_an_isotropic_sky_is_isotropic_only_as_a_brightness_field(
     beta_up: list[float] = []
     for epoch in EPOCHS:
         grid_time = build_observation_time_grid(
-            start_time=epoch, duration_seconds=1.0, cadence_seconds=1.0
+            start_time=epoch,
+            duration_seconds=1.0,
+            cadence_seconds=1.0,
+            exposure_rule="full_cadence",
         ).as_astropy()[0]
         beta_up.append(_beta_up(grid_time))
         for measure, values in autos.items():
@@ -280,7 +288,10 @@ def test_apparent_brightness_scales_every_stokes_flux_by_the_ratio(
     assert sky.healpix is not None
     grid_time = str(
         build_observation_time_grid(
-            start_time=EPOCHS[0], duration_seconds=1.0, cadence_seconds=1.0
+            start_time=EPOCHS[0],
+            duration_seconds=1.0,
+            cadence_seconds=1.0,
+            exposure_rule="full_cadence",
         )
         .as_astropy()[0]
         .isot
@@ -354,7 +365,10 @@ def test_the_solver_has_no_default_reading(components) -> None:
             beam_system=beam,
             location=LOCATION,
             time_grid=build_observation_time_grid(
-                start_time=EPOCHS[0], duration_seconds=1.0, cadence_seconds=1.0
+                start_time=EPOCHS[0],
+                duration_seconds=1.0,
+                cadence_seconds=1.0,
+                exposure_rule="full_cadence",
             ),
             frequencies=np.array([FREQUENCY_HZ]),
             receptors=receptors,
@@ -454,6 +468,7 @@ def test_the_command_line_asks_for_the_measure(tmp_path, caplog) -> None:
         "longitude": 21.4,
         "height": 1073.0,
         "start_time": EPOCHS[0],
+        "exposure_rule": "full_cadence",
     }
     assert run_simulate_mode(sky_model="gsm", output_frame="icrs", **shared) == 1
     assert "--healpix-pixel-measure is required" in caplog.text

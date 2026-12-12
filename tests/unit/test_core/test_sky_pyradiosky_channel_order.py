@@ -598,6 +598,7 @@ def test_unsorted_file_gives_bit_identical_visibilities_end_to_end(tmp_path):
                 "start_time": "2025-01-01T00:00:00",
                 "duration_seconds": 1.0,
                 "time_step_seconds": 1.0,
+                "exposure_rule": "full_cadence",
             },
             sky_model={"sources": [{"kind": "pyradiosky_file", "filename": str(path)}]},
             visibility={"sky_representation": "healpix_map"},

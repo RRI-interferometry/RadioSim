@@ -72,6 +72,7 @@ def _mapping(tmp_path: Path, first: int, preset: str) -> dict[str, Any]:
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 20.0,
             "time_step_seconds": 10.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",
@@ -138,6 +139,8 @@ def _simulate(layout: Path, target: Path, *options: str) -> Any:
             "1073",
             "--start-time",
             "2025-01-01T00:00:00",
+            "--exposure-rule",
+            "full_cadence",
             "--format",
             "uvfits",
             "--output",

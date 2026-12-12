@@ -72,6 +72,12 @@ phase is per-baseline and was never a chain term.
    :members:
    :show-inheritance:
 
+The troposphere's opacity is computed by a module of its own, which holds the
+ITU-R P.676 line tables and equivalent heights and exports no Jones term:
+
+.. automodule:: radiosim.core.jones.gaseous_absorption
+   :members:
+
 The primary beam ``E`` is the canonical ``BeamSystem``, reached through a
 private solver-owned adapter rather than an exported Jones class; it is
 documented in :doc:`core` and :doc:`../user_guide/beam_models`.

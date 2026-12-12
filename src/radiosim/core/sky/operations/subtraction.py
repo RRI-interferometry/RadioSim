@@ -1769,7 +1769,7 @@ def _resolve_inpaint_settings(
         )
     lmax_limit = 3 * nside - 1
     if (
-        isinstance(inpaint_lmax, bool)
+        isinstance(inpaint_lmax, (bool, np.bool_))
         or int(inpaint_lmax) != inpaint_lmax
         or not (0 <= int(inpaint_lmax) <= lmax_limit)
     ):
@@ -1784,7 +1784,7 @@ def _resolve_inpaint_settings(
     )
     rtol = DEFAULT_HARMONIC_RTOL if inpaint_rtol is None else float(inpaint_rtol)
     if (
-        isinstance(max_iterations, bool)
+        isinstance(max_iterations, (bool, np.bool_))
         or int(max_iterations) != max_iterations
         or (int(max_iterations) < 1)
     ):

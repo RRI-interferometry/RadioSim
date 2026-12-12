@@ -58,6 +58,7 @@ from radiosim.core.jones.troposphere import (
     NIELL_LATITUDES_DEG,
     SPEED_OF_LIGHT_M_PER_S,
     TroposphereJones,
+    ZenithOpacityTable,
     day_of_year_from_mjd,
     niell_mapping_function,
     saastamoinen_zenith_hydrostatic_delay_m,
@@ -99,12 +100,30 @@ def _directions_rad(alt_rad) -> DirectionBatch:
     )
 
 
+_FREQUENCY_HZ = 1.5e8
+
+
+def _opacity_table(
+    zenith_opacity: float, *, component: str = "hydrostatic", rows: int = 2
+) -> ZenithOpacityTable:
+    """One channel at :data:`_FREQUENCY_HZ`, the opacity in one component."""
+    values = np.full((rows, 1), float(zenith_opacity))
+    zeros = np.zeros((rows, 1))
+    return ZenithOpacityTable(
+        model="per_channel",
+        frequencies_hz=[_FREQUENCY_HZ],
+        hydrostatic=values if component == "hydrostatic" else zeros,
+        wet=zeros if component == "hydrostatic" else values,
+    )
+
+
 def _term(
     *,
     hydrostatic_m: float = 2.3,
     wet_m: float = 0.1,
     mapping_function: str = "niell",
     zenith_opacity: float | None = None,
+    opacity_component: str = "hydrostatic",
     minimum_elevation_deg: float = 0.0,
 ) -> TroposphereJones:
     return TroposphereJones(
@@ -112,9 +131,20 @@ def _term(
         zenith_wet_delay_m=np.full(2, wet_m),
         mapping_function=mapping_function,
         latitude_deg=_SITE_LATITUDE_DEG,
-        heights_m=_SITE_HEIGHTS_M,
-        zenith_opacity=zenith_opacity,
+        orthometric_heights_m=_SITE_HEIGHTS_M,
+        opacity=(
+            None
+            if zenith_opacity is None
+            else _opacity_table(zenith_opacity, component=opacity_component)
+        ),
         minimum_elevation_deg=minimum_elevation_deg,
+    )
+
+
+def _attenuation(term: TroposphereJones, directions: DirectionBatch) -> np.ndarray:
+    """The voltage opacity factor of antenna row 0 at the one test channel."""
+    return term.opacity_attenuation(
+        0, directions, freq_idx=0, frequency_hz=_FREQUENCY_HZ, time_mjd=_TIME_MJD
     )
 
 
@@ -123,7 +153,7 @@ def _evaluate(
     directions: DirectionBatch,
     *,
     antenna_idx: int = 0,
-    frequency_hz: float = 1.5e8,
+    frequency_hz: float = _FREQUENCY_HZ,
 ) -> np.ndarray:
     return np.asarray(
         term.compute_jones_batch(
@@ -406,7 +436,7 @@ def test_the_opacity_attenuation_refuses_a_direction_at_or_below_the_horizon(
         ValueError,
         match="TroposphereJones.opacity_attenuation is defined only above the",
     ):
-        term.opacity_attenuation(_directions(np.array([30.0, alt_deg])))
+        _attenuation(term, _directions(np.array([30.0, alt_deg])))
 
 
 def test_the_refusal_names_the_first_offending_elevation() -> None:
@@ -419,7 +449,7 @@ def test_the_refusal_names_the_first_offending_elevation() -> None:
             altitudes, component="hydrostatic", latitude_deg=45.0
         ),
         lambda: simple_mapping_function(altitudes),
-        lambda: _term(zenith_opacity=0.1).opacity_attenuation(directions),
+        lambda: _attenuation(_term(zenith_opacity=0.1), directions),
     )
     for call in calls:
         with pytest.raises(ValueError) as caught:
@@ -548,7 +578,14 @@ def test_t_is_zero_where_the_opacity_rounds_it_to_zero_at_the_horizon(
     block = _evaluate(term, _directions_rad(np.array([_GRAZING_RAD, math.pi / 6])))
 
     assert np.all(block[0] == 0.0)
-    assert abs(complex(block[1, 0, 0])) == pytest.approx(math.exp(-0.1), rel=1e-14)
+    # At 30 degrees the opacity rides the configured hydrostatic mapping (the
+    # mapping itself is pinned against the extended-precision grid below).
+    hydrostatic, _ = term.mapping_factors(
+        np.array([math.pi / 6]), antenna_idx=0, time_mjd=_TIME_MJD
+    )
+    assert abs(complex(block[1, 0, 0])) == pytest.approx(
+        math.exp(-0.05 * float(hydrostatic[0])), rel=1e-14
+    )
 
 
 def test_a_zero_zenith_delay_contributes_nothing_at_the_horizon() -> None:
@@ -564,8 +601,8 @@ def test_a_zero_zenith_delay_contributes_nothing_at_the_horizon() -> None:
         zenith_wet_delay_m=np.full(1, 0.1),
         mapping_function="niell",
         latitude_deg=45.0,
-        heights_m=np.array([1073.0]),
-        zenith_opacity=None,
+        orthometric_heights_m=np.array([1073.0]),
+        opacity=None,
         minimum_elevation_deg=0.0,
     )
     phase = _reference_t_phase(_REFERENCE_WET(_GRAZING_RAD, 45.0), zenith_m=0.1)
@@ -662,9 +699,9 @@ def test_the_opacity_keeps_its_half_where_the_airmass_overflows(
     """
     mp = _MP
     expected = mp.exp(-(mp.mpf(zenith_opacity) / 2) / mp.sin(mp.mpf(_GRAZING_RAD)))
-    term = _term(zenith_opacity=zenith_opacity)
+    term = _term(mapping_function="simple", zenith_opacity=zenith_opacity)
 
-    factor = term.opacity_attenuation(_directions_rad(np.array([_GRAZING_RAD])))
+    factor = _attenuation(term, _directions_rad(np.array([_GRAZING_RAD])))
 
     assert float(factor[0]) == pytest.approx(float(expected), rel=1e-12)
 
@@ -922,10 +959,12 @@ def test_the_opacity_is_a_voltage_factor_of_half_the_power_opacity() -> None:
 
 def test_the_opacity_follows_the_airmass_towards_the_horizon() -> None:
     """``exp(-tau_0 / (2 sin el))``: more atmosphere, more absorption."""
-    term = _term(hydrostatic_m=0.0, wet_m=0.0, zenith_opacity=0.25)
+    term = _term(
+        hydrostatic_m=0.0, wet_m=0.0, mapping_function="simple", zenith_opacity=0.25
+    )
     directions = _directions(np.array([10.0, 30.0, 90.0]))
 
-    attenuation = term.opacity_attenuation(directions)
+    attenuation = _attenuation(term, directions)
 
     expected = np.exp(-0.5 * 0.25 / np.sin(directions.alt_rad))
     np.testing.assert_allclose(attenuation, expected, rtol=1e-15, atol=0.0)
@@ -1017,7 +1056,7 @@ def test_a_field_entirely_above_the_minimum_elevation_is_evaluated() -> None:
     ("kwargs", "match"),
     [
         ({"mapping_function": "vienna"}, "mapping_function must be one of"),
-        ({"zenith_opacity": -0.1}, "zenith_opacity must be non-negative"),
+        ({"zenith_opacity": -0.1}, "a negative opacity would amplify"),
         (
             {"minimum_elevation_deg": 91.0},
             r"minimum_elevation_deg must be in \[0, 90\)",
@@ -1037,8 +1076,8 @@ def test_the_zenith_delays_must_have_one_entry_per_antenna_row() -> None:
             zenith_wet_delay_m=np.full(3, 0.1),
             mapping_function="niell",
             latitude_deg=_SITE_LATITUDE_DEG,
-            heights_m=_SITE_HEIGHTS_M,
-            zenith_opacity=None,
+            orthometric_heights_m=_SITE_HEIGHTS_M,
+            opacity=None,
             minimum_elevation_deg=0.0,
         )
 
@@ -1051,8 +1090,38 @@ def test_the_resolved_atmosphere_is_in_the_terms_own_record() -> None:
     assert config["name"] == "T"
     assert config["term_status"] == "implemented"
     assert config["mapping_function"] == "niell"
-    assert config["zenith_opacity"] == 0.03
+    assert config["opacity"] == {
+        "model": "per_channel",
+        "frequencies_hz": [_FREQUENCY_HZ],
+        "hydrostatic_zenith_opacity": [[0.03], [0.03]],
+        "wet_zenith_opacity": [[0.0], [0.0]],
+    }
+    assert config["orthometric_heights_m"] == [1073.0, 1073.0]
     assert config["zenith_hydrostatic_delay_m"] == [2.25, 2.25]
+
+
+def test_niell_needs_the_heights_and_simple_reads_none() -> None:
+    """The Niell height correction cannot run on a height nobody gave."""
+    common = {
+        "zenith_hydrostatic_delay_m": np.full(2, 2.3),
+        "zenith_wet_delay_m": np.full(2, 0.1),
+        "latitude_deg": _SITE_LATITUDE_DEG,
+        "orthometric_heights_m": None,
+        "opacity": None,
+        "minimum_elevation_deg": 0.0,
+    }
+    with pytest.raises(ValueError, match="needs orthometric_heights_m"):
+        TroposphereJones(mapping_function="niell", **common)
+    simple = TroposphereJones(mapping_function="simple", **common)
+    assert simple.orthometric_heights_m is None
+    assert np.all(np.isfinite(_evaluate(simple, _directions([20.0, 60.0]))))
+
+
+def test_the_opacity_table_refuses_a_channel_at_another_frequency() -> None:
+    """A lookup cannot quietly read the wrong channel's opacity."""
+    term = _term(zenith_opacity=0.1)
+    with pytest.raises(ValueError, match="not 150000001.0 Hz"):
+        _evaluate(term, _directions([45.0]), frequency_hz=_FREQUENCY_HZ + 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -1091,13 +1160,25 @@ def _cube(
     )
 
 
+#: Surface weather for the solver-level tests: standard sea-level pressure and
+#: temperature, dry air, the standard-atmosphere lapse.
+_SURFACE_METEOROLOGY: dict[str, object] = {
+    "pressure_hpa": 1013.25,
+    "temperature_k": 288.15,
+    "relative_humidity_percent": 0.0,
+    "saturation_vapour_pressure": "itu_r_p453_water",
+    "temperature_lapse_rate_k_per_km": 6.5,
+}
+
 _SOLVER_DELAY_ONLY: dict[str, dict] = {
     "T": {
         "zenith_delay": {
             "kind": "saastamoinen",
-            "surface_pressure_hpa": 1013.25,
+            "wet_model": "explicit",
             "zenith_wet_delay_m": 0.2,
         },
+        "surface_meteorology": _SURFACE_METEOROLOGY,
+        "geoid_undulation_m": 0.0,
         "mapping_function": "niell",
         "minimum_elevation_deg": 0.0,
     }
@@ -1136,9 +1217,14 @@ def test_a_configured_troposphere_changes_the_visibilities(tmp_path) -> None:
         {
             "T": {
                 "mapping_function": "niell",
+                "geoid_undulation_m": 0.0,
                 "zenith_delay": {"kind": "explicit"},
                 "minimum_elevation_deg": 0.0,
-                "opacity": {"zenith_opacity": 0.3},
+                "opacity": {
+                    "model": "per_channel",
+                    "zenith_opacity": [0.3, 0.3, 0.3],
+                    "mapping_component": "hydrostatic",
+                },
             }
         },
     )
@@ -1169,13 +1255,27 @@ def test_a_common_delay_cancels_on_a_flat_homogeneous_array(tmp_path) -> None:
     an implementation which accidentally made the delay antenna-dependent would
     fail here loudly rather than pass a loose bound.
 
-    What breaks the symmetry in RadioSim's model is the antennas' own heights,
-    through both the Saastamoinen formula and the Niell height correction.  A
-    per-antenna *atmosphere* -- different pressures, or a turbulent screen --
-    is out of scope.
+    The delay here is written out, so both antennas carry the same one.  A
+    Saastamoinen delay would not cancel exactly even on this flat fixture: each
+    antenna is read at its own ellipsoidal height, and 14 m along the tangent
+    plane is 1.5e-5 m above the ellipsoid, a lower pressure and a shorter dry
+    delay.  A turbulent screen is out of scope.
     """
     clean = _cube(tmp_path, None)
-    delayed = _cube(tmp_path, _SOLVER_DELAY_ONLY)
+    delayed = _cube(
+        tmp_path,
+        {
+            "T": {
+                "zenith_delay": {
+                    "kind": "explicit",
+                    "zenith_hydrostatic_delay_m": 2.3,
+                    "zenith_wet_delay_m": 0.2,
+                },
+                "mapping_function": "simple",
+                "minimum_elevation_deg": 0.0,
+            }
+        },
+    )
 
     assert float(np.max(np.abs(delayed - clean))) / float(np.max(np.abs(clean))) < 1e-14
 
@@ -1215,7 +1315,11 @@ def test_the_opacity_scales_the_visibility_by_exp_minus_tau(tmp_path) -> None:
                 "zenith_delay": {"kind": "explicit"},
                 "mapping_function": "simple",
                 "minimum_elevation_deg": 0.0,
-                "opacity": {"zenith_opacity": zenith_opacity},
+                "opacity": {
+                    "model": "per_channel",
+                    "zenith_opacity": [zenith_opacity] * 3,
+                    "mapping_component": "hydrostatic",
+                },
             }
         },
         polarized=False,
@@ -1429,8 +1533,8 @@ def test_the_absolute_delay_uses_the_reference_mapping_functions() -> None:
         zenith_wet_delay_m=np.full(2, 0.12),
         mapping_function="niell",
         latitude_deg=-45.0,
-        heights_m=np.full(2, 1073.0),
-        zenith_opacity=None,
+        orthometric_heights_m=np.full(2, 1073.0),
+        opacity=None,
         minimum_elevation_deg=0.0,
     )
     assert day_of_year_from_mjd(60_703.0) == 28.0

@@ -217,7 +217,9 @@ def test_sampled_only_polarization_materializes_on_dask_cpu() -> None:
     sky = _sampled_sky(
         q=SAMPLED_POL.copy(), u=-SAMPLED_POL.copy(), v=SAMPLED_POL.copy()
     )
-    backend = get_backend("dask", mode="cpu", precision=sky.precision)
+    backend = get_backend(
+        "dask", mode="cpu", precision=sky.precision, chunks="whole_array"
+    )
     converted = materialize_healpix_model(
         sky, nside=NSIDE, frequencies=FREQUENCIES_HZ, backend=backend
     )

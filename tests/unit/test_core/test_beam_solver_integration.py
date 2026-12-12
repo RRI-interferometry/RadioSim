@@ -32,7 +32,11 @@ from tests.fixtures.beamfits import (
     BeamScienceVariant,
     write_scalar_efield_beamfits,
 )
-from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
+from tests.fixtures.configs import (
+    backend_execution,
+    valid_config_mapping,
+    with_receptor_frame,
+)
 
 FREQUENCY_HZ = 100_000_000.0
 FREQUENCIES = np.array([FREQUENCY_HZ], dtype=np.float64)
@@ -43,6 +47,7 @@ TIME_GRID = build_observation_time_grid(
     start_time=OBSTIME.isot,
     duration_seconds=1.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 ALTITUDE_RAD = np.pi / 3.0
 AZIMUTH_RAD = 0.0
@@ -1024,6 +1029,7 @@ def test_removed_solver_beam_keywords_raise_ordinary_type_errors(
         "freqs": FREQUENCIES,
         "duration_seconds": 1.0,
         "time_step_seconds": 1.0,
+        "exposure_rule": "full_cadence",
         "backend": get_backend("numpy"),
     }
     with pytest.raises(TypeError, match="beam_manager"):
@@ -1189,7 +1195,7 @@ def test_pointing_and_ruze_are_backend_parity_clean(tmp_path, backend_name):
     def _cube(backend: str) -> np.ndarray:
         mapping = _tier7i_mapping(tmp_path, beams)
         execution = dict(mapping["execution"])
-        execution["backend"] = backend
+        execution.update(backend_execution(backend))
         mapping["execution"] = execution
         simulator = Simulator.from_mapping(
             with_receptor_frame(mapping), base_dir=tmp_path

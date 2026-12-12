@@ -37,6 +37,7 @@ from radiosim.core.sky.operations import parallel
 from radiosim.io.config import VisibilityConfig
 from radiosim.io.config_resolution import ConfigSemanticError
 from tests.fixtures.configs import (
+    backend_execution,
     valid_config_mapping,
     visibility_section,
 )
@@ -100,13 +101,14 @@ def _mapping(
             "channel_widths_hz": [1e5, 1e5],
         },
         execution={
-            "backend": backend,
+            **backend_execution(backend),
             "sky_loading": {"executor": "thread", "max_workers": 1},
         },
         obs_time={
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 3600,
             "time_step_seconds": 600,
+            "exposure_rule": "full_cadence",
         },
         **({} if sky_sources is None else {"sky_sources": sky_sources}),
     )

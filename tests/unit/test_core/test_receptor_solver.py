@@ -48,6 +48,7 @@ TIME_GRID = build_observation_time_grid(
     start_time=OBSTIME.isot,
     duration_seconds=1.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 ALTITUDE_RAD = np.pi / 3.0
 AZIMUTH_RAD = 0.0

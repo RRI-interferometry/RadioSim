@@ -36,6 +36,7 @@ from radiosim.core.beam.errors import (
     BeamFrequencyDomainError,
     InconsistentBeamAssignmentError,
     NonFiniteBeamResponseError,
+    OffsetReflectorError,
     SquintFrequencyDomainError,
     SquintReceptorBasisError,
     UnsupportedBeamBasisError,
@@ -56,7 +57,12 @@ from radiosim.core.beam.models import (
 )
 from radiosim.core.instrument import AntennaId
 from radiosim.core.precision import PrecisionConfig
-from radiosim.core.receptor import ResolvedReceptorSet
+from radiosim.core.receptor import (
+    ResolvedFeedPair,
+    ResolvedReceptorSet,
+    ResolvedSingleFeed,
+    UnsupportedFeedGeometryError,
+)
 
 if TYPE_CHECKING:
     from radiosim.backends.base import ArrayBackend
@@ -177,7 +183,47 @@ class _SquintPlan:
     squint: ResolvedSquint
     receptor_basis: str
     feed_rotation_rad: float
-    feed_array: tuple[str, str]
+    feed_array: tuple[str, ...]
+    feed_pair: ResolvedFeedPair | None = None
+    single_feed: ResolvedSingleFeed | None = None
+
+
+def _check_squint_inverse_precision(
+    plans: Mapping[AntennaId, _SquintPlan], precision: PrecisionConfig
+) -> None:
+    """Refuse a general pair whose squint inverse loses too much at this dtype.
+
+    ``C^-1`` amplifies rounding by about ``1/|det C|``.  Resolution's
+    :data:`~radiosim.core.receptor.MIN_FEED_PAIR_DETERMINANT` keeps the relative
+    rounding of the inverse below ``eps64 / 1e-9`` (about ``2.2e-7``) at
+    ``complex128``; the squinted beam is composed at the beam's evaluation dtype
+    (the ``default`` precision), so the same relative bound scales the
+    determinant limit by ``eps(dtype) / eps64``.  At ``complex128`` the limit is
+    the resolution bound itself; at ``complex64`` it is about ``0.54``.
+    """
+    from radiosim.core.receptor import (
+        MIN_FEED_PAIR_DETERMINANT,
+        DegenerateFeedPairError,
+    )
+
+    dtype = np.dtype(precision.get_complex_dtype("default"))
+    limit = MIN_FEED_PAIR_DETERMINANT * float(
+        np.finfo(dtype).eps / np.finfo(np.float64).eps
+    )
+    for antenna_id, plan in plans.items():
+        if plan.feed_pair is None:
+            continue
+        determinant = plan.feed_pair.determinant_magnitude()
+        if determinant < limit:
+            raise DegenerateFeedPairError(
+                "beams.squint: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} has a "
+                f"general feed pair with |det C| = {determinant!r}, below "
+                f"{limit!r}, the bound at which the squinted beam's C^-1, "
+                f"composed at {dtype.name}, keeps the relative rounding of the "
+                "double-precision bound (about 2.2e-7). Use a higher 'default' "
+                "precision or a pair closer to orthogonal."
+            )
 
 
 def _squint_arcsine_argument(
@@ -1393,16 +1439,40 @@ def _evaluate_squinted_response(
         samples.append(np.asarray(sampled)[:, 0, 0])
 
     result_dtype = np.dtype(samples[0].dtype)
+    if squint_plan.single_feed is not None:
+        # One feed sees its own displaced beam: ``C E = d C`` on its one row is
+        # met by the scalar ``E = d I2`` (the zero row of ``C`` reads nothing).
+        single = np.zeros((samples[0].size, 2, 2), dtype=result_dtype, order="C")
+        single[:, 0, 0] = samples[0]
+        single[:, 1, 1] = samples[0]
+        single.setflags(write=False)
+        return single
     diagonal = np.zeros((samples[0].size, 2, 2), dtype=result_dtype, order="C")
     diagonal[:, 0, 0] = samples[0]
     diagonal[:, 1, 1] = samples[1]
-    receptor = _native_receptor_matrix(
-        squint_plan.receptor_basis,
-        squint_plan.feed_rotation_rad,
-        result_dtype,
-    )
+    if squint_plan.feed_pair is None:
+        receptor = _native_receptor_matrix(
+            squint_plan.receptor_basis,
+            squint_plan.feed_rotation_rad,
+            result_dtype,
+        )
+        # Unitary: ``C^-1 = C^dagger`` exactly, and the ideal pair keeps the
+        # bits it always had.
+        inverse = receptor.conj().T
+    else:
+        # A general pair: ``C E = D_b C`` needs ``E = C^-1 D_b C``, a change
+        # of coordinates.  The explicit 2x2 inverse keeps any complex width.
+        receptor = squint_plan.feed_pair.matrix(result_dtype)
+        determinant = receptor[0, 0] * receptor[1, 1] - receptor[0, 1] * receptor[1, 0]
+        inverse = (
+            np.array(
+                [[receptor[1, 1], -receptor[0, 1]], [-receptor[1, 0], receptor[0, 0]]],
+                dtype=result_dtype,
+            )
+            / determinant
+        )
     composed = np.array(
-        receptor.conj().T @ diagonal @ receptor,
+        inverse @ diagonal @ receptor,
         dtype=result_dtype,
         copy=True,
         order="C",
@@ -1505,6 +1575,92 @@ class BeamSystem:
                 "beam state is inconsistent."
             )
         return key
+
+    def sampled_frame_zeniths(
+        self, antenna_id: AntennaId, *, frequency_hz: float
+    ) -> np.ndarray:
+        """Return the topocentric zenith of every frame the evaluator samples.
+
+        Each row is a unit ``(East, North, Up)`` vector.  :meth:`evaluate_jones`
+        rotates the visible directions into the antenna's beam frame (pointing
+        offset) and, under squint, into each native feed's displaced frame, or
+        under an offset reflector into each circular hand's displaced frame,
+        and the evaluator returns zero wherever a rotated direction falls
+        below that frame's own horizon.  The response is therefore cut along
+        the great circle normal to each row, inside the visible sky, and an
+        integral over the sky converges only if it is split there.  Without a
+        pointing offset, squint or offset reflector the one sampled frame is the topocentric
+        frame, its horizon is the true horizon, and the result is empty.
+        """
+        canonical = _require_lookup_antenna_id(antenna_id)
+        canonical = AntennaId(canonical.number, canonical.name)
+        offset = self.__runtime.frame_by_antenna.get(canonical)
+        squint_plan = self.__runtime.squint_by_antenna.get(canonical)
+        reflector = next(
+            (
+                getattr(
+                    getattr(assignment.definition, "model", None),
+                    "offset_reflector",
+                    None,
+                )
+                for assignment in self.state.resolved.assignments
+                if assignment.antenna_id == canonical
+            ),
+            None,
+        )
+        if offset is None and squint_plan is None and reflector is None:
+            return np.empty((0, 3), dtype=np.float64)
+        # East, North, Up as (altitude, azimuth): the rotations are linear, so
+        # the zenith n of a frame R satisfies n_j = Up . R e_j.
+        altitude = np.array([0.0, 0.0, math.pi / 2.0], dtype=np.float64)
+        azimuth = np.array([math.pi / 2.0, 0.0, 0.0], dtype=np.float64)
+        if offset is not None:
+            altitude, azimuth = _rotate_into_beam_frame(altitude, azimuth, offset)
+        frames: list[np.ndarray] = []
+        if reflector is not None:
+            # Exclusive with squint; its evaluator displaces the beam-frame
+            # directions it is given, once per circular hand.
+            from radiosim.core.beam.offset_reflector import hand_displacement
+
+            beta_r, delta = hand_displacement(reflector, float(frequency_hz))
+            for sign in (1.0, -1.0):
+                displaced, _ = _displaced_beam_directions(
+                    np.asarray(altitude, dtype=np.float64),
+                    np.asarray(azimuth, dtype=np.float64),
+                    beta_squint_rad=beta_r,
+                    signed_offset_rad=sign * delta,
+                )
+                frames.append(np.asarray(displaced, dtype=np.float64))
+        elif squint_plan is None:
+            frames.append(np.asarray(altitude, dtype=np.float64))
+        else:
+            squint = squint_plan.squint
+            offset_rad = math.asin(
+                _squint_arcsine_argument(
+                    reference_frequency_hz=squint.reference_frequency_hz,
+                    per_feed_offset_deg_at_reference=(
+                        squint.per_feed_offset_deg_at_reference
+                    ),
+                    frequency_hz=float(frequency_hz),
+                )
+            )
+            beta_squint_rad = _squint_position_angle_rad(
+                squint,
+                boresight_altitude_rad=(
+                    math.pi / 2.0 if offset is None else offset.boresight_altitude_rad
+                ),
+            )
+            for label in squint_plan.feed_array:
+                sign = 1.0 if label == squint.positive_native_feed else -1.0
+                displaced, _ = _displaced_beam_directions(
+                    np.asarray(altitude, dtype=np.float64),
+                    np.asarray(azimuth, dtype=np.float64),
+                    beta_squint_rad=beta_squint_rad,
+                    signed_offset_rad=sign * offset_rad,
+                )
+                frames.append(np.asarray(displaced, dtype=np.float64))
+        zeniths = np.sin(np.stack(frames))
+        return zeniths / np.linalg.norm(zeniths, axis=1, keepdims=True)
 
     def evaluate_jones(
         self,
@@ -1799,6 +1955,20 @@ def _squint_plans(
     )
     if not squinting:
         return {}
+    for assignment in squinting:
+        # D18 L3: an offset reflector's circular squint is the same mechanism
+        # as beams.squint, and the squint composition reads only the scalar
+        # part of its evaluator, so one antenna may not carry both.
+        model = getattr(assignment.definition, "model", None)
+        if getattr(model, "offset_reflector", None) is not None:
+            antenna_id = assignment.antenna_id
+            raise OffsetReflectorError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} carries "
+                "both beams.squint and beams.model.offset_reflector; the offset "
+                "reflector already displaces the two circular hands, so the "
+                "squint would count the effect twice. Remove one of them."
+            )
     if receptors is None:
         raise TypeError(
             "load_beam_system requires the resolved receptor set whenever any "
@@ -1859,6 +2029,8 @@ def _squint_plans(
             receptor_basis=receptor.basis,
             feed_rotation_rad=receptor.feed_rotation_rad,
             feed_array=receptor.feed_array,
+            feed_pair=receptor.feed_pair,
+            single_feed=receptor.single_feed,
         )
     return plans
 
@@ -1920,6 +2092,26 @@ def _efield_receptor_expectations(
                 "receptor and beam resolution disagree."
             )
         canonical = AntennaId(antenna_id.number, antenna_id.name)
+        if receptor.single_feed is not None:
+            raise UnsupportedFeedGeometryError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} has a "
+                "single feed (receptors.*.single_feed) and a full-efield beam. "
+                "The beam describes a native feed pair; choosing one of its feeds "
+                "for a one-receptor antenna is not implemented, and the single "
+                "feed's ellipse would be read a second time. Use a scalar or "
+                "squinted beam with a single feed."
+            )
+        if receptor.feed_pair is not None:
+            raise UnsupportedFeedGeometryError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} has a "
+                "general feed pair (receptors.*.feeds) and a full-efield beam. "
+                "The beam's native-feed efield already is the feeds' "
+                "polarization response, so the feed ellipses would be either "
+                "unread or counted twice; use the ideal basis/feed_rotation_deg "
+                "form with this beam, or a scalar or squinted beam with the pair."
+            )
         if _is_short_dipole_definition(assignment.definition) and (
             receptor.basis != "linear"
         ):
@@ -2017,6 +2209,25 @@ def _preload_plans(
         observation_frequencies_hz=frequencies,
         receptors=receptors,
     )
+    for assignment in resolved_state.assignments:
+        # D18 L3: the offset reflector's validity range needs the resolved
+        # diameter and the band, and no handler.
+        offset = getattr(
+            getattr(assignment.definition, "model", None), "offset_reflector", None
+        )
+        if offset is not None:
+            from radiosim.core.beam.offset_reflector import check_offset_reflector
+
+            antenna_id = assignment.antenna_id
+            check_offset_reflector(
+                offset,
+                diameter_m=assignment.antenna_diameter_m,
+                observation_frequencies_hz=frequencies,
+                identity=(
+                    f"beams: canonical antenna number={antenna_id.number}, "
+                    f"name={antenna_id.name!r}"
+                ),
+            )
     efield_expectations = _efield_receptor_expectations(
         resolved_state,
         receptors=receptors,
@@ -2075,6 +2286,7 @@ def _load_beam_system(
         observation_frequencies_hz=observation_frequencies_hz,
         receptors=receptors,
     )
+    _check_squint_inverse_precision(squint_by_antenna, precision)
     efield_latitude_rad = _efield_site_latitude(
         site_latitude_rad,
         required=bool(efield_expectations),

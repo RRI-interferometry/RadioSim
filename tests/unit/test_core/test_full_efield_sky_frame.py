@@ -47,7 +47,7 @@ from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import create_from_arrays
 from radiosim.core.sky.operations import parallel
 from tests.fixtures.beamfits import efield_grid_axes, write_efield_beamfits
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 
 FULL_EFIELD_NORMALIZATION = "uvbeam_peak_common_v1"
 
@@ -273,7 +273,7 @@ def autocorrelation_mapping(
         tmp_path,
         beams=beams,
         execution={
-            "backend": backend,
+            **backend_execution(backend),
             "sky_loading": {"executor": "thread", "max_workers": 1},
         },
         frequency={
@@ -285,6 +285,7 @@ def autocorrelation_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         baseline_selection={"correlations": "auto"},
     )
@@ -673,6 +674,7 @@ def test_a_full_efield_beam_on_an_explicitly_fixed_mount_matches_no_mount(
                 "start_time": "2025-01-01T00:00:00",
                 "duration_seconds": 1.0,
                 "time_step_seconds": 1.0,
+                "exposure_rule": "full_cadence",
             },
             baseline_selection={"correlations": "auto"},
         )

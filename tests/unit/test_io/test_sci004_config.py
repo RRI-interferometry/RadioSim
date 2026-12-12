@@ -79,6 +79,11 @@ MMODE_MESSAGES: dict[str, str] = {
         "polarized m-mode input requires an explicit canonical "
         "tangent-polarization frame."
     ),
+    "mmode_start_time_resolution": (
+        "execution.simulator='mmode' accepts obs_time.start_time only to the whole "
+        "millisecond, because the solver anchors its celestial frame there; round "
+        "the start to the millisecond yourself, or use execution.simulator='rime'."
+    ),
     "mmode_iers_range": (
         "the full-sidereal UTC mapping is outside the available offline IERS table."
     ),
@@ -516,6 +521,50 @@ def test_a_full_sidereal_grid_outside_the_offline_iers_table_is_rejected(
         _resolve(tmp_path, "m1.config.mmode_iers_range")
 
     _assert_issue(excinfo.value, "mmode_iers_range")
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [
+        "2025-01-01T00:00:00.123456",
+        "2025-01-01T00:00:00.0000004",
+        "2025-01-01T05:30:00.1234+05:30",
+    ],
+)
+def test_a_start_finer_than_a_millisecond_is_rejected(
+    tmp_path, monkeypatch, start_time
+) -> None:
+    """The frame is anchored at the millisecond, the ERA grid at every digit."""
+    from radiosim.io.config_resolution import ConfigSemanticError
+
+    document = _mmode_document(start_time=start_time)
+    monkeypatch.setitem(FIXTURES, "m1.config.start", document)
+    with pytest.raises(ConfigSemanticError) as excinfo:
+        _resolve(tmp_path, "m1.config.start")
+
+    assert [issue.path for issue in excinfo.value.issues] == ["obs_time.start_time"]
+    _assert_issue(excinfo.value, "mmode_start_time_resolution")
+
+
+@pytest.mark.parametrize(
+    ("start_time", "label"),
+    [
+        ("2025-01-01T00:00:00", "2025-01-01T00:00:00.000"),
+        ("2025-01-01T00:00:00.123", "2025-01-01T00:00:00.123"),
+        ("2025-01-01T00:00:00.123000", "2025-01-01T00:00:00.123"),
+        ("2025-01-01T00:00:00.1230Z", "2025-01-01T00:00:00.123"),
+        ("2025-01-01T05:30:00.123+05:30", "2025-01-01T00:00:00.123"),
+    ],
+)
+def test_a_whole_millisecond_start_is_accepted_and_anchors_the_frame(
+    tmp_path, monkeypatch, start_time, label
+) -> None:
+    """Judged by value, and the published label is then the exact start."""
+    document = _mmode_document(start_time=start_time)
+    monkeypatch.setitem(FIXTURES, "m1.config.start", document)
+    bundle = _resolve(tmp_path, "m1.config.start")
+
+    assert bundle.runtime.observation.time_grid.start_time_iso == label
 
 
 def test_q_time_smearing_is_rejected_because_the_top_hat_owns_it(tmp_path) -> None:

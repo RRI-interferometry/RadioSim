@@ -66,7 +66,21 @@ from radiosim.io.result_errors import (
 )
 
 SCHEMA_NAME: Final = "radiosim.visibility"
-SCHEMA_VERSION: Final = "5.0.0"
+SCHEMA_VERSION: Final = "6.0.0"
+#: The per-sample time arrays of ``resolved_config.observation.time_grid``,
+#: each with the ``coordinates/time`` dataset that stores it.  Schema ``6.0.0``
+#: stores each array once, as that dataset: the copy inside
+#: ``provenance/resolved_config_json`` grew by about 35 bytes per sample and,
+#: being one bounded JSON string, made a run of about 30,000 samples
+#: unpublishable.  The writer leaves the three keys out of the stored JSON and
+#: the reader puts the dataset values back before the fingerprints are checked,
+#: so the in-memory ``resolved_config`` and ``provenance_sha256`` are the same
+#: as before.
+_TIME_GRID_ARRAY_DATASETS: Final = {
+    "utc_jd1": "coordinates/time/utc_jd1",
+    "utc_jd2": "coordinates/time/utc_jd2",
+    "integration_time_seconds": "coordinates/time/integration_time_seconds",
+}
 DIMENSION_ORDER: Final = "time,baseline,frequency,correlation"
 VISIBILITY_UNIT: Final = "Jy"
 #: pyuvdata's name for how the correlations relate to Stokes I: the in-memory
@@ -206,6 +220,11 @@ _NOISE_DATASETS: Final = {
     "noise/sigma",
 }
 _NOISE_NOISELESS: Final = "noise/noiseless_visibilities"
+#: The per-antenna receptor geometry beyond an ideal pair (a general pair or a
+#: single feed), one JSON list in antenna order with ``null`` for an ideal
+#: pair.  Written only when some antenna has such geometry, so a file of ideal
+#: pairs keeps its exact objects.
+_RECEPTOR_GEOMETRY: Final = "receptors/feed_geometry_json"
 _JSON_PATHS: Final = {
     "provenance/instrument_json": "instrument",
     "provenance/selection_json": "selection",
@@ -218,7 +237,7 @@ _JSON_PATHS: Final = {
     "provenance/history_json": "history",
 }
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-#: A schema-``5.0.0`` result solves at most two components, so a longer
+#: A schema-``6.0.0`` result solves at most two components, so a longer
 #: component list is forged.  The bound is checked before the sequence is walked, so a hostile
 #: file cannot make the reader iterate an attacker-sized list.
 _MAX_SOLVED_COMPONENTS: Final = 2
@@ -419,6 +438,20 @@ def _jones_text_payloads(snapshot: Mapping[str, object]) -> dict[str, bytes]:
     }
 
 
+def _receptor_geometry_rows(result: SimulationResult) -> list[object]:
+    """Return each antenna's ``feed_pair``/``single_feed`` payload, or ``None``."""
+    rows: list[object] = []
+    for antenna in result.instrument.antennas:
+        receptor = result.receptors.receptor_by_antenna[antenna.id]
+        if receptor.single_feed is not None:
+            rows.append({"single_feed": receptor.single_feed.to_payload()})
+        elif receptor.feed_pair is not None:
+            rows.append({"feed_pair": receptor.feed_pair.to_payload()})
+        else:
+            rows.append(None)
+    return rows
+
+
 def _prepare_text_payloads(
     result: SimulationResult,
     instrument: dict[str, object],
@@ -471,6 +504,11 @@ def _prepare_text_payloads(
             for index, antenna in enumerate(result.instrument.antennas)
         ),
     }
+    geometry = _receptor_geometry_rows(result)
+    if any(row is not None for row in geometry):
+        payloads[_RECEPTOR_GEOMETRY] = _encode_json(
+            geometry, field_name=_RECEPTOR_GEOMETRY
+        )
     jones_snapshot = dict(result.jones)
     if jones_snapshot:
         payloads.update(_jones_text_payloads(jones_snapshot))
@@ -485,7 +523,7 @@ def _prepare_text_payloads(
         "beam_json": beam,
         "backend_json": backend,
         "solver_json": solver,
-        "resolved_config_json": resolved_config,
+        "resolved_config_json": _stored_resolved_config(resolved_config),
         "configuration_source_json": configuration_source,
         "performance_json": performance,
         "history_json": history,
@@ -509,6 +547,41 @@ def _prepare_text_payloads(
     return payloads
 
 
+def _stored_resolved_config(resolved_config: dict[str, object]) -> dict[str, object]:
+    """Return ``resolved_config`` as stored: without the per-sample time arrays.
+
+    Only ``observation.time_grid`` is rebuilt; every other branch is shared
+    with the caller's tree, which is not modified.  The arrays are written once,
+    as the ``coordinates/time`` datasets, and :func:`_restore_time_grid_arrays`
+    puts them back on read.  A result whose snapshot does not hold the three
+    arrays is refused: the reader could not rebuild it.
+    """
+    observation = resolved_config.get("observation")
+    time_grid = (
+        cast(Mapping[str, object], observation).get("time_grid")
+        if isinstance(observation, Mapping)
+        else None
+    )
+    if not isinstance(time_grid, Mapping) or not set(_TIME_GRID_ARRAY_DATASETS) <= set(
+        cast(Mapping[str, object], time_grid)
+    ):
+        raise FormatRepresentationError(
+            "resolved configuration has no observation.time_grid with the "
+            "per-sample time arrays"
+        )
+    grid = cast(Mapping[str, object], time_grid)
+    stored_grid = {
+        key: value
+        for key, value in grid.items()
+        if key not in _TIME_GRID_ARRAY_DATASETS
+    }
+    stored_observation = {
+        **cast(Mapping[str, object], observation),
+        "time_grid": stored_grid,
+    }
+    return {**resolved_config, "observation": stored_observation}
+
+
 def _prepare_result(result: object) -> _PreparedResult:
     if type(result) is not SimulationResult:
         raise TypeError("result must be an exact SimulationResult")
@@ -518,11 +591,12 @@ def _prepare_result(result: object) -> _PreparedResult:
     dtype = typed.visibilities.dtype
     if dtype.kind == "c" and dtype.itemsize == 32:
         raise FormatRepresentationError(
-            "complex256 is not representable in radiosim.visibility HDF5 5.0.0"
+            f"complex256 is not representable in radiosim.visibility HDF5 "
+            f"{SCHEMA_VERSION}"
         )
     if dtype not in {np.dtype("complex64"), np.dtype("complex128")}:
         raise FormatRepresentationError(
-            "HDF5 5.0.0 requires complex64 or complex128 visibilities"
+            f"HDF5 {SCHEMA_VERSION} requires complex64 or complex128 visibilities"
         )
     instrument = _mapping_tree(
         typed.instrument.to_snapshot(),
@@ -1019,12 +1093,27 @@ def _write_hdf5_content(
         [receptor.feed_rotation_rad for receptor in ordered_receptors],
         spec=specs["receptors/feed_rotation_rad"],
     )
+    # A single feed has one angle; its row is padded with NaN in the second
+    # column, which the reader requires exactly where the geometry says so.
     _numeric_dataset(
         handle,
         "receptors/feed_angle_rad",
-        [list(receptor.feed_angle_rad) for receptor in ordered_receptors],
+        [
+            list(receptor.feed_angle_rad)
+            if len(receptor.feed_angle_rad) == 2
+            else [receptor.feed_angle_rad[0], math.nan]
+            for receptor in ordered_receptors
+        ],
         spec=specs["receptors/feed_angle_rad"],
     )
+    if _RECEPTOR_GEOMETRY in prepared.text_payloads:
+        _string_dataset(
+            handle,
+            h5py,
+            _RECEPTOR_GEOMETRY,
+            cast(bytes, prepared.text_payloads[_RECEPTOR_GEOMETRY]),
+            spec=specs[_RECEPTOR_GEOMETRY],
+        )
 
     # The ``jones/`` group exists only when an optional Jones or baseline term
     # was configured.  A run with no ``jones:`` section writes a file with no
@@ -1146,7 +1235,7 @@ def write_result_hdf5(
     *,
     overwrite: bool = False,
 ) -> Path:
-    """Write a complete ``radiosim.visibility`` 5.0.0 result atomically.
+    """Write a complete ``radiosim.visibility`` 6.0.0 result atomically.
 
     Parameters
     ----------
@@ -1403,6 +1492,8 @@ def _inspect_tree(handle: Any, h5py: Any) -> dict[str, Any]:
         expected_datasets |= _NOISE_DATASETS
         if _NOISE_NOISELESS in datasets:
             expected_datasets.add(_NOISE_NOISELESS)
+    if _RECEPTOR_GEOMETRY in datasets:
+        expected_datasets.add(_RECEPTOR_GEOMETRY)
     if groups != _GROUPS | optional_present or set(datasets) != expected_datasets:
         raise UnsafeResultInputError("HDF5 object allowlist mismatch")
     return datasets
@@ -1486,6 +1577,7 @@ def _metadata_specs(
         "coordinates/correlation/basis": _DatasetSpec((), "utf8", ()),
         "receptors/output_basis": _DatasetSpec((), "utf8", ()),
         "receptors/receptor_sha256": _DatasetSpec((), "utf8", ()),
+        _RECEPTOR_GEOMETRY: _DatasetSpec((), "utf8", ()),
         "jones/enabled_terms": _DatasetSpec((), "utf8", ()),
         "jones/chain_order": _DatasetSpec((), "utf8", ()),
         "jones/term_snapshots_json": _DatasetSpec((), "utf8", ()),
@@ -2092,6 +2184,42 @@ def _snapshot_list(
     return cast(list[object], value)
 
 
+def _restore_time_grid_arrays(
+    resolved_config: dict[str, object],
+    utc_jd1: np.ndarray,
+    utc_jd2: np.ndarray,
+    integration: np.ndarray,
+) -> None:
+    """Put the per-sample time arrays back into the stored ``resolved_config``.
+
+    Schema ``6.0.0`` stores them only as the ``coordinates/time`` datasets.  A
+    stored snapshot that still carries any of them is refused rather than
+    compared, so the file has one copy of each array.  The rebuilt snapshot is
+    exactly the in-memory one (float64 values, JSON arrays), and
+    ``provenance_sha256`` binds it, so an edited time dataset is still caught.
+    """
+    observation = _snapshot_mapping(
+        resolved_config,
+        "observation",
+        context="resolved_config",
+    )
+    stored = _snapshot_mapping(observation, "time_grid", context="observation")
+    repeated = sorted(set(stored) & set(_TIME_GRID_ARRAY_DATASETS))
+    if repeated:
+        raise UnsafeResultInputError(
+            f"HDF5 {SCHEMA_VERSION} stores the per-sample time arrays only as "
+            "coordinates/time datasets; resolved_config_json must not repeat "
+            + ", ".join(repeated)
+        )
+    restored: dict[str, object] = {
+        **stored,
+        "utc_jd1": utc_jd1.tolist(),
+        "utc_jd2": utc_jd2.tolist(),
+        "integration_time_seconds": integration.tolist(),
+    }
+    observation["time_grid"] = {key: restored[key] for key in sorted(restored)}
+
+
 def _build_time_grid(
     resolved_config: Mapping[str, object],
     utc_jd1: np.ndarray,
@@ -2109,9 +2237,11 @@ def _build_time_grid(
     re-derivation from ``(start, duration, cadence)`` can reproduce them.  The
     stored arrays are therefore the authority for that arm, exactly as
     ``core/time_grid.py``'s own m-mode factory treats them, and the direct arm
-    keeps its unchanged strict re-derivation.  Both arms still require the
-    structured datasets and the resolved-configuration snapshot to agree
-    element for element, which is what makes a forged coordinate detectable.
+    keeps its unchanged strict re-derivation.  Under schema ``6.0.0`` the
+    snapshot's per-sample arrays are the structured datasets themselves (see
+    :func:`_restore_time_grid_arrays`); the element-for-element comparison is
+    kept as a guard, and a forged coordinate is detected by the
+    re-derivation (direct arm) and by ``provenance_sha256``.
     """
     observation = _snapshot_mapping(
         resolved_config,
@@ -2123,6 +2253,7 @@ def _build_time_grid(
         "schema_version",
         "interval_semantics",
         "start_time_iso",
+        "exposure_rule",
         "duration_seconds",
         "cadence_seconds",
         "utc_jd1",
@@ -2158,11 +2289,14 @@ def _build_time_grid(
                 duration_seconds=cast(float, snapshot["duration_seconds"]),
                 cadence_seconds=cast(float, snapshot["cadence_seconds"]),
             )
+            if snapshot["exposure_rule"] != grid.exposure_rule:
+                raise ValueError("invalid m-mode exposure rule")
         else:
             grid = build_observation_time_grid(
                 start_time=cast(str, snapshot["start_time_iso"]),
                 duration_seconds=cast(float, snapshot["duration_seconds"]),
                 cadence_seconds=cast(float, snapshot["cadence_seconds"]),
+                exposure_rule=cast(str, snapshot["exposure_rule"]),
             )
     except Exception as exc:
         raise UnsafeResultInputError("HDF5 time-grid contract is invalid") from exc
@@ -2326,25 +2460,61 @@ def _read_receptor_group(
         datasets["receptors/feed_angle_rad"],
         path="receptors/feed_angle_rad",
     )
+    geometry: list[object] = [None] * len(antenna_numbers)
+    if _RECEPTOR_GEOMETRY in datasets:
+        text, _ = _bounded_dataset_text(
+            datasets[_RECEPTOR_GEOMETRY],
+            path=_RECEPTOR_GEOMETRY,
+            limit=limits.max_single_string_bytes,
+        )
+        parsed = _parse_json(text, path=_RECEPTOR_GEOMETRY)
+        if (
+            type(parsed) is not list
+            or len(cast(list[object], parsed)) != len(antenna_numbers)
+            or all(row is None for row in cast(list[object], parsed))
+        ):
+            raise UnsafeResultInputError(
+                f"HDF5 {_RECEPTOR_GEOMETRY} must list every antenna and name at "
+                "least one non-ideal receptor"
+            )
+        geometry = cast(list[object], parsed)
+    single = [
+        isinstance(row, dict) and set(cast(dict[str, object], row)) == {"single_feed"}
+        for row in geometry
+    ]
+    padding = np.array([[False, flag] for flag in single], dtype=np.bool_).reshape(
+        len(single), 2
+    )
     if (
         not np.all(np.isfinite(rotations))
-        or not np.all(np.isfinite(angles))
+        or angles.shape != padding.shape
+        or not np.all(np.isfinite(angles[~padding]))
+        or not np.all(np.isnan(angles[padding]))
         or not np.all(np.abs(rotations) <= math.pi)
     ):
         raise UnsafeResultInputError("HDF5 receptor feed geometry is invalid")
+    rows: list[dict[str, object]] = []
+    for index in range(len(antenna_numbers)):
+        row: dict[str, object] = {
+            "antenna_number": int(numbers[index]),
+            "antenna_name": names[index],
+            "basis": bases[index],
+            "feed_rotation_rad": float(rotations[index]),
+            "feed_angle_rad": [
+                float(value)
+                for value in (angles[index][:1] if single[index] else angles[index])
+            ],
+        }
+        extra = geometry[index]
+        if extra is not None:
+            if not isinstance(extra, dict) or len(cast(dict[str, object], extra)) != 1:
+                raise UnsafeResultInputError("HDF5 receptor feed geometry is invalid")
+            row.update(cast(dict[str, object], extra))
+        rows.append(row)
     return {
         "output_basis": output_basis,
         "receptor_sha256": receptor_sha256,
-        "receptors": [
-            {
-                "antenna_number": int(numbers[index]),
-                "antenna_name": names[index],
-                "basis": bases[index],
-                "feed_rotation_rad": float(rotations[index]),
-                "feed_angle_rad": [float(value) for value in angles[index]],
-            }
-            for index in range(len(antenna_numbers))
-        ],
+        "receptors": rows,
     }
 
 
@@ -2415,7 +2585,7 @@ def _validate_component_provenance(snapshots: Mapping[str, object]) -> None:
 
     The solved components,
     their element counts, and the two per-component timings part of schema
-    ``5.0.0``.  The canonical model validates them again when the result is
+    ``6.0.0``.  The canonical model validates them again when the result is
     built, but that happens after the visibility cube has been allocated, so
     the checks are also made here, from the parsed and already byte-bounded
     JSON, while the reader has allocated nothing but metadata.
@@ -2507,6 +2677,7 @@ def _validate_structured_identity(
     ):
         raise UnsafeResultInputError("HDF5 time coordinates are invalid")
     resolved_config = cast(dict[str, object], snapshots["resolved_config"])
+    _restore_time_grid_arrays(resolved_config, utc_jd1, utc_jd2, integration)
     solver_snapshot = cast(dict[str, object], snapshots["solver"])
     time_grid = _build_time_grid(
         resolved_config,
@@ -2795,6 +2966,7 @@ def _load_open_file(
             path in _JONES_DATASETS
             or path in _NOISE_DATASETS
             or path == _NOISE_NOISELESS
+            or path == _RECEPTOR_GEOMETRY
             or path in _DRIFT_PHASE_DATASETS ^ _TRACKED_PHASE_DATASETS
         ) and path not in datasets:
             # The optional groups.  ``_inspect_tree`` has already enforced
@@ -2897,14 +3069,14 @@ def load_result_hdf5(
     *,
     limits: HDF5ReadLimits = HDF5ReadLimits(),
 ) -> LoadedSimulationResult:
-    """Load and fully validate a ``radiosim.visibility`` 5.0.0 result.
+    """Load and fully validate a ``radiosim.visibility`` 6.0.0 result.
 
     No partial result is returned. Structural metadata and all allocation
     limits are validated before science payloads are read.
 
     Compatibility is keyed on the file's *format* (``schema_version``), never on
-    the RadioSim release that wrote it: a ``5.0.0`` file written by any release
-    loads under any release that reads ``5.0.0``, and an unknown format is
+    the RadioSim release that wrote it: a ``6.0.0`` file written by any release
+    loads under any release that reads ``6.0.0``, and an unknown format is
     refused with :class:`UnsupportedSchemaVersionError`.  The producer release
     (``radiosim_version``) is metadata: it is verified as part of
     ``provenance_sha256``, reported as ``LoadedSimulationResult.radiosim_version``,

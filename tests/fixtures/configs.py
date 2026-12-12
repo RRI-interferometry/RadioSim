@@ -106,6 +106,7 @@ def valid_config_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "grid",
@@ -166,6 +167,18 @@ def valid_config_mapping(
     ):
         merged["visibility"].setdefault("healpix_pixel_measure", "catalogue_flux")
     return merged
+
+
+def backend_execution(backend: str) -> dict[str, Any]:
+    """The ``execution`` keys that select ``backend`` in a test document.
+
+    ``dask`` also needs its required ``execution.dask`` block; the tests use
+    one chunk per array, the choice under which Dask runs the same NumPy call
+    on the same whole array as the NumPy backend.
+    """
+    if backend == "dask":
+        return {"backend": "dask", "dask": {"chunks": "whole_array"}}
+    return {"backend": backend}
 
 
 #: The two synthetic sources whose combination resolves to a hybrid model:
@@ -233,6 +246,7 @@ def hybrid_config_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         sky_model={
             "flux_unit": "Jy",
@@ -292,6 +306,7 @@ def legacy_runtime_config_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "starting_frequency": 100.0,

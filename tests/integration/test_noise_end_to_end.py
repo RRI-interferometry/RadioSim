@@ -17,7 +17,7 @@ from radiosim.api.simulator import Simulator
 from radiosim.core.noise import NOISE_GENERATOR
 from radiosim.core.result import SimulationResult
 from radiosim.io.config_resolution import UnsupportedConfigError
-from tests.fixtures.configs import hybrid_config_mapping
+from tests.fixtures.configs import backend_execution, hybrid_config_mapping
 
 pytestmark = pytest.mark.integration
 
@@ -103,11 +103,25 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: the noiseless run moves the second.  The noise uses NumPy's float64 ``log``,
 #: ``sqrt``, ``cos`` and ``sin``, so a platform whose libm rounds one of them
 #: differently can move the first digest without any RadioSim change.
+#: Both were re-measured on osx-arm64 py311 (two fresh processes) when the UTC
+#: grid became exact (queue row 70): the two-part Julian dates, which both
+#: digests hash, moved to their correctly rounded values, while the noisy and
+#: the noiseless cubes stayed bit-identical.
+#: Both were re-measured on 2026-12-11 (queue row 62, item b): the analytic
+#: beam now takes ``sin(theta)`` from ``cos(alt)`` instead of
+#: ``sin(fl(pi/2) - alt)``, which moves the noiseless cube by at most 6.7e-15
+#: of its peak and leaves the sigma bit-identical; they were ``92ee5d26...``
+#: and ``588de9cd...`` before, on the parent ``b55f779``.
+#: The two changes met at a merge and both were re-measured there (two fresh
+#: processes): the noisy and noiseless cubes are bit-identical to row 62's, and
+#: row 70's dates enter the digest on top; a tree holding only those two changes
+#: gives the same values.  They are the osx-arm64 Python 3.11 ones; Python 3.12
+#: gives ``3743a71d...`` and ``18f03841...``.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = (
-    "92ee5d26033e215c4a4283c6771fe3c9d282fcd687fa81860652bbc9af7bdea1"
+    "237c3e0ea87c54d9fd80b2f17d13565cea2cb2920200843fca47c7224192a343"
 )
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
-    "588de9cdd76af58913a425632a05f7eae3c1c8874542941be8368ee26ad23376"
+    "f6870e7682186ebfbddbed44c8848964265f59733cf1788ec4b0111a19f45690"
 )
 
 
@@ -132,7 +146,7 @@ def test_noise_is_the_same_on_numpy_jax_and_dask(tmp_path: Path, sky: str) -> No
         backend: _run(
             tmp_path / backend,
             noise=_noise(sky_temperature=sky),
-            execution={"backend": backend},
+            execution=backend_execution(backend),
         )
         for backend in ("numpy", "jax", "dask")
     }
@@ -433,3 +447,76 @@ def test_mmode_supports_noise_through_the_same_stage(
     # The noiseless parent is the pinned m-mode digest of the same run.
     assert result.noise["noiseless_scientific_sha256"] == POINT_ONLY_SCIENTIFIC_SHA256
     assert result.noise_sigma is not None and np.all(result.noise_sigma > 0.0)
+
+
+#: Two antennas whose four receptors all differ, in Jy.
+_RECEPTOR_SEFD = {0: (300.0, 500.0), 1: (400.0, 700.0)}
+
+
+def _per_receptor_noise(**overrides: Any) -> dict[str, Any]:
+    return _noise(
+        receiver={
+            "sefd_per_receptor_jy": {
+                "antennas": {
+                    number: {"x": x, "y": y}
+                    for number, (x, y) in _RECEPTOR_SEFD.items()
+                }
+            }
+        },
+        sky_temperature="excluded",
+        **overrides,
+    )
+
+
+def test_separate_receptor_values_reach_every_product(tmp_path: Path) -> None:
+    """The run's sigma is ``sqrt(S_pa S_qb / (4 dnu tau))`` per product."""
+    result = _run(tmp_path, noise=_per_receptor_noise())
+    assert result.noise_sigma is not None
+    samples = (
+        np.asarray(result.time_grid.integration_time_seconds)[:, None]
+        * np.asarray(result.channel_widths_hz)[None, :]
+    )
+    for index, baseline in enumerate(result.selection.baselines):
+        p, q = baseline.ant1.number, baseline.ant2.number
+        for product, (a, b) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+            if p == q and a == b:
+                expected = _RECEPTOR_SEFD[p][a] / 2.0 / np.sqrt(samples)
+            else:
+                expected = np.sqrt(
+                    _RECEPTOR_SEFD[p][a] * _RECEPTOR_SEFD[q][b] / (4.0 * samples)
+                )
+            np.testing.assert_allclose(
+                result.noise_sigma[:, index, :, product], expected, rtol=1e-15
+            )
+    receiver = result.noise["receiver"]
+    assert receiver["receptor_values"] == "per_receptor"
+
+
+def test_unequal_receptors_reported_in_another_basis_are_refused(
+    tmp_path: Path,
+) -> None:
+    from radiosim.core.noise import NoiseUnsupportedError
+
+    with pytest.raises(NoiseUnsupportedError) as error:
+        _run(
+            tmp_path,
+            noise=_per_receptor_noise(),
+            receptors={"default": {"basis": "linear"}, "output_basis": "circular"},
+        )
+    assert error.value.code == "noise_receptor_values_basis_transform"
+
+
+def test_the_generator_check_is_on_the_run_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run whose generator is not the implemented one is refused.
+
+    The run builds its plan through the plan's own checks, so pretending the
+    implemented generator is another one makes the configured one unknown.
+    """
+    import radiosim.core.noise as noise_module
+
+    monkeypatch.setattr(noise_module, "NOISE_GENERATOR", "another.generator.v1")
+    with pytest.raises(noise_module.NoiseUnsupportedError) as error:
+        _run(tmp_path, noise=_noise())
+    assert error.value.code == "noise_generator_unknown"

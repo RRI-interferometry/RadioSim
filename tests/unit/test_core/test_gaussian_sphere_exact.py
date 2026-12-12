@@ -33,7 +33,7 @@ from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import create_from_arrays
 from radiosim.core.sky.operations import parallel
 from radiosim.io.config_resolution import ConfigSemanticError
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 FWHM_TO_SIGMA = 1.0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
@@ -111,13 +111,14 @@ def _run(
             "channel_widths_hz": [1e6, 1e6],
         },
         execution={
-            "backend": backend,
+            **backend_execution(backend),
             "sky_loading": {"executor": "thread", "max_workers": 1},
         },
         obs_time={
             "start_time": START,
             "duration_seconds": 2400,
             "time_step_seconds": 1200,
+            "exposure_rule": "full_cadence",
         },
     )
     mapping.setdefault("receptors", {})["frame"] = "celestial"

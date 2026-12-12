@@ -18,16 +18,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import Enum
-from importlib import import_module
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 import numpy as np
-from pydantic import ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator
 
 import radiosim.core.beam.models as resolved_beams
 import radiosim.io.beam_config as beam_input
 from radiosim.core.precision import PrecisionConfig
+from radiosim.core.result import InvalidTimeGridError
 from radiosim.core.runtime_config import (
     ConfigurationProvenance,
     FrozenMapping,
@@ -49,11 +49,13 @@ from radiosim.core.sky.registry import loader_registry
 from radiosim.core.time_grid import (
     ObservationTimeGrid,
     build_observation_time_grid,
+    canonical_start_time_iso,
 )
 from radiosim.io.config import (
     CliWorkflowConfig,
     ConfigIssue,
     CustomRegisteredSourceConfig,
+    DaskExecutionConfig,
     ExplicitFrequencyConfig,
     ObsFrequencyConfig,
     PrecisionInput,
@@ -74,6 +76,7 @@ from radiosim.io.instrument_config import (
     KnownTelescopeSourceConfig,
     LayoutFileSourceConfig,
 )
+from radiosim.io.jones_config import JonesConfig
 from radiosim.io.noise_config import NoiseConfig
 from radiosim.io.result_format import ResultFormat
 
@@ -411,6 +414,12 @@ class SimulationOverrides(StrictFrozenModel):
     location: InstrumentLocationConfig | None = None
     start_time: str | None = None
     simulator: Literal["rime"] | None = None
+    #: ``execution.dask.chunks`` replacement: ``"whole_array"`` or the largest
+    #: chunk in bytes.  A ``backend`` override other than ``dask`` drops the
+    #: document's ``execution.dask`` block, which belongs to that backend.
+    dask_chunks: (
+        Literal["whole_array"] | Annotated[int, Field(strict=True, ge=1)] | None
+    ) = None
 
     @field_validator("precision", mode="before")
     @classmethod
@@ -826,6 +835,20 @@ def _apply_overrides(
     if simulation.simulator is not None:
         execution_updates["simulator"] = simulation.simulator
         origins["execution.simulator"] = "override"
+    # The origin of ``execution.dask`` is recorded only when a block exists, so
+    # the provenance of a run on another backend is unchanged by the field.
+    if config.execution.dask is not None:
+        origins["execution.dask"] = "document"
+    if (
+        simulation.backend is not None
+        and simulation.backend != "dask"
+        and config.execution.dask is not None
+    ):
+        execution_updates["dask"] = None
+        origins["execution.dask"] = "override"
+    if simulation.dask_chunks is not None:
+        execution_updates["dask"] = DaskExecutionConfig(chunks=simulation.dask_chunks)
+        origins["execution.dask"] = "override"
     execution = config.execution.model_copy(update=execution_updates)
 
     instrument = config.instrument
@@ -1162,6 +1185,8 @@ def _resolve_illumination(
             illumination.focal_ratio,
             illumination.b_over_lambda,
             illumination.pattern,
+            illumination.form,
+            illumination.narrow_wall_over_lambda,
         )
     if isinstance(illumination, beam_input.DipoleGroundPlaneIlluminationConfig):
         return resolved_beams.ResolvedDipoleGroundPlaneIllumination(
@@ -1169,6 +1194,7 @@ def _resolve_illumination(
             illumination.focal_ratio,
             illumination.height_wavelengths,
             illumination.pattern,
+            illumination.form,
         )
     raise TypeError(f"unsupported illumination type {type(illumination).__name__}")
 
@@ -1191,8 +1217,20 @@ def _resolve_analytic_model(
     if isinstance(model, beam_input.ShortDipoleBeamModelConfig):
         return resolved_beams.ResolvedShortDipoleBeamModel("short_dipole")
     if isinstance(model, beam_input.CircularApertureBeamModelConfig):
+        offset = model.offset_reflector
         return resolved_beams.ResolvedCircularApertureBeamModel(
-            "circular_aperture", _resolve_direct_taper(model.taper)
+            "circular_aperture",
+            _resolve_direct_taper(model.taper),
+            None
+            if offset is None
+            else resolved_beams.ResolvedOffsetReflector(
+                offset.convention,
+                offset.system,
+                offset.focal_length_m,
+                offset.feed_tilt_deg,
+                offset.aperture_centre_offset_m,
+                offset.offset_direction_position_angle_deg,
+            ),
         )
     if isinstance(model, beam_input.RectangularApertureBeamModelConfig):
         return resolved_beams.ResolvedRectangularApertureBeamModel(
@@ -1218,7 +1256,6 @@ def _resolve_analytic_model(
             "numerical_illumination",
             _resolve_illumination(model.illumination),
             _resolve_reflector(model.reflector),
-            256,
         )
     raise TypeError(f"unsupported analytic beam model {type(model).__name__}")
 
@@ -1529,7 +1566,7 @@ def resolve_canonical_era_grid(config: Any) -> Any:
     return build_canonical_era_grid(
         sidereal_samples=config.sidereal_samples,
         integration_fraction=config.integration_fraction,
-        start_time=_normalize_start_time(config.start_time),
+        start_time=canonical_start_time_iso(config.start_time),
     )
 
 
@@ -1546,10 +1583,12 @@ def _resolve_time_grid(config: Any) -> ObservationTimeGrid:
     from radiosim.io.config import FullSiderealObsTimeConfig
 
     if not isinstance(config, FullSiderealObsTimeConfig):
+        _require_start_inside_iers_table(config.start_time)
         return build_observation_time_grid(
-            start_time=_normalize_start_time(config.start_time),
+            start_time=config.start_time,
             duration_seconds=config.duration_seconds,
             cadence_seconds=config.time_step_seconds,
+            exposure_rule=config.exposure_rule,
         )
 
     era_grid = resolve_canonical_era_grid(config)
@@ -1571,6 +1610,30 @@ def _resolve_time_grid(config: Any) -> ObservationTimeGrid:
     )
 
 
+def _iers_range_error(error: Exception) -> ConfigSemanticError:
+    from radiosim.core.iers import IERS_RANGE_CODE
+
+    return ConfigSemanticError(
+        [ConfigIssue("obs_time.start_time", IERS_RANGE_CODE, str(error))]
+    )
+
+
+def _require_start_inside_iers_table(start_time: str) -> None:
+    """Reject a start before the pinned IERS table before the grid is built.
+
+    The exact grid needs a whole-second TAI-UTC offset and refuses UTC before
+    1972.  The pinned table starts later than that, so every such start is
+    also outside the table; checking the start's date first gives the user the
+    actionable ``iers_range`` message instead of the grid's narrower refusal.
+    The full per-sample check still runs on the built grid.
+    """
+    from radiosim.core.iers import IersCoverageError, iers_table_coverage
+
+    canonical = canonical_start_time_iso(start_time)
+    if canonical[:10] < iers_table_coverage().first_utc_iso:
+        raise _iers_range_error(IersCoverageError())
+
+
 def _require_rime_iers_coverage(config: Any, time_grid: ObservationTimeGrid) -> None:
     """Reject a UTC-interval grid outside the pinned offline IERS table.
 
@@ -1581,11 +1644,7 @@ def _require_rime_iers_coverage(config: Any, time_grid: ObservationTimeGrid) -> 
     full-sidereal variant is m-mode's, whose own ``mmode_iers_range`` rule
     already covered its mapped cycle.
     """
-    from radiosim.core.iers import (
-        IERS_RANGE_CODE,
-        IersCoverageError,
-        require_iers_coverage,
-    )
+    from radiosim.core.iers import IersCoverageError, require_iers_coverage
     from radiosim.io.config import FullSiderealObsTimeConfig
 
     if isinstance(config, FullSiderealObsTimeConfig):
@@ -1593,20 +1652,7 @@ def _require_rime_iers_coverage(config: Any, time_grid: ObservationTimeGrid) -> 
     try:
         require_iers_coverage(time_grid)
     except IersCoverageError as error:
-        raise ConfigSemanticError(
-            [
-                ConfigIssue(
-                    "obs_time.start_time",
-                    IERS_RANGE_CODE,
-                    str(error),
-                )
-            ]
-        ) from error
-
-
-def _normalize_start_time(value: str) -> str:
-    time_module: Any = import_module("astropy.time")
-    return str(time_module.Time(value).utc.isot)
+        raise _iers_range_error(error) from error
 
 
 def _resolution_issue(path: str, code: str, message: str) -> ConfigIssue:
@@ -1730,6 +1776,9 @@ def _child_source_path(path: str, item: str | int) -> str:
     return f"{path}.{item}" if path else item
 
 
+_START_TIME_OFFSET = re.compile(r"(?:Z|[+-]\d{2}:\d{2})$")
+
+
 def _normalize_source_value(
     value: object,
     *,
@@ -1750,14 +1799,13 @@ def _normalize_source_value(
     if isinstance(value, np.generic):
         return _normalize_source_value(value.item(), path=path, issues=issues)
     if isinstance(value, str):
-        if path == "obs_time.start_time":
+        if path == "obs_time.start_time" and _START_TIME_OFFSET.search(value.strip()):
+            # Converted exactly; datetime would truncate to microseconds.  An
+            # invalid value is left for validation to report.
             try:
-                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            except ValueError:
+                return canonical_start_time_iso(value)
+            except InvalidTimeGridError:
                 pass
-            else:
-                if parsed.tzinfo is not None and parsed.utcoffset() is not None:
-                    return parsed.astimezone(UTC).replace(tzinfo=None).isoformat()
         return value
     if value is None or isinstance(value, (bool, int, float)):
         return value
@@ -1888,6 +1936,45 @@ def _resolve_noise_paths(
     )
 
 
+def _resolve_jones_paths(
+    jones: JonesConfig | None,
+    resolver: _PathResolver,
+) -> JonesConfig | None:
+    """Return the ``jones:`` section with its input files made absolute.
+
+    The ``G`` gain-table file and the ``Z`` IONEX file are resolved against the
+    document's directory like every other input path and recorded in the
+    configuration provenance.  The term snapshots record each file's SHA-256
+    rather than these paths, so ``jones_sha256`` follows the contents.
+    """
+    if jones is None:
+        return None
+    update: dict[str, Any] = {}
+    if jones.G is not None and jones.G.table is not None:
+        table = jones.G.table
+        resolved = resolver.path(
+            table.path,
+            logical_path="jones.G.table.path",
+            origin="document",
+            expected="file",
+        )
+        update["G"] = jones.G.model_copy(
+            update={"table": table.model_copy(update={"path": resolved})}
+        )
+    if jones.Z is not None and jones.Z.tec.kind == "ionex":
+        tec = jones.Z.tec
+        resolved = resolver.path(
+            tec.file,
+            logical_path="jones.Z.tec.file",
+            origin="document",
+            expected="file",
+        )
+        update["Z"] = jones.Z.model_copy(
+            update={"tec": tec.model_copy(update={"file": resolved})}
+        )
+    return jones.model_copy(update=update) if update else jones
+
+
 def resolve_config(
     config: RadioSimConfig | Mapping[str, object],
     *,
@@ -1950,6 +2037,7 @@ def resolve_config(
         )
     beam_config = _resolve_beam_input(candidate.beams, path_resolver)
     noise_config = _resolve_noise_paths(candidate.noise, path_resolver)
+    jones_config = _resolve_jones_paths(candidate.jones, path_resolver)
     sources = tuple(
         _resolve_sky_source(source_config, index=index, resolver=path_resolver)
         for index, source_config in enumerate(candidate.sky_model.sources)
@@ -1986,7 +2074,7 @@ def resolve_config(
             beams=beam_config,
             baseline_selection=candidate.baseline_selection,
             receptors=candidate.receptors,
-            jones=candidate.jones,
+            jones=jones_config,
             noise=noise_config,
             sky_model=ResolvedSkyModelConfig(
                 sources=sources,
@@ -2017,6 +2105,7 @@ def resolve_config(
                     time_sample_count=len(time_grid),
                 ),
                 mmode=candidate.execution.mmode,
+                dask=candidate.execution.dask,
             ),
         )
         return ResolvedConfiguration(

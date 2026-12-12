@@ -65,6 +65,36 @@ class UnsupportedPolarizationBasisError(FormatRepresentationError):
     """A correlation coordinate set is outside the two output bases."""
 
 
+class UnrepresentableResultDtypeError(FormatRepresentationError):
+    """A result format cannot store the visibility dtype the run will produce.
+
+    Raised before the run, from the configured output precision, so a refused
+    combination costs no solve.  ``formats`` names, in a fixed order, the
+    result formats that can store ``result_dtype``.
+    """
+
+    def __init__(
+        self,
+        format_name: str,
+        result_dtype: str,
+        formats: tuple[str, ...],
+    ) -> None:
+        self.format_name = format_name
+        self.result_dtype = result_dtype
+        self.formats = formats
+        can = ", ".join(formats) if formats else "none"
+        super().__init__(
+            f"result format {format_name} cannot store {result_dtype} "
+            "visibilities, which execution.precision.output float128 (the "
+            "'extended' preset) produces; the run is refused before it is "
+            f"solved. Formats that can store {result_dtype}: {can} (summary_json "
+            "records the result's metadata and fingerprints, not the "
+            "visibilities). To save the visibilities in "
+            f"{format_name}, set execution.precision.output to float64 "
+            "(complex128) or float32 (complex64)."
+        )
+
+
 class UnsafeResultInputError(ResultIOError):
     """An input file violates the safe canonical result contract."""
 
@@ -74,28 +104,29 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
 
     The schema version names the on-disk *format*, which is the only
     compatibility key a reader checks.  It is independent of the RadioSim
-    release that wrote the file: any release that reads format ``5.0.0`` reads
-    every ``5.0.0`` file, whichever release produced it.
+    release that wrote the file: any release that reads format ``6.0.0`` reads
+    every ``6.0.0`` file, whichever release produced it.
     """
 
-    SUPPORTED_VERSION = "5.0.0"
+    SUPPORTED_VERSION = "6.0.0"
     NEWER_GUIDANCE = (
-        "This file uses a radiosim.visibility format newer than the 5.0.0 "
+        "This file uses a radiosim.visibility format newer than the 6.0.0 "
         "format this RadioSim reads; it was written by a newer RadioSim "
         "release. Upgrade RadioSim to a release that reads this format."
     )
     GUIDANCE = (
-        "Schema 5.0.0 replaced radiosim.visibility 4.0.0 and adds the "
-        "required pol_convention root attribute, 'sum' (I = XX + YY), which "
-        "declares how the correlations relate to Stokes I; 4.0.0 added the "
-        "optional jones group recording which Jones terms a run enabled, their "
-        "resolved parameters, and the jones_sha256 that enters the scientific "
-        "fingerprint. Schema 1.0.0 (no polarization basis, no receptor set), "
-        "schema 2.0.0 (no component provenance), schema 3.0.0 (no Jones "
-        "record, so a corrupted visibility could not be told from a clean one) "
-        "and schema 4.0.0 (no declared Stokes convention) are all rejected, "
-        "and none is upgraded in place: there is no upgrade path by design, so "
-        "re-run the simulation to write a 5.0.0 file."
+        "Schema 6.0.0 replaced radiosim.visibility 5.0.0 and stores the "
+        "per-sample time arrays (utc_jd1, utc_jd2, integration_time_seconds) "
+        "once, as the coordinates/time datasets, instead of repeating them in "
+        "provenance/resolved_config_json, which made a run of about 30,000 "
+        "samples unpublishable; 5.0.0 added the required pol_convention root "
+        "attribute, 'sum' (I = XX + YY). Schema 1.0.0 (no polarization basis, "
+        "no receptor set), schema 2.0.0 (no component provenance), schema "
+        "3.0.0 (no Jones record, so a corrupted visibility could not be told "
+        "from a clean one), schema 4.0.0 (no declared Stokes convention) and "
+        "schema 5.0.0 (time arrays repeated in the resolved configuration) are "
+        "all rejected, and none is upgraded in place: there is no upgrade path "
+        "by design, so re-run the simulation to write a 6.0.0 file."
     )
 
     def __init__(self, version: object) -> None:

@@ -48,7 +48,7 @@ from .disjointness import (
     resolve_combination_params,
 )
 from .healpix import combine_healpix
-from .merge import merge_provenance
+from .merge import merge_monopole_in_intensity, merge_provenance
 from .regrid import (
     _resolve_requested_healpix_frequencies,
     _validate_requested_healpix_grid,
@@ -155,13 +155,17 @@ def _combine_as_healpix_merge(
     )
 
     provenance = merge_provenance(models)
-    # Declared monopoles are kelvins in each input's own label; a sum across
-    # different labels is not a temperature in any one label, so drop it and
-    # let the measured monopole of the target-label cube stand in.
-    if provenance.monopole_k is not None and any(
-        m.brightness_conversion != brightness_conversion for m in healpix_inputs
-    ):
-        provenance = provenance.replace(monopole_k=None)
+    # Declared monopoles are kelvins in each input's own label, and only
+    # intensities add: merge them at the first channel (the channel
+    # ``monopole_k`` describes) and read the sum back in the target label.
+    if provenance.monopole_k is not None and len(ref_freqs) > 0:
+        provenance = provenance.replace(
+            monopole_k=merge_monopole_in_intensity(
+                models,
+                frequency_hz=float(ref_freqs[0]),
+                target=brightness_conversion,
+            )
+        )
     # Prefer the measured monopole of the assembled HEALPix cube over the
     # merged per-layer sum.  This keeps ``monopole_k`` populated even when
     # some contributors didn't declare it (e.g. point catalogs).
@@ -280,12 +284,20 @@ def _combine_as_hybrid(
         )
 
     provenance = merge_provenance(models)
-    # Same rule as _combine_as_healpix_merge: a declared monopole in another
-    # label's kelvins does not describe the target-label HEALPix pile.
-    if provenance.monopole_k is not None and any(
-        m.brightness_conversion != brightness_conversion for m in healpix_models
+    # Same rule as _combine_as_healpix_merge: declared monopoles merge as
+    # intensities at the first channel of the HEALPix pile.
+    if (
+        provenance.monopole_k is not None
+        and healpix_payload is not None
+        and healpix_payload.n_frequencies > 0
     ):
-        provenance = provenance.replace(monopole_k=None)
+        provenance = provenance.replace(
+            monopole_k=merge_monopole_in_intensity(
+                models,
+                frequency_hz=float(healpix_payload.frequencies[0]),
+                target=brightness_conversion,
+            )
+        )
     return SkyModel(
         point=point_payload,
         healpix=healpix_payload,

@@ -72,6 +72,7 @@ from radiosim.core.jones.bandpass import (
     BandpassJones,
     BandpassResponse,
     PolynomialBandpassResponse,
+    ScatteredBandpassResponse,
     TabulatedBandpassResponse,
 )
 from radiosim.core.jones.base import JonesTerm
@@ -82,8 +83,40 @@ from radiosim.core.jones.baseline_errors import (
 )
 from radiosim.core.jones.crosshand import CrosshandJones
 from radiosim.core.jones.delay import CableReflectionJones, DelayJones
-from radiosim.core.jones.gain import GainJones, ResolvedGainTimeModel
-from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
+from radiosim.core.jones.draws import (
+    JONES_DRAW_GENERATOR,
+    UnitProcess,
+    standard_normal_pair,
+)
+from radiosim.core.jones.gain import (
+    GainJones,
+    ResolvedGainFluctuation,
+    ResolvedGainTimeModel,
+)
+from radiosim.core.jones.gain_table import GainTableError, read_gain_table
+from radiosim.core.jones.geomagnetic import (
+    ResolvedGeomagneticFaraday,
+    decimal_year,
+    igrf14,
+)
+from radiosim.core.jones.ionex import (
+    IonexFormatError,
+    ResolvedIonexTecModel,
+    geocentric_antenna_coordinates,
+    read_ionex,
+)
+from radiosim.core.jones.ionosphere import (
+    EARTH_RADIUS_M,
+    IonosphereJones,
+    ResolvedTecModel,
+)
+from radiosim.core.jones.ionosphere_screens import (
+    ResolvedFrozenFlow,
+    ResolvedTurbulentTecModel,
+    TurbulentScreen,
+    screen_velocity_east_north,
+    tec_structure_amplitude,
+)
 from radiosim.core.jones.parallactic import SUPPORTED_MOUNT_TYPES
 from radiosim.core.jones.polarization_leakage import (
     LeakageCoefficient,
@@ -92,7 +125,12 @@ from radiosim.core.jones.polarization_leakage import (
 )
 from radiosim.core.jones.troposphere import (
     TroposphereJones,
+    ZenithOpacityTable,
+    antenna_surface_meteorology,
+    itu_r_p676_zenith_opacity_table,
     saastamoinen_zenith_hydrostatic_delay_m,
+    saastamoinen_zenith_wet_delay_m,
+    wgs84_ellipsoidal_height_m,
 )
 from radiosim.core.jones_errors import (
     IdentityJonesTermError,
@@ -180,6 +218,15 @@ BASELINE_TERM_ORDER: tuple[str, ...] = ("M", "Q")
 #: The key under which a governed term's snapshot records the
 #: ``jones.value_convention`` its complex values were written in.
 VALUE_CONVENTION_SNAPSHOT_KEY = "value_convention"
+
+#: The key under which a ``G``, ``B`` or ``Kd`` snapshot whose block draws
+#: random numbers records the generator that drew them.  Present only when a
+#: ``scatter`` or ``fluctuation`` block is configured, so a block without one
+#: keeps its digest.
+DRAW_GENERATOR_SNAPSHOT_KEY = "draw_generator"
+
+#: Seconds per hour, for the fluctuation correlation time.
+_SECONDS_PER_HOUR = 3600.0
 
 # --------------------------------------------------------------- resolved model
 
@@ -633,6 +680,38 @@ def _resolve_gain_time_model(config: Any) -> ResolvedGainTimeModel:
     )
 
 
+def _scatter_normals(
+    seed: int, term: str, antenna_numbers: Sequence[int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the ``(n_antenna_rows, 2)`` static draws ``z0, z1`` of one term.
+
+    Stream 0, index 0, addressed by antenna number and feed: the value of one
+    antenna does not depend on which other antennas the run holds.
+    """
+    return standard_normal_pair(
+        seed,
+        term,
+        stream=0,
+        antenna=np.asarray(antenna_numbers, dtype=np.int64)[:, None],
+        feed=np.arange(2, dtype=np.int64)[None, :],
+        index=0,
+    )
+
+
+def _two_part_elapsed_hours(time_grid: ObservationTimeGrid) -> np.ndarray:
+    """Return ``t - t0`` in hours at every grid sample, from the two-part UTC JD.
+
+    ``(jd1 - jd1_0) + (jd2 - jd2_0)``: both differences are of numbers held to
+    full float64 precision, so the result keeps the grid's own resolution
+    instead of the 0.6 microsecond spacing of a one-part MJD near 60000.  Read
+    from ``utc_jd1``/``utc_jd2`` directly, so a grid built from correctly
+    rounded two-part dates passes them through unchanged.
+    """
+    first = np.asarray(time_grid.utc_jd1, dtype=np.float64).reshape(-1)
+    second = np.asarray(time_grid.utc_jd2, dtype=np.float64).reshape(-1)
+    return ((first - first[0]) + (second - second[0])) * 24.0
+
+
 def _resolve_gain_term(
     config: GainTermConfig,
     *,
@@ -640,9 +719,19 @@ def _resolve_gain_term(
     overrides: Mapping[tuple[int, int], Any],
     reference_time_mjd: float,
     pointing_elevation_deg: float,
+    times_mjd: np.ndarray | None = None,
+    frequencies_hz: np.ndarray | None = None,
+    elapsed_hours: np.ndarray | None = None,
 ) -> GainJones:
     """Build the ``G`` term from a validated ``jones.G`` block."""
+    amplitude_draws = phase_draws = None
+    if config.scatter is not None:
+        amplitude_draws, phase_draws = _scatter_normals(
+            config.scatter.seed, "G", antenna_numbers
+        )
     base = np.empty((len(antenna_numbers), 2), dtype=np.complex128)
+    amplitudes = np.empty((len(antenna_numbers), 2), dtype=np.float64)
+    feed_time_models: dict[tuple[int, int], ResolvedGainTimeModel] = {}
     for row, number in enumerate(antenna_numbers):
         for feed in (0, 1):
             override = overrides.get((number, feed))
@@ -653,6 +742,19 @@ def _resolve_gain_term(
                     amplitude = override.amplitude_error
                 if override.phase_error_rad is not None:
                     phase = override.phase_error_rad
+                if override.time_model is not None:
+                    feed_time_models[(row, feed)] = _resolve_gain_time_model(
+                        override.time_model
+                    )
+            if config.scatter is not None:
+                assert amplitude_draws is not None and phase_draws is not None
+                amplitude = float(amplitude) + config.scatter.amplitude_sigma * float(
+                    amplitude_draws[row, feed]
+                )
+                phase = float(phase) + config.scatter.phase_sigma_rad * float(
+                    phase_draws[row, feed]
+                )
+            amplitudes[row, feed] = 1.0 + float(amplitude)
             base[row, feed] = (1.0 + float(amplitude)) * np.exp(1j * float(phase))
 
     elevation_gain = 1.0
@@ -667,12 +769,145 @@ def _resolve_gain_term(
                 "polynomial order or rescale the coefficients."
             )
 
-    return GainJones(
-        base_gains=base,
-        time_model=_resolve_gain_time_model(config.time_model),
-        reference_time_mjd=reference_time_mjd,
+    fluctuation = None
+    if config.fluctuation is not None:
+        block = config.fluctuation
+        fluctuation = ResolvedGainFluctuation(
+            process=UnitProcess(
+                kind=block.kind,
+                correlation_time_s=float(block.correlation_time_hours)
+                * _SECONDS_PER_HOUR,
+                seed=block.seed,
+                term="G",
+                stream=1,
+                sampling=block.sampling,
+            ),
+            amplitude_sigma=float(block.amplitude_sigma),
+            phase_sigma_rad=float(block.phase_sigma_rad),
+            antenna_numbers=tuple(int(number) for number in antenna_numbers),
+        )
+
+    table = None
+    if config.table is not None:
+        block = config.table
+        try:
+            table = read_gain_table(
+                file_format=block.format,
+                path=block.path,
+                value_convention=block.value_convention,
+                feed_jones=block.feed_jones,
+                time_interpolation=block.time_interpolation,
+                frequency_interpolation=block.frequency_interpolation,
+                complex_interpolation=block.complex_interpolation,
+                unused_antennas=block.unused_antennas,
+                antenna_numbers=antenna_numbers,
+                run_times_mjd=np.asarray(
+                    [reference_time_mjd] if times_mjd is None else times_mjd
+                ),
+            )
+        except GainTableError as exc:
+            if exc.code == "gain_table_identity":
+                raise IdentityJonesTermError(str(exc)) from exc
+            raise InvalidJonesConfigError(str(exc)) from exc
+
+    time_model = _resolve_gain_time_model(config.time_model)
+    try:
+        term = GainJones(
+            base_gains=base,
+            time_model=time_model,
+            reference_time_mjd=reference_time_mjd,
+            elevation_gain=elevation_gain,
+            feed_time_models=feed_time_models or None,
+            fluctuation=fluctuation,
+            table=table,
+            times_mjd=times_mjd,
+            frequencies_hz=frequencies_hz,
+            elapsed_hours=elapsed_hours,
+        )
+    except GainTableError as exc:
+        raise InvalidJonesConfigError(str(exc)) from exc
+    _reject_gain_sign_crossing(
+        term,
+        amplitudes=amplitudes,
+        time_model=time_model,
+        feed_time_models=feed_time_models,
         elevation_gain=elevation_gain,
+        antenna_numbers=antenna_numbers,
+        elapsed_hours=elapsed_hours,
+        times_mjd=times_mjd,
+        scattered=config.scatter is not None,
     )
+    return term
+
+
+def _reject_gain_sign_crossing(
+    term: GainJones,
+    *,
+    amplitudes: np.ndarray,
+    time_model: ResolvedGainTimeModel,
+    feed_time_models: Mapping[tuple[int, int], ResolvedGainTimeModel],
+    elevation_gain: float,
+    antenna_numbers: Sequence[int],
+    elapsed_hours: np.ndarray | None,
+    times_mjd: np.ndarray | None,
+    scattered: bool,
+) -> None:
+    """Refuse a real ``G`` amplitude factor at or below zero.
+
+    Every real factor of ``g_pf`` is an amplitude: ``1 + a_pf`` (after any
+    scatter draw), ``s_pf(t)`` over the whole run span, ``g_el``, and the
+    fluctuation's ``1 + sigma_a u_a(t)`` at every run sample.  A factor that is
+    zero is a dead antenna, and one below zero is a phase of ``pi`` written as an
+    amplitude: on a cross baseline it flips the visibility's sign while the
+    autocorrelation, which sees ``|g|^2``, shows nothing.  A phase belongs in
+    ``phase_error_rad``.  The time models are checked on the continuous
+    interval from the first to the last sample, because a gain that passes
+    through zero between two integrations crosses zero all the same.
+    """
+    for row, feed in zip(*np.nonzero(amplitudes <= 0.0), strict=True):
+        number = int(antenna_numbers[int(row)])
+        cause = (
+            "after its jones.G.scatter draw; lower amplitude_sigma or change the seed"
+            if scattered
+            else "write a sign as phase_error_rad = pi"
+        )
+        raise InvalidJonesConfigError(
+            f"jones.G gives antenna {number} feed {int(feed)} the amplitude "
+            f"factor 1 + amplitude_error = {float(amplitudes[row, feed])!r} <= 0 "
+            f"{cause}; a gain amplitude must be positive."
+        )
+    if elevation_gain <= 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.G.elevation_curve evaluates to {elevation_gain!r} <= 0 at the "
+            "pointing elevation; a gain amplitude must be positive."
+        )
+    last = 0.0 if elapsed_hours is None else float(np.max(elapsed_hours))
+    models: list[tuple[str, ResolvedGainTimeModel]] = []
+    every_feed_overridden = len(feed_time_models) == amplitudes.size
+    if not every_feed_overridden:
+        models.append(("jones.G.time_model", time_model))
+    for (row, feed), model in sorted(feed_time_models.items()):
+        number = int(antenna_numbers[row])
+        models.append((f"the time_model of antenna {number} feed {feed}", model))
+    for label, model in models:
+        lowest = model.minimum(0.0, last)
+        if lowest <= 0.0:
+            raise InvalidJonesConfigError(
+                f"{label} ({model.kind}) reaches s(t) = {lowest!r} <= 0 between "
+                f"the first sample and {last!r} h after it; the gain would pass "
+                "through zero and change sign. Bound the drift or the depth so "
+                "s(t) stays positive over the run."
+            )
+    grid = term.fluctuation_amplitude_grid
+    if grid is not None and bool(np.any(grid <= 0.0)):
+        row, feed, index = (int(value) for value in np.argwhere(grid <= 0.0)[0])
+        when = "" if times_mjd is None else f" at MJD {float(times_mjd[index])!r}"
+        raise InvalidJonesConfigError(
+            f"jones.G.fluctuation gives antenna {int(antenna_numbers[row])} feed "
+            f"{feed} the amplitude factor 1 + amplitude_sigma * u = "
+            f"{float(grid[row, feed, index])!r} <= 0{when}; lower amplitude_sigma "
+            "or change the seed."
+        )
 
 
 def _resolve_bandpass_response(
@@ -752,7 +987,51 @@ def _resolve_bandpass_term(
                     )
                 )
         responses.append((pair[0], pair[1]))
+    if config.scatter is not None:
+        responses = _scattered_bandpass_responses(
+            config.scatter, responses, antenna_numbers=antenna_numbers
+        )
     return BandpassJones(responses=tuple(responses), frequencies_hz=frequencies_hz)
+
+
+def _scattered_bandpass_responses(
+    scatter: Any,
+    responses: Sequence[tuple[BandpassResponse, BandpassResponse]],
+    *,
+    antenna_numbers: Sequence[int],
+) -> list[tuple[BandpassResponse, BandpassResponse]]:
+    """Wrap every feed's response in its drawn perturbation polynomial.
+
+    Coefficient ``k`` of antenna ``p`` feed ``f`` is drawn at stream 0, index
+    ``k``: ``complex`` uses ``sigma_k (z0 + i z1) / sqrt(2)``, ``real`` uses
+    ``sigma_k z0``.
+    """
+    sigmas = np.asarray(scatter.coefficient_sigmas, dtype=np.float64)
+    z0, z1 = standard_normal_pair(
+        scatter.seed,
+        "B",
+        stream=0,
+        antenna=np.asarray(antenna_numbers, dtype=np.int64)[:, None, None],
+        feed=np.arange(2, dtype=np.int64)[None, :, None],
+        index=np.arange(sigmas.size, dtype=np.int64)[None, None, :],
+    )
+    if scatter.draw == "complex":
+        coefficients = sigmas * (z0 + 1j * z1) / math.sqrt(2.0)
+    else:
+        coefficients = sigmas * z0 + 0.0j
+    out: list[tuple[BandpassResponse, BandpassResponse]] = []
+    for row, pair in enumerate(responses):
+        wrapped = tuple(
+            ScatteredBandpassResponse(
+                base=pair[feed],
+                coefficients=tuple(complex(value) for value in coefficients[row, feed]),
+                reference_frequency_hz=float(scatter.reference_frequency_hz),
+                scale_frequency_hz=float(scatter.scale_frequency_hz),
+            )
+            for feed in (0, 1)
+        )
+        out.append((wrapped[0], wrapped[1]))
+    return out
 
 
 # --------------------------------------------------------------- Rc, Kd, X, D
@@ -819,6 +1098,10 @@ def _resolve_delay_term(
             override = overrides.get((number, feed))
             delay = config.delay_s if override is None else override.delay_s
             delays[row, feed] = float(delay)
+    if config.scatter is not None:
+        # Stream 0, index 0, ``z0``: tau -> tau + sigma * z0, per antenna number.
+        draws, _ = _scatter_normals(config.scatter.seed, "Kd", antenna_numbers)
+        delays = delays + float(config.scatter.delay_sigma_s) * draws
     return DelayJones(
         delays_s=delays,
         reference_frequency_hz=float(config.reference_frequency_hz),
@@ -1034,57 +1317,353 @@ def _reject_negative_tec(vertical_tec_tecu: float) -> None:
     )
 
 
+def _antenna_ellipsoidal_heights_m(instrument: ResolvedInstrument) -> np.ndarray:
+    """Return each antenna's own WGS84 ellipsoidal height, in metres.
+
+    The antenna's ENU offset is carried to geocentric coordinates through the
+    reference position's WGS84 East-North-Up frame (the frame the resolved
+    offsets are expressed in), and the height read back by the closed-form WGS84
+    conversion.  The site height plus the Up offset is not this: the
+    tangent plane leaves the ellipsoid by ``d^2 / (2 R)``, 7.8 m at 10 km.
+    """
+    location = instrument.location
+    latitude = math.radians(float(location.latitude_deg))
+    longitude = math.radians(float(location.longitude_deg))
+    east = np.array([-math.sin(longitude), math.cos(longitude), 0.0])
+    north = np.array(
+        [
+            -math.sin(latitude) * math.cos(longitude),
+            -math.sin(latitude) * math.sin(longitude),
+            math.cos(latitude),
+        ]
+    )
+    up = np.array(
+        [
+            math.cos(latitude) * math.cos(longitude),
+            math.cos(latitude) * math.sin(longitude),
+            math.sin(latitude),
+        ]
+    )
+    reference = np.asarray(location.itrs_xyz_m, dtype=np.float64)
+    offsets = np.array(
+        [antenna.position_enu_m for antenna in instrument.antennas], dtype=np.float64
+    )
+    geocentric = reference + offsets @ np.vstack((east, north, up))
+    return wgs84_ellipsoidal_height_m(geocentric)
+
+
 def _resolve_troposphere_term(
     config: TroposphereTermConfig,
     *,
     instrument: ResolvedInstrument,
+    frequencies_hz: np.ndarray,
 ) -> TroposphereJones:
     """Build the ``T`` term from a validated ``jones.T`` block.
 
-    The zenith hydrostatic delay is per antenna even when it comes from one
-    configured pressure, because the Saastamoinen formula reads the antenna's own
-    height above sea level -- the site height plus its Up offset -- and an array
-    on a slope really does have different dry delays.
+    Heights: each antenna's own ellipsoidal height (not the site height plus
+    its Up offset), and, where a height above mean sea level is read, that
+    height minus the configured geoid undulation.  Meteorology: the configured
+    surface values hold at the reference position and are carried to each
+    antenna by the lapse rate and the barometric formula, so an antenna 100 m
+    above the reference sees about 12 hPa less pressure and a zenith
+    hydrostatic delay about 27 mm shorter.
     """
     latitude_deg = float(instrument.location.latitude_deg)
-    heights_m = np.array(
-        [
-            float(instrument.location.height_m) + float(antenna.position_enu_m[2])
-            for antenna in instrument.antennas
-        ],
-        dtype=np.float64,
+    ellipsoidal_m = _antenna_ellipsoidal_heights_m(instrument)
+    rises_m = ellipsoidal_m - float(instrument.location.height_m)
+    orthometric_m = (
+        None
+        if config.geoid_undulation_m is None
+        else ellipsoidal_m - float(config.geoid_undulation_m)
     )
+    meteorology = None
+    if config.surface_meteorology is not None:
+        weather = config.surface_meteorology
+        try:
+            meteorology = antenna_surface_meteorology(
+                pressure_hpa=float(weather.pressure_hpa),
+                temperature_k=float(weather.temperature_k),
+                relative_humidity_percent=float(weather.relative_humidity_percent),
+                saturation_vapour_pressure=weather.saturation_vapour_pressure,
+                temperature_lapse_rate_k_per_km=float(
+                    weather.temperature_lapse_rate_k_per_km
+                ),
+                heights_above_reference_m=rises_m,
+            )
+        except ValueError as error:
+            raise InvalidJonesConfigError(
+                f"jones.T.surface_meteorology: {error}"
+            ) from error
     delay_config = config.zenith_delay
     if delay_config.kind == "explicit":
         hydrostatic = np.full(
-            heights_m.shape,
+            ellipsoidal_m.shape,
             float(delay_config.zenith_hydrostatic_delay_m),
             dtype=np.float64,
         )
+        wet = np.full(
+            ellipsoidal_m.shape,
+            float(delay_config.zenith_wet_delay_m),
+            dtype=np.float64,
+        )
     else:
+        assert meteorology is not None and orthometric_m is not None
         hydrostatic = np.array(
             [
                 saastamoinen_zenith_hydrostatic_delay_m(
-                    surface_pressure_hpa=float(delay_config.surface_pressure_hpa),
+                    surface_pressure_hpa=float(pressure),
                     latitude_deg=latitude_deg,
                     height_m=float(height),
                 )
-                for height in heights_m
+                for pressure, height in zip(
+                    meteorology.total_pressure_hpa, orthometric_m, strict=True
+                )
             ],
             dtype=np.float64,
         )
-    wet = np.full(
-        heights_m.shape, float(delay_config.zenith_wet_delay_m), dtype=np.float64
-    )
-    opacity = None if config.opacity is None else float(config.opacity.zenith_opacity)
+        if delay_config.wet_model == "explicit":
+            assert delay_config.zenith_wet_delay_m is not None
+            wet = np.full(
+                ellipsoidal_m.shape,
+                float(delay_config.zenith_wet_delay_m),
+                dtype=np.float64,
+            )
+        else:
+            wet = np.array(
+                [
+                    saastamoinen_zenith_wet_delay_m(
+                        temperature_k=float(temperature),
+                        vapour_pressure_hpa=float(vapour),
+                    )
+                    for temperature, vapour in zip(
+                        meteorology.temperature_k,
+                        meteorology.vapour_pressure_hpa,
+                        strict=True,
+                    )
+                ],
+                dtype=np.float64,
+            )
+    opacity: ZenithOpacityTable | None = None
+    opacity_config = config.opacity
+    if opacity_config is not None and opacity_config.model == "per_channel":
+        values = np.asarray(opacity_config.zenith_opacity, dtype=np.float64)
+        if values.size != frequencies_hz.size:
+            raise InvalidJonesConfigError(
+                f"jones.T.opacity.zenith_opacity has {values.size} values for "
+                f"{frequencies_hz.size} channels; give one per channel."
+            )
+        zeros = np.zeros((ellipsoidal_m.size, frequencies_hz.size), dtype=np.float64)
+        repeated = np.broadcast_to(values, zeros.shape)
+        is_hydrostatic = opacity_config.mapping_component == "hydrostatic"
+        opacity = ZenithOpacityTable(
+            model="per_channel",
+            frequencies_hz=frequencies_hz,
+            hydrostatic=repeated if is_hydrostatic else zeros,
+            wet=zeros if is_hydrostatic else repeated,
+        )
+    elif opacity_config is not None:
+        assert meteorology is not None and orthometric_m is not None
+        try:
+            opacity = itu_r_p676_zenith_opacity_table(
+                meteorology=meteorology,
+                orthometric_heights_m=orthometric_m,
+                frequencies_hz=frequencies_hz,
+                water_vapour=opacity_config.water_vapour,
+                integrated_water_vapour_kg_per_m2=(
+                    opacity_config.integrated_water_vapour_kg_per_m2
+                ),
+            )
+        except ValueError as error:
+            raise InvalidJonesConfigError(str(error)) from error
     return TroposphereJones(
         zenith_hydrostatic_delay_m=hydrostatic,
         zenith_wet_delay_m=wet,
         mapping_function=config.mapping_function,
         latitude_deg=latitude_deg,
-        heights_m=heights_m,
-        zenith_opacity=opacity,
+        orthometric_heights_m=orthometric_m,
+        opacity=opacity,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+    )
+
+
+def _resolve_screen_drift(config: Any) -> ResolvedFrozenFlow | None:
+    """Return the resolved frozen-flow drift of a ``jones.Z`` screen, or ``None``."""
+    if config is None:
+        return None
+    velocity = config.velocity
+    if velocity.kind == "east_north":
+        east, north = float(velocity.east_m_per_s), float(velocity.north_m_per_s)
+    else:
+        east, north = screen_velocity_east_north(
+            speed_m_per_s=float(velocity.speed_m_per_s),
+            azimuth_deg=float(velocity.azimuth_deg),
+            azimuth_names=velocity.azimuth_names,
+        )
+    return ResolvedFrozenFlow(
+        velocity_east_m_per_s=east,
+        velocity_north_m_per_s=north,
+        reference_epoch_utc=str(config.reference_epoch_utc),
+    )
+
+
+def _resolve_turbulent_tec_model(config: Any) -> ResolvedTurbulentTecModel:
+    """Return the resolved ``turbulent`` screen of a ``jones.Z`` block."""
+    strength = config.strength
+    if strength.kind == "r0":
+        amplitude = tec_structure_amplitude(
+            "r0",
+            length_m=float(strength.r0_m),
+            reference_frequency_hz=float(strength.reference_frequency_hz),
+        )
+    elif strength.kind == "diffractive_scale":
+        amplitude = tec_structure_amplitude(
+            "diffractive_scale",
+            length_m=float(strength.diffractive_scale_m),
+            reference_frequency_hz=float(strength.reference_frequency_hz),
+        )
+    else:
+        amplitude = tec_structure_amplitude(
+            "differential_tec_rms",
+            length_m=float(strength.separation_m),
+            rms_tecu=float(strength.rms_tecu),
+        )
+    outer = config.outer_scale
+    length_m = float(
+        outer.outer_scale_m if outer.kind == "von_karman" else outer.largest_scale_m
+    )
+    try:
+        screen = TurbulentScreen(
+            amplitude=amplitude,
+            outer_scale=outer.kind,
+            length_m=length_m,
+            seed=int(config.seed),
+        )
+    except ValueError as exc:
+        raise InvalidJonesConfigError(f"jones.Z.tec.outer_scale: {exc}") from exc
+    return ResolvedTurbulentTecModel(
+        vertical_tec_tecu=float(config.vertical_tec_tecu),
+        screen=screen,
+        screen_plane=config.screen_plane,
+        drift=_resolve_screen_drift(config.drift),
+        strength=strength.model_dump(mode="json"),
+    )
+
+
+def _resolve_ionex_tec_model(
+    config: Any,
+    *,
+    instrument: ResolvedInstrument,
+    run_times_mjd: np.ndarray,
+) -> ResolvedIonexTecModel:
+    """Return the resolved ``ionex`` maps of a ``jones.Z`` block.
+
+    Refuses a file this reader cannot use, a map with a negative column (R9),
+    and a run that reaches outside the file's epochs.
+    """
+    try:
+        ionex = read_ionex(config.file)
+    except (OSError, IonexFormatError) as exc:
+        raise InvalidJonesConfigError(f"jones.Z.tec.file: {exc}") from exc
+    finite = ionex.tec_tecu[np.isfinite(ionex.tec_tecu)]
+    if finite.size and float(np.min(finite)) < 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.Z.tec.file: the IONEX maps hold a negative column "
+            f"({float(np.min(finite))} TECU); a vertical electron column must be "
+            "non-negative."
+        )
+    first, last = float(ionex.epochs_mjd[0]), float(ionex.epochs_mjd[-1])
+    tolerance_days = 1e-6 / 86400.0
+    if (
+        float(np.min(run_times_mjd)) < first - tolerance_days
+        or float(np.max(run_times_mjd)) > last + tolerance_days
+    ):
+        raise InvalidJonesConfigError(
+            f"jones.Z.tec.file: the run's times, MJD {float(np.min(run_times_mjd))} "
+            f"to {float(np.max(run_times_mjd))}, reach outside the IONEX maps, MJD "
+            f"{first} to {last}; the maps are not extrapolated."
+        )
+    location = instrument.location
+    latitudes, longitudes = geocentric_antenna_coordinates(
+        latitude_deg=float(location.latitude_deg),
+        longitude_deg=float(location.longitude_deg),
+        height_m=float(location.height_m),
+        positions_enu_m=[antenna.position_enu_m for antenna in instrument.antennas],
+    )
+    return ResolvedIonexTecModel(
+        ionex=ionex,
+        time_interpolation=config.time_interpolation,
+        spatial_interpolation=config.spatial_interpolation,
+        antenna_latitudes_rad=latitudes,
+        antenna_longitudes_rad=longitudes,
+        mslm_height_m=(
+            None
+            if config.slant_mapping.kind == "thin_shell"
+            else 1000.0 * float(config.slant_mapping.height_km)
+        ),
+        mslm_alpha=(
+            None
+            if config.slant_mapping.kind == "thin_shell"
+            else float(config.slant_mapping.alpha)
+        ),
+    )
+
+
+def _resolve_geomagnetic_faraday(
+    config: Any,
+    *,
+    tec_model: ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel,
+    shell_height_m: float,
+    instrument: ResolvedInstrument,
+    run_times_mjd: np.ndarray,
+) -> ResolvedGeomagneticFaraday | None:
+    """Return the resolved ``jones.Z.faraday_from_tec`` block, or ``None``.
+
+    Refuses a run or a fixed epoch outside the field model's years.
+    """
+    if config is None:
+        return None
+    coefficients = igrf14()
+    fixed = (
+        float(config.field_epoch.decimal_year)
+        if config.field_epoch.kind == "fixed"
+        else None
+    )
+    years = (
+        [fixed]
+        if fixed is not None
+        else [decimal_year(float(np.min(run_times_mjd)))]
+        + [decimal_year(float(np.max(run_times_mjd)))]
+    )
+    location = instrument.location
+    try:
+        for year in years:
+            _ = coefficients.at(year)
+    except ValueError as exc:
+        raise InvalidJonesConfigError(
+            f"jones.Z.faraday_from_tec.field_epoch: {exc}"
+        ) from exc
+    return ResolvedGeomagneticFaraday(
+        coefficients=coefficients,
+        field_model=str(config.field_model),
+        fixed_decimal_year=fixed,
+        pierce_coordinates=config.pierce_point_coordinates,
+        field_height_m=(
+            1000.0 * float(config.field_height.height_km)
+            if config.field_height.kind == "explicit"
+            else shell_height_m
+        ),
+        base_radius_m=(
+            tec_model.ionex.base_radius_m
+            if isinstance(tec_model, ResolvedIonexTecModel)
+            else EARTH_RADIUS_M
+        ),
+        slant_tec=config.slant_tec or "screen_slant_mapping",
+        latitude_deg=float(location.latitude_deg),
+        longitude_deg=float(location.longitude_deg),
+        height_m=float(location.height_m),
+        antenna_positions_enu_m=[
+            antenna.position_enu_m for antenna in instrument.antennas
+        ],
     )
 
 
@@ -1094,18 +1673,31 @@ def _resolve_ionosphere_term(
     instrument: ResolvedInstrument,
     antenna_numbers: Sequence[int],
     overrides: Mapping[int, Any],
+    run_times_mjd: np.ndarray,
 ) -> IonosphereJones:
     """Build the ``Z`` term from a validated ``jones.Z`` block."""
     tec_config = config.tec
-    tec_model = ResolvedTecModel(
-        vertical_tec_tecu=float(tec_config.vertical_tec_tecu),
-        gradient_east_tecu_per_km=float(
-            getattr(tec_config, "gradient_east_tecu_per_km", 0.0)
-        ),
-        gradient_north_tecu_per_km=float(
-            getattr(tec_config, "gradient_north_tecu_per_km", 0.0)
-        ),
-    )
+    tec_model: ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel
+    shell_height_m = 1000.0 * float(config.shell_height_km)
+    if tec_config.kind == "ionex":
+        tec_model = _resolve_ionex_tec_model(
+            tec_config, instrument=instrument, run_times_mjd=run_times_mjd
+        )
+        shell_height_m = tec_model.shell_height_m
+    elif tec_config.kind == "turbulent":
+        tec_model = _resolve_turbulent_tec_model(tec_config)
+    else:
+        tec_model = ResolvedTecModel(
+            vertical_tec_tecu=float(tec_config.vertical_tec_tecu),
+            gradient_east_tecu_per_km=float(
+                getattr(tec_config, "gradient_east_tecu_per_km", 0.0)
+            ),
+            gradient_north_tecu_per_km=float(
+                getattr(tec_config, "gradient_north_tecu_per_km", 0.0)
+            ),
+            evaluated_at=getattr(tec_config, "evaluated_at", None),
+            drift=_resolve_screen_drift(getattr(tec_config, "drift", None)),
+        )
     default_rotation_measure = (
         0.0 if config.faraday is None else float(config.faraday.rotation_measure_rad_m2)
     )
@@ -1123,9 +1715,16 @@ def _resolve_ionosphere_term(
     return IonosphereJones(
         tec_model=tec_model,
         antenna_positions_enu_m=positions,
-        shell_height_m=1000.0 * float(config.shell_height_km),
+        shell_height_m=shell_height_m,
         rotation_measures_rad_m2=rotation_measures,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        geomagnetic_faraday=_resolve_geomagnetic_faraday(
+            config.faraday_from_tec,
+            tec_model=tec_model,
+            shell_height_m=shell_height_m,
+            instrument=instrument,
+            run_times_mjd=run_times_mjd,
+        ),
     )
 
 
@@ -1191,6 +1790,87 @@ def _reject_complex_autocorrelation_error(
             )
 
 
+#: Relative slack on ``|m01|^2 <= m00 m11``: four float64 ulps, so a rank-one
+#: matrix written in decimal (for example ``[[0.01, 0.1], [0.1, 1.0]]``, whose
+#: ``|m01|^2`` rounds to ``0.010000000000000002`` against ``m00 m11 = 0.01``)
+#: is not refused for rounding.
+_AUTOCORRELATION_PSD_SLACK = 4.0 * float(np.finfo(np.float64).eps)
+
+
+def _reject_unphysical_autocorrelation_error(
+    pair: tuple[int, int],
+    matrix: np.ndarray,
+    *,
+    receptor_slots: tuple[bool, bool] = (True, True),
+) -> None:
+    """Raise R17 when ``M`` on an autocorrelation is not Hermitian positive semidefinite.
+
+    An autocorrelation is ``V_pp = <e_p e_p^H>``: Hermitian and positive
+    semidefinite for every instrument and every sky, because it is the
+    covariance of one antenna's two voltages.  ``M`` acts by the Hadamard
+    product, and ``M o V`` is Hermitian PSD for *every* Hermitian PSD ``V``
+    exactly when ``M`` itself is (Schur's product theorem; for the converse,
+    take ``V`` the all-ones coherency of a fully polarized ``Stokes U``
+    source, for which ``M o V = M``).  So three conditions, in this order:
+
+    * Hermitian: ``m10 == conj(m01)`` exactly (the parallel hands are already
+      required real by :func:`_reject_complex_autocorrelation_error`);
+    * non-negative parallel hands: ``m00 >= 0`` and ``m11 >= 0``;
+    * ``|m01|^2 <= m00 m11``, with :data:`_AUTOCORRELATION_PSD_SLACK`.
+
+    A cross-baseline ``M`` is unconstrained: ``V_pq`` for ``p != q`` is not
+    Hermitian, and a non-Hermitian baseline-based error there is the ordinary
+    closure error this term exists for.  No non-Hermitian multiplicative error
+    on an autocorrelation exists to support as a choice: whatever the
+    correlator does, a product it reports as ``<e_p e_p^H>`` is Hermitian.
+
+    ``receptor_slots`` says which of the antenna's two receptors exist.  A
+    single-feed antenna has one voltage, so its covariance is one power and
+    the condition is that this one factor is not negative; the other three
+    entries belong to products it does not form, which
+    :func:`radiosim.core.receptor.check_single_feed_jones` requires to be 1.
+    """
+    if pair[0] != pair[1]:
+        return
+    if receptor_slots != (True, True):
+        for slot in (0, 1):
+            factor = float(matrix[slot, slot].real)
+            if receptor_slots[slot] and factor < 0.0:
+                raise InvalidJonesConfigError(
+                    f"jones.M assigns a negative parallel-hand factor ({factor!r}) "
+                    f"to autocorrelation baseline {pair} of a single-feed antenna; "
+                    "its one product is a power and cannot change sign."
+                )
+        return
+    m00 = float(matrix[0, 0].real)
+    m11 = float(matrix[1, 1].real)
+    m01 = complex(matrix[0, 1])
+    m10 = complex(matrix[1, 0])
+    if m10 != m01.conjugate():
+        raise InvalidJonesConfigError(
+            f"jones.M assigns a non-Hermitian factor to autocorrelation baseline "
+            f"{pair}: entry [1][0] is {m10!r} but the conjugate of entry [0][1] "
+            f"is {m01.conjugate()!r}. An autocorrelation <e e^H> is Hermitian, "
+            "so its error must be too; give the autocorrelations a Hermitian "
+            "jones.M.per_baseline matrix or leave them out of the baseline "
+            "selection."
+        )
+    if m00 < 0.0 or m11 < 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.M assigns a negative parallel-hand factor ({m00!r}, {m11!r}) "
+            f"to autocorrelation baseline {pair}; an autocorrelation's parallel "
+            "hands are powers and cannot change sign."
+        )
+    power = m01.real * m01.real + m01.imag * m01.imag
+    if power > m00 * m11 * (1.0 + _AUTOCORRELATION_PSD_SLACK):
+        raise InvalidJonesConfigError(
+            f"jones.M on autocorrelation baseline {pair} is not positive "
+            f"semidefinite: |m01|^2 = {power!r} exceeds m00 * m11 = "
+            f"{m00 * m11!r}, so a fully polarized source would get a negative "
+            "power in one polarization."
+        )
+
+
 def _closure_matrix(value: Any) -> np.ndarray:
     """Return one configured ``2x2`` as a complex array."""
     from radiosim.io.jones_config import as_complex
@@ -1231,6 +1911,7 @@ def _reject_closure_error_values(
     *,
     selected_pairs: Sequence[tuple[int, int]],
     overrides: Mapping[tuple[int, int], Any],
+    receptor_slots: Mapping[int, tuple[bool, bool]] | None = None,
 ) -> None:
     """Stage-4 physical validation of ``M``: R17, per selected baseline."""
     pairs, matrices = _resolved_closure_matrices(
@@ -1238,6 +1919,13 @@ def _reject_closure_error_values(
     )
     for pair, matrix in zip(pairs, matrices, strict=True):
         _reject_complex_autocorrelation_error(pair, matrix)
+        _reject_unphysical_autocorrelation_error(
+            pair,
+            matrix,
+            receptor_slots=(
+                (True, True) if receptor_slots is None else receptor_slots[pair[0]]
+            ),
+        )
 
 
 def _resolve_closure_error_term(
@@ -1306,7 +1994,37 @@ def _resolved_dtypes(precision: PrecisionConfig | None) -> ResolvedJonesDtypes:
     )
 
 
-def _term_snapshots(written: JonesConfig) -> dict[str, Any]:
+def _draw_and_table_records(
+    written: JonesConfig, built: Mapping[str, JonesTerm]
+) -> dict[str, dict[str, Any]]:
+    """Return the extra snapshot keys of ``G``, ``B`` and ``Kd``.
+
+    A block that draws records :data:`JONES_DRAW_GENERATOR` beside its seed (the
+    seed is already in the written block).  A ``G`` table records the SHA-256
+    of the file's bytes and drops the path, so the fingerprint follows the
+    content and not where the file happens to be.  Nothing is added for a block
+    without these fields, so its digest is unchanged.
+    """
+    extras: dict[str, dict[str, Any]] = {}
+    gain = written.G
+    if gain is not None and (gain.scatter is not None or gain.fluctuation is not None):
+        extras.setdefault("G", {})[DRAW_GENERATOR_SNAPSHOT_KEY] = JONES_DRAW_GENERATOR
+    if gain is not None and gain.table is not None:
+        term = built.get("G")
+        assert isinstance(term, GainJones) and term.table is not None
+        extras.setdefault("G", {})["table_file_sha256"] = term.table.file_sha256
+    for letter in ("B", "Kd"):
+        block = getattr(written, letter)
+        if block is not None and block.scatter is not None:
+            extras.setdefault(letter, {})[DRAW_GENERATOR_SNAPSHOT_KEY] = (
+                JONES_DRAW_GENERATOR
+            )
+    return extras
+
+
+def _term_snapshots(
+    written: JonesConfig, extras: Mapping[str, Mapping[str, Any]] | None = None
+) -> dict[str, Any]:
     """Return each configured term's snapshot, values exactly as written.
 
     A governed term whose block carries a complex value also records the
@@ -1324,6 +2042,10 @@ def _term_snapshots(written: JonesConfig) -> dict[str, Any]:
         snapshot = getattr(written, letter).model_dump(mode="json")
         if letter in complex_terms:
             snapshot[VALUE_CONVENTION_SNAPSHOT_KEY] = written.value_convention
+        if extras is not None and letter in extras:
+            if letter == "G" and isinstance(snapshot.get("table"), dict):
+                cast(dict[str, Any], snapshot["table"]).pop("path", None)
+            snapshot.update(extras[letter])
         snapshots[letter] = snapshot
     return snapshots
 
@@ -1338,6 +2060,7 @@ def resolve_jones_terms(
     baseline_selection: ResolvedBaselineSelection,
     precision: PrecisionConfig | None = None,
     pointing_elevation_deg: float | None = None,
+    receptor_slots: Mapping[int, tuple[bool, bool]] | None = None,
 ) -> ResolvedJonesTerms:
     """Resolve one canonical Jones inventory from configuration and a run.
 
@@ -1511,12 +2234,15 @@ def resolve_jones_terms(
     if "T" in configured:
         troposphere_config = config.T
         assert troposphere_config is not None
-        if troposphere_config.opacity is not None:
-            _reject_negative_opacity(float(troposphere_config.opacity.zenith_opacity))
+        opacity_config = troposphere_config.opacity
+        if opacity_config is not None and opacity_config.model == "per_channel":
+            for value in opacity_config.zenith_opacity:
+                _reject_negative_opacity(float(value))
     if "Z" in configured:
         ionosphere_config = config.Z
         assert ionosphere_config is not None
-        _reject_negative_tec(float(ionosphere_config.tec.vertical_tec_tecu))
+        if ionosphere_config.tec.kind != "ionex":
+            _reject_negative_tec(float(ionosphere_config.tec.vertical_tec_tecu))
     if "Q" in configured:
         smearing_config = config.Q
         assert smearing_config is not None
@@ -1536,6 +2262,7 @@ def resolve_jones_terms(
             closure_config,
             selected_pairs=selected_pairs,
             overrides=baseline_overrides,
+            receptor_slots=receptor_slots,
         )
 
     # Stage 5 -- cross-object consistency.
@@ -1551,7 +2278,9 @@ def resolve_jones_terms(
         from radiosim.core.phase_center import PhaseCenter
 
         pointing_elevation_deg = math.degrees(PhaseCenter().altitude_rad)
-    reference_time_mjd = float(np.asarray(time_grid.as_astropy().mjd).reshape(-1)[0])
+    run_times_mjd = np.asarray(time_grid.as_astropy().mjd, dtype=np.float64).reshape(-1)
+    reference_time_mjd = float(run_times_mjd[0])
+    run_elapsed_hours = _two_part_elapsed_hours(time_grid)
 
     built: dict[str, JonesTerm] = {}
     if "G" in configured:
@@ -1563,6 +2292,9 @@ def resolve_jones_terms(
             overrides=overrides_by_term["G"],
             reference_time_mjd=reference_time_mjd,
             pointing_elevation_deg=float(pointing_elevation_deg),
+            times_mjd=run_times_mjd,
+            frequencies_hz=frequencies,
+            elapsed_hours=run_elapsed_hours,
         )
     if "B" in configured:
         bandpass_config = config.B
@@ -1610,7 +2342,7 @@ def resolve_jones_terms(
         troposphere_config = config.T
         assert troposphere_config is not None
         built["T"] = _resolve_troposphere_term(
-            troposphere_config, instrument=instrument
+            troposphere_config, instrument=instrument, frequencies_hz=frequencies
         )
     if "Z" in configured:
         ionosphere_config = config.Z
@@ -1620,6 +2352,9 @@ def resolve_jones_terms(
             instrument=instrument,
             antenna_numbers=antenna_numbers,
             overrides=ionosphere_overrides,
+            run_times_mjd=np.asarray(
+                time_grid.as_astropy().mjd, dtype=np.float64
+            ).reshape(-1),
         )
 
     built_baseline: dict[str, JonesBaselineTerm] = {}
@@ -1673,7 +2408,19 @@ def resolve_jones_terms(
     enabled_terms = chain_order + tuple(
         letter for letter in BASELINE_TERM_ORDER if letter in built_baseline
     )
-    term_snapshots = _term_snapshots(written)
+    term_snapshots = _term_snapshots(written, _draw_and_table_records(written, built))
+    ionosphere_term = built.get("Z")
+    if (
+        isinstance(ionosphere_term, IonosphereJones)
+        and type(ionosphere_term.tec_model) is ResolvedIonexTecModel
+    ):
+        # The IONEX file enters the fingerprint by its content, not its path.
+        z_snapshot = dict(term_snapshots["Z"])
+        tec_snapshot = dict(z_snapshot["tec"])
+        tec_snapshot.pop("file")
+        tec_snapshot["file_sha256"] = ionosphere_term.tec_model.ionex.sha256
+        z_snapshot["tec"] = tec_snapshot
+        term_snapshots["Z"] = z_snapshot
     provenance = JonesProvenance(
         schema_version=JONES_SCHEMA_VERSION,
         enabled_terms=enabled_terms,

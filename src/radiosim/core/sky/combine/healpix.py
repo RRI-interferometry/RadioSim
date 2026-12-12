@@ -281,9 +281,12 @@ def combine_healpix(
     transport source directions to pixel centres or lift native-evidence guards
     enforced by public preparation.
 
-    Inputs with extended Gaussian components are rejected before pixel binning
-    or output allocation, including hybrid inputs whose point components would
-    otherwise be ignored. The hybrid orchestrator passes map-only projections
+    Every input's point payload is binned, a hybrid input's included: its
+    map and its point sources both enter the sum, so the combined map holds
+    the input's whole flux density. The binning is the same nearest-pixel rule
+    (``ang2pix`` then ``bincount``) as ``materialize_healpix_model``. Inputs
+    with extended Gaussian components are rejected before pixel binning or
+    output allocation. The hybrid orchestrator passes map-only projections
     here and preserves point components separately. Components with both
     Gaussian widths exactly zero remain eligible for delta-source binning.
 
@@ -336,11 +339,8 @@ def combine_healpix(
     coordinate_frame = _resolve_common_healpix_frame(healpix_models)
     ordering = _resolve_common_healpix_ordering(healpix_models)
     nest = ordering == "nest"
-    point_only_models = [
-        m
-        for m in models
-        if m.healpix is None and m.point is not None and not m.point.is_empty
-    ]
+    # A hybrid input contributes its map above and its point sources here.
+    point_models = [m for m in models if m.point is not None and not m.point.is_empty]
 
     for m in healpix_models:
         if m.healpix is None:
@@ -380,7 +380,7 @@ def combine_healpix(
             np.ndarray | None,
         ]
     ] = []
-    for m in point_only_models:
+    for m in point_models:
         if m.has_point_sources and m.point is not None:
             m.point.reject_ordinary_polynomial("HEALPix combination")
             m.point.reject_fixed_polarization("HEALPix combination")
@@ -440,7 +440,7 @@ def combine_healpix(
                 )
             )
         )
-        for m in point_only_models
+        for m in point_models
     )
 
     # Resolve output dtype from precision config (single source of truth).
