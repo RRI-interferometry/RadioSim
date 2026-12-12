@@ -3,6 +3,22 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Offset dual reflectors (row 30)
+
+Nothing breaks: `beams.model.kind: offset_dual_reflector` is new and existing
+documents are unchanged. Two earlier workarounds have a direct form now:
+
+- A compensated (Mizuguchi-Dragone) pair, which `offset_reflector` rejects as the
+  identity, is an `offset_dual_reflector` with
+  `compensation: {kind: mizuguchi_dragone, ...}`.
+- A shaped dish approximated by a `circular_aperture` taper can state its optics
+  and the same distribution under `shaping`. `edge_taper_db` there is the power
+  at the rim, the same number as a `gaussian` taper's `edge_taper_db` when
+  `uniform_radius_fraction` is 0.
+
+Beams computed by a physical-optics or full-wave solver still come in as BeamFITS
+files; the beam guide says when that is needed.
+
 ## Analytic beam numerics (row 62)
 
 - `open_waveguide` and `dipole_ground_plane` illuminations need `form`, with no

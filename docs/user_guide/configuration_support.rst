@@ -206,6 +206,11 @@ Beam support by stage
      - Supported
      - Supported
      - Supported
+   * - ``analytic``: ``offset_dual_reflector``
+     - Supported
+     - Supported
+     - Supported under ``rime`` for unblocked pairs in geometrical optics
+       (:ref:`offset-dual-reflector`); refused under ``mmode``
    * - ``shared_fits``
      - Supported
      - Supported

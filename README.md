@@ -229,7 +229,8 @@ every section.
   per-antenna dish diameters; baseline selection by correlation, length and
   azimuth.
 - **Beams**: analytic aperture beams (circular, rectangular, elliptical, with
-  illumination tapers), FITS beams through pyuvdata, per antenna or shared,
+  illumination tapers), traced offset dual reflectors (conic or shaped), FITS
+  beams through pyuvdata, per antenna or shared,
   and full-efield beams (`short_dipole` and FITS).
 - **Receptors**: linear or circular feed pairs with a static feed rotation;
   results in one array-wide basis.
