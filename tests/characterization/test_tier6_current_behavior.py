@@ -1893,12 +1893,15 @@ def test_the_benchmark_harness_task_and_performance_test_now_exist() -> None:
         "test_cli_end_to_end.py",
         "test_hybrid_end_to_end.py",
         "test_jones_end_to_end.py",
+        "test_location_precedence_dataset.py",
+        "test_mmode_integration_fraction_oracle.py",
         "test_mmode_wheel_hashing.py",
         "test_noise_covariance_end_to_end.py",
         "test_noise_end_to_end.py",
         "test_sci004_mmode.py",
         "test_sci005_beam_physics.py",
         "test_sci006_output_roundtrip.py",
+        "test_spectral_loss_policy_oracle.py",
         "test_standard_export_phase_convention.py",
     ]
 
