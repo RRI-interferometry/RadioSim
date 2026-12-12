@@ -6,6 +6,25 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **UVFITS and Measurement Set tables state what CASA reads from them.**
+  Checked with CASA 6.7.6 on three-antenna linear and circular runs.
+
+  - UVFITS: the antenna table has ``TIMSYS = 'UTC'`` beside pyuvdata's
+    ``TIMESYS``. ``importuvfits`` reads only the first and labelled the times
+    TAI, 37 s off; it now labels them UTC.
+  - UVFITS: a dish diameter that single precision does not hold exactly is
+    rounded (14.6 m becomes 14.600000381469727 m) instead of refusing the
+    format. Only a diameter outside the single-precision range is refused.
+  - Measurement Set: the ``ANTENNA`` and ``FEED`` tables have one row per
+    antenna. A layout numbered from 1 used to gain a nameless antenna 0, so CASA
+    counted 4 antennas for 3; one numbered 5, 9, 30 gave 31 rows. ``ANTENNA1``
+    and ``ANTENNA2`` are now row numbers, the instrument's numbers are in the
+    ``ANTENNA`` keyword ``radiosim_antenna_numbers``, and
+    ``read_measurement_set`` returns them.
+  - Measurement Set: ``OBSERVATION.TIME_RANGE`` spans the first exposure's start
+    to the last one's end (it was ``[0, 0]``), and ``FEED.POL_RESPONSE`` is the
+    identity (it was zero).
+
 - **UVFITS and Measurement Set geometry and times are exact to the format.**
   Measured on 3 antennas (longest baseline 1.75 km), 7 samples of 613.4375 s
   from ``2025-03-04T05:06:07.123456``, with the phase centre at seven positions

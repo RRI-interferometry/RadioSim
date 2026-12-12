@@ -49,6 +49,14 @@ The `visibility_convention=` HISTORY line ends in
 and `from_radiosim=conj(V_radiosim)` for a tracked one. The convention of the
 stored data has not changed.
 
+## Measurement Set antenna rows
+
+`ANTENNA1`, `ANTENNA2` and the `ANTENNA` and `FEED` rows of an exported
+Measurement Set now count 0 to N-1 in order of antenna number. A script that
+used them as the layout's numbers needs the `ANTENNA` table keyword
+`radiosim_antenna_numbers` (present when the numbers are not 0 to N-1), the
+antenna `NAME`, or `read_measurement_set`, which returns the layout's numbers.
+
 ## Removed dead modules and members
 
 - `radiosim.io.readers` (`read_hdf5_file`, `print_attributes`,

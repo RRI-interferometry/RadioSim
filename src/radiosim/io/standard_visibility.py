@@ -3383,6 +3383,7 @@ def standard_visibility_from_uvdata(
     format: Literal["ms", "uvfits"],
     expected_projection_record: Mapping[str, object] | None = None,
     utc_two_part: tuple[np.ndarray, np.ndarray] | None = None,
+    antenna_numbers_by_row: np.ndarray | None = None,
 ) -> StandardVisibilityData:
     """Canonicalize fully loaded rectangular UVData into immutable axes.
 
@@ -3390,6 +3391,9 @@ def standard_visibility_from_uvdata(
     UTC Julian dates, read from the file itself.  ``UVData.time_array`` keeps
     one float64 per row and rounds them by up to 2.0e-5 s; it is used for the
     row order only when ``utc_two_part`` is given.
+
+    ``antenna_numbers_by_row`` holds the instrument's antenna number of every
+    ``ANTENNA`` row of a Measurement Set, whose own identifiers are the rows.
     """
     basis = validate_standard_metadata(uvdata)
     record, history = projection_record_from_history(uvdata.history)
@@ -3417,6 +3421,17 @@ def standard_visibility_from_uvdata(
         uvdata.baseline_array = uvdata.antnums_to_baseline(
             uvdata.ant_1_array, uvdata.ant_2_array
         )
+    if antenna_numbers_by_row is not None:
+        telescope = uvdata.telescope
+        telescope.antenna_numbers = antenna_numbers_by_row[
+            np.asarray(telescope.antenna_numbers, dtype=np.int64)
+        ]
+        uvdata.ant_1_array = antenna_numbers_by_row[
+            np.asarray(uvdata.ant_1_array, dtype=np.int64)
+        ]
+        uvdata.ant_2_array = antenna_numbers_by_row[
+            np.asarray(uvdata.ant_2_array, dtype=np.int64)
+        ]
     if record["polarization_basis"] != basis:
         raise UnsafeResultInputError(
             "standard input projection HISTORY declares "

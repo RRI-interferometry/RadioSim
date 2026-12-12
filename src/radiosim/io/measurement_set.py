@@ -379,6 +379,30 @@ def _chunked_column(
     return np.concatenate(chunks, axis=0)
 
 
+#: The ``ANTENNA`` table keyword holding the instrument's antenna numbers in row
+#: order, written when they are not the row numbers 0, 1, 2, ...
+_ANTENNA_NUMBERS_KEYWORD: Final = "radiosim_antenna_numbers"
+
+
+def _antenna_numbers_by_row(antennas: Any, *, rows: int) -> np.ndarray | None:
+    """Read and validate the keyword, or return ``None`` for a file without it."""
+    keywords = cast(dict[str, object], antennas.getkeywords())
+    if _ANTENNA_NUMBERS_KEYWORD not in keywords:
+        return None
+    raw = np.asarray(keywords[_ANTENNA_NUMBERS_KEYWORD])
+    if (
+        raw.dtype.kind not in "iu"
+        or raw.shape != (rows,)
+        or np.any(raw < 0)
+        or np.any(np.diff(raw) <= 0)
+    ):
+        raise UnsafeResultInputError(
+            f"Measurement Set ANTENNA keyword {_ANTENNA_NUMBERS_KEYWORD} must hold "
+            "one increasing nonnegative integer per row"
+        )
+    return raw.astype(np.int64)
+
+
 #: The Julian date of MJD 0, the origin of a Measurement Set's ``TIME``.
 _MJD_ORIGIN_JD: Final = Fraction(4_800_001, 2)
 
@@ -899,6 +923,7 @@ def _read_ms_metadata(
             np.int64,
             copy=False,
         )
+        antenna_numbers_by_row = _antenna_numbers_by_row(antennas, rows=antenna_rows)
         used_antenna_numbers = np.unique(np.concatenate((antenna1, antenna2)))
         if (
             np.any(used_antenna_numbers < 0)
@@ -960,6 +985,7 @@ def _read_ms_metadata(
             ),
             history="\n".join(history_messages),
             projection_record=projection_record,
+            antenna_numbers_by_row=antenna_numbers_by_row,
         )
         _ = require_file_pol_convention(
             main_keywords.get("pyuvdata_polconv"),
@@ -1084,6 +1110,7 @@ def _verify_temporary_measurement_set(
         format="ms",
         expected_projection_record=metadata.projection_record,
         utc_two_part=metadata.utc_two_part,
+        antenna_numbers_by_row=metadata.antenna_numbers_by_row,
     )
     _assert_round_trip(expected, observed)
 
@@ -1119,6 +1146,73 @@ def _cleanup_published_directory(
     except Exception as exc:
         if temporary.exists():
             raise PartialCleanupError(temporary) from exc
+
+
+def _number_antennas_by_row(uvdata: Any) -> np.ndarray | None:
+    """Renumber a projected ``UVData`` 0, 1, 2, ... in order of antenna number.
+
+    A Measurement Set identifies an antenna by its ``ANTENNA`` row, and
+    pyuvdata writes one row for every number up to the largest, so a layout
+    numbered from 1 gained an antenna with no name at the Earth's centre.
+    Returns the numbers the rows stand for, or ``None`` when they already are
+    the row numbers.
+    """
+    telescope = uvdata.telescope
+    numbers = np.asarray(telescope.antenna_numbers, dtype=np.int64)
+    by_row = np.sort(numbers)
+    if np.array_equal(by_row, np.arange(by_row.size)):
+        return None
+    telescope.antenna_numbers = np.searchsorted(by_row, numbers)
+    first = np.searchsorted(by_row, np.asarray(uvdata.ant_1_array))
+    second = np.searchsorted(by_row, np.asarray(uvdata.ant_2_array))
+    uvdata.ant_1_array = first
+    uvdata.ant_2_array = second
+    uvdata.baseline_array = uvdata.antnums_to_baseline(first, second)
+    return by_row
+
+
+def _write_table_metadata(
+    payload: Path,
+    expected: StandardVisibilityData,
+    antenna_numbers_by_row: np.ndarray | None,
+) -> None:
+    """Fill what pyuvdata leaves at its defaults in the subtables.
+
+    ``OBSERVATION.TIME_RANGE`` becomes the start of the first exposure and the
+    end of the last (pyuvdata writes ``[0, 0]``).  ``FEED.POL_RESPONSE``
+    becomes the identity, the response casacore's own ``importuvfits`` writes
+    for either basis: the receptors that ``POLARIZATION_TYPE`` and
+    ``RECEPTOR_ANGLE`` name, without leakage (pyuvdata writes zeros, a feed
+    that receives nothing).  A leakage the run simulated is in the data and is
+    not described there.
+    """
+    half = expected.exposure_seconds[[0, -1]] / (2.0 * 86400.0) * np.array([-1.0, 1.0])
+    time_range = _mjd_seconds(
+        expected.utc_jd1[[0, -1]], expected.utc_jd2[[0, -1]] + half
+    )
+    tables = import_module("casacore.tables")
+    observation = tables.table(str(payload / "OBSERVATION"), readonly=False, ack=False)
+    try:
+        observation.putcell("TIME_RANGE", 0, time_range)
+        observation.flush()
+    finally:
+        observation.close()
+    feed = tables.table(str(payload / "FEED"), readonly=False, ack=False)
+    try:
+        feed.putcol(
+            "POL_RESPONSE",
+            np.tile(np.eye(2, dtype=np.complex64), (int(feed.nrows()), 1, 1)),
+        )
+        feed.flush()
+    finally:
+        feed.close()
+    if antenna_numbers_by_row is not None:
+        antennas = tables.table(str(payload / "ANTENNA"), readonly=False, ack=False)
+        try:
+            antennas.putkeyword(_ANTENNA_NUMBERS_KEYWORD, antenna_numbers_by_row)
+            antennas.flush()
+        finally:
+            antennas.close()
 
 
 def _write_two_part_times(payload: Path, expected: StandardVisibilityData) -> None:
@@ -1264,6 +1358,11 @@ def write_measurement_set(
     and the ``FEED`` table's ``RECEPTOR_ANGLE`` hold each antenna's mount
     convention and feed angles for the simulated receptor frame
     (:func:`~radiosim.io.standard_visibility.exported_feeds`).
+
+    The ``ANTENNA`` table has one row per antenna, in order of antenna number,
+    and ``ANTENNA1`` and ``ANTENNA2`` are row numbers.  Numbers that are not
+    0, 1, 2, ... are kept in the table keyword ``radiosim_antenna_numbers``,
+    from which :func:`read_measurement_set` restores them.
     """
     typed = validate_projection_result(result, format_name="ms")
     convention_failures = export_pol_convention_failures(
@@ -1307,6 +1406,7 @@ def write_measurement_set(
             weights_meaning=projected.data.weights_meaning,
         )
         apply_export_feed_label_order(projected.uvdata, export_feed_label_order)
+        antenna_numbers_by_row = _number_antennas_by_row(projected.uvdata)
         _write_ms(
             projected.uvdata,
             payload,
@@ -1314,6 +1414,7 @@ def write_measurement_set(
             force_phase=False,
         )
         _write_two_part_times(payload, projected.data)
+        _write_table_metadata(payload, projected.data, antenna_numbers_by_row)
         _write_noise_sigma_columns(
             payload,
             typed,
@@ -1445,6 +1546,7 @@ def read_measurement_set(
             format="ms",
             expected_projection_record=metadata.projection_record,
             utc_two_part=metadata.utc_two_part,
+            antenna_numbers_by_row=metadata.antenna_numbers_by_row,
         )
     except ResultIOError:
         raise

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import stat
 import sys
@@ -126,7 +127,8 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     These are the limits of the ``AIPS AN`` table and the FITS header that a
     written file would fail to reproduce: antenna numbers, 8-character ASCII
     antenna names without the characters pyuvdata's reader deletes,
-    single-precision diameters, and an ASCII telescope name.  A character
+    diameters within the single-precision range (the table rounds them to it),
+    and an ASCII telescope name.  A character
     outside printable ASCII in a HISTORY line (an input file path in the
     projection record, for example) needs no rule: the writer escapes it.
     """
@@ -154,11 +156,12 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
             "which the UVFITS reader deletes"
         )
     if any(
-        c_float(antenna.diameter_m).value != antenna.diameter_m
+        not 0.0 < c_float(antenna.diameter_m).value < math.inf
         for antenna in instrument.antennas
     ):
         failures.append(
-            "UVFITS antenna diameters must be exact single-precision values"
+            "UVFITS antenna diameters must round to a positive finite "
+            "single-precision value"
         )
     if not instrument.name.isascii():
         failures.append("UVFITS telescope name must be ASCII")
@@ -437,6 +440,24 @@ def _write_two_part_dates(
     groups.flush()
 
 
+def _declare_time_system(path: Path) -> None:
+    """Add ``TIMSYS = 'UTC'`` to the antenna table header.
+
+    AIPS Memo 117 spells the keyword ``TIMSYS``; pyuvdata 3.2 writes only
+    ``TIMESYS``, which CASA's ``importuvfits`` does not read, so it labelled
+    the UTC times TAI.  Both keywords are kept.
+    """
+    fits = import_module("astropy.io.fits")
+    fits.setval(
+        path,
+        "TIMSYS",
+        value="UTC",
+        comment="time system of DATE (AIPS Memo 117)",
+        after="TIMESYS",
+        ext=("AIPS AN", 1),
+    )
+
+
 def _read_two_part_dates(path: Path) -> tuple[np.ndarray, np.ndarray]:
     """Return the distinct sample times, increasing, as two-part Julian dates."""
     groups, columns, zero = _date_parameters(path, mode="r")
@@ -713,7 +734,9 @@ def _telescope_metadata_equal(expected: Any, observed: Any) -> bool:
         if (
             expected_antenna["number"] != observed_antenna["number"]
             or expected_antenna["name"] != observed_antenna["name"]
-            or expected_antenna["diameter_m"] != observed_antenna["diameter_m"]
+            # The table's DIAMETER column is single precision.
+            or c_float(expected_antenna["diameter_m"]).value
+            != observed_antenna["diameter_m"]
             or not np.allclose(
                 expected_antenna["position_enu_m"],
                 observed_antenna["position_enu_m"],
@@ -847,6 +870,7 @@ def write_uvfits(
         )
         apply_export_feed_label_order(projected.uvdata, export_feed_label_order)
         _write_uvfits(projected.uvdata, temporary, force_phase=False)
+        _declare_time_system(temporary)
         _write_two_part_dates(
             temporary,
             utc_jd1=projected.data.utc_jd1,

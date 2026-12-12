@@ -142,10 +142,26 @@ def test_measurement_set_round_trip_and_raw_storage(
     raw.read_ms(str(target))
     assert raw.data_array.dtype == np.dtype(np.complex64)
     assert np.asarray(raw.polarization_array).tolist() == [-5, -6, -7, -8]
-    assert raw.get_antpairs() == [
+    # Antennas 3, 7 and 12 are rows 0, 1 and 2; RadioSim's reader returns the
+    # instrument's numbers.
+    rows = {3: 0, 7: 1, 12: 2}
+    pairs = [
         (baseline.ant1.number, baseline.ant2.number)
         for baseline in result.selection.baselines
     ]
+    assert raw.get_antpairs() == [
+        (rows[first], rows[second]) for first, second in pairs
+    ]
+    assert (
+        list(
+            zip(
+                loaded.antenna1_numbers.tolist(),
+                loaded.antenna2_numbers.tolist(),
+                strict=True,
+            )
+        )
+        == pairs
+    )
     np.testing.assert_allclose(
         loaded.visibilities,
         expected.visibilities,
@@ -217,9 +233,8 @@ def test_measurement_set_polarization_metadata_round_trips_both_bases(
     loaded = read_measurement_set(target)
     assert loaded.correlations == labels
 
-    # pyuvdata pads the ANTENNA and FEED subtables out to the highest antenna
-    # number, so the row count is not the selected antenna count.
-    feed_rows = max(antenna.id.number for antenna in result.instrument.antennas) + 1
+    # One ANTENNA and FEED row per antenna, whatever the antenna numbers are.
+    feed_rows = len(result.instrument.antennas)
     with table(str(target / "POLARIZATION"), ack=False) as handle:
         assert handle.getcol("NUM_CORR").tolist() == [4]
         assert handle.getcol("CORR_TYPE").tolist() == [corr_type]
@@ -229,10 +244,9 @@ def test_measurement_set_polarization_metadata_round_trips_both_bases(
         assert polarization_type["array"] == feed_letters * feed_rows
         angles = np.asarray(handle.getcol("RECEPTOR_ANGLE"))
         assert angles.shape == (feed_rows, 2)
-        selected = [antenna.id.number for antenna in result.instrument.antennas]
         np.testing.assert_allclose(
-            angles[selected],
-            np.tile([receptor_angle, 0.0], (len(selected), 1)),
+            angles,
+            np.tile([receptor_angle, 0.0], (feed_rows, 1)),
             rtol=0.0,
             atol=1e-9,
         )
