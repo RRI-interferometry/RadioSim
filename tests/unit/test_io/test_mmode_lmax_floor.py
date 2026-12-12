@@ -14,7 +14,11 @@ import pytest
 
 
 def _mmode_mapping(tmp_path: Path, *, lmax: int) -> dict[str, Any]:
-    """Return a point-source m-mode configuration with ``mmax = lmax``."""
+    """Return a point-source m-mode configuration with ``mmax = lmax``.
+
+    ``quadrature_nside = 4`` keeps every ``mmax <= 4`` here below the azimuth
+    alias at ``2 * quadrature_nside``, so only the ``lmax`` floor can refuse it.
+    """
     layout = tmp_path / "mmode-antennas.txt"
     layout.write_text(
         "Name Number BeamID E N U Diameter\n"
@@ -84,7 +88,7 @@ def _mmode_mapping(tmp_path: Path, *, lmax: int) -> dict[str, Any]:
                 "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                 "lmax": lmax,
                 "mmax": lmax,
-                "quadrature_nside": 2,
+                "quadrature_nside": 4,
                 "working_memory_bytes": 1 << 30,
             },
         },

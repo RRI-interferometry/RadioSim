@@ -478,3 +478,47 @@ def test_a_public_healpix_run_differs_from_rime_by_the_recorded_deficit(
     gap = float(np.max(np.abs(cube - expected)))
     assert abs(gap - record.direct_gate.deficit_max_jy) <= FRAME_FLOOR * scale
     assert gap < 5e-2 * scale
+
+
+def test_a_public_hybrid_run_integrates_both_components(tmp_path: Path) -> None:
+    """Point sources plus a scalar map through ``solve_mmode`` and the gate.
+
+    The map is scaled to the point sources' brightness, so a run that left
+    either component out of the production sum would differ from ``rime`` and
+    from the gate's direct sums by a large part of the visibility. The harmonic
+    test above builds its coefficients itself and cannot see that sum.
+    """
+    from radiosim.core.mmode import solver
+
+    maps = {"I": _cap_maps(NSIDE, polarized=False)["I"] / 300.0}
+    points = solve_request(tmp_path / "p", polarized=False).sky_model.point
+    request = _request(
+        tmp_path / "h", _sky(maps, point=points), "hybrid", polarized=False
+    )
+    outcome = solver.solve_mmode(request)
+    record = outcome.solver_record
+    assert record.components == ("point", "healpix")
+    assert record.component_element_counts == (2, hp.nside2npix(NSIDE))
+    assert record.direct_gate.pass_
+
+    cube = np.asarray(outcome.receptor_visibilities)
+    both = _rime_exposure_average(request)
+    scale = float(np.max(np.abs(both)))
+    gap = float(np.max(np.abs(cube - both)))
+    assert abs(gap - record.direct_gate.deficit_max_jy) <= FRAME_FLOOR * scale
+    # Each component alone is far from the cube: neither can be missing.
+    for sky, representation in (
+        (dataclasses.replace(request.sky_model, healpix=None), "point_sources"),
+        (dataclasses.replace(request.sky_model, point=None), "healpix_map"),
+    ):
+        alone = _rime_exposure_average(
+            dataclasses.replace(
+                request,
+                sky_model=sky,
+                sky_representation=representation,
+                source_arrays=(
+                    sky.as_point_source_arrays() if sky.point is not None else None
+                ),
+            )
+        )
+        assert float(np.max(np.abs(cube - alone))) > 3.0 * gap

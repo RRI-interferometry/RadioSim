@@ -1219,10 +1219,11 @@ from radiosim.core.result import (  # noqa: E402
 #: The shared m-mode fixture's exact m-mode dimensions.  ``sidereal_samples``
 #: is the smallest value the mandatory m-tail diagnostic admits for
 #: ``mmax = 4``: ``mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8))) = 12``
-#: and the Nyquist rule needs ``2 * mcheck + 1``.
+#: and the Nyquist rule needs ``2 * mcheck + 1``.  ``quadrature_nside`` is the
+#: smallest power of two with ``mmax < 2 * quadrature_nside``.
 MMODE_FIXTURE_LMAX = 4
 MMODE_FIXTURE_MMAX = 4
-MMODE_FIXTURE_QUADRATURE_NSIDE = 2
+MMODE_FIXTURE_QUADRATURE_NSIDE = 4
 MMODE_FIXTURE_SIDEREAL_SAMPLES = 25
 MMODE_FIXTURE_WORKING_MEMORY_BYTES = 1 << 26
 
