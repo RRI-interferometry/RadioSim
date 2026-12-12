@@ -413,6 +413,84 @@ Added
   document without ``jones.T`` keeps its cube bytes and both fingerprints
   (checked on the fixture document with no ``jones:`` and with ``G`` and ``Z``).
   See ``docs/migration_guide.md``.
+- **Thermal noise: covariance between products and the strong-source term.**
+  ``noise.model`` takes two new values. ``baseline_covariance`` gives the four
+  correlations of one baseline the second moments of a correlator's noise,
+  ``E[n_ij n_kl*] = R_ik R_jl* / N`` and ``E[n_ij n_kl] = R_il R_jk* / N``, with
+  ``R`` the noiseless visibilities plus the receiver power, and keeps different
+  baselines independent. ``array_covariance`` does the same between every two
+  correlations of the array; the pairs the selection drops are solved internally
+  and not published. Both include the strong-source term, which splits the
+  variance unevenly between the real and imaginary parts. ``independent`` keeps
+  its values, and the variance of each product, and so ``noise_sigma``, is the
+  same under all three. Both accept unequal receptors on an antenna reported in
+  another basis, which ``independent`` refuses; a published autocorrelation then
+  has a receiver bias on its cross hands too. The noise record gains
+  ``covariance`` under these models only; the covariance matrix itself is not
+  stored. A coherence that is not positive definite is refused with
+  ``noise_coherence_not_positive``, and ``mmode`` refuses ``array_covariance``
+  with ``mmode_noise_internal_baselines`` when the selection drops a pair. Over
+  200 000 cells, three antennas with a polarized sky and six different SEFDs,
+  both moments of all 24 x 24 pairs of products agree with the formulas to 2.8
+  standard errors, for both models and for a linear and a circular reported
+  basis. A run with ``effective_area_m2: from_beam_solid_angle`` now logs one
+  line before the beam integral, which can be long.
+
+- **Thermal noise: separate receptors and an effective area from the beam.**
+  A ``noise.receiver`` quantity may give the two receptors of one antenna their
+  own values, as a receptor pair keyed by feed letter (``{x: ..., y: ...}`` or
+  ``{r: ..., l: ...}``, each a number or a frequency table) inline, or through a
+  ``receptor`` column in a table file (``antenna_number,receptor,frequency_hz,
+  value``). A shared value stays the other form; a pair always gives both
+  receptors, and one antenna takes one form or the other, never half of each.
+  The letters must match the antenna's resolved basis
+  (``noise_receptor_feed_mismatch``), and two different values on an antenna
+  reported in another basis are refused
+  (``noise_receptor_values_basis_transform``), because the reported products
+  would then carry correlated noise. Correlation ``ab`` on baseline ``pq`` now
+  uses ``P_pa P_qb`` with each receptor's own receiver power, and each
+  parallel-hand auto carries its own receptor's bias.
+  ``effective_area_m2: from_beam_solid_angle`` (with ``t_rx_k``) derives
+  ``A_a = lambda^2 / Omega_a`` per antenna, receptor and channel, with
+  ``Omega_a`` the integral of ``sum_j |(C E)_aj|^2`` over the visible
+  hemisphere for the run's own beam and receptor matrix, the Ruze factor
+  divided out (it is a uniform scale with the scattered power discarded) and
+  tapers, squint, pointing and full-efield responses kept.
+  The quadrature accepts at a relative ``1e-10`` change under separate
+  doublings of the azimuth and zenith-angle resolution. A pointed or squinted
+  beam is zero below the horizon of each frame it is sampled in, a great
+  circle inside the visible sky; the rule splits exactly there (new
+  ``BeamSystem.sampled_frame_zeniths`` gives those frames), so such a beam
+  converges in seconds instead of being refused with
+  ``noise_beam_area_unconverged``. With ``beams.aperture_physics`` the run
+  requires ``noise.receiver.aperture_physics``: ``in_pattern`` integrates the
+  modified pattern (sky and receiver power on one scale) and ``divided_out``
+  the unmodified ideal aperture the pattern is normalized to (point-source
+  signal-to-noise ratio right, as for Ruze); the two differed by 4.5 % for a
+  0.2 central blockage and by -2.1 % for a 0.15 m Zernike defocus at 100 MHz
+  (``noise_beam_area_aperture_choice_required``
+  and ``noise_beam_area_aperture_choice_unused``). Against independent
+  values: the short dipole's ``3 lambda^2 / (4 pi)`` to ``1.6e-15`` at
+  150 MHz; a QUADPACK hemisphere integral of a uniform and a 10 dB Gaussian
+  14 m aperture at 100 and 600 MHz to ``1.1e-13``; a QUADPACK integral of
+  pointed (1 and 50 degrees off the zenith), squinted (1 and 4 degrees) and
+  pointed-and-squinted 14 m apertures at 300 MHz to ``4.7e-15``; and the
+  small-angle closed forms ``eta A_geo`` to at most ``0.032 lambda / D`` over
+  ``D / lambda`` from 4.7 to 65 (the hemisphere and the infinite plane differ
+  by a term of that order). ``Simulator.run`` now builds its plan through ``build_noise_plan``,
+  and ``ThermalNoisePlan`` itself refuses a generator other than the
+  implemented one (``noise_generator_unknown``), a receiver whose beam area is
+  still pending and a missing internal autocorrelation. A receiver with one
+  shared value per antenna keeps its noise record, so the pinned noisy digest
+  of the hybrid test run is unchanged; a receiver with separate values records
+  3-D ``(antenna, channel, receptor)`` lists with ``receptor_values:
+  per_receptor`` and ``receptor_feeds``, and a beam-derived area adds
+  ``effective_area_source`` and ``beam_area_quadrature``.
+  ``resolve_receiver`` now requires ``receptor_feeds`` and
+  ``native_is_output_basis``, ``ResolvedReceiver`` arrays are
+  ``(antenna, channel, 2)``, and ``build_noise_plan`` takes the resolved
+  receiver instead of resolving it.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,

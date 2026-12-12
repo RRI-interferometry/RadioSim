@@ -4217,7 +4217,11 @@
             "type": "string"
           },
           "model": {
-            "const": "independent",
+            "enum": [
+              "independent",
+              "baseline_covariance",
+              "array_covariance"
+            ],
             "title": "Model",
             "type": "string"
           },
@@ -4518,6 +4522,78 @@
         "title": "PerAntennaFITSBeamsConfig",
         "type": "object"
       },
+      "PerReceptorValueConfig": {
+        "additionalProperties": false,
+        "description": "Separate values for the two receptors of one antenna.\n\nGive ``x`` and ``y`` (a linear antenna) or ``r`` and ``l`` (a circular\none): always both letters of one pair, never a single receptor and never\nletters of two bases.  Which pair applies is checked against each\nantenna's resolved receptor basis when the run resolves the table.",
+        "properties": {
+          "l": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/FrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "L"
+          },
+          "r": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/FrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "R"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/FrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/FrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Y"
+          }
+        },
+        "title": "PerReceptorValueConfig",
+        "type": "object"
+      },
       "PointingOffsetConfig": {
         "additionalProperties": false,
         "description": "The array-wide default deterministic pointing offset, in a named form.\n\n``form`` is required: it states how the two angles are meant, so nothing\nis guessed.\n\n``azimuth_tilt`` (every mount)\n    ``azimuth_offset_deg`` turns the dish about the local vertical, North\n    through East; ``elevation_offset_deg`` then tilts the boresight that\n    far away from the zenith.  The boresight lands at topocentric azimuth\n    ``azimuth_offset_deg`` and zenith angle ``elevation_offset_deg``, so the\n    peak moves by exactly that great-circle angle and a pure azimuth offset\n    moves it not at all.  On an equatorial mount the boresight is converted\n    to hour angle and declination and the dish is turned by its own axes.\n``hour_angle_declination`` (equatorial mounts only)\n    ``hour_angle_offset_deg`` turns the dish about its polar axis, west\n    positive; ``declination_offset_deg`` tilts it about its declination\n    axis, toward the celestial pole positive.  The boresight lands at hour\n    angle ``hour_angle_offset_deg`` and declination\n    ``latitude + declination_offset_deg``.\n\nA field of the other form is rejected.  An omitted angle of the stated form\nis zero.",
@@ -4668,8 +4744,24 @@
       },
       "ReceiverConfig": {
         "additionalProperties": false,
-        "description": "The receiver: a per-receptor SEFD, or a temperature and an area.\n\n``sefd_per_receptor_jy`` is the SEFD of one receptor, never a Stokes I\nSEFD.  ``t_rx_k`` with ``effective_area_m2`` gives the same quantity as\n``2 k_B T_rx / A_e`` in Jy.  Each antenna's two receptors share the value.",
+        "description": "The receiver: a per-receptor SEFD, or a temperature and an area.\n\n``sefd_per_receptor_jy`` is the SEFD of one receptor, never a Stokes I\nSEFD.  ``t_rx_k`` with ``effective_area_m2`` gives the same quantity as\n``2 k_B T_rx / A_e`` in Jy.  ``effective_area_m2`` is a configured area or\n``from_beam_solid_angle``, the area the run's own beam implies.  A value\nshared by an antenna's two receptors and a receptor pair are both\naccepted, per antenna.",
         "properties": {
+          "aperture_physics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "in_pattern",
+                  "divided_out"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Aperture Physics"
+          },
           "effective_area_m2": {
             "anyOf": [
               {
@@ -4677,7 +4769,14 @@
                 "type": "number"
               },
               {
+                "$ref": "#/$defs/PerReceptorValueConfig"
+              },
+              {
                 "$ref": "#/$defs/ReceiverTableConfig"
+              },
+              {
+                "const": "from_beam_solid_angle",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -4691,6 +4790,9 @@
               {
                 "exclusiveMinimum": 0.0,
                 "type": "number"
+              },
+              {
+                "$ref": "#/$defs/PerReceptorValueConfig"
               },
               {
                 "$ref": "#/$defs/ReceiverTableConfig"
@@ -4707,6 +4809,9 @@
               {
                 "exclusiveMinimum": 0.0,
                 "type": "number"
+              },
+              {
+                "$ref": "#/$defs/PerReceptorValueConfig"
               },
               {
                 "$ref": "#/$defs/ReceiverTableConfig"
@@ -4735,6 +4840,9 @@
                 },
                 {
                   "$ref": "#/$defs/FrequencyTableConfig"
+                },
+                {
+                  "$ref": "#/$defs/PerReceptorValueConfig"
                 }
               ]
             },
@@ -4749,6 +4857,9 @@
               },
               {
                 "$ref": "#/$defs/FrequencyTableConfig"
+              },
+              {
+                "$ref": "#/$defs/PerReceptorValueConfig"
               },
               {
                 "type": "null"

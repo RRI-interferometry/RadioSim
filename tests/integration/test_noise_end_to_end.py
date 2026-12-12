@@ -437,3 +437,76 @@ def test_mmode_supports_noise_through_the_same_stage(
     # The noiseless parent is the pinned m-mode digest of the same run.
     assert result.noise["noiseless_scientific_sha256"] == POINT_ONLY_SCIENTIFIC_SHA256
     assert result.noise_sigma is not None and np.all(result.noise_sigma > 0.0)
+
+
+#: Two antennas whose four receptors all differ, in Jy.
+_RECEPTOR_SEFD = {0: (300.0, 500.0), 1: (400.0, 700.0)}
+
+
+def _per_receptor_noise(**overrides: Any) -> dict[str, Any]:
+    return _noise(
+        receiver={
+            "sefd_per_receptor_jy": {
+                "antennas": {
+                    number: {"x": x, "y": y}
+                    for number, (x, y) in _RECEPTOR_SEFD.items()
+                }
+            }
+        },
+        sky_temperature="excluded",
+        **overrides,
+    )
+
+
+def test_separate_receptor_values_reach_every_product(tmp_path: Path) -> None:
+    """The run's sigma is ``sqrt(S_pa S_qb / (4 dnu tau))`` per product."""
+    result = _run(tmp_path, noise=_per_receptor_noise())
+    assert result.noise_sigma is not None
+    samples = (
+        np.asarray(result.time_grid.integration_time_seconds)[:, None]
+        * np.asarray(result.channel_widths_hz)[None, :]
+    )
+    for index, baseline in enumerate(result.selection.baselines):
+        p, q = baseline.ant1.number, baseline.ant2.number
+        for product, (a, b) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):
+            if p == q and a == b:
+                expected = _RECEPTOR_SEFD[p][a] / 2.0 / np.sqrt(samples)
+            else:
+                expected = np.sqrt(
+                    _RECEPTOR_SEFD[p][a] * _RECEPTOR_SEFD[q][b] / (4.0 * samples)
+                )
+            np.testing.assert_allclose(
+                result.noise_sigma[:, index, :, product], expected, rtol=1e-15
+            )
+    receiver = result.noise["receiver"]
+    assert receiver["receptor_values"] == "per_receptor"
+
+
+def test_unequal_receptors_reported_in_another_basis_are_refused(
+    tmp_path: Path,
+) -> None:
+    from radiosim.core.noise import NoiseUnsupportedError
+
+    with pytest.raises(NoiseUnsupportedError) as error:
+        _run(
+            tmp_path,
+            noise=_per_receptor_noise(),
+            receptors={"default": {"basis": "linear"}, "output_basis": "circular"},
+        )
+    assert error.value.code == "noise_receptor_values_basis_transform"
+
+
+def test_the_generator_check_is_on_the_run_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run whose generator is not the implemented one is refused.
+
+    The run builds its plan through the plan's own checks, so pretending the
+    implemented generator is another one makes the configured one unknown.
+    """
+    import radiosim.core.noise as noise_module
+
+    monkeypatch.setattr(noise_module, "NOISE_GENERATOR", "another.generator.v1")
+    with pytest.raises(noise_module.NoiseUnsupportedError) as error:
+        _run(tmp_path, noise=_noise())
+    assert error.value.code == "noise_generator_unknown"

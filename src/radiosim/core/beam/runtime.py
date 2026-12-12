@@ -1506,6 +1506,65 @@ class BeamSystem:
             )
         return key
 
+    def sampled_frame_zeniths(
+        self, antenna_id: AntennaId, *, frequency_hz: float
+    ) -> np.ndarray:
+        """Return the topocentric zenith of every frame the evaluator samples.
+
+        Each row is a unit ``(East, North, Up)`` vector.  :meth:`evaluate_jones`
+        rotates the visible directions into the antenna's beam frame (pointing
+        offset) and, under squint, into each native feed's displaced frame,
+        and the evaluator returns zero wherever a rotated direction falls
+        below that frame's own horizon.  The response is therefore cut along
+        the great circle normal to each row, inside the visible sky, and an
+        integral over the sky converges only if it is split there.  Without a
+        pointing offset or squint the one sampled frame is the topocentric
+        frame, its horizon is the true horizon, and the result is empty.
+        """
+        canonical = _require_lookup_antenna_id(antenna_id)
+        canonical = AntennaId(canonical.number, canonical.name)
+        offset = self.__runtime.frame_by_antenna.get(canonical)
+        squint_plan = self.__runtime.squint_by_antenna.get(canonical)
+        if offset is None and squint_plan is None:
+            return np.empty((0, 3), dtype=np.float64)
+        # East, North, Up as (altitude, azimuth): the rotations are linear, so
+        # the zenith n of a frame R satisfies n_j = Up . R e_j.
+        altitude = np.array([0.0, 0.0, math.pi / 2.0], dtype=np.float64)
+        azimuth = np.array([math.pi / 2.0, 0.0, 0.0], dtype=np.float64)
+        if offset is not None:
+            altitude, azimuth = _rotate_into_beam_frame(altitude, azimuth, offset)
+        frames: list[np.ndarray] = []
+        if squint_plan is None:
+            frames.append(np.asarray(altitude, dtype=np.float64))
+        else:
+            squint = squint_plan.squint
+            offset_rad = math.asin(
+                _squint_arcsine_argument(
+                    reference_frequency_hz=squint.reference_frequency_hz,
+                    per_feed_offset_deg_at_reference=(
+                        squint.per_feed_offset_deg_at_reference
+                    ),
+                    frequency_hz=float(frequency_hz),
+                )
+            )
+            beta_squint_rad = _squint_position_angle_rad(
+                squint,
+                boresight_altitude_rad=(
+                    math.pi / 2.0 if offset is None else offset.boresight_altitude_rad
+                ),
+            )
+            for label in squint_plan.feed_array:
+                sign = 1.0 if label == squint.positive_native_feed else -1.0
+                displaced, _ = _displaced_beam_directions(
+                    np.asarray(altitude, dtype=np.float64),
+                    np.asarray(azimuth, dtype=np.float64),
+                    beta_squint_rad=beta_squint_rad,
+                    signed_offset_rad=sign * offset_rad,
+                )
+                frames.append(np.asarray(displaced, dtype=np.float64))
+        zeniths = np.sin(np.stack(frames))
+        return zeniths / np.linalg.norm(zeniths, axis=1, keepdims=True)
+
     def evaluate_jones(
         self,
         antenna_id: AntennaId,

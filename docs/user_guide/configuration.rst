@@ -1435,7 +1435,7 @@ not settle is required and has no default:
    noise:
      seed: 20261208                       # integer in [0, 2**63)
      generator: radiosim.philox4x32-10.box-muller.v1
-     model: independent
+     model: independent                   # or baseline_covariance, array_covariance
      receiver:
        sefd_per_receptor_jy: 400.0        # or t_rx_k with effective_area_m2
      sky_temperature: run_autocorrelations  # or excluded
@@ -1446,12 +1446,26 @@ not settle is required and has no default:
 
 Rules checked before the run:
 
+- ``model`` says what is correlated with what: nothing (``independent``), the
+  four products of one baseline (``baseline_covariance``), or every two products
+  of the array (``array_covariance``). The last two include the strong-source
+  term. The variance of each product is the same under all three.
 - ``receiver`` takes exactly one of ``sefd_per_receptor_jy`` and ``t_rx_k``.
-  ``t_rx_k`` needs ``effective_area_m2``; an SEFD refuses it.
-- Each receiver quantity is a number, an inline table (``default``,
-  ``antennas`` keyed by antenna number, ``interpolation``) or a ``file``
-  (with ``interpolation``). ``interpolation`` (``exact`` or ``linear``) is
-  required for a file or an inline frequency table and refused otherwise.
+  ``t_rx_k`` needs ``effective_area_m2``, a configured area or
+  ``from_beam_solid_angle`` (the area the run's own beam implies); an SEFD
+  refuses it.
+- ``aperture_physics`` (``in_pattern`` or ``divided_out``) is accepted only
+  with ``from_beam_solid_angle``. The run requires it when ``beams`` carries an
+  ``aperture_physics`` block (``noise_beam_area_aperture_choice_required``) and
+  refuses it otherwise (``noise_beam_area_aperture_choice_unused``).
+- Each receiver quantity is a number, a receptor pair (``{x: ..., y: ...}``
+  or ``{r: ..., l: ...}``, always both receptors), an inline table
+  (``default``, ``antennas`` keyed by antenna number, ``interpolation``; each
+  value a number, a frequency table or a pair) or a ``file`` (with
+  ``interpolation``, and an optional ``receptor`` column).
+  ``interpolation`` (``exact`` or ``linear``) is required for a file or an
+  inline frequency table and refused otherwise. See
+  :doc:`thermal_noise` for the receptor and beam-area rules.
 - ``autocorrelations`` is required unless ``baseline_selection.correlations``
   is ``cross``, and refused when it is.
 - ``weights_export: inverse_variance`` with ``receiver_bias_only`` is refused
