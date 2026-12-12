@@ -23,6 +23,19 @@ from radiosim.core.apparent_tangents import (
 from radiosim.core.jones.directions import equatorial_from_horizontal
 
 
+def icrs_to_galactic_coordinates(
+    ra_rad: npt.NDArray[np.float64], dec_rad: npt.NDArray[np.float64]
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return the Galactic longitude and latitude (radians) of ICRS positions."""
+    galactic = cast(
+        Any, SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs")
+    ).galactic
+    return (
+        np.asarray(galactic.l.rad, dtype=np.float64),
+        np.asarray(galactic.b.rad, dtype=np.float64),
+    )
+
+
 def icrs_to_galactic_tangent_angle(
     ra_rad: npt.NDArray[np.float64], dec_rad: npt.NDArray[np.float64]
 ) -> npt.NDArray[np.float64]:

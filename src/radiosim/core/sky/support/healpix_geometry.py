@@ -219,16 +219,14 @@ def point_to_pixel_tangent_angle(
     from radiosim.core.apparent_tangents import spherical_tangent_basis
     from radiosim.core.polarization_transport import (
         great_circle_transport_angle,
+        icrs_to_galactic_coordinates,
         icrs_to_galactic_tangent_angle,
     )
 
     lon_rad, lat_rad = ra_rad, dec_rad
     frame_angle: np.ndarray | float = 0.0
     if coordinate_frame == "galactic":
-        from astropy.coordinates import SkyCoord
-
-        galactic = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs").galactic
-        lon_rad, lat_rad = galactic.l.rad, galactic.b.rad
+        lon_rad, lat_rad = icrs_to_galactic_coordinates(ra_rad, dec_rad)
         frame_angle = icrs_to_galactic_tangent_angle(ra_rad, dec_rad)
     theta, phi = hp.pix2ang(nside, ipix, nest=nest)
     source, _, source_north = spherical_tangent_basis(lon_rad, lat_rad)
