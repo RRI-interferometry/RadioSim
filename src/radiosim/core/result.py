@@ -63,6 +63,8 @@ _RECEPTOR_GEOMETRY_KEYS = ("feed_pair", "single_feed")
 _FEED_ELLIPSE_KEYS = ("orientation_rad", "ellipticity_rad")
 _HANDEDNESS_VALUES = ("ieee", "iau", "optics")
 _SINGLE_FEED_LABELS = ("x", "y", "r", "l")
+_FEED_TABLE_INTERPOLATIONS = ("exact", "linear_angles", "linear_response")
+_FEED_TABLE_OUTSIDE_RULES = ("refuse", "hold_edge_value")
 
 
 def _ellipse_payload(value: object, *, where: str) -> dict[str, float]:
@@ -78,6 +80,76 @@ def _ellipse_payload(value: object, *, where: str) -> dict[str, float]:
     return payload
 
 
+def _is_tabulated_receptor(row: Mapping[str, object]) -> bool:
+    """Return whether one receptor row's geometry carries a frequency table."""
+    for key in _RECEPTOR_GEOMETRY_KEYS:
+        geometry = row.get(key)
+        if isinstance(geometry, Mapping) and "frequency_table" in geometry:
+            return True
+    return False
+
+
+def _float_list(value: object, *, where: str, count: int | None = None) -> list[float]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise InvalidResultError(f"{where} must be a sequence")
+    items = list(cast(Sequence[object], value))
+    numbers = [item for item in items if type(item) is float and math.isfinite(item)]
+    if not numbers or len(numbers) != len(items) or count not in (None, len(numbers)):
+        raise InvalidResultError(f"{where} must hold one finite float per frequency")
+    return numbers
+
+
+def _tabulated_geometry_payload(
+    typed: Mapping[str, object], *, key: str, where: str, handedness: object
+) -> dict[str, object]:
+    """Validate and copy a tabulated geometry: its axis, its rule, its angles."""
+    table = typed.get("frequency_table")
+    if not isinstance(table, Mapping):
+        raise InvalidResultError(f"{where}.frequency_table must be a mapping")
+    axis = cast(Mapping[str, object], table)
+    nodes = _float_list(axis.get("frequencies_hz"), where=f"{where}.frequencies_hz")
+    if nodes[0] <= 0.0 or any(
+        later <= earlier for earlier, later in zip(nodes, nodes[1:], strict=False)
+    ):
+        raise InvalidResultError(f"{where}.frequencies_hz must increase from above 0")
+    if axis.get("interpolation") not in _FEED_TABLE_INTERPOLATIONS:
+        raise InvalidResultError(f"{where}.interpolation is invalid")
+    if axis.get("outside_table") not in _FEED_TABLE_OUTSIDE_RULES:
+        raise InvalidResultError(f"{where}.outside_table is invalid")
+
+    def track(value: object, *, at: str) -> dict[str, object]:
+        if not isinstance(value, Mapping):
+            raise InvalidResultError(f"{at} must be a mapping")
+        feed = cast(Mapping[str, object], value)
+        return {
+            name: _float_list(feed.get(name), where=f"{at}.{name}", count=len(nodes))
+            for name in ("orientation_deg", "ellipticity_deg")
+        }
+
+    payload: dict[str, object] = {
+        "handedness": handedness,
+        "frequency_table": {
+            "frequencies_hz": nodes,
+            "interpolation": axis["interpolation"],
+            "outside_table": axis["outside_table"],
+        },
+    }
+    if key == "single_feed":
+        label = typed.get("label")
+        if label not in _SINGLE_FEED_LABELS:
+            raise InvalidResultError(f"{where}.label is invalid")
+        return {**payload, "label": label, **track(typed, at=where)}
+    labels = typed.get("labels")
+    if labels not in _RECEPTOR_BASES:
+        raise InvalidResultError(f"{where}.labels is invalid")
+    return {
+        **payload,
+        "labels": labels,
+        "first": track(typed.get("first"), at=f"{where}.first"),
+        "second": track(typed.get("second"), at=f"{where}.second"),
+    }
+
+
 def _receptor_geometry_payload(value: object, *, key: str, index: int) -> object:
     """Validate and copy one row's ``feed_pair`` or ``single_feed`` payload."""
     where = f"receptor snapshot receptors[{index}].{key}"
@@ -87,6 +159,10 @@ def _receptor_geometry_payload(value: object, *, key: str, index: int) -> object
     handedness = typed.get("handedness")
     if handedness not in _HANDEDNESS_VALUES:
         raise InvalidResultError(f"{where}.handedness is invalid")
+    if "frequency_table" in typed:
+        return _tabulated_geometry_payload(
+            typed, key=key, where=where, handedness=handedness
+        )
     if key == "single_feed":
         label = typed.get("label")
         if label not in _SINGLE_FEED_LABELS:
@@ -2224,7 +2300,14 @@ def _receptor_result_snapshot(snapshot: object) -> dict[str, object]:
                 f"receptor snapshot receptors[{index}] basis must be "
                 f"one of {_RECEPTOR_BASES!r}"
             )
-        if type(rotation) is not float or not math.isfinite(rotation):
+        # A receptor tabulated against frequency has no one orientation: its
+        # rotation and angles are ``None``, and its table carries the values.
+        tabulated = _is_tabulated_receptor(typed_row)
+        if (
+            rotation is not None
+            if tabulated
+            else type(rotation) is not float or not math.isfinite(rotation)
+        ):
             raise InvalidResultError(
                 f"receptor snapshot receptors[{index}] feed_rotation_rad is invalid"
             )
@@ -2232,10 +2315,14 @@ def _receptor_result_snapshot(snapshot: object) -> dict[str, object]:
             raise InvalidResultError(
                 f"receptor snapshot receptors[{index}] feed_angle_rad is invalid"
             )
-        angle_values = [
-            float(value)
-            for value in cast(Sequence[object], angles)
-            if type(value) is float and math.isfinite(value)
+        angle_values: list[float | None] = [
+            value
+            for value in cast(Sequence[float | None], angles)
+            if (
+                value is None
+                if tabulated
+                else type(value) is float and math.isfinite(value)
+            )
         ]
         # A single feed has one angle; every pair has two.
         angle_count = 1 if "single_feed" in typed_row else 2

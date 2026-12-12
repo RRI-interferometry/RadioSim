@@ -347,6 +347,7 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
+        _refuse_tabulated_receptors(request.receptors)
         _refuse_single_feeds(request.receptors)
         _refuse_general_feed_pairs(request.receptors)
         shapes = _request_morphology_issues(request)
@@ -558,6 +559,47 @@ MMODE_SINGLE_FEED_MESSAGE = (
     "(receptors.*.single_feed): its receptor cells build a two-feed C and "
     "publish all four products. Use execution.simulator 'rime'."
 )
+
+
+#: The refusal code of a receptor tabulated against frequency.
+MMODE_RECEPTOR_TABLE_CODE = "mmode_receptor_frequency_table"
+MMODE_RECEPTOR_TABLE_MESSAGE = (
+    "execution.simulator 'mmode' cannot carry a receptor tabulated against "
+    "frequency (receptors.*.feeds.frequency_table or "
+    "receptors.*.single_feed.frequency_table): its receptor cells build one C per "
+    "antenna for the whole band. Use execution.simulator 'rime'."
+)
+
+
+def _refuse_tabulated_receptors(receptors: ResolvedReceptorSet) -> None:
+    """Refuse a frequency-tabulated receptor before any m-mode work.
+
+    The governed receptor cells (``core/mmode/transfer.py``) build each
+    antenna's ``C`` once, from a basis and one feed rotation, and apply it to
+    every channel.
+
+    Raises
+    ------
+    radiosim.io.config_resolution.UnsupportedConfigError
+        Code :data:`MMODE_RECEPTOR_TABLE_CODE`.
+    """
+    from radiosim.io.config import ConfigIssue
+    from radiosim.io.config_resolution import UnsupportedConfigError
+
+    if any(
+        receptor.feed_table is not None
+        for receptor in receptors.receptor_by_antenna.values()
+    ):
+        raise UnsupportedConfigError(
+            [
+                ConfigIssue(
+                    "receptors",
+                    MMODE_RECEPTOR_TABLE_CODE,
+                    MMODE_RECEPTOR_TABLE_MESSAGE,
+                    stage="unsupported",
+                )
+            ]
+        )
 
 
 def _refuse_single_feeds(receptors: ResolvedReceptorSet) -> None:

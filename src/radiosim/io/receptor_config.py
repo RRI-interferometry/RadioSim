@@ -52,6 +52,84 @@ _EllipticityDeg = Annotated[
     float,
     Field(strict=True, allow_inf_nan=False, ge=-45.0, le=45.0),
 ]
+_PositiveHz = Annotated[
+    float,
+    Field(strict=True, allow_inf_nan=False, gt=0.0),
+]
+#: One number, or one per frequency of the block's ``frequency_table``.
+OrientationInput = _StrictFiniteFloat | tuple[_StrictFiniteFloat, ...]
+EllipticityInput = _EllipticityDeg | tuple[_EllipticityDeg, ...]
+
+
+class FeedFrequencyTableConfig(StrictFrozenModel):
+    """The frequencies a feed's ellipse is tabulated at, and how it is read.
+
+    Parameters
+    ----------
+    frequencies_hz
+        Strictly increasing node frequencies in Hz.
+    interpolation
+        How a channel between two nodes is read.  There is no default: the two
+        linear rules agree on the nodes and differ between them.
+
+        * ``exact`` -- nothing is interpolated; every channel must be a node.
+        * ``linear_angles`` -- ``orientation_deg`` and ``ellipticity_deg`` are
+          each linear in frequency.  The orientation follows the path as
+          written, so a feed turning through 180 degrees is written ``179``
+          then ``181``.
+        * ``linear_response`` -- the feed's complex response row is linear in
+          frequency and is rescaled to unit norm.
+    outside_table
+        What a channel outside the table does.  ``refuse`` (also what an omitted
+        field means) rejects the run; ``hold_edge_value`` uses the edge node's
+        feed.  A table is never continued along a slope.
+    """
+
+    frequencies_hz: tuple[_PositiveHz, ...] = Field(min_length=1)
+    interpolation: Literal["exact", "linear_angles", "linear_response"]
+    outside_table: Literal["refuse", "hold_edge_value"] = "refuse"
+
+    @model_validator(mode="after")
+    def check_table(self) -> Self:
+        nodes = self.frequencies_hz
+        if any(
+            later <= earlier for earlier, later in zip(nodes, nodes[1:], strict=False)
+        ):
+            raise ValueError("frequencies_hz must be strictly increasing")
+        if self.interpolation == "exact" and self.outside_table != "refuse":
+            raise ValueError(
+                "outside_table: hold_edge_value has no meaning under "
+                "interpolation 'exact', where every channel must be a node"
+            )
+        return self
+
+
+def _check_tabulated_fields(
+    table: FeedFrequencyTableConfig | None,
+    fields: dict[str, float | tuple[float, ...]],
+) -> None:
+    """Lists and ``frequency_table`` need each other, at one common length."""
+    lists = {name: value for name, value in fields.items() if isinstance(value, tuple)}
+    if table is None:
+        if lists:
+            raise ValueError(
+                f"{next(iter(lists))} is a list, so the block needs a "
+                "frequency_table giving the frequencies it is tabulated at"
+            )
+        return
+    if not lists:
+        raise ValueError(
+            "frequency_table is set but every angle is a single number, so the "
+            "table would never be read; remove it or tabulate an angle"
+        )
+    count = len(table.frequencies_hz)
+    for name, value in lists.items():
+        length = len(value)
+        if length != count:
+            raise ValueError(
+                f"{name} has {length} values but frequency_table.frequencies_hz "
+                f"has {count}; give one value per frequency"
+            )
 
 
 class FeedEllipseConfig(StrictFrozenModel):
@@ -69,10 +147,13 @@ class FeedEllipseConfig(StrictFrozenModel):
         Ellipticity angle ``epsilon`` in ``[-45, 45]``: ``tan|epsilon|`` is the
         minor-to-major axis ratio, ``0`` a linear feed, ``+-45`` a circular one.
         The sign is the handedness, read under the pair's ``handedness``.
+
+    Either angle may be a list, one value per frequency of the pair's
+    ``frequency_table``; a single number beside it holds at every frequency.
     """
 
-    orientation_deg: _StrictFiniteFloat
-    ellipticity_deg: _EllipticityDeg
+    orientation_deg: OrientationInput
+    ellipticity_deg: EllipticityInput
 
 
 class FeedPairConfig(StrictFrozenModel):
@@ -102,12 +183,33 @@ class FeedPairConfig(StrictFrozenModel):
         The reading of the ellipticity sign; see :data:`HandednessConvention`.
     first, second
         The ``x`` (or ``r``) feed and the ``y`` (or ``l``) feed.
+    frequency_table
+        Set when an angle of either feed is a list
+        (:class:`FeedFrequencyTableConfig`): the pair, and so ``C``, then varies
+        with frequency.  Both feeds share the one table.
     """
 
     labels: ReceptorBasis
     handedness: HandednessConvention
     first: FeedEllipseConfig
     second: FeedEllipseConfig
+    frequency_table: FeedFrequencyTableConfig | None = None
+
+    @model_validator(mode="after")
+    def check_table_lengths(self) -> Self:
+        _check_tabulated_fields(
+            self.frequency_table,
+            {
+                f"{key}.{name}": getattr(getattr(self, key), name)
+                for key in ("first", "second")
+                for name in ("orientation_deg", "ellipticity_deg")
+            },
+        )
+        return self
+
+    @model_serializer(mode="wrap")
+    def omit_absent_table(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return _omit_absent_feeds(self, handler(self))
 
 
 class SingleFeedConfig(StrictFrozenModel):
@@ -137,20 +239,38 @@ class SingleFeedConfig(StrictFrozenModel):
         linear array is ``90`` (``X`` is East), an ideal ``y`` is ``0``.
     ellipticity_deg
         Ellipticity angle in ``[-45, 45]``: ``0`` linear, ``+-45`` circular.
+    frequency_table
+        Set when either angle is a list (:class:`FeedFrequencyTableConfig`).
     """
 
     label: SingleFeedLabel
     handedness: HandednessConvention
-    orientation_deg: _StrictFiniteFloat
-    ellipticity_deg: _EllipticityDeg
+    orientation_deg: OrientationInput
+    ellipticity_deg: EllipticityInput
+    frequency_table: FeedFrequencyTableConfig | None = None
+
+    @model_validator(mode="after")
+    def check_table_lengths(self) -> Self:
+        _check_tabulated_fields(
+            self.frequency_table,
+            {
+                "orientation_deg": self.orientation_deg,
+                "ellipticity_deg": self.ellipticity_deg,
+            },
+        )
+        return self
+
+    @model_serializer(mode="wrap")
+    def omit_absent_table(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return _omit_absent_feeds(self, handler(self))
 
 
 #: Optional receptor-geometry blocks that are left out of every dump when unset.
-_OPTIONAL_GEOMETRY_KEYS = ("feeds", "single_feed")
+_OPTIONAL_GEOMETRY_KEYS = ("feeds", "single_feed", "frequency_table")
 
 
 def _omit_absent_feeds(model: StrictFrozenModel, data: Any) -> Any:
-    """Leave absent ``feeds`` and ``single_feed`` keys out of every dump.
+    """Leave absent optional receptor-geometry keys out of every dump.
 
     The document dump is part of the configuration provenance, so a document
     without a general pair or a single feed must dump exactly as it did before
@@ -384,6 +504,7 @@ class ReceptorsConfig(StrictFrozenModel):
 
 __all__ = [
     "FeedEllipseConfig",
+    "FeedFrequencyTableConfig",
     "FeedPairConfig",
     "HandednessConvention",
     "OutputBasisRequest",

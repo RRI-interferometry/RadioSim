@@ -188,7 +188,9 @@ class _SquintPlan:
 
 
 def _check_squint_inverse_precision(
-    plans: Mapping[AntennaId, _SquintPlan], precision: PrecisionConfig
+    plans: Mapping[AntennaId, _SquintPlan],
+    precision: PrecisionConfig,
+    frequencies_hz: tuple[float, ...],
 ) -> None:
     """Refuse a general pair whose squint inverse loses too much at this dtype.
 
@@ -198,7 +200,8 @@ def _check_squint_inverse_precision(
     ``complex128``; the squinted beam is composed at the beam's evaluation dtype
     (the ``default`` precision), so the same relative bound scales the
     determinant limit by ``eps(dtype) / eps64``.  At ``complex128`` the limit is
-    the resolution bound itself; at ``complex64`` it is about ``0.54``.
+    the resolution bound itself; at ``complex64`` it is about ``0.54``.  A
+    tabulated pair is judged at every observation channel.
     """
     from radiosim.core.receptor import (
         MIN_FEED_PAIR_DETERMINANT,
@@ -212,7 +215,10 @@ def _check_squint_inverse_precision(
     for antenna_id, plan in plans.items():
         if plan.feed_pair is None:
             continue
-        determinant = plan.feed_pair.determinant_magnitude()
+        determinant = min(
+            plan.feed_pair.determinant_magnitude(frequency)
+            for frequency in frequencies_hz
+        )
         if determinant < limit:
             raise DegenerateFeedPairError(
                 "beams.squint: canonical antenna "
@@ -692,7 +698,7 @@ def _response_key(
     }
     if squint_plan is not None:
         squint = squint_plan.squint
-        payload["squint"] = {
+        squint_payload: dict[str, Any] = {
             "reference_frequency_hz": squint.reference_frequency_hz,
             "per_feed_offset_deg_at_reference": (
                 squint.per_feed_offset_deg_at_reference
@@ -703,16 +709,23 @@ def _response_key(
             "positive_native_feed": squint.positive_native_feed,
             "mount_type": squint.mount_type,
             "receptor_basis": squint_plan.receptor_basis,
-            "feed_rotation_rad": squint_plan.feed_rotation_rad,
+            # NaN for a receptor tabulated against frequency, whose angles are
+            # in the geometry payload below.
+            "feed_rotation_rad": (
+                None
+                if math.isnan(squint_plan.feed_rotation_rad)
+                else squint_plan.feed_rotation_rad
+            ),
         }
         # The composed response reads the whole receptor, not only the two
         # fields an ideal pair is described by, so a general pair's ellipses
         # and a single feed's label and ellipse are part of the identity.
         # Present only when set: an ideal pair keeps its key.
         if squint_plan.feed_pair is not None:
-            payload["squint"]["feed_pair"] = squint_plan.feed_pair.to_payload()
+            squint_payload["feed_pair"] = squint_plan.feed_pair.to_payload()
         if squint_plan.single_feed is not None:
-            payload["squint"]["single_feed"] = squint_plan.single_feed.to_payload()
+            squint_payload["single_feed"] = squint_plan.single_feed.to_payload()
+        payload["squint"] = squint_payload
     if efield_plan is not None:
         payload["efield"] = {
             "normalization": efield_plan.normalization,
@@ -1469,7 +1482,9 @@ def _evaluate_squinted_response(
     else:
         # A general pair: ``C E = D_b C`` needs ``E = C^-1 D_b C``, a change
         # of coordinates.  The explicit 2x2 inverse keeps any complex width.
-        receptor = squint_plan.feed_pair.matrix(result_dtype)
+        receptor = squint_plan.feed_pair.matrix(
+            result_dtype, frequency_hz=float(frequency_hz)
+        )
         determinant = receptor[0, 0] * receptor[1, 1] - receptor[0, 1] * receptor[1, 0]
         inverse = (
             np.array(
@@ -2174,7 +2189,7 @@ def _load_beam_system(
         observation_frequencies_hz=observation_frequencies_hz,
         receptors=receptors,
     )
-    _check_squint_inverse_precision(squint_by_antenna, precision)
+    _check_squint_inverse_precision(squint_by_antenna, precision, frequencies)
     efield_latitude_rad = _efield_site_latitude(
         site_latitude_rad,
         required=bool(efield_expectations),

@@ -396,6 +396,14 @@ def _jones_text_payloads(snapshot: Mapping[str, object]) -> dict[str, bytes]:
     }
 
 
+def _is_tabulated_geometry(row: object) -> bool:
+    """Return whether one stored geometry row carries a frequency table."""
+    return isinstance(row, dict) and any(
+        isinstance(value, dict) and "frequency_table" in value
+        for value in cast(dict[str, object], row).values()
+    )
+
+
 def _receptor_geometry_rows(result: SimulationResult) -> list[object]:
     """Return each antenna's ``feed_pair``/``single_feed`` payload, or ``None``."""
     rows: list[object] = []
@@ -2322,12 +2330,18 @@ def _read_receptor_group(
     padding = np.array([[False, flag] for flag in single], dtype=np.bool_).reshape(
         len(single), 2
     )
+    # A receptor tabulated against frequency has no one orientation: its
+    # rotation and both angle columns are NaN, exactly where the geometry
+    # carries a table.
+    tabulated = np.array([_is_tabulated_geometry(row) for row in geometry], dtype=bool)
+    padding = padding | tabulated[:, None]
     if (
-        not np.all(np.isfinite(rotations))
+        not np.all(np.isfinite(rotations[~tabulated]))
+        or not np.all(np.isnan(rotations[tabulated]))
         or angles.shape != padding.shape
         or not np.all(np.isfinite(angles[~padding]))
         or not np.all(np.isnan(angles[padding]))
-        or not np.all(np.abs(rotations) <= math.pi)
+        or not np.all(np.abs(rotations[~tabulated]) <= math.pi)
     ):
         raise UnsafeResultInputError("HDF5 receptor feed geometry is invalid")
     rows: list[dict[str, object]] = []
@@ -2336,9 +2350,11 @@ def _read_receptor_group(
             "antenna_number": int(numbers[index]),
             "antenna_name": names[index],
             "basis": bases[index],
-            "feed_rotation_rad": float(rotations[index]),
+            "feed_rotation_rad": (
+                None if tabulated[index] else float(rotations[index])
+            ),
             "feed_angle_rad": [
-                float(value)
+                None if tabulated[index] else float(value)
                 for value in (angles[index][:1] if single[index] else angles[index])
             ],
         }

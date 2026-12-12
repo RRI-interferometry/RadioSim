@@ -69,6 +69,7 @@ def _receptor_summary(result: SimulationResult) -> dict[str, object]:
         {
             round(math.degrees(receptor.feed_rotation_rad), _FEED_ROTATION_DECIMALS)
             for receptor in receptors.receptor_by_antenna.values()
+            if receptor.feed_table is None
         }
     )
     block: dict[str, object] = {
@@ -77,6 +78,14 @@ def _receptor_summary(result: SimulationResult) -> dict[str, object]:
         "native_basis_counts": receptors.native_basis_counts,
         "distinct_feed_rotations_deg": rotations,
     }
+    # Present only when some receptor varies with frequency: it has no one
+    # rotation, so it is counted here instead of in the list above.
+    tabulated = sum(
+        receptor.feed_table is not None
+        for receptor in receptors.receptor_by_antenna.values()
+    )
+    if tabulated:
+        block["frequency_tabulated_antenna_count"] = tabulated
     # Present only when some antenna has one receptor, so every other summary
     # is unchanged: how many such antennas, and which correlation labels any
     # baseline forms (the rest are absent: flagged, zero weight, NaN).
