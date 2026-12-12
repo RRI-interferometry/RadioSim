@@ -3,6 +3,24 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Receptors that vary with frequency
+
+`feeds` and `single_feed` accept lists for `orientation_deg` and
+`ellipticity_deg` together with a `frequency_table` (`frequencies_hz`, a required
+`interpolation`, an optional `outside_table`); see
+`docs/user_guide/configuration.rst`. Documents without it keep all fingerprints.
+Changes for code: `ResolvedFeedPair` and `ResolvedSingleFeed` have a `table`
+field, and their `matrix()`, `row()` and `determinant_magnitude()` take
+`frequency_hz`, required when the table is set (`determinant_magnitude()` without
+it gives the smallest value over the table); `ResolvedReceptor.feed_table` names
+it. A tabulated antenna's `feed_rotation_rad` and `feed_angle_rad` are NaN in
+memory and in HDF5 and `None` in snapshots, so code that reads one orientation
+per antenna must check `feed_table` first. New error
+`ReceptorFrequencyTableError`; `mmode` refuses with code
+`mmode_receptor_frequency_table`. `BeamSystem.response_key()` now differs between
+squinted antennas whose general pairs or single feeds differ; the keys of ideal
+pairs are unchanged.
+
 ## Single-feed antennas
 
 `receptors.default` and `receptors.overrides[]` accept a `single_feed` block

@@ -9,6 +9,31 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Receptors that vary with frequency.** In ``receptors.*.feeds`` and
+  ``receptors.*.single_feed``, ``orientation_deg`` and ``ellipticity_deg`` may be
+  lists over a ``frequency_table`` with ``frequencies_hz`` and a required
+  ``interpolation``: ``exact``, ``linear_angles`` or ``linear_response`` (the
+  complex response row, rescaled to unit norm). A channel outside the table is
+  refused (``ReceptorFrequencyTableError``) unless ``outside_table:
+  hold_edge_value`` is stated. ``C`` is evaluated per channel, ``H`` stays
+  ``I2``, and a squinted beam uses the feeds of its own channel. Measured at
+  five channels (two on table edges, one on an inner table frequency, two
+  between) with two different tabulated pairs on one baseline, a polarized
+  zenith source and a unit beam (Stokes ``2, 0.3, -0.25, 0.15``): both
+  direct-sum solvers agree with a hand-written ``V = C_p(nu) B C_q(nu)^H`` to
+  ``2e-15`` absolute under both linear rules; Dask is bit-identical to NumPy and
+  JAX-CPU within ``rtol=1e-12``. For those feeds the two rules' ``C`` differ by
+  up to ``0.012`` per element half way between table frequencies. A table of
+  equal values gives the cube bytes of the untabulated document (a ``feeds`` pair
+  and a single ``r`` feed, three channels, both linear rules). Eight documents
+  without a table (default linear, circular, mixed, squinted linear, general
+  pair, squinted general pair, single feed, pair with single feed), each with a
+  polarized sky, keep the cube bytes, ``scientific_sha256``,
+  ``provenance_sha256`` and ``receptor_sha256`` of the parent commit. The table
+  enters ``receptor_sha256``, the result's receptor projection and
+  ``receptors/feed_geometry_json``. Full-efield beams, the pyuvdata exports
+  (``UnsupportedFeedGeometryError``) and ``mmode`` (code
+  ``mmode_receptor_frequency_table``) refuse it.
 - **Single-feed antennas.** ``receptors.default`` and each override may give
   ``single_feed`` (required ``label`` ``x``/``y``/``r``/``l``, ``handedness``,
   ``orientation_deg``, ``ellipticity_deg``) in place of a pair. ``C`` is the
@@ -2166,6 +2191,15 @@ Changed
 Fixed
 ^^^^^
 
+- **Squinted antennas with different feeds no longer share one beam.** The
+  solver caches each antenna's ``E`` by ``BeamSystem.response_key()``, which
+  named only the receptor basis and ``feed_rotation_rad``. Two squinted antennas
+  with general pairs that shared the second feed's orientation, or with an ``x``
+  and a ``y`` single feed at one orientation, had equal keys and different
+  ``E``, so the second was given the first one's beam (at 1.5e8 Hz with a 2
+  degree offset per feed, ``max|E_0 - E_1|`` over three directions was ``0.15``
+  for one such couple of pairs and ``0.36`` for the single feeds). The key now
+  carries the whole geometry. Ideal pairs were not affected and keep their keys.
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to
   the brightest pixel, and on a sky map a few bright pixels set the top of the

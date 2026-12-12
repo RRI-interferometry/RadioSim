@@ -1708,6 +1708,57 @@ beams, the ``mmode`` solver and the UVData, UVFITS and Measurement Set exports
 refuse a single feed; HDF5 keeps the absent products flagged. See
 :doc:`jones_matrices`.
 
+.. _receptor-frequency-tables:
+
+**Feeds that vary with frequency.** In a ``feeds`` pair or a ``single_feed``,
+any ``orientation_deg`` or ``ellipticity_deg`` may be a list, one value per
+frequency of the block's ``frequency_table``. A single number beside a list
+holds at every frequency, and both feeds of a pair share the one table.
+
+.. code-block:: yaml
+
+   receptors:
+     default:
+       feeds:
+         labels: linear
+         handedness: iau
+         frequency_table:
+           frequencies_hz: [100.0e6, 150.0e6, 200.0e6]
+           interpolation: linear_angles   # exact | linear_angles | linear_response
+           # outside_table: hold_edge_value
+         first:  {orientation_deg: [88.0, 90.0, 93.0], ellipticity_deg: [1.0, 2.5, 5.0]}
+         second: {orientation_deg: 0.0, ellipticity_deg: [-1.0, -1.5, -2.0]}
+     frame: az_za
+
+``interpolation`` is required and has no default. The two linear rules give the
+same feed on a table frequency and a different one between:
+
+* ``exact``: nothing is interpolated; every channel must be a table frequency
+  (to ``1e-12`` relative).
+* ``linear_angles``: each angle is linear in frequency. The orientation follows
+  the path as written, so a feed turning through 180 degrees is written ``179``
+  then ``181``; a step above 180 degrees is refused as a wrapped value.
+* ``linear_response``: the feed's complex response row is linear in frequency
+  and rescaled to unit norm, as a tabulated Jones matrix is usually read. Two
+  neighbouring rows more than 90 degrees apart (a feed written at ``t`` and then
+  ``t + 180``, whose voltage changes sign) are refused.
+
+A channel outside the table is refused with ``ReceptorFrequencyTableError``
+unless the table states ``outside_table: hold_edge_value``, which uses the edge
+frequency's feed there. No table is continued along a slope. A pair whose feeds
+meet at a channel between two sound frequencies is refused with
+``DegenerateFeedPairError``.
+
+A list whose values are all equal gives the same visibilities as the single
+number, bit for bit; the fingerprints differ, because the table is part of
+``receptor_sha256``. The labels do not vary with frequency, so ``output_basis``
+must resolve to them as for any pair or single feed. A squinted beam uses the
+feeds of its own channel. Full-efield beams, the UVData, UVFITS and Measurement
+Set exports and the ``mmode`` solver (code ``mmode_receptor_frequency_table``)
+refuse a tabulated receptor. Such an antenna has no one orientation, so its
+``feed_rotation_rad`` and ``feed_angle_rad`` are NaN in the resolved receptor
+and in HDF5; ``receptors/feed_geometry_json`` holds the table.
+
 .. _receptor-frame-config:
 
 ``frame`` says which way the receptors of a beam with no feed orientation of

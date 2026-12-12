@@ -2105,17 +2105,39 @@
       },
       "FeedEllipseConfig": {
         "additionalProperties": false,
-        "description": "The polarization ellipse one feed is matched to.\n\nParameters\n----------\norientation_deg\n    Position angle of the ellipse's major axis, in degrees, North through\n    East, in the same topocentric frame and sense as ``feed_rotation_deg``\n    (so the frame rotation ``P`` acts on it exactly as on an ideal pair).\n    Normalized into ``(-180, 180]`` at resolution; a feed at ``theta`` and\n    one at ``theta + 180`` differ in the sign of their voltage.\nellipticity_deg\n    Ellipticity angle ``epsilon`` in ``[-45, 45]``: ``tan|epsilon|`` is the\n    minor-to-major axis ratio, ``0`` a linear feed, ``+-45`` a circular one.\n    The sign is the handedness, read under the pair's ``handedness``.",
+        "description": "The polarization ellipse one feed is matched to.\n\nParameters\n----------\norientation_deg\n    Position angle of the ellipse's major axis, in degrees, North through\n    East, in the same topocentric frame and sense as ``feed_rotation_deg``\n    (so the frame rotation ``P`` acts on it exactly as on an ideal pair).\n    Normalized into ``(-180, 180]`` at resolution; a feed at ``theta`` and\n    one at ``theta + 180`` differ in the sign of their voltage.\nellipticity_deg\n    Ellipticity angle ``epsilon`` in ``[-45, 45]``: ``tan|epsilon|`` is the\n    minor-to-major axis ratio, ``0`` a linear feed, ``+-45`` a circular one.\n    The sign is the handedness, read under the pair's ``handedness``.\n\nEither angle may be a list, one value per frequency of the pair's\n``frequency_table``; a single number beside it holds at every frequency.",
         "properties": {
           "ellipticity_deg": {
-            "maximum": 45.0,
-            "minimum": -45.0,
-            "title": "Ellipticity Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 45.0,
+                "minimum": -45.0,
+                "type": "number"
+              },
+              {
+                "items": {
+                  "maximum": 45.0,
+                  "minimum": -45.0,
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Ellipticity Deg"
           },
           "orientation_deg": {
-            "title": "Orientation Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Orientation Deg"
           }
         },
         "required": [
@@ -2125,12 +2147,62 @@
         "title": "FeedEllipseConfig",
         "type": "object"
       },
+      "FeedFrequencyTableConfig": {
+        "additionalProperties": false,
+        "description": "The frequencies a feed's ellipse is tabulated at, and how it is read.\n\nParameters\n----------\nfrequencies_hz\n    Strictly increasing node frequencies in Hz.\ninterpolation\n    How a channel between two nodes is read.  There is no default: the two\n    linear rules agree on the nodes and differ between them.\n\n    * ``exact`` -- nothing is interpolated; every channel must be a node.\n    * ``linear_angles`` -- ``orientation_deg`` and ``ellipticity_deg`` are\n      each linear in frequency.  The orientation follows the path as\n      written, so a feed turning through 180 degrees is written ``179``\n      then ``181``.\n    * ``linear_response`` -- the feed's complex response row is linear in\n      frequency and is rescaled to unit norm.\noutside_table\n    What a channel outside the table does.  ``refuse`` (also what an omitted\n    field means) rejects the run; ``hold_edge_value`` uses the edge node's\n    feed.  A table is never continued along a slope.",
+        "properties": {
+          "frequencies_hz": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            "minItems": 1,
+            "title": "Frequencies Hz",
+            "type": "array"
+          },
+          "interpolation": {
+            "enum": [
+              "exact",
+              "linear_angles",
+              "linear_response"
+            ],
+            "title": "Interpolation",
+            "type": "string"
+          },
+          "outside_table": {
+            "default": "refuse",
+            "enum": [
+              "refuse",
+              "hold_edge_value"
+            ],
+            "title": "Outside Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "frequencies_hz",
+          "interpolation"
+        ],
+        "title": "FeedFrequencyTableConfig",
+        "type": "object"
+      },
       "FeedPairConfig": {
         "additionalProperties": false,
-        "description": "A general receptor pair: two feeds, each its own polarization ellipse.\n\nThe pair need be neither orthogonal nor ideal.  Feed ``k``'s response row\nin the canonical sky columns ``(North, East)`` is::\n\n    r_k = cos(eps_k) (cos t_k, sin t_k) + i s sin(eps_k) (-sin t_k, cos t_k)\n\nwith ``t_k`` the orientation, ``eps_k`` the ellipticity and ``s = +1``\nunder ``ieee``/``iau``, ``-1`` under ``optics``; the receptor matrix is\n``C = [r_first; r_second]``.  ``eps = 0`` reproduces a linear feed at\n``t`` and ``eps = +-45`` (IAU sense) the circular ``R``/``L`` feeds,\nincluding the phase ``exp(-+i t)`` an ideal circular pair rotated by\n``t`` carries.\n\nParameters\n----------\nlabels\n    The correlation labels the pair's native products are reported\n    under: ``linear`` (feeds ``x``, ``y``; products ``XX..YY``) or\n    ``circular`` (``r``, ``l``; ``RR..LL``).  A general pair is always\n    reported natively, so ``receptors.output_basis`` must resolve to this\n    basis; a conversion into the other basis is refused.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\nfirst, second\n    The ``x`` (or ``r``) feed and the ``y`` (or ``l``) feed.",
+        "description": "A general receptor pair: two feeds, each its own polarization ellipse.\n\nThe pair need be neither orthogonal nor ideal.  Feed ``k``'s response row\nin the canonical sky columns ``(North, East)`` is::\n\n    r_k = cos(eps_k) (cos t_k, sin t_k) + i s sin(eps_k) (-sin t_k, cos t_k)\n\nwith ``t_k`` the orientation, ``eps_k`` the ellipticity and ``s = +1``\nunder ``ieee``/``iau``, ``-1`` under ``optics``; the receptor matrix is\n``C = [r_first; r_second]``.  ``eps = 0`` reproduces a linear feed at\n``t`` and ``eps = +-45`` (IAU sense) the circular ``R``/``L`` feeds,\nincluding the phase ``exp(-+i t)`` an ideal circular pair rotated by\n``t`` carries.\n\nParameters\n----------\nlabels\n    The correlation labels the pair's native products are reported\n    under: ``linear`` (feeds ``x``, ``y``; products ``XX..YY``) or\n    ``circular`` (``r``, ``l``; ``RR..LL``).  A general pair is always\n    reported natively, so ``receptors.output_basis`` must resolve to this\n    basis; a conversion into the other basis is refused.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\nfirst, second\n    The ``x`` (or ``r``) feed and the ``y`` (or ``l``) feed.\nfrequency_table\n    Set when an angle of either feed is a list\n    (:class:`FeedFrequencyTableConfig`): the pair, and so ``C``, then varies\n    with frequency.  Both feeds share the one table.",
         "properties": {
           "first": {
             "$ref": "#/$defs/FeedEllipseConfig"
+          },
+          "frequency_table": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeedFrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "handedness": {
             "enum": [
@@ -4400,13 +4472,36 @@
       },
       "SingleFeedConfig": {
         "additionalProperties": false,
-        "description": "One receptor: an antenna with a single feed.\n\nThe feed's response row in the canonical sky columns ``(North, East)`` is\nthe one-feed form of :class:`FeedPairConfig`::\n\n    c = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)\n\nThe antenna has no second receptor, so every correlation product that would\nneed one is absent from its baselines: flagged, with zero weight and no\nvalue (NaN), never a zero.\n\nParameters\n----------\nlabel\n    The correlation slot the feed reports under: ``x`` or ``y`` (products\n    ``XX..YY``), ``r`` or ``l`` (``RR..LL``).  ``receptors.output_basis``\n    must resolve to the label's basis: a lone feed has no partner, so no\n    basis change exists for it.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\norientation_deg\n    Position angle of the ellipse's major axis, North through East, as for\n    :class:`FeedEllipseConfig`.  An ideal ``x`` feed of an unrotated\n    linear array is ``90`` (``X`` is East), an ideal ``y`` is ``0``.\nellipticity_deg\n    Ellipticity angle in ``[-45, 45]``: ``0`` linear, ``+-45`` circular.",
+        "description": "One receptor: an antenna with a single feed.\n\nThe feed's response row in the canonical sky columns ``(North, East)`` is\nthe one-feed form of :class:`FeedPairConfig`::\n\n    c = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)\n\nThe antenna has no second receptor, so every correlation product that would\nneed one is absent from its baselines: flagged, with zero weight and no\nvalue (NaN), never a zero.\n\nParameters\n----------\nlabel\n    The correlation slot the feed reports under: ``x`` or ``y`` (products\n    ``XX..YY``), ``r`` or ``l`` (``RR..LL``).  ``receptors.output_basis``\n    must resolve to the label's basis: a lone feed has no partner, so no\n    basis change exists for it.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\norientation_deg\n    Position angle of the ellipse's major axis, North through East, as for\n    :class:`FeedEllipseConfig`.  An ideal ``x`` feed of an unrotated\n    linear array is ``90`` (``X`` is East), an ideal ``y`` is ``0``.\nellipticity_deg\n    Ellipticity angle in ``[-45, 45]``: ``0`` linear, ``+-45`` circular.\nfrequency_table\n    Set when either angle is a list (:class:`FeedFrequencyTableConfig`).",
         "properties": {
           "ellipticity_deg": {
-            "maximum": 45.0,
-            "minimum": -45.0,
-            "title": "Ellipticity Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 45.0,
+                "minimum": -45.0,
+                "type": "number"
+              },
+              {
+                "items": {
+                  "maximum": 45.0,
+                  "minimum": -45.0,
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Ellipticity Deg"
+          },
+          "frequency_table": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeedFrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "handedness": {
             "enum": [
@@ -4428,8 +4523,18 @@
             "type": "string"
           },
           "orientation_deg": {
-            "title": "Orientation Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Orientation Deg"
           }
         },
         "required": [
@@ -7390,6 +7495,16 @@
           "field": "sky_model",
           "message": "execution.simulator='mmode' integrates a Gaussian source on its orthographic tangent plane, and this source is too extended for it: its quadrature reaches beyond the plane's hemisphere or needs more nodes than the solver allows; use rime or a smaller source.",
           "raised_in": "radiosim.simulator.mmode._request_gaussian_extent_issues",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_receptor_frequency_table",
+          "error": "UnsupportedConfigError",
+          "field": "receptors",
+          "message": "execution.simulator 'mmode' cannot carry a receptor tabulated against frequency (receptors.*.feeds.frequency_table or receptors.*.single_feed.frequency_table): its receptor cells build one C per antenna for the whole band. Use execution.simulator 'rime'.",
+          "raised_in": "radiosim.simulator.mmode._refuse_tabulated_receptors",
           "solver": "mmode",
           "stage": "run"
         },

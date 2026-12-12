@@ -255,6 +255,32 @@ run's own auto-correlations, which carry ``C``, so the per-correlation variance
 keeps its form; the inter-product covariance it already omits is, for a
 non-orthogonal pair, nonzero even for an unpolarized sky.
 
+Feeds tabulated against frequency
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A general pair or a single feed may be tabulated (:ref:`receptor-frequency-tables`);
+``C`` is then :math:`C_p(\nu)`, one matrix per antenna and channel. Between
+the table frequencies :math:`\nu_i` and :math:`\nu_{i+1}`, with
+:math:`w = (\nu - \nu_i)/(\nu_{i+1} - \nu_i)`, a feed's row is
+
+.. math::
+
+   \text{linear\_angles:}\quad & r\bigl(t_i + w\,(t_{i+1} - t_i),\;
+   \epsilon_i + w\,(\epsilon_{i+1} - \epsilon_i)\bigr) \\
+   \text{linear\_response:}\quad & \frac{r_i + w\,(r_{i+1} - r_i)}
+   {\lVert r_i + w\,(r_{i+1} - r_i) \rVert}
+
+Both keep unit-norm rows. What composes with ``C`` follows it channel by
+channel:
+
+* ``H`` is :math:`I_2` at every channel: the products keep the declared labels
+  across the band, and no conversion into another basis is defined.
+* A squinted beam is :math:`E(\nu) = C(\nu)^{-1} D_b(\nu) C(\nu)` for a pair
+  and :math:`d(\nu) I_2` for a single feed, so :math:`C E = D_b C` holds at each
+  channel. The bound on :math:`|\det C|` is checked at every channel.
+* A full-efield beam is refused, as for any general pair: its file already is
+  the feeds' response at each frequency, so the table would never be read.
+
 Single feeds
 ~~~~~~~~~~~~
 
