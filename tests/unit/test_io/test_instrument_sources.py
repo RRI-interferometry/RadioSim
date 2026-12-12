@@ -111,6 +111,7 @@ def _layout(path: Path, source_format: str) -> LayoutFileSourceConfig:
         antenna_numbering=(
             "correlator_input" if source_format == "mwa_metafits" else None
         ),
+        tile_height="local_up" if source_format == "mwa_metafits" else None,
     )
 
 

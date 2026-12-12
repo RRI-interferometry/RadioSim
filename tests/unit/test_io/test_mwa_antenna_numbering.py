@@ -91,6 +91,7 @@ def _mapping(
                 "format": "mwa_metafits",
                 "telescope_name": "MWA",
                 "antenna_numbering": numbering,
+                "tile_height": "local_up",
             },
             "location": {
                 "longitude_deg": 116.67,

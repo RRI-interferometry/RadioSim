@@ -28,10 +28,11 @@ The accepted range is the closed interval
 
 NaN and infinities are always rejected.
 
-The configured height is checked exactly against this range.  A height that has
-been through astropy's geodetic -> geocentric -> geodetic round trip (every
-resolved instrument location has) differs from the configured value by up to
-about ``1e-9 m``, and ``0.0`` routinely comes back as ``-3e-10 m``; such
+The configured height is checked exactly against this range, and a resolved
+instrument location keeps it exactly.  A height read back from geocentric
+coordinates, as the location embedded in a dataset or in the telescope registry
+is, differs from the geodetic value it came from by up to about ``2e-9 m``, and
+``0.0`` routinely comes back as ``-3e-10 m``; such
 derived heights are checked with :data:`SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M`
 so the round trip can never turn an accepted configuration into a rejection.
 
@@ -86,8 +87,8 @@ MINIMUM_SITE_HEIGHT_M = -12_000.0
 MAXIMUM_SITE_HEIGHT_M = 100_000.0
 
 #: Allowance for a height derived through a float64 geodetic round trip.
-#: One micrometre: three orders of magnitude above the round-trip error
-#: (about ``1e-9 m``) and physically meaningless as a site offset.
+#: One micrometre: hundreds of times the round-trip error
+#: (about ``2e-9 m``) and physically meaningless as a site offset.
 SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M = 1e-6
 
 

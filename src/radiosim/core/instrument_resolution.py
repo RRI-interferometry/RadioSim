@@ -48,7 +48,6 @@ if TYPE_CHECKING:
         KnownTelescopeLoader,
         LoadedInstrumentSource,
         ModuleImporter,
-        SourceLocationFacts,
     )
 
 _MAX_ANTENNA_NUMBER = 2_147_483_647
@@ -108,6 +107,10 @@ class UnknownDiameterOverrideError(DiameterResolutionError):
     """A diameter override is unknown or repeats a canonical antenna target."""
 
 
+class UnknownMountOverrideError(InstrumentResolutionError):
+    """A mount override is unknown or repeats a canonical antenna target."""
+
+
 class _Quantity(Protocol):
     def to_value(self, unit: str) -> object: ...
 
@@ -126,24 +129,9 @@ class _EarthLocationType(Protocol):
         self, longitude: float, latitude: float, height: float
     ) -> _EarthLocationValue: ...
 
-    def from_geocentric(
-        self, x: float, y: float, z: float, *, unit: str
-    ) -> _EarthLocationValue: ...
-
 
 class _CoordinatesModule(Protocol):
     EarthLocation: _EarthLocationType
-
-
-class EcefToEnu(Protocol):
-    """Public-coordinate-converter seam used by deterministic tests."""
-
-    def __call__(
-        self,
-        absolute_ecef_m: npt.NDArray[np.float64],
-        *,
-        center_loc: object,
-    ) -> object: ...
 
 
 class _AntennaIdentity(Protocol):
@@ -155,10 +143,6 @@ class _AntennaIdentity(Protocol):
 
     @property
     def source_record(self) -> str: ...
-
-
-class _PyuvdataUtilsModule(Protocol):
-    ENU_from_ECEF: EcefToEnu
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +180,7 @@ class StagedInstrumentProvenance:
     pyuvdata_version: str | None
     source_sha256: str | None
     antenna_numbering: str | None = None
+    tile_height: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,6 +308,53 @@ def _index_diameter_overrides(
     return resolved
 
 
+def _resolve_final_mounts(
+    config: InstrumentConfig,
+    staged: StagedInstrument,
+) -> dict[int, tuple[str | None, AntennaFieldSource | None]]:
+    """Apply override, configured array-wide, then source mount precedence.
+
+    The configuration admits a mount only for the layout formats that record
+    none, so a configured mount never replaces one a source carries.
+    """
+    canonical_config = _require_instrument_config(config)
+    source_reference = staged.provenance.source_reference
+    resolved: dict[int, tuple[str | None, AntennaFieldSource | None]] = {
+        antenna.number: (
+            (antenna.mount_type, antenna.mount_source)
+            if canonical_config.mount_type is None
+            else (canonical_config.mount_type, AntennaFieldSource.EXPLICIT_CONFIG)
+        )
+        for antenna in staged.antennas
+    }
+    by_name = {antenna.name: antenna.number for antenna in staged.antennas}
+    first_reference: dict[int, str] = {}
+    for override in canonical_config.mount_overrides:
+        reference = override.antenna
+        if isinstance(reference, AntennaNumberReference):
+            shown = f"number {reference.number}"
+            number = reference.number if reference.number in resolved else None
+        else:
+            shown = f"name {reference.name!r}"
+            number = by_name.get(reference.name)
+        if number is None:
+            raise UnknownMountOverrideError(
+                f"{source_reference}: unknown mount override antenna {shown}"
+            )
+        prior = first_reference.get(number)
+        if prior is not None:
+            raise UnknownMountOverrideError(
+                f"{source_reference}: multiple mount overrides target antenna "
+                f"{number}: {prior} and {shown}"
+            )
+        first_reference[number] = shown
+        resolved[number] = (
+            override.mount_type,
+            AntennaFieldSource.EXPLICIT_OVERRIDE,
+        )
+    return resolved
+
+
 def _resolve_final_diameters(
     config: InstrumentConfig,
     staged: StagedInstrument,
@@ -400,7 +432,11 @@ def normalize_identity(value: object, *, reference: str, label: str) -> str:
 
 
 def normalize_mount(value: object | None, *, reference: str) -> str | None:
-    """Normalize optional inert mount metadata."""
+    """Normalize an optional mount name.
+
+    The vocabulary is checked where the mount is used: by the receptor frame
+    and by the beam body frame.
+    """
     if value is None:
         return None
     try:
@@ -605,7 +641,13 @@ def _explicit_location(
     config: InstrumentConfig,
     *,
     module_importer: Callable[[str], object],
-) -> tuple[object, tuple[float, float, float, tuple[float, float, float]]] | None:
+) -> tuple[float, float, float, tuple[float, float, float]] | None:
+    """Return the configured geodetic triple, unchanged, and its ITRS position.
+
+    The triple is what the user wrote, so it is the resolved location; reading
+    it back from the geocentric position it generates would return it changed by
+    up to about 2e-9 m in height and an ulp or so in the angles.
+    """
     if config.location is None:
         return None
     coordinates = _coordinates_module(
@@ -622,55 +664,65 @@ def _explicit_location(
         raise CoordinateFrameError(
             "instrument.location: could not construct the explicit Earth location"
         ) from error
-    facts = earth_location_facts(
+    *_, xyz = earth_location_facts(
         location,
         reference="instrument.location",
         module_importer=module_importer,
     )
-    return location, facts
-
-
-def _location_from_facts(
-    facts: SourceLocationFacts,
-    *,
-    module_importer: Callable[[str], object],
-) -> object:
-    coordinates = _coordinates_module(
-        module_importer,
-        reference=facts.reference,
+    return (
+        config.location.longitude_deg,
+        config.location.latitude_deg,
+        config.location.height_m,
+        xyz,
     )
-    try:
-        return coordinates.EarthLocation.from_geocentric(
-            facts.itrs_xyz_m[0],
-            facts.itrs_xyz_m[1],
-            facts.itrs_xyz_m[2],
-            unit="m",
-        )
-    except Exception as error:
-        raise CoordinateFrameError(
-            f"{facts.reference}: could not reconstruct the embedded Earth location"
-        ) from error
 
 
-def _default_enu_from_ecef(
+def enu_from_relative_ecef(
+    relative_ecef_m: npt.NDArray[np.float64],
     *,
-    module_importer: Callable[[str], object],
-    source_reference: str,
-) -> EcefToEnu:
-    try:
-        utils = cast(_PyuvdataUtilsModule, module_importer("pyuvdata.utils"))
-        converter = utils.ENU_from_ECEF
-    except (ImportError, ModuleNotFoundError) as error:
-        raise OptionalInstrumentDependencyError(
-            f"{source_reference}: relative-ECEF instrument coordinates require "
-            "pyuvdata; install pyuvdata"
-        ) from error
-    if not callable(converter):
-        raise OptionalInstrumentDependencyError(
-            f"{source_reference}: pyuvdata.utils.ENU_from_ECEF is unavailable "
-            "for instrument coordinates"
-        )
-    return converter
+    longitude_deg: float,
+    latitude_deg: float,
+    origin_offset_ecef_m: npt.NDArray[np.float64] | None = None,
+) -> npt.NDArray[np.float64]:
+    """Rotate ECEF vectors into the local east, north, up frame of a site.
+
+    The vectors are never added to the site's geocentric position: near 5e6 m
+    float64 values are 9e-10 m apart, so that sum (and the subtraction that
+    undoes it) would round away digits the short vectors hold.
+
+    Parameters
+    ----------
+    relative_ecef_m
+        Vectors of shape ``(n, 3)`` along the ECEF axes, in metres, relative to
+        the point they are stored about.
+    longitude_deg, latitude_deg
+        Geodetic coordinates of the site whose vertical is Up.
+    origin_offset_ecef_m
+        ECEF vector from the site to the point ``relative_ecef_m`` is stored
+        about; omitted when the two are the same point.
+
+    Returns
+    -------
+    numpy.ndarray
+        Positions about the site, of shape ``(n, 3)``: east, north, up in metres.
+    """
+    longitude = math.radians(longitude_deg)
+    latitude = math.radians(latitude_deg)
+    sin_lon, cos_lon = math.sin(longitude), math.cos(longitude)
+    sin_lat, cos_lat = math.sin(latitude), math.cos(latitude)
+    vectors = np.asarray(relative_ecef_m, dtype=np.float64)
+    if origin_offset_ecef_m is not None:
+        vectors = vectors + np.asarray(origin_offset_ecef_m, dtype=np.float64)
+    x, y, z = vectors[:, 0], vectors[:, 1], vectors[:, 2]
+    # Written out, not as a matrix product, so no BLAS kernel sets the rounding.
+    return np.stack(
+        (
+            -sin_lon * x + cos_lon * y,
+            -sin_lat * cos_lon * x - sin_lat * sin_lon * y + cos_lat * z,
+            cos_lat * cos_lon * x + cos_lat * sin_lon * y + sin_lat * z,
+        ),
+        axis=1,
+    )
 
 
 def _field_source(loaded: LoadedInstrumentSource) -> AntennaFieldSource:
@@ -689,7 +741,6 @@ def resolve_instrument_source(
     module_importer: ModuleImporter = import_module,
     internet_config: InternetConfiguration | None = None,
     pyuvdata_version: str | None = None,
-    enu_from_ecef: EcefToEnu | None = None,
 ) -> StagedInstrument:
     """Resolve one typed source into deterministic diameter-incomplete ENU state."""
     # Imported here so source adapters can depend on this module's stable error
@@ -713,17 +764,11 @@ def resolve_instrument_source(
             f"{loaded.source_reference}: selected source has no Earth location"
         )
     if explicit is not None:
-        canonical_object, explicit_facts = explicit
-        canonical_xyz = explicit_facts[3]
+        longitude, latitude, height, canonical_xyz = explicit
         location_source = AntennaFieldSource.EXPLICIT_CONFIG
         location_reference = "instrument.location"
-        longitude, latitude, height = explicit_facts[:3]
     else:
         assert embedded is not None
-        canonical_object = _location_from_facts(
-            embedded,
-            module_importer=module_importer,
-        )
         canonical_xyz = embedded.itrs_xyz_m
         location_source = _field_source(loaded)
         location_reference = embedded.reference
@@ -731,7 +776,7 @@ def resolve_instrument_source(
         latitude = embedded.latitude_deg
         height = embedded.height_m
 
-    explicit_xyz = explicit[1][3] if explicit is not None else None
+    explicit_xyz = explicit[3] if explicit is not None else None
     embedded_xyz = embedded.itrs_xyz_m if embedded is not None else None
     if explicit_xyz is not None and embedded_xyz is not None:
         difference = np.asarray(explicit_xyz, dtype=np.float64) - np.asarray(
@@ -748,11 +793,11 @@ def resolve_instrument_source(
                 f"by {separation:.9g} m, exceeding the 1.0 m threshold"
             )
 
-    # Every resolved height -- an explicit one after its geodetic round trip,
-    # or one embedded in a dataset or registry entry -- passes the one
-    # site-height rule. The configured explicit value was already checked
-    # exactly; the round-trip tolerance keeps the conversion from turning an
-    # accepted value (``0.0`` comes back as about ``-3e-10 m``) into a rejection.
+    # Every resolved height passes the one site-height rule. An explicit height
+    # is the configured value itself, already checked exactly; one embedded in a
+    # dataset or registry entry was read back from geocentric coordinates, and
+    # the round-trip tolerance keeps that conversion from turning an accepted
+    # value (``0.0`` comes back as about ``-3e-10 m``) into a rejection.
     # The same rule governs the site latitude and longitude, whichever source
     # supplied them: an out-of-range value is rejected here, with the source
     # named, rather than wrapped onto another meridian.
@@ -787,31 +832,25 @@ def resolve_instrument_source(
         relative = np.asarray(
             [antenna.position_m for antenna in loaded.antennas], dtype=np.float64
         )
-        absolute = relative + np.asarray(embedded.itrs_xyz_m, dtype=np.float64)
-        if not np.isfinite(absolute).all():
-            raise InvalidAntennaPositionError(
-                f"{loaded.source_reference}: absolute ECEF antenna positions "
-                "must be finite"
-            )
-        converter = enu_from_ecef or _default_enu_from_ecef(
-            module_importer=module_importer,
-            source_reference=loaded.source_reference,
+        # An explicit location is the origin of the local frame: the antennas
+        # keep their places on the Earth and their positions are restated about
+        # it, along its own east, north and up.
+        offset = (
+            np.asarray(embedded.itrs_xyz_m, dtype=np.float64)
+            - np.asarray(explicit_xyz, dtype=np.float64)
+            if explicit_xyz is not None
+            else None
         )
-        try:
-            converted = converter(absolute, center_loc=canonical_object)
-            converted_array = np.asarray(converted)
-        except Exception as error:
-            raise CoordinateFrameError(
-                f"{loaded.source_reference}: public ECEF-to-ENU conversion failed"
-            ) from error
-        if converted_array.shape != (len(loaded.antennas), 3):
-            raise CoordinateFrameError(
-                f"{loaded.source_reference}: ECEF-to-ENU conversion returned "
-                "an incoherent shape"
+        with np.errstate(over="ignore", invalid="ignore"):
+            converted = enu_from_relative_ecef(
+                relative,
+                longitude_deg=resolved_location.longitude_deg,
+                latitude_deg=resolved_location.latitude_deg,
+                origin_offset_ecef_m=offset,
             )
         positions = tuple(
             normalize_position(
-                converted_array[index],
+                converted[index],
                 reference=(
                     f"{loaded.source_reference} {loaded.antennas[index].source_record}"
                 ),
@@ -864,6 +903,7 @@ def resolve_instrument_source(
             pyuvdata_version=loaded.pyuvdata_version,
             source_sha256=loaded.source_sha256,
             antenna_numbering=loaded.antenna_numbering,
+            tile_height=loaded.tile_height,
         ),
     )
 
@@ -876,9 +916,11 @@ def _finalize_staged_instrument(
     canonical_config = _require_instrument_config(config)
     name, name_source = _resolve_instrument_identity(canonical_config, staged)
     diameters = _resolve_final_diameters(canonical_config, staged)
+    mounts = _resolve_final_mounts(canonical_config, staged)
     resolved_antennas: list[ResolvedAntenna] = []
     for antenna in sorted(staged.antennas, key=lambda item: item.number):
         diameter, diameter_source = diameters[antenna.number]
+        mount_type, mount_source = mounts[antenna.number]
         identity_source = (
             AntennaFieldSource.GENERATED
             if AntennaFieldSource.GENERATED
@@ -890,14 +932,14 @@ def _finalize_staged_instrument(
                 id=AntennaId(number=antenna.number, name=antenna.name),
                 position_enu_m=antenna.position_enu_m,
                 diameter_m=diameter,
-                mount_type=antenna.mount_type,
+                mount_type=mount_type,
                 beam_id=antenna.beam_id,
                 provenance=AntennaProvenance(
                     identity_source=identity_source,
                     position_source=antenna.position_source,
                     diameter_source=diameter_source,
                     source_diameter_m=antenna.source_diameter_m,
-                    mount_source=antenna.mount_source,
+                    mount_source=mount_source,
                     beam_id_source=antenna.beam_id_source,
                     source_record=antenna.source_record,
                 ),
@@ -920,6 +962,7 @@ def _finalize_staged_instrument(
         pyuvdata_version=provenance.pyuvdata_version,
         source_sha256=provenance.source_sha256,
         antenna_numbering=provenance.antenna_numbering,
+        tile_height=provenance.tile_height,
     )
 
 
@@ -931,7 +974,6 @@ def resolve_instrument(
     module_importer: ModuleImporter = import_module,
     internet_config: InternetConfiguration | None = None,
     pyuvdata_version: str | None = None,
-    enu_from_ecef: EcefToEnu | None = None,
 ) -> ResolvedInstrument:
     """Resolve one strict typed input into a complete canonical instrument."""
     canonical_config = _require_instrument_config(config)
@@ -942,7 +984,6 @@ def resolve_instrument(
         module_importer=module_importer,
         internet_config=internet_config,
         pyuvdata_version=pyuvdata_version,
-        enu_from_ecef=enu_from_ecef,
     )
     return _finalize_staged_instrument(canonical_config, staged)
 
@@ -952,7 +993,6 @@ __all__ = [
     "CoordinateFrameError",
     "DiameterResolutionError",
     "DuplicateAntennaError",
-    "EcefToEnu",
     "EmptyInstrumentError",
     "InstrumentFormatError",
     "InstrumentLocationMismatchError",
@@ -962,6 +1002,7 @@ __all__ = [
     "OptionalInstrumentDependencyError",
     "TelescopeNotFoundError",
     "UnknownDiameterOverrideError",
+    "UnknownMountOverrideError",
     "resolve_instrument",
     "resolve_instrument_source",
 ]

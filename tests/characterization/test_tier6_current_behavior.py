@@ -2067,21 +2067,27 @@ def test_recommend_executor_is_registry_driven() -> None:
 # 60 (``config.yaml``) and 6 of 6 (``receptor_circular_example.yaml``) centres
 # changed, by at most 4.8e-12 s, and every raw cube stayed bit-identical, so no
 # cube-digest cell moved.
+#
+# When the resolved site became the configured one (queue row 71) the same
+# eight cells moved again and were re-measured in two fresh processes per Python
+# environment: the latitude went from -30.721519999999995 to -30.72152 and the
+# height from 1073.0000000011523 to 1073.0 m, the geocentric position is
+# unchanged, and every raw cube stayed bit-identical.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "b91ff1b0cc88709bff37c11c33ffe12706c1d04592915380f8f3fd691755bb9f",
+            "2ce3518c24fbf375abc0e15e8aede77501a1aba0d403b0c81ca761ffd9a8d645",
         ),
         "osx-arm64-py312": (
-            "fc3de00537d02b9c80d2ad68ab7584cfc80e96a5a3f1bc7891b537786a17c7fa",
+            "be83aea4c4513298031ab262a508814fb5b3852c28b276638cdacbba004ad44e",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "25ca37629976f42833685b6a7355b0ffae4b5cb2aa498f77d8e02edf60244e83",
+            "f99ab7bba348d1a3dc5d255d2ca2163fe40151da17ddf80f76e764afb931a1af",
         ),
         "osx-arm64-py312": (
-            "4bd521e49f231d7bc15980bf09841cf59230e5d7ad2a58f862de45de0aadf151",
+            "bfd9744f4be7b73abc732ab62e7b9118fa2830ec3abf57f452f801380ce11448",
         ),
     },
 }
@@ -2145,18 +2151,18 @@ def _raw_cube_digest(cube: Any) -> str:
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "b055dcce8826620629393a6b77a906696736c3758b6d60302a3c98a827bcbbd1",
+            "c3dfc00678c079a75436da39fb45d25d4efff2daed98805c9b2621b4542e11c5",
         ),
         "osx-arm64-py312": (
-            "0e10950403026845d015dd3d8135c9f21441a27ae19cbb6d1c976d44297fad8a",
+            "d1c195cfe8abe988d37370fed4bb09ef74356ced2d0a50c58d1ed998a75f6d0f",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "3be6c1018db62f683601b48794951b548976c9fb480cb1e1be9a649b87b8b5b3",
+            "576c34dda885eb32912cf802ea9927225ed90d7f8ee96976f6474b1e7c2f0853",
         ),
         "osx-arm64-py312": (
-            "015add6ef92eb052a22bf8eb1c279640cff5c0cfa119cb96ed2efc6ff468f084",
+            "23dbd25d4492f813d3b93aefb6377848ce70e3219aaf2b71f2736f3cc81d533b",
         ),
     },
 }

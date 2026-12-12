@@ -317,10 +317,12 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: the parent ``1bd0ae4``, ``d7617fc6...`` after the change's stage A and
 #: ``8b448309...`` after stage B and ``87801519...`` after the truncation
 #: gate's tier 1c, before its residual bound, and ``d96dda52...`` before both
-#: tier-1c limits became relative.  A morphology block of zero axes gives the
-#: same cube.
+#: tier-1c limits became relative.  It was ``f15675a7...`` until the resolved
+#: site became the configured one (queue row 71): the latitude and height are
+#: hashed, and the cube stayed bit-identical.  A morphology block of zero axes
+#: gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "f15675a7594883d4f73ff66fb56c870f7f9ba3138cd0db0bbcd020922587a6cc"
+    "e1950521123e15002ad5d3f602c380a482b3b731dcff8c6370b6e03c0753b790"
 )
 
 

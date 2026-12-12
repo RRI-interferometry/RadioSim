@@ -106,12 +106,13 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: Both were re-measured on osx-arm64 py311 (two fresh processes) when the UTC
 #: grid became exact (queue row 70): the two-part Julian dates, which both
 #: digests hash, moved to their correctly rounded values, while the noisy and
-#: the noiseless cubes stayed bit-identical.
+#: the noiseless cubes stayed bit-identical. They moved again, the cubes still
+#: bit-identical, when the resolved site became the configured one (queue row 71).
 NOISY_HYBRID_SCIENTIFIC_SHA256 = (
-    "894c62ff9262c2c434fe47b9cbf4e6343e71ba84cc641794051264e940437364"
+    "5d9b57497adc2061949d88374c335255a47d1206024c1acb8f0e8e8bf35e4c7b"
 )
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
-    "657902e04c9b3830128e4df22ad030bb06f8e3d6f4b095430345595840e4f700"
+    "ac7d07ced42ee1d75283c7b7e4af9bf5e6a6fac26026ed9462fc3d9adef86b0f"
 )
 
 

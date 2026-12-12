@@ -558,8 +558,8 @@ def unresolved_instrument_checks(
     These rules did not run: they are listed as deferred (the instrument source
     is a dataset or a network registry, read at setup) or withheld (instrument
     resolution failed), never as checked.  A Measurement Set or UVFITS result
-    adds the export feed-metadata rule, which needs each antenna's mount (only
-    a dataset source carries one); UVFITS adds its antenna and telescope-name
+    adds the export feed-metadata rule, which needs each antenna's mount (here
+    still in the unread source); UVFITS adds its antenna and telescope-name
     limits and the fixed-mount warning, which needs the mounts too.
     """
     if not (
