@@ -219,6 +219,7 @@ def _run_healpix(
         backend=backend,
         receptors=receptors,
         include_polarization=polarized,
+        pixel_measure="catalogue_flux",
         **kwargs,
     )
     return np.asarray(backend.to_numpy(cube))
