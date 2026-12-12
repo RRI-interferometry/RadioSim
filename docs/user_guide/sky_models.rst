@@ -2029,6 +2029,10 @@ spectrum; a point sky has it under either simulator (``mmode`` takes no HEALPix
 sky). In a configuration the field is
 ``reference_frequency_hz``.
 
+``polarization_fraction`` (linear, 0 to 1) and ``stokes_v_fraction`` (-1 to 1,
+signed as Stokes V is) apply to every source. The sum of their squares cannot
+exceed 1.
+
 The default ``distribution="uniform"`` is deterministic: a ring of
 ``num_sources`` sources at ``dec_deg``, right ascensions ``360 i / n`` deg,
 fluxes evenly spaced over ``flux_range``. ``distribution="random"`` draws
@@ -2066,10 +2070,6 @@ Configuration:
 ``flux_min`` and ``flux_max`` are in ``sky_model.flux_unit`` and are given
 together or not at all; with neither, fluxes span 1 to 10 Jy. ``flux_max``
 must be at least ``flux_min``.
-
-``polarization_fraction`` (linear, 0 to 1) and ``stokes_v_fraction`` (-1 to 1,
-signed as Stokes V is) apply to every source. The sum of their squares cannot
-exceed 1.
 
 The default provenance declares full-sky coverage whatever the declination
 band: the sources are the whole synthetic sky, and nothing exists outside the
