@@ -27,6 +27,7 @@ from radiosim.core.jones.receptor import (
     resolved_basis_transform_matrix,
     resolved_receptor_matrix,
 )
+from radiosim.core.jones_errors import InvalidJonesConfigError
 from radiosim.core.receptor import (
     AmbiguousOutputBasisError,
     DegenerateFeedPairError,
@@ -580,7 +581,8 @@ def _parity_terms() -> dict[str, dict[str, Any]]:
                     },
                     {
                         "antennas": [1, 1],
-                        "matrix": [[0.4, [1.2, 0.3]], [[1.2, -0.3], 1.5]],
+                        # Positive semidefinite: |0.5 + 0.3i|^2 < 0.9 * 1.5.
+                        "matrix": [[0.9, [0.5, 0.3]], [[0.5, -0.3], 1.5]],
                     },
                 ],
             },
@@ -650,12 +652,49 @@ def test_an_override_of_the_absent_feed_is_refused(tmp_path: Path, letter: str) 
 
 
 def test_an_m_entry_on_an_absent_product_is_refused(tmp_path: Path) -> None:
-    jones = {"M": {"matrix": [[1.0, 1.1], [1.0, 1.0]]}}
+    jones = {
+        "M": {
+            "per_baseline": [
+                {"antennas": [0, 0], "matrix": [[1.0, 1.1], [1.0, 1.0]]},
+            ]
+        }
+    }
     simulator = Simulator.from_mapping(
         _mapping(tmp_path, _MIXED, jones=jones), base_dir=tmp_path
     )
     with pytest.raises(SingleFeedTermError, match="does not form"):
         _quiet(simulator.setup)
+
+
+@pytest.mark.parametrize(("factor", "accepted"), [(0.7, True), (-0.7, False)])
+def test_m_on_a_single_feed_autocorrelation_is_one_power(
+    tmp_path: Path, factor: float, accepted: bool
+) -> None:
+    """A single feed's autocorrelation is ``XX`` alone, so any non-negative
+    factor is physical; the ``2x2`` condition ``|m01|^2 <= m00 m11`` of a feed
+    pair would refuse 0.7 because of the entries of products it does not form."""
+    jones = {
+        "M": {
+            "per_baseline": [
+                {"antennas": [0, 0], "matrix": [[factor, 1.0], [1.0, 1.0]]},
+            ]
+        }
+    }
+    if not accepted:
+        simulator = Simulator.from_mapping(
+            _mapping(tmp_path, _MIXED, jones=jones), base_dir=tmp_path
+        )
+        with pytest.raises(InvalidJonesConfigError, match="negative parallel-hand"):
+            _quiet(simulator.setup)
+        return
+    _, plain = _run(tmp_path / "plain", _MIXED)
+    _, scaled = _run(tmp_path / "scaled", _MIXED, jones=jones)
+    np.testing.assert_allclose(
+        scaled.visibilities[:, 0, :, 0],
+        factor * plain.visibilities[:, 0, :, 0],
+        rtol=1e-15,
+        atol=0,
+    )
 
 
 # --- beams ----------------------------------------------------------------------

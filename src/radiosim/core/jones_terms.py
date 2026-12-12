@@ -1800,6 +1800,8 @@ _AUTOCORRELATION_PSD_SLACK = 4.0 * float(np.finfo(np.float64).eps)
 def _reject_unphysical_autocorrelation_error(
     pair: tuple[int, int],
     matrix: np.ndarray,
+    *,
+    receptor_slots: tuple[bool, bool] = (True, True),
 ) -> None:
     """Raise R17 when ``M`` on an autocorrelation is not Hermitian positive semidefinite.
 
@@ -1821,8 +1823,24 @@ def _reject_unphysical_autocorrelation_error(
     closure error this term exists for.  No non-Hermitian multiplicative error
     on an autocorrelation exists to support as a choice: whatever the
     correlator does, a product it reports as ``<e_p e_p^H>`` is Hermitian.
+
+    ``receptor_slots`` says which of the antenna's two receptors exist.  A
+    single-feed antenna has one voltage, so its covariance is one power and
+    the condition is that this one factor is not negative; the other three
+    entries belong to products it does not form, which
+    :func:`radiosim.core.receptor.check_single_feed_jones` requires to be 1.
     """
     if pair[0] != pair[1]:
+        return
+    if receptor_slots != (True, True):
+        for slot in (0, 1):
+            factor = float(matrix[slot, slot].real)
+            if receptor_slots[slot] and factor < 0.0:
+                raise InvalidJonesConfigError(
+                    f"jones.M assigns a negative parallel-hand factor ({factor!r}) "
+                    f"to autocorrelation baseline {pair} of a single-feed antenna; "
+                    "its one product is a power and cannot change sign."
+                )
         return
     m00 = float(matrix[0, 0].real)
     m11 = float(matrix[1, 1].real)
@@ -1893,6 +1911,7 @@ def _reject_closure_error_values(
     *,
     selected_pairs: Sequence[tuple[int, int]],
     overrides: Mapping[tuple[int, int], Any],
+    receptor_slots: Mapping[int, tuple[bool, bool]] | None = None,
 ) -> None:
     """Stage-4 physical validation of ``M``: R17, per selected baseline."""
     pairs, matrices = _resolved_closure_matrices(
@@ -1900,7 +1919,13 @@ def _reject_closure_error_values(
     )
     for pair, matrix in zip(pairs, matrices, strict=True):
         _reject_complex_autocorrelation_error(pair, matrix)
-        _reject_unphysical_autocorrelation_error(pair, matrix)
+        _reject_unphysical_autocorrelation_error(
+            pair,
+            matrix,
+            receptor_slots=(
+                (True, True) if receptor_slots is None else receptor_slots[pair[0]]
+            ),
+        )
 
 
 def _resolve_closure_error_term(
@@ -2035,6 +2060,7 @@ def resolve_jones_terms(
     baseline_selection: ResolvedBaselineSelection,
     precision: PrecisionConfig | None = None,
     pointing_elevation_deg: float | None = None,
+    receptor_slots: Mapping[int, tuple[bool, bool]] | None = None,
 ) -> ResolvedJonesTerms:
     """Resolve one canonical Jones inventory from configuration and a run.
 
@@ -2236,6 +2262,7 @@ def resolve_jones_terms(
             closure_config,
             selected_pairs=selected_pairs,
             overrides=baseline_overrides,
+            receptor_slots=receptor_slots,
         )
 
     # Stage 5 -- cross-object consistency.

@@ -625,6 +625,16 @@ class Simulator:
             time_grid=self._resolved.observation.time_grid,
             baseline_selection=self._instrument_state.selection,
             precision=self._precision,
+            receptor_slots=(
+                None
+                if self._receptor_set is None
+                else {
+                    antenna.number: receptor.receptor_slots
+                    for antenna, receptor in (
+                        self._receptor_set.receptor_by_antenna.items()
+                    )
+                }
+            ),
         )
         if self._receptor_set is not None:
             from radiosim.core.receptor import check_single_feed_jones
