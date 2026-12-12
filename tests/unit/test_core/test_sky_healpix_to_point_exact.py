@@ -7,6 +7,7 @@ which share no conversion.
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import healpy as hp
@@ -18,6 +19,7 @@ from radiosim import Simulator
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import (
     HealpixData,
+    PointSpectrum,
     SkyModel,
     create_from_arrays,
     materialize_point_sources_model,
@@ -139,7 +141,21 @@ def test_flux_limit_cuts_the_tables_with_the_columns() -> None:
 
 
 def test_signed_sampled_sources_pass_the_model_check() -> None:
-    materialize_point_sources_model(_sky(_cubes()), lossy=True).check()
+    sky = create_from_arrays(
+        ra_rad=np.array([1.0, 2.0]),
+        dec_rad=np.array([-0.5, -0.4]),
+        flux=np.array([-3.0, 4.0]),
+        reference_frequency=float(FREQUENCIES[0]),
+        precision=PRECISION,
+    )
+    assert sky.point is not None
+    with pytest.raises(ValueError, match="negative values"):
+        sky.check()
+    table = np.array([[-3.0, 4.0], [2.0, -1.0], [0.0, 5.0]])
+    sampled = dataclasses.replace(
+        sky.point, spectrum=PointSpectrum(flux=table, frequencies=FREQUENCIES)
+    )
+    sky.replace(point=sampled).check()
 
 
 def test_a_catalogue_joins_a_converted_map_on_its_channels() -> None:
