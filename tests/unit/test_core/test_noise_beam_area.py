@@ -362,6 +362,36 @@ def test_divided_out_aperture_physics_takes_the_ideal_apertures_area(
     assert dict(receiver["beam_area_quadrature"])["aperture_physics"] == ("divided_out")
 
 
+def test_in_pattern_aperture_physics_takes_the_blocked_patterns_area(
+    tmp_path: Path,
+) -> None:
+    """A central blockage of diameter ratio ``e`` subtracts the blocked disc.
+
+    The far field is ``A(x) - e^2 A(e x)`` with ``A(x) = 2 J1(x) / x``,
+    normalized to the unblocked aperture, so its area exceeds the unblocked
+    one.  10 MHz keeps the 14 m dish under half a wavelength across, which
+    makes the pattern quadrature cheap.
+    """
+    frequency_mhz = 10.0
+    wavelength = SPEED_OF_LIGHT / (frequency_mhz * 1e6)
+    ratio = _BLOCKAGE["blockage"]["central_diameter_ratio"]
+
+    def blocked_voltage(x: np.ndarray) -> np.ndarray:
+        return _airy(x) - ratio**2 * _airy(ratio * x)
+
+    beams = _circular({"kind": "uniform"})
+    beams["aperture_physics"] = _BLOCKAGE
+    area, receiver = _areas_with_noise(
+        tmp_path, frequency_mhz, beams, _noise_with(aperture_physics="in_pattern")
+    )
+    across = DIAMETER_M / wavelength
+    expected = _independent_hemisphere_area(blocked_voltage, across, wavelength)
+    unblocked = _independent_hemisphere_area(_airy, across, wavelength)
+    assert expected / unblocked > 1.05
+    np.testing.assert_allclose(area, expected, rtol=1e-11, atol=0.0)
+    assert dict(receiver["beam_area_quadrature"])["aperture_physics"] == "in_pattern"
+
+
 def test_aperture_physics_needs_an_explicit_area_choice(tmp_path: Path) -> None:
     from radiosim.core.noise import NoiseResolutionError
 
