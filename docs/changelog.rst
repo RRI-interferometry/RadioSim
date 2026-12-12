@@ -6,6 +6,43 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **P, T and Z state whose horizon they use, and the celestial pole is the pole
+  of date (breaking).**
+
+  - ``receptors.antenna_geometry`` is required with ``receptors.frame: az_za`` or
+    ``ludwig3``, and ``antenna_geometry`` is required in ``jones.T`` and
+    ``jones.Z``. ``per_antenna`` takes the parallactic angle, the elevation, the
+    slant factor and the latitude at each antenna; ``array_reference`` takes them
+    at the array reference position for every antenna, which is what every run did
+    before. There is no default.
+  - ``array_reference`` is refused when an antenna stands more than 1 km from the
+    reference position. Measured against Astropy at an antenna 1 km away
+    (latitude -30.72 deg, 24 azimuths, four antenna directions), it is off by
+    up to 9.1e-4 rad in the ``az_za`` angle at 80 deg of elevation, and at 10 deg
+    by 12 mm of delay for a 2.3 m zenith delay and 5.2e-3 TECU for a 10 TECU
+    column under a 350 km shell. At 300 km and 10 deg the last two are 4.9 m and
+    1.6 TECU. ``per_antenna`` agrees with Astropy at antennas up to 316 km away to
+    the two sites' difference in diurnal aberration (7.7e-8 rad there).
+  - A ``constant`` ionospheric column or an explicit zenith delay, the same for
+    every antenna, no longer cancels on every baseline under ``per_antenna``: two
+    antennas see one source at two elevations.
+  - IONEX pierce points of separated antennas now belong to parallel rays, under
+    both choices. The reference position's elevation at each antenna's own
+    latitude and longitude put two antennas 3 km apart 3212 m apart on a 450 km
+    shell at every elevation; it is 3000 m at 90 deg and 2142 m at 20 deg, so the
+    differential column was 7 to 50 % too large.
+  - The North of the sky's ``(North, East)`` pair points to the Celestial
+    Intermediate Pole instead of geodetic latitude, in the Q/U transport, in ``P``
+    and in the sky rotation of full-efield beams. ``DirectionBatch`` hour angles,
+    declinations and right ascensions agree with Astropy's ``TETE`` to 1e-14 rad;
+    they were off by polar motion, 1.6e-6 to 2.2e-6 rad at the epochs checked.
+    On the polarized characterization workloads under ``celestial`` the cubes
+    moved by 2.2e-7 to 2.5e-7 of their peak. The full-efield workload, where the
+    pole cancels, moved by 3.2e-16, and the unpolarized HEALPix workload not at
+    all.
+  - The horizon mask and the primary beam ``E`` are still evaluated at the array
+    reference position under both choices.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)

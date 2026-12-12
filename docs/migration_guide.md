@@ -3,6 +3,33 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Per-antenna geometry and the pole of date
+
+- `receptors.frame: az_za` and `ludwig3` need `receptors.antenna_geometry`, and
+  `jones.T` and `jones.Z` each need `antenna_geometry`. Write `array_reference`
+  to keep the earlier numbers (one parallactic angle, elevation and slant factor
+  for the whole array) or `per_antenna` to take them at each antenna. A document
+  without the field is refused with both readings named. With `frame: celestial`
+  or no frame, `receptors.antenna_geometry` is refused.
+- `array_reference` is refused when an antenna stands more than 1 km from the
+  array reference position (for `receptors`, not counting `equatorial`
+  antennas). Use `per_antenna` there.
+- The choice enters `receptor_sha256` (with `az_za` or `ludwig3`) and
+  `jones_sha256` (with `T` or `Z`), so those digests and `scientific_sha256`
+  differ from earlier runs even where the visibilities do not.
+- Every polarized result under `receptors.frame: celestial` moves at the 1e-7 to
+  1e-6 level: North is now the direction of the Celestial Intermediate Pole, as
+  in Astropy's `TETE`, not the Earth-fixed axis. Under `az_za`, `ludwig3` and
+  full-efield beams the pole cancels.
+- IONEX runs with more than one antenna position change; see the changelog.
+- In code: `DirectionBatch` has `pole_altitude_rad` and `pole_azimuth_rad`, and
+  `P` refuses a batch built without them. `ResolvedIonexTecModel` needs
+  `reference_latitude_rad` and `reference_longitude_rad`, and its
+  `slant_tec_tecu` needs `own_elevation`. `TroposphereJones`, `IonosphereJones`
+  and `ParallacticAngleJones` take `local_frames`
+  (`radiosim.core.jones.antenna_geometry.AntennaLocalFrames`); `None` is the
+  array reference geometry.
+
 ## Time grid: exact start time and a required exposure rule
 
 - Every UTC-interval `obs_time` needs `exposure_rule: full_cadence` (the

@@ -1632,6 +1632,7 @@ its integration time come from the observation, not from the term.
          temperature_lapse_rate_k_per_km: 6.5
        geoid_undulation_m: 20.0  # N at the site; height above sea level = h - N
        mapping_function: niell   # simple | niell; required, no default
+       antenna_geometry: per_antenna  # | array_reference; required, no default
        minimum_elevation_deg: 5.0
        opacity:                  # optional; absent means transparent
          model: per_channel      # | itu_r_p676_12_annex2 (1-350 GHz only)
@@ -1641,6 +1642,7 @@ its integration time come from the observation, not from the term.
        tec:
          kind: constant          # constant | gradient
          vertical_tec_tecu: 10.0
+       antenna_geometry: per_antenna  # | array_reference; required, no default
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
        faraday:                  # optional; absent means phase only
@@ -1806,6 +1808,7 @@ not orthogonal, or both. Every field is required.
          first:  {orientation_deg: 88.0, ellipticity_deg: 2.5}   # the x feed
          second: {orientation_deg: -1.0, ellipticity_deg: -1.5}  # the y feed
      frame: az_za
+     antenna_geometry: per_antenna
 
 ``orientation_deg`` is the position angle of the feed's polarization ellipse,
 North through East, in the same frame and sense as ``feed_rotation_deg``.
@@ -1850,6 +1853,7 @@ override). Every field is required.
            orientation_deg: 90.0 # an ideal x feed: X is East
            ellipticity_deg: 0.0
      frame: az_za
+     antenna_geometry: per_antenna
 
 ``label`` is the correlation slot the feed reports under (``x`` and ``r`` are
 slot 0, ``y`` and ``l`` slot 1); the ellipse fields are those of one feed of a
@@ -1886,10 +1890,19 @@ it for every ``alt-az`` or Nasmyth antenna whose boresight is exactly the
 zenith and rejects it everywhere else. See :doc:`jones_terms` (``P``) for the
 formulas and messages.
 
+``antenna_geometry`` is required with ``az_za`` and ``ludwig3``, has no default
+and is rejected with any other frame: ``per_antenna`` takes the angles at each
+antenna's own latitude, longitude and vertical, and ``array_reference`` takes
+them at the array reference position for every antenna, which is refused when an
+antenna that is not ``equatorial`` stands more than 1 km from it. ``jones.T`` and
+``jones.Z`` carry the same field for their elevations. See
+:ref:`antenna-geometry` for the measured size of the difference.
+
 .. code-block:: yaml
 
    receptors:
      frame: ludwig3
+     antenna_geometry: per_antenna
      default:
        parked_feed_angle_deg: 30.0
 

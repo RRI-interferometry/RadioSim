@@ -1308,6 +1308,7 @@ Configuration
 
    receptors:
      frame: ludwig3            # celestial | az_za | ludwig3; no default
+     antenna_geometry: per_antenna   # | array_reference; required with az_za, ludwig3
      default:
        basis: linear
        parked_feed_angle_deg: 30.0   # only for a rotating dish parked at the zenith
@@ -1322,6 +1323,10 @@ rejected after the sky is loaded and before the solver runs, with
 under a Stokes ``I`` (and ``V``) sky needs no setting: a common real rotation on
 both sides of a baseline commutes with an unpolarized (and a circularly
 polarized) coherency.
+
+``antenna_geometry`` is required with ``az_za`` and ``ludwig3`` and refused
+without them: whose vertical and boresight the angles are about, each antenna's
+or the array reference position's (:ref:`antenna-geometry`).
 
 ``parked_feed_angle_deg`` is the rotation of a parked dish's feed frame about
 the zenith, measured North through East like ``feed_rotation_deg`` and added to
@@ -1384,18 +1389,88 @@ What ``P`` does and does not change
   :math:`(RR,RL,LR,LL)` respectively.
 * ``P`` is achromatic. The rotation is geometric; nothing in it depends on
   frequency.
-* The angles are evaluated at the array's own geodetic latitude, the same one
-  the direction batch inverted the horizontal transform with.
+* The angles are measured about the celestial pole the sky's ``(North, East)``
+  pair is built on, so the result of ``az_za`` and ``ludwig3`` does not depend
+  on which pole that is.
+
+.. _antenna-geometry:
+
+Whose horizon: ``antenna_geometry``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``P``, ``T`` and ``Z`` read angles that belong to an antenna: the parallactic
+angle, the elevation, the slant through a shell. Over an array the local vertical
+turns by 0.54 arcmin per kilometre. ``receptors.antenna_geometry`` (with
+``az_za`` or ``ludwig3``), ``jones.T.antenna_geometry`` and
+``jones.Z.antenna_geometry`` state, each for its own term and with no default,
+whose angles are used:
+
+``per_antenna``
+    Each antenna's own WGS84 vertical, latitude and longitude. A celestial source
+    is at infinity, so its direction is one vector for the array and the
+    antenna's altitude and azimuth are a fixed rotation of the reference ones.
+    They agree with Astropy's ``AltAz`` at the antenna to the difference of
+    diurnal aberration between the two sites, at most
+    :math:`|\Delta\mathbf{v}|/c`: 7.3e-8 rad for 300 km.
+``array_reference``
+    The angles at the array reference position, for every antenna. It is
+    **refused** when an antenna stands more than **1 km** (horizontally) from
+    that position; for ``receptors``, ``equatorial`` antennas are not counted.
+
+What ``array_reference`` leaves out for one antenna at the 1 km limit, measured
+against Astropy at the antenna (latitude -30.72 deg; the largest over 24 azimuths
+and antennas to the North, East, South and West):
+
+=========  ===================  ==============================  =================================
+Elevation  ``az_za`` angle      ``T``, 2.3 m zenith delay       ``Z``, 10 TECU, 350 km shell
+=========  ===================  ==============================  =================================
+80 deg     9.1e-4 rad           0.065 mm                        2.5e-4 TECU
+30 deg     1.8e-4 rad           1.3 mm                          3.3e-3 TECU (0.19 rad at 150 MHz)
+10 deg     1.6e-4 rad           12 mm (0.35 rad at 1.4 GHz)     5.2e-3 TECU (0.30 rad at 150 MHz)
+=========  ===================  ==============================  =================================
+
+The errors grow in proportion to the distance, and a baseline between antennas
+on opposite sides of the reference position can have twice the value. The
+``az_za`` angle has no bound close to the zenith. At 300 km the same figures at
+10 deg of elevation are 4.8e-2 rad, 4.9 m and 1.6 TECU.
+
+End to end, the largest change of a visibility from one choice to the other,
+relative to the largest visibility, for five polarized sources (one about 1 deg
+from the zenith) at 150 MHz:
+
+========================  ===========  ===========  =======  =======
+Array                     ``az_za``    ``ludwig3``  ``T``    ``Z``
+========================  ===========  ===========  =======  =======
+5 antennas within 15 m    1.5e-4       1.9e-6       1.6e-6   1.1e-4
+cross of 900 m arms       1.1e-2       1.2e-4       9.6e-5   6.4e-3
+cross of 150 km arms      1.6          1.9e-2       1.7e-2   0.34
+========================  ===========  ===========  =======  =======
+
+The last row was measured with the 1 km refusal lifted.
+
+Two parts of the model stay at the array reference position under both choices:
+the solver's horizon mask, and the primary beam ``E``, including the sky rotation
+inside a full-efield beam. For parked antennas hundreds of kilometres apart the
+beams therefore point at the reference zenith, not at each antenna's own.
+
+With ``per_antenna``, a direction above the reference horizon can be below an
+antenna's. ``T`` has no slant path there and refuses the run, naming the antenna
+row; so does a ``minimum_elevation_deg`` above zero, which is compared with the
+antenna's own elevation. ``Z`` with a floor of zero evaluates such a direction,
+because the ray's crossing of the shell is still defined.
 
 Polarization-frame accuracy boundary
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 RadioSim evaluates that geometry in its operational apparent frame. It first
-transforms each catalogue ICRS direction to topocentric ``AltAz``, then uses an
-ideal spherical inverse with geodetic latitude and local apparent sidereal time
-to recover the direction used for ``psi``. This is an internally consistent
-apparent/equinox-of-date, **TETE-like idealization**. It is neither an exact
-Astropy ``TETE`` transform nor a full apparent-place model.
+transforms each catalogue ICRS direction to topocentric ``AltAz``, then inverts
+that about the Celestial Intermediate Pole (CIP), the pole Astropy's transform
+turns about, to recover the hour angle, declination and right ascension of date.
+They are Astropy's ``TETE`` coordinates for the site: to 5e-15 rad in declination
+and 1e-14 rad in right ascension over 300 directions at each of five latitudes
+and two epochs. Earlier releases took the pole along the Earth-fixed axis, at the
+site's geodetic latitude, 1.6e-6 to 2.2e-6 rad away at the epochs measured (polar
+motion); under ``celestial`` that turned Q and U by the same order.
 
 The direct point and HEALPix solvers transport each catalogue tangent basis
 into this operational basis before constructing coherency matrices. A shared
@@ -1653,6 +1728,7 @@ Configuration
          temperature_lapse_rate_k_per_km: 6.5
        geoid_undulation_m: 20.0        # N at the site; H = h - N
        mapping_function: niell         # simple | niell; required, no default
+       antenna_geometry: per_antenna   # | array_reference; required, no default
        minimum_elevation_deg: 5.0
        opacity:                        # optional; absent means transparent
          model: itu_r_p676_12_annex2   # or per_channel
@@ -1667,17 +1743,24 @@ nothing reads is refused: ``surface_meteorology`` without Saastamoinen or P.676,
 or ``geoid_undulation_m`` with only explicit delays, ``simple`` mapping and a
 per-channel opacity, is an error, not a silent no-op.
 
+``antenna_geometry`` is required: the elevation in :math:`m_h` and :math:`m_w`
+and the latitude in the Niell and Saastamoinen formulae are each antenna's own
+(``per_antenna``) or the array reference position's (``array_reference``, refused
+beyond 1 km). See :ref:`antenna-geometry` for the size of the difference.
+
 What an interferometer actually sees
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``T``'s delay is a **scalar**, so on an array whose antennas resolve to the same
-zenith delay it enters the RIME as :math:`e^{i\phi} C_s e^{-i\phi} = C_s` and
+zenith delay and use the same elevation (``array_reference``) it enters the RIME as :math:`e^{i\phi} C_s e^{-i\phi} = C_s` and
 cancels *exactly*, source by source and baseline by baseline. That is
 interferometry rather than a limitation of this implementation: an
 interferometer measures the **differential** delay between two antennas.
 
-What breaks the symmetry in RadioSim's model is the antennas' own heights: their
-pressures, temperatures and humidities differ through the lapse, and the heights
+With ``per_antenna`` geometry two antennas see one source at two elevations, so
+even equal zenith delays leave a differential delay, in proportion to their
+distance. The other thing that breaks the symmetry in RadioSim's model is the
+antennas' own heights: their pressures, temperatures and humidities differ through the lapse, and the heights
 enter the Saastamoinen formula and the Niell height correction. An array on a
 slope has a real tropospheric phase; so, slightly, does a flat one, whose outer
 antennas stand above the ellipsoid at the centre. The opacity is different: it
@@ -1781,9 +1864,11 @@ a minimum elevation too.
 
 Four vertical-TEC models are offered:
 
-* ``constant`` — one column for the whole array. Every antenna sees the same
-  scalar phase for a given direction, so it cancels source by source on every
-  baseline and changes no visibility, for a single source or a wide field.
+* ``constant`` — one vertical column for the whole array. With
+  ``antenna_geometry: array_reference`` every antenna sees the same scalar phase
+  for a given direction, so it cancels source by source on every baseline and
+  changes no visibility. With ``per_antenna`` the slant factors of two antennas
+  differ, and so do their phases.
 * ``gradient`` — a linear gradient in topocentric East and North. This is the
   minimal model that makes the phase differ between antennas. What "per
   kilometre" is measured along is a required choice (below).
@@ -1825,8 +1910,10 @@ Elevation  ``pierce_point_shell``  ``pierce_point_ground_projected``   ``antenna
 20°        0.2483 TECU             0.2354 TECU                         0.3300 TECU
 =========  ======================  ==================================  ============
 
-The slant factor itself is evaluated once per direction, at the array
-reference's elevation, for every antenna.
+The pierce points are each antenna's own under either ``antenna_geometry``. The
+slant *factor* follows that field: the shell's crossing angle of the antenna's
+own ray (``per_antenna``), or the reference elevation's for every antenna
+(``array_reference``, refused beyond 1 km). See :ref:`antenna-geometry`.
 
 Turbulent screens and frozen flow
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1916,6 +2003,7 @@ polarization of every antenna, which polarized visibilities see.
              azimuth_deg: 60.0
              azimuth_names: toward
            reference_epoch_utc: "2025-01-01T00:00:00"
+       antenna_geometry: per_antenna
        minimum_elevation_deg: 5.0
 
 IONEX maps
@@ -1931,7 +2019,12 @@ rotation since its epoch, 360° per day, then weighted linearly), ``linear``,
 
 The shell is the file's own: its ``BASE RADIUS`` and single-layer ``HGT1``. The
 pierce point is found on that sphere from the antenna's geocentric latitude
-(the standard tabulates geocentric latitude). ``shell_height_km`` is therefore
+(the standard tabulates geocentric latitude) and from the direction's elevation
+and azimuth at that antenna, so the rays of two antennas are parallel: 3 km apart
+on the ground they cross a 450 km shell 3000 m apart at 90 deg of elevation and
+2142 m apart at 20 deg. Earlier releases used the reference position's elevation
+at every antenna, which put them 3212 m apart at every elevation, so the
+differential column was 7 to 50 % too large. ``shell_height_km`` is therefore
 refused with ``ionex``. The file enters ``jones_sha256`` by its SHA-256, not by
 its path; a relative path resolves against the document.
 
@@ -1973,6 +2066,7 @@ interpolation needs a ``9999`` value.
            kind: modified_single_layer
            height_km: 506.7
            alpha: 0.9782
+       antenna_geometry: per_antenna
        minimum_elevation_deg: 10.0
 
 Faraday rotation, and the boundary with the sky
@@ -2057,6 +2151,7 @@ between the two coordinate readings, 0.013 at both sites between 2025.0 and
        tec:
          kind: constant
          vertical_tec_tecu: 10.0
+       antenna_geometry: per_antenna   # | array_reference; required, no default
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
        faraday_from_tec:
@@ -2079,6 +2174,7 @@ Configuration
        tec:
          kind: constant             # constant | gradient | turbulent | ionex
          vertical_tec_tecu: 10.0
+       antenna_geometry: per_antenna   # | array_reference; required, no default
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
        faraday:                     # optional; or faraday_from_tec, never both
@@ -2097,11 +2193,13 @@ of the line of sight, not of a receptor.
 What an interferometer actually sees
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The dispersive phase is a **scalar**, so a ``constant`` screen — which every
-antenna shares — cancels exactly in :math:`J_p C_s J_p^H`, on every baseline and
-for any field width. That is why the ``gradient`` model exists: it is the
-smallest model whose column differs between antennas, and therefore the
-smallest one with a closure-visible dispersive effect.
+The dispersive phase is a **scalar**, so a ``constant`` screen evaluated with
+``array_reference`` geometry — one phase that every antenna shares — cancels
+exactly in :math:`J_p C_s J_p^H`, on every baseline and for any field width. That
+is why the ``gradient`` model exists: it is the smallest model whose vertical
+column differs between antennas. With ``per_antenna`` geometry a ``constant``
+column already leaves a phase that grows with the baseline, because the antennas
+look through the shell at different angles.
 
 The Faraday half is not scalar, so it survives even when both antennas share it:
 :math:`F C F^H` rotates :math:`(Q, U)` and leaves an unpolarized sky untouched.
