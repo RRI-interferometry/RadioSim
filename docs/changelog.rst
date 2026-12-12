@@ -6,6 +6,32 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+Changed (FITS images)
+^^^^^^^^^^^^^^^^^^^^^
+
+- **Spectral axes are read through the WCS.** ``fits_image`` read ``CDELT3``
+  alone and knew only ``FREQ``. A ``CD3_3`` header of 1 MHz channels loaded with
+  1 Hz spacing, a ``PCi_j`` factor was ignored, and a velocity or wavelength
+  cube became its first plane at every channel. Now ``CDELTi``, ``PCi_j`` and
+  ``CDi_j`` agree, and ``VRAD``, ``VOPT``, ``ZOPT``, ``VELO``, ``BETA``,
+  ``WAVE``, ``WAVN`` and ``AFRQ`` axes are converted to frequency and noted in
+  provenance. Other spectral types, a velocity axis without a rest frequency,
+  and an unnamed axis of several planes raise the new ``FitsSpectralAxisError``
+  or ``FitsAxisError`` (both ``ValueError``). For random ``FREQ`` headers with
+  ``CDELT3`` and 8 channels, the frequencies are unchanged bit for bit in Hz
+  (8,000 headers) and differ by at most 7 ulp in kHz, MHz and GHz (12,000).
+- **A single plane is the Stokes parameter its header names.** Any one-plane
+  image loaded as Stokes I, whatever its ``STOKES`` code. A Q, U or V image now
+  loads as that, with zero Stokes I, a warning and a note. An image with no
+  Stokes plane (correlation products, code 0) raises ``FitsStokesAxisError``.
+- **A patch image is partial sky.** The HEALPix route recorded every image as
+  ``full_sky`` with coverage 1.0, and the point route gave no footprint. Both
+  now record the image's footprint (ICRS, NSIDE 256, without blank pixels), cut
+  to ``region``. All-sky CAR, MOL, AIT and CEA images stay ``full_sky``. Map
+  and source values are unchanged bit for bit in 27 loads of IQUV ``FREQ`` cubes
+  (SIN ICRS, TAN FK5 and CAR Galactic; K, Jy/pixel and Jy/beam; both HEALPix
+  methods and the point route).
+
 Changed (network)
 ^^^^^^^^^^^^^^^^^
 

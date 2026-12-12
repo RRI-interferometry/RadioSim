@@ -59,6 +59,25 @@ Frames and linear polarization
     matrices nor FK4's, such as ITRS) is refused, the rule point files
     follow.
 
+Axes
+    Every axis is read through ``astropy.wcs``, so ``CDELTi``, ``PCi_j`` and
+    ``CDi_j`` headers and non-linear algorithm codes give the same result as
+    the standard. A spectral axis may be ``FREQ``, ``WAVE``, ``WAVN``,
+    ``AFRQ``, or a velocity (``VRAD``, ``VOPT``, ``ZOPT``, ``VELO``, ``BETA``)
+    with ``RESTFRQ`` or ``RESTWAV``; it is converted to frequency and the
+    conversion is written to provenance. Frequencies stay in the header's
+    ``SPECSYS``. Any other spectral type raises
+    :class:`FitsSpectralAxisError`, and an axis of several planes that is not
+    celestial, spectral or ``STOKES`` raises :class:`FitsAxisError`. Each plane
+    is the Stokes parameter its ``STOKES`` code names; a file of Q, U or V
+    alone loads with zero Stokes I, and one without any of the four raises
+    :class:`FitsStokesAxisError`.
+
+Coverage
+    The provenance carries the image's footprint: ``PARTIAL_SKY`` for a patch,
+    on both routes, ``FULL_SKY`` for an image of the whole sphere. Blank
+    (``NaN``) pixels are not covered, zeros are.
+
 Spatial ``region`` filtering follows the file-loader convention documented in
 :mod:`radiosim.core.sky.support.region_filter`: the image is loaded first,
 then HEALPix pixels or sources outside the region are dropped.
@@ -76,13 +95,15 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 import numpy.typing as npt
 
-from ..containers import SkyProvenance, TangentPolarizationFrame
+from ..containers import SkyFootprint, SkyProvenance, TangentPolarizationFrame
 from ..containers.constants import (
+    C_LIGHT,
     UNIT_SCALE,
     BrightnessConversion,
     brightness_temp_to_flux_density,
     flux_density_to_brightness_temp,
 )
+from ..containers.footprint import DEFAULT_COVERAGE_FOOTPRINT_NSIDE
 from ..operations.frequency_grid import place_on_observation_grid
 from ..registry import loader_registry
 from ..support.brightness import (
@@ -94,9 +115,10 @@ from ..support.brightness import (
 from ..support.frequencies import FREQUENCY_MATCH_TOLERANCE_HZ, match_channel_indices
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
-from ..support.provenance_coverage import coverage_provenance
+from ..support.provenance_coverage import footprint_coverage
 from ._fits_geometry import (
     flux_deposit_operator,
+    image_coverage_mask,
     image_vertical_position_angle,
     pixel_solid_angles,
     subpixels_per_axis,
@@ -150,21 +172,239 @@ _MAX_NSIDE = 1 << 29
 _POSITION_ANGLES = ("north_through_east", "north_through_west")
 
 
-def _find_axis(header: Any, prefix: str) -> int | None:
-    """Find FITS axis number (1-based) whose CTYPE starts with *prefix*."""
-    for i in range(1, header.get("NAXIS", 0) + 1):
-        ctype = header.get(f"CTYPE{i}", "").upper()
-        if ctype.startswith(prefix):
-            return i
-    return None
+class FitsAxisError(ValueError):
+    """An axis of a FITS image has no meaning the loader can use."""
 
 
-def _axis_values(header: Any, axis: int, n: int) -> np.ndarray:
-    """Compute world-coordinate values along a FITS axis."""
-    crval = header.get(f"CRVAL{axis}", 0.0)
-    cdelt = header.get(f"CDELT{axis}", 1.0)
-    crpix = header.get(f"CRPIX{axis}", 1.0)
-    return crval + (np.arange(n) + 1 - crpix) * cdelt
+class FitsSpectralAxisError(FitsAxisError):
+    """A spectral axis that cannot be turned into frequencies."""
+
+
+class FitsStokesAxisError(FitsAxisError):
+    """A STOKES axis that names no Stokes parameter the loader reads."""
+
+
+#: FITS STOKES codes (FITS standard 4.0, table 29).
+_STOKES_CODES = {1: "I", 2: "Q", 3: "U", 4: "V"}
+_CORRELATION_CODES = {
+    -1: "RR",
+    -2: "LL",
+    -3: "RL",
+    -4: "LR",
+    -5: "XX",
+    -6: "YY",
+    -7: "XY",
+    -8: "YX",
+}
+
+#: Velocity-like spectral types, which need the line's rest frequency.
+_VELOCITY_AXES = ("VRAD", "VOPT", "ZOPT", "VELO", "BETA")
+
+#: Largest relative disagreement of RESTFRQ and c / RESTWAV taken as rounding.
+_REST_AGREEMENT = 1e-6
+
+
+def _image_wcs(header: Any, *, filename: str) -> Any:
+    """astropy's WCS of the whole header, set up (units converted to SI)."""
+    wcs_module = _astropy("astropy.wcs")
+    try:
+        full_wcs: Any = wcs_module.WCS(header)
+        full_wcs.wcs.set()
+    except (ValueError, wcs_module.WcsError) as exc:
+        raise FitsAxisError(
+            f"FITS image {filename!r}: astropy cannot read its WCS: {exc}"
+        ) from exc
+    return full_wcs
+
+
+def _world_values(
+    full_wcs: Any, axis: int, n: int, *, what: str, filename: str
+) -> npt.NDArray[np.float64]:
+    """World coordinates of pixels ``1 .. n`` of one uncoupled WCS axis.
+
+    Computed by ``astropy.wcs`` from whatever the header uses (``CDELTi``,
+    ``PCi_j``, ``CDi_j``, a non-linear algorithm code) in SI units.
+    """
+    wcs_module = _astropy("astropy.wcs")
+    try:
+        one: Any = full_wcs.wcs.sub([axis])
+        pixels = np.arange(1, n + 1, dtype=np.float64)[:, None]
+        world = one.p2s(pixels, 1)["world"]
+    except wcs_module.WcsError as exc:
+        raise FitsAxisError(
+            f"FITS image {filename!r}: the {what} axis (axis {axis}) has no "
+            f"coordinate of its own, as when its PCi_j or CDi_j matrix mixes it "
+            f"with another axis: {exc}"
+        ) from exc
+    return np.asarray(world[:, 0], dtype=np.float64)
+
+
+def _rest_frequency_hz(wcsprm: Any, *, ctype: str, filename: str) -> float:
+    """The rest frequency (Hz) of a velocity axis, from RESTFRQ or RESTWAV."""
+    restfrq, restwav = float(wcsprm.restfrq), float(wcsprm.restwav)
+    if restfrq <= 0 and restwav <= 0:
+        raise FitsSpectralAxisError(
+            f"FITS image {filename!r}: its spectral axis is {ctype}, a velocity, "
+            "and the header has no RESTFRQ or RESTWAV, so its frequencies are "
+            "undefined."
+        )
+    if restfrq <= 0:
+        return float(C_LIGHT) / restwav
+    if restwav > 0:
+        implied = float(C_LIGHT) / restwav
+        if abs(implied - restfrq) > _REST_AGREEMENT * restfrq:
+            raise FitsSpectralAxisError(
+                f"FITS image {filename!r}: RESTFRQ={restfrq!r} Hz and "
+                f"RESTWAV={restwav!r} m ({implied!r} Hz) disagree; its "
+                f"{ctype} axis needs one rest frequency."
+            )
+    return restfrq
+
+
+def _spectral_axis_hz(
+    world: npt.NDArray[np.float64], full_wcs: Any, *, ctype: str, filename: str
+) -> tuple[npt.NDArray[np.float64], float | None]:
+    """Frequencies (Hz) of spectral world coordinates, and the rest frequency.
+
+    The relations of FITS WCS paper III (Greisen et al. 2006, table 3), with
+    ``nu0`` the rest frequency: ``FREQ``; ``WAVE`` ``c / lambda``; ``WAVN``
+    ``c * k``; ``AFRQ`` ``omega / 2 pi``; ``VRAD`` ``nu0 (1 - v/c)``; ``VOPT``
+    ``nu0 / (1 + v/c)``; ``ZOPT`` ``nu0 / (1 + z)``; ``VELO``
+    ``nu0 sqrt((1 - v/c) / (1 + v/c))``; ``BETA`` the same with ``v/c``.
+    """
+    kind = ctype[:4]
+    c = float(C_LIGHT)
+    rest: float | None = None
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if kind == "FREQ":
+            hz = world
+        elif kind == "WAVE":
+            hz = c / world
+        elif kind == "WAVN":
+            hz = c * world
+        elif kind == "AFRQ":
+            hz = world / (2.0 * math.pi)
+        elif kind in _VELOCITY_AXES:
+            rest = _rest_frequency_hz(full_wcs.wcs, ctype=ctype, filename=filename)
+            if kind == "VRAD":
+                hz = rest * (1.0 - world / c)
+            elif kind == "VOPT":
+                hz = rest / (1.0 + world / c)
+            elif kind == "ZOPT":
+                hz = rest / (1.0 + world)
+            else:
+                beta = world if kind == "BETA" else world / c
+                hz = rest * np.sqrt((1.0 - beta) / (1.0 + beta))
+        else:
+            raise FitsSpectralAxisError(
+                f"FITS image {filename!r}: its spectral axis is {ctype}, which the "
+                "loader does not convert. Write the axis as FREQ, or as WAVE, "
+                f"WAVN, AFRQ, {', '.join(_VELOCITY_AXES)}."
+            )
+    if not bool(np.all(np.isfinite(hz) & (hz > 0.0))):
+        raise FitsSpectralAxisError(
+            f"FITS image {filename!r}: its {ctype} axis gives frequencies that "
+            f"are not positive and finite ({hz.tolist()[:4]} Hz ...)."
+        )
+    return np.asarray(hz, dtype=np.float64), rest
+
+
+@dataclass(frozen=True)
+class _SpectralAxis:
+    """The header's spectral axis."""
+
+    #: 1-based FITS axis of the data array; ``None`` when the header describes
+    #: a spectral axis the data array does not have.
+    axis: int | None
+    frequencies_hz: npt.NDArray[np.float64]
+    #: Provenance statement of a conversion to frequency, if one was made.
+    statement: str | None
+
+
+def _read_spectral_axis(
+    header: Any, full_wcs: Any, *, filename: str
+) -> _SpectralAxis | None:
+    index = int(full_wcs.wcs.spec)
+    if index < 0:
+        return None
+    axis = index + 1
+    written = str(header.get(f"CTYPE{axis}", "")).upper()
+    if written.startswith("FREQ"):
+        _require_frequency_unit(
+            header.get(f"CUNIT{axis}"), axis=axis, filename=filename
+        )
+    if written.startswith("VELO-") and header.get("VELREF") is None:
+        raise FitsSpectralAxisError(
+            f"FITS image {filename!r}: CTYPE{axis}={written!r} is the AIPS "
+            "spelling of a velocity axis, whose VELREF card says whether the "
+            "velocity is optical or radio, and the header has no VELREF. Add it, "
+            "or write CTYPE as VRAD, VOPT or VELO."
+        )
+    # astropy has translated the AIPS spellings (FREQ-LSR, VELO-LSR, FELO-HEL).
+    ctype = str(full_wcs.wcs.ctype[index])
+    in_data = axis <= int(header.get("NAXIS", 0))
+    n = int(header[f"NAXIS{axis}"]) if in_data else 1
+    world = _world_values(full_wcs, axis, n, what=ctype, filename=filename)
+    hz, rest = _spectral_axis_hz(world, full_wcs, ctype=ctype, filename=filename)
+    statement = None
+    if not ctype.startswith("FREQ"):
+        statement = f"frequencies from the {ctype} axis"
+        if rest is not None:
+            statement += f" with rest frequency {rest!r} Hz"
+        specsys = str(full_wcs.wcs.specsys).strip()
+        if specsys:
+            statement += f", in SPECSYS={specsys} (not corrected)"
+    return _SpectralAxis(axis if in_data else None, hz, statement)
+
+
+def _read_stokes_codes(
+    header: Any, full_wcs: Any, *, filename: str
+) -> tuple[int | None, npt.NDArray[np.int64]]:
+    """The STOKES axis of the data (or ``None``) and its codes.
+
+    A STOKES axis the header describes beyond the data array's axes still
+    names the one plane. No STOKES axis at all is Stokes I.
+    """
+    stokes = [
+        i + 1
+        for i, ctype in enumerate(full_wcs.wcs.ctype)
+        if str(ctype).strip().upper() == "STOKES"
+    ]
+    if not stokes:
+        return None, np.array([1], dtype=np.int64)
+    if len(stokes) > 1:
+        raise FitsStokesAxisError(
+            f"FITS image {filename!r} has {len(stokes)} STOKES axes ({stokes})."
+        )
+    [axis] = stokes
+    in_data = axis <= int(header.get("NAXIS", 0))
+    n = int(header[f"NAXIS{axis}"]) if in_data else 1
+    world = _world_values(full_wcs, axis, n, what="STOKES", filename=filename)
+    codes = np.round(world)
+    if not bool(np.all(np.abs(world - codes) < 1e-3)):
+        raise FitsStokesAxisError(
+            f"FITS image {filename!r}: its STOKES axis has values "
+            f"{world.tolist()}, which are not integer Stokes codes."
+        )
+    return (axis if in_data else None), codes.astype(np.int64)
+
+
+def _refuse_unknown_axes(
+    header: Any, full_wcs: Any, known: set[int], *, filename: str
+) -> None:
+    """Refuse a data axis of more than one plane that is not understood."""
+    for axis in range(1, int(header.get("NAXIS", 0)) + 1):
+        n = int(header[f"NAXIS{axis}"])
+        if axis in known or n == 1:
+            continue
+        ctype = str(header.get(f"CTYPE{axis}", "")).strip()
+        raise FitsAxisError(
+            f"FITS image {filename!r}: axis {axis} has {n} planes and "
+            f"CTYPE{axis}={ctype!r}, which is neither a celestial, a spectral nor "
+            "a STOKES axis, so which plane is which is unknown. Name the axis "
+            "(FREQ, VRAD, VOPT, WAVE, ..., or STOKES, in capitals) or select one "
+            "plane."
+        )
 
 
 @dataclass(frozen=True)
@@ -173,8 +413,12 @@ class _FitsAxesAndUnits:
     freq_ax: int | None
     stokes_ax: int | None
     freq_vals: np.ndarray
+    #: FITS STOKES code of each plane of the STOKES axis (one code without it).
     stokes_vals: np.ndarray
-    n_stokes: int
+    #: How a spectral axis that is not FREQ became frequencies.
+    spectral_statement: str | None
+    #: 1-based FITS axes of the image plane, columns first.
+    celestial_axes: tuple[int, int]
     wcs_2d: Any
     brightness_unit: ParsedBrightnessUnit
     #: Restoring beam FWHM ``(BMAJ, BMIN)`` in radians, when recorded.
@@ -213,31 +457,29 @@ def _fits_to_python_axis(ndim: int, fits_ax: int) -> int:
     return ndim - fits_ax
 
 
-def _frequency_axis_scale_to_hz(cunit: Any, *, axis: int, filename: str) -> float:
-    """Return the factor that converts a FREQ axis in ``cunit`` onto Hz.
+def _require_frequency_unit(cunit: Any, *, axis: int, filename: str) -> None:
+    """Refuse a FREQ axis whose ``cunit`` is not a frequency unit.
 
     A missing or empty CUNITn is Hz (the FITS WCS default for FREQ). The
-    upper-case spellings HZ/KHZ/MHZ/GHZ are accepted by table; anything else
+    upper-case spellings HZ/KHZ/MHZ/GHZ are accepted by name; anything else
     is parsed with :mod:`astropy.units` and must be a frequency unit.
     """
     import astropy.units as u
 
     text = "" if cunit is None else str(cunit).strip()
     if not text:
-        return 1.0
-    table = {"HZ": 1.0, "KHZ": 1e3, "MHZ": 1e6, "GHZ": 1e9}
-    if text == text.upper() and text in table:
-        return table[text]
+        return
+    if text in ("HZ", "KHZ", "MHZ", "GHZ"):
+        return
     try:
         unit = u.Unit(text, format="fits", parse_strict="raise")
     except ValueError:
         unit = None
     if unit is None or not unit.is_equivalent(u.Hz):
-        raise ValueError(
+        raise FitsSpectralAxisError(
             f"FITS image {filename!r}: frequency axis CUNIT{axis}={cunit!r} "
             "is not a recognised frequency unit (e.g. Hz, kHz, MHz, GHz)."
         )
-    return float(unit.to(u.Hz))
 
 
 def _image_frame(wcs_2d: Any, *, filename: str) -> tuple[Any, str]:
@@ -281,19 +523,23 @@ def _parse_fits_axes_and_units(
     filename: str = "<FITS header>",
 ) -> _FitsAxesAndUnits:
     wcs_utils = _astropy("astropy.wcs.utils")
-    full_wcs: Any = _astropy("astropy.wcs").WCS(header)
+    for i in range(1, int(header.get("NAXIS", 0)) + 1):
+        if str(header.get(f"CTYPE{i}", "")).upper().startswith("FREQ"):
+            # Before astropy reads the header, which names no card it refuses.
+            _require_frequency_unit(header.get(f"CUNIT{i}"), axis=i, filename=filename)
+    full_wcs = _image_wcs(header, filename=filename)
     ndim = data.ndim
-    freq_ax = _find_axis(header, "FREQ")
-    stokes_ax = _find_axis(header, "STOKES")
+    spectral = _read_spectral_axis(header, full_wcs, filename=filename)
+    freq_ax = None if spectral is None else spectral.axis
+    stokes_ax, stokes_vals = _read_stokes_codes(header, full_wcs, filename=filename)
 
-    if freq_ax is not None:
-        n_freq = header[f"NAXIS{freq_ax}"]
-        freq_vals = _axis_values(header, freq_ax, n_freq)
-        freq_vals *= _frequency_axis_scale_to_hz(
-            header.get(f"CUNIT{freq_ax}"), axis=freq_ax, filename=filename
-        )
+    if spectral is not None and freq_ax is not None:
+        freq_vals = spectral.frequencies_hz
     elif frequencies is not None:
         freq_vals = np.asarray(frequencies, dtype=np.float64)
+    elif spectral is not None:
+        # The one plane's frequency, kept in the header of a 2-D image.
+        freq_vals = spectral.frequencies_hz
     else:
         restfrq = header.get("RESTFRQ") or header.get("RESTFREQ")
         if restfrq:
@@ -303,14 +549,6 @@ def _parse_fits_axes_and_units(
                 "Cannot determine frequency from FITS header. "
                 "Provide the 'frequencies' parameter."
             )
-
-    if stokes_ax is not None:
-        n_stokes = header[f"NAXIS{stokes_ax}"]
-        stokes_vals = _axis_values(header, stokes_ax, n_stokes)
-        stokes_vals = np.round(stokes_vals).astype(int)
-    else:
-        stokes_vals = np.array([1])
-        n_stokes = 1
 
     # BUNIT is parsed with astropy.units, so SI prefixes (mK, uJy/beam,
     # MJy/sr) carry their exact scale onto the canonical unit. A missing or
@@ -329,6 +567,9 @@ def _parse_fits_axes_and_units(
     # The celestial WCS keeps the file's axis order, so its first pixel axis
     # is the lower-numbered celestial FITS axis: the image plane's columns.
     low, high = sorted((int(full_wcs.wcs.lng), int(full_wcs.wcs.lat)))
+    known = {low + 1, high + 1}
+    known.update(axis for axis in (freq_ax, stokes_ax) if axis is not None)
+    _refuse_unknown_axes(header, full_wcs, known, filename=filename)
     celestial.array_shape = (
         int(header[f"NAXIS{high + 1}"]),
         int(header[f"NAXIS{low + 1}"]),
@@ -368,7 +609,10 @@ def _parse_fits_axes_and_units(
         stokes_ax=stokes_ax,
         freq_vals=np.asarray(freq_vals, dtype=np.float64),
         stokes_vals=stokes_vals,
-        n_stokes=n_stokes,
+        spectral_statement=(
+            spectral.statement if spectral is not None and freq_ax is not None else None
+        ),
+        celestial_axes=(low + 1, high + 1),
         wcs_2d=celestial,
         brightness_unit=brightness_unit,
         beam_fwhm_rad=beam_fwhm_rad,
@@ -388,32 +632,18 @@ def _extract_fits_spatial_slice(
     stokes_idx: int | None,
     freq_idx: int | None,
 ) -> np.ndarray:
-    """Extract a 2D spatial image from a FITS image or cube."""
-    if spec.ndim == 2:
-        return data
-    if spec.ndim == 3:
-        if spec.freq_ax is not None:
-            py_axis = _fits_to_python_axis(spec.ndim, spec.freq_ax)
-            return np.take(data, freq_idx or 0, axis=py_axis)
-        if spec.stokes_ax is not None:
-            py_axis = _fits_to_python_axis(spec.ndim, spec.stokes_ax)
-            return np.take(data, stokes_idx or 0, axis=py_axis)
-        return data[freq_idx or 0]
-    if spec.ndim == 4:
-        si = stokes_idx or 0
-        fi = freq_idx or 0
-        if spec.stokes_ax and spec.freq_ax:
-            stokes_py = _fits_to_python_axis(spec.ndim, spec.stokes_ax)
-            freq_py = _fits_to_python_axis(spec.ndim, spec.freq_ax)
-            stokes_slice = np.take(data, si, axis=stokes_py)
-            freq_py_adjusted = freq_py if freq_py < stokes_py else freq_py - 1
-            return np.take(stokes_slice, fi, axis=freq_py_adjusted)
-        return data[si, fi]
+    """Extract a 2D spatial image from a FITS image or cube.
 
-    spatial_slice = data
-    while spatial_slice.ndim > 2:
-        spatial_slice = spatial_slice[0]
-    return spatial_slice
+    Any axis that is not celestial, spectral or STOKES has one plane
+    (:func:`_refuse_unknown_axes`).
+    """
+    index: list[int | slice] = [0] * spec.ndim
+    for axis in spec.celestial_axes:
+        index[_fits_to_python_axis(spec.ndim, axis)] = slice(None)
+    for axis, plane in ((spec.freq_ax, freq_idx), (spec.stokes_ax, stokes_idx)):
+        if axis is not None:
+            index[_fits_to_python_axis(spec.ndim, axis)] = plane or 0
+    return data[tuple(index)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,7 +723,7 @@ def _resolve_fits_output_frequencies(
 ) -> _ChannelPlan:
     """The output channels of the image (owner decision D10).
 
-    A cube (FREQ axis) keeps its own planes, sorted by frequency, when no
+    A cube (spectral axis) keeps its own planes, sorted by frequency, when no
     ``frequencies`` are given or a resampling is declared (the loader resamples
     afterwards). Otherwise each requested frequency must be one of its planes
     within ``tolerance_hz``; only those planes are read, and extra planes are
@@ -507,7 +737,7 @@ def _resolve_fits_output_frequencies(
     if spec.freq_ax is not None:
         if image.kind is not None:
             raise ValueError(
-                f"{source} has a FREQ axis of {len(spec.freq_vals)} plane(s); "
+                f"{source} has a spectral axis of {len(spec.freq_vals)} plane(s); "
                 "image_spectrum and its fields apply only to a 2-D image."
             )
         raw = np.asarray(spec.freq_vals, dtype=np.float64)
@@ -519,12 +749,12 @@ def _resolve_fits_output_frequencies(
             grid,
             np.asarray(frequencies, dtype=np.float64),
             tolerance_hz=tolerance_hz,
-            label=f"{source} FREQ axis",
+            label=f"{source} spectral axis",
         )
         return _ChannelPlan(grid[index], order[index].tolist(), replicate=False)
     if resampling_declared:
         raise ValueError(
-            f"{source} is a 2-D image (no FREQ axis): it has one plane, so "
+            f"{source} is a 2-D image (no spectral axis): it has one plane, so "
             "frequency_resampling does not apply. State its spectrum with "
             "image_spectrum (flat, or power_law with image_frequency_hz and "
             "image_spectral_index) instead."
@@ -543,7 +773,7 @@ def _resolve_fits_output_frequencies(
     if image.kind is None:
         if n != 1:
             raise ValueError(
-                f"{source} is a 2-D image (no FREQ axis) and the observation has "
+                f"{source} is a 2-D image (no spectral axis) and the observation has "
                 f"{n} channels: state its spectrum with image_spectrum -- flat "
                 "(the same BUNIT value at every channel) or power_law with "
                 "image_frequency_hz and image_spectral_index (the spectral index "
@@ -557,21 +787,54 @@ def _resolve_fits_output_frequencies(
     return _ChannelPlan(requested, [0] * n, replicate=False, scales=scales)
 
 
-def _stokes_planes(spec: _FitsAxesAndUnits) -> list[tuple[int, str]]:
-    """``(stokes axis index, 'I'|'Q'|'U'|'V')`` for the planes the loader reads."""
-    planes: list[tuple[int, str]] = []
-    for si, stokes_code in enumerate(spec.stokes_vals):
-        if si >= spec.n_stokes:
-            break
-        if stokes_code == 1 or spec.n_stokes == 1:
-            planes.append((si, "I"))
-        elif stokes_code == 2:
-            planes.append((si, "Q"))
-        elif stokes_code == 3:
-            planes.append((si, "U"))
-        elif stokes_code == 4:
-            planes.append((si, "V"))
+def _stokes_planes(spec: _FitsAxesAndUnits, *, filename: str) -> list[tuple[int, str]]:
+    """``(stokes axis index, 'I'|'Q'|'U'|'V')`` for the planes the loader reads.
+
+    Each plane is what its code says, a single plane included. Planes of other
+    codes (correlation products, polarized intensity, ...) are not read;
+    :class:`FitsStokesAxisError` when that leaves none, or when one Stokes
+    parameter has two planes.
+    """
+    codes = [int(code) for code in spec.stokes_vals]
+    planes = [
+        (si, _STOKES_CODES[code])
+        for si, code in enumerate(codes)
+        if code in _STOKES_CODES
+    ]
+    if not planes:
+        named = ", ".join(
+            f"{code} ({_CORRELATION_CODES[code]})"
+            if code in _CORRELATION_CODES
+            else str(code)
+            for code in codes
+        )
+        raise FitsStokesAxisError(
+            f"FITS image {filename!r} holds no Stokes I, Q, U or V plane: its "
+            f"STOKES axis has code(s) {named}. A correlation product depends on "
+            "the feeds and is not a sky brightness; write the image in Stokes "
+            "parameters."
+        )
+    names = [name for _, name in planes]
+    if len(set(names)) != len(names):
+        raise FitsStokesAxisError(
+            f"FITS image {filename!r}: its STOKES axis names the same parameter "
+            f"twice (codes {codes})."
+        )
     return planes
+
+
+def _stokes_statements(
+    spec: _FitsAxesAndUnits, planes: list[tuple[int, str]]
+) -> list[str]:
+    """What provenance says about planes that are absent or were not read."""
+    statements: list[str] = []
+    names = "".join(name for _, name in planes)
+    if "I" not in names:
+        statements.append(f"file holds Stokes {names} only, Stokes I is zero")
+    skipped = [int(code) for code in spec.stokes_vals if int(code) not in _STOKES_CODES]
+    if skipped:
+        statements.append(f"planes of STOKES code(s) {skipped} not read")
+    return statements
 
 
 def _plane(
@@ -750,6 +1013,27 @@ def _to_target_lonlat(frame: Any, target: Literal["icrs", "galactic"]) -> Any:
         coord: Any = coordinates.SkyCoord(
             lon_deg, lat_deg, unit="deg", frame=frame
         ).transform_to(target)
+        spherical: Any = coord.spherical
+        return (
+            np.asarray(spherical.lon.deg, dtype=np.float64),
+            np.asarray(spherical.lat.deg, dtype=np.float64),
+        )
+
+    return convert
+
+
+def _from_icrs_lonlat(frame: Any) -> Any:
+    """``(ra_deg, dec_deg) -> (lon_deg, lat_deg) in frame``."""
+
+    def convert(
+        ra_deg: npt.NDArray[np.float64], dec_deg: npt.NDArray[np.float64]
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        if frame.name == "icrs":
+            return ra_deg, dec_deg
+        coordinates = _astropy("astropy.coordinates")
+        coord: Any = coordinates.SkyCoord(
+            ra_deg, dec_deg, unit="deg", frame="icrs"
+        ).transform_to(frame)
         spherical: Any = coord.spherical
         return (
             np.asarray(spherical.lon.deg, dtype=np.float64),
@@ -985,7 +1269,8 @@ def _healpix_stokes_rows(
                     scale=exact_scale,
                 )
             if "I" not in values:
-                raise ValueError(f"No Stokes I data found in {filename}")
+                # A file of Q, U or V alone says nothing about I.
+                values["I"] = np.zeros_like(next(iter(values.values())))
             q_row = values.get("Q")
             u_row = values.get("U")
             if reference is not None and (q_row is not None or u_row is not None):
@@ -1137,7 +1422,8 @@ def _load_point_sources(
             )
             tables[name][out_fi] = flux
     if "I" not in tables:
-        raise ValueError(f"No Stokes I data found in {filename}")
+        # A file of Q, U or V alone says nothing about I.
+        tables["I"] = np.zeros((n_freq, x.size), dtype=np.float64)
 
     keep = valid & np.any(
         np.stack([np.any(t != 0.0, axis=0) for t in tables.values()]), axis=0
@@ -1215,11 +1501,35 @@ def _load_point_sources(
     return sky, int(idx.size)
 
 
+def _image_footprint(
+    data: np.ndarray,
+    spec: _FitsAxesAndUnits,
+    planes: list[tuple[int, str]],
+    plan: _ChannelPlan,
+) -> SkyFootprint:
+    """The sky the image covers: its pixels that are not blank in every plane
+    read. A pixel that holds zero is covered: the image says it is empty."""
+    seen = np.zeros(spec.image_shape, dtype=bool)
+    for src_fi in sorted(set(plan.source_rows)):
+        for si, _ in planes:
+            seen |= np.isfinite(_plane(data, spec, si, src_fi))
+    return SkyFootprint.from_mask(
+        image_coverage_mask(
+            spec.wcs_2d,
+            seen,
+            to_icrs=_to_target_lonlat(spec.frame, "icrs"),
+            from_icrs=_from_icrs_lonlat(spec.frame),
+            nside=DEFAULT_COVERAGE_FOOTPRINT_NSIDE,
+        ),
+        nside=DEFAULT_COVERAGE_FOOTPRINT_NSIDE,
+    )
+
+
 def _infer_fits_provenance(
     *,
     spec: _FitsAxesAndUnits,
     filename: str,
-    full_sky: bool,
+    footprint: SkyFootprint,
     region: SkyRegion | None,
     statement: str,
 ) -> SkyProvenance:
@@ -1227,7 +1537,9 @@ def _infer_fits_provenance(
 
     The angular resolution is taken from the restoring beam (``BMAJ``/``BMIN``)
     when present, otherwise from the reference pixel; ``theta_max`` is ``pi``.
-    ``notes`` records the file, the image's WCS frame and the route's
+    The coverage is the image's own footprint (:func:`_image_footprint`), cut to
+    ``region``: ``PARTIAL_SKY`` for a patch, ``FULL_SKY`` only for an image that
+    covers the sphere. ``notes`` records the file, the image's WCS frame and the route's
     statements (representation, frame, resampling and resolution limit,
     polarization reference, beam statement).
     """
@@ -1239,9 +1551,15 @@ def _infer_fits_provenance(
     else:
         theta_min = float(np.sqrt(spec.reference_pixel_area_sr))
     if region is not None:
-        coverage = coverage_provenance(is_full_sky=False, region=region)
-    else:
-        coverage = coverage_provenance(is_full_sky=full_sky, region=None)
+        # Every footprint pixel that meets the region: a region smaller than
+        # one of them must not leave an empty footprint, which would claim that
+        # the image shares no sky with anything.
+        footprint = footprint.intersect_mask(
+            region.healpix_cover(
+                footprint.nside, coordinate_frame=footprint.coordinate_frame
+            )
+        )
+    coverage = footprint_coverage(footprint)
     return SkyProvenance(
         angular_resolution_rad=(theta_min, float(np.pi)),
         sky_coverage=coverage.sky_coverage,
@@ -1305,9 +1623,9 @@ def load_fits_image(
 ) -> SkyModel:
     """Load a FITS image as a HEALPix map or as one point source per pixel.
 
-    Supports 2D images (single frequency, Stokes I), 3D cubes
-    (frequency axis), and 4D cubes (Stokes + frequency). See the module
-    docstring for the two routes, the frame and polarization rules.
+    Supports 2D images (single frequency), 3D cubes (spectral or Stokes
+    axis), and 4D cubes (Stokes + spectral). See the module docstring for the
+    two routes, the axes, and the frame and polarization rules.
 
     The header ``BUNIT`` is required and is parsed with
     :mod:`astropy.units` (see
@@ -1348,14 +1666,14 @@ def load_fits_image(
         Must be ``True`` for a ``Jy/beam`` image (the statement that the
         pixels carry the restoring-beam blur); refused for any other unit.
     frequencies : np.ndarray, optional
-        Observation frequencies in Hz (owner decision D10). For a cube (FREQ
-        axis) each must be one of its planes within
+        Observation frequencies in Hz (owner decision D10). For a cube (a
+        spectral axis) each must be one of its planes within
         ``frequency_match_tolerance_hz`` (absolute, 1 Hz by default); only
         those planes are read, labelled with the requested frequencies, and
         extra planes are allowed. A frequency off the cube's grid raises
         :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
         unless ``frequency_resampling`` is given. Without ``frequencies`` a
-        cube keeps all its planes. A 2-D image with no FREQ axis serves one
+        cube keeps all its planes. A 2-D image with no spectral axis serves one
         requested frequency as it is; several need ``image_spectrum``.
     image_spectrum : {"flat", "power_law"}, optional
         The spectrum of a 2-D image across several requested frequencies:
@@ -1396,6 +1714,9 @@ def load_fits_image(
 
     Raises
     ------
+    FitsAxisError
+        On an axis the loader cannot use, as :class:`FitsSpectralAxisError` or
+        :class:`FitsStokesAxisError` for those axes (all are ``ValueError``).
     ValueError
         On a missing or refused statement (see above), a resolution finer
         than ``resolution_limit`` on the HEALPix route, a missing, empty,
@@ -1506,7 +1827,7 @@ def load_fits_image(
         filename=filename,
     )
     _require_beam_statement(beam_convolved, spec, filename=filename)
-    planes = _stokes_planes(spec)
+    planes = _stokes_planes(spec, filename=filename)
     linear = _has_linear_polarization(data, spec, planes)
     reference = _require_polarization_reference(
         polarization_reference, linear=linear, filename=filename
@@ -1515,6 +1836,12 @@ def load_fits_image(
     statements = [f"representation={representation}"]
     if image.statement() is not None:
         statements.append(str(image.statement()))
+    if spec.spectral_statement is not None:
+        statements.append(spec.spectral_statement)
+    stokes_statements = _stokes_statements(spec, planes)
+    statements += stokes_statements
+    if stokes_statements:
+        logger.warning(f"FITS image {filename}: {'; '.join(stokes_statements)}")
 
     if healpix_route:
         assert nside is not None and resampling is not None
@@ -1552,7 +1879,8 @@ def load_fits_image(
         obs_freqs, stokes_rows = _healpix_stokes_rows(
             data=data,
             spec=spec,
-            planes=[(si, n) for si, n in planes if linear or n not in ("Q", "U")],
+            planes=[(si, n) for si, n in planes if linear or n not in ("Q", "U")]
+            or planes[:1],
             nside=nside,
             target=target,
             resampling=resampling,
@@ -1628,7 +1956,7 @@ def load_fits_image(
         provenance = _infer_fits_provenance(
             spec=spec,
             filename=filename,
-            full_sky=healpix_route,
+            footprint=_image_footprint(data, spec, planes, plan),
             region=region,
             statement=", ".join(statements),
         )

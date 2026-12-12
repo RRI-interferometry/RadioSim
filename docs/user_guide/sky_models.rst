@@ -2855,6 +2855,51 @@ images with compact sources (CLEAN or model images). It has two routes, and
    image loaded this way carries no source sizes. Its cost grows with the
    number of nonzero pixels.
 
+Axes and coverage
+^^^^^^^^^^^^^^^^^
+
+Every axis is read through ``astropy.wcs``, so it does not matter whether the
+header writes increments as ``CDELTi``, ``PCi_j`` or ``CDi_j``.
+
+The spectral axis may be ``FREQ``, or one of these, which are converted to
+frequency (FITS WCS paper III; ``nu0`` is the rest frequency):
+
+============ ==================================== ================
+``CTYPE``    Frequency                            Needs
+============ ==================================== ================
+``WAVE``     ``c / lambda`` (vacuum)
+``WAVN``     ``c k``
+``AFRQ``     ``omega / 2 pi``
+``VRAD``     ``nu0 (1 - v/c)``                    rest frequency
+``VOPT``     ``nu0 / (1 + v/c)``                  rest frequency
+``ZOPT``     ``nu0 / (1 + z)``                    rest frequency
+``VELO``     ``nu0 sqrt((1 - v/c) / (1 + v/c))``  rest frequency
+``BETA``     the same, with ``v/c`` the value     rest frequency
+============ ==================================== ================
+
+The rest frequency comes from ``RESTFRQ`` or ``RESTWAV``. The provenance notes
+record the conversion. The frequencies are those of the header's own
+``SPECSYS``: no correction from, say, ``LSRK`` to the telescope's frame is made,
+for a ``FREQ`` axis neither. The AIPS spellings ``FREQ-LSR``, ``FELO-HEL`` and
+``VELO-LSR`` are understood; ``VELO-xxx`` needs the ``VELREF`` card that says
+whether the velocity is optical or radio. Anything else (``AWAV``, ``ENER``, a
+missing rest frequency) raises ``FitsSpectralAxisError``, and an axis of several
+planes with another name, ``CHANNEL`` or none for example, raises
+``FitsAxisError``.
+
+Each plane is the Stokes parameter its ``STOKES`` code names (1 to 4: I, Q, U,
+V), a single plane too; without a ``STOKES`` axis it is Stokes I. A file that
+holds only Q, U or V loads with zero Stokes I, with a warning and a provenance
+note, so separate files per Stokes parameter can be listed as separate sources
+and add up. An image of correlation products (``XX``, ``RR``, ...) raises
+``FitsStokesAxisError``.
+
+On both routes the provenance carries the image's own footprint, on an ICRS
+HEALPix grid at NSIDE 256. A patch is ``partial_sky``; only an image that covers
+the whole sphere is ``full_sky``. Blank (``NaN``) pixels are not covered, pixels
+that hold zero are. The footprint includes the HEALPix pixels the image's edge
+touches, and a ``region`` cuts it.
+
 Resolution limit
 ^^^^^^^^^^^^^^^^
 
@@ -3119,7 +3164,7 @@ RadioSim reads them only at their samples (owner decision D10):
 * **pyradiosky** ``subband`` **files** given observation frequencies are
   interpolated at load with pyradiosky's cubic rule, as pyuvsim does (point
   and HEALPix alike); ``full`` files are matched by the rule above.
-* **A 2-D FITS image** (no ``FREQ`` axis) is at no stated frequency. One
+* **A 2-D FITS image** (no spectral axis) is at no stated frequency. One
   observation channel takes it as it is; several need a stated spectrum,
   ``image_spectrum: flat`` (the same ``BUNIT`` value at every channel) or
   ``image_spectrum: power_law`` with ``image_frequency_hz`` and

@@ -3,6 +3,19 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## FITS image axes and coverage
+
+- A `fits_image` cube with a velocity or wavelength axis has real channel
+  frequencies now. Drop any `image_spectrum` that made it load before, and ask
+  for frequencies that are its planes, or set `frequency_resampling`.
+- Such a cube needs `RESTFRQ` or `RESTWAV` for a velocity axis, and `VELREF`
+  for the AIPS spelling `VELO-xxx`. A third axis named `CHANNEL`, or not named,
+  is refused when it has more than one plane.
+- A one-plane image whose `STOKES` code is 2, 3 or 4 loads as Q, U or V, not I.
+  Q and U need `polarization_reference`.
+- A patch image has `sky_coverage` `partial_sky` and a footprint. Code that
+  relied on `full_sky` can pass `provenance`.
+
 ## Network checks and offline data
 
 - `execution.offline: true` no longer refuses `diffuse_sky` and `pysm3`

@@ -288,3 +288,83 @@ def flux_deposit_operator(
     for block in blocks[1:]:
         total = total + block
     return total.tocsr()
+
+
+#: Image samples per footprint-pixel width in :func:`image_coverage_mask`.
+_COVERAGE_SAMPLES_PER_PIXEL = 4
+
+
+def image_coverage_mask(
+    wcs: Any,
+    seen: npt.NDArray[np.bool_],
+    *,
+    to_icrs: Any,
+    from_icrs: Any,
+    nside: int,
+) -> npt.NDArray[np.bool_]:
+    """RING mask of the ICRS HEALPix pixels an image covers.
+
+    ``seen`` marks the image pixels (shape ``(ny, nx)``) that hold a value. A
+    HEALPix pixel is covered when either
+
+    * its centre lies inside the image (up to the outer edges of the border
+      pixels) and one of the up to four image pixels around it is ``seen``; or
+    * a sample of a ``seen`` image pixel falls in it. The samples are at most a
+      quarter of a HEALPix pixel width apart at the reference pixel, which
+      covers an image smaller than one HEALPix pixel.
+
+    ``to_icrs`` and ``from_icrs`` map (longitude, latitude) in degrees between
+    the image frame and ICRS.
+    """
+    from ..support.healpy import lazy_healpy as hp
+
+    wcs_utils: Any = importlib.import_module("astropy.wcs.utils")
+    ny, nx = seen.shape
+    npix = int(hp.nside2npix(nside))
+    covered = np.zeros(npix, dtype=bool)
+
+    # HEALPix centres on the image.
+    ra, dec = hp.pix2ang(nside, np.arange(npix), lonlat=True)
+    lon, lat = from_icrs(
+        np.asarray(ra, dtype=np.float64), np.asarray(dec, dtype=np.float64)
+    )
+    x, y = (
+        np.asarray(value, dtype=np.float64) for value in wcs.wcs_world2pix(lon, lat, 0)
+    )
+    with np.errstate(invalid="ignore"):
+        inside = (x >= -0.5) & (x <= nx - 0.5) & (y >= -0.5) & (y <= ny - 0.5)
+    index = np.flatnonzero(inside)
+    # A direction the projection cannot show may still get a pixel position.
+    back = np.einsum(
+        "...i,...i->...",
+        _pixel_unit_vectors(wcs, x[index], y[index]),
+        unit_vectors(lon[index], lat[index]),
+    )
+    index = index[back > np.cos(hp.nside2resol(nside))]
+    for x_round in (np.floor, np.ceil):
+        for y_round in (np.floor, np.ceil):
+            column = np.clip(x_round(x[index]), 0, nx - 1).astype(np.int64)
+            row = np.clip(y_round(y[index]), 0, ny - 1).astype(np.int64)
+            covered[index[seen[row, column]]] = True
+
+    # Image samples on the HEALPix grid.
+    scales = np.abs(np.asarray(wcs_utils.proj_plane_pixel_scales(wcs), dtype=float))
+    spacing = np.degrees(hp.nside2resol(nside)) / _COVERAGE_SAMPLES_PER_PIXEL
+    stride = max(1, int(spacing // float(np.max(scales))))
+    rows = np.array(sorted({*range(0, ny, stride), ny - 1}), dtype=np.int64)
+    columns = np.array(sorted({*range(0, nx, stride), nx - 1}), dtype=np.int64)
+    picked = seen[np.ix_(rows, columns)]
+    at_row, at_column = np.nonzero(picked)
+    x0, y0 = columns[at_column].astype(np.float64), rows[at_row].astype(np.float64)
+    parts = max(1, int(np.ceil(float(np.max(scales)) / spacing))) if stride == 1 else 1
+    offsets = (np.arange(parts) + 0.5) / parts - 0.5
+    for dy in offsets:
+        for dx in offsets:
+            sample_lon, sample_lat = (
+                np.asarray(value, dtype=np.float64)
+                for value in wcs.wcs_pix2world(x0 + dx, y0 + dy, 0)
+            )
+            valid = np.isfinite(sample_lon) & np.isfinite(sample_lat)
+            sample_ra, sample_dec = to_icrs(sample_lon[valid], sample_lat[valid])
+            covered[hp.ang2pix(nside, sample_ra, sample_dec, lonlat=True)] = True
+    return covered

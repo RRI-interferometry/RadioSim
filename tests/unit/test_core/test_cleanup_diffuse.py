@@ -466,8 +466,10 @@ def test_fits_provenance_inferred(tmp_path):
         precision=PrecisionConfig.double(),
     )
     prov = sky.provenance
-    # Inferred from reprojection: a FITS image becomes a full-sky ICRS grid.
-    assert prov.sky_coverage == SkyCoverage.FULL_SKY
+    # The grid is full-sky, the image is a 1.6 deg patch of it: this pin used to
+    # say FULL_SKY, which claimed the zero-filled exterior as measured sky.
+    assert prov.sky_coverage == SkyCoverage.PARTIAL_SKY
+    assert prov.coverage_footprint is not None
     # Angular resolution inferred from the beam (BMAJ/BMIN present).
     assert prov.angular_resolution_rad is not None
     theta_min, theta_max = prov.angular_resolution_rad
