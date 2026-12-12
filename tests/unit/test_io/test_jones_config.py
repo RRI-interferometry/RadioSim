@@ -290,6 +290,7 @@ def test_the_known_field_table_covers_the_new_section(tmp_path) -> None:
     assert set(_KNOWN_FIELDS_BY_PARENT["jones.Q"]) == {
         "bandwidth_smearing",
         "time_smearing",
+        "bandwidth_delay_terms",
     }
     for letter, model in (
         ("G", GainTermConfig),
@@ -507,6 +508,8 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "per_baseline",
         "bandwidth_smearing",
         "time_smearing",
+        # A list of term letters.
+        "bandwidth_delay_terms",
         "M",
         "Q",
         # ``value_convention`` names a sign convention, not a quantity.
@@ -1194,6 +1197,36 @@ def test_the_smearing_block_takes_no_width_or_integration_time(tmp_path) -> None
                     f"    time_smearing: false\n    {field}: 1.0e+6\n",
                 )
             )
+
+
+def _smearing(**extra: object) -> SmearingTermConfig:
+    return SmearingTermConfig.model_validate(
+        {"bandwidth_smearing": True, "time_smearing": False, **extra}
+    )
+
+
+@pytest.mark.parametrize(
+    ("terms", "message"),
+    [
+        (["X"], "acts on one feed"),
+        (["Kd", "Rc"], "plus a delayed copy"),
+        (["Kd", "Kd"], "more than once"),
+        (["G"], "Input should be"),
+    ],
+)
+def test_the_bandwidth_delay_terms_refuse_what_q_cannot_carry(terms, message) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _smearing(bandwidth_delay_terms=terms)
+
+
+def test_the_bandwidth_delay_terms_dump_only_when_written() -> None:
+    """A document without the field keeps the dump its fingerprint hashes."""
+    assert _smearing().model_dump(mode="json") == {
+        "bandwidth_smearing": True,
+        "time_smearing": False,
+    }
+    ordered = _smearing(bandwidth_delay_terms=["Z", "Kd"]).model_dump(mode="json")
+    assert ordered["bandwidth_delay_terms"] == ["Kd", "Z"]
 
 
 @pytest.mark.parametrize(

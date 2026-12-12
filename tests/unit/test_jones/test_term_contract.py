@@ -386,6 +386,7 @@ def _baseline_terms() -> list[JonesBaselineTerm]:
             longitude_rad=0.374,
             latitude_rad=-0.5362,
             height_m=1073.0,
+            non_geometric_delays=None,
         ),
     ]
 

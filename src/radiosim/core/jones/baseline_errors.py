@@ -59,12 +59,15 @@ from radiosim.core.jones_errors import JonesEvaluationError
 
 if TYPE_CHECKING:
     from radiosim.core.jones.directions import DirectionBatch
+    from radiosim.core.jones.ionosphere import IonosphereJones
+    from radiosim.core.jones.troposphere import TroposphereJones
 
 __all__ = [
     "BASELINE_FACTOR_TARGETS",
     "BaselineFactors",
     "BaselineMultiplicativeJones",
     "JonesBaselineTerm",
+    "NonGeometricDelays",
     "SmearingFactorJones",
     "apparent_sky_motion_enu",
     "evaluate_baseline_factors",
@@ -603,6 +606,113 @@ class BaselineMultiplicativeJones(JonesBaselineTerm):
         }
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class NonGeometricDelays:
+    """The non-geometric delays a run's bandwidth envelope includes.
+
+    ``jones.Q.bandwidth_delay_terms`` resolved: each source is the delay of one
+    of the run's own chain terms, so the envelope and the fringe phase cannot
+    describe two different delays.  Every source gives one delay per antenna
+    (common to both feeds) and possibly per direction, positive for a late
+    signal, as in ``exp(-2 pi i nu tau)``.
+
+    Parameters
+    ----------
+    antenna_numbers : tuple of int
+        Antenna numbers in solver row order, to find a baseline's two rows.
+    instrumental_delay_s : ndarray or None
+        ``(n_antenna_rows,)`` delay of ``Kd``, one per antenna.
+    troposphere : TroposphereJones or None
+        The run's ``T``: its slant delay.
+    ionosphere : IonosphereJones or None
+        The run's ``Z``: its group delay ``+k_TEC sTEC / nu^2`` at the channel
+        centre.  The curvature of ``1/nu`` across the channel and the Faraday
+        rotation are not part of it.
+    """
+
+    antenna_numbers: tuple[int, ...]
+    instrumental_delay_s: npt.NDArray[np.float64] | None = None
+    troposphere: TroposphereJones | None = None
+    ionosphere: IonosphereJones | None = None
+
+    def __post_init__(self) -> None:
+        if not self.term_names:
+            raise ValueError("NonGeometricDelays needs at least one delay source")
+        if self.instrumental_delay_s is not None:
+            table = _read_only_array(
+                "instrumental_delay_s", self.instrumental_delay_s, np.float64
+            )
+            if table.shape != (len(self.antenna_numbers),):
+                raise ValueError("instrumental_delay_s must have one entry per antenna")
+            object.__setattr__(self, "instrumental_delay_s", table)
+
+    @property
+    def term_names(self) -> tuple[str, ...]:
+        """The chain terms whose delays are included, in chain order."""
+        sources = (
+            ("Kd", self.instrumental_delay_s),
+            ("T", self.troposphere),
+            ("Z", self.ionosphere),
+        )
+        return tuple(name for name, source in sources if source is not None)
+
+    def antenna_delay_s(
+        self,
+        row: int,
+        directions: DirectionBatch,
+        *,
+        frequency_hz: float,
+        time_mjd: float,
+    ) -> npt.NDArray[np.float64]:
+        """Return one antenna's summed delay per direction, ``(n_dir,)``."""
+        from radiosim.core.jones.ionosphere import TEC_PHASE_CONSTANT_HZ_PER_TECU
+
+        delay = np.zeros(directions.n_dir, dtype=np.float64)
+        if self.instrumental_delay_s is not None:
+            delay = delay + float(self.instrumental_delay_s[row])
+        if self.troposphere is not None:
+            delay = delay + self.troposphere.delay_s(row, directions, time_mjd)
+        if self.ionosphere is not None:
+            slant_tecu = self.ionosphere.slant_tec_tecu(
+                row, directions, time_mjd=time_mjd
+            )
+            delay = delay + (
+                TEC_PHASE_CONSTANT_HZ_PER_TECU * slant_tecu / float(frequency_hz) ** 2
+            )
+        return delay
+
+    def baseline_delay_s(
+        self,
+        baseline_pairs: Sequence[tuple[int, int]],
+        directions: DirectionBatch,
+        *,
+        frequency_hz: float,
+        time_mjd: float,
+    ) -> npt.NDArray[np.float64]:
+        """Return ``tau_p - tau_q`` per baseline and direction, ``(B, n_dir)``.
+
+        The difference has the sign of ``J_p ... J_q^H``: it adds to the
+        geometric residual delay.  It is exactly zero on an autocorrelation.
+        """
+        rows = {number: row for row, number in enumerate(self.antenna_numbers)}
+        delays: dict[int, npt.NDArray[np.float64]] = {}
+        for number in sorted({int(a) for pair in baseline_pairs for a in pair}):
+            if number not in rows:
+                raise JonesEvaluationError(
+                    "Jones term 'Q' was resolved against antennas "
+                    f"{self.antenna_numbers} but was evaluated for antenna {number}."
+                )
+            delays[number] = self.antenna_delay_s(
+                rows[number], directions, frequency_hz=frequency_hz, time_mjd=time_mjd
+            )
+        return np.stack(
+            [
+                delays[int(first)] - delays[int(second)]
+                for first, second in baseline_pairs
+            ]
+        )
+
+
 class SmearingFactorJones(JonesBaselineTerm):
     """Time and bandwidth smearing decorrelation ``Q_spq``.
 
@@ -613,6 +723,13 @@ class SmearingFactorJones(JonesBaselineTerm):
 
     with ``sinc(x) = sin(x)/x``, evaluated as ``numpy.sinc``, whose argument is
     already divided by ``pi`` and whose value at zero is exactly ``1``.
+
+    The bandwidth envelope is the top-hat channel average of a phase linear in
+    frequency, so it is exact for non-dispersive delays.  The time envelope is
+    first-order: it takes the fringe rate at the sample centre as constant over
+    the integration.  Only the fringe phase is averaged: the beam, the source
+    spectrum and every other term keep their value at the channel and sample
+    centre.
 
     The residual delay
     ------------------
@@ -626,6 +743,24 @@ class SmearingFactorJones(JonesBaselineTerm):
     the naive form -- it would not vanish at the phase centre, and
     the bandwidth envelope would decorrelate a source the correlator is perfectly
     phased to.
+
+    The non-geometric delays
+    ------------------------
+    ``Kd``, ``X``, ``Rc``, ``T`` and ``Z`` also put a frequency slope on the
+    visibility phase.  Whether that slope decorrelates the channel depends on
+    what the term stands for: a delay of the signal before it is channelized
+    does, a per-channel phase error applied after the correlator does not.
+    ``non_geometric_delays`` is that choice.  ``None`` leaves every one of them
+    out; otherwise the named terms' delays join the bandwidth envelope::
+
+        tau_res -> tau_res + tau_p(s) - tau_q(s)
+
+    Only a delay common to an antenna's two feeds can be included (``T``, the
+    dispersive half of ``Z``, and a ``Kd`` with equal feeds), because this
+    factor is one real number per baseline and direction, shared by the four
+    correlations.  A cross-hand delay, feeds with different ``Kd`` and the
+    reflection of ``Rc`` would need one factor per correlation.  None of these
+    delays enters the time envelope.
 
     The fringe rate
     ---------------
@@ -697,12 +832,16 @@ class SmearingFactorJones(JonesBaselineTerm):
         The array's geodetic (WGS84) site, for the fringe rate. The motion of
         the sky in its ENU frame is evaluated once per sample here, under the
         pinned IERS table.
+    non_geometric_delays : NonGeometricDelays or None
+        The chain terms whose delays the bandwidth envelope includes, or
+        ``None`` for the geometric delay alone.  Required, with no default.
 
     Raises
     ------
     ValueError
         Neither envelope enabled, a mismatched or empty grid, a non-positive
-        width or integration time, or a non-finite value.
+        width or integration time, a non-finite value, or non-geometric delays
+        without the bandwidth envelope that would read them.
 
     References
     ----------
@@ -722,6 +861,7 @@ class SmearingFactorJones(JonesBaselineTerm):
         longitude_rad: float,
         latitude_rad: float,
         height_m: float,
+        non_geometric_delays: NonGeometricDelays | None,
     ) -> None:
         if type(bandwidth_smearing) is not bool or type(time_smearing) is not bool:
             raise TypeError("bandwidth_smearing and time_smearing must be booleans")
@@ -729,6 +869,11 @@ class SmearingFactorJones(JonesBaselineTerm):
             raise ValueError(
                 "SmearingFactorJones requires at least one smearing kind; an "
                 "envelope of ones is indistinguishable from no term at all"
+            )
+        if non_geometric_delays is not None and not bandwidth_smearing:
+            raise ValueError(
+                "non_geometric_delays enter the bandwidth envelope only; "
+                "bandwidth_smearing is False"
             )
         frequencies = _read_only_array(
             "channel_frequencies_hz", channel_frequencies_hz, np.float64
@@ -777,6 +922,7 @@ class SmearingFactorJones(JonesBaselineTerm):
         self._latitude_rad = latitude
         self._longitude_rad = longitude
         self._height_m = height
+        self._non_geometric_delays = non_geometric_delays
         self._sky_angular_velocity_enu: npt.NDArray[np.float64] | None = None
         self._aberration_drift_enu: npt.NDArray[np.float64] | None = None
         if time_smearing:
@@ -814,6 +960,11 @@ class SmearingFactorJones(JonesBaselineTerm):
     @property
     def time_smearing(self) -> bool:
         return self._time_smearing
+
+    @property
+    def non_geometric_delays(self) -> NonGeometricDelays | None:
+        """The delay sources beyond the geometry, or ``None``."""
+        return self._non_geometric_delays
 
     @property
     def channel_frequencies_hz(self) -> npt.NDArray[np.float64]:
@@ -891,10 +1042,11 @@ class SmearingFactorJones(JonesBaselineTerm):
 
         Everything here runs through the backend over the same baseline
         coordinates the geometric phase uses, so the envelope never crosses the
-        host boundary and no array value is branched on.  The two
-        host-side quantities -- this channel's width and this sample's
-        integration time -- are Python floats read from the resolved grids
-        before any array work begins.
+        host boundary and no array value is branched on.  The host-side
+        quantities are this channel's width and this sample's integration time,
+        Python floats read from the resolved grids, and the non-geometric
+        delays, formed on the host in ``float64`` like the chain terms they
+        come from and handed across once.
         """
         xp = backend.xp
         uvw = baseline_uvw_wavelengths
@@ -916,6 +1068,16 @@ class SmearingFactorJones(JonesBaselineTerm):
                     bl_u * (dir_l - l0) + bl_v * (dir_m - m0) + bl_w * (dir_n - n0)
                 )
             residual_delay_s = residual / float(frequency_hz)
+            if self._non_geometric_delays is not None:
+                residual_delay_s = residual_delay_s + backend.asarray(
+                    self._non_geometric_delays.baseline_delay_s(
+                        baseline_pairs,
+                        directions,
+                        frequency_hz=float(frequency_hz),
+                        time_mjd=float(time_mjd),
+                    ),
+                    dtype=dtype,
+                )
             factor = xp.sinc(width_hz * residual_delay_s)
         if self._time_smearing:
             integration_s = self._integration(time_idx, time_mjd)
@@ -948,6 +1110,11 @@ class SmearingFactorJones(JonesBaselineTerm):
             "hadamard_target": self.hadamard_target,
             "bandwidth_smearing": self._bandwidth_smearing,
             "time_smearing": self._time_smearing,
+            "bandwidth_delay_terms": (
+                []
+                if self._non_geometric_delays is None
+                else list(self._non_geometric_delays.term_names)
+            ),
             "channel_widths_hz": [float(value) for value in self._channel_widths_hz],
             "integration_time_s": [float(value) for value in self._integration_time_s],
             "longitude_rad": self._longitude_rad,

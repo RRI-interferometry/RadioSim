@@ -29,7 +29,8 @@ each stage before moving to the next:
    not share one ``ixr`` specification, which could not realize the configured
    intrinsic cross-polarization ratio);
 5. cross-object consistency -- bandpass frequency coverage (R11) and mount types
-   (R12);
+   (R12), and which non-geometric delays ``Q``'s bandwidth envelope includes
+   (R19);
 6. the identity check (R7), **last**, because it needs fully resolved values.
 
 R13, the low-elevation guard on ``T`` and ``Z``, is deliberately *not* here.
@@ -79,6 +80,7 @@ from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones.baseline_errors import (
     BaselineMultiplicativeJones,
     JonesBaselineTerm,
+    NonGeometricDelays,
     SmearingFactorJones,
 )
 from radiosim.core.jones.crosshand import CrosshandJones
@@ -1951,9 +1953,117 @@ def _reject_inert_smearing(config: SmearingTermConfig) -> None:
     )
 
 
+def _delay_carrying_terms(built: Mapping[str, JonesTerm]) -> tuple[str, ...]:
+    """Return the resolved terms that delay the signal, in chain order."""
+    carrying: list[str] = [
+        letter
+        for letter in ("Rc", "Kd", "X")
+        if letter in built and built[letter].is_frequency_dependent
+    ]
+    troposphere = built.get("T")
+    if isinstance(troposphere, TroposphereJones) and (
+        bool(np.any(troposphere.zenith_hydrostatic_delay_m != 0.0))
+        or bool(np.any(troposphere.zenith_wet_delay_m != 0.0))
+    ):
+        carrying.append("T")
+    ionosphere = built.get("Z")
+    if isinstance(ionosphere, IonosphereJones) and not ionosphere.tec_model.is_zero:
+        carrying.append("Z")
+    return tuple(carrying)
+
+
+def _common_feed_delays(
+    term: DelayJones,
+    *,
+    antenna_numbers: Sequence[int],
+    receptor_slots: Mapping[int, tuple[bool, bool]] | None,
+) -> np.ndarray:
+    """Return ``Kd``'s one delay per antenna, refusing feeds that differ (R19)."""
+    common = np.empty(len(antenna_numbers), dtype=np.float64)
+    for row, number in enumerate(antenna_numbers):
+        slots = (True, True) if receptor_slots is None else receptor_slots[number]
+        delays = [float(term.delays_s[row, feed]) for feed in (0, 1) if slots[feed]]
+        if any(delay != delays[0] for delay in delays):
+            raise InvalidJonesConfigError(
+                "jones.Q.bandwidth_delay_terms lists 'Kd', but the two feeds of "
+                f"antenna {number} have different delays ({delays[0]!r} s and "
+                f"{delays[1]!r} s). Q is one factor shared by all four "
+                "correlations, so it cannot include a delay that differs between "
+                "feeds. Give both feeds the same delay, or leave 'Kd' out to "
+                "apply it at the channel centre only."
+            )
+        common[row] = delays[0]
+    return common
+
+
+def _resolve_non_geometric_delays(
+    config: SmearingTermConfig,
+    *,
+    built: Mapping[str, JonesTerm],
+    antenna_numbers: Sequence[int],
+    receptor_slots: Mapping[int, tuple[bool, bool]] | None,
+) -> NonGeometricDelays | None:
+    """Resolve ``jones.Q.bandwidth_delay_terms`` (R19).
+
+    Required exactly when it can change the run: the bandwidth envelope is on
+    and some other configured term delays the signal.
+    """
+    listed = config.bandwidth_delay_terms
+    if not config.bandwidth_smearing:
+        if listed is not None:
+            raise InvalidJonesConfigError(
+                "jones.Q.bandwidth_delay_terms is set but bandwidth_smearing is "
+                "false, so nothing reads it; remove it."
+            )
+        return None
+    carrying = _delay_carrying_terms(built)
+    if not carrying:
+        if listed is not None:
+            raise InvalidJonesConfigError(
+                "jones.Q.bandwidth_delay_terms is set but no configured Jones term "
+                "carries a delay, so nothing reads it; remove it."
+            )
+        return None
+    if listed is None:
+        raise InvalidJonesConfigError(
+            "jones.Q.bandwidth_delay_terms is required because bandwidth_smearing "
+            f"is on and these terms carry a delay: {', '.join(carrying)}. List the "
+            "ones (Kd, T, Z) whose delay acts on the signal before it is "
+            "channelized, so that it decorrelates the channel. A term left out is "
+            "applied as a phase at the channel centre only; write [] to leave out "
+            "all of them."
+        )
+    for letter in listed:
+        if letter not in carrying:
+            raise InvalidJonesConfigError(
+                f"jones.Q.bandwidth_delay_terms lists {letter!r}, but jones.{letter} "
+                "is not configured or carries no delay."
+            )
+    if not listed:
+        return None
+    instrumental: np.ndarray | None = None
+    if "Kd" in listed:
+        delay_term = built["Kd"]
+        assert isinstance(delay_term, DelayJones)
+        instrumental = _common_feed_delays(
+            delay_term, antenna_numbers=antenna_numbers, receptor_slots=receptor_slots
+        )
+    troposphere = built["T"] if "T" in listed else None
+    ionosphere = built["Z"] if "Z" in listed else None
+    assert troposphere is None or isinstance(troposphere, TroposphereJones)
+    assert ionosphere is None or isinstance(ionosphere, IonosphereJones)
+    return NonGeometricDelays(
+        antenna_numbers=tuple(antenna_numbers),
+        instrumental_delay_s=instrumental,
+        troposphere=troposphere,
+        ionosphere=ionosphere,
+    )
+
+
 def _resolve_smearing_term(
     config: SmearingTermConfig,
     *,
+    non_geometric_delays: NonGeometricDelays | None,
     instrument: ResolvedInstrument,
     frequencies_hz: np.ndarray,
     channel_widths_hz: np.ndarray,
@@ -1961,8 +2071,8 @@ def _resolve_smearing_term(
 ) -> SmearingFactorJones:
     """Resolve ``Q`` against the run's own frequency and time grids.
 
-    Neither grid comes from the ``jones.Q`` block, which carries two booleans and
-    nothing else: a smearing bandwidth or integration time that could disagree
+    Neither grid comes from the ``jones.Q`` block: a smearing bandwidth or
+    integration time that could disagree
     with the ones the run publishes in its own result would be a fabrication.
     """
     return SmearingFactorJones(
@@ -1977,6 +2087,7 @@ def _resolve_smearing_term(
         longitude_rad=math.radians(instrument.location.longitude_deg),
         latitude_rad=math.radians(instrument.location.latitude_deg),
         height_m=float(instrument.location.height_m),
+        non_geometric_delays=non_geometric_delays,
     )
 
 
@@ -2108,8 +2219,8 @@ def resolve_jones_terms(
     Raises
     ------
     InvalidJonesConfigError
-        R2, R5, R6, R8, R9, R10, R11, R16, R17, R18, or a derived default that cannot
-        be computed.  **Not** R13: its condition is about directions, so ``T`` and
+        R2, R5, R6, R8, R9, R10, R11, R16, R17, R18, R19, or a derived default that
+        cannot be computed.  **Not** R13: its condition is about directions, so ``T`` and
         ``Z`` raise it themselves at evaluation.
     JonesAssignmentError
         R4: a ``per_antenna`` entry names an antenna the instrument does not
@@ -2371,6 +2482,12 @@ def resolve_jones_terms(
         assert smearing_config is not None
         built_baseline["Q"] = _resolve_smearing_term(
             smearing_config,
+            non_geometric_delays=_resolve_non_geometric_delays(
+                smearing_config,
+                built=built,
+                antenna_numbers=antenna_numbers,
+                receptor_slots=receptor_slots,
+            ),
             instrument=instrument,
             frequencies_hz=frequencies,
             channel_widths_hz=widths,

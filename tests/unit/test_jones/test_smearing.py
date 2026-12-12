@@ -63,6 +63,7 @@ def _term(
         longitude_rad=_LONGITUDE_RAD,
         latitude_rad=_LATITUDE_RAD,
         height_m=_HEIGHT_M,
+        non_geometric_delays=None,
     )
 
 
@@ -502,6 +503,7 @@ def test_the_envelope_approaches_one_as_the_width_and_the_integration_shrink() -
             longitude_rad=_LONGITUDE_RAD,
             latitude_rad=_LATITUDE_RAD,
             height_m=_HEIGHT_M,
+            non_geometric_delays=None,
         )
         losses.append(
             1.0 - float(_factor(term, uvw_wavelengths=uvw, directions=directions)[0, 0])
@@ -683,6 +685,7 @@ def test_a_term_with_both_kinds_disabled_cannot_be_constructed() -> None:
             longitude_rad=_LONGITUDE_RAD,
             latitude_rad=_LATITUDE_RAD,
             height_m=_HEIGHT_M,
+            non_geometric_delays=None,
         )
 
 
@@ -703,6 +706,7 @@ def test_the_constructor_refuses_grids_it_cannot_index() -> None:
                 longitude_rad=_LONGITUDE_RAD,
                 latitude_rad=_LATITUDE_RAD,
                 height_m=_HEIGHT_M,
+                non_geometric_delays=None,
             )
 
 
@@ -900,3 +904,284 @@ def test_the_autocorrelation_baseline_is_left_bit_identical(tmp_path) -> None:
     assert any(
         not np.array_equal(smeared[:, index], clean[:, index]) for index in cross
     )
+
+
+# ---------------------------------------------------------------------------
+# The non-geometric delays of the bandwidth envelope
+# ---------------------------------------------------------------------------
+
+_CHANNEL_HZ = 150.0e6
+_CHANNEL_WIDTH_HZ = 1.0e6
+
+
+def _both_feeds(antenna: int, delay_s: float) -> list[dict[str, Any]]:
+    return [{"antenna": antenna, "feed": feed, "delay_s": delay_s} for feed in (0, 1)]
+
+
+_DELAY = {
+    "Kd": {
+        "reference_frequency_hz": 1.4e8,
+        "per_antenna": [*_both_feeds(1, 3.0e-7), *_both_feeds(2, -2.0e-7)],
+    }
+}
+#: One antenna for the shared two-antenna fixture.
+_PAIR_DELAY = {
+    "Kd": {"reference_frequency_hz": 1.4e8, "per_antenna": _both_feeds(1, 3.0e-7)}
+}
+#: The layout rises by 300 m, so the surface weather carried to each antenna's
+#: height gives the antennas different zenith delays.
+_TROPOSPHERE = {
+    "T": {
+        "mapping_function": "niell",
+        "geoid_undulation_m": 0.0,
+        "minimum_elevation_deg": 1.0,
+        "zenith_delay": {"kind": "saastamoinen", "wet_model": "saastamoinen"},
+        "surface_meteorology": {
+            "pressure_hpa": 1013.25,
+            "temperature_k": 288.15,
+            "relative_humidity_percent": 60.0,
+            "saturation_vapour_pressure": "itu_r_p453_water",
+            "temperature_lapse_rate_k_per_km": 6.5,
+        },
+    }
+}
+_IONOSPHERE = {
+    "Z": {
+        "minimum_elevation_deg": 1.0,
+        "tec": {
+            "kind": "gradient",
+            "vertical_tec_tecu": 20.0,
+            "gradient_east_tecu_per_km": 1.0,
+            "evaluated_at": "antenna",
+        },
+    }
+}
+
+
+def _smear(*terms: str) -> dict[str, Any]:
+    return {
+        "Q": {
+            "bandwidth_smearing": True,
+            "time_smearing": False,
+            "bandwidth_delay_terms": list(terms),
+        }
+    }
+
+
+def _channel_cube(tmp_path, jones, frequencies, widths):
+    """One flat-spectrum source through a frequency-independent beam.
+
+    Returns the first time sample, ``(B, F, 4)``, and the baseline pairs, so
+    only the delays vary across a channel.
+    """
+    from radiosim.core.visibility import calculate_visibility
+    from tests.characterization.test_tier6_current_behavior import (
+        WORKLOAD_LOCATION,
+        WORKLOAD_TIME_GRID,
+    )
+    from tests.unit.test_core.test_jones_resolution import (
+        solver_components_with_jones,
+    )
+
+    layout = tmp_path / "long.txt"
+    layout.write_text(
+        "Name Number BeamID E N U Diameter\n"
+        "ANT0 0 0 0.0 0.0 0.0 14.0\n"
+        "ANT1 1 0 100.0 30.0 2.0 14.0\n"
+        "ANT2 2 0 -600.0 800.0 300.0 14.0\n"
+    )
+    instrument, beams, receptors, terms, resolved = solver_components_with_jones(
+        tmp_path,
+        jones,
+        instrument={"source": {"path": str(layout)}},
+        beams={"mode": "analytic", "model": {"kind": "short_dipole"}},
+        receptors={"frame": "celestial"},
+        frequency={
+            "mode": "explicit",
+            "channel_frequencies_hz": [float(value) for value in frequencies],
+            "channel_widths_hz": [float(value) for value in widths],
+        },
+    )
+    sources = _single_source()
+    sources["spectral_index"] = np.zeros_like(sources["spectral_index"])
+    cube = calculate_visibility(
+        instrument=instrument,
+        beam_system=beams,
+        source_arrays=sources,
+        location=WORKLOAD_LOCATION,
+        time_grid=WORKLOAD_TIME_GRID,
+        frequencies=resolved,
+        backend=_BACKEND,
+        receptors=receptors,
+        jones_terms=terms,
+    )
+    first = np.asarray(cube)[0]
+    return first.reshape(*first.shape[:2], -1), tuple(instrument.selected_pairs)
+
+
+def _channel_average(tmp_path, jones) -> np.ndarray:
+    """Average the run over the channel: 48 Gauss-Legendre monochromatic runs."""
+    nodes, weights = np.polynomial.legendre.leggauss(48)
+    frequencies = _CHANNEL_HZ + 0.5 * _CHANNEL_WIDTH_HZ * nodes
+    cube, _ = _channel_cube(
+        tmp_path, jones, frequencies, np.full(48, np.min(np.diff(frequencies)))
+    )
+    return np.einsum("bfc,f->bc", cube, 0.5 * weights)
+
+
+@pytest.mark.parametrize(
+    ("jones", "listed", "tolerance", "missed"),
+    [
+        (_DELAY, ("Kd",), 1.0e-12, 0.1),
+        (_TROPOSPHERE, ("T",), 1.0e-12, 1.0e-7),
+        # First order in the dispersion: the curvature of 1/nu over the channel
+        # is what remains.
+        (_IONOSPHERE, ("Z",), 2.0e-4, 1.0e-3),
+        ({**_DELAY, **_TROPOSPHERE, **_IONOSPHERE}, ("Kd", "T", "Z"), 2.0e-4, 0.1),
+    ],
+    ids=["Kd", "T", "Z", "Kd+T+Z"],
+)
+def test_the_included_delays_reproduce_the_channel_average(
+    tmp_path, jones, listed, tolerance, missed
+) -> None:
+    """The envelope equals the run averaged over the channel, delays included."""
+    truth = _channel_average(tmp_path, jones)
+    included, pairs = _channel_cube(
+        tmp_path, {**jones, **_smear(*listed)}, [_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ]
+    )
+    excluded, _ = _channel_cube(
+        tmp_path, {**jones, **_smear()}, [_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ]
+    )
+    plain, _ = _channel_cube(tmp_path, jones, [_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ])
+    scale = float(np.max(np.abs(truth)))
+
+    np.testing.assert_allclose(included[:, 0], truth, rtol=0.0, atol=tolerance * scale)
+    # The other reading keeps the geometric envelope and misses the average.
+    assert np.max(np.abs(excluded[:, 0] - truth)) > missed * scale
+    for index, (first, second) in enumerate(pairs):
+        if first == second:
+            np.testing.assert_array_equal(included[index], plain[index])
+
+
+def test_an_empty_list_leaves_the_geometric_envelope(tmp_path) -> None:
+    """``[]`` multiplies by the envelope of a run that has no delay term."""
+    channel = ([_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ])
+    geometric = {"Q": {"bandwidth_smearing": True, "time_smearing": False}}
+    clean, _ = _channel_cube(tmp_path, None, *channel)
+    smeared, _ = _channel_cube(tmp_path, geometric, *channel)
+    delayed, _ = _channel_cube(tmp_path, _DELAY, *channel)
+    excluded, _ = _channel_cube(tmp_path, {**_DELAY, **_smear()}, *channel)
+
+    np.testing.assert_allclose(
+        excluded[..., 0] / delayed[..., 0],
+        smeared[..., 0] / clean[..., 0],
+        rtol=1e-14,
+    )
+
+
+@pytest.mark.parametrize(
+    ("jones", "named"),
+    [
+        (_PAIR_DELAY, "Kd"),
+        ({"X": {"reference_frequency_hz": 0.0, "delay_s": 1.0e-9}}, "X"),
+        ({"Rc": {"amplitude": 0.1, "cable_delay_s": 1.0e-7}}, "Rc"),
+        (_TROPOSPHERE, "T"),
+        (_IONOSPHERE, "Z"),
+        ({**_IONOSPHERE, **_PAIR_DELAY}, "Kd, Z"),
+    ],
+)
+def test_the_choice_is_required_when_a_term_carries_a_delay(
+    tmp_path, jones, named
+) -> None:
+    block = {"Q": {"bandwidth_smearing": True, "time_smearing": True}}
+    with pytest.raises(
+        InvalidJonesConfigError,
+        match=rf"bandwidth_delay_terms is required .* carry a delay: {named}\.",
+    ):
+        resolve_for(tmp_path, {**jones, **block})
+    resolved = resolve_for(tmp_path, {**jones, **_smear()})
+    (term,) = resolved.baseline_terms
+    assert isinstance(term, SmearingFactorJones)
+    assert term.non_geometric_delays is None
+    assert resolved.provenance.term_snapshots["Q"]["bandwidth_delay_terms"] == []
+
+
+@pytest.mark.parametrize(
+    "jones",
+    [
+        {"G": {"amplitude_error": 0.05}},
+        {
+            "value_convention": "casa_disk",
+            "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.3},
+        },
+        {"Rc": {"amplitude": 0.1, "cable_delay_s": 0.0}},
+        {
+            "Z": {
+                "minimum_elevation_deg": 1.0,
+                "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
+                "faraday": {"rotation_measure_rad_m2": 0.5},
+            }
+        },
+    ],
+    ids=["G", "X-phase", "Rc-flat", "Z-faraday-only"],
+)
+def test_the_choice_is_refused_when_no_term_carries_a_delay(tmp_path, jones) -> None:
+    block = {"Q": {"bandwidth_smearing": True, "time_smearing": True}}
+    resolved = resolve_for(tmp_path, {**jones, **block})
+    assert resolved.provenance.term_snapshots["Q"] == block["Q"]
+    with pytest.raises(InvalidJonesConfigError, match="nothing reads it"):
+        resolve_for(tmp_path, {**jones, **_smear()})
+
+
+def test_the_choice_is_refused_without_the_bandwidth_envelope(tmp_path) -> None:
+    block = {
+        "bandwidth_smearing": False,
+        "time_smearing": True,
+        "bandwidth_delay_terms": ["Kd"],
+    }
+    with pytest.raises(InvalidJonesConfigError, match="bandwidth_smearing is false"):
+        resolve_for(tmp_path, {**_PAIR_DELAY, "Q": block})
+
+
+def test_a_listed_term_must_carry_a_delay(tmp_path) -> None:
+    with pytest.raises(InvalidJonesConfigError, match="'T', but jones.T is not"):
+        resolve_for(tmp_path, {**_PAIR_DELAY, **_smear("Kd", "T")})
+
+
+def test_feeds_with_different_delays_cannot_be_included(tmp_path) -> None:
+    """One factor per baseline cannot hold two feed delays; ``[]`` still runs."""
+    split = {
+        "Kd": {
+            "reference_frequency_hz": 0.0,
+            "per_antenna": [{"antenna": 1, "feed": 0, "delay_s": 3.0e-7}],
+        }
+    }
+    with pytest.raises(InvalidJonesConfigError, match="two feeds of antenna 1"):
+        resolve_for(tmp_path, {**split, **_smear("Kd")})
+    resolve_for(tmp_path, {**split, **_smear()})
+
+
+def test_an_absent_feed_does_not_count_as_a_different_delay(tmp_path) -> None:
+    """A single-feed antenna has one delay, whatever the absent feed's row says."""
+    from radiosim.core.jones.delay import DelayJones
+    from radiosim.core.jones_terms import _common_feed_delays
+
+    term = DelayJones(
+        delays_s=np.array([[1.0e-7, 1.0e-7], [3.0e-7, 0.0], [0.0, 4.0e-7]]),
+        reference_frequency_hz=0.0,
+    )
+    common = _common_feed_delays(
+        term,
+        antenna_numbers=(0, 5, 7),
+        receptor_slots={0: (True, True), 5: (True, False), 7: (False, True)},
+    )
+    np.testing.assert_array_equal(common, [1.0e-7, 3.0e-7, 4.0e-7])
+
+
+def test_the_listed_terms_enter_the_fingerprint_in_chain_order(tmp_path) -> None:
+    jones = {**_PAIR_DELAY, **_IONOSPHERE}
+    digests = {
+        resolve_for(tmp_path, {**jones, **_smear(*terms)}).provenance.jones_sha256
+        for terms in ((), ("Kd",), ("Z",), ("Kd", "Z"), ("Z", "Kd"))
+    }
+    assert len(digests) == 4

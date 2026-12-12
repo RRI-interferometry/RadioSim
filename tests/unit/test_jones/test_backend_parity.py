@@ -861,13 +861,28 @@ _PARITY_EVERY_TERM = {
     **_PARITY_TROPOSPHERE,
     **_PARITY_IONOSPHERE,
     **_PARITY_CLOSURE_ERROR,
-    **_PARITY_SMEARING,
+    # ``Kd`` is out: its feeds differ here, and Q is one factor for both.
+    "Q": {**_PARITY_SMEARING["Q"], "bandwidth_delay_terms": ["T", "Z"]},
 }
 
 _PARITY_7H_CASES = [
     ("M", _PARITY_CLOSURE_ERROR),
     ("Q", _PARITY_SMEARING),
     ("M+Q", {**_PARITY_CLOSURE_ERROR, **_PARITY_SMEARING}),
+    (
+        "Q-delays",
+        {
+            "Kd": {
+                "reference_frequency_hz": 0.0,
+                "per_antenna": [
+                    {"antenna": 1, "feed": 0, "delay_s": 3.0e-7},
+                    {"antenna": 1, "feed": 1, "delay_s": 3.0e-7},
+                ],
+            },
+            **_PARITY_IONOSPHERE_GRADIENT,
+            "Q": {**_PARITY_SMEARING["Q"], "bandwidth_delay_terms": ["Kd", "Z"]},
+        },
+    ),
 ]
 
 _PARITY_7G_CASES = [

@@ -127,6 +127,11 @@ class DelayJones(JonesTerm):
         )
 
     @property
+    def delays_s(self) -> npt.NDArray[np.float64]:
+        """The resolved ``(n_antenna_rows, 2)`` delays in seconds, read-only."""
+        return self._delays_s
+
+    @property
     def reference_frequency_hz(self) -> float:
         """``nu_ref``, the frequency at which every delay phase is zero."""
         return self._reference_frequency_hz
