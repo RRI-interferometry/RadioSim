@@ -27,11 +27,13 @@ from radiosim.core.gaussian_sphere import (
     axis_rule,
     gaussian_nodes,
 )
+from radiosim.core.hybrid import solve_sky
 from radiosim.core.iers import pinned_earth_orientation
 from radiosim.core.mmode.solver import gaussian_cloud
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import create_from_arrays
 from radiosim.core.sky.operations import parallel
+from radiosim.core.visibility import calculate_visibility
 from radiosim.io.config_resolution import ConfigSemanticError
 from tests.fixtures.configs import backend_execution, valid_config_mapping
 
@@ -482,6 +484,59 @@ def test_a_gaussian_sky_must_state_its_model(
         tmp_path / "b", monkeypatch, [centre], model=None, shapes=[(0.0, 0.0, 0.0)]
     )
     assert "gaussian_source_model" not in result.resolved_config["visibility"]
+
+
+@pytest.mark.parametrize("entry", ["calculate_visibility", "solve_sky"])
+def test_the_solver_refuses_a_gaussian_row_without_a_model(
+    tmp_path: Path, entry: str
+) -> None:
+    """A programmatic caller has no default either, whatever ``setup()`` checks."""
+    simulator = Simulator.from_mapping(
+        valid_config_mapping(tmp_path), base_dir=tmp_path
+    )
+    simulator.setup()
+    points = simulator._source_arrays
+    assert points is not None
+    rows = len(points["ra_rad"])
+    major = np.zeros(rows)
+    major[-1] = 60.0
+    gaussian = {
+        **points,
+        "major_arcsec": major,
+        "minor_arcsec": major.copy(),
+        "pa_deg": np.zeros(rows),
+    }
+
+    def solve(source_arrays: Any, **model: Any) -> np.ndarray:
+        shared: dict[str, Any] = {
+            "backend": simulator._backend,
+            "instrument": simulator._solver_instrument_view,
+            "beam_system": simulator.beam_system,
+            "location": simulator._location,
+            "time_grid": simulator._resolved.observation.time_grid,
+            "frequencies": simulator._frequencies_hz,
+            "receptors": simulator.receptors,
+            "solver_execution": simulator._resolved.execution.solver,
+            "source_arrays": source_arrays,
+            **model,
+        }
+        if entry == "calculate_visibility":
+            return np.asarray(calculate_visibility(**shared))
+        return np.asarray(
+            solve_sky(
+                sky_representation="point_sources",
+                sky_model=simulator._sky_model,
+                point_solver=simulator._simulator,
+                **shared,
+            ).receptor_visibilities
+        )
+
+    with pytest.raises(ValueError, match="gaussian_source_model is required"):
+        solve(gaussian)
+    # The refusal is about the Gaussian row: the same call runs on points, and
+    # on the Gaussian row once the model is stated.
+    assert np.all(np.isfinite(solve(points)))
+    assert np.all(np.isfinite(solve(gaussian, gaussian_source_model="flat_envelope")))
 
 
 @pytest.mark.parametrize(
