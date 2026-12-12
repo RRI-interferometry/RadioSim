@@ -2169,6 +2169,21 @@ Changed
 Fixed
 ^^^^^
 
+- **Azimuth at a polar site and small angular separations.**
+  ``utils.coordinates.radec_to_za_az`` divided by the cosine of the site
+  latitude, so at exactly +90 or -90 degrees it returned 90 or 270 degrees for
+  each of six test sources spread over right ascension; it returned azimuth 0
+  for every direction within 1e-6 rad of the zenith at any site. It now takes
+  the arctangent of the direction's east and north components: at a pole
+  azimuth is the limit along the site's own meridian, continuous with sites
+  next to it, and 300 random directions 1e-9 rad from the zenith have it right
+  to 8.2e-16 rad. ``angular_separation_deg`` took an arccosine, which cannot
+  resolve a few milliarcseconds near 0 and 180 degrees: over 200 random pairs
+  its largest error was 2.1 mas at a 1 mas separation and 3.4 mas at 1 mas
+  short of 180 degrees, and is now 8.9e-16 mas and 1.3e-7 mas (180 degrees
+  itself is stored to 5e-8 mas). The observability planner uses both, so at a
+  polar site it evaluated the reference beam at those azimuths.
+
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to
   the brightest pixel, and on a sky map a few bright pixels set the top of the
