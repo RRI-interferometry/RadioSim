@@ -1313,13 +1313,24 @@
       },
       "CircularApertureBeamModelConfig": {
         "additionalProperties": false,
-        "description": "Circular aperture using each resolved antenna diameter.",
+        "description": "Circular aperture using each resolved antenna diameter.\n\n``offset_reflector`` adds the cross-polarization of an offset paraboloid to\nthe authored scalar pattern; without it the beam is the scalar ``e I2``.",
         "properties": {
           "kind": {
             "const": "circular_aperture",
             "default": "circular_aperture",
             "title": "Kind",
             "type": "string"
+          },
+          "offset_reflector": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OffsetReflectorConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "taper": {
             "discriminator": {
@@ -1698,6 +1709,30 @@
         "title": "CrosshandTermConfig",
         "type": "object"
       },
+      "DaskExecutionConfig": {
+        "additionalProperties": false,
+        "description": "The strict ``execution.dask`` block, required with ``backend: dask``.\n\n``backend: dask`` always computes on Dask arrays; this block says how they\nare chunked, and has no default because the choice can change results:\n``\"whole_array\"`` makes each array one chunk, a positive integer is the\nlargest chunk in bytes, and a reduction spanning several chunks is summed\nin Dask's order, not NumPy's.  The block is echoed into the resolved\nconfiguration and the backend name (``dask-cpu[...]``) into the result's\nbackend provenance; it does not enter ``scientific_sha256``.",
+        "properties": {
+          "chunks": {
+            "anyOf": [
+              {
+                "const": "whole_array",
+                "type": "string"
+              },
+              {
+                "minimum": 1,
+                "type": "integer"
+              }
+            ],
+            "title": "Chunks"
+          }
+        },
+        "required": [
+          "chunks"
+        ],
+        "title": "DaskExecutionConfig",
+        "type": "object"
+      },
       "DelayOverrideConfig": {
         "additionalProperties": false,
         "description": "One per-``(antenna, feed)`` instrumental-delay override.\n\nParameters\n----------\nantenna, feed\n    The same antenna-number and feed-index keying as\n    :class:`GainOverrideConfig`, validated at resolution.\ndelay_s\n    The replacement delay for that feed, in seconds.  Required: a delay has\n    exactly one overridable quantity, so an override with no delay would be\n    an empty entry.",
@@ -1894,6 +1929,14 @@
             "title": "Focal Ratio",
             "type": "number"
           },
+          "form": {
+            "enum": [
+              "short_dipole_bor1_v1",
+              "e_plane_element_v1"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
           "height_wavelengths": {
             "default": 0.25,
             "exclusiveMaximum": 0.5,
@@ -1917,7 +1960,8 @@
           }
         },
         "required": [
-          "pattern"
+          "pattern",
+          "form"
         ],
         "title": "DipoleGroundPlaneIlluminationConfig",
         "type": "object"
@@ -1990,6 +2034,17 @@
             ],
             "title": "Backend",
             "type": "string"
+          },
+          "dask": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DaskExecutionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "mmode": {
             "anyOf": [
@@ -2183,7 +2238,7 @@
       },
       "ExplicitZenithDelay": {
         "additionalProperties": false,
-        "description": "Both zenith delays written out in metres.\n\nParameters\n----------\nzenith_hydrostatic_delay_m\n    ``ZHD``, the dry excess path at zenith.  About 2.31 m at sea level,\n    mid latitude.\nzenith_wet_delay_m\n    ``ZWD``, the wet excess path at zenith.  Typically 0.05-0.4 m.  There is\n    no wet *model* on either variant, because every credible one needs\n    humidity and temperature profiles RadioSim does not have, and\n    a model field with nothing behind it would be a surface that cannot be honoured.\n\nBoth default to zero so a block naming one is legal; a block that resolves to\nzero everywhere with no opacity is rejected as the identity.",
+        "description": "Both zenith delays written out in metres.\n\nParameters\n----------\nzenith_hydrostatic_delay_m\n    ``ZHD``, the dry excess path at zenith.  About 2.31 m at sea level,\n    mid latitude.\nzenith_wet_delay_m\n    ``ZWD``, the wet excess path at zenith.  Typically 0.05-0.4 m.\n\nThe values are applied unchanged at every antenna, whatever its height:\nthey are the user's numbers, not a model RadioSim reduces.  Both default to\nzero so a block naming one is legal; a block that resolves to zero\neverywhere with no opacity is rejected as the identity.",
         "properties": {
           "kind": {
             "const": "explicit",
@@ -2386,6 +2441,65 @@
           "field_height"
         ],
         "title": "FaradayFromTecConfig",
+        "type": "object"
+      },
+      "FeedEllipseConfig": {
+        "additionalProperties": false,
+        "description": "The polarization ellipse one feed is matched to.\n\nParameters\n----------\norientation_deg\n    Position angle of the ellipse's major axis, in degrees, North through\n    East, in the same topocentric frame and sense as ``feed_rotation_deg``\n    (so the frame rotation ``P`` acts on it exactly as on an ideal pair).\n    Normalized into ``(-180, 180]`` at resolution; a feed at ``theta`` and\n    one at ``theta + 180`` differ in the sign of their voltage.\nellipticity_deg\n    Ellipticity angle ``epsilon`` in ``[-45, 45]``: ``tan|epsilon|`` is the\n    minor-to-major axis ratio, ``0`` a linear feed, ``+-45`` a circular one.\n    The sign is the handedness, read under the pair's ``handedness``.",
+        "properties": {
+          "ellipticity_deg": {
+            "maximum": 45.0,
+            "minimum": -45.0,
+            "title": "Ellipticity Deg",
+            "type": "number"
+          },
+          "orientation_deg": {
+            "title": "Orientation Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "orientation_deg",
+          "ellipticity_deg"
+        ],
+        "title": "FeedEllipseConfig",
+        "type": "object"
+      },
+      "FeedPairConfig": {
+        "additionalProperties": false,
+        "description": "A general receptor pair: two feeds, each its own polarization ellipse.\n\nThe pair need be neither orthogonal nor ideal.  Feed ``k``'s response row\nin the canonical sky columns ``(North, East)`` is::\n\n    r_k = cos(eps_k) (cos t_k, sin t_k) + i s sin(eps_k) (-sin t_k, cos t_k)\n\nwith ``t_k`` the orientation, ``eps_k`` the ellipticity and ``s = +1``\nunder ``ieee``/``iau``, ``-1`` under ``optics``; the receptor matrix is\n``C = [r_first; r_second]``.  ``eps = 0`` reproduces a linear feed at\n``t`` and ``eps = +-45`` (IAU sense) the circular ``R``/``L`` feeds,\nincluding the phase ``exp(-+i t)`` an ideal circular pair rotated by\n``t`` carries.\n\nParameters\n----------\nlabels\n    The correlation labels the pair's native products are reported\n    under: ``linear`` (feeds ``x``, ``y``; products ``XX..YY``) or\n    ``circular`` (``r``, ``l``; ``RR..LL``).  A general pair is always\n    reported natively, so ``receptors.output_basis`` must resolve to this\n    basis; a conversion into the other basis is refused.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\nfirst, second\n    The ``x`` (or ``r``) feed and the ``y`` (or ``l``) feed.",
+        "properties": {
+          "first": {
+            "$ref": "#/$defs/FeedEllipseConfig"
+          },
+          "handedness": {
+            "enum": [
+              "ieee",
+              "iau",
+              "optics"
+            ],
+            "title": "Handedness",
+            "type": "string"
+          },
+          "labels": {
+            "enum": [
+              "linear",
+              "circular"
+            ],
+            "title": "Labels",
+            "type": "string"
+          },
+          "second": {
+            "$ref": "#/$defs/FeedEllipseConfig"
+          }
+        },
+        "required": [
+          "labels",
+          "handedness",
+          "first",
+          "second"
+        ],
+        "title": "FeedPairConfig",
         "type": "object"
       },
       "FixedFieldEpoch": {
@@ -3512,6 +3626,44 @@
         "title": "IonosphericFaradayOverrideConfig",
         "type": "object"
       },
+      "ItuRP676OpacityConfig": {
+        "additionalProperties": false,
+        "description": "Opacity from ITU-R P.676-12 Annex 2 and ``surface_meteorology``.\n\nEach antenna's zenith attenuation is ``gamma_o h_o + gamma_w h_w`` at its\nown pressure, temperature and humidity (Annex 1 line-by-line specific\nattenuation, Annex 2 equivalent heights).  Oxygen is carried to the slant\npath by the hydrostatic mapping function and water vapour by the wet one.\nRefused at every channel outside 1-350 GHz or within 0.5 GHz of a line\ncentre, at an antenna above 10 km, and with ``minimum_elevation_deg``\nbelow 5, which are the Recommendation's own limits.  Gaseous emission is\nnot modelled.\n\nParameters\n----------\nwater_vapour\n    ``surface_density``: the water-vapour equivalent height of eq. (35b)\n    from the surface humidity.  ``integrated_water_vapour``: the\n    section 2.3 method from a measured column.  Required: the\n    Recommendation offers both, and prefers the second when a column is\n    known.\nintegrated_water_vapour_kg_per_m2\n    The column ``V_t`` in kg/m^2 (mm); required with\n    ``integrated_water_vapour`` and refused otherwise.",
+        "properties": {
+          "integrated_water_vapour_kg_per_m2": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Integrated Water Vapour Kg Per M2"
+          },
+          "model": {
+            "const": "itu_r_p676_12_annex2",
+            "title": "Model",
+            "type": "string"
+          },
+          "water_vapour": {
+            "enum": [
+              "surface_density",
+              "integrated_water_vapour"
+            ],
+            "title": "Water Vapour",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "water_vapour"
+        ],
+        "title": "ItuRP676OpacityConfig",
+        "type": "object"
+      },
       "JonesConfig": {
         "additionalProperties": false,
         "description": "The ``jones:`` section: which Jones terms this run enables.\n\nEvery term field is optional and defaults to ``None``.  A ``None`` term is\nnot resolved, not constructed, and not in the optional chain, and adds no\nJones component to the scientific fingerprint.  Always-present beam,\nreceptor, reporting-basis, and geometric factors remain independent.\n\nA present-but-empty section (``jones: {}``) is rejected at resolution\nrather than treated as absent, because writing an empty section is a\nstatement of intent that the file does not carry out, and silently accepting\nit would hide a deleted term or a mis-indented key.\n\n``value_convention`` is not a term.  It is required when\n:attr:`complex_valued_terms` is not empty and rejected when it is; see the\nmodule docstring for the two values.",
@@ -4387,9 +4539,56 @@
         "title": "ObservationTimeFieldEpoch",
         "type": "object"
       },
+      "OffsetReflectorConfig": {
+        "additionalProperties": false,
+        "description": "The cross-polarization of an offset paraboloid (owner decision D18, L3).\n\nEvery field is required.  ``system`` states what ``focal_length_m`` and\n``feed_tilt_deg`` describe: the parent paraboloid of a single offset\nreflector, or the equivalent paraboloid of an offset dual-reflector system\n(Rusch et al. 1990).  The two readings use the same closed form.\n``feed_tilt_deg`` is the angle between the feed axis and the parent axis,\npositive toward the aperture centre; zero is the identity and is rejected.\n``aperture_centre_offset_m`` is the distance of the projected aperture\ncentre from the parent axis.  ``offset_direction_position_angle_deg`` is the\ndirection from the parent axis toward the aperture centre in the aperture\nplane, North through East in the dish body frame, seen looking out along the\nboresight.",
+        "properties": {
+          "aperture_centre_offset_m": {
+            "minimum": 0.0,
+            "title": "Aperture Centre Offset M",
+            "type": "number"
+          },
+          "convention": {
+            "const": "adatia_rudge_squint_equivalent_v1",
+            "title": "Convention",
+            "type": "string"
+          },
+          "feed_tilt_deg": {
+            "title": "Feed Tilt Deg",
+            "type": "number"
+          },
+          "focal_length_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Focal Length M",
+            "type": "number"
+          },
+          "offset_direction_position_angle_deg": {
+            "title": "Offset Direction Position Angle Deg",
+            "type": "number"
+          },
+          "system": {
+            "enum": [
+              "single_offset",
+              "dual_offset_equivalent_paraboloid"
+            ],
+            "title": "System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "convention",
+          "system",
+          "focal_length_m",
+          "feed_tilt_deg",
+          "aperture_centre_offset_m",
+          "offset_direction_position_angle_deg"
+        ],
+        "title": "OffsetReflectorConfig",
+        "type": "object"
+      },
       "OpenWaveguideIlluminationConfig": {
         "additionalProperties": false,
-        "description": "Open-waveguide illumination parameters.",
+        "description": "Open-waveguide illumination parameters.\n\n``form`` is required, with no default (row 62): ``te10_ground_plane_bor1_v1``\nis the TE10 aperture on a ground plane (Balanis section 12.5.2) reduced to\nthe BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;\n``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an\nE-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.\n``b_over_lambda`` is the broad wall, the H-plane dimension.",
         "properties": {
           "b_over_lambda": {
             "default": 0.7,
@@ -4403,11 +4602,32 @@
             "title": "Focal Ratio",
             "type": "number"
           },
+          "form": {
+            "enum": [
+              "te10_ground_plane_bor1_v1",
+              "geometric_mean_te10_v1"
+            ],
+            "title": "Form",
+            "type": "string"
+          },
           "kind": {
             "const": "open_waveguide",
             "default": "open_waveguide",
             "title": "Kind",
             "type": "string"
+          },
+          "narrow_wall_over_lambda": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Narrow Wall Over Lambda"
           },
           "pattern": {
             "enum": [
@@ -4419,7 +4639,8 @@
           }
         },
         "required": [
-          "pattern"
+          "pattern",
+          "form"
         ],
         "title": "OpenWaveguideIlluminationConfig",
         "type": "object"
@@ -4531,6 +4752,40 @@
           "assignments"
         ],
         "title": "PerAntennaFITSBeamsConfig",
+        "type": "object"
+      },
+      "PerChannelOpacityConfig": {
+        "additionalProperties": false,
+        "description": "Zenith opacities written out, one per observation channel.\n\nParameters\n----------\nzenith_opacity\n    The dimensionless zenith opacity on **power**, one value per channel in\n    channel order; the count must equal the run's channel count.  The\n    voltage factor is ``exp(-tau m / 2)``, so a baseline of two identical\n    antennas at zenith is scaled by ``exp(-tau)``.  Applied at every\n    antenna.  A negative value is rejected (it would amplify).\nmapping_component\n    Which mapping function carries this opacity to the slant path:\n    ``hydrostatic`` or ``wet``.  Required: a measured total opacity mixes\n    both, and only the user knows which dominates.  Under\n    ``mapping_function: simple`` both are ``1 / sin(el)``.",
+        "properties": {
+          "mapping_component": {
+            "enum": [
+              "hydrostatic",
+              "wet"
+            ],
+            "title": "Mapping Component",
+            "type": "string"
+          },
+          "model": {
+            "const": "per_channel",
+            "title": "Model",
+            "type": "string"
+          },
+          "zenith_opacity": {
+            "items": {
+              "type": "number"
+            },
+            "minItems": 1,
+            "title": "Zenith Opacity",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "zenith_opacity",
+          "mapping_component"
+        ],
+        "title": "PerChannelOpacityConfig",
         "type": "object"
       },
       "PerReceptorValueConfig": {
@@ -4914,7 +5169,7 @@
       },
       "ReceptorDefinitionConfig": {
         "additionalProperties": false,
-        "description": "The receptor pair shared by every antenna without an override.\n\nParameters\n----------\nbasis\n    ``linear`` for an ``x``/``y`` pair or ``circular`` for an ``r``/``l``\n    pair.  Both feeds of an antenna are ideal, orthogonal, and share the\n    basis.\nfeed_rotation_deg\n    One rotation offset from the nominal orientation of the selected basis,\n    in degrees, in the topocentric horizontal frame.  It is normalized into\n    ``(-180, 180]`` at resolution.\nparked_feed_angle_deg\n    The rotation of a parked rotating dish's feed frame about the zenith,\n    in degrees, measured in the same sense as ``feed_rotation_deg`` (North\n    through East), and added to it.  It is required, with no default, for\n    every antenna on an ``alt-az`` or Nasmyth mount whose boresight is\n    exactly the zenith when ``receptors.frame`` is ``ludwig3``: such a dish\n    has no azimuth, so nothing else fixes which way its feeds point.  It is\n    rejected wherever it would not be read.",
+        "description": "The receptor pair shared by every antenna without an override.\n\nParameters\n----------\nbasis\n    ``linear`` for an ``x``/``y`` pair or ``circular`` for an ``r``/``l``\n    pair.  Both feeds of an antenna are ideal, orthogonal, and share the\n    basis.\nfeed_rotation_deg\n    One rotation offset from the nominal orientation of the selected basis,\n    in degrees, in the topocentric horizontal frame.  It is normalized into\n    ``(-180, 180]`` at resolution.\nparked_feed_angle_deg\n    The rotation of a parked rotating dish's feed frame about the zenith,\n    in degrees, measured in the same sense as ``feed_rotation_deg`` (North\n    through East), and added to it.  It is required, with no default, for\n    every antenna on an ``alt-az`` or Nasmyth mount whose boresight is\n    exactly the zenith when ``receptors.frame`` is ``ludwig3``: such a dish\n    has no azimuth, so nothing else fixes which way its feeds point.  It is\n    rejected wherever it would not be read.\nfeeds\n    A general feed pair (:class:`FeedPairConfig`), elliptical and/or\n    non-orthogonal, in place of ``basis`` and ``feed_rotation_deg``.\nsingle_feed\n    One receptor (:class:`SingleFeedConfig`) in place of a pair.",
         "properties": {
           "basis": {
             "default": "linear",
@@ -4930,6 +5185,17 @@
             "title": "Feed Rotation Deg",
             "type": "number"
           },
+          "feeds": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeedPairConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "parked_feed_angle_deg": {
             "anyOf": [
               {
@@ -4941,6 +5207,17 @@
             ],
             "default": null,
             "title": "Parked Feed Angle Deg"
+          },
+          "single_feed": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SingleFeedConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "title": "ReceptorDefinitionConfig",
@@ -4948,7 +5225,7 @@
       },
       "ReceptorOverrideConfig": {
         "additionalProperties": false,
-        "description": "One partial per-antenna receptor override.\n\nParameters\n----------\nantenna\n    Exactly one tagged antenna reference.\nbasis\n    Optional replacement basis; ``None`` keeps the default.\nfeed_rotation_deg\n    Optional replacement rotation offset; ``None`` keeps the default.\nparked_feed_angle_deg\n    Optional replacement parked feed angle; ``None`` keeps the default.",
+        "description": "One partial per-antenna receptor override.\n\nParameters\n----------\nantenna\n    Exactly one tagged antenna reference.\nbasis\n    Optional replacement basis; ``None`` keeps the default.\nfeed_rotation_deg\n    Optional replacement rotation offset; ``None`` keeps the default.\nparked_feed_angle_deg\n    Optional replacement parked feed angle; ``None`` keeps the default.\nfeeds\n    Optional replacement general feed pair.  It replaces the antenna's\n    whole pair; it cannot be combined with ``basis`` or\n    ``feed_rotation_deg`` in the same override.\nsingle_feed\n    Optional replacement: the antenna has one receptor.  It replaces the\n    antenna's whole receptor definition, under the same exclusions as\n    ``feeds``.",
         "properties": {
           "antenna": {
             "discriminator": {
@@ -4996,6 +5273,17 @@
             "default": null,
             "title": "Feed Rotation Deg"
           },
+          "feeds": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeedPairConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "parked_feed_angle_deg": {
             "anyOf": [
               {
@@ -5007,6 +5295,17 @@
             ],
             "default": null,
             "title": "Parked Feed Angle Deg"
+          },
+          "single_feed": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SingleFeedConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -5123,27 +5422,37 @@
       },
       "SaastamoinenZenithDelay": {
         "additionalProperties": false,
-        "description": "``ZHD`` from the Saastamoinen (1972) formula, ``ZWD`` written out.\n\n``ZHD = 0.0022768 P_0 / (1 - 0.00266 cos(2 lat) - 0.00028 h_km)``: the\nsurface pressure is configured, while the latitude and each antenna's height\ncome from the resolved instrument, which is why they are not fields here.\n\nParameters\n----------\nsurface_pressure_hpa\n    ``P_0``, the surface pressure in hectopascals.  Positive.\nzenith_wet_delay_m\n    ``ZWD`` in metres, exactly as on the explicit variant.",
+        "description": "Zenith delays from the Saastamoinen (1972) formulae and ``surface_meteorology``.\n\n``ZHD = 0.0022768 P / (1 - 0.00266 cos(2 lat) - 0.00028 H_km)`` from each\nantenna's own total pressure ``P`` and height above mean sea level ``H``;\nthe pressure follows the barometric formula from the reference position to\nthe antenna, which is the lapse an array on a slope really has.\n\nParameters\n----------\nwet_model\n    ``saastamoinen``: ``ZWD = 0.002277 (1255 / T + 0.05) e`` from each\n    antenna's temperature and vapour pressure.  ``explicit``: the one\n    ``zenith_wet_delay_m`` below, at every antenna (for a wet delay\n    measured by a radiometer or GNSS).  Required.\nzenith_wet_delay_m\n    ``ZWD`` in metres; required with ``wet_model: explicit`` and refused\n    otherwise.",
         "properties": {
           "kind": {
             "const": "saastamoinen",
             "title": "Kind",
             "type": "string"
           },
-          "surface_pressure_hpa": {
-            "default": 1013.25,
-            "exclusiveMinimum": 0.0,
-            "title": "Surface Pressure Hpa",
-            "type": "number"
+          "wet_model": {
+            "enum": [
+              "saastamoinen",
+              "explicit"
+            ],
+            "title": "Wet Model",
+            "type": "string"
           },
           "zenith_wet_delay_m": {
-            "default": 0.0,
-            "title": "Zenith Wet Delay M",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Zenith Wet Delay M"
           }
         },
         "required": [
-          "kind"
+          "kind",
+          "wet_model"
         ],
         "title": "SaastamoinenZenithDelay",
         "type": "object"
@@ -5240,6 +5549,49 @@
           }
         },
         "title": "ShortDipoleBeamModelConfig",
+        "type": "object"
+      },
+      "SingleFeedConfig": {
+        "additionalProperties": false,
+        "description": "One receptor: an antenna with a single feed.\n\nThe feed's response row in the canonical sky columns ``(North, East)`` is\nthe one-feed form of :class:`FeedPairConfig`::\n\n    c = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)\n\nThe antenna has no second receptor, so every correlation product that would\nneed one is absent from its baselines: flagged, with zero weight and no\nvalue (NaN), never a zero.\n\nParameters\n----------\nlabel\n    The correlation slot the feed reports under: ``x`` or ``y`` (products\n    ``XX..YY``), ``r`` or ``l`` (``RR..LL``).  ``receptors.output_basis``\n    must resolve to the label's basis: a lone feed has no partner, so no\n    basis change exists for it.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\norientation_deg\n    Position angle of the ellipse's major axis, North through East, as for\n    :class:`FeedEllipseConfig`.  An ideal ``x`` feed of an unrotated\n    linear array is ``90`` (``X`` is East), an ideal ``y`` is ``0``.\nellipticity_deg\n    Ellipticity angle in ``[-45, 45]``: ``0`` linear, ``+-45`` circular.",
+        "properties": {
+          "ellipticity_deg": {
+            "maximum": 45.0,
+            "minimum": -45.0,
+            "title": "Ellipticity Deg",
+            "type": "number"
+          },
+          "handedness": {
+            "enum": [
+              "ieee",
+              "iau",
+              "optics"
+            ],
+            "title": "Handedness",
+            "type": "string"
+          },
+          "label": {
+            "enum": [
+              "x",
+              "y",
+              "r",
+              "l"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "orientation_deg": {
+            "title": "Orientation Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "handedness",
+          "orientation_deg",
+          "ellipticity_deg"
+        ],
+        "title": "SingleFeedConfig",
         "type": "object"
       },
       "SinusoidalTimeModel": {
@@ -5492,6 +5844,22 @@
             "minItems": 1,
             "title": "Sources",
             "type": "array"
+          },
+          "unseeded_random_sources": {
+            "anyOf": [
+              {
+                "enum": [
+                  "refuse",
+                  "draw_and_record"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unseeded Random Sources"
           }
         },
         "required": [
@@ -6093,6 +6461,50 @@
         "title": "SurfaceErrorConfig",
         "type": "object"
       },
+      "SurfaceMeteorologyConfig": {
+        "additionalProperties": false,
+        "description": "The surface weather at the array reference position, for ``jones.T``.\n\nEvery value is the one measured at the resolved instrument location (its\nlatitude, longitude and ellipsoidal height).  Each antenna's own values\nfollow from them at its own height, by the stated lapse rate and the\nbarometric formula; the relative humidity is held fixed and the vapour\npressure recomputed from each antenna's temperature.\n\nParameters\n----------\npressure_hpa\n    The total (barometric) pressure in hPa: dry air plus water vapour, what\n    a barometer reads.  Required: a sea-level default at a mountain site\n    was a 1.08 m zenith delay error at 5 km.\ntemperature_k\n    The air temperature in kelvin.\nrelative_humidity_percent\n    The relative humidity over the formula's surface, in percent,\n    ``0 <= RH <= 100``.\nsaturation_vapour_pressure\n    Which published saturation formula turns ``RH`` into a vapour\n    pressure: ``itu_r_p453_water`` or ``itu_r_p453_ice`` (ITU-R P.453-14\n    eq. 9, with its enhancement factor), or ``bolton_1980`` (Bolton 1980,\n    eq. 10).  No default: the formulae differ, and each is refused outside\n    its published temperature range.\ntemperature_lapse_rate_k_per_km\n    ``L`` in ``T(h) = T - L (h - h_ref)``, which also fixes the pressure at\n    another height through the barometric formula.  The US Standard\n    Atmosphere's tropospheric value is 6.5; ``0`` is an isothermal layer and\n    a negative value an inversion.",
+        "properties": {
+          "pressure_hpa": {
+            "exclusiveMinimum": 0.0,
+            "title": "Pressure Hpa",
+            "type": "number"
+          },
+          "relative_humidity_percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Relative Humidity Percent",
+            "type": "number"
+          },
+          "saturation_vapour_pressure": {
+            "enum": [
+              "itu_r_p453_water",
+              "itu_r_p453_ice",
+              "bolton_1980"
+            ],
+            "title": "Saturation Vapour Pressure",
+            "type": "string"
+          },
+          "temperature_k": {
+            "exclusiveMinimum": 0.0,
+            "title": "Temperature K",
+            "type": "number"
+          },
+          "temperature_lapse_rate_k_per_km": {
+            "title": "Temperature Lapse Rate K Per Km",
+            "type": "number"
+          }
+        },
+        "required": [
+          "pressure_hpa",
+          "temperature_k",
+          "relative_humidity_percent",
+          "saturation_vapour_pressure",
+          "temperature_lapse_rate_k_per_km"
+        ],
+        "title": "SurfaceMeteorologyConfig",
+        "type": "object"
+      },
       "TangentPolarizationFrameConfig": {
         "additionalProperties": false,
         "description": "The declared per-source tangent-polarization frame.\n\nExactly six fields are fixed, and every point or HEALPix payload with\nnon-zero ``Q`` or ``U`` must carry them.  A document declares the *source*\nconvention, which is why ``position_angle`` admits the HEALPix/CMB\n``north_through_west`` sense beside the canonical IAU one: a HEALPix/CMB\n``U`` convention is converted explicitly to RadioSim IAU North-through-East\nbefore canonical storage.  The stored frame is always canonical; only the\ndeclaration may differ.\n\nThe declaration describes the source's *loader output*.  ``Simulator``\nsetup applies it to that output, after the loader returns and before\ncombination or either solver: ``north_through_west`` negates ``U`` (point\npayloads, their per-channel spectrum, and HEALPix maps alike), and a\nlinearly polarized HEALPix payload then carries the canonical frame.\n``coordinate_frame`` must be the frame the payload's ``Q``/``U`` are written\nin -- ``icrs`` for every point payload, the map's own frame for HEALPix --\nand any other value is rejected rather than relabelled.  A loader whose\noutput already carries a canonical frame (``pysm3`` with polarization)\nadmits only that canonical declaration.",
@@ -6159,10 +6571,79 @@
         "title": "ThinShellSlantMapping",
         "type": "object"
       },
+      "TrackedPhaseCenterConfig": {
+        "additionalProperties": false,
+        "description": "``visibility.phase_center`` fixed in right ascension and declination.\n\nEvery field except ``equinox`` is required, and ``equinox`` is required\nexactly when ``frame`` is ``fk5``: which catalogue frame the coordinate is\nmeant in is a convention with two legitimate readings, so it is never\ndefaulted.  The phase is ``exp(-2 pi i b.(s - s0(t)) / lambda)`` with\n``s0(t)`` this coordinate carried through the same transform as every\nsource; the beam does not move (see\n:class:`radiosim.core.phase_center.TrackedPhaseCenter`).",
+        "properties": {
+          "dec_deg": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Dec Deg",
+            "type": "number"
+          },
+          "equinox": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Equinox"
+          },
+          "frame": {
+            "enum": [
+              "icrs",
+              "fk5"
+            ],
+            "title": "Frame",
+            "type": "string"
+          },
+          "kind": {
+            "const": "tracked",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "ra_deg": {
+            "exclusiveMaximum": 360.0,
+            "minimum": 0.0,
+            "title": "Ra Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "frame",
+          "ra_deg",
+          "dec_deg",
+          "name"
+        ],
+        "title": "TrackedPhaseCenterConfig",
+        "type": "object"
+      },
       "TroposphereTermConfig": {
         "additionalProperties": false,
-        "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-tau_0 / (2 sin el)) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  Required, with\n    no default: which atmosphere model a run uses is a scientific decision.\n    ``niell`` is what a block without the field used to get.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required, and not\n    defaulted: where a model stops being trusted is a scientific decision,\n    and a default would make it RadioSim's rather than the user's.  ``0``\n    accepts every direction the horizon mask passes and is the explicit way\n    to say \"I accept the divergence\".\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
+        "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  It carries both\n    the delay and the opacity.  Required, with no default.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required.  ``0`` accepts\n    every direction the horizon mask passes; ITU-R P.676 opacity needs\n    at least 5.\nsurface_meteorology\n    The surface weather at the array reference position.  Required by\n    ``zenith_delay.kind: saastamoinen`` and by ITU-R P.676 opacity, refused\n    when nothing reads it.\ngeoid_undulation_m\n    ``N``, the height of the geoid above the WGS84 ellipsoid at the site,\n    in metres (EGM2008 or another geoid model; RadioSim ships none).  Each\n    antenna's height above mean sea level is its own ellipsoidal height\n    minus ``N``.  Required when a height above sea level is read\n    (Saastamoinen, Niell, ITU-R P.676) and refused otherwise.  ``0`` states\n    that the ellipsoidal heights are used as heights above sea level.\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
         "properties": {
+          "geoid_undulation_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Geoid Undulation M"
+          },
           "mapping_function": {
             "enum": [
               "simple",
@@ -6180,7 +6661,33 @@
           "opacity": {
             "anyOf": [
               {
-                "$ref": "#/$defs/TroposphericOpacityConfig"
+                "discriminator": {
+                  "mapping": {
+                    "itu_r_p676_12_annex2": "#/$defs/ItuRP676OpacityConfig",
+                    "per_channel": "#/$defs/PerChannelOpacityConfig"
+                  },
+                  "propertyName": "model"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/ItuRP676OpacityConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/PerChannelOpacityConfig"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Opacity"
+          },
+          "surface_meteorology": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SurfaceMeteorologyConfig"
               },
               {
                 "type": "null"
@@ -6213,21 +6720,6 @@
           "minimum_elevation_deg"
         ],
         "title": "TroposphereTermConfig",
-        "type": "object"
-      },
-      "TroposphericOpacityConfig": {
-        "additionalProperties": false,
-        "description": "The optional opacity sub-block of ``jones.T``.\n\nParameters\n----------\nzenith_opacity\n    The dimensionless zenith opacity ``tau_0``, defined on **power**.  The\n    voltage attenuation is ``exp(-tau_0 / (2 sin el))``, so a baseline of two\n    identical antennas at zenith is scaled by ``exp(-tau_0)`` in visibility\n    amplitude (invariant I10).  A negative value is rejected at resolution\n    rather than here, so the message names the physics: a negative\n    opacity would amplify.\n\n    RadioSim applies one number at every channel.  A frequency-dependent\n    ``tau_0(nu)`` would need an atmospheric absorption model, which is the\n    data ingestion RadioSim does not do; the field says what it does.",
-        "properties": {
-          "zenith_opacity": {
-            "title": "Zenith Opacity",
-            "type": "number"
-          }
-        },
-        "required": [
-          "zenith_opacity"
-        ],
-        "title": "TroposphericOpacityConfig",
         "type": "object"
       },
       "TurbulentTecModel": {
@@ -6348,6 +6840,32 @@
             "title": "Allow Lossy Point Rasterization",
             "type": "boolean"
           },
+          "phase_center": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "tracked": "#/$defs/TrackedPhaseCenterConfig",
+                    "zenith_drift": "#/$defs/ZenithDriftPhaseCenterConfig"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/ZenithDriftPhaseCenterConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/TrackedPhaseCenterConfig"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Phase Center"
+          },
           "sky_representation": {
             "default": "point_sources",
             "enum": [
@@ -6382,6 +6900,22 @@
           "outer_scale_m"
         ],
         "title": "VonKarmanOuterScale",
+        "type": "object"
+      },
+      "ZenithDriftPhaseCenterConfig": {
+        "additionalProperties": false,
+        "description": "``visibility.phase_center`` stated explicitly as the fixed zenith drift.\n\nEquivalent to leaving the block out: the same phase and the same result\nidentity.  :class:`VisibilityConfig` drops it from every dump, as it drops\nan absent block, so the document dump, the resolved echo and therefore\nboth fingerprints match the run without it.  It exists so a document can\nsay so in words.",
+        "properties": {
+          "kind": {
+            "const": "zenith_drift",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ZenithDriftPhaseCenterConfig",
         "type": "object"
       },
       "ZernikeModeConfig": {
@@ -8330,6 +8864,14 @@
           "stage": "config validation"
         },
         {
+          "code": "mmode_phase_center",
+          "error": "ConfigSemanticError",
+          "field": "visibility.phase_center",
+          "message": "execution.simulator='mmode' requires the canonical fixed zenith-drift phase centre.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
           "code": "mmode_exposure_resolution",
           "error": "ConfigSemanticError",
           "field": "obs_time.integration_fraction",
@@ -8452,6 +8994,26 @@
           "field": "sky_model",
           "message": "execution.simulator='mmode' integrates a Gaussian source on its orthographic tangent plane, and this source is too extended for it: its quadrature reaches beyond the plane's hemisphere or needs more nodes than the solver allows; use rime or a smaller source.",
           "raised_in": "radiosim.simulator.mmode._request_gaussian_extent_issues",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_single_feed",
+          "error": "UnsupportedConfigError",
+          "field": "receptors",
+          "message": "execution.simulator 'mmode' cannot carry a single-feed antenna (receptors.*.single_feed): its receptor cells build a two-feed C and publish all four products. Use execution.simulator 'rime'.",
+          "raised_in": "radiosim.simulator.mmode._refuse_single_feeds",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_offset_reflector",
+          "error": "UnsupportedConfigError",
+          "field": "beams",
+          "message": "execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.",
+          "raised_in": "radiosim.simulator.mmode._offset_reflector_issues",
           "solver": "mmode",
           "stage": "run"
         }
