@@ -1038,6 +1038,22 @@ def _canonical_telescope_snapshot(result: SimulationResult) -> dict[str, object]
     }
 
 
+def _refuse_single_feed_export(receptors: ResolvedReceptorSet) -> None:
+    """Refuse a single-feed antenna before any other export check."""
+    for antenna_id, receptor in receptors.receptor_by_antenna.items():
+        if receptor.single_feed is not None:
+            from radiosim.core.receptor import UnsupportedFeedGeometryError
+
+            raise UnsupportedFeedGeometryError(
+                f"antenna {antenna_id.name!r} has a single feed "
+                "(receptors.*.single_feed). The UVData, UVFITS and Measurement "
+                "Set projections publish four correlations and two feeds per "
+                "antenna, so this export would give the antenna a feed it does "
+                "not have; write the result as HDF5, which keeps the absent "
+                "products flagged."
+            )
+
+
 def validate_projection_result(
     result: object,
     *,
@@ -1051,6 +1067,7 @@ def validate_projection_result(
     if typed.schema_version != "radiosim.result.v1":
         raise FormatRepresentationError("unsupported canonical result schema")
     _ = require_polarization_basis(typed.correlations)
+    _refuse_single_feed_export(typed.receptors)
     if typed.visibilities.dtype not in {
         np.dtype("complex64"),
         np.dtype("complex128"),
@@ -2040,6 +2057,27 @@ def _exported_feed_rows(
     for antenna in instrument.antennas:
         antenna_id = ReceptorAntennaId(antenna.id.number, antenna.id.name)
         receptor = receptors.receptor_by_antenna[antenna_id]
+        if receptor.single_feed is not None:
+            from radiosim.core.receptor import UnsupportedFeedGeometryError
+
+            raise UnsupportedFeedGeometryError(
+                f"antenna {antenna.id.name!r} has a single feed "
+                "(receptors.*.single_feed). The UVData, UVFITS and Measurement Set "
+                "projections publish four correlations and two feeds per antenna, "
+                "so this export would give the antenna a feed it does not have; "
+                "write the result as HDF5, which keeps the absent products "
+                "flagged."
+            )
+        if receptor.feed_pair is not None:
+            from radiosim.core.receptor import UnsupportedFeedGeometryError
+
+            raise UnsupportedFeedGeometryError(
+                f"antenna {antenna.id.name!r} has a general feed pair "
+                "(receptors.*.feeds). pyuvdata feed metadata records only an "
+                "ideal feed at an angle, so this export would label elliptical "
+                "or non-orthogonal feeds as ideal ones; write the result as "
+                "HDF5 instead."
+            )
         entry = plan[antenna_id]
         mount = receptor.mount_type
         offset = 0.0

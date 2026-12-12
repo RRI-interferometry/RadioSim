@@ -76,6 +76,34 @@ one typed source and does not preserve compatibility aliases.
 - `G` time-model documents and gain-process runs at 26 or more antennas get
   new `scientific_sha256` values (measured cube changes up to 1.2e-8 relative).
 
+## Single-feed antennas
+
+`receptors.default` and `receptors.overrides[]` accept a `single_feed` block
+(`label`, `handedness`, `orientation_deg`, `ellipticity_deg`, all required);
+see `docs/user_guide/configuration.rst`. Documents without it keep all
+fingerprints. Changes for code: `ResolvedReceptor` has a new `single_feed` field,
+and for such an antenna `feed_array` and `feed_angle_rad` have one entry;
+`ResolvedReceptorSet` has `has_single_feed` and `correlation_presence()`;
+`ReceptorOverrideApplication` has `single_feed_applied`. Results of runs with a
+single feed carry NaN, `flags=True` and `weights=0` at absent products, so code
+that assumed every flag `False` or every value finite must read `flags`. New
+error `SingleFeedTermError`; `mmode` refuses with code `mmode_single_feed`. An
+empty override's error message now also names `single_feed`. A general-pair
+result's `scientific_sha256` changed (its ellipses are now part of the receptor
+projection and of a new HDF5 dataset `receptors/feed_geometry_json`).
+
+## General receptor feed pairs
+
+`receptors.default` and `receptors.overrides[]` accept a `feeds` block (labels,
+a required `handedness`, two feed ellipses) as an alternative to `basis` and
+`feed_rotation_deg`; see `docs/user_guide/configuration.rst`. Documents without
+it keep all fingerprints. Changes for code: `ResolvedReceptor` has a new
+`feed_pair` field (`None` for an ideal pair) and `ReceptorOverrideApplication`
+a new `feeds_applied` field; `UnsupportedFeedGeometryError` is now raised (full-efield
+beams, `mmode`, pyuvdata exports with a general pair) and has a new sibling
+`DegenerateFeedPairError`; `ReceptorConfigJones.is_unitary()` can return
+`False`. An empty override's error message now also names `feeds`.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see

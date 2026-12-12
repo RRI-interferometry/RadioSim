@@ -57,6 +57,69 @@ _RECEPTOR_ROW_KEYS = (
     "feed_angle_rad",
 )
 _RECEPTOR_BASES = ("linear", "circular")
+#: Optional per-antenna receptor geometry: a general pair (row 26) or a single
+#: feed (row 27).  Each is a key of a projected row only when present.
+_RECEPTOR_GEOMETRY_KEYS = ("feed_pair", "single_feed")
+_FEED_ELLIPSE_KEYS = ("orientation_rad", "ellipticity_rad")
+_HANDEDNESS_VALUES = ("ieee", "iau", "optics")
+_SINGLE_FEED_LABELS = ("x", "y", "r", "l")
+
+
+def _ellipse_payload(value: object, *, where: str) -> dict[str, float]:
+    if not isinstance(value, Mapping):
+        raise InvalidResultError(f"{where} must be a mapping")
+    typed = cast(Mapping[str, object], value)
+    payload: dict[str, float] = {}
+    for key in _FEED_ELLIPSE_KEYS:
+        number = typed.get(key)
+        if type(number) is not float or not math.isfinite(number):
+            raise InvalidResultError(f"{where}.{key} must be a finite float")
+        payload[key] = number
+    return payload
+
+
+def _receptor_geometry_payload(value: object, *, key: str, index: int) -> object:
+    """Validate and copy one row's ``feed_pair`` or ``single_feed`` payload."""
+    where = f"receptor snapshot receptors[{index}].{key}"
+    if not isinstance(value, Mapping):
+        raise InvalidResultError(f"{where} must be a mapping")
+    typed = cast(Mapping[str, object], value)
+    handedness = typed.get("handedness")
+    if handedness not in _HANDEDNESS_VALUES:
+        raise InvalidResultError(f"{where}.handedness is invalid")
+    if key == "single_feed":
+        label = typed.get("label")
+        if label not in _SINGLE_FEED_LABELS:
+            raise InvalidResultError(f"{where}.label is invalid")
+        return {
+            "label": label,
+            "handedness": handedness,
+            **_ellipse_payload(typed, where=where),
+        }
+    labels = typed.get("labels")
+    if labels not in _RECEPTOR_BASES:
+        raise InvalidResultError(f"{where}.labels is invalid")
+    return {
+        "labels": labels,
+        "handedness": handedness,
+        "first": _ellipse_payload(typed.get("first"), where=f"{where}.first"),
+        "second": _ellipse_payload(typed.get("second"), where=f"{where}.second"),
+    }
+
+
+def _absent_product_mask(receptors: object, baselines: object, shape: Any) -> Any:
+    """Return the ``(T, B, F, 4)`` mask of products that do not exist, or ``None``.
+
+    ``None`` when every antenna has two receptors, so a pair-only result is
+    built by exactly the instructions it always was.
+    """
+    has_single = getattr(receptors, "has_single_feed", False)
+    if not has_single:
+        return None
+    presence = np.asarray(
+        cast(Any, receptors).correlation_presence(baselines), dtype=np.bool_
+    )
+    return np.broadcast_to(~presence[None, :, None, :], shape)
 
 
 def _accepted_correlations_text() -> str:
@@ -2174,19 +2237,36 @@ def _receptor_result_snapshot(snapshot: object) -> dict[str, object]:
             for value in cast(Sequence[object], angles)
             if type(value) is float and math.isfinite(value)
         ]
-        if len(angle_values) != 2 or len(cast(Sequence[object], angles)) != 2:
+        # A single feed has one angle; every pair has two.
+        angle_count = 1 if "single_feed" in typed_row else 2
+        if (
+            len(angle_values) != angle_count
+            or len(cast(Sequence[object], angles)) != angle_count
+        ):
             raise InvalidResultError(
                 f"receptor snapshot receptors[{index}] feed_angle_rad is invalid"
             )
-        rows.append(
-            {
-                "antenna_number": number,
-                "antenna_name": name,
-                "basis": basis,
-                "feed_rotation_rad": rotation,
-                "feed_angle_rad": angle_values,
-            }
-        )
+        projected: dict[str, object] = {
+            "antenna_number": number,
+            "antenna_name": name,
+            "basis": basis,
+            "feed_rotation_rad": rotation,
+            "feed_angle_rad": angle_values,
+        }
+        # The feed geometry beyond an ideal pair is part of what the receptor
+        # set is, so it is projected when present (and only then, so every
+        # ideal-pair result keeps its fingerprint input).
+        for key in _RECEPTOR_GEOMETRY_KEYS:
+            if key in typed_row:
+                projected[key] = _receptor_geometry_payload(
+                    typed_row[key], key=key, index=index
+                )
+        if "single_feed" in projected and "feed_pair" in projected:
+            raise InvalidResultError(
+                f"receptor snapshot receptors[{index}] has both a feed pair and "
+                "a single feed"
+            )
+        rows.append(projected)
     if not rows:
         raise InvalidResultError("receptor snapshot must contain at least one antenna")
     return {
@@ -2464,7 +2544,10 @@ def noise_summary_block(
     """
     if not snapshot or sigma is None:
         return {}
-    nonzero = sigma[sigma > 0.0]
+    # A product a single-feed antenna cannot form has a NaN sigma and is left
+    # out of both bounds.
+    present = sigma[~np.isnan(sigma)]
+    nonzero = present[present > 0.0]
     return {
         "noise": {
             "generator": snapshot["generator"],
@@ -2475,7 +2558,7 @@ def noise_summary_block(
             "bandwidth_factor": snapshot["bandwidth_factor"],
             "noiseless_scientific_sha256": snapshot["noiseless_scientific_sha256"],
             "sigma_minimum_jy": float(nonzero.min()) if nonzero.size else 0.0,
-            "sigma_maximum_jy": float(sigma.max()),
+            "sigma_maximum_jy": float(present.max()) if present.size else 0.0,
         }
     }
 
@@ -2699,12 +2782,14 @@ class _ResultMethods:
             return False
         if (self.noise_sigma is None) != (other.noise_sigma is None):
             return False
+        # NaN marks a product a single-feed antenna cannot form; the flags
+        # above are already equal, so NaN may only meet NaN there.
         if self.noise_sigma is not None and not np.allclose(
             self.noise_sigma,
             cast(np.ndarray, other.noise_sigma),
             rtol=rtol,
             atol=atol,
-            equal_nan=False,
+            equal_nan=True,
         ):
             return False
         return bool(
@@ -2713,7 +2798,7 @@ class _ResultMethods:
                 other.visibilities,
                 rtol=rtol,
                 atol=atol,
-                equal_nan=False,
+                equal_nan=True,
             )
             and np.allclose(
                 self.weights,
@@ -3167,7 +3252,11 @@ def _validate_common_shapes(
         raise ResultShapeError("visibility frequency axis does not match coordinates")
     if baseline_count is not None and visibilities.shape[1] != baseline_count:
         raise ResultShapeError("visibility baseline axis does not match selection")
-    if not np.all(np.isfinite(visibilities)) or not np.all(np.isfinite(weights)):
+    # A flagged product of a single-feed antenna has no value (NaN); every
+    # unflagged value must be finite, and every weight.
+    if not np.all(np.isfinite(visibilities[~flags])) or not np.all(
+        np.isfinite(weights)
+    ):
         raise InvalidResultError("result arrays must contain only finite values")
 
 
@@ -3285,13 +3374,26 @@ def build_simulation_result(
     if noise is not None:
         realisation = noise.realise(host)
     flattened = cast_host.reshape(expected_shape[:3] + (4,))
-    visibilities = _immutable_array(flattened, dtype=dtype)
-    flags = _immutable_array(np.zeros(visibilities.shape, dtype=np.bool_))
     weight_dtype = np.float32 if dtype.itemsize == 8 else np.float64
-    weights = _immutable_array(
-        np.ones(visibilities.shape, dtype=weight_dtype),
-        dtype=weight_dtype,
-    )
+    absent = _absent_product_mask(receptors, selection.baselines, flattened.shape)
+    if absent is None:
+        visibilities = _immutable_array(flattened, dtype=dtype)
+        flags = _immutable_array(np.zeros(visibilities.shape, dtype=np.bool_))
+        weights = _immutable_array(
+            np.ones(visibilities.shape, dtype=weight_dtype),
+            dtype=weight_dtype,
+        )
+    else:
+        # Products a single-feed antenna cannot form: no value, flagged, and
+        # zero samples.
+        masked = np.array(flattened, dtype=dtype, copy=True, order="C")
+        masked[absent] = complex(math.nan, math.nan)
+        visibilities = _immutable_array(masked, dtype=dtype)
+        flags = _immutable_array(np.array(absent, dtype=np.bool_, copy=True))
+        weights = _immutable_array(
+            np.where(absent, 0.0, 1.0).astype(weight_dtype),
+            dtype=weight_dtype,
+        )
     _validate_common_shapes(
         visibilities=visibilities,
         flags=flags,
@@ -3341,14 +3443,18 @@ def build_simulation_result(
             copy=True,
             subok=False,
         )
-        if not np.all(np.isfinite(noisy)):
+        sigma_values = np.asarray(realisation.sigma, dtype=weight_dtype)
+        if absent is not None:
+            # No receptor, no noise: the absent product keeps no value.
+            noisy[absent] = complex(math.nan, math.nan)
+            sigma_values = np.array(sigma_values, copy=True)
+            sigma_values[absent] = math.nan
+        if not np.all(np.isfinite(noisy[np.logical_not(flags)])):
             raise InvalidResultError("noisy visibilities must be finite")
         if realisation.store_noiseless:
             noiseless_visibilities = visibilities
         visibilities = _immutable_array(noisy, dtype=dtype)
-        noise_sigma = _immutable_array(
-            np.asarray(realisation.sigma, dtype=weight_dtype), dtype=weight_dtype
-        )
+        noise_sigma = _immutable_array(sigma_values, dtype=weight_dtype)
         noise_snapshot = _loaded_noise_snapshot(
             {
                 **dict(realisation.record),
@@ -3516,6 +3622,8 @@ def build_loaded_simulation_result(
     if flag_input.dtype != np.dtype("bool"):
         raise InvalidResultError("flags must use bool dtype")
     flag_array = _immutable_array(flag_input, dtype=np.bool_)
+    if flag_array.shape != visibility_array.shape:
+        raise ResultShapeError("flags and weights must match visibility shape")
     expected_weight_dtype = (
         np.dtype("float32")
         if visibility_array.dtype.itemsize == 8
@@ -3535,7 +3643,8 @@ def build_loaded_simulation_result(
             raise InvalidResultError("noise sigma dtype does not match weights")
         if sigma_input.shape != visibility_array.shape:
             raise ResultShapeError("noise sigma must match the visibility shape")
-        if not np.all(np.isfinite(sigma_input)) or np.any(sigma_input < 0.0):
+        present_sigma = sigma_input[np.logical_not(flag_array)]
+        if not np.all(np.isfinite(present_sigma)) or np.any(present_sigma < 0.0):
             raise InvalidResultError("noise sigma must be finite and nonnegative")
         sigma_array = _immutable_array(sigma_input, dtype=expected_weight_dtype)
         if noiseless_visibilities is not None:
@@ -3547,7 +3656,7 @@ def build_loaded_simulation_result(
                 raise InvalidResultError(
                     "the noiseless cube must match the visibility dtype and shape"
                 )
-            if not np.all(np.isfinite(noiseless_array)):
+            if not np.all(np.isfinite(noiseless_array[np.logical_not(flag_array)])):
                 raise InvalidResultError("the noiseless cube must be finite")
     elif noise_sigma is not None or noiseless_visibilities is not None:
         raise InvalidResultError("a noise sigma or noiseless cube needs a noise record")

@@ -347,6 +347,8 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
+        _refuse_single_feeds(request.receptors)
+        _refuse_general_feed_pairs(request.receptors)
         shapes = _request_morphology_issues(request)
         if not shapes:
             shapes = _request_gaussian_extent_issues(request)
@@ -547,6 +549,72 @@ def _request_morphology_issues(request: SkySolveRequest) -> tuple[ConfigIssue, .
         source_names=getattr(metadata, "source_name", None),
         source_ids=getattr(metadata, "source_id", None),
     )
+
+
+#: The refusal code of a single-feed antenna under the m-mode strategy.
+MMODE_SINGLE_FEED_CODE = "mmode_single_feed"
+MMODE_SINGLE_FEED_MESSAGE = (
+    "execution.simulator 'mmode' cannot carry a single-feed antenna "
+    "(receptors.*.single_feed): its receptor cells build a two-feed C and "
+    "publish all four products. Use execution.simulator 'rime'."
+)
+
+
+def _refuse_single_feeds(receptors: ResolvedReceptorSet) -> None:
+    """Refuse any single-feed antenna before the m-mode solver does any work.
+
+    The governed receptor cells (``core/mmode/transfer.py``) build a 2x2 ``C``
+    from each antenna's basis and feed rotation and publish all four products;
+    a one-receptor antenna would be given a second feed it does not have.
+
+    Raises
+    ------
+    radiosim.io.config_resolution.UnsupportedConfigError
+        Code :data:`MMODE_SINGLE_FEED_CODE`, when any antenna has one receptor.
+    """
+    from radiosim.io.config import ConfigIssue
+    from radiosim.io.config_resolution import UnsupportedConfigError
+
+    if receptors.has_single_feed:
+        raise UnsupportedConfigError(
+            [
+                ConfigIssue(
+                    "receptors",
+                    MMODE_SINGLE_FEED_CODE,
+                    MMODE_SINGLE_FEED_MESSAGE,
+                    stage="unsupported",
+                )
+            ]
+        )
+
+
+def _refuse_general_feed_pairs(receptors: ResolvedReceptorSet) -> None:
+    """Refuse a general feed pair before any m-mode work.
+
+    The governed receptor cells (``core/mmode/transfer.py``) rebuild each
+    antenna's ``C`` from its basis and feed rotation alone, so a general
+    pair's ellipses would be dropped without notice.
+
+    Raises
+    ------
+    radiosim.core.receptor.UnsupportedFeedGeometryError
+        Any antenna carries a general feed pair.
+    """
+    from radiosim.core.receptor import UnsupportedFeedGeometryError
+
+    general = [
+        antenna.name
+        for antenna, receptor in receptors.receptor_by_antenna.items()
+        if receptor.feed_pair is not None
+    ]
+    if general:
+        raise UnsupportedFeedGeometryError(
+            "execution.simulator 'mmode' cannot carry a general feed pair "
+            "(receptors.*.feeds), set for antenna(s) "
+            f"{', '.join(repr(name) for name in general)}: its receptor cells "
+            "rebuild an ideal C from the basis and feed rotation alone. Use "
+            "execution.simulator 'rime', or the ideal basis/feed_rotation_deg form."
+        )
 
 
 def static_public_capability_issues(

@@ -73,12 +73,27 @@ def _receptor_summary(result: SimulationResult) -> dict[str, object]:
             for receptor in receptors.receptor_by_antenna.values()
         }
     )
-    return {
+    block: dict[str, object] = {
         "output_basis": receptors.output_basis,
         "receptor_sha256": receptors.provenance.receptor_sha256,
         "native_basis_counts": receptors.native_basis_counts,
         "distinct_feed_rotations_deg": rotations,
     }
+    # Present only when some antenna has one receptor, so every other summary
+    # is unchanged: how many such antennas, and which correlation labels any
+    # baseline forms (the rest are absent: flagged, zero weight, NaN).
+    if receptors.has_single_feed:
+        formed = ~np.all(np.asarray(result.flags), axis=(0, 1, 2))
+        block["single_feed_antenna_count"] = sum(
+            receptor.single_feed is not None
+            for receptor in receptors.receptor_by_antenna.values()
+        )
+        block["formed_correlations"] = [
+            label
+            for label, kept in zip(result.correlations, formed.tolist(), strict=True)
+            if kept
+        ]
+    return block
 
 
 def _jones_summary(result: SimulationResult) -> dict[str, object]:
