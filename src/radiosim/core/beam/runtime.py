@@ -705,6 +705,14 @@ def _response_key(
             "receptor_basis": squint_plan.receptor_basis,
             "feed_rotation_rad": squint_plan.feed_rotation_rad,
         }
+        # The composed response reads the whole receptor, not only the two
+        # fields an ideal pair is described by, so a general pair's ellipses
+        # and a single feed's label and ellipse are part of the identity.
+        # Present only when set: an ideal pair keeps its key.
+        if squint_plan.feed_pair is not None:
+            payload["squint"]["feed_pair"] = squint_plan.feed_pair.to_payload()
+        if squint_plan.single_feed is not None:
+            payload["squint"]["single_feed"] = squint_plan.single_feed.to_payload()
     if efield_plan is not None:
         payload["efield"] = {
             "normalization": efield_plan.normalization,
