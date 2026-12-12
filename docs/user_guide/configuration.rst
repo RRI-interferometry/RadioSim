@@ -386,6 +386,54 @@ which needs correcting. The two source-shape rules are checked by
 ``MModeSimulator.solve()``, not by the solver itself, so they guard
 ``Simulator.run()`` only.
 
+.. _mmode-frozen-frame:
+
+**The frozen frame.** The harmonic solution needs a sky that turns rigidly about
+one axis, so ``radiosim.frozen-cirs-rigid-era.v1`` transforms every source once,
+to the geocentric CIRS frame of ``start_time``, and from there moves it only by
+the Earth Rotation Angle. Annual aberration, precession-nutation, light
+deflection by the Sun and polar motion keep their ``start_time`` values for the
+whole cycle, and diurnal aberration (at most 0.32 arcsec, at the equator) is left
+out. ``rime`` evaluates all of them at every sample. The m-mode source directions
+are therefore off by up to 0.42 to 0.61 arcsec (2.0e-6 to 3.0e-6 rad) over one
+cycle: the range of the largest error per run in 36 runs (latitudes -30.72, 0
+and 52.9 deg, a start on the 15th of each month of 2024), over 20000 random
+directions at 13 phases of the cycle, above the horizon and more than 5 deg from
+the Sun. Within 5 deg of the Sun the largest error was 4.4 arcsec (2.1e-5 rad),
+because the light deflection there changes during the day.
+
+The frame certificate measures what this does to each run, before any harmonic
+work, and refuses the run (``MModeFrameCertificateFailed``) past fixed limits.
+There is no setting that relaxes them. Two of the limits bound the size of the
+error:
+
+* the fringe phase may differ between the frozen and the astropy directions by at
+  most 5e-3 rad, over every baseline, channel, source and quadrature direction;
+* the two direct-sum cubes, with their horizon error bounds added, may differ by
+  at most ``5e-5 * max(1 Jy, V) + 1e-10 Jy``, ``V`` being the largest visibility
+  of the astropy one (its own error bound included), and by at most 5e-5 in the
+  L2 norm relative to the larger of the astropy cube's norm and 1 Jy per cell.
+
+The cube limit is the one that restricts the array. The error grows with the
+baseline in wavelengths, and for one East-West baseline at latitude -30.7 deg and
+50 MHz (2.5 m dishes, 49 samples, unpolarized circumpolar sources of 2 and 1 Jy,
+cross-correlation only) it crossed the limit between 3.3 and 5 wavelengths:
+
+======== =========== =============== ============== ========
+Baseline Wavelengths Cube difference Limit          Outcome
+======== =========== =============== ============== ========
+4 m      0.67        8.6e-6 Jy       5.9e-5 Jy      passes
+14.6 m   2.4         2.9e-5 Jy       5.9e-5 Jy      passes
+20 m     3.3         4.2e-5 Jy       5.8e-5 Jy      passes
+30 m     5.0         5.9e-5 Jy       5.7e-5 Jy      refused
+60 m     10          9.9e-5 Jy       5.4e-5 Jy      refused
+======== =========== =============== ============== ========
+
+Because of the 1 Jy floor the limit is not relative for a faint sky: the 60 m case
+with every flux times 0.01 passes, with a difference of 9.2e-5 of its largest
+visibility. Use ``rime`` for longer baselines, or where an error of this size
+matters.
+
 **Receptor frames and full-efield beams.** As under ``rime``, a polarized run
 (or one whose antennas the frame would not rotate alike) must name
 ``receptors.frame``; an omitted frame is rejected after the sky loads
