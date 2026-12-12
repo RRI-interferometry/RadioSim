@@ -489,7 +489,7 @@ def test_a_cross_only_mmode_run_draws_the_noise_of_a_full_one(
         mapping["baseline_selection"] = {"correlations": correlations}
         # Receivers weak enough that the sky is a large part of the power.
         mapping["noise"] = _noise(
-            receiver={"sefd_jy": 2.0},
+            receiver={"sefd_per_receptor_jy": 2.0},
             **({"autocorrelations": None} if correlations == "cross" else {}),
         )
         results[correlations] = Simulator.from_mapping(mapping, base_dir=tmp_path).run(

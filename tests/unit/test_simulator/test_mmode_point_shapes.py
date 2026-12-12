@@ -334,11 +334,14 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: on separate branches: the analytic beam taking ``sin(theta)`` from
 #: ``cos(alt)`` (queue row 62, item b; ``b16d878a...`` with that alone) and
 #: queue rows 31 and 64 (HEALPix and hybrid skies, every point spectrum, the
-#: harmonic fixes; ``062c0879...`` with those alone).  With both merged it is
-#: the value below, on osx-arm64 Python 3.11.  A morphology block of zero axes
-#: gives the same cube.
+#: harmonic fixes; ``062c0879...`` with those alone); with both merged it was
+#: ``c2f8129e...``.  Queue rows 32 to 34 (Jones terms, squint and pointing in
+#: the kernel) moved it to the value below on 2026-12-12 through the governed
+#: source bytes: the four family cubes of ``tests/characterization`` stayed
+#: bit-identical.  The value is the osx-arm64 Python 3.11 one; Python 3.12
+#: gives ``5a707c36...``.  A morphology block of zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "c2f8129e91306562bbae61e58703457b100d807776f948c1c08bc709baeae940"
+    "a971cc68d8041f8f5848403f821bbf1b21e98301e40f7dec94a296c2ad897cf7"
 )
 
 

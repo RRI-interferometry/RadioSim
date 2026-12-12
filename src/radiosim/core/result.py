@@ -759,25 +759,21 @@ def _require_characterization_digest(
 #: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
 #: afterwards.
 #:
-#: These four ``scientific_sha256`` values were measured on 2026-12-04 from the
-#: live family fixtures on ``osx-arm64-py311``, after the governed m-mode change
-#: of queue row 103 (receptor frames and full 2x2 beams, the ICRS-to-CIRS
-#: transport of Q and U by the physical rotation of the basis, Gaussian
-#: sources, the expansion of ``Q_H + i U_H`` in the package's spin -2
-#: harmonics, the direct solver's point-spectrum evaluator, and the truncation
-#: gate's tier 1c with its residual bound, predicate
-#: ``sci004_two_tier_direct.v4``), with the two
-#: polarized families naming ``receptors.frame: ludwig3``, at the gate
-#: dimensions -- ``49`` sidereal samples, ``lmax = mmax = 16``,
-#: ``quadrature_nside = 8``, one 50 MHz channel, the qualified two-antenna
-#: compact geometry -- and each family passed the every-run gate on real
-#: numbers rather than through its exact-zero corner:
+#: The ``scientific_sha256`` values below were measured on 2026-12-12 from the
+#: live family fixtures, two polarized ones naming ``receptors.frame: ludwig3``,
+#: at the gate dimensions -- ``49`` sidereal samples, ``lmax = 16``,
+#: ``mmax = 15``, ``quadrature_nside = 8``, one 50 MHz channel, the qualified
+#: two-antenna compact geometry.  The characterization test compares every family
+#: run with them.  The cubes of the two cells are identical byte for byte; the
+#: digests differ through the Earth-orientation table they record (the two
+#: environments bundle different ones).  Each family passed the
+#: every-run gate on real numbers rather than through its exact-zero corner:
 #:
 #: ===========================  ===================  ===================  ====================  ======
 #: family                       tier-1a max / limit  tier-1c resid / tail  deficit q>h>f         factor
 #: ===========================  ===================  ===================  ====================  ======
-#: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  1.028e-08 / 1.39e5    0.7367>0.1959>0.1240  5.943
-#: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  2.121e-08 / 8.07e4    1.6323>0.5060>0.3165  5.157
+#: ``mmode_single_scalar_mode``  1.283e-13/2.327e-08  1.028e-08 / 1.38e5    0.7367>0.1959>0.1240  5.943
+#: ``mmode_point_stokes_i``      3.668e-13/6.627e-08  2.121e-08 / 7.91e4    1.6323>0.5060>0.3165  5.157
 #: ``mmode_point_full_stokes``   6.614e-09/7.175e-08  5.090e-05 / 492.9     1.9582>0.6022>0.3623  5.405
 #: ``mmode_circular_receptor``   7.136e-09/7.289e-08  5.089e-05 / 455.3     1.7956>0.5566>0.3482  5.157
 #: ===========================  ===================  ===================  ====================  ======
@@ -803,7 +799,15 @@ def _require_characterization_digest(
 #: the tail-residual limit of ``1e-3`` of its largest visibility.  Making both
 #: tier-1c limits relative (round 5) moved them through the source bytes
 #: alone again: every cube is bit-identical to round 4's, and every family's
-#: largest visibility is above 1 Jy, so no limit it is judged by changed.
+#: largest visibility is above 1 Jy, so no limit it is judged by changed; that
+#: gave ``307c24d4...``, ``ce7a1339...``, ``93899bad...`` and ``211373de...``,
+#: the values stored here until 2026-12-12.  Nothing compared a run with them, and
+#: they went stale as queue rows 31 and 64 (``mmax`` 16 to 15 and the governed
+#: sources), 62 (the analytic beam's ``sin(theta)``) and 27 and 69 (the receptor
+#: record) were merged.  The merge of those rows gave ``993413a8...``,
+#: ``c6ee34d6...``, ``e0bc75dc...`` and ``e76e6bef...``; queue rows 32 to 34
+#: (Jones terms, squint, pointing) moved them to the values below through the
+#: governed source bytes alone: all four cubes are bit-identical to the merge's.
 #:
 #: No other environment cell is claimed.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
@@ -814,29 +818,41 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "307c24d4ca1bca029f897f6c60b5eb0bacd6d5f9185c18d502ebcbe83f312eb6",
-                )
+                    "57bb7cc6294c0effc8a928043f212b9c6307f21757f16d9bb075df3e0fd8d5db",
+                ),
+                "osx-arm64-py312": (
+                    "1f6c316e7675493f59a7eec9bbef7690282aa32fd01475d949d3dade27b44c05",
+                ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "ce7a1339233c1a47df7462134b709e3ec6c07a459730e7d86603b3a0b513d084",
-                )
+                    "171690a60891d03499f9654240ce75394f30422ca874304ad69d4ab9f230dcda",
+                ),
+                "osx-arm64-py312": (
+                    "c121b3cd0e8c660985dc9ea03429e077156b2cd9419833b9aa95cc5347db05fb",
+                ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "93899bad8ae84b0ab4e8050b37ee7b211fb8f216d5e204f4c8636b3a196077ea",
-                )
+                    "7157fdff1fb0f935cb737257777fd898b437414ed877e8bc42d3a4fa44ed42c4",
+                ),
+                "osx-arm64-py312": (
+                    "76987ad16bc7e840777797334145073fab622dcc1f77e35507ce33e8c0780f08",
+                ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "211373de410def7d9f48d8b3151fcf4894a33a0eef834321e880cc61ee58ad8b",
-                )
+                    "e001fea2a3650fdf920e82867e1d5b8f0fd5517d2035c0af75e468c1a7de5c22",
+                ),
+                "osx-arm64-py312": (
+                    "5a4a3310008e24422390911a339c78474f3769ed7e6fd0afd0ef9a51ca68c8d8",
+                ),
             }
         ),
     }

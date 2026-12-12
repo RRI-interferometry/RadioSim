@@ -94,8 +94,8 @@ Pick a solver
   unless you need ``mmode``.
 * ``mmode`` is the m-mode full-sidereal harmonic forward model. It needs an
   ``execution.mmode`` block and ``obs_time.mode: full_sidereal``, and takes a
-  much narrower scope: among other limits, no optional Jones term
-  (``mmode_public_jones``), and a sky that reaches the horizon is refused by
+  narrower scope: among other limits, no Jones term that changes with time
+  (:ref:`which ones <mmode-jones-scope>`), and a sky that reaches the horizon is refused by
   its frame certificate or truncation gate. The full list of what it refuses is generated
   (see above); the
   config-time rules fail in ``validate``, and the payload rules raise

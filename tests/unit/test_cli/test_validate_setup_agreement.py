@@ -716,6 +716,6 @@ def test_validate_states_what_a_mmode_run_still_reads(tmp_path: Path) -> None:
     assert "Checked: m-mode public scope (components, Jones, beams)" in result.output
     assert "Checked: beam plans (squint, full-efield receptors)" in result.output
     assert "beam evaluators: built at setup" in result.output
-    assert "the m-mode spectrum check" in result.output
+    assert "the m-mode elevation checks of jones.T and jones.Z" in result.output
     assert "truncation gate" in result.output
     assert "A run can still fail on what was not checked." in result.output

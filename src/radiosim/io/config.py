@@ -4243,13 +4243,18 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             issues.append(_mmode_issue("jones.Q.time_smearing", "mmode_time_smearing"))
         gain = getattr(jones, "G", None)
         if gain is not None:
-            models = [("jones.G.time_model.kind", gain.time_model)] + [
-                (f"jones.G.per_antenna[{index}].time_model.kind", entry.time_model)
-                for index, entry in enumerate(gain.per_antenna)
-            ]
-            for path, model in models:
-                if model is not None and model.kind != "constant":
-                    issues.append(_mmode_issue(path, "mmode_static_gain"))
+            if gain.time_model.kind != "constant":
+                issues.append(
+                    _mmode_issue("jones.G.time_model.kind", "mmode_static_gain")
+                )
+            for index, entry in enumerate(gain.per_antenna):
+                if entry.time_model is not None and entry.time_model.kind != "constant":
+                    issues.append(
+                        _mmode_issue(
+                            f"jones.G.per_antenna[{index}].time_model.kind",
+                            "mmode_static_gain",
+                        )
+                    )
             if gain.fluctuation is not None:
                 issues.append(_mmode_issue("jones.G.fluctuation", "mmode_static_gain"))
 

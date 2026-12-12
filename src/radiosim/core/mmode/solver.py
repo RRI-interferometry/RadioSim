@@ -6441,27 +6441,25 @@ def _jones_stationarity_issues(jones: Any) -> list[Any]:
     for term in (*jones.chain_terms, *jones.baseline_terms):
         kind: type = term.__class__
         if kind is GainJones:
+            table = term.table
             varying = [
-                path
-                for path, varies in (
-                    ("jones.G.fluctuation", term.fluctuation is not None),
-                    (
-                        "jones.G.table",
-                        term.table is not None and term.table.has_time_axis,
-                    ),
+                field
+                for field, varies in (
+                    ("fluctuation", term.fluctuation is not None),
+                    ("table", table is not None and table.has_time_axis),
                 )
                 if varies
             ]
             if term.is_time_dependent and not varying:
-                varying = ["jones.G.time_model"]
+                varying = ["time_model"]
             issues.extend(
                 ConfigIssue(
-                    path,
+                    f"jones.G.{field}",
                     MMODE_STATIC_GAIN_CODE,
                     MMODE_STATIC_GAIN_MESSAGE,
                     stage="unsupported",
                 )
-                for path in varying
+                for field in varying
             )
         elif kind is IonosphereJones:
             issues.extend(_ionosphere_stationarity_issues(term))

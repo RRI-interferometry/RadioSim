@@ -338,11 +338,16 @@ the receptor terms above enter it unchanged:
 
 .. math::
 
-   J_{p}(\hat n) = M_p\,E_p(\hat n), \qquad M_p = H_p\,C_p,
+   J_{p}(\hat n) = M_p\,E_p(\hat n)\,B_p(\hat n)\,T_p(\hat n)\,Z_p(\hat n),
+   \qquad M_p = H_p\,(G B R_c K_d X D)_p\,C_p,
 
 with :math:`M_p` read from the same
 :func:`~radiosim.core.jones.receptor.receptor_matrix` and
-:func:`~radiosim.core.jones.receptor.basis_transform_matrix` the chain uses. The
+:func:`~radiosim.core.jones.receptor.basis_transform_matrix` the chain uses (or,
+with a term between them, from the chain itself), and :math:`B_p` the map from the
+frozen celestial pair into the basis of a receptor fixed to the ground, the
+identity for one that follows the sky. Which terms a run may configure is listed
+in :ref:`the m-mode scope <mmode-jones-scope>`. The
 kernel per Stokes component is
 :math:`\bigl[J_p P^X J_q^H\bigr]_c K_{pq} H`, so a receptor permutation, a feed
 rotation or a cross-basis output changes an m-mode run exactly as it changes a
@@ -365,15 +370,12 @@ configurable :math:`V` flip exists.
 
 Second, the constant chain terms act in the **celestial** tangent basis of each
 direction -- the same basis the spin expansions use -- because that is where the
-direct RIME builds its coherency, and every direction-dependent receptor
-rotation belongs to ``P``, which the m-mode solver supports only as the
-``celestial`` frame (exactly :math:`I_2`) in this release. Constant coefficients on spin-weighted fields preserve the
-integrand's spin weight, which is what keeps the spin-:math:`\pm2` quadrature
-spectrally exact. A genuinely ground-anchored, direction-dependent response --
-an alt-az mount rotating through a non-identity ``P``, or a future non-scalar
-ground-frame beam -- needs a measured tangent transport instead; transporting a
-*constant* matrix into the rotating local basis is the identity re-expression of
-a zenith-singular field and reproduces the defect it is meant to remove.
+direct RIME builds its coherency. Constant coefficients on spin-weighted fields
+preserve the integrand's spin weight, which is what keeps the
+spin-:math:`\pm2` quadrature spectrally exact. A ground-anchored response is
+carried into that basis per direction by :math:`B_p`. The Faraday rotation of
+``Z`` needs no such map: it rotates the tangent plane, and a rotation of the
+plane has the same matrix in every right-handed orthonormal pair.
 
 Chain order
 -----------

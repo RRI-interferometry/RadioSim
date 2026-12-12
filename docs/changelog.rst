@@ -189,6 +189,40 @@ Changed (diffuse loaders)
 Added
 ^^^^^
 
+- **m-mode: stationary Jones terms, squint, pointing offsets and internal noise
+  solves (breaking; every m-mode** ``scientific_sha256`` **moves).**
+  ``execution.simulator: mmode`` takes ``G``, ``B``, ``Rc``, ``Kd``, ``X``, ``D``,
+  ``T``, ``Z``, ``M`` and the bandwidth half of ``Q`` wherever they are fixed to the
+  antennas or to the ground over the run, through the direct solver's own term
+  objects and chain order, plus ``beams.squint`` and ``beams.pointing`` (full-efield
+  beams included). Kinds that change with time are refused by their own codes
+  (``mmode_static_gain``, ``mmode_time_smearing``, ``mmode_ionosphere_drift``,
+  ``mmode_ionosphere_ionex``, ``mmode_ionosphere_field_epoch``); the config-time
+  gain rule, which read only the array-wide ``time_model``, now also reads the
+  per-antenna ones and ``fluctuation``. The ``turbulent`` screen is refused even when
+  static (``mmode_ionosphere_turbulent``): on 4 m baselines at 50 MHz the harmonic
+  sum missed the whole effect of the fluctuation at ``lmax`` 16, 32 and 48. ``T`` is
+  refused for a sky that reaches the horizon (``mmode_troposphere_horizon``). Below
+  the lowest elevation a visible source reaches, the kernel of ``T``, ``Z`` and a
+  displaced beam is continued by a smooth fold of the direction; at and above it
+  the direction is unchanged bit for bit. Measured on three antennas
+  (baselines of 3.4 to 4 m, 2.5 m dishes) and two polarized circumpolar sources
+  above 35 degrees, 50 MHz: with the horizon left out, each taken kind was within
+  8.9e-6 of ``rime`` (averaged over each exposure; fraction of the largest
+  visibility), against 6.2e-6 for the same fixture without it. Through the certificate and
+  the gate at ``lmax = 16``, ``quadrature_nside = 16``, ten runs passed and differed
+  from ``rime`` by 2.2 to 2.7 per cent, equal to the recorded tier-2 deficit to 3.0e-6;
+  at ``quadrature_nside = 8`` tier 1a refused each run with ``T``, ``Z``, squint or a tilt.
+  No gate limit changed. A cross-only selection with
+  ``sky_temperature: run_autocorrelations``, and the correlated noise models, now
+  run under ``mmode``: the missing pairs are solved in a second m-mode solve and not
+  published. The input identity of a run with Jones terms names each term's
+  recorded configuration (it named the class only, which no run could reach).
+  ``beams.model.offset_reflector``, general feed pairs, single feeds and tracked phase
+  centres stay refused. The stored m-mode characterization observations, stale
+  since four earlier merges, are re-measured, and each family run is now compared
+  with them.
+
 - **m-mode: HEALPix and hybrid skies, every point spectrum, and four harmonic
   fixes (breaking; every m-mode** ``scientific_sha256`` **moves).**
   ``execution.simulator: mmode`` now integrates ``healpix_map`` and ``hybrid``

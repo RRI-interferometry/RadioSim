@@ -280,6 +280,56 @@ def test_a_tilted_full_efield_beam_converges_to_the_rime_sum(tmp_path: Path) -> 
     assert _relative(without, expected) > 20.0 * FRAME_BOUND
 
 
+@pytest.mark.slow
+def test_every_term_with_squint_and_pointing_passes_the_certificate_and_the_gate(
+    tmp_path: Path,
+) -> None:
+    """All ten terms, squint and a tilt in one public solve, against ``rime``.
+
+    At ``lmax = 16`` the horizon cut is not resolved, so the cube differs from
+    ``rime`` by the deficit the gate records (2.5 per cent here, 3.8 without any
+    of these terms at ``quadrature_nside = 8``); that the two agree to the
+    frozen-frame floor leaves no room for a missing or misplaced term.
+    """
+    troposphere = {
+        **TROPOSPHERE_NIELL["T"],
+        "opacity": {**TROPOSPHERE_NIELL["T"]["opacity"], "zenith_opacity": [0.02]},
+    }
+    polynomial = {
+        **ELECTRONICS["B"]["model"],
+        "reference_frequency_hz": 50e6,
+        "scale_frequency_hz": 10e6,
+    }
+    jones = {
+        **ELECTRONICS,
+        **BASELINE,
+        **IONOSPHERE_GRADIENT,
+        "B": {"model": polynomial},
+        "T": troposphere,
+    }
+    mapping = _mapping(
+        tmp_path,
+        jones=jones,
+        beams={**APERTURE, "squint": SQUINT, "pointing": POINTING},
+        frequencies=(50e6,),
+        samples=49,
+    )
+    mapping["execution"]["mmode"]["quadrature_nside"] = 16
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator.setup()
+    request = simulator.build_solve_request()
+    assert len(request.jones.chain_terms + request.jones.baseline_terms) == 10
+    outcome = solver.solve_mmode(request)
+    gate = outcome.solver_record.direct_gate
+    assert gate.pass_
+    cube = np.asarray(outcome.receptor_visibilities)
+    expected = _rime_exposure_average(request)
+    scale = float(np.max(np.abs(expected)))
+    gap = float(np.max(np.abs(cube - expected)))
+    assert abs(gap - gate.deficit_max_jy) < FRAME_BOUND * scale
+    assert gap < 4e-2 * scale
+
+
 def test_a_turbulent_screen_is_not_resolved_by_the_harmonic_sum(tmp_path: Path) -> None:
     """Why it is refused: the residual is the fluctuation, at any ``lmax``.
 

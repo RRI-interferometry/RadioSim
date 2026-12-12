@@ -278,6 +278,28 @@ keeps both fingerprints. With it:
 - Every m-mode `scientific_sha256` changes (the governed sources changed);
   regenerate persisted m-mode fingerprints.
 
+## m-mode: Jones terms, squint, pointing and internal noise solves
+
+- An `execution.simulator: mmode` run takes every Jones term that is fixed to the
+  antennas or to the ground, `beams.squint` and `beams.pointing`. The codes
+  `mmode_public_beam`, `mmode_noise_internal_autocorrelations` and
+  `mmode_noise_internal_baselines` are removed, and `mmode_phase_center` is
+  raised for a tracked phase centre only.
+- `mmode_public_jones` no longer covers the whole `jones:` section. A term that
+  moves is refused by its own code: `mmode_static_gain` (now also for a
+  per-antenna time model and a fluctuation at config time, and for a gain table
+  with a time axis at setup), `mmode_time_smearing`, `mmode_ionosphere_drift`,
+  `mmode_ionosphere_ionex`, `mmode_ionosphere_field_epoch`. New refusals:
+  `mmode_ionosphere_turbulent` and `mmode_troposphere_horizon`.
+- Runs with `T`, `Z`, squint or a pointing offset need a finer transfer grid than
+  a plain run (`quadrature_nside: 16` where 8 was enough on the test fixture).
+- `section6_kernel` takes `term_time_mjd`, and `KernelContext` has the fields
+  `chain_matrices`, `sky_terms`, `baseline_terms`, `baseline_numbers`,
+  `displaced_beams` and `elevation_floor_sine`.
+- Every m-mode `scientific_sha256` changes (the governed sources changed);
+  a run without any of these inputs keeps its cube byte for byte on the four
+  characterized families.
+
 ## Catalogue positions, LoTSS sizes and NVSS polarization
 
 Three more conventions of a VizieR catalogue load are stated, with no default.

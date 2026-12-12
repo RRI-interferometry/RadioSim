@@ -368,8 +368,10 @@ and V scaled with Stokes I, held fixed in Jy on rows marked
 ``fixed_polarization_mask``, or read from an independent polarization table),
 through the ``rime`` point solver's own steps; scalar beams (aperture-physics
 blockages, support legs and Zernike surfaces included) and full-efield beams
-(the analytic ``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``);
-every ``receptors.frame``; and no optional Jones terms.
+(the analytic ``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``),
+each with ``beams.pointing`` offsets and, for scalar beams, ``beams.squint``;
+every ``receptors.frame``; and every Jones term that is fixed to the antennas or
+to the ground over the run (:ref:`the table below <mmode-jones-scope>`).
 
 A HEALPix map enters as the pixel-measure sky the ``rime`` HEALPix solver
 integrates: each stored pixel is a delta function at its centre carrying its
@@ -408,21 +410,119 @@ rather than at config time:
 
 .. include:: ../generated/mmode_run_rules.rst.inc
 
-``mmode_public_jones`` covers the baseline terms ``M`` and ``Q`` as well as
-the chain terms. A Gaussian is too extended when its
+A Gaussian is too extended when its
 quadrature cloud would reach beyond the tangent plane's hemisphere or would
 need more than ``GAUSSIAN_CLOUD_MAX_ORDER`` (64) nodes per axis.
 
 At ``run()`` these checks run after setup has resolved the instrument, loaded
 the beams and the sky, and allocated the backend, but before the frame
 certificate or any harmonic work. ``radiosim validate`` (through
-``Simulator.preflight()``) applies the same rule set to what the document
-decides on its own -- a nonempty ``jones:`` inventory or ``beams.squint`` --
-and reports those before any data is read. The source-shape rules need the
-loaded source columns, so only a run decides them. Use ``rime`` for the unsupported inputs other than a malformed shape,
+``Simulator.preflight()``) applies the same rule set to what the document and
+the files its ``jones:`` section names decide -- a Jones term that moves, or
+``beams.model.offset_reflector`` --
+and reports those before any sky is read. The source-shape rules and the
+elevation conditions of ``T`` and ``Z`` need the loaded sky, so only a run decides them. Use ``rime`` for the unsupported inputs other than a malformed shape,
 which needs correcting. The two source-shape rules are checked by
 ``MModeSimulator.solve()``, not by the solver itself, so they guard
 ``Simulator.run()`` only.
+
+.. _mmode-jones-scope:
+
+**Jones terms, squint and pointing offsets.** The transfer function of a baseline
+is its response at one instant; turning the sky by an angle ``a`` multiplies the
+order-``m`` part by ``exp(i m a)`` only if nothing but the sky moves. So each
+kind of ``jones:`` block is taken or refused by whether it stays fixed to the
+antennas or to the ground over the sidereal day:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 14 52
+
+   * - Block
+     - m-mode
+     - Why
+   * - ``G``: errors, elevation curve, ``scatter``, a ``table`` without a time axis
+     - taken
+     - Constant. The boresight does not track, so the elevation curve is a number.
+   * - ``G``: a ``linear_drift`` or ``sinusoidal`` ``time_model`` (array-wide or
+       per antenna), ``fluctuation``, a ``table`` with a time axis
+     - refused
+     - ``mmode_static_gain``; the first two at config time, the table at setup.
+   * - ``B``, ``Rc``, ``Kd``, ``X``, ``D``: every kind, with their ``scatter``
+     - taken
+     - Constant in time; evaluated per channel.
+   * - ``M``: every kind
+     - taken
+     - One factor per baseline and product.
+   * - ``Q``: ``bandwidth_smearing``
+     - taken
+     - A function of direction and channel.
+   * - ``Q``: ``time_smearing``
+     - refused
+     - ``mmode_time_smearing``: the exposure average is already exact.
+   * - ``T``: every delay, opacity and mapping function
+     - taken
+     - Fixed to the ground. Refused with ``mmode_troposphere_horizon`` when a
+       source reaches the horizon, where the mapping diverges. Niell's
+       hydrostatic function has an annual term: the kernel takes it at the first
+       sample, and the frame certificate compares that with each exposure's date.
+   * - ``Z``: ``constant`` and ``gradient`` ``tec``, ``faraday``, and
+       ``faraday_from_tec`` with a ``fixed`` ``field_epoch``
+     - taken
+     - Fixed to the ground.
+   * - ``Z``: any ``drift``
+     - refused
+     - ``mmode_ionosphere_drift``.
+   * - ``Z``: ``faraday_from_tec`` with ``field_epoch`` ``observation_time``
+     - refused
+     - ``mmode_ionosphere_field_epoch``: the field is read at each sample's date.
+   * - ``Z``: ``ionex``
+     - taken only if constant
+     - ``mmode_ionosphere_ionex`` unless every map of the file is the same and
+       ``time_interpolation`` is ``nearest`` or ``linear``.
+   * - ``Z``: ``turbulent``, also without a drift
+     - refused
+     - ``mmode_ionosphere_turbulent``: static, but two antennas' columns differ by
+       structure as fine as their separation on the shell. On 4 m baselines at
+       50 MHz, with 0.1 TECU rms at 10 km, the harmonic sum missed ``rime`` by
+       2.8e-2, 2.8e-2 and 3.2e-2 of the largest visibility at ``lmax`` 16, 32 and
+       48, as much as the whole effect of the fluctuation (2.4e-2).
+
+``T``, ``Z``, squint and pointing offsets are defined above the horizon, and the
+harmonic expansion needs them over the whole sphere. The cube reads the kernel
+only where a source is, so below the lowest elevation any visible source reaches
+the solver folds the direction smoothly back up, and leaves it exactly
+unchanged above. Two consequences:
+
+* These runs need more room than plain ones. On the three-antenna fixture
+  (baselines of 3.4 to 4 m, 2.5 m dishes, 50 MHz, two polarized sources that stay
+  above 35 degrees, ``ludwig3``, ``lmax = 16``, ``mmax = 15``, 49 samples) the gate
+  refused every one of them at ``quadrature_nside = 8``, on tier 1a, and passed
+  every one at ``quadrature_nside = 16``: ``T`` (both mapping functions), ``Z``
+  (a gradient with a rotation measure; a field-derived one at 0.3 TECU), a 3 degree
+  squint, a 4 degree tilt, both together, a tilted short dipole, and all ten terms
+  with squint and tilt in one run. ``G``, ``B``, ``Rc``, ``Kd``, ``X``, ``D``, ``M``
+  and ``Q`` alone add nothing to expand and passed at 8.
+* The lower the sky, the sharper the fold. With the lowest source at 20 degrees,
+  ``T`` failed the gate at every setting tried (``lmax`` 16 to 32,
+  ``quadrature_nside`` 8 and 16).
+* A tilted beam must stay above its own horizon down to the fold's lowest
+  elevation, ``asin(0.21 sin(el))`` for a lowest source elevation ``el``: 6.9
+  degrees for 35. A 10 degree tilt on the same sky was refused by tier 1a, although
+  ``rime`` is right there.
+
+The passing runs differed from ``rime``, averaged over each exposure, by
+2.2 to 2.7 per cent of the run's largest visibility; the run without any of these at
+``quadrature_nside = 8`` differed by 3.8 per cent. In each, the
+difference equals the recorded tier-2 deficit to 3.0e-6 of the largest
+visibility, so it is the unresolved horizon cut and not the terms. With the horizon left
+out, where the sum converges, every taken kind above was within 8.9e-6 of ``rime``
+at ``lmax = 32`` (the tilted dipole at 48), against 6.2e-6, the frozen-frame error,
+for the same fixture without them.
+
+A source that goes below a term's own ``minimum_elevation_deg`` is refused with
+the message ``rime`` gives. ``rime`` looks at its sample instants; m-mode
+integrates each exposure, so it judges the source's lowest elevation in the day.
 
 **Receptor frames and full-efield beams.** As under ``rime``, a polarized run
 (or one whose antennas the frame would not rotate alike) must name

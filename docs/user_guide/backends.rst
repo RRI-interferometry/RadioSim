@@ -228,11 +228,11 @@ licenses a speedup, accelerator support, or a performance gate for it.
 The public m-mode path accepts point, Gaussian, HEALPix and hybrid skies with
 every point spectrum the ``rime`` solver evaluates, scalar beams (aperture
 physics included) and full-efield beams (the analytic ``short_dipole`` and
-BeamFITS under ``uvbeam_peak_common_v1``), every ``receptors.frame``, and no
-optional Jones terms. At ``run()``, after setup but before solver computation,
-typed ``UnsupportedConfigError`` issues refuse nonempty optional Jones
-inventories (``mmode_public_jones``), ``beams.squint``
-(``mmode_public_beam``), malformed source shapes
+BeamFITS under ``uvbeam_peak_common_v1``), squint, pointing offsets, every
+``receptors.frame``, and the Jones terms that are fixed to the antennas or to
+the ground. At ``run()``, after setup but before solver computation,
+typed ``UnsupportedConfigError`` issues refuse a Jones term that moves
+(:ref:`the list <mmode-jones-scope>`), malformed source shapes
 (``mmode_point_morphology_malformed``) and Gaussian sources too extended for
 their tangent plane (``mmode_gaussian_extent``). Use ``rime`` for these inputs,
 except a malformed source shape, which needs correcting. The two source-shape

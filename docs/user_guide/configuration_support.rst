@@ -137,11 +137,12 @@ piecewise power law, sampled per-channel Stokes tables, log-polynomial and
 ordinary-polynomial (BBS ``LogarithmicSI=false``) spectra, with validity
 bounds, polarization tables and a rotation measure), scalar beams (aperture
 physics included), full-efield beams (``short_dipole`` and BeamFITS under
-``uvbeam_peak_common_v1``), the three receptor frames, and no optional Jones
-terms. At ``run()``, after setup but before solver computation,
-``UnsupportedConfigError`` rejects optional Jones inventories,
-``beams.squint``, malformed source shapes, and Gaussian sources too extended
-for their tangent plane. See
+``uvbeam_peak_common_v1``), squint, pointing offsets, the three receptor frames,
+and every Jones term fixed to the antennas or to the ground. At ``run()``,
+after setup but before solver computation,
+``UnsupportedConfigError`` rejects a Jones term that changes with time, the
+turbulent ionosphere, an offset reflector, malformed source shapes, and Gaussian
+sources too extended for their tangent plane. See
 :doc:`configuration` for the exact issue codes. Use ``rime`` for these inputs,
 except a malformed source shape, which needs correcting. The truncation gate
 then refuses, with ``MModeTruncationGateFailed``, a run whose horizon-free

@@ -1373,7 +1373,7 @@ class Simulator:
                     SERVICE_DISPLAY_NAMES.get(service, service)
                 )
         payload_rules = "its payload decides the sky-representation checks" + (
-            ", the m-mode spectrum check (sampled, log-polynomial, ordinary-polynomial)"
+            ", the m-mode elevation checks of jones.T and jones.Z"
             " and the m-mode source-shape check (malformed axes, Gaussian extent)"
             if is_mmode
             else ""
