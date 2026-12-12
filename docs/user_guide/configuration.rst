@@ -1375,7 +1375,7 @@ not settle is required and has no default:
 
    noise:
      seed: 20261208                       # integer in [0, 2**63)
-     generator: radiosim.philox4x32-10.box-muller.v1
+     generator: radiosim.philox4x32-10.box-muller.v1  # or oskar.philox4x32-10.box-muller.v1
      model: independent                   # or baseline_covariance, array_covariance
      receiver:
        sefd_per_receptor_jy: 400.0        # or t_rx_k with effective_area_m2
@@ -1409,6 +1409,12 @@ Rules checked before the run:
   :doc:`thermal_noise` for the receptor and beam-area rules.
 - ``autocorrelations`` is required unless ``baseline_selection.correlations``
   is ``cross``, and refused when it is.
+- ``generator: oskar.philox4x32-10.box-muller.v1`` draws the noise of an OSKAR run
+  with the same seed. It needs ``model: independent``, ``sky_temperature:
+  excluded``, a seed below ``2**32``, and ``autocorrelations``
+  ``oskar_noise_and_bias`` or ``oskar_noise_only``, two values that RadioSim's own
+  generator refuses. ``setup()`` also refuses receptors, channels or times that
+  one OSKAR run cannot hold.
 - ``weights_export: inverse_variance`` with ``receiver_bias_only`` is refused
   when autocorrelations can be published.
 - ``setup()`` refuses a table that misses an antenna or a channel, names an

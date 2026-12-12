@@ -165,6 +165,8 @@ default:
   ``YX = conj(XY)`` exactly.
 - ``receiver_bias_only`` (as hera_sim does): no noise, sigma zero.
 
+(The OSKAR generator takes two other values; see `Reproducing an OSKAR run`_.)
+
 Both add the receiver-power bias ``SEFD_a/2`` of the hand's own receptor to
 each published parallel-hand auto. The noiseless auto already holds the sky
 part. The correlated models draw the whole 2x2 autocorrelation with the moments
@@ -430,6 +432,9 @@ The record carries the choice as ``beam_area_quadrature.aperture_physics``.
 The generator
 -------------
 
+``generator`` is required and has two values. This section describes
+RadioSim's own; the other one is in `Reproducing an OSKAR run`_.
+
 ``generator: radiosim.philox4x32-10.box-muller.v1`` is Philox4x32-10 with
 RadioSim's own float64 Box-Muller. The key comes from ``seed``. Each draw is
 counted by ``(time index, channel index, antenna p, antenna q, correlation
@@ -439,6 +444,109 @@ baselines the selection holds. With ``sky_temperature: excluded`` the noise is
 bit-identical across NumPy, JAX and Dask. With the sky included it follows the
 noiseless autocorrelations, which agree to the existing backend parity
 (``rtol = 1e-12`` for JAX on CPU).
+
+Reproducing an OSKAR run
+------------------------
+
+``generator: oskar.philox4x32-10.box-muller.v1`` draws the noise that an OSKAR
+run with the same seed adds, so the two noisy cubes can be subtracted. It
+follows OSKAR 2.12.3-dev (commit ``a31fa3eb``) with ``pol_mode Full``: OSKAR's
+key, counters, Box-Muller and scaling.
+
+.. code-block:: yaml
+
+   noise:
+     seed: 1                              # interferometer/noise/seed
+     generator: oskar.philox4x32-10.box-muller.v1
+     model: independent
+     receiver:
+       sefd_per_receptor_jy: 400.0        # OSKAR's rms * sqrt(2 dnu tau)
+     sky_temperature: excluded
+     autocorrelations: oskar_noise_only   # or oskar_noise_and_bias
+     store_noiseless: true
+     weights_export: sample_count
+
+To match a run:
+
+- OSKAR's noise input is the rms of one real part, in Jy, in the ``avg``
+  convention. Give ``sefd_per_receptor_jy = rms * sqrt(2 dnu tau)``, with
+  ``dnu`` RadioSim's noise bandwidth (the channel width, times
+  ``bandwidth_factor``) and ``tau`` its integration time. A value per antenna or
+  channel goes in a receiver table.
+- OSKAR's visibilities are twice RadioSim's: subtract
+  ``2 * result.visibilities`` from the OSKAR ``.vis`` values, or halve those. Use
+  the result's cube, not an exported file: UVFITS and Measurement Set files
+  store the conjugate.
+- OSKAR numbers its stations in the order of the layout. Here station ``k`` is
+  the ``k``-th antenna in increasing antenna number, over the whole instrument,
+  so list the OSKAR stations in that order. A baseline keeps its noise when the
+  selection drops others.
+- Time and channel indices count from the start of the run, so both runs need
+  the same first time, first channel and number of channels. OSKAR's block sizes
+  do not matter.
+- The four products are matched by label: OSKAR's XX is RadioSim's XX.
+
+``autocorrelations`` takes one of two values, because OSKAR writes either:
+
+- ``oskar_noise_and_bias``: noise and OSKAR's mean, for a run that is not a drift
+  scan and sets ``channel_bandwidth_hz`` and ``time_average_sec`` to ``dnu`` and
+  ``tau``. The mean is ``sqrt(2) * SEFD/2`` here, ``sqrt(2)`` times the
+  ``SEFD/2`` that ``noise_and_receiver_bias`` adds.
+- ``oskar_noise_only``: noise without a mean. OSKAR ignores ``time_average_sec``
+  in a drift scan, and a zero bandwidth or time average removes the mean too.
+
+In both, XY and YX of an autocorrelation are two separate draws and not
+conjugates of each other, and each has ``sqrt(2)`` times the sigma of the
+radiometer equation. ``noise_sigma`` holds the sigma of what is drawn. OSKAR
+itself refuses noise on a run with autocorrelations alone; a RadioSim run with
+``correlations: auto`` gets the autocorrelations of OSKAR's ``Both`` run.
+
+What agrees, against OSKAR built with Apple clang on macOS arm64, for four
+stations with different rms, three channels and five times:
+
+- The random integers are the same. The normals go through the C library's
+  ``log``, ``sin`` and ``cos``. Of 1 000 000 normals, 1017 differed from
+  OSKAR's, by at most 2 units in the last place, because that OSKAR build calls
+  a combined sine-cosine routine.
+- The noise in Jy of a double-precision OSKAR run agrees to 2 units in the last
+  place in every real and imaginary part. Turning the rms into an SEFD and back
+  costs part of that.
+- A single-precision OSKAR run draws the same double-precision normals and
+  rounds the rms and the sum to float32. It agrees to ``1.6e-7`` of the noise
+  rms.
+
+So this is not bit-for-bit equality. With another compiler or C library the last
+digits may differ by another amount; no other platform was measured.
+
+What OSKAR cannot represent is refused:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Code
+     - Reason
+   * - ``noise_oskar_model``
+     - OSKAR draws every correlation alone: ``independent`` only
+   * - ``noise_oskar_sky_temperature``
+     - OSKAR's rms is fixed per station and channel and never includes the
+       simulated sky: ``excluded`` only
+   * - ``noise_oskar_autocorrelations``
+     - the two values above only (and
+       ``noise_autocorrelations_need_oskar_generator`` refuses them under
+       RadioSim's generator)
+   * - ``noise_oskar_seed``
+     - the seed is below ``2**32``. OSKAR's settings file takes 1 to
+       ``2**31 - 1``
+   * - ``noise_oskar_receptor_basis``, ``noise_oskar_receptor_values``
+     - linear receptors reported as linear, with one value for both receptors of
+       an antenna
+   * - ``noise_oskar_frequency_grid``, ``noise_oskar_sample_size``
+     - evenly spaced channels, one channel width and one integration time
+   * - ``noise_oskar_counter_range``
+     - OSKAR counts time-channel slices and baselines in 31 bits
+
+OSKAR's ``pol_mode Scalar`` uses another generator (Philox2x32) for Stokes I
+alone and is not available.
 
 The result
 ----------
@@ -555,5 +663,3 @@ A complete section
      autocorrelations: noise_and_receiver_bias
      store_noiseless: true
      weights_export: sample_count
-
-Not yet available: an OSKAR bit-compatible generator.

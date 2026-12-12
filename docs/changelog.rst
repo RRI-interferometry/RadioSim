@@ -9,6 +9,25 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Thermal noise: OSKAR's noise realisation.** ``noise.generator`` takes a
+  second value, ``oskar.philox4x32-10.box-muller.v1``, which draws the noise an
+  OSKAR run (``pol_mode Full``) adds for the same seed, so that the two noisy
+  cubes can be subtracted. ``noise.autocorrelations`` takes two values for it
+  alone: ``oskar_noise_and_bias``, with OSKAR's mean of ``sqrt(2)`` times
+  RadioSim's receiver bias, and ``oskar_noise_only``, which is what an OSKAR
+  drift scan writes. Compared sample by sample with runs of OSKAR 2.12.3-dev on
+  macOS arm64 (four stations with different rms, three channels, five times),
+  every real and imaginary part agrees to 2 units in the last place in double
+  precision, and to ``1.6e-7`` of the noise rms for a single-precision OSKAR run.
+  The mode is not bit-for-bit: 1017 of 1 000 000 normals differ, by at most 2
+  units in the last place, in the sine. What one OSKAR run cannot hold is refused
+  with a named code: the two correlated models, ``sky_temperature:
+  run_autocorrelations``, circular or unequal receptors, uneven channels,
+  several channel widths or integration times, and a seed of ``2**32`` or more.
+  A document that keeps ``radiosim.philox4x32-10.box-muller.v1`` keeps its noise.
+  ``tests/crossvalidation/test_oskar_noise_comparison.py`` repeats the comparison
+  where OSKAR is built. See ``docs/user_guide/thermal_noise.rst``.
+
 - **Thermal noise: covariance between products and the strong-source term.**
   ``noise.model`` takes two new values. ``baseline_covariance`` gives the four
   correlations of one baseline the second moments of a correlator's noise,
