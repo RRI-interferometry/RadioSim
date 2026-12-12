@@ -68,9 +68,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import Any
+from typing import Any, TypeAlias, cast
 
 import numpy as np
+from numpy.typing import NDArray
 
 from radiosim.core.beam.aperture import (
     _gauss_legendre,  # pyright: ignore[reportPrivateUsage]
@@ -88,6 +89,13 @@ from radiosim.core.beam.models import (
     ResolvedUniformAperture,
     ResolvedUniformGaussianAperture,
 )
+
+#: Array annotations.  The working width follows the resolved beam dtype; the
+#: names say only real or complex.
+_Real: TypeAlias = NDArray[np.float64]
+_Complex: TypeAlias = NDArray[np.complex128]
+_Sums: TypeAlias = tuple[_Real, _Complex, _Complex, _Real]
+_Potential: TypeAlias = tuple[_Complex, _Complex, _Real, _Complex, _Complex, _Real]
 
 _C_M_PER_S = 299_792_458.0
 
@@ -116,7 +124,12 @@ _BLOCK_ELEMENTS = 1 << 21
 _TRANSFORM_TOLERANCE_EPS = 4096.0
 
 
-def _jacobi(terms: int, alpha: int, beta: int, x: np.ndarray) -> np.ndarray:
+def _phasor(angle: _Real) -> _Complex:
+    """Return ``exp(i angle)`` at the width of ``angle``."""
+    return cast(_Complex, np.exp(1j * angle))
+
+
+def _jacobi(terms: int, alpha: int, beta: int, x: _Real) -> _Real:
     """Return ``P_k^(alpha, beta)(x)`` for ``k < terms``, stacked last."""
     out = np.zeros((*x.shape, terms), dtype=x.dtype)
     if terms == 0:
@@ -134,9 +147,7 @@ def _jacobi(terms: int, alpha: int, beta: int, x: np.ndarray) -> np.ndarray:
     return out
 
 
-def _radial_terms(
-    arg: np.ndarray, m: int, terms: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _radial_terms(arg: _Real, m: int, terms: int) -> tuple[_Real, _Real, _Real]:
     """Return ``P_k^(0,m)(2u - 1)`` and its two derivatives in ``u``."""
     # d/dx P_k^(a,b) = (k + a + b + 1)/2 P_(k-1)^(a+1,b+1); d(2u - 1)/du = 2.
     k = np.arange(terms)
@@ -161,19 +172,19 @@ class _Basis:
     the bars are derivatives with respect to ``conj(x)``.
     """
 
-    value: np.ndarray
-    bar: np.ndarray
-    bar_bar: np.ndarray
-    mixed: np.ndarray
+    value: _Real
+    bar: _Complex
+    bar_bar: _Complex
+    mixed: _Real
 
 
-def _basis(x: np.ndarray, azimuthal: int, radial: int) -> _Basis:
+def _basis(x: _Complex, azimuthal: int, radial: int) -> _Basis:
     u = x.real**2 + x.imag**2
     arg = 2 * u - 1
-    values: list[np.ndarray] = []
-    bars: list[np.ndarray] = []
-    bar_bars: list[np.ndarray] = []
-    mixeds: list[np.ndarray] = []
+    values: list[_Real] = []
+    bars: list[_Complex] = []
+    bar_bars: list[_Complex] = []
+    mixeds: list[_Real] = []
     conj = np.conj(x)
     for m in range(azimuthal + 1):
         g, first, second = _radial_terms(arg, m, radial)
@@ -194,9 +205,7 @@ def _basis(x: np.ndarray, azimuthal: int, radial: int) -> _Basis:
     )
 
 
-def _polar_sums(
-    rho: np.ndarray, chi: np.ndarray, coefficients: np.ndarray
-) -> tuple[np.ndarray, ...]:
+def _polar_sums(rho: _Real, chi: _Real, coefficients: _Real) -> _Sums:
     """Return the four :class:`_Basis` sums over the grid ``rho x chi``.
 
     ``coefficients`` has shape ``(azimuthal orders, radial terms)``.  The basis
@@ -206,7 +215,7 @@ def _polar_sums(
     """
     u = rho * rho
     arg = 2 * u - 1
-    x = rho[:, None] * np.exp(1j * chi)[None, :]
+    x = rho[:, None] * _phasor(chi)[None, :]
     conj = np.conj(x)
     c = coefficients.astype(rho.dtype)
     value = np.zeros(x.shape, dtype=rho.dtype)
@@ -226,19 +235,24 @@ def _polar_sums(
             bar_bar += 2 * half * first[:, None] * x
         if m >= 2:
             bar_bar += conj ** (m - 2) * (m * (m - 1)) / 2 * g[:, None]
-    return tuple(part.reshape(-1) for part in (value, bar, bar_bar, mixed))
+    return (
+        value.reshape(-1),
+        bar.reshape(-1),
+        bar_bar.reshape(-1),
+        mixed.reshape(-1),
+    )
 
 
 @dataclass(frozen=True, slots=True)
 class _Rays:
     """The traced rays of one set of feed directions ``w``."""
 
-    aperture: np.ndarray  #: complex ``x + i y`` of the aperture point, from ``O``
-    z_w: np.ndarray  #: ``dZ/dw``
-    z_wbar: np.ndarray  #: ``dZ/d(conj(w))``
-    rotation: np.ndarray  #: unit complex ``exp(i t)``
-    subreflector: np.ndarray  #: ``(n, 3)`` subreflector points, from ``O``
-    main_distance: np.ndarray  #: subreflector-to-main ray length
+    aperture: _Complex  #: complex ``x + i y`` of the aperture point, from ``O``
+    z_w: _Complex  #: ``dZ/dw``
+    z_wbar: _Complex  #: ``dZ/d(conj(w))``
+    rotation: _Complex  #: unit complex ``exp(i t)``
+    subreflector: _Real  #: ``(n, 3)`` subreflector points, from ``O``
+    main_distance: _Real  #: subreflector-to-main ray length
 
 
 class DualReflectorOptics:
@@ -274,7 +288,7 @@ class DualReflectorOptics:
         # r + |PM| - z_M = 2a + 2F for both conics, z_M from the main focus; the
         # map measures it from the feed.
         self._path = two_a + 2.0 * model.main_focal_length_m + fz
-        self._coefficients: np.ndarray | None = None
+        self._coefficients: _Real | None = None
         self._order = (0, 0)
         self.shaping_density_error = 0.0
         self.shaping_rim_error = 0.0
@@ -327,7 +341,7 @@ class DualReflectorOptics:
         model = self.model
         angle = 2.0 * math.pi * np.arange(256) / 256
         rim = np.concatenate(
-            [f * self._cone * np.exp(1j * angle) for f in (1.0, 0.75, 0.5, 0.25, 0.0)]
+            [f * self._cone * _phasor(angle) for f in (1.0, 0.75, 0.5, 0.25, 0.0)]
         )
         rays = self.trace(rim)
         finite = np.all(np.isfinite(rays.subreflector)) and np.all(
@@ -364,16 +378,14 @@ class DualReflectorOptics:
                 f"it lands {float(abs(rays.aperture[-1] - centre))!r} m from the "
                 f"aperture centre, and the aperture radius is {radius!r} m."
             )
-        edge = self.trace(self._lit_radius(angle) * np.exp(1j * angle))
+        edge = self.trace(self._lit_radius(angle) * _phasor(angle))
         outside = float(np.max(np.abs(edge.aperture - centre))) / radius - 1.0
         if not outside <= 2.0 * SHAPING_RIM_TOLERANCE:
             raise self._fail("the main rim has no closed image in the feed cone.")
 
     # -- rays -----------------------------------------------------------
 
-    def _potential(
-        self, w: np.ndarray, sums: tuple[np.ndarray, ...] | None
-    ) -> tuple[np.ndarray, ...]:
+    def _potential(self, w: _Complex, sums: _Sums | None) -> _Potential:
         """Return ``tau, dtau/dw, exp(L), B, dB/d(conj tau), dB/dtau``.
 
         ``sums`` is the shaping perturbation of ``L`` and its derivatives with
@@ -397,7 +409,7 @@ class DualReflectorOptics:
             b_mix = b_mix + mixed
         return tau, tau_w, exp_l, b, b_bar, b_mix
 
-    def _chart_factors(self, tau: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def _chart_factors(self, tau: _Complex) -> tuple[_Real, _Real]:
         """Return ``conj(dx/dtau)`` and ``conj(d2x/dtau2)`` of ``x = w/W``."""
         t = self._turn
         return (
@@ -405,9 +417,7 @@ class DualReflectorOptics:
             np.conj(-2 * t * (1 + t * t) / (1 + t * tau) ** 3) / self._cone,
         )
 
-    def _chart_sums(
-        self, w: np.ndarray, sums: tuple[np.ndarray, ...]
-    ) -> tuple[np.ndarray, ...]:
+    def _chart_sums(self, w: _Complex, sums: _Sums) -> _Sums:
         """Carry summed basis derivatives from ``x`` to ``conj(tau)``."""
         value, bar, bar_bar, mixed = sums
         first, second = self._chart_factors((w + self._turn) / (1 - self._turn * w))
@@ -418,7 +428,7 @@ class DualReflectorOptics:
             (first.real**2 + first.imag**2) * mixed,
         )
 
-    def _chart(self, tau: np.ndarray, basis: _Basis) -> tuple[np.ndarray, ...]:
+    def _chart(self, tau: _Complex, basis: _Basis) -> _Sums:
         """Carry every basis function's derivatives from ``x`` to ``conj(tau)``."""
         first, second = self._chart_factors(tau)
         return (
@@ -428,7 +438,7 @@ class DualReflectorOptics:
             (first.real**2 + first.imag**2)[:, None] * basis.mixed,
         )
 
-    def trace(self, w: np.ndarray, sums: tuple[np.ndarray, ...] | None = None) -> _Rays:
+    def trace(self, w: _Complex, sums: _Sums | None = None) -> _Rays:
         """Trace the rays leaving the feed at ``w = tan(psi/2) exp(i chi)``.
 
         ``sums`` hands in the shaped pair's basis sums when the caller has them.
@@ -471,15 +481,15 @@ class DualReflectorOptics:
 
     # -- feed and prescription ------------------------------------------
 
-    def feed_voltage(self, psi: np.ndarray) -> np.ndarray:
+    def feed_voltage(self, psi: _Real) -> _Real:
         """Return the balanced feed's voltage pattern, ``1`` on its axis."""
         feed = self.model.feed
-        if type(feed) is ResolvedCosinePowerFeed:
+        if isinstance(feed, ResolvedCosinePowerFeed):
             return np.cos(psi) ** feed.exponent
         edge = math.radians(self.model.subreflector_half_angle_deg)
         return np.exp(-math.log(10.0) / 20.0 * feed.edge_taper_db * (psi / edge) ** 2)
 
-    def prescribed_log_power(self, q: np.ndarray) -> np.ndarray:
+    def prescribed_log_power(self, q: _Real) -> _Real:
         """Return ``ln G`` of the prescription at fractional radius ``q``."""
         shaping = self.model.shaping
         if type(shaping) is ResolvedUniformGaussianAperture:
@@ -501,8 +511,8 @@ class DualReflectorOptics:
         the density error on separate points reaches its target or the ladder
         ends.
         """
-        best: tuple[float, float, np.ndarray, tuple[int, int]] | None = None
-        start: np.ndarray | None = None
+        best: tuple[float, float, _Real, tuple[int, int]] | None = None
+        start: _Real | None = None
         for order in _BASIS_LADDER:
             coefficients = self._newton(order, start)
             if coefficients is None:
@@ -532,7 +542,7 @@ class DualReflectorOptics:
         self.shaping_density_error, self.shaping_rim_error = best[0], best[1]
         self._coefficients, self._order = best[2], best[3]
 
-    def _blend(self, q: np.ndarray, share: float) -> np.ndarray:
+    def _blend(self, q: _Real, share: float) -> _Real:
         """``ln`` power between the concentric conic's distribution and ``G``."""
         w = q * self._cone
         conic = 2.0 * np.log(self.feed_voltage(2.0 * np.arctan(w))) - 2.0 * np.log1p(
@@ -564,24 +574,22 @@ class DualReflectorOptics:
 
     def _collocation(
         self, radial: int, azimuthal: int
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[_Complex, _Real, _Complex]:
         """Return ``(w, weight, rim w)``; the half disk is enough by symmetry."""
         nodes, weights = _gauss_legendre(radial, np.dtype(np.float64))
         rho = 0.5 * (nodes + 1.0)
         chi = math.pi * (np.arange(azimuthal) + 0.5) / azimuthal
-        w = (rho[:, None] * np.exp(1j * chi)[None, :]).reshape(-1) * self._cone
+        w = (rho[:, None] * _phasor(chi)[None, :]).reshape(-1) * self._cone
         weight = np.repeat(weights * rho / azimuthal, azimuthal)
-        return w, weight, self._cone * np.exp(1j * chi)
+        return w, weight, self._cone * _phasor(chi)
 
-    def _density_terms(self, w: np.ndarray) -> np.ndarray:
+    def _density_terms(self, w: _Complex) -> _Real:
         """Feed power per unit ``dA_w``: ``I(psi) 4/(1 + |w|^2)^2``."""
         square = w.real**2 + w.imag**2
         psi = 2.0 * np.arctan(np.sqrt(square))
         return self.feed_voltage(psi) ** 2 * 4.0 / (1.0 + square) ** 2
 
-    def _newton(
-        self, order: tuple[int, int], start: np.ndarray | None
-    ) -> np.ndarray | None:
+    def _newton(self, order: tuple[int, int], start: _Real | None) -> _Real | None:
         """Solve on one basis, from a smaller basis's solution when there is one.
 
         Without a start the prescription is approached from the conic's own
@@ -603,8 +611,8 @@ class DualReflectorOptics:
         sign = 0.0
 
         def system(
-            c: np.ndarray, share: float, constant: float, *, jacobian: bool
-        ) -> tuple[np.ndarray, np.ndarray | None]:
+            c: _Real, share: float, constant: float, *, jacobian: bool
+        ) -> tuple[_Real, _Real | None]:
             nonlocal sign
             _, _, exp_l, b, b_bar, b_mix = self._potential(
                 everything, (value @ c, bar @ c, bar_bar @ c, mixed @ c)
@@ -706,7 +714,7 @@ class DualReflectorOptics:
         return c
 
     def _prescription_errors(
-        self, coefficients: np.ndarray, order: tuple[int, int]
+        self, coefficients: _Real, order: tuple[int, int]
     ) -> tuple[float, float]:
         """Return the density RMS and rim errors on points not collocated."""
         w, weight, rim = self._collocation(2 * order[1] + 17, 2 * order[0] + 15)
@@ -734,7 +742,7 @@ class DualReflectorOptics:
 
     # -- aperture quadrature --------------------------------------------
 
-    def _lit_radius(self, chi: np.ndarray) -> np.ndarray:
+    def _lit_radius(self, chi: _Real) -> _Real:
         """Return ``|w|`` at the edge of the lit aperture along each azimuth.
 
         Light reaches the aperture inside the feed cone and inside the main
@@ -783,7 +791,7 @@ class DualReflectorOptics:
 
     def aperture_nodes(
         self, radial: int, azimuthal: int, real_dtype: np.dtype[Any]
-    ) -> tuple[np.ndarray, ...]:
+    ) -> tuple[_Real, _Real, _Real, _Real, _Real]:
         """Return ``x, y, A cos t dA, A sin t dA, A dA`` over the half aperture.
 
         ``x`` and ``y`` are measured from the aperture centre.  The half with
@@ -805,8 +813,8 @@ class DualReflectorOptics:
             chi = (np.arange(azimuthal, dtype=real_dtype) + half) * pi / count
             chi_weight = np.full(azimuthal, pi / count, dtype=real_dtype)
         else:
-            arcs: list[np.ndarray] = []
-            arc_weights: list[np.ndarray] = []
+            arcs: list[_Real] = []
+            arc_weights: list[_Real] = []
             for low, high in pairwise(breaks):
                 width = real_dtype.type(high) - real_dtype.type(low)
                 order = max(24, math.ceil(1.6 * azimuthal * (high - low) / math.pi))
@@ -818,7 +826,7 @@ class DualReflectorOptics:
         reach = self._lit_radius(chi)
         modulus = (rho[:, None] * reach[None, :]).reshape(-1)
         direction = np.broadcast_to(
-            np.exp(1j * chi.astype(np.result_type(real_dtype, np.complex64))),
+            _phasor(chi),
             (rho.size, chi.size),
         ).reshape(-1)
         w = modulus * direction
@@ -859,7 +867,7 @@ class DualReflectorOptics:
         float64 = np.dtype(np.float64)
         _, _, co, cross, total = self.aperture_nodes(96, 96, float64)
         angle = 2.0 * math.pi * np.arange(720) / 720
-        rim = self.trace(self._cone * np.exp(1j * angle))
+        rim = self.trace(self._cone * _phasor(angle))
         return DualReflectorSummary(
             equivalent_focal_length_m=self.equivalent_focal_length_m,
             equivalent_tilt_deg=self.equivalent_tilt_deg,
@@ -897,13 +905,13 @@ class DualReflectorSummary:
 
 
 def _map(
-    tau: np.ndarray,
-    exp_l: np.ndarray,
-    b: np.ndarray,
-    b_bar: np.ndarray,
-    b_mix: np.ndarray,
+    tau: _Complex,
+    exp_l: _Real,
+    b: _Complex,
+    b_bar: _Complex,
+    b_mix: _Real,
     path: float,
-) -> tuple[np.ndarray, ...]:
+) -> tuple[_Complex, _Complex, _Complex, _Complex, _Real, _Real]:
     """Return ``Z, dZ/dtau, dZ/d(conj tau), zeta, E, K`` (module docstring)."""
     d = 1 + np.conj(tau) * b
     zeta = b / d
@@ -951,7 +959,9 @@ class OffsetDualReflectorEvaluator:
         self._direction_rad = math.radians(
             optics.model.offset_direction_position_angle_deg
         )
-        self._nodes: dict[tuple[int, int], tuple[np.ndarray, ...]] = {}
+        self._nodes: dict[
+            tuple[int, int], tuple[_Real, _Real, _Real, _Real, _Real]
+        ] = {}
 
     def voltage_feature_scale_rad(self, frequency_hz: float) -> float:
         self._require_frequency(frequency_hz)
@@ -1075,8 +1085,8 @@ class OffsetDualReflectorEvaluator:
             self._nodes[key] = found
         x, y, even, odd, total = found
         norm = np.sum(total)
-        co = np.empty(k_x.shape, dtype=self._result_dtype)
-        cross = np.empty(k_x.shape, dtype=self._result_dtype)
+        co: _Complex = np.empty(k_x.shape, dtype=self._result_dtype)
+        cross: _Complex = np.empty(k_x.shape, dtype=self._result_dtype)
         block = max(1, _BLOCK_ELEMENTS // x.size)
         for start in range(0, k_x.size, block):
             part = slice(start, start + block)
@@ -1108,7 +1118,7 @@ def dual_reflector_optics(
     if found is None:
         found = DualReflectorOptics(model, diameter_m=diameter_m, identity=identity)
         while len(_CACHE) >= _CACHE_SIZE:
-            _CACHE.pop(next(iter(_CACHE)))
+            del _CACHE[next(iter(_CACHE))]
         _CACHE[key] = found
     return found
 
