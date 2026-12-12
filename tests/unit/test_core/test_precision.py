@@ -19,7 +19,7 @@ from radiosim.io.config import (
     RadioSimConfig,
     collect_semantic_issues,
 )
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 
 
 @pytest.mark.parametrize(
@@ -231,7 +231,7 @@ def test_explicit_jax_or_numba_float128_is_semantic_issue(tmp_path, backend):
     data = valid_config_mapping(
         tmp_path,
         execution={
-            "backend": backend,
+            **backend_execution(backend),
             "precision": {"sky_model": {"flux": "float128"}},
         },
     )

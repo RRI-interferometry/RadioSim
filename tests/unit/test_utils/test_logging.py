@@ -91,3 +91,21 @@ class TestRichHandlerLiteralMessages:
         finally:
             logger.handlers = saved_handlers
             logger.setLevel(saved_level)
+
+
+def test_print_table_shows_bracketed_values_verbatim() -> None:
+    """The run banner must show the Dask chunking label, not drop it as markup."""
+    from radiosim.utils import logging as radiosim_logging
+
+    with radiosim_logging.console.capture() as captured:
+        radiosim_logging.print_table(
+            "Simulation Configuration",
+            {
+                "Backend": "dask-cpu[whole_array]",
+                "Other": "dask-cpu[max_chunk_bytes=4096]",
+            },
+        )
+    text = captured.get()
+
+    assert "dask-cpu[whole_array]" in text
+    assert "dask-cpu[max_chunk_bytes=4096]" in text

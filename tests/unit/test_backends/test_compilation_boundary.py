@@ -56,7 +56,7 @@ def test_base_backend_defaults_are_safe() -> None:
     def reference() -> str:
         return "reference"
 
-    for backend in (NumPyBackend(), DaskBackend(mode="cpu")):
+    for backend in (NumPyBackend(), DaskBackend(mode="cpu", chunks="whole_array")):
         assert backend.supports_compilation is False
         # The identity default, so a caller can apply it unconditionally.
         assert backend.compile(reference) is reference
@@ -77,7 +77,9 @@ def test_jax_backend_reports_and_performs_compilation() -> None:
 def test_only_a_compiling_backend_gets_a_compiled_kernel() -> None:
     """The outer scheduler preserves exactly one compiled six-input leaf."""
     numpy_kernel = baseline_contraction_for(NumPyBackend())
-    dask_kernel = baseline_contraction_for(DaskBackend(mode="cpu"))
+    dask_kernel = baseline_contraction_for(
+        DaskBackend(mode="cpu", chunks="whole_array")
+    )
     jax_kernel = baseline_contraction_for(get_backend("jax", device="cpu"))
 
     # Every returned object is now the plain Python baseline scheduler. The JAX

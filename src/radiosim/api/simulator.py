@@ -1367,7 +1367,11 @@ class Simulator:
         print_info(f"Device: {self._device_resources.summary()}")
 
         # Initialize backend with precision
-        self._backend = get_backend(self._backend_name, precision=self._precision)
+        self._backend = get_backend(
+            self._backend_name,
+            precision=self._precision,
+            **self._resolved.execution.backend_options(),
+        )
         logger.debug(f"Using backend: {self._backend.name}")
         if self._backend.precision:
             logger.debug(f"Precision: {self._backend.precision.default}")

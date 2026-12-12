@@ -673,7 +673,16 @@ alias, because an alias would preserve the false claim.
 ```yaml
 execution:
   backend: dask   # was: numba
+  dask:
+    chunks: whole_array   # required since queue row 12; see below
 ```
+
+Since 2026-12-11 `backend: dask` computes on Dask arrays (before, it ran plain
+NumPy) and requires `execution.dask.chunks`: `whole_array` or the largest chunk
+in bytes, with no default, because the choice can change the last bits of a
+result. `execution.dask` is refused with any other backend.
+`get_backend("dask")` requires `chunks=`, and `DaskBackend(use_dask_arrays=...)`
+is removed. See `docs/user_guide/backends.rst`.
 
 `execution.backend: numba` is rejected by the schema:
 

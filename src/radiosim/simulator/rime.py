@@ -121,7 +121,7 @@ class RIMESimulator(VisibilitySimulator):
     .. code-block:: python
 
         # Calculate visibilities with an explicit optional backend
-        backend = get_backend("jax")  # or "numpy", "dask"
+        backend = get_backend("jax")  # or "numpy"; "dask" also needs chunks=...
         visibilities = sim.calculate_visibilities(
             instrument=instrument_view,
             beam_system=beam_system,

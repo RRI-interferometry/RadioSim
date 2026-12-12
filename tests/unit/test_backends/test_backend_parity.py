@@ -4,7 +4,8 @@ Every workload below is solved three times -- once on NumPy (the reference),
 once on CPU JAX, once on the Dask backend -- and compared as follows:
 
 - JAX-CPU: ``|V_jax - V_numpy| <= atol + rtol * |V_numpy|`` with
-  ``rtol = 1e-12`` and ``atol = 1e-12 * max(1, max|V_numpy|)``. Bit-identity is
+  ``rtol = 1e-12`` and ``atol = 1e-12 * max|V_numpy|`` (floored at the smallest
+  normal float64, which matters only for an all-zero cube). Bit-identity is
   **not** required and must not be asserted: XLA may fuse and reorder the source
   reduction, so a float64 sum over ``N`` terms can legitimately differ in its
   last bits. These workloads can be bit-identical on tiny inputs where XLA
@@ -241,7 +242,7 @@ def _backend(name: str):
     if name == "jax":
         return get_backend("jax", device="cpu")
     if name == "dask":
-        return get_backend("dask", mode="cpu")
+        return get_backend("dask", mode="cpu", chunks="whole_array")
     return get_backend("numpy")
 
 
@@ -267,7 +268,8 @@ def assert_within_section_13_5(reference: np.ndarray, candidate: np.ndarray) -> 
     """Assert the JAX-CPU tolerance predicate and return the measured deviation."""
     assert candidate.shape == reference.shape
     assert candidate.dtype == reference.dtype
-    scale = max(1.0, float(np.max(np.abs(reference))))
+    # Relative to the brightest NumPy visibility, never to one data unit.
+    scale = max(float(np.max(np.abs(reference))), float(np.finfo(np.float64).tiny))
     atol = ATOL_SCALE * scale
     deviation = float(np.max(np.abs(candidate - reference)))
     allowed = atol + RTOL * np.abs(reference)

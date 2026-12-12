@@ -149,6 +149,18 @@ def valid_config_mapping(
     return merged
 
 
+def backend_execution(backend: str) -> dict[str, Any]:
+    """The ``execution`` keys that select ``backend`` in a test document.
+
+    ``dask`` also needs its required ``execution.dask`` block; the tests use
+    one chunk per array, the choice under which Dask runs the same NumPy call
+    on the same whole array as the NumPy backend.
+    """
+    if backend == "dask":
+        return {"backend": "dask", "dask": {"chunks": "whole_array"}}
+    return {"backend": backend}
+
+
 #: The two synthetic sources whose combination resolves to a hybrid model:
 #: one point payload and one HEALPix payload, disjoint by construction.
 HYBRID_SKY_SOURCES: tuple[dict[str, Any], ...] = (

@@ -32,7 +32,11 @@ from tests.fixtures.beamfits import (
     BeamScienceVariant,
     write_scalar_efield_beamfits,
 )
-from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
+from tests.fixtures.configs import (
+    backend_execution,
+    valid_config_mapping,
+    with_receptor_frame,
+)
 
 FREQUENCY_HZ = 100_000_000.0
 FREQUENCIES = np.array([FREQUENCY_HZ], dtype=np.float64)
@@ -1179,7 +1183,7 @@ def test_pointing_and_ruze_are_backend_parity_clean(tmp_path, backend_name):
     def _cube(backend: str) -> np.ndarray:
         mapping = _tier7i_mapping(tmp_path, beams)
         execution = dict(mapping["execution"])
-        execution["backend"] = backend
+        execution.update(backend_execution(backend))
         mapping["execution"] = execution
         simulator = Simulator.from_mapping(
             with_receptor_frame(mapping), base_dir=tmp_path

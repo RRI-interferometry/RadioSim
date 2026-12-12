@@ -27,7 +27,11 @@ from radiosim import Simulator
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import SkyModel
 from radiosim.core.sky.containers import PointSourceData
-from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
+from tests.fixtures.configs import (
+    backend_execution,
+    valid_config_mapping,
+    with_receptor_frame,
+)
 
 _EAST_M = (0.0, 10_000.0, 100_000.0)
 _FREQ_HZ = 150e6
@@ -348,7 +352,7 @@ def _run_sky(
         )
         monkeypatch.setattr(parallel, "_run_one_loader", lambda *_args: model)
         mapping = _mapping(tmp_path, precision)
-    mapping["execution"] = {**mapping["execution"], "backend": backend}
+    mapping["execution"] = {**mapping["execution"], **backend_execution(backend)}
     result = Simulator.from_mapping(
         with_receptor_frame(mapping), base_dir=tmp_path
     ).run(progress=False)

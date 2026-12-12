@@ -1433,16 +1433,23 @@ def test_backend_conversion_uses_resolved_numpy_and_dask_backends(
 
     for backend in (
         NumPyBackend(precision=precision),
-        DaskBackend(mode="cpu", precision=precision),
+        DaskBackend(mode="cpu", precision=precision, chunks="whole_array"),
     ):
         result = system.evaluate_jones(
             AntennaId(0, "ANT0"),
             backend=backend,
             **arguments,
         )
-        assert isinstance(result, np.ndarray)
         assert result.dtype == np.dtype(np.complex128)
-        assert not result.flags.writeable
+        if isinstance(backend, DaskBackend):
+            # The Dask backend hands the solver a Dask array, not a host copy.
+            import dask.array as da
+
+            assert isinstance(result, da.Array)
+            result = backend.to_numpy(result)
+        else:
+            assert isinstance(result, np.ndarray)
+            assert not result.flags.writeable
         np.testing.assert_array_equal(result, np.eye(2)[None, ...])
 
 

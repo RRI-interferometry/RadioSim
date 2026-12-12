@@ -11,7 +11,11 @@ from radiosim.api import Simulator as RealSimulator
 from radiosim.cli.main import cli, run_config_mode
 from radiosim.io.config import load_config
 from radiosim.io.config_resolution import SimulationOverrides, WorkflowOverrides
-from tests.fixtures.configs import valid_config_mapping, write_config_yaml
+from tests.fixtures.configs import (
+    backend_execution,
+    valid_config_mapping,
+    write_config_yaml,
+)
 
 
 def _invoke_config(runner: CliRunner, config_path: Path, *args: str):
@@ -57,7 +61,7 @@ def test_cli_backend_default_is_none_and_preserves_document(
 ):
     config_path = write_config_yaml(
         tmp_path,
-        valid_config_mapping(tmp_path, execution={"backend": document_backend}),
+        valid_config_mapping(tmp_path, execution=backend_execution(document_backend)),
     )
 
     result = _invoke_config(CliRunner(), config_path)
@@ -77,7 +81,8 @@ def test_explicit_cli_backend_is_a_frozen_override(
         valid_config_mapping(tmp_path, execution={"backend": "numpy"}),
     )
 
-    result = _invoke_config(CliRunner(), config_path, "--backend", override)
+    chunks = ("--dask-chunks", "whole_array") if override == "dask" else ()
+    result = _invoke_config(CliRunner(), config_path, "--backend", override, *chunks)
 
     assert result.exit_code == 0, result.output
     assert (

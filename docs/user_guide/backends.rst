@@ -30,11 +30,11 @@ Available backends
      - Generic JAX follows its runtime; named ``cpu``, ``gpu``, and ``tpu``
        devices never fall back.
    * - ``dask``
-     - NumPy, optionally
-       through Dask arrays
+     - NumPy kernels on
+       Dask arrays
      - CPU
      - none
-     - Renamed from ``numba`` before v1.0.
+     - Requires ``execution.dask.chunks``; renamed from ``numba`` before v1.0.
    * - ``auto``
      - NumPy on the host
      - CPU
@@ -46,6 +46,58 @@ behind that name never compiled a kernel: it called the same NumPy operations
 the NumPy backend calls, so the name described a capability that did not exist.
 It is now ``dask``, and the rename adds no compilation and no acceleration --
 see :doc:`../migration_guide`.
+
+The ``dask`` backend
+--------------------
+
+``backend: dask`` computes on Dask arrays: the solver builds one task graph and
+it is computed once, when the cube is copied to the host. Until 2026-12 it did
+not: the backend wrapped arrays only with a ``use_dask_arrays`` flag that
+nothing in the package set, so ``backend: dask`` ran plain NumPy. The flag is
+removed.
+
+How the arrays are chunked is required, with no default, because it can change
+results:
+
+.. code-block:: yaml
+
+   execution:
+     backend: dask
+     dask:
+       chunks: whole_array  # or the largest chunk in bytes, e.g. 4194304
+
+The same choice is ``SimulationOverrides(dask_chunks=...)``,
+``--dask-chunks whole_array|BYTES`` on the command line, and
+``get_backend("dask", chunks=...)``. ``execution.dask`` is refused with any
+other backend. ``result.backend.actual_backend`` records it, for example
+``dask-cpu[whole_array]`` or ``dask-cpu[max_chunk_bytes=4194304]``.
+
+- ``whole_array``: every array the backend creates is one chunk, and a
+  ``matmul`` or ``sum`` sees its operand as one chunk even when it was
+  assembled from several (``numpy.stack`` of Dask arrays has one chunk per
+  input).
+- A byte limit: Dask's ``auto`` chunking under that ``array.chunk-size``. The
+  two matrix axes of a ``matmul`` operand are always kept whole; every other
+  axis, including the source axis that the contraction sums over, may be
+  split, and a split sum is combined in Dask's order rather than NumPy's.
+
+Measured on 2026-12-11 (M1 Max, NumPy 2.3.2, Dask 2025.7.0), through the public
+``Simulator`` path, against a NumPy-backend run of the same document: 40-source
+point, 40-source ``nside: 8`` HEALPix and the two-component hybrid fixture skies,
+each unpolarized and polarized (fraction 0.3, ``V`` fraction 0.05), each without
+and with a ``jones:`` block of ``G``, ``B``, ``D``, ``X``, ``Rc``, ``Kd``, ``M``
+and ``Q`` (12 cases):
+
+- ``whole_array`` and a 4096-byte limit: bit-identical in all 12 cases.
+- A 64-byte limit: the 4 hybrid cases bit-identical (the hybrid fixture has 2
+  point sources and an ``nside: 1`` map); the 8 point and HEALPix cases not,
+  with ``max|dV| / max|V|`` from 2.3e-16 to 5.5e-16, the largest on the
+  polarized point sky with the ``jones:`` block.
+
+Other workloads are not covered by these numbers. Bit identity rests on Dask
+calling the same NumPy function on the same values in the same order; a chunk
+layout that splits a reduction breaks that, and only ``whole_array`` excludes it
+by construction.
 
 ``auto`` selection
 ------------------
@@ -71,6 +123,8 @@ Configuration
      backend: numpy  # numpy | jax | dask | auto
      precision:
        preset: double
+     # dask:          # required with backend: dask, refused otherwise
+     #   chunks: whole_array
 
 For a YAML document, a call-site override is explicit:
 
@@ -286,14 +340,32 @@ Benchmark position
 ------------------
 
 ``pixi run bench`` produces the benchmark records; none are committed to the
-repository, so nothing below is a quoted measurement. What the backend design
-and the parity tests establish is:
+repository, so no benchmark record is quoted below. The Dask numbers are the
+parity measurement and one orientation run, each named with its sample. What
+the backend design, the parity tests and those runs establish is:
 
-- Dask delegates to the same NumPy operations and is expected to be
-  bit-identical to NumPy.
+- Dask computes on Dask arrays whose chunks are NumPy arrays. Under
+  ``chunks: whole_array`` it was bit-identical to NumPy in every case measured
+  (see `The dask backend`_); a byte limit small enough to split the source sums
+  was not. The benchmark harness's ``dask`` row runs ``whole_array`` and
+  requires byte identity of each record.
+- Dask is slower than NumPy at the sizes measured so far. One orientation run,
+  not a benchmark (2026-12-11, M1 Max with other jobs running, load average
+  14 to 18 on 10 cores; 2000-source point sky, 3 baselines, 3 channels, 20
+  times; median of three ``Simulator.run()`` wall times): NumPy 0.12 s; Dask
+  ``whole_array`` 1.33 s, 1 MiB chunks 1.36 s, 64 KiB chunks 1.57 s. Under
+  Dask the solver builds the task graph and the graph is computed when the
+  cube is copied to the host, so ``result.performance.solver_seconds`` counts
+  the building (0.93 s in the ``whole_array`` run) and
+  ``host_transfer_seconds`` the computing (0.33 s). The 64 KiB run differed
+  from NumPy by ``max|dV| / max|V| = 2.1e-15``; the other two Dask runs were
+  bit-identical.
 - JAX-CPU is checked against NumPy within the tolerance
   ``|dV| <= atol + rtol*|V|``, ``rtol = 1e-12``,
-  ``atol = 1e-12 * max(1, max|V|)``. Bit-identity is neither required nor
+  ``atol = 1e-12 * max|V|`` with ``max|V|`` the largest NumPy visibility
+  magnitude, floored at the smallest normal float64 (2.2e-308) so that only an
+  all-zero cube meets the floor. The atol is relative, so a faint workload is
+  held to the same fraction of its peak as a bright one. Bit-identity is neither required nor
   asserted: XLA may fuse and reorder the source reduction.
 - On CPU-only hosts, JAX has been observed to be slower than NumPy, most
   noticeably on small workloads where per-call dispatch dominates, and
@@ -307,6 +379,44 @@ and the parity tests establish is:
 **No accelerator has been exercised.** RadioSim publishes no GPU, TPU, or
 distributed performance number, because none has been measured. A GPU claim
 requires a real accelerator run.
+
+Realistic-array workload
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every other benchmark workload has two antennas and three baselines, so its
+records measure dispatch overhead rather than an array. ``pixi run bench``
+therefore also times ``mwa128_catalogue_point_sky``: the 128 MWA tiles of the
+bundled ``antenna_layout_examples/1101503312_metafits.fits`` (8128 cross
+baselines), a 100-source point sky drawn within 15 degrees of zenith from
+``dN/dS ~ S^-1.6`` between 0.1 and 10 Jy with spectral indices normal around
+-0.75 (spread 0.15) (fixed seed), 12 channels of 40 kHz around 150 MHz and 4
+integrations of 8 s. Its cost is ``S x B x F x T = 3.9e7``
+source-baseline-channel-time terms per call. It stays marked ``performance`` and
+``slow`` and asserts only record completeness and parity, never a time.
+
+One run (2026-12-11T21:42Z, Apple M1 Max, 10 cores, 64 GB, load average
+about 5; the record ``output/benchmarks/20261211T214254Z-darwin-arm64.json``,
+5 steady iterations each):
+
+- NumPy: 4.78 s per call (median; range 4.74 to 4.85 s), about 120 ns per term;
+  ``tracemalloc`` peak 197 MB. ``max|V| = 16.4``.
+- JAX-CPU: 44.9 s for the first call, compilation included, then 16.1 s per call
+  (median; range 16.0 to 16.3 s), 3.4 times the NumPy time.
+  ``max|dV| = 5.3e-12`` against NumPy, inside the
+  ``atol = 1.64e-11`` the relative rule gives at this ``max|V|``. Its
+  ``tracemalloc`` peak (2.5 MB) does not count XLA's own buffers.
+- The whole bench run (every workload, every backend, the m-mode record checks)
+  took 222 s, with a peak RSS of 2.3 GB.
+
+**Dask is not timed on this workload, and that is a stated limit.** One solve of
+the same array with 100 sources drawn the same way (another seed), 16 channels
+and 6 times (one ``calculate_visibility`` call per backend, timed to the
+synchronized host copy; ``whole_array`` chunks; the same M1 Max with other jobs
+running, load average falling from about 230 to 5) took 7351 s and 14.4 GB of
+peak RSS. NumPy took 29.9 s and 0.84 GB, JAX-CPU 60.8 s (compilation included)
+and 1.4 GB. All three gave ``max|V| = 20.04``. A Dask record needs seven such
+calls. The Dask rows of the smaller workloads stay in every run and are
+byte-identical to NumPy.
 
 Reproducing the records
 -----------------------

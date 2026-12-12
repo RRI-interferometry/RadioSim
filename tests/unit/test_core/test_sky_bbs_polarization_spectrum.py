@@ -26,7 +26,11 @@ from radiosim.core.sky.containers.spectral import evaluate_point_flux_at_freq
 from radiosim.core.sky.loaders.bbs import load_bbs, write_bbs
 from radiosim.core.sky.operations.factories import create_from_arrays
 from radiosim.io.config import BbsSourceConfig
-from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
+from tests.fixtures.configs import (
+    backend_execution,
+    valid_config_mapping,
+    with_receptor_frame,
+)
 
 NU0_HZ = 150e6
 RATIOS = (0.5, 0.8, 1.0, 1.3, 2.0)
@@ -357,7 +361,7 @@ def test_rime_keeps_fixed_polarization_fixed(tmp_path, backend):
         sky_sources=[
             {"kind": "bbs", "filename": str(sky_file), "polarization_spectrum": "fixed"}
         ],
-        execution={"backend": backend},
+        execution=backend_execution(backend),
     )
     mapping["obs_time"] = {
         "start_time": START_ISO,

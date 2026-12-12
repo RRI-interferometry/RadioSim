@@ -237,6 +237,43 @@ Added
   cancels near ``2 b sin(theta) / lambda = 1`` (4.5e-5 at a distance of 1e-12,
   bound 1.8e-14). All figures are from one run on an Apple M1 Max.
 
+- **The Dask backend computes on Dask arrays, with a required chunking
+  choice.** Until now ``execution.backend: dask`` and ``--backend dask`` ran
+  plain NumPy: ``DaskBackend`` wrapped arrays only with ``use_dask_arrays=True``
+  and nothing in the package set it (measured on the fixture document: all 81
+  arrays the solver received were NumPy arrays). The flag is removed and the
+  backend always uses Dask arrays; its ``asarray`` and ``xp.asarray`` keep a
+  Dask input lazy instead of computing it, so a run builds one task graph that
+  is computed once, when the cube is copied to the host. Breaking:
+  ``backend: dask`` now requires ``execution.dask.chunks`` -- ``whole_array``
+  (one chunk per array) or the largest chunk in bytes -- with no default,
+  because the choice can change results; ``execution.dask`` is refused with any
+  other backend (``dask_block_required`` / ``dask_block_forbidden``). The same
+  choice is ``SimulationOverrides(dask_chunks=...)``, ``--dask-chunks`` on the
+  command line (config mode and ``simulate``) and ``get_backend("dask",
+  chunks=...)``, which raises without it. ``DaskBackend(use_dask_arrays=...)``
+  raises with the replacement. The backend name, which
+  ``result.backend.actual_backend`` records, now carries the choice
+  (``dask-cpu[whole_array]``, ``dask-cpu[max_chunk_bytes=N]``); the block is in
+  the resolved configuration echo and stays out of every dump when absent, so a
+  document on another backend keeps its ``scientific_sha256`` and
+  ``provenance_sha256`` (measured on the fixture document). A ``matmul`` keeps
+  the two matrix axes of each operand in one chunk, and under ``whole_array``
+  a ``matmul`` or ``sum`` sees one chunk: a polarized coherency stacked from its
+  four components otherwise reached the contraction with split matrix axes and,
+  with a ``D`` or ``X`` term, differed from NumPy by up to 2.4e-16 of ``max|V|``
+  (measured before that change on 40-source point and HEALPix skies and the
+  hybrid fixture). Measured after it, through the public path, on 12 cases
+  (40-source point, 40-source ``nside: 8`` HEALPix and the hybrid fixture;
+  unpolarized and polarized; without and with a ``jones:`` block of ``G``,
+  ``B``, ``D``, ``X``, ``Rc``, ``Kd``, ``M``, ``Q``): ``whole_array`` and a
+  4096-byte limit bit-identical to NumPy in all 12; a 64-byte limit
+  bit-identical in the 4 hybrid cases and within 2.3e-16 to 5.5e-16 of
+  ``max|V|`` in the other 8. One orientation timing, not a benchmark (M1 Max
+  under load, 2000-source point sky): NumPy 0.12 s, Dask ``whole_array``
+  1.33 s per ``Simulator.run()``. Under Dask, ``solver_seconds`` counts building
+  the graph and ``host_transfer_seconds`` computing it.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
@@ -2003,6 +2040,30 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking: the benchmark harness judges parity relative to the cube and
+  records whether the compiled kernel ran.** ``compare_to_reference`` used
+  ``atol = 1e-12 * max(1, max|V|)``, so below ``max|V| = 1`` the absolute term
+  was a fixed 1e-12: measured on a synthetic cube with a 1e-6-of-peak error, it
+  accepted the error at ``max|V| = 1e-12`` and ``1e-6`` and rejected it from
+  ``1e-3`` up. It now uses ``atol = 1e-12 * max|V|``, floored at the smallest
+  normal float64 (2.2e-308) so that only an all-zero reference meets the floor.
+  Bright cubes (``max|V| >= 1``) get the same atol as before, so no existing
+  record changes there. ``tests/unit/test_backends/test_backend_parity.py``
+  uses the same scale. ``BenchmarkRecord.compilation_used`` and
+  ``RetracingRecord.compilation_used`` were ``backend.supports_compilation``, a
+  capability. They now record use: ``JAXBackend.compiled_calls`` counts calls of
+  a ``compile``-d function, ``TimingMeasurement.compiled_calls`` holds the count
+  over the timed and traced calls, and ``describe_backend`` takes
+  ``timing=`` (keyword only, required). A JAX run that never reaches the
+  compiled kernel now reports ``False``; before, it reported ``True``.
+- ``pixi run bench`` adds one realistic-array workload,
+  ``mwa128_catalogue_point_sky``: 128 MWA tiles (8128 cross baselines), a
+  100-source catalogue-like sky, 12 channels and 4 times. It runs on NumPy and
+  JAX. Dask is left out as a stated limit: on that array with 16 channels and 6
+  times, one Dask ``whole_array`` solve took 7351 s and 14.4 GB peak RSS, and
+  NumPy took 29.9 s (2026-12-11, M1 Max). The figures are in
+  ``docs/user_guide/backends.rst``, "Realistic-array workload".
+
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for
   any other result format. They are given as ``workflow.uvfits_antenna_numbers``
@@ -2323,6 +2384,18 @@ Changed
 
 Fixed
 ^^^^^
+
+- The benchmark harness computed a Dask graph twice per timed call, once in
+  ``synchronize`` and again in ``to_numpy``, because it dropped the
+  synchronized result. Measured on the 2-antenna point workload, 7 harness calls
+  computed 8 graphs. It now keeps the synchronized array.
+- The run banner printed ``dask-cpu`` for ``dask-cpu[whole_array]``: Rich
+  read the bracket as markup. ``print_table`` now prints keys and values
+  as plain text.
+- ``examples/scripts/simple_simulation.py`` offered ``--backend dask`` with
+  no way to choose the chunks, so that choice always failed setup. It adds
+  ``--dask-chunks`` (``whole_array`` or a byte count) and passes it to the
+  built-in and YAML paths.
 
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to

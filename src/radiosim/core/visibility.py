@@ -489,7 +489,7 @@ def _calculate_visibility(
         Canonical frequency centers in Hz.
     backend : ArrayBackend
         Explicit array backend used by supported kernels.
-        Options: get_backend("numpy"), get_backend("jax"), get_backend("dask")
+        Options: get_backend("numpy"), get_backend("jax"), get_backend("dask", chunks=...)
     receptors : ResolvedReceptorSet
         Canonical resolved receptor inventory from ``resolve_receptors()``.
         Supplies the per-antenna receptor term ``C`` and basis transform ``H``.

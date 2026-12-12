@@ -19,7 +19,13 @@ What this module measures:
 3. per-step retracing under a time-varying visible-source count, on NumPy and on
    JAX-CPU;
 4. the compiled kernel's ``(B, S, 2, 2)`` working set against baseline and source
-   counts.
+   counts;
+5. one realistic-array workload (:data:`REALISTIC_WORKLOAD`): the 128 MWA tiles
+   of the bundled ``antenna_layout_examples/1101503312_metafits.fits`` (8128
+   cross baselines), a catalogue-like point sky, many channels and several
+   integrations, so at least one record measures an array of a real size rather
+   than three baselines. Its backends are :data:`REALISTIC_BACKENDS`; the Dask
+   row is a stated limit, not a record (see that constant).
 
 What this module never does: assert a time threshold. No benchmark number is
 hard-coded into an assertion. Every test here asserts record *completeness*,
@@ -42,13 +48,15 @@ from __future__ import annotations
 import importlib.metadata
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
 from astropy import units as u
-from astropy.coordinates import AltAz, SkyCoord
+from astropy.coordinates import AltAz, EarthLocation, SkyCoord
+from astropy.time import Time
 
 import radiosim.core.visibility as point_visibility
 from radiosim.backends import get_backend
@@ -82,12 +90,14 @@ from radiosim.benchmarks import (
 )
 from radiosim.core.iers import pinned_earth_orientation
 from radiosim.core.precision import PrecisionConfig
+from radiosim.core.sky.containers.point import SourceArrays
 from radiosim.core.time_grid import build_observation_time_grid
 from radiosim.core.visibility import _calculate_visibility, calculate_visibility
 from radiosim.core.visibility_healpix import (
     _calculate_visibility_healpix,
     calculate_visibility_healpix,
 )
+from tests.fixtures.configs import backend_execution
 from tests.unit.test_backends import test_backend_parity as parity
 
 pytestmark = [pytest.mark.performance, pytest.mark.slow]
@@ -112,6 +122,41 @@ SCALED_TIME_GRID = build_observation_time_grid(
 #: purpose: the point is the slope, and the slope is already unambiguous here.
 MEMORY_SCALING_PAIRS = ((100, 100), (200, 200), (400, 400), (800, 800))
 
+#: The realistic-array workload: the real MWA layout bundled with the
+#: repository, every cross-correlation, a catalogue-like sky. Sized so that the
+#: seven harness calls per backend finish in minutes on an M1 Max.
+REALISTIC_WORKLOAD = "mwa128_catalogue_point_sky"
+REALISTIC_METAFITS = "1101503312_metafits.fits"
+REALISTIC_SOURCES = 100
+REALISTIC_CHANNELS = 12
+REALISTIC_TIMES = 4
+REALISTIC_LATITUDE_DEG = -26.70331940
+#: astropy ships no type stubs; holding the class as ``Any`` keeps its untyped
+#: chain out of the strict Pyright count. Floats are degrees and metres.
+_EARTH_LOCATION: Any = EarthLocation
+_TIME: Any = Time
+REALISTIC_LOCATION: Any = _EARTH_LOCATION.from_geodetic(
+    lon=116.67081524, lat=REALISTIC_LATITUDE_DEG, height=377.827
+)
+REALISTIC_START = "2025-01-01T12:00:00"
+REALISTIC_TIME_GRID = build_observation_time_grid(
+    start_time=REALISTIC_START,
+    duration_seconds=8.0 * REALISTIC_TIMES,
+    cadence_seconds=8.0,
+)
+#: 40 kHz channels centred on 150 MHz, the MWA fine-channel width.
+REALISTIC_FREQUENCIES = 150e6 + 40e3 * (
+    np.arange(REALISTIC_CHANNELS, dtype=np.float64) - REALISTIC_CHANNELS // 2
+)
+
+#: Backends the realistic workload is timed on. Dask is left out on purpose,
+#: and the limit is stated rather than hidden: one Dask ``whole_array`` solve of
+#: this array with 100 sources, 16 channels and 6 times took 7351 s and 14.4 GB
+#: peak RSS against NumPy's 29.9 s and 0.84 GB (2026-12-11, M1 Max; see
+#: ``docs/user_guide/backends.rst``, "Realistic-array workload"), so the seven
+#: calls a record needs do not finish in minutes on this hardware.
+REALISTIC_BACKENDS = frozenset({"numpy", "jax", "gpu"})
+
 #: A visible-source count that rises and falls, the way a real observation's
 #: above-horizon set does across a time axis.
 RETRACING_SOURCE_COUNTS = (16, 24, 32, 24, 16, 24, 32)
@@ -123,7 +168,7 @@ def _backend_for(name: str):
     elif name == "gpu":
         backend = get_backend("gpu")
     elif name == "dask":
-        backend = get_backend("dask", mode="cpu")
+        backend = get_backend("dask", mode="cpu", chunks="whole_array")
     else:
         backend = get_backend("numpy")
     verify_required_benchmark_accelerator(
@@ -160,9 +205,91 @@ def _scaled_point_sources() -> dict[str, Any]:
     }
 
 
+def _realistic_point_sources() -> dict[str, Any]:
+    """A catalogue-like point sky in a 15 degree cap around the zenith.
+
+    Fluxes follow ``dN/dS ~ S**-1.6`` between 0.1 and 10 Jy (drawn by inverse
+    CDF), spectral indices are normal around -0.75 with spread 0.15, reference
+    frequency 150 MHz, unpolarized, as a low-frequency survey catalogue is.
+    """
+    rng = np.random.default_rng(20261211)
+    n = REALISTIC_SOURCES
+    lst = float(
+        _TIME(REALISTIC_START)
+        .sidereal_time("apparent", longitude=REALISTIC_LOCATION.lon)
+        .rad
+    )
+    zenith_dec = float(np.deg2rad(REALISTIC_LATITUDE_DEG))
+    radius = np.deg2rad(15.0) * np.sqrt(rng.uniform(0.0, 1.0, n))
+    angle = rng.uniform(0.0, 2.0 * np.pi, n)
+    dec = zenith_dec + radius * np.cos(angle)
+    ra = lst + radius * np.sin(angle) / np.cos(zenith_dec)
+    exponent = -0.6
+    smin, smax = 0.1, 10.0
+    draw = rng.uniform(0.0, 1.0, n)
+    flux = (smin**exponent + draw * (smax**exponent - smin**exponent)) ** (
+        1.0 / exponent
+    )
+    zeros = np.zeros(n)
+    return {
+        "ra_rad": ra,
+        "dec_rad": dec,
+        "flux": flux,
+        "spectral_index": rng.normal(-0.75, 0.15, n),
+        "stokes_q": zeros,
+        "stokes_u": zeros,
+        "stokes_v": zeros,
+        "ref_freq": np.full(n, 150e6),
+        "rotation_measure": zeros,
+        "spectral_coeffs": None,
+        "per_channel_flux": None,
+        "per_channel_stokes_q": None,
+        "per_channel_stokes_u": None,
+        "per_channel_stokes_v": None,
+        "channel_frequencies": None,
+        "major_arcsec": zeros,
+        "minor_arcsec": zeros,
+        "pa_deg": zeros,
+    }
+
+
+def _realistic_instrument_overrides() -> dict[str, Any]:
+    """Config sections that swap the parity array for the bundled MWA layout."""
+    layout = (
+        Path(__file__).resolve().parents[2]
+        / "antenna_layout_examples"
+        / REALISTIC_METAFITS
+    )
+    return {
+        "instrument": {
+            "source": {
+                "kind": "layout_file",
+                "path": str(layout),
+                "format": "mwa_metafits",
+                "telescope_name": "MWA",
+                # This metafits has no ``Tile`` column; the correlator input
+                # (``Antenna``) is the numbering it carries.
+                "antenna_numbering": "correlator_input",
+            },
+            "location": {
+                "longitude_deg": 116.67081524,
+                "latitude_deg": -26.70331940,
+                "height_m": 377.827,
+            },
+            "default_diameter_m": 4.0,
+        },
+        "baseline_selection": {"correlations": "cross"},
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class WorkloadSpec:
-    """One benchmark row: how to run it, and the counts its record must state."""
+    """One benchmark row: how to run it, and the counts its record must state.
+
+    ``backends`` is ``None`` for a row measured on every selected backend, or
+    the set of backends it is measured on; a backend left out is a stated limit
+    in the module docstring.
+    """
 
     name: str
     sky_representation: str
@@ -171,6 +298,7 @@ class WorkloadSpec:
     n_times: int
     n_frequencies: int
     run: Callable[[Any, Any], Any]
+    backends: frozenset[str] | None = None
 
 
 def _point_runner(**options: Any) -> Callable[[Any, Any], Any]:
@@ -244,6 +372,25 @@ def _scaled_runner() -> Callable[[Any, Any], Any]:
     return run
 
 
+def _realistic_runner() -> Callable[[Any, Any], Any]:
+    sources = cast(SourceArrays, _realistic_point_sources())
+
+    def run(backend: Any, components: Any) -> Any:
+        instrument, beam_system, receptors = components
+        return calculate_visibility(
+            instrument=instrument,
+            beam_system=beam_system,
+            source_arrays=sources,
+            location=REALISTIC_LOCATION,
+            time_grid=REALISTIC_TIME_GRID,
+            frequencies=REALISTIC_FREQUENCIES,
+            backend=backend,
+            receptors=receptors,
+        )
+
+    return run
+
+
 WORKLOADS: tuple[WorkloadSpec, ...] = (
     WorkloadSpec(
         "point_unpolarized_1time_2freq",
@@ -297,20 +444,43 @@ WORKLOADS: tuple[WorkloadSpec, ...] = (
         2,
         _scaled_runner(),
     ),
+    WorkloadSpec(
+        REALISTIC_WORKLOAD,
+        "point_sources",
+        REALISTIC_SOURCES,
+        0,
+        REALISTIC_TIMES,
+        REALISTIC_CHANNELS,
+        _realistic_runner(),
+        backends=REALISTIC_BACKENDS,
+    ),
 )
+
+
+def _backends_for(workload: WorkloadSpec) -> tuple[str, ...]:
+    """The selected backends this workload is measured on, NumPy first."""
+    if workload.backends is None:
+        return MEASURED_BACKENDS
+    return tuple(name for name in MEASURED_BACKENDS if name in workload.backends)
+
 
 #: The one workload that needs a non-default receptor configuration.
 HETEROGENEOUS_WORKLOAD = "heterogeneous_receptor_bases"
 
 
 @pytest.fixture(scope="module")
-def measured(tmp_path_factory) -> BenchmarkDocument:
+def measured(tmp_path_factory: pytest.TempPathFactory) -> BenchmarkDocument:
     """Run every benchmark once, write the document, and return it."""
     homogeneous_dir = tmp_path_factory.mktemp("bench-homogeneous")
     heterogeneous_dir = tmp_path_factory.mktemp("bench-heterogeneous")
-    homogeneous = parity._solver_components(homogeneous_dir)
-    heterogeneous = parity._solver_components(
+    solver_components = parity._solver_components
+    homogeneous = solver_components(homogeneous_dir)
+    heterogeneous = solver_components(
         heterogeneous_dir, receptors=parity._HETEROGENEOUS_RECEPTORS
+    )
+    realistic = solver_components(
+        tmp_path_factory.mktemp("bench-realistic"),
+        **_realistic_instrument_overrides(),
     )
 
     environment = describe_environment()
@@ -319,11 +489,15 @@ def measured(tmp_path_factory) -> BenchmarkDocument:
 
     for workload in WORKLOADS:
         components = (
-            heterogeneous if workload.name == HETEROGENEOUS_WORKLOAD else homogeneous
+            heterogeneous
+            if workload.name == HETEROGENEOUS_WORKLOAD
+            else realistic
+            if workload.name == REALISTIC_WORKLOAD
+            else homogeneous
         )
         instrument = components[0]
         reference: np.ndarray | None = None
-        for requested in MEASURED_BACKENDS:
+        for requested in _backends_for(workload):
             backend = _backend_for(requested)
             timing = time_backend_call(
                 lambda backend=backend,
@@ -337,7 +511,9 @@ def measured(tmp_path_factory) -> BenchmarkDocument:
             records.append(
                 build_record(
                     environment=environment,
-                    backend_facts=describe_backend(backend, requested=requested),
+                    backend_facts=describe_backend(
+                        backend, requested=requested, timing=timing
+                    ),
                     shape=WorkloadShape(
                         workload=workload.name,
                         n_antennas=len(instrument.antenna_numbers),
@@ -386,10 +562,12 @@ def measured(tmp_path_factory) -> BenchmarkDocument:
 
 def test_every_record_is_complete(measured: BenchmarkDocument) -> None:
     """At the document level, no partial record reaches the output file."""
-    assert len(WORKLOADS) == 8
-    assert len({id(workload) for workload in WORKLOADS}) == 8
+    assert len(WORKLOADS) == 9
+    assert len({id(workload) for workload in WORKLOADS}) == 9
     assert records_are_complete(measured.records)
-    assert len(measured.records) == len(WORKLOADS) * len(MEASURED_BACKENDS)
+    assert len(measured.records) == sum(
+        len(_backends_for(workload)) for workload in WORKLOADS
+    )
 
 
 def test_every_record_states_which_device_was_actually_exercised(
@@ -447,7 +625,10 @@ def test_jax_records_are_within_the_section_13_5_tolerance(
         if record.backend_requested in selected_jax_requests
     ]
 
-    assert len(jax_records) == len(WORKLOADS) * len(selected_jax_requests)
+    assert len(jax_records) == sum(
+        len(selected_jax_requests.intersection(_backends_for(workload)))
+        for workload in WORKLOADS
+    )
     for record in jax_records:
         assert record.reference_backend == "numpy"
         assert record.within_tolerance, (
@@ -463,10 +644,30 @@ def test_dask_records_are_bit_identical_to_numpy(
         record for record in measured.records if record.backend_requested == "dask"
     ]
 
-    expected_rows = len(WORKLOADS) if "dask" in MEASURED_BACKENDS else 0
+    expected_rows = sum("dask" in _backends_for(workload) for workload in WORKLOADS)
     assert len(dask_records) == expected_rows
     for record in dask_records:
         assert record.max_absolute_deviation == 0.0, record.workload
+
+
+def test_the_realistic_array_record_states_its_real_size(
+    measured: BenchmarkDocument,
+) -> None:
+    """The realistic row is a real array: 128 tiles, every cross baseline."""
+    rows = [
+        record for record in measured.records if record.workload == REALISTIC_WORKLOAD
+    ]
+
+    assert {record.backend_requested for record in rows} == set(
+        _backends_for(WORKLOADS[-1])
+    )
+    for record in rows:
+        assert record.n_antennas == 128
+        assert record.n_baselines == 128 * 127 // 2
+        assert record.n_point_sources == REALISTIC_SOURCES
+        assert record.n_frequencies == REALISTIC_CHANNELS
+        assert record.n_times == REALISTIC_TIMES
+        assert record.within_tolerance, record.backend_requested
 
 
 def test_numpy_records_are_their_own_reference(measured: BenchmarkDocument) -> None:
@@ -716,7 +917,7 @@ def test_perf001_p_b_measures_real_private_solver_memory_and_retracing(
         "location": parity.LOCATION,
         "time_grid": parity.SINGLE_TIME_GRID,
         "frequencies": frequencies,
-        "backend": backend,
+        **backend_execution(backend),
         "receptors": receptors,
     }
 

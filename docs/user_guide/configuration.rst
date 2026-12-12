@@ -171,6 +171,9 @@ implicitly.
 ``execution.backend`` is exactly ``numpy``, ``jax``, ``dask``, or ``auto``. See
 :doc:`backends` for what each one executes, for ``auto``'s precedence, and for
 the measured comparison between them.
+``backend: dask`` also requires ``execution.dask.chunks`` (``whole_array`` or the
+largest chunk in bytes), and ``execution.dask`` is refused with any other
+backend; :doc:`backends` says why the choice has no default.
 
 Simulator selection
 -------------------

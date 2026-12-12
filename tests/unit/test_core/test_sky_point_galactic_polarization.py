@@ -418,7 +418,7 @@ def test_sampled_galactic_rotation_uses_the_selected_backend(
     route: str, backend_name: str
 ) -> None:
     sky = _point_sky(spectral="sampled")
-    options = {"use_dask_arrays": True} if backend_name == "dask" else {}
+    options = {"chunks": "whole_array"} if backend_name == "dask" else {}
     backend = get_backend(backend_name, mode="cpu", precision=sky.precision, **options)
     _assert_oracle(sky, _convert(sky, route, backend=backend))
 

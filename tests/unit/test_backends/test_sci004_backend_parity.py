@@ -48,6 +48,9 @@ MMODE_EXECUTION_POLICY = "host_harmonics_backend_native_dense_v1"
 
 #: The backends admitted for the dense work, NumPy first.
 BACKEND_NAMES: tuple[str, ...] = ("numpy", "jax", "dask")
+#: Construction options per backend; Dask requires its chunking choice and
+#: ``whole_array`` keeps one chunk per array, the NumPy-identical setting.
+BACKEND_OPTIONS: dict[str, dict[str, str]] = {"dask": {"chunks": "whole_array"}}
 
 #: Science field order.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")
@@ -118,7 +121,7 @@ def test_the_three_backends_and_the_section_9_predicate_hold_today() -> None:
     subscripts = "bfcxp,fxp->bfc"
     reference = np.einsum(subscripts, transfer, sky, optimize=True)
     for name in BACKEND_NAMES:
-        backend = get_backend(name)
+        backend = get_backend(name, **BACKEND_OPTIONS.get(name, {}))
         candidate = np.asarray(
             backend.to_numpy(
                 backend.xp.einsum(
@@ -168,7 +171,7 @@ def test_the_per_m_contraction_meets_the_complex128_predicate_on_every_backend()
                 transfer_block=transfer,
                 sky_block=sky,
                 field_order=FIELD_ORDER,
-                backend=get_backend(name),
+                backend=get_backend(name, **BACKEND_OPTIONS.get(name, {})),
             )
         )
         _assert_within(
@@ -209,7 +212,9 @@ def test_the_time_synthesis_meets_the_complex128_predicate_on_every_backend() ->
     for name in ("jax", "dask"):
         candidate = np.asarray(
             synthesize_time_series(
-                mode_cube=modes, era_turns=turns, backend=get_backend(name)
+                mode_cube=modes,
+                era_turns=turns,
+                backend=get_backend(name, **BACKEND_OPTIONS.get(name, {})),
             )
         )
         _assert_within(

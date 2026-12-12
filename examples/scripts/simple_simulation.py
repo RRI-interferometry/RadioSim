@@ -11,6 +11,17 @@ import argparse
 from pathlib import Path
 
 
+def _dask_chunks(value: str) -> str | int:
+    """``whole_array`` or a positive whole number of bytes."""
+    if value == "whole_array":
+        return value
+    if value.isascii() and value.isdigit() and int(value) > 0:
+        return int(value)
+    raise argparse.ArgumentTypeError(
+        f"{value!r} is neither 'whole_array' nor a positive number of bytes"
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run a small offline RadioSim visibility simulation."
@@ -30,6 +41,18 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--dask-chunks",
+        type=_dask_chunks,
+        default=None,
+        metavar="whole_array|BYTES",
+        help=(
+            "Required with --backend dask, refused with any other backend: "
+            "'whole_array' makes each Dask array one chunk; a number is the "
+            "largest chunk in bytes, and a sum spanning several chunks can then "
+            "differ from NumPy in the last bits."
+        ),
+    )
+    parser.add_argument(
         "--progress",
         action="store_true",
         help="Show the simulation progress header and summary.",
@@ -37,9 +60,13 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _built_in_simulator(backend: str | None):
+def _built_in_simulator(backend: str | None, dask_chunks: str | int | None):
     from radiosim import Simulator
-    from radiosim.io.config import ExecutionConfig, PrecisionInput
+    from radiosim.io.config import (
+        DaskExecutionConfig,
+        ExecutionConfig,
+        PrecisionInput,
+    )
     from radiosim.io.instrument_config import (
         BaselineSelectionConfig,
         InstrumentConfig,
@@ -52,6 +79,7 @@ def _built_in_simulator(backend: str | None):
     execution = ExecutionConfig(
         backend=backend or "numpy",
         precision=PrecisionInput(preset="double"),
+        dask=None if dask_chunks is None else DaskExecutionConfig(chunks=dask_chunks),
         offline=True,
     )
     instrument = InstrumentConfig(
@@ -98,9 +126,11 @@ def _simulator_from_args(args: argparse.Namespace):
     from radiosim.io.config_resolution import SimulationOverrides
 
     if args.config is None:
-        return _built_in_simulator(args.backend)
+        return _built_in_simulator(args.backend, args.dask_chunks)
     overrides = (
-        None if args.backend is None else SimulationOverrides(backend=args.backend)
+        None
+        if args.backend is None and args.dask_chunks is None
+        else SimulationOverrides(backend=args.backend, dask_chunks=args.dask_chunks)
     )
     return Simulator.from_yaml(args.config, overrides=overrides)
 

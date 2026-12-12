@@ -53,7 +53,7 @@ def _optional_backend(name: str):
         kwargs: dict[str, Any] = {"device": "cpu"}
     elif name == "dask":
         pytest.importorskip("dask")
-        kwargs = {"mode": "cpu"}
+        kwargs = {"mode": "cpu", "chunks": "whole_array"}
     else:
         kwargs = {}
     try:
