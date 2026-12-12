@@ -437,13 +437,154 @@ class ShortDipoleBeamModelConfig(_BeamInputModel):
     kind: Literal["short_dipole"] = "short_dipole"
 
 
+class GaussianFeedConfig(_BeamInputModel):
+    """A balanced (Huygens) feed with a Gaussian voltage pattern.
+
+    ``edge_taper_db`` is the power the feed has lost at the edge of its cone,
+    ``subreflector_half_angle_deg`` from its axis; zero is an isotropic cone.
+    """
+
+    kind: Literal["gaussian"]
+    edge_taper_db: _StrictNonNegativeFiniteFloat
+
+
+class CosinePowerFeedConfig(_BeamInputModel):
+    """A balanced (Huygens) feed with the voltage pattern ``cos(psi)^exponent``."""
+
+    kind: Literal["cosine_power"]
+    exponent: _StrictPositiveFiniteFloat
+
+
+OpticsFeedConfig = Annotated[
+    GaussianFeedConfig | CosinePowerFeedConfig,
+    Field(discriminator="kind"),
+]
+
+
+class MizuguchiDragoneClaimConfig(_BeamInputModel):
+    """The pair is meant to be compensated; a feed axis off by more is refused.
+
+    ``max_equivalent_tilt_deg`` bounds the angle between the feed axis and the
+    axis of the equivalent paraboloid.
+    """
+
+    kind: Literal["mizuguchi_dragone"]
+    max_equivalent_tilt_deg: _StrictPositiveFiniteFloat
+
+
+class NoCompensationClaimConfig(_BeamInputModel):
+    """No claim: the feed axis is used as authored, whatever it gives."""
+
+    kind: Literal["not_claimed"]
+
+
+CompensationConfig = Annotated[
+    MizuguchiDragoneClaimConfig | NoCompensationClaimConfig,
+    Field(discriminator="kind"),
+]
+
+
+class ConicSurfacesConfig(_BeamInputModel):
+    """Unshaped surfaces: the paraboloid and the conic as authored."""
+
+    kind: Literal["conic"]
+
+
+class UniformApertureConfig(_BeamInputModel):
+    """Both surfaces shaped for a uniform aperture power density."""
+
+    kind: Literal["uniform"]
+
+
+class UniformGaussianApertureConfig(_BeamInputModel):
+    """Both surfaces shaped for a uniform centre with a Gaussian roll-off.
+
+    The aperture power density is 1 inside ``uniform_radius_fraction`` of the
+    aperture radius and falls as a Gaussian to ``edge_taper_db`` at the rim
+    (D. I. L. de Villiers and R. Lehmensiek, URSI Radio Sci. Lett. 3, 2021,
+    Eq. 2, with ``b_q = edge_taper_db ln(10)/10`` and ``r_q`` the fraction).
+    """
+
+    kind: Literal["uniform_gaussian"]
+    edge_taper_db: _StrictPositiveFiniteFloat
+    uniform_radius_fraction: Annotated[
+        float, Field(strict=True, ge=0.0, lt=1.0, allow_inf_nan=False)
+    ]
+
+
+ShapingConfig = Annotated[
+    ConicSurfacesConfig | UniformApertureConfig | UniformGaussianApertureConfig,
+    Field(discriminator="kind"),
+]
+
+_StrictAngleInsideHalfTurn = Annotated[
+    float,
+    BeforeValidator(_reject_bool_and_int),
+    Field(strict=True, gt=-180.0, lt=180.0, allow_inf_nan=False),
+]
+
+
+class OffsetDualReflectorBeamModelConfig(_BeamInputModel):
+    """An unblocked offset Gregorian or Cassegrain pair (D17, row 30).
+
+    The aperture field is traced in geometrical optics and transformed.  Every
+    field is required.  In the plane of symmetry, with the aperture centre at
+    ``aperture_centre_offset_m`` from the main axis:
+    ``subreflector_axis_angle_deg`` is the tilt of the line from the main focus
+    to the feed, positive when the feed lies on the far side of the main axis
+    from the aperture centre; ``feed_axis_angle_deg`` is the angle from that
+    line to the feed axis, signed so that a compensated pair has
+    ``tan(alpha/2) = (1 + e)/(1 - e) tan(beta/2)``.
+    ``subreflector_half_angle_deg`` is the half angle of the feed cone the
+    subreflector fills, which states its size.
+    ``offset_direction_position_angle_deg`` is the direction from the main axis
+    toward the aperture centre, North through East in the dish body frame, seen
+    looking out along the boresight.
+    """
+
+    kind: Literal["offset_dual_reflector"] = "offset_dual_reflector"
+    convention: Literal["geometrical_optics_aperture_field_v1"]
+    system: Literal["gregorian", "cassegrain"]
+    main_focal_length_m: _StrictPositiveFiniteFloat
+    aperture_centre_offset_m: _StrictPositiveFiniteFloat
+    offset_direction_position_angle_deg: Annotated[
+        float,
+        BeforeValidator(_reject_bool_and_int),
+        Field(strict=True, ge=-360.0, le=360.0, allow_inf_nan=False),
+    ]
+    subreflector_eccentricity: _StrictPositiveFiniteFloat
+    interfocal_distance_m: _StrictPositiveFiniteFloat
+    subreflector_axis_angle_deg: _StrictAngleInsideHalfTurn
+    feed_axis_angle_deg: _StrictAngleInsideHalfTurn
+    subreflector_half_angle_deg: Annotated[
+        float, Field(strict=True, gt=0.0, lt=90.0, allow_inf_nan=False)
+    ]
+    feed: OpticsFeedConfig
+    compensation: CompensationConfig
+    shaping: ShapingConfig
+
+    @model_validator(mode="after")
+    def _eccentricity_belongs_to_the_system(
+        self,
+    ) -> OffsetDualReflectorBeamModelConfig:
+        eccentricity = self.subreflector_eccentricity
+        if eccentricity == 1.0 or (eccentricity < 1.0) != (self.system == "gregorian"):
+            raise ValueError(
+                "subreflector_eccentricity must be below 1 (an ellipsoid) for "
+                "system: gregorian and above 1 (a hyperboloid) for system: "
+                f"cassegrain, got {eccentricity!r} with system: {self.system}"
+            )
+        return self
+
+
 AnalyticBeamModelConfig = Annotated[
     CircularApertureBeamModelConfig
     | RectangularApertureBeamModelConfig
     | EllipticalApertureBeamModelConfig
     | AnalyticalIlluminationBeamModelConfig
     | NumericalIlluminationBeamModelConfig
-    | ShortDipoleBeamModelConfig,
+    | ShortDipoleBeamModelConfig
+    | OffsetDualReflectorBeamModelConfig,
     Field(discriminator="kind"),
 ]
 
@@ -1007,6 +1148,17 @@ __all__ = [
     "MixedBeamChoiceConfig",
     "MixedBeamsConfig",
     "NumericalIlluminationBeamModelConfig",
+    "CompensationConfig",
+    "ConicSurfacesConfig",
+    "CosinePowerFeedConfig",
+    "GaussianFeedConfig",
+    "MizuguchiDragoneClaimConfig",
+    "NoCompensationClaimConfig",
+    "OffsetDualReflectorBeamModelConfig",
+    "OpticsFeedConfig",
+    "ShapingConfig",
+    "UniformApertureConfig",
+    "UniformGaussianApertureConfig",
     "OffsetReflectorConfig",
     "OffsetReflectorConvention",
     "OpenWaveguideIlluminationConfig",

@@ -29,3 +29,6 @@
    * - ``mmode_offset_reflector``
      - ``beams``
      - execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.
+   * - ``mmode_offset_dual_reflector``
+     - ``beams``
+     - execution.simulator='mmode' does not support beams.model.kind='offset_dual_reflector': its response is a full matrix outside the scalar and full-efield beams the m-mode solver was verified with; use rime.

@@ -53,6 +53,14 @@ def test_resolved_types_are_exported_only_from_core_boundaries():
         "ResolvedZernikeSurface",
         # D18 L3: the offset-reflector block stops at the beam boundary too.
         "ResolvedOffsetReflector",
+        # D17, row 30: so do the offset dual-reflector leaves.
+        "ResolvedConicSurfaces",
+        "ResolvedCosinePowerFeed",
+        "ResolvedGaussianFeed",
+        "ResolvedOffsetDualReflectorBeamModel",
+        "ResolvedOpticsCompensation",
+        "ResolvedUniformAperture",
+        "ResolvedUniformGaussianAperture",
     }
     assert beam_only <= set(models.__all__)
     for name in models.__all__:

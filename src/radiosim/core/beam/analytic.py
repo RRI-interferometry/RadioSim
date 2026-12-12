@@ -16,6 +16,11 @@ from radiosim.core.beam.aperture import (
     build_aperture_specification,
     evaluate_aperture_response,
 )
+from radiosim.core.beam.dual_reflector import (
+    DUAL_REFLECTOR_CONTRACT,
+    OffsetDualReflectorEvaluator,
+    dual_reflector_optics,
+)
 from radiosim.core.beam.errors import (
     BeamAngularDomainError,
     BeamFrequencyDomainError,
@@ -44,6 +49,7 @@ from radiosim.core.beam.models import (
     ResolvedEllipticalApertureBeamModel,
     ResolvedGaussianTaper,
     ResolvedNumericalIlluminationBeamModel,
+    ResolvedOffsetDualReflectorBeamModel,
     ResolvedOpenWaveguideIllumination,
     ResolvedParabolicSquaredTaper,
     ResolvedParabolicTaper,
@@ -1954,6 +1960,7 @@ class _LoadedAnalyticHandler:
         _AnalyticScalarEvaluator
         | _ShortDipoleEfieldEvaluator
         | OffsetReflectorEvaluator
+        | OffsetDualReflectorEvaluator
     )
 
 
@@ -2046,6 +2053,56 @@ def _with_secondary_shadow(
     return replace(specification, epsilon=max(authored, science.blockage_ratio))
 
 
+def _load_dual_reflector(
+    definition: ResolvedAnalyticBeamDefinition,
+    model: ResolvedOffsetDualReflectorBeamModel,
+    *,
+    antenna_diameter_m: float,
+    frequencies: tuple[float, ...],
+    real_dtype: np.dtype[Any],
+    result_dtype: np.dtype[Any],
+    handler_ordinal: int,
+) -> _LoadedAnalyticHandler:
+    """Load one traced offset pair; the model and its contract are the identity."""
+    scales = tuple(
+        (frequency, _C_M_PER_S / frequency / antenna_diameter_m)
+        for frequency in frequencies
+    )
+    fingerprint = _canonical_digest(
+        {
+            "schema_version": "tier3-beam-v1",
+            "kind": "analytic_handler",
+            "contract": DUAL_REFLECTOR_CONTRACT,
+            "model": model,
+            "effective_dimensions": _effective_assignment_dimensions(
+                definition, antenna_diameter_m
+            ),
+            "observation_frequencies_hz": frequencies,
+            "voltage_feature_scale_by_frequency": scales,
+        }
+    )
+    handler_id = f"beam-{handler_ordinal:04d}-{fingerprint[:12]}"
+    optics = dual_reflector_optics(
+        model, diameter_m=antenna_diameter_m, identity=handler_id
+    )
+    return _LoadedAnalyticHandler(
+        state=LoadedBeamHandlerState(
+            handler_id=handler_id,
+            kind="analytic",
+            definition_fingerprint=definition.definition_fingerprint,
+            scientific_fingerprint=fingerprint,
+            file=None,
+            voltage_feature_scale_by_frequency=scales,
+        ),
+        evaluator=OffsetDualReflectorEvaluator(
+            optics,
+            identity=handler_id,
+            real_dtype=real_dtype,
+            result_dtype=result_dtype,
+        ),
+    )
+
+
 def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
     definition: ResolvedAnalyticBeamDefinition,
     *,
@@ -2101,6 +2158,21 @@ def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
                 real_dtype=real_dtype,
                 result_dtype=result_dtype,
             ),
+        )
+    if type(definition.model) is ResolvedOffsetDualReflectorBeamModel:
+        if aperture_physics is not None:
+            raise TypeError(
+                "the offset dual reflector carries no aperture physics; "
+                "configuration validation should already have rejected it"
+            )
+        return _load_dual_reflector(
+            definition,
+            definition.model,
+            antenna_diameter_m=antenna_diameter_m,
+            frequencies=frequencies,
+            real_dtype=real_dtype,
+            result_dtype=result_dtype,
+            handler_ordinal=handler_ordinal,
         )
     science = _science(definition, antenna_diameter_m)
     taper = _resolve_taper_transform(definition, science, real_dtype=real_dtype)

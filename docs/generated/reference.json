@@ -43,6 +43,7 @@
                 "circular_aperture": "#/$defs/CircularApertureBeamModelConfig",
                 "elliptical_aperture": "#/$defs/EllipticalApertureBeamModelConfig",
                 "numerical_illumination": "#/$defs/NumericalIlluminationBeamModelConfig",
+                "offset_dual_reflector": "#/$defs/OffsetDualReflectorBeamModelConfig",
                 "rectangular_aperture": "#/$defs/RectangularApertureBeamModelConfig",
                 "short_dipole": "#/$defs/ShortDipoleBeamModelConfig"
               },
@@ -66,6 +67,9 @@
               },
               {
                 "$ref": "#/$defs/ShortDipoleBeamModelConfig"
+              },
+              {
+                "$ref": "#/$defs/OffsetDualReflectorBeamModelConfig"
               }
             ],
             "title": "Model"
@@ -1456,6 +1460,22 @@
         "title": "CliWorkflowConfig",
         "type": "object"
       },
+      "ConicSurfacesConfig": {
+        "additionalProperties": false,
+        "description": "Unshaped surfaces: the paraboloid and the conic as authored.",
+        "properties": {
+          "kind": {
+            "const": "conic",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ConicSurfacesConfig",
+        "type": "object"
+      },
       "ConstantTecModel": {
         "additionalProperties": false,
         "description": "One vertical electron column for the whole array.\n\nProduces an antenna-common but direction-varying phase: a single source at\nzenith changes no visibility, while a wide field does -- which is the\ndiscriminating test.\n\nParameters\n----------\nvertical_tec_tecu\n    The vertical column in TECU (``1 TECU = 1e16`` electrons m^-2).  A\n    negative column is rejected at resolution.",
@@ -1552,6 +1572,28 @@
           "pattern"
         ],
         "title": "CorrugatedHornIlluminationConfig",
+        "type": "object"
+      },
+      "CosinePowerFeedConfig": {
+        "additionalProperties": false,
+        "description": "A balanced (Huygens) feed with the voltage pattern ``cos(psi)^exponent``.",
+        "properties": {
+          "exponent": {
+            "exclusiveMinimum": 0.0,
+            "title": "Exponent",
+            "type": "number"
+          },
+          "kind": {
+            "const": "cosine_power",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "exponent"
+        ],
+        "title": "CosinePowerFeedConfig",
         "type": "object"
       },
       "CosineTaperConfig": {
@@ -2504,6 +2546,28 @@
         "title": "GainTermConfig",
         "type": "object"
       },
+      "GaussianFeedConfig": {
+        "additionalProperties": false,
+        "description": "A balanced (Huygens) feed with a Gaussian voltage pattern.\n\n``edge_taper_db`` is the power the feed has lost at the edge of its cone,\n``subreflector_half_angle_deg`` from its axis; zero is an isotropic cone.",
+        "properties": {
+          "edge_taper_db": {
+            "minimum": 0.0,
+            "title": "Edge Taper Db",
+            "type": "number"
+          },
+          "kind": {
+            "const": "gaussian",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "edge_taper_db"
+        ],
+        "title": "GaussianFeedConfig",
+        "type": "object"
+      },
       "GaussianTaperConfig": {
         "additionalProperties": false,
         "description": "Gaussian direct circular-aperture illumination.",
@@ -3311,6 +3375,7 @@
                 "circular_aperture": "#/$defs/CircularApertureBeamModelConfig",
                 "elliptical_aperture": "#/$defs/EllipticalApertureBeamModelConfig",
                 "numerical_illumination": "#/$defs/NumericalIlluminationBeamModelConfig",
+                "offset_dual_reflector": "#/$defs/OffsetDualReflectorBeamModelConfig",
                 "rectangular_aperture": "#/$defs/RectangularApertureBeamModelConfig",
                 "short_dipole": "#/$defs/ShortDipoleBeamModelConfig"
               },
@@ -3334,6 +3399,9 @@
               },
               {
                 "$ref": "#/$defs/ShortDipoleBeamModelConfig"
+              },
+              {
+                "$ref": "#/$defs/OffsetDualReflectorBeamModelConfig"
               }
             ],
             "title": "Analytic Model"
@@ -3403,6 +3471,28 @@
         "title": "MixedBeamsConfig",
         "type": "object"
       },
+      "MizuguchiDragoneClaimConfig": {
+        "additionalProperties": false,
+        "description": "The pair is meant to be compensated; a feed axis off by more is refused.\n\n``max_equivalent_tilt_deg`` bounds the angle between the feed axis and the\naxis of the equivalent paraboloid.",
+        "properties": {
+          "kind": {
+            "const": "mizuguchi_dragone",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_equivalent_tilt_deg": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max Equivalent Tilt Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "max_equivalent_tilt_deg"
+        ],
+        "title": "MizuguchiDragoneClaimConfig",
+        "type": "object"
+      },
       "MonopoleConvention": {
         "description": "How a sky model represents the sky-average (DC) brightness temperature.\n\nThe enum values are the canonical strings used for serialization and for\ncross-model compatibility checks during combination.",
         "enum": [
@@ -3413,6 +3503,22 @@
         ],
         "title": "MonopoleConvention",
         "type": "string"
+      },
+      "NoCompensationClaimConfig": {
+        "additionalProperties": false,
+        "description": "No claim: the feed axis is used as authored, whatever it gives.",
+        "properties": {
+          "kind": {
+            "const": "not_claimed",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "NoCompensationClaimConfig",
+        "type": "object"
       },
       "NoiseConfig": {
         "additionalProperties": false,
@@ -3581,6 +3687,150 @@
           "time_step_seconds"
         ],
         "title": "ObsTimeConfig",
+        "type": "object"
+      },
+      "OffsetDualReflectorBeamModelConfig": {
+        "additionalProperties": false,
+        "description": "An unblocked offset Gregorian or Cassegrain pair (D17, row 30).\n\nThe aperture field is traced in geometrical optics and transformed.  Every\nfield is required.  In the plane of symmetry, with the aperture centre at\n``aperture_centre_offset_m`` from the main axis:\n``subreflector_axis_angle_deg`` is the tilt of the line from the main focus\nto the feed, positive when the feed lies on the far side of the main axis\nfrom the aperture centre; ``feed_axis_angle_deg`` is the angle from that\nline to the feed axis, signed so that a compensated pair has\n``tan(alpha/2) = (1 + e)/(1 - e) tan(beta/2)``.\n``subreflector_half_angle_deg`` is the half angle of the feed cone the\nsubreflector fills, which states its size.\n``offset_direction_position_angle_deg`` is the direction from the main axis\ntoward the aperture centre, North through East in the dish body frame, seen\nlooking out along the boresight.",
+        "properties": {
+          "aperture_centre_offset_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Aperture Centre Offset M",
+            "type": "number"
+          },
+          "compensation": {
+            "discriminator": {
+              "mapping": {
+                "mizuguchi_dragone": "#/$defs/MizuguchiDragoneClaimConfig",
+                "not_claimed": "#/$defs/NoCompensationClaimConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/MizuguchiDragoneClaimConfig"
+              },
+              {
+                "$ref": "#/$defs/NoCompensationClaimConfig"
+              }
+            ],
+            "title": "Compensation"
+          },
+          "convention": {
+            "const": "geometrical_optics_aperture_field_v1",
+            "title": "Convention",
+            "type": "string"
+          },
+          "feed": {
+            "discriminator": {
+              "mapping": {
+                "cosine_power": "#/$defs/CosinePowerFeedConfig",
+                "gaussian": "#/$defs/GaussianFeedConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/GaussianFeedConfig"
+              },
+              {
+                "$ref": "#/$defs/CosinePowerFeedConfig"
+              }
+            ],
+            "title": "Feed"
+          },
+          "feed_axis_angle_deg": {
+            "gt": -180.0,
+            "lt": 180.0,
+            "title": "Feed Axis Angle Deg",
+            "type": "number"
+          },
+          "interfocal_distance_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Interfocal Distance M",
+            "type": "number"
+          },
+          "kind": {
+            "const": "offset_dual_reflector",
+            "default": "offset_dual_reflector",
+            "title": "Kind",
+            "type": "string"
+          },
+          "main_focal_length_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Main Focal Length M",
+            "type": "number"
+          },
+          "offset_direction_position_angle_deg": {
+            "ge": -360.0,
+            "le": 360.0,
+            "title": "Offset Direction Position Angle Deg",
+            "type": "number"
+          },
+          "shaping": {
+            "discriminator": {
+              "mapping": {
+                "conic": "#/$defs/ConicSurfacesConfig",
+                "uniform": "#/$defs/UniformApertureConfig",
+                "uniform_gaussian": "#/$defs/UniformGaussianApertureConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ConicSurfacesConfig"
+              },
+              {
+                "$ref": "#/$defs/UniformApertureConfig"
+              },
+              {
+                "$ref": "#/$defs/UniformGaussianApertureConfig"
+              }
+            ],
+            "title": "Shaping"
+          },
+          "subreflector_axis_angle_deg": {
+            "gt": -180.0,
+            "lt": 180.0,
+            "title": "Subreflector Axis Angle Deg",
+            "type": "number"
+          },
+          "subreflector_eccentricity": {
+            "exclusiveMinimum": 0.0,
+            "title": "Subreflector Eccentricity",
+            "type": "number"
+          },
+          "subreflector_half_angle_deg": {
+            "exclusiveMaximum": 90.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Subreflector Half Angle Deg",
+            "type": "number"
+          },
+          "system": {
+            "enum": [
+              "gregorian",
+              "cassegrain"
+            ],
+            "title": "System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "convention",
+          "system",
+          "main_focal_length_m",
+          "aperture_centre_offset_m",
+          "offset_direction_position_angle_deg",
+          "subreflector_eccentricity",
+          "interfocal_distance_m",
+          "subreflector_axis_angle_deg",
+          "feed_axis_angle_deg",
+          "subreflector_half_angle_deg",
+          "feed",
+          "compensation",
+          "shaping"
+        ],
+        "title": "OffsetDualReflectorBeamModelConfig",
         "type": "object"
       },
       "OffsetReflectorConfig": {
@@ -5305,6 +5555,51 @@
           "zenith_opacity"
         ],
         "title": "TroposphericOpacityConfig",
+        "type": "object"
+      },
+      "UniformApertureConfig": {
+        "additionalProperties": false,
+        "description": "Both surfaces shaped for a uniform aperture power density.",
+        "properties": {
+          "kind": {
+            "const": "uniform",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "UniformApertureConfig",
+        "type": "object"
+      },
+      "UniformGaussianApertureConfig": {
+        "additionalProperties": false,
+        "description": "Both surfaces shaped for a uniform centre with a Gaussian roll-off.\n\nThe aperture power density is 1 inside ``uniform_radius_fraction`` of the\naperture radius and falls as a Gaussian to ``edge_taper_db`` at the rim\n(D. I. L. de Villiers and R. Lehmensiek, URSI Radio Sci. Lett. 3, 2021,\nEq. 2, with ``b_q = edge_taper_db ln(10)/10`` and ``r_q`` the fraction).",
+        "properties": {
+          "edge_taper_db": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edge Taper Db",
+            "type": "number"
+          },
+          "kind": {
+            "const": "uniform_gaussian",
+            "title": "Kind",
+            "type": "string"
+          },
+          "uniform_radius_fraction": {
+            "exclusiveMaximum": 1.0,
+            "minimum": 0.0,
+            "title": "Uniform Radius Fraction",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "edge_taper_db",
+          "uniform_radius_fraction"
+        ],
+        "title": "UniformGaussianApertureConfig",
         "type": "object"
       },
       "UniformTaperConfig": {
@@ -7342,6 +7637,16 @@
           "error": "UnsupportedConfigError",
           "field": "beams",
           "message": "execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.",
+          "raised_in": "radiosim.simulator.mmode._offset_reflector_issues",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_offset_dual_reflector",
+          "error": "UnsupportedConfigError",
+          "field": "beams",
+          "message": "execution.simulator='mmode' does not support beams.model.kind='offset_dual_reflector': its response is a full matrix outside the scalar and full-efield beams the m-mode solver was verified with; use rime.",
           "raised_in": "radiosim.simulator.mmode._offset_reflector_issues",
           "solver": "mmode",
           "stage": "run"

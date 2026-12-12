@@ -2749,6 +2749,7 @@ from radiosim.io.beam_config import (  # noqa: E402, I001
     EllipticalApertureBeamModelConfig,
     MixedBeamsConfig,
     NumericalIlluminationBeamModelConfig,
+    OffsetDualReflectorBeamModelConfig,
     PerAntennaFITSBeamsConfig,
     PointingOffsetConfig,
     RectangularApertureBeamModelConfig,
@@ -3181,6 +3182,8 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
         return _Stage1Pupil("elliptical_aperture", None, False, False)
     if isinstance(model, ShortDipoleBeamModelConfig):
         return _Stage1Pupil("short_dipole", None, False, False)
+    if isinstance(model, OffsetDualReflectorBeamModelConfig):
+        return _Stage1Pupil("offset_dual_reflector", None, False, False)
     raise TypeError(f"unsupported analytic beam model {type(model).__name__}")
 
 
@@ -4471,6 +4474,12 @@ _BEAM_UNION_BRANCH_TAGS = frozenset(
         "analytical_illumination",
         "numerical_illumination",
         "short_dipole",
+        "offset_dual_reflector",
+        "cosine_power",
+        "mizuguchi_dragone",
+        "not_claimed",
+        "conic",
+        "uniform_gaussian",
     }
 )
 
