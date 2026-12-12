@@ -16,8 +16,9 @@ Deliberate deviations from the paper's reference implementation
   ``epspy`` weights its discrete log-spaced flux grid by ``dN/dS`` alone —
   omitting the ``dS ∝ S`` cell widths — which tilts its realized flux
   distribution to ``dN/dS · S⁻¹`` and lowers the realized mean sky
-  temperature (about 1.3 K instead of the ~17 K implied by the stated
-  Gervasi et al. 2008 counts over 1 µJy–100 mJy at 150 MHz).
+  temperature (about 1.3 K instead of the 37.6 K implied by the stated
+  Gervasi et al. 2008 counts over the paper's fiducial 1 µJy–100 Jy at
+  150 MHz).
 * In the ``point_sources`` representation, sources carry continuous sky
   positions (clustered draws are dithered to 1/256 of the pixel scale)
   instead of being accumulated at HEALPix pixel granularity.
@@ -149,7 +150,7 @@ def load_extragalactic_point_sources(
     flux_range_jy
         ``(S_min, S_max)`` band in Jy at ``reference_frequency``. The
         default ``(0.01, 0.1)`` matches the epspy package default; the
-        paper's fiducial deep range is ``(1e-6, 0.1)``.
+        paper's fiducial range is ``(1e-6, 100.0)``.
     reference_frequency
         Frequency (Hz) at which ``flux_range_jy`` is evaluated. Must match
         the model's calibration frequency exactly.
