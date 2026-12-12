@@ -35,7 +35,7 @@ from tests.fixtures.beamfits import (
     build_efield_variant,
     quadrupolar_native_jones,
 )
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 from tests.unit.test_core.test_sci005_full_efield import (
     ANT0,
     ANT1,
@@ -334,7 +334,7 @@ def _run(
         {"polarization_fraction": 0.3, "stokes_v_fraction": 0.1}
     )
     mapping["receptors"] = receptors
-    mapping["execution"]["backend"] = backend
+    mapping["execution"].update(backend_execution(backend))
     sink = io.StringIO()
     with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
         simulator = Simulator.from_mapping(mapping, base_dir=work)
