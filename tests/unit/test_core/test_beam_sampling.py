@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import healpy as hp
+import numpy as np
 import pytest
 
 from radiosim.core.beam import BeamSamplingDerivationError
@@ -357,7 +358,8 @@ def test_mixed_analytic_fits_product_retains_fits_metric() -> None:
 
 def test_equal_scale_tie_uses_selected_baseline_then_frequency_order() -> None:
     state = _beam_state(((1.0, 1.0), (1.0, 1.0), (1.0, 1.0)))
-    baselines = (_baseline(0, 1), _baseline(0, 2))
+    # Autocorrelations: a fringe would make the higher frequency limiting.
+    baselines = (_baseline(0, 0), _baseline(1, 1))
 
     requirement = _derive(state, baselines)
 
@@ -506,7 +508,9 @@ def test_requirement_is_frozen_owned_hashable_and_json_safe() -> None:
     assert requirement.baseline_ant1 is not baseline.ant1
     assert requirement.baseline_ant2 is not baseline.ant2
     assert requirement.actual_pixel_scale_rad == float(hp.nside2resol(64))
-    assert requirement.pixel_limit_rad == (requirement.product_feature_scale_rad / 5.0)
+    assert requirement.pixel_limit_rad == (
+        requirement.integrand_feature_scale_rad / 5.0
+    )
     assert requirement.safety_factor == 5
     assert hp.nside2resol(requirement.recommended_nside) <= (
         requirement.pixel_limit_rad
@@ -527,6 +531,9 @@ def test_requirement_rejects_inconsistent_public_state() -> None:
         {"actual_pixel_scale_rad": requirement.actual_pixel_scale_rad * 2.0},
         {"pixel_limit_rad": requirement.pixel_limit_rad * 2.0},
         {"product_feature_scale_rad": float("nan")},
+        {"fringe_scale_rad": None},
+        {"fringe_scale_rad": 0.0},
+        {"integrand_feature_scale_rad": requirement.product_feature_scale_rad},
         {"handler_id_p": ""},
         {"handler_id_p": "forged-handler"},
         {"handler_kind_p": "unknown"},
@@ -548,6 +555,77 @@ def test_requirement_rejects_inconsistent_public_state() -> None:
     ):
         with pytest.raises((TypeError, ValueError)):
             replace(requirement, **changes)
+
+
+def _long_baseline(length_m: float) -> ResolvedBaseline:
+    return ResolvedBaseline(
+        AntennaId(0, "ANT0"),
+        AntennaId(1, "ANT1"),
+        (length_m, 0.0, 0.0),
+        length_m,
+        False,
+        90.0,
+    )
+
+
+def test_a_long_baseline_s_fringe_limits_the_pixel() -> None:
+    """The fringe's and the beam product's angular frequencies add."""
+    state = _beam_state(((2.0, 2.0), (2.0, 2.0)), handler_keys=("a", "a"))
+    length_m = 100.0
+
+    requirement = _derive(state, (_baseline(0, 0), _long_baseline(length_m)))
+
+    frequency = FREQUENCIES[1]
+    waves = length_m * frequency / 299_792_458.0  # baseline in wavelengths
+    assert requirement.frequency_hz == frequency
+    assert requirement.baseline_ant2 == AntennaId(1, "ANT1")
+    assert requirement.product_feature_scale_rad == 1.0
+    assert requirement.fringe_scale_rad == pytest.approx(1.0 / waves, rel=1e-15)
+    assert requirement.pixel_limit_rad == pytest.approx(
+        1.0 / (1.0 + waves) / 5.0, rel=1e-15
+    )
+    snapshot = requirement.to_snapshot()
+    assert snapshot["fringe_scale_rad"] == requirement.fringe_scale_rad
+
+
+def test_the_recommended_grid_resolves_the_fringe() -> None:
+    """Pixel sum of a fringe over the sphere against ``4 pi sinc(2 b)``.
+
+    At the beam-only advice (parent) the same sum is off by more than 1 % of
+    the autocorrelation; at the recommended NSIDE by less than 1e-4.
+    """
+    state = _beam_state(((0.2, 0.2), (0.2, 0.2)), handler_keys=("a", "a"))
+    waves = 62.5
+    length_m = waves * 299_792_458.0 / FREQUENCIES[1]
+    requirement = _derive(state, (_long_baseline(length_m),))
+    beam_only = _healpix_module().recommend_nside_for_angular_scale(0.1 / 5.0)
+    assert beam_only == 64
+
+    directions = np.random.default_rng(3).normal(size=(20, 3))
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+
+    def worst(nside: int) -> float:
+        pixels = np.array(hp.pix2vec(nside, np.arange(hp.nside2npix(nside))))
+        return max(
+            abs(
+                np.exp(-2j * np.pi * waves * (direction @ pixels)).mean()
+                - np.sinc(2.0 * waves)
+            )
+            for direction in directions
+        )
+
+    assert worst(beam_only) > 1e-2
+    assert worst(requirement.recommended_nside) < 1e-4
+
+
+def test_autocorrelations_have_no_fringe() -> None:
+    state = _beam_state(((1.0, 1.0), (1.0, 1.0)))
+
+    requirement = _derive(state, (_baseline(0, 0),))
+
+    assert requirement.fringe_scale_rad is None
+    assert requirement.integrand_feature_scale_rad == 0.5
+    json.dumps(requirement.to_snapshot(), allow_nan=False)
 
 
 def test_limit_finer_than_retained_maximum_clamps_instead_of_failing() -> None:

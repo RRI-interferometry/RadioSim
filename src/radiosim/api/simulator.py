@@ -1087,6 +1087,11 @@ class Simulator:
             return False
         p = f"{requirement.baseline_ant1.number}:{requirement.baseline_ant1.name}"
         q = f"{requirement.baseline_ant2.number}:{requirement.baseline_ant2.name}"
+        fringe = (
+            "with no fringe on an autocorrelation"
+            if requirement.fringe_scale_rad is None
+            else f"and the fringe, {requirement.fringe_scale_rad:.6g} rad"
+        )
         clamped = (
             f" (the limit is finer than the retained maximum NSIDE "
             f"{requirement.recommended_nside}, so the advice is clamped to it)"
@@ -1096,9 +1101,11 @@ class Simulator:
         logger.warning(
             f"HEALPix nside={requirement.actual_nside} has pixel scale "
             f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
-            f"beam-product limit {requirement.pixel_limit_rad:.6g} rad "
+            f"sampling limit {requirement.pixel_limit_rad:.6g} rad "
             f"(smallest feature "
-            f"{requirement.product_feature_scale_rad:.6g} rad, safety factor 5, "
+            f"{requirement.integrand_feature_scale_rad:.6g} rad from the beam "
+            f"product, {requirement.product_feature_scale_rad:.6g} rad, {fringe}; "
+            "safety factor 5, "
             f"baseline {p}-{q}, frequency {requirement.frequency_hz:.6g} Hz). "
             f"Use at least nside={requirement.recommended_nside}{clamped}; the "
             "run's NSIDE is unchanged."
