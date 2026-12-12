@@ -331,11 +331,15 @@ those centres, not how smooth the map is, and the map's own ``nside`` is not
 bound by ``lmax``; ``mmode_quadrature`` (``lmax <= 2 * quadrature_nside``)
 concerns the transfer grid only. The horizon cut is in tier 2's deficit
 against the frozen Gauss-128 direct cube, which has no absolute bound: on the
-three-antenna fixture at ``lmax = 16``, ``mmax = 15``, ``quadrature_nside = 8``,
-every cap map measured (scalar and polarized, RING, NEST, sparse, ``planck``,
-hybrid) passed with a deficit of 0.71 to 0.74 per cent of the largest
-visibility, and the cube differed from ``rime`` averaged over each exposure by
-the same amount. The one full-sky map measured (``nside = 4``) was refused by
+three-antenna fixture (baselines of 3.4 to 4 m, 50 and 60 MHz) at ``lmax = 16``,
+``mmax = 15``, ``quadrature_nside = 8``, every map measured that is zero north of
+declination -62 deg passed (scalar and polarized, RING, NEST, sparse,
+``planck``, hybrid) and differed from ``rime``, averaged over each exposure, by
+1.51 to 2.06 per cent of the run's largest visibility at map ``nside = 4`` and
+by 0.71 to 0.74 per cent at map ``nside = 8``. Two point sources alone differed
+by 9.7 per cent and passed too. The recorded deficit equals that difference, so
+read ``result.solver.direct_gate.deficit_max_jy`` against the cube's largest visibility before
+using a run. The one full-sky map measured (``nside = 4``) was refused by
 the frame certificate: the bound on its frozen and operational direct cubes
 (their difference plus both Gauss-64/128 error estimates) reached 1.1e3 Jy
 against a 7.5e-2 Jy limit, with no horizon-membership mismatch.

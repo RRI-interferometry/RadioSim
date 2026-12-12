@@ -447,7 +447,7 @@ def test_a_public_healpix_run_differs_from_rime_by_the_recorded_deficit(
     """A polarized Galactic NEST cap map through ``solve_mmode`` and the gate.
 
     At ``lmax = 16`` the harmonic cube does not resolve the horizon cut, so it
-    differs from ``rime`` by about 2 per cent of the largest visibility. The
+    differs from ``rime``, here by 2.06 per cent of the largest visibility. The
     gate records that difference as its tier-2 deficit against the frozen
     Gauss-128 direct cube, and that cube agrees with ``rime`` to the frozen-frame
     floor, so the measured gap to ``rime`` must equal the recorded deficit to

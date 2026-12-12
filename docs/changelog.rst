@@ -24,30 +24,42 @@ Added
   (``tabulate_source_arrays``, then ``evaluate_point_flux_at_freq``).
   ``mmode_public_components`` and ``mmode_public_spectrum`` are removed; the
   frame certificate and the truncation gate decide such runs as they decide
-  point ones. Measured against
-  ``rime`` averaged over each exposure (three antennas, a full sidereal day,
-  ``lmax = 16``, ``mmax = 15``, ``quadrature_nside = 8``, maps zero outside a
-  circumpolar cap): every map and hybrid case passed the gate and differed from
-  ``rime`` by 0.71 to 0.74 per cent of the largest visibility, equal to the
-  gate's recorded tier-2 deficit to within the frozen-frame floor; the point
-  cases at the same settings differ by 8.6 to 9.7 per cent, as before this
-  change (tier 2 has no absolute bound). Polarized ``ludwig3`` point skies,
-  sampled and polynomial spectra included, fail tier 1a at these settings, as
-  they did before. The one full-sky map measured (``nside = 4``) was refused by
+  point ones. A run that passes may still differ from ``rime`` by per cents,
+  because tier 2 has no absolute bound. Measured as the largest
+  ``|V_mmode - V_rime|`` over the largest ``|V_rime|`` of the run, with ``rime``
+  averaged over each exposure (three antennas, baselines of 3.4 to 4 m, 50 and
+  60 MHz, a full sidereal day, ``lmax = 16``, ``mmax = 15``,
+  ``quadrature_nside = 8``): maps that are zero north of declination -62 deg
+  passed the gate and differed by 1.51 to 2.06 per cent at map ``nside = 4``
+  (11 or 12 non-zero pixels; scalar RING and ``planck`` sparse 1.52, polarized
+  sparse 1.51, polarized Galactic NEST 2.06, hybrid with two point sources
+  1.52 scalar and 1.51 polarized) and by 0.71 to 0.74 per cent at map
+  ``nside = 8`` (40 or 46 non-zero pixels). Two point sources alone differed by
+  9.7 per cent unpolarized, which passed, and by 8.6 to 8.7 per cent polarized
+  (``ludwig3``; power-law, sampled and polynomial spectra), which the gate
+  refused at tier 1a. In every case the difference equals the gate's recorded
+  tier-2 deficit to within 2e-6 of the largest visibility. The one
+  full-sky map measured (``nside = 4``) was refused by
   the frame certificate (``cube_max`` 1.1e3 Jy against a 7.5e-2 Jy limit).
   New config rule ``mmode_quadrature_azimuth``: ``mmax`` must be below
   ``2 * quadrature_nside``. On the ``nside = 8`` transfer grid the overlap of
   ``Y_{16,16}`` and ``Y_{16,-16}`` was ``1.0000000000000029`` (exactly ``0`` on
   the sphere), so ``lmax = mmax = 16`` there projected two modes onto one; the
   characterization families moved to ``mmax = 15``, and ``qcheck`` is now
-  ``next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))`` so the check
-  level stays off the alias too. The harmonic seeds are carried as a mantissa
+  ``next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))``, which states
+  ``lcheck < 2 * qcheck`` directly; it changes one accepted pair,
+  ``quadrature_nside = 4`` with ``lmax = 8`` (``qcheck`` 8 to 16).
+  The harmonic seeds are carried as a mantissa
   and a binary exponent: the spin-2 Wigner seed was exactly ``0`` at
   ``|m| = 1000``, 1023 and 1024 (``theta = 0.7``) and raised ``OverflowError``
   at ``|m| = 1031`` and 1100, and the scalar column for ``m = 1000`` at ``theta = 0.3`` was
-  zero at every ``l <= 4000``; against 900-digit Wigner sums the columns now
-  agree to ``1.6e-13`` relative or better at ``l = 1200..2100``, ``m`` up to
-  1100, and the seed to ``5e-13`` at ``m = 4088``. The ``ut1_manifest`` states
+  zero at every ``l <= 4000``. Against Wigner's explicit sum in 1600 digits, for
+  ``m`` of 1000 to 1100, ``theta`` of 0.4, 0.7 and 1.2 and ``l <= 2700``, the
+  scalar and spin-2 columns now agree to 1.6e-13 of the column's largest value;
+  relative to a single value the error reaches 3.7e-12 where that value is near
+  a zero of the oscillation. Very small finite values move too: ``d^485_{2,200}``
+  at ``theta = 3.09``, about 2e-161, was wrong by 4e-4 of itself and is now
+  within 1e-13. The ``ut1_manifest`` states
   UT1 exposure edges (it carried the UTC ones under the UT1 label). The public
   coefficient functions of ``radiosim.core.mmode.sky`` refuse ``Q``/``U``
   declared in a catalogue basis (``icrs``, ``galactic``), which they expanded
