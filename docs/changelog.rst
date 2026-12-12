@@ -207,10 +207,11 @@ Added
   displaced beam is continued by a smooth fold of the direction; at and above it
   the direction is unchanged bit for bit. Measured on three antennas
   (baselines of 3.4 to 4 m, 2.5 m dishes) and two polarized circumpolar sources
-  above 35 degrees, 50 MHz: with the horizon left out, each taken kind was within
+  above 35 degrees: with the horizon left out, at 50 and 60 MHz, the terms measured were within
   8.9e-6 of ``rime`` (averaged over each exposure; fraction of the largest
-  visibility), against 6.2e-6 for the same fixture without it. Through the certificate and
-  the gate at ``lmax = 16``, ``quadrature_nside = 16``, ten runs passed and differed
+  visibility), against 6.2e-6 for the same fixture without them, except constant IONEX
+  maps at 1.2e-4. Through the certificate and
+  the gate at 50 MHz, ``lmax = 16``, ``quadrature_nside = 16``, ten runs passed and differed
   from ``rime`` by 2.2 to 2.7 per cent, equal to the recorded tier-2 deficit to 3.0e-6;
   at ``quadrature_nside = 8`` tier 1a refused each run with ``T``, ``Z``, squint or a tilt.
   No gate limit changed. A cross-only selection with

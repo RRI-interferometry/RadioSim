@@ -239,6 +239,7 @@ def test_the_malformed_refusal_joins_the_other_public_refusals(
                 "field_height": {"kind": "screen_height"},
                 "pierce_point_coordinates": "geocentric",
             },
+            "minimum_elevation_deg": 1.0,
         }
     }
     error = _refused(

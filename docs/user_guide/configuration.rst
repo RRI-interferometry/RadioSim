@@ -516,9 +516,13 @@ The passing runs differed from ``rime``, averaged over each exposure, by
 ``quadrature_nside = 8`` differed by 3.8 per cent. In each, the
 difference equals the recorded tier-2 deficit to 3.0e-6 of the largest
 visibility, so it is the unresolved horizon cut and not the terms. With the horizon left
-out, where the sum converges, every taken kind above was within 8.9e-6 of ``rime``
-at ``lmax = 32`` (the tilted dipole at 48), against 6.2e-6, the frozen-frame error,
-for the same fixture without them.
+out, where the sum converges, and at 50 and 60 MHz, those terms were within 8.9e-6 of ``rime``
+at ``lmax = 32`` (the tilted dipole at 48), and so were an IXR ``D``, a tabulated
+``B``, scattered ``G``, ``B`` and ``Kd``, a gain table and the other two readings of
+the ``Z`` gradient, against 6.2e-6, the frozen-frame error,
+for the same fixture without them. Constant IONEX maps converge more slowly,
+1.2e-4 there, because their interpolation has kinks at the map's grid lines. An
+ITU-R P.676 opacity was not measured.
 
 A source that goes below a term's own ``minimum_elevation_deg`` is refused with
 the message ``rime`` gives. ``rime`` looks at its sample instants; m-mode
