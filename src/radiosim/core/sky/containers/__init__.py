@@ -9,6 +9,7 @@ importable directly when stricter dependency hygiene is wanted.
 from .footprint import (
     DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME,
     DEFAULT_COVERAGE_FOOTPRINT_NSIDE,
+    CmbBrightness,
     InpaintMethod,
     MonopoleConvention,
     SkyCoverage,
@@ -44,6 +45,7 @@ from .subtraction_report import (
 __all__ = [
     "DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME",
     "DEFAULT_COVERAGE_FOOTPRINT_NSIDE",
+    "CmbBrightness",
     "HealpixData",
     "InpaintMethod",
     "InpaintSettings",

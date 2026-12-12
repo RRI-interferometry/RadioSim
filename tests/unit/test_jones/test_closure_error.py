@@ -47,7 +47,7 @@ _BACKEND = get_backend("numpy")
 #: quietly asserting something about nulled cross-hands.
 _NON_NEUTRAL = np.array(
     [
-        [[1.5 + 0.0j, 0.9 - 0.1j], [1.1 + 0.2j, 0.8 + 0.0j]],
+        [[1.5 + 0.0j, 0.9 - 0.1j], [0.9 + 0.1j, 0.8 + 0.0j]],
         [[0.5 + 0.5j, 1.0 + 0.0j], [1.0 + 0.0j, 1.2 + 0.0j]],
     ]
 )
@@ -562,7 +562,7 @@ def test_a_configured_closure_error_changes_the_visibilities(tmp_path) -> None:
             "value_convention": "casa_disk",
             "M": {
                 "matrix": _complex_matrix(
-                    np.array([[1.02 + 0.0j, 1.0 + 0.01j], [1.0 - 0.01j, 0.98 + 0.0j]])
+                    np.array([[1.02 + 0.0j, 0.97 + 0.01j], [0.97 - 0.01j, 0.98 + 0.0j]])
                 )
             },
         },
@@ -603,9 +603,10 @@ def test_an_autocorrelations_cross_hand_factor_may_be_complex(tmp_path) -> None:
     """The complement, and the reason the message names the parallel hands only.
 
     ``<E_x E_y^*>`` of a single antenna is genuinely complex, so a complex
-    factor there is a description of a real effect and is accepted.
+    factor there is a description of a real effect and is accepted, as long
+    as the two cross-hand factors are conjugates (the Hermitian rule).
     """
-    matrix = np.array([[1.05 + 0.0j, 0.9 - 0.2j], [1.1 + 0.3j, 0.98 + 0.0j]])
+    matrix = np.array([[1.05 + 0.0j, 0.9 - 0.2j], [0.9 + 0.2j, 0.98 + 0.0j]])
     resolved = resolve_for(
         tmp_path,
         {"value_convention": "casa_disk", "M": {"matrix": _complex_matrix(matrix)}},
@@ -633,3 +634,88 @@ def test_a_complex_error_on_a_cross_baseline_is_accepted(tmp_path) -> None:
     (term,) = resolved.baseline_terms
     index = term.baseline_pairs.index((0, 1))
     np.testing.assert_allclose(term.matrices[index], matrix, rtol=0.0, atol=0.0)
+
+
+# ---------------------------------------------------------------------------
+# Row 59: an autocorrelation's M must be Hermitian positive semidefinite
+# ---------------------------------------------------------------------------
+
+
+def test_a_non_hermitian_autocorrelation_factor_is_rejected(tmp_path) -> None:
+    """``<e e^H>`` is Hermitian, so ``m10`` must be the conjugate of ``m01``.
+
+    The old tier-7 pin P6 used this very matrix on the autocorrelations; the
+    corrupted autos' cross hands then stopped being conjugates.
+    """
+    matrix = np.array([[1.4 + 0.0j, 0.6 - 0.3j], [1.2 + 0.5j, 0.7 + 0.0j]])
+    with pytest.raises(InvalidJonesConfigError) as caught:
+        resolve_for(
+            tmp_path,
+            {"value_convention": "casa_disk", "M": {"matrix": _complex_matrix(matrix)}},
+        )
+    message = str(caught.value)
+    assert message.startswith(
+        "jones.M assigns a non-Hermitian factor to autocorrelation baseline (0, 0)"
+    )
+    assert "per_baseline" in message
+
+
+def test_a_negative_parallel_hand_on_an_autocorrelation_is_rejected(
+    tmp_path,
+) -> None:
+    """An autocorrelation's parallel hands are powers; a factor below zero flips them."""
+    matrix = np.array([[-0.5 + 0.0j, 0.0 + 0.0j], [0.0 + 0.0j, 1.0 + 0.0j]])
+    with pytest.raises(InvalidJonesConfigError) as caught:
+        resolve_for(tmp_path, {"M": {"matrix": _complex_matrix(matrix)}})
+    assert "negative parallel-hand factor (-0.5, 1.0)" in str(caught.value)
+
+
+def test_a_hermitian_but_indefinite_autocorrelation_factor_is_rejected(
+    tmp_path,
+) -> None:
+    """``M o V`` is PSD for every PSD ``V`` only when ``M`` is (Schur).
+
+    ``[[1.1, 1], [1, 0.9]]`` has ``|m01|^2 = 1 > 0.99``: on a fully polarized
+    Stokes-U coherency ``(1/2)[[1, 1], [1, 1]]`` it gives the eigenvalue
+    ``-0.0025``, a negative power.
+    """
+    matrix = np.array([[1.1 + 0.0j, 1.0 + 0.0j], [1.0 + 0.0j, 0.9 + 0.0j]])
+    coherency = 0.5 * np.ones((2, 2), dtype=np.complex128)
+    assert float(np.linalg.eigvalsh(matrix * coherency).min()) < 0.0
+    with pytest.raises(InvalidJonesConfigError) as caught:
+        resolve_for(tmp_path, {"M": {"matrix": _complex_matrix(matrix)}})
+    assert "is not positive semidefinite" in str(caught.value)
+
+
+def test_a_rank_one_autocorrelation_factor_survives_decimal_rounding(
+    tmp_path,
+) -> None:
+    """``[[0.01, 0.1], [0.1, 1]]`` is exactly PSD; ``0.1**2`` rounds above ``0.01``."""
+    assert 0.1 * 0.1 > 0.01 * 1.0
+    matrix = np.array([[0.01 + 0.0j, 0.1 + 0.0j], [0.1 + 0.0j, 1.0 + 0.0j]])
+    resolved = resolve_for(tmp_path, {"M": {"matrix": _complex_matrix(matrix)}})
+    (term,) = resolved.baseline_terms
+    np.testing.assert_array_equal(term.matrices[0], matrix)
+
+
+def test_a_non_hermitian_cross_baseline_factor_beside_hermitian_autos_is_accepted(
+    tmp_path,
+) -> None:
+    """The rule constrains autocorrelations only: a closure error is non-Hermitian."""
+    cross = np.array([[1.4 + 0.0j, 0.6 - 0.3j], [1.2 + 0.5j, 0.7 + 0.0j]])
+    auto = np.array([[1.4 + 0.0j, 0.6 - 0.3j], [0.6 + 0.3j, 0.7 + 0.0j]])
+    resolved = resolve_for(
+        tmp_path,
+        {
+            "value_convention": "casa_disk",
+            "M": {
+                "matrix": _complex_matrix(cross),
+                "per_baseline": [
+                    {"antennas": [0, 0], "matrix": _complex_matrix(auto)},
+                    {"antennas": [1, 1], "matrix": _complex_matrix(auto)},
+                ],
+            },
+        },
+    )
+    (term,) = resolved.baseline_terms
+    np.testing.assert_array_equal(term.matrices, np.stack([auto, cross, auto]))

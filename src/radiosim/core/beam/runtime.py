@@ -36,6 +36,7 @@ from radiosim.core.beam.errors import (
     BeamFrequencyDomainError,
     InconsistentBeamAssignmentError,
     NonFiniteBeamResponseError,
+    OffsetReflectorError,
     SquintFrequencyDomainError,
     SquintReceptorBasisError,
     UnsupportedBeamBasisError,
@@ -1603,6 +1604,92 @@ class BeamSystem:
             )
         return key
 
+    def sampled_frame_zeniths(
+        self, antenna_id: AntennaId, *, frequency_hz: float
+    ) -> np.ndarray:
+        """Return the topocentric zenith of every frame the evaluator samples.
+
+        Each row is a unit ``(East, North, Up)`` vector.  :meth:`evaluate_jones`
+        rotates the visible directions into the antenna's beam frame (pointing
+        offset) and, under squint, into each native feed's displaced frame, or
+        under an offset reflector into each circular hand's displaced frame,
+        and the evaluator returns zero wherever a rotated direction falls
+        below that frame's own horizon.  The response is therefore cut along
+        the great circle normal to each row, inside the visible sky, and an
+        integral over the sky converges only if it is split there.  Without a
+        pointing offset, squint or offset reflector the one sampled frame is the topocentric
+        frame, its horizon is the true horizon, and the result is empty.
+        """
+        canonical = _require_lookup_antenna_id(antenna_id)
+        canonical = AntennaId(canonical.number, canonical.name)
+        offset = self.__runtime.frame_by_antenna.get(canonical)
+        squint_plan = self.__runtime.squint_by_antenna.get(canonical)
+        reflector = next(
+            (
+                getattr(
+                    getattr(assignment.definition, "model", None),
+                    "offset_reflector",
+                    None,
+                )
+                for assignment in self.state.resolved.assignments
+                if assignment.antenna_id == canonical
+            ),
+            None,
+        )
+        if offset is None and squint_plan is None and reflector is None:
+            return np.empty((0, 3), dtype=np.float64)
+        # East, North, Up as (altitude, azimuth): the rotations are linear, so
+        # the zenith n of a frame R satisfies n_j = Up . R e_j.
+        altitude = np.array([0.0, 0.0, math.pi / 2.0], dtype=np.float64)
+        azimuth = np.array([math.pi / 2.0, 0.0, 0.0], dtype=np.float64)
+        if offset is not None:
+            altitude, azimuth = _rotate_into_beam_frame(altitude, azimuth, offset)
+        frames: list[np.ndarray] = []
+        if reflector is not None:
+            # Exclusive with squint; its evaluator displaces the beam-frame
+            # directions it is given, once per circular hand.
+            from radiosim.core.beam.offset_reflector import hand_displacement
+
+            beta_r, delta = hand_displacement(reflector, float(frequency_hz))
+            for sign in (1.0, -1.0):
+                displaced, _ = _displaced_beam_directions(
+                    np.asarray(altitude, dtype=np.float64),
+                    np.asarray(azimuth, dtype=np.float64),
+                    beta_squint_rad=beta_r,
+                    signed_offset_rad=sign * delta,
+                )
+                frames.append(np.asarray(displaced, dtype=np.float64))
+        elif squint_plan is None:
+            frames.append(np.asarray(altitude, dtype=np.float64))
+        else:
+            squint = squint_plan.squint
+            offset_rad = math.asin(
+                _squint_arcsine_argument(
+                    reference_frequency_hz=squint.reference_frequency_hz,
+                    per_feed_offset_deg_at_reference=(
+                        squint.per_feed_offset_deg_at_reference
+                    ),
+                    frequency_hz=float(frequency_hz),
+                )
+            )
+            beta_squint_rad = _squint_position_angle_rad(
+                squint,
+                boresight_altitude_rad=(
+                    math.pi / 2.0 if offset is None else offset.boresight_altitude_rad
+                ),
+            )
+            for label in squint_plan.feed_array:
+                sign = 1.0 if label == squint.positive_native_feed else -1.0
+                displaced, _ = _displaced_beam_directions(
+                    np.asarray(altitude, dtype=np.float64),
+                    np.asarray(azimuth, dtype=np.float64),
+                    beta_squint_rad=beta_squint_rad,
+                    signed_offset_rad=sign * offset_rad,
+                )
+                frames.append(np.asarray(displaced, dtype=np.float64))
+        zeniths = np.sin(np.stack(frames))
+        return zeniths / np.linalg.norm(zeniths, axis=1, keepdims=True)
+
     def evaluate_jones(
         self,
         antenna_id: AntennaId,
@@ -1903,6 +1990,20 @@ def _squint_plans(
     )
     if not squinting:
         return {}
+    for assignment in squinting:
+        # D18 L3: an offset reflector's circular squint is the same mechanism
+        # as beams.squint, and the squint composition reads only the scalar
+        # part of its evaluator, so one antenna may not carry both.
+        model = getattr(assignment.definition, "model", None)
+        if getattr(model, "offset_reflector", None) is not None:
+            antenna_id = assignment.antenna_id
+            raise OffsetReflectorError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} carries "
+                "both beams.squint and beams.model.offset_reflector; the offset "
+                "reflector already displaces the two circular hands, so the "
+                "squint would count the effect twice. Remove one of them."
+            )
     if receptors is None:
         raise TypeError(
             "load_beam_system requires the resolved receptor set whenever any "
@@ -2188,6 +2289,25 @@ def _preload_plans(
         observation_frequencies_hz=frequencies,
         receptors=receptors,
     )
+    for assignment in resolved_state.assignments:
+        # D18 L3: the offset reflector's validity range needs the resolved
+        # diameter and the band, and no handler.
+        offset = getattr(
+            getattr(assignment.definition, "model", None), "offset_reflector", None
+        )
+        if offset is not None:
+            from radiosim.core.beam.offset_reflector import check_offset_reflector
+
+            antenna_id = assignment.antenna_id
+            check_offset_reflector(
+                offset,
+                diameter_m=assignment.antenna_diameter_m,
+                observation_frequencies_hz=frequencies,
+                identity=(
+                    f"beams: canonical antenna number={antenna_id.number}, "
+                    f"name={antenna_id.name!r}"
+                ),
+            )
     efield_expectations = _efield_receptor_expectations(
         resolved_state,
         receptors=receptors,

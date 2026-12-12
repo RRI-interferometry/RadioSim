@@ -104,6 +104,7 @@ def _tier3g_mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 120.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",
@@ -556,13 +557,14 @@ print(json.dumps([name for name in forbidden if name in sys.modules]))
         hostile_plan_values = (
             {"track_labels": ()},
             {"footprint_mask": np.zeros((1, 1), dtype=np.bool_)},
-            {"track_ra_deg": plan.track_ra_deg + 1.0},
+            {"track_dec_deg": np.full_like(plan.track_dec_deg, 91.0)},
+            {"track_utc_mjd": plan.track_utc_mjd[::-1].copy()},
             {"observation_start_iso": "2024-12-31T23:59:59"},
             {
                 "snapshots": (
                     dataclasses.replace(
                         plan.snapshots[0],
-                        zenith_dec_deg=plan.latitude_deg + 1.0,
+                        label="label-not-the-utc-instant",
                     ),
                 )
             },

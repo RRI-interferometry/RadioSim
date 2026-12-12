@@ -73,9 +73,17 @@ read in the internal convention under either setting.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self, TypeAlias
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self, TypeAlias, cast
 
-from pydantic import Field, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from radiosim.io.model_base import StrictFrozenModel
 
@@ -93,36 +101,61 @@ __all__ = [
     "ConstantTecModel",
     "CrosshandOverrideConfig",
     "CrosshandTermConfig",
+    "BandpassScatterConfig",
     "DelayOverrideConfig",
+    "DelayScatterConfig",
     "DelayTermConfig",
+    "DiffractiveScaleStrength",
+    "DifferentialTecStrength",
+    "EastNorthScreenVelocity",
     "ExplicitFeedLeakage",
     "ExplicitLeakageModel",
     "ExplicitZenithDelay",
     "FrequencyPolynomialFeedLeakage",
     "FrequencyPolynomialLeakageModel",
+    "FriedLengthStrength",
+    "FrozenFlowDriftConfig",
+    "GainFluctuationConfig",
     "GainOverrideConfig",
+    "GainScatterConfig",
+    "GainTableConfig",
     "GainTermConfig",
     "GainTimeModelConfig",
     "GradientTecModel",
     "IXRFeedLeakage",
     "IXRLeakageModel",
+    "IonexTecModel",
+    "FaradayFromTecConfig",
     "IonosphereTermConfig",
     "IonosphericFaradayConfig",
     "IonosphericFaradayOverrideConfig",
+    "ItuRP676OpacityConfig",
     "JONES_TERM_LETTERS",
     "JONES_VALUE_CONVENTIONS",
     "JonesConfig",
     "JonesValueConvention",
+    "KolmogorovOuterScale",
     "LeakageOverrideConfig",
     "LeakageTermConfig",
     "LinearDriftTimeModel",
+    "ModifiedSingleLayerSlantMapping",
+    "OuterScaleConfig",
+    "PerChannelOpacityConfig",
     "SaastamoinenZenithDelay",
+    "ScreenVelocityConfig",
     "SinusoidalTimeModel",
+    "SlantMappingConfig",
     "SmearingTermConfig",
+    "SpeedAzimuthScreenVelocity",
     "StaticTimeModel",
+    "SurfaceMeteorologyConfig",
+    "ThinShellSlantMapping",
     "TroposphereTermConfig",
     "TroposphericOpacityConfig",
+    "TurbulenceStrengthConfig",
+    "TurbulentTecModel",
     "VALUE_CONVENTION_TERMS",
+    "VonKarmanOuterScale",
     "as_complex",
 ]
 
@@ -131,6 +164,31 @@ _StrictPositiveFloat = Annotated[float, Field(strict=True, allow_inf_nan=False, 
 _StrictNonNegativeFloat = Annotated[
     float, Field(strict=True, allow_inf_nan=False, ge=0.0)
 ]
+#: A draw seed: required wherever a block draws, non-negative and below 2**63
+#: so every file format and JSON reader carries it exactly (the noise rule).
+_Seed = Annotated[int, Field(strict=True, ge=0, lt=2**63)]
+#: A gain's fractional amplitude error: ``1 + a`` is the amplitude, so ``a``
+#: must exceed ``-1``.  ``-1`` is a dead antenna and below it a sign, which is
+#: a phase of ``pi`` and belongs in ``phase_error_rad``.
+_GainAmplitudeError = Annotated[float, Field(strict=True, allow_inf_nan=False, gt=-1.0)]
+
+
+def _omit_absent(data: Any, model: object, names: tuple[str, ...]) -> Any:
+    """Drop each field in ``names`` that is ``None`` from one dumped model.
+
+    The stochastic, per-antenna-time and table fields arrived after the blocks
+    they live in, so a block written without them must dump exactly as it did
+    before they existed: its term snapshot is part of ``jones_sha256`` and the
+    document dump is part of ``provenance_sha256``.
+    """
+    if isinstance(data, dict):
+        mapping = cast(dict[str, Any], data)
+        for name in names:
+            if getattr(model, name) is None:
+                mapping.pop(name, None)
+        return mapping
+    return data
+
 
 #: A complex configuration value: ``[re, im]``, or a bare real number.
 ComplexInput: TypeAlias = (
@@ -263,6 +321,198 @@ GainTimeModelConfig = Annotated[
 ]
 
 
+class GainScatterConfig(StrictFrozenModel):
+    """Seeded static random gain errors, one draw per ``(antenna, feed)``.
+
+    ``a_pf -> a_pf + amplitude_sigma * z_a`` and
+    ``phi_pf -> phi_pf + phase_sigma_rad * z_phi``, with ``z_a`` and ``z_phi``
+    independent standard normals drawn by counter from ``seed``, the antenna
+    number and the feed (``radiosim.core.jones.draws``: term ``G``, stream 0,
+    index 0, ``z0`` for the amplitude and ``z1`` for the phase).  The draws are
+    made in RadioSim's internal value convention under either
+    ``jones.value_convention``; a circular phase error has the same
+    distribution in both.
+
+    Parameters
+    ----------
+    seed
+        Required, no default; written to provenance.
+    amplitude_sigma
+        Standard deviation of the fractional amplitude error.
+    phase_sigma_rad
+        Standard deviation of the phase error, in radians.  At least one of the
+        two must be positive: a scatter that cannot draw anything is refused.
+    """
+
+    seed: _Seed
+    amplitude_sigma: _StrictNonNegativeFloat = 0.0
+    phase_sigma_rad: _StrictNonNegativeFloat = 0.0
+
+    @model_validator(mode="after")
+    def require_a_variance(self) -> Self:
+        if self.amplitude_sigma == 0.0 and self.phase_sigma_rad == 0.0:
+            raise ValueError(
+                "a scatter block with amplitude_sigma and phase_sigma_rad both "
+                "zero draws nothing; remove it"
+            )
+        return self
+
+
+class GainFluctuationConfig(StrictFrozenModel):
+    """A seeded stochastic gain process with a stated correlation time.
+
+    ``g_pf(t) -> g_pf(t) * (1 + amplitude_sigma * u_a,pf(t))
+    * exp(i phase_sigma_rad * u_phi,pf(t))``, where ``u_a`` and ``u_phi`` are
+    independent zero-mean unit-variance Gaussian processes of the named
+    ``kind`` on absolute time (``radiosim.core.jones.draws.UnitProcess``: term
+    ``G``, stream 1, lattice index as the draw index).
+
+    Parameters
+    ----------
+    kind
+        ``ornstein_uhlenbeck``: correlation ``exp(-|dt| / tau)``, exactly under
+        ``sampling: exact``.
+        ``squared_exponential``: stationary, correlation
+        ``exp(-dt^2 / (2 tau^2))`` at every time and lag.
+    sampling
+        ``ornstein_uhlenbeck`` only, and required there.  ``slot_hold``: a
+        piecewise-constant process, constant on each ``tau / 16`` cell of
+        absolute time counted from MJD 0; not stationary, and its correlation
+        is off by up to ``1 - exp(-1/16) = 0.061`` between samples that do not
+        sit on cell boundaries.  ``exact``: a stationary OU process sampled
+        exactly at every time (lattice nodes plus a dyadic OU bridge).  Both
+        give identical values on a time-subset run.  Refused for
+        ``squared_exponential``, which has no such choice.
+    seed
+        Required, no default; written to provenance.
+    correlation_time_hours
+        ``tau``, in hours (the unit of the gain time models).
+    amplitude_sigma, phase_sigma_rad
+        Marginal standard deviations; at least one must be positive.
+    """
+
+    kind: Literal["ornstein_uhlenbeck", "squared_exponential"]
+    seed: _Seed
+    correlation_time_hours: _StrictPositiveFloat
+    sampling: Literal["slot_hold", "exact"] | None = None
+    amplitude_sigma: _StrictNonNegativeFloat = 0.0
+    phase_sigma_rad: _StrictNonNegativeFloat = 0.0
+
+    @model_validator(mode="after")
+    def require_a_variance(self) -> Self:
+        if self.kind == "ornstein_uhlenbeck" and self.sampling is None:
+            raise ValueError(
+                "an ornstein_uhlenbeck fluctuation needs sampling: slot_hold "
+                "(piecewise constant on tau/16 cells) or exact (stationary OU "
+                "at every sample time)"
+            )
+        if self.kind == "squared_exponential" and self.sampling is not None:
+            raise ValueError(
+                "sampling applies to ornstein_uhlenbeck only; a "
+                "squared_exponential process is exact at every time"
+            )
+        if self.amplitude_sigma == 0.0 and self.phase_sigma_rad == 0.0:
+            raise ValueError(
+                "a fluctuation block with amplitude_sigma and phase_sigma_rad "
+                "both zero is a constant; remove it"
+            )
+        return self
+
+
+class GainTableConfig(StrictFrozenModel):
+    """Complex gains read from a file, multiplied into ``G``.
+
+    Two formats:
+
+    ``csv``
+        Header exactly
+        ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``.
+        ``*`` in ``antenna_number`` is the default for every antenna the file
+        does not list; ``*`` in ``time_mjd`` or ``frequency_hz`` is one value
+        for every time or channel.  The rows of one ``(antenna, feed)`` form a
+        full grid of its times by its frequencies.  Lines starting with ``#``
+        and blank lines are skipped.  See ``docs/user_guide/jones_terms.rst``.
+    ``uvcal``
+        Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits, ...), gain
+        type only.  ``gain_convention`` is honoured (``divide`` is inverted)
+        and the values are in pyuvdata's convention.
+
+    Parameters
+    ----------
+    format
+        ``csv`` or ``uvcal``.
+    path
+        The file, resolved against the document's directory.
+    value_convention
+        ``casa_disk`` or ``pyuvdata``: the convention the file's complex
+        numbers are written in.  Required for ``csv``; refused for ``uvcal``,
+        whose convention is pyuvdata's by definition.
+    feed_jones
+        ``uvcal`` only, and required there: the UVCal ``jones_array`` code
+        that becomes feed 0 and the one that becomes feed 1 (for example
+        ``[-5, -6]`` for ``xx``, ``yy``).
+    time_interpolation, frequency_interpolation
+        ``exact`` (a sample must equal a table node: frequencies to a relative
+        ``1e-12``, times to ``1e-9`` day) or ``linear``.  Required exactly when
+        the file gives explicit nodes on that axis, even a single node, and
+        refused when the axis is ``*`` (or, for ``uvcal``, one solution whose
+        ``time_range`` covers the run); resolution checks this against the
+        file.  Nothing is ever extrapolated.
+    complex_interpolation
+        ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``
+        (interpolate the modulus, and the phase along the shorter arc).
+        Required exactly when an axis is ``linear``.
+    unused_antennas
+        Required, no default: what to do with an antenna the file lists but
+        the run does not use.  ``ignore`` reads a whole-array calibration table
+        for a subset run; ``refuse`` stops the run, as the noise receiver
+        tables do, so a table written for another array is not applied by
+        accident.  A ``*`` row is a default, not an antenna, and is never
+        unused.
+    """
+
+    format: Literal["csv", "uvcal"]
+    path: Path
+    unused_antennas: Literal["ignore", "refuse"]
+    value_convention: JonesValueConvention | None = None
+    feed_jones: tuple[int, int] | None = None
+    time_interpolation: Literal["exact", "linear"] | None = None
+    frequency_interpolation: Literal["exact", "linear"] | None = None
+    complex_interpolation: Literal["real_imaginary", "amplitude_phase"] | None = None
+
+    @model_validator(mode="after")
+    def require_format_fields(self) -> Self:
+        if self.format == "csv":
+            if self.value_convention is None:
+                raise ValueError("a csv gain table needs value_convention")
+            if self.feed_jones is not None:
+                raise ValueError("feed_jones applies to a uvcal table only")
+        else:
+            if self.value_convention is not None:
+                raise ValueError(
+                    "a uvcal table is in pyuvdata's convention by definition; "
+                    "remove value_convention"
+                )
+            if self.feed_jones is None:
+                raise ValueError(
+                    "a uvcal table needs feed_jones: the jones codes of feed 0 "
+                    "and feed 1"
+                )
+            if self.feed_jones[0] == self.feed_jones[1]:
+                raise ValueError("feed_jones must name two different jones codes")
+        linear = "linear" in (self.time_interpolation, self.frequency_interpolation)
+        if linear and self.complex_interpolation is None:
+            raise ValueError(
+                "complex_interpolation (real_imaginary or amplitude_phase) is "
+                "required when an axis interpolates linearly"
+            )
+        if not linear and self.complex_interpolation is not None:
+            raise ValueError(
+                "complex_interpolation applies only when an axis interpolates linearly"
+            )
+        return self
+
+
 class GainOverrideConfig(StrictFrozenModel):
     """One per-``(antenna, feed)`` gain override.
 
@@ -280,20 +530,34 @@ class GainOverrideConfig(StrictFrozenModel):
     amplitude_error, phase_error_rad
         Optional replacements for the array-wide defaults.  ``None`` keeps the
         default, so an override may change only one of the two.
+    time_model
+        Optional replacement for the array-wide ``time_model``, for this feed
+        alone.  ``None`` keeps the array-wide model.
     """
 
     antenna: int
     feed: int
-    amplitude_error: _StrictFiniteFloat | None = None
+    amplitude_error: _GainAmplitudeError | None = None
     phase_error_rad: _StrictFiniteFloat | None = None
+    time_model: GainTimeModelConfig | None = None
 
     @model_validator(mode="after")
     def require_override_content(self) -> Self:
-        if self.amplitude_error is None and self.phase_error_rad is None:
+        if (
+            self.amplitude_error is None
+            and self.phase_error_rad is None
+            and self.time_model is None
+        ):
             raise ValueError(
-                "must set at least one of 'amplitude_error' or 'phase_error_rad'"
+                "must set at least one of 'amplitude_error', 'phase_error_rad' "
+                "or 'time_model'"
             )
         return self
+
+    @model_serializer(mode="wrap")
+    def omit_absent_time_model(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent per-feed ``time_model`` out of every dump."""
+        return _omit_absent(handler(self), self, ("time_model",))
 
 
 class GainTermConfig(StrictFrozenModel):
@@ -305,7 +569,10 @@ class GainTermConfig(StrictFrozenModel):
     Parameters
     ----------
     amplitude_error
-        The array-wide fractional amplitude error ``a``.
+        The array-wide fractional amplitude error ``a``; must exceed ``-1``.
+        Resolution also refuses any other real amplitude factor at or below
+        zero: a scatter draw, a time model anywhere between the first and last
+        sample, the elevation gain, a fluctuation sample.
     phase_error_rad
         The array-wide phase error ``phi``, in radians.
     per_antenna
@@ -319,13 +586,35 @@ class GainTermConfig(StrictFrozenModel):
     time_model
         The reproducible time variation ``s(t)``.  None of the three kinds draws
         a random number: every one is exactly reproducible from configuration.
+        A ``per_antenna`` entry may replace it for one feed.
+    scatter
+        Optional seeded static random errors on ``a`` and ``phi``.
+    fluctuation
+        Optional seeded stochastic time process with a correlation time.
+    table
+        Optional complex gains read from a file, per antenna, feed, time and
+        frequency, multiplied into the gain.  With a table that has a
+        frequency axis, ``G`` is frequency dependent.
+
+    The full gain is
+    ``g_pf(t, nu) = (1 + a_pf) exp(i phi_pf) s_pf(t) g_el
+    (1 + sigma_a u_a,pf(t)) exp(i sigma_phi u_phi,pf(t)) T_pf(t, nu)``,
+    each factor present only when configured.
     """
 
-    amplitude_error: _StrictFiniteFloat = 0.0
+    amplitude_error: _GainAmplitudeError = 0.0
     phase_error_rad: _StrictFiniteFloat = 0.0
     per_antenna: tuple[GainOverrideConfig, ...] = ()
     elevation_curve: tuple[_StrictFiniteFloat, ...] | None = None
     time_model: GainTimeModelConfig = Field(default_factory=StaticTimeModel)
+    scatter: GainScatterConfig | None = None
+    fluctuation: GainFluctuationConfig | None = None
+    table: GainTableConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_draws(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave absent ``scatter``, ``fluctuation`` and ``table`` out of dumps."""
+        return _omit_absent(handler(self), self, ("scatter", "fluctuation", "table"))
 
     @model_validator(mode="after")
     def require_nonempty_elevation_curve(self) -> Self:
@@ -349,10 +638,13 @@ class BandpassPolynomialModel(StrictFrozenModel):
         Complex polynomial coefficients, lowest order first.  A bare real
         number is accepted for a real coefficient.
     reference_frequency_hz
-        ``nu_ref``.  ``None`` resolves to the band centre.
+        ``nu_ref``.  ``None`` resolves to the midpoint of the first and last
+        channel centres.
     scale_frequency_hz
-        ``nu_scale``.  ``None`` resolves to the half-bandwidth, so that ``x``
-        spans ``[-1, 1]`` across the observed band and a low-order polynomial is
+        ``nu_scale``.  ``None`` resolves to half the difference of the first
+        and last channel centres (not the band edges), so that ``x``
+        spans ``[-1, 1]`` from the first to the last channel centre and a
+        low-order polynomial is
         well conditioned.  A single-channel observation has no half-bandwidth,
         and resolution rejects a scale it cannot derive.
     """
@@ -381,7 +673,8 @@ class BandpassTabulatedModel(StrictFrozenModel):
     ----------
     node_frequencies_hz
         Strictly increasing node frequencies, at least four of them, which is
-        the minimum a cubic spline is determined by.
+        the minimum a cubic spline is determined by.  The spline is SciPy's
+        ``CubicSpline`` with its default not-a-knot end condition.
     gains
         One complex gain per node, in the same order.
     """
@@ -435,6 +728,53 @@ class BandpassOverrideConfig(StrictFrozenModel):
     model: BandpassModelConfig
 
 
+class BandpassScatterConfig(StrictFrozenModel):
+    """Seeded random bandpass shape errors, one polynomial per ``(antenna, feed)``.
+
+    ``b_pf(nu) -> b_pf(nu) * (1 + sum_k c_k,pf x^k)`` with
+    ``x = (nu - reference_frequency_hz) / scale_frequency_hz`` and
+
+    ``draw: complex``
+        ``c_k = coefficient_sigmas[k] * (z0 + i z1) / sqrt(2)``, a circular
+        complex normal with ``E|c_k|^2 = coefficient_sigmas[k]^2``;
+    ``draw: real``
+        ``c_k = coefficient_sigmas[k] * z0``, a real normal;
+
+    ``z0, z1`` drawn by counter (term ``B``, stream 0, index ``k``).  The
+    perturbation multiplies whichever model the feed has, polynomial or
+    tabulated.  The draws are made in the internal value convention.
+
+    Parameters
+    ----------
+    seed
+        Required, no default; written to provenance.
+    draw
+        ``complex`` or ``real``.  Required: both are legitimate error models.
+    coefficient_sigmas
+        One standard deviation per polynomial order, lowest first; at least one
+        must be positive.
+    reference_frequency_hz, scale_frequency_hz
+        ``nu_ref`` and ``nu_scale`` of the perturbation polynomial.  Required,
+        not derived from the band, so the same seed gives the same shape on any
+        channel subset.
+    """
+
+    seed: _Seed
+    draw: Literal["complex", "real"]
+    coefficient_sigmas: tuple[_StrictNonNegativeFloat, ...]
+    reference_frequency_hz: _StrictPositiveFloat
+    scale_frequency_hz: _StrictPositiveFloat
+
+    @model_validator(mode="after")
+    def require_a_variance(self) -> Self:
+        if not any(sigma > 0.0 for sigma in self.coefficient_sigmas):
+            raise ValueError(
+                "coefficient_sigmas must hold at least one positive value; a "
+                "scatter that draws nothing must be removed"
+            )
+        return self
+
+
 class BandpassTermConfig(StrictFrozenModel):
     """The ``B`` term: frequency-dependent bandpass.
 
@@ -445,10 +785,18 @@ class BandpassTermConfig(StrictFrozenModel):
         override.
     per_antenna
         Ordered per-``(antenna, feed)`` overrides, same shape as ``G``'s.
+    scatter
+        Optional seeded random shape errors on top of every feed's model.
     """
 
     model: BandpassModelConfig
     per_antenna: tuple[BandpassOverrideConfig, ...] = ()
+    scatter: BandpassScatterConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_scatter(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``scatter`` out of every dump."""
+        return _omit_absent(handler(self), self, ("scatter",))
 
 
 # -------------------------------------------------------------------------- Rc
@@ -537,6 +885,24 @@ class DelayOverrideConfig(StrictFrozenModel):
     delay_s: _StrictFiniteFloat
 
 
+class DelayScatterConfig(StrictFrozenModel):
+    """Seeded random delay errors, one draw per ``(antenna, feed)``.
+
+    ``tau_pf -> tau_pf + delay_sigma_s * z0``, ``z0`` drawn by counter (term
+    ``Kd``, stream 0, index 0).
+
+    Parameters
+    ----------
+    seed
+        Required, no default; written to provenance.
+    delay_sigma_s
+        Standard deviation of the delay error, in seconds; must be positive.
+    """
+
+    seed: _Seed
+    delay_sigma_s: _StrictPositiveFloat
+
+
 class DelayTermConfig(StrictFrozenModel):
     """The ``Kd`` term: instrumental delay offset.
 
@@ -558,11 +924,19 @@ class DelayTermConfig(StrictFrozenModel):
         frequency, which is what every release before this field did.
     per_antenna
         Ordered per-``(antenna, feed)`` overrides.
+    scatter
+        Optional seeded random delay errors on top of every feed's delay.
     """
 
     delay_s: _StrictFiniteFloat = 0.0
     reference_frequency_hz: _StrictNonNegativeFloat
     per_antenna: tuple[DelayOverrideConfig, ...] = ()
+    scatter: DelayScatterConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_scatter(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``scatter`` out of every dump."""
+        return _omit_absent(handler(self), self, ("scatter",))
 
 
 # --------------------------------------------------------------------------- X
@@ -697,9 +1071,10 @@ class FrequencyPolynomialLeakageModel(StrictFrozenModel):
     coefficients0, coefficients1
         Complex coefficients for each feed, lowest order first.
     reference_frequency_hz, scale_frequency_hz
-        ``nu_ref`` and ``nu_scale``.  ``None`` resolves to the band centre and
-        the half-bandwidth respectively, exactly as for ``B``, so that ``x``
-        spans ``[-1, 1]`` across the observed band.
+        ``nu_ref`` and ``nu_scale``.  ``None`` resolves to the midpoint of the
+        first and last channel centres and half their difference, exactly as
+        for ``B``, so that ``x`` spans ``[-1, 1]`` from the first to the last
+        channel centre.
     """
 
     kind: Literal["frequency_polynomial"]
@@ -809,6 +1184,50 @@ class LeakageTermConfig(StrictFrozenModel):
 # --------------------------------------------------------------------------- T
 
 
+class SurfaceMeteorologyConfig(StrictFrozenModel):
+    """The surface weather at the array reference position, for ``jones.T``.
+
+    Every value is the one measured at the resolved instrument location (its
+    latitude, longitude and ellipsoidal height).  Each antenna's own values
+    follow from them at its own height, by the stated lapse rate and the
+    barometric formula; the relative humidity is held fixed and the vapour
+    pressure recomputed from each antenna's temperature.
+
+    Parameters
+    ----------
+    pressure_hpa
+        The total (barometric) pressure in hPa: dry air plus water vapour, what
+        a barometer reads.  Required: a sea-level default at a mountain site
+        was a 1.08 m zenith delay error at 5 km.
+    temperature_k
+        The air temperature in kelvin.
+    relative_humidity_percent
+        The relative humidity over the formula's surface, in percent,
+        ``0 <= RH <= 100``.
+    saturation_vapour_pressure
+        Which published saturation formula turns ``RH`` into a vapour
+        pressure: ``itu_r_p453_water`` or ``itu_r_p453_ice`` (ITU-R P.453-14
+        eq. 9, with its enhancement factor), or ``bolton_1980`` (Bolton 1980,
+        eq. 10).  No default: the formulae differ, and each is refused outside
+        its published temperature range.
+    temperature_lapse_rate_k_per_km
+        ``L`` in ``T(h) = T - L (h - h_ref)``, which also fixes the pressure at
+        another height through the barometric formula.  The US Standard
+        Atmosphere's tropospheric value is 6.5; ``0`` is an isothermal layer and
+        a negative value an inversion.
+    """
+
+    pressure_hpa: _StrictPositiveFloat
+    temperature_k: _StrictPositiveFloat
+    relative_humidity_percent: Annotated[
+        float, Field(strict=True, allow_inf_nan=False, ge=0.0, le=100.0)
+    ]
+    saturation_vapour_pressure: Literal[
+        "itu_r_p453_water", "itu_r_p453_ice", "bolton_1980"
+    ]
+    temperature_lapse_rate_k_per_km: _StrictFiniteFloat
+
+
 class ExplicitZenithDelay(StrictFrozenModel):
     """Both zenith delays written out in metres.
 
@@ -818,13 +1237,12 @@ class ExplicitZenithDelay(StrictFrozenModel):
         ``ZHD``, the dry excess path at zenith.  About 2.31 m at sea level,
         mid latitude.
     zenith_wet_delay_m
-        ``ZWD``, the wet excess path at zenith.  Typically 0.05-0.4 m.  There is
-        no wet *model* on either variant, because every credible one needs
-        humidity and temperature profiles RadioSim does not have, and
-        a model field with nothing behind it would be a surface that cannot be honoured.
+        ``ZWD``, the wet excess path at zenith.  Typically 0.05-0.4 m.
 
-    Both default to zero so a block naming one is legal; a block that resolves to
-    zero everywhere with no opacity is rejected as the identity.
+    The values are applied unchanged at every antenna, whatever its height:
+    they are the user's numbers, not a model RadioSim reduces.  Both default to
+    zero so a block naming one is legal; a block that resolves to zero
+    everywhere with no opacity is rejected as the identity.
     """
 
     kind: Literal["explicit"]
@@ -833,23 +1251,39 @@ class ExplicitZenithDelay(StrictFrozenModel):
 
 
 class SaastamoinenZenithDelay(StrictFrozenModel):
-    """``ZHD`` from the Saastamoinen (1972) formula, ``ZWD`` written out.
+    """Zenith delays from the Saastamoinen (1972) formulae and ``surface_meteorology``.
 
-    ``ZHD = 0.0022768 P_0 / (1 - 0.00266 cos(2 lat) - 0.00028 h_km)``: the
-    surface pressure is configured, while the latitude and each antenna's height
-    come from the resolved instrument, which is why they are not fields here.
+    ``ZHD = 0.0022768 P / (1 - 0.00266 cos(2 lat) - 0.00028 H_km)`` from each
+    antenna's own total pressure ``P`` and height above mean sea level ``H``;
+    the pressure follows the barometric formula from the reference position to
+    the antenna, which is the lapse an array on a slope really has.
 
     Parameters
     ----------
-    surface_pressure_hpa
-        ``P_0``, the surface pressure in hectopascals.  Positive.
+    wet_model
+        ``saastamoinen``: ``ZWD = 0.002277 (1255 / T + 0.05) e`` from each
+        antenna's temperature and vapour pressure.  ``explicit``: the one
+        ``zenith_wet_delay_m`` below, at every antenna (for a wet delay
+        measured by a radiometer or GNSS).  Required.
     zenith_wet_delay_m
-        ``ZWD`` in metres, exactly as on the explicit variant.
+        ``ZWD`` in metres; required with ``wet_model: explicit`` and refused
+        otherwise.
     """
 
     kind: Literal["saastamoinen"]
-    surface_pressure_hpa: _StrictPositiveFloat = 1013.25
-    zenith_wet_delay_m: _StrictFiniteFloat = 0.0
+    wet_model: Literal["saastamoinen", "explicit"]
+    zenith_wet_delay_m: _StrictFiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def require_wet_value_exactly_when_explicit(self) -> Self:
+        if self.wet_model == "explicit" and self.zenith_wet_delay_m is None:
+            raise ValueError("wet_model 'explicit' needs zenith_wet_delay_m")
+        if self.wet_model != "explicit" and self.zenith_wet_delay_m is not None:
+            raise ValueError(
+                "zenith_wet_delay_m is read only with wet_model 'explicit'; "
+                "delete it or set wet_model: explicit"
+            )
+        return self
 
 
 ZenithDelayConfig = Annotated[
@@ -858,31 +1292,84 @@ ZenithDelayConfig = Annotated[
 ]
 
 
-class TroposphericOpacityConfig(StrictFrozenModel):
-    """The optional opacity sub-block of ``jones.T``.
+class ItuRP676OpacityConfig(StrictFrozenModel):
+    """Opacity from ITU-R P.676-12 Annex 2 and ``surface_meteorology``.
+
+    Each antenna's zenith attenuation is ``gamma_o h_o + gamma_w h_w`` at its
+    own pressure, temperature and humidity (Annex 1 line-by-line specific
+    attenuation, Annex 2 equivalent heights).  Oxygen is carried to the slant
+    path by the hydrostatic mapping function and water vapour by the wet one.
+    Refused at every channel outside 1-350 GHz or within 0.5 GHz of a line
+    centre, at an antenna above 10 km, and with ``minimum_elevation_deg``
+    below 5, which are the Recommendation's own limits.  Gaseous emission is
+    not modelled.
+
+    Parameters
+    ----------
+    water_vapour
+        ``surface_density``: the water-vapour equivalent height of eq. (35b)
+        from the surface humidity.  ``integrated_water_vapour``: the
+        section 2.3 method from a measured column.  Required: the
+        Recommendation offers both, and prefers the second when a column is
+        known.
+    integrated_water_vapour_kg_per_m2
+        The column ``V_t`` in kg/m^2 (mm); required with
+        ``integrated_water_vapour`` and refused otherwise.
+    """
+
+    model: Literal["itu_r_p676_12_annex2"]
+    water_vapour: Literal["surface_density", "integrated_water_vapour"]
+    integrated_water_vapour_kg_per_m2: _StrictPositiveFloat | None = None
+
+    @model_validator(mode="after")
+    def require_column_exactly_when_used(self) -> Self:
+        uses_column = self.water_vapour == "integrated_water_vapour"
+        if uses_column and self.integrated_water_vapour_kg_per_m2 is None:
+            raise ValueError(
+                "water_vapour 'integrated_water_vapour' needs "
+                "integrated_water_vapour_kg_per_m2"
+            )
+        if not uses_column and self.integrated_water_vapour_kg_per_m2 is not None:
+            raise ValueError(
+                "integrated_water_vapour_kg_per_m2 is read only with water_vapour "
+                "'integrated_water_vapour'"
+            )
+        return self
+
+
+class PerChannelOpacityConfig(StrictFrozenModel):
+    """Zenith opacities written out, one per observation channel.
 
     Parameters
     ----------
     zenith_opacity
-        The dimensionless zenith opacity ``tau_0``, defined on **power**.  The
-        voltage attenuation is ``exp(-tau_0 / (2 sin el))``, so a baseline of two
-        identical antennas at zenith is scaled by ``exp(-tau_0)`` in visibility
-        amplitude (invariant I10).  A negative value is rejected at resolution
-        rather than here, so the message names the physics: a negative
-        opacity would amplify.
-
-        RadioSim applies one number at every channel.  A frequency-dependent
-        ``tau_0(nu)`` would need an atmospheric absorption model, which is the
-        data ingestion RadioSim does not do; the field says what it does.
+        The dimensionless zenith opacity on **power**, one value per channel in
+        channel order; the count must equal the run's channel count.  The
+        voltage factor is ``exp(-tau m / 2)``, so a baseline of two identical
+        antennas at zenith is scaled by ``exp(-tau)``.  Applied at every
+        antenna.  A negative value is rejected (it would amplify).
+    mapping_component
+        Which mapping function carries this opacity to the slant path:
+        ``hydrostatic`` or ``wet``.  Required: a measured total opacity mixes
+        both, and only the user knows which dominates.  Under
+        ``mapping_function: simple`` both are ``1 / sin(el)``.
     """
 
-    zenith_opacity: _StrictFiniteFloat
+    model: Literal["per_channel"]
+    zenith_opacity: tuple[_StrictFiniteFloat, ...] = Field(min_length=1)
+    mapping_component: Literal["hydrostatic", "wet"]
+
+
+TroposphericOpacityConfig = Annotated[
+    ItuRP676OpacityConfig | PerChannelOpacityConfig,
+    Field(discriminator="model"),
+]
 
 
 class TroposphereTermConfig(StrictFrozenModel):
     """The ``T`` term: tropospheric delay and opacity.
 
-    ``T_p(s, nu) = exp(-tau_0 / (2 sin el)) exp(-2 pi i nu tau_trop(s)) I2``.
+    ``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.
 
     Parameters
     ----------
@@ -891,16 +1378,24 @@ class TroposphereTermConfig(StrictFrozenModel):
     mapping_function
         ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the
         Niell (1996) three-term continued fraction with its published
-        latitude-, season- and height-dependent coefficients.  Required, with
-        no default: which atmosphere model a run uses is a scientific decision.
-        ``niell`` is what a block without the field used to get.
+        latitude-, season- and height-dependent coefficients.  It carries both
+        the delay and the opacity.  Required, with no default.
     minimum_elevation_deg
         The elevation below which this run declines to evaluate the mapping
-        function, which diverges at the horizon.  Required, and not
-        defaulted: where a model stops being trusted is a scientific decision,
-        and a default would make it RadioSim's rather than the user's.  ``0``
-        accepts every direction the horizon mask passes and is the explicit way
-        to say "I accept the divergence".
+        function, which diverges at the horizon.  Required.  ``0`` accepts
+        every direction the horizon mask passes; ITU-R P.676 opacity needs
+        at least 5.
+    surface_meteorology
+        The surface weather at the array reference position.  Required by
+        ``zenith_delay.kind: saastamoinen`` and by ITU-R P.676 opacity, refused
+        when nothing reads it.
+    geoid_undulation_m
+        ``N``, the height of the geoid above the WGS84 ellipsoid at the site,
+        in metres (EGM2008 or another geoid model; RadioSim ships none).  Each
+        antenna's height above mean sea level is its own ellipsoidal height
+        minus ``N``.  Required when a height above sea level is read
+        (Saastamoinen, Niell, ITU-R P.676) and refused otherwise.  ``0`` states
+        that the ellipsoidal heights are used as heights above sea level.
     opacity
         The optional opacity sub-block.  Absent means a transparent atmosphere,
         which is the case in which ``T`` is unitary.
@@ -911,18 +1406,197 @@ class TroposphereTermConfig(StrictFrozenModel):
     minimum_elevation_deg: Annotated[
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
+    surface_meteorology: SurfaceMeteorologyConfig | None = None
+    geoid_undulation_m: _StrictFiniteFloat | None = None
     opacity: TroposphericOpacityConfig | None = None
+
+    @model_validator(mode="after")
+    def require_inputs_exactly_when_read(self) -> Self:
+        uses_p676 = isinstance(self.opacity, ItuRP676OpacityConfig)
+        uses_saastamoinen = self.zenith_delay.kind == "saastamoinen"
+        reads_meteorology = uses_saastamoinen or uses_p676
+        if reads_meteorology and self.surface_meteorology is None:
+            raise ValueError(
+                "surface_meteorology is required by "
+                + (
+                    "zenith_delay.kind 'saastamoinen'"
+                    if uses_saastamoinen
+                    else "opacity model 'itu_r_p676_12_annex2'"
+                )
+            )
+        if not reads_meteorology and self.surface_meteorology is not None:
+            raise ValueError(
+                "surface_meteorology is read only by zenith_delay.kind "
+                "'saastamoinen' and the opacity model 'itu_r_p676_12_annex2'; "
+                "delete it"
+            )
+        reads_height = (
+            uses_saastamoinen or uses_p676 or self.mapping_function == "niell"
+        )
+        if reads_height and self.geoid_undulation_m is None:
+            raise ValueError(
+                "geoid_undulation_m is required: this block reads each antenna's "
+                "height above mean sea level (Saastamoinen, Niell or ITU-R "
+                "P.676), and RadioSim's antenna heights are ellipsoidal; give the "
+                "site's geoid height N (0 to use ellipsoidal heights as they are)"
+            )
+        if not reads_height and self.geoid_undulation_m is not None:
+            raise ValueError(
+                "geoid_undulation_m is read only with Saastamoinen delays, the "
+                "niell mapping function or ITU-R P.676 opacity; delete it"
+            )
+        if uses_p676 and self.minimum_elevation_deg < 5.0:
+            raise ValueError(
+                "ITU-R P.676-12 Annex 2 is stated for elevations of 5 degrees "
+                f"and above; minimum_elevation_deg={self.minimum_elevation_deg} "
+                "would evaluate it below that"
+            )
+        return self
 
 
 # --------------------------------------------------------------------------- Z
+
+#: An ISO 8601 UTC calendar time without a zone suffix, the form ``obs_time``
+#: start times are written in: ``2025-01-01T00:00:00`` with optional fraction.
+_ISO_UTC_EPOCH = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?")
+
+
+class EastNorthScreenVelocity(StrictFrozenModel):
+    """A screen velocity given by its topocentric East and North components.
+
+    The velocity of the screen itself, in metres per second, in the plane the
+    screen is defined in (see the screen's own documentation for that plane).
+    Signed; at least one component must be non-zero.
+    """
+
+    kind: Literal["east_north"]
+    east_m_per_s: _StrictFiniteFloat
+    north_m_per_s: _StrictFiniteFloat
+
+    @model_validator(mode="after")
+    def require_motion(self) -> Self:
+        if self.east_m_per_s == 0.0 and self.north_m_per_s == 0.0:
+            raise ValueError(
+                "a drift velocity with both components zero does not move the "
+                "screen; remove the drift block for a static screen"
+            )
+        return self
+
+
+class SpeedAzimuthScreenVelocity(StrictFrozenModel):
+    """A screen velocity given as a speed and an azimuth.
+
+    Parameters
+    ----------
+    speed_m_per_s
+        The screen speed in metres per second.  Positive.
+    azimuth_deg
+        Azimuth measured from North through East, in ``[0, 360)`` degrees.
+    azimuth_names
+        Which direction ``azimuth_deg`` names.  Both readings are in common use
+        and neither is a default: ``toward`` is the direction the screen moves
+        to (the vector convention of the velocity itself); ``from`` is the
+        direction it comes from (the meteorological wind convention), so
+        ``from`` at azimuth ``a`` is ``toward`` at ``a + 180``.
+    """
+
+    kind: Literal["speed_azimuth"]
+    speed_m_per_s: _StrictPositiveFloat
+    azimuth_deg: Annotated[
+        float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=360.0)
+    ]
+    azimuth_names: Literal["toward", "from"]
+
+
+ScreenVelocityConfig = Annotated[
+    EastNorthScreenVelocity | SpeedAzimuthScreenVelocity,
+    Field(discriminator="kind"),
+]
+
+
+class FrozenFlowDriftConfig(StrictFrozenModel):
+    """Frozen-flow drift of an ionospheric screen.
+
+    The screen is a pattern fixed in its own frame that translates rigidly with
+    ``velocity``: its value at position ``x`` and time ``t`` is the value the
+    static screen has at ``x - v (t - t_ref)``.  The displacement is computed
+    from the absolute time, so a run over a subset of the times sees the same
+    values at the times it shares with the full run.
+
+    Parameters
+    ----------
+    velocity
+        The screen velocity, ``east_north`` or ``speed_azimuth``.
+    reference_epoch_utc
+        ``t_ref``: the UTC time at which the screen sits at its undisplaced
+        position, written as ``YYYY-MM-DDTHH:MM:SS[.fff]``.  Required: the
+        first sample of a run would make the values depend on which samples the
+        run holds.
+    """
+
+    velocity: ScreenVelocityConfig
+    reference_epoch_utc: str
+
+    @model_validator(mode="after")
+    def require_iso_epoch(self) -> Self:
+        text = self.reference_epoch_utc
+        if not _ISO_UTC_EPOCH.fullmatch(text):
+            raise ValueError(
+                f"reference_epoch_utc={text!r} must be an ISO 8601 UTC time "
+                "written as YYYY-MM-DDTHH:MM:SS with an optional fraction"
+            )
+        try:
+            _ = datetime.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError(
+                f"reference_epoch_utc={text!r} is not a calendar time: {exc}"
+            ) from exc
+        return self
+
+
+def _omit_absent_fields(
+    model: StrictFrozenModel,
+    handler: SerializerFunctionWrapHandler,
+    names: tuple[str, ...],
+) -> object:
+    """Dump ``model`` without the named fields that are ``None``.
+
+    Fields added to an existing block must not change the dump of a document
+    that does not use them: the dump is what ``jones_sha256`` and
+    ``provenance_sha256`` hash.
+    """
+    data: object = handler(model)
+    if isinstance(data, dict):
+        mapping = cast(dict[str, object], data)
+        for name in names:
+            if getattr(model, name) is None:
+                _ = mapping.pop(name, None)
+    return cast(object, data)
+
+
+def _require_choice(
+    model: type[StrictFrozenModel], data: object, name: str, choices: str
+) -> object:
+    """Refuse a mapping without ``name``, naming the values it accepts.
+
+    Pydantic's own message for a missing field is "Field required"; a required
+    choice has no default on purpose, so the message must list the choices.  A
+    mapping that also holds an unknown key is left to Pydantic, which reports
+    the missing field and the unknown key together: raising here would hide the
+    key, often the misspelt choice itself.
+    """
+    if isinstance(data, dict):
+        keys = set(cast(dict[str, object], data))
+        if name not in keys and keys <= set(model.model_fields):
+            raise ValueError(f"{name} is required; set it to {choices}")
+    return cast(object, data)
 
 
 class ConstantTecModel(StrictFrozenModel):
     """One vertical electron column for the whole array.
 
-    Produces an antenna-common but direction-varying phase: a single source at
-    zenith changes no visibility, while a wide field does -- which is the
-    discriminating test.
+    Produces an antenna-common but direction-varying phase, which cancels source
+    by source on every baseline: alone, it changes no visibility.
 
     Parameters
     ----------
@@ -938,27 +1612,63 @@ class ConstantTecModel(StrictFrozenModel):
 class GradientTecModel(StrictFrozenModel):
     """A vertical column with a linear gradient across the array's sky.
 
-    The column is evaluated at each antenna's own ionospheric **pierce point**,
-    so two antennas looking at the same direction see different columns.  That is
-    the minimal model with a closure-visible effect, and it is why this variant
-    exists at all rather than being expressible as a constant.
+    Two antennas looking at the same direction see different columns.  That is
+    the minimal model that changes a visibility through the dispersive phase, and
+    it is why this variant exists rather than being expressible as a constant.
 
     Parameters
     ----------
     vertical_tec_tecu
         The column at the array reference position, in TECU.
     gradient_east_tecu_per_km, gradient_north_tecu_per_km
-        The gradient with the pierce point's topocentric East and North offset,
-        in TECU per kilometre.  Signed.  At least one must be non-zero: a
+        The gradient with topocentric East and North offset, in TECU per
+        kilometre.  Signed.  At least one must be non-zero: a
         gradient model with no gradient is the constant model written the long
         way, and accepting it would let a document say ``gradient`` while meaning
         something else.
+    evaluated_at
+        What "per kilometre" is measured along.  ``pierce_point_shell``: the arc
+        on the shell to the antenna's own pierce point.
+        ``pierce_point_ground_projected``: that arc projected to the ground,
+        ``R_E / (R_E + h)`` as long.  ``antenna``: the antenna's own offset, so
+        each antenna has one vertical column for every direction.  Required: at
+        20 degrees elevation the differential column of the ``antenna`` reading
+        is 33 % larger than the shell reading's (350 km shell, baseline along
+        the azimuth).
+
+    Notes
+    -----
+    ``drift`` is accepted only with ``jones.Z.faraday_from_tec``.  Translating a
+    linear gradient by ``v dt`` adds the uniform column ``-g . v dt``, which is
+    common to every antenna for a given direction: through the dispersive phase
+    it cancels in every correlation, and a configured effect that cannot change
+    the run is refused.  Through a rotation measure derived from the column it
+    turns the polarization of every antenna alike, and ``F C F^H`` rotates ``Q``
+    and ``U``.
     """
 
     kind: Literal["gradient"]
     vertical_tec_tecu: _StrictFiniteFloat
     gradient_east_tecu_per_km: _StrictFiniteFloat = 0.0
     gradient_north_tecu_per_km: _StrictFiniteFloat = 0.0
+    evaluated_at: Literal[
+        "antenna", "pierce_point_ground_projected", "pierce_point_shell"
+    ]
+    drift: FrozenFlowDriftConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_drift(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("drift",))
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_evaluation_points(cls, data: object) -> object:
+        return _require_choice(
+            cls,
+            data,
+            "evaluated_at",
+            "'antenna', 'pierce_point_ground_projected' or 'pierce_point_shell'",
+        )
 
     @model_validator(mode="after")
     def require_a_gradient(self) -> Self:
@@ -974,8 +1684,191 @@ class GradientTecModel(StrictFrozenModel):
         return self
 
 
+class FriedLengthStrength(StrictFrozenModel):
+    """Screen strength as Fried's ``r0`` of the phase at a reference frequency.
+
+    ``D_phi(r) = 6.8839 (r / r0)^(5/3)`` through the vertical column at
+    ``reference_frequency_hz``; this sets the inertial-range amplitude.
+    """
+
+    kind: Literal["r0"]
+    r0_m: _StrictPositiveFloat
+    reference_frequency_hz: _StrictPositiveFloat
+
+
+class DiffractiveScaleStrength(StrictFrozenModel):
+    """Screen strength as the diffractive scale at a reference frequency.
+
+    ``D_phi(r) = (r / r_diff)^(5/3)`` through the vertical column at
+    ``reference_frequency_hz``: the separation at which the phase structure
+    function is one rad^2 (Mevius et al. 2016).
+    """
+
+    kind: Literal["diffractive_scale"]
+    diffractive_scale_m: _StrictPositiveFloat
+    reference_frequency_hz: _StrictPositiveFloat
+
+
+class DifferentialTecStrength(StrictFrozenModel):
+    """Screen strength as the rms vertical-TEC difference at a separation.
+
+    ``sqrt(D_TEC(separation_m)) = rms_tecu`` on the inertial-range power law.
+    """
+
+    kind: Literal["differential_tec_rms"]
+    rms_tecu: _StrictPositiveFloat
+    separation_m: _StrictPositiveFloat
+
+
+TurbulenceStrengthConfig = Annotated[
+    FriedLengthStrength | DiffractiveScaleStrength | DifferentialTecStrength,
+    Field(discriminator="kind"),
+]
+
+
+class VonKarmanOuterScale(StrictFrozenModel):
+    """A finite outer scale: ``Phi = A (kappa^2 + (2 pi / L_0)^2)^(-11/6)``."""
+
+    kind: Literal["von_karman"]
+    outer_scale_m: _StrictPositiveFloat
+
+
+class KolmogorovOuterScale(StrictFrozenModel):
+    """No outer scale: the pure ``kappa^(-11/3)`` law down to ``2 pi / L_max``.
+
+    ``largest_scale_m`` is the largest scale the realisation models.  The
+    structure function then falls short of the pure law by a relative
+    ``(3 pi / K_D) (2 pi r / L_max)^(1/3) = 0.6706 (2 pi r / L_max)^(1/3)``
+    (``K_D = 14.0534``): 7.2 % at 20 km for ``L_max = 1e8 m``, 12.4 % at 1 km
+    for ``1e6 m``.  The shortfall falls only as ``L_max^(-1/3)``, so ``L_max``
+    must be many orders of magnitude above the largest separation of interest
+    (about ``1e12 m`` for 1 % at 20 km); wavenumbers are log-spaced, so that
+    costs a few hundred more modes.
+    """
+
+    kind: Literal["kolmogorov"]
+    largest_scale_m: _StrictPositiveFloat
+
+
+OuterScaleConfig = Annotated[
+    VonKarmanOuterScale | KolmogorovOuterScale,
+    Field(discriminator="kind"),
+]
+
+
+class TurbulentTecModel(StrictFrozenModel):
+    """A seeded Kolmogorov or von Karman vertical-TEC screen.
+
+    The vertical column at a pierce point is ``vertical_tec_tecu`` plus the
+    screen's fluctuation there.  See
+    :mod:`radiosim.core.jones.ionosphere_screens` for the realisation.
+
+    Parameters
+    ----------
+    vertical_tec_tecu
+        The background column, TECU.  Non-negative.
+    strength
+        ``r0``, ``diffractive_scale`` or ``differential_tec_rms``; each sets the
+        inertial-range amplitude of the spectrum.
+    outer_scale
+        ``von_karman`` (a finite ``L_0``) or ``kolmogorov`` (a largest modelled
+        scale).  Required: the two give different screens at large separations.
+    screen_plane
+        ``ground_projected`` (arcs projected to the ground) or ``shell``
+        (arcs on the shell, ``(R_E + h) / R_E`` times longer).  The screen's
+        lengths and its drift velocity are measured in this plane.
+    seed
+        The realisation, an integer in ``[0, 2**63)``.
+    drift
+        Optional frozen-flow drift.  Absent is a static screen; an absent block
+        is left out of the dump.
+    """
+
+    kind: Literal["turbulent"]
+    vertical_tec_tecu: _StrictFiniteFloat
+    strength: TurbulenceStrengthConfig
+    outer_scale: OuterScaleConfig
+    screen_plane: Literal["ground_projected", "shell"]
+    seed: Annotated[int, Field(strict=True, ge=0, lt=2**63)]
+    drift: FrozenFlowDriftConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_drift(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("drift",))
+
+
+class ThinShellSlantMapping(StrictFrozenModel):
+    """Vertical to slant TEC by ``1 / cos z'`` on the file's own layer."""
+
+    kind: Literal["thin_shell"]
+
+
+class ModifiedSingleLayerSlantMapping(StrictFrozenModel):
+    """The modified single-layer mapping (MSLM) of Schaer and CODE.
+
+    ``F(z) = 1 / cos z'`` with ``sin z' = R sin(alpha z) / (R + H)``, ``R`` the
+    file's base radius.  CODE's global maps are estimated with
+    ``H = 506.7 km`` and ``alpha = 0.9782``, the fit to JPL's extended slab
+    model; both are written here rather than assumed.  ``alpha = 1`` with ``H``
+    the file's height is the thin shell.  The pierce point stays on the file's
+    own layer: only the slant factor uses ``H`` and ``alpha``.
+    """
+
+    kind: Literal["modified_single_layer"]
+    height_km: _StrictPositiveFloat
+    alpha: Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0, le=1.0)]
+
+
+SlantMappingConfig = Annotated[
+    ThinShellSlantMapping | ModifiedSingleLayerSlantMapping,
+    Field(discriminator="kind"),
+]
+
+
+class IonexTecModel(StrictFrozenModel):
+    """Vertical TEC from an IONEX 1.x global map file.
+
+    The file's own single-layer height and base radius define the shell, so
+    ``jones.Z.shell_height_km`` must not be written with this model.  The file
+    enters the fingerprint by its SHA-256, not by its path.  See
+    :mod:`radiosim.core.jones.ionex` for the reader and the interpolation.
+
+    Parameters
+    ----------
+    file
+        The IONEX file, resolved against the document's directory.
+    time_interpolation
+        ``rotated_linear`` (the standard's recommendation), ``linear``,
+        ``rotated_nearest`` or ``nearest``.  Required: no scheme is a default.
+    spatial_interpolation
+        ``bilinear`` (the standard's 4-point formula) or ``nearest``.
+    slant_mapping
+        ``thin_shell`` or ``modified_single_layer`` (with its height and alpha).
+        Required: a producer's maps may have been estimated with either.
+    """
+
+    kind: Literal["ionex"]
+    file: Path
+    time_interpolation: Literal[
+        "rotated_linear", "linear", "rotated_nearest", "nearest"
+    ]
+    spatial_interpolation: Literal["bilinear", "nearest"]
+    slant_mapping: SlantMappingConfig
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_slant_mappings(cls, data: object) -> object:
+        return _require_choice(
+            cls,
+            data,
+            "slant_mapping",
+            "{kind: thin_shell} or {kind: modified_single_layer, height_km: ..., "
+            "alpha: ...}",
+        )
+
+
 TecModelConfig = Annotated[
-    ConstantTecModel | GradientTecModel,
+    ConstantTecModel | GradientTecModel | TurbulentTecModel | IonexTecModel,
     Field(discriminator="kind"),
 ]
 
@@ -1005,10 +1898,10 @@ class IonosphericFaradayConfig(StrictFrozenModel):
     ----------
     rotation_measure_rad_m2
         The array-wide ionospheric rotation measure ``RM_ion``, in rad m^-2.
-        Configured directly and **not** derived from the electron column and a
-        geomagnetic field model: RadioSim has no magnetic-field model and
-        does not ingest the data for one.  ``RMextract`` is
-        the tool that produces the number to write here.
+        Used as written, in every direction and at every time: the total along
+        the line of sight, computed with ``RMextract`` for example.  To derive it
+        from the electron column and the geomagnetic field, write
+        ``faraday_from_tec`` instead of ``faraday``.
     per_antenna
         Ordered per-antenna overrides, keyed by antenna number alone.
 
@@ -1023,6 +1916,109 @@ class IonosphericFaradayConfig(StrictFrozenModel):
     per_antenna: tuple[IonosphericFaradayOverrideConfig, ...] = ()
 
 
+class ObservationTimeFieldEpoch(StrictFrozenModel):
+    """The field at each sample's own UTC date, secular variation included."""
+
+    kind: Literal["observation_time"]
+
+
+class FixedFieldEpoch(StrictFrozenModel):
+    """The field frozen at one decimal year, for every sample.
+
+    What a run that keeps a model's published epoch uses, 2025.0 for example.
+    """
+
+    kind: Literal["fixed"]
+    decimal_year: _StrictFiniteFloat
+
+
+FieldEpochConfig = Annotated[
+    ObservationTimeFieldEpoch | FixedFieldEpoch,
+    Field(discriminator="kind"),
+]
+
+
+class ScreenFieldHeight(StrictFrozenModel):
+    """The field is read at the height of the screen's own thin shell."""
+
+    kind: Literal["screen_height"]
+
+
+class ExplicitFieldHeight(StrictFrozenModel):
+    """The field is read where the line of sight reaches ``height_km``.
+
+    The column still comes from the screen's shell: only the point at which
+    ``B`` is evaluated moves along the ray.
+    """
+
+    kind: Literal["explicit"]
+    height_km: _StrictPositiveFloat
+
+
+FieldHeightConfig = Annotated[
+    ScreenFieldHeight | ExplicitFieldHeight,
+    Field(discriminator="kind"),
+]
+
+
+class FaradayFromTecConfig(StrictFrozenModel):
+    """Ionospheric Faraday rotation derived from the slant TEC and the IGRF.
+
+    ``RM = K_F sTEC B_par`` with ``K_F = 2.6312e-13`` rad m^-2 per (m^-2 T) and
+    ``B_par`` the field along the line of sight at the pierce point, positive
+    toward the observer.  A positive ``RM`` raises the IAU position angle by
+    ``RM lambda^2``.  See :mod:`radiosim.core.jones.geomagnetic`.
+
+    Parameters
+    ----------
+    field_model
+        ``igrf14``: the 14th generation International Geomagnetic Reference
+        Field, 1900.0 to 2030.0.
+    field_epoch
+        ``{kind: observation_time}`` reads the field at each sample's date, with
+        the secular variation; ``{kind: fixed, decimal_year: ...}`` freezes it.
+    pierce_point_coordinates
+        ``geocentric``: the pierce point on the thin shell's own spherical Earth,
+        the site at its geocentric latitude.  ``geodetic``: the point where the
+        true ray from the WGS84 site reaches the height above the ellipsoid.
+    field_height
+        ``{kind: screen_height}`` or ``{kind: explicit, height_km: ...}``.
+    slant_tec
+        Which slant factor ``sTEC`` carries in ``RM``: ``screen_slant_mapping``
+        (the same column as the dispersive phase) or ``thin_shell``.  Required
+        with an ``ionex`` ``modified_single_layer`` mapping, the one screen on
+        which the two differ, and refused elsewhere.
+    """
+
+    field_model: Literal["igrf14"]
+    field_epoch: FieldEpochConfig
+    pierce_point_coordinates: Literal["geocentric", "geodetic"]
+    field_height: FieldHeightConfig
+    slant_tec: Literal["screen_slant_mapping", "thin_shell"] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_choices(cls, data: object) -> object:
+        for name, choices in (
+            ("field_model", "igrf14"),
+            (
+                "field_epoch",
+                "{kind: observation_time} or {kind: fixed, decimal_year: ...}",
+            ),
+            ("pierce_point_coordinates", "'geocentric' or 'geodetic'"),
+            (
+                "field_height",
+                "{kind: screen_height} or {kind: explicit, height_km: ...}",
+            ),
+        ):
+            data = _require_choice(cls, data, name, choices)
+        return data
+
+    @model_serializer(mode="wrap")
+    def omit_absent_slant(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("slant_tec",))
+
+
 class IonosphereTermConfig(StrictFrozenModel):
     """The ``Z`` term: ionospheric dispersive phase and Faraday rotation.
 
@@ -1033,19 +2029,25 @@ class IonosphereTermConfig(StrictFrozenModel):
     Parameters
     ----------
     tec
-        The vertical-TEC model, ``constant`` or ``gradient``.
+        The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a
+        seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).
     shell_height_km
         The thin shell's height above the surface, in kilometres.  350 km is the
-        conventional value and the default.
+        conventional value and the default.  Not written with ``ionex``, whose
+        file defines its own shell.
     minimum_elevation_deg
         The elevation below which this run declines to evaluate the thin-shell
         mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s
         ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about
-        3.13 for a 350 km shell -- so what fails at low elevation is the
+        3.14 for a 350 km shell -- so what fails at low elevation is the
         thin-shell approximation rather than the arithmetic.
     faraday
-        The optional Faraday sub-block.  Absent means dispersive phase only, in
-        which case ``Z`` is a scalar phase and commutes with everything.
+        A configured rotation measure, used as written.  Optional; with neither
+        Faraday block ``Z`` is a scalar phase and commutes with everything.
+    faraday_from_tec
+        A rotation measure derived from this block's own slant column and the
+        geomagnetic field.  Optional, and exclusive with ``faraday``; an absent
+        block is left out of the dump.
     """
 
     tec: TecModelConfig
@@ -1054,6 +2056,59 @@ class IonosphereTermConfig(StrictFrozenModel):
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
     faraday: IonosphericFaradayConfig | None = None
+    faraday_from_tec: FaradayFromTecConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_derivation(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("faraday_from_tec",))
+
+    @model_validator(mode="after")
+    def require_one_reading_of_the_rotation(self) -> Self:
+        derived = self.faraday_from_tec
+        if derived is not None and self.faraday is not None:
+            raise ValueError(
+                "faraday and faraday_from_tec are two readings of one rotation "
+                "measure; write the configured value or derive it, not both"
+            )
+        tec = self.tec
+        if (
+            isinstance(tec, GradientTecModel)
+            and tec.drift is not None
+            and derived is None
+        ):
+            raise ValueError(
+                "a gradient's drift adds a uniform column, which changes no "
+                "visibility through the dispersive phase; it is accepted only with "
+                "faraday_from_tec, where it rotates the polarization"
+            )
+        if derived is None:
+            return self
+        differs = (
+            isinstance(tec, IonexTecModel)
+            and tec.slant_mapping.kind == "modified_single_layer"
+        )
+        if differs and derived.slant_tec is None:
+            raise ValueError(
+                "faraday_from_tec.slant_tec is required with slant_mapping "
+                "modified_single_layer; set it to 'screen_slant_mapping' or "
+                "'thin_shell'"
+            )
+        if not differs and derived.slant_tec is not None:
+            raise ValueError(
+                "faraday_from_tec.slant_tec is read only with an ionex "
+                "modified_single_layer slant_mapping; every other screen has the "
+                "thin shell's slant factor, so delete it"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def refuse_a_second_shell_for_ionex(self) -> Self:
+        if self.tec.kind == "ionex" and "shell_height_km" in self.model_fields_set:
+            raise ValueError(
+                "shell_height_km must not be set with tec.kind: ionex; the IONEX "
+                "file's own HGT1 and BASE RADIUS define the shell"
+            )
+        return self
 
 
 # ------------------------------------------------------------------------- M

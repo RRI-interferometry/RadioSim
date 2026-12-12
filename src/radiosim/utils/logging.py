@@ -150,15 +150,21 @@ def print_info(message: str) -> None:
 
 
 def print_table(title: str, data: dict, title_style: str = "bold cyan") -> None:
-    """Print a formatted table from a dictionary."""
+    """Print a formatted table from a dictionary.
+
+    Keys and values are shown as plain text, never parsed as Rich markup: a
+    value such as the Dask backend name ``dask-cpu[whole_array]`` would
+    otherwise lose its bracketed part as an unknown style tag.
+    """
     from rich.table import Table
+    from rich.text import Text
 
     table = Table(title=title, title_style=title_style, show_header=False)
     table.add_column("Key", style="dim")
     table.add_column("Value", style="white")
 
     for key, value in data.items():
-        table.add_row(str(key), str(value))
+        table.add_row(Text(str(key)), Text(str(value)))
 
     console.print(table)
 

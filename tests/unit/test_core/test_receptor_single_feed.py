@@ -27,6 +27,7 @@ from radiosim.core.jones.receptor import (
     resolved_basis_transform_matrix,
     resolved_receptor_matrix,
 )
+from radiosim.core.jones_errors import InvalidJonesConfigError
 from radiosim.core.receptor import (
     AmbiguousOutputBasisError,
     DegenerateFeedPairError,
@@ -581,7 +582,8 @@ def _parity_terms() -> dict[str, dict[str, Any]]:
                     },
                     {
                         "antennas": [1, 1],
-                        "matrix": [[0.4, [1.2, 0.3]], [[1.2, -0.3], 1.5]],
+                        # Positive semidefinite: |0.5 + 0.3i|^2 < 0.9 * 1.5.
+                        "matrix": [[0.9, [0.5, 0.3]], [[0.5, -0.3], 1.5]],
                     },
                 ],
             },
@@ -651,12 +653,49 @@ def test_an_override_of_the_absent_feed_is_refused(tmp_path: Path, letter: str) 
 
 
 def test_an_m_entry_on_an_absent_product_is_refused(tmp_path: Path) -> None:
-    jones = {"M": {"matrix": [[1.0, 1.1], [1.0, 1.0]]}}
+    jones = {
+        "M": {
+            "per_baseline": [
+                {"antennas": [0, 0], "matrix": [[1.0, 1.1], [1.0, 1.0]]},
+            ]
+        }
+    }
     simulator = Simulator.from_mapping(
         _mapping(tmp_path, _MIXED, jones=jones), base_dir=tmp_path
     )
     with pytest.raises(SingleFeedTermError, match="does not form"):
         _quiet(simulator.setup)
+
+
+@pytest.mark.parametrize(("factor", "accepted"), [(0.7, True), (-0.7, False)])
+def test_m_on_a_single_feed_autocorrelation_is_one_power(
+    tmp_path: Path, factor: float, accepted: bool
+) -> None:
+    """A single feed's autocorrelation is ``XX`` alone, so any non-negative
+    factor is physical; the ``2x2`` condition ``|m01|^2 <= m00 m11`` of a feed
+    pair would refuse 0.7 because of the entries of products it does not form."""
+    jones = {
+        "M": {
+            "per_baseline": [
+                {"antennas": [0, 0], "matrix": [[factor, 1.0], [1.0, 1.0]]},
+            ]
+        }
+    }
+    if not accepted:
+        simulator = Simulator.from_mapping(
+            _mapping(tmp_path, _MIXED, jones=jones), base_dir=tmp_path
+        )
+        with pytest.raises(InvalidJonesConfigError, match="negative parallel-hand"):
+            _quiet(simulator.setup)
+        return
+    _, plain = _run(tmp_path / "plain", _MIXED)
+    _, scaled = _run(tmp_path / "scaled", _MIXED, jones=jones)
+    np.testing.assert_allclose(
+        scaled.visibilities[:, 0, :, 0],
+        factor * plain.visibilities[:, 0, :, 0],
+        rtol=1e-15,
+        atol=0,
+    )
 
 
 # --- beams ----------------------------------------------------------------------
@@ -809,8 +848,11 @@ def test_the_squint_inverse_bound_scales_with_the_beam_precision(
 # --- noise ----------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "model", ["independent", "baseline_covariance", "array_covariance"]
+)
 def test_noise_has_the_radiometer_variance_on_present_products(
-    tmp_path: Path,
+    tmp_path: Path, model: str
 ) -> None:
     """``E|n|^2 = P_pa P_qb / (dnu tau)``; absent products carry no noise."""
     from radiosim.core.noise import NOISE_GENERATOR
@@ -819,7 +861,7 @@ def test_noise_has_the_radiometer_variance_on_present_products(
     noise = {
         "seed": 20261211,
         "generator": NOISE_GENERATOR,
-        "model": "independent",
+        "model": model,
         "receiver": {"sefd_per_receptor_jy": sefd},
         "sky_temperature": "run_autocorrelations",
         "autocorrelations": "noise_and_receiver_bias",
@@ -834,6 +876,7 @@ def test_noise_has_the_radiometer_variance_on_present_products(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 300.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         obs_frequency={
             "mode": "grid",
@@ -879,6 +922,79 @@ def test_noise_has_the_radiometer_variance_on_present_products(
     ratio = drawn.real**2 / expected_auto**2
     # Real normal: (n/sigma)^2 is chi-square(1), mean 1, sd sqrt(2/N).
     assert abs(float(np.mean(ratio)) - 1.0) < 5.0 * math.sqrt(2.0 / ratio.size)
+
+
+def _beam_area_run(root: Path, receptors: dict[str, object], model: str):
+    from radiosim.core.noise import NOISE_GENERATOR
+
+    noise = {
+        "seed": 3,
+        "generator": NOISE_GENERATOR,
+        "model": model,
+        "receiver": {"t_rx_k": 100.0, "effective_area_m2": "from_beam_solid_angle"},
+        "sky_temperature": "excluded",
+        "autocorrelations": "noise_and_receiver_bias",
+        "store_noiseless": False,
+        "weights_export": "sample_count",
+    }
+    _, result = _run(root, receptors, beams=_SQUINT, noise=noise)
+    return np.array(result.noise["receiver"]["effective_area_m2"])
+
+
+@pytest.mark.parametrize("model", ["independent", "baseline_covariance"])
+def test_the_beam_derived_area_uses_each_antennas_own_receptor_matrix(
+    tmp_path: Path, model: str
+) -> None:
+    """Under squint ``C E = D_b C``: receptor ``a`` sees displaced beam ``a``.
+
+    Its power pattern is ``|e_a|^2 |c_a|^2`` and every receptor row ``c_a`` has
+    unit norm, so the solid angle, and the area, are those of an ideal pair
+    with the same squint whatever the orientation and ellipticity of the feeds.
+    A single feed has the area of the one displaced beam it sees.
+    """
+    ideal = _beam_area_run(
+        tmp_path / "i",
+        {"default": {"basis": "linear", "feed_rotation_deg": 0.0}},
+        model,
+    )
+    feeds = {
+        "labels": "linear",
+        "handedness": "iau",
+        "first": {"orientation_deg": 90.0, "ellipticity_deg": 0.0},
+        "second": {"orientation_deg": 30.0, "ellipticity_deg": 10.0},
+    }
+    general = _beam_area_run(tmp_path / "g", {"default": {"feeds": feeds}}, model)
+    np.testing.assert_allclose(general, ideal, rtol=1e-9, atol=0)
+    for label, slot in (("x", 0), ("y", 1)):
+        one = _beam_area_run(
+            tmp_path / label,
+            {"default": {"single_feed": single(label, 70.0, 5.0)}},
+            model,
+        )
+        np.testing.assert_allclose(one[..., slot], ideal[..., slot], rtol=1e-9, atol=0)
+
+
+def test_a_receptor_pair_value_on_a_single_feed_antenna_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A value for the feed the antenna lacks would never be read."""
+    from radiosim.core.noise import NOISE_GENERATOR, NoiseResolutionError
+
+    noise = {
+        "seed": 3,
+        "generator": NOISE_GENERATOR,
+        "model": "independent",
+        "receiver": {"sefd_per_receptor_jy": {"x": 300.0, "y": 400.0}},
+        "sky_temperature": "excluded",
+        "autocorrelations": "noise_and_receiver_bias",
+        "store_noiseless": False,
+        "weights_export": "sample_count",
+    }
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, _MIXED, noise=noise), base_dir=tmp_path
+    )
+    with pytest.raises(NoiseResolutionError, match=r"has receptors \['x'\]"):
+        _quiet(simulator.setup)
 
 
 # --- refusals elsewhere ---------------------------------------------------------

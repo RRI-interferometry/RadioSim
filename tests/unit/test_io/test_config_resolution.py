@@ -253,7 +253,10 @@ def test_timestamp_normalization_is_shared_by_all_source_types(tmp_path):
     )
 
     normalized = {bundle.runtime.observation.start_time_iso for bundle in bundles}
-    assert normalized == {"2025-01-02T07:04:56.123"}
+    # Every digit of the input survives.  This pin used to freeze the
+    # millisecond-rounded "...56.123", which dropped 456 microseconds of the
+    # authored start time before the grid was built (audit medium 3).
+    assert normalized == {"2025-01-02T07:04:56.123456"}
     assert (
         bundles[2].provenance.input_snapshot["obs_time"]["start_time"]
         == "2025-01-02T07:04:56.123456"
@@ -895,6 +898,7 @@ def test_tier6b_solver_workers_are_clamped_to_the_time_sample_count(tmp_path):
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         execution={"solver": {"workers": 7}},
     )
@@ -911,6 +915,7 @@ def test_tier6b_solver_workers_are_clamped_to_the_time_sample_count(tmp_path):
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 8.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         execution={"solver": {"workers": 7}},
     )

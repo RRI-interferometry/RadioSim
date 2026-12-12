@@ -333,7 +333,11 @@ def test_absent_stage1_blocks_leave_the_resolved_beam_untouched(
         },
         {
             "kind": "numerical_illumination",
-            "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
+            "illumination": {
+                "kind": "open_waveguide",
+                "form": "geometric_mean_te10_v1",
+                "pattern": "aperture",
+            },
         },
     ],
     ids=[
@@ -1037,7 +1041,11 @@ def test_stage1_identity_domain_and_cross_field_failures_are_semantic_errors(
         pytest.param(
             {
                 "kind": "numerical_illumination",
-                "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
+                "illumination": {
+                    "kind": "open_waveguide",
+                    "form": "geometric_mean_te10_v1",
+                    "pattern": "aperture",
+                },
             },
             UNSUPPORTED_PUPIL_APERTURE,
             _unsupported_profile_message(

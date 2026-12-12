@@ -1,6 +1,6 @@
 """Utility modules for RadioSim.
 
-This module provides common utilities for logging, validation,
+This module provides common utilities for logging,
 network connectivity detection, and other helper functions.
 """
 

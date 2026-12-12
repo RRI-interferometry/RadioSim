@@ -124,10 +124,113 @@ bench-gpu = { cmd = "python -m pytest tests/performance/ -m performance", env = 
 # satisfiable against this repository's `pyuvdata ==3.2.1`; `1.4.2` requires
 # `pyuvdata >=3.2.3`. The wheel is `pyuvsim-1.4.0-py3-none-any.whl`, pure
 # Python, so every platform resolves. This feature is carried by exactly one
-# environment, which no CI job builds and no gate runs: the comparison it
-# supports is a non-gating comparison.
+# environment, which no gate runs: only the scheduled, non-gating workflow
+# `.github/workflows/crossval.yml` and the checkpoint job build it.
 [feature.crossval.pypi-dependencies]
 pyuvsim = "==1.4.0"
+
+[feature.crossval.tasks]
+crossval = "python -m pytest tests/crossvalidation/test_pyuvsim_comparison.py tests/crossvalidation/test_closed_form_oracles.py -m crossval -p no:cacheprovider"
+
+# One optional feature per further reference simulator. Each is carried by
+# exactly one `crossval-<name>` environment, none by `default`, and no CI job
+# builds them; the Slurm job `tests/crossvalidation/checkpoint.sbatch` runs them
+# all. The comparison modules under `tests/crossvalidation/` skip at import when
+# their simulator is absent, so `pixi run test` in `default` collects no
+# failure. Versions are the ones the 2026-11 audit measured. Environments that
+# share the `py311` solve group are `default` plus their reference and nothing
+# else; the lock of every pre-existing environment is unchanged by them.
+[feature.crossval-matvis.pypi-dependencies]
+matvis = "==1.3.3"
+
+[feature.crossval-matvis.tasks]
+crossval-matvis = "python -m pytest tests/crossvalidation/test_matvis_comparison.py -m crossval -p no:cacheprovider"
+
+# fftvis needs finufft; its 2.5.1 PyPI wheel is tagged macOS >= 14, above
+# pixi's macOS 13 default, so pixi would build it from source. conda-forge's
+# finufft is used instead. Its fftw and llvm-openmp versions would move
+# `default`, so this environment has its own solve group.
+[feature.crossval-fftvis]
+platforms = ["linux-64", "osx-arm64"]
+
+[feature.crossval-fftvis.dependencies]
+finufft = "==2.5.1"
+
+[feature.crossval-fftvis.pypi-dependencies]
+fftvis = "==1.1.2"
+matvis = "==1.3.3"
+
+[feature.crossval-fftvis.tasks]
+crossval-fftvis = "python -m pytest tests/crossvalidation/test_fftvis_comparison.py -m crossval -p no:cacheprovider"
+
+[feature.crossval-africanus.pypi-dependencies]
+codex-africanus = "==0.4.5"
+
+[feature.crossval-africanus.tasks]
+crossval-africanus = "python -m pytest tests/crossvalidation/test_africanus_comparison.py -m crossval -p no:cacheprovider"
+
+[feature.crossval-ehtim.pypi-dependencies]
+ehtim = "==1.3.2"
+
+[feature.crossval-ehtim.tasks]
+crossval-ehtim = "python -m pytest tests/crossvalidation/test_ehtim_comparison.py -m crossval -p no:cacheprovider"
+
+# hera-sim 4.3.4 requires pyuvdata >=3.2.6, above the 3.2.1 pin; 4.3.1 (the
+# audit's version) accepts it.
+[feature.crossval-herasim.pypi-dependencies]
+hera-sim = "==4.3.1"
+pyuvsim = "==1.4.0"
+
+[feature.crossval-herasim.tasks]
+crossval-herasim = "python -m pytest tests/crossvalidation/test_herasim_comparison.py -m crossval -p no:cacheprovider"
+
+# CASA from conda-forge: casatools only (the comparison needs no casatasks).
+# casatools 6.8.0.3 is pinned with casacore 3.8.1: the solver otherwise picks
+# casacore 3.8.2, which lacks a symbol casacpp 6.8.0.3 links against, and
+# conda-forge's casatools 6.7.2.42 fails to import against the only casacore it
+# accepts. casatools needs an MPI casacore and a libabseil that conflict with
+# `default` and with jaxlib, so this environment has its own solve group and no
+# `jax-cpu` (the comparison runs the NumPy backend). The PyPI wheels the audit
+# used (6.7.6.14) are cp312 macOS >= 14 only, which pixi accepts only as a
+# workspace-wide platform marker. Measures come from the `casadata` wheel; the
+# test points CASA at them through its own site configuration, so nothing is
+# downloaded at run time.
+[feature.crossval-casa]
+platforms = ["linux-64", "osx-arm64"]
+
+[feature.crossval-casa.dependencies]
+casatools = "==6.8.0.3"
+casacore = "==3.8.1"
+
+[feature.crossval-casa.pypi-dependencies]
+casadata = "==2025.9.22"
+
+[feature.crossval-casa.tasks]
+crossval-casa = "python -m pytest tests/crossvalidation/test_casa_comparison.py -m crossval -p no:cacheprovider"
+
+# OSKAR is on neither conda-forge nor PyPI. This feature carries only its build
+# dependencies; `tests/crossvalidation/build_oskar.sh` (task
+# `crossval-oskar-build`) compiles it into `.pixi/crossval-build/oskar`. cmake
+# and ninja would move `default`'s libexpat/libcurl, hence its own solve group.
+[feature.crossval-oskar]
+platforms = ["linux-64", "osx-arm64"]
+
+[feature.crossval-oskar.dependencies]
+cmake = "*"
+ninja = "*"
+hdf5 = "*"
+setuptools = "*"
+
+[feature.crossval-oskar.tasks]
+crossval-oskar = "python -m pytest tests/crossvalidation/test_oskar_comparison.py -m crossval -p no:cacheprovider"
+crossval-oskar-build = "bash tests/crossvalidation/build_oskar.sh"
+
+[feature.crossval-oskar.target.osx-arm64.dependencies]
+llvm-openmp = "*"
+
+[feature.crossval-oskar.target.linux-64.dependencies]
+c-compiler = "*"
+cxx-compiler = "*"
 
 [environments]
 default = { features = ["py311", "jax-cpu"], solve-group = "py311" }
@@ -138,4 +241,11 @@ py312 = ["py312", "jax-cpu"]
 # packages away from the gating stack, which would make any comparison run in
 # it evidence about a different build of RadioSim.
 crossval = { features = ["py311", "jax-cpu", "crossval"], solve-group = "py311" }
+crossval-matvis = { features = ["py311", "jax-cpu", "crossval-matvis"], solve-group = "py311" }
+crossval-fftvis = { features = ["py311", "jax-cpu", "crossval-fftvis"], solve-group = "fftvis-py311" }
+crossval-africanus = { features = ["py311", "jax-cpu", "crossval-africanus"], solve-group = "py311" }
+crossval-ehtim = { features = ["py311", "jax-cpu", "crossval-ehtim"], solve-group = "py311" }
+crossval-herasim = { features = ["py311", "jax-cpu", "crossval-herasim"], solve-group = "py311" }
+crossval-oskar = { features = ["py311", "jax-cpu", "crossval-oskar"], solve-group = "oskar-py311" }
+crossval-casa = { features = ["py311", "crossval-casa"], solve-group = "casa-py311" }
 gpu = { features = ["py311", "jax-gpu"], solve-group = "gpu-py311" }

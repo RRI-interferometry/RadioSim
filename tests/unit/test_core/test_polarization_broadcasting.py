@@ -26,7 +26,7 @@ def _backend(name: str):
     if name == "jax":
         return get_backend("jax", device="cpu")
     if name == "dask":
-        return get_backend("dask", mode="cpu")
+        return get_backend("dask", mode="cpu", chunks="whole_array")
     return get_backend("numpy")
 
 

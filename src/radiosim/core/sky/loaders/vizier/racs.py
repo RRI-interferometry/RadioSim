@@ -9,7 +9,11 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from astroquery.utils.tap.core import TapPlus
 
-from radiosim.utils.network import require_service
+from radiosim.utils.network import (
+    http_error_status,
+    http_status_text,
+    require_service,
+)
 
 from ...operations.factories import create_empty, create_from_arrays
 from ...operations.region import SkyRegion
@@ -160,6 +164,24 @@ def _run_racs_tap_job(
         raise
     except Exception as e:
         label = "RACS" if band is None else f"RACS-{band}"
+        status = http_error_status(e)
+        if status is not None and status != 400:
+            raise RuntimeError(
+                f"Failed to fetch {label} from CASDA TAP ({asked}): the server "
+                f"answered {http_status_text(status)}, not a result. The host is "
+                f"reachable but did not serve the request; try again later. The "
+                f"server's message: {e}"
+            ) from e
+        if status is not None:
+            # A TAP server answers 400 to a query it cannot run, an unknown
+            # table or column included.
+            raise RuntimeError(
+                f"Failed to fetch {label} from CASDA TAP ({asked}): the server "
+                f"answered {http_status_text(status)}: it refused the query. The "
+                f"CASDA schema may have changed -- please report at "
+                f"https://github.com/RRI-interferometry/RadioSim/issues. The "
+                f"server's message: {e}"
+            ) from e
         raise RuntimeError(
             f"Failed to fetch {label} from CASDA TAP ({asked}): {e}\n"
             f"If this is a network issue, check your connection. "

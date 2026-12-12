@@ -3,28 +3,6 @@
 Provides the main entry point for running simulations from the command line.
 """
 
-# TODO: Future enhancements for v0.3.0+
-# =====================================
-# The following features were present in the legacy src/main.py (v0.1.x)
-# and should be implemented in the new modular CLI/API:
-#
-# 1. Batch Simulation Support
-#    - Run multiple simulations in sequence with automatic naming
-#    - batch_index parameter for output folder organization
-#    - Summary reporting across all batches
-#
-# 3. File-Based Logging
-#    - Log all console output to simulation folder
-#    - Custom stdout/stderr redirection during simulation
-#    - Automatic temp folder cleanup of old simulations
-#
-# 5. Smart Output Folder Management
-#    - Base path selection: Explicit → XDG_DOWNLOAD_DIR → ~/Downloads
-#    - Timestamp-based folder organization (YYYY-MM-DD_HH-MM-SS)
-#    - Auto-save YAML config to simulation folder for reproducibility
-#
-# See LEGACY_CODE.md in project memory for detailed feature descriptions.
-
 import logging
 import sys
 from pathlib import Path
@@ -40,6 +18,42 @@ BackendStrategy = Literal["auto", "numpy", "jax", "dask"]
 _LEGACY_JSON_GUIDANCE = (
     "format 'json' was removed before v1.0 because it did not contain visibility "
     "data; use 'summary_json' for metadata or 'hdf5' for a lossless RadioSim result"
+)
+
+
+DaskChunks = Literal["whole_array"] | int
+
+
+class _DaskChunksParam(click.ParamType):
+    """``whole_array`` or a positive integer number of bytes."""
+
+    name = "whole_array|BYTES"
+
+    @override
+    def convert(
+        self,
+        value: object,
+        param: click.Parameter | None,
+        ctx: click.Context | None,
+    ) -> DaskChunks:
+        if value == "whole_array":
+            return "whole_array"
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+        if isinstance(value, str) and value.isdigit() and int(value) > 0:
+            return int(value)
+        self.fail(
+            f"{value!r} is neither 'whole_array' nor a positive number of bytes",
+            param,
+            ctx,
+        )
+
+
+_DASK_CHUNKS_HELP = (
+    "Dask backend only, required with it: how its Dask arrays are chunked. "
+    "'whole_array' makes each array one chunk; a number is the largest chunk in "
+    "bytes, and a sum spanning several chunks can then differ from NumPy in the "
+    "last bits. Recorded in the result's backend provenance"
 )
 
 
@@ -104,6 +118,12 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
     help="Computation backend override",
 )
 @click.option(
+    "--dask-chunks",
+    type=_DaskChunksParam(),
+    default=None,
+    help=_DASK_CHUNKS_HELP + " (overrides execution.dask.chunks)",
+)
+@click.option(
     "-v", "--verbose", count=True, help="Increase verbosity (use -vv for debug)"
 )
 @click.option("-q", "--quiet", is_flag=True, help="Suppress non-error output")
@@ -163,6 +183,7 @@ def cli(
     antenna_file: Path | None,
     sim_data_dir: Path | None,
     backend: BackendStrategy | None,
+    dask_chunks: DaskChunks | None,
     verbose: int,
     quiet: bool,
     export_pol_convention: Literal["sum", "avg"] | None,
@@ -176,6 +197,7 @@ def cli(
     ctx.obj["verbose"] = verbose
     ctx.obj["quiet"] = quiet
     ctx.obj["backend"] = backend
+    ctx.obj["dask_chunks"] = dask_chunks
     ctx.obj["antenna_file"] = antenna_file
     ctx.obj["sim_data_dir"] = sim_data_dir
     ctx.obj["offline"] = offline
@@ -188,6 +210,7 @@ def cli(
                     antenna_file=antenna_file,
                     sim_data_dir=sim_data_dir,
                     backend=backend,
+                    dask_chunks=dask_chunks,
                     verbose=verbose,
                     quiet=quiet,
                     offline=offline,
@@ -288,6 +311,12 @@ def cli(
     help="Computation backend",
 )
 @click.option(
+    "--dask-chunks",
+    type=_DaskChunksParam(),
+    default=None,
+    help=_DASK_CHUNKS_HELP,
+)
+@click.option(
     "--latitude",
     required=True,
     type=float,
@@ -330,6 +359,19 @@ def cli(
     default=1.0,
     show_default=True,
     help="Observation cadence in seconds",
+)
+@click.option(
+    "--exposure-rule",
+    required=True,
+    type=click.Choice(["full_cadence", "clip_last"]),
+    metavar="RULE",
+    help=(
+        "Exposure rule (required): how the last sample is sized when the "
+        "duration is not a whole number of cadences. full_cadence keeps every "
+        "sample one cadence "
+        "wide, so the last runs past the end of the observation; clip_last "
+        "ends the last sample at the end of the observation"
+    ),
 )
 @click.option(
     "--export-pol-convention",
@@ -388,12 +430,14 @@ def simulate(
     output: str | None,
     output_format: str,
     backend: BackendStrategy,
+    dask_chunks: DaskChunks | None,
     latitude: float,
     longitude: float,
     height: float,
     start_time: str,
     duration_seconds: float,
     time_step_seconds: float,
+    exposure_rule: Literal["full_cadence", "clip_last"],
     export_pol_convention: Literal["sum", "avg"] | None,
     export_feed_label_order: Literal["x_east", "x_north"] | None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
@@ -425,12 +469,14 @@ def simulate(
             output=output,
             output_format=output_format,
             backend=backend,
+            dask_chunks=dask_chunks,
             latitude=latitude,
             longitude=longitude,
             height=height,
             start_time=start_time,
             duration_seconds=duration_seconds,
             time_step_seconds=time_step_seconds,
+            exposure_rule=exposure_rule,
             export_pol_convention=export_pol_convention,
             export_feed_label_order=export_feed_label_order,
             uvfits_antenna_numbers=uvfits_antenna_numbers,
@@ -500,6 +546,7 @@ def run_config_mode(
     verbose: int,
     quiet: bool,
     offline: bool | None = None,
+    dask_chunks: DaskChunks | None = None,
     export_pol_convention: Literal["sum", "avg"] | None = None,
     export_feed_label_order: Literal["x_east", "x_north"] | None = None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
@@ -547,6 +594,7 @@ def run_config_mode(
             config_path,
             overrides=SimulationOverrides(
                 backend=backend,
+                dask_chunks=dask_chunks,
                 offline=offline,
                 instrument_source=antenna_override,
             ),
@@ -664,7 +712,9 @@ def run_simulate_mode(
     longitude: float,
     height: float,
     start_time: str,
+    exposure_rule: Literal["full_cadence", "clip_last"],
     duration_seconds: float = 1.0,
+    dask_chunks: DaskChunks | None = None,
     time_step_seconds: float = 1.0,
     export_pol_convention: Literal["sum", "avg"] | None = None,
     export_feed_label_order: Literal["x_east", "x_north"] | None = None,
@@ -717,6 +767,7 @@ def run_simulate_mode(
         from radiosim.core.instrument_resolution import DiameterResolutionError
         from radiosim.core.sky.registry import loader_registry
         from radiosim.io.config import (
+            DaskExecutionConfig,
             ExecutionConfig,
             PrecisionInput,
             SkyModelConfig,
@@ -825,6 +876,11 @@ def run_simulate_mode(
             execution = ExecutionConfig(
                 backend=backend,
                 precision=PrecisionInput(),
+                dask=(
+                    None
+                    if dask_chunks is None
+                    else DaskExecutionConfig(chunks=dask_chunks)
+                ),
             )
         except ValidationError as error:
             raise ConfigSchemaError(
@@ -839,6 +895,7 @@ def run_simulate_mode(
             start_time=start_time,
             duration_seconds=duration_seconds,
             time_step_seconds=time_step_seconds,
+            exposure_rule=exposure_rule,
             sky_model=sky_input,
             visibility=visibility,
             execution=execution,
@@ -975,7 +1032,7 @@ def run_validate_mode(config: str) -> int:
 
 
 def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
-    """Check and display network connectivity status.
+    """Check and display whether each network service answers at its own host.
 
     VizieR is checked at ``vizier_host`` (``--vizier-host``); it has no
     default host, so without one its row says so and it is not checked.
@@ -1009,14 +1066,7 @@ def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
     table.add_column("Endpoint", style="dim")
     table.add_column("Status")
 
-    # General internet row
-    if net_status.internet:
-        inet_status = "[bold green]Online[/bold green]"
-    else:
-        inet_status = "[bold red]Offline[/bold red]"
-    table.add_row("Internet", "8.8.8.8:53", inet_status)
-
-    # Per-service rows
+    # One row per service, each checked at its own host
     for name in SERVICE_ENDPOINTS:
         if name == "vizier" and vizier_host is None:
             host = "no host stated (--vizier-host)"

@@ -38,6 +38,17 @@ def test_status_without_a_host_does_not_check_vizier(probed: list[str]) -> None:
     assert "no host stated" in result.output
 
 
+def test_status_asks_the_services_own_hosts_and_no_other(probed: list[str]) -> None:
+    """The parent also asked 8.8.8.8, and zenodo.org for pygdsm's data, which
+    pygdsm asks second."""
+    result = CliRunner().invoke(cli, ["status"])
+    assert result.exit_code == 0, result.output
+    hosts = ["casda.csiro.au", "apps.datacentral.org.au", "portal.nersc.gov"]
+    assert probed == hosts
+    assert all(host in result.output for host in hosts)
+    assert "8.8.8.8" not in result.output
+
+
 def test_status_refuses_a_value_that_is_not_a_host_name(probed: list[str]) -> None:
     result = CliRunner().invoke(cli, ["status", "--vizier-host", "https://x.org/a"])
     assert result.exit_code == 2

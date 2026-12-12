@@ -29,6 +29,8 @@ def _install_fake_pysm3(monkeypatch, *, map_value: float = 42.0) -> None:
         def __init__(self, data: np.ndarray) -> None:
             self._data = data
             self.shape = data.shape
+            # A Quantity's numbers in its native unit.
+            self.value = data
 
         def to(
             self, _unit: object, equivalencies: object | None = None

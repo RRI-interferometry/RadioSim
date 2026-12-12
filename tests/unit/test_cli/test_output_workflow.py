@@ -202,6 +202,8 @@ def test_direct_simulate_uses_exact_final_target_and_never_prompts(
             "1073",
             "--start-time",
             "2025-01-01T00:00:00",
+            "--exposure-rule",
+            "full_cadence",
         ],
     )
 

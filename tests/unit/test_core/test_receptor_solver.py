@@ -48,6 +48,7 @@ TIME_GRID = build_observation_time_grid(
     start_time=OBSTIME.isot,
     duration_seconds=1.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 ALTITUDE_RAD = np.pi / 3.0
 AZIMUTH_RAD = 0.0
@@ -152,6 +153,8 @@ def _healpix_sky(stokes: tuple[float, float, float, float], *, polarized: bool):
         healpix=_OnePixelHealpix(stokes),
         has_polarized_healpix_maps=polarized,
         brightness_conversion="rayleigh-jeans",
+        polarization_brightness_conversion="rayleigh-jeans",
+        coherent_brightness_conversion=False,
         model_name="tier5d-one-pixel",
     )
 

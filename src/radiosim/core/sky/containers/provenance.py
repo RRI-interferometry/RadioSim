@@ -17,6 +17,7 @@ from pydantic.dataclasses import dataclass
 from ._shared import _FROZEN_NDARRAY_CONFIG
 from .footprint import (
     DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME,
+    CmbBrightness,
     MonopoleConvention,
     SkyCoverage,
     SkyFootprint,
@@ -41,6 +42,7 @@ class SkyProvenance:
     flux_completeness_jy
         ``(S_min, S_max)`` flux-density range in Jy over which the model is
         complete, at ``flux_completeness_freq_hz``.  ``None`` if not declared.
+        Requires ``0 <= S_min <= S_max``; ``S_max`` may be ``inf``.
     flux_completeness_freq_hz
         Reference frequency (Hz) at which ``flux_completeness_jy`` is evaluated.
     angular_resolution_rad
@@ -49,6 +51,8 @@ class SkyProvenance:
         the catalog's synthesized-beam FWHM and ``theta_max`` is the largest
         extended structure recoverable.  For a diffuse map, ``theta_min`` is
         the native pixel/beam resolution and ``theta_max`` is ``pi`` (full sky).
+        Requires finite ``0 <= theta_min <= theta_max``. Descriptive only: no
+        disjointness rule reads it.
     sky_coverage
         Whether the payload represents the full sky or only a subset.  This
         governs whether ``monopole_k`` may be interpreted as a true full-sky
@@ -62,6 +66,12 @@ class SkyProvenance:
     monopole_convention
         How the DC (sky-average) level is represented.  Mixing incompatible
         conventions is unambiguously wrong and raises under every policy.
+    cmb_brightness
+        How the CMB the payload carries (its monopole, its anisotropy, or
+        both) is written into the brightness (:class:`CmbBrightness`).
+        ``None`` when the payload carries no CMB or the form is not declared.
+        Combining two inputs that carry CMB requires both to declare it, and
+        the same value.
     monopole_k
         The full-sky Stokes-I sky-average brightness temperature in Kelvin.
         ``None`` when the payload is partial-sky or when the monopole is not
@@ -106,6 +116,7 @@ class SkyProvenance:
     coverage_fraction: float | None = None
     coverage_footprint: SkyFootprint | None = None
     monopole_convention: MonopoleConvention = MonopoleConvention.UNKNOWN
+    cmb_brightness: CmbBrightness | None = None
     monopole_k: float | None = None
     source_subtraction: SourceSubtractionStatus = SourceSubtractionStatus.UNKNOWN
     source_subtraction_threshold_jy: float | None = None
@@ -149,6 +160,43 @@ class SkyProvenance:
     @classmethod
     def _coerce_monopole_convention(cls, v: object) -> MonopoleConvention:
         return v if isinstance(v, MonopoleConvention) else MonopoleConvention(v)
+
+    @field_validator("cmb_brightness", mode="before")
+    @classmethod
+    def _coerce_cmb_brightness(cls, v: object) -> CmbBrightness | None:
+        if v is None or isinstance(v, CmbBrightness):
+            return v
+        return CmbBrightness(v)
+
+    @field_validator("flux_completeness_jy")
+    @classmethod
+    def _validate_flux_band(
+        cls, v: tuple[float, float] | None
+    ) -> tuple[float, float] | None:
+        if v is None:
+            return None
+        lo, hi = float(v[0]), float(v[1])
+        if not (np.isfinite(lo) and lo >= 0.0) or np.isnan(hi) or hi < lo:
+            raise ValueError(
+                "SkyProvenance: flux_completeness_jy must be (S_min, S_max) with "
+                f"finite 0 <= S_min <= S_max (S_max may be inf), got {v!r}."
+            )
+        return (lo, hi)
+
+    @field_validator("angular_resolution_rad")
+    @classmethod
+    def _validate_angular_range(
+        cls, v: tuple[float, float] | None
+    ) -> tuple[float, float] | None:
+        if v is None:
+            return None
+        lo, hi = float(v[0]), float(v[1])
+        if not (np.isfinite(lo) and np.isfinite(hi) and 0.0 <= lo <= hi):
+            raise ValueError(
+                "SkyProvenance: angular_resolution_rad must be (theta_min, "
+                f"theta_max) with finite 0 <= theta_min <= theta_max, got {v!r}."
+            )
+        return (lo, hi)
 
     @field_validator("sky_coverage", mode="before")
     @classmethod
@@ -459,6 +507,9 @@ class SkyProvenance:
             "coverage_fraction": _encode_float(self.coverage_fraction),
             "coverage_footprint": footprint,
             "monopole_convention": self.monopole_convention.value,
+            "cmb_brightness": (
+                None if self.cmb_brightness is None else self.cmb_brightness.value
+            ),
             "monopole_k": _encode_float(self.monopole_k),
             "source_subtraction": self.source_subtraction.value,
             "source_subtraction_threshold_jy": _encode_float(
@@ -539,6 +590,11 @@ class SkyProvenance:
             coverage_footprint=footprint,
             monopole_convention=MonopoleConvention(
                 data.get("monopole_convention", MonopoleConvention.UNKNOWN.value)
+            ),
+            cmb_brightness=(
+                None
+                if data.get("cmb_brightness") is None
+                else CmbBrightness(data["cmb_brightness"])
             ),
             monopole_k=_decode_float(data.get("monopole_k")),
             source_subtraction=SourceSubtractionStatus(

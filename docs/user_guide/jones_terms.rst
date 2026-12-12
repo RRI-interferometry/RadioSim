@@ -448,6 +448,196 @@ from the **first sample of the observation**.
      - :math:`1 + d \sin(2\pi t / P + \varphi)`
      - ``depth``, ``period_hours``, ``phase_rad``
 
+A ``per_antenna`` entry may carry its own ``time_model``, which replaces the
+array-wide one for that antenna and feed alone (an entry may set only a
+``time_model``). A drifting array model that every feed replaces with
+``constant`` drifts nowhere, and such a block is refused as the identity.
+
+.. _jones-seeded-draws:
+
+Seeded random draws
+~~~~~~~~~~~~~~~~~~~
+
+``G``, ``B`` and ``Kd`` can draw random errors. Every draw is a pure function of
+a stable key, never of a stream position:
+
+* the generator ``radiosim.jones-draws.philox4x32-10.box-muller.v1`` is the
+  thermal-noise stage's NumPy Philox4x32-10 with its own key,
+  :math:`\mathrm{SHA256}(\texttt{radiosim.jones.draws.v1} \| \mathrm{term} \| 0 \| \mathrm{seed})`,
+  so a ``G`` seed and a noise seed of the same value give unrelated numbers;
+* one draw's counter is ``(2 * stream + feed, antenna number, index low word,
+  index high word)``, and it yields two independent standard normals
+  :math:`z_0, z_1` by Box-Muller in float64.
+
+The key holds the antenna **number**, not its row, so antenna :math:`p`'s draw
+does not change when another antenna is removed from the run; nothing depends
+on the backend, the worker count or the baseline selection. ``seed`` is
+required wherever a block draws, with no default, in :math:`[0, 2^{63})`. The
+written block (seed included) and the generator name are part of the term
+snapshot and so of ``jones_sha256`` and ``scientific_sha256``. Draws are made
+in RadioSim's internal value convention under either ``value_convention``; a
+symmetric error has the same distribution in both. A block that draws but has
+zero variance is refused: it cannot change the run.
+
+Random gain errors: ``scatter``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   jones:
+     G:
+       amplitude_error: 0.0
+       scatter:
+         seed: 271828
+         amplitude_sigma: 0.05     # sd of the fractional amplitude error
+         phase_sigma_rad: 0.1      # sd of the phase error
+
+Each antenna and feed gets :math:`a_{pf} \to a_{pf} + \sigma_a z_0` and
+:math:`\varphi_{pf} \to \varphi_{pf} + \sigma_\varphi z_1` (stream 0, index 0),
+added to the array-wide or overridden value. The draws are static: they do not
+change over the run.
+
+Stochastic gain processes: ``fluctuation``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   jones:
+     G:
+       fluctuation:
+         kind: ornstein_uhlenbeck   # or squared_exponential
+         sampling: exact            # OU only, required: exact or slot_hold
+         seed: 31
+         correlation_time_hours: 0.25
+         amplitude_sigma: 0.02
+         phase_sigma_rad: 0.05
+
+The gain is multiplied by
+:math:`(1 + \sigma_a u_{a,pf}(t))\,e^{i\sigma_\varphi u_{\varphi,pf}(t)}`, where
+:math:`u_a` and :math:`u_\varphi` are independent zero-mean Gaussian
+processes of **unit variance** at every time. They are defined on absolute
+time: a value depends only on its own time, so a run whose time grid is a
+subset of another's gets bit-identical values at the shared samples. Each
+starts from white noise on a lattice of step :math:`h = \tau/16` (index
+:math:`n`, stream 1), smoothed by a kernel and normalised at each lattice
+coordinate:
+
+.. math::
+
+   v(q) = \frac{\sum_n w(q - n)\,\xi_n}{\sqrt{\sum_n w(q - n)^2}}, \qquad
+   q = \frac{86400\,\mathrm{MJD}(t)}{h}.
+
+``squared_exponential``
+   :math:`u(t) = v(q)` with :math:`w(x) = e^{-(x/16)^2}` for :math:`|x| \le 96`
+   (six :math:`\tau` each side). Stationary, with correlation
+   :math:`e^{-\Delta t^2 / (2\tau^2)}` at every time and lag; measured
+   deviation at most 3.3e-16 (41 phases, lags :math:`\tau/16` to :math:`3\tau`).
+   ``sampling`` is refused.
+``ornstein_uhlenbeck``
+   :math:`w(x) = e^{-x/16}` for :math:`0 \le x \le 640` (40 :math:`\tau`, one
+   sided). At the lattice nodes the values have the OU correlation
+   :math:`e^{-|\Delta t|/\tau}` (measured within 3.3e-16). A one-sided
+   exponential kernel does not move :math:`v` between nodes, so how :math:`u` is
+   sampled between them is a required choice, ``sampling``:
+
+   ``slot_hold``
+      :math:`u(t) = v(q)`: a **piecewise-constant** process, constant on each
+      cell :math:`[kh, (k+1)h)` of absolute time counted from MJD 0 (up to
+      float64 rounding, 4.5e-16 relative). It is **not stationary**: the
+      correlation at a fixed lag depends on where the samples fall in their
+      cells. It is exact between samples on cell boundaries and for lags of
+      whole cells; two samples in one cell are perfectly correlated, and the
+      worst-case error is :math:`1 - e^{-1/16} = 0.061` (a lag just under
+      :math:`h` inside one cell). At :math:`\tau = 15` min a cell is 56.25 s, so
+      a 10 s cadence sees the same gain on five or six consecutive integrations
+      and then a jump.
+   ``exact``
+      A stationary OU process, exact at every sample time. The node values are
+      :math:`v(k)`. Between nodes :math:`u` is the OU bridge, refined
+      dyadically: given values :math:`x`, :math:`y` at the ends of an interval
+      of half-width :math:`d`, the midpoint is Gaussian with mean
+      :math:`r(x+y)/(1+r^2)` and variance :math:`(1-r^2)/(1+r^2)`,
+      :math:`r = e^{-d/\tau}`. A float64 :math:`q` has a finite binary
+      fraction, so the refinement ends exactly on :math:`q` after one level per
+      fraction bit (about 20 to 40 near MJD 60000). The draw at level
+      :math:`l` and midpoint numerator :math:`m` (the midpoint times
+      :math:`2^l`) has index :math:`l \cdot 2^{56} + m`. Every value depends
+      only on its own time, so the time-subset identity holds, and the joint
+      distribution of any set of samples is the OU one: measured from the exact
+      linear forms of the construction, the correlation is within 1.0e-15 of
+      :math:`e^{-|\Delta t|/\tau}` (21 phases, 1025 lags in
+      :math:`[0, 4\tau]`). At nodes it equals ``slot_hold``. It costs about
+      three times ``slot_hold``: measured on an M1 Max with 50 antennas, 200
+      samples at a 10 s cadence and :math:`\tau = 900` s, 0.53 ms per sample
+      against 0.17 ms.
+
+The absolute time enters at the resolution of a float64 MJD, about one
+microsecond. The cost is one Philox draw per antenna, feed and lattice point
+spanning the run plus the kernel support.
+
+Gains from a file: ``table``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A table multiplies the rest of ``G`` by :math:`T_{pf}(t, \nu)`. With a
+frequency axis, ``G`` is frequency dependent.
+
+.. code-block:: yaml
+
+   jones:
+     G:
+       table:
+         format: csv
+         path: gains.csv              # relative to the document
+         unused_antennas: refuse      # required: ignore or refuse
+         value_convention: casa_disk  # required for csv
+         time_interpolation: linear   # required when the file has time nodes
+         frequency_interpolation: exact
+         complex_interpolation: real_imaginary  # required when an axis is linear
+
+``csv``
+   Header exactly
+   ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``. As in the
+   thermal-noise receiver tables, ``*`` in ``antenna_number`` is the default for
+   every antenna the file does not list, ``*`` in ``time_mjd`` or
+   ``frequency_hz`` is one value for every time or channel, and ``#`` and blank
+   lines are skipped. ``*`` in ``feed`` writes both feeds. The rows of one
+   antenna and feed form a full grid of its times by its frequencies, and an
+   axis is either ``*`` or explicit nodes, never both.
+``unused_antennas``
+   Required for both formats, no default: an antenna the file lists but the
+   run does not use is either ignored (``ignore``: a whole-array calibration
+   table driving a subset run) or refused (``refuse``: the noise receiver
+   tables' rule, so a table written for another array is not applied by
+   accident). A ``*`` row is a default, never an unused antenna.
+``uvcal``
+   Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits), ``cal_type: gain``,
+   not wide-band, with no flagged value for an antenna and feed the run uses.
+   ``feed_jones`` is required: the ``jones_array`` code for feed 0 and the one
+   for feed 1 (``[-5, -6]`` for ``xx``, ``yy``). ``value_convention`` is refused:
+   the values are pyuvdata's and are conjugated into the internal convention. A
+   ``divide`` gain convention is inverted. Times are ``JD - 2400000.5``.
+   pyuvdata 3.2.1 stores solution times as ``time_array`` or ``time_range``,
+   never both. ``time_array`` times are explicit nodes. One solution given by
+   ``time_range`` is constant in time (no ``time_interpolation``) and must
+   cover every run time, ends included to ``1e-9`` day (the JD round trip
+   moves a time by up to 2.3e-10 day); a run time outside it is refused. More
+   than one ``time_range`` solution is refused.
+
+Interpolation is a required choice per axis, needed exactly when some antenna
+has explicit nodes on it (even a single node) and refused otherwise. ``exact`` needs each run sample
+to equal a node (frequencies to a relative ``1e-12``, times to ``1e-9`` day,
+the one tolerance of every time comparison with a table).
+``linear`` interpolates between the two neighbouring nodes, frequency first
+and then time; ``real_imaginary`` interpolates the two parts and
+``amplitude_phase`` the modulus, with the phase along the shorter arc. A sample
+outside the nodes is refused: a table is never extrapolated. Every antenna and
+feed of the run needs a row of its own or a ``*`` default. The term snapshot
+records the SHA-256 of the file's bytes in place of the path, so the
+fingerprint follows the content and not the location; the path is in the
+configuration provenance. A table whose every value the run uses is exactly
+1 is refused, whatever else the ``G`` block holds: like a zero-variance draw,
+it cannot change ``G``.
+
 The elevation gain curve
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -459,12 +649,14 @@ curve does not make ``G`` direction-dependent.
 
 .. warning::
 
-   RadioSim's only phase convention is zenith drift, so the pointing elevation
-   is exactly 90 degrees at every time sample and the curve evaluates to a
-   single constant for the whole run. It is a real, non-identity gain — it
-   scales every visibility by :math:`g_\mathrm{el}(90)` — but it does not vary,
-   and it will not until RadioSim gains a steerable phase centre. If you want a
-   gain that changes over the observation today, use ``time_model``.
+   RadioSim's pointing centre is the fixed zenith (a tracked
+   ``visibility.phase_center`` moves the correlator phase, not the beam), so the
+   pointing elevation is exactly 90 degrees at every time sample and the curve
+   evaluates to a single constant for the whole run. It is a real, non-identity
+   gain — it multiplies each antenna's voltage by :math:`g_\mathrm{el}(90)`, so
+   every visibility by :math:`g_\mathrm{el}(90)^2` — but it does not vary, and it
+   will not until RadioSim models a pointing that tracks. If you want a gain that
+   changes over the observation today, use ``time_model``.
 
 What ``G`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -472,13 +664,32 @@ What ``G`` does and does not do
 * ``G`` is diagonal, always.
 * ``G`` is **not** unitary unless every amplitude error is zero, the time model
   is constant, and there is no elevation curve. A gain that attenuates cannot
-  preserve power.
+  preserve power. With a ``fluctuation`` or a ``table`` it reports itself as
+  not unitary.
+* ``G`` is frequency independent unless a ``table`` has a frequency axis.
 * A common real amplitude error :math:`a` on both feeds of both antennas scales
   every correlation of a baseline by exactly :math:`(1+a)^2`.
+* The elevation gain :math:`g_\mathrm{el}` is a voltage factor like
+  :math:`1+a`: it scales every visibility by :math:`g_\mathrm{el}^2`
+  (``elevation_curve: [1.1]`` scales the cube by 1.21).
+* Every real amplitude factor must stay positive: ``amplitude_error`` must
+  exceed ``-1``, and a scatter draw, the elevation gain, a time model anywhere
+  between the first and last sample, or a fluctuation sample at or below zero
+  is refused. A negative amplitude is a phase of :math:`\pi` and belongs in
+  ``phase_error_rad``; a zero is a dead antenna.
 * A pure phase error leaves all four correlation amplitudes unchanged and
   changes only phases; a phase common to the whole array cancels entirely.
-* Antenna-based gains leave the **closure phase** invariant. That is what
-  distinguishes a Jones term from a baseline-dependent error.
+* Antenna-based gains leave the **parallel-hand closure phase** invariant when
+  every antenna's receptors are in the output basis (all linear reported as
+  ``linear_xy``, or all circular as ``circular_rl``). That is what
+  distinguishes a Jones term from a baseline-dependent error. It does not hold
+  on a mixed array: ``G`` is diagonal in each antenna's own basis, and an
+  antenna converted to another output basis mixes its two gains into both
+  hands. Measured on a three-antenna triangle with per-feed phase errors: all
+  linear, the ``XX`` and ``YY`` closure phases move by at most 1.4e-16 rad;
+  with antenna 0 circular and the output linear, by 1.0e-3 rad. A cross-hand
+  closure phase is not invariant on any array (0.97 rad on the all-linear
+  triangle), because each hand carries a different feed's gain.
 * ``G`` commutes with ``B``.
 
 
@@ -522,9 +733,11 @@ A per-antenna override replaces that feed's whole ``model``.
    \qquad
    x = \frac{\nu - \nu_\mathrm{ref}}{\nu_\mathrm{scale}}
 
-``reference_frequency_hz`` defaults to the band centre and
-``scale_frequency_hz`` to the half-bandwidth, so :math:`x` runs from exactly
-:math:`-1` to :math:`+1` across the observed band and a low-order polynomial
+``reference_frequency_hz`` defaults to the midpoint of the first and last
+channel **centres**, and ``scale_frequency_hz`` to half their difference, so
+:math:`x` runs from exactly :math:`-1` at the first channel centre to
+:math:`+1` at the last (not at the band edges, which lie half a channel width
+further out) and a low-order polynomial
 stays well conditioned wherever in the spectrum the band sits. Coefficients may
 be complex.
 
@@ -547,13 +760,42 @@ different band widths — resolution rejects it and asks for
          gains: [[0.9, 0.0], [1.0, 0.05], [0.98, -0.02], [0.9, 0.0]]
 
 Complex gains at explicit node frequencies, interpolated by cubic spline in the
-real and imaginary parts separately. At least four strictly increasing nodes are
-required, and one gain per node.
+real and imaginary parts separately, with SciPy's ``CubicSpline`` default
+**not-a-knot** end condition (the third derivative is continuous at the
+second and second-to-last nodes; checked: equal to
+``CubicSpline(..., bc_type="not-a-knot")`` exactly, and 0.021 away from the
+natural spline on a five-node example). At least four strictly increasing nodes
+are required, and one gain per node.
 
 Frequencies outside the node range are **rejected, not extrapolated**. A
 bandpass continued past its own measurement is a fabricated number, and
 RadioSim will not fabricate one silently — if the nodes do not span every
 observed channel, the run stops and says so.
+
+Random shape errors: ``scatter``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   jones:
+     B:
+       model: {kind: polynomial, coefficients: [1.0, 0.0, -0.05]}
+       scatter:
+         seed: 77
+         draw: complex              # or real; required
+         coefficient_sigmas: [0.02, 0.01, 0.005]
+         reference_frequency_hz: 1.5e8
+         scale_frequency_hz: 2.5e7
+
+Every feed's response, polynomial or tabulated, is multiplied by
+:math:`1 + \sum_k c_{k,pf}\,x^k` with
+:math:`x = (\nu - \nu_\mathrm{ref})/\nu_\mathrm{scale}`. For ``complex``,
+:math:`c_k = \sigma_k (z_0 + i z_1)/\sqrt{2}`, a circular complex normal with
+:math:`E|c_k|^2 = \sigma_k^2`; for ``real``, :math:`c_k = \sigma_k z_0`
+(stream 0, index :math:`k`; see :ref:`jones-seeded-draws`). The
+perturbation's reference and scale frequencies are required rather than
+derived from the band, so a channel subset sees the same shape. At least one
+:math:`\sigma_k` must be positive. The draws do not vary in time.
 
 What ``B`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -672,6 +914,20 @@ Configuration
 "these feeds only". A block that resolves to zero everywhere is rejected as the
 identity.
 
+Random delays: ``scatter``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: yaml
+
+   jones:
+     Kd:
+       reference_frequency_hz: 1.5e8
+       scatter: {seed: 5, delay_sigma_s: 2.0e-9}
+
+Every feed gets :math:`\tau_{pf} \to \tau_{pf} + \sigma_\tau z_0` (stream 0,
+index 0; see :ref:`jones-seeded-draws`), on top of the array-wide or
+overridden delay. ``delay_sigma_s`` must be positive. The draws are static.
+
 What ``Kd`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -682,8 +938,11 @@ What ``Kd`` does and does not do
   do something, it has to be *differential*.
 * A differential delay is a pure baseline phase slope: every correlation
   amplitude is unchanged and the phase is exactly linear in frequency.
-* ``Kd`` is antenna-based, so it leaves the **closure phase** invariant. A fringe
-  slope looks like a baseline property and is not one.
+* ``Kd`` is antenna-based, so it leaves the **parallel-hand closure phase**
+  invariant when every antenna's receptors are in the output basis, as for
+  ``G`` (measured with per-feed delays: at most 1.1e-16 rad all linear, 4.3e-3
+  rad with antenna 0 circular and the output linear). A fringe slope looks like
+  a baseline property and is not one.
 * A delay shared by an antenna's two feeds is a *scalar* phase on that antenna,
   and RadioSim reports it as such.
 
@@ -885,8 +1144,8 @@ The three kinds
     :math:`d(\nu) = \sum_k c_k x^k` with
     :math:`x = (\nu - \nu_\mathrm{ref})/\nu_\mathrm{scale}`, written as
     ``coefficients0`` and ``coefficients1``. ``reference_frequency_hz`` and
-    ``scale_frequency_hz`` default to the band centre and half-bandwidth, exactly
-    as for ``B``.
+    ``scale_frequency_hz`` default to the midpoint of the first and last channel
+    centres and half their difference, exactly as for ``B``.
 
 What ``D`` does and does not do
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1165,13 +1424,12 @@ are fixture-scoped and are not an all-sky accuracy bound.
 T — troposphere: delay and opacity
 ----------------------------------
 
-The neutral atmosphere adds excess path — a *delay* — and, at higher
-frequencies, absorbs. Both are scalars times the identity, so ``T`` commutes
-with every other term:
+The neutral atmosphere adds excess path — a *delay* — and absorbs. Both are
+scalars times the identity, so ``T`` commutes with every other term:
 
 .. math::
 
-   T_p(s, \nu) = a_\mathrm{op}(s)\,
+   T_p(s, \nu) = a_\mathrm{op}(s, \nu)\,
        \exp\bigl(-2\pi i\, \nu\, \tau_\mathrm{trop}(s)\bigr)\, I_2,
    \qquad
    \tau_\mathrm{trop}(s) =
@@ -1179,7 +1437,11 @@ with every other term:
 
 .. math::
 
-   a_\mathrm{op}(s) = \exp\!\left(-\frac{\tau_0}{2 \sin \mathrm{el}}\right).
+   a_\mathrm{op}(s, \nu) = \exp\!\left(-\frac{\tau_h(\nu)\, m_h(\mathrm{el})
+       + \tau_w(\nu)\, m_w(\mathrm{el})}{2}\right).
+
+:math:`m_h` and :math:`m_w` are the configured mapping functions, the same ones
+for the delay and for the opacity.
 
 The delay is **non-dispersive**: :math:`\tau_\mathrm{trop}` does not depend on
 frequency, so the phase is exactly linear in :math:`\nu`. That is what
@@ -1189,41 +1451,103 @@ distinguishes it from ``Kd``, whose phase is also linear, is that
 while an instrumental delay is one number per feed.
 
 The factor of two in the opacity exponent is deliberate. ``T`` is a **voltage**
-Jones matrix while :math:`\tau_0` is defined on **power**, so each antenna
-contributes :math:`e^{-\tau_0/2}` and a baseline of two identical antennas is
-scaled by exactly :math:`e^{-\tau_0}` in visibility amplitude.
+Jones matrix while the opacities :math:`\tau` are defined on **power**, so each
+antenna contributes :math:`e^{-\tau m/2}` and a baseline of two identical
+antennas is scaled by exactly :math:`e^{-\tau m}` in visibility amplitude.
 
-References: Saastamoinen (1972), AGU Geophys. Monogr. **15**, 247; Niell (1996),
-JGR **101**, 3227; Thompson, Moran & Swenson (2017) §13.1–13.2.
+``T`` removes power and adds none: the thermal emission of the absorbing gas
+(the sky brightness it adds) is not modelled.
+
+References: Saastamoinen (1972), AGU Geophys. Monogr. **15**, 247; Davis et al.
+(1985), Radio Sci. **20**, 1593; Niell (1996), JGR **101**, 3227;
+Recommendations ITU-R P.676-12 (08/2019) and P.453-14 (08/2019); Bolton (1980),
+Mon. Wea. Rev. **108**, 1046; U.S. Standard Atmosphere, 1976; Thompson, Moran &
+Swenson (2017) §13.1–13.2.
+
+Heights
+~~~~~~~
+
+Each antenna is read at its **own** WGS84 ellipsoidal height: its East-North-Up
+offset is carried to geocentric coordinates through the reference position's
+frame and converted back. The site height plus the Up offset is not that height:
+the tangent plane leaves the ellipsoid by :math:`d^2/2R`, 0.078 m at 1 km and
+7.8 m at 10 km.
+
+The Saastamoinen and Niell formulae want the height above **mean sea level**,
+and RadioSim's heights are ellipsoidal. ``geoid_undulation_m`` is the height
+:math:`N` of the geoid above the ellipsoid at the site (from EGM2008 or another
+geoid model; RadioSim ships none and downloads none), and each antenna's height
+above sea level is :math:`H = h - N`. The field is required wherever a height
+above sea level is read (Saastamoinen delays, the ``niell`` mapping function,
+ITU-R P.676 opacity) and refused otherwise. ``0`` states that the ellipsoidal
+heights are used as heights above sea level; for a 30 m undulation that changes
+the dry delay by about 8.4e-6 of itself (0.02 mm) and the Niell slant factor at
+5° by about 6.6e-4. One :math:`N` is used for the whole array.
+
+Surface weather
+~~~~~~~~~~~~~~~
+
+``surface_meteorology`` is the weather at the reference position (the resolved
+instrument location):
+
+* ``pressure_hpa`` — the **total** barometric pressure, dry air plus water
+  vapour;
+* ``temperature_k``;
+* ``relative_humidity_percent``, ``0`` to ``100``;
+* ``saturation_vapour_pressure`` — which published formula turns the humidity
+  into a vapour pressure: ``itu_r_p453_water`` or ``itu_r_p453_ice``
+  (ITU-R P.453-14 eq. 9, with its enhancement factor; −40 to +50 °C over water,
+  −80 to 0 °C over ice) or ``bolton_1980`` (Bolton eq. 10, −30 to +35 °C). No
+  default; a temperature outside the formula's range is refused, not
+  extrapolated;
+* ``temperature_lapse_rate_k_per_km`` — :math:`L` (6.5 in the U.S. Standard
+  Atmosphere; 0 is isothermal, a negative value an inversion).
+
+Each antenna's weather follows from the reference at its height difference
+:math:`\Delta h`: :math:`T = T_0 - L\,\Delta h`, the pressure by the barometric
+formula of the 1976 standard atmosphere,
+
+.. math::
+
+   P = P_0 \left(\frac{T}{T_0}\right)^{g_0 M / (R L)}
+   \quad\bigl(P = P_0\, e^{-g_0 M \Delta h / (R T_0)} \text{ for } L = 0\bigr),
+
+and the vapour pressure from the relative humidity, held fixed, at the
+antenna's temperature and pressure. The pressure lapse is what makes the dry
+delay fall with height: 100 m up is about 12 hPa and 27 mm of zenith delay less.
+Before this, one configured pressure was used at every height and the only
+height dependence was Saastamoinen's gravity term, +0.065 mm per 100 m — the
+wrong sign and about 400 times too small.
 
 Zenith delays
 ~~~~~~~~~~~~~
 
-``ZHD``, the zenith hydrostatic (dry) delay, is either written out or computed
-by the Saastamoinen formula
+``ZHD``, the zenith hydrostatic (dry) delay, is either written out
+(``kind: explicit``, applied unchanged at every antenna) or computed
+(``kind: saastamoinen``) from each antenna's own pressure and height:
 
 .. math::
 
-   \mathrm{ZHD} = \frac{0.0022768\, P_0}
-       {1 - 0.00266 \cos 2\phi - 0.00028\, h_\mathrm{km}},
+   \mathrm{ZHD} = \frac{0.0022768\, P}
+       {1 - 0.00266 \cos 2\phi - 0.00028\, H_\mathrm{km}}.
 
-with the surface pressure :math:`P_0` in hPa. The latitude :math:`\phi` and each
-antenna's height come from the **resolved instrument**, not from the document,
-so an array on a slope really does get different dry delays. About 2.31 m at
-standard sea-level pressure.
+About 2.31 m at standard sea-level pressure. With ``kind: saastamoinen``,
+``wet_model`` is required: ``saastamoinen`` computes Saastamoinen's wet delay
 
-``ZWD``, the zenith wet delay, is written out and has no model. Every credible
-wet model needs humidity and temperature profiles RadioSim does not have, and a
-model field with nothing behind it is exactly the surface this section exists to
-remove.
+.. math::
+
+   \mathrm{ZWD} = 0.002277 \left(\frac{1255}{T} + 0.05\right) e
+
+from each antenna's temperature and vapour pressure (about 0.10 m at 15 °C and
+60 % humidity), and ``explicit`` takes ``zenith_wet_delay_m`` — for a wet delay
+measured by a radiometer or GNSS — at every antenna.
 
 Mapping functions
 ~~~~~~~~~~~~~~~~~
 
 ``mapping_function`` is **required**, with no default: which atmosphere model a
 run uses is a scientific decision, and a block that omits it is rejected by
-name. Earlier releases silently used ``niell``; writing ``niell`` gives those
-results bit for bit.
+name. It carries both the delay and the opacity from zenith to the slant path.
 
 ``simple`` is the flat-atmosphere :math:`1/\sin(\mathrm{el})`. ``niell`` is the
 Niell (1996) three-term continued fraction
@@ -1258,11 +1582,12 @@ the minus sign, and Niell's own Fig. 2 shows the hydrostatic function largest
 in winter). The continued fraction above is likewise the corrected form of his
 eq. (4). The height correction adds
 :math:`\bigl(1/\sin \mathrm{el} - m(\mathrm{el}; a_\mathrm{ht}, b_\mathrm{ht},
-c_\mathrm{ht})\bigr)\, h_\mathrm{km}`, linear in the height and applied to a site
-below sea level as well. Niell gives his functions for elevations down to 3°.
+c_\mathrm{ht})\bigr)\, H_\mathrm{km}`, linear in the height above sea level and
+applied to a site below sea level as well. Niell gives his functions for
+elevations down to 3°.
 At or below the horizon there is no slant path, and both ``niell`` and
 ``simple`` raise a ``ValueError`` naming the elevation, as does the opacity
-factor ``exp(-tau_0 / (2 sin el))``, which below the horizon would be a gain; the
+factor, which below the horizon would be a gain; the
 solvers' strict horizon mask never passes them such a direction. Just above the
 horizon, below about 5.6e-309 rad, ``1 / sin(el)`` and the hydrostatic height
 correction can pass the largest float64; a value that float64 can hold is
@@ -1274,7 +1599,41 @@ direction past the zenith, ``180° - el`` above the horizon on the opposite
 azimuth, and maps through ``sin(el)`` like its reflection. Both functions are exactly
 ``1`` at zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
 45° N at sea level the hydrostatic function runs from 10.152 on day 28 to 10.106
-half a year later, against the flat-atmosphere 11.47.
+half a year later, against the flat-atmosphere 11.47. At 10° the opacity airmass
+under ``niell`` is 5.556 (hydrostatic) and 5.657 (wet) against the flat 5.759.
+
+Opacity
+~~~~~~~
+
+The optional ``opacity`` block resolves one zenith power opacity per antenna and
+channel, split into a part carried by :math:`m_h` and a part carried by
+:math:`m_w`. Two models:
+
+* ``model: itu_r_p676_12_annex2`` — Recommendation ITU-R P.676: the Annex 1
+  line-by-line specific attenuation of oxygen (44 lines, the Debye and nitrogen
+  continua) and water vapour (35 lines, including the wet-continuum
+  pseudo-line), times the closed-form P.676-12 Annex 2 equivalent heights, at
+  each antenna's own weather. Oxygen goes with :math:`m_h`, water vapour with
+  :math:`m_w`; under ``simple`` that is the Recommendation's cosecant law
+  (eq. 40) exactly. ``water_vapour`` is required: ``surface_density`` uses the
+  water-vapour equivalent height from the surface humidity, and
+  ``integrated_water_vapour`` uses the Recommendation's section 2.3 method from a
+  measured column ``integrated_water_vapour_kg_per_m2`` (the method it prefers
+  when a column is known). The edition is in the name because P.676-13 replaced
+  the closed-form oxygen equivalent height by a data file RadioSim does not
+  ship. Reproduces the ITU validation examples for P.676-12 to their six printed
+  decimals. The Recommendation's own limits are refused, not extrapolated:
+  channels below 1 GHz or above 350 GHz, channels within 0.5 GHz of a line
+  centre (most of 50–70 GHz, and around 22.2, 118.8, 183.3 and 325 GHz), an
+  antenna more than 10 km above sea level, and ``minimum_elevation_deg`` below 5.
+  At a 15 °C, 60 %, 1013.25 hPa sea-level site the zenith opacity is 0.0073 at
+  1.4 GHz, 0.096 at 21.4 GHz and 0.101 at 41.4 GHz.
+* ``model: per_channel`` — ``zenith_opacity``, one value per channel in channel
+  order (the count must match the run's channels), applied at every antenna and
+  carried by the ``mapping_component`` named (``hydrostatic`` or ``wet``,
+  required). This is the route below 1 GHz, where P.676 does not apply (an
+  extrapolation of its Annex 1 gives about 2e-4 dB/km of oxygen absorption at
+  100 MHz), and for an opacity measured with a tipping radiometer.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -1284,18 +1643,29 @@ Configuration
    jones:
      T:
        zenith_delay:
-         kind: saastamoinen         # explicit | saastamoinen
-         surface_pressure_hpa: 1013.25
-         zenith_wet_delay_m: 0.05
-       mapping_function: niell      # simple | niell; required, no default
+         kind: saastamoinen            # explicit | saastamoinen
+         wet_model: saastamoinen       # saastamoinen | explicit (+ zenith_wet_delay_m)
+       surface_meteorology:            # required by saastamoinen and P.676
+         pressure_hpa: 1013.25         # total barometric pressure
+         temperature_k: 288.15
+         relative_humidity_percent: 60.0
+         saturation_vapour_pressure: itu_r_p453_water
+         temperature_lapse_rate_k_per_km: 6.5
+       geoid_undulation_m: 20.0        # N at the site; H = h - N
+       mapping_function: niell         # simple | niell; required, no default
        minimum_elevation_deg: 5.0
-       opacity:                     # optional; absent means transparent
-         zenith_opacity: 0.02
+       opacity:                        # optional; absent means transparent
+         model: itu_r_p676_12_annex2   # or per_channel
+         water_vapour: surface_density # or integrated_water_vapour
 
-With ``kind: explicit`` the pressure is replaced by
-``zenith_hydrostatic_delay_m``. ``minimum_elevation_deg`` is **required**: where
-a model stops being trusted is a scientific decision, and a default would make
-it RadioSim's. Write ``0.0`` to accept every direction the horizon mask passes.
+With ``kind: explicit`` the delays are ``zenith_hydrostatic_delay_m`` and
+``zenith_wet_delay_m``. ``minimum_elevation_deg`` is **required**: where a model
+stops being trusted is a scientific decision, and a default would make it
+RadioSim's. Write ``0.0`` to accept every direction the horizon mask passes
+(not with P.676 opacity). Every input a model reads is required, and every input
+nothing reads is refused: ``surface_meteorology`` without Saastamoinen or P.676,
+or ``geoid_undulation_m`` with only explicit delays, ``simple`` mapping and a
+per-channel opacity, is an error, not a silent no-op.
 
 What an interferometer actually sees
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1306,27 +1676,25 @@ cancels *exactly*, source by source and baseline by baseline. That is
 interferometry rather than a limitation of this implementation: an
 interferometer measures the **differential** delay between two antennas.
 
-What breaks the symmetry in RadioSim's model is the antennas' own heights, which
-enter through both the Saastamoinen formula and the Niell height correction — so
-an array on a slope has a real tropospheric phase and a perfectly flat one does
-not. The opacity is different: it attenuates each antenna's voltage, so it
-changes the visibilities of any array at all. RadioSim does not model a
-per-antenna atmosphere (different pressures, or a turbulent screen); that is
-out of scope.
-
-One consequence worth stating plainly: ``surface_pressure_hpa`` is the pressure
-at the antennas, and RadioSim does **not** extrapolate it with height. The
-height enters the Saastamoinen formula only through its gravity correction, as
-published. An array with a kilometre of relief and one configured pressure is
-therefore modelling one pressure, not two.
+What breaks the symmetry in RadioSim's model is the antennas' own heights: their
+pressures, temperatures and humidities differ through the lapse, and the heights
+enter the Saastamoinen formula and the Niell height correction. An array on a
+slope has a real tropospheric phase; so, slightly, does a flat one, whose outer
+antennas stand above the ellipsoid at the centre. The opacity is different: it
+attenuates each antenna's voltage, so it changes the visibilities of any array
+at all. A turbulent screen, and weather that varies across the array other than
+by height, are not modelled.
 
 Rejections
 ~~~~~~~~~~
 
-* A negative ``zenith_opacity`` is rejected — *"a negative opacity would
-  amplify."*
+* A negative ``zenith_opacity`` in a ``per_channel`` table is rejected — *"a
+  negative opacity would amplify."*
 * A ``T`` with no delay and no opacity is rejected as an identity, like every
   other term that cannot change the visibilities.
+* P.676 opacity outside the Recommendation's range, a saturation formula outside
+  its temperature range, and a ``per_channel`` table of the wrong length are
+  rejected at resolution, naming the value.
 * A direction below ``minimum_elevation_deg`` that survived the horizon mask is
   rejected **when the solver evaluates it**, not at parse time: the condition is
   about directions, and no direction exists before the solver resolves one. The
@@ -1358,14 +1726,16 @@ rotation and scales exactly as :math:`1/\nu^2` through :math:`\lambda^2`. The
 two are separable by that difference alone: halve the frequency and the phase
 doubles while the rotation angle quadruples.
 
-:math:`k_\mathrm{TEC} = 40.308 \times 10^{16} / c \approx 1.3445 \times 10^{9}`
-Hz TECU⁻¹, which is the standard :math:`40.308\, \mathrm{TEC}/\nu^2` excess path
-written as a phase, with one TECU being :math:`10^{16}` electrons m⁻².
+:math:`k_\mathrm{TEC} = K \times 10^{16} / c = 1.34453659 \times 10^{9}`
+Hz TECU⁻¹ with :math:`K = e^2 / (8 \pi^2 \epsilon_0 m_e) = 40.308193`
+m³ s⁻² from the CODATA 2022 constants: the standard
+:math:`K\, \mathrm{TEC}/\nu^2` excess path written as a phase, with one TECU
+being :math:`10^{16}` electrons m⁻².
 
 **The sign is a phase advance.** A plasma has refractive index
-:math:`n = 1 - 40.308\, N_e/\nu^2 < 1`, so the excess *phase* path is
-:math:`-40.308\, \mathrm{TEC}/\nu^2` while the excess *group* path is
-:math:`+40.308\, \mathrm{TEC}/\nu^2`: the ionosphere advances the carrier and
+:math:`n = 1 - K\, N_e/\nu^2 < 1`, so the excess *phase* path is
+:math:`-K\, \mathrm{TEC}/\nu^2` while the excess *group* path is
+:math:`+K\, \mathrm{TEC}/\nu^2`: the ionosphere advances the carrier and
 delays the envelope. RadioSim maps a delay :math:`\tau` to
 :math:`e^{-2\pi i \nu \tau}` everywhere (``Kd``, ``Rc``, ``T`` and the
 geometric :math:`K = e^{-2\pi i\, \vec b \cdot \vec s}` with
@@ -1379,7 +1749,7 @@ The visible consequence is the direction of refraction. Under a column that
 grows along :math:`\hat x` on the ground, a baseline picks up
 :math:`\phi_p - \phi_q = -2\pi k_\mathrm{TEC}(\mathrm{sTEC}_q -
 \mathrm{sTEC}_p)/\nu`, the geometric phase of a source displaced by
-:math:`\delta\theta = 40.308\, \partial\mathrm{TEC}/\partial x\,/\nu^2`
+:math:`\delta\theta = K\, \partial\mathrm{TEC}/\partial x\,/\nu^2`
 radians **toward higher TEC**: the wavefront is advanced where the column is
 larger, so it arrives as if from that side. At 150 MHz a 0.01 TECU km⁻¹
 gradient moves sources by about 37 arcsec.
@@ -1409,23 +1779,215 @@ for a 350 km shell — so ``Z`` cannot produce an unbounded phase. What fails at
 low elevation is the thin-shell approximation itself, which is why ``Z`` carries
 a minimum elevation too.
 
-Two vertical-TEC models are offered:
+Four vertical-TEC models are offered:
 
 * ``constant`` — one column for the whole array. Every antenna sees the same
   scalar phase for a given direction, so it cancels source by source on every
   baseline and changes no visibility, for a single source or a wide field.
-* ``gradient`` — a linear gradient in topocentric East and North, evaluated at
-  **each antenna's own ionospheric pierce point**. This is the minimal model
-  that makes the phase differ between antennas, and therefore the minimal model
-  with a closure-visible effect.
+* ``gradient`` — a linear gradient in topocentric East and North. This is the
+  minimal model that makes the phase differ between antennas. What "per
+  kilometre" is measured along is a required choice (below).
+* ``turbulent`` — a seeded von Kármán or Kolmogorov screen added to a background
+  column, optionally drifting with frozen flow (below).
+* ``ionex`` — the vertical column read from IONEX 1.x global maps (below).
+
+Where a gradient is evaluated
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``evaluated_at`` is required with ``kind: gradient``; its three values are three
+different statements about the ionosphere:
+
+``pierce_point_shell``
+    :math:`\mathrm{VTEC} = V_0 + \vec g \cdot \vec x`, with :math:`\vec x` the
+    arc on the shell from the point above the array reference position to the
+    antenna's own pierce point.
+``pierce_point_ground_projected``
+    The same point, with the arc projected to the ground, so it is
+    :math:`R_E/(R_E+h)` as long.
+``antenna``
+    :math:`\mathrm{VTEC} = V_0 + \vec g \cdot \vec b`, with :math:`\vec b` the
+    antenna's own offset: one vertical column per antenna, the same in every
+    direction before the slant factor (the isoplanatic reading).
+
+The pierce points come from intersecting each antenna's ray with the shell in
+three dimensions. Two parallel rays a distance :math:`b` apart cross the shell
+:math:`b` apart at zenith, but only :math:`b \cos z/\cos z'` apart along the
+azimuth at zenith angle :math:`z`. So the readings differ. Differential slant
+column of an eastward 3 km baseline seen due East, for a 350 km shell and a
+gradient of (0.05, 0.03) TECU km⁻¹:
+
+=========  ======================  ==================================  ============
+Elevation  ``pierce_point_shell``  ``pierce_point_ground_projected``   ``antenna``
+=========  ======================  ==================================  ============
+90°        0.1500 TECU             0.1422 TECU                         0.1500 TECU
+70°        0.1575 TECU             0.1493 TECU                         0.1586 TECU
+45°        0.1926 TECU             0.1825 TECU                         0.2021 TECU
+20°        0.2483 TECU             0.2354 TECU                         0.3300 TECU
+=========  ======================  ==================================  ============
+
+The slant factor itself is evaluated once per direction, at the array
+reference's elevation, for every antenna.
+
+Turbulent screens and frozen flow
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A ``turbulent`` screen is a Gaussian random vertical-TEC fluctuation with the
+power spectrum :math:`\Phi(\kappa) = A\,(\kappa^2 + \kappa_0^2)^{-11/6}`. With
+:math:`D(r) = 2\int \mathrm{d}^2\kappa\, \Phi\,(1-\cos \kappa\cdot r)`, the pure
+power law gives :math:`D(r) = K_D A\, r^{5/3}`, :math:`K_D = 14.0534`. Every
+choice is required:
+
+``strength``
+    ``r0`` (Fried's length of the *phase* at ``reference_frequency_hz`` through
+    the vertical column, :math:`D_\phi = 6.8839\,(r/r_0)^{5/3}`),
+    ``diffractive_scale`` (:math:`D_\phi(r_\mathrm{diff}) = 1\ \mathrm{rad^2}`
+    at ``reference_frequency_hz``, the LOFAR convention) or
+    ``differential_tec_rms`` (``rms_tecu`` at ``separation_m``). All three set
+    the inertial-range amplitude :math:`A`; under a finite outer scale the
+    realised structure function at large separations is lower, as it should be.
+``outer_scale``
+    ``von_karman`` with ``outer_scale_m`` (:math:`\kappa_0 = 2\pi/L_0`), or
+    ``kolmogorov`` with ``largest_scale_m``: the pure law down to
+    :math:`2\pi/L_\mathrm{max}`. The missing large scales make the structure
+    function fall short of the pure law by a relative
+    :math:`(3\pi/K_D)\,(2\pi r/L_\mathrm{max})^{1/3} = 0.6706\,(2\pi
+    r/L_\mathrm{max})^{1/3}` at separation :math:`r`: 2.7 % at 1 km and 7.2 % at
+    20 km for :math:`L_\mathrm{max} = 10^8` m, 12.4 % at 1 km for
+    :math:`10^6` m. It falls only as :math:`L_\mathrm{max}^{-1/3}`, so 1 % at
+    20 km needs :math:`L_\mathrm{max} \approx 10^{12}` m (a few hundred more
+    modes). The 1 m inner cut adds a shortfall of
+    :math:`(12\pi/5K_D)\,(2\pi r/1\,\mathrm{m})^{-5/3} = 0.5365\,(\dots)^{-5/3}`,
+    below :math:`10^{-4}` beyond 5 m.
+``screen_plane``
+    ``ground_projected`` or ``shell``: arcs to each antenna's own pierce point,
+    projected to the ground or on the shell (:math:`(R_E+h)/R_E` as long). The screen's lengths and its drift
+    velocity are measured in this plane.
+``seed``
+    The realisation, an integer in :math:`[0, 2^{63})`.
+
+The screen is a sum of Fourier modes evaluated exactly at every pierce point,
+so it has no grid and no interpolation artefact. The wavenumber plane from the
+lowest wavenumber to :math:`2\pi / 1\ \mathrm{m}` is cut into 16 log-spaced
+radial bins per decade and 8 sectors; each cell holds one mode with its exact
+spectral weight, a wavenumber drawn inside the cell with density
+:math:`\propto \Phi`, and two standard normals. The ensemble structure function
+therefore equals the continuous one over that band; one realisation is not
+ergodic. Every draw comes from Philox4x32-10 under this screen's own key, so the
+screen depends on the seed alone — not on the backend, the worker count, or the
+antennas and times of the run. Measured: with :math:`L_\mathrm{max} = 10^6` m,
+over 800 realisations, the structure function equals the band-limited law
+(Fried's law minus the shortfall above) to within 0.6 % ± 0.9 % at 50 m, 1 km
+and 3 km, where that law is 4.6 %, 12.4 % and 18 % below Fried's; a von Kármán
+screen agrees with its closed form from 200 m to 40 km within four standard
+errors.
+
+An optional ``drift`` moves the screen rigidly. Its value at position
+:math:`x` and time :math:`t` is the static value at
+:math:`x - v\,(t - t_\mathrm{ref})`, with :math:`t - t_\mathrm{ref}` in SI seconds
+from the required ``reference_epoch_utc``, so a run over some of the times gets
+the same values at those times as the full run. The velocity is
+``east_north`` (components) or ``speed_azimuth`` with an azimuth from North
+through East and a required ``azimuth_names``: ``toward`` (the direction the
+screen moves to) or ``from`` (the direction it comes from, the wind
+convention).
+
+A ``gradient`` takes the same ``drift``, but only together with
+``faraday_from_tec`` (below). Translating a linear gradient adds a uniform
+column. Through the dispersive phase a uniform column cancels in every
+correlation, so the drift would be a configured effect with no effect and is
+refused; through a rotation measure derived from the column it turns the
+polarization of every antenna, which polarized visibilities see.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: turbulent
+         vertical_tec_tecu: 15.0
+         strength: {kind: r0, r0_m: 5000.0, reference_frequency_hz: 1.5e8}
+         outer_scale: {kind: von_karman, outer_scale_m: 30000.0}
+         screen_plane: shell
+         seed: 20261211
+         drift:
+           velocity:
+             kind: speed_azimuth
+             speed_m_per_s: 150.0
+             azimuth_deg: 60.0
+             azimuth_names: toward
+           reference_epoch_utc: "2025-01-01T00:00:00"
+       minimum_elevation_deg: 5.0
+
+IONEX maps
+~~~~~~~~~~
+
+``ionex`` reads two-dimensional TEC maps, and RMS maps when present, from an
+IONEX 1.x file (Schaer, Gurtner & Feltens 1998) with a reader in RadioSim and no
+new dependency. ``time_interpolation`` is required: ``rotated_linear`` (the
+standard's recommendation: each map turned about the polar axis by the Earth's
+rotation since its epoch, 360° per day, then weighted linearly), ``linear``,
+``rotated_nearest`` or ``nearest``. ``spatial_interpolation`` is required:
+``bilinear`` (the standard's 4-point formula) or ``nearest``.
+
+The shell is the file's own: its ``BASE RADIUS`` and single-layer ``HGT1``. The
+pierce point is found on that sphere from the antenna's geocentric latitude
+(the standard tabulates geocentric latitude). ``shell_height_km`` is therefore
+refused with ``ionex``. The file enters ``jones_sha256`` by its SHA-256, not by
+its path; a relative path resolves against the document.
+
+``slant_mapping`` is required and turns the interpolated vertical column into
+the slant one. ``thin_shell`` is :math:`1/\cos z'` on the file's layer.
+``modified_single_layer`` is the MSLM of Schaer and CODE,
+:math:`1/\cos z''` with :math:`\sin z'' = R \sin(\alpha z)/(R + H)`, where
+``height_km`` (:math:`H`) and ``alpha`` are required: CODE estimates its global
+maps with :math:`H = 506.7` km and :math:`\alpha = 0.9782`, a fit to JPL's
+extended slab model. The pierce point stays on the file's layer either way;
+with :math:`\alpha = 1` and :math:`H` the layer height the MSLM is the thin
+shell.
+
+The file's ``MAPPING FUNCTION`` record (``COSZ``, ``QFAC``, ``NONE`` or absent)
+describes how the producer estimated the maps and is recorded; it does not gate
+the file, because the values are vertical TEC in every case. CODE's production
+maps say ``NONE``.
+
+Height maps, which the standard's own two-dimensional example carries, are
+read: maps of zeros describe the one shell at ``HGT1`` and are accepted and
+recorded; a non-zero or unavailable height describes a layer of varying height,
+which a thin shell does not model, and is refused.
+
+Refused: three-dimensional maps; height maps that are not zero everywhere; a
+map with a negative value; a run whose times reach outside the maps (they are
+not extrapolated); a pierce point outside the map's latitudes, or one whose
+interpolation needs a ``9999`` value.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: ionex
+         file: COD0OPSFIN_20250010000_01D_01H_GIM.INX
+         time_interpolation: rotated_linear
+         spatial_interpolation: bilinear
+         slant_mapping:
+           kind: modified_single_layer
+           height_km: 506.7
+           alpha: 0.9782
+       minimum_elevation_deg: 10.0
 
 Faraday rotation, and the boundary with the sky
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:math:`\mathrm{RM_{ion}}` is configured directly, per array or per antenna. It
-is **not** derived from the electron column and a geomagnetic field model:
-RadioSim has no magnetic-field model and does not ingest one. ``RMextract`` is
-the tool that produces the number to write here.
+The ionospheric rotation measure :math:`\mathrm{RM_{ion}}` has two readings, and
+a ``Z`` block carries at most one:
+
+``faraday``
+    The number itself, per array or per antenna, used as written in every
+    direction and at every time. This is where a value computed elsewhere goes,
+    with ``RMextract`` for example.
+``faraday_from_tec``
+    Derived, per antenna, direction and time, from this block's own slant column
+    and the geomagnetic field.
 
 ``jones.Z`` owns *ionospheric* rotation only. A source's own
 ``rotation_measure`` is intrinsic, belongs to the sky model, and is applied
@@ -1433,6 +1995,79 @@ there (:doc:`sky_models`). The two live in different objects and different
 frames: they **compose**, rotating the observed polarization angle by
 :math:`(\mathrm{RM_{src}} + \mathrm{RM_{ion}}) \lambda^2`, and they cannot be
 configured twice by accident.
+
+Faraday rotation from the TEC and the geomagnetic field
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With every electron on the thin shell, the line-of-sight integral is a product
+at the pierce point:
+
+.. math::
+
+   \mathrm{RM_{ion}} = \frac{e^3}{8 \pi^2 \epsilon_0 m_e^2 c^3}
+       \int n_e B_\parallel\, \mathrm{d}l
+       = 2.6312 \times 10^{-13}\; \mathrm{sTEC}\; B_\parallel
+       \quad [\mathrm{rad\,m^{-2}};\ \mathrm{m^{-2}},\ \mathrm{T}].
+
+:math:`B_\parallel` is the field along the direction of propagation, **positive
+toward the observer**. A positive :math:`\mathrm{RM}` raises the IAU position
+angle (North through East) by :math:`\mathrm{RM}\,\lambda^2`, as a source's own
+``rotation_measure`` does. The field points down in the northern hemisphere and
+up in the southern one, so for 10 TECU overhead on 2025-01-01 the derived value
+is +1.04 rad m⁻² at LOFAR and −0.55 rad m⁻² at HERA. At HERA it runs from −0.81 to
+−0.29 rad m⁻² around the 45° circle: one number for the whole field is not a good
+description of a wide one.
+
+``sTEC`` is this block's own slant column, from any of the four TEC kinds, so the
+rotation follows a drifting screen or a series of IONEX maps in time. Every
+choice is required:
+
+``field_model``
+    ``igrf14``, the 14th generation International Geomagnetic Reference Field
+    (1900.0 to 2030.0, degree 13), evaluated from IAGA's own coefficient table,
+    which ships with RadioSim and is checked against its SHA-256.
+``field_epoch``
+    ``{kind: observation_time}`` reads the field at each sample's UTC date:
+    linear in decimal year between the model's five-year epochs, and with its
+    secular variation after 2025.0. ``{kind: fixed, decimal_year: 2025.0}`` freezes
+    it at one epoch.
+``pierce_point_coordinates``
+    ``geocentric`` finds the pierce point on the thin shell's own spherical
+    Earth, with the site at its geocentric latitude. ``geodetic`` follows the true
+    ray from the WGS84 site to the height above the ellipsoid.
+``field_height``
+    ``{kind: screen_height}`` reads the field at the screen's shell (the file's
+    with ``ionex``). ``{kind: explicit, height_km: 450.0}`` reads it where the same
+    ray reaches another height; the column is unchanged.
+``slant_tec``
+    Asked only with the ``ionex`` ``modified_single_layer`` mapping, the one
+    screen with two slant factors, and refused elsewhere:
+    ``screen_slant_mapping`` uses the same column as the dispersive phase,
+    ``thin_shell`` the geometric factor of the file's layer.
+
+For 10 TECU, over a grid of 36 azimuths at 90°, 70°, 45° and 20° elevation, the
+largest change of the derived value was 0.004 (HERA) and 0.007 rad m⁻² (LOFAR)
+between the two coordinate readings, 0.013 at both sites between 2025.0 and
+2029.0, and 0.033 and 0.094 rad m⁻² between field heights of 350 and 450 km.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: constant
+         vertical_tec_tecu: 10.0
+       shell_height_km: 350.0
+       minimum_elevation_deg: 5.0
+       faraday_from_tec:
+         field_model: igrf14
+         field_epoch: {kind: observation_time}
+         pierce_point_coordinates: geodetic
+         field_height: {kind: screen_height}
+
+The IGRF-14 coefficients are those of IAGA Working Group V-MOD,
+`doi:10.5281/zenodo.14218973 <https://doi.org/10.5281/zenodo.14218973>`_
+(CC BY 4.0).
 
 Configuration
 ~~~~~~~~~~~~~
@@ -1442,11 +2077,11 @@ Configuration
    jones:
      Z:
        tec:
-         kind: constant             # constant | gradient
+         kind: constant             # constant | gradient | turbulent | ionex
          vertical_tec_tecu: 10.0
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
-       faraday:                     # optional; absent means phase only
+       faraday:                     # optional; or faraday_from_tec, never both
          rotation_measure_rad_m2: 0.5
          per_antenna:
            - antenna: 1
@@ -1454,7 +2089,8 @@ Configuration
 
 A ``gradient`` screen adds ``gradient_east_tecu_per_km`` and
 ``gradient_north_tecu_per_km``, at least one of which must be non-zero — a
-gradient model with no gradient is the constant model written the long way.
+gradient model with no gradient is the constant model written the long way —
+and the required ``evaluated_at``.
 The per-antenna override carries no ``feed``: a rotation measure is a property
 of the line of sight, not of a receptor.
 
@@ -1464,19 +2100,26 @@ What an interferometer actually sees
 The dispersive phase is a **scalar**, so a ``constant`` screen — which every
 antenna shares — cancels exactly in :math:`J_p C_s J_p^H`, on every baseline and
 for any field width. That is why the ``gradient`` model exists: it is the
-smallest model whose pierce points differ between antennas, and therefore the
+smallest model whose column differs between antennas, and therefore the
 smallest one with a closure-visible dispersive effect.
 
 The Faraday half is not scalar, so it survives even when both antennas share it:
 :math:`F C F^H` rotates :math:`(Q, U)` and leaves an unpolarized sky untouched.
-A ``Z`` configured with a rotation measure changes a polarized run on any array.
+A ``Z`` with a rotation measure, configured or derived, changes a polarized run
+on any array.
 
 Rejections
 ~~~~~~~~~~
 
 * A negative ``vertical_tec_tecu`` is rejected: there is no such thing as a
-  negative electron column.
-* A ``Z`` with no electrons and no rotation measure is rejected as an identity.
+  negative electron column. The same holds for the background of a
+  ``turbulent`` screen and for any value of an IONEX map.
+* A ``Z`` with no electrons and no rotation measure is rejected as an identity,
+  including IONEX maps that are zero everywhere and a ``faraday_from_tec`` over a
+  column of zero. A drift with zero velocity is
+  refused, and a turbulent strength must be positive.
+* A ``faraday_from_tec`` whose run, or whose fixed epoch, lies outside 1900.0 to
+  2030.0 is refused; the field model is not extrapolated.
 * A direction below ``minimum_elevation_deg`` is rejected when the solver
   evaluates it, exactly as for ``T``; the message names the thin-shell
   approximation rather than a divergence, because the slant factor does not
@@ -1619,19 +2262,68 @@ The fringe rate
 ~~~~~~~~~~~~~~~
 
 RadioSim's baselines are constant local ENU vectors and its phase centre is the
-**fixed zenith**, so the entire time dependence of the phase is the sky rotating
-through both. Differentiating at fixed catalogue coordinates gives, in cycles
-per second,
+**fixed zenith**, so the entire time dependence of the phase is the motion of
+the apparent direction :math:`\mathbf{s}` in ENU, and in cycles per second
+:math:`\nu_f = (u, v, w)\cdot \dot{\mathbf{s}}`. ``Q`` uses the motion the
+solvers' own directions follow (Astropy ``AltAz``, pressure 0, the pinned IERS
+table):
 
 .. math::
 
-   \nu_f = \omega_E \bigl[\, u\,(n \cos\varphi - m \sin\varphi)
-            + l\,(v \sin\varphi - w \cos\varphi) \,\bigr]
+   \dot{\mathbf{s}} = \boldsymbol{\Omega} \times \mathbf{s}
+       + \dot{\boldsymbol{\beta}}
+       - (\dot{\boldsymbol{\beta}}\cdot\mathbf{s})\,\mathbf{s}
 
-with :math:`\omega_E = 7.2921150 \times 10^{-5}` rad/s and :math:`\varphi` the
-site latitude. The first bracket is :math:`\omega_E \cos\delta \cos H`, the
-textbook fringe rate of an East-West baseline; the other two terms are what a
-non-coplanar array adds.
+:math:`\boldsymbol{\Omega}` is the angular velocity of the GCRS-to-ENU rotation
+(ERFA's ``c2t06a`` followed by the site's geodetic ENU basis), so it turns
+about the Celestial Intermediate Pole at the Earth-rotation-angle rate, polar
+motion and the precession-nutation rate included;
+:math:`\dot{\boldsymbol{\beta}}` is the drift of the observer's velocity over
+:math:`c` (Earth's barycentric velocity from ``epv00`` plus the site's
+rotation), which is what moves the velocity aberration. Both are evaluated once
+per sample on the host, by central differences of 1 s and 2 s combined by
+Richardson extrapolation (:func:`radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`).
+The first term alone, about the geodetic site pole
+:math:`(0, \cos\varphi, \sin\varphi)` at a fixed rate, gives the textbook
+:math:`\omega_E \cos\delta \cos H` on an East-West baseline.
+
+Until this release ``Q`` used that rigid rotation at a fixed
+:math:`7.2921150 \times 10^{-5}` rad/s. Against a 4th-order central
+difference of Astropy's directions (376 to 380 sources above 20 deg altitude on
+each of 2025-01-01T00:00, 2025-06-15T13:30 and 2026-03-01T06:00 UTC, latitude
+-30.72 deg) it was off by up to 3.4e-6 of :math:`\omega` in
+:math:`|\dot{\mathbf{s}}|`. Polar motion was the largest part (the CIP sits 1.6e-6
+to 2.2e-6 rad from the geodetic pole on those dates), diurnal aberration the
+next (:math:`|\boldsymbol{\beta}| = 1.3 \times 10^{-6}` at that site), then the
+annual-aberration drift (2.6e-7 to 2.8e-7) and precession and nutation together
+(6.6e-8 to 9.5e-8). The rate
+constant itself was 1.7e-8 to 2.6e-8 below the measured Earth-rotation-angle
+rate, and the geodetic latitude was the right one: the fitted rotation axis sits
+at -30.72151 deg, against -30.55 deg geocentric.
+
+The law above does not differentiate the Sun's light deflection, and that sets
+how closely it meets the same difference of Astropy's directions (about 6,550
+sources above 20 deg altitude per date). On 2025-01-01T00:00, with the Sun below
+the horizon, the largest error is 1.8e-10 of :math:`\omega`. On the other two
+dates the Sun is up, and the largest error is 6.0e-10 for sources more than
+30 deg from it, 1.4e-8 beyond 5 deg, and 4.9e-7 for the nearest source sampled,
+0.8 deg away.
+
+With a tracked ``visibility.phase_center`` the correlator removes
+:math:`\mathbf{b}\cdot\mathbf{s}_0(t)` instead of the zenith term, and
+:math:`\mathbf{s}_0` moves by the same law. Both envelopes are then evaluated on
+the difference: :math:`\tau_\mathrm{res} = \mathbf{b}\cdot(\mathbf{s} -
+\mathbf{s}_0)/c` and :math:`\nu_f = \mathbf{b}\cdot(\dot{\mathbf{s}} -
+\dot{\mathbf{s}}_0)/\lambda`. A source at the tracked centre has both factors
+exactly ``1``.
+
+The time envelope is still the first-order (constant-rate) model
+:math:`\operatorname{sinc}(\pi \Delta t\, \nu_f)`. Against the fringe averaged
+over the integration at Astropy's positions (2001 instants, Simpson's rule) it
+now agrees within that model's truncation floor: 1.4e-11 and 6.5e-11 (zenith
+drift and a tracked centre, baselines of 9 km, 1 s, 150 MHz; floor 2.3e-10),
+and 4.0e-9 and 4.9e-9 (0.9 km, 10 s; floor 2.3e-8). The rigid rotation missed
+the same averages by 4.0e-7 to 5.3e-7.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -1672,12 +2364,14 @@ What to expect
 * The bandwidth factor is exactly ``1`` at the phase centre and on any
   zero-length baseline, because ``sinc(0)`` is exactly ``1``. Autocorrelations
   are therefore bit-identical with ``Q`` enabled.
-* The **time** factor is ``1`` at the phase centre only for a baseline with no
-  East-West component. RadioSim's phase centre is the fixed zenith rather than a
-  tracked source, so a source at the zenith still drifts through it during an
-  integration and decorrelates by
+* Under zenith drift the **time** factor is near ``1`` at the phase centre
+  only for a baseline with no East-West component (4.6e-12 below it for 900
+  wavelengths and 10 s; not exactly ``1``, since the CIP is not the geodetic
+  pole): a source at the zenith still drifts through it during an integration
+  and decorrelates by about
   :math:`\operatorname{sinc}(\pi \Delta t\, \omega_E u \cos\varphi)`. That
-  is what a drift-scan correlator does; unity there would mean the array tracks.
+  is what a drift-scan correlator does. With a tracked phase centre the time
+  factor is exactly ``1`` at the centre on every baseline.
 * Smearing reduces the amplitude of a source's contribution and leaves its phase
   alone. A visibility summed over *several* sources that decorrelate by
   different amounts does move in phase, which is the arithmetic of an average
@@ -1760,8 +2454,7 @@ knowing which claim rests on which.
 computes the reference value from the published closed form *written out in the
 test body*, not by calling the production function — a test that calls the code
 it is testing is a tautology. ``Z``'s dispersive phase is checked against
-``40.308 TEC / nu^2`` metres (TMS eq. 13.128) and ``k_TEC = 1.3445e9 Hz
-TECU^-1``, with the phase-advance sign derived from ``n < 1``, a positive group
+``K TEC / nu^2`` metres (TMS eq. 13.128) with ``K`` from CODATA, with the phase-advance sign derived from ``n < 1``, a positive group
 delay, and the refraction of a source toward higher TEC through ``Simulator.run``;
 ``D``'s ``ixr`` kind against the singular-value IXR of Carozzi & Woan (2011)
 and its unpolarized cross-hand response; ``T``'s zenith hydrostatic delay and
@@ -1781,11 +2474,118 @@ flag is not vacuous.
 
 **An optional comparison against another simulator.** A comparison of the
 forward model against ``pyuvsim 1.4.0`` is available in an optional ``crossval``
-pixi environment that no continuous-integration job builds. It never gates, and
-no agreement with ``pyuvsim`` is claimed here:
+pixi environment. A weekly workflow runs it, outside the gate (see
+"Cross-Validation Runs" in :doc:`../contributing`), and no agreement with
+``pyuvsim`` is claimed here:
 
 .. code-block:: bash
 
    pixi install --locked -e crossval
-   pixi run --environment crossval -- \
-       python -m pytest tests/crossvalidation/ -m crossval
+   pixi run -e crossval crossval
+
+**Further reference simulators, one optional environment each.** Each module
+in ``tests/crossvalidation/`` builds one small case in RadioSim and in one
+reference code, applies the convention mapping explicitly in code, and bounds
+the residual by a floor derived for that case (the module docstring states
+the mapping and the bound). None of these environments is part of
+``default``, no gate builds them, and every module skips at import where its
+simulator is absent. Every reference-side ``astropy`` transform uses the
+Earth-orientation table RadioSim pins (see :doc:`earth_orientation`).
+
+.. code-block:: bash
+
+   pixi run -e crossval-matvis crossval-matvis
+   pixi run -e crossval-fftvis crossval-fftvis
+   pixi run -e crossval-africanus crossval-africanus
+   pixi run -e crossval-ehtim crossval-ehtim
+   pixi run -e crossval-herasim crossval-herasim
+   pixi run -e crossval-casa crossval-casa
+   pixi run -e crossval-oskar crossval-oskar-build   # OSKAR is built from source
+   pixi run -e crossval-oskar crossval-oskar
+
+Measured on an Apple M1 Max (osx-arm64), 2026-12-11. "Headline" is
+``max|ours - theirs| / max|theirs|`` over the cube after the mapping; "floor"
+is the bound's unit before its multiple, which is ten, or one where the floor is
+already a first-order worst case (eht-imaging, hera_sim) (``rho64`` is the
+float64 floor ``u (2 pi |b|max / lambda + log2 N) S1 / max|V|``).  Every
+module also passes on linux-64 (AMD Ryzen 9 5900X), with headlines at most 1.5
+times those below.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Reference
+     - Case
+     - Mapping
+     - Headline
+     - Floor
+   * - matvis 1.3.3
+     - 7 antennas to 115 m, 40 sources, Airy 14 m, Stokes I
+     - ``conj(V) exp(+2 pi i w nu / c)``
+     - 1.1e-14
+     - 1.3e-13
+   * - fftvis 1.1.2
+     - same case, NUFFT ``eps = 1e-13``
+     - as matvis
+     - 3.6e-14
+     - 2.8e-13 (with ``eps S1``)
+   * - codex-africanus 0.4.5
+     - 30 full-Stokes sources; linear and circular, ``celestial``; linear, ``az_za``
+     - factor 2, X = North swap, feed angle ``-chi`` or ``psi - chi``, ``chi``
+       in closed form
+     - 2.0e-14 to 2.1e-14
+     - 2.4e-13 to 2.5e-13 (plus 2e-15 for the angle)
+   * - eht-imaging 1.3.2
+     - circular; alt-az, Nasmyth, equatorial; feed rotation, D, G
+     - D and G unchanged; ``fr_off = feed_rotation_deg``; gain draw made
+       deterministic
+     - 5.1e-16
+     - 1.4e-14 (worst case, multiple 1)
+   * - hera_sim 4.3.1
+     - G, B, Kd, Rc on a polarized sky
+     - ``value_convention: pyuvdata``; ``Rc`` phase negated
+     - 4.9e-16
+     - 2.9e-14 (largest element's worst case, multiple 1; every element is
+       within its own)
+   * - OSKAR 2.12.3-dev (a31fa3e)
+     - 4 stations to 1.4 km, 20 sources, isotropic, Stokes I
+     - ``V_OSKAR = 2 V``
+     - 8.4e-13
+     - 1.5e-12
+   * - CASA casatools 6.8.0.3
+     - ``corrupt`` of the MS with one caltable per term: G, B, K, Dfgen, Xf
+     - unchanged; ``K`` and ``Xf`` as in the CASA mapping table on this page
+     - 9.6e-8 to 1.6e-7
+     - bound ``20 * 2**-24`` (complex64 ``DATA``)
+   * - CASA casatools 6.8.0.3
+     - ``corrupt`` with ``parang``: circular receptors on ``ALT-AZ`` against
+       ``az_za``, one source at the field, latitude 0
+     - CASA's per-antenna angle (its ``measures`` tool) transferred onto
+       RadioSim's site-wide one
+     - 1.6e-7
+     - bound ``20 * 2**-24``
+
+Each module also runs at least one control with a mapping step left out
+(no conjugate, no factor 2, the opposite sign of a phase, swapped feeds or
+leakages), and asserts that it fails. Not brought in: PySM3 (already a
+``default`` dependency, but its comparison needs network data) and croissant
+(its own rotation about the FK5 pole dominates the residual at 2e-3).
+
+The polarized pyuvsim comparison keeps the fringe mapping's ``w`` term and
+takes its frame-transport angle in closed form; its linear-polarization
+residual is 2.6e-14 against ten times a derived floor of 1.7e-13.
+
+**Closed-form oracles** (``test_closed_form_oracles.py``, in the ``crossval``
+environment) cover effects no reference simulator here expresses, each with an
+oracle that shares no code with RadioSim: beam squint against Uson and
+Cotton's two displaced Airy hands (2.1e-14 against 4.1e-12); the ``Q`` time
+envelope against the fringe averaged at astropy's positions (7.0e-11 against
+3.5e-9, on a 9 km array with 1 s integrations); and the open-waveguide H-plane
+factor against a quadrature of the TE10 aperture (8e-16 on a 41-point grid,
+7.3e-15 at 1e-3 from its removable singularity and 4.4e-16 at 1e-6 to 1e-13
+from it; bound 1.8e-14).  The last two found defects, both since fixed: a
+fringe rate up to 1.1e-6 relative off, which left the envelope 3.2e-7 from the
+averaged fringe, and a formula that cancelled next to
+``2 b sin(theta) / lambda = 1`` (4.5e-5 at 1e-12).  The E-plane ``cos(theta)``
+and the symmetrisation ``sqrt(|E| |H|)`` are modelling choices that no
+external reference expresses.

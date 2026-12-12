@@ -831,6 +831,7 @@ def test_b1950_and_icrs_files_give_the_same_visibilities(tmp_path, kind):
                 "start_time": "2025-01-01T00:00:00",
                 "duration_seconds": 1.0,
                 "time_step_seconds": 1.0,
+                "exposure_rule": "full_cadence",
             },
             sky_model={"sources": [source]},
         )

@@ -107,7 +107,11 @@ def test_combined_point_model_carries_spectrum(precision):
     a = _sky(precision, 3, offset=0.0)
     b = _sky(precision, 2, offset=1.0)
 
-    combined = _combine_models([a, b], representation="point_sources")
+    combined = _combine_models(
+        [a, b],
+        representation="point_sources",
+        mixed_model_policy="allow",  # two catalogues sharing sky; this test is about the merge, not the gate
+    )
 
     assert combined.point.spectrum is not None
     np.testing.assert_array_equal(

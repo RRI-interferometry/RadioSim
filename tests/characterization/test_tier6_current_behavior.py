@@ -15,15 +15,15 @@ reproducible to the bit *within* one ``(platform, python)`` environment and is
 not reproducible across either axis. Corrected polarized production pins cover
 the same six environment cells, including translated Nehalem runtime classes
 on the x86 platforms. The corrected full-efield sky-frame production pin has
-only been measured on osx-arm64 in both Python environments; its other
-platform cells remain uncharacterized and fail closed, while that workload's
+been measured on osx-arm64 and linux-64 in both Python environments; its
+osx-64 cells remain uncharacterized and fail closed, while that workload's
 six pre-rotation cells survive as an explicit zero-rotation ablation. Every
 workload and shipped configuration whose beam is a tapered circular aperture
 (the default 10 dB Gaussian among them) changed when the taper became the exact
 transform of its illumination; their earlier cells survive, unchanged, as an
 explicit pre-exact-taper ablation (``_previous_circular_taper``), and their
-exact-taper production pins have so far been measured only on osx-arm64 in
-both Python environments, so the other platform cells fail closed.  The two
+exact-taper production pins have so far been measured on osx-arm64 and
+linux-64 in both Python environments, so the osx-64 cells fail closed.  The two
 shipped configurations that use ``distribution: random`` (``config.yaml`` and
 ``receptor_circular_example.yaml``) changed again when the random test-source
 generator began drawing declination uniform in ``sin(dec)``; their production
@@ -59,11 +59,20 @@ the osx-arm64 cells could be re-measured, so the others fail closed.
   both ``x86_64``, do not agree with each other either, so the platform's own
   libm/BLAS build participates.  The spread is architecture-level floating-point
   non-associativity in the vectorized trig/BLAS paths, not a determinism defect.
-* Individual runner.  On a single platform, different CI machines have produced
+* Individual runner.  On a single platform, different CI machines produced
   more than one byte-stable digest class for the identical source, which is why
-  every pin below is a *set* of observed digests rather than one value.  The CPU
-  model string and NumPy's dispatched vector feature set do not explain the
-  divergence, and its discriminator is not yet identified.
+  every pin below is a *set* of observed digests rather than one value.  The
+  discriminators were identified on ``compute04`` on 2026-12-11: the OpenBLAS
+  kernel table that ``DYNAMIC_ARCH`` picks from the CPU, NumPy's dispatched SIMD
+  level, and (on Linux) glibc's libm variant.  ``tests/conftest.py`` now pins the
+  first two for every test session and refuses a session whose glibc would pick
+  another libm variant (``tests/support/cpu_pin.py``), so on ``linux-64`` each
+  cell holds the one value of the pinned level.  The ``osx-64`` cells still hold
+  observations made before the pin, which may belong to other levels.
+
+Outside the test session nothing is pinned: a user's run uses the kernel and
+dispatch level of the user's CPU, and its cube can differ from these digests at
+round-off.
 
 None of this is nondeterminism within a run: inside one process the computation
 is bit-reproducible (worker-count invariance, loader worker invariance, and
@@ -142,6 +151,7 @@ from radiosim.simulator.rime import RIMESimulator
 from radiosim.utils import network as network_module
 from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
 from tests.support.catalogue_conventions import stated
+from tests.support.cpu_pin import verify_running_process
 from tests.support.repo_scan import PYTHON_SUFFIXES, iter_tracked_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -235,8 +245,68 @@ _MEASURED_ENVIRONMENTS = {
 #: table (IERS-B polar motion substituted into ``finals2000A.all``) and cannot be
 #: reproduced now that the solvers run under the pinned packaged table.  No
 #: runner of these classes was available to re-measure them, so they hold no
-#: rime cube pin and fail closed until measured.
-_IERS_UNMEASURED_ENVIRONMENTS = frozenset({"linux-64-py312", "osx-64-py312"})
+#: rime cube pin and fail closed until measured.  The ``linux-64-py312`` cells
+#: were measured under the pinned table on 2026-12-11 (see the comment below),
+#: so only ``osx-64-py312`` remains.
+_IERS_UNMEASURED_ENVIRONMENTS = frozenset({"osx-64-py312"})
+
+# linux-64 measurement of 2026-12-11.  Every linux-64 cell that was missing
+# here, and the three stale HEALPix cells named below, was measured on the
+# homelab node ``compute04`` (AMD Ryzen 9 5900X: AVX2/FMA3, no AVX-512; BLAS
+# threads pinned to 1) in both locked Python environments, each value in three
+# separate pytest processes with different worker counts; none was copied from
+# another cell.  The three linux-64-py311 HEALPix cells this replaced
+# (``fbf00499...``, ``98dd5ca8...``, ``ea3b066c...``) were stale, not platform
+# drift: the code at ``352b4ee^`` (before HEALPix maps became float64)
+# reproduces all three on ``compute04``, so they were values of the earlier
+# code, and the current cubes differ from the osx-arm64 ones by at most 9.4e-13
+# of their peak.
+#
+# CPU pin (owner decision of 2026-12-11).  Measured on ``compute04`` against
+# the native run (OpenBLAS core ``Zen``, NumPy AVX2 dispatch), 31 tier-6 digests
+# and 20 sky draws per environment, py311 and py312 alike:
+# ``OPENBLAS_CORETYPE=Haswell`` moves nothing; 8 BLAS threads move nothing;
+# ``Nehalem`` and ``Sandybridge`` each move the same 11 tier-6 digests to the
+# same values; NumPy at the SSE4.2 level moves 12 (alone or with ``Nehalem``);
+# glibc's SSE2 libm variants (``GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX``)
+# move the 4 ``config.yaml`` digests and 16 of the 20 draws.  The session now
+# runs ``Haswell`` with NumPy at the AVX2/FMA level on linux-64
+# (``tests/support/cpu_pin.py``), so each linux-64 cell holds one value.  Nine
+# linux-64-py311 values recorded from earlier CI runners were removed from six
+# cells (each cell keeps the value the pinned runs reproduce):
+#
+# * ``07fe9d17...`` (``_EFIELD_ZERO_SKY_FRAME_DIGESTS``), ``9758ea75...`` and
+#   ``a4e8cdd4...`` (``_POLARIZED_TRANSPORT_DIGESTS`` heterogeneous, squint),
+#   ``1f192b58...``, ``7dbda814...`` and ``1d273d18...`` (``_WORKLOAD_DIGESTS``
+#   heterogeneous, full-efield, squint): the ``Nehalem``/``Sandybridge`` kernel
+#   class, which both forced kernels reproduce byte for byte on ``compute04``.
+# * ``9f07661c...``, ``1dd695bb...`` and ``02b3b0a9...`` (``_WORKLOAD_DIGESTS``
+#   heterogeneous, full-efield, squint): the AVX-512 dispatch class of CI
+#   runners, recorded when admitted as within the float64 tolerance predicate
+#   of the kept value (full-efield max|dV| 2.24e-16, squint 1.64e-16).  An AVX-512
+#   CPU cannot be run here; the pin forces such a runner onto the ``Haswell``
+#   kernel and the AVX2 dispatch level, which is why these values are expected
+#   not to recur, and the first pinned AVX-512 run is the check.
+#
+# linux-64 re-measurement of 2026-12-12, where rows 70 and 62 met these cells.
+# Measured on ``compute04`` under the CPU pin, in three separate processes with
+# 4, 3 and 2 workers per Python environment: 27 of the 31 digests moved, in py311
+# and py312 alike, and their cells were rewritten (54 values); the other four
+# did not move.  Control trees hold this branch's base with row 62 alone,
+# row 70 alone and both.  Every moved digest equals the tree with both, so no
+# other merged change contributes.
+#
+# * 21 digests (19 workloads, and the production and ablated raw cubes of
+#   ``receptor_circular_example.yaml``) equal the tree with row 62 alone; their
+#   cubes moved by at most 2.5e-14, 8.7e-15 of their peak.
+# * The four ``scientific_sha256`` digests also hash row 70's time coordinates.
+# * The production and ablated raw cubes of ``config.yaml`` need both rows here, unlike on osx-arm64,
+#   where row 70 moved no cube.  Of the 48 centres row 70 moved by one ulp
+#   (4.8e-12 s), one, sample 17, falls on the other side of a rounding step of
+#   ERFA's Earth rotation angle on linux-64: the angle changes by 2.8e-14 rad
+#   there and by 0 on osx-arm64.  In the production cube that sample moved by
+#   2.8e-13 of the peak and the other 59 by at most 8.4e-16, as under row 62
+#   alone.
 
 
 def _thread_environment() -> str:
@@ -386,6 +456,18 @@ def _numpy_runtime() -> str:
     return "unavailable"
 
 
+def _cpu_pin_state() -> str:
+    """Report whether this process runs the session's pinned BLAS core and dispatch.
+
+    ``tests/conftest.py`` refuses a session without the pin, so a record that
+    says anything but the pinned state came from outside that session.
+    """
+    try:
+        return verify_running_process()
+    except Exception as error:  # pragma: no cover - evidence path only
+        return f"NOT PINNED: {error}"
+
+
 def _cpu_topology() -> str:
     """Report the CPU count and the scheduler affinity actually granted."""
     try:
@@ -465,6 +547,7 @@ def _machine_fingerprint() -> str:
         f"libc: {_libc_fingerprint()}\n"
         f"runner image: {_runner_image()}\n"
         f"numpy runtime: {_numpy_runtime()}\n"
+        f"cpu pin: {_cpu_pin_state()}\n"
         f"cpu topology: {_cpu_topology()}\n"
         f"cache topology: {_cache_topology()}\n"
         f"python {platform.python_version()}, numpy {np.__version__}, "
@@ -867,11 +950,13 @@ WORKLOAD_TIME_GRID = build_observation_time_grid(
     start_time=WORKLOAD_OBSTIME.isot,
     duration_seconds=2.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 WORKLOAD_SINGLE_TIME_GRID = build_observation_time_grid(
     start_time=WORKLOAD_OBSTIME.isot,
     duration_seconds=1.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 _WORKLOAD_LST_RAD = WORKLOAD_OBSTIME.sidereal_time(
     "apparent", longitude=WORKLOAD_LOCATION.lon
@@ -1464,6 +1549,9 @@ def test_execution_config_expresses_worker_policy_in_two_typed_blocks() -> None:
         "offline",
         "sky_loading",
         "solver",
+        # ``execution.dask`` is required with ``backend='dask'`` and forbidden
+        # with any other backend (queue row 12).
+        "dask",
     }
     execution = ExecutionConfig()
     assert execution.sky_loading.max_workers is None
@@ -1475,7 +1563,7 @@ def test_execution_config_expresses_worker_policy_in_two_typed_blocks() -> None:
 def test_execution_config_backend_literal_now_offers_dask() -> None:
     """The ``execution.backend`` literal offers ``dask``, not ``numba``.
 
-    ``dask`` is the name of what the class actually is (NumPy, optionally through
+    ``dask`` is the name of what the class actually is (NumPy kernels on
     Dask arrays); the removed ``numba`` literal gets the rejection asserted here
     and in ``tests/unit/test_io/test_config.py``, so no config name exists that
     the registry cannot construct.
@@ -1588,8 +1676,12 @@ def test_dask_backend_docstring_makes_no_compilation_claim() -> None:
     assert "It compiles nothing." in docstring
     module_doc = sys.modules[DaskBackend.__module__].__doc__ or ""
     assert "it never" in module_doc and "compiled a single kernel" in module_doc
-    assert DaskBackend(mode="cpu").name == "dask-cpu"
-    assert DaskBackend(mode="cpu").xp is np
+    # Since queue row 12 the backend always computes on Dask arrays, so its
+    # namespace is not plain NumPy and its name carries the chunking choice.
+    assert DaskBackend(mode="cpu", chunks="whole_array").name == (
+        "dask-cpu[whole_array]"
+    )
+    assert DaskBackend(mode="cpu", chunks="whole_array").xp is not np
 
 
 def test_rime_simulator_no_longer_claims_gpu_support() -> None:
@@ -1715,7 +1807,7 @@ def test_backend_surface_exposes_the_compilation_boundary() -> None:
         return marker
 
     numpy_backend = NumPyBackend()
-    dask_backend = DaskBackend(mode="cpu")
+    dask_backend = DaskBackend(mode="cpu", chunks="whole_array")
     for backend in (numpy_backend, dask_backend):
         assert backend.supports_compilation is False
         assert backend.compile(_reference) is _reference
@@ -1795,6 +1887,13 @@ def test_jax_cpu_dependency_remains_exact_in_every_cpu_pixi_environment() -> Non
     ``default``'s own solve group.  The Linux-only, non-gating ``gpu``
     environment intentionally omits ``jax-cpu`` because the CUDA plugin/PJRT
     stack has a separate ``gpu-py311`` solve group.
+
+    The optional reference-simulator environments (one ``crossval-<name>`` per
+    simulator) are ``default`` plus their feature.  Those whose dependencies
+    leave ``default``'s lock unchanged share its solve group; ``fftvis``,
+    ``oskar`` and ``casa`` have their own, because their native dependencies
+    would move it.  ``crossval-casa`` omits ``jax-cpu``: conda-forge's
+    ``casatools`` and ``jaxlib`` need different ``libabseil`` builds.
     """
     pixi_toml = _source("pixi.toml")
     assert "[feature.jax-cpu.dependencies]" in pixi_toml
@@ -1804,7 +1903,26 @@ def test_jax_cpu_dependency_remains_exact_in_every_cpu_pixi_environment() -> Non
 
     manifest = tomllib.loads(pixi_toml)
     environments = manifest["environments"]
-    assert set(environments) == {"default", "py312", "crossval", "gpu"}
+    shared_group = {
+        "crossval-matvis",
+        "crossval-africanus",
+        "crossval-ehtim",
+        "crossval-herasim",
+    }
+    own_group = {"crossval-fftvis", "crossval-oskar", "crossval-casa"}
+    assert (
+        set(environments)
+        == {"default", "py312", "crossval", "gpu"} | shared_group | own_group
+    )
+    for name in shared_group | own_group:
+        expected = ["py311", "jax-cpu", name]
+        if name == "crossval-casa":
+            expected = ["py311", name]
+        assert environments[name]["features"] == expected, name
+        same_group = (
+            environments[name]["solve-group"] == environments["default"]["solve-group"]
+        )
+        assert same_group is (name in shared_group), name
     for name in ("default", "py312", "crossval"):
         declaration = environments[name]
         features = (
@@ -1858,11 +1976,15 @@ def test_the_benchmark_harness_task_and_performance_test_now_exist() -> None:
         "test_cli_end_to_end.py",
         "test_hybrid_end_to_end.py",
         "test_jones_end_to_end.py",
+        "test_location_precedence_dataset.py",
+        "test_mmode_integration_fraction_oracle.py",
         "test_mmode_wheel_hashing.py",
+        "test_noise_covariance_end_to_end.py",
         "test_noise_end_to_end.py",
         "test_sci004_mmode.py",
         "test_sci005_beam_physics.py",
         "test_sci006_output_roundtrip.py",
+        "test_spectral_loss_policy_oracle.py",
         "test_standard_export_phase_convention.py",
     ]
 
@@ -1922,11 +2044,11 @@ def test_require_service_consults_the_installed_offline_policy(
 ) -> None:
     """``require_service`` consults the installed offline policy.
 
-    The gate reads ``is_online()``, which itself consults the policy first, so a
+    The gate reads the policy before it probes the service's own host, so a
     forced-offline run fails a network-requiring loader without a probe.
     """
     source = inspect.getsource(network_module.require_service)
-    assert "if not is_online():" in source
+    assert source.index("if _offline_policy:") < source.index("if not check_service(")
     assert "offline" not in inspect.signature(network_module.require_service).parameters
 
     probed: list[tuple[str, int]] = []
@@ -2022,7 +2144,10 @@ def test_recommend_executor_is_registry_driven() -> None:
 # changed cubes were within the float64 tolerance predicate by wide margins (max
 # absolute deltas 7.11e-15, 3.47e-18, and 1.57e-21).  Adding a further
 # observation to any cell requires deciding from evidence that it is a machine
-# class and not a regression.
+# class and not a regression.  Since the CPU pin of 2026-12-11 (see the comment
+# below ``_IERS_UNMEASURED_ENVIRONMENTS``), a second ``linux-64`` value means the
+# pinned level itself gives another digest on that runner, which is a finding to
+# investigate, not a machine class to record.
 #
 # Since the rime solver record carries ``iers_table_sha256`` (the pinned
 # offline IERS table), every ``scientific_sha256`` here changed even where the
@@ -2057,21 +2182,56 @@ def test_recommend_executor_is_registry_driven() -> None:
 # one, and with only the declination step reverted all eight earlier values
 # reproduce.  ``receptor_circular_example.yaml`` (three sources) did not move.
 # No cell of another platform was left in these tables to drop.
+#
+# When the UTC grid became exact (each sample centre the correctly rounded
+# two-part Julian date of the exact instant, queue row 70), the
+# ``scientific_sha256`` cells of both configurations moved and were re-measured
+# in two fresh processes per Python environment: of the time coordinates, 48 of
+# 60 (``config.yaml``) and 6 of 6 (``receptor_circular_example.yaml``) centres
+# changed, by at most 4.8e-12 s, and on osx-arm64 every raw cube stayed
+# bit-identical, so no cube-digest cell moved there (on linux-64 the two
+# ``config.yaml`` cubes did; see the re-measurement note near the top).
+#
+# Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
+# (two fresh processes each, py311 and py312) when the analytic beams began
+# forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
+# captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
+# linux-64 cells were re-measured on ``compute04`` at the merge (see the note
+# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
+# fail closed until measured there.
+#
+# The two changes above were made on separate branches, so the eight
+# ``scientific_sha256`` cells were re-measured once more where they met (two
+# fresh processes per Python environment).  Every raw cube is bit-identical to
+# row 62's, so its cube cells stand; row 70's time coordinates enter the digest
+# on top.  A tree holding only those two changes gives the same eight values.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
+        "linux-64-py311": (
+            "09b72f0b7ee262c8dcb3d91f685cfb6c27b7178f2920ba4e8da86a3f4ce3415b",
+        ),
+        "linux-64-py312": (
+            "47a66fb3c830d19bcb0ba1780f60d172371667e76e000b1818c3057835dee65a",
+        ),
         "osx-arm64-py311": (
-            "6b5b89500d6095806ec187299690a9bb6fb8e26ddad9165ce011e6cd3a6cc69a",
+            "39946db6cad15e73f5371787f2365b2a2cb04f09999bba4203c23427281d3c4b",
         ),
         "osx-arm64-py312": (
-            "4484ba6b9ea5ae0f4927e029b9a4bd0f426df2ee7973aeb35fd5b3db0d2468df",
+            "342be1afe8a45795dc623ea40f1d2c2da1ab9b7ce691853b6adcdc7b0093fb26",
         ),
     },
     "receptor_circular_example.yaml": {
+        "linux-64-py311": (
+            "ef984d612acfa3b4585015c098999cdc09fe6504e0e5f0a6340a43b02addf521",
+        ),
+        "linux-64-py312": (
+            "c99093577e289b876ad90a5c1e9073c1140a9072ed0f31e5d74016dee48ebd22",
+        ),
         "osx-arm64-py311": (
-            "2394b8f4d15e1defebe655d7083485c7b8a2833ccf3d61c80e985bd57b2a48bd",
+            "a6a265449b7423de887cbbb4986ad0a97509599b712b788195e00c9eba8ec522",
         ),
         "osx-arm64-py312": (
-            "248e7e7edcfaa0c8ee00b4453d7789c22bc6376cf4c8b9f3468fe02eaeb64ea1",
+            "06c2ba31dafaa5e96c3dce6c59bf0ca2ed4e81260dab711b57af78bb91d305f5",
         ),
     },
 }
@@ -2083,30 +2243,48 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
 #: distinct, which is the same per-``(platform, python)`` structure every other
 #: pin family in this module shows.
 #:
-#: Only the ``osx-arm64`` cells remain; the ``linux-64-py311`` cells (which
-#: held two observations, one per runner machine class) and the
-#: ``osx-64-py311`` cells were dropped when the random test-source declination
-#: law changed, as described above ``_SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS``.
-#: A ``linux-64`` cell re-harvested from CI may again need two observations:
-#: the runner class that produces a second ``scientific_sha256`` observation
-#: also produces a different raw cube, byte-stable across runs and CPU vendors
-#: (an AMD EPYC 9V74 and an Intel Xeon Platinum 8370C, both dispatching the
-#: AVX-512 tiers), and was adjudicated as a machine class, not a regression.
+#: The earlier ``linux-64-py311`` cells (which held two observations, one per
+#: runner machine class) and the ``osx-64-py311`` cells were dropped when the
+#: random test-source declination law changed, as described above
+#: ``_SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS``.  The earlier second class came
+#: from runners dispatching the AVX-512 tiers (an AMD EPYC 9V74 and an Intel
+#: Xeon Platinum 8370C).  The ``linux-64`` cells now held were measured on
+#: ``compute04`` under the CPU pin, which forces such a runner down to the AVX2
+#: level, so each holds one value.
+# Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
+# (two fresh processes each, py311 and py312) when the analytic beams began
+# forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
+# captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
+# linux-64 cells were re-measured on ``compute04`` at the merge (see the note
+# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
+# fail closed until measured there.
 _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
+        "linux-64-py311": (
+            "a404b1ff83700ab08682128833ef952a19319ee92c7401015ca2b1026ce0d2ee",
+        ),
+        "linux-64-py312": (
+            "24955254e40828694a001e485d037b59f2b666a35afbfb1ef7d94ecb678e5024",
+        ),
         "osx-arm64-py311": (
-            "14579529387d6aa9f57d9dd6692aece9c2249689382f844fa0907da8eb570e93",
+            "2a51d86203632a2bff8ff77932450ed9b177c2823b5061e1b1f890f579871bd1",
         ),
         "osx-arm64-py312": (
-            "998dafaf978fa6e33b47c32b564db60cc77a56bf6c4c861d7ecd5eb59966fa90",
+            "c4314c7fcaeddf274ce720b4678cabf45534d2e52e8cd7109471b3722f10f492",
         ),
     },
     "receptor_circular_example.yaml": {
+        "linux-64-py311": (
+            "9ad2f43d23ecc78e082fc2a5f39e1dfc8dd249267e676bb7ec5624da1a7e0461",
+        ),
+        "linux-64-py312": (
+            "63faec23dc4670394a210c039ec65e38dafdce57f8be237c976c27927e3c281e",
+        ),
         "osx-arm64-py311": (
-            "53efe9bf4f85dd97b8237e013be14d5a8b4c62faa1499a65bbf5dfe3283ad791",
+            "a9bf38c05b09355fc60e029afb0238a05fa5f34a2ce41faf24d8db9c35c75387",
         ),
         "osx-arm64-py312": (
-            "91655d1084b9a27eb0756eed37a3a6ecafdd85b9ecd6b1de05adde0852b88cdc",
+            "8680535ed1b010dc8ea2f832dadbab11d7e02c26f22bf09b574a9da17f158040",
         ),
     },
 }
@@ -2126,45 +2304,85 @@ def _raw_cube_digest(cube: Any) -> str:
 # environment.  The production tables below were measured on osx-arm64 in both
 # locked Python environments, each cell reproduced in two fresh processes;
 # other platform cells must be measured independently and fail closed until
-# then.  Do not copy them from any other table.  Both scientific cells and the
+# then.  Do not copy them from any other table.  The linux-64 cells were
+# measured on 2026-12-11 (see the comment below
+# ``_IERS_UNMEASURED_ENVIRONMENTS``).  Both scientific cells and the
 # py312 cube cells were re-measured (two fresh processes each) when the rime
 # solver began running under, and recording, the pinned offline IERS table.
 # All four cells of each configuration were re-measured again (two fresh
 # processes each) when the random test-source declination law changed, and the
 # ``config.yaml`` cells once more when its rounding did (see above).
+# Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
+# (two fresh processes each, py311 and py312) when the analytic beams began
+# forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
+# captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
+# linux-64 cells were re-measured on ``compute04`` at the merge (see the note
+# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
+# fail closed until measured there.
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
+        "linux-64-py311": (
+            "d84d494660f556d564fbe7e194f579c4584c98049869909ce6ecc3aebd238f1c",
+        ),
+        "linux-64-py312": (
+            "e15ff1fac53adced0e340b133a40443eaacff42d81f412bd6af487b1a206e20d",
+        ),
         "osx-arm64-py311": (
-            "9b88211ff8e9080dfd02f985b2a0c9c9defc01f1fec088a5305403a2c2797c0a",
+            "9a9fc3816967cc4ff876a204130eacc3f82016e34d61ddfcb80385da4e9de84b",
         ),
         "osx-arm64-py312": (
-            "32fc194bf41d453e33b3915a2e88bb1f7929ceff6b986b9d8ce9625b0eaa894e",
+            "72e703564d65c07d6411a45ae8697c19cc1ff4478801cebe04f1ad58ce45c253",
         ),
     },
     "receptor_circular_example.yaml": {
+        "linux-64-py311": (
+            "ba25d677b9488966aca48e3655d939b7c8f76d2db8297de8f92ec2c8a01f4fc1",
+        ),
+        "linux-64-py312": (
+            "a27dd6febbca4f06feb9e085e0f33140d4e897cc5b4b8c4cef53241045fadd06",
+        ),
         "osx-arm64-py311": (
-            "b1aa4d756672419a3c358d9035ee389cc28c8a74a0cf1c99c2c3d10f13b4ab41",
+            "d608d69ea568ca925b58dd3ed0c24da30d897f75c8325e05f8579d46cc65c001",
         ),
         "osx-arm64-py312": (
-            "48523843a66ac7361e4bea613fc4865fa753ba6577b8f92b956748aa1e9e0c4c",
+            "5bf9a8db09070a84e952e18ae98c2b3880dea0087dfa672cb39146ba0edc7a41",
         ),
     },
 }
+# Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
+# (two fresh processes each, py311 and py312) when the analytic beams began
+# forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
+# captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
+# linux-64 cells were re-measured on ``compute04`` at the merge (see the note
+# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
+# fail closed until measured there.
 _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
+        "linux-64-py311": (
+            "69ee9d716e8e4790ffb6868fe4b388f1a9169d494a59d3babbc2cd65ebd92c39",
+        ),
+        "linux-64-py312": (
+            "e0401eccc04bfaacf87f1e570a06621fa028e9dd094d99237cb791c44a170709",
+        ),
         "osx-arm64-py311": (
-            "710def464fa2734b2d28012e194e04e5a9e7a7fd7d9ecdc1285ed1cbe599c15e",
+            "926694dbb9bc9302256b709e7b83b41f1ce98011c527c9141798f3dde909838a",
         ),
         "osx-arm64-py312": (
-            "a763caf0757773d6a68737a26d26f3e3d8021db33ac649f16a99bd484ccc9202",
+            "da368ad19ab37600c93b0016649219943ccae8c86036bf3253056ae868daabe2",
         ),
     },
     "receptor_circular_example.yaml": {
+        "linux-64-py311": (
+            "30c470583587b25a2b77da0c89310aac5ade17573fcc1a9b3fd47285e3265c65",
+        ),
+        "linux-64-py312": (
+            "f949f5b3f50ec0c81c480324bc73872435f9cb7f8aafcf1a79a4d1955d638623",
+        ),
         "osx-arm64-py311": (
-            "efd15f30b2a715487a3e1a30ed157892a02c6f307120378d2844986e48fbce72",
+            "367ad6829ac0ed1fdca4b6c30ccdbc00e36089504bced6dd467431bc782d49d6",
         ),
         "osx-arm64-py312": (
-            "c26953464058bf594de617b5fee3bdcd44b2ef5f4516db67ded9b0dabfc151ab",
+            "43ab654119dcb2519713388035e31b1548fd4819960d02528a2c26ec405f914c",
         ),
     },
 }
@@ -2484,7 +2702,10 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # runtime core ``Cooperlake``; its candidate digest ``1dd95c93...`` is
 # byte-identical to ``P V_old P^H`` for the historical ``11d4c0a5...`` cube and
 # does not match that transform of the AVX2-class ``73f340f1...`` cube.
-# Additional translated Nehalem observations retain every historical pin. Each
+# Additional translated Nehalem observations retain every historical pin.  The
+# linux-64 AVX-512 and Nehalem classes are no longer pinned: the test session
+# now runs linux-64 at the AVX2 level (see the comment below
+# ``_IERS_UNMEASURED_ENVIRONMENTS``).  Each
 # new polarized ablation digest was reproduced with the actual pre-transport
 # solvers from 4e35b38 in the same locked runtime before it was admitted. See
 # docs/migration_guide.md for the execution venues and observation scope.
@@ -2495,62 +2716,77 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
 # and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
-# Their linux-64 and osx-64 cells still hold the values measured before that
-# change and will fail on those platforms until re-measured there.
+# Their osx-64 cells still hold the values measured before that change and
+# will fail there until re-measured; the linux-64 cells were re-measured on
+# 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
 # The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
 # each, py311 and py312) when every Rayleigh-Jeans factor became correctly
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
-# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
-# were not re-measured for this change either.
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were not
+# re-measured for this change either.
 # None of these cells moved when the Q/U transport angle became the physical
 # rotation of the catalogue basis (the rotation part of the tangent map; owner
 # decision R2, queue rows 103 and 113): the polarized workloads here run under
 # the zero-angle transport ablation, so the angle is replaced, not computed.
+# Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
+# (two fresh processes each, py311 and py312) when the analytic beams began
+# forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
+# captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
+# linux-64 cells were re-measured on ``compute04`` at the merge (see the note
+# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
+# fail closed until measured there.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
-            "fbf00499ce4e57f24526e3842e4c4a4347c5a7ef1791828a4661d3838c935c45",
+            "40639073635d6c67171e8ef45978aa92b47f9d8303f7ef7df6020560e2b6a7b2",
+        ),
+        "linux-64-py312": (
+            "154734094b2a0b287ccced6d6889371906150685baea2b2cc771e935caea662a",
         ),
         "osx-64-py311": (
             "e25b04df8050b94795f60e63caa16263e9d640c0a44e6bc76903fae2d34f0d2f",
             "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
         ),
         "osx-arm64-py311": (
-            "e5244ce6af81c48977a120a5098b9b8f548873c36a00d6bce8652654535faf85",
+            "2785be1dc2f1debc46391157aa36776b43b28e616849a7a50fd6c0b6e2d863e8",
         ),
         "osx-arm64-py312": (
-            "ae98fef801cc5122d25a70bd56dd3f1827706248fcada5090d7a796340aa97a4",
+            "2c4c86a3ab08c62ffd9c8ef1ef8a5f4090e57691550471d34d7693ecf426e396",
         ),
     },
     "healpix_scalar": {
         "linux-64-py311": (
-            "98dd5ca861a2970992a7adc047ac878cab51c6b674afcea7d4edd397409895bc",
+            "ad881a4055de40e4a00214a79518dac71bbab54869fe6a7e1aeb1cb9e7773a91",
+        ),
+        "linux-64-py312": (
+            "6b601d049f9766390bc124678ce07149df5cb13a83ceac57978939a59d8efb0e",
         ),
         "osx-64-py311": (
             "faa5b00af524da277d3ba66147c48aaf725677242a61177edec2e491849d28f0",
         ),
         "osx-arm64-py311": (
-            "408d7ab12270eb8697ae0f26858190061adc079de5dfd43eca9f1f21daf256a8",
+            "bfa36d1bb605705a6c2613193fe48e4a12365d39b76903981c0be562416931b1",
         ),
         "osx-arm64-py312": (
-            "ff314251a3af1e806fe76f5ddd56fca80aaa4c18ee2d4597cca786e29c6b8953",
+            "43fefe66adf6ea2ffdcda4bbfb9328129b7f3149f1cd6bd812742c3221b3fee7",
         ),
     },
     "heterogeneous_receptor_bases": {
         "linux-64-py311": (
-            "eda7da522277fc70576abd882e2b4984a3823e19c5ca588b35b530fc65af107c",
-            "9f07661c3348515e5fd1acc478606badd2f4c8a143f67008f8922aabedff04c5",
-            "1f192b5863b66301609cbb49f575c29a5d9812fd19d2d17cb1bfc5ee79902e00",
+            "37fb6e26dd7dd133701b9502dfa62ba58aa980b06deebf60f335b89b27dd29dd",
+        ),
+        "linux-64-py312": (
+            "37fb6e26dd7dd133701b9502dfa62ba58aa980b06deebf60f335b89b27dd29dd",
         ),
         "osx-64-py311": (
             "019a863498cce18ed6ab8d2bb3cc0154645ad9a4a2e517252ec6c4f9b8ff5121",
             "834a972f3925e894b87a39f9df6dc21f76fd7faf7e81ef6ecbcc2d1ded58826d",
         ),
         "osx-arm64-py311": (
-            "0b67f896e27b43175cf3c09ea5dd5c642127a7da158dc5e0b65d3cfcca835687",
+            "367200dc6b9f3fee92fedddb0329cdfd37d8199d5f3d161ab91f570dcec0359d",
         ),
         "osx-arm64-py312": (
-            "0b67f896e27b43175cf3c09ea5dd5c642127a7da158dc5e0b65d3cfcca835687",
+            "367200dc6b9f3fee92fedddb0329cdfd37d8199d5f3d161ab91f570dcec0359d",
         ),
     },
     # Harvested only for the environment(s) in which it has been run; a later
@@ -2567,20 +2803,12 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     # workload distinct py312 digests.  The osx-arm64-py312 value was reproduced
     # byte-identically before recording.
     "point_full_efield_quadrupolar": {
-        # Second linux-64-py311 class: the AVX-512 dispatch class in this cell,
-        # carrying a ULP-scale signature.  The failure-path verdict measured
-        # max|dV| = 2.24e-16, max rel = 8.04e-16 against the recorded cube,
-        # within the float64 tolerance predicate at tolerance ratio 8.5e-5.
         "linux-64-py311": (
             "6c50eabf45ed99284c594780502a32697a16ffac9ad1ec6afbbd426ddf782389",
-            "1dd695bb8dabe09f96036b8e5022654f77d981e778cbbd9d3f8bd3e4f2a108dc",
-            "7dbda8141a1e988918554aa4df038f73242cf5ee7a399255cde3279733ad2f0f",
         ),
-        # Second linux-64-py312 class: AMD EPYC 9V45 dispatching the full
-        # AVX-512 set, where the recorded class ran on EPYC 9V74 with AVX/AVX2
-        # only.  The failure-path verdict measured max|dV| = 4.44e-16, max rel =
-        # 9.42e-16 against the recorded cube, within the float64 tolerance
-        # predicate at tolerance ratio 1.7e-4.
+        "linux-64-py312": (
+            "6c50eabf45ed99284c594780502a32697a16ffac9ad1ec6afbbd426ddf782389",
+        ),
         "osx-64-py311": (
             "229b7b7a9d92a1e0ce00f8810eb8057d152b7199004406b3cc3553525efdd393",
             "365e7d9220804f04938fd6ebfcb921cc3493f359ba9d3dcb7582b0db1e89e004",
@@ -2594,32 +2822,38 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "point_gaussian_morphology": {
         "linux-64-py311": (
-            "8620c02095207151fca26b53b68b0bb5f942ad6de25a16c23130b9461eaba339",
+            "b11eb4602089c35acf98ec3d4334dcd65a6c85927adddfc221e4272d95010698",
+        ),
+        "linux-64-py312": (
+            "b11eb4602089c35acf98ec3d4334dcd65a6c85927adddfc221e4272d95010698",
         ),
         "osx-64-py311": (
             "c3b9acefe0bade36ec66cce5f3571243fc6dc6fcf6e15427fec09c7bb5ad2b3d",
             "2745a9228f95190821a26bc1fac16b04b90340b7310e3410d0a1aac055365db5",
         ),
         "osx-arm64-py311": (
-            "695be696f1a0aee47a709493b874e4eee49841ab823ba7a91c182802ae4fc418",
+            "c84f046ffca9376a828d0094949f10e23efe0a7e448ff9d2380fce1b2a383ae0",
         ),
         "osx-arm64-py312": (
-            "695be696f1a0aee47a709493b874e4eee49841ab823ba7a91c182802ae4fc418",
+            "c84f046ffca9376a828d0094949f10e23efe0a7e448ff9d2380fce1b2a383ae0",
         ),
     },
     "point_polarized_2times": {
         "linux-64-py311": (
-            "8d826b2404871de4da27240da98a05427d9dabc4ba8607cbf93df4f3969addf2",
+            "938621bcf4742b3854e23bdf1b698f5ec666ae8caef368ce0a2225556e2a9117",
+        ),
+        "linux-64-py312": (
+            "938621bcf4742b3854e23bdf1b698f5ec666ae8caef368ce0a2225556e2a9117",
         ),
         "osx-64-py311": (
             "f56eed5320c20dcd4ef8d891f40b7ffe428a4834b993cf410294a2517aca2f61",
             "064066471f97993f87e45042d3ea860e69e7ac1c714ecf75da0a62e6f28b678c",
         ),
         "osx-arm64-py311": (
-            "0dcc4d86a6295056e06271ff9a8f89bc9fb8da5120a0922afc1443f070687e14",
+            "e726d5c2181dababd450375e45ded2a170d5ac76115b0ff307fa949567b5a476",
         ),
         "osx-arm64-py312": (
-            "0dcc4d86a6295056e06271ff9a8f89bc9fb8da5120a0922afc1443f070687e14",
+            "e726d5c2181dababd450375e45ded2a170d5ac76115b0ff307fa949567b5a476",
         ),
     },
     # Harvested only for the environment(s) in which it has been run; a later
@@ -2629,31 +2863,28 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     # locked-stack axis documented for the quadrupolar row above; the
     # osx-arm64-py312 value was reproduced byte-identically before recording.
     "point_squint_rotated_linear_receptor": {
-        # Second linux-64-py311 class: the first AVX-512-class observation in
-        # this cell, measured max|dV| = 1.64e-16, max rel = 9.06e-15 against the
-        # recorded cube, within the float64 tolerance predicate at tolerance
-        # ratio 1.6e-4.
         "linux-64-py311": (
-            "b0bb910824ecbfba62f87a1885912a4c70e3b75f10134f459e81d79bdf3a9a8f",
-            "02b3b0a942272d4dc0984371c109818938b8ed047b6ecd57ad898733fda29fee",
-            "1d273d18df70f5b0f638380a35cfab8af956435c7f485442b8246f7d10846d39",
+            "1a9a3258acda1c513c8e8cfe42834388834b49265adb0b80b2543eca84cfff4e",
         ),
-        # Second linux-64-py312 class: EPYC 9V45 full-AVX-512 dispatch,
-        # measured max|dV| = 1.26e-16, max rel = 1.14e-14 against the recorded
-        # cube, within the float64 tolerance predicate at tolerance ratio 1.2e-4.
+        "linux-64-py312": (
+            "1a9a3258acda1c513c8e8cfe42834388834b49265adb0b80b2543eca84cfff4e",
+        ),
         "osx-64-py311": (
             "e80349aa1443464674151713900bd49a91a9388879ba645d1370d3edda3ce416",
             "a329944d0a5873c07787e7e73bf10374d3e6c1f1aefad7ea5ee4dbbc9451e98c",
         ),
         "osx-arm64-py311": (
-            "2b42465f7a36b2cd6bbfbdc2a2a48fcad1510194ca61eda08d5dbc2e67ef630d",
+            "0d8cb15a8ee47daa0488e71a5eb0ca3c5153875cc74ae0e13199ca4e827e491f",
         ),
         "osx-arm64-py312": (
-            "2b42465f7a36b2cd6bbfbdc2a2a48fcad1510194ca61eda08d5dbc2e67ef630d",
+            "0d8cb15a8ee47daa0488e71a5eb0ca3c5153875cc74ae0e13199ca4e827e491f",
         ),
     },
     "point_unpolarized_1time_2freq": {
         "linux-64-py311": (
+            "3b4b340e461c1886e495e4592bb7bc299bd432b2e784a44378c263d9b5629311",
+        ),
+        "linux-64-py312": (
             "3b4b340e461c1886e495e4592bb7bc299bd432b2e784a44378c263d9b5629311",
         ),
         "osx-64-py311": (
@@ -2674,18 +2905,28 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 # rime solvers began running under the pinned offline IERS table, and the
 # ``linux-64-py312`` / ``osx-64-py312`` cells were dropped: they depended on
 # astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
+# Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
+# (two fresh processes each, py311 and py312) when the analytic beams began
+# forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
+# captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
+# linux-64 cells were re-measured on ``compute04`` at the merge (see the note
+# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
+# fail closed until measured there.
 _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
     "linux-64-py311": (
-        "18dc088582c83c2f612182867ee1a1639125738eb896582e6155668f68f36171",
+        "c21be5d911ca44bc408f1cd737eab937b3dfc2dc4ae1e9747c95bb787acbc655",
+    ),
+    "linux-64-py312": (
+        "c21be5d911ca44bc408f1cd737eab937b3dfc2dc4ae1e9747c95bb787acbc655",
     ),
     "osx-64-py311": (
         "ec3a3d75cc81dbf460be289481be633f290090cb77d6135f8ad8308b014491ec",
     ),
     "osx-arm64-py311": (
-        "fdf093d0b713eb288bba732aa4409cb3ee67166c9e1132311e017c21d6ad293f",
+        "cad1855e6b257e87347a5cc688dee3e686b169f9172dbf6993d55185f6a6ab01",
     ),
     "osx-arm64-py312": (
-        "fdf093d0b713eb288bba732aa4409cb3ee67166c9e1132311e017c21d6ad293f",
+        "cad1855e6b257e87347a5cc688dee3e686b169f9172dbf6993d55185f6a6ab01",
     ),
 }
 
@@ -2708,89 +2949,110 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 # The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
 # and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
-# Their linux-64 and osx-64 cells still hold the values measured before that
-# change and will fail on those platforms until re-measured there.
+# Their osx-64 cells still hold the values measured before that change and
+# will fail there until re-measured; the linux-64 cells were re-measured on
+# 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
 # The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
 # each, py311 and py312) when every Rayleigh-Jeans factor became correctly
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
-# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
-# were not re-measured for this change either.
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were not
+# re-measured for this change either.
 # None of these cells moved when the Q/U transport angle became the physical
 # rotation of the catalogue basis (the rotation part of the tangent map; owner
 # decision R2, queue rows 103 and 113): their test replaces the exact tangent
 # derivative with the earlier finite differences, whose angle is the image of
 # North alone, so the angle these cells pin is unchanged.
+# Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
+# (two fresh processes each, py311 and py312) when the analytic beams began
+# forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
+# captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
+# linux-64 cells were re-measured on ``compute04`` at the merge (see the note
+# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
+# fail closed until measured there.
 _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
-            "ea3b066cb304aa69ecb4dcf264fdea4a53e4f82483719b505fab376583c25110",
+            "d1827666a48d2ec346dbbc0656093d4c0ee522804804967ec4a74b5f4ebe2f3c",
+        ),
+        "linux-64-py312": (
+            "85c7b2fb047bcd1ca22c114ac5fdd19e95374f7de1e4d9013b5e1f0816866b41",
         ),
         "osx-64-py311": (
             "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
         ),
         "osx-arm64-py311": (
-            "009727420ead51b273dc4893f9daa2f7e3b056a0407515744addae0d56c82657",
+            "12b6735fb6323b846ad8d72f755f5e0783cd9ea1fa6c342462a81b3e4eca71c2",
         ),
         "osx-arm64-py312": (
-            "3fb0030fadb629ea99a5c28594f24d434e9936f411bd2afeaa2f209f6ee33c6d",
+            "43f4002577e2d9df92d7086b7e9e1c063cb070254e077092d3d8c16242cb0bd6",
         ),
     },
     "heterogeneous_receptor_bases": {
         "linux-64-py311": (
-            "9758ea75f1e8cd331b5f7b43e6b09413f7cdbe5e0086157d866247e1ad896f65",
-            "28521d43dde62495ec333c867e32fc5ac7d329528fd08781213521d0f51510e9",
+            "a0d1a597cff89f626441f3ad44dfbbde7d3241d7b8677cd847104eeed1d0595b",
+        ),
+        "linux-64-py312": (
+            "a0d1a597cff89f626441f3ad44dfbbde7d3241d7b8677cd847104eeed1d0595b",
         ),
         "osx-64-py311": (
             "e7c817a48b55b164b7adb8189a743537afdbd4af88ecc3c6431cdf398de3a0b6",
         ),
         "osx-arm64-py311": (
-            "6e4be2138c2ee5a0a14db8015a668d5f8f7c814aed946e715c503fcdf1fd6389",
+            "052cd7ddfb1ca9bdb4104a48d0f00b050c7ed4ac2c5503aa38060b39288fa639",
         ),
         "osx-arm64-py312": (
-            "6e4be2138c2ee5a0a14db8015a668d5f8f7c814aed946e715c503fcdf1fd6389",
+            "052cd7ddfb1ca9bdb4104a48d0f00b050c7ed4ac2c5503aa38060b39288fa639",
         ),
     },
     "point_gaussian_morphology": {
         "linux-64-py311": (
-            "04aef7d9591bec6ccec5274c538d1cbc94d835e819b7e2c40bf6004ed2b0fce9",
+            "5c7b5c97e59a16edbefed4d758950ff468900fc2955c6076e422722b0185ec43",
+        ),
+        "linux-64-py312": (
+            "5c7b5c97e59a16edbefed4d758950ff468900fc2955c6076e422722b0185ec43",
         ),
         "osx-64-py311": (
             "89a17588743c9fea17324bbfaf7f398812eed838adba47179c02b5688e749a7a",
         ),
         "osx-arm64-py311": (
-            "a87cf5ad065048a9480cf599d47712a74bf044dc2e839e89e382a78439d66688",
+            "92fa6aa432fef89c6658020aca5089c5b37d495c394a9171888cc7020fb73018",
         ),
         "osx-arm64-py312": (
-            "a87cf5ad065048a9480cf599d47712a74bf044dc2e839e89e382a78439d66688",
+            "92fa6aa432fef89c6658020aca5089c5b37d495c394a9171888cc7020fb73018",
         ),
     },
     "point_polarized_2times": {
         "linux-64-py311": (
-            "57a29e0d057dfedcb71ffe651d6c1c6f2ba71f4038614c5db11a3ea34f2f2c9b",
+            "5195ac546d4f82309130bd49f50b2b0aa6edccba223ad8d2772de32a96c99fd2",
+        ),
+        "linux-64-py312": (
+            "5195ac546d4f82309130bd49f50b2b0aa6edccba223ad8d2772de32a96c99fd2",
         ),
         "osx-64-py311": (
             "afe5c529f51b1da3048c7f532debacce974ad46795042b1ba2de34a1070efb31",
         ),
         "osx-arm64-py311": (
-            "6193b7438b4e30cd2fd9893fe346657fa16e490eaf3137c08e5872dca2cb1b56",
+            "8f4e1489558ecf7f02d81b62080d2efd1d8b27017a50b6d79e3ed2de97e8f7b9",
         ),
         "osx-arm64-py312": (
-            "6193b7438b4e30cd2fd9893fe346657fa16e490eaf3137c08e5872dca2cb1b56",
+            "8f4e1489558ecf7f02d81b62080d2efd1d8b27017a50b6d79e3ed2de97e8f7b9",
         ),
     },
     "point_squint_rotated_linear_receptor": {
         "linux-64-py311": (
-            "a4e8cdd4fe76edd77c24411afa70f5ad3a985d57019f43f5a6c6cc059422f1db",
-            "ae61b53460b796417dbc85b5a621ee01c30320d26f4ab11c35d60b725e4144e3",
+            "6842649481bc645a582cdad8b58f556940e0ea209e4568138426db38f724b3ed",
+        ),
+        "linux-64-py312": (
+            "6842649481bc645a582cdad8b58f556940e0ea209e4568138426db38f724b3ed",
         ),
         "osx-64-py311": (
             "06c898df0c905b950f872ca45746736e7fa7d96c8061cabee0d3f24bbf482b45",
         ),
         "osx-arm64-py311": (
-            "b1539a3cc131ac7d7dcf860c8025189f10c8d599b067f9d090eda7bd88b32902",
+            "875401259f3171bd7732b0e00068c26f641a0501aead33b53bb80e136da019a0",
         ),
         "osx-arm64-py312": (
-            "b1539a3cc131ac7d7dcf860c8025189f10c8d599b067f9d090eda7bd88b32902",
+            "875401259f3171bd7732b0e00068c26f641a0501aead33b53bb80e136da019a0",
         ),
     },
 }
@@ -2809,7 +3071,9 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 # astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
 _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
     "linux-64-py311": (
-        "07fe9d176b59d3669488d27d24024bdfefb6acd413b73be7eda45f0172cd3bc4",
+        "21d05e20cd6456eacdc90d642830d15beff161b2fd8f7ee4d2a30645204c2c4a",
+    ),
+    "linux-64-py312": (
         "21d05e20cd6456eacdc90d642830d15beff161b2fd8f7ee4d2a30645204c2c4a",
     ),
     "osx-64-py311": (
@@ -2828,7 +3092,8 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # measured from unpatched solvers on osx-arm64 in both locked Python
 # environments, each cell reproduced in two fresh processes.  Other platform
 # cells must be measured independently and fail closed until then; do not copy
-# them from any other table.
+# them from any other table.  The linux-64 cells were measured on 2026-12-11
+# (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table.
 # Every cell was re-measured (two fresh processes each) when the tangent
@@ -2836,6 +3101,12 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # became the rotation part of the tangent map (the cube moved by 2.7e-10 of its
 # peak).
 _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
+    "linux-64-py311": (
+        "87baa3633f9c66fdc784b942d2a5f4242b7f7a761c8f3041516a98835fd8f1db",
+    ),
+    "linux-64-py312": (
+        "87baa3633f9c66fdc784b942d2a5f4242b7f7a761c8f3041516a98835fd8f1db",
+    ),
     "osx-arm64-py311": (
         "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
     ),
@@ -2970,7 +3241,8 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # monkeypatches.  Measured on osx-arm64 in both locked Python environments,
 # each cell reproduced in two fresh processes.  Other platform cells must be
 # measured independently and fail closed until then; do not copy them from any
-# other table.
+# other table.  The linux-64 cells were measured on 2026-12-11 (see the comment
+# below ``_IERS_UNMEASURED_ENVIRONMENTS``).
 # The ``osx-arm64-py312`` cells were re-measured (two fresh processes) when the
 # rime solvers began running under the pinned offline IERS table.
 # The cells of the polarized and the Gaussian workloads were re-measured (two
@@ -2978,74 +3250,125 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # The HEALPix cells were re-measured (two fresh processes each, osx-arm64 py311
 # and py312) when ``PrecisionConfig.double()`` began storing HEALPix maps in
 # float64 (owner decision D08); the cube changed by at most 3e-8 of its peak.
-# Their linux-64 and osx-64 cells still hold the values measured before that
-# change and will fail on those platforms until re-measured there.
+# Their osx-64 cells still hold the values measured before that change and
+# will fail there until re-measured; the linux-64 cells were re-measured on
+# 2026-12-11 (see the comment below ``_IERS_UNMEASURED_ENVIRONMENTS``).
 # The same HEALPix osx-arm64 cells were re-measured again (two fresh processes
 # each, py311 and py312) when every Rayleigh-Jeans factor became correctly
 # rounded (exact rational arithmetic, one rounding): the cubes moved by at most
-# 4.1e-16 relative, in 12 to 24 of 48 cells; their linux-64 and osx-64 cells
-# were not re-measured for this change either.
+# 4.1e-16 relative, in 12 to 24 of 48 cells; their osx-64 cells were not
+# re-measured for this change either.
 # Every polarized cell (and the Gaussian one, whose source is polarized) was
 # re-measured on 2026-12-03 (two fresh processes, osx-arm64 py311 and py312)
 # when the Q/U transport angle became the physical rotation of the catalogue
 # basis (the rotation part of the tangent map) instead of the image of North
 # alone (owner decision R2, queue rows 103 and 113): the cubes moved by 2.7e-10
-# to 4.9e-10 of their peak.  Other platform cells still need a measurement.
+# to 4.9e-10 of their peak.  The linux-64 cells were measured on 2026-12-11;
+# the osx-64 cells still need a measurement.
+# Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
+# (two fresh processes each, py311 and py312) when the analytic beams began
+# forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
+# captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
+# linux-64 cells were re-measured on ``compute04`` at the merge (see the note
+# on the linux-64 re-measurement near the top); the osx-64 cells were not, and
+# fail closed until measured there.
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
+        "linux-64-py311": (
+            "ccc336467b84c55d8ee4582f5f4758a360991742eec494c9839dc3baa7d59e01",
+        ),
+        "linux-64-py312": (
+            "6e12f0cff4414eaad0a42b5f31759fe4e4793a18aacaed994ac1b172af79a097",
+        ),
         "osx-arm64-py311": (
-            "5b0f8699ba10720b8649d09929955890fa7394b7dae08484b045a7740455d0df",
+            "34da8f03190cfb0f21b40844a4f9d28f07f9bcd435b2f83f25f2bf7988fe0c85",
         ),
         "osx-arm64-py312": (
-            "f28922c360932041f86fe4a2e9ac0b700fc71c49d879987355f49867c8da1750",
+            "73ee6d4e973da28c8f78098461650e1678e2c06ee9ff31abb39c88bb255b12bf",
         ),
     },
     "healpix_scalar": {
+        "linux-64-py311": (
+            "38ef88fd8464ca6942fc2f4fc326fd7bdc354b3fbaf12cda65274e796885720a",
+        ),
+        "linux-64-py312": (
+            "1dba19970741ade3b5a00d56cdbdcade99f632560e1be4d727ad9fbfad090f72",
+        ),
         "osx-arm64-py311": (
-            "4bf09426b15c2db94868e5f11832cb14ce88cd42e827d3fb182ab6b0317721b1",
+            "725be8bcf4c9f39af4ad501901a1396d587975fd3fe40bd599bde437474a6940",
         ),
         "osx-arm64-py312": (
-            "77f811b3b40aa1d1e257b33ea636a27c6e0b5e071d92798c728a3cf6cff9a178",
+            "a9897cd8fe9389226615e792644a4d92f3d67b503394958c10015687fedf32ec",
         ),
     },
     "heterogeneous_receptor_bases": {
+        "linux-64-py311": (
+            "c883aec6106cb5d35c90f62b5197849900e23b738bf57d9597b7e86051ed73c0",
+        ),
+        "linux-64-py312": (
+            "c883aec6106cb5d35c90f62b5197849900e23b738bf57d9597b7e86051ed73c0",
+        ),
         "osx-arm64-py311": (
-            "a60a6ca9f350d9b4359c163d20cf07b96291cb7216487f64d138dcae1ea87499",
+            "00bc758c8f5f3a1c63a163127e4d29fb6ef61c6c94aa284995158823c5aa9697",
         ),
         "osx-arm64-py312": (
-            "a60a6ca9f350d9b4359c163d20cf07b96291cb7216487f64d138dcae1ea87499",
+            "00bc758c8f5f3a1c63a163127e4d29fb6ef61c6c94aa284995158823c5aa9697",
         ),
     },
     "point_gaussian_morphology": {
+        "linux-64-py311": (
+            "9365c143d95647946b9c0232e11d3c1bd1b25b3a59fb962e8ab1a3ddd4daee4d",
+        ),
+        "linux-64-py312": (
+            "9365c143d95647946b9c0232e11d3c1bd1b25b3a59fb962e8ab1a3ddd4daee4d",
+        ),
         "osx-arm64-py311": (
-            "a8bde5b8e0a816558bbacc679d9b8e618498048f48c13c1c5d15af2fad745fb6",
+            "e00aa01343e06ceaace1bc2c5fca312550277b5a5b3f4d45a58c6d4b111f9bac",
         ),
         "osx-arm64-py312": (
-            "a8bde5b8e0a816558bbacc679d9b8e618498048f48c13c1c5d15af2fad745fb6",
+            "e00aa01343e06ceaace1bc2c5fca312550277b5a5b3f4d45a58c6d4b111f9bac",
         ),
     },
     "point_polarized_2times": {
+        "linux-64-py311": (
+            "f58b074b04a1aed9710802c7a9b34ae20cb37cb6ad50f6d564b19fd373abd1fe",
+        ),
+        "linux-64-py312": (
+            "f58b074b04a1aed9710802c7a9b34ae20cb37cb6ad50f6d564b19fd373abd1fe",
+        ),
         "osx-arm64-py311": (
-            "b6155735aa6a24080fca3b44527d80f9b972aa79b7971dc5bca102c185b46408",
+            "33cd5f3a204598fac7968fded40e7d0f01497263824e77e2a49a56254b8deab8",
         ),
         "osx-arm64-py312": (
-            "b6155735aa6a24080fca3b44527d80f9b972aa79b7971dc5bca102c185b46408",
+            "33cd5f3a204598fac7968fded40e7d0f01497263824e77e2a49a56254b8deab8",
         ),
     },
     "point_squint_rotated_linear_receptor": {
+        "linux-64-py311": (
+            "4249ee43f7fc28d3706bf1466bd9fc217c7fb6520aeb5641a7176d815c268ba0",
+        ),
+        "linux-64-py312": (
+            "4249ee43f7fc28d3706bf1466bd9fc217c7fb6520aeb5641a7176d815c268ba0",
+        ),
         "osx-arm64-py311": (
-            "69e31e6235e6acd0a4446a8b97fcdb1ddd96d0734cf1f88bc67cd6b4bf84f638",
+            "6913b9688691de7b0dac46f4de335df3d2a9bd05e11a0d65124e75f0e3af7dcc",
         ),
         "osx-arm64-py312": (
-            "69e31e6235e6acd0a4446a8b97fcdb1ddd96d0734cf1f88bc67cd6b4bf84f638",
+            "6913b9688691de7b0dac46f4de335df3d2a9bd05e11a0d65124e75f0e3af7dcc",
         ),
     },
     "point_unpolarized_1time_2freq": {
+        "linux-64-py311": (
+            "91c2e06b02dac94070fa3c8db8827a1beaa14fb92520989b69e64f7e6a7c2016",
+        ),
+        "linux-64-py312": (
+            "91c2e06b02dac94070fa3c8db8827a1beaa14fb92520989b69e64f7e6a7c2016",
+        ),
         "osx-arm64-py311": (
-            "6dae003e20b9e2e4e0f99f0903c8f269229b76a5d58bfc173f7352b99bb29003",
+            "c91a02371d028b15bfd30ff51c89cb873c67178a040192ea5f4b7d32850b4cb2",
         ),
         "osx-arm64-py312": (
-            "6dae003e20b9e2e4e0f99f0903c8f269229b76a5d58bfc173f7352b99bb29003",
+            "c91a02371d028b15bfd30ff51c89cb873c67178a040192ea5f4b7d32850b4cb2",
         ),
     },
 }
