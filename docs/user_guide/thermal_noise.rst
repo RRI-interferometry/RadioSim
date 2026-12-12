@@ -20,8 +20,9 @@ For correlation ``ab`` on baseline ``pq`` the complex noise has
 
 ``dnu`` is the noise bandwidth: the channel width, or the channel width times
 ``bandwidth_factor`` when you give one. ``tau`` is the integration time of the
-sample. ``P`` is the power of one receptor. The real and imaginary parts each
-carry half of ``E|n|^2``. Both widths come from the run's own grids, the same
+sample. ``P`` is the power of one receptor. This variance holds under every
+``noise.model``; how it splits between the real and imaginary parts, and what is
+correlated with what, is the model's choice (see `Noise models`_). Both widths come from the run's own grids, the same
 values the result records.
 
 RadioSim works in the ``sum`` convention (``XX = I/2``). One receptor sees half
@@ -57,6 +58,100 @@ closure error is left out of that solve: it is set per published baseline and
 has no entry for an autocorrelation. The noise record lists the antennas as
 ``internal_autocorrelation_antennas``.
 
+Noise models
+------------
+
+``model`` is required. With ``R`` the total coherence between receptors, the
+noise a correlator puts on products ``ij`` and ``kl`` has, for Gaussian signals
+and many samples,
+
+.. code-block:: text
+
+   E[n_ij n_kl*] = R_ik R_jl* / N        E[n_ij n_kl] = R_il R_jk* / N
+
+``R`` is the run's noiseless visibilities, plus each antenna's receiver power on
+its own 2x2 block. Setting ``kl = ij`` gives the variance above and the
+strong-source term ``E[n_ij^2] = V_ij^2 / N``, which splits it unevenly:
+``Var(Re) = (P_i P_j + Re V_ij^2) / 2N`` and
+``Var(Im) = (P_i P_j - Re V_ij^2) / 2N``. A bright source at the phase centre
+makes the real part noisier and the imaginary part quieter.
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``model``
+     - Four products of one baseline
+     - Strong-source term
+     - Two different baselines
+   * - ``independent``
+     - independent
+     - no; the parts are equal
+     - independent
+   * - ``baseline_covariance``
+     - both moments above
+     - yes
+     - independent, also when they share an antenna
+   * - ``array_covariance``
+     - both moments above
+     - yes
+     - both moments above, for every two baselines, with or without a shared
+       antenna
+
+Different times and different channels are independent under all three.
+
+- ``independent`` is right when the receiver and the sky's own unpolarized power
+  dominate every visibility. It is what OSKAR, WODEN and hera_sim draw.
+- ``baseline_covariance`` gives each baseline the statistics it has alone. An
+  average over baselines does not: the self-noise of a bright source is common
+  to all of them and does not average down, and this model makes it do so.
+- ``array_covariance`` has no such limit. It needs the visibility of every pair
+  of the instrument's antennas. Pairs the selection does not publish are solved
+  internally, like the autocorrelations, so the noise on a baseline does not
+  depend on the selection; the price is a solve over all pairs.
+
+All three have the same ``noise_sigma``. With ``sky_temperature: excluded`` the
+sky is in neither the powers nor the covariance. On antennas reported in their
+own basis the two correlated models then draw the independent model's noise, to
+rounding.
+
+The correlated models also take two different receptor values on an antenna
+reported in another basis, which ``independent`` refuses. The receiver power is
+then ``H diag(SEFD_a/2) H^H``, so the four products are correlated by the
+receiver alone and a published autocorrelation carries a bias on its cross hands
+too, ``(SEFD_y - SEFD_x) / 4`` for linear antennas reported as R and L.
+
+How it is drawn: ``n = L W L^H / sqrt(N)``, with ``L`` the Cholesky factor of
+``R`` and ``W`` Hermitian with unit normals, the same draws the independent model
+uses. ``baseline_covariance`` factors the 4x4 coherence of each baseline and
+takes four more normals from counters nothing else uses; ``array_covariance``
+factors the coherence of the whole array.
+
+Limits:
+
+- The draws are Gaussian: the limit of many samples ``N``. The skewness a
+  correlator has at small ``N`` is not drawn.
+- ``R`` is taken as constant within one integration and channel.
+- A ``jones: M`` closure error is the correlator's and not the voltages', so the
+  correlated models leave it out of ``R`` and solve the pairs they use again
+  without it. The independent model uses the published autocorrelations, ``M``
+  included.
+- ``R`` must be positive definite in float64. A visibility above what its two
+  powers allow, or a receiver power lost in the rounding of the sky power, is
+  refused with ``noise_coherence_not_positive``.
+
+Checked with 200 000 cells per case, three antennas, a polarized sky comparable to
+the receiver and six different SEFDs: both moments of all 24 x 24 pairs of
+products agree with the formulas above to 2.8 standard errors (the test allows
+5.5), for both models
+and for a linear and a circular reported basis. The formulas themselves agree
+with 200 000 correlations of 64 drawn voltage samples to 2.9 standard errors.
+
+Cost for one time and channel with all pairs published, on an M1 Max: 0.03 s at
+64 antennas and 2 to 3.5 s at 350 for ``array_covariance``, which grows as the
+cube of the antenna count. ``baseline_covariance`` is linear in the baselines
+and took 2 to 3.3 times as long as ``independent``
+from 10 to 350 antennas.
+
 Autocorrelations
 ----------------
 
@@ -72,7 +167,8 @@ default:
 
 Both add the receiver-power bias ``SEFD_a/2`` of the hand's own receptor to
 each published parallel-hand auto. The noiseless auto already holds the sky
-part.
+part. The correlated models draw the whole 2x2 autocorrelation with the moments
+above; it stays Hermitian.
 
 The receiver
 ------------
@@ -171,9 +267,10 @@ of one pair, never both forms and never one receptor alone:
 
 Two different values on one antenna need the run to report that antenna in its
 own basis (a linear antenna with ``output_basis`` linear, a circular one with
-circular). Reported in the other basis, every correlation mixes both receptors
-and the noise of the four products becomes correlated, which the independent
-model does not draw; the run is refused with
+circular), or a correlated ``model``. Reported in the other basis, every
+correlation mixes both receptors and the noise of the four products becomes
+correlated. ``baseline_covariance`` and ``array_covariance`` draw that; the
+independent model does not, and refuses the run with
 ``noise_receptor_values_basis_transform``. Equal values pass.
 
 The record keeps 2-D ``(antenna, channel)`` lists when every antenna shares one
@@ -351,13 +448,20 @@ The result
 - ``weights`` stays a sample count (1).
 - ``noise_sigma`` is the ``(T, B, F, 4)`` standard deviation of the complex
   noise in Jy, ``sqrt(E|n|^2)``, zero where no noise was added. It is not the
-  sigma of one real or imaginary part; see `Which sigma is where`_.
+  sigma of one real or imaginary part; see `Which sigma is where`_. Under a
+  correlated model it is the marginal sigma of each product and says nothing
+  about the correlations.
 - ``noiseless_visibilities`` is the noiseless cube when
   ``store_noiseless: true``, and ``None`` when ``false``. The choice is
   required.
 - ``noise`` is the noise record: generator, seed, model, the resolved
   receiver table, the two choices, ``bandwidth_factor``, the internal
-  autocorrelation antennas, and ``noiseless_scientific_sha256``.
+  autocorrelation antennas, and ``noiseless_scientific_sha256``. A correlated
+  model adds ``covariance``: the scheme, whether different baselines are
+  correlated, and how many pairs were solved internally. The covariance matrix
+  itself is not stored. It follows from the formulas in `Noise models`_ with the
+  noiseless cube, the receiver and the sample count; a file can give it only when
+  it stores the noiseless cube and publishes every pair the model uses.
 
 ``scientific_sha256`` covers the noisy cube, the noise record and the sigma.
 ``noiseless_scientific_sha256`` is the digest the same run has without the
@@ -415,10 +519,15 @@ Two sigmas describe the same noise:
   (https://casadocs.readthedocs.io/en/v6.6.0/api/tt/casatasks.manipulation.statwt.html).
 
 Where the noise is complex, on every correlation of a cross baseline and on the
-cross-hand correlations of an autocorrelation, the variance splits evenly
-between the parts, so ``sigma_part = noise_sigma / sqrt(2)``. A parallel-hand
+cross-hand correlations of an autocorrelation, the independent model splits the
+variance evenly between the parts, so ``sigma_part = noise_sigma / sqrt(2)``. A parallel-hand
 autocorrelation is real: all its noise is in the real part, so
 ``sigma_part = noise_sigma``. Under ``avg`` both double in the file.
+
+Under a correlated model the two parts of a product may differ. ``sigma_part`` is
+then the root mean square of the two, which is what one ``SIGMA`` per product can
+hold, and the ``statwt`` rule above. No Measurement Set or UVFITS column holds
+the covariance between products.
 
 m-mode
 ------
@@ -428,6 +537,8 @@ m-mode
 selection does not publish every autocorrelation the noise needs, because the
 m-mode solver cannot solve those autocorrelations separately. Select
 ``correlations: all``, use ``sky_temperature: excluded``, or use ``rime``.
+``array_covariance`` needs every pair of the instrument's antennas and is refused
+with ``mmode_noise_internal_baselines`` when the selection drops one.
 
 A complete section
 ------------------
@@ -437,7 +548,7 @@ A complete section
    noise:
      seed: 20261208
      generator: radiosim.philox4x32-10.box-muller.v1
-     model: independent
+     model: independent   # or baseline_covariance, array_covariance
      receiver:
        sefd_per_receptor_jy: 400.0
      sky_temperature: run_autocorrelations
@@ -445,6 +556,4 @@ A complete section
      store_noiseless: true
      weights_export: sample_count
 
-Not yet available: correlated noise between the products of one baseline
-(a polarized sky or leakage correlates them), the strong-source correction,
-and an OSKAR bit-compatible generator.
+Not yet available: an OSKAR bit-compatible generator.

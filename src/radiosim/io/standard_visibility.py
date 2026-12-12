@@ -1720,6 +1720,8 @@ def noise_sigma_per_part(result: SimulationResult) -> np.ndarray | None:
     ``noise_sigma``.  This per-part sigma is what the Measurement Set
     ``SIGMA`` columns hold (CASA's convention, where a cross-correlation has
     ``SIGMA = 1/sqrt(2 dnu dt)`` and an autocorrelation ``1/sqrt(dnu dt)``).
+    Under a correlated ``noise.model`` the strong-source term splits the two
+    parts unevenly; ``noise_sigma / sqrt(2)`` is then their root mean square.
 
     The array is ``(T, B, F, 4)`` float64 in canonical correlation order, or
     ``None`` for a result without noise.

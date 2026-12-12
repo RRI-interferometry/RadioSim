@@ -1376,7 +1376,7 @@ not settle is required and has no default:
    noise:
      seed: 20261208                       # integer in [0, 2**63)
      generator: radiosim.philox4x32-10.box-muller.v1
-     model: independent
+     model: independent                   # or baseline_covariance, array_covariance
      receiver:
        sefd_per_receptor_jy: 400.0        # or t_rx_k with effective_area_m2
      sky_temperature: run_autocorrelations  # or excluded
@@ -1387,6 +1387,10 @@ not settle is required and has no default:
 
 Rules checked before the run:
 
+- ``model`` says what is correlated with what: nothing (``independent``), the
+  four products of one baseline (``baseline_covariance``), or every two products
+  of the array (``array_covariance``). The last two include the strong-source
+  term. The variance of each product is the same under all three.
 - ``receiver`` takes exactly one of ``sefd_per_receptor_jy`` and ``t_rx_k``.
   ``t_rx_k`` needs ``effective_area_m2``, a configured area or
   ``from_beam_solid_angle`` (the area the run's own beam implies); an SEFD

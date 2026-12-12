@@ -3433,7 +3433,11 @@
             "type": "string"
           },
           "model": {
-            "const": "independent",
+            "enum": [
+              "independent",
+              "baseline_covariance",
+              "array_covariance"
+            ],
             "title": "Model",
             "type": "string"
           },

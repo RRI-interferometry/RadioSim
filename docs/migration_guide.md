@@ -26,6 +26,12 @@ keeps both fingerprints. With it:
   alone would write `WEIGHT**-0.5`. `StandardVisibilityData` has a new
   `weights_meaning` field, and the readers return inverse-variance weights in
   the `sum` convention.
+- `noise.model` takes `baseline_covariance` and `array_covariance` next to
+  `independent`. A document with `independent` keeps its noise, sigma and both
+  fingerprints. A record of the two new models carries an extra `covariance`
+  key, which earlier readers refuse. In Python, `resolve_receiver` takes
+  `output_transforms` and `build_noise_plan` takes `internal_coherences`; both
+  are for the new models only.
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
 

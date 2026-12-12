@@ -9,6 +9,29 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Thermal noise: covariance between products and the strong-source term.**
+  ``noise.model`` takes two new values. ``baseline_covariance`` gives the four
+  correlations of one baseline the second moments of a correlator's noise,
+  ``E[n_ij n_kl*] = R_ik R_jl* / N`` and ``E[n_ij n_kl] = R_il R_jk* / N``, with
+  ``R`` the noiseless visibilities plus the receiver power, and keeps different
+  baselines independent. ``array_covariance`` does the same between every two
+  correlations of the array; the pairs the selection drops are solved internally
+  and not published. Both include the strong-source term, which splits the
+  variance unevenly between the real and imaginary parts. ``independent`` keeps
+  its values, and the variance of each product, and so ``noise_sigma``, is the
+  same under all three. Both accept unequal receptors on an antenna reported in
+  another basis, which ``independent`` refuses; a published autocorrelation then
+  has a receiver bias on its cross hands too. The noise record gains
+  ``covariance`` under these models only; the covariance matrix itself is not
+  stored. A coherence that is not positive definite is refused with
+  ``noise_coherence_not_positive``, and ``mmode`` refuses ``array_covariance``
+  with ``mmode_noise_internal_baselines`` when the selection drops a pair. Over
+  200 000 cells, three antennas with a polarized sky and six different SEFDs,
+  both moments of all 24 x 24 pairs of products agree with the formulas to 2.8
+  standard errors, for both models and for a linear and a circular reported
+  basis. A run with ``effective_area_m2: from_beam_solid_angle`` now logs one
+  line before the beam integral, which can be long.
+
 - **Thermal noise: separate receptors and an effective area from the beam.**
   A ``noise.receiver`` quantity may give the two receptors of one antenna their
   own values, as a receptor pair keyed by feed letter (``{x: ..., y: ...}`` or
