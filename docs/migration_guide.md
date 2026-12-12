@@ -3,6 +3,27 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## HEALPix pixel measure
+
+Every `rime` document with `visibility.sky_representation: healpix_map` or
+`hybrid` needs one new line, and is refused without it
+(`healpix_pixel_measure_required`):
+
+```yaml
+visibility:
+  sky_representation: healpix_map
+  healpix_pixel_measure: catalogue_flux   # what every earlier release computed
+```
+
+`apparent_brightness` is the other reading; see "What a pixel keeps when it
+moves" in `docs/user_guide/configuration.rst`. With `catalogue_flux` the cube
+and `scientific_sha256` are unchanged, and `provenance_sha256` moves because the
+resolved configuration now carries the field. A `point_sources` document must
+not set it and keeps both fingerprints. In code,
+`calculate_visibility_healpix(...)` requires the keyword `pixel_measure`, and
+`SkySolveRequest` and `core.hybrid.solve_sky` carry `healpix_pixel_measure`.
+`radiosim simulate --sky-model gsm` requires `--healpix-pixel-measure`.
+
 ## Tracked phase centre
 
 A document can now carry `visibility.phase_center` (see

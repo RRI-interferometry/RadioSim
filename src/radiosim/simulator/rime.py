@@ -337,6 +337,7 @@ class RIMESimulator(VisibilitySimulator):
                 jones_terms=request.jones,
                 solver_execution=request.worker_policy,
                 phase_center=request.phase_center,
+                healpix_pixel_measure=request.healpix_pixel_measure,
             )
         return SkySolveOutcome(
             receptor_visibilities=outcome.receptor_visibilities,

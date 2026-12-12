@@ -58,6 +58,18 @@ def with_receptor_frame(
     return copied
 
 
+def visibility_section(sky_representation: str) -> dict[str, Any]:
+    """Return a ``visibility`` section a ``rime`` document may carry as is.
+
+    A HEALPix component makes ``healpix_pixel_measure`` required;
+    ``catalogue_flux`` is the reading results were computed in before it existed.
+    """
+    section: dict[str, Any] = {"sky_representation": sky_representation}
+    if sky_representation in ("healpix_map", "hybrid"):
+        section["healpix_pixel_measure"] = "catalogue_flux"
+    return section
+
+
 def valid_config_mapping(
     tmp_path: Path,
     *,
@@ -145,6 +157,14 @@ def valid_config_mapping(
     if beam_override is not None:
         # Tagged beam modes are complete alternatives, not mergeable fragments.
         merged["beams"] = deepcopy(dict(beam_override))
+    # A rime run with a HEALPix component must state what a pixel keeps when
+    # aberration moves it. A caller that says nothing gets ``catalogue_flux``,
+    # the reading every result pinned before the setting existed was computed in.
+    if (
+        merged["visibility"].get("sky_representation") in ("healpix_map", "hybrid")
+        and merged["execution"].get("simulator") == "rime"
+    ):
+        merged["visibility"].setdefault("healpix_pixel_measure", "catalogue_flux")
     return merged
 
 

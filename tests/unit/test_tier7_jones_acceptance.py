@@ -395,6 +395,8 @@ def test_calculation_type_is_absent_from_the_schema_and_the_package() -> None:
         "allow_lossy_point_rasterization",
         # The tracked phase centre; unrelated to the removed field.
         "phase_center",
+        # What a HEALPix pixel keeps when aberration moves it; unrelated too.
+        "healpix_pixel_measure",
     }
     assert set(
         RadioSimConfig.model_fields["visibility"].annotation.model_fields
@@ -560,6 +562,7 @@ def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
                 receptors=receptors,
                 jones_terms=terms,
                 include_polarization=True,
+                pixel_measure="catalogue_flux",
             )
         )
         return point, diffuse, np.asarray(frequencies, dtype=np.float64)
@@ -687,6 +690,7 @@ def test_both_sky_paths_carry_the_direction_dependent_term(tmp_path) -> None:
                 receptors=receptors,
                 jones_terms=terms,
                 include_polarization=polarized,
+                pixel_measure="catalogue_flux",
             )
         )
         return point, diffuse
@@ -798,6 +802,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
                 receptors=receptors,
                 jones_terms=terms,
                 include_polarization=polarized,
+                pixel_measure="catalogue_flux",
             )
         )
         return point, diffuse
@@ -1008,6 +1013,7 @@ def _baseline_path_cubes(tmp_path, configuration):
             receptors=receptors,
             jones_terms=terms,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
     )
     return point, diffuse, list(instrument.selected_pairs)

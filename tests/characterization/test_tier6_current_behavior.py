@@ -1074,6 +1074,7 @@ def _run_healpix_workload(tmp_path: Path, *, polarized: bool):
         backend=get_backend("numpy"),
         receptors=receptors,
         include_polarization=polarized,
+        pixel_measure="catalogue_flux",
     )
 
 
@@ -1670,6 +1671,7 @@ def test_healpix_solver_accumulates_one_set_at_per_time_baseline_frequency(
         backend=backend,
         receptors=receptors,
         include_polarization=False,
+        pixel_measure="catalogue_flux",
     )
     n_times, n_baselines, n_freqs = cube.shape[:3]
     assert backend.set_at_calls == 0

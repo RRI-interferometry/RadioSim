@@ -304,6 +304,7 @@ def _healpix(
             output_units="K.sr" if not polarized else "Jy",
             include_polarization=polarized,
             receptors=receptors,
+            pixel_measure="catalogue_flux",
         )
     )[0, 0, 0]
 
@@ -857,6 +858,7 @@ def test_the_solvers_reject_anything_other_than_a_resolved_receptor_set(
             frequencies=FREQUENCIES,
             backend=get_backend("numpy"),
             receptors=None,
+            pixel_measure="catalogue_flux",
         )
 
 

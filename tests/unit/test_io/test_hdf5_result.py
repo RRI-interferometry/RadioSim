@@ -35,6 +35,7 @@ from radiosim.io.result_errors import (
     UnsafeResultInputError,
     UnsupportedSchemaVersionError,
 )
+from tests.fixtures.configs import visibility_section
 from tests.unit.test_core.test_result import _build, _mapping, _parts
 
 ROOT_ATTRIBUTES = {
@@ -2446,7 +2447,7 @@ def _component_result(
     """
     directory = tmp_path / representation
     data = _mapping(directory)
-    data["visibility"] = {"sky_representation": representation}
+    data["visibility"] = visibility_section(representation)
     simulator = Simulator.from_mapping(data, base_dir=directory)
     simulator._ensure_instrument_state()
     simulator._ensure_receptor_set()

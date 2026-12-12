@@ -146,6 +146,7 @@ def test_healpix_path_jones_evaluation_parity(
             backend=backend,
             receptors=receptors,
             include_polarization=polarized,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -212,6 +213,7 @@ def test_healpix_path_parity_with_a_circular_receptor(
             backend=backend,
             receptors=receptors,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -387,6 +389,7 @@ def test_healpix_path_parity_with_a_full_efield_beam(
             backend=backend,
             receptors=receptors,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -573,6 +576,7 @@ def test_healpix_path_parity_with_a_configured_term(
             receptors=receptors,
             jones_terms=jones_terms,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -685,6 +689,7 @@ def test_healpix_path_parity_with_the_receptor_frame(
             backend=backend,
             receptors=resolved_receptors,
             jones_terms=jones_terms,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -872,6 +877,7 @@ def test_healpix_path_parity_with_a_propagation_term(
             receptors=receptors,
             jones_terms=jones_terms,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -1012,6 +1018,7 @@ def test_healpix_path_parity_with_a_baseline_term(
             receptors=receptors,
             jones_terms=jones_terms,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)

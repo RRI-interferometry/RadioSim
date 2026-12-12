@@ -28,6 +28,7 @@ from radiosim.core.sky.containers.constants import (
 from radiosim.core.sky.containers.model import SkyFormat, SkyModel
 from radiosim.io.config import RealisticForegroundSourceConfig
 from tests.fixtures import realistic_foreground_answers as gleam_answers
+from tests.fixtures.configs import visibility_section
 from tests.support.catalogue_conventions import former_selection, stated
 
 # The VizieR host every load of this file states (no request leaves the
@@ -857,7 +858,7 @@ class TestWholeSkyBrightCatalog:
                     }
                 ]
             },
-            "visibility": {"sky_representation": "healpix_map"},
+            "visibility": visibility_section("healpix_map"),
             "execution": {"sky_loading": {"executor": "thread", "max_workers": 1}},
             "workflow": {"output_dir": str(tmp_path), "save_results": False},
         }

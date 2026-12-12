@@ -100,6 +100,7 @@ def _solve(
             receptors=receptors,
             include_polarization=polarized,
             output_units=units,
+            pixel_measure="catalogue_flux",
         )
     )
 
@@ -209,11 +210,15 @@ def test_the_hybrid_driver_reads_planck_polarized_labels(
         "solver_execution": SERIAL_SOLVER_EXECUTION,
     }
     planck = solve_sky(
-        sky_model=_model(frequencies, stokes_i, pol, pol_label="planck"), **shared
+        sky_model=_model(frequencies, stokes_i, pol, pol_label="planck"),
+        **shared,
+        healpix_pixel_measure="catalogue_flux",
     )
     rj_equivalent = tuple(_rj_equivalent(m, frequency_hz) for m in pol)
     expected = solve_sky(
-        sky_model=_model(frequencies, stokes_i, rj_equivalent), **shared
+        sky_model=_model(frequencies, stokes_i, rj_equivalent),
+        **shared,
+        healpix_pixel_measure="catalogue_flux",
     )
     actual = np.asarray(planck.receptor_visibilities)
     reference = np.asarray(expected.receptor_visibilities)

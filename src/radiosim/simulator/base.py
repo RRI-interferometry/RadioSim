@@ -71,6 +71,9 @@ class SkySolveRequest:
     #: fixed zenith drift.  The m-mode strategy never receives a tracked one:
     #: ``visibility.phase_center`` is refused for it at the config stage.
     phase_center: Any = None
+    #: ``visibility.healpix_pixel_measure``; ``None`` when the document does
+    #: not state it (a run with no HEALPix component, or an m-mode run).
+    healpix_pixel_measure: str | None = None
 
     def __post_init__(self) -> None:
         # A frozen dataclass only prevents rebinding its fields. Detach the

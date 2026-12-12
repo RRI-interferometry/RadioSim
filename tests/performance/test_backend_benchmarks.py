@@ -204,6 +204,7 @@ def _healpix_runner(*, polarized: bool) -> Callable[[Any, Any], Any]:
             backend=backend,
             receptors=receptors,
             include_polarization=polarized,
+            pixel_measure="catalogue_flux",
         )
 
     return run
@@ -736,6 +737,7 @@ def test_perf001_p_b_measures_real_private_solver_memory_and_retracing(
             include_polarization=True,
             **common,
             _source_bucket_policy=policy,
+            pixel_measure="catalogue_flux",
         )
 
     manifest = {

@@ -5319,6 +5319,22 @@
             "title": "Allow Lossy Point Rasterization",
             "type": "boolean"
           },
+          "healpix_pixel_measure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "catalogue_flux",
+                  "apparent_brightness"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Healpix Pixel Measure"
+          },
           "phase_center": {
             "anyOf": [
               {

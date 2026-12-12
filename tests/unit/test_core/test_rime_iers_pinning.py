@@ -308,7 +308,11 @@ def test_solver_entry_guard_rejects_an_out_of_coverage_grid(
     with pytest.raises(IersCoverageError):
         calculate_visibility(source_arrays=request.source_arrays, **common)
     with pytest.raises(IersCoverageError):
-        calculate_visibility_healpix(sky_model=request.sky_model, **common)
+        calculate_visibility_healpix(
+            sky_model=request.sky_model,
+            **common,
+            pixel_measure="catalogue_flux",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -733,7 +737,9 @@ def test_public_solver_functions_pin_the_table_when_called_directly(
                 "iers-direct-call",
             )
             healpix_visibility.calculate_visibility_healpix(
-                sky_model=healpix_sky, **common
+                sky_model=healpix_sky,
+                **common,
+                pixel_measure="catalogue_flux",
             )
         after = _ambient_state()
 

@@ -1776,6 +1776,9 @@ class Simulator:
             mmode=self._resolved.execution.mmode,
             era_grid=self._resolve_era_grid(),
             phase_center=self._tracked_phase_center(),
+            healpix_pixel_measure=self._resolved.visibility.get(
+                "healpix_pixel_measure"
+            ),
         )
 
     @property

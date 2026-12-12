@@ -36,7 +36,10 @@ from radiosim.core.sky import create_from_arrays
 from radiosim.core.sky.operations import parallel
 from radiosim.io.config import VisibilityConfig
 from radiosim.io.config_resolution import ConfigSemanticError
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import (
+    valid_config_mapping,
+    visibility_section,
+)
 
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 FLOAT64_EPS = float(np.finfo(np.float64).eps)
@@ -113,7 +116,7 @@ def _mapping(
     if phase_center is not None:
         visibility["phase_center"] = phase_center
     if representation is not None:
-        visibility["sky_representation"] = representation
+        visibility.update(visibility_section(representation))
     if visibility:
         mapping["visibility"] = visibility
     if jones is not None:

@@ -121,6 +121,7 @@ def test_point_and_healpix_use_the_same_canonical_time_count(
         frequencies=FREQUENCIES_HZ,
         backend=backend,
         receptors=receptors,
+        pixel_measure="catalogue_flux",
     )
 
     expected_shape = (

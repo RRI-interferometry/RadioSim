@@ -563,6 +563,7 @@ conversion — neither payload is materialized into the other.
 
    visibility:
      sky_representation: hybrid
+     healpix_pixel_measure: catalogue_flux
 
 The ``sky_model`` section must then contribute both kinds of payload — at least
 one source that resolves to point sources and at least one that resolves to a
@@ -601,6 +602,56 @@ is selected by ``execution.simulator``, whose accepted values are exactly the
 keys of the simulator registry — ``rime`` and ``mmode``. A document
 that still sets ``visibility.calculation_type`` is rejected with removed-field
 guidance; see :doc:`../migration_guide`.
+
+What a pixel keeps when it moves (``visibility.healpix_pixel_measure``)
+-----------------------------------------------------------------------
+
+The direct-sum solver evaluates every HEALPix pixel at the apparent direction of
+its centre, which aberration and light deflection displace from the catalogue
+direction by up to about 20 arcseconds. Aberration also changes solid angle: it
+crowds the sky towards the direction the observer moves in. What the map means
+then has two legitimate readings, so a ``rime`` document with a HEALPix component
+(``healpix_map`` or ``hybrid``) must name one. There is no default.
+
+``catalogue_flux``
+   The map is a set of fluxes attached to the pixel centres. A pixel of
+   brightness ``T`` has the flux of ``T Omega_pix``, with the catalogue pixel area
+   ``Omega_pix = 4 pi / N_pix`` at every time, and only its direction moves.
+
+``apparent_brightness``
+   The map is a brightness field. A pixel keeps ``T`` and covers the area
+   ``J Omega_pix`` in the apparent frame, so its flux is that of
+   ``T J Omega_pix``. ``J`` is the Jacobian determinant of the same
+   pressure-zero transform that moves the centre, taken at the centre at each
+   sample and applied to Stokes I, Q, U and V alike.
+
+For an observer moving at ``beta`` (in units of the speed of light) and a
+catalogue direction ``n``,
+
+.. math::
+
+   J = \frac{1 - k}{\gamma^2 (1 + \hat n \cdot \vec\beta)^2},
+
+where ``k = 2 G M_sun / (c^2 r)``, about 2e-8, is the first-order effect of light
+deflection. The solver differentiates the transform exactly rather than using
+this formula; the two differ by second-order deflection close to the Sun. ``J``
+departs from one by up to ``2 |beta|``, about 2.1e-4, and the aberration factor
+averages to one over the sphere, so the choice moves flux across the sky at the
+1e-4 level and creates none.
+
+An isotropic map shows the difference. Under ``apparent_brightness`` it stays
+isotropic at every epoch. Under ``catalogue_flux`` it is brighter by
+``2 n.beta`` towards the direction of motion, which follows the Earth's orbit
+through the year.
+
+Neither reading changes the brightness itself: the Doppler shift of the sky's
+spectrum, also of order ``beta``, is not modelled.
+
+``execution.simulator: mmode`` keeps the catalogue pixel area. It accepts an
+omitted field or ``catalogue_flux`` and refuses ``apparent_brightness``
+(``healpix_pixel_measure_mmode``). A ``point_sources`` document must leave the
+field out (``healpix_pixel_measure_unused``). The stated value is written to the
+result's resolved configuration.
 
 Phase centre (``visibility.phase_center``)
 ------------------------------------------

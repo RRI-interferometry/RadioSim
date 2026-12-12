@@ -91,6 +91,9 @@ sky_model:
 
 visibility:
   sky_representation: hybrid
+  # What a pixel keeps when aberration moves it: its flux (catalogue_flux) or
+  # its brightness (apparent_brightness). Required for a HEALPix component.
+  healpix_pixel_measure: catalogue_flux
 
 execution:
   backend: numpy

@@ -32,6 +32,13 @@ for Stokes I and for Q/U/V whatever its two labels say, as
 ``materialize_point_sources_model`` reads it. ``output_units="K.sr"`` exists
 only on the Stokes-I path; asking for it on the polarized path raises.
 
+Each pixel centre is moved to its apparent direction (aberration and light
+deflection included). ``pixel_measure`` says what stays fixed when it moves:
+the pixel's flux (``catalogue_flux``: ``Omega_pix`` is the catalogue pixel
+area at every time) or its brightness (``apparent_brightness``: ``Omega_pix``
+is multiplied by the apparent-to-catalogue solid angle ratio, which departs
+from one by up to about 2.1e-4). The argument has no default.
+
 References
 ----------
 - healvis: https://github.com/rasg-affiliates/healvis
@@ -39,7 +46,7 @@ References
 """
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
     from radiosim.core.instrument_adapters import SolverInstrumentView
@@ -49,6 +56,7 @@ import numpy as np
 from astropy.coordinates import AltAz
 
 from radiosim.backends import ArrayBackend
+from radiosim.core.apparent_tangents import apparent_solid_angle_ratio
 from radiosim.core.beam import BeamSystem
 from radiosim.core.contraction import baseline_contraction_for
 from radiosim.core.iers import (
@@ -122,6 +130,12 @@ logger = logging.getLogger(__name__)
 #: ``core/visibility.py`` for why the empty case is a named constant.
 EMPTY_BASELINE_FACTORS = BaselineFactors()
 
+#: What the solver keeps fixed when a pixel moves to its apparent direction.
+#: ``catalogue_flux``: the pixel's flux, its brightness times the catalogue
+#: pixel area.  ``apparent_brightness``: the pixel's brightness, so its flux is
+#: that brightness times the area the pixel covers in the apparent frame.
+HEALPIX_PIXEL_MEASURES: Final = ("catalogue_flux", "apparent_brightness")
+
 
 def _require_backend(backend: object) -> ArrayBackend:
     if not isinstance(backend, ArrayBackend):
@@ -150,6 +164,16 @@ def _require_frequencies(frequencies: object) -> np.ndarray:
 def _require_bool(value: object, *, field_name: str) -> bool:
     if type(value) is not bool:
         raise TypeError(f"{field_name} must be a bool")
+    return value
+
+
+def _require_pixel_measure(value: object) -> str:
+    """Return a stated pixel measure; there is no default reading."""
+    if type(value) is not str or value not in HEALPIX_PIXEL_MEASURES:
+        raise ValueError(
+            "pixel_measure must be one of "
+            f"{', '.join(repr(name) for name in HEALPIX_PIXEL_MEASURES)}"
+        )
     return value
 
 
@@ -374,6 +398,7 @@ def _calculate_visibility_healpix(
     include_polarization: bool = False,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     *,
+    pixel_measure: str,
     phase_center: TrackedPhaseCenter | None = None,
     _source_bucket_policy: str = PRODUCTION_SOURCE_BUCKET_POLICY,
 ) -> Any:
@@ -441,6 +466,17 @@ def _calculate_visibility_healpix(
         serial path; ``workers=N`` distributes contiguous time blocks over a
         thread pool of ``N`` threads and reassembles them in time order, which
         is bit-identical to the serial result for every ``N``.
+    pixel_measure : {"catalogue_flux", "apparent_brightness"}
+        What stays fixed when a pixel centre moves to its apparent direction
+        (aberration and light deflection). Required: both readings are
+        legitimate and their visibilities differ by about 1e-4.
+        ``"catalogue_flux"`` treats the map as a set of fluxes attached to the
+        pixel centres, ``T * Omega_pix`` with the catalogue pixel area.
+        ``"apparent_brightness"`` treats it as a brightness field, so the flux
+        is ``T * Omega_pix * J`` with ``J`` the apparent-to-catalogue solid
+        angle ratio of the pixel centre at that sample
+        (:func:`radiosim.core.apparent_tangents.apparent_solid_angle_ratio`).
+        Neither applies the Doppler change of the brightness itself.
     phase_center : TrackedPhaseCenter or None, optional
         ``None`` (the default) phases to the fixed local zenith, exactly as
         before; a tracked centre replaces the zenith in ``K`` and ``Q`` with
@@ -485,6 +521,7 @@ def _calculate_visibility_healpix(
     solver_execution = require_solver_execution(solver_execution)
     source_bucket_policy = _require_source_bucket_policy(_source_bucket_policy)
     phase_center = _require_tracked_phase_center(phase_center)
+    pixel_measure = _require_pixel_measure(pixel_measure)
     if sky_model.healpix is None:
         raise ValueError(
             "sky_model must contain a HEALPix payload. "
@@ -698,6 +735,22 @@ def _calculate_visibility_healpix(
             if transport_angle is not None
             else None
         )
+        # The apparent-to-catalogue solid angle of every visible pixel, one
+        # factor for all four Stokes parameters and every channel.  ``None``
+        # under ``catalogue_flux``, which multiplies nothing.
+        area_ratio_xp = (
+            backend.asarray(
+                _pad_host_repeated(
+                    apparent_solid_angle_ratio(
+                        pixel_coords[above_horizon], current_obstime, location
+                    ),
+                    source_bucket,
+                ),
+                dtype=backend.default_real_dtype,
+            )
+            if pixel_measure == "apparent_brightness"
+            else None
+        )
         freq_blocks: list[Any] = []
         for freq_idx, freq in enumerate(frequencies):
             wavelength_m = float(C_LIGHT) / float(freq)
@@ -796,6 +849,11 @@ def _calculate_visibility_healpix(
                 if angle_xp is not None:
                     Q_jy, U_jy = transport_linear_stokes(Q_jy, U_jy, angle_xp, xp=xp)
 
+                if area_ratio_xp is not None:
+                    I_jy, Q_jy, U_jy, V_jy = (
+                        stokes * area_ratio_xp for stokes in (I_jy, Q_jy, U_jy, V_jy)
+                    )
+
                 # Build per-pixel coherency matrices: (n_visible, 2, 2)
                 coherency = stokes_to_coherency(I_jy, Q_jy, U_jy, V_jy, xp=xp)
 
@@ -836,6 +894,9 @@ def _calculate_visibility_healpix(
                         )
                         * omega_pixel
                     )
+
+                if area_ratio_xp is not None:
+                    signal = signal * area_ratio_xp
 
                 # Construct C=(I/2)I2, then apply the complete matrix RIME.
                 coherency = backend.batch_eye(
@@ -1009,6 +1070,8 @@ def calculate_visibility_healpix(
     include_polarization: bool = False,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     phase_center: TrackedPhaseCenter | None = None,
+    *,
+    pixel_measure: str,
 ) -> Any:
     """Calculate HEALPix visibility with production source scheduling.
 
@@ -1029,6 +1092,7 @@ def calculate_visibility_healpix(
         output_units=output_units,
         include_polarization=include_polarization,
         solver_execution=solver_execution,
+        pixel_measure=pixel_measure,
         phase_center=phase_center,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
     )

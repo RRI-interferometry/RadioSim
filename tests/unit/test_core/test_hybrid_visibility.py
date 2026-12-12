@@ -145,6 +145,7 @@ def test_hybrid_components_receive_the_identical_shared_objects(tmp_path) -> Non
         frequencies=simulator._frequencies_hz,
         receptors=simulator.receptors,
         solver_execution=simulator._resolved.execution.solver,
+        healpix_pixel_measure="catalogue_flux",
     )
     healpix_module.calculate_visibility_healpix = record_healpix
     try:
@@ -161,6 +162,7 @@ def test_hybrid_components_receive_the_identical_shared_objects(tmp_path) -> Non
             frequencies=simulator._frequencies_hz,
             receptors=simulator.receptors,
             solver_execution=simulator._resolved.execution.solver,
+            healpix_pixel_measure="catalogue_flux",
         )
     finally:
         healpix_module.calculate_visibility_healpix = original_healpix
@@ -204,9 +206,21 @@ def test_hybrid_is_bit_identical_to_the_sum_of_its_components(tmp_path) -> None:
         "solver_execution": simulator._resolved.execution.solver,
     }
 
-    hybrid = solve_sky(sky_representation="hybrid", **shared)
-    point = solve_sky(sky_representation="point_sources", **shared)
-    healpix = solve_sky(sky_representation="healpix_map", **shared)
+    hybrid = solve_sky(
+        sky_representation="hybrid",
+        **shared,
+        healpix_pixel_measure="catalogue_flux",
+    )
+    point = solve_sky(
+        sky_representation="point_sources",
+        **shared,
+        healpix_pixel_measure="catalogue_flux",
+    )
+    healpix = solve_sky(
+        sky_representation="healpix_map",
+        **shared,
+        healpix_pixel_measure="catalogue_flux",
+    )
 
     expected = np.asarray(point.receptor_visibilities) + np.asarray(
         healpix.receptor_visibilities
@@ -246,10 +260,18 @@ def test_hybrid_summation_is_order_independent_for_two_components(tmp_path) -> N
         "solver_execution": simulator._resolved.execution.solver,
     }
     point = np.asarray(
-        solve_sky(sky_representation="point_sources", **shared).receptor_visibilities
+        solve_sky(
+            sky_representation="point_sources",
+            **shared,
+            healpix_pixel_measure="catalogue_flux",
+        ).receptor_visibilities
     )
     healpix = np.asarray(
-        solve_sky(sky_representation="healpix_map", **shared).receptor_visibilities
+        solve_sky(
+            sky_representation="healpix_map",
+            **shared,
+            healpix_pixel_measure="catalogue_flux",
+        ).receptor_visibilities
     )
 
     assert (point + healpix).tobytes() == (healpix + point).tobytes()
@@ -281,9 +303,17 @@ def test_hybrid_with_a_zero_flux_point_component_still_sums(tmp_path) -> None:
         "solver_execution": simulator._resolved.execution.solver,
     }
 
-    hybrid = solve_sky(sky_representation="hybrid", source_arrays=zeroed, **shared)
+    hybrid = solve_sky(
+        sky_representation="hybrid",
+        source_arrays=zeroed,
+        **shared,
+        healpix_pixel_measure="catalogue_flux",
+    )
     healpix = solve_sky(
-        sky_representation="healpix_map", source_arrays=zeroed, **shared
+        sky_representation="healpix_map",
+        source_arrays=zeroed,
+        **shared,
+        healpix_pixel_measure="catalogue_flux",
     )
 
     assert (

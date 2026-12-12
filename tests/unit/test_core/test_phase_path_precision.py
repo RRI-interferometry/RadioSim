@@ -27,7 +27,11 @@ from radiosim import Simulator
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import SkyModel
 from radiosim.core.sky.containers import PointSourceData
-from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
+from tests.fixtures.configs import (
+    valid_config_mapping,
+    visibility_section,
+    with_receptor_frame,
+)
 
 _EAST_M = (0.0, 10_000.0, 100_000.0)
 _FREQ_HZ = 150e6
@@ -267,7 +271,7 @@ def _healpix_mapping(
             }
         ],
     }
-    mapping["visibility"] = {"sky_representation": "healpix_map"}
+    mapping["visibility"] = visibility_section("healpix_map")
     return mapping
 
 

@@ -9,6 +9,29 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** a ``rime`` document whose ``visibility.sky_representation`` is
+  ``healpix_map`` or ``hybrid`` must state ``visibility.healpix_pixel_measure``.
+  The direct sum moves each pixel centre to its apparent direction, and the
+  solver used to keep the catalogue pixel area without saying so.
+  ``catalogue_flux`` keeps that behaviour, bit for bit: the map is a set of
+  fluxes attached to moving points. ``apparent_brightness`` treats the map as a
+  brightness field and multiplies each pixel's flux (all four Stokes
+  parameters, Rayleigh-Jeans or Planck, Jy or K.sr) by the ratio ``J`` of its
+  apparent to its catalogue solid angle at that sample, ``J = (1 - k) /
+  (gamma^2 (1 + n.beta)^2)`` to first order in the solar deflection ``k``
+  (2e-8). At HERA on 2025-01-01 and 2025-07-01 ``|J - 1|`` reaches 2.04e-4 and
+  1.95e-4 over 2000 random directions, and ``J`` agrees with a finite
+  difference of the Astropy transform to 2.3e-10. The field is refused with
+  ``point_sources``, where no pixel is solved; ``mmode`` keeps the catalogue
+  area and refuses ``apparent_brightness``. ``calculate_visibility_healpix``
+  takes a required ``pixel_measure``, ``core.hybrid.solve_sky`` a
+  ``healpix_pixel_measure``, and ``radiosim simulate`` a
+  ``--healpix-pixel-measure`` for a HEALPix sky model. Neither reading applies
+  the Doppler change of the brightness itself, which is of the same order. On
+  one four-antenna layout (six cross baselines up to 923 m, six samples 600 s
+  apart, 120 and 150 MHz, 200 random sources binned at nside 16) the two
+  cubes differ by 9.0e-5 of the largest visibility.
+
 - **Tracked phase centre.** ``visibility.phase_center`` with ``kind: tracked``
   phases both direct-sum solvers (point, HEALPix and hybrid) to a fixed right
   ascension and declination: ``K = exp(-2 pi i b.(s - s0(t)) / lambda)``, with

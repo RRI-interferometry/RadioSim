@@ -237,6 +237,7 @@ def solve_sky(
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
     solver_execution: ResolvedSolverExecutionConfig,
     phase_center: Any = None,
+    healpix_pixel_measure: str | None = None,
 ) -> HybridSolveOutcome:
     """Solve every component of a run and return one summed cube.
 
@@ -268,6 +269,9 @@ def solve_sky(
         solver_execution: The centrally resolved solver worker policy.
         phase_center: The tracked phase centre, or ``None`` for the fixed
             zenith drift.  Both components phase to the same centre.
+        healpix_pixel_measure: ``catalogue_flux`` or ``apparent_brightness``,
+            the ``pixel_measure`` of :func:`calculate_visibility_healpix`;
+            required when the representation solves the ``healpix`` component.
 
     Returns:
         The summed cube plus the per-component identity, element count, and
@@ -275,7 +279,8 @@ def solve_sky(
 
     Raises:
         RuntimeError: If the point component is requested without source arrays.
-        ValueError: If the representation is not one of the three literals.
+        ValueError: If the representation is not one of the three literals, or
+            solves a HEALPix component without a ``healpix_pixel_measure``.
     """
     from radiosim.core.visibility_healpix import calculate_visibility_healpix
 
@@ -313,6 +318,10 @@ def solve_sky(
             # The point solver always runs the polarized path.
             polarized = True
         else:
+            if healpix_pixel_measure is None:
+                raise ValueError(
+                    "healpix_pixel_measure is required to solve a HEALPix component"
+                )
             include_polarization = sky_model.has_polarized_healpix_maps
             cube = calculate_visibility_healpix(
                 sky_model=sky_model,
@@ -328,6 +337,7 @@ def solve_sky(
                 jones_terms=jones_terms,
                 solver_execution=solver_execution,
                 phase_center=phase_center,
+                pixel_measure=healpix_pixel_measure,
             )
             element_count = sky_model.n_healpix_pixels
             polarized = polarized or include_polarization

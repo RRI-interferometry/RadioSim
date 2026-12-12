@@ -658,12 +658,18 @@ def test_tier6e_healpix_solver_is_bit_identical_under_workers(
 
     serial = np.asarray(
         calculate_visibility_healpix(
-            sky, **common, solver_execution=_resolved_solver_execution(1)
+            sky,
+            **common,
+            solver_execution=_resolved_solver_execution(1),
+            pixel_measure="catalogue_flux",
         )
     )
     parallel = np.asarray(
         calculate_visibility_healpix(
-            sky, **common, solver_execution=_resolved_solver_execution(workers)
+            sky,
+            **common,
+            solver_execution=_resolved_solver_execution(workers),
+            pixel_measure="catalogue_flux",
         )
     )
 
