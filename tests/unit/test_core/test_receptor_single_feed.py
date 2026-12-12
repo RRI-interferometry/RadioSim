@@ -770,8 +770,11 @@ def test_the_squint_inverse_bound_scales_with_the_beam_precision(
 # --- noise ----------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "model", ["independent", "baseline_covariance", "array_covariance"]
+)
 def test_noise_has_the_radiometer_variance_on_present_products(
-    tmp_path: Path,
+    tmp_path: Path, model: str
 ) -> None:
     """``E|n|^2 = P_pa P_qb / (dnu tau)``; absent products carry no noise."""
     from radiosim.core.noise import NOISE_GENERATOR
@@ -780,7 +783,7 @@ def test_noise_has_the_radiometer_variance_on_present_products(
     noise = {
         "seed": 20261211,
         "generator": NOISE_GENERATOR,
-        "model": "independent",
+        "model": model,
         "receiver": {"sefd_per_receptor_jy": sefd},
         "sky_temperature": "run_autocorrelations",
         "autocorrelations": "noise_and_receiver_bias",
@@ -841,6 +844,79 @@ def test_noise_has_the_radiometer_variance_on_present_products(
     ratio = drawn.real**2 / expected_auto**2
     # Real normal: (n/sigma)^2 is chi-square(1), mean 1, sd sqrt(2/N).
     assert abs(float(np.mean(ratio)) - 1.0) < 5.0 * math.sqrt(2.0 / ratio.size)
+
+
+def _beam_area_run(root: Path, receptors: dict[str, object], model: str):
+    from radiosim.core.noise import NOISE_GENERATOR
+
+    noise = {
+        "seed": 3,
+        "generator": NOISE_GENERATOR,
+        "model": model,
+        "receiver": {"t_rx_k": 100.0, "effective_area_m2": "from_beam_solid_angle"},
+        "sky_temperature": "excluded",
+        "autocorrelations": "noise_and_receiver_bias",
+        "store_noiseless": False,
+        "weights_export": "sample_count",
+    }
+    _, result = _run(root, receptors, beams=_SQUINT, noise=noise)
+    return np.array(result.noise["receiver"]["effective_area_m2"])
+
+
+@pytest.mark.parametrize("model", ["independent", "baseline_covariance"])
+def test_the_beam_derived_area_uses_each_antennas_own_receptor_matrix(
+    tmp_path: Path, model: str
+) -> None:
+    """Under squint ``C E = D_b C``: receptor ``a`` sees displaced beam ``a``.
+
+    Its power pattern is ``|e_a|^2 |c_a|^2`` and every receptor row ``c_a`` has
+    unit norm, so the solid angle, and the area, are those of an ideal pair
+    with the same squint whatever the orientation and ellipticity of the feeds.
+    A single feed has the area of the one displaced beam it sees.
+    """
+    ideal = _beam_area_run(
+        tmp_path / "i",
+        {"default": {"basis": "linear", "feed_rotation_deg": 0.0}},
+        model,
+    )
+    feeds = {
+        "labels": "linear",
+        "handedness": "iau",
+        "first": {"orientation_deg": 90.0, "ellipticity_deg": 0.0},
+        "second": {"orientation_deg": 30.0, "ellipticity_deg": 10.0},
+    }
+    general = _beam_area_run(tmp_path / "g", {"default": {"feeds": feeds}}, model)
+    np.testing.assert_allclose(general, ideal, rtol=1e-9, atol=0)
+    for label, slot in (("x", 0), ("y", 1)):
+        one = _beam_area_run(
+            tmp_path / label,
+            {"default": {"single_feed": single(label, 70.0, 5.0)}},
+            model,
+        )
+        np.testing.assert_allclose(one[..., slot], ideal[..., slot], rtol=1e-9, atol=0)
+
+
+def test_a_receptor_pair_value_on_a_single_feed_antenna_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A value for the feed the antenna lacks would never be read."""
+    from radiosim.core.noise import NOISE_GENERATOR, NoiseResolutionError
+
+    noise = {
+        "seed": 3,
+        "generator": NOISE_GENERATOR,
+        "model": "independent",
+        "receiver": {"sefd_per_receptor_jy": {"x": 300.0, "y": 400.0}},
+        "sky_temperature": "excluded",
+        "autocorrelations": "noise_and_receiver_bias",
+        "store_noiseless": False,
+        "weights_export": "sample_count",
+    }
+    simulator = Simulator.from_mapping(
+        _mapping(tmp_path, _MIXED, noise=noise), base_dir=tmp_path
+    )
+    with pytest.raises(NoiseResolutionError, match=r"has receptors \['x'\]"):
+        _quiet(simulator.setup)
 
 
 # --- refusals elsewhere ---------------------------------------------------------

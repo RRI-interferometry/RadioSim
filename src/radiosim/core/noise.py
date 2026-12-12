@@ -532,14 +532,15 @@ def resolve_receiver_quantity(
     *,
     path: str,
     antenna_numbers: Sequence[int],
-    receptor_feeds: Sequence[tuple[str, str]],
+    receptor_feeds: Sequence[Sequence[str]],
     frequencies_hz: np.ndarray,
 ) -> ResolvedReceiverQuantity:
     """Return one receiver quantity as an ``(antenna, channel, 2)`` array.
 
     Rows follow ``antenna_numbers``; ``receptor_feeds`` gives each antenna's
     resolved feed letters in receptor order (``("x", "y")`` or
-    ``("r", "l")``).  Every antenna needs a value (its own or the default),
+    ``("r", "l")``, or the one letter of a single-feed antenna, which takes a
+    shared value only).  Every antenna needs a value (its own or the default),
     and a per-antenna entry for an antenna the instrument does not have is
     refused.  A receptor pair must name the antenna's own feeds; a shared
     value fills both receptors.
@@ -548,7 +549,7 @@ def resolve_receiver_quantity(
 
     frequencies = np.asarray(frequencies_hz, dtype=np.float64)
     if len(receptor_feeds) != len(antenna_numbers):
-        raise ValueError("receptor_feeds must give one feed pair per antenna")
+        raise ValueError("receptor_feeds must give the feeds of every antenna")
     interpolation: Literal["exact", "linear"] | None = None
     default: _AntennaValue | None
     if isinstance(quantity, (int, float)):
@@ -626,7 +627,9 @@ class ResolvedReceiver:
     Every array is ``(antenna, channel, 2)``: the last axis is the antenna's
     two receptors in feed order (``receptor_feeds``).  ``per_receptor`` says
     whether any antenna's two receptors were given separate values (a
-    receptor pair, or an effective area derived from the beam).
+    receptor pair, or an effective area derived from the beam).  A single-feed
+    antenna names its one feed and repeats that receptor's value in both
+    entries; the products of the receptor it lacks are never published.
 
     With ``effective_area_source == "beam_solid_angle"`` the area comes from
     the run's own beam and is set by :meth:`with_beam_area` once the beam is
@@ -636,7 +639,7 @@ class ResolvedReceiver:
 
     quantity: ReceiverQuantityName
     antenna_numbers: tuple[int, ...]
-    receptor_feeds: tuple[tuple[str, str], ...]
+    receptor_feeds: tuple[tuple[str, ...], ...]
     native_is_output_basis: tuple[bool, ...]
     per_receptor: bool
     sefd_per_receptor_jy: np.ndarray | None
@@ -751,7 +754,7 @@ def resolve_receiver(
     receiver: ReceiverConfig,
     *,
     antenna_numbers: Sequence[int],
-    receptor_feeds: Sequence[tuple[str, str]],
+    receptor_feeds: Sequence[Sequence[str]],
     native_is_output_basis: Sequence[bool],
     frequencies_hz: np.ndarray,
     output_transforms: Sequence[np.ndarray] | None = None,
@@ -769,10 +772,12 @@ def resolve_receiver(
     left for :meth:`ResolvedReceiver.with_beam_area`.
     """
     numbers = tuple(int(number) for number in antenna_numbers)
-    feeds = tuple((str(pair[0]), str(pair[1])) for pair in receptor_feeds)
+    feeds = tuple(tuple(str(feed) for feed in letters) for letters in receptor_feeds)
     native = tuple(bool(flag) for flag in native_is_output_basis)
     if len(feeds) != len(numbers) or len(native) != len(numbers):
-        raise ValueError("give one feed pair and one basis flag per antenna")
+        raise ValueError("give one set of feeds and one basis flag per antenna")
+    if any(len(letters) not in (1, 2) for letters in feeds):
+        raise ValueError("an antenna has one feed or two")
     if output_transforms is not None and len(output_transforms) != len(numbers):
         raise ValueError("give one basis transform per antenna")
     out_of_range = [n for n in numbers if not 0 <= n <= MAX_ANTENNA_NUMBER]
@@ -1133,7 +1138,9 @@ def beam_effective_area_m2(
     visible hemisphere, the sky the run's autocorrelations integrate, so a
     uniform sky of temperature ``T`` gives the parallel-hand auto
     ``k T / A_a`` (sum convention) and ``P = V + SEFD_rx/2`` stays consistent
-    with ``SEFD = 2 k T_rx / A_a``.
+    with ``SEFD = 2 k T_rx / A_a``.  A single-feed antenna's ``C`` has one zero
+    row, a receptor with no pattern to integrate; both entries then hold the
+    area of the receptor it has.
 
     Aperture blockage, support legs, illumination tapers, squint, pointing
     offsets and full-efield responses all enter through the pattern.  A
@@ -1181,7 +1188,12 @@ def beam_effective_area_m2(
     for row, (antenna, matrix) in enumerate(
         zip(antennas, receptor_matrices, strict=True)
     ):
-        receptor = np.asarray(matrix, dtype=np.complex128)
+        receptor = np.array(matrix, dtype=np.complex128, copy=True)
+        absent = ~np.any(receptor != 0.0, axis=1)
+        if np.all(absent):
+            raise ValueError(f"antenna {antenna.number} has no receptor response")
+        if np.any(absent):
+            receptor[absent] = receptor[~absent]
         scale_table = scales_of[handler_of[antenna]]
         surface = surface_of.get(antenna)
         key_base = (beam_system.response_key(antenna), receptor.tobytes())

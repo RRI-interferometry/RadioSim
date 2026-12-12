@@ -685,7 +685,7 @@ class Simulator:
             return
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
-        from radiosim.core.jones.receptor import basis_transform_matrix
+        from radiosim.core.jones.receptor import resolved_basis_transform_matrix
         from radiosim.core.noise import resolve_receiver
 
         internal_pairs = self._internal_noise_pairs()
@@ -745,8 +745,8 @@ class Simulator:
                 None
                 if noise.model == "independent"
                 else [
-                    basis_transform_matrix(
-                        receptors.receptor_by_antenna[antenna.id].basis,
+                    resolved_basis_transform_matrix(
+                        receptors.receptor_by_antenna[antenna.id],
                         receptors.output_basis,
                     )
                     for antenna in antennas
@@ -777,7 +777,7 @@ class Simulator:
             import dataclasses
 
             from radiosim.core.beam import load_beam_system, resolve_beam_assignments
-            from radiosim.core.jones.receptor import receptor_matrix
+            from radiosim.core.jones.receptor import resolved_receptor_matrix
             from radiosim.core.noise import (
                 aperture_physics_choice,
                 beam_effective_area_m2,
@@ -821,10 +821,7 @@ class Simulator:
                 area_beams,
                 antennas=antennas,
                 receptor_matrices=[
-                    receptor_matrix(
-                        receptors[antenna].basis, receptors[antenna].feed_rotation_rad
-                    )
-                    for antenna in antennas
+                    resolved_receptor_matrix(receptors[antenna]) for antenna in antennas
                 ],
                 frequencies_hz=np.asarray(
                     self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
