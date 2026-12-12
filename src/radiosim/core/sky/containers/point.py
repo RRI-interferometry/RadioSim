@@ -16,7 +16,7 @@ local.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import field
 from typing import TypedDict, TypeVar, cast
 
@@ -1864,6 +1864,37 @@ class PointSourceData:
             polarization=None,
             piecewise=None,
             polarization_table=None,
+        )
+
+    def with_stokes_tables(self, names: Sequence[str]) -> PointSourceData:
+        """Return the payload with every named Stokes table present.
+
+        A sampled spectrum without a table for a Stokes parameter, and without
+        a statement that it follows Stokes I, has none of it at any channel;
+        each such table in ``names`` (``"stokes_q"``, ``"stokes_u"``,
+        ``"stokes_v"``) is written out as zeros. A ``fractional`` statement is
+        made explicit first. A payload without a spectrum is refused.
+        """
+        explicit = self.with_explicit_polarization()
+        spectrum = explicit.spectrum
+        if spectrum is None:
+            raise ValueError(
+                "PointSourceData.with_stokes_tables: the payload carries no "
+                "per-channel spectrum."
+            )
+        tables = {
+            name: getattr(spectrum, name)
+            for name in ("stokes_q", "stokes_u", "stokes_v")
+        }
+        missing = [name for name in names if tables[name] is None]
+        if not missing:
+            return explicit
+        for name in missing:
+            tables[name] = np.zeros_like(spectrum.flux)
+        return explicit._rebuilt(
+            spectrum=PointSpectrum(
+                flux=spectrum.flux, frequencies=spectrum.frequencies, **tables
+            )
         )
 
     def _rebuilt(self, **changes: object) -> PointSourceData:

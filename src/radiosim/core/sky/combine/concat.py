@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -145,20 +144,8 @@ def _on_converted_channels(
         if any(getattr(spectrum, name) is not None for spectrum in spectra)
     ]
     return [
-        model.replace(
-            point=replace(
-                point,
-                spectrum=replace(
-                    spectrum,
-                    **{
-                        name: np.zeros_like(spectrum.flux)
-                        for name in names
-                        if getattr(spectrum, name) is None
-                    },
-                ),
-            )
-        )
-        for model, point, spectrum in zip(models, points, spectra, strict=True)
+        model.replace(point=point.with_stokes_tables(names))
+        for model, point in zip(models, points, strict=True)
     ]
 
 
