@@ -74,7 +74,44 @@ _FULL_SKY = {
         "639d72a17f05a8fdd7de3986648c3dc7c690f25e70c33a1d27e078f4b99dd591",
     ),
 }
-_PINS = {"osx-arm64-py311": _FULL_SKY, "osx-arm64-py312": _FULL_SKY}
+#: The linux-64 cells, measured on 2026-12-11 on ``compute04`` (AMD Ryzen 9
+#: 5900X, AVX2/FMA3, no AVX-512) under both locked Python environments, which
+#: agree: three runs per environment (two processes with 8 xdist workers, one
+#: with 3), every value identical.  Before recording, the protocol above was
+#: run on the same machine in both environments: with this file as it stood at
+#: ``22c0764``, the pre-fix code ``a0859f1`` gives the same two point values,
+#: and its two HEALPix values (float32 maps, before D08) equal the digests of
+#: today's float64 maps rounded to float32.  All four differ from osx-arm64.
+#: The values hold under the test session's CPU pin (``tests/conftest.py``);
+#: on ``compute04`` they did not move under any forced OpenBLAS kernel or NumPy
+#: dispatch level tried, but glibc's SSE2 libm variants
+#: (``GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX``) moved 16 of the 20
+#: draws, so they also depend on the host's glibc, which the session requires
+#: at its default selection.
+_FULL_SKY_LINUX_64 = {
+    "point_isotropic": (
+        286560,
+        "1b6d893333bab31f3231b91afe2e3ff2e0ad82d8e295320402702c56e73fa03d",
+    ),
+    "point_clustered": (
+        286640,
+        "884f4a3b4e7358329c7a36d6c7790efef05847d6bbfb337d95b22396f218caf4",
+    ),
+    "healpix_isotropic": (
+        3072,
+        "09467f8ed3f039380250a31e8fe8446a1ef2b9e2465d1253b92095f5f1ad12c9",
+    ),
+    "healpix_clustered": (
+        3072,
+        "128e87889f0e2077d4f6b3fc06efedca01cc44b044c91eb904ffca1e7456191f",
+    ),
+}
+_PINS = {
+    "linux-64-py311": _FULL_SKY_LINUX_64,
+    "linux-64-py312": _FULL_SKY_LINUX_64,
+    "osx-arm64-py311": _FULL_SKY,
+    "osx-arm64-py312": _FULL_SKY,
+}
 
 
 def _digest(*arrays: np.ndarray) -> str:

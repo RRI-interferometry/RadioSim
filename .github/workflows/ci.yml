@@ -111,6 +111,10 @@ jobs:
           find output/characterization output/characterization-previous \
             -type f | head -50
 
+      # tests/conftest.py pins the OpenBLAS kernel and NumPy's dispatch level
+      # for every pytest session (tests/support/cpu_pin.py) and refuses to
+      # start one without them, so the characterization digests do not depend
+      # on which CPU the runner lands on. Nothing needs to be exported here.
       - name: Run non-slow tests
         run: >-
           pixi run --environment ${{ matrix.environment }}
@@ -124,7 +128,7 @@ jobs:
         if: failure()
         continue-on-error: true
         run: |
-          fields='^(environment key|cpu model|numpy dispatched features|thread environment|blas build|libc|runner image|numpy runtime|cpu topology|cache topology):'
+          fields='^(environment key|cpu model|numpy dispatched features|thread environment|blas build|libc|runner image|numpy runtime|cpu pin|cpu topology|cache topology):'
           extract() { grep -hE "$fields" "$@" 2>/dev/null | sort -u; }
           if ! ls output/characterization-previous/machine-fingerprint-*.txt >/dev/null 2>&1; then
             echo "no previous-green fingerprint was restored; nothing to diff"

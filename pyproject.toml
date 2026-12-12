@@ -137,9 +137,15 @@ python_functions = ["test_*"]
 # items while implying that the 299 `>>>` lines in `src/radiosim` were covered.
 # Docstring doctests are now a separate, really-executed invocation: the
 # `doctest` pixi task.
+# `-p no:zarr`: zarr registers a pytest plugin (`zarr.testing`) that imports
+# NumPy before `tests/conftest.py` can pin the OpenBLAS kernel and NumPy's
+# dispatch level for the session (see `tests/support/cpu_pin.py`). No test
+# uses it.
 addopts = [
     "-v",
     "--tb=short",
+    "-p",
+    "no:zarr",
 ]
 doctest_optionflags = [
     "NORMALIZE_WHITESPACE",
