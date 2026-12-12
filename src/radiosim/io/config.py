@@ -3877,12 +3877,18 @@ def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     autocorrelation and refused when it is ``cross``.  A ``receiver_bias_only``
     autocorrelation has no noise, so its sigma is zero, and an
     ``inverse_variance`` export of it would be an infinite weight: that pair is
-    refused whenever autocorrelations can be published.
+    refused whenever autocorrelations can be published.  The OSKAR generator
+    takes only what one OSKAR run can hold.
     """
     noise = config.noise
     if noise is None:
         return []
-    issues: list[ConfigIssue] = []
+    from radiosim.io.noise_config import (
+        OSKAR_NOISE_GENERATOR_ID,
+        oskar_generator_conflicts,
+    )
+
+    issues = [ConfigIssue(*conflict) for conflict in oskar_generator_conflicts(noise)]
     correlations = config.baseline_selection.correlations
     if correlations == "cross" and noise.autocorrelations is not None:
         issues.append(
@@ -3899,7 +3905,11 @@ def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                 "noise.autocorrelations",
                 "noise_autocorrelations_required",
                 "is required when the selection publishes autocorrelations: "
-                "'noise_and_receiver_bias' or 'receiver_bias_only'",
+                + (
+                    "'oskar_noise_and_bias' or 'oskar_noise_only'"
+                    if noise.generator == OSKAR_NOISE_GENERATOR_ID
+                    else "'noise_and_receiver_bias' or 'receiver_bias_only'"
+                ),
             )
         )
     if (

@@ -672,7 +672,11 @@ class Simulator:
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
         from radiosim.core.jones.receptor import basis_transform_matrix
-        from radiosim.core.noise import resolve_receiver
+        from radiosim.core.noise import (
+            OSKAR_NOISE_GENERATOR,
+            check_oskar_representable,
+            resolve_receiver,
+        )
 
         internal_pairs = self._internal_noise_pairs()
         if self._resolved.execution.simulator == "mmode" and internal_pairs:
@@ -712,7 +716,7 @@ class Simulator:
         receptors = self.receptors
         native_output = {"linear": "linear_xy", "circular": "circular_rl"}
         antennas = self._instrument_state.instrument.antennas
-        self._noise_receiver = resolve_receiver(
+        receiver = resolve_receiver(
             noise.receiver,
             antenna_numbers=[antenna.id.number for antenna in antennas],
             receptor_feeds=[
@@ -739,6 +743,24 @@ class Simulator:
                 ]
             ),
         )
+        if noise.generator == OSKAR_NOISE_GENERATOR:
+            # Again in the plan, once a beam-derived area is known; here so that
+            # a run OSKAR cannot represent is refused before beams and solvers.
+            check_oskar_representable(
+                noise,
+                receiver=receiver,
+                frequencies_hz=np.asarray(
+                    self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
+                ),
+                channel_widths_hz=np.asarray(
+                    self._resolved.frequency.channel_widths_hz, dtype=np.float64
+                ),
+                integration_time_seconds=np.asarray(
+                    self._resolved.observation.time_grid.integration_time_seconds,
+                    dtype=np.float64,
+                ),
+            )
+        self._noise_receiver = receiver
 
     def _noise_plan(self, solver: Any) -> Any:
         """Return the frozen noise plan for this run, or ``None`` without noise.
@@ -889,6 +911,11 @@ class Simulator:
                 }
             ),
             internal_coherences=internal if correlated else {},
+            frequencies_hz=np.array(
+                self._resolved.frequency.channel_frequencies_hz,
+                dtype=np.float64,
+                copy=True,
+            ),
         )
 
     def _ensure_beam_assignments(self) -> None:

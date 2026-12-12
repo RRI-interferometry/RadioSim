@@ -14,7 +14,11 @@ import numpy as np
 import pytest
 
 from radiosim.api.simulator import Simulator
-from radiosim.core.noise import NOISE_GENERATOR
+from radiosim.core.noise import (
+    NOISE_GENERATOR,
+    OSKAR_NOISE_GENERATOR,
+    NoiseUnsupportedError,
+)
 from radiosim.core.result import SimulationResult
 from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import hybrid_config_mapping
@@ -506,3 +510,114 @@ def test_the_generator_check_is_on_the_run_path(
     with pytest.raises(noise_module.NoiseUnsupportedError) as error:
         _run(tmp_path, noise=_noise())
     assert error.value.code == "noise_generator_unknown"
+
+
+def _oskar_noise(**overrides: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "generator": OSKAR_NOISE_GENERATOR,
+        "sky_temperature": "excluded",
+        "autocorrelations": "oskar_noise_and_bias",
+    }
+    return _noise(**{**data, **overrides})
+
+
+def test_oskar_noise_is_the_same_on_numpy_jax_and_dask(tmp_path: Path) -> None:
+    """The added noise is identical: it is drawn on the host from the seed."""
+    from radiosim.core.noise import oskar_draw_index, oskar_unit_normals
+
+    results = {
+        backend: _run(
+            tmp_path / backend, noise=_oskar_noise(), execution={"backend": backend}
+        )
+        for backend in ("numpy", "jax", "dask")
+    }
+    reference = results["numpy"]
+    assert reference.noise["generator"] == OSKAR_NOISE_GENERATOR
+    assert reference.noise_sigma is not None
+    times, _, channels, _ = reference.visibilities.shape
+    slices = np.arange(times * channels).reshape(times, channels)
+    cross = next(
+        index
+        for index, baseline in enumerate(reference.selection.baselines)
+        if baseline.ant1 != baseline.ant2
+    )
+    # Two antennas: the one cross baseline is OSKAR's first draw of a slice.
+    draws = oskar_unit_normals(7, oskar_draw_index(2, 0, 1), slices)
+    expected = reference.noise_sigma[:, cross] / np.sqrt(2.0)
+    expected = expected * (draws[..., 0::2] + 1j * draws[..., 1::2])
+    for result in results.values():
+        assert result.noise_sigma is not None
+        assert np.array_equal(result.noise_sigma, reference.noise_sigma)
+        assert result.noiseless_visibilities is not None
+        added = result.visibilities - result.noiseless_visibilities
+        np.testing.assert_allclose(added[:, cross], expected, rtol=1e-9, atol=1e-12)
+
+
+def test_oskar_noise_survives_an_hdf5_round_trip(tmp_path: Path) -> None:
+    from radiosim.io.hdf5 import load_result_hdf5, write_result_hdf5
+
+    result = _run(tmp_path, noise=_oskar_noise())
+    path = tmp_path / "oskar.h5"
+    write_result_hdf5(result, path)
+    loaded = load_result_hdf5(path)
+    assert loaded.scientific_sha256 == result.scientific_sha256
+    assert dict(loaded.noise) == dict(result.noise)
+
+
+def test_a_run_oskar_cannot_hold_is_refused_before_the_beams(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_beams(*_: object, **__: object) -> None:
+        raise AssertionError("the beams were loaded")
+
+    monkeypatch.setattr(Simulator, "_ensure_beam_assignments", no_beams)
+    with pytest.raises(NoiseUnsupportedError) as error:
+        _run(
+            tmp_path,
+            noise=_oskar_noise(),
+            receptors={"default": {"basis": "linear"}, "output_basis": "circular"},
+        )
+    assert error.value.code == "noise_oskar_receptor_basis"
+
+
+def test_oskar_autocorrelations_survive_the_file_formats(tmp_path: Path) -> None:
+    """OSKAR draws XY and YX of an autocorrelation apart; the files keep both.
+
+    A file stores the conjugate of RadioSim's visibility (times a ``w`` phase that
+    is 1 on an autocorrelation).
+    """
+    from radiosim.io.measurement_set import (
+        read_measurement_set,
+        write_measurement_set,
+    )
+    from radiosim.io.uvfits import read_uvfits, write_uvfits
+
+    result = _run(tmp_path, noise=_oskar_noise(weights_export="inverse_variance"))
+    autos = [
+        index
+        for index, baseline in enumerate(result.selection.baselines)
+        if baseline.ant1 == baseline.ant2
+    ]
+    hands = result.visibilities[:, autos]
+    assert np.max(np.abs(hands[..., 1] - np.conj(hands[..., 2]))) > 1e-3
+    uvfits = write_uvfits(
+        result,
+        tmp_path / "oskar.uvfits",
+        export_pol_convention="avg",
+        export_feed_label_order="x_east",
+        uvfits_antenna_numbers="add_one",
+        uvfits_precision="float64",
+    )
+    ms = write_measurement_set(
+        result,
+        tmp_path / "oskar.ms",
+        export_pol_convention="avg",
+        export_feed_label_order="x_east",
+    )
+    for loaded, rtol in (
+        (read_uvfits(uvfits), 1e-12),
+        (read_measurement_set(ms), 1e-6),
+    ):
+        np.testing.assert_allclose(
+            np.conj(loaded.visibilities[:, autos]), hands, rtol=rtol
+        )

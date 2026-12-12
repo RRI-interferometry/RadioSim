@@ -7,7 +7,11 @@ noise, and it leaves every fingerprint of the run unchanged.  There is no
 Every choice the physics does not settle is required, with no default:
 
 * ``seed`` keys the counter-based generator.
-* ``generator`` names the generator and its normal transform.
+* ``generator`` names the generator and its normal transform:
+  ``radiosim.philox4x32-10.box-muller.v1``, RadioSim's own stream, or
+  ``oskar.philox4x32-10.box-muller.v1``, the draws of an OSKAR run with the
+  same seed.  The second takes only what one OSKAR run can hold; see
+  :func:`oskar_generator_conflicts`.
 * ``model`` says what is correlated with what.  ``independent`` draws every
   correlation alone; ``baseline_covariance`` gives the four correlations of one
   baseline the covariance of a correlator's noise, the strong-source term
@@ -22,9 +26,11 @@ Every choice the physics does not settle is required, with no default:
   (``excluded``).
 * ``autocorrelations`` says what published autocorrelations get: noise plus
   the receiver-power bias (``noise_and_receiver_bias``, as OSKAR does) or the
-  bias only (``receiver_bias_only``, as hera_sim does).  It is required when
-  the selection can publish autocorrelations and refused when it is
-  ``cross``.
+  bias only (``receiver_bias_only``, as hera_sim does).  The OSKAR generator
+  takes two values of its own instead: ``oskar_noise_and_bias`` (OSKAR's bias,
+  ``sqrt(2)`` times the one above) and ``oskar_noise_only`` (what an OSKAR
+  drift scan writes).  The field is required when the selection can publish
+  autocorrelations and refused when it is ``cross``.
 * ``store_noiseless`` says whether the result also keeps the noiseless cube.
 * ``weights_export`` says what UVFITS and Measurement Set weights mean:
   ``sample_count`` writes the sample count (1); ``inverse_variance`` writes
@@ -64,10 +70,21 @@ from pydantic import Field, field_validator, model_validator
 
 from radiosim.io.model_base import StrictFrozenModel
 
-#: The one generator this release implements: Philox4x32-10 keyed per run by
-#: the seed, counted per cell, with RadioSim's own float64 Box-Muller.
+#: RadioSim's own generator: Philox4x32-10 keyed per run by the seed, counted
+#: per cell, with RadioSim's own float64 Box-Muller.
 NOISE_GENERATOR_ID: Literal["radiosim.philox4x32-10.box-muller.v1"] = (
     "radiosim.philox4x32-10.box-muller.v1"
+)
+
+#: The generator of OSKAR's ``pol_mode Full`` visibility noise, with OSKAR's
+#: key, counters and Box-Muller.
+OSKAR_NOISE_GENERATOR_ID: Literal["oskar.philox4x32-10.box-muller.v1"] = (
+    "oskar.philox4x32-10.box-muller.v1"
+)
+#: The autocorrelation choices that belong to the OSKAR generator alone.
+OSKAR_AUTOCORRELATION_MODES: tuple[str, ...] = (
+    "oskar_noise_and_bias",
+    "oskar_noise_only",
 )
 
 _StrictPositiveFloat = Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0)]
@@ -305,21 +322,97 @@ class NoiseConfig(StrictFrozenModel):
     """The ``noise:`` section: additive thermal noise on the finished cube."""
 
     seed: _Seed
-    generator: Literal["radiosim.philox4x32-10.box-muller.v1"]
+    generator: Literal[
+        "radiosim.philox4x32-10.box-muller.v1",
+        "oskar.philox4x32-10.box-muller.v1",
+    ]
     model: Literal["independent", "baseline_covariance", "array_covariance"]
     receiver: ReceiverConfig
     sky_temperature: Literal["run_autocorrelations", "excluded"]
     autocorrelations: (
-        Literal["noise_and_receiver_bias", "receiver_bias_only"] | None
+        Literal[
+            "noise_and_receiver_bias",
+            "receiver_bias_only",
+            "oskar_noise_and_bias",
+            "oskar_noise_only",
+        ]
+        | None
     ) = None
     bandwidth_factor: _StrictPositiveFloat | None = None
     store_noiseless: Annotated[bool, Field(strict=True)]
     weights_export: Literal["sample_count", "inverse_variance"]
 
 
+def oskar_generator_conflicts(noise: NoiseConfig) -> tuple[tuple[str, str, str], ...]:
+    """Return the ``noise:`` choices that the chosen generator cannot take.
+
+    Each entry is ``(path, code, message)``.  Under the OSKAR generator these
+    are the choices no OSKAR run can hold; under RadioSim's own generator, the
+    autocorrelation choices that mean OSKAR's formulas.
+    """
+    conflicts: list[tuple[str, str, str]] = []
+    if noise.generator != OSKAR_NOISE_GENERATOR_ID:
+        if noise.autocorrelations in OSKAR_AUTOCORRELATION_MODES:
+            conflicts.append(
+                (
+                    "noise.autocorrelations",
+                    "noise_autocorrelations_need_oskar_generator",
+                    f"{noise.autocorrelations!r} is what OSKAR writes and needs "
+                    f"generator {OSKAR_NOISE_GENERATOR_ID!r}; use "
+                    "'noise_and_receiver_bias' or 'receiver_bias_only'",
+                )
+            )
+        return tuple(conflicts)
+    if noise.model != "independent":
+        conflicts.append(
+            (
+                "noise.model",
+                "noise_oskar_model",
+                f"OSKAR draws every correlation alone, so its generator takes "
+                f"model 'independent' and not {noise.model!r}",
+            )
+        )
+    if noise.sky_temperature != "excluded":
+        conflicts.append(
+            (
+                "noise.sky_temperature",
+                "noise_oskar_sky_temperature",
+                "OSKAR takes one fixed rms per station and channel and never adds "
+                "the simulated sky to it; its generator needs sky_temperature "
+                "'excluded', with any sky contribution inside the receiver values",
+            )
+        )
+    if (
+        noise.autocorrelations is not None
+        and noise.autocorrelations not in OSKAR_AUTOCORRELATION_MODES
+    ):
+        conflicts.append(
+            (
+                "noise.autocorrelations",
+                "noise_oskar_autocorrelations",
+                f"OSKAR does not write {noise.autocorrelations!r} autocorrelations; "
+                "use 'oskar_noise_and_bias' (a run with channel_bandwidth_hz and "
+                "time_average_sec set, not a drift scan) or 'oskar_noise_only' (a "
+                "drift scan, or either of the two settings zero)",
+            )
+        )
+    if noise.seed >= 2**32:
+        conflicts.append(
+            (
+                "noise.seed",
+                "noise_oskar_seed",
+                "OSKAR keys its generator with an unsigned 32-bit seed; give a "
+                "seed below 2**32",
+            )
+        )
+    return tuple(conflicts)
+
+
 __all__ = [
     "BEAM_SOLID_ANGLE_AREA",
     "NOISE_GENERATOR_ID",
+    "OSKAR_AUTOCORRELATION_MODES",
+    "OSKAR_NOISE_GENERATOR_ID",
     "RECEPTOR_FEED_PAIRS",
     "FrequencyTableConfig",
     "NoiseConfig",
@@ -329,4 +422,5 @@ __all__ = [
     "ReceiverTableConfig",
     "ReceiverValueConfig",
     "ReceptorValueConfig",
+    "oskar_generator_conflicts",
 ]

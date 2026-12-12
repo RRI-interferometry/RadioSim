@@ -63,6 +63,9 @@ worker count, the time partition, the chunking, or which other baselines the
 selection holds.  ``baseline_covariance`` needs four more real normals per cross
 baseline and takes them from counters with bit 30 of the antenna ``p`` word set,
 which no other draw uses.
+
+``generator: oskar.philox4x32-10.box-muller.v1`` draws OSKAR's noise instead;
+see the section on OSKAR's generator below and :func:`oskar_unit_normals`.
 """
 
 from __future__ import annotations
@@ -97,6 +100,8 @@ NOISE_SCHEMA: Final = "radiosim.noise.v1"
 NOISE_CONVENTION: Final = "radiosim.noise.sum-convention.v1"
 #: The generator implemented here.
 NOISE_GENERATOR: Final = "radiosim.philox4x32-10.box-muller.v1"
+#: OSKAR's generator for ``pol_mode Full`` visibility noise.
+OSKAR_NOISE_GENERATOR: Final = "oskar.philox4x32-10.box-muller.v1"
 #: How the correlated models draw, recorded with them.
 NOISE_COVARIANCE_SCHEME: Final = "radiosim.noise.receptor-wishart.v1"
 #: Boltzmann's constant, exact in SI since 2019.
@@ -237,6 +242,193 @@ def complex_unit_normals(
     angle = 2.0 * math.pi * angle_uniform
     scale = radius / math.sqrt(2.0)
     return (scale * np.cos(angle)) + 1j * (scale * np.sin(angle))
+
+
+# ------------------------------------------------------------ OSKAR's generator
+#
+# What OSKAR does, read in its source at commit a31fa3eb (2.12.3-dev) and
+# checked against runs of that build:
+#
+# * oskar/math/private_random_generators.h:22-35: Random123 philox4x32 (10
+#   rounds) with key (seed, 0xCAFEF00D).
+# * oskar/vis/src/oskar_vis_block_add_system_noise.c:115-116, 194-195: two
+#   calls per baseline, with counters (c, slice, 0, 0) and (c + 1, slice, 0, 0).
+#   c runs over the cross baselines (a1 < a2, a1 slowest) and then over the
+#   stations' autocorrelations (137-138, 216-217), and starts at zero in every
+#   slice.
+# * the same file, 278-279: slice = time index * channel count + channel index,
+#   over the whole run, so the block sizes do not matter.
+# * oskar/math/private_random_helpers.h:52-73, 94-109: the Box-Muller pair is
+#   (sin, cos) of pi times a map of the FIRST word, with the radius from the
+#   second.  The map's name says "minus 1 to 1", but it casts an unsigned
+#   32-bit word through a 64-bit long, so it covers (0, 2).
+# * add_system_noise.c:196-204: the eight normals are Re and Im of XX, XY, YX
+#   and YY, times sqrt(rms_1 * rms_2).
+# * the same file, 218-225: an autocorrelation uses the first six: Re XX, Re XY,
+#   Im XY, Re YX, Im YX, Re YY, times sqrt(2) * rms, and adds
+#   sqrt(2) * rms * sqrt(2 * bandwidth * time average) to Re XX and Re YY.  Its
+#   XY and YX are two separate draws, not conjugates.
+# * oskar/apps/src/oskar_settings_to_telescope.cpp:149-153: a drift scan never
+#   sets the time average, so its autocorrelations carry no such mean.
+#
+# The draws and the standard deviation's square root are float64 in OSKAR's
+# single and double precision alike.
+
+_OSKAR_KEY_WORD_1: Final = 0xCAFEF00D
+#: OSKAR keeps the slice index and the draw counter in C ``int``.
+_OSKAR_INT_LIMIT: Final = 2**31
+
+
+def _libm(function: Callable[[float], float], values: np.ndarray) -> np.ndarray:
+    """Apply a ``math`` function elementwise: the platform's C library.
+
+    NumPy's own vectorised ``log``, ``sin`` and ``cos`` may round differently
+    from the C library, and differently between processors.
+    """
+    return np.fromiter(
+        map(function, values.ravel().tolist()), dtype=np.float64, count=values.size
+    ).reshape(values.shape)
+
+
+def oskar_unit_normals(
+    seed: int,
+    draw_index: npt.ArrayLike,
+    slice_index: npt.ArrayLike,
+) -> np.ndarray:
+    """Return OSKAR's eight real unit normals for each draw, on a last axis.
+
+    ``draw_index`` counts cross baselines and then autocorrelations within one
+    slice (:func:`oskar_draw_index`); ``slice_index`` is
+    ``time index * channel count + channel index``.  The generator's integers
+    are OSKAR's exactly.  The normals go through the platform's ``log``, ``sin``
+    and ``cos``: against OSKAR built with Apple clang on arm64, 1017 of
+    1 000 000 normals differed, by at most 2 units in the last place, all of
+    them in the sine, where that build calls a combined sine-cosine routine.
+    """
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ValueError("an OSKAR seed must be an integer in [0, 2**32)")
+    draw, slices = np.broadcast_arrays(
+        np.asarray(draw_index, dtype=np.int64),
+        np.asarray(slice_index, dtype=np.int64),
+    )
+    if draw.size and (
+        draw.min() < 0
+        or 2 * int(draw.max()) + 1 >= _OSKAR_INT_LIMIT
+        or slices.min() < 0
+        or slices.max() >= _OSKAR_INT_LIMIT
+    ):
+        raise ValueError("an OSKAR counter is out of range")
+    out = np.empty((*draw.shape, 8), dtype=np.float64)
+    for call in (0, 1):
+        words = philox4x32_10(
+            (2 * draw + call, slices, 0, 0), (seed, _OSKAR_KEY_WORD_1)
+        )
+        for pair in (0, 1):
+            # Both maps are exact in float64, so a fused multiply-add in
+            # OSKAR's build cannot change them.
+            turn = words[2 * pair].astype(np.float64) * 2.0**-31 + 2.0**-32
+            uniform = words[2 * pair + 1].astype(np.float64) * 2.0**-32 + 2.0**-33
+            angle = math.pi * turn
+            radius = np.sqrt(-2.0 * _libm(math.log, uniform))
+            first = 4 * call + 2 * pair
+            out[..., first] = _libm(math.sin, angle) * radius
+            out[..., first + 1] = _libm(math.cos, angle) * radius
+    return out
+
+
+def oskar_draw_index(station_count: int, first: int, second: int) -> int:
+    """Return OSKAR's draw index of one baseline within a slice.
+
+    Stations are numbered from zero.  ``first < second`` is a cross baseline and
+    ``first == second`` an autocorrelation, which OSKAR draws after all cross
+    baselines.  OSKAR 2.12.3-dev refuses noise on a run with autocorrelations
+    alone, so there is no other layout.
+    """
+    if not 0 <= first <= second < station_count:
+        raise ValueError("stations must satisfy 0 <= first <= second < count")
+    if first == second:
+        return station_count * (station_count - 1) // 2 + first
+    return first * station_count - first * (first + 1) // 2 + (second - first - 1)
+
+
+def check_oskar_representable(
+    config: NoiseConfig,
+    *,
+    receiver: ResolvedReceiver,
+    frequencies_hz: np.ndarray,
+    channel_widths_hz: np.ndarray,
+    integration_time_seconds: np.ndarray,
+) -> None:
+    """Refuse a run whose noise no single OSKAR run can hold.
+
+    OSKAR has linear x and y feeds, one rms per station and channel, channels at
+    ``start + k * increment`` with one bandwidth, and one time average.
+    """
+    from radiosim.io.noise_config import oskar_generator_conflicts
+
+    conflicts = oskar_generator_conflicts(config)
+    if conflicts:
+        raise NoiseUnsupportedError(*conflicts[0])
+    if any(feeds != ("x", "y") for feeds in receiver.receptor_feeds) or not all(
+        receiver.native_is_output_basis
+    ):
+        raise NoiseUnsupportedError(
+            "noise.generator",
+            "noise_oskar_receptor_basis",
+            "OSKAR has linear x and y feeds and reports XX, XY, YX and YY; its "
+            "generator needs linear receptors reported in the linear basis",
+        )
+    values = receiver.sefd_per_receptor_jy
+    if values is not None:
+        unequal = np.flatnonzero(
+            np.any(
+                np.abs(values[:, :, 0] - values[:, :, 1])
+                > BEAM_AREA_RECEPTOR_RTOL * np.abs(values[:, :, 0]),
+                axis=1,
+            )
+        )
+        if unequal.size:
+            numbers = [receiver.antenna_numbers[int(row)] for row in unequal.tolist()]
+            raise NoiseUnsupportedError(
+                "noise.receiver",
+                "noise_oskar_receptor_values",
+                f"antennas {numbers} have different values for their two receptors; "
+                "OSKAR has one rms per station",
+            )
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    count = frequencies.size
+    if count > 1:
+        step = (frequencies[-1] - frequencies[0]) / (count - 1)
+        uniform = frequencies[0] + step * np.arange(count)
+        if np.any(
+            np.abs(frequencies - uniform) > EXACT_FREQUENCY_RTOL * np.abs(frequencies)
+        ):
+            raise NoiseUnsupportedError(
+                "obs_frequency",
+                "noise_oskar_frequency_grid",
+                "OSKAR's channels are start + k * increment; this run's are not "
+                "evenly spaced",
+            )
+    for name, path, array in (
+        ("channel width", "obs_frequency", channel_widths_hz),
+        ("integration time", "obs_time", integration_time_seconds),
+    ):
+        steps = np.asarray(array, dtype=np.float64)
+        if np.any(np.abs(steps - steps[0]) > EXACT_FREQUENCY_RTOL * steps[0]):
+            raise NoiseUnsupportedError(
+                path,
+                "noise_oskar_sample_size",
+                f"OSKAR has one {name} per run; this run has several",
+            )
+    stations = len(receiver.antenna_numbers)
+    slices = count * np.asarray(integration_time_seconds).size
+    if slices > _OSKAR_INT_LIMIT or stations * (stations + 1) > _OSKAR_INT_LIMIT:
+        raise NoiseUnsupportedError(
+            "noise.generator",
+            "noise_oskar_counter_range",
+            "this run has more time-channel slices or baselines than OSKAR's "
+            "31-bit counters hold",
+        )
 
 
 # ------------------------------------------------------------ receiver tables
@@ -1445,9 +1637,13 @@ class ThermalNoisePlan:
     pair to its noiseless ``(T, F, 2, 2)`` visibility from an internal solve
     and, where given, replaces the published one.
 
+    ``frequencies_hz`` is needed by the OSKAR generator alone, whose runs have
+    evenly spaced channels.
+
     Construction refuses a generator this module does not implement, a
-    receiver whose beam-derived area is still pending, and a missing internal
-    autocorrelation, so no plan that could draw the wrong noise exists.
+    receiver whose beam-derived area is still pending, a missing internal
+    autocorrelation, and a run the OSKAR generator cannot represent, so no plan
+    that could draw the wrong noise exists.
     """
 
     config: NoiseConfig
@@ -1459,19 +1655,37 @@ class ThermalNoisePlan:
     internal_coherences: Mapping[tuple[int, int], np.ndarray] = field(
         default_factory=dict[tuple[int, int], np.ndarray]
     )
+    frequencies_hz: np.ndarray | None = None
 
     def __post_init__(self) -> None:
-        if self.config.generator != NOISE_GENERATOR:
+        if self.config.generator not in (NOISE_GENERATOR, OSKAR_NOISE_GENERATOR):
             raise NoiseUnsupportedError(
                 "noise.generator",
                 "noise_generator_unknown",
-                f"generator {self.config.generator!r} is not implemented; the one "
-                f"implemented generator is {NOISE_GENERATOR!r}",
+                f"generator {self.config.generator!r} is not implemented; the "
+                f"implemented generators are {NOISE_GENERATOR!r} and "
+                f"{OSKAR_NOISE_GENERATOR!r}",
             )
         if not self.receiver.complete:
             raise ValueError(
                 "the receiver's effective area from the beam is not resolved yet"
             )
+        if self.config.generator == OSKAR_NOISE_GENERATOR:
+            if self.frequencies_hz is None:
+                raise ValueError("the OSKAR generator needs the channel frequencies")
+            check_oskar_representable(
+                self.config,
+                receiver=self.receiver,
+                frequencies_hz=self.frequencies_hz,
+                channel_widths_hz=self.channel_widths_hz,
+                integration_time_seconds=self.integration_time_seconds,
+            )
+        else:
+            from radiosim.io.noise_config import oskar_generator_conflicts
+
+            conflicts = oskar_generator_conflicts(self.config)
+            if conflicts:
+                raise NoiseUnsupportedError(*conflicts[0])
         correlated = self.config.model != "independent"
         if correlated != (self.receiver.output_transforms is not None):
             raise ValueError(
@@ -1594,6 +1808,8 @@ class ThermalNoisePlan:
         time_count, baseline_count, channel_count = cube.shape[:3]
         if cube.shape[3:] != (2, 2) or baseline_count != len(self.pairs):
             raise ValueError("host cube does not match the noise plan")
+        if self.config.generator == OSKAR_NOISE_GENERATOR:
+            return self._realise_oskar(time_count, channel_count)
         if self.config.model != "independent":
             return self._realise_correlated(cube)
         powers = self._receptor_powers(cube)
@@ -1646,6 +1862,71 @@ class ThermalNoisePlan:
                 draws[:, :, 3] += bias[None, :, 1]
             noise[:, baseline] = draws
             sigma[:, baseline] = cell_sigma
+        noise.setflags(write=False)
+        sigma.setflags(write=False)
+        return NoiseRealisation(
+            noise=noise,
+            sigma=sigma,
+            record=self.record(),
+            store_noiseless=self.config.store_noiseless,
+        )
+
+    # ------------------------------------------------------- OSKAR's generator
+
+    def _realise_oskar(self, time_count: int, channel_count: int) -> NoiseRealisation:
+        """Draw what OSKAR adds, halved into the ``sum`` convention.
+
+        OSKAR's input is the rms of one real part in the ``avg`` convention,
+        ``SEFD / sqrt(2 dnu tau)``.  Everything below is computed as OSKAR
+        computes it and multiplied by one half at the end, which is exact.
+        OSKAR's station number is the antenna's rank in increasing antenna
+        number over the whole instrument, so a baseline's noise does not depend
+        on the selection.  ``sigma`` is the sigma of what is drawn: an
+        autocorrelation's cross hands have ``sqrt(2)`` times the radiometer
+        equation's, because OSKAR gives each of their parts the full variance.
+        """
+        numbers = sorted(self.receiver.antenna_numbers)
+        station = {number: index for index, number in enumerate(numbers)}
+        row_of = {
+            number: index for index, number in enumerate(self.receiver.antenna_numbers)
+        }
+        twice_samples = 2.0 * self._sample_counts()
+        shape = (time_count, len(self.pairs), channel_count, 4)
+        sigma = np.zeros(shape)
+        noise = np.zeros(shape, dtype=np.complex128)
+        slices = np.arange(time_count * channel_count, dtype=np.int64).reshape(
+            time_count, channel_count
+        )
+        with_bias = self.config.autocorrelations == "oskar_noise_and_bias"
+        root_two = math.sqrt(2.0)
+
+        def rms(number: int) -> np.ndarray:
+            return self._sefd[row_of[number], :, 0][None, :] / np.sqrt(twice_samples)
+
+        for baseline, (p, q) in enumerate(self.pairs):
+            draws = oskar_unit_normals(
+                self.config.seed,
+                oskar_draw_index(len(numbers), station[p], station[q]),
+                slices,
+            )
+            parts = np.zeros((time_count, channel_count, 8))
+            if p == q:
+                deviation = rms(p) * root_two
+                # Re XX, then XY, then YX, then Re YY; the imaginary parts of
+                # the parallel hands stay zero.
+                parts[..., (0, 2, 3, 4, 5, 6)] = deviation[..., None] * draws[..., :6]
+                if with_bias:
+                    mean = deviation * np.sqrt(twice_samples)
+                    parts[..., 0] += mean
+                    parts[..., 6] += mean
+                spread = deviation[..., None] * np.array([1.0, root_two, root_two, 1.0])
+            else:
+                deviation = np.sqrt(rms(p) * rms(q))
+                parts[...] = deviation[..., None] * draws
+                spread = np.repeat(root_two * deviation[..., None], 4, axis=-1)
+            noise[:, baseline].real = 0.5 * parts[..., 0::2]
+            noise[:, baseline].imag = 0.5 * parts[..., 1::2]
+            sigma[:, baseline] = 0.5 * spread
         noise.setflags(write=False)
         sigma.setflags(write=False)
         return NoiseRealisation(
@@ -1882,12 +2163,14 @@ def build_noise_plan(
     integration_time_seconds: np.ndarray,
     internal_autocorrelations: Mapping[int, np.ndarray] | None = None,
     internal_coherences: Mapping[tuple[int, int], np.ndarray] | None = None,
+    frequencies_hz: np.ndarray | None = None,
 ) -> ThermalNoisePlan:
     """Freeze one plan for this run: the one way ``Simulator.run`` builds it.
 
     ``receiver`` is the receiver :func:`resolve_receiver` resolved in setup,
     completed by :meth:`ResolvedReceiver.with_beam_area` when its area comes
-    from the beam.  The plan's own construction checks the generator, the
+    from the beam.  ``frequencies_hz`` is required by the OSKAR generator.  The
+    plan's own construction checks the generator, the
     receiver and the internal autocorrelations.
     """
     return ThermalNoisePlan(
@@ -1900,6 +2183,11 @@ def build_noise_plan(
         channel_widths_hz=np.array(channel_widths_hz, dtype=np.float64, copy=True),
         internal_autocorrelations=dict(internal_autocorrelations or {}),
         internal_coherences=dict(internal_coherences or {}),
+        frequencies_hz=(
+            None
+            if frequencies_hz is None
+            else np.array(frequencies_hz, dtype=np.float64, copy=True)
+        ),
     )
 
 
@@ -1911,6 +2199,7 @@ __all__ = [
     "NOISE_COVARIANCE_SCHEME",
     "NOISE_GENERATOR",
     "NOISE_SCHEMA",
+    "OSKAR_NOISE_GENERATOR",
     "NoiseRealisation",
     "NoiseResolutionError",
     "NoiseUnsupportedError",
@@ -1922,10 +2211,13 @@ __all__ = [
     "beam_effective_area_m2",
     "beam_receptor_solid_angle",
     "build_noise_plan",
+    "check_oskar_representable",
     "complex_unit_normals",
     "needed_coherence_pairs",
     "needed_power_antennas",
     "noise_key",
+    "oskar_draw_index",
+    "oskar_unit_normals",
     "philox4x32_10",
     "read_receiver_table_file",
     "resolve_receiver",
