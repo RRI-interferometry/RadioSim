@@ -1679,9 +1679,16 @@ Rayleigh-Jeans regridding keeps the existing direct temperature operation,
 including signed and zero pixels. Regridding preserves the coordinate frame,
 frequency grid, RING/NEST ordering and storage precision, and keeps the
 existing restrictions on changing payloads with attached native evidence.
-The Stokes-I correction does not change Q/U/V's component-wise spatial
-resampling. Spin-aware transport between pixel directions remains a separate
-design decision.
+Stokes V is resampled like a Rayleigh-Jeans Stokes-I map. Q and U are a
+spin-2 field and are resampled together: each value is parallel-transported
+along the great circle into the North/East basis of the pixel it is averaged
+into (downgrade) or copied to (upgrade), then averaged or copied as
+``healpy.ud_grade`` does for a scalar. Resampling Q and U as two scalars
+ignores that the basis turns across a pixel. On the smooth test field of
+the changelog (l up to 24, NumPy seed 1) downgraded from NSIDE 64 to 32, that
+left an error of 7.7e-2 of the peak polarized intensity within 15 degrees of
+the poles, against 1.7e-3 with the transport, measured against healpy's
+spin-2 harmonic synthesis; the values depend on the field.
 
 Alias forms resolve through the loader registry. For example,
 ``kind: gsm2008`` becomes ``diffuse_sky`` with ``model: gsm2008``,
@@ -1812,19 +1819,79 @@ are ``rayleigh-jeans`` the kelvins are added directly, which is exact. A
 under either target, and a ``planck`` target rejects a negative summed
 intensity (for example a mean-subtracted RJ map); both raise ``ValueError``
 rather than clip. Stokes Q/U/V maps are K_RJ by convention under either label
-and are added with the linear Rayleigh-Jeans factor. A declared
-``monopole_k`` is dropped from the combined provenance when the inputs'
-labels differ from the target (a sum of kelvins in different labels is not a
-temperature in either); the measured monopole of a full-sky result stands in.
-A single input is returned unchanged with its own label.
+and are added with the linear Rayleigh-Jeans factor. Combined into a
+``healpix_map``, a hybrid input contributes both its map and its point
+sources, binned with the same nearest-pixel rule as
+``materialize_healpix_model``. Declared ``monopole_k`` values (each the mean
+of the input's first channel, in its own label) are merged the same way:
+each is converted to intensity at the first channel of the combined grid, the
+intensities are added, and the sum is read back in the target label. Planck
+temperatures do not add (Planck 50 mK + 30 mK is 0.0766 K at 150 MHz, not
+0.08 K). When a value cannot be merged, the measured monopole of a full-sky
+result stands in. A single input is returned unchanged with its own label,
+except a hybrid asked for as a ``healpix_map``, whose point sources are binned
+into its own map by the same rule.
 
-Mixing point catalogs with diffuse HEALPix models is blocked by default
-because it can double-count bright sources. If disjointness was verified
-out of band, pass ``assume_disjoint=True`` (or ``sky_model.assume_disjoint:
-true`` in YAML) to skip only the double-counting rules while keeping
-monopole checks. Set ``mixed_model_policy="warn"`` or ``"allow"`` only
-when you need the broader override that also relaxes UNKNOWN monopole
-escalation.
+Before anything is added, ``prepare_sky_model`` checks that no source is
+counted twice. Each input contributes a diffuse layer (its HEALPix map) and a
+point layer (its point sources); a hybrid contributes both. Every pair of
+layers from two different inputs is checked. Footprints decide first: two
+inputs whose ``coverage_footprint`` values share no pixel (compared on the
+coarser of their two grids) share no sky and pass. A full-sky input meets
+every other input; an input with no footprint is treated as overlapping. For
+inputs that share sky, or may:
+
+- **map + catalogue** passes when the map is fully source-subtracted
+  (``source_subtraction: all``), or subtracted above a threshold that the
+  catalogue picks up exactly. Under ``gate_mode: reference`` the threshold,
+  scaled with the power law ``subtraction_scaling_alpha`` (default -0.7) to the
+  catalogue's ``flux_completeness_freq_hz``, must equal the catalogue's floor
+  (``flux_completeness_jy[0]``, to a relative 1e-12): a higher floor loses the
+  sources in between, a lower one counts them twice. Under
+  ``gate_mode: per_channel`` the catalogue is cut to each channel (above), so
+  it must start at or below the lowest scaled threshold and reach the highest.
+- **catalogue + catalogue** passes when the two completeness bands, scaled to
+  one frequency with the same power law, do not overlap (a confusion layer
+  that ends where a bright catalogue starts). Otherwise a source can be in
+  both.
+- **map + map** always passes this check. Provenance does not say which
+  emission a map holds, so two components (synchrotron and dust) cannot be
+  told from two surveys of the same emission; keeping them apart is up to
+  you.
+
+A map's angular resolution plays no part: a map with no source subtraction
+holds the sources whatever its resolution. ``flux_completeness_jy`` must be
+ordered (``0 <= S_min <= S_max``, ``S_max`` may be ``inf``) and
+``angular_resolution_rad`` too (``0 <= theta_min <= theta_max``). A combined
+model's angular range is the union of its inputs' ranges.
+
+Every input with a HEALPix map must declare its ``monopole_convention``; a
+catalogue without a map need not, since its sources add their own flux. Use
+``no_monopole`` for a component with no sky-average level of its own, such as
+CMB anisotropy: it combines with every convention, while a
+``mean_subtracted`` map (whose level was removed) is refused beside an
+absolute one under every policy. Two inputs that each declare
+``absolute_with_cmb`` are refused under every policy, and with
+``assume_disjoint``, when their footprints overlap or are not known: their sum
+would count the CMB twice there. Patches with disjoint footprints carry it
+once per pixel and combine, a union that covers the whole sky included. Keep
+the CMB in one input otherwise, for example by loading the others with
+``include_cmb=False``.
+
+``SkyProvenance.cmb_brightness`` (``rayleigh_jeans``, ``thermodynamic`` or
+``linearized``)
+states how the CMB an input carries is written into its map. When two or more
+inputs carry CMB (``absolute_with_cmb`` or a declared ``cmb_brightness``),
+different forms are refused under every policy, and an input that declares
+none is refused under ``error``, warned about under ``warn`` and let through
+under ``allow``. A single CMB carrier needs no form.
+
+If disjointness was verified out of band, pass ``assume_disjoint=True`` (or
+``sky_model.assume_disjoint: true`` in YAML) to skip only the
+double-counting rules while keeping the monopole and CMB checks. Set
+``mixed_model_policy="warn"`` or ``"allow"`` only when you need the broader
+override that also relaxes the escalation of an undeclared monopole
+convention or CMB form.
 
 Realistic Foreground Recipe
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -1895,28 +1962,31 @@ grid (``SkyRegion.coordinate_range(0, 360, -90, 90)``, a circle of radius 180
 deg) gives ``FULL_SKY`` coverage. RACS, which is fetched through CASDA TAP with its own
 ``max_rows`` default, has no such guard and is called as before.
 
-``bright_catalog_flux_min_jy`` cannot be lowered freely. For a template
-subtracted with ``gate_mode="reference"`` it must be at least the diffuse
-template's subtraction threshold scaled (alpha = -0.7) to the
-catalogue's frequency, or the sources between the two would be counted twice.
-For a template subtracted with ``gate_mode="per_channel"`` it is the other way
-round: the combine cuts the catalogue to the map's channels, so a lower floor
-counts nothing twice, and the floor must be at most the lowest of the
-per-channel thresholds scaled from the recipe's channels to the catalogue's
-frequency, or a source removed from the map in some channel may be in neither
-layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the floor is at least
-3.294 Jy for ``gleam`` at 200 MHz and
-4.029 Jy at 150 MHz (``tgss``). A lower floor raises ``ValueError``. With a
-VizieR or RACS catalogue and a pygdsm template it does so before anything is
-downloaded when the floor fails at every frequency the catalogue's flux limit
+``bright_catalog_flux_min_jy`` is not free. For a template subtracted with
+``gate_mode="reference"`` it must equal the diffuse template's subtraction
+threshold scaled with the power law (alpha = -0.7) to the catalogue's
+frequency, to a relative 1e-12: a lower floor counts the sources between the
+two twice, a higher one leaves them in neither layer, and both raise
+``ValueError`` naming the scaled threshold. For a template subtracted with
+``gate_mode="per_channel"`` the combine cuts the catalogue to the map's
+channels, so a lower floor counts nothing twice, and the floor must be at most
+the lowest of the per-channel thresholds scaled from the recipe's channels to
+the catalogue's frequency, or a source removed from the map in some channel
+may be in neither layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the
+floor is ``2 * (200/408)**-0.7`` = 3.2943604304344283 Jy for ``gleam`` at
+200 MHz and 4.029 Jy at 150 MHz (``tgss``). The former 3.3 Jy floor beside
+``gleam`` lost 4 GLEAM EGC sources whole-sky, with ``Fpwide`` from 3.2947
+to 3.2997 Jy and 13.19 Jy in total (the CfA mirror's answer of 2026-11-26 to
+the whole table down to 3.0 Jy, kept in ``tests/fixtures``). With a
+VizieR or RACS catalogue and a pygdsm template a floor is refused before
+anything is downloaded when it fits no frequency the catalogue's flux limit
 can be at. That is one frequency for every catalogue but WENSS, whose loaded
 rows decide between its parts' 325 and 352 MHz: with ``haslam`` a WENSS floor
-below 2.2177 Jy fails at both and is refused first, while one from 2.2177 to
-just below 2.3452 Jy fails at 325 MHz only and is refused after the download
-if the loaded rows are at 325 MHz. A confusion band that does not end at the
+must be 2.2177 Jy (352 MHz) or 2.3452 Jy (325 MHz), and one that is the
+first is refused after the download if the loaded rows are at 325 MHz. A confusion band that does not end at the
 floor and a dN/dS preset of another frequency are refused before any download
-too. A lower floor fetches more rows only with a
-template subtracted deeper, declared through
+too. Another floor needs a template subtracted at that floor, declared
+through
 ``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` (or ``flux_min``) in
 ``bright_catalog_kwargs`` overrides the floor sent to the catalogue, and that
 floor is checked too, before any download, in two ways:

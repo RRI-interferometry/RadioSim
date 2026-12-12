@@ -547,17 +547,20 @@ def test_disjointness_alpha_changes_threshold():
     the pass/fail boundary of the completeness rule."""
     nside = 8
     freqs = np.array([150e6])
-    # Diffuse subtracted at 1 Jy @ 150 MHz; catalog completeness 0.7 Jy @ 60 MHz.
+    # Diffuse subtracted at 1 Jy @ 150 MHz; catalog completeness 0.16 Jy @ 60 MHz.
+    # Rule 2.2 passes only when the scaled threshold equals the catalogue floor
+    # (a lower floor counts sources twice, a higher one loses them), so the
+    # floor sits where alpha = +2 puts the threshold.
     diffuse = _diffuse_subtracted(nside, freqs, threshold_jy=1.0, nu_hz=150e6, name="d")
-    catalog = _catalog_with_completeness(0.7, nu_hz=60e6, name="c")
+    catalog = _catalog_with_completeness(0.4**2, nu_hz=60e6, name="c")
     models = [diffuse, catalog]
 
     # Scaling 1 Jy from 150->60 MHz: factor (60/150)**alpha.
-    # alpha = -2.0 -> factor = (0.4)**-2 = 6.25 -> 6.25 Jy > 0.7 -> NOT disjoint (raises).
-    with pytest.raises(ValueError):
+    # alpha = -2.0 -> factor = (0.4)**-2 = 6.25 -> 6.25 Jy > 0.16 -> double counted.
+    with pytest.raises(ValueError, match="double-counted"):
         check_physical_disjointness(models, "error", alpha=-2.0)
 
-    # alpha = +2.0 -> factor = (0.4)**2 = 0.16 -> 0.16 Jy <= 0.7 -> disjoint (passes).
+    # alpha = +2.0 -> factor = (0.4)**2 = 0.16 -> equals the floor -> tiles (passes).
     check_physical_disjointness(models, "error", alpha=2.0)
 
 

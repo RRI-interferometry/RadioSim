@@ -10,12 +10,20 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from ..containers import (
+    CmbBrightness,
     MonopoleConvention,
     SkyCoverage,
     SkyProvenance,
     SourceSubtractionStatus,
     SubtractionGateMode,
+)
+from ..containers.constants import (
+    BrightnessConversion,
+    brightness_temp_to_flux_density,
+    flux_density_to_brightness_temp,
 )
 
 if TYPE_CHECKING:
@@ -27,9 +35,11 @@ def _merge_monopole_convention(models: list[SkyModel]) -> MonopoleConvention:
     """Reduce ``monopole_convention`` across inputs.
 
     UNKNOWN inputs are ignored; among declared conventions MEAN_SUBTRACTED
-    wins, then ABSOLUTE_WITH_CMB, else ABSOLUTE_NO_CMB.  An all-UNKNOWN set
-    downgrades to UNKNOWN.  (``_check_monopole_consistency`` has already
-    rejected numerically-incompatible mixes upstream.)
+    wins, then ABSOLUTE_WITH_CMB, then ABSOLUTE_NO_CMB, and NO_MONOPOLE only
+    when it is the only one (a component with no sky-average level adds none
+    to the others').  An all-UNKNOWN set downgrades to UNKNOWN.
+    (``_check_monopole_consistency`` has already rejected
+    numerically-incompatible mixes upstream.)
     """
     conventions = {
         m.provenance.monopole_convention
@@ -38,6 +48,8 @@ def _merge_monopole_convention(models: list[SkyModel]) -> MonopoleConvention:
     }
     if not conventions:
         return MonopoleConvention.UNKNOWN
+    if conventions == {MonopoleConvention.NO_MONOPOLE}:
+        return MonopoleConvention.NO_MONOPOLE
     if MonopoleConvention.MEAN_SUBTRACTED in conventions:
         return MonopoleConvention.MEAN_SUBTRACTED
     if MonopoleConvention.ABSOLUTE_WITH_CMB in conventions:
@@ -124,14 +136,77 @@ def _merge_monopole_k(
     return float(sum(monopoles)), None
 
 
+def merge_monopole_in_intensity(
+    models: list[SkyModel],
+    *,
+    frequency_hz: float,
+    target: BrightnessConversion,
+) -> float | None:
+    """Merge declared monopoles as intensities, read back in ``target``.
+
+    ``monopole_k`` is the sky-average brightness temperature of an input's
+    first channel, in that input's own ``brightness_conversion`` label.
+    Intensities add; Planck temperatures do not (Planck 50 mK + 30 mK is
+    0.0766 K at 150 MHz, not 0.08 K). Each declared value is converted to
+    specific intensity at ``frequency_hz`` (the first channel of the combined
+    grid) in its own label, the intensities are summed, and the sum is
+    converted once into ``target``. When every input and the target are
+    Rayleigh-Jeans the kelvins are summed directly, which is the same sum
+    without the round trip.
+
+    For a uniform map the declared value is the map's temperature, and the
+    merge equals the combined map. For a non-uniform Planck map the mean of
+    the temperatures is not the temperature of the mean intensity, so the
+    merge stands for the combined map only as far as each input's declared
+    value does.
+
+    Returns ``None`` (the combined cube's measured mean then stands in) when
+    any input has no declared value, any declared value is non-finite (in any
+    label), a value has no Planck intensity (``T < 0`` under ``planck``), or
+    the summed intensity has no Planck temperature (``< 0``; exactly 0 reads
+    back as 0 K). A Planck ``T = 0`` is zero intensity.
+    """
+    monopoles = [m.provenance.monopole_k for m in models]
+    if any(value is None or not np.isfinite(value) for value in monopoles):
+        return None
+    labels = [BrightnessConversion(m.brightness_conversion) for m in models]
+    rj = BrightnessConversion.RAYLEIGH_JEANS
+    if target is rj and all(label is rj for label in labels):
+        return float(sum(value for value in monopoles if value is not None))
+    intensity = 0.0
+    for value, label in zip(monopoles, labels, strict=True):
+        assert value is not None
+        if label is BrightnessConversion.PLANCK and value == 0.0:
+            continue
+        if label is BrightnessConversion.PLANCK and value < 0.0:
+            return None
+        # Specific intensity: flux density per steradian (solid angle 1 sr).
+        intensity += float(
+            brightness_temp_to_flux_density(
+                np.asarray(value, dtype=np.float64), frequency_hz, 1.0, method=label
+            )
+        )
+    if target is BrightnessConversion.PLANCK and intensity < 0.0:
+        return None
+    return float(
+        flux_density_to_brightness_temp(
+            np.asarray(intensity, dtype=np.float64),
+            frequency_hz,
+            1.0,
+            method=target,
+            zero_flux_is_empty=True,
+        )
+    )
+
+
 def _merge_angular_resolution(
     models: list[SkyModel],
 ) -> tuple[float, float] | None:
-    """Reduce ``angular_resolution_rad`` to the tightest common range.
+    """Reduce ``angular_resolution_rad`` to the union of the input ranges.
 
-    Lower bound is the min of the per-input lower bounds; upper bound is the
-    min of the upper bounds (the combined model is only as accurate at large
-    scales as its loosest contributor).  ``None`` if any input is UNKNOWN.
+    The combined model holds every scale any input holds, so the range runs
+    from the smallest lower bound to the largest upper bound.  ``None`` if any
+    input declares none.  Descriptive only: no disjointness rule reads it.
     """
     angular_ranges = [
         m.provenance.angular_resolution_rad
@@ -141,8 +216,26 @@ def _merge_angular_resolution(
     if len(angular_ranges) != len(models) or not angular_ranges:
         return None
     lo = min(r[0] for r in angular_ranges)
-    hi = min(r[1] for r in angular_ranges)
+    hi = max(r[1] for r in angular_ranges)
     return (lo, hi)
+
+
+def _merge_cmb_brightness(models: list[SkyModel]) -> CmbBrightness | None:
+    """The one CMB form the inputs declare, or ``None`` when none declares one.
+
+    ``_check_cmb_consistency`` has already refused inputs that declare two
+    different forms.
+    """
+    forms = {
+        m.provenance.cmb_brightness
+        for m in models
+        if m.provenance.cmb_brightness is not None
+    }
+    if len(forms) > 1:
+        raise ValueError(
+            f"Cannot merge sky models that declare different cmb_brightness: {forms}."
+        )
+    return next(iter(forms)) if forms else None
 
 
 def _merge_source_subtraction(
@@ -254,6 +347,7 @@ def merge_provenance(models: list[SkyModel]) -> SkyProvenance:
         coverage_fraction=combined_coverage_fraction,
         coverage_footprint=combined_coverage_footprint,
         monopole_convention=combined_convention,
+        cmb_brightness=_merge_cmb_brightness(models),
         monopole_k=combined_monopole_k,
         source_subtraction=combined_status,
         source_subtraction_threshold_jy=combined_threshold,

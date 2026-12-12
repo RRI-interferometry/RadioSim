@@ -92,7 +92,10 @@ class TestCoverageUnion:
         model_a = _make_partial_point_model(precision, footprint, name="a")
         model_b = _make_partial_point_model(precision, footprint, name="b")
 
-        combined = _combine_models([model_a, model_b], precision=precision)
+        # The same footprint overlaps itself: the gate is not under test here.
+        combined = _combine_models(
+            [model_a, model_b], precision=precision, mixed_model_policy="allow"
+        )
 
         assert combined.provenance.sky_coverage is SkyCoverage.PARTIAL_SKY
         assert combined.provenance.coverage_fraction == pytest.approx(
@@ -119,7 +122,12 @@ class TestCoverageUnion:
         model_known = _make_partial_point_model(precision, footprint, name="known")
         model_unknown = _make_partial_point_model(precision, None, name="unknown")
 
-        combined = _combine_models([model_known, model_unknown], precision=precision)
+        # An unknown footprint fails the gate closed: not under test here.
+        combined = _combine_models(
+            [model_known, model_unknown],
+            precision=precision,
+            mixed_model_policy="allow",
+        )
 
         assert combined.provenance.sky_coverage is SkyCoverage.UNKNOWN
         assert combined.provenance.coverage_fraction is None

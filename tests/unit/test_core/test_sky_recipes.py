@@ -26,6 +26,7 @@ from radiosim.core.sky.containers.constants import (
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
 )
 from radiosim.core.sky.containers.model import SkyFormat, SkyModel
+from radiosim.core.sky.support.healpix_geometry import scale_flux_power_law
 from radiosim.io.config import RealisticForegroundSourceConfig
 from tests.fixtures import realistic_foreground_answers as gleam_answers
 from tests.support.catalogue_conventions import former_selection, stated
@@ -58,9 +59,12 @@ def fake_pygdsm(monkeypatch):
     monkeypatch.setattr(diffuse_mod, "_resolve_model_class", lambda _p: _FakePyGDSM)
 
 
-# The bright-catalogue floor the recipe used when none was given; it is now
-# required, and tests that do not exercise it state this value.
-FORMER_FLOOR_JY = 3.3
+# The bright-catalogue floor is required. Tests that do not exercise it state
+# the one floor that tiles the flux axis with the default template: haslam's
+# 2 Jy cut at 408 MHz scaled with alpha = -0.7 to gleam's 200 MHz (row 49; it
+# was the literal 3.3 Jy, which left the sources from 3.2944 to 3.3 Jy in
+# neither layer).
+TILING_FLOOR_JY = scale_flux_power_law(2.0, 408e6, 200e6)
 
 
 def test_recipe_defaults_reference_named_constants():
@@ -82,9 +86,9 @@ def test_config_and_recipe_defaults_agree():
         diffuse_kwargs={"output_frame": "icrs"},
         bright_catalogs="gleam",
         bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
-        bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+        bright_catalog_flux_min_jy=TILING_FLOOR_JY,
     )
-    assert config.bright_catalog_flux_min_jy == FORMER_FLOOR_JY
+    assert config.bright_catalog_flux_min_jy == TILING_FLOOR_JY
     assert config.confusion_spectral_index_dist == DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
     with pytest.raises(ValueError, match="bright_catalog_flux_min_jy"):
         RealisticForegroundSourceConfig(
@@ -125,7 +129,7 @@ class TestRecipeHappyPath:
             diffuse="haslam",
             bright_catalogs="test_sources",
             bright_catalog_kwargs=_catalog_kwargs(),
-            bright_catalog_flux_min_jy=3.5,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
             frequencies=np.array([150e6, 160e6]),
             nside=32,
             region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
@@ -151,7 +155,7 @@ class TestRecipeHappyPath:
             "diffuse_kwargs": {"output_frame": "icrs"},
             "bright_catalogs": "test_sources",
             "bright_catalog_kwargs": _catalog_kwargs(seed=3),
-            "bright_catalog_flux_min_jy": 3.5,
+            "bright_catalog_flux_min_jy": TILING_FLOOR_JY,
             "frequencies": np.array([150e6]),
             "nside": 16,
             "precision": precision,
@@ -409,7 +413,7 @@ class TestRecipeDefaultsAndOptions:
             VIZIER_POINT_CATALOGS["gleam_egc"].freq_mhz * 1e6,
         )
         assert scaled == pytest.approx(3.2944, abs=1e-4)
-        assert scaled <= FORMER_FLOOR_JY
+        assert scaled <= TILING_FLOOR_JY
 
     def test_default_floor_passes_threshold_chain_at_200_mhz(
         self, precision, fake_pygdsm
@@ -421,7 +425,7 @@ class TestRecipeDefaultsAndOptions:
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
         )
         assert sky.healpix is not None
         assert sky.brightness_conversion.value == "rayleigh-jeans"
@@ -440,7 +444,7 @@ class TestRecipeDefaultsAndOptions:
                 frequencies=np.array([150e6]),
                 nside=16,
                 precision=precision,
-                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+                bright_catalog_flux_min_jy=TILING_FLOOR_JY,
             )
 
     def test_pysm3_with_declared_provenance_builds(self, precision, fake_pysm3):
@@ -455,7 +459,7 @@ class TestRecipeDefaultsAndOptions:
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
         )
         assert sky.healpix is not None
 
@@ -472,7 +476,7 @@ class TestRecipeDefaultsAndOptions:
                 nside=16,
                 include_cmb=True,
                 precision=precision,
-                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+                bright_catalog_flux_min_jy=TILING_FLOOR_JY,
             )
 
     def test_multiple_bright_catalogs_rejected(self, precision):
@@ -482,7 +486,7 @@ class TestRecipeDefaultsAndOptions:
                 bright_catalogs=["gleam", "nvss"],
                 frequencies=np.array([150e6]),
                 precision=precision,
-                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+                bright_catalog_flux_min_jy=TILING_FLOOR_JY,
             )
 
     def test_unknown_confusion_preset_rejected_before_loading(self, precision):
@@ -498,7 +502,7 @@ class TestRecipeDefaultsAndOptions:
                     "vizier_host": VIZIER_HOST,
                     **stated("gleam_egc"),
                 },
-                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+                bright_catalog_flux_min_jy=TILING_FLOOR_JY,
             )
 
     def test_confusion_preset_frequency_mismatch_rejected(self, precision, fake_pygdsm):
@@ -515,7 +519,7 @@ class TestRecipeDefaultsAndOptions:
                 frequencies=np.array([150e6]),
                 nside=16,
                 precision=precision,
-                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+                bright_catalog_flux_min_jy=3.3,  # smooth template: the floor only has to meet the confusion band's 3.3 Jy end
             )
 
     def test_confusion_at_matching_preset_frequency_builds(
@@ -535,7 +539,7 @@ class TestRecipeDefaultsAndOptions:
             region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             seed=1,
             precision=precision,
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=3.3,  # smooth template: the floor only has to meet the confusion band's 3.3 Jy end
         )
         assert sky.healpix is not None
 
@@ -667,6 +671,24 @@ def _expected_rows(name: str) -> _Rows:
     return sorted(out)
 
 
+def _superset_rows_at(floor_jy: float) -> _Rows:
+    """The whole-table rows at ``floor_jy``, read from the text of the 3.0 Jy
+    superset answer. The loader asks for ``Fpwide >= floor * (1 - 2**-21)`` to
+    9 decimals (3.3 Jy gave the recorded ``>=3.299998426``) and the server
+    keeps the rows at or above that cut rounded to 6 decimals (see
+    ``tests/fixtures/realistic_foreground_answers.py``). Row 49: the floor is
+    the computed 3.2943604 Jy, for which no server answer was recorded."""
+    from decimal import Decimal
+
+    cut = Decimal(f"{floor_jy * (1 - 2**-21):.6f}")
+    out: _Rows = []
+    for row in gleam_answers.answer_rows(gleam_answers.SUPERSET):
+        ra, dec, flux, _alpha = gleam_answers.row_cells(row)
+        if Decimal(flux) >= cut:
+            out.append((math.radians(float(ra)), math.radians(float(dec)), float(flux)))
+    return sorted(out)
+
+
 def _bright_rows(components: list[list[SkyModel]]) -> _Rows:
     (layers,) = components
     _diffuse, bright = layers
@@ -765,7 +787,7 @@ class TestWholeSkyBrightCatalog:
             frequencies=np.array([150e6]),
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
         )
 
         assert sky.healpix is not None and sky.healpix.nside == 128
@@ -773,10 +795,12 @@ class TestWholeSkyBrightCatalog:
         (request,) = gleam_replay.requests
         recorded = _recorded_request(gleam_answers.WHOLE_SKY)
         assert request["method"] == "get_catalogs" and request["center"] is None
-        assert request["filters"] == recorded["filters"]
+        assert request["filters"].keys() == recorded["filters"].keys()
+        sent = float(request["filters"]["Fpwide"].removeprefix(">="))
+        assert sent == pytest.approx(TILING_FLOOR_JY * (1 - 2**-21), abs=1e-9)
         assert request["row_limit"] == recorded["row_limit"] == -1
         _assert_rows(
-            _bright_rows(recipe_components), _expected_rows(gleam_answers.WHOLE_SKY)
+            _bright_rows(recipe_components), _superset_rows_at(TILING_FLOOR_JY)
         )
 
     def test_registered_name_builds_with_only_its_required_choices(
@@ -796,12 +820,12 @@ class TestWholeSkyBrightCatalog:
             diffuse_kwargs={"output_frame": "icrs"},
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
         )
 
         assert sky.healpix is not None
         _assert_rows(
-            _bright_rows(recipe_components), _expected_rows(gleam_answers.WHOLE_SKY)
+            _bright_rows(recipe_components), _superset_rows_at(TILING_FLOOR_JY)
         )
 
     def test_yaml_source_with_only_its_required_choices_builds(
@@ -854,7 +878,7 @@ class TestWholeSkyBrightCatalog:
                             "vizier_host": VIZIER_HOST,
                             **stated("gleam_egc"),
                         },
-                        "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
+                        "bright_catalog_flux_min_jy": TILING_FLOOR_JY,
                     }
                 ]
             },
@@ -866,7 +890,7 @@ class TestWholeSkyBrightCatalog:
 
         assert len(gleam_replay.requests) == 1
         _assert_rows(
-            _bright_rows(recipe_components), _expected_rows(gleam_answers.WHOLE_SKY)
+            _bright_rows(recipe_components), _superset_rows_at(TILING_FLOOR_JY)
         )
 
     def test_explicit_allow_full_catalog_true_is_the_default_model(
@@ -883,7 +907,7 @@ class TestWholeSkyBrightCatalog:
             nside=16,
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
         )
         explicit = realistic_foreground_sky(
             diffuse_kwargs={"output_frame": "icrs"},
@@ -895,7 +919,7 @@ class TestWholeSkyBrightCatalog:
                 **stated("gleam_egc"),
             },
             precision=precision,
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
         )
         flags = [call["allow_full_catalog"] for call in gleam_loader_calls]
         assert flags == [True, True]
@@ -921,7 +945,7 @@ class TestWholeSkyBrightCatalog:
                     **stated("gleam_egc"),
                 },
                 precision=precision,
-                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+                bright_catalog_flux_min_jy=TILING_FLOOR_JY,
             )
         assert gleam_replay.requests == []
 
@@ -946,7 +970,7 @@ class TestWholeSkyBrightCatalog:
                     **stated("gleam_egc"),
                 },
                 precision=precision,
-                bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+                bright_catalog_flux_min_jy=TILING_FLOOR_JY,
             )
         (call,) = gleam_loader_calls
         assert call["max_rows"] == 50 and call["allow_full_catalog"] is False
@@ -973,14 +997,14 @@ class TestWholeSkyBrightCatalog:
                 **stated("gleam_egc"),
             },
             precision=precision,
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
         )
         (call,) = gleam_loader_calls
         assert call["max_rows"] == 100_000 and call["allow_full_catalog"] is False
         (request,) = gleam_replay.requests
         assert request["row_limit"] == 100_000
         _assert_rows(
-            _bright_rows(recipe_components), _expected_rows(gleam_answers.WHOLE_SKY)
+            _bright_rows(recipe_components), _superset_rows_at(TILING_FLOOR_JY)
         )
 
     def test_a_region_restricts_the_load_without_the_opt_in(
@@ -991,14 +1015,16 @@ class TestWholeSkyBrightCatalog:
         recipe_components: list[list[SkyModel]],
         gleam_loader_calls: list[dict[str, Any]],
     ) -> None:
+        # The recorded cone answer is at 3.3 Jy: declare the template cut at
+        # 3.3 Jy at gleam's 200 MHz so that floor tiles (row 49).
         sky = realistic_foreground_sky(
-            diffuse_kwargs={"output_frame": "icrs"},
+            diffuse_kwargs={"output_frame": "icrs", **_tiled("gleam", 3.3)},
             frequencies=np.array([150e6]),
             nside=16,
             region=SkyRegion.sky_circle(180.0, -30.0, 10.0),
             precision=precision,
             bright_catalog_kwargs={"vizier_host": VIZIER_HOST, **stated("gleam_egc")},
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=3.3,
         )
         assert sky.healpix is not None
         (call,) = gleam_loader_calls
@@ -1280,7 +1306,7 @@ def _recipe(**kwargs: Any) -> SkyModel:
         "frequencies": np.array([150e6]),
         "nside": 16,
         "precision": PrecisionConfig.double(),
-        "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
+        "bright_catalog_flux_min_jy": TILING_FLOOR_JY,
         **kwargs,
     }
     if loader_registry_name(call.get("diffuse", "haslam")) in ("diffuse_sky", "pysm3"):
@@ -1344,9 +1370,9 @@ class TestChecksBeforeAnyRequest:
         extra: dict[str, Any],
         freq_mhz: float,
     ) -> None:
-        """One part in 1e6 below the scaled cut raises with no request; one
-        part in 1e6 above it goes on to load (in a region, so no catalogue is
-        refused for its shapes)."""
+        """One part in 1e6 below the scaled cut raises with no request, and so
+        (row 49) does one part in 1e6 above it, a gap; the cut itself goes on
+        to load (in a region, so no catalogue is refused for its shapes)."""
         cut = _haslam_cut_jy(freq_mhz)
         options: dict[str, Any] = {
             "bright_catalogs": name,
@@ -1357,7 +1383,11 @@ class TestChecksBeforeAnyRequest:
             _ = _recipe(bright_catalog_flux_min_jy=cut * (1 - 1e-6), **options)
         assert requests_made.diffuse == [] and requests_made.catalog == []
 
-        _ = _recipe(bright_catalog_flux_min_jy=cut * (1 + 1e-6), **options)
+        with pytest.raises(ValueError, match="missing from the catalog"):
+            _ = _recipe(bright_catalog_flux_min_jy=cut * (1 + 1e-6), **options)
+        assert requests_made.diffuse == [] and requests_made.catalog == []
+
+        _ = _recipe(bright_catalog_flux_min_jy=cut, **options)
         assert requests_made.catalog == _requests_of(requests_made.catalog[0])
 
     @pytest.mark.parametrize(
@@ -1387,24 +1417,33 @@ class TestChecksBeforeAnyRequest:
         with pytest.raises(ValueError, match=f"{freq_mhz:.1f} MHz reference"):
             _ = _recipe(bright_catalog_flux_min_jy=cut * (1 - 1e-6), **options)
         assert requests_made.diffuse == []
-        with pytest.raises(_Asked):
+        # Row 49: above the cut is a gap, refused before any request too.
+        with pytest.raises(ValueError, match="missing from the catalog"):
             _ = _recipe(bright_catalog_flux_min_jy=cut * (1 + 1e-6), **options)
+        assert requests_made.diffuse == []
+        with pytest.raises(_Asked):
+            _ = _recipe(bright_catalog_flux_min_jy=cut, **options)
 
     def test_a_catalog_of_two_parts_is_refused_only_below_both_cuts(
         self, requests_made: _Requests
     ) -> None:
         """WENSS: the limit is at the polar part's 352 MHz if a polar row loads
-        and at the main part's 325 MHz otherwise, so a floor between the two
-        scaled cuts is decided by the rows."""
+        and at the main part's 325 MHz otherwise. Row 49: a floor must equal
+        one of the two scaled cuts; between them it fits neither (a gap at
+        352 MHz, a double count at 325 MHz) and is refused with no request."""
         main, polar = _haslam_cut_jy(325.0), _haslam_cut_jy(352.0)
         with pytest.raises(ValueError, match="352.0 MHz reference"):
             _ = _recipe(
                 bright_catalogs="wenss", bright_catalog_flux_min_jy=polar * (1 - 1e-6)
             )
         assert requests_made.diffuse == [] and requests_made.catalog == []
-        _ = _recipe(
-            bright_catalogs="wenss", bright_catalog_flux_min_jy=(main + polar) / 2
-        )
+        with pytest.raises(ValueError, match="missing from the catalog"):
+            _ = _recipe(
+                bright_catalogs="wenss", bright_catalog_flux_min_jy=(main + polar) / 2
+            )
+        assert requests_made.diffuse == [] and requests_made.catalog == []
+        # The spy's row is polar, so the loaded limit is at 352 MHz.
+        _ = _recipe(bright_catalogs="wenss", bright_catalog_flux_min_jy=polar)
         assert requests_made.catalog == _requests_of("wenss")
 
     @pytest.mark.parametrize(
@@ -1429,6 +1468,8 @@ class TestChecksBeforeAnyRequest:
                 diffuse_kwargs={"provenance": _smooth_template_provenance()},
                 confusion_flux_range_jy=band,
                 confusion_dn_ds=preset,
+                # Smooth template: the floor only meets the band's end.
+                bright_catalog_flux_min_jy=3.3,
             )
         assert requests_made.diffuse == [] and requests_made.catalog == []
 
@@ -1540,12 +1581,19 @@ class TestChecksBeforeAnyRequest:
         nonzero width (VizieR, 2026-12-02)."""
         for floor in (4.5, brightest):
             with pytest.raises(ValueError, match=f"cannot use '{name}'"):
-                _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=floor)
+                _ = _recipe(
+                    bright_catalogs=name,
+                    bright_catalog_flux_min_jy=floor,
+                    diffuse_kwargs=_tiled(name, floor),
+                )
         with pytest.raises(ValueError, match=f"cannot use '{name}'"):
             _ = _recipe(
                 bright_catalogs=name,
                 bright_catalog_flux_min_jy=2e4,
                 bright_catalog_kwargs={"flux_limit": 4.5},
+                # A fully subtracted template leaves the recipe floor free, so
+                # only the sent floor is checked (row 49).
+                diffuse_kwargs={"provenance": _smooth_template_provenance()},
             )
         assert requests_made.diffuse == [] and requests_made.catalog == []
 
@@ -1569,7 +1617,12 @@ class TestChecksBeforeAnyRequest:
     ) -> None:
         """The early refusal stops nothing else: the spy answers the catalogue
         with no row, so the sky is the diffuse map alone."""
-        _ = _recipe(bright_catalogs=name, bright_catalog_kwargs={"max_rows": 1})
+        floor = _haslam_cut_jy(200.0 if name == "gleam" else 1400.0)
+        _ = _recipe(
+            bright_catalogs=name,
+            bright_catalog_kwargs={"max_rows": 1},
+            bright_catalog_flux_min_jy=floor,
+        )
         assert requests_made.diffuse == ["probe pygdsm_data", "pygdsm"]
         assert requests_made.catalog == ["gleam_egc" if name == "gleam" else name]
 
@@ -1604,12 +1657,20 @@ class TestChecksBeforeAnyRequest:
         through. Parent: a floor equal to the bound downloaded the table, and
         VLASS's bound was one ulp low."""
         with pytest.raises(ValueError, match=f"cannot use '{name}'") as refused:
-            _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=loaded_jy)
+            _ = _recipe(
+                bright_catalogs=name,
+                bright_catalog_flux_min_jy=loaded_jy,
+                diffuse_kwargs=_tiled(name, loaded_jy),
+            )
         assert f"down to {loaded_jy!r} Jy" in str(refused.value)
         assert f"({loaded_jy!r} Jy)" in str(refused.value)
         assert requests_made.diffuse == [] and requests_made.catalog == []
         above = math.nextafter(loaded_jy, math.inf)
-        _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=above)
+        _ = _recipe(
+            bright_catalogs=name,
+            bright_catalog_flux_min_jy=above,
+            diffuse_kwargs=_tiled(name, above),
+        )
         assert requests_made.catalog == _requests_of(name)
 
     def test_the_refusal_prints_floors_that_differ_differently(
@@ -1617,7 +1678,11 @@ class TestChecksBeforeAnyRequest:
     ) -> None:
         """Parent: "down to 858.423 Jy ... brighter than that (858.423 Jy)"."""
         with pytest.raises(ValueError, match=r"down to 858\.4229 Jy.*\(858\.423 Jy\)"):
-            _ = _recipe(bright_catalogs="nvss", bright_catalog_flux_min_jy=858.4229)
+            _ = _recipe(
+                bright_catalogs="nvss",
+                bright_catalog_flux_min_jy=858.4229,
+                diffuse_kwargs=_tiled("nvss", 858.4229),
+            )
 
     @pytest.mark.parametrize(
         ("name", "floor"),
@@ -1628,7 +1693,11 @@ class TestChecksBeforeAnyRequest:
     ) -> None:
         """SUMSS still lists a 342 Jy row there, of zero width, which the
         recipe builds (checked live on 2026-12-02)."""
-        _ = _recipe(bright_catalogs=name, bright_catalog_flux_min_jy=floor)
+        _ = _recipe(
+            bright_catalogs=name,
+            bright_catalog_flux_min_jy=floor,
+            diffuse_kwargs=_tiled(name, floor),
+        )
         assert requests_made.catalog == _requests_of(name)
 
     @pytest.mark.parametrize("name", ["nvss", "sumss", "tgss", "vlass"])
@@ -1645,7 +1714,12 @@ class TestChecksBeforeAnyRequest:
         self, requests_made: _Requests, name: str, options: dict[str, Any]
     ) -> None:
         _ = _recipe(
-            **{"bright_catalogs": name, "bright_catalog_flux_min_jy": 30.0, **options}
+            **{
+                "bright_catalogs": name,
+                "bright_catalog_flux_min_jy": 30.0,
+                "diffuse_kwargs": _tiled(name, 30.0),
+                **options,
+            }
         )
         assert requests_made.catalog == _requests_of(name)
 
@@ -1666,7 +1740,7 @@ class TestChecksBeforeAnyRequest:
     ) -> None:
         with pytest.raises(
             ValueError,
-            match=r"'test_sources' \(it declares the flux band 1 to 20 Jy.* 3\.3 Jy "
+            match=r"'test_sources' \(it declares the flux band 1 to 20 Jy.* 3\.29436 Jy "
             r"floor\) cannot be combined with diffuse 'haslam'",
         ):
             _ = _recipe(
@@ -1950,7 +2024,7 @@ def test_yaml_bright_catalog_kwargs_accept_the_opt_in_switches() -> None:
                 "vizier_host": VIZIER_HOST,
                 **stated("gleam_egc"),
             },
-            "bright_catalog_flux_min_jy": FORMER_FLOOR_JY,
+            "bright_catalog_flux_min_jy": TILING_FLOOR_JY,
         }
     )
     _name, kwargs = spec.to_loader_request(frequencies=[150e6])
@@ -1973,7 +2047,7 @@ def test_a_vizier_bright_catalog_without_a_host_is_refused_before_any_request(
             frequencies=np.array([150e6]),
             nside=16,
             precision=precision,
-            bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
         )
     assert gleam_replay.requests == []
 
@@ -1993,7 +2067,7 @@ def test_the_stated_host_reaches_the_bright_catalog_load(
             "vizier_host": "vizier.idia.ac.za",
             **stated("gleam_egc"),
         },
-        bright_catalog_flux_min_jy=FORMER_FLOOR_JY,
+        bright_catalog_flux_min_jy=TILING_FLOOR_JY,
     )
     (catalog,) = [sky for sky in recipe_components[0] if sky.point is not None]
     assert catalog.provenance.notes is not None
@@ -2014,6 +2088,20 @@ def _haslam_declared(**changes: Any) -> Any:
     provenance = declared_diffuse_provenance("haslam")
     assert provenance is not None
     return provenance.replace(**changes)
+
+
+def _tiled(name: str, floor: float) -> dict[str, Any]:
+    """``diffuse_kwargs`` declaring the haslam template subtracted at ``floor``
+    at catalogue ``name``'s own frequency. Row 49: a floor must equal the
+    scaled cut, so a test that needs a floor far above haslam's own 2 Jy at
+    408 MHz (to stay above every Gaussian row) states a template cut there."""
+    freq_mhz = {n: f for n, e, f in _CATALOG_FREQ_MHZ if not e}[name]
+    return {
+        "provenance": _haslam_declared(
+            source_subtraction_threshold_jy=floor,
+            source_subtraction_freq_hz=freq_mhz * 1e6,
+        )
+    }
 
 
 @pytest.fixture
@@ -2143,7 +2231,7 @@ class TestRefusalsBeforeAnyRequest:
         load = loader_registry.resolve_callable(name)
         with pytest.raises(ValueError, match=re.escape(message)):
             _ = load(
-                flux_limit=FORMER_FLOOR_JY,
+                flux_limit=TILING_FLOOR_JY,
                 precision=PrecisionConfig.double(),
                 **_with_vizier_host(name, extra),
             )
@@ -2238,7 +2326,8 @@ class TestRefusalsBeforeAnyRequest:
         """3.0 Jy is below haslam's 2 Jy at 408 MHz scaled to 200 MHz
         (3.294 Jy). Parent: the map and GLEAM down to 3.0 Jy were requested,
         then the combination refused the layers as not disjoint."""
-        assert 3.0 < _haslam_cut_jy(200.0) < FORMER_FLOOR_JY
+        assert 3.0 < TILING_FLOOR_JY
+        assert math.isclose(_haslam_cut_jy(200.0), TILING_FLOOR_JY, rel_tol=1e-12)
         with pytest.raises(ValueError) as refused:
             _ = _recipe(bright_catalog_kwargs={"flux_limit": 3.0, "region": _CONE})
         assert diffuse_made == [] and gleam_replay.requests == []
@@ -2248,10 +2337,17 @@ class TestRefusalsBeforeAnyRequest:
             str(refused.value),
         )
 
-    def test_a_sent_floor_above_the_cut_builds(
+    def test_a_sent_floor_above_the_cut_requests_nothing_and_at_it_builds(
         self, diffuse_made: list[str], gleam_replay: _Replay
     ) -> None:
-        sky = _recipe(bright_catalog_kwargs={"flux_limit": 3.5, "region": _CONE})
+        """Row 49: 3.5 Jy leaves sources from 3.294 to 3.5 Jy in neither layer
+        (it used to build); the scaled cut itself builds."""
+        with pytest.raises(ValueError, match="missing from the catalog"):
+            _ = _recipe(bright_catalog_kwargs={"flux_limit": 3.5, "region": _CONE})
+        assert diffuse_made == [] and gleam_replay.requests == []
+        sky = _recipe(
+            bright_catalog_kwargs={"flux_limit": TILING_FLOOR_JY, "region": _CONE}
+        )
         assert sky.healpix is not None
         assert diffuse_made == ["probe pygdsm_data", "pygdsm"]
         assert len(gleam_replay.requests) == 1
@@ -2443,7 +2539,7 @@ class TestLayerCoverageIsItsOwnRegion:
         return realistic_foreground_sky(
             diffuse="haslam",
             bright_catalogs="test_sources",
-            bright_catalog_flux_min_jy=3.5,
+            bright_catalog_flux_min_jy=TILING_FLOOR_JY,
             frequencies=np.array([150e6]),
             nside=32,
             region=SkyRegion.sky_circle(*self.A),
@@ -2462,7 +2558,7 @@ class TestLayerCoverageIsItsOwnRegion:
         sky = self._build(
             precision,
             bright_catalog_kwargs={
-                **_catalog_kwargs(num_sources=400, flux_min=3.5),
+                **_catalog_kwargs(num_sources=400, flux_min=TILING_FLOOR_JY),
                 "region": SkyRegion.sky_circle(*self.B),
             },
         )
@@ -2498,7 +2594,7 @@ class TestLayerCoverageIsItsOwnRegion:
         """Parent: the map loaded in B claimed A cut to B (no pixel)."""
         _ = self._build(
             precision,
-            bright_catalog_kwargs=_catalog_kwargs(flux_min=3.5),
+            bright_catalog_kwargs=_catalog_kwargs(flux_min=TILING_FLOOR_JY),
             diffuse_kwargs={
                 "output_frame": "icrs",
                 "region": SkyRegion.sky_circle(*self.B),
@@ -2531,8 +2627,8 @@ class TestWholeSkyRegion:
             "diffuse": "haslam",
             "diffuse_kwargs": {"output_frame": "icrs"},
             "bright_catalogs": "test_sources",
-            "bright_catalog_kwargs": _catalog_kwargs(flux_min=3.5),
-            "bright_catalog_flux_min_jy": 3.5,
+            "bright_catalog_kwargs": _catalog_kwargs(flux_min=TILING_FLOOR_JY),
+            "bright_catalog_flux_min_jy": TILING_FLOOR_JY,
             "frequencies": np.array([150e6]),
             "nside": 16,
             "precision": precision,

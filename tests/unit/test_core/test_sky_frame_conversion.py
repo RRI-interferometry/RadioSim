@@ -812,15 +812,28 @@ def test_the_recipe_bins_its_catalog_into_a_galactic_map() -> None:
             "dec_range_deg": 0.0,
             "reference_frequency_hz": 200e6,
         },
-        "bright_catalog_flux_min_jy": 3.3,
+        "bright_catalog_flux_min_jy": 50.0,
         "frequencies": FREQ,
         "nside": OUT_NSIDE,
         "precision": EXTENDED,
     }
+    # The floor must equal the template's scaled cut (row 49), so the haslam
+    # template is declared cut at the source's 50 Jy at 200 MHz; the map's
+    # values do not depend on that declaration.
+    from radiosim.core.sky.loaders.diffuse import declared_diffuse_provenance
+
+    declared = declared_diffuse_provenance("haslam")
+    assert declared is not None
+    provenance = declared.replace(
+        source_subtraction_threshold_jy=50.0, source_subtraction_freq_hz=200e6
+    )
     with pytest.raises(ValueError, match="needs an output frame"):
-        _ = realistic_foreground_sky(**common)
+        _ = realistic_foreground_sky(
+            diffuse_kwargs={"provenance": provenance}, **common
+        )
     sky = realistic_foreground_sky(
-        diffuse_kwargs={"output_frame": "galactic"}, **common
+        diffuse_kwargs={"output_frame": "galactic", "provenance": provenance},
+        **common,
     )
     diffuse = _load_haslam(output_frame="galactic")
     excess = _maps(sky) - _maps(diffuse)

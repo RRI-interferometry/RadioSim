@@ -1503,6 +1503,16 @@
         "title": "CliWorkflowConfig",
         "type": "object"
       },
+      "CmbBrightness": {
+        "description": "How the CMB a payload carries is written into its brightness.\n\nWith ``x = h nu / (k T)``: ``RAYLEIGH_JEANS`` is the CMB's Rayleigh-Jeans\nbrightness (for the monopole ``T x / (exp(x) - 1)``); ``THERMODYNAMIC``\nwrites the thermodynamic temperature itself (``T``) into the map;\n``LINEARIZED`` writes ``T x**2 exp(x) / (exp(x) - 1)**2``, the brightness\nof a small temperature change scaled to the whole of ``T`` (pygdsm's\nGSM2016 ``include_cmb`` term). For the 2.725 K monopole they give\n2.721402, 2.725000 and 2.724998 K at 150 MHz and 1.065039, 2.725000 and\n2.179453 K at 94 GHz, so a combination must not mix them.",
+        "enum": [
+          "rayleigh_jeans",
+          "thermodynamic",
+          "linearized"
+        ],
+        "title": "CmbBrightness",
+        "type": "string"
+      },
       "ConstantTecModel": {
         "additionalProperties": false,
         "description": "One vertical electron column for the whole array.\n\nProduces an antenna-common but direction-varying phase, which cancels source\nby source on every baseline: alone, it changes no visibility.\n\nParameters\n----------\nvertical_tec_tecu\n    The vertical column in TECU (``1 TECU = 1e16`` electrons m^-2).  A\n    negative column is rejected at resolution.",
@@ -4168,11 +4178,12 @@
         "type": "object"
       },
       "MonopoleConvention": {
-        "description": "How a sky model represents the sky-average (DC) brightness temperature.\n\nThe enum values are the canonical strings used for serialization and for\ncross-model compatibility checks during combination.",
+        "description": "How a sky model represents the sky-average (DC) brightness temperature.\n\nThe enum values are the canonical strings used for serialization and for\ncross-model compatibility checks during combination.\n\n``MEAN_SUBTRACTED`` and ``NO_MONOPOLE`` both describe a zero-mean map and\ndiffer in what the zero means. A mean-subtracted map had a sky-average\nlevel that was removed, so it lacks part of the sky and cannot be added to\nan absolute map. A ``NO_MONOPOLE`` component has no sky-average level of\nits own (CMB anisotropy, whose monopole is a separate component), so its\nzero mean is its true value and it adds to a map of any convention.",
         "enum": [
           "absolute_with_cmb",
           "absolute_no_cmb",
           "mean_subtracted",
+          "no_monopole",
           "unknown"
         ],
         "title": "MonopoleConvention",
@@ -5552,6 +5563,17 @@
             ],
             "default": null,
             "title": "Angular Resolution Rad"
+          },
+          "cmb_brightness": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CmbBrightness"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "coverage_footprint": {
             "anyOf": [

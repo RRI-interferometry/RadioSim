@@ -139,16 +139,20 @@ class TestDisjointnessPassRules:
         )
         assert combined.healpix is not None
 
-    def test_threshold_below_catalog_min_passes(self, precision):
+    def test_threshold_equal_to_catalog_min_passes(self, precision):
         # Haslam-style subtraction at 2 Jy @ 408 MHz scales (α=-0.7) to
-        # ~4.29 Jy @ 150 MHz. Catalog S_min = 5 Jy > 4.29 ⇒ disjoint.
+        # 2 * (150/408)**-0.7 Jy @ 150 MHz. A catalogue starting exactly there
+        # tiles the flux axis with the map. (Row 49: this test used a 5 Jy
+        # floor above the 4.03 Jy threshold and passed, though sources in
+        # [4.03, 5) Jy are in neither layer, audit medium 32.)
+        floor = 2.0 * (150.0 / 408.0) ** -0.7
         d = _diffuse(
             precision=precision,
             source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
             threshold_jy=2.0,
             threshold_freq_hz=408e6,
         )
-        p = _point(precision=precision, flux_min_jy=5.0, flux_max_jy=20.0)
+        p = _point(precision=precision, flux_min_jy=floor, flux_max_jy=20.0)
         combined = _combine_models(
             [d, p],
             precision=precision,
@@ -157,10 +161,12 @@ class TestDisjointnessPassRules:
         )
         assert combined.healpix is not None
 
-    def test_angular_scale_separation_passes(self, precision):
-        # Diffuse θ_max < point θ_min ⇒ scale-separated.
-        # Set diffuse to a tiny band-limit (θ_max = 0.01 rad) and point to a
-        # beam much larger so θ_min > 0.01 rad.
+    def test_angular_scale_separation_no_longer_passes(self, precision):
+        # Row 49 (audit low 15): rule 2.3 passed a map with no source
+        # subtraction whenever its theta_max was below the catalogue's
+        # theta_min. A source is a source at any map resolution, so that
+        # proves nothing about double counting; the rule is gone and this
+        # pair (it used to pass) is now refused.
         nside = 8
         freqs = np.asarray([150e6, 160e6])
         # Manually construct diffuse with angular_max < point angular_min.
@@ -174,11 +180,8 @@ class TestDisjointnessPassRules:
         d = _diffuse(precision=precision, nside=nside, freqs_hz=freqs)
         d = d.replace(provenance=d_prov)
         p = _point(precision=precision, beam_fwhm_arcsec=60 * 60)  # 1 deg
-        # point θ_min = 1 deg ≈ 0.0175 rad > 0.01 rad ⇒ disjoint by scale.
-        combined = _combine_models(
-            [d, p], precision=precision, nside=nside, frequencies=freqs
-        )
-        assert combined.healpix is not None
+        with pytest.raises(ValueError, match="source_subtraction=NONE"):
+            _combine_models([d, p], precision=precision, nside=nside, frequencies=freqs)
 
 
 class TestDisjointnessFailures:
@@ -202,9 +205,11 @@ class TestDisjointnessFailures:
             "source_subtraction_freq_hz",
             "flux_completeness_jy",
             "flux_completeness_freq_hz",
-            "angular_resolution_rad",
+            "coverage_footprint",
         ):
             assert field in message
+        # Rule 2.3 is gone, so the angular range is no longer asked for.
+        assert "angular_resolution_rad" not in message
 
     def test_none_subtraction_warns_under_warn(self, precision):
         d = _diffuse(
@@ -279,19 +284,24 @@ class TestDisjointnessFailures:
         assert "source_subtraction_freq_hz" in message
         assert "flux_completeness_jy" in message
         assert "flux_completeness_freq_hz" in message
-        assert "angular_resolution_rad" in message
+        # Row 49: rule 2.3 is gone; footprints are the new way to show disjointness.
+        assert "coverage_footprint" in message
         assert "SkyProvenance(" in message
 
-    def test_threshold_above_catalog_upper_edge_fails_as_coverage_gap(self, precision):
+    def test_threshold_below_catalog_floor_fails_as_coverage_gap(self, precision):
+        # Pin P12 rewritten (row 49, audit medium 32): this test reached the
+        # gap branch only through the inverted band (5.0, 3.0), which
+        # SkyProvenance now refuses. The real gap is a threshold below the
+        # catalogue floor: sources in [4, 5) Jy are removed from the map and
+        # missing from the catalogue. It passed before row 49.
         d = _diffuse(
             precision=precision,
             source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
             threshold_jy=4.0,
             threshold_freq_hz=150e6,
         )
-        p = _point(precision=precision, flux_min_jy=5.0, flux_max_jy=3.0)
-        p = p.replace(provenance=p.provenance.replace(flux_completeness_jy=(5.0, 3.0)))
-        with pytest.raises(ValueError, match="coverage gap"):
+        p = _point(precision=precision, flux_min_jy=5.0, flux_max_jy=20.0)
+        with pytest.raises(ValueError, match=r"\[4, 5\) Jy .*coverage gap"):
             _combine_models(
                 [d, p],
                 precision=precision,
@@ -299,14 +309,21 @@ class TestDisjointnessFailures:
                 frequencies=np.asarray([150e6, 160e6]),
             )
 
+    def test_inverted_completeness_band_is_refused(self):
+        with pytest.raises(ValueError, match="S_min <= S_max"):
+            SkyProvenance(
+                flux_completeness_jy=(5.0, 3.0), flux_completeness_freq_hz=150e6
+            )
+
     def test_infinite_catalog_upper_edge_passes(self, precision):
+        # Floor at the threshold (row 49: a 5 Jy floor left a [4, 5) Jy gap).
         d = _diffuse(
             precision=precision,
             source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
             threshold_jy=4.0,
             threshold_freq_hz=150e6,
         )
-        p = _point(precision=precision, flux_min_jy=5.0, flux_max_jy=np.inf)
+        p = _point(precision=precision, flux_min_jy=4.0, flux_max_jy=np.inf)
         combined = _combine_models(
             [d, p],
             precision=precision,

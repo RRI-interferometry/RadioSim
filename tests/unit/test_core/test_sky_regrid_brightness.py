@@ -53,6 +53,99 @@ def _nested_resample(
     return np.repeat(radiances, children, axis=-1)
 
 
+def _north_east(nside: int, pixels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """IAU North and East unit vectors at NEST pixel centres, from RA/Dec."""
+    ra, dec = hp.pix2ang(nside, pixels, nest=True, lonlat=True)
+    ra, dec = np.radians(ra), np.radians(dec)
+    north = np.stack(
+        [-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)], axis=-1
+    )
+    east = np.stack([-np.sin(ra), np.cos(ra), np.zeros_like(ra)], axis=-1)
+    return north, east
+
+
+def _carry_polarization(
+    q: np.ndarray,
+    u: np.ndarray,
+    source: tuple[int, np.ndarray],
+    target: tuple[int, np.ndarray],
+) -> np.ndarray:
+    """Q + iU at NEST ``source`` pixels, expressed at the ``target`` pixels.
+
+    The geodesic rotation taking each source centre to its target centre is
+    built with scipy's rotation vectors and applied to the source North; the
+    polarization angle gains the rotated North's position angle there.
+    """
+    from scipy.spatial.transform import Rotation
+
+    (source_nside, source_pixels), (target_nside, target_pixels) = source, target
+    a = np.stack(hp.pix2vec(source_nside, source_pixels, nest=True), axis=-1)
+    b = np.stack(hp.pix2vec(target_nside, target_pixels, nest=True), axis=-1)
+    axis = np.cross(a, b)
+    sine = np.linalg.norm(axis, axis=-1)
+    angle = np.arctan2(sine, np.sum(a * b, axis=-1))
+    safe = np.where(sine > 0, sine, 1.0)[:, None]
+    rotation = Rotation.from_rotvec(axis / safe * angle[:, None])
+    source_north, _ = _north_east(source_nside, source_pixels)
+    carried = rotation.apply(source_north)
+    target_north, target_east = _north_east(target_nside, target_pixels)
+    position_angle = np.arctan2(
+        np.sum(carried * target_east, axis=-1),
+        np.sum(carried * target_north, axis=-1),
+    )
+    return (q + 1j * u) * np.exp(2j * position_angle)
+
+
+def _spin2_nested_resample(
+    q_nested: np.ndarray,
+    u_nested: np.ndarray,
+    source_nside: int,
+    target_nside: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Regrid NEST Q/U rows as a spin-2 field with an independent rotation."""
+    q_nested = np.asarray(q_nested, dtype=np.float64)
+    u_nested = np.asarray(u_nested, dtype=np.float64)
+    if source_nside > target_nside:
+        children = (source_nside // target_nside) ** 2
+        pixels = np.arange(12 * source_nside**2)
+        carried = _carry_polarization(
+            q_nested,
+            u_nested,
+            (source_nside, pixels),
+            (target_nside, pixels // children),
+        )
+        mean = carried.reshape(len(q_nested), -1, children).mean(axis=-1)
+        return mean.real, mean.imag
+    children = (target_nside // source_nside) ** 2
+    pixels = np.arange(12 * target_nside**2)
+    parents = pixels // children
+    carried = _carry_polarization(
+        q_nested[:, parents],
+        u_nested[:, parents],
+        (source_nside, parents),
+        (target_nside, pixels),
+    )
+    return carried.real, carried.imag
+
+
+def _assert_spin2_regrid(model: SkyModel, result: SkyModel, dtype: str) -> None:
+    assert model.healpix is not None and result.healpix is not None
+    ordering = model.healpix.ordering
+    q_expected, u_expected = _spin2_nested_resample(
+        _to_nested(model.healpix.q_maps, ordering),
+        _to_nested(model.healpix.u_maps, ordering),
+        model.healpix.nside,
+        result.healpix.nside,
+    )
+    tolerance = 1e-6 if dtype == "float32" else 1e-13
+    for name, expected in (("q_maps", q_expected), ("u_maps", u_expected)):
+        actual = getattr(result.healpix, name)
+        assert actual.dtype == np.dtype(dtype)
+        np.testing.assert_allclose(
+            actual, _to_ordering(expected, ordering), rtol=0, atol=tolerance
+        )
+
+
 def _nonuniform_temperatures(nside: int) -> np.ndarray:
     pixels = np.arange(12 * nside**2)
     child_values = np.array([0.02, 0.04, 0.08, 0.16])[pixels % 4]
@@ -191,7 +284,9 @@ def test_signed_rayleigh_jeans_regrid_matches_legacy_exactly(
 
     assert result.healpix is not None
     order = "NESTED" if ordering == "nest" else "RING"
-    for name in ("maps", "q_maps", "u_maps", "v_maps"):
+    # Row 48 (F18): Q/U are a spin-2 field and no longer follow ud_grade.
+    _assert_spin2_regrid(model, result, dtype)
+    for name in ("maps", "v_maps"):
         before = getattr(model.healpix, name)
         expected = np.stack(
             [
@@ -213,7 +308,7 @@ def test_signed_rayleigh_jeans_regrid_matches_legacy_exactly(
 @pytest.mark.parametrize(("source_nside", "target_nside"), [(2, 1), (1, 2)])
 @pytest.mark.parametrize("ordering", ["ring", "nest"])
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
-def test_planck_regrid_keeps_existing_componentwise_quv_policy(
+def test_planck_regrid_transports_quv_as_spin_two_and_zero(
     source_nside: int, target_nside: int, ordering: str, dtype: str
 ) -> None:
     model = _model(source_nside, ordering, dtype, polarized=True)
@@ -223,8 +318,10 @@ def test_planck_regrid_keeps_existing_componentwise_quv_policy(
 
     assert result.healpix is not None
     order = "NESTED" if ordering == "nest" else "RING"
-    # Q/U/V retain the existing scalar approximation; spin transport is separate.
-    for name in ("q_maps", "u_maps", "v_maps"):
+    # Row 48 (F18): this test used to pin Q/U to ud_grade of each component.
+    # Q/U are now regridded as a spin-2 field; V stays a scalar.
+    _assert_spin2_regrid(model, result, dtype)
+    for name in ("v_maps",):
         expected = np.stack(
             [
                 hp.ud_grade(

@@ -78,7 +78,11 @@ sky_model:
         # (one stated index for every row).
         spectral_index: catalogue
         missing_spectral_index: -0.8
-      bright_catalog_flux_min_jy: 3.5
+      # Must equal haslam's 2 Jy source cut at 408 MHz scaled to gleam's
+      # 200 MHz with the power-law index -0.7, 2 * (200/408)**-0.7 Jy: the
+      # catalogue then starts where the map's sources stop. Any other value is
+      # refused (a lower floor counts sources twice, a higher one loses them).
+      bright_catalog_flux_min_jy: 3.2943604304344283
       nside: 128
       include_cmb: false
       seed: 42
