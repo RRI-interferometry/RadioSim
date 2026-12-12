@@ -26,7 +26,7 @@ from ..containers.spectral import (
 )
 from ..diagnostics.discovery import estimate_healpix_memory
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
-from ..support.backend_helpers import maybe_asarray
+from ..support.backend_helpers import maybe_asarray, sum_per_pixel
 from ..support.frequencies import OffGridFrequencyError, match_channel_index
 from ..support.healpix_geometry import pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
@@ -521,9 +521,7 @@ def bin_per_channel_flux(
         channel_frequencies, freq, label="per-channel flux binning"
     )
     flux_f = xp.asarray(per_channel_flux[idx], dtype=np.float64)
-    if backend is None:
-        return np.bincount(ipix, weights=flux_f, minlength=npix)
-    return backend.bincount(ipix, weights=flux_f, minlength=npix)
+    return sum_per_pixel(ipix, flux_f, npix, backend)
 
 
 def bin_scaled_flux(
@@ -575,9 +573,7 @@ def bin_scaled_flux(
             spectral_index, spectral_coeffs, freq, ref_frequency, xp=xp
         )
     flux_f = xp.asarray(flux, dtype=np.float64) * scale
-    if backend is None:
-        return np.bincount(ipix, weights=flux_f, minlength=npix)
-    return backend.bincount(ipix, weights=flux_f, minlength=npix)
+    return sum_per_pixel(ipix, flux_f, npix, backend)
 
 
 # =============================================================================
@@ -814,17 +810,6 @@ def _pol_flux_map_to_K(
     return flux_map_np * rj_inv
 
 
-def _bincount(
-    ipix: np.ndarray,
-    weights: np.ndarray,
-    npix: int,
-    backend: ArrayBackend | None,
-) -> np.ndarray:
-    if backend is None:
-        return np.bincount(ipix, weights=weights, minlength=npix)
-    return backend.bincount(ipix, weights=weights, minlength=npix)
-
-
 def _compute_stokes_pol_channel(
     freq: float,
     scale: np.ndarray | None,
@@ -895,9 +880,9 @@ def _compute_stokes_pol_channel(
             q_flux, u_flux, sources.polarization_angle, xp=xp
         )
 
-    q_map = _bincount(sources.ipix, q_flux, cfg.npix, backend)
-    u_map = _bincount(sources.ipix, u_flux, cfg.npix, backend)
-    v_map = _bincount(sources.ipix, v_flux, cfg.npix, backend)
+    q_map = sum_per_pixel(sources.ipix, q_flux, cfg.npix, backend)
+    u_map = sum_per_pixel(sources.ipix, u_flux, cfg.npix, backend)
+    v_map = sum_per_pixel(sources.ipix, v_flux, cfg.npix, backend)
 
     q_row = _pol_flux_map_to_K(q_map, "Stokes Q", freq_hz, rj_inv, cfg, backend).astype(
         cfg.output_dtype

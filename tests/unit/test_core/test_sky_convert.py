@@ -2,7 +2,9 @@
 
 import healpy as hp
 import numpy as np
+import pytest
 
+from radiosim.backends import get_backend
 from radiosim.core.sky.containers.constants import (
     C_LIGHT,
     K_BOLTZMANN,
@@ -536,6 +538,49 @@ class TestPointSourcesToHealpixMaps:
             rtol=0.05,
             err_msg="Round-trip total flux should be conserved within 5%",
         )
+
+    @pytest.mark.parametrize("backend_name", [None, "numpy"])
+    def test_extended_source_columns_bin_to_the_float64_maps(self, backend_name):
+        """``float128`` columns (the ``extended`` preset) reach the maps.
+
+        ``np.bincount`` refuses weights wider than float64, which only x86-64
+        has: there the conversion raised ``TypeError``.  Integral fluxes at the
+        reference frequency keep every sum exact in both widths.
+        """
+        ra = np.array([0.5, 0.5, 2.5])
+        dec = np.array([0.3, 0.3, -0.4])
+        columns = {
+            "flux": np.array([2.0, 3.0, 5.0]),
+            "spectral_index": np.zeros(3),
+            "stokes_q": np.array([1.0, 0.5, -1.0]),
+            "stokes_u": np.array([0.25, 0.0, 2.0]),
+            "stokes_v": np.array([0.0, 1.0, 0.5]),
+        }
+        backend = None if backend_name is None else get_backend(backend_name)
+
+        def maps(dtype):
+            held = {name: value.astype(dtype) for name, value in columns.items()}
+            return point_sources_to_healpix_maps(
+                ra,
+                dec,
+                held["flux"],
+                held["spectral_index"],
+                spectral_coeffs=None,
+                stokes_q=held["stokes_q"],
+                stokes_u=held["stokes_u"],
+                stokes_v=held["stokes_v"],
+                rotation_measure=None,
+                nside=16,
+                frequencies=np.array([FREQ_100MHZ]),
+                ref_frequency=FREQ_100MHZ,
+                brightness_conversion="rayleigh-jeans",
+                output_dtype=np.float64,
+                backend=backend,
+            )[:4]
+
+        for wide, narrow in zip(maps(np.longdouble), maps(np.float64), strict=True):
+            assert wide.dtype == np.float64
+            np.testing.assert_array_equal(wide, narrow)
 
     # 16. Bincount accumulation
     def test_bincount_accumulation(self):

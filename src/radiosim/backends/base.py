@@ -403,7 +403,10 @@ class ArrayBackend(ABC):
             return np.bincount(
                 np.asarray(x_backend),
                 weights=(
-                    None if weights_backend is None else np.asarray(weights_backend)
+                    # ``np.bincount`` sums in float64 and refuses wider weights.
+                    None
+                    if weights_backend is None
+                    else np.asarray(weights_backend, dtype=np.float64)
                 ),
                 minlength=minlength,
             )
