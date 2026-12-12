@@ -62,6 +62,20 @@ one typed source and does not preserve compatibility aliases.
   and returns `precision_factor: 1.0`; a custom strategy's
   `get_memory_estimate` must accept a `precision` keyword.
 
+## Gain and closure-error validation
+
+- `jones.G.amplitude_error` (array-wide and per feed) must be greater than
+  `-1`. Write a sign as `phase_error_rad: 3.141592653589793`.
+- A `G` time model, scatter draw, fluctuation sample or elevation gain that
+  reaches zero or below over the run is refused at setup.
+- `jones.M` on an autocorrelation must be Hermitian positive semidefinite. A
+  non-Hermitian array-wide `matrix` now needs a Hermitian `per_baseline`
+  entry for each autocorrelation, or a selection without autocorrelations.
+- `jones.G.table` needs `unused_antennas: ignore` (the old behaviour) or
+  `refuse`.
+- `G` time-model documents and gain-process runs at 26 or more antennas get
+  new `scientific_sha256` values (measured cube changes up to 1.2e-8 relative).
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see

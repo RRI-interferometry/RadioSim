@@ -595,7 +595,7 @@
       },
       "BandpassPolynomialModel": {
         "additionalProperties": false,
-        "description": "``b(nu) = sum_k c_k x^k`` with ``x = (nu - nu_ref) / nu_scale``.\n\nParameters\n----------\ncoefficients\n    Complex polynomial coefficients, lowest order first.  A bare real\n    number is accepted for a real coefficient.\nreference_frequency_hz\n    ``nu_ref``.  ``None`` resolves to the band centre.\nscale_frequency_hz\n    ``nu_scale``.  ``None`` resolves to the half-bandwidth, so that ``x``\n    spans ``[-1, 1]`` across the observed band and a low-order polynomial is\n    well conditioned.  A single-channel observation has no half-bandwidth,\n    and resolution rejects a scale it cannot derive.",
+        "description": "``b(nu) = sum_k c_k x^k`` with ``x = (nu - nu_ref) / nu_scale``.\n\nParameters\n----------\ncoefficients\n    Complex polynomial coefficients, lowest order first.  A bare real\n    number is accepted for a real coefficient.\nreference_frequency_hz\n    ``nu_ref``.  ``None`` resolves to the midpoint of the first and last\n    channel centres.\nscale_frequency_hz\n    ``nu_scale``.  ``None`` resolves to half the difference of the first\n    and last channel centres (not the band edges), so that ``x``\n    spans ``[-1, 1]`` from the first to the last channel centre and a\n    low-order polynomial is\n    well conditioned.  A single-channel observation has no half-bandwidth,\n    and resolution rejects a scale it cannot derive.",
         "properties": {
           "coefficients": {
             "items": {
@@ -660,9 +660,56 @@
         "title": "BandpassPolynomialModel",
         "type": "object"
       },
+      "BandpassScatterConfig": {
+        "additionalProperties": false,
+        "description": "Seeded random bandpass shape errors, one polynomial per ``(antenna, feed)``.\n\n``b_pf(nu) -> b_pf(nu) * (1 + sum_k c_k,pf x^k)`` with\n``x = (nu - reference_frequency_hz) / scale_frequency_hz`` and\n\n``draw: complex``\n    ``c_k = coefficient_sigmas[k] * (z0 + i z1) / sqrt(2)``, a circular\n    complex normal with ``E|c_k|^2 = coefficient_sigmas[k]^2``;\n``draw: real``\n    ``c_k = coefficient_sigmas[k] * z0``, a real normal;\n\n``z0, z1`` drawn by counter (term ``B``, stream 0, index ``k``).  The\nperturbation multiplies whichever model the feed has, polynomial or\ntabulated.  The draws are made in the internal value convention.\n\nParameters\n----------\nseed\n    Required, no default; written to provenance.\ndraw\n    ``complex`` or ``real``.  Required: both are legitimate error models.\ncoefficient_sigmas\n    One standard deviation per polynomial order, lowest first; at least one\n    must be positive.\nreference_frequency_hz, scale_frequency_hz\n    ``nu_ref`` and ``nu_scale`` of the perturbation polynomial.  Required,\n    not derived from the band, so the same seed gives the same shape on any\n    channel subset.",
+        "properties": {
+          "coefficient_sigmas": {
+            "items": {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "title": "Coefficient Sigmas",
+            "type": "array"
+          },
+          "draw": {
+            "enum": [
+              "complex",
+              "real"
+            ],
+            "title": "Draw",
+            "type": "string"
+          },
+          "reference_frequency_hz": {
+            "exclusiveMinimum": 0.0,
+            "title": "Reference Frequency Hz",
+            "type": "number"
+          },
+          "scale_frequency_hz": {
+            "exclusiveMinimum": 0.0,
+            "title": "Scale Frequency Hz",
+            "type": "number"
+          },
+          "seed": {
+            "exclusiveMaximum": 9223372036854775808,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seed",
+          "draw",
+          "coefficient_sigmas",
+          "reference_frequency_hz",
+          "scale_frequency_hz"
+        ],
+        "title": "BandpassScatterConfig",
+        "type": "object"
+      },
       "BandpassTabulatedModel": {
         "additionalProperties": false,
-        "description": "Complex gains at explicit node frequencies, cubic-spline interpolated.\n\nReal and imaginary parts are splined separately.  Frequencies outside the\nnode range are **rejected** at resolution and never extrapolated: a\nbandpass extrapolated past its measurement is a fabricated number, and\nRadioSim does not fabricate one silently.\n\nParameters\n----------\nnode_frequencies_hz\n    Strictly increasing node frequencies, at least four of them, which is\n    the minimum a cubic spline is determined by.\ngains\n    One complex gain per node, in the same order.",
+        "description": "Complex gains at explicit node frequencies, cubic-spline interpolated.\n\nReal and imaginary parts are splined separately.  Frequencies outside the\nnode range are **rejected** at resolution and never extrapolated: a\nbandpass extrapolated past its measurement is a fabricated number, and\nRadioSim does not fabricate one silently.\n\nParameters\n----------\nnode_frequencies_hz\n    Strictly increasing node frequencies, at least four of them, which is\n    the minimum a cubic spline is determined by.  The spline is SciPy's\n    ``CubicSpline`` with its default not-a-knot end condition.\ngains\n    One complex gain per node, in the same order.",
         "properties": {
           "gains": {
             "items": {
@@ -712,7 +759,7 @@
       },
       "BandpassTermConfig": {
         "additionalProperties": false,
-        "description": "The ``B`` term: frequency-dependent bandpass.\n\nParameters\n----------\nmodel\n    The array-wide frequency response applied to every feed without an\n    override.\nper_antenna\n    Ordered per-``(antenna, feed)`` overrides, same shape as ``G``'s.",
+        "description": "The ``B`` term: frequency-dependent bandpass.\n\nParameters\n----------\nmodel\n    The array-wide frequency response applied to every feed without an\n    override.\nper_antenna\n    Ordered per-``(antenna, feed)`` overrides, same shape as ``G``'s.\nscatter\n    Optional seeded random shape errors on top of every feed's model.",
         "properties": {
           "model": {
             "discriminator": {
@@ -739,6 +786,17 @@
             },
             "title": "Per Antenna",
             "type": "array"
+          },
+          "scatter": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BandpassScatterConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -1655,9 +1713,32 @@
         "title": "DelayOverrideConfig",
         "type": "object"
       },
+      "DelayScatterConfig": {
+        "additionalProperties": false,
+        "description": "Seeded random delay errors, one draw per ``(antenna, feed)``.\n\n``tau_pf -> tau_pf + delay_sigma_s * z0``, ``z0`` drawn by counter (term\n``Kd``, stream 0, index 0).\n\nParameters\n----------\nseed\n    Required, no default; written to provenance.\ndelay_sigma_s\n    Standard deviation of the delay error, in seconds; must be positive.",
+        "properties": {
+          "delay_sigma_s": {
+            "exclusiveMinimum": 0.0,
+            "title": "Delay Sigma S",
+            "type": "number"
+          },
+          "seed": {
+            "exclusiveMaximum": 9223372036854775808,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seed",
+          "delay_sigma_s"
+        ],
+        "title": "DelayScatterConfig",
+        "type": "object"
+      },
       "DelayTermConfig": {
         "additionalProperties": false,
-        "description": "The ``Kd`` term: instrumental delay offset.\n\n``Kd_p(nu) = diag(exp(-2 pi i (nu - nu_ref) tau_p0),\nexp(-2 pi i (nu - nu_ref) tau_p1))``.\n\nParameters\n----------\ndelay_s\n    The array-wide delay ``tau``, in seconds, applied to every feed without\n    an override.  Defaults to zero so that a block written with overrides\n    alone means \"these antennas only\"; a block that resolves to zero\n    everywhere is rejected as the identity.\nreference_frequency_hz\n    ``nu_ref``, the frequency at which every delay's phase is zero.\n    Required, with no default, as CASA's ``K`` solutions carry one: with\n    ``nu_ref`` equal to a CASA ``K`` table's reference frequency, that\n    table's delay is ``-delay_s``.  ``0`` references the phase to zero\n    frequency, which is what every release before this field did.\nper_antenna\n    Ordered per-``(antenna, feed)`` overrides.",
+        "description": "The ``Kd`` term: instrumental delay offset.\n\n``Kd_p(nu) = diag(exp(-2 pi i (nu - nu_ref) tau_p0),\nexp(-2 pi i (nu - nu_ref) tau_p1))``.\n\nParameters\n----------\ndelay_s\n    The array-wide delay ``tau``, in seconds, applied to every feed without\n    an override.  Defaults to zero so that a block written with overrides\n    alone means \"these antennas only\"; a block that resolves to zero\n    everywhere is rejected as the identity.\nreference_frequency_hz\n    ``nu_ref``, the frequency at which every delay's phase is zero.\n    Required, with no default, as CASA's ``K`` solutions carry one: with\n    ``nu_ref`` equal to a CASA ``K`` table's reference frequency, that\n    table's delay is ``-delay_s``.  ``0`` references the phase to zero\n    frequency, which is what every release before this field did.\nper_antenna\n    Ordered per-``(antenna, feed)`` overrides.\nscatter\n    Optional seeded random delay errors on top of every feed's delay.",
         "properties": {
           "delay_s": {
             "default": 0.0,
@@ -1676,6 +1757,17 @@
             "minimum": 0.0,
             "title": "Reference Frequency Hz",
             "type": "number"
+          },
+          "scatter": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DelayScatterConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -2223,7 +2315,7 @@
       },
       "FrequencyPolynomialLeakageModel": {
         "additionalProperties": false,
-        "description": "Both feeds' leakage as complex polynomials in normalized frequency.\n\n``d(nu) = sum_k c_k x^k`` with ``x = (nu - nu_ref) / nu_scale``.  This is\nwhat the deleted frequency-dependent leakage class was; see\n``docs/migration_guide.md``.\n\nParameters\n----------\ncoefficients0, coefficients1\n    Complex coefficients for each feed, lowest order first.\nreference_frequency_hz, scale_frequency_hz\n    ``nu_ref`` and ``nu_scale``.  ``None`` resolves to the band centre and\n    the half-bandwidth respectively, exactly as for ``B``, so that ``x``\n    spans ``[-1, 1]`` across the observed band.",
+        "description": "Both feeds' leakage as complex polynomials in normalized frequency.\n\n``d(nu) = sum_k c_k x^k`` with ``x = (nu - nu_ref) / nu_scale``.  This is\nwhat the deleted frequency-dependent leakage class was; see\n``docs/migration_guide.md``.\n\nParameters\n----------\ncoefficients0, coefficients1\n    Complex coefficients for each feed, lowest order first.\nreference_frequency_hz, scale_frequency_hz\n    ``nu_ref`` and ``nu_scale``.  ``None`` resolves to the midpoint of the\n    first and last channel centres and half their difference, exactly as\n    for ``B``, so that ``x`` spans ``[-1, 1]`` from the first to the last\n    channel centre.",
         "properties": {
           "coefficients0": {
             "items": {
@@ -2377,13 +2469,74 @@
         "title": "FullSiderealObsTimeConfig",
         "type": "object"
       },
+      "GainFluctuationConfig": {
+        "additionalProperties": false,
+        "description": "A seeded stochastic gain process with a stated correlation time.\n\n``g_pf(t) -> g_pf(t) * (1 + amplitude_sigma * u_a,pf(t))\n* exp(i phase_sigma_rad * u_phi,pf(t))``, where ``u_a`` and ``u_phi`` are\nindependent zero-mean unit-variance Gaussian processes of the named\n``kind`` on absolute time (``radiosim.core.jones.draws.UnitProcess``: term\n``G``, stream 1, lattice index as the draw index).\n\nParameters\n----------\nkind\n    ``ornstein_uhlenbeck``: correlation ``exp(-|dt| / tau)``, exactly under\n    ``sampling: exact``.\n    ``squared_exponential``: stationary, correlation\n    ``exp(-dt^2 / (2 tau^2))`` at every time and lag.\nsampling\n    ``ornstein_uhlenbeck`` only, and required there.  ``slot_hold``: a\n    piecewise-constant process, constant on each ``tau / 16`` cell of\n    absolute time counted from MJD 0; not stationary, and its correlation\n    is off by up to ``1 - exp(-1/16) = 0.061`` between samples that do not\n    sit on cell boundaries.  ``exact``: a stationary OU process sampled\n    exactly at every time (lattice nodes plus a dyadic OU bridge).  Both\n    give identical values on a time-subset run.  Refused for\n    ``squared_exponential``, which has no such choice.\nseed\n    Required, no default; written to provenance.\ncorrelation_time_hours\n    ``tau``, in hours (the unit of the gain time models).\namplitude_sigma, phase_sigma_rad\n    Marginal standard deviations; at least one must be positive.",
+        "properties": {
+          "amplitude_sigma": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Amplitude Sigma",
+            "type": "number"
+          },
+          "correlation_time_hours": {
+            "exclusiveMinimum": 0.0,
+            "title": "Correlation Time Hours",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "ornstein_uhlenbeck",
+              "squared_exponential"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "phase_sigma_rad": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Phase Sigma Rad",
+            "type": "number"
+          },
+          "sampling": {
+            "anyOf": [
+              {
+                "enum": [
+                  "slot_hold",
+                  "exact"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sampling"
+          },
+          "seed": {
+            "exclusiveMaximum": 9223372036854775808,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "seed",
+          "correlation_time_hours"
+        ],
+        "title": "GainFluctuationConfig",
+        "type": "object"
+      },
       "GainOverrideConfig": {
         "additionalProperties": false,
-        "description": "One per-``(antenna, feed)`` gain override.\n\nParameters\n----------\nantenna\n    The antenna **number** in the resolved instrument.  Not a tagged\n    reference: every ``per_antenna`` entry is keyed by number, and\n    the resolution step rejects a number the instrument does not have.\nfeed\n    ``0`` or ``1``, in the antenna's own receptor basis -- which is why the\n    gain is defined per feed *index* and not per ``x``/``y``.\n    The value is validated at resolution rather than here, so that the\n    message names the term.\namplitude_error, phase_error_rad\n    Optional replacements for the array-wide defaults.  ``None`` keeps the\n    default, so an override may change only one of the two.",
+        "description": "One per-``(antenna, feed)`` gain override.\n\nParameters\n----------\nantenna\n    The antenna **number** in the resolved instrument.  Not a tagged\n    reference: every ``per_antenna`` entry is keyed by number, and\n    the resolution step rejects a number the instrument does not have.\nfeed\n    ``0`` or ``1``, in the antenna's own receptor basis -- which is why the\n    gain is defined per feed *index* and not per ``x``/``y``.\n    The value is validated at resolution rather than here, so that the\n    message names the term.\namplitude_error, phase_error_rad\n    Optional replacements for the array-wide defaults.  ``None`` keeps the\n    default, so an override may change only one of the two.\ntime_model\n    Optional replacement for the array-wide ``time_model``, for this feed\n    alone.  ``None`` keeps the array-wide model.",
         "properties": {
           "amplitude_error": {
             "anyOf": [
               {
+                "exclusiveMinimum": -1.0,
                 "type": "number"
               },
               {
@@ -2412,6 +2565,36 @@
             ],
             "default": null,
             "title": "Phase Error Rad"
+          },
+          "time_model": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "constant": "#/$defs/StaticTimeModel",
+                    "linear_drift": "#/$defs/LinearDriftTimeModel",
+                    "sinusoidal": "#/$defs/SinusoidalTimeModel"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/StaticTimeModel"
+                  },
+                  {
+                    "$ref": "#/$defs/LinearDriftTimeModel"
+                  },
+                  {
+                    "$ref": "#/$defs/SinusoidalTimeModel"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Time Model"
           }
         },
         "required": [
@@ -2421,12 +2604,162 @@
         "title": "GainOverrideConfig",
         "type": "object"
       },
+      "GainScatterConfig": {
+        "additionalProperties": false,
+        "description": "Seeded static random gain errors, one draw per ``(antenna, feed)``.\n\n``a_pf -> a_pf + amplitude_sigma * z_a`` and\n``phi_pf -> phi_pf + phase_sigma_rad * z_phi``, with ``z_a`` and ``z_phi``\nindependent standard normals drawn by counter from ``seed``, the antenna\nnumber and the feed (``radiosim.core.jones.draws``: term ``G``, stream 0,\nindex 0, ``z0`` for the amplitude and ``z1`` for the phase).  The draws are\nmade in RadioSim's internal value convention under either\n``jones.value_convention``; a circular phase error has the same\ndistribution in both.\n\nParameters\n----------\nseed\n    Required, no default; written to provenance.\namplitude_sigma\n    Standard deviation of the fractional amplitude error.\nphase_sigma_rad\n    Standard deviation of the phase error, in radians.  At least one of the\n    two must be positive: a scatter that cannot draw anything is refused.",
+        "properties": {
+          "amplitude_sigma": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Amplitude Sigma",
+            "type": "number"
+          },
+          "phase_sigma_rad": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Phase Sigma Rad",
+            "type": "number"
+          },
+          "seed": {
+            "exclusiveMaximum": 9223372036854775808,
+            "minimum": 0,
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seed"
+        ],
+        "title": "GainScatterConfig",
+        "type": "object"
+      },
+      "GainTableConfig": {
+        "additionalProperties": false,
+        "description": "Complex gains read from a file, multiplied into ``G``.\n\nTwo formats:\n\n``csv``\n    Header exactly\n    ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``.\n    ``*`` in ``antenna_number`` is the default for every antenna the file\n    does not list; ``*`` in ``time_mjd`` or ``frequency_hz`` is one value\n    for every time or channel.  The rows of one ``(antenna, feed)`` form a\n    full grid of its times by its frequencies.  Lines starting with ``#``\n    and blank lines are skipped.  See ``docs/user_guide/jones_terms.rst``.\n``uvcal``\n    Anything ``pyuvdata.UVCal.read`` opens (calh5, calfits, ...), gain\n    type only.  ``gain_convention`` is honoured (``divide`` is inverted)\n    and the values are in pyuvdata's convention.\n\nParameters\n----------\nformat\n    ``csv`` or ``uvcal``.\npath\n    The file, resolved against the document's directory.\nvalue_convention\n    ``casa_disk`` or ``pyuvdata``: the convention the file's complex\n    numbers are written in.  Required for ``csv``; refused for ``uvcal``,\n    whose convention is pyuvdata's by definition.\nfeed_jones\n    ``uvcal`` only, and required there: the UVCal ``jones_array`` code\n    that becomes feed 0 and the one that becomes feed 1 (for example\n    ``[-5, -6]`` for ``xx``, ``yy``).\ntime_interpolation, frequency_interpolation\n    ``exact`` (a sample must equal a table node: frequencies to a relative\n    ``1e-12``, times to ``1e-9`` day) or ``linear``.  Required exactly when\n    the file gives explicit nodes on that axis, even a single node, and\n    refused when the axis is ``*`` (or, for ``uvcal``, one solution whose\n    ``time_range`` covers the run); resolution checks this against the\n    file.  Nothing is ever extrapolated.\ncomplex_interpolation\n    ``real_imaginary`` (interpolate the two parts) or ``amplitude_phase``\n    (interpolate the modulus, and the phase along the shorter arc).\n    Required exactly when an axis is ``linear``.\nunused_antennas\n    Required, no default: what to do with an antenna the file lists but\n    the run does not use.  ``ignore`` reads a whole-array calibration table\n    for a subset run; ``refuse`` stops the run, as the noise receiver\n    tables do, so a table written for another array is not applied by\n    accident.  A ``*`` row is a default, not an antenna, and is never\n    unused.",
+        "properties": {
+          "complex_interpolation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "real_imaginary",
+                  "amplitude_phase"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Complex Interpolation"
+          },
+          "feed_jones": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Feed Jones"
+          },
+          "format": {
+            "enum": [
+              "csv",
+              "uvcal"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "frequency_interpolation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "linear"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Frequency Interpolation"
+          },
+          "path": {
+            "format": "path",
+            "title": "Path",
+            "type": "string"
+          },
+          "time_interpolation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "linear"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Time Interpolation"
+          },
+          "unused_antennas": {
+            "enum": [
+              "ignore",
+              "refuse"
+            ],
+            "title": "Unused Antennas",
+            "type": "string"
+          },
+          "value_convention": {
+            "anyOf": [
+              {
+                "enum": [
+                  "casa_disk",
+                  "pyuvdata"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Value Convention"
+          }
+        },
+        "required": [
+          "format",
+          "path",
+          "unused_antennas"
+        ],
+        "title": "GainTableConfig",
+        "type": "object"
+      },
       "GainTermConfig": {
         "additionalProperties": false,
-        "description": "The ``G`` term: complex electronic gain.\n\n``g_pf(t) = (1 + a_pf) * exp(i phi_pf) * s_pf(t)``, times an optional\nelevation gain curve shared by both feeds.\n\nParameters\n----------\namplitude_error\n    The array-wide fractional amplitude error ``a``.\nphase_error_rad\n    The array-wide phase error ``phi``, in radians.\nper_antenna\n    Ordered per-``(antenna, feed)`` overrides.  An explicit entry beats the\n    array-wide default; there is no third source and no environment or CLI\n    override for a Jones parameter.\nelevation_curve\n    Optional polynomial coefficients ``c_k`` of the elevation gain curve\n    ``g_el(el) = sum_k c_k el^k``, with ``el`` in **degrees**, lowest order\n    first.  ``None`` disables the curve entirely.\ntime_model\n    The reproducible time variation ``s(t)``.  None of the three kinds draws\n    a random number: every one is exactly reproducible from configuration.",
+        "description": "The ``G`` term: complex electronic gain.\n\n``g_pf(t) = (1 + a_pf) * exp(i phi_pf) * s_pf(t)``, times an optional\nelevation gain curve shared by both feeds.\n\nParameters\n----------\namplitude_error\n    The array-wide fractional amplitude error ``a``; must exceed ``-1``.\n    Resolution also refuses any other real amplitude factor at or below\n    zero: a scatter draw, a time model anywhere between the first and last\n    sample, the elevation gain, a fluctuation sample.\nphase_error_rad\n    The array-wide phase error ``phi``, in radians.\nper_antenna\n    Ordered per-``(antenna, feed)`` overrides.  An explicit entry beats the\n    array-wide default; there is no third source and no environment or CLI\n    override for a Jones parameter.\nelevation_curve\n    Optional polynomial coefficients ``c_k`` of the elevation gain curve\n    ``g_el(el) = sum_k c_k el^k``, with ``el`` in **degrees**, lowest order\n    first.  ``None`` disables the curve entirely.\ntime_model\n    The reproducible time variation ``s(t)``.  None of the three kinds draws\n    a random number: every one is exactly reproducible from configuration.\n    A ``per_antenna`` entry may replace it for one feed.\nscatter\n    Optional seeded static random errors on ``a`` and ``phi``.\nfluctuation\n    Optional seeded stochastic time process with a correlation time.\ntable\n    Optional complex gains read from a file, per antenna, feed, time and\n    frequency, multiplied into the gain.  With a table that has a\n    frequency axis, ``G`` is frequency dependent.\n\nThe full gain is\n``g_pf(t, nu) = (1 + a_pf) exp(i phi_pf) s_pf(t) g_el\n(1 + sigma_a u_a,pf(t)) exp(i sigma_phi u_phi,pf(t)) T_pf(t, nu)``,\neach factor present only when configured.",
         "properties": {
           "amplitude_error": {
             "default": 0.0,
+            "exclusiveMinimum": -1.0,
             "title": "Amplitude Error",
             "type": "number"
           },
@@ -2445,6 +2778,17 @@
             "default": null,
             "title": "Elevation Curve"
           },
+          "fluctuation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GainFluctuationConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "per_antenna": {
             "default": [],
             "items": {
@@ -2457,6 +2801,28 @@
             "default": 0.0,
             "title": "Phase Error Rad",
             "type": "number"
+          },
+          "scatter": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GainScatterConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "table": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GainTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "time_model": {
             "discriminator": {

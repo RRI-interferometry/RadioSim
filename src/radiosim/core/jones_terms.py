@@ -72,6 +72,7 @@ from radiosim.core.jones.bandpass import (
     BandpassJones,
     BandpassResponse,
     PolynomialBandpassResponse,
+    ScatteredBandpassResponse,
     TabulatedBandpassResponse,
 )
 from radiosim.core.jones.base import JonesTerm
@@ -82,7 +83,17 @@ from radiosim.core.jones.baseline_errors import (
 )
 from radiosim.core.jones.crosshand import CrosshandJones
 from radiosim.core.jones.delay import CableReflectionJones, DelayJones
-from radiosim.core.jones.gain import GainJones, ResolvedGainTimeModel
+from radiosim.core.jones.draws import (
+    JONES_DRAW_GENERATOR,
+    UnitProcess,
+    standard_normal_pair,
+)
+from radiosim.core.jones.gain import (
+    GainJones,
+    ResolvedGainFluctuation,
+    ResolvedGainTimeModel,
+)
+from radiosim.core.jones.gain_table import GainTableError, read_gain_table
 from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
 from radiosim.core.jones.parallactic import SUPPORTED_MOUNT_TYPES
 from radiosim.core.jones.polarization_leakage import (
@@ -180,6 +191,15 @@ BASELINE_TERM_ORDER: tuple[str, ...] = ("M", "Q")
 #: The key under which a governed term's snapshot records the
 #: ``jones.value_convention`` its complex values were written in.
 VALUE_CONVENTION_SNAPSHOT_KEY = "value_convention"
+
+#: The key under which a ``G``, ``B`` or ``Kd`` snapshot whose block draws
+#: random numbers records the generator that drew them.  Present only when a
+#: ``scatter`` or ``fluctuation`` block is configured, so a block without one
+#: keeps its digest.
+DRAW_GENERATOR_SNAPSHOT_KEY = "draw_generator"
+
+#: Seconds per hour, for the fluctuation correlation time.
+_SECONDS_PER_HOUR = 3600.0
 
 # --------------------------------------------------------------- resolved model
 
@@ -633,6 +653,38 @@ def _resolve_gain_time_model(config: Any) -> ResolvedGainTimeModel:
     )
 
 
+def _scatter_normals(
+    seed: int, term: str, antenna_numbers: Sequence[int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the ``(n_antenna_rows, 2)`` static draws ``z0, z1`` of one term.
+
+    Stream 0, index 0, addressed by antenna number and feed: the value of one
+    antenna does not depend on which other antennas the run holds.
+    """
+    return standard_normal_pair(
+        seed,
+        term,
+        stream=0,
+        antenna=np.asarray(antenna_numbers, dtype=np.int64)[:, None],
+        feed=np.arange(2, dtype=np.int64)[None, :],
+        index=0,
+    )
+
+
+def _two_part_elapsed_hours(time_grid: ObservationTimeGrid) -> np.ndarray:
+    """Return ``t - t0`` in hours at every grid sample, from the two-part UTC JD.
+
+    ``(jd1 - jd1_0) + (jd2 - jd2_0)``: both differences are of numbers held to
+    full float64 precision, so the result keeps the grid's own resolution
+    instead of the 0.6 microsecond spacing of a one-part MJD near 60000.  Read
+    from ``utc_jd1``/``utc_jd2`` directly, so a grid built from correctly
+    rounded two-part dates passes them through unchanged.
+    """
+    first = np.asarray(time_grid.utc_jd1, dtype=np.float64).reshape(-1)
+    second = np.asarray(time_grid.utc_jd2, dtype=np.float64).reshape(-1)
+    return ((first - first[0]) + (second - second[0])) * 24.0
+
+
 def _resolve_gain_term(
     config: GainTermConfig,
     *,
@@ -640,9 +692,19 @@ def _resolve_gain_term(
     overrides: Mapping[tuple[int, int], Any],
     reference_time_mjd: float,
     pointing_elevation_deg: float,
+    times_mjd: np.ndarray | None = None,
+    frequencies_hz: np.ndarray | None = None,
+    elapsed_hours: np.ndarray | None = None,
 ) -> GainJones:
     """Build the ``G`` term from a validated ``jones.G`` block."""
+    amplitude_draws = phase_draws = None
+    if config.scatter is not None:
+        amplitude_draws, phase_draws = _scatter_normals(
+            config.scatter.seed, "G", antenna_numbers
+        )
     base = np.empty((len(antenna_numbers), 2), dtype=np.complex128)
+    amplitudes = np.empty((len(antenna_numbers), 2), dtype=np.float64)
+    feed_time_models: dict[tuple[int, int], ResolvedGainTimeModel] = {}
     for row, number in enumerate(antenna_numbers):
         for feed in (0, 1):
             override = overrides.get((number, feed))
@@ -653,6 +715,19 @@ def _resolve_gain_term(
                     amplitude = override.amplitude_error
                 if override.phase_error_rad is not None:
                     phase = override.phase_error_rad
+                if override.time_model is not None:
+                    feed_time_models[(row, feed)] = _resolve_gain_time_model(
+                        override.time_model
+                    )
+            if config.scatter is not None:
+                assert amplitude_draws is not None and phase_draws is not None
+                amplitude = float(amplitude) + config.scatter.amplitude_sigma * float(
+                    amplitude_draws[row, feed]
+                )
+                phase = float(phase) + config.scatter.phase_sigma_rad * float(
+                    phase_draws[row, feed]
+                )
+            amplitudes[row, feed] = 1.0 + float(amplitude)
             base[row, feed] = (1.0 + float(amplitude)) * np.exp(1j * float(phase))
 
     elevation_gain = 1.0
@@ -667,12 +742,145 @@ def _resolve_gain_term(
                 "polynomial order or rescale the coefficients."
             )
 
-    return GainJones(
-        base_gains=base,
-        time_model=_resolve_gain_time_model(config.time_model),
-        reference_time_mjd=reference_time_mjd,
+    fluctuation = None
+    if config.fluctuation is not None:
+        block = config.fluctuation
+        fluctuation = ResolvedGainFluctuation(
+            process=UnitProcess(
+                kind=block.kind,
+                correlation_time_s=float(block.correlation_time_hours)
+                * _SECONDS_PER_HOUR,
+                seed=block.seed,
+                term="G",
+                stream=1,
+                sampling=block.sampling,
+            ),
+            amplitude_sigma=float(block.amplitude_sigma),
+            phase_sigma_rad=float(block.phase_sigma_rad),
+            antenna_numbers=tuple(int(number) for number in antenna_numbers),
+        )
+
+    table = None
+    if config.table is not None:
+        block = config.table
+        try:
+            table = read_gain_table(
+                file_format=block.format,
+                path=block.path,
+                value_convention=block.value_convention,
+                feed_jones=block.feed_jones,
+                time_interpolation=block.time_interpolation,
+                frequency_interpolation=block.frequency_interpolation,
+                complex_interpolation=block.complex_interpolation,
+                unused_antennas=block.unused_antennas,
+                antenna_numbers=antenna_numbers,
+                run_times_mjd=np.asarray(
+                    [reference_time_mjd] if times_mjd is None else times_mjd
+                ),
+            )
+        except GainTableError as exc:
+            if exc.code == "gain_table_identity":
+                raise IdentityJonesTermError(str(exc)) from exc
+            raise InvalidJonesConfigError(str(exc)) from exc
+
+    time_model = _resolve_gain_time_model(config.time_model)
+    try:
+        term = GainJones(
+            base_gains=base,
+            time_model=time_model,
+            reference_time_mjd=reference_time_mjd,
+            elevation_gain=elevation_gain,
+            feed_time_models=feed_time_models or None,
+            fluctuation=fluctuation,
+            table=table,
+            times_mjd=times_mjd,
+            frequencies_hz=frequencies_hz,
+            elapsed_hours=elapsed_hours,
+        )
+    except GainTableError as exc:
+        raise InvalidJonesConfigError(str(exc)) from exc
+    _reject_gain_sign_crossing(
+        term,
+        amplitudes=amplitudes,
+        time_model=time_model,
+        feed_time_models=feed_time_models,
         elevation_gain=elevation_gain,
+        antenna_numbers=antenna_numbers,
+        elapsed_hours=elapsed_hours,
+        times_mjd=times_mjd,
+        scattered=config.scatter is not None,
     )
+    return term
+
+
+def _reject_gain_sign_crossing(
+    term: GainJones,
+    *,
+    amplitudes: np.ndarray,
+    time_model: ResolvedGainTimeModel,
+    feed_time_models: Mapping[tuple[int, int], ResolvedGainTimeModel],
+    elevation_gain: float,
+    antenna_numbers: Sequence[int],
+    elapsed_hours: np.ndarray | None,
+    times_mjd: np.ndarray | None,
+    scattered: bool,
+) -> None:
+    """Refuse a real ``G`` amplitude factor at or below zero.
+
+    Every real factor of ``g_pf`` is an amplitude: ``1 + a_pf`` (after any
+    scatter draw), ``s_pf(t)`` over the whole run span, ``g_el``, and the
+    fluctuation's ``1 + sigma_a u_a(t)`` at every run sample.  A factor that is
+    zero is a dead antenna, and one below zero is a phase of ``pi`` written as an
+    amplitude: on a cross baseline it flips the visibility's sign while the
+    autocorrelation, which sees ``|g|^2``, shows nothing.  A phase belongs in
+    ``phase_error_rad``.  The time models are checked on the continuous
+    interval from the first to the last sample, because a gain that passes
+    through zero between two integrations crosses zero all the same.
+    """
+    for row, feed in zip(*np.nonzero(amplitudes <= 0.0), strict=True):
+        number = int(antenna_numbers[int(row)])
+        cause = (
+            "after its jones.G.scatter draw; lower amplitude_sigma or change the seed"
+            if scattered
+            else "write a sign as phase_error_rad = pi"
+        )
+        raise InvalidJonesConfigError(
+            f"jones.G gives antenna {number} feed {int(feed)} the amplitude "
+            f"factor 1 + amplitude_error = {float(amplitudes[row, feed])!r} <= 0 "
+            f"{cause}; a gain amplitude must be positive."
+        )
+    if elevation_gain <= 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.G.elevation_curve evaluates to {elevation_gain!r} <= 0 at the "
+            "pointing elevation; a gain amplitude must be positive."
+        )
+    last = 0.0 if elapsed_hours is None else float(np.max(elapsed_hours))
+    models: list[tuple[str, ResolvedGainTimeModel]] = []
+    every_feed_overridden = len(feed_time_models) == amplitudes.size
+    if not every_feed_overridden:
+        models.append(("jones.G.time_model", time_model))
+    for (row, feed), model in sorted(feed_time_models.items()):
+        number = int(antenna_numbers[row])
+        models.append((f"the time_model of antenna {number} feed {feed}", model))
+    for label, model in models:
+        lowest = model.minimum(0.0, last)
+        if lowest <= 0.0:
+            raise InvalidJonesConfigError(
+                f"{label} ({model.kind}) reaches s(t) = {lowest!r} <= 0 between "
+                f"the first sample and {last!r} h after it; the gain would pass "
+                "through zero and change sign. Bound the drift or the depth so "
+                "s(t) stays positive over the run."
+            )
+    grid = term.fluctuation_amplitude_grid
+    if grid is not None and bool(np.any(grid <= 0.0)):
+        row, feed, index = (int(value) for value in np.argwhere(grid <= 0.0)[0])
+        when = "" if times_mjd is None else f" at MJD {float(times_mjd[index])!r}"
+        raise InvalidJonesConfigError(
+            f"jones.G.fluctuation gives antenna {int(antenna_numbers[row])} feed "
+            f"{feed} the amplitude factor 1 + amplitude_sigma * u = "
+            f"{float(grid[row, feed, index])!r} <= 0{when}; lower amplitude_sigma "
+            "or change the seed."
+        )
 
 
 def _resolve_bandpass_response(
@@ -752,7 +960,51 @@ def _resolve_bandpass_term(
                     )
                 )
         responses.append((pair[0], pair[1]))
+    if config.scatter is not None:
+        responses = _scattered_bandpass_responses(
+            config.scatter, responses, antenna_numbers=antenna_numbers
+        )
     return BandpassJones(responses=tuple(responses), frequencies_hz=frequencies_hz)
+
+
+def _scattered_bandpass_responses(
+    scatter: Any,
+    responses: Sequence[tuple[BandpassResponse, BandpassResponse]],
+    *,
+    antenna_numbers: Sequence[int],
+) -> list[tuple[BandpassResponse, BandpassResponse]]:
+    """Wrap every feed's response in its drawn perturbation polynomial.
+
+    Coefficient ``k`` of antenna ``p`` feed ``f`` is drawn at stream 0, index
+    ``k``: ``complex`` uses ``sigma_k (z0 + i z1) / sqrt(2)``, ``real`` uses
+    ``sigma_k z0``.
+    """
+    sigmas = np.asarray(scatter.coefficient_sigmas, dtype=np.float64)
+    z0, z1 = standard_normal_pair(
+        scatter.seed,
+        "B",
+        stream=0,
+        antenna=np.asarray(antenna_numbers, dtype=np.int64)[:, None, None],
+        feed=np.arange(2, dtype=np.int64)[None, :, None],
+        index=np.arange(sigmas.size, dtype=np.int64)[None, None, :],
+    )
+    if scatter.draw == "complex":
+        coefficients = sigmas * (z0 + 1j * z1) / math.sqrt(2.0)
+    else:
+        coefficients = sigmas * z0 + 0.0j
+    out: list[tuple[BandpassResponse, BandpassResponse]] = []
+    for row, pair in enumerate(responses):
+        wrapped = tuple(
+            ScatteredBandpassResponse(
+                base=pair[feed],
+                coefficients=tuple(complex(value) for value in coefficients[row, feed]),
+                reference_frequency_hz=float(scatter.reference_frequency_hz),
+                scale_frequency_hz=float(scatter.scale_frequency_hz),
+            )
+            for feed in (0, 1)
+        )
+        out.append((wrapped[0], wrapped[1]))
+    return out
 
 
 # --------------------------------------------------------------- Rc, Kd, X, D
@@ -819,6 +1071,10 @@ def _resolve_delay_term(
             override = overrides.get((number, feed))
             delay = config.delay_s if override is None else override.delay_s
             delays[row, feed] = float(delay)
+    if config.scatter is not None:
+        # Stream 0, index 0, ``z0``: tau -> tau + sigma * z0, per antenna number.
+        draws, _ = _scatter_normals(config.scatter.seed, "Kd", antenna_numbers)
+        delays = delays + float(config.scatter.delay_sigma_s) * draws
     return DelayJones(
         delays_s=delays,
         reference_frequency_hz=float(config.reference_frequency_hz),
@@ -1191,6 +1447,69 @@ def _reject_complex_autocorrelation_error(
             )
 
 
+#: Relative slack on ``|m01|^2 <= m00 m11``: four float64 ulps, so a rank-one
+#: matrix written in decimal (for example ``[[0.01, 0.1], [0.1, 1.0]]``, whose
+#: ``|m01|^2`` rounds to ``0.010000000000000002`` against ``m00 m11 = 0.01``)
+#: is not refused for rounding.
+_AUTOCORRELATION_PSD_SLACK = 4.0 * float(np.finfo(np.float64).eps)
+
+
+def _reject_unphysical_autocorrelation_error(
+    pair: tuple[int, int],
+    matrix: np.ndarray,
+) -> None:
+    """Raise R17 when ``M`` on an autocorrelation is not Hermitian positive semidefinite.
+
+    An autocorrelation is ``V_pp = <e_p e_p^H>``: Hermitian and positive
+    semidefinite for every instrument and every sky, because it is the
+    covariance of one antenna's two voltages.  ``M`` acts by the Hadamard
+    product, and ``M o V`` is Hermitian PSD for *every* Hermitian PSD ``V``
+    exactly when ``M`` itself is (Schur's product theorem; for the converse,
+    take ``V`` the all-ones coherency of a fully polarized ``Stokes U``
+    source, for which ``M o V = M``).  So three conditions, in this order:
+
+    * Hermitian: ``m10 == conj(m01)`` exactly (the parallel hands are already
+      required real by :func:`_reject_complex_autocorrelation_error`);
+    * non-negative parallel hands: ``m00 >= 0`` and ``m11 >= 0``;
+    * ``|m01|^2 <= m00 m11``, with :data:`_AUTOCORRELATION_PSD_SLACK`.
+
+    A cross-baseline ``M`` is unconstrained: ``V_pq`` for ``p != q`` is not
+    Hermitian, and a non-Hermitian baseline-based error there is the ordinary
+    closure error this term exists for.  No non-Hermitian multiplicative error
+    on an autocorrelation exists to support as a choice: whatever the
+    correlator does, a product it reports as ``<e_p e_p^H>`` is Hermitian.
+    """
+    if pair[0] != pair[1]:
+        return
+    m00 = float(matrix[0, 0].real)
+    m11 = float(matrix[1, 1].real)
+    m01 = complex(matrix[0, 1])
+    m10 = complex(matrix[1, 0])
+    if m10 != m01.conjugate():
+        raise InvalidJonesConfigError(
+            f"jones.M assigns a non-Hermitian factor to autocorrelation baseline "
+            f"{pair}: entry [1][0] is {m10!r} but the conjugate of entry [0][1] "
+            f"is {m01.conjugate()!r}. An autocorrelation <e e^H> is Hermitian, "
+            "so its error must be too; give the autocorrelations a Hermitian "
+            "jones.M.per_baseline matrix or leave them out of the baseline "
+            "selection."
+        )
+    if m00 < 0.0 or m11 < 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.M assigns a negative parallel-hand factor ({m00!r}, {m11!r}) "
+            f"to autocorrelation baseline {pair}; an autocorrelation's parallel "
+            "hands are powers and cannot change sign."
+        )
+    power = m01.real * m01.real + m01.imag * m01.imag
+    if power > m00 * m11 * (1.0 + _AUTOCORRELATION_PSD_SLACK):
+        raise InvalidJonesConfigError(
+            f"jones.M on autocorrelation baseline {pair} is not positive "
+            f"semidefinite: |m01|^2 = {power!r} exceeds m00 * m11 = "
+            f"{m00 * m11!r}, so a fully polarized source would get a negative "
+            "power in one polarization."
+        )
+
+
 def _closure_matrix(value: Any) -> np.ndarray:
     """Return one configured ``2x2`` as a complex array."""
     from radiosim.io.jones_config import as_complex
@@ -1238,6 +1557,7 @@ def _reject_closure_error_values(
     )
     for pair, matrix in zip(pairs, matrices, strict=True):
         _reject_complex_autocorrelation_error(pair, matrix)
+        _reject_unphysical_autocorrelation_error(pair, matrix)
 
 
 def _resolve_closure_error_term(
@@ -1304,7 +1624,37 @@ def _resolved_dtypes(precision: PrecisionConfig | None) -> ResolvedJonesDtypes:
     )
 
 
-def _term_snapshots(written: JonesConfig) -> dict[str, Any]:
+def _draw_and_table_records(
+    written: JonesConfig, built: Mapping[str, JonesTerm]
+) -> dict[str, dict[str, Any]]:
+    """Return the extra snapshot keys of ``G``, ``B`` and ``Kd``.
+
+    A block that draws records :data:`JONES_DRAW_GENERATOR` beside its seed (the
+    seed is already in the written block).  A ``G`` table records the SHA-256
+    of the file's bytes and drops the path, so the fingerprint follows the
+    content and not where the file happens to be.  Nothing is added for a block
+    without these fields, so its digest is unchanged.
+    """
+    extras: dict[str, dict[str, Any]] = {}
+    gain = written.G
+    if gain is not None and (gain.scatter is not None or gain.fluctuation is not None):
+        extras.setdefault("G", {})[DRAW_GENERATOR_SNAPSHOT_KEY] = JONES_DRAW_GENERATOR
+    if gain is not None and gain.table is not None:
+        term = built.get("G")
+        assert isinstance(term, GainJones) and term.table is not None
+        extras.setdefault("G", {})["table_file_sha256"] = term.table.file_sha256
+    for letter in ("B", "Kd"):
+        block = getattr(written, letter)
+        if block is not None and block.scatter is not None:
+            extras.setdefault(letter, {})[DRAW_GENERATOR_SNAPSHOT_KEY] = (
+                JONES_DRAW_GENERATOR
+            )
+    return extras
+
+
+def _term_snapshots(
+    written: JonesConfig, extras: Mapping[str, Mapping[str, Any]] | None = None
+) -> dict[str, Any]:
     """Return each configured term's snapshot, values exactly as written.
 
     A governed term whose block carries a complex value also records the
@@ -1322,6 +1672,10 @@ def _term_snapshots(written: JonesConfig) -> dict[str, Any]:
         snapshot = getattr(written, letter).model_dump(mode="json")
         if letter in complex_terms:
             snapshot[VALUE_CONVENTION_SNAPSHOT_KEY] = written.value_convention
+        if extras is not None and letter in extras:
+            if letter == "G" and isinstance(snapshot.get("table"), dict):
+                cast(dict[str, Any], snapshot["table"]).pop("path", None)
+            snapshot.update(extras[letter])
         snapshots[letter] = snapshot
     return snapshots
 
@@ -1549,7 +1903,9 @@ def resolve_jones_terms(
         from radiosim.core.phase_center import PhaseCenter
 
         pointing_elevation_deg = math.degrees(PhaseCenter().altitude_rad)
-    reference_time_mjd = float(np.asarray(time_grid.as_astropy().mjd).reshape(-1)[0])
+    run_times_mjd = np.asarray(time_grid.as_astropy().mjd, dtype=np.float64).reshape(-1)
+    reference_time_mjd = float(run_times_mjd[0])
+    run_elapsed_hours = _two_part_elapsed_hours(time_grid)
 
     built: dict[str, JonesTerm] = {}
     if "G" in configured:
@@ -1561,6 +1917,9 @@ def resolve_jones_terms(
             overrides=overrides_by_term["G"],
             reference_time_mjd=reference_time_mjd,
             pointing_elevation_deg=float(pointing_elevation_deg),
+            times_mjd=run_times_mjd,
+            frequencies_hz=frequencies,
+            elapsed_hours=run_elapsed_hours,
         )
     if "B" in configured:
         bandpass_config = config.B
@@ -1671,7 +2030,7 @@ def resolve_jones_terms(
     enabled_terms = chain_order + tuple(
         letter for letter in BASELINE_TERM_ORDER if letter in built_baseline
     )
-    term_snapshots = _term_snapshots(written)
+    term_snapshots = _term_snapshots(written, _draw_and_table_records(written, built))
     provenance = JonesProvenance(
         schema_version=JONES_SCHEMA_VERSION,
         enabled_terms=enabled_terms,

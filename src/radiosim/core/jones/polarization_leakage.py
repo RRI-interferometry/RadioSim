@@ -143,8 +143,9 @@ class LeakageCoefficient:
         ``d(nu) = sum_k c_k x^k`` with ``x = (nu - nu_ref) / nu_scale``.
     reference_frequency_hz, scale_frequency_hz
         The resolved ``nu_ref`` and ``nu_scale``.  Both are resolved values, not
-        optional inputs: the band-centre and half-bandwidth defaults are applied
-        once, at resolution, so this class has no notion of "unspecified".  They
+        optional inputs: the channel-centre midpoint and half-span defaults are
+        applied once, at resolution, so this class has no notion of
+        "unspecified".  They
         are irrelevant for a single coefficient and default to a normalization
         that is exactly the identity on ``nu``.
     """

@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from radiosim.io.config import RadioSimConfig, collect_schema_issues
 from radiosim.io.jones_config import (
     BandpassPolynomialModel,
+    BandpassScatterConfig,
     BandpassTabulatedModel,
     BandpassTermConfig,
     BaselineErrorOverrideConfig,
@@ -27,10 +28,15 @@ from radiosim.io.jones_config import (
     CableReflectionTermConfig,
     ConstantTecModel,
     CrosshandTermConfig,
+    DelayScatterConfig,
     DelayTermConfig,
     ExplicitLeakageModel,
     ExplicitZenithDelay,
     FrequencyPolynomialLeakageModel,
+    GainFluctuationConfig,
+    GainOverrideConfig,
+    GainScatterConfig,
+    GainTableConfig,
     GainTermConfig,
     GradientTecModel,
     IonosphereTermConfig,
@@ -191,7 +197,13 @@ def test_jones_models_are_strict_and_frozen() -> None:
     for model in (
         JonesConfig,
         GainTermConfig,
+        GainOverrideConfig,
+        GainScatterConfig,
+        GainFluctuationConfig,
+        GainTableConfig,
         BandpassTermConfig,
+        BandpassScatterConfig,
+        DelayScatterConfig,
         BandpassPolynomialModel,
         BandpassTabulatedModel,
         StaticTimeModel,
@@ -485,6 +497,24 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         "Q",
         # ``value_convention`` names a sign convention, not a quantity.
         "value_convention",
+        # The stochastic and table blocks: sub-block keys, a seed, switches and
+        # rule names, dimensionless standard deviations, a file path, jones
+        # codes, and a correlation time in hours like ``period_hours``.
+        "scatter",
+        "fluctuation",
+        "table",
+        "seed",
+        "draw",
+        "amplitude_sigma",
+        "coefficient_sigmas",
+        "correlation_time_hours",
+        "format",
+        "path",
+        "feed_jones",
+        "unused_antennas",
+        "time_interpolation",
+        "frequency_interpolation",
+        "complex_interpolation",
     }
     # ``_tecu`` (electron column), ``_m2`` (rotation measure, rad m^-2) and
     # ``_hpa`` (surface pressure) join the table with the ``T`` and ``Z`` terms.  The

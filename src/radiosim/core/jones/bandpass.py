@@ -14,12 +14,13 @@ It has two models, which are the two former subclasses:
 
 ``polynomial``
     ``b(nu) = sum_k c_k x^k``, ``x = (nu - nu_ref) / nu_scale``, with ``nu_ref``
-    defaulting to the band centre and ``nu_scale`` to the half-bandwidth so that
-    ``x`` spans ``[-1, 1]`` across the observed band.  Complex coefficients are
-    accepted.
+    defaulting to the midpoint of the first and last channel centres and
+    ``nu_scale`` to half their difference, so that ``x`` spans ``[-1, 1]`` from
+    the first to the last channel centre.  Complex coefficients are accepted.
 ``tabulated``
     Complex gains at explicit node frequencies, cubic-spline interpolated in the
-    real and imaginary parts separately.  Frequencies outside the node range are
+    real and imaginary parts separately, with SciPy's default not-a-knot end
+    condition.  Frequencies outside the node range are
     **rejected** at resolution (R11), never extrapolated: a bandpass continued
     past its own measurement is a fabricated number.
 
@@ -28,6 +29,13 @@ model *variants* rather than as types: a bandpass written as a polynomial and a
 bandpass written as a table are the same term evaluated differently, and making
 them one class with one ``kind`` is what lets the chain, the provenance record
 and the invariant sweep treat them identically.
+
+Either model can carry a seeded random shape error (``jones.B.scatter``),
+applied by :class:`ScatteredBandpassResponse` as a multiplicative polynomial
+``1 + sum_k c_k x^k`` whose coefficients are drawn per antenna and feed by
+counter (:mod:`radiosim.core.jones.draws`).  The perturbation's ``nu_ref`` and
+``nu_scale`` are required fields, not band-derived, so a channel subset sees
+the same shape.  It does not vary in time.
 
 There is no RFI-flagging variant: flagging is a data-quality product, not a
 voltage-domain Jones factor, and RadioSim's result contract has no flag array
@@ -65,6 +73,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones_errors import require_finite_jones_block
@@ -76,6 +85,7 @@ __all__ = [
     "BandpassJones",
     "BandpassResponse",
     "PolynomialBandpassResponse",
+    "ScatteredBandpassResponse",
     "TabulatedBandpassResponse",
 ]
 
@@ -102,8 +112,9 @@ class PolynomialBandpassResponse(BandpassResponse):
         Complex coefficients, lowest order first.
     reference_frequency_hz, scale_frequency_hz
         The resolved ``nu_ref`` and ``nu_scale``.  Both are resolved values, not
-        optional inputs: the band-centre and half-bandwidth defaults are applied
-        once, at resolution, so this class has no notion of "unspecified".
+        optional inputs: the channel-centre midpoint and half-span defaults are
+        applied once, at resolution, so this class has no notion of
+        "unspecified".
     """
 
     coefficients: tuple[complex, ...]
@@ -203,6 +214,60 @@ class TabulatedBandpassResponse(BandpassResponse):
             "kind": "tabulated",
             "node_frequencies_hz": [float(node) for node in self.node_frequencies_hz],
             "gains": [[float(value.real), float(value.imag)] for value in self.gains],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ScatteredBandpassResponse(BandpassResponse):
+    """``b(nu) * (1 + sum_k c_k x^k)``: a response times a drawn perturbation.
+
+    Parameters
+    ----------
+    base
+        The feed's resolved model.
+    coefficients
+        The drawn ``c_k``, lowest order first.
+    reference_frequency_hz, scale_frequency_hz
+        ``nu_ref`` and ``nu_scale`` of ``x = (nu - nu_ref) / nu_scale``.
+    """
+
+    base: BandpassResponse
+    coefficients: tuple[complex, ...]
+    reference_frequency_hz: float
+    scale_frequency_hz: float
+
+    def __post_init__(self) -> None:
+        if not self.coefficients:
+            raise ValueError("ScatteredBandpassResponse needs a coefficient")
+        if not self.scale_frequency_hz > 0.0:
+            raise ValueError(
+                "ScatteredBandpassResponse scale_frequency_hz must be positive"
+            )
+
+    def perturbation(self, frequencies_hz: Any) -> npt.NDArray[np.complex128]:
+        """Return ``1 + sum_k c_k x^k`` (Horner, highest order first)."""
+        normalized = (
+            np.asarray(frequencies_hz, dtype=np.float64) - self.reference_frequency_hz
+        ) / self.scale_frequency_hz
+        value = np.full(normalized.shape, self.coefficients[-1], dtype=np.complex128)
+        for coefficient in reversed(self.coefficients[:-1]):
+            value = value * normalized + coefficient
+        return 1.0 + value
+
+    @override
+    def evaluate(self, frequencies_hz: Any) -> npt.NDArray[np.complex128]:
+        return self.base.evaluate(frequencies_hz) * self.perturbation(frequencies_hz)
+
+    @override
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "kind": "scattered",
+            "base": self.base.snapshot(),
+            "coefficients": [
+                [float(value.real), float(value.imag)] for value in self.coefficients
+            ],
+            "reference_frequency_hz": float(self.reference_frequency_hz),
+            "scale_frequency_hz": float(self.scale_frequency_hz),
         }
 
 
