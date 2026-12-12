@@ -59,6 +59,9 @@ def materialize_healpix_model(
     Each source's Q/U is parallel-transported along the great circle to its
     pixel's centre, in whose North/East basis a map's Q/U are written.
 
+    A model that also holds a HEALPix map is refused, because the result has
+    room for one map: ``prepare_sky_model`` bins the sources into that map.
+
     Extended Gaussian components are rejected: this operation bins delta
     sources into pixels and cannot render their widths or position angles.
     Keep extended components in a point-source or hybrid representation.
@@ -87,6 +90,14 @@ def materialize_healpix_model(
             "No point sources available for conversion. "
             "Load a point-source model first, for example with "
             "radiosim.core.sky.loaders.load_gleam()."
+        )
+    if sky.healpix is not None:
+        raise ValueError(
+            "materialize_healpix_model converts a point-source model, and this "
+            "model also holds a HEALPix map, which the result would not contain. "
+            "Use prepare_sky_model([sky], representation='healpix_map', ...) to "
+            "bin the sources into the model's own map, or "
+            "sky.replace(healpix=None) to convert the sources alone."
         )
 
     sky.point.reject_gaussian_rasterization("materialize_healpix_model")

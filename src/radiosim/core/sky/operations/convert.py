@@ -176,8 +176,9 @@ def healpix_map_to_point_arrays(
         Storage precision for the returned point arrays. When ``None`` the
         arrays are float64 (positions, flux, Stokes, ref_freq). When given,
         positions are float64 (the phase path) and
-        flux/Stokes/ref_freq use ``precision.sky_model.flux`` so a
-        point→HEALPix→point round-trip preserves the caller's dtype policy.
+        flux/Stokes use ``precision.sky_model.flux`` so a
+        point→HEALPix→point round-trip preserves the caller's dtype policy;
+        ``ref_freq`` is float64 under every preset.
 
     Returns
     -------
@@ -231,6 +232,22 @@ def healpix_map_to_point_arrays(
                 f"{float(frequency):.17g} Hz (channel {matched}); a plane is "
                 "converted only at its own frequency."
             )
+
+    given = [
+        name
+        for name, maps in (
+            ("healpix_q_maps", healpix_q_maps),
+            ("healpix_u_maps", healpix_u_maps),
+            ("healpix_v_maps", healpix_v_maps),
+        )
+        if maps is not None
+    ]
+    if given and fi is None:
+        raise ValueError(
+            f"healpix_map_to_point_arrays: {', '.join(given)} hold one map per "
+            "channel, and nothing says which channel temp_map is. Pass "
+            "freq_index, or observation_frequencies to match it by frequency."
+        )
 
     # Rayleigh-Jeans is linear and sign-preserving; Planck rejects (never
     # zeroes) any pixel with T <= 0 or a non-finite value.
@@ -415,7 +432,7 @@ def healpix_map_to_point_arrays(
         "dec_rad": dec_rad.astype(pos_dtype),
         "flux": flux_ref.astype(flux_dtype),
         "spectral_index": np.zeros(n, dtype=si_dtype),
-        "ref_freq": np.full(n, ref_freq_val, dtype=flux_dtype),
+        "ref_freq": np.full(n, ref_freq_val, dtype=np.float64),
         "stokes_q": stokes_q.astype(flux_dtype),
         "stokes_u": stokes_u.astype(flux_dtype),
         "stokes_v": stokes_v.astype(flux_dtype),

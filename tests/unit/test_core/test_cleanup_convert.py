@@ -342,7 +342,8 @@ def test_healpix_to_point_precision_fast_float32():
     assert arrays["flux"].dtype == flux_dt
     assert arrays["stokes_q"].dtype == flux_dt
     assert arrays["ra_rad"].dtype == pos_dt
-    assert arrays["ref_freq"].dtype == flux_dt
+    # A frequency is float64 under every preset.
+    assert arrays["ref_freq"].dtype == np.float64
 
 
 def test_healpix_to_point_peak_pixel_location():
