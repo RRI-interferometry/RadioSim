@@ -33,9 +33,8 @@ All notable changes to RadioSim are documented here.
     differential column was 7 to 50 % too large.
   - The North of the sky's ``(North, East)`` pair points to the Celestial
     Intermediate Pole instead of geodetic latitude, in the Q/U transport, in ``P``
-    and in the sky rotation of full-efield beams. ``DirectionBatch`` hour angles,
-    declinations and right ascensions agree with Astropy's ``TETE`` to 1e-14 rad;
-    they were off by polar motion, 1.6e-6 to 2.2e-6 rad at the epochs checked.
+    and in the sky rotation of full-efield beams. ``DirectionBatch`` declinations
+    and right ascensions agree with Astropy's ``TETE`` to 1e-14 rad; they were off by polar motion, 1.6e-6 to 2.2e-6 rad at the epochs checked.
     On the polarized characterization workloads under ``celestial`` the cubes
     moved by 2.2e-7 to 2.5e-7 of their peak. The full-efield workload, where the
     pole cancels, moved by 3.2e-16, and the unpolarized HEALPix workload not at
