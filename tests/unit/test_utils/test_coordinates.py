@@ -146,6 +146,24 @@ def test_directions_close_to_the_zenith_keep_angle_and_azimuth(za_rad: float) ->
         assert _az_error(az[0], exact_az) < 5e-15
 
 
+@pytest.mark.parametrize("offset_deg", [1e-9, 1e-6, 1e-3])
+def test_azimuth_beside_the_antipode_of_the_zenith(offset_deg: float) -> None:
+    """Due east and west of the antipode, north is all that can be in error.
+
+    It is of second order in the offset there, so a north formed by cancelling
+    terms of order one is wrong by 1e-16 / offset in azimuth.
+    """
+    for zenith_dec in np.linspace(-85.0, 85.0, 35):
+        for sign in (-1.0, 1.0):
+            direction = (180.0 + sign * offset_deg, -zenith_dec)
+            za, az = radec_to_za_az(
+                np.array([direction[0]]), np.array([direction[1]]), 0.0, zenith_dec
+            )
+            exact_za, exact_az = _exact_za_az(direction, (0.0, zenith_dec))
+            assert float(abs(mp.mpf(float(za[0])) - exact_za)) < 1e-15
+            assert _az_error(az[0], exact_az) < 2e-15
+
+
 def test_random_directions_match_the_reference() -> None:
     rng = np.random.default_rng(5)
     for _ in range(200):

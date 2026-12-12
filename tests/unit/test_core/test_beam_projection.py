@@ -136,6 +136,36 @@ class TestComputeBeamPower:
         if np.isfinite(pn) and np.isfinite(ps):
             assert pn == pytest.approx(ps, abs=1.0)  # within 1 dB
 
+    @pytest.mark.parametrize(("zenith_dec", "dec"), [(-90.0, -80.0), (90.0, 80.0)])
+    def test_a_polar_site_samples_every_azimuth(self, zenith_dec, dec):
+        """At a pole azimuth follows right ascension, so a lopsided beam turns."""
+        seen = {}
+
+        def beam(za_rad, az_rad):
+            seen["az"] = az_rad
+            return 0.5 + 0.4 * np.cos(az_rad - np.deg2rad(30.0))
+
+        proj = compute_beam_power_on_radec_grid(
+            beam,
+            zenith_ra_deg=10.0,
+            zenith_dec_deg=zenith_dec,
+            max_za_deg=20.0,
+            ra_resolution_deg=10.0,
+            dec_resolution_deg=5.0,
+        )
+        row = int(np.argmin(np.abs(proj.dec_grid_deg - dec)))
+        turn = proj.ra_grid_deg - 10.0
+        expected = np.deg2rad(turn if zenith_dec < 0.0 else 180.0 - turn)
+
+        error = np.angle(np.exp(1j * (seen["az"][row] - expected)))
+        assert np.abs(error).max() < 1e-12
+        np.testing.assert_allclose(
+            proj.power_db[row],
+            10.0 * np.log10(0.5 + 0.4 * np.cos(expected - np.deg2rad(30.0))),
+            rtol=0.0,
+            atol=1e-11,
+        )
+
 
 # ---------------------------------------------------------------------------
 # create_rgba_overlay

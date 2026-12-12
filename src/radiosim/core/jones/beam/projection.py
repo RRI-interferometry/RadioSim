@@ -3,7 +3,7 @@
 Projects an antenna beam power pattern onto equatorial (RA/Dec) coordinates
 for visualization. Given a beam power function in native Az/ZA coordinates
 and a zenith position (RA, Dec), this module computes the beam power on a
-regular RA/Dec grid using spherical trigonometry.
+regular RA/Dec grid.
 
 This is a general-purpose utility — not tied to any specific telescope.
 """
@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 import numpy as np
+
+from radiosim.utils.coordinates import radec_to_za_az
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +169,9 @@ def compute_beam_power_on_radec_grid(
         ``(za_rad, az_rad) -> power`` where *za_rad* and *az_rad* are
         2-D arrays (same shape as the RA/Dec meshgrid) and the return is
         a normalised linear power pattern (peak = 1) of the same shape.
-        Azimuth convention: North = 0, East = pi/2.
+        Azimuth convention: North = 0, East = pi/2; see
+        :func:`radiosim.utils.coordinates.radec_to_za_az` for a site on a
+        pole.
     zenith_ra_deg : float
         Right ascension of the zenith in degrees.
     zenith_dec_deg : float
@@ -197,34 +201,7 @@ def compute_beam_power_on_radec_grid(
 
     RA, DEC = np.meshgrid(ra_grid, dec_grid)
 
-    # --- RA/Dec  →  ZA/Az via spherical trigonometry ---
-    dec_z_rad = np.deg2rad(zenith_dec_deg)
-    dec_rad = np.deg2rad(DEC)
-    delta_ra_rad = np.deg2rad(RA - zenith_ra_deg)
-
-    # Zenith angle
-    cos_za = np.sin(dec_z_rad) * np.sin(dec_rad) + np.cos(dec_z_rad) * np.cos(
-        dec_rad
-    ) * np.cos(delta_ra_rad)
-    cos_za = np.clip(cos_za, -1.0, 1.0)
-    za_rad = np.arccos(cos_za)
-
-    # Azimuth (N = 0, E = pi/2)
-    sin_za = np.sin(za_rad)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        sin_az = np.cos(dec_rad) * np.sin(delta_ra_rad) / sin_za
-        cos_az = (np.sin(dec_rad) - np.sin(dec_z_rad) * cos_za) / (
-            np.cos(dec_z_rad) * sin_za
-        )
-
-    sin_az = np.clip(sin_az, -1.0, 1.0)
-    cos_az = np.clip(cos_az, -1.0, 1.0)
-
-    az_rad = np.arctan2(sin_az, cos_az) % (2.0 * np.pi)
-
-    # Handle exact zenith (ZA ≈ 0)
-    zenith_mask = za_rad < 1e-6
-    az_rad[zenith_mask] = 0.0
+    za_rad, az_rad = radec_to_za_az(RA, DEC, zenith_ra_deg, zenith_dec_deg)
 
     # --- Evaluate beam power ---
     power = beam_power_func(za_rad, az_rad)

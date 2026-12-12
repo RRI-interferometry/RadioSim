@@ -60,8 +60,9 @@ one typed source and does not preserve compatibility aliases.
 `radiosim.utils.coordinates.radec_to_za_az` returns a defined azimuth at a site
 on a pole (`ra - zenith_ra` at the south pole, `180 deg - (ra - zenith_ra)` at
 the north pole) and the true azimuth for directions within 1e-6 rad of the
-zenith, where it returned 0; only the exact zenith still has azimuth 0. No call
-changes.
+zenith, where it returned 0; only the exact zenith still has azimuth 0.
+`radiosim.core.jones.beam.compute_beam_power_on_radec_grid` passes the same
+azimuths to its beam function. No call changes.
 
 ## Thermal noise
 

@@ -2186,6 +2186,9 @@ Fixed
 
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to
+  ``core.jones.beam.compute_beam_power_on_radec_grid`` had its own copy of the
+  azimuth formula, with the same 90 or 270 degrees at a pole and the same
+  azimuth 0 near the zenith; it now calls ``radec_to_za_az``.
   the brightest pixel, and on a sky map a few bright pixels set the top of the
   scale, so nearly the whole panel came out in the bottom colour. Maps that
   change sign (Q, U, V) keep the linear scale, and the mean-subtracted panel is
