@@ -17,6 +17,8 @@ from typing import TypedDict
 
 import numpy as np
 
+from radiosim.utils.coordinates import grid_extent
+
 logger = logging.getLogger(__name__)
 
 
@@ -296,15 +298,18 @@ def create_rgba_overlay(
     view[:, :, 2] = rgba_u8[:, :, 2]
     view[:, :, 3] = rgba_u8[:, :, 3]
 
-    ra = projection.ra_grid_deg
-    dec = projection.dec_grid_deg
+    # The grid holds cell centres: each image cell spans half a step either
+    # side, so the image edges are half a step outside the first and last
+    # centres.
+    ra_x, ra_width = grid_extent(projection.ra_grid_deg)
+    dec_y, dec_height = grid_extent(projection.dec_grid_deg)
 
     return {
         "image": img,
-        "x": float(ra[0]),
-        "y": float(dec[0]),
-        "dw": float(ra[-1] - ra[0]),
-        "dh": float(dec[-1] - dec[0]),
+        "x": ra_x,
+        "y": dec_y,
+        "dw": ra_width,
+        "dh": dec_height,
         "ra_center": projection.zenith_ra_deg,
         "dec_center": projection.zenith_dec_deg,
     }

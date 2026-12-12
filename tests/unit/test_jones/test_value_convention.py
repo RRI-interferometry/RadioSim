@@ -318,7 +318,7 @@ def test_the_record_keeps_the_typed_values_and_names_their_convention(
         "value_convention": "pyuvdata",
         "G": {"phase_error_rad": 0.3},
         "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
-        "M": {"matrix": [[1.02, 0.98], [0.99, 1.01]]},
+        "M": {"matrix": [[1.02, 0.98], [0.98, 1.01]]},
     }
     from radiosim.core.jones_terms import VALUE_CONVENTION_SNAPSHOT_KEY
 

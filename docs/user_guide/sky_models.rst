@@ -354,7 +354,9 @@ shape below.
            vizier_host: vizier.cfa.harvard.edu
            flux_limit: 0.01
            flux_quantity: integrated
+           position_frame: icrs
            source_sizes: none
+           linear_polarization: none
            spectral_index: fixed
            fixed_spectral_index: -0.7
 
@@ -415,6 +417,7 @@ point source positions and fluxes.
        flux_limit=1.0, max_rows=10000, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
        flux_quantity="peak", spectral_index="catalogue",
+       position_frame="icrs",
        missing_spectral_index=-0.8,
    )
 
@@ -431,6 +434,7 @@ Configuration:
          catalog: gleam_egc
          vizier_host: vizier.cfa.harvard.edu
          flux_quantity: peak
+         position_frame: icrs
          spectral_index: catalogue
          missing_spectral_index: -0.8
 
@@ -447,10 +451,25 @@ model's ``provenance.notes`` with a report of the rows it decided.
   only one refuses the other. GLEAM ``integrated`` takes ``Fintfit200``
   (``Fintfit200-SP`` for GLEAM-X), or ``Fintwide`` where the fit is blank,
   and reports how many rows did.
+* ``position_frame``: ``fk5`` or ``icrs``, on every VizieR catalogue but 3C
+  (whose B1950 positions are read as FK4). VizieR declares the
+  ``RAJ2000``/``DEJ2000`` columns of all 14 J2000 tables FK5
+  (``<COOSYS system="eq_FK5">``, in the answers recorded on 2026-12-01); the
+  survey papers, in the parts read for this choice, say "J2000" or name no
+  frame. ``fk5`` rotates the positions, and any position angle
+  with them, to ICRS: by 25 mas on average over the sky and 32 mas at most.
+  ``icrs`` takes them as they stand. A shift of 32 mas turns a source's phase
+  by 1e-3 rad at 1000 wavelengths. RACS positions come from CASDA, not
+  VizieR, and take no such option.
 * ``row_selection``: on every catalogue with more than one selection (VLASS,
   WENSS, MALS); the load reports the rows and flux the selection removed.
 * ``source_sizes``: ``intrinsic`` (beam-deconvolved Gaussian sizes) or
-  ``none`` (points), on TGSS, SUMSS, NVSS and VLASS. Under ``intrinsic``,
+  ``none`` (points), on TGSS, SUMSS, NVSS, VLASS and LoTSS. LoTSS loads its
+  own deconvolved axes (``DCMaj``, ``DCMin``, ``DCPA``) as published, and the
+  catalogue gives one to many sources its paper would not call resolved: of
+  394 DR2 rows in a cone at (180, +50) deg (CfA, 2026-11-18), 323 have a
+  nonzero ``DCMaj``, and 21 lie above the envelope of Shimwell et al. 2022,
+  Eq. 2. Under ``intrinsic``,
   NVSS states ``size_upper_limits`` (``zero``, ``half`` or ``limit``: how an
   axis flagged ``<`` loads: as 0, half the limit, or the limit; a row whose
   axes are both limits, which NVSS lists without a position angle, is a point
@@ -466,6 +485,19 @@ model's ``provenance.notes`` with a report of the rows it decided.
   the circle loads as a point, and a load is refused only when a southern row
   would be deconvolved. A Gaussian row with unequal axes
   and a blank position angle is refused.
+* ``linear_polarization``: ``catalogue`` or ``none``, on NVSS. ``catalogue``
+  loads Stokes Q and U from the published integrated polarized flux density
+  ``polFlux`` and the electric vector's position angle ``polPA``, which is half
+  the arctangent of U over Q in the survey's images (Battye et al. 2009); those
+  are taken to follow the IAU sense, from north through east, which the NVSS
+  documentation read does not state. The flux density's noise bias is already subtracted, so a row without a
+  detection has a zero or negative value and no angle (79 of 179 rows in a
+  cone at (150, +2) deg; CfA, 2026-11-18), and loads unpolarized. The
+  catalogue gives no rotation measure: the angle is the one measured at 1.4
+  GHz and stays the same at every simulated frequency, and Q and U scale with
+  the row's Stokes I. At low frequencies, where Faraday rotation and
+  depolarization change both, that is a strong assumption. ``none`` loads
+  every row unpolarized. Stokes V is 0 either way.
 * ``spectral_index``: ``catalogue`` (the published index, with
   ``missing_spectral_index`` for a row without one), ``fixed`` (every row at
   ``fixed_spectral_index``) or ``screened`` (MALS DR2: ``SpIndex`` only where
@@ -708,6 +740,7 @@ rows with ``PeakToRing < 2`` and ``NNdist > 20``; 342 rows with ``PeakToRing
    region = SkyRegion.sky_circle(150.0, 2.0, 1.0)
    stated = dict(
        flux_limit=0.0025, flux_quantity="integrated", source_sizes="intrinsic",
+       position_frame="icrs",
        spectral_index="fixed", fixed_spectral_index=-0.7,
        vizier_host="vizier.cfa.harvard.edu",
    )
@@ -729,6 +762,7 @@ rows with ``PeakToRing < 2`` and ``NNdist > 20``; 342 rows with ``PeakToRing
            row_selection: most_reliable
            vizier_host: vizier.cfa.harvard.edu
            flux_quantity: integrated
+           position_frame: icrs
            source_sizes: intrinsic
            spectral_index: fixed
            fixed_spectral_index: -0.7
@@ -881,6 +915,7 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
    region = SkyRegion.sky_circle(0.0, 75.2, 1.0)
    stated = dict(
        flux_limit=0.1, flux_quantity="integrated", spectral_index="fixed",
+       position_frame="icrs",
        fixed_spectral_index=-0.7, vizier_host="vizier.cfa.harvard.edu",
    )
    sky = load_wenss(
@@ -900,6 +935,7 @@ Whole table at flux limit 0 (CfA mirror, 2026-11-25): ``sources`` loads
            row_selection: components
            vizier_host: vizier.cfa.harvard.edu
            flux_quantity: integrated
+           position_frame: icrs
            spectral_index: fixed
            fixed_spectral_index: -0.7
 
@@ -1097,6 +1133,7 @@ detection from a nearer pointing.
    region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
    stated = dict(
        release="dr1", flux_limit=1e-3, flux_quantity="integrated",
+       position_frame="icrs",
        spectral_index="catalogue", missing_spectral_index=-0.75,
        flagged_pointings="exclude", vizier_host="vizier.cfa.harvard.edu",
    )
@@ -1117,6 +1154,7 @@ detection from a nearer pointing.
            row_selection: spw9
            vizier_host: vizier.cfa.harvard.edu
            flux_quantity: integrated
+           position_frame: icrs
            spectral_index: catalogue
            missing_spectral_index: -0.75
            flagged_pointings: exclude
@@ -1133,6 +1171,7 @@ or, equivalently, through the typed ``mals`` entry:
          row_selection: spw9
          vizier_host: vizier.cfa.harvard.edu
          flux_quantity: integrated
+         position_frame: icrs
          spectral_index: catalogue
          missing_spectral_index: -0.75
          flagged_pointings: exclude
@@ -1397,6 +1436,7 @@ holds them without the group's detection from a nearer pointing.
    region = SkyRegion.sky_circle(169.7877, -6.0254, 0.5)
    stated = dict(
        flux_limit=1e-3, flux_quantity="integrated", spectral_index="screened",
+       position_frame="icrs",
        missing_spectral_index=-0.75, min_signal_to_noise=50.0,
        max_pointing_distance_arcmin=60.0, vizier_host="vizier.cfa.harvard.edu",
    )
@@ -1417,6 +1457,7 @@ holds them without the group's detection from a nearer pointing.
            row_selection: all
            vizier_host: vizier.cfa.harvard.edu
            flux_quantity: integrated
+           position_frame: icrs
            spectral_index: screened
            missing_spectral_index: -0.75
            min_signal_to_noise: 50
@@ -1457,6 +1498,91 @@ Configuration:
          options:
            nside: 64
            output_frame: icrs
+
+Stated choices, precision and the CMB
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Every pygdsm load refuses a frequency outside the model's range
+(``freq_range_hz`` of ``get_diffuse_model_info``: GSM2008 10 MHz to 94 GHz,
+GSM2016 10 MHz to 5 THz, LFSM 10 to 408 MHz, Haslam 10 MHz to 100 GHz), and
+``radiosim validate`` reports a source whose model does not cover every
+observation channel. The Haslam range is RadioSim's own; pygdsm sets none for
+it.
+
+``haslam_spectral_index`` is required for ``haslam`` and has no default: the
+brightness-temperature index ``beta`` of the one power law
+``T(nu) = T_408 (nu / 408 MHz)**beta`` that carries the 408 MHz map to every
+frequency. pygdsm uses -2.6; the measurements its documentation lists run
+from -2.46 to -2.61 between 50 and 190 MHz (EDGES, by sidereal time) and
+-2.85 to -2.91 between 0.4 and 44 GHz (C-BASS). -2.5 against -2.6 changes the
+map by a factor 0.81 at 50 MHz.
+
+``cmb_brightness`` states how the CMB at ``T0 = 2.725 K`` (pygdsm's value)
+enters these Rayleigh-Jeans maps, with ``x = h nu / (k T0)`` and CODATA 2018
+constants:
+
+* ``rayleigh_jeans``: as its Rayleigh-Jeans brightness ``T0 x / (exp(x) - 1)``,
+  2.7214 K at 150 MHz and 1.0650 K at 94 GHz;
+* ``thermodynamic``: as ``T0`` itself. It exceeds the Rayleigh-Jeans
+  brightness by 0.24 mK at 10 MHz, 3.6 mK at 150 MHz and 1.66 K at 94 GHz;
+* ``linearized``: as ``T0 x**2 exp(x) / (exp(x) - 1)**2``, the brightness of a
+  small CMB temperature change applied to the whole of ``T0``: 2.7250 K at
+  150 MHz, 2.7249 K at 1 GHz, 2.6625 K at 30 GHz and 2.1795 K at 94 GHz.
+
+The three differ by less than 0.01 K up to 408 MHz (0.024 K at 1 GHz). Which
+one pygdsm itself uses depends on the model: GSM2008's ``include_cmb`` adds ``thermodynamic``,
+GSM2016's adds ``linearized`` (pygdsm's ``K_CMB2MJysr(T0, nu)``), and the 2.725 K
+pygdsm removes from the 408 MHz Haslam map and from every LFSM map is
+``thermodynamic``. So ``thermodynamic`` reproduces pygdsm for gsm2008, haslam
+and lfsm, and ``linearized`` for gsm2016.
+
+``cmb_brightness`` is required when ``include_cmb`` adds the CMB, and for
+``haslam`` and ``lfsm`` whether or not it does: under ``rayleigh_jeans`` or
+``linearized`` RadioSim replaces the 2.725 K pygdsm removed by that form's
+brightness (``2.725 K - T_RJ`` is 9.8 mK at 408 MHz, carried by the Haslam
+power law). RadioSim adds the CMB itself and never uses pygdsm's
+``include_cmb``. The provenance notes name the index and the CMB form.
+
+GSM2016 is evaluated by RadioSim from pygdsm's own PCA components, in
+float64, and converted from MJy/sr to K_RJ with CODATA 2018 constants.
+pygdsm's ``generate`` rounds the sum to float32 (5.96e-8 relative, 4.9 K on
+the 10 MHz map) and converts with a truncated ``k`` and ``c`` that bias the
+result by -3.78e-6. The frequency is converted to GHz through astropy units,
+as pygdsm does, and the float64 sum rounded to float32 equals pygdsm's
+``generate`` bit for bit in all 60 cases measured (hi and low resolution,
+pchip and cubic, 15 frequencies from 10 MHz to 5 THz).
+
+The provenance notes of a ``pysm3`` load name the PySM3 release and count how
+many of the values it emitted (native units, every Stokes row and frequency)
+are exact float32 numbers. When all of them are, the load carries no more than
+float32 precision, about 6e-8 relative, whatever the precision preset. On
+PySM3 3.4.0 that holds for ``s1``, ``d1`` and ``s1`` + ``c1`` (PySM3 sums the
+components in float32) and for none of ``c1``'s values, although the returned
+array is float64 in every case. PySM3's changelog lists "Make sure models are
+evaluated in double precision" (galsci/pysm pull request 196) under 3.4.1; the
+pull request changes the CMB, CO line, dust, interpolating, power-law,
+spinning-dust and WebSky models. That release is not installed in RadioSim's
+environment and has not been measured here. None of the
+PySM3 presets carries the 2.725 K CMB monopole: ``c1`` to ``c4`` are
+zero-mean anisotropy maps, so a load of CMB presets alone is
+``mean_subtracted`` and any other load ``absolute_no_cmb``, with a note.
+(``tsz1`` and ``ksz1``, the SZ distortions, are not CMB-class presets and load
+as ``absolute_no_cmb``.)
+
+Two consequences for combining models. First, the combination refuses a
+``mean_subtracted`` model beside an absolute one under every
+``mixed_model_policy``, so a CMB-only PySM3 load (``c1``) cannot be combined
+with a pygdsm template or a catalogue as it stands, although adding a
+zero-mean anisotropy map to an absolute map is well defined; load ``c1``
+together with the foreground presets in one ``pysm3`` source, or relabel it
+before combining with ``with_monopole(sky, 0.0, "absolute_no_cmb")``, which
+keeps the map. (``with_monopole`` adds one scalar to every channel, so it
+cannot add a CMB monopole whose Rayleigh-Jeans brightness changes with
+frequency.) Second, the CMB form is
+recorded only in the provenance notes: two models labelled
+``absolute_with_cmb`` are combined whether their CMB is ``rayleigh_jeans``,
+``thermodynamic`` or ``linearized``, so state the same form for every source
+that adds the CMB.
 
 Output frame
 ^^^^^^^^^^^^
@@ -1530,14 +1656,22 @@ with ``working_nside=512``), the error the ``icrs`` route removes. Convert
 the native-NSIDE map (512 for Haslam; converted and then averaged to 64 it
 equals the ``icrs`` load), or load in the frame you need.
 
-The Q/U rotation integrates with healpy's pixel weights. healpy reads the
-weight file for the working NSIDE from its cache or downloads it, which
-``execution.offline`` does not govern. The file for NSIDE 4096 is 101 MB and
+The Q/U rotation integrates with healpy's pixel weights. RadioSim looks the
+weight file for the working NSIDE up as healpy does: in the astropy download
+cache, then on healpy's data site and its mirror, except under the offline
+policy (``execution.offline``), where it reads the cache only and makes no
+network attempt. The file for NSIDE 4096 is 101 MB and
 the one for NSIDE 8192 is 403 MB; healpy's main data site lacks the NSIDE
-8192 file and healpy fetches it from its GitHub mirror. healpy publishes no weight file below NSIDE 32: there, or when the
-file cannot be fetched, healpy logs a warning and rotates without weights,
-and an exact l = 2 test field then comes back to 3.9e-3 of its peak (NSIDE
-16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
+8192 file and healpy fetches it from its GitHub mirror. From NSIDE 32 the
+file is required: when it is neither cached nor fetchable the load raises
+``PixelWeightsUnavailableError`` rather than rotating without weights.
+Dropping the weights moves the result, as max|unweighted - weighted| over
+max|weighted| (PySM3 3.4.0 ``s1``, 150 MHz, Galactic to ICRS), by 5.1e-3 in Q
+and 5.2e-3 in U at working and output NSIDE 64, 1.7e-3 and 1.9e-3 at working
+NSIDE 64 with output NSIDE 32, and 3.8e-3 and 4.8e-3 at NSIDE 128. A
+polarized ICRS load is therefore the same whatever the cache holds. healpy publishes no weight file below NSIDE 32, and there the rotation
+always runs without weights: an exact l = 2 test field then comes back to
+3.9e-3 of its peak (NSIDE 16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
 accepted, with a warning: the map is rotated at that NSIDE and then upgraded
 by pixel duplication.
 
@@ -1585,13 +1719,20 @@ select Planck for an RJ map: for ``T`` comparable to ``h nu / k`` (5.76 mK at
 comes out at about 0.53 of its RJ value), and over the CMB-free sky it lowers
 flux density by ``x / (e^x - 1)`` with ``x = h nu / k T``.
 
-Stokes Q, U and V are always converted with the linear Rayleigh-Jeans factor
-in the HEALPix solver and in HEALPix combination, under either Stokes-I
-convention, because polarized brightness can be negative.
-``materialize_healpix_model`` / ``materialize_point_sources_model`` use the
-model's ``polarization_brightness_conversion`` (default ``rayleigh-jeans``);
-its ``"planck"`` setting requires every Q/U/V value to be strictly positive
-and raises otherwise.
+Stokes Q, U and V follow the model's ``polarization_brightness_conversion``
+(default ``rayleigh-jeans``, because polarized brightness can be negative).
+Its ``"planck"`` setting reads each Stokes map as the temperature ``T_X`` with
+``X_nu = B_nu(T_X) Omega_pix``, the Planck law applied to each Stokes parameter
+on its own. ``materialize_healpix_model`` / ``materialize_point_sources_model``
+write and read that reading, and the HEALPix solver uses it too; there every
+Q/U/V pixel of every simulated channel must be finite and strictly positive,
+or the run raises ``ValueError`` before any visibility work. HEALPix
+combination refuses polarized maps not labelled ``rayleigh-jeans``. A model with
+``coherent_brightness_conversion=True`` is read with Rayleigh-Jeans for Stokes I
+and Q/U/V alike, whatever its two labels say, by the conversions and by the
+HEALPix solver. The solver's ``output_units="K.sr"`` exists only on the
+Stokes-I path; asking for it with polarized maps and ``include_polarization``
+raises ``ValueError``.
 
 **skyh5 files.** pyradiosky defines a skyh5 file's kelvin as Rayleigh-Jeans,
 and ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5`` always read
@@ -1668,6 +1809,8 @@ and explicit fields still win:
            model: haslam
            nside: 64
            output_frame: icrs
+           haslam_spectral_index: -2.6
+           cmb_brightness: rayleigh_jeans
 
 HEALPix NSIDE
 ^^^^^^^^^^^^^
@@ -1740,6 +1883,7 @@ Combine diffuse and point source emission:
        flux_limit=1.0, max_rows=10000, precision=precision,
        vizier_host="vizier.cfa.harvard.edu",
        flux_quantity="peak", spectral_index="catalogue",
+       position_frame="icrs",
        missing_spectral_index=-0.8,
    )
    gsm = load_diffuse_sky(
@@ -1912,12 +2056,13 @@ give no other ``region`` (one built from the same numbers counts as the same:
 a circle, range or rectangle of the same kind and numbers, a union only as the
 same object) and
 the diffuse loader declares full-sky coverage or a footprint that contains the
-region's. Otherwise, for a catalogue without a packaged survey footprint such
-as GLEAM, it is ``UNKNOWN``; that includes a ``provenance`` in
-``diffuse_kwargs`` that declares no coverage. A ``region`` in
-``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the recipe's
-``region`` for that layer, and that layer's coverage is cut to the region it
-was loaded in, not to the recipe's. Given only in
+region's. Otherwise it is the union of the layers' footprints (each
+catalogue's packaged survey footprint cut to the region it was loaded in), or
+``UNKNOWN`` for a catalogue without a packaged survey footprint (``3c``) and
+for a ``provenance`` in ``diffuse_kwargs`` that declares no coverage. A
+``region`` in ``bright_catalog_kwargs`` or ``diffuse_kwargs`` replaces the
+recipe's ``region`` for that layer, and that layer's coverage is cut to the
+region it was loaded in, not to the recipe's. Given only in
 ``bright_catalog_kwargs``, it restricts the catalogue alone: the diffuse layer
 still covers the whole sky, without bright sources outside the region, and the
 result says ``FULL_SKY``. A ``region`` that holds every pixel of the coverage
@@ -2050,6 +2195,22 @@ Configuration:
 ``flux_min`` and ``flux_max`` are in ``sky_model.flux_unit`` and are given
 together or not at all; with neither, fluxes span 1 to 10 Jy. ``flux_max``
 must be at least ``flux_min``.
+
+**Unseeded draws.** ``test_sources`` with ``distribution: random``,
+``poisson_confusion``, ``extragalactic_point_sources`` and
+``realistic_foreground`` with a ``confusion_flux_range_jy`` draw random
+numbers. A configuration that leaves such a source without a ``seed`` must say
+what that means in ``sky_model.unseeded_random_sources``: ``refuse`` (or
+leaving the key out) refuses the document, so every draw is seeded;
+``draw_and_record`` draws a seed from OS entropy at setup and writes it into
+the result's resolved configuration as that source's ``options.seed``, so a
+rerun with that seed reproduces the cube bit for bit. The recorded seed enters
+``provenance_sha256``, not ``scientific_sha256``, which hashes the cube itself.
+
+The flux options of a loader nested in a source's options
+(``bright_catalog_kwargs``, ``diffuse_kwargs``: ``flux_limit``, ``flux_min``,
+``flux_max``) are in ``sky_model.flux_unit`` too, like the same names at the
+top level of a source. Options whose names end in ``_jy`` are in Jy.
 
 The default provenance declares full-sky coverage whatever the declination
 band: the sources are the whole synthetic sky, and nothing exists outside the
@@ -2843,6 +3004,51 @@ images with compact sources (CLEAN or model images). It has two routes, and
    image loaded this way carries no source sizes. Its cost grows with the
    number of nonzero pixels.
 
+Axes and coverage
+^^^^^^^^^^^^^^^^^
+
+Every axis is read through ``astropy.wcs``, so it does not matter whether the
+header writes increments as ``CDELTi``, ``PCi_j`` or ``CDi_j``.
+
+The spectral axis may be ``FREQ``, or one of these, which are converted to
+frequency (FITS WCS paper III; ``nu0`` is the rest frequency):
+
+============ ==================================== ================
+``CTYPE``    Frequency                            Needs
+============ ==================================== ================
+``WAVE``     ``c / lambda`` (vacuum)
+``WAVN``     ``c k``
+``AFRQ``     ``omega / 2 pi``
+``VRAD``     ``nu0 (1 - v/c)``                    rest frequency
+``VOPT``     ``nu0 / (1 + v/c)``                  rest frequency
+``ZOPT``     ``nu0 / (1 + z)``                    rest frequency
+``VELO``     ``nu0 sqrt((1 - v/c) / (1 + v/c))``  rest frequency
+``BETA``     the same, with ``v/c`` the value     rest frequency
+============ ==================================== ================
+
+The rest frequency comes from ``RESTFRQ`` or ``RESTWAV``. The provenance notes
+record the conversion. The frequencies are those of the header's own
+``SPECSYS``: no correction from, say, ``LSRK`` to the telescope's frame is made,
+for a ``FREQ`` axis neither. The AIPS spellings ``FREQ-LSR``, ``FELO-HEL`` and
+``VELO-LSR`` are understood; ``VELO-xxx`` needs the ``VELREF`` card that says
+whether the velocity is optical or radio. Anything else (``AWAV``, ``ENER``, a
+missing rest frequency) raises ``FitsSpectralAxisError``, and an axis of several
+planes with another name, ``CHANNEL`` or none for example, raises
+``FitsAxisError``.
+
+Each plane is the Stokes parameter its ``STOKES`` code names (1 to 4: I, Q, U,
+V), a single plane too; without a ``STOKES`` axis it is Stokes I. A file that
+holds only Q, U or V loads with zero Stokes I, with a warning and a provenance
+note, so separate files per Stokes parameter can be listed as separate sources
+and add up. An image of correlation products (``XX``, ``RR``, ...) raises
+``FitsStokesAxisError``.
+
+On both routes the provenance carries the image's own footprint, on an ICRS
+HEALPix grid at NSIDE 256. A patch is ``partial_sky``; only an image that covers
+the whole sphere is ``full_sky``. Blank (``NaN``) pixels are not covered, pixels
+that hold zero are. The footprint includes the HEALPix pixels the image's edge
+touches, and a ``region`` cuts it.
+
 Resolution limit
 ^^^^^^^^^^^^^^^^
 
@@ -3129,7 +3335,7 @@ RadioSim reads them only at their samples (owner decision D10):
 * **pyradiosky** ``subband`` **files** given observation frequencies are
   interpolated at load with pyradiosky's cubic rule, as pyuvsim does (point
   and HEALPix alike); ``full`` files are matched by the rule above.
-* **A 2-D FITS image** (no ``FREQ`` axis) is at no stated frequency. One
+* **A 2-D FITS image** (no spectral axis) is at no stated frequency. One
   observation channel takes it as it is; several need a stated spectrum,
   ``image_spectrum: flat`` (the same ``BUNIT`` value at every channel) or
   ``image_spectrum: power_law`` with ``image_frequency_hz`` and

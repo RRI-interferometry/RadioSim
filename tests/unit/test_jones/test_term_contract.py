@@ -383,7 +383,9 @@ def _baseline_terms() -> list[JonesBaselineTerm]:
             channel_widths_hz=np.array([1.0e6]),
             integration_time_s=np.array([1.0]),
             sample_times_mjd=np.array([60_000.0]),
+            longitude_rad=0.374,
             latitude_rad=-0.5362,
+            height_m=1073.0,
         ),
     ]
 

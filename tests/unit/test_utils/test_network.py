@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from astropy.config import set_temp_cache
 
 from radiosim.utils import network
 from radiosim.utils.network import (
@@ -16,6 +17,7 @@ from radiosim.utils.network import (
     check_service,
     clear_cache,
     get_network_status,
+    get_required_hosts,
     get_required_services,
     get_sky_model_services,
     is_online,
@@ -212,8 +214,13 @@ class TestCheckAllServices:
         assert status.pysm3_data is True
         assert status.is_online is True
         assert status.forced_offline is False
-        # General + 4 services = 5 calls
-        assert mock_check.call_count == 5
+        # The 4 services, each at its own host, and no other host.
+        assert [call.args[0] for call in mock_check.call_args_list] == [
+            VIZIER_HOST,
+            "casda.csiro.au",
+            "apps.datacentral.org.au",
+            "portal.nersc.gov",
+        ]
 
     @patch("radiosim.utils.network._check_socket", return_value=False)
     def test_all_offline(self, mock_check):
@@ -225,8 +232,6 @@ class TestCheckAllServices:
     @patch("radiosim.utils.network._check_socket")
     def test_partial_reachability(self, mock_check):
         def side_effect(host, port, timeout):
-            if host == "8.8.8.8":
-                return True
             if host == VIZIER_HOST:
                 return True
             return False
@@ -249,12 +254,29 @@ class TestCheckAllServices:
 class TestGetNetworkStatus:
     @patch("radiosim.utils.network._check_socket", return_value=True)
     def test_online(self, mock_check):
-        status = get_network_status()
+        """Only the hosts the run asks are probed (on the parent, 8.8.8.8)."""
+        status = get_network_status(hosts={"vizier": [VIZIER_HOST]})
         assert status.internet is True
         assert status.is_online is True
         assert status.forced_offline is False
-        # Services should not be checked (general check only)
-        assert status.vizier is None
+        assert status.vizier is True
+        assert status.casda is None
+        assert [call.args[0] for call in mock_check.call_args_list] == [VIZIER_HOST]
+
+    @patch("radiosim.utils.network._check_socket", return_value=True)
+    def test_a_run_that_asks_no_host_probes_nothing(self, mock_check):
+        status = get_network_status()
+        assert status.internet is None
+        assert status.is_online is False
+        mock_check.assert_not_called()
+
+    def test_a_service_answers_when_every_host_of_it_does(self, monkeypatch):
+        monkeypatch.setattr(
+            network, "_check_socket", lambda host, _port, _timeout: host == "a.example"
+        )
+        status = get_network_status(hosts={"vizier": ["a.example", "b.example"]})
+        assert status.vizier is False
+        assert status.internet is True
 
     def test_forced_offline(self):
         status = get_network_status(offline=True)
@@ -471,7 +493,7 @@ class TestShippedRecipeConfigurationServices:
         assert services["realistic_foreground"] == ("pygdsm_data", "vizier")
 
     def test_the_preflight_names_both_services_and_the_offline_run_says_why(
-        self, capsys, monkeypatch
+        self, capsys, monkeypatch, tmp_path
     ):
         """The user-visible half of the service declaration, and the offline failure mode.
 
@@ -483,9 +505,9 @@ class TestShippedRecipeConfigurationServices:
 
         document = self._shipped_sky_config()
         document["execution"]["offline"] = True
-        # Keep this cache-independent and keep the monkeypatch in-process.  A
-        # forced-offline run must reject the cache-tolerant diffuse loader
-        # before pygdsm can inspect or populate Astropy's ambient cache.
+        # Keep this cache-independent and keep the monkeypatch in-process.  An
+        # offline run may read pygdsm's data from astropy's cache; with an
+        # empty one it must refuse before pygdsm is entered.
         document["execution"]["sky_loading"] = {
             "max_workers": 1,
             "executor": "thread",
@@ -507,10 +529,59 @@ class TestShippedRecipeConfigurationServices:
             base_dir=Path(__file__).resolve().parents[3] / "configs",
         )
 
-        with pytest.raises(SkyLoadAggregateError) as failure:
+        with (
+            set_temp_cache(tmp_path),
+            pytest.raises(SkyLoadAggregateError) as failure,
+        ):
             simulator.setup()
 
         printed = capsys.readouterr().out
         assert "Network: offline (forced) (required: pygdsm data, VizieR)" in printed
         assert "no network-dependent models" not in printed
-        assert "No internet connection" in str(failure.value)
+        assert "read pygdsm data from the local cache only" in printed
+        assert "its pygdsm data file is not in the astropy download cache" in str(
+            failure.value
+        )
+
+    def test_the_hosts_the_shipped_recipe_asks(self):
+        """Haslam's map is on LAMBDA, not with pygdsm's other data."""
+        [source] = self._shipped_sky_config()["sky_model"]["sources"]
+        options = {key: value for key, value in source.items() if key != "kind"}
+        assert get_required_hosts([(source["kind"], options)]) == {
+            "pygdsm_data": ["lambda.gsfc.nasa.gov"],
+            "vizier": [options["bright_catalog_kwargs"]["vizier_host"]],
+        }
+
+    def test_the_hosts_of_aliases_models_and_fixed_services(self):
+        assert get_required_hosts(
+            [
+                ("haslam", {}),
+                ("gsm2008", {}),
+                ("diffuse_sky", {"model": "lfsm"}),
+                ("pysm3", {}),
+                ("racs", {}),
+                ("gleam", {"vizier_host": "a.example"}),
+                ("nvss", {"vizier_host": "b.example"}),
+                ("test_sources", {}),
+            ]
+        ) == {
+            "pygdsm_data": ["lambda.gsfc.nasa.gov", "apps.datacentral.org.au"],
+            "pysm3_data": ["portal.nersc.gov"],
+            "casda": ["casda.csiro.au"],
+            "vizier": ["a.example", "b.example"],
+        }
+
+    def test_the_probed_hosts_are_where_pygdsm_and_pysm3_download_from(self):
+        """Read from the packages' own URL tables."""
+        from urllib.parse import urlsplit
+
+        component_data = importlib.import_module("pygdsm.component_data")
+        for model, urls in {
+            "gsm2008": component_data.GSM_DATA_URL,
+            "gsm2016": component_data.GSM2016_DATA_URL,
+            "lfsm": component_data.LFSM_DATA_URL,
+            "haslam": component_data.HASLAM_DATA_URL,
+        }.items():
+            assert network.pygdsm_data_host(model) == urlsplit(urls[0]).hostname
+        pysm3_url = importlib.import_module("pysm3.utils.data").DATAURL
+        assert SERVICE_ENDPOINTS["pysm3_data"][0] == urlsplit(pysm3_url).hostname

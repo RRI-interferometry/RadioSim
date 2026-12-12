@@ -90,6 +90,7 @@ TIME_GRID = build_observation_time_grid(
     start_time=OBSTIME.isot,
     duration_seconds=3.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 FREQUENCIES = np.array([100e6, 101e6], dtype=np.float64)
 

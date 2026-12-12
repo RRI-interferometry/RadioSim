@@ -19,7 +19,7 @@ def _get_optional_backend(name: str):
         kwargs = {"device": "cpu"}
     elif name == "dask":
         pytest.importorskip("dask")
-        kwargs = {"mode": "cpu"}
+        kwargs = {"mode": "cpu", "chunks": "whole_array"}
     else:
         kwargs = {}
 

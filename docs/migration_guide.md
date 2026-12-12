@@ -3,6 +3,225 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Time grid: exact start time and a required exposure rule
+
+- Every UTC-interval `obs_time` needs `exposure_rule: full_cadence` (the
+  earlier grid: every sample one cadence wide, the last possibly running past
+  the end of the observation) or `exposure_rule: clip_last` (the last sample
+  ends at the end of the observation). A document without it is refused with
+  both readings named. `Simulator.from_parameters(...)` takes
+  `exposure_rule=...` and `radiosim simulate` takes `--exposure-rule`; both are
+  required.
+- `build_observation_time_grid(...)` takes a required `exposure_rule`, and
+  `ObservationTimeGrid` has a new `exposure_rule` field, which the HDF5
+  time-grid snapshot carries; files written before it are refused.
+- `start_time` must be an ISO-8601 UTC calendar timestamp
+  (`YYYY-MM-DD[Thh:mm[:ss[.fff...]]]`, optional `Z` or `+hh:mm`). Year-day
+  starts, which used to be accepted, are refused: write
+  `2025:032:06:00:00` as `2025-02-01T06:00:00`. `J`-epoch starts are refused
+  too; astropy reads `J2025.0` as TT, not UTC. Sub-millisecond digits are no longer
+  dropped, so `start_time_iso` and the first centre can differ from earlier
+  results by up to 0.5 ms. An `mmode` run refuses a start finer than a
+  millisecond (`mmode_start_time_resolution`): round it yourself, or use
+  `rime`.
+- Sample centres are the correctly rounded two-part Julian dates of the exact
+  instants, so `utc_jd1` / `utc_jd2` and every `scientific_sha256` may differ
+  from earlier results by a few picoseconds' worth of rounding even where the
+  visibilities do not.
+- The JSON summary's `observation.first_center_iso_utc` and
+  `last_center_iso_utc` have nine fractional digits instead of three, and the
+  new `observation.start_time_iso_utc` is the exact start.
+
+## Removed dead modules and members
+
+- `radiosim.io.readers` (`read_hdf5_file`, `print_attributes`,
+  `print_contents`) is removed. To inspect a result file, load it with
+  `radiosim.io.hdf5.load_result_hdf5`, or browse it with `h5py` or `h5ls`.
+- `radiosim.utils.validation` (`validate_antenna_positions`,
+  `validate_frequencies`, `validate_stokes_parameters`) is removed. Inputs are
+  validated by the typed config models and the sky containers; the collector
+  of every configuration error is `radiosim.io.config.collect_config_issues`.
+- `VisibilitySimulator.validate_inputs` is removed; inputs are checked during
+  `Simulator.setup()` and by each solver's `solve()`.
+- `JonesTerm.is_baseline_dependent` is removed. Baseline-dependent effects are
+  `JonesBaselineTerm` subclasses (`M`, `Q`), never chain terms.
+- `JonesChain.remove_term`, `JonesChain.has_term` and
+  `JonesChain.get_enabled_effects` are removed. Use `chain.get_term(name) is
+  not None` for `has_term`, and `chain.get_config()["terms"]` for the per-term
+  properties.
+- `JAXBackend.jit`, `JAXBackend.grad` and `JAXBackend.vmap` are removed. Use
+  `backend.compile(func)` for compilation, or call `jax.grad` / `jax.vmap`
+  directly.
+- `JonesBaselineTerm.term_status` is abstract; a subclass must define it.
+- `result.backend.compilation_used` now means the compiled kernel was called
+  during the solve, and an `mmode` result's `actual_precision` is the float64
+  precision the pipeline computed at. Both change `provenance_sha256`, not
+  `scientific_sha256`; a stored provenance digest of such a run does not match
+  a rerun.
+- `Simulator.get_memory_estimate()` passes the run's precision to the strategy
+  and returns `precision_factor: 1.0`; a custom strategy's
+  `get_memory_estimate` must accept a `precision` keyword.
+
+## Gain and closure-error validation
+
+- `jones.G.amplitude_error` (array-wide and per feed) must be greater than
+  `-1`. Write a sign as `phase_error_rad: 3.141592653589793`.
+- A `G` time model, scatter draw, fluctuation sample or elevation gain that
+  reaches zero or below over the run is refused at setup.
+- `jones.M` on an autocorrelation must be Hermitian positive semidefinite. A
+  non-Hermitian array-wide `matrix` now needs a Hermitian `per_baseline`
+  entry for each autocorrelation, or a selection without autocorrelations.
+- `jones.G.table` needs `unused_antennas: ignore` (the old behaviour) or
+  `refuse`.
+- `G` time-model documents and gain-process runs at 26 or more antennas get
+  new `scientific_sha256` values (measured cube changes up to 1.2e-8 relative).
+
+## Single-feed antennas
+
+`receptors.default` and `receptors.overrides[]` accept a `single_feed` block
+(`label`, `handedness`, `orientation_deg`, `ellipticity_deg`, all required);
+see `docs/user_guide/configuration.rst`. Documents without it keep all
+fingerprints. Changes for code: `ResolvedReceptor` has a new `single_feed` field,
+and for such an antenna `feed_array` and `feed_angle_rad` have one entry;
+`ResolvedReceptorSet` has `has_single_feed` and `correlation_presence()`;
+`ReceptorOverrideApplication` has `single_feed_applied`. Results of runs with a
+single feed carry NaN, `flags=True` and `weights=0` at absent products, so code
+that assumed every flag `False` or every value finite must read `flags`. New
+error `SingleFeedTermError`; `mmode` refuses with code `mmode_single_feed`. An
+empty override's error message now also names `single_feed`. A general-pair
+result's `scientific_sha256` changed (its ellipses are now part of the receptor
+projection and of a new HDF5 dataset `receptors/feed_geometry_json`).
+
+## General receptor feed pairs
+
+`receptors.default` and `receptors.overrides[]` accept a `feeds` block (labels,
+a required `handedness`, two feed ellipses) as an alternative to `basis` and
+`feed_rotation_deg`; see `docs/user_guide/configuration.rst`. Documents without
+it keep all fingerprints. Changes for code: `ResolvedReceptor` has a new
+`feed_pair` field (`None` for an ideal pair) and `ReceptorOverrideApplication`
+a new `feeds_applied` field; `UnsupportedFeedGeometryError` is now raised (full-efield
+beams, `mmode`, pyuvdata exports with a general pair) and has a new sibling
+`DegenerateFeedPairError`; `ReceptorConfigJones.is_unitary()` can return
+`False`. An empty override's error message now also names `feeds`.
+
+## Analytic beam numerics (row 62)
+
+- `open_waveguide` and `dipole_ground_plane` illuminations need `form`, with no
+  default. To keep the earlier response, write `form: geometric_mean_te10_v1`
+  (waveguide) or `form: e_plane_element_v1` (dipole). The published forms are
+  `te10_ground_plane_bor1_v1`, which also needs `narrow_wall_over_lambda` (the
+  E-plane width in wavelengths; `b_over_lambda` stays the broad wall), and
+  `short_dipole_bor1_v1`.
+- `ResolvedNumericalIlluminationBeamModel` has no `n_radial` field; construct
+  it as `(kind, illumination, reflector)`.
+- `ResolvedOpenWaveguideIllumination` takes `form` and
+  `narrow_wall_over_lambda` after `pattern`;
+  `ResolvedDipoleGroundPlaneIllumination` takes `form` after `pattern`.
+- `compute_hpbw_numerical` raises `ValueError` instead of returning
+  `2 * search_range_rad` when the pattern never falls to half power, and when
+  its peak is not on boresight; widen `search_range_rad` for wide beams.
+- Analytic-beam visibilities change at the last bits (at most 6.7e-15 of the
+  cube peak on the pinned workloads) because `sin(theta)` is now `cos(alt)`.
+
+## Tracked phase centre
+
+A document can now carry `visibility.phase_center` (see
+`docs/user_guide/configuration.rst`). Without it a run phases to the fixed
+zenith as before and keeps both fingerprints. Changes visible to code:
+
+- `SimulationResult.phase_center` and `LoadedSimulationResult.phase_center` are
+  a `PhaseCenter` or a `TrackedPhaseCenter`. `build_simulation_result` and
+  `build_loaded_simulation_result` refuse a centre that the solver record's
+  `convention` does not name (`radiosim.rime-zenith-drift.v1` or
+  `radiosim.rime-tracked-phase-center.v1`); the m-mode arm takes only
+  `PhaseCenter`.
+- `SkySolveRequest` has a `phase_center` field (`None` for zenith drift);
+  `calculate_visibility`, `calculate_visibility_healpix`,
+  `RIMESimulator.calculate_visibilities` and `core.hybrid.solve_sky` take
+  `phase_center=`; `geometric_phase` and `evaluate_baseline_factors` take
+  `phase_center_enu=`. All default to the zenith-drift behaviour.
+- `ProjectedPhaseCenter.frame` may be `fk5`, and a tracked export records
+  `transformation` `TRACKED_PROJECTION_TRANSFORMATION`.
+- The Measurement Set reader reports a `J2000` `PHASE_DIR` reference as
+  catalogue frame `fk5` (it reported `icrs`).
+- A tracked HDF5 file has a different `phase_center/` dataset set; older
+  readers reject it as an allowlist mismatch.
+
+## Unseeded random sky sources and nested flux options
+
+A document whose `test_sources` (`distribution: random`), `poisson_confusion`,
+`extragalactic_point_sources` or `realistic_foreground` (with
+`confusion_flux_range_jy`) source has no `seed` is now refused. Give the source
+a `seed`, or set `sky_model.unseeded_random_sources: draw_and_record` to keep
+drawing one from OS entropy; the drawn seed is then written into the result's
+resolved configuration (`sky_model.sources[i].options.seed`).
+
+Under `sky_model.flux_unit: mJy` or `uJy`, `flux_limit`, `flux_min` and
+`flux_max` inside `bright_catalog_kwargs` and `diffuse_kwargs` are now scaled to
+Jy like the same names at the top level of a source. A document that wrote them
+in Jy under another `flux_unit` must write them in that unit.
+
+`calculate_visibility_healpix(..., output_units="K.sr")` with polarized maps and
+`include_polarization=True` now raises; ask for `Jy`, or turn polarization off
+for a Stokes-I `K.sr` cube.
+
+## Q time-smearing fringe rate
+
+`SmearingFactorJones(...)` takes the whole geodetic site (`longitude_rad`,
+`latitude_rad`, `height_m`) and evaluates the sky's apparent motion for each
+sample at construction, under the pinned IERS table, so its sample times must lie
+inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
+`radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`. Cubes with
+`jones.Q.time_smearing: true` change (see the changelog).
+
+## FITS image axes and coverage
+
+- A `fits_image` cube with a velocity or wavelength axis has real channel
+  frequencies now. Drop any `image_spectrum` that made it load before, and ask
+  for frequencies that are its planes, or set `frequency_resampling`.
+- Such a cube needs `RESTFRQ` or `RESTWAV` for a velocity axis, and `VELREF`
+  for the AIPS spelling `VELO-xxx`. A third axis named `CHANNEL`, or not named,
+  is refused when it has more than one plane.
+- A one-plane image whose `STOKES` code is 2, 3 or 4 loads as Q, U or V, not I.
+  Q and U need `polarization_reference`.
+- A patch image has `sky_coverage` `partial_sky` and a footprint. Code that
+  relied on `full_sky` can pass `provenance`.
+
+## Network checks and offline data
+
+- `execution.offline: true` no longer refuses `diffuse_sky` and `pysm3`
+  sources: they read astropy's download cache and raise
+  `CachedDataUnavailableError` (a `ConnectionError`) for a file that is not
+  there. To prepare an offline machine, run the same sources once online.
+- `require_service(..., strict=False)` returns under the offline policy
+  instead of raising. Third-party code that downloads through
+  `astropy.utils.data` must then run inside
+  `radiosim.utils.network.third_party_data_policy()`.
+- `get_network_status(offline, hosts)` probes exactly the hosts it is given;
+  `get_required_hosts()` lists those of a set of sources. Without hosts
+  `NetworkStatus.internet` is `None`, and `is_online` is `False`.
+- The probes no longer ask 8.8.8.8, so `internet` means "a probed service host
+  answered", and `radiosim status` lists services only.
+
+## Booleans and numbers in a configuration
+
+A boolean is no longer read as a number, and a number or text is no longer
+read as a boolean, in any configuration field (`radiosim.io.model_base`).
+
+- A number field that held `true`, `yes`, `on`, `false`, `no` or `off` (YAML
+  1.1 booleans, any case) was read as `1` or `0`. It is now refused; write the
+  number. This includes list, tuple, dict and union positions and every sky
+  loader option, and in Python `True`, `False` and `numpy.bool_`.
+- In Python, the same holds for the `region` radii and centres, the
+  `subtract_bright_sources` arguments `inpaint_lmax` and
+  `inpaint_max_iterations`, and the VizieR loader arguments `max_rows`,
+  `coverage_noise_ratio` and `winner_noise_ratio`. Other loader-function
+  arguments called directly from Python keep their own checks.
+- A boolean field that held `1`, `0`, `1.0`, `"true"`, `"yes"` or `"off"` is
+  now refused; write `true` or `false`.
+- Numeric strings keep their meaning: a field that accepted `"1e8"` (a YAML
+  float without a decimal point is a string) still does.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see
@@ -26,8 +245,64 @@ keeps both fingerprints. With it:
   alone would write `WEIGHT**-0.5`. `StandardVisibilityData` has a new
   `weights_meaning` field, and the readers return inverse-variance weights in
   the `sum` convention.
+- `noise.model` takes `baseline_covariance` and `array_covariance` next to
+  `independent`. A document with `independent` keeps its noise, sigma and both
+  fingerprints. A record of the two new models carries an extra `covariance`
+  key, which earlier readers refuse. In Python, `resolve_receiver` takes
+  `output_transforms` and `build_noise_plan` takes `internal_coherences`; both
+  are for the new models only.
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
+
+## Catalogue positions, LoTSS sizes and NVSS polarization
+
+Three more conventions of a VizieR catalogue load are stated, with no default.
+The fields go where `flux_quantity` goes: on a `gleam`, `mals` or `lotss`
+source, in `options` of the other kinds, in `bright_catalog_kwargs` of a
+`realistic_foreground` source, and as a keyword of the loader.
+
+| Field | Where | Former behaviour | State to keep it |
+|---|---|---|---|
+| `position_frame` | every VizieR catalogue but 3C | J2000 positions read as ICRS | `icrs` (`fk5` rotates them to ICRS) |
+| `source_sizes` | LoTSS | points | `none` (`intrinsic` loads `DCMaj`, `DCMin`, `DCPA`) |
+| `linear_polarization` | NVSS | unpolarized | `none` (`catalogue` loads Q and U) |
+
+`VizierCatalogEntry.coord_frame` is now `position_frames`, the frames a load may
+read the table in, as is the `coord_frame` key of
+`get_point_catalog_metadata()`.
+
+## Troposphere (`jones.T`)
+
+The `T` term now computes its delays from surface weather carried to each
+antenna's own height, and its opacity per channel. A document without `jones.T`
+is unaffected (same cube bytes and both fingerprints). A document with it must
+be rewritten; the old fields are refused, not ignored.
+
+| Old | New |
+| --- | --- |
+| `zenith_delay: {kind: saastamoinen, surface_pressure_hpa: P, zenith_wet_delay_m: W}` | `zenith_delay: {kind: saastamoinen, wet_model: explicit, zenith_wet_delay_m: W}` plus `surface_meteorology: {pressure_hpa: P, temperature_k, relative_humidity_percent, saturation_vapour_pressure, temperature_lapse_rate_k_per_km}` and `geoid_undulation_m` |
+| (no wet model) | `wet_model: saastamoinen`: Saastamoinen's wet delay from the weather |
+| `surface_pressure_hpa` defaulting to 1013.25 | `surface_meteorology.pressure_hpa`, required, the total barometric pressure at the reference position |
+| `opacity: {zenith_opacity: t}` (one value at every channel, airmass `1/sin(el)`) | `opacity: {model: per_channel, zenith_opacity: [t, t, ...], mapping_component: hydrostatic \| wet}` (one value per channel), or `opacity: {model: itu_r_p676_12_annex2, water_vapour: surface_density \| integrated_water_vapour}` (1-350 GHz) |
+| `mapping_function: niell` with no height reference | add `geoid_undulation_m` (`0` keeps reading ellipsoidal heights as heights above sea level) |
+
+Results change for every document that keeps `T`:
+
+- The pressure is reduced to each antenna's height by the barometric formula,
+  so the Saastamoinen dry delay falls by about 27 mm per 100 m of height
+  instead of rising by 0.065 mm. The configured pressure was previously applied
+  at every height.
+- Each antenna's height is its own WGS84 ellipsoidal height, not the site
+  height plus its Up offset (they differ by 0.078 m at 1 km and 7.8 m at 10 km
+  from the reference position), minus `geoid_undulation_m` wherever a height
+  above sea level is read.
+- The opacity is carried to the slant path by the configured mapping function:
+  under `niell` the airmass at 10 degrees is 5.556 (hydrostatic) or 5.657 (wet)
+  instead of 5.759, so the same zenith opacity attenuates less at low
+  elevation. Under `simple` the opacity factor is unchanged.
+- `TroposphereJones` takes `orthometric_heights_m` and an `opacity`
+  (`ZenithOpacityTable`) instead of `heights_m` and `zenith_opacity`, and
+  `opacity_attenuation()` takes the antenna row, the channel and the time.
 
 ## Public construction
 
@@ -574,8 +849,9 @@ than assumed.
 
 `execution.offline: true` is now authoritative for loaders under both
 executors. A configuration that previously reached the network from inside a
-worker despite being offline now fails fast with `ConnectionError` instead. This
-is a behavior change for any offline run that was quietly online.
+worker despite being offline now fails fast with `ConnectionError` instead,
+except for pygdsm and PySM3 data already in the local cache, which are read from
+there. This is a behavior change for any offline run that was quietly online.
 
 ### Solver accumulation restructure
 
@@ -597,7 +873,16 @@ alias, because an alias would preserve the false claim.
 ```yaml
 execution:
   backend: dask   # was: numba
+  dask:
+    chunks: whole_array   # required since queue row 12; see below
 ```
+
+Since 2026-12-11 `backend: dask` computes on Dask arrays (before, it ran plain
+NumPy) and requires `execution.dask.chunks`: `whole_array` or the largest chunk
+in bytes, with no default, because the choice can change the last bits of a
+result. `execution.dask` is refused with any other backend.
+`get_backend("dask")` requires `chunks=`, and `DaskBackend(use_dask_arrays=...)`
+is removed. See `docs/user_guide/backends.rst`.
 
 `execution.backend: numba` is rejected by the schema:
 
@@ -734,6 +1019,30 @@ visibility.allow_lossy_point_rasterization=true to opt in.
 `false`. A configuration that relied on the old silent rasterization must either
 move to `hybrid` (which sums both components with no loss) or set the flag and
 accept the quantization. None of the shipped configurations relied on it.
+
+### HDF5 schema `6.0.0` and `extended` output precision
+
+HDF5 results moved to schema `6.0.0`. The per-sample time arrays `utc_jd1`,
+`utc_jd2` and `integration_time_seconds` are stored once, as the
+`coordinates/time` datasets; `provenance/resolved_config_json` no longer
+repeats them inside `observation.time_grid`, which keeps only its scalar
+fields. `load_result_hdf5` puts the arrays back, so
+`LoadedSimulationResult.resolved_config_snapshot` is unchanged. Code that read
+the arrays from the stored JSON with `h5py` must read the datasets instead.
+`scientific_sha256` and `provenance_sha256` do not change. Schema `5.0.0` files
+are rejected with `UnsupportedSchemaVersionError` and are not upgraded in
+place; re-run the simulation to write a `6.0.0` file.
+
+A run with `execution.precision.output: float128` (the `extended` preset)
+produces `complex256` visibilities, which HDF5, Measurement Set and UVFITS
+cannot store. That combination is now refused before the run by
+`Simulator.check_result_format`, `radiosim validate` and config mode, with
+`UnrepresentableResultDtypeError` (a subclass of `FormatRepresentationError`).
+Save such a run as `summary_json` (metadata only), or set `output` to `float64`
+or `float32` to keep the visibilities. The CLI message `<format> cannot
+represent the configured output precision` is gone; match on the new error
+class instead. `planned_result_dtype` returns `"complex256"` for `float128`
+where it returned `None`.
 
 ### HDF5 schema `5.0.0`
 
@@ -3376,6 +3685,21 @@ What changes:
   positive for a positive column.
 - **The Faraday-rotation half is unchanged**: `F(RM lambda^2)` still raises
   the IAU position angle by `RM lambda^2` for `RM > 0`.
+
+## A TEC gradient names where it is evaluated, and the TEC constant is CODATA's
+
+- **`jones.Z.tec` with `kind: gradient` requires `evaluated_at`.** The previous
+  code added each antenna's ground offset to the reference ray's ground arc, so
+  the column differed between antennas as under `evaluated_at: antenna`. That
+  value reproduces the old visibilities of a run without other changes, up to
+  the new constant. `pierce_point_shell` and `pierce_point_ground_projected` use
+  each antenna's own pierce point, on the shell or projected to the ground.
+- **`k_TEC` is `e^2 / (8 pi^2 eps_0 m_e) 1e16 / c = 1344536590.70` Hz per TECU**
+  from CODATA 2022, not `40.308e16 / c = 1344530154.92`: every dispersive phase
+  grows by 4.79e-6 of itself, and the fingerprints of every run with a nonzero
+  electron column can change.
+- `ResolvedTecModel` takes `evaluated_at`, required with a gradient, and
+  `pierce_point_offset_m` takes `antenna_position_enu_m`.
 
 ## Tapered circular apertures are the exact transforms of their illumination
 

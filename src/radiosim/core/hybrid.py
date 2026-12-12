@@ -236,6 +236,7 @@ def solve_sky(
     receptors: ResolvedReceptorSet,
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
     solver_execution: ResolvedSolverExecutionConfig,
+    phase_center: Any = None,
 ) -> HybridSolveOutcome:
     """Solve every component of a run and return one summed cube.
 
@@ -265,6 +266,8 @@ def solve_sky(
             a hybrid run whose point and diffuse halves applied different gains
             would be wrong in a way no output would show.
         solver_execution: The centrally resolved solver worker policy.
+        phase_center: The tracked phase centre, or ``None`` for the fixed
+            zenith drift.  Both components phase to the same centre.
 
     Returns:
         The summed cube plus the per-component identity, element count, and
@@ -287,6 +290,12 @@ def solve_sky(
         if name == POINT_COMPONENT:
             if source_arrays is None:
                 raise RuntimeError("Point-source setup did not publish source arrays")
+            # The tracked centre is passed only when there is one, so a
+            # registered point solver without the keyword still serves every
+            # zenith-drift run.
+            tracked: dict[str, Any] = (
+                {} if phase_center is None else {"phase_center": phase_center}
+            )
             cube = point_solver.calculate_visibilities(
                 instrument=instrument,
                 beam_system=beam_system,
@@ -298,6 +307,7 @@ def solve_sky(
                 receptors=receptors,
                 jones_terms=jones_terms,
                 solver_execution=solver_execution,
+                **tracked,
             )
             element_count = len(source_arrays["ra_rad"])
             # The point solver always runs the polarized path.
@@ -317,6 +327,7 @@ def solve_sky(
                 receptors=receptors,
                 jones_terms=jones_terms,
                 solver_execution=solver_execution,
+                phase_center=phase_center,
             )
             element_count = sky_model.n_healpix_pixels
             polarized = polarized or include_polarization

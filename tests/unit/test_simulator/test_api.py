@@ -78,6 +78,7 @@ def _from_parameters(
         start_time=observation["start_time"],
         duration_seconds=observation["duration_seconds"],
         time_step_seconds=observation["time_step_seconds"],
+        exposure_rule="full_cadence",
         sky_model=data["sky_model"],
         beams=data["beams"],
         visibility=data["visibility"],
@@ -123,6 +124,7 @@ def test_public_constructor_signatures_are_disjoint_and_explicit():
             "start_time",
             "duration_seconds",
             "time_step_seconds",
+            "exposure_rule",
             "sky_model",
             "beams",
             "visibility",
@@ -501,7 +503,11 @@ def test_fits_runtime_activates_from_every_document_entry_point(
         },
         {
             "kind": "numerical_illumination",
-            "illumination": {"kind": "open_waveguide", "pattern": "aperture"},
+            "illumination": {
+                "kind": "open_waveguide",
+                "form": "geometric_mean_te10_v1",
+                "pattern": "aperture",
+            },
         },
     ],
 )

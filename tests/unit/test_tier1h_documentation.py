@@ -161,6 +161,7 @@ def test_simple_example_help_and_offline_smoke(tmp_path):
     )
     assert help_result.returncode == 0, help_result.stderr
     assert "--progress" in help_result.stdout
+    assert "--dask-chunks" in help_result.stdout
     assert "--save" not in help_result.stdout
     assert "--plot" not in help_result.stdout
 
@@ -343,7 +344,13 @@ def test_custom_sky_alias_documentation_uses_strict_options_envelope():
                 {"kind": "gsm2016", "options": {"nside": 128, "output_frame": "icrs"}},
                 {
                     "kind": "gsm2016",
-                    "options": {"model": "haslam", "nside": 64, "output_frame": "icrs"},
+                    "options": {
+                        "model": "haslam",
+                        "nside": 64,
+                        "output_frame": "icrs",
+                        "haslam_spectral_index": -2.6,
+                        "cmb_brightness": "rayleigh_jeans",
+                    },
                 },
             ]
         }
