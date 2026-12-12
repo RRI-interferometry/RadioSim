@@ -102,6 +102,7 @@ def _run(root: Path, monkeypatch, frame: str, equinox: str = "J2000.0"):
             # 2**-7 day: every sample time is exact as a float64 Julian date.
             "duration_seconds": 2025,
             "time_step_seconds": 675,
+            "exposure_rule": "full_cadence",
         },
     )
     mapping.setdefault("receptors", {})["frame"] = "celestial"

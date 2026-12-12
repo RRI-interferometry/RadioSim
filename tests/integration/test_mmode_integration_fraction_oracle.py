@@ -183,6 +183,7 @@ def _rime(root: Path, start: Time, step_s: float, monkeypatch) -> Any:
         "start_time": start.isot,
         "duration_seconds": (SAMPLES - 0.5) * step_s,
         "time_step_seconds": step_s,
+        "exposure_rule": "full_cadence",
     }
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: _sky())
     return Simulator.from_mapping(mapping, base_dir=root).run(progress=False)

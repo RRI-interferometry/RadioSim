@@ -253,6 +253,7 @@ def test_boolean_error_names_field_and_asks_for_a_number() -> None:
                 "start_time": "2025-01-01T00:00:00",
                 "duration_seconds": True,
                 "time_step_seconds": 1.0,
+                "exposure_rule": "full_cadence",
             }
         )
     [error] = info.value.errors()

@@ -143,6 +143,7 @@ REALISTIC_TIME_GRID = build_observation_time_grid(
     start_time=REALISTIC_START,
     duration_seconds=8.0 * REALISTIC_TIMES,
     cadence_seconds=8.0,
+    exposure_rule="full_cadence",
 )
 #: 40 kHz channels centred on 150 MHz, the MWA fine-channel width.
 REALISTIC_FREQUENCIES = 150e6 + 40e3 * (

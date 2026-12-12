@@ -280,6 +280,7 @@ def base_mapping(
             "start_time": start_time_iso,
             "duration_seconds": time_samples * cadence_s,
             "time_step_seconds": cadence_s,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",

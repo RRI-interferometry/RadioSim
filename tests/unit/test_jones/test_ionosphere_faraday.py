@@ -854,6 +854,7 @@ def test_one_source_at_one_time_equals_the_configured_reading(tmp_path) -> None:
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         }
         data["jones"] = {"Z": z}
         simulator = Simulator.from_mapping(data, base_dir=directory)

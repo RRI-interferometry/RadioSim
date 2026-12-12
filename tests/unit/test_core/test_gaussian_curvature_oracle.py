@@ -130,6 +130,7 @@ def _run(root: Path, sky, monkeypatch: pytest.MonkeyPatch):
             "start_time": START,
             "duration_seconds": 2400,
             "time_step_seconds": 1200,
+            "exposure_rule": "full_cadence",
         },
     )
     mapping.setdefault("receptors", {})["frame"] = "celestial"

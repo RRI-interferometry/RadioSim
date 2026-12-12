@@ -131,6 +131,7 @@ def _dataset_mapping(root: Path, location: EarthLocation | None) -> dict[str, An
             "start_time": START,
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
     )
     mapping["instrument"] = {

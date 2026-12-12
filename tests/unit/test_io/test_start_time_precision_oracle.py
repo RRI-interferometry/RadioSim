@@ -30,6 +30,7 @@ def _start_error_s(tmp_path, start: str) -> float:
             "start_time": start,
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
     )
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)

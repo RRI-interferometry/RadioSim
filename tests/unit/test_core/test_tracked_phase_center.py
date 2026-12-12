@@ -104,6 +104,7 @@ def _mapping(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 3600,
             "time_step_seconds": 600,
+            "exposure_rule": "full_cadence",
         },
         **({} if sky_sources is None else {"sky_sources": sky_sources}),
     )

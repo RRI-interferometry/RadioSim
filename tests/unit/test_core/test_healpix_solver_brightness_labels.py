@@ -38,6 +38,7 @@ TIME_GRID = build_observation_time_grid(
     start_time="2025-01-01T00:00:00",
     duration_seconds=2.0,
     cadence_seconds=1.0,
+    exposure_rule="full_cadence",
 )
 NPIX = 12
 

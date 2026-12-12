@@ -681,10 +681,16 @@ def test_ionex_maps_change_the_visibilities_and_a_time_subset_keeps_them(
     from radiosim.core.time_grid import build_observation_time_grid
 
     full_grid = build_observation_time_grid(
-        start_time="2025-01-01T00:00:00", duration_seconds=1800.0, cadence_seconds=600.0
+        start_time="2025-01-01T00:00:00",
+        duration_seconds=1800.0,
+        cadence_seconds=600.0,
+        exposure_rule="full_cadence",
     )
     late_grid = build_observation_time_grid(
-        start_time="2025-01-01T00:10:00", duration_seconds=1200.0, cadence_seconds=600.0
+        start_time="2025-01-01T00:10:00",
+        duration_seconds=1200.0,
+        cadence_seconds=600.0,
+        exposure_rule="full_cadence",
     )
     clean = _cube(_dir(tmp_path, "c"), None, full_grid)
     corrupted = _cube(_dir(tmp_path, "z"), _ionex_block(linear_file), full_grid)

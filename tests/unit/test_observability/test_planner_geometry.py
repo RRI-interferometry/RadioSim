@@ -76,6 +76,7 @@ def _simulator(tmp_path: Path, *, site=SITE) -> Simulator:
                 "start_time": "2025-01-01T00:00:00",
                 "duration_seconds": 130.0,
                 "time_step_seconds": 1.0,
+                "exposure_rule": "full_cadence",
             },
             "obs_frequency": {
                 "mode": "explicit",
