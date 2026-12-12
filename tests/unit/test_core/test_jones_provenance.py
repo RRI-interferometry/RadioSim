@@ -237,8 +237,12 @@ def test_a_summary_from_a_run_with_no_optional_terms_says_so_explicitly(
     }
 
 
-def test_the_measurement_set_and_uvfits_writers_are_unchanged(tmp_path) -> None:
+def test_the_standard_writers_write_no_jones_record_or_calibration_table() -> None:
     """RadioSim does not write calibration tables, and the Jones record does not start.
+
+    The one thing a standard file says about a ``jones:`` section is the
+    correlator-delay convention of ``Q`` (``smearing_convention``), which names
+    no term parameter and no digest.
 
     A corrupted visibility is still a visibility.  Asserted as a source scan
     rather than by writing a Measurement Set, because the claim is that no
@@ -250,9 +254,12 @@ def test_the_measurement_set_and_uvfits_writers_are_unchanged(tmp_path) -> None:
     source_root = Path(__file__).resolve().parents[3] / "src" / "radiosim"
     for relative in ("io/measurement_set.py", "io/standard_visibility.py"):
         text = (source_root / relative).read_text(encoding="utf-8")
-        assert "jones" not in text.lower()
+        for recorded in ("jones_sha256", "chain_order", "enabled_terms"):
+            assert recorded not in text
         assert "CALDEVICE" not in text
         assert "BANDPASS" not in text
+    writer = (source_root / "io/measurement_set.py").read_text(encoding="utf-8")
+    assert "jones" not in writer.lower()
 
 
 # ---------------------------------------------------------------------------
