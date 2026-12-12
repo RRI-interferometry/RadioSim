@@ -7083,6 +7083,14 @@
           "stage": "config validation"
         },
         {
+          "code": "mmode_start_time_resolution",
+          "error": "ConfigSemanticError",
+          "field": "obs_time.start_time",
+          "message": "execution.simulator='mmode' accepts obs_time.start_time only to the whole millisecond, because the solver anchors its celestial frame there; round the start to the millisecond yourself, or use execution.simulator='rime'.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
           "code": "mmode_nyquist",
           "error": "ConfigSemanticError",
           "field": "obs_time.sidereal_samples",

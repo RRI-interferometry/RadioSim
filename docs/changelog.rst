@@ -17,7 +17,10 @@ Added
   and an optional ``Z`` / ``+hh:mm`` / ``-hh:mm`` offset, converted exactly
   (the offset conversion used to truncate to microseconds). Other astropy
   spellings (year-day, ``J`` epochs) are refused with guidance. The canonical
-  spelling in the result keeps every digit, with at least three. Each sample
+  spelling in the result keeps every digit, with at least three. An ``mmode``
+  run refuses a start finer than a millisecond
+  (``mmode_start_time_resolution``), because its solver anchors the celestial
+  frame at the millisecond. Each sample
   centre is now the exact instant -- decimal start plus an exact multiple of
   the cadence, on an exact TAI timeline through leap seconds -- rounded once to
   the nearest two-part Julian date (``jd1`` an integer, ``jd2`` in

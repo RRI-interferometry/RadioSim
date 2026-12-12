@@ -25,6 +25,10 @@
      - ``mmode``
      - ``execution.mmode.lmax``
      - execution.mmode.lmax must be at most 2 \* execution.mmode.quadrature_nside.
+   * - ``mmode_start_time_resolution``
+     - ``mmode``
+     - ``obs_time.start_time``
+     - execution.simulator='mmode' accepts obs_time.start_time only to the whole millisecond, because the solver anchors its celestial frame there; round the start to the millisecond yourself, or use execution.simulator='rime'.
    * - ``mmode_nyquist``
      - ``mmode``
      - ``obs_time.sidereal_samples``

@@ -3771,6 +3771,11 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "polarized m-mode input requires an explicit canonical "
         "tangent-polarization frame."
     ),
+    "mmode_start_time_resolution": (
+        "execution.simulator='mmode' accepts obs_time.start_time only to the whole "
+        "millisecond, because the solver anchors its celestial frame there; round "
+        "the start to the millisecond yourself, or use execution.simulator='rime'."
+    ),
     "mmode_iers_range": (
         "the full-sidereal UTC mapping is outside the available offline IERS table."
     ),
@@ -3810,6 +3815,22 @@ def _mmode_issue(path: str, code: str, hint: str | None = None) -> ConfigIssue:
     return ConfigIssue(path, code, MMODE_ISSUE_MESSAGES[code], hint)
 
 
+def _is_finer_than_a_millisecond(start_time: str) -> bool:
+    """Return whether a start has a nonzero part below the millisecond.
+
+    Judged by value, so ``.1230`` is a whole millisecond.  A start that does not
+    parse is left to the ``invalid_start_time`` rule.
+    """
+    from radiosim.core.result import InvalidTimeGridError
+    from radiosim.core.time_grid import parse_utc_start_time
+
+    try:
+        instant = parse_utc_start_time(start_time)
+    except InvalidTimeGridError:
+        return False
+    return (instant.seconds_of_day * 1000).denominator != 1
+
+
 def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     """Collect the cross-field m-mode issues from a valid input model.
 
@@ -3847,6 +3868,12 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         issues.append(_mmode_issue("execution.mmode.lmax", "mmode_quadrature"))
 
     if full_sidereal:
+        # The frame is anchored at the millisecond label of the ERA grid, which
+        # itself uses every digit; a finer start would put the two apart.
+        if _is_finer_than_a_millisecond(config.obs_time.start_time):
+            issues.append(
+                _mmode_issue("obs_time.start_time", "mmode_start_time_resolution")
+            )
         samples = cast(FullSiderealObsTimeConfig, time_input).sidereal_samples
         if samples < 2 * block.mmax + 1:
             issues.append(_mmode_issue("obs_time.sidereal_samples", "mmode_nyquist"))

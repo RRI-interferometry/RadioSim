@@ -21,7 +21,9 @@ one typed source and does not preserve compatibility aliases.
   `2025:032:06:00:00` as `2025-02-01T06:00:00`. `J`-epoch starts are refused
   too; astropy reads `J2025.0` as TT, not UTC. Sub-millisecond digits are no longer
   dropped, so `start_time_iso` and the first centre can differ from earlier
-  results by up to 0.5 ms.
+  results by up to 0.5 ms. An `mmode` run refuses a start finer than a
+  millisecond (`mmode_start_time_resolution`): round it yourself, or use
+  `rime`.
 - Sample centres are the correctly rounded two-part Julian dates of the exact
   instants, so `utc_jd1` / `utc_jd2` and every `scientific_sha256` may differ
   from earlier results by a few picoseconds' worth of rounding even where the

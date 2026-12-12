@@ -315,10 +315,12 @@ The m-mode solver takes the distinct strict variant instead:
      sidereal_samples: 257
      integration_fraction: 1.0
 
-Give this ``start_time`` to the millisecond at most. The solver anchors its
-celestial frame at the start rounded to the millisecond, while the Earth
-Rotation Angle grid uses every digit, so a finer start leaves the two up to
-0.5 ms (3.6e-8 rad of Earth rotation) apart.
+This ``start_time`` must be a whole number of milliseconds; a finer one is
+refused with issue code ``mmode_start_time_resolution``. The solver anchors its
+celestial frame at the millisecond while the Earth Rotation Angle grid uses
+every digit, so a finer start would put the two up to 0.5 ms (3.6e-8 rad of
+Earth rotation) apart. Round the start to the millisecond yourself, or use
+``rime``. Trailing zeros do not matter: ``.1230`` is accepted.
 
 ``sidereal_samples`` is a strict positive integer. ``integration_fraction`` is a
 strict finite float in ``(0, 1]`` that scales the exposure top hat without
