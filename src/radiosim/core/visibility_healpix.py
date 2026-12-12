@@ -57,6 +57,7 @@ from radiosim.core.iers import (
 )
 from radiosim.core.instrument import AntennaId
 from radiosim.core.instrument_adapters import InstrumentAdapterInvariantError
+from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.baseline_errors import (
     BaselineFactors,
     evaluate_baseline_factors,
@@ -110,7 +111,6 @@ from radiosim.core.source_bucketing import (
 # what makes it impossible for the two solvers to disagree about the chain.
 from radiosim.core.visibility import (  # noqa: E402
     _build_jones_chain,
-    _host_local_sidereal_time_rad,
     _require_jones_terms,
     _resolved_receptor_terms,
     build_receptor_frame_term,
@@ -674,17 +674,16 @@ def _calculate_visibility_healpix(
 
         # The one direction batch every Jones term sees at this time step -- the
         # visible pixels, in both the horizontal and the equatorial frame.
+        pole = apparent_celestial_pole(current_obstime, location)
         directions = DirectionBatch.from_horizontal(
             alt_rad=alt_vis,
             az_rad=az_vis,
             dir_l=dir_l,
             dir_m=dir_m,
             dir_n=dir_n,
-            latitude_rad=float(location.lat.rad),
-            local_sidereal_time_rad=_host_local_sidereal_time_rad(
-                current_obstime,
-                location,
-            ),
+            latitude_rad=pole.altitude_rad,
+            pole_azimuth_rad=pole.azimuth_rad,
+            local_sidereal_time_rad=pole.local_sidereal_time_rad,
         )
 
         # ======================================================================

@@ -38,6 +38,7 @@ from radiosim.core.jones import (
     JonesChain,
     JonesTerm,
 )
+from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.baseline_errors import (
     BaselineFactors,
     evaluate_baseline_factors,
@@ -77,6 +78,7 @@ from radiosim.core.receptor import (
     ReceptorFrameAntenna,
     ResolvedReceptorSet,
     receptor_frame_plan,
+    receptor_local_frames,
 )
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky.containers.constants import C_LIGHT
@@ -176,19 +178,6 @@ def _host_preprocess_time_step(
     alt_rad = altaz.alt.rad
     above_horizon = alt_rad > 0
     return above_horizon, alt_rad[above_horizon], az_rad[above_horizon]
-
-
-def _host_local_sidereal_time_rad(obstime: Any, location: Any) -> float:
-    """Local apparent sidereal time, in radians, for one time step.
-
-    The third piece of the host-preprocessing stage, added with the
-    direction-batched contract: the equatorial half of
-    :class:`~radiosim.core.jones.directions.DirectionBatch` needs an hour angle,
-    and an hour angle needs a sidereal time.  One astropy call per time step,
-    beside the ``ICRS -> AltAz`` transform of every direction that already
-    happens there.
-    """
-    return float(obstime.sidereal_time("apparent", longitude=location.lon).rad)
 
 
 def _host_direction_cosines(
@@ -380,6 +369,7 @@ class _ResolvedBeamJones(JonesTerm):
                 frequency_hz=self._frequency_hz,
                 time_mjd=self._time_mjd,
                 backend=backend,
+                celestial_pole_enu=directions.celestial_pole_enu,
             )
         return backend.asarray(self._handler_cache[response_key], dtype=dtype)
 
@@ -423,6 +413,9 @@ def build_receptor_frame_term(
         latitude_rad=float(location.lat.rad),
         frame=frame,
         antennas=rows,
+        local_frames=receptor_local_frames(
+            receptors, positions_enu_m=instrument.positions_enu_m, location=location
+        ),
     )
     return None if term.is_identity() else term
 
@@ -925,17 +918,16 @@ def _calculate_visibility(
         # The one direction batch every Jones term sees at this time step,
         # carrying both the horizontal and the equatorial description of the
         # same directions.
+        pole = apparent_celestial_pole(current_obstime, location)
         directions = DirectionBatch.from_horizontal(
             alt_rad=alt_rad_t,
             az_rad=az_rad_t,
             dir_l=l_np,
             dir_m=m_np,
             dir_n=n_np,
-            latitude_rad=float(location.lat.rad),
-            local_sidereal_time_rad=_host_local_sidereal_time_rad(
-                current_obstime,
-                location,
-            ),
+            latitude_rad=pole.altitude_rad,
+            pole_azimuth_rad=pole.azimuth_rad,
+            local_sidereal_time_rad=pole.local_sidereal_time_rad,
         )
         l_dir = backend.asarray(l_np, dtype=PHASE_PATH_REAL_DTYPE)
         m_dir = backend.asarray(m_np, dtype=PHASE_PATH_REAL_DTYPE)
