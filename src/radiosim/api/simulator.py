@@ -796,6 +796,13 @@ class Simulator:
                 )
             antennas = [a.id for a in self._instrument_state.instrument.antennas]
             receptors = self.receptors.receptor_by_antenna
+            logger.info(
+                "Integrating the beam solid angle for the noise effective area: "
+                "%d antennas, %d channels (minutes or more per channel for a "
+                "pattern with aperture physics)",
+                len(antennas),
+                len(self._resolved.frequency.channel_frequencies_hz),
+            )
             area, quadrature = beam_effective_area_m2(
                 area_beams,
                 antennas=antennas,

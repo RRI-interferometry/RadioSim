@@ -363,7 +363,7 @@ def test_divided_out_aperture_physics_takes_the_ideal_apertures_area(
 
 
 def test_in_pattern_aperture_physics_takes_the_blocked_patterns_area(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A central blockage of diameter ratio ``e`` subtracts the blocked disc.
 
@@ -381,9 +381,11 @@ def test_in_pattern_aperture_physics_takes_the_blocked_patterns_area(
 
     beams = _circular({"kind": "uniform"})
     beams["aperture_physics"] = _BLOCKAGE
-    area, receiver = _areas_with_noise(
-        tmp_path, frequency_mhz, beams, _noise_with(aperture_physics="in_pattern")
-    )
+    with caplog.at_level("INFO", logger="radiosim.api.simulator"):
+        area, receiver = _areas_with_noise(
+            tmp_path, frequency_mhz, beams, _noise_with(aperture_physics="in_pattern")
+        )
+    assert "Integrating the beam solid angle" in caplog.text
     across = DIAMETER_M / wavelength
     expected = _independent_hemisphere_area(blocked_voltage, across, wavelength)
     unblocked = _independent_hemisphere_area(_airy, across, wavelength)
