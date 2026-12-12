@@ -459,7 +459,11 @@ def test_fits_runtime_activates_from_every_document_entry_point(
         tmp_path,
         beams={
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": beam_path.name},
+            "beam": {
+                "kind": "fits",
+                "path": beam_path.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         },
     )
 
@@ -1009,7 +1013,11 @@ def _beam_mode_input(tmp_path: Path, mode: str) -> dict[str, object]:
             },
         }
     beam_path = write_scalar_efield_beamfits(tmp_path).path
-    fits = {"kind": "fits", "path": beam_path.name}
+    fits = {
+        "kind": "fits",
+        "path": beam_path.name,
+        "time_convention": "exp_plus_i_omega_t",
+    }
     if mode == "shared_fits":
         return {"mode": "shared_fits", "beam": fits}
     if mode == "per_antenna_fits":
@@ -1408,7 +1416,14 @@ def _fine_grid_fits_beams(tmp_path: Path) -> dict[str, object]:
         azimuth_uv_rad=azimuth,
         zenith_angle_rad=zenith_angle,
     ).path
-    return {"mode": "shared_fits", "beam": {"kind": "fits", "path": beam_path.name}}
+    return {
+        "mode": "shared_fits",
+        "beam": {
+            "kind": "fits",
+            "path": beam_path.name,
+            "time_convention": "exp_plus_i_omega_t",
+        },
+    }
 
 
 def test_fine_fits_grid_sampling_advice_never_fails_a_point_only_run(

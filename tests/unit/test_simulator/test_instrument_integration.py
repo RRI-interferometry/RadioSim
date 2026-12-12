@@ -550,7 +550,11 @@ def test_beamfits_failure_retains_instrument_and_retry_activates_runtime(
     source = write_scalar_efield_beamfits(tmp_path).path
     mapping["beams"] = {
         "mode": "shared_fits",
-        "beam": {"kind": "fits", "path": str(source)},
+        "beam": {
+            "kind": "fits",
+            "path": str(source),
+            "time_convention": "exp_plus_i_omega_t",
+        },
     }
     real_read = _ProductionUVBeamLoader.read
     reads = 0

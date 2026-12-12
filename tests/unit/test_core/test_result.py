@@ -751,7 +751,11 @@ def test_scientific_fingerprint_is_checkout_independent_for_a_fits_beam(tmp_path
         mapping = _mapping(root)
         mapping["beams"] = {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": str(beam_path)},
+            "beam": {
+                "kind": "fits",
+                "path": str(beam_path),
+                "time_convention": "exp_plus_i_omega_t",
+            },
         }
         simulator = Simulator.from_mapping(mapping, base_dir=root)
         simulator._ensure_instrument_state()

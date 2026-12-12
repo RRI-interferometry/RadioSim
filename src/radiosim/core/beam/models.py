@@ -661,12 +661,13 @@ def fits_definition_payload(
     frequency_interpolation: str,
     file_normalization: str | None = None,
     zenith_row_tolerance: float | None = None,
+    time_convention: str | None = None,
 ) -> dict[str, Any]:
     """Return the load-settings payload a FITS definition fingerprint binds.
 
-    The two file-preparation settings enter only when authored away from their
-    defaults, so a definition that authors neither keeps its fingerprint byte
-    for byte.
+    The two file-preparation settings and ``time_convention`` enter only when
+    authored, so a definition that authors none keeps its fingerprint byte for
+    byte.
     """
     payload: dict[str, Any] = {
         "normalization": normalization,
@@ -677,7 +678,15 @@ def fits_definition_payload(
         payload["file_normalization"] = file_normalization
     if zenith_row_tolerance is not None:
         payload["zenith_row_tolerance"] = zenith_row_tolerance
+    if time_convention is not None:
+        payload["time_convention"] = time_convention
     return payload
+
+
+#: The two readings of a complex BeamFITS sample, as the sign of the time
+#: dependence of the phasors the file holds.  RadioSim works in the first, so a
+#: file in the second is conjugated when it is loaded.
+_TIME_CONVENTIONS = ("exp_plus_i_omega_t", "exp_minus_i_omega_t")
 
 
 #: The ``file_normalization`` settings that rescale a file to unit peak; each
@@ -685,6 +694,14 @@ def fits_definition_payload(
 #: ``'peak'`` by one positive constant per channel (an antenna gain, or
 #: ``1/Omega`` of the beam solid angle), which the rescale removes.
 _RESCALED_FILE_NORMALIZATIONS = frozenset({"physical", "solid_angle"})
+
+
+def _require_time_convention(value: Any) -> None:
+    if value is not None and (type(value) is not str or value not in _TIME_CONVENTIONS):
+        raise ValueError(
+            "time_convention must be 'exp_plus_i_omega_t', 'exp_minus_i_omega_t' "
+            "or None"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -700,6 +717,10 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     normalization.  ``_JSON_OMIT_WHEN_NONE`` keeps them out of the
     resolved-configuration echo too, so such a document also keeps its
     ``provenance_sha256``.
+
+    ``time_convention`` is ``None`` unless authored and is left out in the same
+    way.  Whether the file needs one is known only once its samples are read, so
+    the loader decides that, for both normalizations.
     """
 
     kind: Literal["fits"]
@@ -711,12 +732,14 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     definition_fingerprint: str
     file_normalization: Literal["physical", "solid_angle"] | None = None
     zenith_row_tolerance: float | None = None
+    time_convention: Literal["exp_plus_i_omega_t", "exp_minus_i_omega_t"] | None = None
 
     #: Left out of the resolved-configuration echo while ``None``, so a document
     #: that authors neither keeps its ``provenance_sha256``.
     _JSON_OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = (
         "file_normalization",
         "zenith_row_tolerance",
+        "time_convention",
     )
 
     def __post_init__(self) -> None:
@@ -762,6 +785,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
                 "file_normalization and zenith_row_tolerance require "
                 "normalization 'uvbeam_peak_common_v1'"
             )
+        _require_time_convention(self.time_convention)
         # The fingerprint binds only the load settings, never the path: the
         # path is filesystem transport, and hashing it would make every
         # downstream fingerprint differ between checkouts of the same science.
@@ -776,6 +800,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
                 frequency_interpolation=self.frequency_interpolation,
                 file_normalization=self.file_normalization,
                 zenith_row_tolerance=self.zenith_row_tolerance,
+                time_convention=self.time_convention,
             ),
         )
         if self.definition_fingerprint != expected:
@@ -1613,7 +1638,8 @@ _ONE_FEED_ARRAYS = frozenset({("x",), ("y",), ("r",), ("l",)})
 class BeamFileProvenance(_ResolvedValue):
     """Detached immutable provenance for one validated BeamFITS transport.
 
-    The last seven fields are for the full-efield subset.  Every one is
+    The fields from ``accepted_subset_version`` to ``zenith_row_tolerance`` are for
+    the full-efield subset.  Every one is
     annotated ``<type> | None = None`` and left ``None`` on the accepted scalar
     ``peak`` path, which is what keeps :func:`_optional_block_fields` omitting
     them from both ``to_snapshot`` and the canonical fingerprint payload: a
@@ -1657,6 +1683,10 @@ class BeamFileProvenance(_ResolvedValue):
     #: ``zenith_row_tolerance`` the relative zenith-row bound.
     file_normalization: str | None = None
     zenith_row_tolerance: float | None = None
+    #: The stated convention of the file's complex samples, on either subset;
+    #: ``None`` when the file's samples are all real.  The response RadioSim
+    #: evaluates is always an ``exp(+i omega t)`` phasor.
+    time_convention: str | None = None
 
     def __post_init__(self) -> None:
         _require_absolute_path(self.resolved_path, "resolved_path")
@@ -1757,6 +1787,7 @@ class BeamFileProvenance(_ResolvedValue):
             )
             if self.zenith_row_tolerance > 0.1:
                 raise ValueError("zenith_row_tolerance must be at most 0.1")
+        _require_time_convention(self.time_convention)
 
         object.__setattr__(self, "feed_array", feed_array)
         object.__setattr__(self, "data_shape", data_shape)

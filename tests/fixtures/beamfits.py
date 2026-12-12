@@ -1315,14 +1315,23 @@ FULL_EFIELD_BASIS_CONVERSION_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
 FULL_EFIELD_FACTORIZATION_CONVENTION = "receptor_conjugated_celestial_native_efield_v2"
 
 
-def fits_beams_block(path: Path, *, normalization: str) -> dict[str, Any]:
-    """Return one ``shared_fits`` beams block naming this transport."""
+def fits_beams_block(
+    path: Path, *, normalization: str, time_convention: str | None = None
+) -> dict[str, Any]:
+    """Return one ``shared_fits`` beams block naming this transport.
+
+    ``time_convention`` is required for a file with complex samples and refused
+    for a real one.  Of this module's sciences the two scalar ones and
+    ``QUADRUPOLAR`` are complex, written as ``exp(+i omega t)`` phasors;
+    ``CROSSED_IDEAL_DIPOLE`` is real.
+    """
     return {
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
             "path": str(path),
             "normalization": normalization,
+            **({} if time_convention is None else {"time_convention": time_convention}),
         },
     }
 
@@ -1357,6 +1366,7 @@ def _run_beamfits_workload(
     beam_path: Path,
     beam_sha256: str,
     normalization: str,
+    time_convention: str | None,
     output_basis: str,
     receptor_basis: str,
     feed_rotation_deg: float,
@@ -1370,7 +1380,11 @@ def _run_beamfits_workload(
     root.mkdir(parents=True, exist_ok=True)
     mapping = valid_config_mapping(
         root,
-        beams=fits_beams_block(beam_path, normalization=normalization),
+        beams=fits_beams_block(
+            beam_path,
+            normalization=normalization,
+            time_convention=time_convention,
+        ),
         receptors=receptors_section(
             basis=receptor_basis,
             feed_rotation_deg=feed_rotation_deg,
@@ -1407,6 +1421,7 @@ def run_full_efield_workload(
     source_count: int = 2,
     beam_path: Path | None = None,
     beam_sha256: str | None = None,
+    time_convention: str | None = "exp_plus_i_omega_t",
 ) -> BeamFITSWorkload:
     """Run one full-efield workload and return the result and its transport.
 
@@ -1414,6 +1429,8 @@ def run_full_efield_workload(
     field the ten-row ``output_cases`` matrix varies between a writer's two
     rows.  Passing ``beam_path``/``beam_sha256`` reuses an already written
     transport, which is what keeps a linear/circular pair on one fixture.
+    ``time_convention`` defaults to what the default complex science needs; pass
+    ``None`` for a real one.
     """
     root = Path(directory)
     root.mkdir(parents=True, exist_ok=True)
@@ -1427,6 +1444,7 @@ def run_full_efield_workload(
         beam_path=beam_path,
         beam_sha256=beam_sha256,
         normalization=FULL_EFIELD_NORMALIZATION,
+        time_convention=time_convention,
         output_basis=output_basis,
         receptor_basis=receptor_basis,
         feed_rotation_deg=feed_rotation_deg,
@@ -1449,6 +1467,7 @@ def run_scalar_beamfits_workload(
         beam_path=written.path,
         beam_sha256=written.sha256,
         normalization="peak",
+        time_convention="exp_plus_i_omega_t",
         output_basis=output_basis,
         receptor_basis="linear",
         feed_rotation_deg=0.0,

@@ -24,6 +24,7 @@ from radiosim.core.beam.errors import (
     BeamFrequencyDomainError,
     BeamNormalizationError,
     BeamSamplingDerivationError,
+    BeamTimeConventionError,
     NonFiniteBeamResponseError,
     UnsupportedBeamBasisError,
     UnsupportedBeamCoordinateError,
@@ -84,6 +85,11 @@ _ZENITH_LIMIT_CONVENTION = "north_east_tangent_limit_v1"
 _PHYSICAL_RESCALE_OPERATION = "divide_channel_full_grid_maximum_v1"
 _ZENITH_ROW_REGULARIZATION = "despun_azimuth_mean_v1"
 
+#: The phasor convention of every response RadioSim evaluates: the geometric
+#: phase and the delay terms write a delay ``tau`` as ``exp(-i omega tau)``.  A
+#: file in the other convention is conjugated once, on the private copy.
+_RUNTIME_TIME_CONVENTION = "exp_plus_i_omega_t"
+
 #: The frozen wrap-continuity margin factor: the seam
 #: second difference is compared against eight times the interior maximum.
 _WRAP_SECOND_DIFFERENCE_FACTOR = 8.0
@@ -133,6 +139,7 @@ class _ValidatedBeam:
     scalar_relative_tolerance: float
     normalization_absolute_tolerance: float
     efield: _ValidatedEfieldFacts | None = None
+    time_convention: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +165,7 @@ def _accepted_subset_version(definition: ResolvedFITSBeamDefinition) -> str:
 
 def _fits_preload_key(  # pyright: ignore[reportUnusedFunction]
     definition: ResolvedFITSBeamDefinition,
-) -> tuple[Path, str, str, str, float, str, str | None, float | None]:
+) -> tuple[Path, str, str, str, float, str, str | None, float | None, str | None]:
     """Return the exact per-factory key used before BeamFITS I/O."""
     if type(definition) is not ResolvedFITSBeamDefinition:
         raise TypeError("definition must be an exact ResolvedFITSBeamDefinition")
@@ -172,6 +179,7 @@ def _fits_preload_key(  # pyright: ignore[reportUnusedFunction]
         _accepted_subset_version(definition),
         definition.file_normalization,
         definition.zenith_row_tolerance,
+        definition.time_convention,
     )
 
 
@@ -669,7 +677,51 @@ def _dtype_tolerances(native_dtype: np.dtype[Any]) -> tuple[float, float, float]
     )
 
 
-def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
+def _samples_in_runtime_convention(
+    samples: np.ndarray[Any, np.dtype[np.complex128]],
+    *,
+    stored: np.ndarray[Any, Any],
+    time_convention: str | None,
+    path: Path,
+) -> np.ndarray[Any, np.dtype[np.complex128]]:
+    """Return the validated samples as ``exp(+i omega t)`` phasors.
+
+    ``samples`` are the private canonical samples the evaluator interpolates and
+    ``stored`` the file's own array.  Whether a convention is needed is a
+    property of the file: it is asked of every stored sample, so the answer
+    depends neither on the channels a run observes nor on the preparation
+    settings.  This is the last step of validation: the de-spin, the zenith-row
+    mean and the peak rescale are all real linear operations, which commute with
+    the conjugation.
+    """
+    if not bool(np.any(stored.imag != 0.0)):
+        if time_convention is not None:
+            raise BeamTimeConventionError(
+                f"BeamFITS {path}: time_convention: {time_convention} is stated, but "
+                "every sample of the file is real, so the two conventions give the "
+                "same beam and the setting would never be read. Remove it. If you "
+                "expected phases, the file does not hold them."
+            )
+        return samples
+    if time_convention is None:
+        raise BeamTimeConventionError(
+            f"BeamFITS {path}: the file has complex samples, and neither the file "
+            "nor the configuration says which time dependence their phases follow. "
+            "State it on this FITS beam block: time_convention: exp_plus_i_omega_t "
+            "if a delay tau is stored as exp(-i omega tau) (RadioSim's own "
+            "convention; the samples are used as they are), or time_convention: "
+            "exp_minus_i_omega_t if it is stored as exp(+i omega tau) (the samples "
+            "are conjugated on load). The two give different visibilities, so "
+            "there is no default."
+        )
+    if time_convention == _RUNTIME_TIME_CONVENTION:
+        return samples
+    return np.conj(samples)
+
+
+def _validate_beam(
+    beam: Any, path: Path, *, time_convention: str | None = None
+) -> _ValidatedBeam:
     _run_dependency_check(beam, path)
     _validate_beam_family(beam, path)
 
@@ -913,7 +965,12 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
         azimuth_step_rad=azimuth_step,
         path=path,
     )
-    scalar_data = np.array(jones[..., 0, 0], dtype=np.complex128, copy=True, order="C")
+    scalar_data = _samples_in_runtime_convention(
+        np.array(jones[..., 0, 0], dtype=np.complex128, copy=True, order="C"),
+        stored=data_array,
+        time_convention=time_convention,
+        path=path,
+    )
     canonical_data.fill(0.0)
     canonical_data[0, 0] = scalar_data
     canonical_data[1, 1] = scalar_data
@@ -932,6 +989,7 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
         scalar_absolute_tolerance=scalar_atol,
         scalar_relative_tolerance=scalar_rtol,
         normalization_absolute_tolerance=normalization_atol,
+        time_convention=time_convention,
     )
 
 
@@ -1220,6 +1278,7 @@ def _validate_efield_beam(
     receptors: tuple[_EfieldReceptorExpectation, ...],
     file_normalization: str | None = None,
     zenith_row_tolerance: float | None = None,
+    time_convention: str | None = None,
 ) -> _ValidatedBeam:
     """Validate one file against the ordered full-efield contract.
 
@@ -1234,7 +1293,8 @@ def _validate_efield_beam(
     converted-grid continuity predicates between the data and normalization
     items.  Item 13 keeps its accepted site at the top of
     :func:`_load_fits_handler`, where its byte-frozen ``float128`` message is
-    raised before any dependency read.
+    raised before any dependency read.  ``time_convention`` is read after all of
+    them (:func:`_samples_in_runtime_convention`).
     """
     if not receptors:
         raise TypeError(
@@ -1555,6 +1615,12 @@ def _validate_efield_beam(
         azimuth_step_rad=azimuth_step,
         path=path,
     )
+    canonical_data = _samples_in_runtime_convention(
+        canonical_data,
+        stored=data_array,
+        time_convention=time_convention,
+        path=path,
+    )
     canonical_basis = np.zeros(expected_basis_shape, dtype=np.float64)
     canonical_basis[0, 0] = 1.0
     canonical_basis[1, 1] = 1.0
@@ -1601,6 +1667,7 @@ def _validate_efield_beam(
             file_grid_peak_by_frequency=file_peaks,
             zenith_row_tolerance=zenith_row_tolerance,
         ),
+        time_convention=time_convention,
     )
 
 
@@ -1612,6 +1679,7 @@ def _read_and_validate(
     efield_receptors: tuple[_EfieldReceptorExpectation, ...] | None,
     file_normalization: str | None = None,
     zenith_row_tolerance: float | None = None,
+    time_convention: str | None = None,
 ) -> _ValidatedBeam:
     try:
         beam = loader.read(snapshot.path)
@@ -1625,13 +1693,14 @@ def _read_and_validate(
             "regenerate a valid BeamFITS file with pyuvdata 3.2.1."
         ) from exc
     if efield_receptors is None:
-        return _validate_beam(beam, source_path)
+        return _validate_beam(beam, source_path, time_convention=time_convention)
     return _validate_efield_beam(
         beam,
         source_path,
         receptors=efield_receptors,
         file_normalization=file_normalization,
         zenith_row_tolerance=zenith_row_tolerance,
+        time_convention=time_convention,
     )
 
 
@@ -1688,7 +1757,9 @@ def _scientific_fingerprint(
     blocks for the full-efield subset -- with the resolved feed pair, the
     derived orientation, the mount, the three convention literals, and the
     realized per-frequency common maxima -- and adds no new fingerprint path.
-    The accepted scalar payload is unchanged byte for byte.
+    The accepted scalar payload is unchanged byte for byte.  A file with complex
+    samples, on either subset, also binds its stated ``time_convention`` and the
+    runtime's own; a file with real samples has neither key.
     """
     efield = validated.efield
     payload: dict[str, Any] = {
@@ -1782,6 +1853,9 @@ def _scientific_fingerprint(
             payload["load_options"]["zenith_row_tolerance"] = (
                 efield.zenith_row_tolerance
             )
+    if validated.time_convention is not None:
+        payload["load_options"]["time_convention"] = validated.time_convention
+        payload["contracts"]["runtime_time_convention"] = _RUNTIME_TIME_CONVENTION
     return _canonical_digest(payload)
 
 
@@ -1855,6 +1929,7 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
             ),
             file_normalization=definition.file_normalization,
             zenith_row_tolerance=definition.zenith_row_tolerance,
+            time_convention=definition.time_convention,
         )
         try:
             current_stat = _stat_identity(os.stat(definition.path))
@@ -1951,6 +2026,7 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
             zenith_row_tolerance=(
                 None if efield_facts is None else efield_facts.zenith_row_tolerance
             ),
+            time_convention=validated.time_convention,
         )
         scientific_fingerprint = _scientific_fingerprint(
             definition=definition,

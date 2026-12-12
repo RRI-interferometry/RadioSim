@@ -480,6 +480,15 @@ class FITSBeamSourceConfig(_BeamInputModel):
     ``complex128``) and no sample is changed.  Simulated beams
     hold the row only to about ``1e-4`` of its scale (``1e-3`` and above in
     extrapolated channels), so the bound is capped at ``0.1``.
+
+    ``time_convention`` states which phasors the file's complex samples are,
+    under either ``normalization``: ``exp_plus_i_omega_t`` (RadioSim's own
+    convention, samples used as stored) or ``exp_minus_i_omega_t`` (samples
+    conjugated on load).  BeamFITS has no field for it and the two readings
+    give different visibilities, so there is no default: a file with any
+    nonzero imaginary part is refused without it.  A file whose samples are
+    all real has no phase to read and is refused with it.  Both are decided
+    when the file is loaded, not when the document is validated.
     """
 
     kind: Literal["fits"] = "fits"
@@ -491,6 +500,7 @@ class FITSBeamSourceConfig(_BeamInputModel):
     zenith_row_tolerance: (
         Annotated[float, Field(strict=True, gt=0.0, le=0.1, allow_inf_nan=False)] | None
     ) = None
+    time_convention: Literal["exp_plus_i_omega_t", "exp_minus_i_omega_t"] | None = None
 
     @field_validator("path", mode="before")
     @classmethod
@@ -501,13 +511,15 @@ class FITSBeamSourceConfig(_BeamInputModel):
     def _omit_unauthored_preparation(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
-        # A document that authors neither keeps its configuration snapshot
-        # and its provenance digest.
+        # A document that authors none of these keeps its configuration
+        # snapshot and its provenance digest.
         dumped = cast(dict[str, Any], handler(self))
         if self.file_normalization == "peak":
             dumped.pop("file_normalization", None)
         if self.zenith_row_tolerance is None:
             dumped.pop("zenith_row_tolerance", None)
+        if self.time_convention is None:
+            dumped.pop("time_convention", None)
         return dumped
 
     @model_validator(mode="after")

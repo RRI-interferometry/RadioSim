@@ -72,6 +72,8 @@ def _beams(path: Path, **options: Any) -> dict[str, Any]:
             "path": str(path),
             "normalization": FULL,
             "frequency_interpolation": "linear",
+            # The quadrupolar field is complex, in RadioSim's own convention.
+            "time_convention": "exp_plus_i_omega_t",
             **options,
         },
     }

@@ -310,7 +310,11 @@ def test_padded_complete_solvers_keep_dummy_signal_neutral_for_beams(
         ).path
         beams = {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": beam_path.name},
+            "beam": {
+                "kind": "fits",
+                "path": beam_path.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         }
 
     simulator, instrument, beam_system = _solver_components(tmp_path, beams)

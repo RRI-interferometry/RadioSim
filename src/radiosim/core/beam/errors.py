@@ -106,6 +106,16 @@ class BeamNormalizationError(BeamLoadError):
     """Beam normalization does not satisfy the accepted contract."""
 
 
+class BeamTimeConventionError(BeamLoadError):
+    """A BeamFITS file's samples and the stated ``time_convention`` do not fit.
+
+    Raised when a file has complex samples and its block states no
+    ``time_convention``, because the file does not say whether its phases are
+    ``exp(+i omega t)`` or ``exp(-i omega t)`` phasors, and when the samples are
+    all real and the block states one, because it would never be read.
+    """
+
+
 class UnsupportedBeamPrecisionError(BeamLoadError):
     """The requested precision exceeds accepted beam information width."""
 
@@ -186,6 +196,7 @@ __all__ = [
     "UnsupportedBeamBasisError",
     "UnsupportedBeamCoordinateError",
     "BeamNormalizationError",
+    "BeamTimeConventionError",
     "UnsupportedBeamPrecisionError",
     "BeamSamplingDerivationError",
     "SquintFrequencyDomainError",

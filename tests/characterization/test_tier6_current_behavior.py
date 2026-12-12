@@ -1132,6 +1132,7 @@ def _run_full_efield_workload(tmp_path: Path):
                 "kind": "fits",
                 "path": str(written.path),
                 "normalization": "uvbeam_peak_common_v1",
+                "time_convention": "exp_plus_i_omega_t",
             },
         },
     )

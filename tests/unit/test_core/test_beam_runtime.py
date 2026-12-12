@@ -39,6 +39,7 @@ def _definition(path: Path, *, interpolation: str = "linear"):
         "normalization": "peak",
         "angular_interpolation": "bilinear",
         "frequency_interpolation": interpolation,
+        "time_convention": "exp_plus_i_omega_t",
     }
     return ResolvedFITSBeamDefinition(
         "fits",
@@ -48,6 +49,7 @@ def _definition(path: Path, *, interpolation: str = "linear"):
         interpolation,
         "beams.beam.path",
         beam_models._definition_fingerprint("fits", payload),
+        time_convention="exp_plus_i_omega_t",
     )
 
 
@@ -776,7 +778,11 @@ def test_same_fits_preload_key_loads_once_per_system_and_never_globally(
         tmp_path,
         {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": source.name},
+            "beam": {
+                "kind": "fits",
+                "path": source.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         },
     )
     loader = _CountingLoader()
@@ -806,6 +812,7 @@ def test_distinct_fits_options_and_paths_are_never_preload_deduplicated(
                     "beam": {
                         "kind": "fits",
                         "path": first.name,
+                        "time_convention": "exp_plus_i_omega_t",
                         "frequency_interpolation": "linear",
                     },
                 },
@@ -814,6 +821,7 @@ def test_distinct_fits_options_and_paths_are_never_preload_deduplicated(
                     "beam": {
                         "kind": "fits",
                         "path": second.name,
+                        "time_convention": "exp_plus_i_omega_t",
                         "frequency_interpolation": "cubic",
                     },
                 },
@@ -842,11 +850,19 @@ def test_same_fits_science_at_distinct_paths_keeps_distinct_handler_ordinals(
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 0},
-                    "beam": {"kind": "fits", "path": first.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": first.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": second.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": second.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
             ],
         },
@@ -890,7 +906,11 @@ def test_mixed_system_lookup_is_canonical_and_unknown_is_fixed_error(
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": source.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": source.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
             ],
         },
@@ -952,11 +972,19 @@ def test_late_load_failure_publishes_nothing_and_retry_reloads_every_handler(
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 0},
-                    "beam": {"kind": "fits", "path": first.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": first.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": second.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": second.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
             ],
         },
@@ -1138,11 +1166,19 @@ def test_symlink_to_same_resolved_fits_target_is_one_preload_key(
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 0},
-                    "beam": {"kind": "fits", "path": source.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": source.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": alias.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": alias.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
             ],
         },
@@ -1170,6 +1206,7 @@ def test_same_fits_path_with_different_interpolation_is_two_preload_keys(
                     "beam": {
                         "kind": "fits",
                         "path": source.name,
+                        "time_convention": "exp_plus_i_omega_t",
                         "frequency_interpolation": "linear",
                     },
                 },
@@ -1178,6 +1215,7 @@ def test_same_fits_path_with_different_interpolation_is_two_preload_keys(
                     "beam": {
                         "kind": "fits",
                         "path": source.name,
+                        "time_convention": "exp_plus_i_omega_t",
                         "frequency_interpolation": "cubic",
                     },
                 },
@@ -1201,7 +1239,11 @@ def test_repeated_fits_evaluation_does_not_repeat_file_io(tmp_path: Path) -> Non
         tmp_path,
         {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": source.name},
+            "beam": {
+                "kind": "fits",
+                "path": source.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         },
     )
     loader = _CountingLoader()
@@ -1238,11 +1280,19 @@ def test_per_antenna_fits_preserves_distinct_phase_at_native_and_interpolated_hz
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 0},
-                    "beam": {"kind": "fits", "path": first_path.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": first_path.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": second_path.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": second_path.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
             ],
         },
@@ -1580,7 +1630,11 @@ def test_loaded_handler_kind_and_file_coherence_is_exact(tmp_path: Path) -> None
         tmp_path,
         {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": source.name},
+            "beam": {
+                "kind": "fits",
+                "path": source.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         },
     )
     handler = _load_system(
@@ -1835,11 +1889,19 @@ def test_beam_system_logging_is_atomic_and_records_validated_summary(
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 0},
-                    "beam": {"kind": "fits", "path": first.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": first.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": second.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": second.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
             ],
         },
