@@ -502,6 +502,75 @@ def test_the_slant_column_is_the_interpolated_vertical_times_the_slant_factor(
         assert float(got[k]) == pytest.approx(vertical * slant, rel=1e-11)
 
 
+@pytest.mark.parametrize("mslm", [False, True])
+def test_a_second_antenna_looks_along_a_parallel_ray(
+    linear_file: Path, mslm: bool
+) -> None:
+    """A station 2 deg away, looking along the reference's own direction vector.
+
+    The column is taken where that ray crosses the layer.  Only the slant factor
+    depends on whose elevation it uses.
+    """
+    radius, height = 6_371_000.0, 450_000.0
+    reference = (math.radians(-30.0), math.radians(21.0))
+    station = (math.radians(-28.6), math.radians(22.5))
+
+    def axes(lat: float, lon: float) -> np.ndarray:
+        up = np.array(
+            [
+                math.cos(lat) * math.cos(lon),
+                math.cos(lat) * math.sin(lon),
+                math.sin(lat),
+            ]
+        )
+        east = np.array([-math.sin(lon), math.cos(lon), 0.0])
+        return np.array([east, np.cross(up, east), up])
+
+    model = ResolvedIonexTecModel(
+        ionex=read_ionex(linear_file),
+        time_interpolation="linear",
+        spatial_interpolation="bilinear",
+        antenna_latitudes_rad=np.array([reference[0], station[0]]),
+        antenna_longitudes_rad=np.array([reference[1], station[1]]),
+        reference_latitude_rad=reference[0],
+        reference_longitude_rad=reference[1],
+        mslm_height_m=506_700.0 if mslm else None,
+        mslm_alpha=0.9782 if mslm else None,
+    )
+
+    def factor(zenith: float) -> float:
+        top, alpha = (506_700.0, 0.9782) if mslm else (height, 1.0)
+        return 1.0 / math.sqrt(
+            1.0 - (radius * math.sin(alpha * zenith) / (radius + top)) ** 2
+        )
+
+    alts, azs = np.radians([80.0, 50.0, 20.0]), np.radians([10.0, 120.0, 250.0])
+    columns = {
+        own: model.slant_tec_tecu(1, alts, azs, _MJD0, own_elevation=own)
+        for own in (True, False)
+    }
+    for k in range(3):
+        enu = np.array(
+            [
+                math.cos(alts[k]) * math.sin(azs[k]),
+                math.cos(alts[k]) * math.cos(azs[k]),
+                math.sin(alts[k]),
+            ]
+        )
+        ray = enu @ axes(*reference)
+        local = axes(*station) @ ray
+        own_alt = math.atan2(local[2], math.hypot(local[0], local[1]))
+        p_lat, p_lon, _ = _ray_sphere(
+            *station, own_alt, math.atan2(local[0], local[1]), radius, height
+        )
+        vertical = _A[0] + _B * p_lat + _C * p_lon
+        assert abs(own_alt - alts[k]) > 5e-3
+        for own, zenith in ((True, own_alt), (False, alts[k])):
+            assert float(columns[own][k]) == pytest.approx(
+                vertical * factor(0.5 * math.pi - zenith), rel=1e-11
+            )
+
+
 # ---------------------------------------------------------------------------
 # Through the configuration, the resolver and the solver
 # ---------------------------------------------------------------------------
