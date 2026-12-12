@@ -74,6 +74,9 @@ class SkySolveRequest:
     #: ``visibility.healpix_pixel_measure``; ``None`` when the document does
     #: not state it (a run with no HEALPix component, or an m-mode run).
     healpix_pixel_measure: str | None = None
+    #: ``visibility.gaussian_source_model``; ``None`` when the document does not
+    #: state it (a run without Gaussian sources, or an m-mode run).
+    gaussian_source_model: str | None = None
 
     def __post_init__(self) -> None:
         # A frozen dataclass only prevents rebinding its fields. Detach the

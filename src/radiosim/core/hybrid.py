@@ -238,6 +238,7 @@ def solve_sky(
     solver_execution: ResolvedSolverExecutionConfig,
     phase_center: Any = None,
     healpix_pixel_measure: str | None = None,
+    gaussian_source_model: str | None = None,
 ) -> HybridSolveOutcome:
     """Solve every component of a run and return one summed cube.
 
@@ -272,6 +273,8 @@ def solve_sky(
         healpix_pixel_measure: ``catalogue_flux`` or ``apparent_brightness``,
             the ``pixel_measure`` of :func:`calculate_visibility_healpix`;
             required when the representation solves the ``healpix`` component.
+        gaussian_source_model: ``flat_envelope`` or ``sphere_exact``; required
+            by the point solver when the catalogue has Gaussian sources.
 
     Returns:
         The summed cube plus the per-component identity, element count, and
@@ -295,12 +298,14 @@ def solve_sky(
         if name == POINT_COMPONENT:
             if source_arrays is None:
                 raise RuntimeError("Point-source setup did not publish source arrays")
-            # The tracked centre is passed only when there is one, so a
-            # registered point solver without the keyword still serves every
-            # zenith-drift run.
-            tracked: dict[str, Any] = (
+            # The tracked centre and the Gaussian model are passed only when
+            # stated, so a registered point solver without the keywords still
+            # serves every other run.
+            stated: dict[str, Any] = (
                 {} if phase_center is None else {"phase_center": phase_center}
             )
+            if gaussian_source_model is not None:
+                stated["gaussian_source_model"] = gaussian_source_model
             cube = point_solver.calculate_visibilities(
                 instrument=instrument,
                 beam_system=beam_system,
@@ -312,7 +317,7 @@ def solve_sky(
                 receptors=receptors,
                 jones_terms=jones_terms,
                 solver_execution=solver_execution,
-                **tracked,
+                **stated,
             )
             element_count = len(source_arrays["ra_rad"])
             # The point solver always runs the polarized path.

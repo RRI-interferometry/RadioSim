@@ -186,6 +186,7 @@ def _point_runner(**options: Any) -> Callable[[Any, Any], Any]:
             frequencies=parity.FREQUENCIES,
             backend=backend,
             receptors=receptors,
+            gaussian_source_model="flat_envelope",
         )
 
     return run
@@ -722,6 +723,7 @@ def test_perf001_p_b_measures_real_private_solver_memory_and_retracing(
         if solver == "point":
             return _calculate_visibility(
                 source_arrays=fixtures[count],
+                gaussian_source_model="flat_envelope",
                 **common,
                 _source_bucket_policy=policy,
             )

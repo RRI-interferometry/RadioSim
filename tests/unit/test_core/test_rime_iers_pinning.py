@@ -715,7 +715,9 @@ def test_public_solver_functions_pin_the_table_when_called_directly(
     with _ambient(ambient_table, auto_download=True, degraded="warn"):
         if solver == "point":
             point_visibility.calculate_visibility(
-                source_arrays=_three_source_arrays(), **common
+                source_arrays=_three_source_arrays(),
+                gaussian_source_model="flat_envelope",
+                **common,
             )
         else:
             healpix_sky = dataclasses.make_dataclass(

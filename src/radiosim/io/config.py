@@ -2529,11 +2529,19 @@ class VisibilityConfig(StrictFrozenModel):
     healpix_pixel_measure: Literal["catalogue_flux", "apparent_brightness"] | None = (
         None
     )
+    #: How the direct-sum solver evaluates a Gaussian point component:
+    #: ``flat_envelope`` (the Fourier transform of the Gaussian on its tangent
+    #: plane, Jones response at the centre) or ``sphere_exact`` (the integral
+    #: over the sphere the m-mode solver uses).  Required at setup when a
+    #: ``rime`` sky has a Gaussian source, and left out of every dump when
+    #: absent.
+    gaussian_source_model: Literal["flat_envelope", "sphere_exact"] | None = None
 
     @model_serializer(mode="wrap")
     def omit_default_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
         """Leave an absent or zenith-drift ``phase_center``, and an absent
-        ``healpix_pixel_measure``, out of every dump."""
+        ``healpix_pixel_measure`` or ``gaussian_source_model``, out of every
+        dump."""
         data: Any = handler(self)
         is_default = self.phase_center is None or isinstance(
             self.phase_center, ZenithDriftPhaseCenterConfig
@@ -2542,6 +2550,8 @@ class VisibilityConfig(StrictFrozenModel):
             cast(dict[str, Any], data).pop("phase_center", None)
         if self.healpix_pixel_measure is None and isinstance(data, dict):
             cast(dict[str, Any], data).pop("healpix_pixel_measure", None)
+        if self.gaussian_source_model is None and isinstance(data, dict):
+            cast(dict[str, Any], data).pop("gaussian_source_model", None)
         return cast(Any, data)
 
 
@@ -4178,6 +4188,38 @@ def _healpix_pixel_measure_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     ]
 
 
+def _gaussian_source_model_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """Return the rules of ``visibility.gaussian_source_model`` a document decides.
+
+    Whether the field is required depends on the loaded catalogue and is
+    checked at setup.
+    """
+    path = "visibility.gaussian_source_model"
+    model = config.visibility.gaussian_source_model
+    if model is None:
+        return []
+    if config.visibility.sky_representation == "healpix_map":
+        return [
+            ConfigIssue(
+                path,
+                "gaussian_source_model_unused",
+                "must be absent when visibility.sky_representation is "
+                "'healpix_map'; no point component is solved",
+            )
+        ]
+    if config.execution.simulator == "mmode" and model != "sphere_exact":
+        return [
+            ConfigIssue(
+                path,
+                "gaussian_source_model_mmode",
+                "'flat_envelope' is not available under "
+                "execution.simulator='mmode', which integrates a Gaussian source "
+                "over the sphere; use 'sphere_exact' or execution.simulator='rime'",
+            )
+        ]
+    return []
+
+
 def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     """Collect every pure cross-field issue from a valid input model."""
     issues: list[ConfigIssue] = _stage1_semantic_issues(config)
@@ -4189,6 +4231,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     issues.extend(_mmode_semantic_issues(config))
     issues.extend(_noise_semantic_issues(config))
     issues.extend(_healpix_pixel_measure_issues(config))
+    issues.extend(_gaussian_source_model_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
         config.obs_time.time_step_seconds > config.obs_time.duration_seconds
     ):

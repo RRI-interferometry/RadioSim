@@ -187,6 +187,7 @@ def _run_point(
         frequencies=FREQUENCIES,
         backend=backend,
         receptors=receptors,
+        gaussian_source_model="flat_envelope",
         **kwargs,
     )
     return np.asarray(backend.to_numpy(cube))

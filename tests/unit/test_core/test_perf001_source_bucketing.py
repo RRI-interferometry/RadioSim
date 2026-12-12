@@ -327,11 +327,13 @@ def test_padded_complete_solvers_keep_dummy_signal_neutral_for_beams(
 
     point_identity = _calculate_visibility(
         source_arrays=_three_source_arrays(),
+        gaussian_source_model="flat_envelope",
         **private_common,
         _source_bucket_policy=IDENTITY_SOURCE_BUCKET_POLICY,
     )
     point_bucketed = _calculate_visibility(
         source_arrays=_three_source_arrays(),
+        gaussian_source_model="flat_envelope",
         **private_common,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
     )
@@ -412,11 +414,13 @@ def test_padded_solver_with_direction_and_baseline_terms_matches_identity_contro
         sources["dec_rad"][-1] += 0.01
         identity = _calculate_visibility(
             source_arrays=sources,
+            gaussian_source_model="flat_envelope",
             **common,
             _source_bucket_policy=IDENTITY_SOURCE_BUCKET_POLICY,
         )
         bucketed = _calculate_visibility(
             source_arrays=sources,
+            gaussian_source_model="flat_envelope",
             **common,
             _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
         )
@@ -484,6 +488,7 @@ def test_zero_visible_short_circuit_precedes_bucket_resolution(
 
     point = _calculate_visibility(
         source_arrays=_three_source_arrays(),
+        gaussian_source_model="flat_envelope",
         **common,
     )
     healpix = _calculate_visibility_healpix(

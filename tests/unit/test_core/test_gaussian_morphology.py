@@ -59,6 +59,7 @@ def _run(root: Path, sky, backend, monkeypatch):
             "duration_seconds": 2400,
             "time_step_seconds": 1200,
         },
+        visibility={"gaussian_source_model": "flat_envelope"},
     )
     # A rime run whose result the receptor frame can change names it; ``celestial``
     # is the frame these values were pinned under.

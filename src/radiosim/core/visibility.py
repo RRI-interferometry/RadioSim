@@ -26,6 +26,12 @@ from radiosim.backends import ArrayBackend
 from radiosim.core.beam import BeamSystem
 from radiosim.core.contraction import baseline_contraction_for
 from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu, source_tangent_uv
+from radiosim.core.gaussian_sphere import (
+    GAUSSIAN_SOURCE_MODELS,
+    carries_gaussians,
+    expand_gaussian_sources,
+    run_wavenumber,
+)
 from radiosim.core.iers import (
     require_iers_coverage,
     runs_under_pinned_earth_orientation,
@@ -128,6 +134,29 @@ def _require_jones_terms(jones_terms: object) -> ResolvedJonesTerms:
             "jones_terms must be an exact ResolvedJonesTerms from resolve_jones_terms()"
         )
     return jones_terms
+
+
+def _require_gaussian_source_model(value: object, source_arrays: Any) -> bool:
+    """Whether this run integrates its Gaussian sources on the sphere.
+
+    The model has two legitimate readings, so a catalogue with a Gaussian row
+    and no stated model raises; without one the model changes nothing.
+    """
+    if value is not None and (
+        type(value) is not str or value not in GAUSSIAN_SOURCE_MODELS
+    ):
+        raise ValueError(
+            "gaussian_source_model must be one of "
+            f"{', '.join(repr(name) for name in GAUSSIAN_SOURCE_MODELS)}"
+        )
+    if not carries_gaussians(source_arrays):
+        return False
+    if value is None:
+        raise ValueError(
+            "gaussian_source_model is required when the sky has Gaussian sources: "
+            "'flat_envelope' or 'sphere_exact'"
+        )
+    return value == "sphere_exact"
 
 
 def _require_frequencies(frequencies: object) -> np.ndarray:
@@ -465,6 +494,7 @@ def _calculate_visibility(
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     *,
     phase_center: TrackedPhaseCenter | None = None,
+    gaussian_source_model: str | None = None,
     _source_bucket_policy: str = PRODUCTION_SOURCE_BUCKET_POLICY,
 ) -> Any:
     """
@@ -522,6 +552,15 @@ def _calculate_visibility(
         same transform as the sources; ``K`` becomes
         ``exp(-2 pi i b.(s - s0(t))/lambda)`` and ``Q`` smears about it.  No
         other term changes: the beam and every DDE see the same ENU directions.
+    gaussian_source_model : {"flat_envelope", "sphere_exact"}, optional
+        How a row with a positive major axis is evaluated; required when the
+        catalogue has one, since both readings are legitimate.
+        ``"flat_envelope"`` multiplies the point visibility by the Fourier
+        transform of the Gaussian on the tangent plane, with the Jones response
+        of the centre and no sky curvature.  ``"sphere_exact"`` integrates the
+        Gaussian over the sphere (:mod:`radiosim.core.gaussian_sphere`), the
+        model the ``mmode`` solver uses, at the cost of one point source per
+        quadrature node.
 
     Returns
     -------
@@ -592,6 +631,26 @@ def _calculate_visibility(
     # ``complex128`` or wider here; ``single`` resolves ``complex64``.
     jones_complex_dtype = backend.get_complex_dtype("accumulation")
     accumulation_real_dtype = backend.get_real_dtype("accumulation")
+
+    # ``sphere_exact`` turns each Gaussian row into the quadrature nodes of its
+    # integral over the sphere, once per run; everything below then sees point
+    # sources only.
+    if _require_gaussian_source_model(gaussian_source_model, source_arrays):
+        catalogue_rows = len(source_arrays["ra_rad"])
+        source_arrays = expand_gaussian_sources(
+            source_arrays,
+            frequencies,
+            run_wavenumber(
+                baseline_vectors_m=instrument.baseline_vectors_enu_m,
+                diameters_m=instrument.diameters_m,
+                frequencies_hz=frequencies,
+            ),
+        )
+        logger.info(
+            "Sphere-exact Gaussian sources: %d catalogue rows became %d nodes",
+            catalogue_rows,
+            len(source_arrays["ra_rad"]),
+        )
 
     # Extract arrays from source_arrays dict
     _ra_rad = source_arrays["ra_rad"]
@@ -1209,6 +1268,7 @@ def calculate_visibility(
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     phase_center: TrackedPhaseCenter | None = None,
+    gaussian_source_model: str | None = None,
 ) -> Any:
     """Calculate point-source visibility with production source scheduling.
 
@@ -1228,6 +1288,7 @@ def calculate_visibility(
         jones_terms=jones_terms,
         solver_execution=solver_execution,
         phase_center=phase_center,
+        gaussian_source_model=gaussian_source_model,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
     )
 

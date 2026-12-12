@@ -9,6 +9,27 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Breaking:** a ``rime`` run whose point catalogue has a Gaussian source must
+  state ``visibility.gaussian_source_model``; setup refuses it otherwise
+  (``gaussian_source_model_required``). ``flat_envelope`` is the former
+  behaviour, with the same digests: the point visibility times the Fourier
+  transform of the Gaussian on its tangent plane. ``sphere_exact`` is new: it
+  integrates the Gaussian over the sphere, with the fringe and its ``w`` term,
+  the Jones chain and the horizon evaluated at every node of a quadrature. Its
+  sky is the one ``mmode`` integrates, so both solvers can run the same model.
+  Against a sum of 14641 delta sources drawn on the sphere and moved by Astropy
+  (1 Jy, unit beam, baselines up to 8.9 km, 100 and 160 MHz, two samples) it
+  agrees to 1.1e-12 in ``V_XX`` for sources of 150" x 60", 75" x 30" and
+  60" x 0"; the flat envelope is off by 1.02e-4 and 3.8e-5 for the first two.
+  Under a test beam that falls to ``1/e`` at 0.4 rad from the zenith, a 2 x 1
+  degree source on baselines up to 24 m agrees to 2.1e-16 where the flat
+  envelope is off by 3.9e-3 of 5.1e-2. The per-axis quadrature error on a
+  fringe is bounded by 2**-60 of the flux; a source cut by the horizon is the
+  exception (see the sky-model guide). A ``healpix_map`` document must leave the
+  field out, and ``mmode`` refuses ``flat_envelope``. ``calculate_visibility``,
+  ``RIMESimulator.calculate_visibilities`` and ``core.hybrid.solve_sky`` take
+  ``gaussian_source_model`` and need it when a source is Gaussian.
+
 - **Breaking:** a ``rime`` document whose ``visibility.sky_representation`` is
   ``healpix_map`` or ``hybrid`` must state ``visibility.healpix_pixel_measure``.
   The direct sum moves each pixel centre to its apparent direction, and the

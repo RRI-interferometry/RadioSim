@@ -85,7 +85,7 @@ Source lives in `src/radiosim/`. Tests live in `tests/` under `unit/`, `integrat
 
 ### Core Physics (`core/`)
 
-- **`visibility.py`** — Core RIME: `V_pq = Σ J_p @ C @ J_q^H` for point sources
+- **`visibility.py`** — Core RIME: `V_pq = Σ J_p @ C @ J_q^H` for point sources. A Gaussian source needs `visibility.gaussian_source_model` (required at setup under `rime`): `flat_envelope` (tangent-plane Fourier envelope) or `sphere_exact` (`core/gaussian_sphere.py` expands it into quadrature nodes, the model `mmode` integrates)
 - **`visibility_healpix.py`** — RIME for HEALPix diffuse maps (requires a populated `sky.healpix` payload). `visibility.healpix_pixel_measure` is required for a `rime` document with a HEALPix component: `catalogue_flux` (catalogue pixel area) or `apparent_brightness` (area times the aberration Jacobian, `core/apparent_tangents.py::apparent_solid_angle_ratio`); `mmode` keeps the catalogue area
 - **`polarization.py`** — Stokes ↔ Coherency with 1/2 factor: `B = (1/2) × [[I+Q, U+iV], [U-iV, I-Q]]` (IAU Stokes V)
 - **`polarization_basis.py`** — the single canonical correlation-coordinate table: `PolarizationBasis` (`linear_xy` / `circular_rl`), labels, AIPS codes in both canonical and file order, pyuvdata feeds, `basis_for_correlations()`, `parallel_hand_indices()`

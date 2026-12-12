@@ -5319,6 +5319,22 @@
             "title": "Allow Lossy Point Rasterization",
             "type": "boolean"
           },
+          "gaussian_source_model": {
+            "anyOf": [
+              {
+                "enum": [
+                  "flat_envelope",
+                  "sphere_exact"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gaussian Source Model"
+          },
           "healpix_pixel_measure": {
             "anyOf": [
               {

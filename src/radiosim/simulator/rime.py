@@ -195,6 +195,7 @@ class RIMESimulator(VisibilitySimulator):
         jones_terms: "ResolvedJonesTerms" = EMPTY_JONES_TERMS,
         solver_execution: "ResolvedSolverExecutionConfig" = SERIAL_SOLVER_EXECUTION,
         phase_center: Any = None,
+        gaussian_source_model: str | None = None,
     ) -> Any:
         """
         Calculate visibilities using direct RIME summation.
@@ -243,6 +244,10 @@ class RIMESimulator(VisibilitySimulator):
             The tracked phase centre, or ``None`` (the default) for the fixed
             zenith drift.
 
+        gaussian_source_model : {"flat_envelope", "sphere_exact"} or None
+            How a Gaussian source is evaluated; required when the catalogue
+            has one.
+
         Returns
         -------
         backend array
@@ -276,6 +281,7 @@ class RIMESimulator(VisibilitySimulator):
             jones_terms=jones_terms,
             solver_execution=solver_execution,
             phase_center=phase_center,
+            gaussian_source_model=gaussian_source_model,
         )
 
     def solve(self, request: "SkySolveRequest") -> "SkySolveOutcome":
@@ -338,6 +344,7 @@ class RIMESimulator(VisibilitySimulator):
                 solver_execution=request.worker_policy,
                 phase_center=request.phase_center,
                 healpix_pixel_measure=request.healpix_pixel_measure,
+                gaussian_source_model=request.gaussian_source_model,
             )
         return SkySolveOutcome(
             receptor_visibilities=outcome.receptor_visibilities,

@@ -956,6 +956,7 @@ def _run_point_workload(
         instrument=instrument,
         beam_system=beam_system,
         source_arrays=_workload_point_sources(polarized=polarized, gaussian=gaussian),
+        gaussian_source_model="flat_envelope",
         location=WORKLOAD_LOCATION,
         time_grid=(WORKLOAD_SINGLE_TIME_GRID if single_time else WORKLOAD_TIME_GRID),
         frequencies=_WORKLOAD_FREQS,

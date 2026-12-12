@@ -3,6 +3,25 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Gaussian source model
+
+A `rime` run whose sky has a Gaussian source (a positive `major_arcsec`, for
+example a catalogue loaded with `source_sizes: intrinsic` or a BBS file with
+`GAUSSIAN` rows) is refused at setup until the document says how to evaluate it:
+
+```yaml
+visibility:
+  gaussian_source_model: flat_envelope   # what every earlier release computed
+```
+
+`sphere_exact` is the other reading; see "Gaussian source morphology" in
+`docs/user_guide/sky_models.rst`. With `flat_envelope` the cube and
+`scientific_sha256` are unchanged, and `provenance_sha256` moves because the
+resolved configuration now carries the field. A document whose sky has no
+Gaussian source need not set it and keeps both fingerprints. In code,
+`calculate_visibility(...)` raises `ValueError` for a catalogue with a Gaussian
+row and no `gaussian_source_model`.
+
 ## HEALPix pixel measure
 
 Every `rime` document with `visibility.sky_representation: healpix_map` or

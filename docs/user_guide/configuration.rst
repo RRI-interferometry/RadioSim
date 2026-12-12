@@ -487,12 +487,11 @@ solver integrates it as a product Gauss-Hermite cloud whose order per axis
 bounds the relative error of ``exp(i k x)`` by ``2**-60``, with ``k`` the larger
 of ``lmax + 1`` and ``2 pi (max |b| + max D) / lambda_min``. Beam, fringe,
 ``w`` term and receptor frame are evaluated at every cloud point, so this is
-the sphere-exact integral of the model, where ``rime`` applies the flat
-Fourier envelope of the same model at the source centre.
-
-``rime`` and ``mmode`` therefore differ for an extended source by the
-variation of the beam and the ``w`` term across it; see the measurements in
-the changelog.
+the sphere-exact integral of the model. ``rime`` integrates the same model under
+``visibility.gaussian_source_model: sphere_exact``; under ``flat_envelope`` it
+applies the flat Fourier envelope at the source centre, and the two solvers then
+differ for an extended source by the variation of the beam and the ``w`` term
+across it.
 
 ``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
 (``validate_scalar_sky_payload``), but the public run path does not call it.
@@ -652,6 +651,26 @@ omitted field or ``catalogue_flux`` and refuses ``apparent_brightness``
 (``healpix_pixel_measure_mmode``). A ``point_sources`` document must leave the
 field out (``healpix_pixel_measure_unused``). The stated value is written to the
 result's resolved configuration.
+
+Gaussian sources (``visibility.gaussian_source_model``)
+-------------------------------------------------------
+
+Required at setup when the point catalogue of a ``rime`` run has a Gaussian
+source, with no default:
+
+``flat_envelope``
+   The point visibility times the Fourier transform of the Gaussian on its
+   tangent plane, with the Jones response of the centre.
+
+``sphere_exact``
+   The integral over the sphere, with the fringe and its ``w`` term, the Jones
+   chain and the horizon evaluated at every node of a quadrature.
+
+:doc:`sky_models` gives the definition, the error bound, the cost and the limits.
+A catalogue without Gaussian sources does not need the field, a
+``healpix_map`` document must leave it out (``gaussian_source_model_unused``),
+and ``mmode`` refuses ``flat_envelope`` (``gaussian_source_model_mmode``). The
+stated value is written to the result's resolved configuration.
 
 Phase centre (``visibility.phase_center``)
 ------------------------------------------

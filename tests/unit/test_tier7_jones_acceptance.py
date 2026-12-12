@@ -397,6 +397,8 @@ def test_calculation_type_is_absent_from_the_schema_and_the_package() -> None:
         "phase_center",
         # What a HEALPix pixel keeps when aberration moves it; unrelated too.
         "healpix_pixel_measure",
+        # How a Gaussian source is evaluated; unrelated too.
+        "gaussian_source_model",
     }
     assert set(
         RadioSimConfig.model_fields["visibility"].annotation.model_fields
