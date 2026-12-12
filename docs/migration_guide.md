@@ -3,6 +3,16 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## More full-efield BeamFITS files
+
+Under `normalization: uvbeam_peak_common_v1`, `file_normalization` also accepts
+`solid_angle`; a file may hold its feeds in either order or hold one feed; and a
+`single_feed` antenna may be assigned a full-efield file (it was refused). See
+`docs/user_guide/configuration.rst`. Documents that loaded before keep all
+fingerprints. Changes for code: `BeamFileProvenance.feed_array`,
+`resolved_feed_array` and `data_shape[1]` have one entry for a one-feed file. The
+feeds are recorded in the order `x, y` or `r, l` whatever order the file stores.
+
 ## Receptors that vary with frequency
 
 `feeds` and `single_feed` accept lists for `orientation_deg` and

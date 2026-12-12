@@ -124,8 +124,9 @@ class UnsupportedFeedGeometryError(InvalidReceptorConfigError):
     * the pyuvdata-based exports (UVData, UVFITS, Measurement Set), whose feed
       metadata can say only "ideal feed at this angle".
 
-    A single feed (``receptors.*.single_feed``) and a receptor tabulated against
-    frequency are refused in the same places, for the same reasons.
+    A receptor tabulated against frequency is refused in the same places.  A
+    single feed (``receptors.*.single_feed``) is too, except that a full-efield
+    BeamFITS file accepts one whose ellipse is the ideal one of its label.
     """
 
 

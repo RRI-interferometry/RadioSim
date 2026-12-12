@@ -9,6 +9,24 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **More full-efield BeamFITS files.** ``file_normalization: solid_angle``
+  accepts a file normalized by its beam solid angle and divides each channel by
+  its full-grid maximum, as ``physical`` does; a quadrupolar test beam so labelled
+  gives the response of its ``peak`` form to ``2e-15`` absolute. Feed rows are
+  matched by label, so ``(y, x)`` and ``(l, r)`` files load, with a response
+  identical to the ``(x, y)`` and ``(r, l)`` ones. A ``single_feed`` antenna may
+  use a full-efield file with one feed or two and reads the row of its label:
+  for ``x``, ``y``, ``r`` and ``l`` feeds, rotated and not, ``c E`` equals the
+  analytic row of the beam to ``1e-14`` at the probe directions, and a run with
+  one ``x`` antenna gives the all-dual run's formed products to ``1e-14`` of the
+  largest visibility. The file and the receptor must agree on label and angle,
+  and an ellipse other than the label's ideal one is refused
+  (``UnsupportedFeedGeometryError``). Power beams, HEALPix and orthoslant grids,
+  phased arrays, three-component fields and mixed feed pairs stay refused, and
+  each message now says why. Four BeamFITS documents (linear, circular rotated 31
+  degrees, ``physical`` with a zenith tolerance, scalar ``peak``) and a
+  ``short_dipole`` one keep the cube bytes, both digests and the beam snapshot of
+  the parent commit.
 - **Receptors that vary with frequency.** In ``receptors.*.feeds`` and
   ``receptors.*.single_feed``, ``orientation_deg`` and ``ellipticity_deg`` may be
   lists over a ``frequency_table`` with ``frequencies_hz`` and a required
@@ -57,7 +75,7 @@ Added
   a squinted single feed sees its own displaced beam (``E = d I2``). ``D`` and
   ``X``, a per-antenna override of the absent feed and an ``M`` entry other than
   ``1`` on an absent product are refused with the new ``SingleFeedTermError``;
-  full-efield beams, the UVData, UVFITS and Measurement Set exports
+  the ``short_dipole`` beam, the UVData, UVFITS and Measurement Set exports
   (``UnsupportedFeedGeometryError``) and the ``mmode`` solver (code
   ``mmode_single_feed``) refuse a single feed. HDF5 round-trips the cube,
   flags, weights and both digests; the summary JSON names the formed

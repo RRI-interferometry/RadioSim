@@ -318,9 +318,12 @@ What each term does with one feed:
   phase is ``G``'s), so either is refused in a run with a single-feed antenna.
 * ``M`` multiplies the products a baseline forms; an entry other than ``1`` on
   a product it does not form is refused. ``Q`` acts.
-* Full-efield beams describe a native feed pair, and choosing one of its feeds
-  is not implemented: refused, as are the ``mmode`` solver and the UVData,
-  UVFITS and Measurement Set exports. ``H = I_2``: a basis change needs both
+* A full-efield BeamFITS file: :math:`E = c^\dagger j\,R(\psi)` with :math:`j`
+  the file's row for the feed's label, so :math:`c E = j\,R(\psi)` because
+  :math:`c c^\dagger = 1`. ``c`` cancels, so the file and the receptor must name
+  the same ideal feed at the same angle. The analytic ``short_dipole``, the
+  ``mmode`` solver and the UVData, UVFITS and Measurement Set exports refuse a
+  single feed. ``H = I_2``: a basis change needs both
   components of the field, so ``output_basis`` must be the label's basis.
 
 Noise is drawn per receptor as for a pair: a formed product ``ab`` has

@@ -980,7 +980,10 @@ peak and the de-spin predicate below. ``file_normalization: physical`` and
 ``zenith_row_tolerance`` accept it by preparing RadioSim's private copy: the
 ``za = 0`` row becomes :math:`\bar J R(az_{uv})`, with :math:`\bar J` the
 azimuth mean of the de-spun row, and each channel is then divided by its
-full-stored-grid maximum. :doc:`configuration` gives the fields.
+full-stored-grid maximum. ``file_normalization: solid_angle`` applies the same
+division to a file normalized by its beam solid angle. :doc:`configuration`
+gives the fields, and the files that stay refused
+(:ref:`beamfits-refused-variants`).
 
 **Basis conversion.** pyuvdata stores an ``az_za`` E-field beam as two vector
 components per feed, azimuth first and zenith angle second. RadioSim converts
@@ -1139,7 +1142,9 @@ receptor_conjugated_celestial_native_efield_v2``.
 That :math:`C` is read from the same resolved receptor set the chain's own
 ``C`` term is built from, so the two cannot disagree — which is why the file's
 feed pair, feed angles and derived x-orientation must match **every** antenna
-it is assigned to. ``E`` is generally full for both receptor bases and for a
+it is assigned to. A one-receptor antenna takes part with its one row
+:math:`c` in place of :math:`C` and reads the file's row of the same label
+(:doc:`jones_matrices`). ``E`` is generally full for both receptor bases and for a
 rotated linear receptor, so ``C E P`` and ``C P E`` genuinely differ.
 
 .. _full-efield-beams-and-mounts:
