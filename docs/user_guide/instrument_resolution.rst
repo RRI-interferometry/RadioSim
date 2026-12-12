@@ -3,7 +3,7 @@ Instrument Resolution
 
 RadioSim resolves one instrument source into a canonical immutable
 ``Instrument``. That object owns telescope identity, Earth location, antenna
-names and numbers, ENU positions, positive diameters, inert source metadata,
+names and numbers, ENU positions, positive diameters, mounts, source metadata,
 and a deterministic provenance snapshot.
 
 Sources and formats
@@ -49,6 +49,29 @@ other column. Per-antenna references by number, such as
 ``diameter_overrides``, use the chosen numbering. The value is recorded as
 ``antenna_numbering`` in the instrument snapshot's ``source`` block.
 
+An ``mwa_metafits`` source requires ``source.tile_height`` as well, with no
+default and rejected for every other format. It says what the TILEDATA
+``Height`` column holds:
+
+- ``height_code``: the MWA definition. ``Height`` includes the altitude of the
+  array centre. A tile whose ``Height_Code`` is 1 stores its local Up plus
+  377.8269 m; one whose ``Height_Code`` is 0 (the long-baseline tiles) stores
+  its height above the WGS84 ellipsoid, and its Up is solved from that height,
+  East and North, which brings in the curvature of the Earth (0.96 m at
+  3.5 km from the centre). In a file without the column the tiles named
+  ``LB...`` are the ellipsoidal ones, as in mwalib. Use it for files the MWA
+  archive serves.
+- ``local_up``: ``Height`` is the Up offset from the array centre, taken as it
+  stands, as pyuvdata reads it. On a real file this puts every tile about 370 m
+  above the array centre. The offset common to all tiles cancels in every
+  baseline, but it enters written antenna positions and the troposphere's
+  antenna heights. Use it for a file whose heights are already relative, or to
+  reproduce pyuvdata's positions.
+
+Under both, East, North and Up are about the MWA array centre, so
+``instrument.location`` should be that centre. The value is recorded as
+``tile_height`` next to ``antenna_numbering``.
+
 ``measurement_set`` and ``uvfits`` sources are read metadata-only through
 pyuvdata. A Measurement Set is read with its single-channel spectral windows
 included, so a file whose windows each hold one channel is a valid instrument
@@ -59,6 +82,43 @@ Global ``execution.offline`` is authoritative. A source that explicitly
 requests network access is rejected under global offline mode. Offline
 resolution uses an injected/local registry seam and does not enumerate or
 download the live registry.
+
+Site and antenna positions
+--------------------------
+
+An explicit ``instrument.location`` is the resolved site, number for number.
+ENU positions from a local layout are used as written, about that site.
+
+A dataset or known telescope stores antenna positions as ECEF vectors relative
+to its own site. They are rotated into East, North and Up directly, never added
+to the geocentric position of the site, so a 3 km vector keeps a precision of
+about 1e-12 m. When an explicit location is given (it must lie within 1 m of
+the embedded one), the antennas stay where they are on the Earth and their
+positions are restated about the explicit site, along its own vertical. The
+ENU components of a baseline then change by the tilt between the two verticals,
+about 8e-8 of its length for a 0.5 m offset, while the baseline's ECEF vector
+does not change.
+
+Mounts
+------
+
+Datasets and known telescopes carry each antenna's mount. The ``radiosim``,
+``casa_loc`` and ``mwa_metafits`` formats record none, so for them the
+configuration may state it:
+
+.. code-block:: yaml
+
+   instrument:
+     mount_type: alt-az          # every antenna
+     mount_overrides:            # exceptions, by number or name
+       - antenna: {kind: name, name: A7}
+         mount_type: equatorial
+
+The mounts are ``alt-az``, ``equatorial``, ``fixed``, ``alt-az+nasmyth-l`` and
+``alt-az+nasmyth-r``. An override takes precedence over ``mount_type``; an
+unknown or repeated antenna is refused. An antenna given no mount is
+unspecified, which the solvers treat as ``fixed`` and the exports write as
+unknown. Both fields are refused for a dataset or a known telescope.
 
 Diameter precedence
 -------------------
@@ -126,4 +186,4 @@ Config mode accepts every supported typed source and baseline criterion from
 YAML. The direct CLI intentionally exposes a local RadioSim layout, explicit
 telescope name/location/diameter, correlation choice, and scientific runtime
 controls. Use config mode for dataset sources, registry sources, per-antenna
-overrides, or length/azimuth baseline filters.
+overrides, mounts, or length/azimuth baseline filters.

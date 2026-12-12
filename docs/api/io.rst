@@ -35,6 +35,9 @@ Input models
 .. autoclass:: radiosim.io.instrument_config.AntennaDiameterOverrideConfig
    :members:
 
+.. autoclass:: radiosim.io.instrument_config.AntennaMountOverrideConfig
+   :members:
+
 .. autoclass:: radiosim.io.instrument_config.BaselineSelectionConfig
    :members:
 

@@ -117,10 +117,11 @@ line, which admits ground, airborne and stratospheric-balloon sites. NaN and
 infinities are rejected. The same rule, from
 :mod:`radiosim.utils.geodesy`, applies to the CLI's ``--height``, to heights
 embedded in dataset and known-telescope sources, and to
-``get_location_and_time``; resolved heights, which pass through a float64
-geodetic round trip, are checked with a 1 micrometre allowance so that
-``height_m: 0.0`` (which comes back as about ``-3e-10`` m at many sites) is
-never rejected.
+``get_location_and_time``. The resolved location keeps the configured
+longitude, latitude and height exactly (a longitude from 180 up is lowered by
+360). A height read back from the geocentric coordinates of a dataset or a
+registry entry is checked with a 1 micrometre allowance, because ``0.0`` comes
+back from them as about ``-3e-10`` m at many sites.
 
 ``instrument.location.latitude_deg`` is a geodetic latitude in **decimal
 degrees** in ``[-90, 90]``, and ``instrument.location.longitude_deg`` an
@@ -813,7 +814,7 @@ simulated, so it follows ``receptors.frame`` as well as the antenna's mount:
    * - Antenna
      - Written ``mount_type``
      - pyuvdata's reading of the feed angle
-   * - unspecified mount (every layout file)
+   * - unspecified mount (a local layout that states none)
      - ``other``
      - none: pyuvdata's value for unknown optics; it holds feed angles, which
        an empty mount field cannot (pyuvdata keeps both or neither)
@@ -862,11 +863,13 @@ assignments alone, so they are decided before the run (by
 ``Simulator.check_result_format``, which ``simulate`` and config mode call)
 as well as by ``save``. ``radiosim validate`` applies them to an instrument it
 resolves, but it reads no data: for a dataset layout (``uvfits`` or
-``measurement_set``), the one layout file that carries mounts, it lists them
+``measurement_set``), whose mounts are in the file, it lists them
 under "Not checked" as read at setup (as it does for a ``known_telescope``
 with ``registry_policy: allow_network``), and they run only when the run
-starts. Other layout files give every antenna an unspecified mount, which
-neither rule concerns; a ``known_telescope`` entry may carry mounts
+starts. The other layout files record no mount: an antenna there has the mount
+``instrument.mount_type`` or ``instrument.mount_overrides`` states, and
+``validate`` applies both rules to it, or an unspecified one, which neither rule
+concerns; a ``known_telescope`` entry may carry mounts
 (pyuvdata's offline HERA entry gives ``fixed``), and ``validate`` resolves it
 and applies both.
 
@@ -1349,8 +1352,7 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
 - ``beam_type: efield`` on a ``simple`` antenna in ``az_za`` pixel
   coordinates, on a fixed mount — power beams, phased-array antennas and
   HEALPix-pixel files are rejected — assigned only to instrument antennas
-  that resolve to the ``fixed`` mount or to no mount (a layout file or known
-  telescope); a rotating or ``equatorial`` antenna mount is rejected during
+  that resolve to the ``fixed`` mount or to no mount; a rotating or ``equatorial`` antenna mount is rejected during
   setup with ``FullEfieldMountError``, because the composed ``E`` already
   carries the full sky-to-beam-frame rotation;
 - a two-element vector axis whose stored ``basis_vector_array`` is **exactly**

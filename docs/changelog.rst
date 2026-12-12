@@ -51,6 +51,37 @@ Added
   UVFITS and Measurement Set times still pass through pyuvdata's one-part
   float64 Julian date, good to about 2e-5 s.
 
+- **Instrument resolution: exact sites and positions, MWA tile heights, mounts
+  on local layouts (breaking).** A dataset's or known telescope's relative ECEF
+  antenna vectors are rotated into ENU directly. They used to be added to the
+  geocentric site position first, where float64 values are 9.3e-10 m apart:
+  for 200 random positions within 3 km per axis at each of three sites the
+  largest error of an ENU component against a 50-digit rotation was 1.3e-9 m
+  and is now 9.3e-13 m. An explicit location within 1 m of the embedded one is
+  still the origin and the vertical of the ENU frame, and the antennas stay in
+  place: with a 0.5 m offset the baselines' ECEF vectors used to change by up
+  to 8.4e-10 m and now change by up to 1.2e-12 m. The configured longitude,
+  latitude and height are the resolved ones; read back from geocentric
+  coordinates they differed by up to 2.3e-9 m in height and 8.5e-14 deg in
+  longitude over 302 configured sites. An ``mwa_metafits`` source requires the
+  new ``tile_height``:
+  ``height_code`` reads ``Height`` as the MWA defines it (local Up plus the
+  array centre's 377.8269 m, or the height above the ellipsoid where
+  ``Height_Code`` is 0 or, without that column, the tile is named ``LB...``),
+  and ``local_up`` takes it as the Up offset, as pyuvdata does and as RadioSim
+  always did, which puts the tiles of a real file about 370 m above the array
+  centre. ``instrument.mount_type`` and ``instrument.mount_overrides`` state
+  the mounts of a ``radiosim``, ``casa_loc`` or ``mwa_metafits`` layout, which
+  before only a dataset or known telescope could have.
+  ``get_location_and_time`` without arguments returns the HERA site of
+  pyuvdata's registry, 1051.69 m high instead of 1073 m. The shipped example
+  ``1101503312_metafits.fits`` has the columns and the ``INSTRUME`` card of a
+  real metafits, so pyuvdata reads it; its tile positions are still made up.
+  ``scientific_sha256`` hashes the resolved site, so it can move, under
+  ``mmode`` too, without the visibilities: those of the two shipped
+  configurations, the pinned noise run and the pinned point-source ``mmode``
+  run did, and all their cubes are bit-identical.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
