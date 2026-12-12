@@ -2345,6 +2345,11 @@ Define custom point sources programmatically using ``create_from_arrays()``:
 RadioSim keeps custom catalogs in columnar arrays rather than per-source
 dictionaries, so ``create_from_arrays()`` is the direct construction API.
 
+``compute_linear_polarization(sky, frequency=...)`` evaluates point sources at
+that frequency, spectrum and Faraday rotation included; without a frequency it
+returns their reference columns. A model that holds sources and a map needs
+``payload="point"`` or ``payload="healpix"``.
+
 ``sky.check()`` looks for values that no simulation can use and lists every
 problem in one ``ValueError``: positions that are not directions in radians (a
 declination beyond a pole, a right ascension outside ``[-2 pi, 2 pi]``),

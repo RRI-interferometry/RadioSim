@@ -102,8 +102,8 @@ Beam sampling lifecycle
 
 ``setup`` resolves the instrument, canonical beam assignments, and complete
 loaded ``BeamSystem`` before deriving HEALPix advice. The pre-sky derivation
-uses only selected canonical baselines, exact loaded handler feature scales,
-and every exact observation frequency. It runs before device inspection,
+uses only selected canonical baselines (their fringes), exact loaded handler
+feature scales, and every exact observation frequency. It runs before device inspection,
 backend initialization, network policy, or sky loading. Invalid or incomplete
 canonical state raises ``BeamSamplingDerivationError`` and retains only the
 instrument state, so retry rebuilds the beam system.

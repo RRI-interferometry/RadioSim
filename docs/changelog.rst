@@ -6,6 +6,41 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Sky support code: clustering, memmap files, union deduplication, linear
+  polarization and the HEALPix sampling advice.**
+
+  - The angular power spectrum of clustered extragalactic sources is no longer
+    short at high multipoles. The quadrature missed the singular end of the
+    ``chi**-gamma`` correlation. With ``gamma = 0.8`` it was 0.97 % low at
+    multipole 100, 4.8 % at 383 and 26 % at 1535; against a 40-digit closed form
+    (``gamma`` 0.05, 0.821, 1.5 and 1.95, multipoles 0 to 383) the new one is
+    within 1e-10. Every clustered draw of ``extragalactic_point_sources``
+    changes; isotropic draws do not. ``power_law_acf_to_cl`` loses its
+    ``n_quad`` argument.
+  - Clustered source rates that fall below zero are still clipped, and the
+    others are now scaled so that the expected number of sources stays that of
+    the source counts. Clipping raised it: by 8.3 % for a Gaussian overdensity
+    of standard deviation 1 and by 19 % at 1.4. A draw with nothing clipped is
+    not touched by this.
+  - Sky maps written under a ``memmap_path`` that already holds maps go to new
+    files (``i_maps-2.dat`` and so on). They overwrote the files earlier models
+    still read: a 1 Jy map became a 50 Jy one, ``with_memmap_backing`` into a
+    model's own directory zeroed it, and combining in an input's directory lost
+    that input. ``finalize_cube`` takes the array alone.
+  - A catalogue query over a union of regions drops a row only when its
+    position agrees too, not on the name or identifier alone, which dropped
+    distinct components listed under one name.
+  - **Breaking:** ``compute_linear_polarization`` evaluates point sources at
+    ``frequency`` with their spectrum and rotation measure; it returned the
+    reference values whatever the frequency. A model holding both points and a
+    map needs the new ``payload`` argument; its points were ignored.
+  - The HEALPix sampling advice counts the fringe of each selected baseline. It
+    looked at the beams alone and called a grid fine that aliases long
+    baselines. ``BeamSamplingRequirement`` gains ``fringe_scale_rad`` and
+    ``integrand_feature_scale_rad``, and the warning names both scales. It is
+    still a log message: no NSIDE changes. Runs with long baselines get larger
+    recommendations than before.
+
 - **Sky containers: units, checks, dense copies and float64 columns.** Old
   values were measured on ``af63110``.
 

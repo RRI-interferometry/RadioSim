@@ -48,6 +48,13 @@ one typed source and does not preserve compatibility aliases.
   map. Use `prepare_sky_model([sky], representation="healpix_map", ...)` to add
   the sources to that map, or `sky.replace(healpix=None)` to convert the sources
   alone.
+- `compute_linear_polarization(sky, frequency=...)` evaluates point sources at
+  that frequency. For the old reference values, omit `frequency`. Pass
+  `payload="healpix"` or `payload="point"` for a model that holds both.
+- `BeamSamplingRequirement.pixel_limit_rad` is `integrand_feature_scale_rad / 5`,
+  not `product_feature_scale_rad / 5`.
+- A `memmap_path` directory keeps the maps of every model written to it, so
+  delete files you no longer need.
 - `healpix_map_to_point_arrays()` needs `freq_index` or
   `observation_frequencies` when Q, U or V maps are given.
 
