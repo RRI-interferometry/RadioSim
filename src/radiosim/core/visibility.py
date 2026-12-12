@@ -56,6 +56,13 @@ from radiosim.core.jones_terms import (
     EMPTY_JONES_TERMS,
     ResolvedJonesTerms,
 )
+from radiosim.core.phase_center import TrackedPhaseCenter
+from radiosim.core.phase_center import (
+    phase_center_enu as tracked_phase_center_enu,
+)
+from radiosim.core.phase_center import (
+    require_tracked_phase_center as _require_tracked_phase_center,
+)
 
 # Import polarization utilities
 from radiosim.core.polarization import (
@@ -457,6 +464,7 @@ def _calculate_visibility(
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     *,
+    phase_center: TrackedPhaseCenter | None = None,
     _source_bucket_policy: str = PRODUCTION_SOURCE_BUCKET_POLICY,
 ) -> Any:
     """
@@ -507,6 +515,13 @@ def _calculate_visibility(
         serial path; ``workers=N`` distributes contiguous time blocks over a
         thread pool of ``N`` threads and reassembles them in time order, which
         is bit-identical to the serial result for every ``N``.
+    phase_center : TrackedPhaseCenter or None, optional
+        ``None`` (the default) phases to the fixed local zenith, exactly as
+        before.  A :class:`~radiosim.core.phase_center.TrackedPhaseCenter`
+        phases every time step to its direction ``s0(t)``, computed by the
+        same transform as the sources; ``K`` becomes
+        ``exp(-2 pi i b.(s - s0(t))/lambda)`` and ``Q`` smears about it.  No
+        other term changes: the beam and every DDE see the same ENU directions.
 
     Returns
     -------
@@ -560,6 +575,7 @@ def _calculate_visibility(
     jones_terms = _require_jones_terms(jones_terms)
     solver_execution = require_solver_execution(solver_execution)
     source_bucket_policy = _require_source_bucket_policy(_source_bucket_policy)
+    phase_center = _require_tracked_phase_center(phase_center)
     # Every sample centre must lie inside the pinned Earth-orientation table
     # before any solver computation; the whole body runs under that table.
     require_iers_coverage(time_grid)
@@ -746,6 +762,14 @@ def _calculate_visibility(
                     )
                 )
             return empty_block[0]
+
+        # The tracked centre's ENU direction at this sample, through the same
+        # transform as the sources (``None`` keeps the zenith-drift phase).
+        phase_center_enu_t = (
+            None
+            if phase_center is None
+            else tracked_phase_center_enu(phase_center, current_obstime, location)
+        )
 
         transport_angle = None
         if has_polarized_sources:
@@ -1075,6 +1099,7 @@ def _calculate_visibility(
                 dir_m=m_dir,
                 dir_n=n_dir,
                 backend=backend,
+                phase_center_enu=phase_center_enu_t,
             )
             # The phase argument and its exponential are float64; the phasor
             # then enters the sum over sources at the accumulation precision,
@@ -1113,6 +1138,7 @@ def _calculate_visibility(
                     backend=backend,
                     real_dtype=backend.default_real_dtype,
                     complex_dtype=jones_complex_dtype,
+                    phase_center_enu=phase_center_enu_t,
                 )
                 if baseline_factors.envelope is not None:
                     # The order is fixed: the morphology envelope
@@ -1182,6 +1208,7 @@ def calculate_visibility(
     receptors: ResolvedReceptorSet,
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
+    phase_center: TrackedPhaseCenter | None = None,
 ) -> Any:
     """Calculate point-source visibility with production source scheduling.
 
@@ -1200,6 +1227,7 @@ def calculate_visibility(
         receptors=receptors,
         jones_terms=jones_terms,
         solver_execution=solver_execution,
+        phase_center=phase_center,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
     )
 

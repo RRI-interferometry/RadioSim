@@ -1294,7 +1294,8 @@ class TestSourcesConfig(SkySourceConfig):
     #: ``dec_deg +- dec_range_deg``, clipped to the poles; see
     #: ``create_test_sources``.
     distribution: Literal["uniform", "random"] = "uniform"
-    #: Seed of the ``random`` draw; omitted draws fresh OS entropy.
+    #: Seed of the ``random`` draw. Omitted, the document needs
+    #: ``sky_model.unseeded_random_sources``.
     seed: int | None = None
     #: Flux bounds, given together; neither draws 1 to 10 Jy.
     flux_min: NonNegativeFiniteFloat | None = None
@@ -1720,6 +1721,7 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
             kwargs["diffuse_kwargs"] = dict(self.diffuse_kwargs)
         if self.bright_catalog_kwargs is not None:
             kwargs["bright_catalog_kwargs"] = dict(self.bright_catalog_kwargs)
+        scale_nested_flux_options(kwargs, context.flux_multiplier)
         return self.kind, kwargs
 
 
@@ -2024,6 +2026,68 @@ _LEGACY_SKY_MODEL_SECTIONS = frozenset(
 )
 
 
+#: Source options that are themselves a nested loader's options. Their
+#: ``flux_limit`` / ``flux_min`` / ``flux_max`` are in ``sky_model.flux_unit``
+#: exactly as the same names are at the top level of a source.
+NESTED_LOADER_OPTION_FIELDS: Final = ("diffuse_kwargs", "bright_catalog_kwargs")
+SCALED_FLUX_OPTIONS: Final = ("flux_limit", "flux_min", "flux_max")
+
+
+def scale_nested_flux_options(kwargs: dict[str, Any], multiplier: float) -> None:
+    """Scale the flux options of every nested loader-option mapping to Jy.
+
+    ``kwargs`` is a loader request built from one source; each mapping under a
+    name in :data:`NESTED_LOADER_OPTION_FIELDS` is replaced by a copy whose
+    :data:`SCALED_FLUX_OPTIONS` values are multiplied by ``multiplier`` (the
+    ``flux_unit`` factor). Names that state their unit (``..._jy``) are not
+    touched.
+    """
+    for field_name in NESTED_LOADER_OPTION_FIELDS:
+        nested = kwargs.get(field_name)
+        if not isinstance(nested, Mapping):
+            continue
+        copied = dict(cast(Mapping[str, Any], nested))
+        for name in SCALED_FLUX_OPTIONS:
+            value = copied.get(name)
+            if value is not None:
+                copied[name] = value * multiplier
+        kwargs[field_name] = copied
+
+
+#: The two readings of a stochastic source without a ``seed``.
+UnseededRandomSourcesPolicy = Literal["refuse", "draw_and_record"]
+
+
+def unseeded_random_source(kind: str, options: Mapping[str, Any]) -> bool:
+    """Whether a source with these resolved options draws random numbers
+    without a seed.
+
+    ``options`` is the source's option mapping as resolved (``test_sources``
+    and ``realistic_foreground`` carry ``seed`` in it too). The stochastic
+    sources are ``test_sources`` with ``distribution: random``,
+    ``poisson_confusion``, ``extragalactic_point_sources`` and
+    ``realistic_foreground`` with a confusion band.
+    """
+    from radiosim.core.sky.registry import loader_registry
+
+    if options.get("seed") is not None:
+        return False
+    canonical = loader_registry.resolve_name(kind)
+    if canonical == "test_sources":
+        return options.get("distribution") == "random"
+    if canonical in ("poisson_confusion", "extragalactic_point_sources"):
+        return True
+    if canonical == "realistic_foreground":
+        return options.get("confusion_flux_range_jy") is not None
+    return False
+
+
+def _source_option_view(source: SkySourceConfig) -> Mapping[str, Any]:
+    if isinstance(source, CustomRegisteredSourceConfig):
+        return source.options
+    return source.model_dump(mode="python")
+
+
 class SkyModelConfig(StrictFrozenModel):
     """Strict immutable sky-model input."""
 
@@ -2038,6 +2102,45 @@ class SkyModelConfig(StrictFrozenModel):
     #: this far apart. 1 Hz unless set; ``0`` asks for exact equality. Recorded
     #: in the run's resolved configuration.
     frequency_match_tolerance_hz: NonNegativeFiniteFloat = 1.0
+    #: What a stochastic source without a ``seed`` means: ``refuse`` (the
+    #: document is refused; every draw is seeded) or ``draw_and_record`` (a
+    #: seed is drawn from OS entropy at setup and written into the result's
+    #: resolved configuration). Required when such a source exists; left out
+    #: of every dump when absent.
+    unseeded_random_sources: UnseededRandomSourcesPolicy | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_unseeded_policy(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> Any:
+        """Leave an absent ``unseeded_random_sources`` out of every dump."""
+        data: Any = handler(self)
+        if self.unseeded_random_sources is None and isinstance(data, dict):
+            cast(dict[str, Any], data).pop("unseeded_random_sources", None)
+        return cast(Any, data)
+
+    @model_validator(mode="after")
+    def require_a_seed_or_a_draw_policy(self) -> SkyModelConfig:
+        """Refuse an unseeded stochastic source unless the document asks for
+        a recorded draw."""
+        unseeded = [
+            f"sources[{index}] ({source.kind})"
+            for index, source in enumerate(self.sources)
+            if unseeded_random_source(source.kind, _source_option_view(source))
+        ]
+        if unseeded and self.unseeded_random_sources != "draw_and_record":
+            stated = (
+                "sky_model.unseeded_random_sources is 'refuse'"
+                if self.unseeded_random_sources == "refuse"
+                else "sky_model.unseeded_random_sources is not set"
+            )
+            raise ValueError(
+                f"{', '.join(unseeded)} draw random numbers without a seed, and "
+                f"{stated}. Give each a seed, or set "
+                "sky_model.unseeded_random_sources: draw_and_record to draw one "
+                "at setup and record it in the result's resolved configuration."
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -2379,6 +2482,80 @@ ObsFrequencyConfig = Annotated[
 ]
 
 
+class ZenithDriftPhaseCenterConfig(StrictFrozenModel):
+    """``visibility.phase_center`` stated explicitly as the fixed zenith drift.
+
+    Equivalent to leaving the block out: the same phase and the same result
+    identity.  :class:`VisibilityConfig` drops it from every dump, as it drops
+    an absent block, so the document dump, the resolved echo and therefore
+    both fingerprints match the run without it.  It exists so a document can
+    say so in words.
+    """
+
+    kind: Literal["zenith_drift"]
+
+
+class TrackedPhaseCenterConfig(StrictFrozenModel):
+    """``visibility.phase_center`` fixed in right ascension and declination.
+
+    Every field except ``equinox`` is required, and ``equinox`` is required
+    exactly when ``frame`` is ``fk5``: which catalogue frame the coordinate is
+    meant in is a convention with two legitimate readings, so it is never
+    defaulted.  The phase is ``exp(-2 pi i b.(s - s0(t)) / lambda)`` with
+    ``s0(t)`` this coordinate carried through the same transform as every
+    source; the beam does not move (see
+    :class:`radiosim.core.phase_center.TrackedPhaseCenter`).
+    """
+
+    kind: Literal["tracked"]
+    frame: Literal["icrs", "fk5"]
+    ra_deg: Annotated[float, Field(ge=0.0, lt=360.0, allow_inf_nan=False)]
+    dec_deg: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+    name: Annotated[str, Field(min_length=1)]
+    equinox: str | None = None
+
+    @model_validator(mode="after")
+    def require_equinox_for_fk5(self) -> TrackedPhaseCenterConfig:
+        if self.frame == "fk5" and self.equinox is None:
+            raise ValueError(
+                "visibility.phase_center.equinox is required for frame 'fk5' "
+                "(a Julian epoch such as 'J2000.0')"
+            )
+        if self.frame == "icrs" and self.equinox is not None:
+            raise ValueError(
+                "visibility.phase_center.equinox is only valid for frame 'fk5'; "
+                "icrs has no equinox"
+            )
+        if not self.name.strip():
+            raise ValueError("visibility.phase_center.name must not be blank")
+        from radiosim.core.phase_center import InvalidPhaseCenterError
+
+        try:
+            self.to_phase_center()
+        except InvalidPhaseCenterError as error:
+            # A config issue, not a traceback: Pydantic reports ValueError only.
+            raise ValueError(str(error)) from error
+        return self
+
+    def to_phase_center(self) -> Any:
+        """Return the canonical :class:`TrackedPhaseCenter` this block states."""
+        from radiosim.core.phase_center import TrackedPhaseCenter
+
+        return TrackedPhaseCenter(
+            frame=self.frame,
+            ra_deg=float(self.ra_deg),
+            dec_deg=float(self.dec_deg),
+            name=self.name,
+            equinox=self.equinox,
+        )
+
+
+PhaseCenterConfig = Annotated[
+    ZenithDriftPhaseCenterConfig | TrackedPhaseCenterConfig,
+    Field(discriminator="kind"),
+]
+
+
 class VisibilityConfig(StrictFrozenModel):
     """Visibility calculation input.
 
@@ -2399,6 +2576,22 @@ class VisibilityConfig(StrictFrozenModel):
     #: silent.  Prefer
     #: ``sky_representation: hybrid``, which sums both components losslessly.
     allow_lossy_point_rasterization: bool = False
+    #: The phase centre.  ``None`` -- the block left out -- and an explicit
+    #: ``kind: zenith_drift`` are both the fixed zenith drift; either is
+    #: dropped from every dump, so the document keeps its
+    #: ``provenance_sha256``.
+    phase_center: PhaseCenterConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_default_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent or zenith-drift ``phase_center`` out of every dump."""
+        data: Any = handler(self)
+        is_default = self.phase_center is None or isinstance(
+            self.phase_center, ZenithDriftPhaseCenterConfig
+        )
+        if is_default and isinstance(data, dict):
+            cast(dict[str, Any], data).pop("phase_center", None)
+        return cast(Any, data)
 
 
 class SkyModelPrecisionInput(StrictFrozenModel):
@@ -3963,6 +4156,18 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     # offset is non-zero, so its presence is the displacement.
     if getattr(config.beams, "pointing", None) is not None:
         issues.append(_mmode_issue("beams.pointing", "mmode_phase_center"))
+    # A tracked phase centre moves s0(t) through the sky, so the phase is not
+    # stationary in the m-mode solver's frozen frame.
+    if isinstance(config.visibility.phase_center, TrackedPhaseCenterConfig):
+        issues.append(
+            _mmode_issue(
+                "visibility.phase_center",
+                "mmode_phase_center",
+                "a tracked phase centre is not stationary in the m-mode frozen "
+                "frame; remove visibility.phase_center or use "
+                "execution.simulator='rime'; issue code mmode_phase_center.",
+            )
+        )
 
     if issues or not full_sidereal:
         return issues

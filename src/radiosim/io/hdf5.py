@@ -16,7 +16,7 @@ from typing import Any, Final, cast
 
 import numpy as np
 
-from radiosim.core.phase_center import PhaseCenter
+from radiosim.core.phase_center import PhaseCenter, TrackedPhaseCenter
 from radiosim.core.polarization_basis import (
     AIPS_CODES_CANONICAL,
     CORRELATION_LABELS,
@@ -142,13 +142,6 @@ _DATASETS: Final = {
     "instrument/location/geodetic_lon_lat_height",
     "instrument/location/itrs_xyz_m",
     "instrument/name",
-    "phase_center/altitude_rad",
-    "phase_center/azimuth_rad",
-    "phase_center/frame",
-    "phase_center/geometric_phase_sign",
-    "phase_center/kind",
-    "phase_center/time_dependent",
-    "phase_center/w_reference",
     "provenance/backend_json",
     "provenance/beam_json",
     "provenance/configuration_source_json",
@@ -166,6 +159,41 @@ _DATASETS: Final = {
     "receptors/output_basis",
     "receptors/receptor_sha256",
 }
+#: The phase-centre group of a zenith-drift result: unchanged, so a drift
+#: file is byte-identical to one written before tracked centres existed.
+_DRIFT_PHASE_DATASETS: Final = {
+    "phase_center/altitude_rad",
+    "phase_center/azimuth_rad",
+    "phase_center/frame",
+    "phase_center/geometric_phase_sign",
+    "phase_center/kind",
+    "phase_center/time_dependent",
+    "phase_center/w_reference",
+}
+#: The phase-centre group of a tracked result.  ``equinox`` is the empty
+#: string for ``icrs``, which has none.  Exactly one of the two sets is
+#: present, chosen by whether ``phase_center/ra_deg`` exists; a mixture
+#: fails the allowlist.
+_TRACKED_PHASE_DATASETS: Final = {
+    "phase_center/dec_deg",
+    "phase_center/equinox",
+    "phase_center/frame",
+    "phase_center/geometric_phase_sign",
+    "phase_center/kind",
+    "phase_center/name",
+    "phase_center/ra_deg",
+    "phase_center/time_dependent",
+    "phase_center/uvw_frame",
+    "phase_center/w_reference",
+}
+_TRACKED_PHASE_TEXT: Final = (
+    "kind",
+    "frame",
+    "equinox",
+    "name",
+    "w_reference",
+    "uvw_frame",
+)
 _JONES_DATASETS: Final = {
     "jones/chain_order",
     "jones/enabled_terms",
@@ -434,18 +462,7 @@ def _prepare_text_payloads(
             )
             for index, antenna in enumerate(result.instrument.antennas)
         ),
-        "phase_center/kind": _encode_text(
-            result.phase_center.kind,
-            field_name="phase_center/kind",
-        ),
-        "phase_center/frame": _encode_text(
-            result.phase_center.frame,
-            field_name="phase_center/frame",
-        ),
-        "phase_center/w_reference": _encode_text(
-            result.phase_center.w_reference,
-            field_name="phase_center/w_reference",
-        ),
+        **_phase_center_text_payloads(result),
         "coordinates/correlation/basis": _encode_text(
             result.polarization_basis,
             field_name="coordinates/correlation/basis",
@@ -953,27 +970,46 @@ def _write_hdf5_content(
     )
 
     phase = result.phase_center
-    for path, value in (
-        ("phase_center/kind", prepared.text_payloads["phase_center/kind"]),
-        ("phase_center/frame", prepared.text_payloads["phase_center/frame"]),
-        (
-            "phase_center/w_reference",
-            prepared.text_payloads["phase_center/w_reference"],
-        ),
-    ):
-        _string_dataset(handle, h5py, path, value, spec=specs[path])
-    for path, value in (
-        ("phase_center/azimuth_rad", phase.azimuth_rad),
-        ("phase_center/altitude_rad", phase.altitude_rad),
-        ("phase_center/time_dependent", phase.time_dependent),
-        ("phase_center/geometric_phase_sign", phase.geometric_phase_sign),
-    ):
-        _numeric_dataset(
-            handle,
-            path,
-            value,
-            spec=specs[path],
+    if isinstance(phase, TrackedPhaseCenter):
+        for name in _TRACKED_PHASE_TEXT:
+            path = f"phase_center/{name}"
+            _string_dataset(
+                handle,
+                h5py,
+                path,
+                cast(bytes, prepared.text_payloads[path]),
+                spec=specs[path],
+            )
+        tracked_numbers: tuple[tuple[str, object], ...] = (
+            ("phase_center/ra_deg", phase.ra_deg),
+            ("phase_center/dec_deg", phase.dec_deg),
+            ("phase_center/time_dependent", phase.time_dependent),
+            ("phase_center/geometric_phase_sign", phase.geometric_phase_sign),
         )
+        for path, value in tracked_numbers:
+            _numeric_dataset(handle, path, value, spec=specs[path])
+    else:
+        for path, value in (
+            ("phase_center/kind", prepared.text_payloads["phase_center/kind"]),
+            ("phase_center/frame", prepared.text_payloads["phase_center/frame"]),
+            (
+                "phase_center/w_reference",
+                prepared.text_payloads["phase_center/w_reference"],
+            ),
+        ):
+            _string_dataset(handle, h5py, path, value, spec=specs[path])
+        for path, value in (
+            ("phase_center/azimuth_rad", phase.azimuth_rad),
+            ("phase_center/altitude_rad", phase.altitude_rad),
+            ("phase_center/time_dependent", phase.time_dependent),
+            ("phase_center/geometric_phase_sign", phase.geometric_phase_sign),
+        ):
+            _numeric_dataset(
+                handle,
+                path,
+                value,
+                spec=specs[path],
+            )
 
     receptors = result.receptors
     ordered_receptors = [
@@ -1395,6 +1431,11 @@ def _inspect_tree(handle: Any, h5py: Any) -> dict[str, Any]:
     walk(handle, "")
     optional_present = groups & _OPTIONAL_GROUPS
     expected_datasets = set(_DATASETS)
+    expected_datasets |= (
+        _TRACKED_PHASE_DATASETS
+        if "phase_center/ra_deg" in datasets
+        else _DRIFT_PHASE_DATASETS
+    )
     if "jones" in optional_present:
         expected_datasets |= _JONES_DATASETS
     if "noise" in optional_present:
@@ -1602,9 +1643,39 @@ def _metadata_specs(
         "phase_center/time_dependent": _DatasetSpec((), "|b1", ()),
         "phase_center/geometric_phase_sign": _DatasetSpec((), "|i1", ()),
         "phase_center/w_reference": _DatasetSpec((), "utf8", ()),
+        "phase_center/equinox": _DatasetSpec((), "utf8", ()),
+        "phase_center/name": _DatasetSpec((), "utf8", ()),
+        "phase_center/uvw_frame": _DatasetSpec((), "utf8", ()),
+        "phase_center/ra_deg": _DatasetSpec((), "<f8", ()),
+        "phase_center/dec_deg": _DatasetSpec((), "<f8", ()),
     }
     specs.update({path: _DatasetSpec((), "utf8", ()) for path in _JSON_PATHS})
     return specs
+
+
+def _phase_center_text_payloads(result: SimulationResult) -> dict[str, bytes]:
+    """The phase-centre text datasets of either identity, encoded."""
+    phase = result.phase_center
+    values: dict[str, str]
+    if isinstance(phase, TrackedPhaseCenter):
+        values = {
+            "kind": phase.kind,
+            "frame": phase.frame,
+            "equinox": phase.equinox or "",
+            "name": phase.name,
+            "w_reference": phase.w_reference,
+            "uvw_frame": phase.uvw_frame,
+        }
+    else:
+        values = {
+            "kind": phase.kind,
+            "frame": phase.frame,
+            "w_reference": phase.w_reference,
+        }
+    return {
+        f"phase_center/{name}": _encode_text(value, field_name=f"phase_center/{name}")
+        for name, value in values.items()
+    }
 
 
 def _filter_ids(dataset: Any) -> tuple[int, ...]:
@@ -2492,7 +2563,7 @@ def _validate_structured_identity(
     ObservationTimeGrid,
     np.ndarray,
     np.ndarray,
-    PhaseCenter,
+    PhaseCenter | TrackedPhaseCenter,
     tuple[str, ...],
     dict[str, object],
 ]:
@@ -2722,26 +2793,35 @@ def _validate_structured_identity(
         ):
             raise UnsafeResultInputError("HDF5 baseline vector is inconsistent")
 
+    tracked = "phase_center/ra_deg" in datasets
     phase_values: dict[str, object] = {}
-    for name in ("kind", "frame", "w_reference"):
+    text_names = _TRACKED_PHASE_TEXT if tracked else ("kind", "frame", "w_reference")
+    for name in text_names:
         phase_values[name] = _bounded_dataset_text(
             datasets[f"phase_center/{name}"],
             path=f"phase_center/{name}",
             limit=limits.max_single_string_bytes,
         )[0]
-    for name in (
-        "azimuth_rad",
-        "altitude_rad",
-        "time_dependent",
-        "geometric_phase_sign",
-    ):
+    numeric_names = (
+        ("ra_deg", "dec_deg", "time_dependent", "geometric_phase_sign")
+        if tracked
+        else ("azimuth_rad", "altitude_rad", "time_dependent", "geometric_phase_sign")
+    )
+    for name in numeric_names:
         value = _read_numeric(
             datasets[f"phase_center/{name}"],
             path=f"phase_center/{name}",
         )[()]
         phase_values[name] = value.item() if isinstance(value, np.generic) else value
+    phase_center: PhaseCenter | TrackedPhaseCenter
     try:
-        phase_center = PhaseCenter(**cast(dict[str, Any], phase_values))
+        if tracked:
+            if phase_values.get("kind") != "tracked":
+                raise ValueError("tracked layout with another kind")
+            phase_values["equinox"] = phase_values["equinox"] or None
+            phase_center = TrackedPhaseCenter(**cast(dict[str, Any], phase_values))
+        else:
+            phase_center = PhaseCenter(**cast(dict[str, Any], phase_values))
     except Exception as exc:
         raise UnsafeResultInputError("HDF5 phase-center contract is invalid") from exc
 
@@ -2798,6 +2878,7 @@ def _load_open_file(
             or path in _NOISE_DATASETS
             or path == _NOISE_NOISELESS
             or path == _RECEPTOR_GEOMETRY
+            or path in _DRIFT_PHASE_DATASETS ^ _TRACKED_PHASE_DATASETS
         ) and path not in datasets:
             # The optional groups.  ``_inspect_tree`` has already enforced
             # all-or-nothing, so a partially present group cannot arrive here.

@@ -933,6 +933,8 @@ def test_perf001_p_b_measures_real_private_solver_memory_and_retracing(
                 healpix=fixtures[count],
                 has_polarized_healpix_maps=True,
                 brightness_conversion="rayleigh-jeans",
+                polarization_brightness_conversion="rayleigh-jeans",
+                coherent_brightness_conversion=False,
                 model_name=f"perf001-{count}-pixel",
             ),
             include_polarization=True,

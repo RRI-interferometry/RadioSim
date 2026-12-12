@@ -392,6 +392,8 @@ def test_calculation_type_is_absent_from_the_schema_and_the_package() -> None:
         "sky_representation",
         "allow_lossy_point_materialization",
         "allow_lossy_point_rasterization",
+        # The tracked phase centre; unrelated to the removed field.
+        "phase_center",
     }
     assert set(
         RadioSimConfig.model_fields["visibility"].annotation.model_fields

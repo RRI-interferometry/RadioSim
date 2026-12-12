@@ -123,6 +123,57 @@ beams, `mmode`, pyuvdata exports with a general pair) and has a new sibling
 - Analytic-beam visibilities change at the last bits (at most 6.7e-15 of the
   cube peak on the pinned workloads) because `sin(theta)` is now `cos(alt)`.
 
+## Tracked phase centre
+
+A document can now carry `visibility.phase_center` (see
+`docs/user_guide/configuration.rst`). Without it a run phases to the fixed
+zenith as before and keeps both fingerprints. Changes visible to code:
+
+- `SimulationResult.phase_center` and `LoadedSimulationResult.phase_center` are
+  a `PhaseCenter` or a `TrackedPhaseCenter`. `build_simulation_result` and
+  `build_loaded_simulation_result` refuse a centre that the solver record's
+  `convention` does not name (`radiosim.rime-zenith-drift.v1` or
+  `radiosim.rime-tracked-phase-center.v1`); the m-mode arm takes only
+  `PhaseCenter`.
+- `SkySolveRequest` has a `phase_center` field (`None` for zenith drift);
+  `calculate_visibility`, `calculate_visibility_healpix`,
+  `RIMESimulator.calculate_visibilities` and `core.hybrid.solve_sky` take
+  `phase_center=`; `geometric_phase` and `evaluate_baseline_factors` take
+  `phase_center_enu=`. All default to the zenith-drift behaviour.
+- `ProjectedPhaseCenter.frame` may be `fk5`, and a tracked export records
+  `transformation` `TRACKED_PROJECTION_TRANSFORMATION`.
+- The Measurement Set reader reports a `J2000` `PHASE_DIR` reference as
+  catalogue frame `fk5` (it reported `icrs`).
+- A tracked HDF5 file has a different `phase_center/` dataset set; older
+  readers reject it as an allowlist mismatch.
+
+## Unseeded random sky sources and nested flux options
+
+A document whose `test_sources` (`distribution: random`), `poisson_confusion`,
+`extragalactic_point_sources` or `realistic_foreground` (with
+`confusion_flux_range_jy`) source has no `seed` is now refused. Give the source
+a `seed`, or set `sky_model.unseeded_random_sources: draw_and_record` to keep
+drawing one from OS entropy; the drawn seed is then written into the result's
+resolved configuration (`sky_model.sources[i].options.seed`).
+
+Under `sky_model.flux_unit: mJy` or `uJy`, `flux_limit`, `flux_min` and
+`flux_max` inside `bright_catalog_kwargs` and `diffuse_kwargs` are now scaled to
+Jy like the same names at the top level of a source. A document that wrote them
+in Jy under another `flux_unit` must write them in that unit.
+
+`calculate_visibility_healpix(..., output_units="K.sr")` with polarized maps and
+`include_polarization=True` now raises; ask for `Jy`, or turn polarization off
+for a Stokes-I `K.sr` cube.
+
+## Q time-smearing fringe rate
+
+`SmearingFactorJones(...)` takes the whole geodetic site (`longitude_rad`,
+`latitude_rad`, `height_m`) and evaluates the sky's apparent motion for each
+sample at construction, under the pinned IERS table, so its sample times must lie
+inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
+`radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`. Cubes with
+`jones.Q.time_smearing: true` change (see the changelog).
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see

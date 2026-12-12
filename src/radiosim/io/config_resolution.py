@@ -2086,6 +2086,7 @@ def resolve_config(
                 frequency_match_tolerance_hz=(
                     candidate.sky_model.frequency_match_tolerance_hz
                 ),
+                unseeded_random_sources=(candidate.sky_model.unseeded_random_sources),
             ),
             observation=ResolvedObservationConfig(time_grid=time_grid),
             frequency=frequency,

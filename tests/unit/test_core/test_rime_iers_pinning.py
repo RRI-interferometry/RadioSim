@@ -731,9 +731,18 @@ def test_public_solver_functions_pin_the_table_when_called_directly(
                     "healpix",
                     "has_polarized_healpix_maps",
                     "brightness_conversion",
+                    "polarization_brightness_conversion",
+                    "coherent_brightness_conversion",
                     "model_name",
                 ],
-            )(_ThreePixelHealpix(), False, "rayleigh-jeans", "iers-direct-call")
+            )(
+                _ThreePixelHealpix(),
+                False,
+                "rayleigh-jeans",
+                "rayleigh-jeans",
+                False,
+                "iers-direct-call",
+            )
             healpix_visibility.calculate_visibility_healpix(
                 sky_model=healpix_sky, **common
             )

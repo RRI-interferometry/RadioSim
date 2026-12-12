@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     )
     from radiosim.core.jones_terms import ResolvedJonesTerms
     from radiosim.core.observability import ObservabilityPlan
+    from radiosim.core.phase_center import AnyPhaseCenter, TrackedPhaseCenter
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.receptor import ResolvedReceptorSet
     from radiosim.core.result import SimulationResult
@@ -240,6 +241,9 @@ class Simulator:
         self._resolved = resolved
         self._provenance: ConfigurationProvenance | None = None
         self._result: SimulationResult | None = None
+        #: Source index -> seed drawn at setup for an unseeded stochastic source
+        #: under ``sky_model.unseeded_random_sources: draw_and_record``.
+        self._drawn_sky_seeds: dict[int, int] = {}
         self._backend_name = resolved.execution.backend_strategy
         self._precision = resolved.execution.precision
         self._simulator_name = resolved.execution.simulator
@@ -1608,7 +1612,11 @@ class Simulator:
         mixed_model_policy = sky_config.mixed_model_policy
         assume_disjoint = sky_config.assume_disjoint
 
-        from radiosim.io.config import build_sky_region
+        from radiosim.io.config import (
+            build_sky_region,
+            scale_nested_flux_options,
+            unseeded_random_source,
+        )
 
         region = build_sky_region(sky_config.region)
 
@@ -1618,7 +1626,8 @@ class Simulator:
 
         loader_requests: list[tuple[str, dict[str, Any]]] = []
 
-        for request in sky_config.sources:
+        self._drawn_sky_seeds = {}
+        for source_index, request in enumerate(sky_config.sources):
             definition = loader_registry.definition(request.kind)
             kwargs = {
                 name: _runtime_loader_value(value)
@@ -1636,6 +1645,20 @@ class Simulator:
             for flux_field in ("flux_limit", "flux_min", "flux_max"):
                 if flux_field in kwargs:
                     kwargs[flux_field] *= _flux_mul
+            scale_nested_flux_options(kwargs, _flux_mul)
+            if unseeded_random_source(request.kind, request.options):
+                if sky_config.unseeded_random_sources != "draw_and_record":
+                    raise ValueError(
+                        f"sky_model.sources[{source_index}] ({request.kind}) "
+                        "draws random numbers without a seed; give it a seed or "
+                        "set sky_model.unseeded_random_sources: draw_and_record."
+                    )
+                entropy = np.random.SeedSequence().entropy
+                if not isinstance(entropy, int):
+                    raise TypeError("SeedSequence() drew a non-integer entropy")
+                drawn_seed = entropy
+                kwargs["seed"] = drawn_seed
+                self._drawn_sky_seeds[source_index] = drawn_seed
             brightness_conversion = request.brightness_conversion or _brightness_conv
             kwargs["brightness_conversion"] = brightness_conversion
             source_region = (
@@ -1886,6 +1909,36 @@ class Simulator:
             worker_policy=self._resolved.execution.solver,
             mmode=self._resolved.execution.mmode,
             era_grid=self._resolve_era_grid(),
+            phase_center=self._tracked_phase_center(),
+        )
+
+    @property
+    def phase_center(self) -> AnyPhaseCenter:
+        """The run's canonical phase-centre identity.
+
+        :class:`~radiosim.core.phase_center.PhaseCenter` (fixed zenith drift)
+        when ``visibility.phase_center`` is absent or says ``zenith_drift``;
+        :class:`~radiosim.core.phase_center.TrackedPhaseCenter` when it states
+        a tracked RA/Dec centre.
+        """
+        from radiosim.core.phase_center import PhaseCenter
+
+        tracked = self._tracked_phase_center()
+        return PhaseCenter() if tracked is None else tracked
+
+    def _tracked_phase_center(self) -> TrackedPhaseCenter | None:
+        """The tracked centre the solvers phase to, or ``None`` for zenith drift."""
+        from radiosim.core.phase_center import TrackedPhaseCenter
+
+        block = self._resolved.visibility.get("phase_center")
+        if block is None or block["kind"] == "zenith_drift":
+            return None
+        return TrackedPhaseCenter(
+            frame=block["frame"],
+            ra_deg=float(block["ra_deg"]),
+            dec_deg=float(block["dec_deg"]),
+            name=str(block["name"]),
+            equinox=block.get("equinox"),
         )
 
     def run(self, *, progress: bool = True) -> SimulationResult:
@@ -1990,7 +2043,7 @@ class Simulator:
         solver_seconds = time.perf_counter() - solver_started
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
-        from radiosim.core.phase_center import PhaseCenter
+        from radiosim.core.phase_center import TRACKED_RIME_CONVENTION
         from radiosim.core.precision import PrecisionConfig
         from radiosim.core.result import (
             BackendResultProvenance,
@@ -2031,7 +2084,7 @@ class Simulator:
             beam_state=self.beam_state,
             receptors=self.receptors,
             jones_terms=self.jones_terms,
-            phase_center=PhaseCenter(),
+            phase_center=self.phase_center,
             backend_provenance=BackendResultProvenance(
                 requested_backend=self._resolved.execution.backend_strategy,
                 actual_backend=computation_backend.name,
@@ -2059,7 +2112,11 @@ class Simulator:
                         Literal["point_sources", "healpix_map", "hybrid"],
                         sky_representation,
                     ),
-                    convention="radiosim.rime-zenith-drift.v1",
+                    convention=(
+                        "radiosim.rime-zenith-drift.v1"
+                        if self._tracked_phase_center() is None
+                        else TRACKED_RIME_CONVENTION
+                    ),
                     execution_path=outcome.execution_path,
                     components=outcome.components,
                     component_element_counts=outcome.component_element_counts,
@@ -2069,7 +2126,7 @@ class Simulator:
                     iers_package_version=cast(str, outcome.iers_package_version),
                 )
             ),
-            resolved_config=self._resolved.to_json_safe(),
+            resolved_config=self._resolved_config_with_drawn_seeds(),
             configuration_provenance=(
                 None if self._provenance is None else self._provenance.to_json_safe()
             ),
@@ -2087,6 +2144,20 @@ class Simulator:
 
         self._result = result
         return result
+
+    def _resolved_config_with_drawn_seeds(self) -> dict[str, Any]:
+        """The resolved configuration, with each seed drawn at setup written
+        into its source's ``options.seed`` so the result names the draw."""
+        resolved = self._resolved.to_json_safe()
+        if not self._drawn_sky_seeds:
+            return resolved
+        sky = cast(dict[str, Any], resolved["sky_model"])
+        sources = cast(list[dict[str, Any]], sky["sources"])
+        for source_index, seed in sorted(self._drawn_sky_seeds.items()):
+            options = dict(cast(dict[str, Any], sources[source_index]["options"]))
+            options["seed"] = seed
+            sources[source_index] = {**sources[source_index], "options": options}
+        return resolved
 
     def plot(
         self,

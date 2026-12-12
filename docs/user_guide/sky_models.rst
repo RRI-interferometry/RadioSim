@@ -1617,13 +1617,20 @@ select Planck for an RJ map: for ``T`` comparable to ``h nu / k`` (5.76 mK at
 comes out at about 0.53 of its RJ value), and over the CMB-free sky it lowers
 flux density by ``x / (e^x - 1)`` with ``x = h nu / k T``.
 
-Stokes Q, U and V are always converted with the linear Rayleigh-Jeans factor
-in the HEALPix solver and in HEALPix combination, under either Stokes-I
-convention, because polarized brightness can be negative.
-``materialize_healpix_model`` / ``materialize_point_sources_model`` use the
-model's ``polarization_brightness_conversion`` (default ``rayleigh-jeans``);
-its ``"planck"`` setting requires every Q/U/V value to be strictly positive
-and raises otherwise.
+Stokes Q, U and V follow the model's ``polarization_brightness_conversion``
+(default ``rayleigh-jeans``, because polarized brightness can be negative).
+Its ``"planck"`` setting reads each Stokes map as the temperature ``T_X`` with
+``X_nu = B_nu(T_X) Omega_pix``, the Planck law applied to each Stokes parameter
+on its own. ``materialize_healpix_model`` / ``materialize_point_sources_model``
+write and read that reading, and the HEALPix solver uses it too; there every
+Q/U/V pixel of every simulated channel must be finite and strictly positive,
+or the run raises ``ValueError`` before any visibility work. HEALPix
+combination refuses polarized maps not labelled ``rayleigh-jeans``. A model with
+``coherent_brightness_conversion=True`` is read with Rayleigh-Jeans for Stokes I
+and Q/U/V alike, whatever its two labels say, by the conversions and by the
+HEALPix solver. The solver's ``output_units="K.sr"`` exists only on the
+Stokes-I path; asking for it with polarized maps and ``include_polarization``
+raises ``ValueError``.
 
 **skyh5 files.** pyradiosky defines a skyh5 file's kelvin as Rayleigh-Jeans,
 and ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5`` always read
@@ -2010,6 +2017,22 @@ Configuration:
 ``flux_min`` and ``flux_max`` are in ``sky_model.flux_unit`` and are given
 together or not at all; with neither, fluxes span 1 to 10 Jy. ``flux_max``
 must be at least ``flux_min``.
+
+**Unseeded draws.** ``test_sources`` with ``distribution: random``,
+``poisson_confusion``, ``extragalactic_point_sources`` and
+``realistic_foreground`` with a ``confusion_flux_range_jy`` draw random
+numbers. A configuration that leaves such a source without a ``seed`` must say
+what that means in ``sky_model.unseeded_random_sources``: ``refuse`` (or
+leaving the key out) refuses the document, so every draw is seeded;
+``draw_and_record`` draws a seed from OS entropy at setup and writes it into
+the result's resolved configuration as that source's ``options.seed``, so a
+rerun with that seed reproduces the cube bit for bit. The recorded seed enters
+``provenance_sha256``, not ``scientific_sha256``, which hashes the cube itself.
+
+The flux options of a loader nested in a source's options
+(``bright_catalog_kwargs``, ``diffuse_kwargs``: ``flux_limit``, ``flux_min``,
+``flux_max``) are in ``sky_model.flux_unit`` too, like the same names at the
+top level of a source. Options whose names end in ``_jy`` are in Jy.
 
 The default provenance declares full-sky coverage whatever the declination
 band: the sources are the whole synthetic sky, and nothing exists outside the

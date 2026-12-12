@@ -373,6 +373,8 @@ def test_point_and_healpix_keep_canonical_negative_phase_sign(tmp_path, monkeypa
             healpix=_OnePixelHealpix(),
             has_polarized_healpix_maps=False,
             brightness_conversion="rayleigh-jeans",
+            polarization_brightness_conversion="rayleigh-jeans",
+            coherent_brightness_conversion=False,
             model_name="one-pixel-phase-sign",
         ),
         instrument=instrument,

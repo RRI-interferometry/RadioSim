@@ -300,6 +300,12 @@ class ResolvedSkyModelConfig:
     region: Any = None
     #: The D10 frequency-match rule's absolute tolerance in Hz.
     frequency_match_tolerance_hz: float = 1.0
+    #: ``draw_and_record`` or ``refuse`` when the document states it, else
+    #: ``None``; ``None`` stays out of the JSON echo, so a document without
+    #: it keeps its provenance digest.
+    unseeded_random_sources: str | None = None
+
+    _JSON_OMIT_WHEN_NONE = ("unseeded_random_sources",)
 
     def __post_init__(self) -> None:
         sources = tuple(self.sources)

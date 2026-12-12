@@ -97,7 +97,7 @@ Source lives in `src/radiosim/`. Tests live in `tests/` under `unit/`, `integrat
 - **`precision.py`** — `PrecisionConfig` with presets: `.single()`, `.mixed()`, `.double()`, `.extended()` (the older names `standard`, `fast`, `precise`, `ultra` are gone)
 - **`runtime_config.py`** — deeply immutable post-resolution runtime values (absolute paths, exact frequency samples, frozen precision)
 - **`time_grid.py`** — canonical UTC integration coordinates (`ObservationTimeGrid`)
-- **`phase_center.py`** — canonical phase-centre identity; fixed zenith drift is the only phase centre
+- **`phase_center.py`** — canonical phase-centre identities: `PhaseCenter` (fixed zenith drift, the default) and `TrackedPhaseCenter` (`visibility.phase_center: {kind: tracked}`, fixed RA/Dec in `icrs` or `fk5`; `rime` only, refused for `mmode`)
 - **`instrument_adapters.py`** — owned runtime instrument state and the narrow solver adapters (`SolverInstrumentView`)
 - **`jones_terms.py`** — `resolve_jones_terms()`, run once in `Simulator.setup()`: the one frozen per-run Jones inventory (`ResolvedJonesTerms`)
 - **`hybrid.py`** — the sky-representation compatibility gate and the hybrid point + HEALPix component summation

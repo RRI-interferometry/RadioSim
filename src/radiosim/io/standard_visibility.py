@@ -17,7 +17,11 @@ import numpy as np
 from typing_extensions import override
 
 from radiosim.core.iers import runs_under_pinned_earth_orientation
-from radiosim.core.phase_center import PhaseCenter
+from radiosim.core.phase_center import (
+    TrackedPhaseCenter,
+    phase_center_enu,
+    phase_center_from_snapshot,
+)
 from radiosim.core.polarization_basis import (
     AIPS_CODES_CANONICAL,
     AIPS_CODES_FILE_ORDER,
@@ -52,6 +56,17 @@ PROJECTED_PHASE_SCHEMA: Final = "radiosim.projected-phase-center.v1"
 PROJECTION_TRANSFORMATION: Final = (
     "radiosim-conj-times-exp-plus-2pi-i-w-to-pyuvdata-unprojected"
     "+astropy-zenith-icrs+pyuvdata-phase_to_time.v2"
+)
+# The same mapping for a tracked RadioSim cube: the tracked phase is undone with
+# the solver's own ``s0(t)`` (``exp(+2*pi*i*b.s0)`` restores ``b.s``), then
+# pyuvdata phases the unprojected cube to the declared sidereal centre.
+TRACKED_PROJECTION_TRANSFORMATION: Final = (
+    "radiosim-conj-times-exp-plus-2pi-i-b-dot-s0-to-pyuvdata-unprojected"
+    "+radiosim-tracked-centre+pyuvdata-phase.v1"
+)
+TRACKED_EXPORT_VISIBILITY_CONVENTION: Final = (
+    "pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
+    "from_radiosim=conj(V_radiosim)*exp(+2j*pi*(x2-x1).s0_radiosim*nu/c)-then-phase"
 )
 # The one plain HISTORY line stating the stored data convention.
 EXPORT_VISIBILITY_CONVENTION: Final = (
@@ -422,17 +437,26 @@ def _phase_snapshot(value: object) -> FrozenMapping:
         raise TypeError("original_phase_snapshot must be an exact built-in dict")
     snapshot = cast(dict[str, object], value)
     try:
-        phase = PhaseCenter(**cast(dict[str, Any], dict(snapshot)))
+        phase = phase_center_from_snapshot(snapshot)
     except Exception as exc:
         raise ValueError(
-            "original_phase_snapshot must contain one canonical PhaseCenter"
+            "original_phase_snapshot must contain one canonical PhaseCenter "
+            "or TrackedPhaseCenter"
         ) from exc
     return phase.to_snapshot()
 
 
 @dataclass(frozen=True, slots=True)
 class ProjectedPhaseCenter:
-    """Fixed ICRS phase reference derived from a canonical zenith drift."""
+    """The fixed sidereal phase reference a standard file is phased to.
+
+    For a zenith-drift result it is the ICRS position of the first sample's
+    zenith (``transformation`` :data:`PROJECTION_TRANSFORMATION`).  For a
+    tracked result it is the tracked centre itself, in its own declared frame
+    (``icrs`` or ``fk5``; ``transformation``
+    :data:`TRACKED_PROJECTION_TRANSFORMATION`), and
+    ``original_phase_snapshot`` is that centre's identity.
+    """
 
     longitude_rad: float
     latitude_rad: float
@@ -444,7 +468,7 @@ class ProjectedPhaseCenter:
         PROJECTED_PHASE_SCHEMA
     )
     kind: Literal["sidereal"] = "sidereal"
-    frame: Literal["icrs"] = "icrs"
+    frame: Literal["icrs", "fk5"] = "icrs"
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         raise TypeError("ProjectedPhaseCenter cannot be subclassed")
@@ -456,7 +480,7 @@ class ProjectedPhaseCenter:
             or type(self.kind) is not str
             or self.kind != "sidereal"
             or type(self.frame) is not str
-            or self.frame != "icrs"
+            or self.frame not in ("icrs", "fk5")
         ):
             raise ValueError("projected phase identity is invalid")
         longitude = _exact_finite_float(
@@ -487,7 +511,14 @@ class ProjectedPhaseCenter:
             self.transformation,
             field_name="transformation",
         )
-        if transformation != PROJECTION_TRANSFORMATION:
+        original_kind = snapshot["kind"]
+        if original_kind == "tracked":
+            if (
+                transformation != TRACKED_PROJECTION_TRANSFORMATION
+                or self.frame != snapshot["frame"]
+            ):
+                raise ValueError("transformation has an unsupported identity")
+        elif transformation != PROJECTION_TRANSFORMATION or self.frame != "icrs":
             raise ValueError("transformation has an unsupported identity")
         if (
             reference_jd1 != float(round(reference_jd1))
@@ -1141,6 +1172,7 @@ def to_pyuvdata_unprojected_convention(
     baseline_vectors_enu_m: np.ndarray,
     frequencies_hz: np.ndarray,
     dtype: np.dtype[Any],
+    reference_projection_m: np.ndarray | None = None,
 ) -> np.ndarray:
     """Map a RadioSim cube onto pyuvdata's unprojected visibility convention.
 
@@ -1183,6 +1215,12 @@ def to_pyuvdata_unprojected_convention(
         dtype a file stores: the projection asks for ``complex128`` here, phases
         the returned cube in ``complex128``, and rounds to the stored dtype only
         after phasing.
+    reference_projection_m
+        ``None`` for a zenith-drift cube, whose phase reference is the Up
+        component ``b_up``.  For a tracked cube, the ``(n_time, n_baseline)``
+        projections ``b . s0(t)`` in metres of each baseline on the solver's
+        own tracked direction; the factor becomes ``exp(+2*pi*i*b.s0*nu/c)``,
+        which undoes the tracked phase exactly as ``b_up`` undoes the zenith.
 
     Returns
     -------
@@ -1201,17 +1239,46 @@ def to_pyuvdata_unprojected_convention(
         raise ValueError(
             "visibilities, baseline vectors, and frequencies disagree in shape"
         )
-    w_wavelengths = (
-        vectors[:, 2][:, np.newaxis]
-        * frequencies[np.newaxis, :]
-        / _SPEED_OF_LIGHT_M_PER_S
-    )
-    factor = np.exp(2j * np.pi * w_wavelengths)
-    converted = (
-        np.conj(np.asarray(cube, dtype=np.complex128))
-        * factor[np.newaxis, :, :, np.newaxis]
-    )
+    if reference_projection_m is None:
+        w_wavelengths = (
+            vectors[:, 2][:, np.newaxis]
+            * frequencies[np.newaxis, :]
+            / _SPEED_OF_LIGHT_M_PER_S
+        )
+        factor = np.exp(2j * np.pi * w_wavelengths)
+        converted = (
+            np.conj(np.asarray(cube, dtype=np.complex128))
+            * factor[np.newaxis, :, :, np.newaxis]
+        )
+    else:
+        reference = np.asarray(reference_projection_m, dtype=np.float64)
+        if reference.shape != cube.shape[:2]:
+            raise ValueError("reference_projection_m must be (n_time, n_baseline)")
+        reference_wavelengths = (
+            reference[:, :, np.newaxis]
+            * frequencies[np.newaxis, np.newaxis, :]
+            / _SPEED_OF_LIGHT_M_PER_S
+        )
+        tracked_factor = np.exp(2j * np.pi * reference_wavelengths)
+        converted = (
+            np.conj(np.asarray(cube, dtype=np.complex128))
+            * tracked_factor[:, :, :, np.newaxis]
+        )
     return np.array(converted, dtype=dtype, order="C", copy=True, subok=False)
+
+
+def _original_phase_lines(result: SimulationResult) -> tuple[str, str]:
+    """The two plain HISTORY lines naming the source phase model."""
+    phase = result.phase_center
+    if type(phase) is TrackedPhaseCenter:
+        return (
+            f"original_phase_model=tracked-{phase.frame}-time_dependent",
+            f"visibility_convention={TRACKED_EXPORT_VISIBILITY_CONVENTION}",
+        )
+    return (
+        "original_phase_model=zenith_drift-altaz-time_dependent",
+        f"visibility_convention={EXPORT_VISIBILITY_CONVENTION}",
+    )
 
 
 def _projection_history(
@@ -1297,8 +1364,7 @@ def _projection_history(
             f"normalized_parallel_auto_samples={normalized_autos}",
             f"source_scientific_sha256={result.scientific_sha256}",
             f"source_provenance_sha256={result.provenance_sha256}",
-            "original_phase_model=zenith_drift-altaz-time_dependent",
-            f"visibility_convention={EXPORT_VISIBILITY_CONVENTION}",
+            *_original_phase_lines(result),
             _EXPORT_POL_CONVENTION_LINES[export_pol_convention],
             *feed_label_lines,
             f"receptor_frame={result.receptors.frame or 'not_named'}",
@@ -2319,14 +2385,34 @@ def project_simulation_result(
     stored_dtype = _stored_visibility_dtype(
         typed, format_name=format, uvfits_precision=uvfits_precision
     )
+    baseline_vectors_enu_m = np.asarray(
+        [baseline.vector_enu_m for baseline in typed.selection.baselines],
+        dtype=np.float64,
+    )
+    tracked_centre = (
+        typed.phase_center if type(typed.phase_center) is TrackedPhaseCenter else None
+    )
+    reference_projection_m = None
+    if tracked_centre is not None:
+        # The solver's own s0(t): the same transform, at the same sample
+        # centres, under the same pinned Earth-orientation table.
+        sample_times = typed.time_grid.as_astropy()
+        earth = import_module("astropy.coordinates").EarthLocation.from_geocentric(
+            *typed.instrument.location.itrs_xyz_m, unit="m"
+        )
+        centre_enu = np.stack(
+            [
+                phase_center_enu(tracked_centre, sample_times[index], earth)
+                for index in range(len(typed.time_grid))
+            ]
+        )
+        reference_projection_m = centre_enu @ baseline_vectors_enu_m.T
     data = to_pyuvdata_unprojected_convention(
         data,
-        baseline_vectors_enu_m=np.asarray(
-            [baseline.vector_enu_m for baseline in typed.selection.baselines],
-            dtype=np.float64,
-        ),
+        baseline_vectors_enu_m=baseline_vectors_enu_m,
         frequencies_hz=np.asarray(typed.frequencies_hz, dtype=np.float64),
         dtype=_PHASING_VISIBILITY_DTYPE,
+        reference_projection_m=reference_projection_m,
     )
     flags = np.array(typed.flags, dtype=np.bool_, order="C", copy=True, subok=False)
     weights = export_weights(typed)
@@ -2454,7 +2540,21 @@ def project_simulation_result(
             location=earth_location,
         ),
     ).transform_to(coordinates.ICRS())
-    uvdata.phase_to_time(first_time)
+    if tracked_centre is None:
+        uvdata.phase_to_time(first_time)
+    else:
+        uvdata.phase(
+            lon=math.radians(tracked_centre.ra_deg),
+            lat=math.radians(tracked_centre.dec_deg),
+            epoch=(
+                "J2000"
+                if tracked_centre.equinox is None
+                else time_module.Time(tracked_centre.equinox)
+            ),
+            phase_frame=tracked_centre.frame,
+            cat_type="sidereal",
+            cat_name=tracked_centre.name,
+        )
     # A phasing that changed the dtype would have rounded the cube inside
     # pyuvdata, before the rounding below.  pyuvdata 3.2.1 multiplies in place,
     # which keeps the dtype.
@@ -2477,20 +2577,33 @@ def project_simulation_result(
             "standard projection did not produce exactly one phase catalog"
         )
     catalog = next(iter(uvdata.phase_center_catalog.values()))
-    if catalog.get("cat_type") != "sidereal" or catalog.get("cat_frame") != "icrs":
+    expected_frame = "icrs" if tracked_centre is None else tracked_centre.frame
+    if (
+        catalog.get("cat_type") != "sidereal"
+        or catalog.get("cat_frame") != expected_frame
+    ):
         raise FormatRepresentationError(
-            "standard projection did not produce one ICRS sidereal catalog"
+            f"standard projection did not produce one {expected_frame.upper()} "
+            "sidereal catalog"
         )
     longitude = float(catalog["cat_lon"]) % (2.0 * math.pi)
     latitude = float(catalog["cat_lat"])
+    expected_lon_lat = (
+        [float(zenith.ra.rad) % (2.0 * math.pi), float(zenith.dec.rad)]
+        if tracked_centre is None
+        else [
+            math.radians(tracked_centre.ra_deg) % (2.0 * math.pi),
+            math.radians(tracked_centre.dec_deg),
+        ]
+    )
     if not np.allclose(
         [longitude, latitude],
-        [float(zenith.ra.rad) % (2.0 * math.pi), float(zenith.dec.rad)],
+        expected_lon_lat,
         rtol=0.0,
         atol=1e-12,
     ):
         raise FormatRepresentationError(
-            "pyuvdata projected catalog disagrees with the Astropy first-time zenith"
+            "pyuvdata projected catalog disagrees with the declared phase centre"
         )
     projected_phase = ProjectedPhaseCenter(
         longitude_rad=longitude,
@@ -2498,7 +2611,12 @@ def project_simulation_result(
         reference_utc_jd1=float(typed.time_grid.utc_jd1[0]),
         reference_utc_jd2=float(typed.time_grid.utc_jd2[0]),
         original_phase_snapshot=dict(typed.phase_center.to_snapshot()),
-        transformation=PROJECTION_TRANSFORMATION,
+        transformation=(
+            PROJECTION_TRANSFORMATION
+            if tracked_centre is None
+            else TRACKED_PROJECTION_TRANSFORMATION
+        ),
+        frame=expected_frame,
     )
     if format == "uvfits" and (uvdata.blt_order is not None or uvdata.extra_keywords):
         # Either would add primary-header cards the budget does not count.
@@ -2672,12 +2790,12 @@ def validate_standard_metadata(uvdata: Any) -> PolarizationBasis:
     catalog = next(iter(uvdata.phase_center_catalog.values()))
     if (
         catalog.get("cat_type") != "sidereal"
-        or catalog.get("cat_frame") != "icrs"
+        or catalog.get("cat_frame") not in ("icrs", "fk5")
         or not math.isfinite(float(catalog.get("cat_lon", math.nan)))
         or not math.isfinite(float(catalog.get("cat_lat", math.nan)))
     ):
         raise FormatRepresentationError(
-            "standard input phase catalog must be finite ICRS sidereal metadata"
+            "standard input phase catalog must be finite ICRS or FK5 sidereal metadata"
         )
     antenna_numbers = np.asarray(uvdata.telescope.antenna_numbers)
     antenna_names = np.asarray(uvdata.telescope.antenna_names)
@@ -2958,7 +3076,7 @@ def projected_phase_from_uvdata(
             "standard input projected phase record is invalid"
         ) from exc
     catalog = next(iter(uvdata.phase_center_catalog.values()))
-    if not np.allclose(
+    if catalog.get("cat_frame") != phase.frame or not np.allclose(
         [phase.longitude_rad, phase.latitude_rad],
         [float(catalog["cat_lon"]) % (2.0 * math.pi), float(catalog["cat_lat"])],
         rtol=0.0,

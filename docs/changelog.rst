@@ -624,6 +624,45 @@ Added
   circular squint angle was within 1.71 % and its peak linear cross-polar
   level within 0.12 dB of the integration. Documents without the block are
   unchanged.
+- **Tracked phase centre.** ``visibility.phase_center`` with ``kind: tracked``
+  phases both direct-sum solvers (point, HEALPix and hybrid) to a fixed right
+  ascension and declination: ``K = exp(-2 pi i b.(s - s0(t)) / lambda)``, with
+  ``s0(t)`` the coordinate carried through the same Astropy transform as the
+  sources. ``frame`` (``icrs`` or ``fk5``), ``ra_deg``, ``dec_deg`` and ``name``
+  are required, and ``equinox`` is required for ``fk5``. A document without
+  the block, or with ``kind: zenith_drift``, keeps the fixed zenith drift and
+  both fingerprints. ``Q`` measures its residual delay and fringe rate from
+  ``s0(t)``; the beam and every direction-dependent term are unchanged, since
+  a tracked phase centre is not a tracking pointing. In particular ``G``'s
+  elevation curve stays fixed under a tracked centre: it follows the pointing,
+  and the beam does not track, so the curve does not start to vary. The
+  result carries a ``TrackedPhaseCenter`` and the solver convention
+  ``radiosim.rime-tracked-phase-center.v1``; HDF5 stores it in its own exact
+  ``phase_center/`` dataset set; UVFITS and Measurement Set exports undo the
+  tracked phase with the solver's ``s0(t)`` and let pyuvdata phase to one
+  sidereal catalogue entry in the stated frame; a Measurement Set export
+  refuses an ``fk5`` centre at an equinox other than ``J2000.0`` up front,
+  since casacore has no such ``PHASE_DIR`` reference (UVFITS writes it). An
+  ``equinox`` that is not a Julian epoch, such as ``B1950``, is a config
+  issue. ``execution.simulator: mmode``
+  refuses the block at the config stage (``mmode_phase_center``). Measured on
+  one four-antenna layout (six cross baselines up to 923 m, six samples 600 s
+  apart, 120 and 150 MHz, unit beam): a source at an ICRS centre gives exactly
+  ``F/2`` on both parallel hands; for six point sources the tracked cube equals
+  the zenith-drift cube times the analytic rotation to 1.7e-12 Jy absolute
+  (|V| up to 7.9 Jy); for five unpolarized sources against pyuvsim 1.4.2 run
+  unprojected and phased by pyuvdata 3.2.4, the zenith-drift cubes agree to
+  2.2e-13 of the largest visibility, and the tracked XX and YY to 4.3e-10 on a
+  grid float64 Julian dates hold exactly (nine samples 675 s = 2**-7 day
+  apart from JD 2460676.5), a pointing difference of 8.8e-13 rad. On the
+  600 s grid they agree to 1.0e-6: pyuvdata keeps sample times as one float64
+  Julian date, which rounds them by up to 1.8e-5 s, and ``UVData.phase``
+  computes the centre at the rounded times. UVFITS and Measurement Set
+  exports are phased at those stored times, so on such a grid they differ
+  from the solver cube by the same amount.
+  The Measurement Set reader now reads a ``J2000`` ``PHASE_DIR`` reference as
+  ``fk5`` and ``ICRS`` as ``icrs`` (it read both as ``icrs``).
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
@@ -2819,6 +2858,83 @@ Fixed
     basis (measured 1.0e-3 rad with one circular antenna in a linear
     output); ``B`` and ``D`` polynomial defaults run between the first and
     last channel centres; the tabulated ``B`` spline is not-a-knot.
+
+- **The HEALPix solver reads every brightness label of the sky model.** It
+  read only ``brightness_conversion`` (Stokes I). Now Stokes Q/U/V follow
+  ``polarization_brightness_conversion``: under ``planck`` each Stokes map is
+  the temperature ``T_X`` with ``X_nu = B_nu(T_X) Omega_pix``, the reading
+  ``materialize_healpix_model`` and ``materialize_point_sources_model`` already
+  use, and a Q/U/V pixel that is not finite and strictly positive at any
+  simulated channel is refused before any visibility work.
+  ``coherent_brightness_conversion=True`` now reads Stokes I and Q/U/V with
+  Rayleigh-Jeans, as those two conversions do; the solver had read Stokes I
+  under the model's own label. The hybrid driver passes the model through, so
+  it is covered too. Measured on a 12-pixel nside-1 map, one channel, the
+  default test array: a Planck-labelled Q/U/V map read as Rayleigh-Jeans was
+  off by 5.7e-4 of the largest cross-hand visibility at 50 MHz
+  (``T_Q`` 1 to 3 K) and by 0.82 of it at 1.4 GHz (``T_Q`` 25 to 75 mK); a
+  coherent Planck-labelled Stokes-I map was off by 1.4e-5 (50 MHz, 50 to
+  200 K) and 0.38 (1.4 GHz, 50 to 200 mK) of the largest visibility. Both are
+  now equal to the cube of a Rayleigh-Jeans model holding the closed-form
+  equivalent temperatures to 2.6e-16 of the largest visibility, and the
+  coherent cubes are bit-identical to the Rayleigh-Jeans ones. HEALPix
+  combination still refuses polarized maps not labelled ``rayleigh-jeans``.
+- **Breaking:** ``calculate_visibility_healpix(..., output_units="K.sr")``
+  with polarized maps and ``include_polarization=True`` raises ``ValueError``.
+  It returned the Jy cube, bit-identical to ``output_units="Jy"``. The
+  Stokes-I path keeps ``K.sr``. ``Simulator`` runs always ask for Jy and are
+  unaffected.
+- **Breaking: an unseeded random sky source needs a stated reading.** A
+  ``test_sources`` source with ``distribution: random``, a
+  ``poisson_confusion`` or ``extragalactic_point_sources`` source, or a
+  ``realistic_foreground`` source with ``confusion_flux_range_jy``, written
+  without a ``seed``, drew one from OS entropy and kept it only in the sky
+  model's ``provenance.rng_seed``; no result or file recorded it, so the run
+  could not be repeated. The new ``sky_model.unseeded_random_sources`` states
+  the reading: ``refuse``, or leaving it out, refuses the document;
+  ``draw_and_record`` draws the seed at setup and writes it into the result's
+  resolved configuration as that source's ``options.seed``. Rerunning the
+  document with that seed gives a bit-identical cube and the same
+  ``scientific_sha256`` (checked on three random test sources plus a full-sky
+  Poisson confusion draw over 5 to 10 Jy at 154 MHz, on the default test array).
+  The seed enters ``provenance_sha256`` only. A document without the key keeps
+  both fingerprints (the key is left out of the dump and the resolved echo when
+  absent). Every shipped configuration already seeds its random sources.
+- ``sky_model.flux_unit`` now scales ``flux_limit``, ``flux_min`` and
+  ``flux_max`` inside a source's nested loader options (``bright_catalog_kwargs``,
+  ``diffuse_kwargs``), as it scales the same names at the top level of a source.
+  A ``realistic_foreground`` document with ``flux_unit: mJy`` and
+  ``bright_catalog_kwargs.flux_limit: 500`` sent the catalogue loader a 500 Jy
+  floor; it now sends 0.5 Jy, on both the ``Simulator`` path and
+  ``to_loader_request``.
+- **Breaking:** ``Q``'s time-smearing fringe rate now follows the apparent
+  motion of each direction as the solvers compute it (Astropy ``AltAz`` under
+  the pinned IERS table): rotation about the Celestial Intermediate Pole at the
+  Earth-rotation-angle rate, polar motion and the precession-nutation rate
+  included, plus the drift of velocity aberration (mostly diurnal). It rotated
+  the sky rigidly about the geodetic site pole at a fixed 7.2921150e-5 rad/s,
+  which missed Astropy's direction rates by up to 3.4e-6 of the rotation rate
+  (376 to 380 sources above 20 deg altitude on each of three dates, latitude
+  -30.72 deg): polar motion 1.6e-6 to 2.2e-6 rad of pole offset, diurnal
+  aberration 1.3e-6, the drift of annual aberration 2.6e-7 to 2.8e-7,
+  precession and nutation together 6.6e-8 to 9.5e-8, the rate constant only
+  1.7e-8 to 2.6e-8; the geodetic latitude was correct. The new law meets those
+  rates to 1.8e-10 on 2025-01-01T00:00 UTC, when the Sun is below the horizon.
+  On 2025-06-15T13:30 and 2026-03-01T06:00 the Sun is up and its light
+  deflection, which the law does not differentiate, sets the residual: at most
+  6.0e-10 for sources more than 30 deg from the Sun, 1.4e-8 beyond 5 deg, and
+  4.9e-7 for the nearest source sampled (0.8 deg; about 6,550 sources above
+  20 deg altitude per date). Against the fringe averaged over the
+  integration at Astropy's positions, the time envelope was off by 4.0e-7 to
+  5.3e-7 and is now within the first-order model's own floor: 1.4e-11 and
+  6.5e-11 (9 km baselines, 1 s, 150 MHz; floor 2.3e-10, zenith drift and a
+  tracked centre) and 4.0e-9 and 4.9e-9 (0.9 km, 10 s; floor 2.3e-8). The
+  tracked phase centre's rate uses the same law for ``s0``. The motion is
+  evaluated once per sample on the host (``apparent_sky_motion_enu``).
+  ``SmearingFactorJones`` takes ``longitude_rad``, ``latitude_rad`` and
+  ``height_m``, records the site in ``get_config()``, and
+  ``EARTH_ROTATION_RAD_PER_S`` is removed. Every cube with
+  ``jones.Q.time_smearing: true`` changes; no characterization pin holds one.
 
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to

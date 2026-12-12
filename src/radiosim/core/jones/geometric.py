@@ -1,6 +1,7 @@
 """The geometric phase (the K term), as a function.
 
-    K = exp(-2*pi*i*(u*l + v*m + w*(n - 1)))
+    K = exp(-2*pi*i*(u*l + v*m + w*(n - 1)))          (zenith drift)
+    K = exp(-2*pi*i*(u*(l-l0) + v*(m-m0) + w*(n-n0)))  (tracked centre s0)
 
 with ``(u, v, w)`` the baseline vector **in wavelengths** and ``(l, m, n)`` the
 direction cosines of the sky direction.  The ``w*(n - 1)`` form is the exact
@@ -56,8 +57,16 @@ def geometric_phase(
     dir_m: Any,
     dir_n: Any,
     backend: Any,
+    phase_center_enu: Any = None,
 ) -> Any:
-    """Return ``exp(-2*pi*i*(u*l + v*m + w*(n - 1)))`` for every baseline.
+    """Return ``exp(-2*pi*i*b.(s - s0)/lambda)`` for every baseline.
+
+    With ``phase_center_enu`` left at ``None`` the centre is the fixed local
+    zenith and the argument is the zenith-drift ``u*l + v*m + w*(n - 1)``,
+    evaluated exactly as it always was.  With a tracked centre's ENU unit
+    vector ``s0 = (l0, m0, n0)`` it is ``u*(l - l0) + v*(m - m0) + w*(n - n0)``:
+    the same quantity with the zenith replaced, differenced before it is
+    multiplied so a direction equal to ``s0`` gives exactly zero.
 
     Parameters
     ----------
@@ -68,6 +77,9 @@ def geometric_phase(
         ``(n_dir,)`` direction cosines in the backend's array domain.
     backend : ArrayBackend
         The backend whose ``exp`` evaluates the phase.
+    phase_center_enu : sequence of three floats, optional
+        The tracked phase centre's ENU unit vector at this time step, or
+        ``None`` for zenith drift.
 
     Returns
     -------
@@ -90,5 +102,9 @@ def geometric_phase(
     dir_l = backend.asarray(dir_l, dtype=real)
     dir_m = backend.asarray(dir_m, dtype=real)
     dir_n = backend.asarray(dir_n, dtype=real)
-    b_dot_s = bl_u * dir_l + bl_v * dir_m + bl_w * (dir_n - 1.0)
+    if phase_center_enu is None:
+        b_dot_s = bl_u * dir_l + bl_v * dir_m + bl_w * (dir_n - 1.0)
+    else:
+        l0, m0, n0 = (float(value) for value in phase_center_enu)
+        b_dot_s = bl_u * (dir_l - l0) + bl_v * (dir_m - m0) + bl_w * (dir_n - n0)
     return backend.exp(-2j * np.pi * b_dot_s)

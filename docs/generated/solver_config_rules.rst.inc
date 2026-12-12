@@ -53,6 +53,10 @@
      - ``mmode``
      - ``beams.pointing``
      - execution.simulator='mmode' requires the canonical fixed zenith-drift phase centre.
+   * - ``mmode_phase_center``
+     - ``mmode``
+     - ``visibility.phase_center``
+     - execution.simulator='mmode' requires the canonical fixed zenith-drift phase centre.
    * - ``mmode_exposure_resolution``
      - ``mmode``
      - ``obs_time.integration_fraction``

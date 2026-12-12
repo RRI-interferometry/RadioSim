@@ -20,8 +20,17 @@ the host, only when the model explicitly selects
 ``brightness_conversion = "planck"``. Under Planck every Stokes-I pixel of
 every simulated channel must be finite and strictly positive; otherwise the
 solver raises ``ValueError`` before any visibility work rather than zeroing
-those pixels. Stokes Q, U and V always use the linear Rayleigh-Jeans factor,
-under either convention, because they may be negative.
+those pixels. Stokes Q, U and V use the model's
+``polarization_brightness_conversion``: the linear Rayleigh-Jeans factor by
+default, or, when the model selects ``"planck"``, the Planck law applied to
+each Stokes parameter's own temperature (``X_nu = B_nu(T_X) Omega_pix``, the
+reading :mod:`radiosim.core.sky.operations.convert` writes and reads back),
+which needs every Q/U/V pixel of every simulated channel finite and strictly
+positive and otherwise raises ``ValueError`` before any visibility work. A
+model with ``coherent_brightness_conversion=True`` is read with Rayleigh-Jeans
+for Stokes I and for Q/U/V whatever its two labels say, as
+``materialize_point_sources_model`` reads it. ``output_units="K.sr"`` exists
+only on the Stokes-I path; asking for it on the polarized path raises.
 
 References
 ----------
@@ -56,6 +65,13 @@ from radiosim.core.jones.directions import DirectionBatch
 from radiosim.core.jones.evaluate import evaluate_antenna_jones
 from radiosim.core.jones.geometric import geometric_phase, uvw_in_wavelengths
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS, ResolvedJonesTerms
+from radiosim.core.phase_center import TrackedPhaseCenter
+from radiosim.core.phase_center import (
+    phase_center_enu as tracked_phase_center_enu,
+)
+from radiosim.core.phase_center import (
+    require_tracked_phase_center as _require_tracked_phase_center,
+)
 from radiosim.core.polarization import stokes_to_coherency
 from radiosim.core.polarization_transport import (
     tangent_basis_angle,
@@ -254,6 +270,56 @@ def _require_planck_stokes_i_domain(
         )
 
 
+def _require_planck_polarization_domain(
+    sky_model: SkyModel, frequencies: np.ndarray
+) -> None:
+    """Reject Planck-labelled Q/U/V maps with any pixel outside T > 0.
+
+    A Planck-labelled Stokes-X map holds the temperature ``T_X`` with
+    ``X_nu = B_nu(T_X) Omega_pix``, defined only for finite ``T_X > 0``. The
+    whole stored map is checked at every simulated channel, so acceptance never
+    depends on which pixels are above the horizon.
+    """
+    assert sky_model.healpix is not None
+    for freq in frequencies:
+        maps = sky_model.healpix.get_stokes_maps_at_frequency(float(freq))
+        for name, stokes_map in zip(("Q", "U", "V"), maps[1:], strict=True):
+            if stokes_map is None:
+                continue
+            values = np.asarray(stokes_map)
+            bad = ~(np.isfinite(values) & (values > 0))
+            n_bad = int(np.count_nonzero(bad))
+            if n_bad:
+                raise ValueError(
+                    "HEALPix visibility solver, Stokes "
+                    f"{name} at {float(freq) / 1e6:.6g} MHz: "
+                    "polarization_brightness_conversion='planck' reads each "
+                    "Stokes map as the temperature T with X = B_nu(T) Omega_pix, "
+                    f"which is undefined for {n_bad} of {values.size} pixel(s) "
+                    "with T <= 0 K or a non-finite value. Polarized brightness "
+                    "may be negative; if these maps are Rayleigh-Jeans "
+                    "temperatures, label them "
+                    "polarization_brightness_conversion='rayleigh-jeans'."
+                )
+
+
+def _host_stokes_flux_density(
+    stokes_vis: np.ndarray | None,
+    conversion: BrightnessConversion,
+    frequency_hz: float,
+    omega_pixel: float,
+) -> np.ndarray | None:
+    """Host Planck flux density of one visible Q/U/V slice, or ``None``.
+
+    Only the Planck label reaches this stage; the Rayleigh-Jeans path keeps its
+    linear on-backend arithmetic unchanged.
+    """
+    if stokes_vis is None:
+        return None
+    assert conversion is BrightnessConversion.PLANCK
+    return _host_planck_flux_density(stokes_vis, frequency_hz, omega_pixel)
+
+
 def _canonical_antenna_id(
     instrument: "SolverInstrumentView",
     antenna_number: int,
@@ -308,6 +374,7 @@ def _calculate_visibility_healpix(
     include_polarization: bool = False,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     *,
+    phase_center: TrackedPhaseCenter | None = None,
     _source_bucket_policy: str = PRODUCTION_SOURCE_BUCKET_POLICY,
 ) -> Any:
     """
@@ -320,8 +387,10 @@ def _calculate_visibility_healpix(
     ``2kν²/c² × Ω_pixel`` and negative pixels keep their sign; under an
     explicit ``"planck"`` convention each pixel is converted with the exact
     Planck law ``B_ν(T) = 2hν³/c² / (exp(hν/kT) - 1)`` and any pixel with
-    ``T <= 0`` or a non-finite value raises ``ValueError``. Stokes Q/U/V always
-    use the linear Rayleigh-Jeans factor.
+    ``T <= 0`` or a non-finite value raises ``ValueError``. Stokes Q/U/V use
+    ``polarization_brightness_conversion`` the same way (Planck per Stokes
+    parameter, strictly positive pixels only), and
+    ``coherent_brightness_conversion=True`` reads all four with Rayleigh-Jeans.
 
     **Scalar mode** (default, Rayleigh-Jeans shown):
 
@@ -360,7 +429,9 @@ def _calculate_visibility_healpix(
         to the diffuse sky.  The default is the empty inventory.
     output_units : str, default="Jy"
         Output units: "Jy" (convert to Jansky) or "K.sr" (keep temperature ×
-        solid angle). In polarized mode, always "Jy".
+        solid angle). "K.sr" is defined only for the Stokes-I path; with
+        polarized maps and ``include_polarization=True`` it raises
+        ``ValueError``.
     include_polarization : bool, default=False
         If True and sky model has polarized HEALPix maps, compute full 2×2
         visibility matrices using the RIME with Jones beam matrices. Output
@@ -370,6 +441,10 @@ def _calculate_visibility_healpix(
         serial path; ``workers=N`` distributes contiguous time blocks over a
         thread pool of ``N`` threads and reassembles them in time order, which
         is bit-identical to the serial result for every ``N``.
+    phase_center : TrackedPhaseCenter or None, optional
+        ``None`` (the default) phases to the fixed local zenith, exactly as
+        before; a tracked centre replaces the zenith in ``K`` and ``Q`` with
+        its direction ``s0(t)``, computed by the same transform as the pixels.
 
     Returns
     -------
@@ -409,6 +484,7 @@ def _calculate_visibility_healpix(
     jones_terms = _require_jones_terms(jones_terms)
     solver_execution = require_solver_execution(solver_execution)
     source_bucket_policy = _require_source_bucket_policy(_source_bucket_policy)
+    phase_center = _require_tracked_phase_center(phase_center)
     if sky_model.healpix is None:
         raise ValueError(
             "sky_model must contain a HEALPix payload. "
@@ -471,10 +547,28 @@ def _calculate_visibility_healpix(
     # The sky model's Stokes-I convention, read once. Under an explicit Planck
     # convention every pixel that the run converts must be inside the Planck
     # domain; reject the map up front instead of zeroing offending pixels.
-    stokes_i_conversion = BrightnessConversion(sky_model.brightness_conversion)
+    if use_polarization and output_units != "Jy":
+        raise ValueError(
+            "output_units='K.sr' is defined only for the Stokes-I path: the "
+            "polarized path builds coherencies in Jy. Use output_units='Jy', "
+            "or include_polarization=False for a Stokes-I K.sr cube."
+        )
+    # Coherent mode reads every map with Rayleigh-Jeans, as
+    # ``materialize_point_sources_model`` does; otherwise each component's own
+    # label applies.
+    if sky_model.coherent_brightness_conversion:
+        stokes_i_conversion = BrightnessConversion.RAYLEIGH_JEANS
+        stokes_pol_conversion = BrightnessConversion.RAYLEIGH_JEANS
+    else:
+        stokes_i_conversion = BrightnessConversion(sky_model.brightness_conversion)
+        stokes_pol_conversion = BrightnessConversion(
+            sky_model.polarization_brightness_conversion
+        )
     converts_stokes_i_to_jy = use_polarization or output_units == "Jy"
     if stokes_i_conversion is BrightnessConversion.PLANCK and converts_stokes_i_to_jy:
         _require_planck_stokes_i_domain(sky_model, frequencies)
+    if stokes_pol_conversion is BrightnessConversion.PLANCK and use_polarization:
+        _require_planck_polarization_domain(sky_model, frequencies)
 
     # ``C`` and ``H`` are direction, time, and frequency independent, so the two
     # receptor terms are built once for the whole call rather than rebuilt inside
@@ -535,6 +629,14 @@ def _calculate_visibility_healpix(
                     )
                 )
             return empty_block[0]
+
+        # The tracked centre's ENU direction at this sample, through the same
+        # transform as the pixels (``None`` keeps the zenith-drift phase).
+        phase_center_enu_t = (
+            None
+            if phase_center is None
+            else tracked_phase_center_enu(phase_center, current_obstime, location)
+        )
 
         transport_angle = None
         if use_polarization:
@@ -645,12 +747,24 @@ def _calculate_visibility_healpix(
                         dtype=backend.default_real_dtype,
                     )
 
-                # Stokes Q/U/V: always RJ (can be negative, RJ is linear).
+                # Stokes Q/U/V: the polarized label (RJ by default; Planck is
+                # converted on the host first and padded as zero flux, like I).
                 rj_factor_pol = rayleigh_jeans_factor(freq, omega_pixel)
                 zero_stokes = backend.zeros(
                     (kernel_n_visible,),
                     dtype=backend.default_real_dtype,
                 )
+                if stokes_pol_conversion is BrightnessConversion.PLANCK:
+                    Q_vis = _host_stokes_flux_density(
+                        Q_vis, stokes_pol_conversion, freq, omega_pixel
+                    )
+                    U_vis = _host_stokes_flux_density(
+                        U_vis, stokes_pol_conversion, freq, omega_pixel
+                    )
+                    V_vis = _host_stokes_flux_density(
+                        V_vis, stokes_pol_conversion, freq, omega_pixel
+                    )
+                    rj_factor_pol = 1.0
                 Q_jy = (
                     backend.asarray(
                         _pad_host_zeros(Q_vis, source_bucket),
@@ -777,6 +891,7 @@ def _calculate_visibility_healpix(
                 dir_m=dir_m_xp,
                 dir_n=dir_n_xp,
                 backend=backend,
+                phase_center_enu=phase_center_enu_t,
             )
             # The phase argument and its exponential are float64; the phasor
             # then enters the sum over pixels at the accumulation precision,
@@ -819,6 +934,7 @@ def _calculate_visibility_healpix(
                     backend=backend,
                     real_dtype=backend.default_real_dtype,
                     complex_dtype=jones_complex_dtype,
+                    phase_center_enu=phase_center_enu_t,
                 )
                 if baseline_factors.envelope is not None:
                     # The diffuse path has no Gaussian morphology envelope, so
@@ -871,7 +987,7 @@ def _calculate_visibility_healpix(
 
     logger.info(
         f"HEALPix visibility calculation complete. "
-        f"Output units: {'Jy' if use_polarization else output_units}, "
+        f"Output units: {output_units}, "
         f"mode: {pol_label}"
     )
 
@@ -892,6 +1008,7 @@ def calculate_visibility_healpix(
     output_units: str = "Jy",
     include_polarization: bool = False,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
+    phase_center: TrackedPhaseCenter | None = None,
 ) -> Any:
     """Calculate HEALPix visibility with production source scheduling.
 
@@ -912,6 +1029,7 @@ def calculate_visibility_healpix(
         output_units=output_units,
         include_polarization=include_polarization,
         solver_execution=solver_execution,
+        phase_center=phase_center,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
     )
 
