@@ -41,10 +41,14 @@ from tests.characterization.test_tier6_current_behavior import (
     _workload_point_sources,
 )
 
-#: The tolerance rule, as data.
+#: The tolerance rule, as data.  ``peak_atol`` is the absolute floor as a fraction
+#: of the cube's largest element: a correlation whose terms cancel is round-off of
+#: that sum, with no digit of its own to compare.  The receptor-frame HEALPix
+#: cases have cross-hands of order 1e-16 beside parallel hands of 4.69 and differ
+#: there by 1.8e-16 on linux-64, while on osx-arm64 both backends cancel alike.
 PARITY_TOLERANCE: dict[str, dict[str, float]] = {
-    "dask": {"rtol": 0.0, "atol": 0.0},
-    "jax": {"rtol": 1e-12, "atol": 0.0},
+    "dask": {"rtol": 0.0, "peak_atol": 0.0},
+    "jax": {"rtol": 1e-12, "peak_atol": float(np.finfo(np.float64).eps)},
 }
 
 
@@ -87,10 +91,15 @@ def assert_backend_parity(
 
     assert actual.shape == reference.shape
     tolerance = PARITY_TOLERANCE[backend_name]
-    if tolerance["rtol"] == 0.0 and tolerance["atol"] == 0.0:
+    if tolerance["rtol"] == 0.0 and tolerance["peak_atol"] == 0.0:
         np.testing.assert_array_equal(actual, reference)
     else:
-        np.testing.assert_allclose(actual, reference, **tolerance)
+        np.testing.assert_allclose(
+            actual,
+            reference,
+            rtol=tolerance["rtol"],
+            atol=tolerance["peak_atol"] * float(np.max(np.abs(reference))),
+        )
 
 
 # ---------------------------------------------------------------------------

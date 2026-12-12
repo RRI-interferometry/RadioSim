@@ -44,14 +44,17 @@ from radiosim.utils.geodesy import (
 from tests.fixtures.configs import valid_config_mapping, write_minimal_antenna_file
 
 #: Sites where astropy's own geodetic round trip returns a height *below* the
-#: configured one (found by searching a latitude/longitude grid with
-#: ``EarthLocation.from_geodetic(...).height``).  The old non-negativity check
-#: rejected ``height_m: 0.0`` at every one of them.
+#: configured one.  The old non-negativity check rejected ``height_m: 0.0`` at
+#: every one of them.  The sign is round-off and depends on the platform's libm:
+#: ``(0, -60)``, ``(-120, 0)`` and ``(150, 0)`` come back below zero on arm64
+#: but at exactly 0.0 on x86-64.  These sites are negative on osx-arm64, osx-64
+#: (under Rosetta 2) and linux-64 alike, by 5.5e-10 to 2e-9 m, from a 5 degree
+#: grid of ``EarthLocation.from_geodetic(...).height`` run on each.
 _ROUND_TRIP_NEGATIVE_ZERO_SITES = (
     (116.67, 0.0),
-    (0.0, -60.0),
-    (-120.0, 0.0),
-    (150.0, 0.0),
+    (-105.0, -15.0),
+    (70.0, 30.0),
+    (-85.0, -75.0),
 )
 
 #: Negative ellipsoidal heights: a typical coastal geoid-low site and the Dead
