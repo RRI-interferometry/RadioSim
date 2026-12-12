@@ -2101,27 +2101,34 @@ def test_recommend_executor_is_registry_driven() -> None:
 # 60 (``config.yaml``) and 6 of 6 (``receptor_circular_example.yaml``) centres
 # changed, by at most 4.8e-12 s, and every raw cube stayed bit-identical, so no
 # cube-digest cell moved.
+#
 # Row 62 (2026-12-11): the osx-arm64 cells that moved here were re-measured
 # (two fresh processes each, py311 and py312) when the analytic beams began
 # forming sin(theta) as cos(alt) instead of sin(fl(pi/2) - alt); over the 23
 # captured cubes they moved by at most 2.1e-14, 5.2e-15 of their peak.  The
 # linux-64 and osx-64 cells were not re-measured for this change and fail
 # closed on those platforms until measured there.
+#
+# The two changes above were made on separate branches, so the eight
+# ``scientific_sha256`` cells were re-measured once more where they met (two
+# fresh processes per Python environment).  Every raw cube is bit-identical to
+# row 62's, so its cube cells stand; row 70's time coordinates enter the digest
+# on top.  A tree holding only those two changes gives the same eight values.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "b91ff1b0cc88709bff37c11c33ffe12706c1d04592915380f8f3fd691755bb9f",
+            "39946db6cad15e73f5371787f2365b2a2cb04f09999bba4203c23427281d3c4b",
         ),
         "osx-arm64-py312": (
-            "fc3de00537d02b9c80d2ad68ab7584cfc80e96a5a3f1bc7891b537786a17c7fa",
+            "342be1afe8a45795dc623ea40f1d2c2da1ab9b7ce691853b6adcdc7b0093fb26",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "25ca37629976f42833685b6a7355b0ffae4b5cb2aa498f77d8e02edf60244e83",
+            "a6a265449b7423de887cbbb4986ad0a97509599b712b788195e00c9eba8ec522",
         ),
         "osx-arm64-py312": (
-            "4bd521e49f231d7bc15980bf09841cf59230e5d7ad2a58f862de45de0aadf151",
+            "06c2ba31dafaa5e96c3dce6c59bf0ca2ed4e81260dab711b57af78bb91d305f5",
         ),
     },
 }
@@ -2197,18 +2204,18 @@ def _raw_cube_digest(cube: Any) -> str:
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "osx-arm64-py311": (
-            "b055dcce8826620629393a6b77a906696736c3758b6d60302a3c98a827bcbbd1",
+            "9a9fc3816967cc4ff876a204130eacc3f82016e34d61ddfcb80385da4e9de84b",
         ),
         "osx-arm64-py312": (
-            "0e10950403026845d015dd3d8135c9f21441a27ae19cbb6d1c976d44297fad8a",
+            "72e703564d65c07d6411a45ae8697c19cc1ff4478801cebe04f1ad58ce45c253",
         ),
     },
     "receptor_circular_example.yaml": {
         "osx-arm64-py311": (
-            "3be6c1018db62f683601b48794951b548976c9fb480cb1e1be9a649b87b8b5b3",
+            "d608d69ea568ca925b58dd3ed0c24da30d897f75c8325e05f8579d46cc65c001",
         ),
         "osx-arm64-py312": (
-            "015add6ef92eb052a22bf8eb1c279640cff5c0cfa119cb96ed2efc6ff468f084",
+            "5bf9a8db09070a84e952e18ae98c2b3880dea0087dfa672cb39146ba0edc7a41",
         ),
     },
 }

@@ -111,14 +111,17 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: beam now takes ``sin(theta)`` from ``cos(alt)`` instead of
 #: ``sin(fl(pi/2) - alt)``, which moves the noiseless cube by at most 6.7e-15
 #: of its peak and leaves the sigma bit-identical; they were ``92ee5d26...``
-#: and ``588de9cd...`` before, on the parent ``b55f779``.  The values are the
-#: osx-arm64 Python 3.11 ones; Python 3.12 gives ``d8c64f03...`` and
-#: ``25819a1c...`` (``d610255a...`` and ``d2af6e68...`` before).
+#: and ``588de9cd...`` before, on the parent ``b55f779``.
+#: The two changes met at a merge and both were re-measured there (two fresh
+#: processes): the noisy and noiseless cubes are bit-identical to row 62's, and
+#: row 70's dates enter the digest on top; a tree holding only those two changes
+#: gives the same values.  They are the osx-arm64 Python 3.11 ones; Python 3.12
+#: gives ``3743a71d...`` and ``18f03841...``.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = (
-    "894c62ff9262c2c434fe47b9cbf4e6343e71ba84cc641794051264e940437364"
+    "237c3e0ea87c54d9fd80b2f17d13565cea2cb2920200843fca47c7224192a343"
 )
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
-    "657902e04c9b3830128e4df22ad030bb06f8e3d6f4b095430345595840e4f700"
+    "f6870e7682186ebfbddbed44c8848964265f59733cf1788ec4b0111a19f45690"
 )
 
 
