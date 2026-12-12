@@ -129,6 +129,7 @@ __all__ = [
     "IonosphereTermConfig",
     "IonosphericFaradayConfig",
     "IonosphericFaradayOverrideConfig",
+    "ItuRP676OpacityConfig",
     "JONES_TERM_LETTERS",
     "JONES_VALUE_CONVENTIONS",
     "JonesConfig",
@@ -139,6 +140,7 @@ __all__ = [
     "LinearDriftTimeModel",
     "ModifiedSingleLayerSlantMapping",
     "OuterScaleConfig",
+    "PerChannelOpacityConfig",
     "SaastamoinenZenithDelay",
     "ScreenVelocityConfig",
     "SinusoidalTimeModel",
@@ -146,6 +148,7 @@ __all__ = [
     "SmearingTermConfig",
     "SpeedAzimuthScreenVelocity",
     "StaticTimeModel",
+    "SurfaceMeteorologyConfig",
     "ThinShellSlantMapping",
     "TroposphereTermConfig",
     "TroposphericOpacityConfig",
@@ -1181,6 +1184,50 @@ class LeakageTermConfig(StrictFrozenModel):
 # --------------------------------------------------------------------------- T
 
 
+class SurfaceMeteorologyConfig(StrictFrozenModel):
+    """The surface weather at the array reference position, for ``jones.T``.
+
+    Every value is the one measured at the resolved instrument location (its
+    latitude, longitude and ellipsoidal height).  Each antenna's own values
+    follow from them at its own height, by the stated lapse rate and the
+    barometric formula; the relative humidity is held fixed and the vapour
+    pressure recomputed from each antenna's temperature.
+
+    Parameters
+    ----------
+    pressure_hpa
+        The total (barometric) pressure in hPa: dry air plus water vapour, what
+        a barometer reads.  Required: a sea-level default at a mountain site
+        was a 1.08 m zenith delay error at 5 km.
+    temperature_k
+        The air temperature in kelvin.
+    relative_humidity_percent
+        The relative humidity over the formula's surface, in percent,
+        ``0 <= RH <= 100``.
+    saturation_vapour_pressure
+        Which published saturation formula turns ``RH`` into a vapour
+        pressure: ``itu_r_p453_water`` or ``itu_r_p453_ice`` (ITU-R P.453-14
+        eq. 9, with its enhancement factor), or ``bolton_1980`` (Bolton 1980,
+        eq. 10).  No default: the formulae differ, and each is refused outside
+        its published temperature range.
+    temperature_lapse_rate_k_per_km
+        ``L`` in ``T(h) = T - L (h - h_ref)``, which also fixes the pressure at
+        another height through the barometric formula.  The US Standard
+        Atmosphere's tropospheric value is 6.5; ``0`` is an isothermal layer and
+        a negative value an inversion.
+    """
+
+    pressure_hpa: _StrictPositiveFloat
+    temperature_k: _StrictPositiveFloat
+    relative_humidity_percent: Annotated[
+        float, Field(strict=True, allow_inf_nan=False, ge=0.0, le=100.0)
+    ]
+    saturation_vapour_pressure: Literal[
+        "itu_r_p453_water", "itu_r_p453_ice", "bolton_1980"
+    ]
+    temperature_lapse_rate_k_per_km: _StrictFiniteFloat
+
+
 class ExplicitZenithDelay(StrictFrozenModel):
     """Both zenith delays written out in metres.
 
@@ -1190,13 +1237,12 @@ class ExplicitZenithDelay(StrictFrozenModel):
         ``ZHD``, the dry excess path at zenith.  About 2.31 m at sea level,
         mid latitude.
     zenith_wet_delay_m
-        ``ZWD``, the wet excess path at zenith.  Typically 0.05-0.4 m.  There is
-        no wet *model* on either variant, because every credible one needs
-        humidity and temperature profiles RadioSim does not have, and
-        a model field with nothing behind it would be a surface that cannot be honoured.
+        ``ZWD``, the wet excess path at zenith.  Typically 0.05-0.4 m.
 
-    Both default to zero so a block naming one is legal; a block that resolves to
-    zero everywhere with no opacity is rejected as the identity.
+    The values are applied unchanged at every antenna, whatever its height:
+    they are the user's numbers, not a model RadioSim reduces.  Both default to
+    zero so a block naming one is legal; a block that resolves to zero
+    everywhere with no opacity is rejected as the identity.
     """
 
     kind: Literal["explicit"]
@@ -1205,23 +1251,39 @@ class ExplicitZenithDelay(StrictFrozenModel):
 
 
 class SaastamoinenZenithDelay(StrictFrozenModel):
-    """``ZHD`` from the Saastamoinen (1972) formula, ``ZWD`` written out.
+    """Zenith delays from the Saastamoinen (1972) formulae and ``surface_meteorology``.
 
-    ``ZHD = 0.0022768 P_0 / (1 - 0.00266 cos(2 lat) - 0.00028 h_km)``: the
-    surface pressure is configured, while the latitude and each antenna's height
-    come from the resolved instrument, which is why they are not fields here.
+    ``ZHD = 0.0022768 P / (1 - 0.00266 cos(2 lat) - 0.00028 H_km)`` from each
+    antenna's own total pressure ``P`` and height above mean sea level ``H``;
+    the pressure follows the barometric formula from the reference position to
+    the antenna, which is the lapse an array on a slope really has.
 
     Parameters
     ----------
-    surface_pressure_hpa
-        ``P_0``, the surface pressure in hectopascals.  Positive.
+    wet_model
+        ``saastamoinen``: ``ZWD = 0.002277 (1255 / T + 0.05) e`` from each
+        antenna's temperature and vapour pressure.  ``explicit``: the one
+        ``zenith_wet_delay_m`` below, at every antenna (for a wet delay
+        measured by a radiometer or GNSS).  Required.
     zenith_wet_delay_m
-        ``ZWD`` in metres, exactly as on the explicit variant.
+        ``ZWD`` in metres; required with ``wet_model: explicit`` and refused
+        otherwise.
     """
 
     kind: Literal["saastamoinen"]
-    surface_pressure_hpa: _StrictPositiveFloat = 1013.25
-    zenith_wet_delay_m: _StrictFiniteFloat = 0.0
+    wet_model: Literal["saastamoinen", "explicit"]
+    zenith_wet_delay_m: _StrictFiniteFloat | None = None
+
+    @model_validator(mode="after")
+    def require_wet_value_exactly_when_explicit(self) -> Self:
+        if self.wet_model == "explicit" and self.zenith_wet_delay_m is None:
+            raise ValueError("wet_model 'explicit' needs zenith_wet_delay_m")
+        if self.wet_model != "explicit" and self.zenith_wet_delay_m is not None:
+            raise ValueError(
+                "zenith_wet_delay_m is read only with wet_model 'explicit'; "
+                "delete it or set wet_model: explicit"
+            )
+        return self
 
 
 ZenithDelayConfig = Annotated[
@@ -1230,31 +1292,84 @@ ZenithDelayConfig = Annotated[
 ]
 
 
-class TroposphericOpacityConfig(StrictFrozenModel):
-    """The optional opacity sub-block of ``jones.T``.
+class ItuRP676OpacityConfig(StrictFrozenModel):
+    """Opacity from ITU-R P.676-12 Annex 2 and ``surface_meteorology``.
+
+    Each antenna's zenith attenuation is ``gamma_o h_o + gamma_w h_w`` at its
+    own pressure, temperature and humidity (Annex 1 line-by-line specific
+    attenuation, Annex 2 equivalent heights).  Oxygen is carried to the slant
+    path by the hydrostatic mapping function and water vapour by the wet one.
+    Refused at every channel outside 1-350 GHz or within 0.5 GHz of a line
+    centre, at an antenna above 10 km, and with ``minimum_elevation_deg``
+    below 5, which are the Recommendation's own limits.  Gaseous emission is
+    not modelled.
+
+    Parameters
+    ----------
+    water_vapour
+        ``surface_density``: the water-vapour equivalent height of eq. (35b)
+        from the surface humidity.  ``integrated_water_vapour``: the
+        section 2.3 method from a measured column.  Required: the
+        Recommendation offers both, and prefers the second when a column is
+        known.
+    integrated_water_vapour_kg_per_m2
+        The column ``V_t`` in kg/m^2 (mm); required with
+        ``integrated_water_vapour`` and refused otherwise.
+    """
+
+    model: Literal["itu_r_p676_12_annex2"]
+    water_vapour: Literal["surface_density", "integrated_water_vapour"]
+    integrated_water_vapour_kg_per_m2: _StrictPositiveFloat | None = None
+
+    @model_validator(mode="after")
+    def require_column_exactly_when_used(self) -> Self:
+        uses_column = self.water_vapour == "integrated_water_vapour"
+        if uses_column and self.integrated_water_vapour_kg_per_m2 is None:
+            raise ValueError(
+                "water_vapour 'integrated_water_vapour' needs "
+                "integrated_water_vapour_kg_per_m2"
+            )
+        if not uses_column and self.integrated_water_vapour_kg_per_m2 is not None:
+            raise ValueError(
+                "integrated_water_vapour_kg_per_m2 is read only with water_vapour "
+                "'integrated_water_vapour'"
+            )
+        return self
+
+
+class PerChannelOpacityConfig(StrictFrozenModel):
+    """Zenith opacities written out, one per observation channel.
 
     Parameters
     ----------
     zenith_opacity
-        The dimensionless zenith opacity ``tau_0``, defined on **power**.  The
-        voltage attenuation is ``exp(-tau_0 / (2 sin el))``, so a baseline of two
-        identical antennas at zenith is scaled by ``exp(-tau_0)`` in visibility
-        amplitude (invariant I10).  A negative value is rejected at resolution
-        rather than here, so the message names the physics: a negative
-        opacity would amplify.
-
-        RadioSim applies one number at every channel.  A frequency-dependent
-        ``tau_0(nu)`` would need an atmospheric absorption model, which is the
-        data ingestion RadioSim does not do; the field says what it does.
+        The dimensionless zenith opacity on **power**, one value per channel in
+        channel order; the count must equal the run's channel count.  The
+        voltage factor is ``exp(-tau m / 2)``, so a baseline of two identical
+        antennas at zenith is scaled by ``exp(-tau)``.  Applied at every
+        antenna.  A negative value is rejected (it would amplify).
+    mapping_component
+        Which mapping function carries this opacity to the slant path:
+        ``hydrostatic`` or ``wet``.  Required: a measured total opacity mixes
+        both, and only the user knows which dominates.  Under
+        ``mapping_function: simple`` both are ``1 / sin(el)``.
     """
 
-    zenith_opacity: _StrictFiniteFloat
+    model: Literal["per_channel"]
+    zenith_opacity: tuple[_StrictFiniteFloat, ...] = Field(min_length=1)
+    mapping_component: Literal["hydrostatic", "wet"]
+
+
+TroposphericOpacityConfig = Annotated[
+    ItuRP676OpacityConfig | PerChannelOpacityConfig,
+    Field(discriminator="model"),
+]
 
 
 class TroposphereTermConfig(StrictFrozenModel):
     """The ``T`` term: tropospheric delay and opacity.
 
-    ``T_p(s, nu) = exp(-tau_0 / (2 sin el)) exp(-2 pi i nu tau_trop(s)) I2``.
+    ``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.
 
     Parameters
     ----------
@@ -1263,16 +1378,24 @@ class TroposphereTermConfig(StrictFrozenModel):
     mapping_function
         ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the
         Niell (1996) three-term continued fraction with its published
-        latitude-, season- and height-dependent coefficients.  Required, with
-        no default: which atmosphere model a run uses is a scientific decision.
-        ``niell`` is what a block without the field used to get.
+        latitude-, season- and height-dependent coefficients.  It carries both
+        the delay and the opacity.  Required, with no default.
     minimum_elevation_deg
         The elevation below which this run declines to evaluate the mapping
-        function, which diverges at the horizon.  Required, and not
-        defaulted: where a model stops being trusted is a scientific decision,
-        and a default would make it RadioSim's rather than the user's.  ``0``
-        accepts every direction the horizon mask passes and is the explicit way
-        to say "I accept the divergence".
+        function, which diverges at the horizon.  Required.  ``0`` accepts
+        every direction the horizon mask passes; ITU-R P.676 opacity needs
+        at least 5.
+    surface_meteorology
+        The surface weather at the array reference position.  Required by
+        ``zenith_delay.kind: saastamoinen`` and by ITU-R P.676 opacity, refused
+        when nothing reads it.
+    geoid_undulation_m
+        ``N``, the height of the geoid above the WGS84 ellipsoid at the site,
+        in metres (EGM2008 or another geoid model; RadioSim ships none).  Each
+        antenna's height above mean sea level is its own ellipsoidal height
+        minus ``N``.  Required when a height above sea level is read
+        (Saastamoinen, Niell, ITU-R P.676) and refused otherwise.  ``0`` states
+        that the ellipsoidal heights are used as heights above sea level.
     opacity
         The optional opacity sub-block.  Absent means a transparent atmosphere,
         which is the case in which ``T`` is unitary.
@@ -1283,7 +1406,52 @@ class TroposphereTermConfig(StrictFrozenModel):
     minimum_elevation_deg: Annotated[
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
+    surface_meteorology: SurfaceMeteorologyConfig | None = None
+    geoid_undulation_m: _StrictFiniteFloat | None = None
     opacity: TroposphericOpacityConfig | None = None
+
+    @model_validator(mode="after")
+    def require_inputs_exactly_when_read(self) -> Self:
+        uses_p676 = isinstance(self.opacity, ItuRP676OpacityConfig)
+        uses_saastamoinen = self.zenith_delay.kind == "saastamoinen"
+        reads_meteorology = uses_saastamoinen or uses_p676
+        if reads_meteorology and self.surface_meteorology is None:
+            raise ValueError(
+                "surface_meteorology is required by "
+                + (
+                    "zenith_delay.kind 'saastamoinen'"
+                    if uses_saastamoinen
+                    else "opacity model 'itu_r_p676_12_annex2'"
+                )
+            )
+        if not reads_meteorology and self.surface_meteorology is not None:
+            raise ValueError(
+                "surface_meteorology is read only by zenith_delay.kind "
+                "'saastamoinen' and the opacity model 'itu_r_p676_12_annex2'; "
+                "delete it"
+            )
+        reads_height = (
+            uses_saastamoinen or uses_p676 or self.mapping_function == "niell"
+        )
+        if reads_height and self.geoid_undulation_m is None:
+            raise ValueError(
+                "geoid_undulation_m is required: this block reads each antenna's "
+                "height above mean sea level (Saastamoinen, Niell or ITU-R "
+                "P.676), and RadioSim's antenna heights are ellipsoidal; give the "
+                "site's geoid height N (0 to use ellipsoidal heights as they are)"
+            )
+        if not reads_height and self.geoid_undulation_m is not None:
+            raise ValueError(
+                "geoid_undulation_m is read only with Saastamoinen delays, the "
+                "niell mapping function or ITU-R P.676 opacity; delete it"
+            )
+        if uses_p676 and self.minimum_elevation_deg < 5.0:
+            raise ValueError(
+                "ITU-R P.676-12 Annex 2 is stated for elevations of 5 degrees "
+                f"and above; minimum_elevation_deg={self.minimum_elevation_deg} "
+                "would evaluate it below that"
+            )
+        return self
 
 
 # --------------------------------------------------------------------------- Z

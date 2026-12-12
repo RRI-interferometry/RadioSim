@@ -125,7 +125,12 @@ from radiosim.core.jones.polarization_leakage import (
 )
 from radiosim.core.jones.troposphere import (
     TroposphereJones,
+    ZenithOpacityTable,
+    antenna_surface_meteorology,
+    itu_r_p676_zenith_opacity_table,
     saastamoinen_zenith_hydrostatic_delay_m,
+    saastamoinen_zenith_wet_delay_m,
+    wgs84_ellipsoidal_height_m,
 )
 from radiosim.core.jones_errors import (
     IdentityJonesTermError,
@@ -1312,56 +1317,171 @@ def _reject_negative_tec(vertical_tec_tecu: float) -> None:
     )
 
 
+def _antenna_ellipsoidal_heights_m(instrument: ResolvedInstrument) -> np.ndarray:
+    """Return each antenna's own WGS84 ellipsoidal height, in metres.
+
+    The antenna's ENU offset is carried to geocentric coordinates through the
+    reference position's WGS84 East-North-Up frame (the frame the resolved
+    offsets are expressed in), and the height read back by the closed-form WGS84
+    conversion.  The site height plus the Up offset is not this: the
+    tangent plane leaves the ellipsoid by ``d^2 / (2 R)``, 7.8 m at 10 km.
+    """
+    location = instrument.location
+    latitude = math.radians(float(location.latitude_deg))
+    longitude = math.radians(float(location.longitude_deg))
+    east = np.array([-math.sin(longitude), math.cos(longitude), 0.0])
+    north = np.array(
+        [
+            -math.sin(latitude) * math.cos(longitude),
+            -math.sin(latitude) * math.sin(longitude),
+            math.cos(latitude),
+        ]
+    )
+    up = np.array(
+        [
+            math.cos(latitude) * math.cos(longitude),
+            math.cos(latitude) * math.sin(longitude),
+            math.sin(latitude),
+        ]
+    )
+    reference = np.asarray(location.itrs_xyz_m, dtype=np.float64)
+    offsets = np.array(
+        [antenna.position_enu_m for antenna in instrument.antennas], dtype=np.float64
+    )
+    geocentric = reference + offsets @ np.vstack((east, north, up))
+    return wgs84_ellipsoidal_height_m(geocentric)
+
+
 def _resolve_troposphere_term(
     config: TroposphereTermConfig,
     *,
     instrument: ResolvedInstrument,
+    frequencies_hz: np.ndarray,
 ) -> TroposphereJones:
     """Build the ``T`` term from a validated ``jones.T`` block.
 
-    The zenith hydrostatic delay is per antenna even when it comes from one
-    configured pressure, because the Saastamoinen formula reads the antenna's own
-    height above sea level -- the site height plus its Up offset -- and an array
-    on a slope really does have different dry delays.
+    Heights: each antenna's own ellipsoidal height (not the site height plus
+    its Up offset), and, where a height above mean sea level is read, that
+    height minus the configured geoid undulation.  Meteorology: the configured
+    surface values hold at the reference position and are carried to each
+    antenna by the lapse rate and the barometric formula, so an antenna 100 m
+    above the reference sees about 12 hPa less pressure and a zenith
+    hydrostatic delay about 27 mm shorter.
     """
     latitude_deg = float(instrument.location.latitude_deg)
-    heights_m = np.array(
-        [
-            float(instrument.location.height_m) + float(antenna.position_enu_m[2])
-            for antenna in instrument.antennas
-        ],
-        dtype=np.float64,
+    ellipsoidal_m = _antenna_ellipsoidal_heights_m(instrument)
+    rises_m = ellipsoidal_m - float(instrument.location.height_m)
+    orthometric_m = (
+        None
+        if config.geoid_undulation_m is None
+        else ellipsoidal_m - float(config.geoid_undulation_m)
     )
+    meteorology = None
+    if config.surface_meteorology is not None:
+        weather = config.surface_meteorology
+        try:
+            meteorology = antenna_surface_meteorology(
+                pressure_hpa=float(weather.pressure_hpa),
+                temperature_k=float(weather.temperature_k),
+                relative_humidity_percent=float(weather.relative_humidity_percent),
+                saturation_vapour_pressure=weather.saturation_vapour_pressure,
+                temperature_lapse_rate_k_per_km=float(
+                    weather.temperature_lapse_rate_k_per_km
+                ),
+                heights_above_reference_m=rises_m,
+            )
+        except ValueError as error:
+            raise InvalidJonesConfigError(
+                f"jones.T.surface_meteorology: {error}"
+            ) from error
     delay_config = config.zenith_delay
     if delay_config.kind == "explicit":
         hydrostatic = np.full(
-            heights_m.shape,
+            ellipsoidal_m.shape,
             float(delay_config.zenith_hydrostatic_delay_m),
             dtype=np.float64,
         )
+        wet = np.full(
+            ellipsoidal_m.shape,
+            float(delay_config.zenith_wet_delay_m),
+            dtype=np.float64,
+        )
     else:
+        assert meteorology is not None and orthometric_m is not None
         hydrostatic = np.array(
             [
                 saastamoinen_zenith_hydrostatic_delay_m(
-                    surface_pressure_hpa=float(delay_config.surface_pressure_hpa),
+                    surface_pressure_hpa=float(pressure),
                     latitude_deg=latitude_deg,
                     height_m=float(height),
                 )
-                for height in heights_m
+                for pressure, height in zip(
+                    meteorology.total_pressure_hpa, orthometric_m, strict=True
+                )
             ],
             dtype=np.float64,
         )
-    wet = np.full(
-        heights_m.shape, float(delay_config.zenith_wet_delay_m), dtype=np.float64
-    )
-    opacity = None if config.opacity is None else float(config.opacity.zenith_opacity)
+        if delay_config.wet_model == "explicit":
+            assert delay_config.zenith_wet_delay_m is not None
+            wet = np.full(
+                ellipsoidal_m.shape,
+                float(delay_config.zenith_wet_delay_m),
+                dtype=np.float64,
+            )
+        else:
+            wet = np.array(
+                [
+                    saastamoinen_zenith_wet_delay_m(
+                        temperature_k=float(temperature),
+                        vapour_pressure_hpa=float(vapour),
+                    )
+                    for temperature, vapour in zip(
+                        meteorology.temperature_k,
+                        meteorology.vapour_pressure_hpa,
+                        strict=True,
+                    )
+                ],
+                dtype=np.float64,
+            )
+    opacity: ZenithOpacityTable | None = None
+    opacity_config = config.opacity
+    if opacity_config is not None and opacity_config.model == "per_channel":
+        values = np.asarray(opacity_config.zenith_opacity, dtype=np.float64)
+        if values.size != frequencies_hz.size:
+            raise InvalidJonesConfigError(
+                f"jones.T.opacity.zenith_opacity has {values.size} values for "
+                f"{frequencies_hz.size} channels; give one per channel."
+            )
+        zeros = np.zeros((ellipsoidal_m.size, frequencies_hz.size), dtype=np.float64)
+        repeated = np.broadcast_to(values, zeros.shape)
+        is_hydrostatic = opacity_config.mapping_component == "hydrostatic"
+        opacity = ZenithOpacityTable(
+            model="per_channel",
+            frequencies_hz=frequencies_hz,
+            hydrostatic=repeated if is_hydrostatic else zeros,
+            wet=zeros if is_hydrostatic else repeated,
+        )
+    elif opacity_config is not None:
+        assert meteorology is not None and orthometric_m is not None
+        try:
+            opacity = itu_r_p676_zenith_opacity_table(
+                meteorology=meteorology,
+                orthometric_heights_m=orthometric_m,
+                frequencies_hz=frequencies_hz,
+                water_vapour=opacity_config.water_vapour,
+                integrated_water_vapour_kg_per_m2=(
+                    opacity_config.integrated_water_vapour_kg_per_m2
+                ),
+            )
+        except ValueError as error:
+            raise InvalidJonesConfigError(str(error)) from error
     return TroposphereJones(
         zenith_hydrostatic_delay_m=hydrostatic,
         zenith_wet_delay_m=wet,
         mapping_function=config.mapping_function,
         latitude_deg=latitude_deg,
-        heights_m=heights_m,
-        zenith_opacity=opacity,
+        orthometric_heights_m=orthometric_m,
+        opacity=opacity,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
     )
 
@@ -2086,8 +2206,10 @@ def resolve_jones_terms(
     if "T" in configured:
         troposphere_config = config.T
         assert troposphere_config is not None
-        if troposphere_config.opacity is not None:
-            _reject_negative_opacity(float(troposphere_config.opacity.zenith_opacity))
+        opacity_config = troposphere_config.opacity
+        if opacity_config is not None and opacity_config.model == "per_channel":
+            for value in opacity_config.zenith_opacity:
+                _reject_negative_opacity(float(value))
     if "Z" in configured:
         ionosphere_config = config.Z
         assert ionosphere_config is not None
@@ -2191,7 +2313,7 @@ def resolve_jones_terms(
         troposphere_config = config.T
         assert troposphere_config is not None
         built["T"] = _resolve_troposphere_term(
-            troposphere_config, instrument=instrument
+            troposphere_config, instrument=instrument, frequencies_hz=frequencies
         )
     if "Z" in configured:
         ionosphere_config = config.Z

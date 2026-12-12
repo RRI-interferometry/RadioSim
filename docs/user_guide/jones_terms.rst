@@ -1423,13 +1423,12 @@ are fixture-scoped and are not an all-sky accuracy bound.
 T — troposphere: delay and opacity
 ----------------------------------
 
-The neutral atmosphere adds excess path — a *delay* — and, at higher
-frequencies, absorbs. Both are scalars times the identity, so ``T`` commutes
-with every other term:
+The neutral atmosphere adds excess path — a *delay* — and absorbs. Both are
+scalars times the identity, so ``T`` commutes with every other term:
 
 .. math::
 
-   T_p(s, \nu) = a_\mathrm{op}(s)\,
+   T_p(s, \nu) = a_\mathrm{op}(s, \nu)\,
        \exp\bigl(-2\pi i\, \nu\, \tau_\mathrm{trop}(s)\bigr)\, I_2,
    \qquad
    \tau_\mathrm{trop}(s) =
@@ -1437,7 +1436,11 @@ with every other term:
 
 .. math::
 
-   a_\mathrm{op}(s) = \exp\!\left(-\frac{\tau_0}{2 \sin \mathrm{el}}\right).
+   a_\mathrm{op}(s, \nu) = \exp\!\left(-\frac{\tau_h(\nu)\, m_h(\mathrm{el})
+       + \tau_w(\nu)\, m_w(\mathrm{el})}{2}\right).
+
+:math:`m_h` and :math:`m_w` are the configured mapping functions, the same ones
+for the delay and for the opacity.
 
 The delay is **non-dispersive**: :math:`\tau_\mathrm{trop}` does not depend on
 frequency, so the phase is exactly linear in :math:`\nu`. That is what
@@ -1447,41 +1450,103 @@ distinguishes it from ``Kd``, whose phase is also linear, is that
 while an instrumental delay is one number per feed.
 
 The factor of two in the opacity exponent is deliberate. ``T`` is a **voltage**
-Jones matrix while :math:`\tau_0` is defined on **power**, so each antenna
-contributes :math:`e^{-\tau_0/2}` and a baseline of two identical antennas is
-scaled by exactly :math:`e^{-\tau_0}` in visibility amplitude.
+Jones matrix while the opacities :math:`\tau` are defined on **power**, so each
+antenna contributes :math:`e^{-\tau m/2}` and a baseline of two identical
+antennas is scaled by exactly :math:`e^{-\tau m}` in visibility amplitude.
 
-References: Saastamoinen (1972), AGU Geophys. Monogr. **15**, 247; Niell (1996),
-JGR **101**, 3227; Thompson, Moran & Swenson (2017) §13.1–13.2.
+``T`` removes power and adds none: the thermal emission of the absorbing gas
+(the sky brightness it adds) is not modelled.
+
+References: Saastamoinen (1972), AGU Geophys. Monogr. **15**, 247; Davis et al.
+(1985), Radio Sci. **20**, 1593; Niell (1996), JGR **101**, 3227;
+Recommendations ITU-R P.676-12 (08/2019) and P.453-14 (08/2019); Bolton (1980),
+Mon. Wea. Rev. **108**, 1046; U.S. Standard Atmosphere, 1976; Thompson, Moran &
+Swenson (2017) §13.1–13.2.
+
+Heights
+~~~~~~~
+
+Each antenna is read at its **own** WGS84 ellipsoidal height: its East-North-Up
+offset is carried to geocentric coordinates through the reference position's
+frame and converted back. The site height plus the Up offset is not that height:
+the tangent plane leaves the ellipsoid by :math:`d^2/2R`, 0.078 m at 1 km and
+7.8 m at 10 km.
+
+The Saastamoinen and Niell formulae want the height above **mean sea level**,
+and RadioSim's heights are ellipsoidal. ``geoid_undulation_m`` is the height
+:math:`N` of the geoid above the ellipsoid at the site (from EGM2008 or another
+geoid model; RadioSim ships none and downloads none), and each antenna's height
+above sea level is :math:`H = h - N`. The field is required wherever a height
+above sea level is read (Saastamoinen delays, the ``niell`` mapping function,
+ITU-R P.676 opacity) and refused otherwise. ``0`` states that the ellipsoidal
+heights are used as heights above sea level; for a 30 m undulation that changes
+the dry delay by about 8.4e-6 of itself (0.02 mm) and the Niell slant factor at
+5° by about 6.6e-4. One :math:`N` is used for the whole array.
+
+Surface weather
+~~~~~~~~~~~~~~~
+
+``surface_meteorology`` is the weather at the reference position (the resolved
+instrument location):
+
+* ``pressure_hpa`` — the **total** barometric pressure, dry air plus water
+  vapour;
+* ``temperature_k``;
+* ``relative_humidity_percent``, ``0`` to ``100``;
+* ``saturation_vapour_pressure`` — which published formula turns the humidity
+  into a vapour pressure: ``itu_r_p453_water`` or ``itu_r_p453_ice``
+  (ITU-R P.453-14 eq. 9, with its enhancement factor; −40 to +50 °C over water,
+  −80 to 0 °C over ice) or ``bolton_1980`` (Bolton eq. 10, −30 to +35 °C). No
+  default; a temperature outside the formula's range is refused, not
+  extrapolated;
+* ``temperature_lapse_rate_k_per_km`` — :math:`L` (6.5 in the U.S. Standard
+  Atmosphere; 0 is isothermal, a negative value an inversion).
+
+Each antenna's weather follows from the reference at its height difference
+:math:`\Delta h`: :math:`T = T_0 - L\,\Delta h`, the pressure by the barometric
+formula of the 1976 standard atmosphere,
+
+.. math::
+
+   P = P_0 \left(\frac{T}{T_0}\right)^{g_0 M / (R L)}
+   \quad\bigl(P = P_0\, e^{-g_0 M \Delta h / (R T_0)} \text{ for } L = 0\bigr),
+
+and the vapour pressure from the relative humidity, held fixed, at the
+antenna's temperature and pressure. The pressure lapse is what makes the dry
+delay fall with height: 100 m up is about 12 hPa and 27 mm of zenith delay less.
+Before this, one configured pressure was used at every height and the only
+height dependence was Saastamoinen's gravity term, +0.065 mm per 100 m — the
+wrong sign and about 400 times too small.
 
 Zenith delays
 ~~~~~~~~~~~~~
 
-``ZHD``, the zenith hydrostatic (dry) delay, is either written out or computed
-by the Saastamoinen formula
+``ZHD``, the zenith hydrostatic (dry) delay, is either written out
+(``kind: explicit``, applied unchanged at every antenna) or computed
+(``kind: saastamoinen``) from each antenna's own pressure and height:
 
 .. math::
 
-   \mathrm{ZHD} = \frac{0.0022768\, P_0}
-       {1 - 0.00266 \cos 2\phi - 0.00028\, h_\mathrm{km}},
+   \mathrm{ZHD} = \frac{0.0022768\, P}
+       {1 - 0.00266 \cos 2\phi - 0.00028\, H_\mathrm{km}}.
 
-with the surface pressure :math:`P_0` in hPa. The latitude :math:`\phi` and each
-antenna's height come from the **resolved instrument**, not from the document,
-so an array on a slope really does get different dry delays. About 2.31 m at
-standard sea-level pressure.
+About 2.31 m at standard sea-level pressure. With ``kind: saastamoinen``,
+``wet_model`` is required: ``saastamoinen`` computes Saastamoinen's wet delay
 
-``ZWD``, the zenith wet delay, is written out and has no model. Every credible
-wet model needs humidity and temperature profiles RadioSim does not have, and a
-model field with nothing behind it is exactly the surface this section exists to
-remove.
+.. math::
+
+   \mathrm{ZWD} = 0.002277 \left(\frac{1255}{T} + 0.05\right) e
+
+from each antenna's temperature and vapour pressure (about 0.10 m at 15 °C and
+60 % humidity), and ``explicit`` takes ``zenith_wet_delay_m`` — for a wet delay
+measured by a radiometer or GNSS — at every antenna.
 
 Mapping functions
 ~~~~~~~~~~~~~~~~~
 
 ``mapping_function`` is **required**, with no default: which atmosphere model a
 run uses is a scientific decision, and a block that omits it is rejected by
-name. Earlier releases silently used ``niell``; writing ``niell`` gives those
-results bit for bit.
+name. It carries both the delay and the opacity from zenith to the slant path.
 
 ``simple`` is the flat-atmosphere :math:`1/\sin(\mathrm{el})`. ``niell`` is the
 Niell (1996) three-term continued fraction
@@ -1516,11 +1581,12 @@ the minus sign, and Niell's own Fig. 2 shows the hydrostatic function largest
 in winter). The continued fraction above is likewise the corrected form of his
 eq. (4). The height correction adds
 :math:`\bigl(1/\sin \mathrm{el} - m(\mathrm{el}; a_\mathrm{ht}, b_\mathrm{ht},
-c_\mathrm{ht})\bigr)\, h_\mathrm{km}`, linear in the height and applied to a site
-below sea level as well. Niell gives his functions for elevations down to 3°.
+c_\mathrm{ht})\bigr)\, H_\mathrm{km}`, linear in the height above sea level and
+applied to a site below sea level as well. Niell gives his functions for
+elevations down to 3°.
 At or below the horizon there is no slant path, and both ``niell`` and
 ``simple`` raise a ``ValueError`` naming the elevation, as does the opacity
-factor ``exp(-tau_0 / (2 sin el))``, which below the horizon would be a gain; the
+factor, which below the horizon would be a gain; the
 solvers' strict horizon mask never passes them such a direction. Just above the
 horizon, below about 5.6e-309 rad, ``1 / sin(el)`` and the hydrostatic height
 correction can pass the largest float64; a value that float64 can hold is
@@ -1532,7 +1598,41 @@ direction past the zenith, ``180° - el`` above the horizon on the opposite
 azimuth, and maps through ``sin(el)`` like its reflection. Both functions are exactly
 ``1`` at zenith, which is what makes a *zenith* delay meaningful. At 5° elevation and
 45° N at sea level the hydrostatic function runs from 10.152 on day 28 to 10.106
-half a year later, against the flat-atmosphere 11.47.
+half a year later, against the flat-atmosphere 11.47. At 10° the opacity airmass
+under ``niell`` is 5.556 (hydrostatic) and 5.657 (wet) against the flat 5.759.
+
+Opacity
+~~~~~~~
+
+The optional ``opacity`` block resolves one zenith power opacity per antenna and
+channel, split into a part carried by :math:`m_h` and a part carried by
+:math:`m_w`. Two models:
+
+* ``model: itu_r_p676_12_annex2`` — Recommendation ITU-R P.676: the Annex 1
+  line-by-line specific attenuation of oxygen (44 lines, the Debye and nitrogen
+  continua) and water vapour (35 lines, including the wet-continuum
+  pseudo-line), times the closed-form P.676-12 Annex 2 equivalent heights, at
+  each antenna's own weather. Oxygen goes with :math:`m_h`, water vapour with
+  :math:`m_w`; under ``simple`` that is the Recommendation's cosecant law
+  (eq. 40) exactly. ``water_vapour`` is required: ``surface_density`` uses the
+  water-vapour equivalent height from the surface humidity, and
+  ``integrated_water_vapour`` uses the Recommendation's section 2.3 method from a
+  measured column ``integrated_water_vapour_kg_per_m2`` (the method it prefers
+  when a column is known). The edition is in the name because P.676-13 replaced
+  the closed-form oxygen equivalent height by a data file RadioSim does not
+  ship. Reproduces the ITU validation examples for P.676-12 to their six printed
+  decimals. The Recommendation's own limits are refused, not extrapolated:
+  channels below 1 GHz or above 350 GHz, channels within 0.5 GHz of a line
+  centre (most of 50–70 GHz, and around 22.2, 118.8, 183.3 and 325 GHz), an
+  antenna more than 10 km above sea level, and ``minimum_elevation_deg`` below 5.
+  At a 15 °C, 60 %, 1013.25 hPa sea-level site the zenith opacity is 0.0073 at
+  1.4 GHz, 0.096 at 21.4 GHz and 0.101 at 41.4 GHz.
+* ``model: per_channel`` — ``zenith_opacity``, one value per channel in channel
+  order (the count must match the run's channels), applied at every antenna and
+  carried by the ``mapping_component`` named (``hydrostatic`` or ``wet``,
+  required). This is the route below 1 GHz, where P.676 does not apply (an
+  extrapolation of its Annex 1 gives about 2e-4 dB/km of oxygen absorption at
+  100 MHz), and for an opacity measured with a tipping radiometer.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -1542,18 +1642,29 @@ Configuration
    jones:
      T:
        zenith_delay:
-         kind: saastamoinen         # explicit | saastamoinen
-         surface_pressure_hpa: 1013.25
-         zenith_wet_delay_m: 0.05
-       mapping_function: niell      # simple | niell; required, no default
+         kind: saastamoinen            # explicit | saastamoinen
+         wet_model: saastamoinen       # saastamoinen | explicit (+ zenith_wet_delay_m)
+       surface_meteorology:            # required by saastamoinen and P.676
+         pressure_hpa: 1013.25         # total barometric pressure
+         temperature_k: 288.15
+         relative_humidity_percent: 60.0
+         saturation_vapour_pressure: itu_r_p453_water
+         temperature_lapse_rate_k_per_km: 6.5
+       geoid_undulation_m: 20.0        # N at the site; H = h - N
+       mapping_function: niell         # simple | niell; required, no default
        minimum_elevation_deg: 5.0
-       opacity:                     # optional; absent means transparent
-         zenith_opacity: 0.02
+       opacity:                        # optional; absent means transparent
+         model: itu_r_p676_12_annex2   # or per_channel
+         water_vapour: surface_density # or integrated_water_vapour
 
-With ``kind: explicit`` the pressure is replaced by
-``zenith_hydrostatic_delay_m``. ``minimum_elevation_deg`` is **required**: where
-a model stops being trusted is a scientific decision, and a default would make
-it RadioSim's. Write ``0.0`` to accept every direction the horizon mask passes.
+With ``kind: explicit`` the delays are ``zenith_hydrostatic_delay_m`` and
+``zenith_wet_delay_m``. ``minimum_elevation_deg`` is **required**: where a model
+stops being trusted is a scientific decision, and a default would make it
+RadioSim's. Write ``0.0`` to accept every direction the horizon mask passes
+(not with P.676 opacity). Every input a model reads is required, and every input
+nothing reads is refused: ``surface_meteorology`` without Saastamoinen or P.676,
+or ``geoid_undulation_m`` with only explicit delays, ``simple`` mapping and a
+per-channel opacity, is an error, not a silent no-op.
 
 What an interferometer actually sees
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1564,27 +1675,25 @@ cancels *exactly*, source by source and baseline by baseline. That is
 interferometry rather than a limitation of this implementation: an
 interferometer measures the **differential** delay between two antennas.
 
-What breaks the symmetry in RadioSim's model is the antennas' own heights, which
-enter through both the Saastamoinen formula and the Niell height correction — so
-an array on a slope has a real tropospheric phase and a perfectly flat one does
-not. The opacity is different: it attenuates each antenna's voltage, so it
-changes the visibilities of any array at all. RadioSim does not model a
-per-antenna atmosphere (different pressures, or a turbulent screen); that is
-out of scope.
-
-One consequence worth stating plainly: ``surface_pressure_hpa`` is the pressure
-at the antennas, and RadioSim does **not** extrapolate it with height. The
-height enters the Saastamoinen formula only through its gravity correction, as
-published. An array with a kilometre of relief and one configured pressure is
-therefore modelling one pressure, not two.
+What breaks the symmetry in RadioSim's model is the antennas' own heights: their
+pressures, temperatures and humidities differ through the lapse, and the heights
+enter the Saastamoinen formula and the Niell height correction. An array on a
+slope has a real tropospheric phase; so, slightly, does a flat one, whose outer
+antennas stand above the ellipsoid at the centre. The opacity is different: it
+attenuates each antenna's voltage, so it changes the visibilities of any array
+at all. A turbulent screen, and weather that varies across the array other than
+by height, are not modelled.
 
 Rejections
 ~~~~~~~~~~
 
-* A negative ``zenith_opacity`` is rejected — *"a negative opacity would
-  amplify."*
+* A negative ``zenith_opacity`` in a ``per_channel`` table is rejected — *"a
+  negative opacity would amplify."*
 * A ``T`` with no delay and no opacity is rejected as an identity, like every
   other term that cannot change the visibilities.
+* P.676 opacity outside the Recommendation's range, a saturation formula outside
+  its temperature range, and a ``per_channel`` table of the wrong length are
+  rejected at resolution, naming the value.
 * A direction below ``minimum_elevation_deg`` that survived the horizon mask is
   rejected **when the solver evaluates it**, not at parse time: the condition is
   about directions, and no direction exists before the solver resolves one. The

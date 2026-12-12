@@ -1530,12 +1530,20 @@ its integration time come from the observation, not from the term.
      T:
        zenith_delay:
          kind: saastamoinen      # explicit | saastamoinen
-         surface_pressure_hpa: 1013.25
-         zenith_wet_delay_m: 0.05
+         wet_model: saastamoinen # saastamoinen | explicit (+ zenith_wet_delay_m)
+       surface_meteorology:      # at the reference position; carried to each antenna
+         pressure_hpa: 1013.25   # total barometric pressure
+         temperature_k: 288.15
+         relative_humidity_percent: 60.0
+         saturation_vapour_pressure: itu_r_p453_water  # | itu_r_p453_ice | bolton_1980
+         temperature_lapse_rate_k_per_km: 6.5
+       geoid_undulation_m: 20.0  # N at the site; height above sea level = h - N
        mapping_function: niell   # simple | niell; required, no default
        minimum_elevation_deg: 5.0
        opacity:                  # optional; absent means transparent
-         zenith_opacity: 0.02
+         model: per_channel      # | itu_r_p676_12_annex2 (1-350 GHz only)
+         zenith_opacity: [0.02]  # one value per channel
+         mapping_component: hydrostatic  # | wet
      Z:
        tec:
          kind: constant          # constant | gradient

@@ -828,7 +828,11 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
             "zenith_delay": {"kind": "explicit"},
             "mapping_function": "simple",
             "minimum_elevation_deg": 0.0,
-            "opacity": {"zenith_opacity": 0.3},
+            "opacity": {
+                "model": "per_channel",
+                "zenith_opacity": [0.3] * 3,
+                "mapping_component": "hydrostatic",
+            },
         }
     }
 

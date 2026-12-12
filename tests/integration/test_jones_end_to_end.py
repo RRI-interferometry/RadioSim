@@ -81,14 +81,22 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
     # useful in a shipped example than a value chosen to be safe.
     "T": {
         "T": {
-            "zenith_delay": {
-                "kind": "saastamoinen",
-                "surface_pressure_hpa": 1013.25,
-                "zenith_wet_delay_m": 0.15,
+            "zenith_delay": {"kind": "saastamoinen", "wet_model": "saastamoinen"},
+            "surface_meteorology": {
+                "pressure_hpa": 1013.25,
+                "temperature_k": 288.15,
+                "relative_humidity_percent": 60.0,
+                "saturation_vapour_pressure": "itu_r_p453_water",
+                "temperature_lapse_rate_k_per_km": 6.5,
             },
+            "geoid_undulation_m": 0.0,
             "mapping_function": "niell",
             "minimum_elevation_deg": 1.0,
-            "opacity": {"zenith_opacity": 0.05},
+            "opacity": {
+                "model": "per_channel",
+                "zenith_opacity": [0.05] * 3,
+                "mapping_component": "hydrostatic",
+            },
         }
     },
     "Z": {
@@ -145,9 +153,14 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         "D": {"d_terms": {"kind": "ixr", "ixr_db": 30.0}},
         "T": {
             "mapping_function": "niell",
+            "geoid_undulation_m": 0.0,
             "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
             "minimum_elevation_deg": 1.0,
-            "opacity": {"zenith_opacity": 0.02},
+            "opacity": {
+                "model": "per_channel",
+                "zenith_opacity": [0.02] * 3,
+                "mapping_component": "hydrostatic",
+            },
         },
         "Z": {
             "tec": {"kind": "constant", "vertical_tec_tecu": 15.0},

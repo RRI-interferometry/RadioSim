@@ -191,9 +191,17 @@ _JONES_CASES = {
     "T": {
         "zenith_delay": {
             "kind": "saastamoinen",
-            "surface_pressure_hpa": 1013.25,
+            "wet_model": "explicit",
             "zenith_wet_delay_m": 0.1,
         },
+        "surface_meteorology": {
+            "pressure_hpa": 1013.25,
+            "temperature_k": 288.15,
+            "relative_humidity_percent": 0.0,
+            "saturation_vapour_pressure": "itu_r_p453_water",
+            "temperature_lapse_rate_k_per_km": 6.5,
+        },
+        "geoid_undulation_m": 0.0,
         "mapping_function": "niell",
         "minimum_elevation_deg": 1.0,
     },
