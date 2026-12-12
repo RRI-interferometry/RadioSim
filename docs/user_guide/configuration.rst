@@ -60,6 +60,7 @@ Local formats also require explicit identity and geodetic location:
      start_time: "2025-01-01T00:00:00"
      duration_seconds: 60.0
      time_step_seconds: 10.0
+     exposure_rule: full_cadence
 
    obs_frequency:
      mode: explicit
@@ -170,6 +171,9 @@ implicitly.
 ``execution.backend`` is exactly ``numpy``, ``jax``, ``dask``, or ``auto``. See
 :doc:`backends` for what each one executes, for ``auto``'s precedence, and for
 the measured comparison between them.
+``backend: dask`` also requires ``execution.dask.chunks`` (``whole_array`` or the
+largest chunk in bytes), and ``execution.dask`` is refused with any other
+backend; :doc:`backends` says why the choice has no default.
 
 Simulator selection
 -------------------
@@ -243,14 +247,62 @@ The full-sidereal time variant
 ------------------------------
 
 ``obs_time`` has two shapes. The untagged UTC interval is the only ``rime``
-input and is unchanged:
+input:
 
 .. code-block:: yaml
 
    obs_time:
      start_time: "2025-01-01T00:00:00"
-     duration_seconds: 60.0
+     duration_seconds: 65.0
      time_step_seconds: 10.0
+     exposure_rule: clip_last
+
+``start_time`` is an ISO-8601 UTC calendar timestamp, ``YYYY-MM-DD``
+optionally followed by ``Thh:mm``, ``:ss`` and any number of fractional
+digits, with an optional ``Z`` or ``+hh:mm`` / ``-hh:mm`` offset (converted to
+UTC). It is read exactly, digit for digit, and the result records it with every
+fractional digit (at least three). Other spellings astropy accepts, such as
+``2025:001:00:00:00`` or ``J2025.0``, are refused: write a year-day start as its
+calendar date, ``2025-01-01T00:00:00``. ``start_time`` is the centre
+of the first sample, so the observation interval is
+``[start_time - time_step_seconds/2, start_time - time_step_seconds/2 +
+duration_seconds)`` and holds ``ceil(duration_seconds / time_step_seconds)``
+samples (a quotient within 32 ulp of an integer counts as that integer).
+Sample ``k`` is centred ``k * time_step_seconds`` after ``start_time``.
+
+``exposure_rule`` is required and decides the last sample when the duration is
+not a whole number of cadences:
+
+``full_cadence``
+   Every sample is ``time_step_seconds`` wide. The example above gets seven
+   10 s samples, 70 s of exposure, the last running 5 s past the interval.
+``clip_last``
+   The last sample ends at the end of the interval. In the example it is 5 s
+   wide and centred on the middle of those 5 s, 57.5 s after ``start_time``;
+   65 s of exposure in all.
+
+The two give the same grid when the duration is a whole number of cadences. A
+duration shorter than one cadence is refused under both rules: its only sample
+would be centred before ``start_time``. Set ``time_step_seconds`` to the
+duration instead. The
+last sample's width is the ``integration_time`` every consumer uses: the Q
+time-smearing term, the noise stage's ``tau``, and the integration time each
+export writes. ``weights`` stay a sample count (1 per sample) under both rules;
+a noisy UVFITS or Measurement Set export with ``weights_export:
+inverse_variance`` follows the shorter ``tau``. A noiseless export has no
+inverse-variance weights, so there the shorter exposure is only in the
+integration time (``INTTIM``; ``EXPOSURE`` and ``INTERVAL``).
+
+Each sample centre is the exact instant (the decimal start plus an exact
+multiple of the binary cadence, through any leap second, on a TAI timeline)
+rounded once to the nearest two-part Julian date, an integer ``jd1`` and a
+``jd2`` in ``(-0.5, 0.5]``: at most 2.4e-12 s from the exact instant. The HDF5
+result keeps that pair and the exact ``start_time`` spelling. The JSON summary's
+``observation`` block has the exact start as ``start_time_iso_utc`` and the
+first and last sample centres rounded to the nanosecond. UVFITS and Measurement
+Set exports pass through pyuvdata, whose ``time_array`` is a one-part float64
+Julian date, so the times in both files are good only to about 2e-5 s. Use the
+HDF5 result where a finer time matters.
 
 Every sample centre must lie inside the pinned offline IERS Earth-orientation
 table; one outside it is rejected during resolution with issue code
@@ -265,6 +317,13 @@ The m-mode solver takes the distinct strict variant instead:
      start_time: "2025-01-01T00:00:00"
      sidereal_samples: 257
      integration_fraction: 1.0
+
+This ``start_time`` must be a whole number of milliseconds; a finer one is
+refused with issue code ``mmode_start_time_resolution``. The solver anchors its
+celestial frame at the millisecond while the Earth Rotation Angle grid uses
+every digit, so a finer start would put the two up to 0.5 ms (3.6e-8 rad of
+Earth rotation) apart. Round the start to the millisecond yourself, or use
+``rime``. Trailing zeros do not matter: ``.1230`` is accepted.
 
 ``sidereal_samples`` is a strict positive integer. ``integration_fraction`` is a
 strict finite float in ``(0, 1]`` that scales the exposure top hat without
@@ -605,6 +664,66 @@ keys of the simulator registry — ``rime`` and ``mmode``. A document
 that still sets ``visibility.calculation_type`` is rejected with removed-field
 guidance; see :doc:`../migration_guide`.
 
+Phase centre (``visibility.phase_center``)
+------------------------------------------
+
+Without ``visibility.phase_center`` the direct-sum solvers phase to the fixed
+local zenith (zenith drift), exactly as before the block existed:
+``K = exp(-2 pi i (u l + v m + w (n - 1)))`` with ``(u, v, w)`` the ENU baseline
+in wavelengths. ``kind: zenith_drift`` says the same thing in words. It is
+dropped from the configuration dump and the resolved echo just as an absent
+block is, so it gives the same result, the same ``scientific_sha256`` and the
+same ``provenance_sha256``.
+
+``kind: tracked`` phases every sample to a fixed right ascension and
+declination:
+
+.. code-block:: yaml
+
+   visibility:
+     phase_center:
+       kind: tracked
+       frame: icrs          # or fk5, which then also needs equinox
+       ra_deg: 30.0
+       dec_deg: -35.0
+       name: FIELD-A        # the catalogue name written to UVFITS and MS
+
+Every field is required; ``equinox`` (a Julian epoch such as ``J2000.0``) is
+required for ``fk5`` and refused for ``icrs``. Which frame the coordinate is
+meant in has two legitimate readings, so it is never defaulted.
+
+What it means, exactly:
+
+* The coordinate is held fixed. Its direction ``s0(t)`` at each sample centre is
+  that coordinate carried through the same pressure-zero Astropy transform, at
+  the same site and under the same pinned Earth-orientation table, as every sky
+  source. A source at the centre's ICRS coordinate therefore has
+  ``s - s0 = 0`` exactly, and its visibility is real and constant.
+* The geometric phase becomes ``exp(-2 pi i b.(s - s0(t)) / lambda)``, with
+  ``b`` the ENU baseline ``x_q - x_p``; ``Q`` measures its residual delay and
+  fringe rate from ``s0(t)`` (see :doc:`jones_terms`).
+* Nothing else moves. The beam still points where the mount points (the zenith,
+  or a static ``beams.pointing`` offset), every direction-dependent term sees
+  the same directions, and ``G``'s elevation curve still uses the pointing
+  elevation. A tracked phase centre is a correlator choice, not a tracking
+  telescope; a pointing that follows the sky is not modelled.
+* The result records the centre (``result.phase_center``, a
+  ``TrackedPhaseCenter``) and the solver convention
+  ``radiosim.rime-tracked-phase-center.v1``. UVFITS and Measurement Set exports
+  declare one sidereal catalogue entry in the stated frame, with ``cat_epoch``
+  2000.0 for ``icrs`` and the equinox's Julian epoch for ``fk5`` (1950.0 for
+  ``J1950.0``), and their ``uvw`` follow pyuvdata's projected frame: ``w``
+  toward the apparent centre, ``v`` toward the declared frame's north. A
+  Measurement Set can state ``fk5`` only at ``J2000.0`` (casacore's ``J2000``
+  reference; its ``B1950`` is FK4), so its export refuses an ``fk5`` centre at
+  any other equinox before writing anything; UVFITS writes it.
+* ``execution.simulator: mmode`` refuses a tracked centre at the config stage
+  (issue ``mmode_phase_center``): its frozen-frame transfer is stationary only
+  for the fixed zenith.
+
+Apparent-of-date coordinates (a "fixed apparent RA/Dec") are not offered: no
+pyuvdata phase frame can label them, so a file could not state what it holds.
+
 .. _output-and-result-formats:
 
 Output and result formats
@@ -612,6 +731,22 @@ Output and result formats
 
 ``result_format`` accepts exactly ``hdf5``, ``summary_json``, ``ms``, or
 ``uvfits``. HDF5 is complete; summary JSON is metadata-only.
+
+HDF5, Measurement Set and UVFITS store ``complex64`` or ``complex128``
+visibilities. ``execution.precision.output: float128`` (the ``extended``
+preset) gives a ``complex256`` result, so a run that saves it in one of those
+three formats is refused before it is solved, by ``radiosim validate``, by
+config mode and by ``Simulator.check_result_format``, with
+``UnrepresentableResultDtypeError`` naming ``summary_json`` as the format that
+accepts it. To keep the visibilities, set ``output`` to ``float64`` or
+``float32``.
+
+An HDF5 file (schema ``6.0.0``) stores the per-sample UTC centres and
+integration widths once, as the ``coordinates/time`` datasets, so its size
+grows with the number of samples only through datasets. Up to schema
+``5.0.0`` the same arrays were repeated inside the resolved configuration
+string, and a run of about 30,000 samples could not be saved. The layout is
+described in ``docs/api/io.rst``.
 
 ``run_subdir`` names the run directory under ``output_dir``. It is one path
 component; omitted or ``null`` derives a name from the telescope, the first
@@ -663,7 +798,7 @@ RadioSim computes with the coherency
 result, HDF5, summary JSON and the ``UVData`` object of
 ``project_simulation_result`` hold it. That object declares it
 (``pol_convention="sum"``), and so does a native HDF5 file, through the root
-attribute ``pol_convention = "sum"`` of schema ``5.0.0``, and so does the
+attribute ``pol_convention = "sum"`` (added in schema ``5.0.0``), and so does the
 in-memory result (``SimulationResult.pol_convention``). CASA forms Stokes I
 as ``(XX + YY) / 2``, the ``avg`` convention, and so reads half the flux of a
 ``sum`` file:
@@ -1379,7 +1514,7 @@ not settle is required and has no default:
    noise:
      seed: 20261208                       # integer in [0, 2**63)
      generator: radiosim.philox4x32-10.box-muller.v1
-     model: independent
+     model: independent                   # or baseline_covariance, array_covariance
      receiver:
        sefd_per_receptor_jy: 400.0        # or t_rx_k with effective_area_m2
      sky_temperature: run_autocorrelations  # or excluded
@@ -1390,12 +1525,26 @@ not settle is required and has no default:
 
 Rules checked before the run:
 
+- ``model`` says what is correlated with what: nothing (``independent``), the
+  four products of one baseline (``baseline_covariance``), or every two products
+  of the array (``array_covariance``). The last two include the strong-source
+  term. The variance of each product is the same under all three.
 - ``receiver`` takes exactly one of ``sefd_per_receptor_jy`` and ``t_rx_k``.
-  ``t_rx_k`` needs ``effective_area_m2``; an SEFD refuses it.
-- Each receiver quantity is a number, an inline table (``default``,
-  ``antennas`` keyed by antenna number, ``interpolation``) or a ``file``
-  (with ``interpolation``). ``interpolation`` (``exact`` or ``linear``) is
-  required for a file or an inline frequency table and refused otherwise.
+  ``t_rx_k`` needs ``effective_area_m2``, a configured area or
+  ``from_beam_solid_angle`` (the area the run's own beam implies); an SEFD
+  refuses it.
+- ``aperture_physics`` (``in_pattern`` or ``divided_out``) is accepted only
+  with ``from_beam_solid_angle``. The run requires it when ``beams`` carries an
+  ``aperture_physics`` block (``noise_beam_area_aperture_choice_required``) and
+  refuses it otherwise (``noise_beam_area_aperture_choice_unused``).
+- Each receiver quantity is a number, a receptor pair (``{x: ..., y: ...}``
+  or ``{r: ..., l: ...}``, always both receptors), an inline table
+  (``default``, ``antennas`` keyed by antenna number, ``interpolation``; each
+  value a number, a frequency table or a pair) or a ``file`` (with
+  ``interpolation``, and an optional ``receptor`` column).
+  ``interpolation`` (``exact`` or ``linear``) is required for a file or an
+  inline frequency table and refused otherwise. See
+  :doc:`thermal_noise` for the receptor and beam-area rules.
 - ``autocorrelations`` is required unless ``baseline_selection.correlations``
   is ``cross``, and refused when it is.
 - ``weights_export: inverse_variance`` with ``receiver_bias_only`` is refused
@@ -1474,12 +1623,20 @@ its integration time come from the observation, not from the term.
      T:
        zenith_delay:
          kind: saastamoinen      # explicit | saastamoinen
-         surface_pressure_hpa: 1013.25
-         zenith_wet_delay_m: 0.05
+         wet_model: saastamoinen # saastamoinen | explicit (+ zenith_wet_delay_m)
+       surface_meteorology:      # at the reference position; carried to each antenna
+         pressure_hpa: 1013.25   # total barometric pressure
+         temperature_k: 288.15
+         relative_humidity_percent: 60.0
+         saturation_vapour_pressure: itu_r_p453_water  # | itu_r_p453_ice | bolton_1980
+         temperature_lapse_rate_k_per_km: 6.5
+       geoid_undulation_m: 20.0  # N at the site; height above sea level = h - N
        mapping_function: niell   # simple | niell; required, no default
        minimum_elevation_deg: 5.0
        opacity:                  # optional; absent means transparent
-         zenith_opacity: 0.02
+         model: per_channel      # | itu_r_p676_12_annex2 (1-350 GHz only)
+         zenith_opacity: [0.02]  # one value per channel
+         mapping_component: hydrostatic  # | wet
      Z:
        tec:
          kind: constant          # constant | gradient
@@ -1567,8 +1724,9 @@ The whole section is optional. Omitting it is exactly equivalent to::
      output_basis: auto
 
 ``default.basis`` is exactly ``linear`` (feeds ``x``, ``y``) or ``circular``
-(feeds ``r``, ``l``, IAU sense). Every antenna carries exactly two ideal
-orthogonal feeds. ``default.feed_rotation_deg`` is a finite static offset from
+(feeds ``r``, ``l``, IAU sense). Every antenna carries an ideal orthogonal
+pair, a general pair given by ``feeds``, or one feed given by ``single_feed``
+(both below). ``default.feed_rotation_deg`` is a finite static offset from
 the nominal orientation of the selected basis, in degrees.
 ``output_basis`` is ``auto``, ``linear``, or ``circular``, and selects the one
 basis every reported visibility is expressed in.
@@ -1629,8 +1787,86 @@ Circular-native receptors reported in a linear basis:
 ``instrument.diameter_overrides`` and ``beams.assignments``, so
 ``{kind: number, number: N}`` and ``{kind: name, name: NAME}`` are both
 accepted. Each entry must set at least one of ``basis``,
-``feed_rotation_deg`` or ``parked_feed_angle_deg``, and no two entries may
-resolve to the same canonical antenna.
+``feed_rotation_deg``, ``parked_feed_angle_deg``, ``feeds`` or
+``single_feed``, and no two entries may resolve to the same canonical antenna.
+
+.. _receptor-feed-pairs:
+
+**General feed pairs.** In place of ``basis`` and ``feed_rotation_deg``, the
+default block or an override may give ``feeds``: two feeds that are elliptical,
+not orthogonal, or both. Every field is required.
+
+.. code-block:: yaml
+
+   receptors:
+     default:
+       feeds:
+         labels: linear        # products reported as XX, XY, YX, YY
+         handedness: iau       # ieee | iau | optics
+         first:  {orientation_deg: 88.0, ellipticity_deg: 2.5}   # the x feed
+         second: {orientation_deg: -1.0, ellipticity_deg: -1.5}  # the y feed
+     frame: az_za
+
+``orientation_deg`` is the position angle of the feed's polarization ellipse,
+North through East, in the same frame and sense as ``feed_rotation_deg``.
+``ellipticity_deg`` is in ``[-45, 45]``: ``tan|eps|`` is the axis ratio, ``0``
+a linear feed and ``+-45`` a circular one. Its sign is the handedness, read
+under ``handedness``: ``ieee`` and ``iau`` are the same reading (positive is
+right-handed, the feed whose auto-correlation is ``(I + V)/2`` with IAU Stokes
+``V``); ``optics`` is the opposite (Born and Wolf). The feed's response row in
+``(North, East)`` is
+``cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)`` with ``s = +1``
+(``ieee``, ``iau``) or ``-1`` (``optics``), so ``eps = 0`` at ``t = 90 + chi``
+and ``t = chi`` reproduces the ideal linear pair rotated by ``chi``, and
+``eps = +45`` and ``-45`` at ``t = chi`` the ideal circular pair.
+
+A general pair is reported **natively**: its four products carry the labels
+``labels`` names, and ``output_basis`` must resolve to that basis (another
+basis is refused with ``UnsupportedBasisTransformError``, because no unitary
+transform is defined for a pair without an ideal native basis). Two feeds
+matched to the same polarization (``|det C|`` below ``1e-9``) are refused with
+``DegenerateFeedPairError``. An override that turns a general-pair antenna back
+into an ideal one must give both ``basis`` and ``feed_rotation_deg``. A general
+pair is refused, with ``UnsupportedFeedGeometryError``, by full-efield beams,
+the ``mmode`` solver and the UVData, UVFITS and Measurement Set exports; see
+:doc:`jones_matrices`.
+
+.. _receptor-single-feeds:
+
+**Single feeds.** An antenna with one receptor gives ``single_feed`` in place
+of ``basis``, ``feed_rotation_deg`` and ``feeds`` (in ``default`` or an
+override). Every field is required.
+
+.. code-block:: yaml
+
+   receptors:
+     default:
+       basis: linear
+     overrides:
+       - antenna: {kind: number, number: 0}
+         single_feed:
+           label: x              # x | y (XX..YY) or r | l (RR..LL)
+           handedness: iau       # ieee | iau | optics
+           orientation_deg: 90.0 # an ideal x feed: X is East
+           ellipticity_deg: 0.0
+     frame: az_za
+
+``label`` is the correlation slot the feed reports under (``x`` and ``r`` are
+slot 0, ``y`` and ``l`` slot 1); the ellipse fields are those of one feed of a
+``feeds`` pair. ``C`` is the feed's response row in its slot and an exact zero
+row in the other. A baseline forms only the products both its antennas have a
+receptor for: one between two single feeds, two between a single feed and a
+pair, four between pairs. A product a baseline does not form is **absent**:
+``flags`` is ``True``, ``weights`` is ``0`` and the value is NaN (with noise,
+``noise_sigma`` is NaN there too); it is never a zero. ``output_basis`` must
+resolve to the label's basis, because a lone feed measures one component of
+the field and no basis change exists for it. ``D`` and ``X`` are refused in a
+run with a single-feed antenna, as is a ``per_antenna`` entry of ``G``, ``B``,
+``Rc`` or ``Kd`` that names the absent feed, or an ``M`` entry other than ``1``
+on a product a baseline does not form (``SingleFeedTermError``). Full-efield
+beams, the ``mmode`` solver and the UVData, UVFITS and Measurement Set exports
+refuse a single feed; HDF5 keeps the absent products flagged. See
+:doc:`jones_matrices`.
 
 .. _receptor-frame-config:
 

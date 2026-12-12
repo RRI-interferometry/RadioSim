@@ -33,7 +33,11 @@ import pytest
 from radiosim.api.simulator import Simulator
 from radiosim.io.config_resolution import UnsupportedConfigError
 from radiosim.io.result_format import ResultFormat
-from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
+from tests.fixtures.configs import (
+    backend_execution,
+    hybrid_config_mapping,
+    valid_config_mapping,
+)
 
 _SPEED_OF_LIGHT_M_PER_S = 299792458.0
 
@@ -547,7 +551,7 @@ def _run_beamfits(
     else:
         data = hybrid_config_mapping(tmp_path, component="healpix", **overrides)
     if backend is not None:
-        data["execution"]["backend"] = backend
+        data["execution"].update(backend_execution(backend))
     simulator = Simulator.from_mapping(data, base_dir=tmp_path)
     return simulator, simulator.run(progress=False)
 

@@ -971,6 +971,9 @@ def test_tier6b_execution_declares_two_typed_worker_blocks_with_documented_defau
         "offline",
         "sky_loading",
         "solver",
+        # ``execution.dask`` is required with ``backend='dask'`` and forbidden
+        # with any other backend (queue row 12).
+        "dask",
     }
     assert isinstance(execution.sky_loading, SkyLoadingConfig)
     assert isinstance(execution.solver, SolverExecutionConfig)

@@ -68,6 +68,7 @@ def _instrument_mapping(tmp_path, *, include_diameters: bool = True):
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 1.0,
             "time_step_seconds": 1.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",
@@ -352,6 +353,7 @@ def test_point_and_healpix_keep_canonical_negative_phase_sign(tmp_path, monkeypa
         start_time=obstime.isot,
         duration_seconds=1.0,
         cadence_seconds=1.0,
+        exposure_rule="full_cadence",
     )
 
     point_result = calculate_visibility(
@@ -371,6 +373,8 @@ def test_point_and_healpix_keep_canonical_negative_phase_sign(tmp_path, monkeypa
             healpix=_OnePixelHealpix(),
             has_polarized_healpix_maps=False,
             brightness_conversion="rayleigh-jeans",
+            polarization_brightness_conversion="rayleigh-jeans",
+            coherent_brightness_conversion=False,
             model_name="one-pixel-phase-sign",
         ),
         instrument=instrument,
@@ -417,6 +421,7 @@ def test_memory_estimation_uses_canonical_selected_inventory_counts(tmp_path):
         "kernel_n_sources": 4,
         "n_frequencies": 5,
         "n_times": 1,
+        "precision": None,
     }
     assert estimate["precision_factor"] == 1.0
 

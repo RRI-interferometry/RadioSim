@@ -201,7 +201,6 @@ def test_term_metadata_matches_section_18_2() -> None:
     assert term.is_direction_dependent is False
     assert term.is_time_dependent is False
     assert term.is_frequency_dependent is False
-    assert term.is_baseline_dependent is False
 
 
 @pytest.mark.parametrize(

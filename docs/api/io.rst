@@ -89,7 +89,7 @@ Instrument sources
 Versioned HDF5 results
 ----------------------
 
-``radiosim.visibility`` schema version ``5.0.0`` is the complete,
+``radiosim.visibility`` schema version ``6.0.0`` is the complete,
 reconstructable result format.  Its canonical extension is ``.h5``.
 The direct APIs are:
 
@@ -116,7 +116,7 @@ parallel hands in both bases.  The written ``polarization_basis`` and
 ``correlations`` are validated against each other on read, and only those two
 label tuples in that order are accepted.
 
-The root attribute ``pol_convention`` is ``"sum"`` in every ``5.0.0`` file:
+The root attribute ``pol_convention`` is ``"sum"`` in every ``6.0.0`` file:
 the visibilities satisfy ``XX + YY = I`` (pyuvdata's ``sum`` convention, from
 the factor 1/2 of the coherency).  The reader refuses a file without it, with
 a message naming it, and a file whose value is anything else.  Only Measurement
@@ -134,7 +134,28 @@ centres, integration durations, frequency centres and channel widths,
 canonical antenna and baseline identity and geometry, location, phase centre,
 and immutable provenance.  Both the scientific fingerprint and the
 provenance fingerprint are stored and recomputed on read.  Complex256 is
-rejected instead of being silently cast.
+rejected instead of being silently cast, and a run whose output precision is
+``float128`` (the ``extended`` preset) is refused before it is solved when it
+names HDF5, Measurement Set or UVFITS as its result format
+(:class:`~radiosim.io.result_errors.UnrepresentableResultDtypeError`, from
+``Simulator.check_result_format``, ``radiosim validate`` and config mode);
+summary JSON, which stores no visibilities, accepts it.
+
+The per-sample time coordinates are stored once each, as the datasets
+``coordinates/time/utc_jd1``, ``coordinates/time/utc_jd2`` and
+``coordinates/time/integration_time_seconds`` (``float64``, one value per
+sample).  The resolved configuration in ``provenance/resolved_config_json``
+keeps the time grid's scalar fields (``schema_version``,
+``interval_semantics``, ``start_time_iso``, ``duration_seconds``,
+``cadence_seconds``) and leaves those three arrays out; the reader puts the
+dataset values back before it recomputes ``provenance_sha256``, so the loaded
+``resolved_config_snapshot`` equals the in-memory one and an edited time
+dataset still fails verification.  A ``6.0.0`` file whose stored resolved
+configuration repeats any of the three arrays is refused.  Schema ``5.0.0``
+repeated them inside that one JSON string, which the writer's own read-back
+limits to ``HDF5ReadLimits.max_single_string_bytes`` (1 MiB), so a run of
+about 30,000 samples (30,435 for a two-antenna run at 1 s steps) could not be
+published.
 
 Reading results across RadioSim versions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -142,7 +163,7 @@ Reading results across RadioSim versions
 A file carries two different versions, and only one of them is a
 compatibility key:
 
-- ``schema_version`` (``5.0.0``) names the on-disk **format**.  A reader
+- ``schema_version`` (``6.0.0``) names the on-disk **format**.  A reader
   accepts exactly the format it implements.  An older format is rejected with
   :class:`~radiosim.io.result_errors.UnsupportedSchemaVersionError` and the
   re-run guidance above; a newer ``MAJOR.MINOR.PATCH`` format is rejected with
@@ -153,8 +174,8 @@ compatibility key:
   built under.  It is metadata, not a compatibility key.  It is bound into
   ``provenance_sha256``, and the reader recomputes that digest from the
   version the file records, never from the release installed at read time.  A
-  ``5.0.0`` file written by one release therefore loads, bit for bit, under any
-  other release that reads ``5.0.0``, while editing the recorded version (or any
+  ``6.0.0`` file written by one release therefore loads, bit for bit, under any
+  other release that reads ``6.0.0``, while editing the recorded version (or any
   other recorded field) still fails verification with
   :class:`~radiosim.io.result_errors.UnsafeResultInputError`.
 
@@ -194,9 +215,9 @@ plausible-looking zero.
 An m-mode run's UTC sample centres and integration widths are mapped from its
 exact ERA turn grid rather than derived from a cadence, so the reader rebuilds
 that grid from the stored arrays instead of re-deriving it.  A direct run keeps
-its unchanged strict re-derivation.  Both arms still require the structured
-time datasets and the resolved-configuration snapshot to agree element for
-element.
+its unchanged strict re-derivation.  The resolved-configuration snapshot's
+per-sample arrays are the structured time datasets themselves (see above), and
+``provenance_sha256`` binds them.
 
 Publication uses an exclusively created same-directory temporary regular file.
 The writer flushes and fsyncs it, closes it, performs a complete read-back,
@@ -227,9 +248,10 @@ a summed hybrid result cannot be told from a single-component one.  Schema
 ``3.0.0`` files predate the Jones record, so a run that corrupted its
 visibilities with a configured gain or bandpass could not be told from a clean
 one.  Schema ``4.0.0`` files declare no Stokes convention (no
-``pol_convention`` root attribute).  All four are rejected with
-``UnsupportedSchemaVersionError`` and none is upgraded in place.  Re-run the
-simulation to obtain a ``5.0.0`` file.
+``pol_convention`` root attribute).  Schema ``5.0.0`` files repeat the
+per-sample time arrays inside ``provenance/resolved_config_json``.  All five
+are rejected with ``UnsupportedSchemaVersionError`` and none is upgraded in
+place.  Re-run the simulation to obtain a ``6.0.0`` file.
 
 The schema stores an **optional** ``jones`` group (added in ``4.0.0``): ``enabled_terms``,
 ``chain_order``, the per-term resolved configuration as ``term_snapshots_json``,
@@ -250,8 +272,8 @@ had a ``noise:`` section: ``record_json`` (the noise record), ``sigma`` (the
 the run stored it, ``noiseless_visibilities``.  A file without the group is read
 as a noiseless result.  The reader recomputes ``scientific_sha256`` over the
 noisy cube, the record and the sigma, and checks a stored noiseless cube
-against the record's ``noiseless_scientific_sha256``.  The schema version stays
-``5.0.0``.
+against the record's ``noiseless_scientific_sha256``.  Adding the group did
+not change the schema version (it was added under ``5.0.0``).
 
 The schema records the components in ``provenance/solver_json``
 (``components`` and ``component_element_counts``, in the canonical

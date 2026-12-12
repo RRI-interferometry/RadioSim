@@ -8,9 +8,15 @@ Every choice the physics does not settle is required, with no default:
 
 * ``seed`` keys the counter-based generator.
 * ``generator`` names the generator and its normal transform.
-* ``model`` names the noise model.  Only ``independent`` exists.
+* ``model`` says what is correlated with what.  ``independent`` draws every
+  correlation alone; ``baseline_covariance`` gives the four correlations of one
+  baseline the covariance of a correlator's noise, the strong-source term
+  included, and keeps different baselines independent; ``array_covariance``
+  does so between every two correlations of the array.  The variance of each
+  correlation is the same under all three.
 * ``receiver`` gives the receiver as a per-receptor SEFD in Jy or as a
-  receiver temperature in K with an effective area in m^2.
+  receiver temperature in K with an effective area in m^2, configured or
+  derived from the run's own beam (``from_beam_solid_angle``).
 * ``sky_temperature`` says whether the system power includes the sky as seen
   through the run's own beam (``run_autocorrelations``) or only the receiver
   (``excluded``).
@@ -30,12 +36,19 @@ Every choice the physics does not settle is required, with no default:
 channel width; with it the noise bandwidth is the channel width times the
 factor.
 
-A receiver quantity is a number, an inline table, or a file.  An inline
-table has an array-wide ``default`` and per-antenna overrides keyed by antenna
-number, and each value is a number or a frequency table.  A file is a CSV
-table with the columns ``antenna_number,frequency_hz,value``, where ``*``
-in the antenna column means every antenna not listed and ``*`` in the
-frequency column means every channel.  A frequency table maps to the run's
+A receiver quantity is a number, a receptor pair, an inline table, or a
+file.  An inline table has an array-wide ``default`` and per-antenna overrides
+keyed by antenna number, and each value is a number, a frequency table, or a
+receptor pair.  A receptor pair names both receptors of one antenna by their
+feed letters, ``x`` and ``y`` for a linear antenna or ``r`` and ``l`` for a
+circular one, each a number or a frequency table; a pair always gives both
+receptors, so one antenna's value is either shared by its two receptors or
+given for each, never half of each.  A per-antenna entry replaces the default
+whole.  A file is a CSV table with the columns
+``antenna_number,frequency_hz,value``, or ``antenna_number,receptor,
+frequency_hz,value`` with ``receptor`` one feed letter or ``*`` for both,
+where ``*`` in the antenna column means every antenna not listed and ``*`` in
+the frequency column means every channel.  A frequency table maps to the run's
 channels by the explicit ``interpolation`` (``exact`` or ``linear``); no
 table is ever extrapolated.
 """
@@ -88,7 +101,65 @@ class FrequencyTableConfig(StrictFrozenModel):
         return self
 
 
-ReceiverValueConfig = _StrictPositiveFloat | FrequencyTableConfig
+ReceptorValueConfig = _StrictPositiveFloat | FrequencyTableConfig
+
+#: The feed letters of each receptor basis, in receptor order.
+RECEPTOR_FEED_PAIRS: tuple[tuple[str, str], ...] = (("x", "y"), ("r", "l"))
+
+
+class PerReceptorValueConfig(StrictFrozenModel):
+    """Separate values for the two receptors of one antenna.
+
+    Give ``x`` and ``y`` (a linear antenna) or ``r`` and ``l`` (a circular
+    one): always both letters of one pair, never a single receptor and never
+    letters of two bases.  Which pair applies is checked against each
+    antenna's resolved receptor basis when the run resolves the table.
+    """
+
+    x: ReceptorValueConfig | None = None
+    y: ReceptorValueConfig | None = None
+    r: ReceptorValueConfig | None = None
+    l: ReceptorValueConfig | None = None  # noqa: E741
+
+    @model_validator(mode="after")
+    def check_pair(self) -> Self:
+        given = tuple(
+            letter
+            for letter in ("x", "y", "r", "l")
+            if getattr(self, letter) is not None
+        )
+        if given not in RECEPTOR_FEED_PAIRS:
+            raise ValueError(
+                "a receptor pair gives exactly x and y (linear) or r and l "
+                f"(circular); got {list(given)}"
+            )
+        return self
+
+    @property
+    def feeds(self) -> tuple[str, str]:
+        """Return the two feed letters this pair gives, in receptor order."""
+        return ("x", "y") if self.x is not None else ("r", "l")
+
+    def values(self) -> tuple[ReceptorValueConfig, ReceptorValueConfig]:
+        """Return the two receptors' values in receptor order."""
+        first, second = self.feeds
+        return (
+            cast(ReceptorValueConfig, getattr(self, first)),
+            cast(ReceptorValueConfig, getattr(self, second)),
+        )
+
+
+ReceiverValueConfig = (
+    _StrictPositiveFloat | FrequencyTableConfig | PerReceptorValueConfig
+)
+
+
+def _has_frequency_table(value: ReceiverValueConfig | None) -> bool:
+    if isinstance(value, FrequencyTableConfig):
+        return True
+    if isinstance(value, PerReceptorValueConfig):
+        return any(isinstance(item, FrequencyTableConfig) for item in value.values())
+    return False
 
 
 class ReceiverTableConfig(StrictFrozenModel):
@@ -147,7 +218,7 @@ class ReceiverTableConfig(StrictFrozenModel):
                 )
             return self
         values = [self.default, *self.antennas.values()]
-        has_table = any(isinstance(value, FrequencyTableConfig) for value in values)
+        has_table = any(_has_frequency_table(value) for value in values)
         if has_table and self.interpolation is None:
             raise ValueError(
                 "interpolation (exact or linear) is required when a value is a "
@@ -161,7 +232,14 @@ class ReceiverTableConfig(StrictFrozenModel):
         return self
 
 
-ReceiverQuantityConfig = _StrictPositiveFloat | ReceiverTableConfig
+ReceiverQuantityConfig = (
+    _StrictPositiveFloat | PerReceptorValueConfig | ReceiverTableConfig
+)
+
+#: The effective area derived from the run's own beam: ``A_e = lambda^2 /
+#: Omega`` per antenna, receptor and channel (see
+#: :func:`radiosim.core.noise.beam_effective_area_m2`).
+BEAM_SOLID_ANGLE_AREA: Literal["from_beam_solid_angle"] = "from_beam_solid_angle"
 
 
 class ReceiverConfig(StrictFrozenModel):
@@ -169,12 +247,22 @@ class ReceiverConfig(StrictFrozenModel):
 
     ``sefd_per_receptor_jy`` is the SEFD of one receptor, never a Stokes I
     SEFD.  ``t_rx_k`` with ``effective_area_m2`` gives the same quantity as
-    ``2 k_B T_rx / A_e`` in Jy.  Each antenna's two receptors share the value.
+    ``2 k_B T_rx / A_e`` in Jy.  ``effective_area_m2`` is a configured area or
+    ``from_beam_solid_angle``, the area the run's own beam implies.  A value
+    shared by an antenna's two receptors and a receptor pair are both
+    accepted, per antenna.
     """
 
     sefd_per_receptor_jy: ReceiverQuantityConfig | None = None
     t_rx_k: ReceiverQuantityConfig | None = None
-    effective_area_m2: ReceiverQuantityConfig | None = None
+    effective_area_m2: (
+        ReceiverQuantityConfig | Literal["from_beam_solid_angle"] | None
+    ) = None
+    #: With ``from_beam_solid_angle`` and a ``beams.aperture_physics`` block:
+    #: integrate the modified pattern (``in_pattern``) or the unmodified ideal
+    #: aperture's (``divided_out``).  Required exactly then; see
+    #: :func:`radiosim.core.noise.aperture_physics_choice`.
+    aperture_physics: Literal["in_pattern", "divided_out"] | None = None
 
     @model_validator(mode="after")
     def check_form(self) -> Self:
@@ -187,6 +275,24 @@ class ReceiverConfig(StrictFrozenModel):
             raise ValueError("give exactly one of sefd_per_receptor_jy and t_rx_k")
         if self.t_rx_k is not None and self.effective_area_m2 is None:
             raise ValueError("t_rx_k requires effective_area_m2")
+        for name in ("sefd_per_receptor_jy", "t_rx_k", "effective_area_m2"):
+            value = getattr(self, name)
+            if isinstance(value, PerReceptorValueConfig) and _has_frequency_table(
+                value
+            ):
+                raise ValueError(
+                    f"{name}: a receptor pair with a frequency table needs "
+                    "interpolation; write it as the default of a table with "
+                    "interpolation"
+                )
+        if (
+            self.aperture_physics is not None
+            and self.effective_area_m2 != BEAM_SOLID_ANGLE_AREA
+        ):
+            raise ValueError(
+                "aperture_physics applies only to effective_area_m2: "
+                "from_beam_solid_angle"
+            )
         if self.sefd_per_receptor_jy is not None and self.effective_area_m2 is not None:
             raise ValueError(
                 "effective_area_m2 applies only to t_rx_k; an SEFD already "
@@ -200,7 +306,7 @@ class NoiseConfig(StrictFrozenModel):
 
     seed: _Seed
     generator: Literal["radiosim.philox4x32-10.box-muller.v1"]
-    model: Literal["independent"]
+    model: Literal["independent", "baseline_covariance", "array_covariance"]
     receiver: ReceiverConfig
     sky_temperature: Literal["run_autocorrelations", "excluded"]
     autocorrelations: (
@@ -212,11 +318,15 @@ class NoiseConfig(StrictFrozenModel):
 
 
 __all__ = [
+    "BEAM_SOLID_ANGLE_AREA",
     "NOISE_GENERATOR_ID",
+    "RECEPTOR_FEED_PAIRS",
     "FrequencyTableConfig",
     "NoiseConfig",
+    "PerReceptorValueConfig",
     "ReceiverConfig",
     "ReceiverQuantityConfig",
     "ReceiverTableConfig",
     "ReceiverValueConfig",
+    "ReceptorValueConfig",
 ]

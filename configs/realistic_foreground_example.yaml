@@ -35,6 +35,7 @@ obs_time:
   start_time: "2026-01-01T00:00:00"
   duration_seconds: 600.0
   time_step_seconds: 60.0
+  exposure_rule: full_cadence
 
 obs_frequency:
   mode: grid
@@ -77,12 +78,20 @@ sky_model:
         # wideband image's Fpwide in Jy/beam, or integrated, the fitted
         # 200 MHz flux (Fintwide where the fit is missing).
         flux_quantity: peak
+        # The frame the J2000 positions are read in (required, no default):
+        # fk5, the frame VizieR declares for them, rotated to ICRS (by at most
+        # 32 mas), or icrs, taken as they stand.
+        position_frame: icrs
         # The spectral index (required, no default): catalogue (GLEAM's
         # fitted alpha, with a stated index for a row without one), or fixed
         # (one stated index for every row).
         spectral_index: catalogue
         missing_spectral_index: -0.8
-      bright_catalog_flux_min_jy: 3.5
+      # Must equal haslam's 2 Jy source cut at 408 MHz scaled to gleam's
+      # 200 MHz with the power-law index -0.7, 2 * (200/408)**-0.7 Jy: the
+      # catalogue then starts where the map's sources stop. Any other value is
+      # refused (a lower floor counts sources twice, a higher one loses them).
+      bright_catalog_flux_min_jy: 3.2943604304344283
       nside: 128
       include_cmb: false
       seed: 42

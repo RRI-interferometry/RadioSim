@@ -76,6 +76,7 @@ def _mapping(work: Path, *, polarized: bool, preset: str) -> dict[str, object]:
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 900.0,
             "time_step_seconds": 300.0,
+            "exposure_rule": "full_cadence",
         },
         "obs_frequency": {
             "mode": "explicit",

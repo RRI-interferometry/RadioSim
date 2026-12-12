@@ -6,6 +6,63 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Dead code and stale text removed.**
+
+  - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
+    and ``radiosim.utils.validation`` (three array validators) are gone.
+    Nothing in the package, tests or documentation imported either; the
+    pre-flight check that collects every configuration error is
+    ``collect_config_issues`` in ``radiosim.io.config``.
+  - Members with no caller in the package are removed:
+    ``VisibilitySimulator.validate_inputs``, ``JonesTerm.is_baseline_dependent``,
+    ``JonesChain.remove_term``, ``JonesChain.has_term``,
+    ``JonesChain.get_enabled_effects``, and ``JAXBackend.jit``, ``grad`` and
+    ``vmap`` (compilation goes through ``ArrayBackend.compile``).
+    ``JonesBaselineTerm.term_status`` is now abstract: no class inherited its
+    ``"planned"`` default, so a new baseline term must declare its status.
+    ``JonesTerm.term_status`` keeps its ``"planned"`` default, which test
+    doubles in the suite inherit.
+  - Docstrings in ``radiosim.simulator`` no longer describe an FFT simulator as
+    a peer, name ``'fft'`` or ``'matvis'`` as simulator names, or call the
+    direct-sum solver "the implementation from RadioSim v0.1.x"; an FFT/NUFFT
+    or matrix-based solver is described as a candidate for a future
+    registration. The memory-estimate warning no longer suggests an FFT-based
+    simulator. The m-mode scope is stated as it stands: point and Gaussian
+    skies with power-law or piecewise power-law spectra, scalar and full-efield
+    beams, all three ``receptors.frame`` values, and no optional Jones terms.
+  - The header comment of ``radiosim.cli.main`` that listed "future
+    enhancements for v0.3.0+" and cited a ``LEGACY_CODE.md`` that does not exist
+    is removed.
+
+- **Backend provenance states what the run did.** These change
+  ``provenance_sha256`` and never ``scientific_sha256``; measured on fixed-path
+  runs of a three-source sky before and after, ``scientific_sha256`` was equal
+  in all seven cases and ``provenance_sha256`` moved in exactly the two below.
+
+  - ``compilation_used`` is ``True`` only when the compiled contraction kernel
+    was called during the solve. It used to copy the backend's capability, so a
+    JAX ``rime`` run whose sources never rose recorded ``True`` with no kernel
+    call; it now records ``False``. ``JAXBackend.compile`` counts calls of the
+    functions it returns (``JAXBackend.compiled_calls``), and the result
+    compares the count before and after the solve.
+  - ``actual_precision`` of an ``mmode`` run is the precision the m-mode
+    pipeline computed at (``float64`` in every role), not the requested
+    precision. A ``mixed`` m-mode run recorded ``float32`` for ``default`` and
+    ``output``; only the output cube is cast to the requested dtype, which
+    ``result_dtype`` already states.
+  - ``RIMESimulator.get_memory_estimate`` and
+    ``VisibilitySimulator.get_memory_estimate`` take a ``precision`` keyword and
+    size each array at its role's dtype (the phase path stays ``complex128``);
+    without it they size as ``double``, which is the old estimate byte for
+    byte. ``Simulator.get_memory_estimate`` passes the run's precision and no
+    longer scales the result by the weighted ``estimate_memory_factor``, so its
+    ``precision_factor`` is always ``1.0``.
+  - Not changed: ``execution_path`` still reads ``"polarized"`` when the point
+    solver ran its Stokes-I specialization for an unpolarized sky. The field is
+    part of ``scientific_sha256`` and the result model accepts only
+    ``"scalar"`` and ``"polarized"``, so correcting it moves scientific pins and
+    needs a result-model change; it is left for a separate decision.
+
 Changed (synthetic sources)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -207,6 +264,629 @@ Changed (diffuse loaders)
 
 Added
 ^^^^^
+
+- **Exact UTC time grid, full-precision ``start_time`` and a required
+  exposure rule (breaking).** ``obs_time.start_time`` is read digit for digit:
+  it used to be rounded to the millisecond before the grid was built
+  (``2025-01-01T00:00:00.123456`` became ``.123``, 456 us early), and it is
+  now an ISO-8601 UTC calendar timestamp with any number of fractional digits
+  and an optional ``Z`` / ``+hh:mm`` / ``-hh:mm`` offset, converted exactly
+  (the offset conversion used to truncate to microseconds). Other astropy
+  spellings (year-day, ``J`` epochs) are refused with guidance. The canonical
+  spelling in the result keeps every digit, with at least three. An ``mmode``
+  run refuses a start finer than a millisecond
+  (``mmode_start_time_resolution``), because its solver anchors the celestial
+  frame at the millisecond. Each sample
+  centre is now the exact instant -- decimal start plus an exact multiple of
+  the cadence, on an exact TAI timeline through leap seconds -- rounded once to
+  the nearest two-part Julian date (``jd1`` an integer, ``jd2`` in
+  ``(-0.5, 0.5]``). On a one-day grid at 10 s cadence from
+  2025-01-01T00:00:00, 6272 of 8640 centres used to be farther from the exact
+  instant than that rounding allows, by up to 1.12e-11 s against a correctly
+  rounded worst case of 2.38e-12 s; now none is. On the two shipped
+  configurations the centres moved by at most 4.8e-12 s and, on osx-arm64, the
+  visibility cubes stayed bit-identical; on linux-64 one of the 60 samples of
+  ``config.yaml`` moved by 2.8e-13 of the peak, where that shift crosses a
+  rounding step of ERFA's Earth rotation angle. Their ``scientific_sha256``,
+  which hashes the time coordinates, moved. The new required ``obs_time.exposure_rule`` (no
+  default) chooses the last sample when ``duration_seconds`` is not a whole
+  number of cadences: ``full_cadence`` keeps every sample one cadence wide, the
+  last running past the interval (the earlier behaviour), and ``clip_last``
+  ends it at the end of the interval, with the remaining duration as its width
+  and its centre the middle of that exposure. The width reaches the Q
+  time-smearing term, the noise ``tau`` and every export's integration time.
+  ``start_time`` is the centre of the first sample, now documented. The summary
+  JSON used to publish "minimum of cadence_seconds and remaining observation
+  duration" for every ``rime`` grid, which its uniform widths contradicted; it
+  now publishes the grid's ``exposure_rule`` and its description, and the
+  minimum and maximum width whenever the widths differ, the exact start as
+  ``start_time_iso_utc``, and the first and last centre to the nanosecond
+  instead of the millisecond. ``ObservationTimeGrid``
+  gains ``exposure_rule`` (an m-mode grid records
+  ``full_sidereal_exact_turn_edges``), ``build_observation_time_grid`` takes a
+  required ``exposure_rule``, ``Simulator.from_parameters`` a required
+  ``exposure_rule`` and ``radiosim simulate`` a required ``--exposure-rule``.
+  UVFITS and Measurement Set times still pass through pyuvdata's one-part
+  float64 Julian date, good to about 2e-5 s.
+
+- **Catalogue positions, LoTSS sizes and NVSS polarization are stated
+  choices.** Breaking: three required fields, none with a default (the
+  migration guide says what keeps the former loads). ``position_frame``
+  (``fk5`` or ``icrs``) on every VizieR catalogue but 3C: VizieR declares the
+  J2000 columns of all 14 tables FK5 while the survey papers, in the parts
+  read, say only J2000 or name no frame, and the loaders read them as ICRS
+  without saying so. ``fk5`` rotates positions and position angles to ICRS, by
+  7.3 to 31.7 mas on the 350 recorded rows (25 per table) and at most 32 mas
+  anywhere. Rules written in a catalogue's own positions still compare those:
+  compared after the rotation, 199 of the 638 WENSS main-survey rows that the
+  polar survey supplies would have loaded a second time. ``source_sizes``
+  (``intrinsic`` or ``none``) on LoTSS DR1 and DR2 loads the published
+  deconvolved axes or points. ``linear_polarization`` (``catalogue`` or
+  ``none``) on NVSS loads Stokes Q and U from ``polFlux`` and ``polPA``, or
+  none; a row whose bias-subtracted ``polFlux`` is zero or negative loads
+  unpolarized, and a positive one without an angle is refused. The load
+  reports the rows each choice decided. The diffuse models' registry
+  resolutions are those of the maps pygdsm loads: LFSM 3.0 deg (was 5 deg, now
+  also the lower bound of its ``angular_resolution_rad``), GSM2016 56 arcmin
+  below 10 GHz and 24 above, and GSM2008 per basemap (1, 2 and 5.1 deg),
+  through ``DiffuseModelEntry.resolve_native_resolution_arcmin``, which the
+  diffuse loader does not call yet. The nine earlier footprint assets are
+  checked against a pixel hash in the registry when they load.
+
+- **Survey footprints for VLSSr, LoTSS DR2, GLEAM and MALS.** Ten packaged
+  footprints (NSIDE 256, ICRS) give these catalogues a coverage footprint, so a
+  load reports ``PARTIAL_SKY`` with its footprint and fraction, and a
+  combination that includes one reports the union of the footprints where it
+  reported ``UNKNOWN``. Each comes from a citable source and records its source
+  URL and SHA-256, the retrieval date (2026-12-11), its orders, the citation,
+  and the exact and published areas; the registry pins each pixel list
+  (``footprint_hpx_sha256``). ``vlssr``: the CDS HiPS MOC of the VLSSr images
+  (order 10), 30,786.8 deg2 against the 9.38 sr (30,792.7 deg2) of Lane et al.
+  2014; the images reach Dec -35.9 while the paper states the catalogue covers
+  Dec > -30, so 976 deg2 (3.2%) of this footprint lies south of the catalogue's
+  stated limit. ``lotss_dr2``: the MOC of the survey's own DR2 mosaic HiPS
+  (order 14), 5,639.6 deg2 against 5,634. ``gleam_egc``, ``gleam_gal``,
+  ``gleam_x_dr1`` and ``gleam_x_dr2``: the regions their papers state,
+  24,657.5, 2,617.7, 1,445.3 and 12,893.4 deg2 against 24,831, 2,670, 1,447 and
+  12,892 (the GLEAM EGC paper's own Galactic-plane row subtracts 4,776 deg2 for
+  a band of 4,954). MALS: the union of each release's images about its 391
+  pointings, per row selection: DR1 SPW2 and SPW9 (2,263.3 and 1,147.2 deg2;
+  the paper counts 2,289 and 1,132 image by image), DR2 whole images (3,946.2
+  against 4,344 counted image by image) and DR2 ``real_within_1.1deg`` (the
+  1.1-deg circles, 1,427.0). A pixel is kept when any part of it overlaps the
+  coverage, so the pixel areas exceed these by the partly covered edge pixels:
+  0.2% (VLSSr) to 3.4% (GLEAM-X DR1) for the surveys, 19.1% to 33.9% for the
+  small MALS images. Every row of the eight VizieR tables, read once from
+  vizier.cfa.harvard.edu on 2026-12-11 (92,965 to 4,396,228 rows per table),
+  lay inside its footprint; the tests keep only the rows nearest each boundary.
+  A VizieR row selection may name its own footprint
+  (``VizierRowSelection.footprint_asset``,
+  ``VizierCatalogEntry.resolve_footprint_asset``); when one selection names a
+  footprint every selection must, and the catalogue names none (both MALS
+  releases), so a load never falls back to a footprint of other sky. A load
+  checks the pixel list against the SHA-256 the asset stores and the one the
+  registry records, and raises ``FootprintAssetIntegrityError`` naming the
+  asset on a mismatch. ``scripts/generate_catalog_footprints.py`` rebuilds and
+  checks them (``--moc-dir`` for the two MOC-derived ones). The
+  realistic-foreground recipe's coverage with GLEAM and layers of different
+  regions is now that union instead of ``UNKNOWN``.
+
+- **Cross-simulator comparisons as optional environments.** Seven reference
+  simulators the 2026-11 audit compared against outside the repository now
+  have a module in ``tests/crossvalidation/`` and an optional pixi environment
+  and task each: ``crossval-matvis``, ``crossval-fftvis``,
+  ``crossval-africanus``, ``crossval-ehtim``, ``crossval-herasim``,
+  ``crossval-casa`` and ``crossval-oskar`` (OSKAR is built from source by
+  ``tests/crossvalidation/build_oskar.sh``, task ``crossval-oskar-build``). Each
+  module states its convention mapping and bounds the residual by a floor
+  derived for its case; on an Apple M1 Max the headline residuals
+  (``max|ours - theirs| / max|theirs|``) were 1.1e-14 (matvis), 3.6e-14
+  (fftvis), 2.0e-14 to 2.1e-14 (codex-africanus), about 5e-16 (eht-imaging),
+  4.9e-16 (hera_sim), 8.4e-13 (OSKAR) and 9.6e-8 to 1.6e-7 (CASA, against
+  complex64 Measurement Set data). None of these environments is part of
+  ``default``, and the resolved packages of ``default``, ``py312``,
+  ``crossval`` and ``gpu`` are unchanged; ``fftvis``, ``oskar`` and ``casa``
+  have their own solve groups, and ``crossval-casa`` carries no JAX. On
+  linux-64 (one AMD Ryzen 9 5900X) every module passes too, with headline
+  residuals 1.3e-14, 3.3e-14, 3.0e-14 to 3.1e-14, 5.2e-16, 6.5e-16, 6.2e-13
+  and 9.6e-8 to 1.6e-7 in the same order.
+
+- **Two non-gating cross-validation jobs.** ``.github/workflows/crossval.yml``
+  runs the ``pyuvsim`` comparison, the closed-form oracles and the slow tests
+  that ``ci.yml`` deselects, weekly and by hand, never on a push or a pull
+  request. ``tests/crossvalidation/checkpoint.sbatch`` runs all eight reference
+  simulators as one Slurm job and writes a result file for each and a summary.
+  Both classify a run with ``tests/crossvalidation/summarize_results.py``,
+  which does not let a skipped or missing comparison count as a pass. The
+  ``crossval`` environment has a task, ``pixi run -e crossval crossval``. The
+  polarized ``pyuvsim`` comparison failed on linux-64: its check that pyuvsim's
+  whole-sky run equals the sum of pyuvsim's one-source runs had a fixed 2e-15
+  bound, but there NumPy's ``dot`` rounds the two fringe arguments one unit in
+  the last place apart and the sums differ by 3.2e-14. The bound is now twice
+  the derived fringe floor (3.8e-13). See "Cross-Validation Runs" in
+  :doc:`contributing`.
+
+- **Tighter cross-simulator bounds and three new oracles.** In
+  ``tests/crossvalidation/``: the polarized pyuvsim comparison keeps the ``w``
+  term of the fringe mapping (its UVFITS array is not exactly coplanar, up to
+  9.2e-11 m of Up) and takes the frame-transport angle from a closed form
+  (``crossval_shared.closed_form_transport``: the ERFA steps of astropy's
+  ``AltAz`` path, tangents carried through light deflection and aberration by
+  their invariance about each step's centre), which agrees with RadioSim's
+  exact-derivative angle to 1.3e-15 rad (five sources, three epochs).  Its
+  linear-polarization residual was 1.7e-8 against a 5e-10 bound with the old
+  difference-quotient angle, a failure at ``9b180f6``; it is now 2.6e-14
+  against 10 times a derived floor of 1.7e-13, intensity 3.1e-14 against
+  10 x 3.1e-14.  codex-africanus uses the same closed form: 2.0e-14 to
+  2.1e-14 (was 3.0e-13 to 4.3e-13; the old ``az_za`` bound 1.2e-10 is now
+  2.4e-12).  eht-imaging's gain draw is now the same in every process (its
+  hash seed shadowed by a SHA-256), residual 5.1e-16 against a derived
+  worst-case floor of 1.4e-14; hera_sim is bounded element by element by a
+  derived worst-case floor (headline 4.9e-16 against 2.9e-14, was 2.1e-13).
+  New: CASA ``corrupt`` with ``parang`` on circular receptors against
+  RadioSim's ``az_za`` (1.6e-7, complex64; at latitude 0, because casacore's
+  ``AZEL`` zenith is geocentric, which moves CASA's angle 2.5e-3 rad at
+  -30.7 deg); RadioSim's ``Q`` time envelope against the fringe averaged at
+  astropy positions; circular beam squint against Uson and Cotton's two
+  displaced Airy hands (2.1e-14 against 4.1e-12); and the open-waveguide
+  H-plane factor against a quadrature of the TE10 aperture (8e-16 on a
+  41-point grid, 7.3e-15 at 1e-3 from its removable singularity; bound 1.8e-14). Two of them
+  found defects that other entries of this release fix: the ``Q`` envelope
+  missed the averaged fringe by 3.2e-7 on a 9 km array with 1 s integrations
+  (bound 3.5e-9; now 7.0e-11), and the open-waveguide formula cancelled near
+  ``2 b sin(theta) / lambda = 1`` (4.5e-5 at a distance of 1e-12, bound
+  1.8e-14; now 4.4e-16). All figures are from one run on an Apple M1 Max.
+
+- **The Dask backend computes on Dask arrays, with a required chunking
+  choice.** Until now ``execution.backend: dask`` and ``--backend dask`` ran
+  plain NumPy: ``DaskBackend`` wrapped arrays only with ``use_dask_arrays=True``
+  and nothing in the package set it (measured on the fixture document: all 81
+  arrays the solver received were NumPy arrays). The flag is removed and the
+  backend always uses Dask arrays; its ``asarray`` and ``xp.asarray`` keep a
+  Dask input lazy instead of computing it, so a run builds one task graph that
+  is computed once, when the cube is copied to the host. Breaking:
+  ``backend: dask`` now requires ``execution.dask.chunks`` -- ``whole_array``
+  (one chunk per array) or the largest chunk in bytes -- with no default,
+  because the choice can change results; ``execution.dask`` is refused with any
+  other backend (``dask_block_required`` / ``dask_block_forbidden``). The same
+  choice is ``SimulationOverrides(dask_chunks=...)``, ``--dask-chunks`` on the
+  command line (config mode and ``simulate``) and ``get_backend("dask",
+  chunks=...)``, which raises without it. ``DaskBackend(use_dask_arrays=...)``
+  raises with the replacement. The backend name, which
+  ``result.backend.actual_backend`` records, now carries the choice
+  (``dask-cpu[whole_array]``, ``dask-cpu[max_chunk_bytes=N]``); the block is in
+  the resolved configuration echo and stays out of every dump when absent, so a
+  document on another backend keeps its ``scientific_sha256`` and
+  ``provenance_sha256`` (measured on the fixture document). A ``matmul`` keeps
+  the two matrix axes of each operand in one chunk, and under ``whole_array``
+  a ``matmul`` or ``sum`` sees one chunk: a polarized coherency stacked from its
+  four components otherwise reached the contraction with split matrix axes and,
+  with a ``D`` or ``X`` term, differed from NumPy by up to 2.4e-16 of ``max|V|``
+  (measured before that change on 40-source point and HEALPix skies and the
+  hybrid fixture). Measured after it, through the public path, on 12 cases
+  (40-source point, 40-source ``nside: 8`` HEALPix and the hybrid fixture;
+  unpolarized and polarized; without and with a ``jones:`` block of ``G``,
+  ``B``, ``D``, ``X``, ``Rc``, ``Kd``, ``M``, ``Q``): ``whole_array`` and a
+  4096-byte limit bit-identical to NumPy in all 12; a 64-byte limit
+  bit-identical in the 4 hybrid cases and within 2.3e-16 to 5.5e-16 of
+  ``max|V|`` in the other 8. One orientation timing, not a benchmark (M1 Max
+  under load, 2000-source point sky): NumPy 0.12 s, Dask ``whole_array``
+  1.33 s per ``Simulator.run()``. Under Dask, ``solver_seconds`` counts building
+  the graph and ``host_transfer_seconds`` computing it.
+
+- **Random, time-variable and file-read gains in G, B and Kd.** Optional,
+  seeded and counter-addressed: ``jones.G.scatter`` (static draws on the
+  amplitude and phase error), ``jones.G.fluctuation`` (a unit-variance
+  Gaussian process with a stated ``correlation_time_hours``, multiplying the
+  gain by ``(1 + sigma_a u_a(t)) exp(i sigma_phi u_phi(t))``: a stationary
+  ``squared_exponential``, or an ``ornstein_uhlenbeck`` with a required
+  ``sampling`` of ``exact``, a stationary OU sampled exactly at every time
+  through a dyadic OU bridge between lattice nodes, or ``slot_hold``, a
+  piecewise-constant process held on ``tau/16`` cells of absolute time, which
+  is not stationary), ``jones.B.scatter`` (a
+  multiplicative perturbation polynomial with ``complex`` or ``real`` drawn
+  coefficients and required ``reference_frequency_hz`` and
+  ``scale_frequency_hz``), and ``jones.Kd.scatter`` (a drawn delay error). A
+  ``per_antenna`` ``G`` entry may now carry its own ``time_model``.
+  ``jones.G.table`` multiplies ``G`` by per-antenna, per-feed, per-time and
+  per-frequency complex gains read from a CSV file (header
+  ``antenna_number,feed,time_mjd,frequency_hz,gain_real,gain_imag``, the
+  noise tables' ``*`` and ``#`` rules) or a pyuvdata ``UVCal`` file, with
+  required ``exact`` or ``linear`` interpolation per axis, a required complex
+  rule (``real_imaginary`` or ``amplitude_phase``) when an axis is linear, and
+  no extrapolation; a CSV table needs ``value_convention``, a UVCal table needs
+  ``feed_jones``. The generator
+  (``radiosim.jones-draws.philox4x32-10.box-muller.v1``) is the noise stage's
+  Philox4x32-10 with its own key per term, counted by ``(stream, feed, antenna
+  number, index)``; ``seed`` is required with no default and, with the
+  generator name, enters ``jones_sha256``. A table enters it as the SHA-256 of
+  its bytes, not its path. Measured: draws equal an independent scalar Philox
+  and Box-Muller oracle to ``rtol 1e-14`` (4 counters); 2 x 100000 draws have
+  mean, variance, fourth moment and cross-correlation within 5 sigma of a
+  standard normal; process correlations at four lags match the closed form
+  within ``5/sqrt(20000)``; ``squared_exponential`` matches
+  ``exp(-dt^2/(2 tau^2))`` to 3.3e-16 at any phase; ``ornstein_uhlenbeck``
+  under ``exact`` matches ``exp(-|dt|/tau)`` to 1.0e-15 at any phase and lag
+  (exact linear forms, 21 phases x 1025 lags); under ``slot_hold`` it is exact
+  between cell-aligned samples and off by up to ``1 - exp(-1/16) = 0.061``
+  otherwise (at ``tau = 15 min``, a 10 s cadence holds one value for five or
+  six integrations). A UVCal file whose one solution is given by
+  ``time_range`` is constant in time and must cover the run. Draws are unchanged when
+  another antenna or other time samples are removed (bit-identical, tested).
+  Dask cubes are bit-identical to NumPy and JAX-CPU within ``rtol 1e-12`` for
+  every new mode. A block that draws with zero variance is refused, and so is a
+  table whose every value the run uses is exactly 1, whatever else ``G``
+  holds. A document without the new fields gives the same cube,
+  ``scientific_sha256``, ``provenance_sha256`` and ``jones_sha256`` as before
+  (measured on the fixture with no ``jones:``, and with ``G``, ``B`` and
+  ``Kd`` blocks). The m-mode solver still refuses every optional term.
+
+- **Ionospheric Faraday rotation derived from the TEC.**
+  ``jones.Z.faraday_from_tec`` computes ``RM = K_F sTEC B_par`` per antenna,
+  direction and time from the block's own slant column (any ``tec`` kind) and
+  the IGRF-14 field at the pierce point, positive toward the observer;
+  ``K_F = e^3 / (8 pi^2 eps_0 m_e^2 c^3)`` from CODATA 2022. Required, with no
+  default: ``field_model`` (``igrf14``), ``field_epoch`` (``observation_time``, or
+  ``fixed`` at a decimal year), ``pierce_point_coordinates`` (``geocentric`` or
+  ``geodetic``) and ``field_height`` (``screen_height`` or ``explicit``);
+  ``slant_tec`` is asked only with the ``ionex`` ``modified_single_layer``
+  mapping. ``faraday``, the configured rotation measure, is the other reading
+  and is unchanged; a block takes one or the other. IAGA's coefficient table
+  ships with the package (no new dependency). Measured: the field equals
+  ``ppigrf`` 2.2.0 to 7e-11 nT at 40 random points at each of 1900.0, 1995.0,
+  2020.0 and 2025.0 (between epochs ``ppigrf`` interpolates in days, the IGRF
+  definition in decimal years, up to 0.13 nT apart in 2012 and 2026); an axial
+  dipole over a uniform column equals its closed form to 1e-8; and the size and
+  sense of the rotation equal those of a wave propagated through a magnetized
+  electron gas at 1 GHz to 2e-5. A ``gradient`` screen accepts the frozen-flow
+  ``drift`` with ``faraday_from_tec``, where it changes polarized visibilities.
+  ``mmode`` refuses it like every optional Jones term. Documents without the
+  block keep their cube and every fingerprint (six documents, with and without
+  ``jones.Z``).
+
+- **Ionosphere: turbulent screens, frozen flow and IONEX maps.** ``jones.Z.tec``
+  gains two kinds. ``turbulent`` is a seeded von Karman or Kolmogorov
+  vertical-TEC screen added to a background column; ``strength`` (``r0`` or
+  ``diffractive_scale`` at a reference frequency, or ``differential_tec_rms``
+  at a separation), ``outer_scale`` (``von_karman`` or ``kolmogorov`` with a
+  largest scale), ``screen_plane`` (``ground_projected`` or ``shell``) and
+  ``seed`` are required. The screen is a Fourier-mode sum evaluated exactly at
+  every pierce point (no grid), drawn from Philox4x32-10 under its own key, so
+  it does not depend on the backend, worker count, antennas or times of a run.
+  The modelled band (``2 pi / L_max`` or ``0`` to ``2 pi / 1 m``) makes a
+  Kolmogorov screen's structure function fall short of ``6.8839 (r/r0)^(5/3)``
+  by ``0.6706 (2 pi r / L_max)^(1/3)`` to leading order: 2.7 % at 1 km and
+  7.2 % at 20 km for ``L_max = 1e8 m``, 12.4 % at 1 km for ``1e6 m``. Over 800
+  realisations with ``L_max = 1e6 m`` the mode sum equals that band-limited law
+  to within 0.6 % +- 0.9 % at 50 m, 1 km and 3 km; a von Karman screen agrees
+  with its closed form from 200 m to 40 km within four standard errors. An optional ``drift``
+  translates it with frozen flow from a required ``reference_epoch_utc``; the
+  velocity is ``east_north`` or ``speed_azimuth`` with a required
+  ``azimuth_names: toward | from``. A ``gradient`` without a
+  derived rotation measure takes no drift, because a translated linear gradient
+  then changes no visibility (measured: 1.4e-12 relative on the fixture
+  workload). ``ionex`` reads IONEX 1.x TEC and RMS maps with a
+  reader in RadioSim; ``time_interpolation`` (``rotated_linear``, ``linear``,
+  ``rotated_nearest``, ``nearest``) and ``spatial_interpolation``
+  (``bilinear``, ``nearest``) are required, and so is ``slant_mapping``:
+  ``thin_shell`` or ``modified_single_layer`` with a required ``height_km``
+  and ``alpha`` (CODE uses 506.7 km and 0.9782). The pierce layer is the
+  file's own, so ``shell_height_km`` is refused with it; the file enters
+  ``jones_sha256`` by its SHA-256. The file's ``MAPPING FUNCTION`` record is
+  recorded and does not gate the file (CODE's production maps say ``NONE``);
+  height maps of zeros are read and recorded. Three-dimensional maps, height
+  maps that are not zero, negative map values and runs outside the maps are
+  refused. A CODE final map file (2025-01-01) was read and checked against
+  values taken from its text by hand. Adding these kinds moved no cube,
+  ``scientific_sha256``, ``provenance_sha256`` or ``jones_sha256`` of a document
+  that does not use them (four documents: no ``jones``, ``constant`` with
+  Faraday, ``gradient``, ``T`` with ``Z``); the TEC entry under "Changed" moves
+  the three with ``Z``.
+
+- **Troposphere from surface weather, with chromatic opacity (breaking for
+  ``jones.T``).** ``jones.T`` takes ``surface_meteorology`` (total pressure,
+  temperature, relative humidity, a required saturation formula --
+  ``itu_r_p453_water``, ``itu_r_p453_ice`` or ``bolton_1980`` -- and a required
+  temperature lapse rate) at the reference position and carries it to each
+  antenna by the 1976 standard-atmosphere barometric formula. On a two-antenna
+  layout at the test fixture's site (30.7 degrees South, 1073 m) with one
+  antenna 100 m above the other (15 degrees Celsius, 1013.25 hPa, 6.5 K/km),
+  the upper antenna's Saastamoinen zenith hydrostatic delay is 27.2 mm shorter;
+  before, one pressure was used at every height and it was 0.065 mm longer. ``wet_model: saastamoinen`` computes
+  Saastamoinen's wet delay from the same weather. Heights are each antenna's own
+  WGS84 ellipsoidal height (at the fixture site, 7.83 m above the site height
+  for an antenna 10 km East on the tangent plane, which site plus Up read as
+  0 m) minus a required
+  ``geoid_undulation_m``, wherever a height above sea level is read. The
+  opacity is resolved per antenna and channel, from ITU-R P.676 (the Annex 1
+  line-by-line specific attenuation and the P.676-12 Annex 2 equivalent heights,
+  ``model: itu_r_p676_12_annex2``, refused outside 1-350 GHz, within 0.5 GHz of
+  a line centre, above 10 km and below 5 degrees) or from a ``per_channel``
+  table, and is carried to the slant path by the configured mapping function
+  instead of ``1 / sin(el)`` (at 10 degrees, 45 degrees North, sea level, day
+  28: Niell hydrostatic 5.556 against 5.759). The new module reproduces the
+  ITU validation examples for P.676-12 (24 specific-attenuation frequencies, 64
+  slant-path totals, 18 integrated-water-vapour zenith values) to their six
+  printed decimals. ``surface_pressure_hpa`` and the scalar
+  ``opacity.zenith_opacity`` are removed; inputs a model reads are required and
+  inputs it does not read are refused. Gaseous emission is not modelled. A
+  document without ``jones.T`` keeps its cube bytes and both fingerprints
+  (checked on the fixture document with no ``jones:`` and with ``G`` and ``Z``).
+  See ``docs/migration_guide.md``.
+- **Thermal noise: covariance between products and the strong-source term.**
+  ``noise.model`` takes two new values. ``baseline_covariance`` gives the four
+  correlations of one baseline the second moments of a correlator's noise,
+  ``E[n_ij n_kl*] = R_ik R_jl* / N`` and ``E[n_ij n_kl] = R_il R_jk* / N``, with
+  ``R`` the noiseless visibilities plus the receiver power, and keeps different
+  baselines independent. ``array_covariance`` does the same between every two
+  correlations of the array; the pairs the selection drops are solved internally
+  and not published. Both include the strong-source term, which splits the
+  variance unevenly between the real and imaginary parts. ``independent`` keeps
+  its values, and the variance of each product, and so ``noise_sigma``, is the
+  same under all three. Both accept unequal receptors on an antenna reported in
+  another basis, which ``independent`` refuses; a published autocorrelation then
+  has a receiver bias on its cross hands too. The noise record gains
+  ``covariance`` under these models only; the covariance matrix itself is not
+  stored. A coherence that is not positive definite is refused with
+  ``noise_coherence_not_positive``, and ``mmode`` refuses ``array_covariance``
+  with ``mmode_noise_internal_baselines`` when the selection drops a pair. Over
+  200 000 cells, three antennas with a polarized sky and six different SEFDs,
+  both moments of all 24 x 24 pairs of products agree with the formulas to 2.8
+  standard errors, for both models and for a linear and a circular reported
+  basis. A run with ``effective_area_m2: from_beam_solid_angle`` now logs one
+  line before the beam integral, which can be long.
+
+- **Thermal noise: separate receptors and an effective area from the beam.**
+  A ``noise.receiver`` quantity may give the two receptors of one antenna their
+  own values, as a receptor pair keyed by feed letter (``{x: ..., y: ...}`` or
+  ``{r: ..., l: ...}``, each a number or a frequency table) inline, or through a
+  ``receptor`` column in a table file (``antenna_number,receptor,frequency_hz,
+  value``). A shared value stays the other form; a pair always gives both
+  receptors, and one antenna takes one form or the other, never half of each.
+  The letters must match the antenna's resolved basis
+  (``noise_receptor_feed_mismatch``), and two different values on an antenna
+  reported in another basis are refused
+  (``noise_receptor_values_basis_transform``), because the reported products
+  would then carry correlated noise. Correlation ``ab`` on baseline ``pq`` now
+  uses ``P_pa P_qb`` with each receptor's own receiver power, and each
+  parallel-hand auto carries its own receptor's bias.
+  ``effective_area_m2: from_beam_solid_angle`` (with ``t_rx_k``) derives
+  ``A_a = lambda^2 / Omega_a`` per antenna, receptor and channel, with
+  ``Omega_a`` the integral of ``sum_j |(C E)_aj|^2`` over the visible
+  hemisphere for the run's own beam and receptor matrix, the Ruze factor
+  divided out (it is a uniform scale with the scattered power discarded) and
+  tapers, squint, pointing and full-efield responses kept.
+  The quadrature accepts at a relative ``1e-10`` change under separate
+  doublings of the azimuth and zenith-angle resolution. A pointed or squinted
+  beam is zero below the horizon of each frame it is sampled in, a great
+  circle inside the visible sky; the rule splits exactly there (new
+  ``BeamSystem.sampled_frame_zeniths`` gives those frames), so such a beam
+  converges in seconds instead of being refused with
+  ``noise_beam_area_unconverged``. With ``beams.aperture_physics`` the run
+  requires ``noise.receiver.aperture_physics``: ``in_pattern`` integrates the
+  modified pattern (sky and receiver power on one scale) and ``divided_out``
+  the unmodified ideal aperture the pattern is normalized to (point-source
+  signal-to-noise ratio right, as for Ruze); the two differed by 4.5 % for a
+  0.2 central blockage and by -2.1 % for a 0.15 m Zernike defocus at 100 MHz
+  (``noise_beam_area_aperture_choice_required``
+  and ``noise_beam_area_aperture_choice_unused``). Against independent
+  values: the short dipole's ``3 lambda^2 / (4 pi)`` to ``1.6e-15`` at
+  150 MHz; a QUADPACK hemisphere integral of a uniform and a 10 dB Gaussian
+  14 m aperture at 100 and 600 MHz to ``1.1e-13``; a QUADPACK integral of
+  pointed (1 and 50 degrees off the zenith), squinted (1 and 4 degrees) and
+  pointed-and-squinted 14 m apertures at 300 MHz to ``4.7e-15``; and the
+  small-angle closed forms ``eta A_geo`` to at most ``0.032 lambda / D`` over
+  ``D / lambda`` from 4.7 to 65 (the hemisphere and the infinite plane differ
+  by a term of that order). ``Simulator.run`` now builds its plan through ``build_noise_plan``,
+  and ``ThermalNoisePlan`` itself refuses a generator other than the
+  implemented one (``noise_generator_unknown``), a receiver whose beam area is
+  still pending and a missing internal autocorrelation. A receiver with one
+  shared value per antenna keeps its noise record, so the pinned noisy digest
+  of the hybrid test run is unchanged; a receiver with separate values records
+  3-D ``(antenna, channel, receptor)`` lists with ``receptor_values:
+  per_receptor`` and ``receptor_feeds``, and a beam-derived area adds
+  ``effective_area_source`` and ``beam_area_quadrature``.
+  ``resolve_receiver`` now requires ``receptor_feeds`` and
+  ``native_is_output_basis``, ``ResolvedReceiver`` arrays are
+  ``(antenna, channel, 2)``, and ``build_noise_plan`` takes the resolved
+  receiver instead of resolving it.
+
+- **Single-feed antennas.** ``receptors.default`` and each override may give
+  ``single_feed`` (required ``label`` ``x``/``y``/``r``/``l``, ``handedness``,
+  ``orientation_deg``, ``ellipticity_deg``) in place of a pair. ``C`` is the
+  feed's response row in its label's slot and an exact zero row in the other;
+  ``H = I2`` and ``output_basis`` must be the label's basis
+  (``UnsupportedBasisTransformError`` otherwise). A product a baseline does not
+  form is absent: ``flags`` ``True``, ``weights`` ``0``, value NaN, and with
+  noise ``noise_sigma`` NaN; ``stokes_i()`` is NaN where a parallel hand is
+  absent. Measured: both direct-sum solvers agree with a hand-written
+  ``V = C_p B C_q^H`` (one-row ``C``) to ``2e-15`` absolute, at a zenith source
+  with a unit beam (Stokes ``2, 0.3, -0.25, 0.15``), for all-``x``, ``x``/``y``
+  (one ``optics``), elliptical ``r`` and single ``l`` with a dual circular
+  antenna, point and HEALPix (every case measured 0); Dask bit-identical to
+  NumPy, JAX-CPU within ``rtol=1e-12``. Six pair-only documents (default
+  linear, circular rotated 23 degrees under ``az_za``, mixed reported in
+  circular, squinted linear under ``ludwig3``, thermal noise, every ``G B Rc
+  Kd X D T`` term), each with a polarized two-source sky, keep the cube bytes,
+  flags, weights, ``scientific_sha256``, ``provenance_sha256`` and
+  ``receptor_sha256`` of the parent commit. ``G``, ``B``,
+  ``Rc``, ``Kd``, ``P``, ``T``, ``Z``, ``M`` and ``Q`` act on a single feed;
+  a squinted single feed sees its own displaced beam (``E = d I2``). ``D`` and
+  ``X``, a per-antenna override of the absent feed and an ``M`` entry other than
+  ``1`` on an absent product are refused with the new ``SingleFeedTermError``;
+  full-efield beams, the UVData, UVFITS and Measurement Set exports
+  (``UnsupportedFeedGeometryError``) and the ``mmode`` solver (code
+  ``mmode_single_feed``) refuse a single feed. HDF5 round-trips the cube,
+  flags, weights and both digests; the summary JSON names the formed
+  correlations.
+- **The HDF5 receptor table carries the feed geometry.** A new
+  ``receptors/feed_geometry_json`` dataset, written only when an antenna has a
+  general pair or a single feed, holds each such antenna's ellipses and
+  handedness; the result's receptor projection includes them, so a general
+  pair's ``scientific_sha256`` now binds its ellipses directly (on one
+  general-pair document the cube is unchanged and ``scientific_sha256`` and
+  ``provenance_sha256`` move). Ideal-pair files keep their exact objects.
+- **The squint inverse bound follows the beam precision.** A squinted general
+  pair is refused when ``|det C|`` is below ``1e-9 * eps(dtype) / eps64`` for
+  the beam's ``default`` complex dtype (``1e-9`` at ``complex128``, about
+  ``0.54`` at ``complex64``); a pair with ``|det C| = sin 10 deg`` passes at
+  ``double`` and is refused at ``single``.
+- **General receptor feed pairs.** ``receptors.default`` and each override may
+  give ``feeds`` in place of ``basis`` and ``feed_rotation_deg``: the product
+  ``labels`` (``linear`` or ``circular``), a required ``handedness`` reading
+  (``ieee`` and ``iau`` are the same reading, ``optics`` the opposite), and two
+  feed ellipses (``orientation_deg``, ``ellipticity_deg`` in ``[-45, 45]``),
+  so a feed pair may be elliptical, non-orthogonal or both. ``C`` is the pair's
+  own response rows and ``H = I2``: the products are reported natively under
+  the pair's labels, and another ``output_basis`` is refused
+  (``UnsupportedBasisTransformError``). A pair whose feeds match the same
+  polarization (``|det C| < 1e-9``) is refused (``DegenerateFeedPairError``).
+  Measured on a two-antenna, one-baseline run with a polarized source at the
+  zenith and a unit beam (Stokes ``2, 0.3, -0.25, 0.15``): both direct-sum
+  solvers agree with a hand-written ``V = C_p B C_q^H`` to at most ``2e-15``
+  absolute; Dask is bit-identical to NumPy and JAX-CPU within ``rtol=1e-12``.
+  Ellipticity ``0`` and ``+-45`` reproduce the ideal linear and circular ``C``
+  to at most ``4e-16`` per element. Four ideal-pair documents (default linear,
+  circular rotated 23 degrees under ``az_za``, a mixed array reported in
+  circular, a squinted linear beam), each with a polarized six-source sky, keep
+  the cube bytes, ``scientific_sha256``, ``provenance_sha256`` and
+  ``receptor_sha256`` of the parent commit.
+- **The squinted beam composes with** ``C^-1``. For a general pair the
+  squinted ``E`` is ``C^-1 D_b C``; ``C^dagger`` stood in for the inverse,
+  which is exact only for a unitary ``C`` (for linear feeds at 80 and 0
+  degrees and ``D_b = diag(0.9, 0.7)``, ``max|C E - D_b C|`` was ``0.15``). Ideal pairs keep ``C^dagger``.
+- ``UnsupportedFeedGeometryError`` **now has raisers.** A general pair is
+  refused by a full-efield beam (whose efield already is the feed response),
+  the ``mmode`` solver (whose governed receptor cells rebuild an ideal ``C``),
+  and the UVData, UVFITS and Measurement Set exports (whose feed metadata can
+  record only an ideal feed). ``ReceptorConfigJones.is_unitary()`` is now
+  computed from the matrices instead of returning ``True``.
+- **Analytic beam numerics (row 62).** ``numerical_illumination`` now
+  integrates its Hankel transform with converged composite Gauss-Legendre
+  panels (two successive panel doublings agree within 256 eps of the
+  boresight-normalized response, else ``BeamSamplingDerivationError``) instead
+  of a fixed 256-node trapezoid; on 144 cases against adaptive
+  ``scipy.integrate.quad`` (three formulas, both patterns, prime focus and
+  Cassegrain, D/lambda 7 to 1000) the largest error fell from 5.7e-5 to
+  2.2e-16, and far-sidelobe values at D/lambda >= 233 no longer have the
+  wrong sign. The old error grows with dish size and is largest at the far
+  sidelobes: an independent check over D/lambda 3 to 600, with directions out
+  to ``u = D/lambda``, measured it from 1.0e-5 at D/lambda 3 and 3.5e-5 at 100
+  to 9.1e-3 at D/lambda 600 (``u = 508``); the new rule stays within 4.4e-16
+  there. Whole-sky cost grows with D/lambda (0.6 s against 4 ms per 1000
+  directions at D/lambda 1000, measured under heavy load); inside three
+  half-power widths it is unchanged. The resolved model loses ``n_radial``.
+  Every scalar analytic beam forms ``sin(theta)`` as ``cos(alt)`` instead of
+  ``sin(fl(pi/2) - alt)``: the float64 Airy error at D/lambda 233 over 3000
+  random altitudes fell from 1.57e-14 to 2.2e-16, and float32 ``sin(theta)``
+  one ulp below the zenith was 58 % off. ``open_waveguide`` and
+  ``dipole_ground_plane`` take a required ``form``:
+  ``te10_ground_plane_bor1_v1`` (Balanis TE10 planes on a ground plane, with a
+  new ``narrow_wall_over_lambda``) and ``short_dipole_bor1_v1`` reduce the E-
+  and H-plane patterns to the BOR1 co-polar mean ``(E + H)/2`` (Kildal and
+  Sipus 1995); ``geometric_mean_te10_v1`` and ``e_plane_element_v1`` keep the
+  earlier forms. The waveguide H-plane is evaluated without its removable
+  singularity (relative error at ``x = 1/2 + 2e-12`` from 2.1e-5 to a few
+  ulp). ``compute_hpbw_numerical`` measures half power against the pattern's
+  own peak and raises ``ValueError`` when there is no crossing or the peak is
+  off boresight (it returned ``2 * search_range_rad``). At float32 the
+  aperture support-leg saturation anchor is no longer lost: the float64 leg
+  ratio is rounded to the working width before it is compared with the
+  float32 panel breakpoints (the comparison is not done in float64), so the
+  square-root panel is kept; no accuracy change was measurable above float32
+  rounding. The commit that made this change is titled "keep the support-leg
+  saturation anchor at float32", which should read: stop losing it at
+  float32. The
+  offset-reflector squint formula is now cited from Duan and Rahmat-Samii
+  (1991) as printed by Uson and Cotton (2008, Eq. 1), with the (E)VLA check
+  50.87 arcsec at 1.4 GHz; the bisector qualifier of its accuracy is stated.
+  Analytic-beam cubes moved by at most 6.7e-15 of their peak on the pinned
+  workloads (``rime`` and ``mmode``); a ``short_dipole`` document kept its cube, ``scientific_sha256``
+  and ``provenance_sha256``, and the pinned full-efield BeamFITS workloads
+  kept their cube digests.
+- **Offset-reflector cross-polarization (D18, L3).** A ``circular_aperture``
+  beam takes an optional ``offset_reflector`` block (convention
+  ``adatia_rudge_squint_equivalent_v1``; ``system``, ``focal_length_m``,
+  ``feed_tilt_deg``, ``aperture_centre_offset_m`` and
+  ``offset_direction_position_angle_deg`` all required). The two circular
+  hands are the authored pattern displaced by
+  ``sin(delta) = lambda sin(theta_0) / (4 pi F)`` perpendicular to the plane
+  of symmetry, composed as ``E = C_c^H diag(P_R, P_L) C_c``: a cross-polar
+  lobe pair for linear receptors, a squint for circular ones. ``E`` commutes
+  with rotations, so the block works on every mount and receptor frame. A zero
+  tilt is rejected as the identity; a geometry whose aperture polarization
+  rotation departs from linear by more than 0.1 of its largest value, an
+  antenna that also carries ``beams.squint``, and ``mmode`` runs are refused.
+  Measured against a physical-optics integration of the exact
+  geometric-optics aperture field for 19 geometries (F/D 0.25 to 1.0,
+  clearance 0 to 0.3 D, feed aimed at the rim bisector, 12 dB Gaussian feed
+  taper, D/lambda 20 and 100): on the 10 the bound accepts, the closed form's
+  circular squint angle was within 1.71 % and its peak linear cross-polar
+  level within 0.12 dB of the integration. Documents without the block are
+  unchanged.
+- **Tracked phase centre.** ``visibility.phase_center`` with ``kind: tracked``
+  phases both direct-sum solvers (point, HEALPix and hybrid) to a fixed right
+  ascension and declination: ``K = exp(-2 pi i b.(s - s0(t)) / lambda)``, with
+  ``s0(t)`` the coordinate carried through the same Astropy transform as the
+  sources. ``frame`` (``icrs`` or ``fk5``), ``ra_deg``, ``dec_deg`` and ``name``
+  are required, and ``equinox`` is required for ``fk5``. A document without
+  the block, or with ``kind: zenith_drift``, keeps the fixed zenith drift and
+  both fingerprints. ``Q`` measures its residual delay and fringe rate from
+  ``s0(t)``; the beam and every direction-dependent term are unchanged, since
+  a tracked phase centre is not a tracking pointing. In particular ``G``'s
+  elevation curve stays fixed under a tracked centre: it follows the pointing,
+  and the beam does not track, so the curve does not start to vary. The
+  result carries a ``TrackedPhaseCenter`` and the solver convention
+  ``radiosim.rime-tracked-phase-center.v1``; HDF5 stores it in its own exact
+  ``phase_center/`` dataset set; UVFITS and Measurement Set exports undo the
+  tracked phase with the solver's ``s0(t)`` and let pyuvdata phase to one
+  sidereal catalogue entry in the stated frame; a Measurement Set export
+  refuses an ``fk5`` centre at an equinox other than ``J2000.0`` up front,
+  since casacore has no such ``PHASE_DIR`` reference (UVFITS writes it). An
+  ``equinox`` that is not a Julian epoch, such as ``B1950``, is a config
+  issue. ``execution.simulator: mmode``
+  refuses the block at the config stage (``mmode_phase_center``). Measured on
+  one four-antenna layout (six cross baselines up to 923 m, six samples 600 s
+  apart, 120 and 150 MHz, unit beam): a source at an ICRS centre gives exactly
+  ``F/2`` on both parallel hands; for six point sources the tracked cube equals
+  the zenith-drift cube times the analytic rotation to 1.7e-12 Jy absolute
+  (|V| up to 7.9 Jy); for five unpolarized sources against pyuvsim 1.4.2 run
+  unprojected and phased by pyuvdata 3.2.4, the zenith-drift cubes agree to
+  2.2e-13 of the largest visibility, and the tracked XX and YY to 4.3e-10 on a
+  grid float64 Julian dates hold exactly (nine samples 675 s = 2**-7 day
+  apart from JD 2460676.5), a pointing difference of 8.8e-13 rad. On the
+  600 s grid they agree to 1.0e-6: pyuvdata keeps sample times as one float64
+  Julian date, which rounds them by up to 1.8e-5 s, and ``UVData.phase``
+  computes the centre at the rounded times. UVFITS and Measurement Set
+  exports are phased at those stored times, so on such a grid they differ
+  from the solver cube by the same amount.
+  The Measurement Set reader now reads a ``J2000`` ``PHASE_DIR`` reference as
+  ``fk5`` and ``ICRS`` as ``icrs`` (it read both as ``icrs``).
+
+- **The test session pins the BLAS kernel and NumPy's SIMD level.**
+  ``tests/conftest.py`` sets ``OPENBLAS_CORETYPE`` and
+  ``NPY_ENABLE_CPU_FEATURES`` before NumPy is imported and refuses to start a
+  session whose loaded OpenBLAS core (``openblas_get_corename()``) or NumPy
+  dispatch list differs (``tests/support/cpu_pin.py``): ``Haswell`` and AVX2/FMA
+  on linux-64, ``Nehalem`` and SSE4.2 on osx-64 (the level Rosetta 2 reports),
+  NumPy held at an Apple M1's targets on osx-arm64, whose OpenBLAS has one
+  kernel. On linux-64 it also refuses a CPU without AVX2/FMA and a
+  ``GLIBC_TUNABLES`` that sets ``glibc.cpu.hwcaps``. Measured on
+  ``compute04`` (AMD Ryzen 9 5900X) against its native run, 31 tier-6 digests
+  and 20 sky draws per Python environment: forcing ``Haswell`` moved nothing,
+  ``Nehalem`` or ``Sandybridge`` moved 11 digests, NumPy at SSE4.2 moved 12,
+  glibc's SSE2 libm variants moved 4 digests and 16 draws, 8 BLAS threads moved
+  nothing. The forced ``Nehalem``/``Sandybridge`` kernels reproduce byte for byte
+  the second linux-64-py311 value in six cells, so the unidentified "individual
+  runner" axis of the tier-6 pins was, for those values, the OpenBLAS kernel; a
+  third, AVX-512 class could not be run on this CPU. Under the pin each linux-64 cell holds one
+  value: nine linux-64-py311 values of the unpinned classes were removed from
+  those six cells, listed in the tier-6 module. The pin applies to the whole
+  pytest session (``pixi run test``, ``python -m pytest``, every xdist worker,
+  CI) and to nothing else: a simulation outside pytest runs the kernel and
+  dispatch level of its CPU, and its cube can differ from the pinned digests at
+  round-off. ``pyproject.toml`` disables zarr's pytest plugin (``-p no:zarr``),
+  which imported NumPy before ``tests/conftest.py``.
 
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
@@ -1974,6 +2654,144 @@ Added
 Changed
 ^^^^^^^
 
+- **Breaking: the benchmark harness judges parity relative to the cube and
+  records whether the compiled kernel ran.** ``compare_to_reference`` used
+  ``atol = 1e-12 * max(1, max|V|)``, so below ``max|V| = 1`` the absolute term
+  was a fixed 1e-12: measured on a synthetic cube with a 1e-6-of-peak error, it
+  accepted the error at ``max|V| = 1e-12`` and ``1e-6`` and rejected it from
+  ``1e-3`` up. It now uses ``atol = 1e-12 * max|V|``, floored at the smallest
+  normal float64 (2.2e-308) so that only an all-zero reference meets the floor.
+  Bright cubes (``max|V| >= 1``) get the same atol as before, so no existing
+  record changes there. ``tests/unit/test_backends/test_backend_parity.py``
+  uses the same scale. ``BenchmarkRecord.compilation_used`` and
+  ``RetracingRecord.compilation_used`` were ``backend.supports_compilation``, a
+  capability. They now record use: ``JAXBackend.compiled_calls`` counts calls of
+  a ``compile``-d function, ``TimingMeasurement.compiled_calls`` holds the count
+  over the timed and traced calls, and ``describe_backend`` takes
+  ``timing=`` (keyword only, required). A JAX run that never reaches the
+  compiled kernel now reports ``False``; before, it reported ``True``.
+- ``pixi run bench`` adds one realistic-array workload,
+  ``mwa128_catalogue_point_sky``: 128 MWA tiles (8128 cross baselines), a
+  100-source catalogue-like sky, 12 channels and 4 times. It runs on NumPy and
+  JAX. Dask is left out as a stated limit: on that array with 16 channels and 6
+  times, one Dask ``whole_array`` solve took 7351 s and 14.4 GB peak RSS, and
+  NumPy took 29.9 s (2026-12-11, M1 Max). The figures are in
+  ``docs/user_guide/backends.rst``, "Realistic-array workload".
+
+- **Breaking:** ``jones.Z.tec`` with ``kind: gradient`` requires
+  ``evaluated_at``: ``pierce_point_shell``, ``pierce_point_ground_projected`` or
+  ``antenna``. The column was evaluated at the reference ray's ground arc plus
+  the antenna's unprojected ground offset, which is no point on the shell: for a
+  350 km shell, a (0.05, 0.03) TECU/km gradient and eastward baselines of
+  0.1 to 10.8 km seen due East, its differential column was 5.5 % above the
+  ground-projected reading's at zenith and 40 % above at 20 degrees elevation,
+  and 0.7 %, 5 % and 33 % above the shell reading's at 70, 45 and 20 degrees.
+  Each antenna's own ray is now intersected with the shell in three dimensions.
+  ``antenna`` keeps the previous differential column, as a stated choice. The
+  ``turbulent`` screen uses the same pierce points. The TEC phase constant is now derived
+  from CODATA 2022, ``e^2 / (8 pi^2 eps_0 m_e) = 40.308193`` instead of
+  ``40.308``, which raises every dispersive phase by 4.79e-6 of itself. A
+  missing ``evaluated_at`` or ``ionex.slant_mapping`` is refused with the values
+  it accepts. Runs without ``jones.Z`` are unchanged. See
+  :doc:`migration_guide`.
+
+- **Breaking: HDF5 schema 6.0.0, and complex256 refused before the run.**
+  (a) An HDF5 result stores the per-sample time arrays (``utc_jd1``,
+  ``utc_jd2``, ``integration_time_seconds``) once, as the ``coordinates/time``
+  datasets. Schema ``5.0.0`` repeated them inside
+  ``provenance/resolved_config_json``, one string that the writer's own
+  read-back limits to 1 MiB (``HDF5ReadLimits.max_single_string_bytes``); for a
+  two-antenna run at 1 s steps from 2025-01-01T00:00:00, 30,434 samples
+  published and 30,435 did not (the string was 1,048,580 bytes, and the error
+  ``exceeds max_single_string_bytes``). The writer now leaves the three arrays
+  out of the stored JSON and the reader puts the dataset values back before it
+  recomputes the fingerprints. For that run the stored string is 2,492, 2,495
+  and 2,498 bytes at 1,000, 40,000 and 300,000 samples, and 40,000 and
+  300,000 samples publish and read back with the same cube, time arrays and
+  fingerprints. ``scientific_sha256`` and ``provenance_sha256`` do not change:
+  a five-sample solve gave the same two digests before and after, run from the
+  same working directory. The reader refuses ``5.0.0`` files with
+  ``UnsupportedSchemaVersionError`` and a ``6.0.0`` file whose stored
+  configuration repeats any of the three arrays. (b) An output precision of
+  ``float128`` (the ``extended`` preset) gives a ``complex256`` result, which
+  HDF5, Measurement Set and UVFITS cannot store. ``Simulator.check_result_format``,
+  ``radiosim validate`` and config mode now refuse that combination before the
+  run, with the new ``UnrepresentableResultDtypeError`` (a
+  ``FormatRepresentationError``) naming ``summary_json``, which stores no
+  visibilities, as the format that accepts it. Before, only config mode and
+  ``radiosim validate`` refused it, and only for Measurement Set and UVFITS; an
+  HDF5 run, and a run through the Python API, reached the solve and was refused
+  by the writer. That CLI message,
+  ``<format> cannot represent the configured output precision``, is replaced
+  by the shared one. ``planned_result_dtype`` returns ``complex256`` for
+  ``float128`` instead of ``None``. On a platform without ``complex256`` such a
+  run was, and still is, also refused at setup (measured on arm64 macOS with an
+  analytic beam: ``UnsupportedBeamPrecisionError``); the solve-then-fail path
+  was read from the code, not run, since this machine has no ``complex256``.
+
+- **Breaking: booleans and numbers no longer stand in for each other in a
+  configuration.** Pydantic's lax mode read ``True`` as ``1`` in a number
+  field and ``1``, ``0`` or ``"true"`` as a boolean in a boolean field, and
+  YAML 1.1 reads an unquoted ``yes``, ``on`` or ``true`` as a boolean, so
+  ``duration_seconds: yes`` ran a one-second observation and ``offline: 1``
+  was ``true``. Every configuration model now validates under two rules,
+  applied once in the shared model base (``radiosim.io.model_base``) to the
+  model's whole schema: a ``float`` or ``int`` position at any depth (inside
+  lists, tuples, dicts and unions) refuses a boolean, Python ``bool`` or
+  ``numpy.bool_``, with Pydantic's ``float_type`` / ``int_type`` error at the
+  field and the message "Input should be a number, not a boolean (true)" (or
+  "an integer"); a boolean position accepts only ``true`` / ``false``.
+  ``radiosim validate`` lists the refusal as a schema issue naming the field.
+  Sky-loader options checked against the loader's own parameter annotation
+  follow the same rule, and so do the options checked by hand: the
+  ``poisson_confusion`` pairs ``flux_range_jy`` and ``spectral_index_dist``,
+  ``nside`` (seven loaders), ``flux_limit`` (``bbs``, ``pyradiosky_file``,
+  ``racs``) and ``reference_frequency`` / ``area_sr`` (``poisson_confusion``).
+  Those hand-written checks tested ``isinstance(value, bool)``, which
+  ``numpy.bool_`` is not, so ``numpy.True_`` passed as ``1``; they now refuse
+  both. The same fix applies to the Python arguments that call ``float`` or
+  ``int`` after a bare ``bool`` test: ``region`` radii and centres,
+  ``subtract_bright_sources`` ``inpaint_lmax`` and
+  ``inpaint_max_iterations``, the VizieR ``max_rows`` and
+  ``coverage_noise_ratio``. The VizieR ``winner_noise_ratio`` argument, which
+  had no check in Python and was only checked in a configuration, is now
+  refused unless it is a finite positive number that is not a boolean, like
+  ``coverage_noise_ratio``.
+  Measured at the parent commit ``f34f5c9`` by walking the core schema of
+  every model reachable from ``RadioSimConfig`` and the sky-source and
+  sky-region adapters (93 models, 269 number positions, 21 boolean positions):
+  96 number positions accepted a Python boolean and 153 more, most of them
+  declared ``strict=True``, accepted ``numpy.True_`` as ``1.0``; every boolean
+  position but one accepted ``1``, ``0`` and ``"true"``; of the 189
+  (loader, option) pairs of the registered sky loaders, 23 number options
+  accepted ``true``, the four pair options ``flux_range_jy`` and
+  ``spectral_index_dist`` of ``extragalactic_point_sources`` and
+  ``poisson_confusion`` accepted ``[true, 2]``, and the boolean option
+  ``load_duplicate_partners`` accepted ``1``. After the change none does.
+  Nothing else moves: an integer is still accepted in a float field, a field
+  that read a numeric string such as ``"1e8"`` still does (65 float and 28
+  integer positions, the same set as before), the errors for the non-boolean
+  probes ``"xyz"``, ``-1e300``, ``null`` and ``[1]`` at every one of the 290
+  positions are unchanged except ``"xyz"`` in a boolean field (now
+  ``bool_type`` instead of ``bool_parsing``), the JSON schema of
+  ``RadioSimConfig`` is unchanged, and the shipped
+  ``configs/receptor_circular_example.yaml`` gives the same
+  ``provenance_sha256`` and ``scientific_sha256`` as at the parent when loaded
+  from the same path.
+  The guard is a Python function run before each number check, so a long
+  number list costs about 0.1 to 0.2 microseconds more per element. Measured on
+  one machine as the best of five runs: a 1,000,000-index
+  ``coverage_footprint`` validates in 478 ms against 282 ms at the parent, and
+  a 65,536-channel explicit frequency grid in 70 ms against 57 ms; a bare
+  ``list[float]`` of 600,000 items, which has no per-element validator of its
+  own, is about 13 times slower (102 ms against 8 ms). The rule is applied by
+  rewriting Pydantic's core schema, which is not a public Pydantic interface;
+  it was built and checked on Pydantic 2.12.5. A canary model in
+  ``tests/unit/test_io/test_config_bool_number_strictness.py`` counts the
+  guards in its built schema and probes every container shape, so a Pydantic
+  release that changes the schema layout fails that test instead of silently
+  turning the rule off.
+
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for
   any other result format. They are given as ``workflow.uvfits_antenna_numbers``
@@ -2294,6 +3112,331 @@ Changed
 
 Fixed
 ^^^^^
+
+- The benchmark harness computed a Dask graph twice per timed call, once in
+  ``synchronize`` and again in ``to_numpy``, because it dropped the
+  synchronized result. Measured on the 2-antenna point workload, 7 harness calls
+  computed 8 graphs. It now keeps the synchronized array.
+- The run banner printed ``dask-cpu`` for ``dask-cpu[whole_array]``: Rich
+  read the bracket as markup. ``print_table`` now prints keys and values
+  as plain text.
+- ``examples/scripts/simple_simulation.py`` offered ``--backend dask`` with
+  no way to choose the chunks, so that choice always failed setup. It adds
+  ``--dask-chunks`` (``whole_array`` or a byte count) and passes it to the
+  built-in and YAML paths.
+
+- **G and M validation, gain-process numerics (queue row 59).**
+
+  * ``jones.M`` on an autocorrelation must be Hermitian positive semidefinite:
+    ``m10 == conj(m01)``, non-negative parallel hands, and ``|m01|^2 <=
+    m00 m11`` (four ulps of slack). An autocorrelation ``<e e^H>`` is
+    Hermitian PSD for any instrument, and ``M o V`` stays so for every such
+    ``V`` exactly when ``M`` does (Schur). Before, only a complex parallel
+    hand was refused: the tier-7 matrix ``[[1.4, 0.6-0.3j], [1.2+0.5j, 0.7]]``
+    left the corrupted autos 1.8 % of the cube's scale away from Hermitian,
+    and ``[[-0.5, 1], [1, 1]]`` gave a negative auto. Cross baselines are
+    unconstrained. Pin P6 is rewritten: the tier-7 closure tests keep the
+    non-Hermitian matrix on the cross baseline and give the autos its
+    Hermitian form (``[[1.4, 0.6-0.3j], [0.6+0.3j, 0.7]]``; and
+    ``[[1.2, 0.8+0.1j], [0.8-0.1j, 1.1]]`` for the accumulation test, was
+    ``m10 = 0.9-0.2j``).
+  * Every real ``G`` amplitude factor must stay positive. ``amplitude_error``
+    (array-wide and per feed) must exceed ``-1``; resolution refuses a
+    scatter draw, an elevation gain, a fluctuation sample, or a time model
+    anywhere between the first and last sample (the exact interval minimum,
+    so a sinusoid that dips below zero between two integrations is refused)
+    at or below zero. Before, ``amplitude_error: -1`` zeroed the antenna and
+    a drift through zero flipped the cross-baseline visibility (measured:
+    ``XX(0,1)`` became ``-0.5`` times its clean value while the
+    autocorrelation showed ``0.25``).
+  * ``G`` time models read ``t - t0`` at run samples from the grid's
+    two-part UTC Julian date. The one-part MJD difference was off by up to
+    3.2e-7 s on an 8-hour, 1-second grid. Measured on the fixture: a
+    ``linear_drift`` cube moves by 4.5e-11 relative and a 36 s
+    ``sinusoidal`` cube by 1.2e-8, so those documents get new
+    ``scientific_sha256`` values.
+  * A gain-process window is summed contiguously. NumPy laid large draw
+    arrays out index-axis first (from 26 antennas for one 641-point
+    window), so the same value was summed in a different order depending on
+    the run around it: a ``squared_exponential`` value differed by 1.8e-15
+    between a 2-sample and a 12-hour run at 50 antennas. Values at 26 or more
+    antennas move by up to 1.8e-15 (``exact``), 1.3e-15 (``slot_hold``).
+  * ``sampling: exact`` evaluates all samples together, bit-identical to the
+    sample-by-sample walk (191520 values at 26 to 164 antennas, 96000 at 2
+    to 20): 0.53 ms per sample at 50 antennas against 33 ms before
+    (``slot_hold`` 0.17 ms), M1 Max, 200 samples at 10 s, ``tau = 900 s``.
+  * A UVCal ``time_range`` end is compared with the table's one time
+    tolerance, ``1e-9`` day, so a file ending on the last run time is no
+    longer refused (the JD round trip moves a time by up to 2.3e-10 day).
+  * ``jones.G.table.unused_antennas`` is required: ``ignore`` or ``refuse``
+    an antenna the file lists but the run does not use (owner question Q13).
+  * Documents unaffected by these rules keep their cube bytes and all four
+    fingerprints (measured, same working directory: no ``jones:``, G
+    amplitude and phase, B polynomial, Kd, a Hermitian M, G scatter, G
+    squared-exponential and exact OU fluctuation).
+  * Docs: ``g_el`` is a voltage factor (``elevation_curve: [1.1]`` scales
+    the cube by 1.21); antenna gains and ``Kd`` keep the parallel-hand
+    closure phase only when every antenna's receptors are in the output
+    basis (measured 1.0e-3 rad with one circular antenna in a linear
+    output); ``B`` and ``D`` polynomial defaults run between the first and
+    last channel centres; the tabulated ``B`` spline is not-a-knot.
+
+- **The HEALPix solver reads every brightness label of the sky model.** It
+  read only ``brightness_conversion`` (Stokes I). Now Stokes Q/U/V follow
+  ``polarization_brightness_conversion``: under ``planck`` each Stokes map is
+  the temperature ``T_X`` with ``X_nu = B_nu(T_X) Omega_pix``, the reading
+  ``materialize_healpix_model`` and ``materialize_point_sources_model`` already
+  use, and a Q/U/V pixel that is not finite and strictly positive at any
+  simulated channel is refused before any visibility work.
+  ``coherent_brightness_conversion=True`` now reads Stokes I and Q/U/V with
+  Rayleigh-Jeans, as those two conversions do; the solver had read Stokes I
+  under the model's own label. The hybrid driver passes the model through, so
+  it is covered too. Measured on a 12-pixel nside-1 map, one channel, the
+  default test array: a Planck-labelled Q/U/V map read as Rayleigh-Jeans was
+  off by 5.7e-4 of the largest cross-hand visibility at 50 MHz
+  (``T_Q`` 1 to 3 K) and by 0.82 of it at 1.4 GHz (``T_Q`` 25 to 75 mK); a
+  coherent Planck-labelled Stokes-I map was off by 1.4e-5 (50 MHz, 50 to
+  200 K) and 0.38 (1.4 GHz, 50 to 200 mK) of the largest visibility. Both are
+  now equal to the cube of a Rayleigh-Jeans model holding the closed-form
+  equivalent temperatures to 2.6e-16 of the largest visibility, and the
+  coherent cubes are bit-identical to the Rayleigh-Jeans ones. HEALPix
+  combination still refuses polarized maps not labelled ``rayleigh-jeans``.
+- **Breaking:** ``calculate_visibility_healpix(..., output_units="K.sr")``
+  with polarized maps and ``include_polarization=True`` raises ``ValueError``.
+  It returned the Jy cube, bit-identical to ``output_units="Jy"``. The
+  Stokes-I path keeps ``K.sr``. ``Simulator`` runs always ask for Jy and are
+  unaffected.
+- **Breaking: an unseeded random sky source needs a stated reading.** A
+  ``test_sources`` source with ``distribution: random``, a
+  ``poisson_confusion`` or ``extragalactic_point_sources`` source, or a
+  ``realistic_foreground`` source with ``confusion_flux_range_jy``, written
+  without a ``seed``, drew one from OS entropy and kept it only in the sky
+  model's ``provenance.rng_seed``; no result or file recorded it, so the run
+  could not be repeated. The new ``sky_model.unseeded_random_sources`` states
+  the reading: ``refuse``, or leaving it out, refuses the document;
+  ``draw_and_record`` draws the seed at setup and writes it into the result's
+  resolved configuration as that source's ``options.seed``. Rerunning the
+  document with that seed gives a bit-identical cube and the same
+  ``scientific_sha256`` (checked on three random test sources plus a full-sky
+  Poisson confusion draw over 5 to 10 Jy at 154 MHz, on the default test array).
+  The seed enters ``provenance_sha256`` only. A document without the key keeps
+  both fingerprints (the key is left out of the dump and the resolved echo when
+  absent). Every shipped configuration already seeds its random sources.
+- ``sky_model.flux_unit`` now scales ``flux_limit``, ``flux_min`` and
+  ``flux_max`` inside a source's nested loader options (``bright_catalog_kwargs``,
+  ``diffuse_kwargs``), as it scales the same names at the top level of a source.
+  A ``realistic_foreground`` document with ``flux_unit: mJy`` and
+  ``bright_catalog_kwargs.flux_limit: 500`` sent the catalogue loader a 500 Jy
+  floor; it now sends 0.5 Jy, on both the ``Simulator`` path and
+  ``to_loader_request``.
+- **Breaking:** ``Q``'s time-smearing fringe rate now follows the apparent
+  motion of each direction as the solvers compute it (Astropy ``AltAz`` under
+  the pinned IERS table): rotation about the Celestial Intermediate Pole at the
+  Earth-rotation-angle rate, polar motion and the precession-nutation rate
+  included, plus the drift of velocity aberration (mostly diurnal). It rotated
+  the sky rigidly about the geodetic site pole at a fixed 7.2921150e-5 rad/s,
+  which missed Astropy's direction rates by up to 3.4e-6 of the rotation rate
+  (376 to 380 sources above 20 deg altitude on each of three dates, latitude
+  -30.72 deg): polar motion 1.6e-6 to 2.2e-6 rad of pole offset, diurnal
+  aberration 1.3e-6, the drift of annual aberration 2.6e-7 to 2.8e-7,
+  precession and nutation together 6.6e-8 to 9.5e-8, the rate constant only
+  1.7e-8 to 2.6e-8; the geodetic latitude was correct. The new law meets those
+  rates to 1.8e-10 on 2025-01-01T00:00 UTC, when the Sun is below the horizon.
+  On 2025-06-15T13:30 and 2026-03-01T06:00 the Sun is up and its light
+  deflection, which the law does not differentiate, sets the residual: at most
+  6.0e-10 for sources more than 30 deg from the Sun, 1.4e-8 beyond 5 deg, and
+  4.9e-7 for the nearest source sampled (0.8 deg; about 6,550 sources above
+  20 deg altitude per date). Against the fringe averaged over the
+  integration at Astropy's positions, the time envelope was off by 4.0e-7 to
+  5.3e-7 and is now within the first-order model's own floor: 1.4e-11 and
+  6.5e-11 (9 km baselines, 1 s, 150 MHz; floor 2.3e-10, zenith drift and a
+  tracked centre) and 4.0e-9 and 4.9e-9 (0.9 km, 10 s; floor 2.3e-8). The
+  tracked phase centre's rate uses the same law for ``s0``. The motion is
+  evaluated once per sample on the host (``apparent_sky_motion_enu``).
+  ``SmearingFactorJones`` takes ``longitude_rad``, ``latitude_rad`` and
+  ``height_m``, records the site in ``get_config()``, and
+  ``EARTH_ROTATION_RAD_PER_S`` is removed. Every cube with
+  ``jones.Q.time_smearing: true`` changes; no characterization pin holds one.
+
+- **The sky-combination disjointness check.** Reproduced on ``8670780``
+  with a script of two-input checks (``check_physical_disjointness``, policy
+  ``error``) on NSIDE 8 maps and four-source catalogues:
+
+  - Hybrid inputs are checked. Each input contributes a diffuse layer (its
+    map) and a point layer (its sources), and every layer pair from two
+    inputs is checked; a hybrid's map was never treated as diffuse, so a
+    hybrid with an unsubtracted map plus a catalogue passed. Two catalogues
+    that share sky are now refused unless their completeness bands, scaled to
+    one frequency with ``subtraction_scaling_alpha``, do not overlap; they
+    always passed. Two maps still always pass, now as a stated rule:
+    provenance does not name a map's emission components. Inputs whose
+    ``coverage_footprint`` values share no pixel pass before any rule; a
+    full-sky input, or one with no footprint, shares sky with every other.
+    **Breaking:** two catalogues with overlapping or undeclared bands on
+    shared sky, and a hybrid beside a catalogue, now raise under ``error``.
+  - Rule 2.2 (a map subtracted at a reference frequency, beside a catalogue)
+    passes only when the scaled threshold equals the catalogue's
+    completeness floor (relative 1e-12). Its gap branch was unreachable: a
+    4 Jy threshold beside a 10 to 20 Jy catalogue passed, losing every source
+    from 4 to 10 Jy. ``realistic_foreground`` applies the same rule before
+    any download: ``bright_catalog_flux_min_jy`` (and a ``flux_limit`` sent
+    in ``bright_catalog_kwargs``) must equal the template's cut scaled to the
+    catalogue's frequency with alpha -0.7, and a floor above it is now refused
+    with the scaled value in the message, as one below it already was. For
+    ``haslam`` and ``gleam`` that is ``2 * (200/408)**-0.7`` =
+    3.2943604304344283 Jy; the former 3.3 Jy floor lost 4 GLEAM EGC sources
+    whole-sky (``Fpwide`` 3.2947 to 3.2997 Jy, 13.19 Jy in total), counted on
+    the CfA mirror's recorded answer of 2026-11-26 down to 3.0 Jy. The shipped
+    ``configs/realistic_foreground_example.yaml`` now states that floor
+    (it stated 3.5 Jy). **Breaking:** a floor above the scaled threshold now
+    raises, in the combination and in the recipe.
+  - ``SkyProvenance`` refuses an unordered ``flux_completeness_jy`` (it
+    accepted ``(5.0, 3.0)``; a unit test reached the gap branch only through
+    that inverted band, and now tests the real gap) and an unordered or
+    negative ``angular_resolution_rad`` (it accepted ``(1.0, 0.1)``).
+  - Rule 2.3 is removed. It passed a map with no source subtraction whenever
+    the map's largest angular scale was below the catalogue's smallest: a
+    map with ``theta_max`` 2e-4 rad beside a catalogue with ``theta_min``
+    5.8e-4 rad passed, though the map still held every source. **Breaking:**
+    that pair is now refused.
+  - A merged ``angular_resolution_rad`` is the union of the inputs' ranges.
+    It took the smaller upper bound: (1 deg, pi) and (2', 10') merged to
+    (2', 10').
+  - A catalogue with no map need not declare a ``monopole_convention``. An
+    undeclared catalogue beside a fully subtracted map was refused under
+    ``error``; a map that declares none still is.
+  - New ``monopole_convention: no_monopole`` for a component with no
+    sky-average level of its own (CMB anisotropy). It combines with every
+    convention; ``mean_subtracted`` beside an absolute map is still refused.
+  - New ``SkyProvenance.cmb_brightness`` (``rayleigh_jeans``,
+    ``thermodynamic`` or ``linearized``, the values of the diffuse loaders'
+    ``cmb_brightness``). When two or more inputs carry CMB
+    (``absolute_with_cmb`` or a declared form), different forms are refused
+    under every policy and an undeclared one follows ``mixed_model_policy``.
+    For the 2.725 K monopole the three give 2.721402, 2.725000 and 2.724998 K
+    at 150 MHz and 1.065039, 2.725000 and 2.179453 K at 94 GHz (closed forms,
+    SciPy CODATA constants).
+  - Two ``absolute_with_cmb`` inputs are refused only where they share sky.
+    North and south half-sky patches of 3 K and 4 K, each declaring the CMB,
+    were refused even with ``assume_disjoint``; they now combine to 3 K and
+    4 K in their own pixels, their full-sky union included. Overlapping
+    footprints, an unknown footprint or a full-sky input beside another
+    carrier are still refused under every policy.
+  - ``merge_monopole_in_intensity`` returns ``None`` for any non-finite
+    declared monopole. A NaN or infinite Rayleigh-Jeans value with a Planck
+    target raised ``ValueError``.
+  - A single hybrid input prepared as a ``healpix_map`` has its sources
+    binned into its own map. It kept its point payload and returned the map
+    unchanged: a 2 K map with a 100 Jy and a 30 Jy source added 0 Jy to the
+    map; it now adds 130 Jy at 150 and 160 MHz (to a relative 1e-12, read
+    back with the Rayleigh-Jeans law).
+
+- **Combining sky models into a HEALPix map, and regridding one.** Five
+  defects, each reproduced on ``f34f5c9``:
+
+  - A hybrid input's point sources are now binned into the combined
+    ``healpix_map`` (nearest pixel, the rule ``materialize_healpix_model``
+    uses). They were dropped: a hybrid of a 0 K map and a 100 Jy source,
+    combined with a 1 K map, added 0 Jy at 150 and 160 MHz.
+  - Two inputs that each declare ``monopole_convention: absolute_with_cmb``
+    are refused, under every ``mixed_model_policy`` and with
+    ``assume_disjoint``, with guidance to keep the CMB in one input, when
+    their footprints overlap or are not known (narrowed by the next entry to
+    leave disjoint patches alone). Full-sky maps of 3 K and 4 K combined to a
+    7 K map labelled ``absolute_with_cmb``, counting the CMB twice.
+    **Breaking:** such a combination now raises ``ValueError``.
+  - ``regrid_healpix_model`` drops the pixel index array of a map whose
+    ``hpx_inds`` lists every pixel in order. It kept the array sized for the
+    old NSIDE, and regridding such a map from NSIDE 8 to 4, RING or NEST,
+    raised a validation error. Partial or reordered maps are still refused.
+  - ``regrid_healpix_model`` regrids Q and U as a spin-2 field: each value is
+    parallel-transported into the basis of the pixel it is averaged into or
+    copied to. V stays a scalar. Sample: the field of
+    ``test_sky_combine_into_map.py`` (T, E and B harmonic coefficients drawn
+    as complex standard normals with NumPy ``default_rng(1)`` for l from 2 to
+    24, each times ``exp(-(l/6)**2)``), synthesized by healpy at both
+    resolutions. Metric: the largest ``|P_regridded - P_true|`` within 15
+    degrees of either pole, over the largest ``|P_true|``. It was 8.7e-2
+    (NSIDE 32 to 16) and 7.7e-2 (64 to 32) with ``ud_grade`` on Q and U
+    separately, and is now 4.0e-3 and 1.7e-3. With seeds 2 and 3 of the same
+    spectrum the two-scalar figures are 3.8e-2 to 6.5e-2 and 3.0e-2 to
+    6.1e-2, the new ones 4.1e-3 to 5.2e-3 and 1.7e-3 to 2.4e-3; other spectra
+    give other values. Over the whole sky the seed-1 field's largest error is
+    now 1.16e-2 and 5.5e-3, against 1.16e-2 and 5.4e-3 for a scalar field
+    regridded by ``ud_grade`` on the same grids (the smoothing of pixel
+    averaging). Regridded Q/U values change wherever the
+    basis turns across a pixel.
+  - Declared ``monopole_k`` values are merged as intensities at the first
+    channel of the combined grid and read back in the target label. Planck
+    monopoles were added in kelvin: Planck 50 mK + 30 mK gave 0.08 K, while
+    the Planck temperature of the summed intensity is 0.07976 K at 10 MHz,
+    0.07657 K at 150 MHz and 0.06290 K at 1 GHz (errors 2.4e-4, 3.4e-3 and
+    1.7e-2 K). Inputs whose labels differ from the target now get a merged
+    value instead of none.
+
+- **Observability geometry.** The planner, its snapshots and the drift-scan
+  lightcurve now place the zenith and every sky direction with Astropy's
+  pressure-zero ``ICRS -> AltAz`` at the sample's UTC instant, under the pinned
+  IERS table, as the solvers do. They used the apparent sidereal time as the
+  zenith's ICRS RA and the geodetic latitude as its Dec; against
+  ``AltAz(alt=90 deg) -> ICRS`` that zenith was off by up to 1221 arcsec over
+  four sites (HERA, LOFAR, MWA, the South Pole) and three dates from
+  2000-01-01 to 2026-06-15, and is now within 1e-6 arcsec. An LST window (and
+  each lightcurve LST) is placed at the first UTC instant at or after its
+  ``beam_evaluation_time_mjd`` with that apparent LST, because an LST alone
+  does not fix the zenith among the ICRS sources. The ``beam_threshold``
+  footprint keeps directions at or above half the beam's true peak, not at an
+  absolute power of 0.5: for a Gaussian of peak 0.8 and sigma 5 deg its
+  radius was 4.83 deg against the closed-form 5.887 deg. The beam projection
+  and the lightcurve beam are relative to that true peak (a hemisphere search
+  refined by Nelder-Mead, ``reference_beam_peak_power``) instead of the
+  largest sampled value; on a 2-degree grid with a sigma 2 deg, peak 0.8
+  Gaussian the best node read 0 dB where the closed form gives -0.27 dB, and
+  ``power_db`` now agrees with the closed form within 1e-9 dB.
+  ``visible_fraction`` is a time-weighted (trapezoidal) share of the window, so
+  a short last interval no longer counts as a full step. The lightcurve reads
+  the map's own ordering and frame: on an nside-32 sky the NEST copy differed
+  from the RING copy by up to 314 % and a Galactic-sampled copy by up to
+  366 %, and both now match a direct healpy and Astropy sum within a relative
+  1e-10. ``draw_observability_overlay`` and ``draw_za_rings_on_figure`` pass
+  their ICRS points to healpy as ``coord="C"``, so healpy rotates them into the
+  axes' frame (they were drawn unrotated on Galactic axes), and refuse an axes
+  drawn without a ``coord``. The sky plotters now declare the map's own frame
+  to healpy, and a ``coord`` letter different from it rotates the map instead
+  of only relabelling it. Breaking: ``ObservabilityPlan`` gains
+  ``track_utc_mjd``, ``track_dec_deg``, ``beam_time_reference_utc_mjd`` and
+  ``beam_time_reference_dec_deg`` and no longer checks a zenith against its
+  LST; ``compute_beam_power_on_full_sky_grid`` and
+  ``compute_beam_map_on_healpix`` take the site and UTC instant instead of a
+  zenith RA/Dec, and the latter the map's ``nest`` and ``coordinate_frame``.
+
+- **Plots.** The sky plotters and the power-spectrum, cross-spectrum and
+  multipole-band diagnostics hand healpy RING-ordered maps: a NEST map was
+  drawn and transformed as if RING, which on an nside-16 sky put the
+  ``plot_healpix_map`` image off by up to 3.2 K (map range 8.4 to 13.0 K) and
+  the drawn ``C_l`` off by up to 368 %; both now equal healpy on the RING map
+  within a relative 1e-10. The drift-scan lightcurve's ``integrated_flux`` is
+  replaced by ``beam_integral`` in ``beam_integral_unit`` ``"K sr"``
+  (each pixel weighed by its solid angle): the old pixel sum for a uniform
+  1 K sky grew from 4.1 at nside 8 to 26.9 at nside 32; a uniform sky now
+  gives its brightness times the beam solid angle within 2e-3 at nside 32 and
+  64. The observability renderer's beam colour bar shows the -40 to 0 dB
+  range the overlay is painted with (it ran from the grid minimum, -126 dB in
+  one plan). Grid images in the observability renderer and
+  ``create_rgba_overlay`` sit on cell edges, half a step outside the first and
+  last sample centres (on a 2-degree grid the first and last columns were
+  drawn 0.99 degrees inside their true positions); the result heatmaps span
+  each sample's integration interval and each channel's width, so a single
+  sample no longer gives a zero-size image, and a grid whose cells differ in
+  width or leave gaps is drawn one cell at a time instead of stretched.
+  ``detect_beam_features`` measures ``hpbw_deg`` as the full width at half
+  the profile peak and ``radius_minus10_deg`` 10 dB below the peak: for a
+  10-degree Gaussian it gave 5.0 (the half width) at peak 1 and 0.625 at
+  peak 0.5. ``azimuthal_radial_profile`` takes a required ``nest``. Removed:
+  ``radiosim.visualization.gsm_plots`` and its ``diffused_sky_model``, which
+  nothing called, which fixed the HERA declination and a 5-degree field
+  whatever the arguments, and whose job ``plot_observability`` with
+  ``background_layer="diffuse"`` does.
 
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to

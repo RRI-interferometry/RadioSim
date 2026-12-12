@@ -64,6 +64,13 @@ def test_public_mmode_reports_numpy_cpu_without_jit(
     assert result.backend.actual_backend == get_backend("numpy").name
     assert result.backend.device_kind == "cpu"
     assert result.backend.compilation_used is False
+    # The m-mode pipeline computes in float64 whatever was requested; only the
+    # output cube is cast to the requested output dtype.
+    assert result.backend.requested_precision["output"] == (
+        "float32" if precision == "mixed" else "float64"
+    )
+    for role in ("default", "accumulation", "output"):
+        assert result.backend.actual_precision[role] == "float64"
     assert result.backend.result_dtype == result.visibilities.dtype.name
     assert result.backend.result_dtype == (
         "complex64" if precision == "mixed" else "complex128"

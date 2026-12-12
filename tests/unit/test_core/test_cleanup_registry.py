@@ -403,6 +403,7 @@ def test_catalog_entries_carry_registry_identity_metadata():
         "spectral_index": "spectral_index",
         "fixed_spectral_index": "fixed_spectral_index",
         "missing_spectral_index": "missing_spectral_index",
+        "position_frame": "position_frame",
     }
 
     lfsm = DIFFUSE_MODELS["lfsm"]

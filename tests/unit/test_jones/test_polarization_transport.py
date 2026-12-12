@@ -221,6 +221,7 @@ def test_public_direct_solver_transports_each_source_before_summing(
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 7200.0,
             "time_step_seconds": 2400.0,
+            "exposure_rule": "full_cadence",
         },
         visibility={
             "sky_representation": "point_sources"

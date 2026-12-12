@@ -200,6 +200,7 @@ def test_rime_pole_source_matches_its_meridian_limit(
                 "start_time": "2025-01-01T00:00:00",
                 "duration_seconds": 14400.0,
                 "time_step_seconds": 7200.0,
+                "exposure_rule": "full_cadence",
             },
             receptors={
                 "default": {"basis": basis, "feed_rotation_deg": 0.0},

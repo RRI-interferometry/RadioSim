@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     )
     from radiosim.core.jones_terms import ResolvedJonesTerms
     from radiosim.core.observability import ObservabilityPlan
+    from radiosim.core.phase_center import AnyPhaseCenter, TrackedPhaseCenter
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.receptor import ResolvedReceptorSet
     from radiosim.core.result import SimulationResult
@@ -240,6 +241,9 @@ class Simulator:
         self._resolved = resolved
         self._provenance: ConfigurationProvenance | None = None
         self._result: SimulationResult | None = None
+        #: Source index -> seed drawn at setup for an unseeded stochastic source
+        #: under ``sky_model.unseeded_random_sources: draw_and_record``.
+        self._drawn_sky_seeds: dict[int, int] = {}
         self._backend_name = resolved.execution.backend_strategy
         self._precision = resolved.execution.precision
         self._simulator_name = resolved.execution.simulator
@@ -370,6 +374,7 @@ class Simulator:
         start_time: str,
         duration_seconds: float = 1.0,
         time_step_seconds: float = 1.0,
+        exposure_rule: Literal["full_cadence", "clip_last"],
         sky_model: SkyModelConfig | Mapping[str, object],
         beams: BeamsConfig | Mapping[str, object] | None = None,
         visibility: VisibilityConfig | Mapping[str, object] | None = None,
@@ -402,6 +407,7 @@ class Simulator:
                 "start_time": start_time,
                 "duration_seconds": duration_seconds,
                 "time_step_seconds": time_step_seconds,
+                "exposure_rule": exposure_rule,
             },
             "obs_frequency": {
                 "mode": "explicit",
@@ -619,7 +625,25 @@ class Simulator:
             time_grid=self._resolved.observation.time_grid,
             baseline_selection=self._instrument_state.selection,
             precision=self._precision,
+            receptor_slots=(
+                None
+                if self._receptor_set is None
+                else {
+                    antenna.number: receptor.receptor_slots
+                    for antenna, receptor in (
+                        self._receptor_set.receptor_by_antenna.items()
+                    )
+                }
+            ),
         )
+        if self._receptor_set is not None:
+            from radiosim.core.receptor import check_single_feed_jones
+
+            check_single_feed_jones(
+                self._receptor_set,
+                self._resolved.jones,
+                self._instrument_state.selection.baselines,
+            )
 
     def _noise_pairs(self) -> tuple[tuple[int, int], ...]:
         if self._instrument_state is None:
@@ -629,26 +653,34 @@ class Simulator:
             for baseline in self._instrument_state.selection.baselines
         )
 
-    def _missing_noise_autocorrelations(self) -> tuple[int, ...]:
-        """Return the antennas whose noiseless auto the noise needs but no
-        published baseline holds.
+    def _internal_noise_pairs(self) -> tuple[tuple[int, int], ...]:
+        """Return the pairs the noise needs solved but not published.
 
-        Empty when the run has no noise or excludes the sky.
+        Empty when the run has no noise or excludes the sky.  The independent
+        model needs autocorrelations alone.  A correlated model needs the
+        coherence of the voltages, which a correlator's closure error ``M`` is
+        no part of, so with ``M`` every pair it uses is solved again without it.
         """
         noise = self._resolved.noise
-        if noise is None or noise.sky_temperature != "run_autocorrelations":
+        if noise is None or self._instrument_state is None:
             return ()
-        from radiosim.core.noise import (
-            autocorrelation_antennas,
-            needed_power_antennas,
-        )
+        from radiosim.core.noise import needed_coherence_pairs
 
         pairs = self._noise_pairs()
-        return tuple(
-            sorted(
-                set(needed_power_antennas(pairs)) - set(autocorrelation_antennas(pairs))
-            )
+        needed = needed_coherence_pairs(
+            noise,
+            pairs,
+            [a.id.number for a in self._instrument_state.instrument.antennas],
         )
+        jones = self._resolved.jones
+        if (
+            noise.model != "independent"
+            and jones is not None
+            and jones.M is not None
+            and self._resolved.execution.simulator == "rime"  # mmode refuses M
+        ):
+            return needed
+        return tuple(sorted(set(needed) - set(pairs)))
 
     def _ensure_noise_receiver(self) -> None:
         """Resolve the ``noise:`` receiver tables before any side effect.
@@ -656,22 +688,36 @@ class Simulator:
         Every receiver table is checked against the instrument's antennas and
         the run's channels here, so a missing antenna, an unknown antenna, or a
         channel outside a table is refused before beams, skies or solvers run.
-        An m-mode run that would need internal autocorrelations is refused
-        here too.
+        An m-mode run that would need an internal solve is refused here too.
         """
         noise = self._resolved.noise
         if noise is None or self._noise_receiver is not None:
             return
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
+        from radiosim.core.jones.receptor import resolved_basis_transform_matrix
         from radiosim.core.noise import resolve_receiver
 
-        if self._resolved.execution.simulator == "mmode" and (
-            self._missing_noise_autocorrelations()
-        ):
+        internal_pairs = self._internal_noise_pairs()
+        if self._resolved.execution.simulator == "mmode" and internal_pairs:
             from radiosim.io.config import ConfigIssue
             from radiosim.io.config_resolution import UnsupportedConfigError
 
+            if all(p != q for p, q in internal_pairs):
+                raise UnsupportedConfigError(
+                    [
+                        ConfigIssue(
+                            "noise.model",
+                            "mmode_noise_internal_baselines",
+                            "execution.simulator='mmode' cannot compute the "
+                            "internal baselines that model 'array_covariance' "
+                            "needs when the selection does not publish every pair "
+                            "of the instrument's antennas; select them all, use "
+                            "another model, or use rime",
+                            stage="unsupported",
+                        )
+                    ]
+                )
             raise UnsupportedConfigError(
                 [
                     ConfigIssue(
@@ -687,14 +733,34 @@ class Simulator:
                     )
                 ]
             )
+        receptors = self.receptors
+        native_output = {"linear": "linear_xy", "circular": "circular_rl"}
+        antennas = self._instrument_state.instrument.antennas
         self._noise_receiver = resolve_receiver(
             noise.receiver,
-            antenna_numbers=[
-                antenna.id.number
-                for antenna in self._instrument_state.instrument.antennas
+            antenna_numbers=[antenna.id.number for antenna in antennas],
+            receptor_feeds=[
+                receptors.receptor_by_antenna[antenna.id].feed_array
+                for antenna in antennas
+            ],
+            native_is_output_basis=[
+                native_output[receptors.receptor_by_antenna[antenna.id].basis]
+                == receptors.output_basis
+                for antenna in antennas
             ],
             frequencies_hz=np.asarray(
                 self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
+            ),
+            output_transforms=(
+                None
+                if noise.model == "independent"
+                else [
+                    resolved_basis_transform_matrix(
+                        receptors.receptor_by_antenna[antenna.id],
+                        receptors.output_basis,
+                    )
+                    for antenna in antennas
+                ]
             ),
         )
 
@@ -702,19 +768,80 @@ class Simulator:
         """Return the frozen noise plan for this run, or ``None`` without noise.
 
         When the sky enters the system power and the selection does not publish
-        an autocorrelation the noise needs, those autocorrelations are solved
-        here through the same strategy, backend and request, with the baseline
-        set replaced and the per-baseline closure error ``M`` (which has no
-        entry for an autocorrelation) dropped, and are never published.
+        an autocorrelation (or, for a correlated model, a baseline) the noise
+        needs, those pairs are solved here through the same strategy, backend
+        and request, with the baseline set replaced and the per-baseline closure
+        error ``M`` (a correlator error, not part of the voltages' coherence)
+        dropped, and are never published.
         """
         noise = self._resolved.noise
         if noise is None:
             return None
-        from radiosim.core.noise import ThermalNoisePlan
+        from radiosim.core.noise import build_noise_plan
 
         self._ensure_noise_receiver()
-        internal: dict[int, np.ndarray] = {}
-        missing = self._missing_noise_autocorrelations()
+        receiver = self._noise_receiver
+        if not receiver.complete:
+            # ``effective_area_m2: from_beam_solid_angle``: the area is the run's
+            # own beam's, so it is derived here, after the beam has loaded.
+            import dataclasses
+
+            from radiosim.core.beam import load_beam_system, resolve_beam_assignments
+            from radiosim.core.jones.receptor import resolved_receptor_matrix
+            from radiosim.core.noise import (
+                aperture_physics_choice,
+                beam_effective_area_m2,
+            )
+
+            if self._beam_system is None or self._instrument_state is None:
+                raise RuntimeError("Simulation setup did not load the beams")
+            aperture = aperture_physics_choice(
+                present=self._resolved.beams.aperture_physics is not None,
+                choice=noise.receiver.aperture_physics,
+            )
+            area_beams = self._beam_system
+            if aperture == "divided_out":
+                # The unmodified ideal aperture: the pattern's normalization.
+                area_beams = load_beam_system(
+                    resolve_beam_assignments(
+                        dataclasses.replace(
+                            self._resolved.beams, aperture_physics=None
+                        ),
+                        self.instrument,
+                    ),
+                    observation_frequencies_hz=(
+                        self._resolved.frequency.channel_frequencies_hz
+                    ),
+                    precision=self._precision,
+                    receptors=self._receptor_set,
+                    site_latitude_rad=math.radians(
+                        self.instrument.location.latitude_deg
+                    ),
+                )
+            antennas = [a.id for a in self._instrument_state.instrument.antennas]
+            receptors = self.receptors.receptor_by_antenna
+            logger.info(
+                "Integrating the beam solid angle for the noise effective area: "
+                "%d antennas, %d channels (minutes or more per channel for a "
+                "pattern with aperture physics)",
+                len(antennas),
+                len(self._resolved.frequency.channel_frequencies_hz),
+            )
+            area, quadrature = beam_effective_area_m2(
+                area_beams,
+                antennas=antennas,
+                receptor_matrices=[
+                    resolved_receptor_matrix(receptors[antenna]) for antenna in antennas
+                ],
+                frequencies_hz=np.asarray(
+                    self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
+                ),
+                time_mjd=float(self._resolved.observation.time_grid.to_mjd()[0]),
+                aperture_physics=aperture,
+            )
+            receiver = receiver.with_beam_area(area, quadrature)
+        internal: dict[tuple[int, int], np.ndarray] = {}
+        missing = self._internal_noise_pairs()
         if missing:
             import dataclasses
 
@@ -724,21 +851,28 @@ class Simulator:
             backend = self._backend
             if view is None or backend is None:
                 raise RuntimeError("Simulation setup did not publish solver state")
-            auto_view = SolverInstrumentView(
+            rows = view.row_index_by_number
+            internal_view = SolverInstrumentView(
                 antenna_numbers=view.antenna_numbers,
                 antenna_names=view.antenna_names,
                 positions_enu_m=view.positions_enu_m,
                 diameters_m=view.diameters_m,
                 row_index_by_number=view.row_index_by_number,
-                selected_pairs=tuple((number, number) for number in missing),
-                baseline_vectors_enu_m=np.zeros((len(missing), 3), dtype=np.float64),
+                selected_pairs=missing,
+                baseline_vectors_enu_m=np.array(
+                    [
+                        view.positions_enu_m[rows[q]] - view.positions_enu_m[rows[p]]
+                        for p, q in missing
+                    ],
+                    dtype=np.float64,
+                ),
             )
             base_request = self.build_solve_request()
             # The closure error M is resolved against the published baselines
-            # and has no entry for an autocorrelation, so the internal auto
-            # request drops it; every other term, the sky, the beams and the
+            # and is no part of the voltages' coherence, so the internal request
+            # drops it; every other term, the sky, the beams and the
             # backend stay as the run has them.
-            auto_jones = dataclasses.replace(
+            internal_jones = dataclasses.replace(
                 base_request.jones,
                 baseline_terms=tuple(
                     term
@@ -747,20 +881,17 @@ class Simulator:
                 ),
             )
             request = dataclasses.replace(
-                base_request, instrument=auto_view, jones=auto_jones
+                base_request, instrument=internal_view, jones=internal_jones
             )
-            autos = np.asarray(
+            solved = np.asarray(
                 backend.to_numpy(solver.solve(request).receptor_visibilities)
             )
-            for index, number in enumerate(missing):
-                internal[number] = np.stack(
-                    (autos[:, index, :, 0, 0].real, autos[:, index, :, 1, 1].real),
-                    axis=-1,
-                ).astype(np.float64)
+            internal = {pair: solved[:, index] for index, pair in enumerate(missing)}
+        correlated = noise.model != "independent"
         time_grid = self._resolved.observation.time_grid
-        return ThermalNoisePlan(
-            config=noise,
-            receiver=self._noise_receiver,
+        return build_noise_plan(
+            noise,
+            receiver=receiver,
             pairs=self._noise_pairs(),
             integration_time_seconds=np.array(
                 time_grid.integration_time_seconds, dtype=np.float64, copy=True
@@ -768,7 +899,17 @@ class Simulator:
             channel_widths_hz=np.array(
                 self._resolved.frequency.channel_widths_hz, dtype=np.float64, copy=True
             ),
-            internal_autocorrelations=internal,
+            internal_autocorrelations=(
+                {}
+                if correlated
+                else {
+                    p: np.stack(
+                        (auto[:, :, 0, 0].real, auto[:, :, 1, 1].real), axis=-1
+                    ).astype(np.float64)
+                    for (p, _), auto in internal.items()
+                }
+            ),
+            internal_coherences=internal if correlated else {},
         )
 
     def _ensure_beam_assignments(self) -> None:
@@ -1365,7 +1506,11 @@ class Simulator:
         print_info(f"Device: {self._device_resources.summary()}")
 
         # Initialize backend with precision
-        self._backend = get_backend(self._backend_name, precision=self._precision)
+        self._backend = get_backend(
+            self._backend_name,
+            precision=self._precision,
+            **self._resolved.execution.backend_options(),
+        )
         logger.debug(f"Using backend: {self._backend.name}")
         if self._backend.precision:
             logger.debug(f"Precision: {self._backend.precision.default}")
@@ -1500,7 +1645,11 @@ class Simulator:
         mixed_model_policy = sky_config.mixed_model_policy
         assume_disjoint = sky_config.assume_disjoint
 
-        from radiosim.io.config import build_sky_region
+        from radiosim.io.config import (
+            build_sky_region,
+            scale_nested_flux_options,
+            unseeded_random_source,
+        )
 
         region = build_sky_region(sky_config.region)
 
@@ -1510,7 +1659,8 @@ class Simulator:
 
         loader_requests: list[tuple[str, dict[str, Any]]] = []
 
-        for request in sky_config.sources:
+        self._drawn_sky_seeds = {}
+        for source_index, request in enumerate(sky_config.sources):
             definition = loader_registry.definition(request.kind)
             kwargs = {
                 name: _runtime_loader_value(value)
@@ -1528,6 +1678,20 @@ class Simulator:
             for flux_field in ("flux_limit", "flux_min", "flux_max"):
                 if flux_field in kwargs:
                     kwargs[flux_field] *= _flux_mul
+            scale_nested_flux_options(kwargs, _flux_mul)
+            if unseeded_random_source(request.kind, request.options):
+                if sky_config.unseeded_random_sources != "draw_and_record":
+                    raise ValueError(
+                        f"sky_model.sources[{source_index}] ({request.kind}) "
+                        "draws random numbers without a seed; give it a seed or "
+                        "set sky_model.unseeded_random_sources: draw_and_record."
+                    )
+                entropy = np.random.SeedSequence().entropy
+                if not isinstance(entropy, int):
+                    raise TypeError("SeedSequence() drew a non-integer entropy")
+                drawn_seed = entropy
+                kwargs["seed"] = drawn_seed
+                self._drawn_sky_seeds[source_index] = drawn_seed
             brightness_conversion = request.brightness_conversion or _brightness_conv
             kwargs["brightness_conversion"] = brightness_conversion
             source_region = (
@@ -1778,6 +1942,36 @@ class Simulator:
             worker_policy=self._resolved.execution.solver,
             mmode=self._resolved.execution.mmode,
             era_grid=self._resolve_era_grid(),
+            phase_center=self._tracked_phase_center(),
+        )
+
+    @property
+    def phase_center(self) -> AnyPhaseCenter:
+        """The run's canonical phase-centre identity.
+
+        :class:`~radiosim.core.phase_center.PhaseCenter` (fixed zenith drift)
+        when ``visibility.phase_center`` is absent or says ``zenith_drift``;
+        :class:`~radiosim.core.phase_center.TrackedPhaseCenter` when it states
+        a tracked RA/Dec centre.
+        """
+        from radiosim.core.phase_center import PhaseCenter
+
+        tracked = self._tracked_phase_center()
+        return PhaseCenter() if tracked is None else tracked
+
+    def _tracked_phase_center(self) -> TrackedPhaseCenter | None:
+        """The tracked centre the solvers phase to, or ``None`` for zenith drift."""
+        from radiosim.core.phase_center import TrackedPhaseCenter
+
+        block = self._resolved.visibility.get("phase_center")
+        if block is None or block["kind"] == "zenith_drift":
+            return None
+        return TrackedPhaseCenter(
+            frame=block["frame"],
+            ra_deg=float(block["ra_deg"]),
+            dec_deg=float(block["dec_deg"]),
+            name=str(block["name"]),
+            equinox=block.get("equinox"),
         )
 
     def run(self, *, progress: bool = True) -> SimulationResult:
@@ -1865,6 +2059,7 @@ class Simulator:
             raise RuntimeError("Simulation setup did not publish a sky model")
 
         solver_started = time.perf_counter()
+        compiled_calls_before = getattr(backend, "compiled_calls", 0)
 
         # The high-level API calls only the *selected registered strategy*, through one
         # immutable whole-``SkyModel`` request.  ``RIMESimulator.solve`` is a
@@ -1881,7 +2076,7 @@ class Simulator:
         solver_seconds = time.perf_counter() - solver_started
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
-        from radiosim.core.phase_center import PhaseCenter
+        from radiosim.core.phase_center import TRACKED_RIME_CONVENTION
         from radiosim.core.precision import PrecisionConfig
         from radiosim.core.result import (
             BackendResultProvenance,
@@ -1899,7 +2094,7 @@ class Simulator:
 
             computation_backend = get_backend("numpy")
 
-        actual_precision = backend.precision or PrecisionConfig.double()
+        actual_precision = computation_backend.precision or PrecisionConfig.double()
         result_dtype = np.dtype(backend.get_complex_dtype("output")).name
         elapsed_before_result = time.perf_counter() - t_start
         performance = ResultPerformance(
@@ -1922,7 +2117,7 @@ class Simulator:
             beam_state=self.beam_state,
             receptors=self.receptors,
             jones_terms=self.jones_terms,
-            phase_center=PhaseCenter(),
+            phase_center=self.phase_center,
             backend_provenance=BackendResultProvenance(
                 requested_backend=self._resolved.execution.backend_strategy,
                 actual_backend=computation_backend.name,
@@ -1932,7 +2127,11 @@ class Simulator:
                 actual_precision=actual_precision.model_dump(mode="json"),
                 result_dtype=result_dtype,
                 device_kind=computation_backend.device_kind,
-                compilation_used=computation_backend.supports_compilation,
+                # Whether the compiled kernel ran in this solve, not whether
+                # the backend could compile: an m-mode run computes on NumPy,
+                # and a direct run whose sources never rise calls no kernel.
+                compilation_used=computation_backend is backend
+                and getattr(backend, "compiled_calls", 0) > compiled_calls_before,
             ),
             solver_provenance=(
                 # The solver record is a strict tagged union.  A direct run keeps
@@ -1946,7 +2145,11 @@ class Simulator:
                         Literal["point_sources", "healpix_map", "hybrid"],
                         sky_representation,
                     ),
-                    convention="radiosim.rime-zenith-drift.v1",
+                    convention=(
+                        "radiosim.rime-zenith-drift.v1"
+                        if self._tracked_phase_center() is None
+                        else TRACKED_RIME_CONVENTION
+                    ),
                     execution_path=outcome.execution_path,
                     components=outcome.components,
                     component_element_counts=outcome.component_element_counts,
@@ -1956,7 +2159,7 @@ class Simulator:
                     iers_package_version=cast(str, outcome.iers_package_version),
                 )
             ),
-            resolved_config=self._resolved.to_json_safe(),
+            resolved_config=self._resolved_config_with_drawn_seeds(),
             configuration_provenance=(
                 None if self._provenance is None else self._provenance.to_json_safe()
             ),
@@ -1974,6 +2177,20 @@ class Simulator:
 
         self._result = result
         return result
+
+    def _resolved_config_with_drawn_seeds(self) -> dict[str, Any]:
+        """The resolved configuration, with each seed drawn at setup written
+        into its source's ``options.seed`` so the result names the draw."""
+        resolved = self._resolved.to_json_safe()
+        if not self._drawn_sky_seeds:
+            return resolved
+        sky = cast(dict[str, Any], resolved["sky_model"])
+        sources = cast(list[dict[str, Any]], sky["sources"])
+        for source_index, seed in sorted(self._drawn_sky_seeds.items()):
+            options = dict(cast(dict[str, Any], sources[source_index]["options"]))
+            options["seed"] = seed
+            sources[source_index] = {**sources[source_index], "options": options}
+        return resolved
 
     def plot(
         self,
@@ -2495,7 +2712,9 @@ class Simulator:
         refused); a UVFITS run that writes an antenna ``fixed`` gives its
         :class:`~radiosim.io.standard_visibility.UvfitsFixedMountWarning`
         here, and :meth:`save` does not repeat it.  Refusals that depend on
-        the computed visibilities still come from :meth:`save`.
+        the computed visibilities still come from :meth:`save`.  An output
+        precision of ``float128`` (the ``extended`` preset, a ``complex256``
+        result) is refused here for every format but ``summary_json``.
 
         Parameters
         ----------
@@ -2517,6 +2736,8 @@ class Simulator:
 
         Raises
         ------
+        radiosim.io.result_errors.UnrepresentableResultDtypeError
+            The format cannot store the configured output precision.
         radiosim.io.result_errors.FormatRepresentationError
             The format cannot hold this instrument or frequency axis.
         radiosim.io.result_errors.OptionalResultDependencyError
@@ -2560,8 +2781,8 @@ class Simulator:
         """
         Estimate memory requirements for the simulation.
 
-        For direct RIME, applies the configured approximate precision factor:
-        float32 reduces memory by ~50%, while float128 increases it by ~100%.
+        For direct RIME, the strategy sizes each array at the dtype the run's
+        precision gives its role, so ``precision_factor`` is ``1.0``.
 
         For m-mode, returns the strategy's seven-component scheduled host
         estimate and logical/scheduled dimensions. That estimator uses
@@ -2576,7 +2797,8 @@ class Simulator:
             Memory estimates with human-readable sizes, including:
             - total_bytes: Total estimated bytes
             - total_human: Human-readable size
-            - precision_factor: Memory multiplier from precision config
+            - precision_factor: Always 1.0; the strategy sizes each array
+              at the run's dtypes itself
 
         Examples
         --------
@@ -2625,56 +2847,10 @@ class Simulator:
             n_frequencies=len(self._frequencies_hz),
             n_times=len(self._resolved.observation.time_grid),
             kernel_n_sources=kernel_n_sources,
+            precision=getattr(self._backend, "precision", None),
         )
-
-        # Apply the existing approximate precision factor to every byte leaf,
-        # then derive aggregates from those scaled leaves. Scaling ``total`` in
-        # isolation made the returned breakdown internally contradictory.
-        precision = getattr(self._backend, "precision", None)
-        precision_factor = (
-            precision.estimate_memory_factor() if precision is not None else 1.0
-        )
-        estimate["precision_factor"] = precision_factor
-
-        breakdown_bytes = estimate.get("breakdown_bytes")
-        if isinstance(breakdown_bytes, Mapping):
-            scaled_breakdown = {
-                str(name): int(int(value) * precision_factor)
-                for name, value in breakdown_bytes.items()
-            }
-            estimate["breakdown_bytes"] = scaled_breakdown
-            estimate["breakdown"] = {
-                name: _format_memory_bytes(value)
-                for name, value in scaled_breakdown.items()
-            }
-            estimate["working_bytes"] = sum(scaled_breakdown.values())
-        elif "working_bytes" in estimate:
-            estimate["working_bytes"] = int(
-                int(estimate["working_bytes"]) * precision_factor
-            )
-
-        if "output_bytes" in estimate:
-            estimate["output_bytes"] = int(
-                int(estimate["output_bytes"]) * precision_factor
-            )
-
-        if "output_bytes" in estimate and "working_bytes" in estimate:
-            estimate["total_bytes"] = int(estimate["output_bytes"]) + int(
-                estimate["working_bytes"]
-            )
-        elif "total_bytes" in estimate:
-            estimate["total_bytes"] = int(
-                int(estimate["total_bytes"]) * precision_factor
-            )
-
-        for byte_key, human_key in (
-            ("output_bytes", "output_human"),
-            ("working_bytes", "working_human"),
-            ("total_bytes", "total_human"),
-        ):
-            if byte_key in estimate:
-                estimate[human_key] = _format_memory_bytes(int(estimate[byte_key]))
-
+        # The strategy already sized every array at the run's dtypes.
+        estimate["precision_factor"] = 1.0
         return estimate
 
     def __repr__(self) -> str:

@@ -57,7 +57,7 @@ def test_b5_registry_truthfulness() -> None:
         get_backend("numba")
 
     # The Dask backend reports a ``dask-*`` name.
-    assert get_backend("dask").name.startswith("dask-")
+    assert get_backend("dask", chunks="whole_array").name.startswith("dask-")
 
     # No measured accelerator run exists, so no GPU claim is made.
     assert RIMESimulator().supports_gpu is False
@@ -116,7 +116,7 @@ def test_b7_synchronize_blocks_on_the_given_array() -> None:
     assert backend.synchronize() is None
 
     # Every backend accepts the widened signature (breaking change C17).
-    for other in (NumPyBackend(), DaskBackend(mode="cpu")):
+    for other in (NumPyBackend(), DaskBackend(mode="cpu", chunks="whole_array")):
         array = other.asarray([1.0, 2.0])
         assert np.array_equal(other.synchronize(array), array)
         assert other.synchronize() is None
@@ -148,7 +148,7 @@ def test_jax_is_installed_but_stays_out_of_the_base_import_graph() -> None:
         "from radiosim.backends import get_backend, list_backends\n"
         "assert 'jax' not in sys.modules, sorted(sys.modules)\n"
         "get_backend('numpy')\n"
-        "get_backend('dask')\n"
+        "get_backend('dask', chunks='whole_array')\n"
         "assert 'jax' not in sys.modules\n"
         # ``list_backends`` is an explicit capability query and may load JAX to
         # enumerate devices; construction is what must stay lazy for everyone

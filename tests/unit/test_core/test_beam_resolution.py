@@ -123,10 +123,9 @@ def _analytic_definition(kind="circular_aperture", **values):
         model = models.ResolvedNumericalIlluminationBeamModel(
             "numerical_illumination",
             models.ResolvedOpenWaveguideIllumination(
-                "open_waveguide", 0.4, 0.7, "aperture"
+                "open_waveguide", 0.4, 0.7, "aperture", "geometric_mean_te10_v1", None
             ),
             models.ResolvedPrimeFocusReflector("prime_focus"),
-            256,
         )
     else:  # pragma: no cover - test helper guard
         raise AssertionError(kind)
@@ -232,6 +231,9 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         # resolved instrument, receptor, or frequency state.
         "SquintFrequencyDomainError": errors.BeamLoadError,
         "SquintReceptorBasisError": errors.BeamLoadError,
+        # D18 L3: the offset-reflector refusals need the resolved diameter,
+        # the observation band and the antenna's squint record.
+        "OffsetReflectorError": errors.BeamLoadError,
         "BeamEvaluationError": errors.BeamError,
         "BeamFrequencyDomainError": errors.BeamEvaluationError,
         "BeamAngularDomainError": errors.BeamEvaluationError,
@@ -251,6 +253,7 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         "UnsupportedBeamMountError",
         "SquintFrequencyDomainError",
         "SquintReceptorBasisError",
+        "OffsetReflectorError",
     }
     for name, direct_base in expected.items():
         value = getattr(errors, name)
