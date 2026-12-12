@@ -2579,15 +2579,13 @@ residual is 2.6e-14 against ten times a derived floor of 1.7e-13.
 environment) cover effects no reference simulator here expresses, each with an
 oracle that shares no code with RadioSim: beam squint against Uson and
 Cotton's two displaced Airy hands (2.1e-14 against 4.1e-12); the ``Q`` time
-envelope against the fringe averaged at astropy's positions; and the
-open-waveguide H-plane factor against a quadrature of the TE10 aperture (8e-16
-on a 41-point grid, 7.3e-15 at 1e-3 from its removable singularity; bound
-1.8e-14).  Two are strict expected
-failures that record a measured disagreement: the ``Q`` envelope is 3.2e-7
-from the averaged fringe on a 9 km array with 1 s integrations (bound 3.5e-9),
-because RadioSim's fringe rate is up to 1.1e-6 relative off (partly because it
-rotates about the geodetic pole rather than the CIP; the rest was not
-identified); and the open-waveguide formula loses precision at 1e-6 and closer
-to ``2 b sin(theta) / lambda = 1`` (2.0e-11 at 1e-6, 4.5e-5 at 1e-12).  The E-plane ``cos(theta)``
+envelope against the fringe averaged at astropy's positions (7.0e-11 against
+3.5e-9, on a 9 km array with 1 s integrations); and the open-waveguide H-plane
+factor against a quadrature of the TE10 aperture (8e-16 on a 41-point grid,
+7.3e-15 at 1e-3 from its removable singularity and 4.4e-16 at 1e-6 to 1e-13
+from it; bound 1.8e-14).  The last two found defects, both since fixed: a
+fringe rate up to 1.1e-6 relative off, which left the envelope 3.2e-7 from the
+averaged fringe, and a formula that cancelled next to
+``2 b sin(theta) / lambda = 1`` (4.5e-5 at 1e-12).  The E-plane ``cos(theta)``
 and the symmetrisation ``sqrt(|E| |H|)`` are modelling choices that no
 external reference expresses.

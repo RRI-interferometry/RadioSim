@@ -352,13 +352,12 @@ Added
   astropy positions; circular beam squint against Uson and Cotton's two
   displaced Airy hands (2.1e-14 against 4.1e-12); and the open-waveguide
   H-plane factor against a quadrature of the TE10 aperture (8e-16 on a
-  41-point grid, 7.3e-15 at 1e-3 from its removable singularity; bound 1.8e-14). Two of them disagree and are marked
-  ``xfail(strict=True)``: the ``Q`` envelope misses the averaged fringe by
-  3.2e-7 on a 9 km array with 1 s integrations (bound 3.5e-9; RadioSim's
-  fringe rate is up to 1.1e-6 relative off, partly because it rotates about
-  the geodetic pole instead of the CIP), and the open-waveguide formula
-  cancels near ``2 b sin(theta) / lambda = 1`` (4.5e-5 at a distance of 1e-12,
-  bound 1.8e-14). All figures are from one run on an Apple M1 Max.
+  41-point grid, 7.3e-15 at 1e-3 from its removable singularity; bound 1.8e-14). Two of them
+  found defects that other entries of this release fix: the ``Q`` envelope
+  missed the averaged fringe by 3.2e-7 on a 9 km array with 1 s integrations
+  (bound 3.5e-9; now 7.0e-11), and the open-waveguide formula cancelled near
+  ``2 b sin(theta) / lambda = 1`` (4.5e-5 at a distance of 1e-12, bound
+  1.8e-14; now 4.4e-16). All figures are from one run on an Apple M1 Max.
 
 - **The Dask backend computes on Dask arrays, with a required chunking
   choice.** Until now ``execution.backend: dask`` and ``--backend dask`` ran

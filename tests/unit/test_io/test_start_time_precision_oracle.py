@@ -8,7 +8,6 @@ time grid.  Two-part Julian dates carry it to well under a nanosecond.
 from __future__ import annotations
 
 import numpy as np
-import pytest
 from astropy import units as u
 from astropy.time import Time
 
@@ -17,10 +16,6 @@ from tests.fixtures.configs import valid_config_mapping
 
 #: Two-part Julian-date arithmetic is good to about 1e-11 s here.
 CLOCK_ATOL_S = 1e-9
-
-
-class StartRoundedToMillisecond(Exception):
-    """The start error is exactly the sub-millisecond part of the string."""
 
 
 def _start_error_s(tmp_path, start: str) -> float:
@@ -43,20 +38,7 @@ def test_millisecond_start_is_exact(tmp_path):
     np.testing.assert_allclose(error, 0.0, rtol=0, atol=CLOCK_ATOL_S)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=StartRoundedToMillisecond,
-    reason=(
-        "start_time is silently rounded to the millisecond: "
-        "_normalize_start_time (src/radiosim/io/config_resolution.py:1607) "
-        "writes the parsed time back with astropy's default three decimals; "
-        "measured error -4.56789e-4 s for 00:00:00.123456789, up to 0.5 ms "
-        "in general"
-    ),
-)
 def test_nanosecond_start_is_kept(tmp_path):
+    """The document's nanoseconds survive; rounding to 1 ms left -4.56789e-4 s."""
     error = _start_error_s(tmp_path, "2025-01-01T00:00:00.123456789")
-    if abs(error) <= CLOCK_ATOL_S:
-        return
-    np.testing.assert_allclose(error, -4.56789e-4, rtol=0, atol=CLOCK_ATOL_S)
-    raise StartRoundedToMillisecond(f"start error {error:.9e} s")
+    np.testing.assert_allclose(error, 0.0, rtol=0, atol=CLOCK_ATOL_S)

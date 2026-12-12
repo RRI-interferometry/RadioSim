@@ -28,19 +28,13 @@ Which external references were tried, and why none of them is used
 * ``Q``: OSKAR applies time smearing with its own ``sinc`` of its own fringe
   rate (audit W2-04 compared it at 1e-15), which is the same first-order model;
   it does not test the rate.  The oracle averages the fringe itself over the
-  integration at astropy's apparent positions.  It found a disagreement
-  (``xfail(strict=True)``): on a 9 km array, 1 s integrations, 150 MHz, two
-  sources, RadioSim's envelope (0.85 to 0.86 deep) misses the averaged fringe
-  by 3.0e-7 and 3.2e-7, against a derived truncation floor of 3.5e-10 (bound
-  3.5e-9).  The sinc of the fringe rate taken from the astropy samples
-  themselves meets the average to 3e-8 on the 0.9 km, 10 s version of the
-  case, at that case's floor (3.5e-8), so the first-order model is not the
-  cause; RadioSim's rate is off by up to 1.1e-6 relative.  Measured parts
-  (scratch scripts, 2026-12-11): the rotation axis RadioSim uses is the
-  geodetic site pole, 1.64e-6 rad from the CIP (polar motion), worth 1.2e-7
-  of the 3.2e-7; its rate constant 7.2921150e-5 rad/s is 1.2e-7 relative
-  below the Earth-rotation-angle rate; the remaining ~6e-7 relative rate error
-  was not identified.
+  integration at astropy's apparent positions: on a 9 km array, 1 s
+  integrations, 150 MHz, two sources, RadioSim's envelope (0.85 to 0.86 deep)
+  is 6.8e-11 and 7.0e-11 from the averaged fringe, against a derived truncation
+  floor of 3.5e-10 (bound 3.5e-9).  It first found a disagreement of 3.0e-7 and
+  3.2e-7, from a fringe rate up to 1.1e-6 relative off: the sky was turned
+  rigidly about the geodetic site pole.  The rate now follows the apparent
+  motion about the CIP.
 * Open waveguide: no reference simulator models a feed illumination.  The H
   plane factor is the Fourier transform of the TE10 mode's cosine aperture
   distribution, computed here by quadrature.  The E-plane ``cos(theta)`` and the
@@ -246,19 +240,6 @@ def test_time_smearing_oracle_is_sensitive_and_well_posed(q_case):
     assert q_case["control_half_integration"] > 1e4 * q_case["bound"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "RadioSim's fringe rate (core/jones/baseline_errors.py:755-758) rotates "
-        "the sky about the geodetic site pole (0, cos lat, sin lat) at "
-        "7.2921150e-5 rad/s; the true axis is the CIP, 1.64e-6 rad away on "
-        "2025-01-01 (polar motion), and the Earth-rotation-angle rate is "
-        "7.2921158553e-5 rad/s.  Its rate is off by up to 1.1e-6 relative, so "
-        "the envelope misses the astropy-averaged fringe by about 3e-7 against "
-        "a bound of 10 x the derived truncation floor (measured: see the "
-        "module docstring)"
-    ),
-)
 def test_time_smearing_envelope_equals_the_averaged_fringe(q_case):
     """RadioSim's ``Q`` time envelope against the fringe averaged at astropy positions.
 
@@ -576,19 +557,6 @@ def test_open_waveguide_h_plane_matches_the_te10_aperture_transform():
     assert control > 1e-2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "core/beam/analytic.py:571-579 (and the public copy in "
-        "core/jones/beam/analytic/illumination.py:110-121) evaluates "
-        "cos(pi x) / (1 - (2 x)^2) as written and switches to pi/4 only "
-        "below |1 - (2x)^2| < 1e-12, so it cancels near the removable "
-        "singularity: measured 2.0e-11 (b/lambda 0.7) at 1 - 2x = 1e-6, "
-        "7.2e-9 at 1e-9, 1.2e-6 at 1e-11 and 4.5e-5 at 1e-12; inside the "
-        "switch, at 1e-13, the substituted limit is 3.9e-14 off.  The function "
-        "is smooth there; the bound is 1.8e-14"
-    ),
-)
 def test_open_waveguide_h_plane_near_the_removable_singularity():
     """The same comparison at ``1 - 2x`` of 1e-6, 1e-9, 1e-11, 1e-12 and 1e-13."""
     bound = _waveguide_bound()
