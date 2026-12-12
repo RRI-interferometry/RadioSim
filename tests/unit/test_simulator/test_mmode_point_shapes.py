@@ -230,11 +230,24 @@ def test_the_malformed_refusal_joins_the_other_public_refusals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipeline_sentinel: list[Any]
 ) -> None:
     mapping = _mapping(tmp_path)
-    mapping["jones"] = {"G": {"amplitude_error": 0.02}}
+    mapping["jones"] = {
+        "Z": {
+            "tec": {"kind": "constant", "vertical_tec_tecu": 5.0},
+            "faraday_from_tec": {
+                "field_model": "igrf14",
+                "field_epoch": {"kind": "observation_time"},
+                "field_height": {"kind": "screen_height"},
+                "pierce_point_coordinates": "geocentric",
+            },
+        }
+    }
     error = _refused(
         tmp_path, monkeypatch, pipeline_sentinel, _sky([0.0], [30.0]), mapping=mapping
     )
-    assert [i.code for i in error.issues] == ["mmode_public_jones", MALFORMED_CODE]
+    assert [i.code for i in error.issues] == [
+        "mmode_ionosphere_field_epoch",
+        MALFORMED_CODE,
+    ]
 
 
 @pytest.mark.parametrize(

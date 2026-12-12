@@ -82,6 +82,7 @@ __all__ = [
     "quadrature_grid",
     "receptor_component_matrices",
     "receptor_row_indices",
+    "resolved_chain_matrices",
     "resolved_receptor_matrices",
 ]
 
@@ -461,6 +462,96 @@ def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any,
         transform = basis_transform_matrix(resolved.basis, receptors.output_basis)
         matrices.append(np.asarray(transform @ config, dtype=np.complex128))
     return tuple(matrices)
+
+
+def resolved_chain_matrices(
+    *,
+    receptors: Any,
+    instrument: Any,
+    terms: Sequence[Any],
+    frequencies_hz: np.ndarray,
+    time_mjd: float,
+) -> tuple[np.ndarray, ...]:
+    r"""Return each antenna row's ``H_p (...) C_p`` product at every channel.
+
+    The configured direction-independent chain terms (``G B Rc Kd X D``) sit
+    between the basis transform ``H`` and the receptor matrix ``C``, so with any
+    of them the constant factor of an antenna depends on the channel:
+
+    .. math:: M_p(\nu) = H_p\,(G B R_c K_d X D)_p(\nu)\,C_p .
+
+    The product is the direct solver's own chain,
+    :func:`~radiosim.core.jones.evaluate.evaluate_antenna_jones` over a
+    :class:`~radiosim.core.jones.chain.JonesChain` in ``CANONICAL_CHAIN_ORDER``,
+    evaluated at the run's first sample.  The caller has refused every term that
+    varies with time.
+
+    Parameters
+    ----------
+    receptors : ResolvedReceptorSet
+        The resolved array-wide receptor inventory and its one ``output_basis``.
+    instrument : SolverInstrumentView
+        The solver view whose antenna row order indexes the returned tuple.
+    terms : sequence of JonesTerm
+        The configured direction-independent chain terms.
+    frequencies_hz : ndarray
+        The run's channel centres.
+    time_mjd : float
+        The run's first sample, UTC Modified Julian Date.
+
+    Returns
+    -------
+    tuple of ndarray
+        One ``(F, 2, 2)`` ``complex128`` array per antenna row.
+    """
+    from radiosim.backends.numpy_backend import NumPyBackend
+    from radiosim.core.jones.chain import JonesChain
+    from radiosim.core.jones.directions import DirectionBatch
+    from radiosim.core.jones.evaluate import evaluate_antenna_jones
+    from radiosim.core.jones.receptor import BasisTransformJones, ReceptorConfigJones
+    from radiosim.core.jones_terms import CANONICAL_CHAIN_ORDER
+
+    by_letter: dict[str, Any] = {
+        "H": BasisTransformJones(receptors=receptors, instrument=instrument),
+        "C": ReceptorConfigJones(receptors=receptors, instrument=instrument),
+        **{str(term.name): term for term in terms},
+    }
+    if any(by_letter[letter].is_direction_dependent for letter in by_letter):
+        raise ValueError("a direction-dependent term has no constant chain matrix")
+    backend = NumPyBackend()
+    chain = JonesChain(backend)
+    for letter in CANONICAL_CHAIN_ORDER:
+        if letter in by_letter:
+            chain.add_term(by_letter[letter])
+    # No term of this chain reads the direction; the evaluator needs a batch.
+    zenith = DirectionBatch.from_horizontal(
+        alt_rad=np.array([math.pi / 2.0]),
+        az_rad=np.zeros(1),
+        dir_l=np.zeros(1),
+        dir_m=np.zeros(1),
+        dir_n=np.ones(1),
+        latitude_rad=0.0,
+        local_sidereal_time_rad=0.0,
+    )
+    rows = range(len(instrument.antenna_numbers))
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    matrices = np.empty((len(rows), frequencies.size, 2, 2), dtype=np.complex128)
+    for index in range(frequencies.size):
+        evaluated = evaluate_antenna_jones(
+            chain=chain,
+            antenna_rows=tuple(rows),
+            directions=zenith,
+            frequency_hz=float(frequencies[index]),
+            freq_idx=index,
+            time_mjd=float(time_mjd),
+            time_idx=0,
+            backend=backend,
+            dtype=np.complex128,
+        )
+        for row in rows:
+            matrices[row, index] = np.asarray(evaluated[row], dtype=np.complex128)[0]
+    matrices.setflags(write=False)
+    return tuple(matrices[row] for row in rows)
 
 
 def receptor_component_matrices(

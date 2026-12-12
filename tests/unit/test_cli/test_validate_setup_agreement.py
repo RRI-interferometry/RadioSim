@@ -155,6 +155,54 @@ def _aperture_beams(*, legs: bool = False, surface: bool = False) -> dict[str, A
     }
 
 
+def _drifting_screen() -> dict[str, Any]:
+    """A ``jones:`` section m-mode refuses: a screen that drifts over the array."""
+    return {
+        "Z": {
+            "tec": {
+                "kind": "turbulent",
+                "vertical_tec_tecu": 10.0,
+                "seed": 7,
+                "screen_plane": "ground_projected",
+                "strength": {
+                    "kind": "differential_tec_rms",
+                    "rms_tecu": 0.1,
+                    "separation_m": 10000.0,
+                },
+                "outer_scale": {"kind": "von_karman", "outer_scale_m": 100000.0},
+                "drift": {
+                    "velocity": {
+                        "kind": "east_north",
+                        "east_m_per_s": 100.0,
+                        "north_m_per_s": 0.0,
+                    },
+                    "reference_epoch_utc": "2025-01-01T00:00:00",
+                },
+            },
+            "minimum_elevation_deg": 1.0,
+        }
+    }
+
+
+def _offset_reflector_beams() -> dict[str, Any]:
+    """An offset reflector, the beam subset m-mode still refuses."""
+    return {
+        "mode": "analytic",
+        "model": {
+            "kind": "circular_aperture",
+            "taper": {"kind": "uniform"},
+            "offset_reflector": {
+                "convention": "adatia_rudge_squint_equivalent_v1",
+                "system": "single_offset",
+                "focal_length_m": 14.0,
+                "feed_tilt_deg": 31.67,
+                "aperture_centre_offset_m": 8.4,
+                "offset_direction_position_angle_deg": 30.0,
+            },
+        },
+    }
+
+
 def _rime_squint(tmp_path: Path, **sections: Any) -> dict[str, Any]:
     squint = sections.pop("squint")
     mapping = _rime(tmp_path, **sections)
@@ -261,6 +309,10 @@ _CASES: dict[str, tuple[Builder, bool]] = {
     ),
     "mmode_optional_jones": (
         lambda p: _mmode(p, jones={"G": {"amplitude_error": 0.02}}),
+        True,
+    ),
+    "mmode_moving_ionosphere": (
+        lambda p: _mmode(p, jones=_drifting_screen()),
         False,
     ),
     "mmode_jones_identity": (lambda p: _mmode(p, jones={"G": {}}), False),
@@ -269,7 +321,7 @@ _CASES: dict[str, tuple[Builder, bool]] = {
             _mmode(p),
             beams={**_mmode(p)["beams"], "squint": _SQUINT},
         ),
-        False,
+        True,
     ),
     "mmode_full_efield_fits_beam": (
         lambda p: _mmode(p, beams=_fits_beams(p, full_efield=True)),
@@ -376,7 +428,7 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
 ) -> None:
     mapping = _mmode(
         tmp_path,
-        jones={"G": {"amplitude_error": 0.02}},
+        jones=_drifting_screen(),
         receptors={
             "default": {"basis": "linear"},
             "overrides": [
@@ -385,19 +437,19 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
         },
         visibility={"sky_representation": "healpix_map"},
     )
-    mapping["beams"] = {**mapping["beams"], "squint": _SQUINT}
+    mapping["beams"] = _offset_reflector_beams()
     mapping["sky_model"] = _healpix_sky()
     config_path = write_config_yaml(tmp_path, mapping, name="many.yaml")
 
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
     assert result.exit_code == 1
-    assert "3 issue(s)" in result.output
+    assert "4 issue(s)" in result.output
     assert "receptors.overrides[0] references antenna number 7" in result.output
-    # The HEALPix sky is no longer refused by m-mode.
+    # A HEALPix sky, squint and static Jones terms are no longer refused.
     for code_message in (
-        "does not support beams.squint",
-        "does not yet support optional Jones terms",
+        "does not support beams.model.offset_reflector",
+        "requires an ionospheric screen fixed to the ground",
     ):
         assert code_message in result.output
 

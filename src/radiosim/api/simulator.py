@@ -673,12 +673,7 @@ class Simulator:
             [a.id.number for a in self._instrument_state.instrument.antennas],
         )
         jones = self._resolved.jones
-        if (
-            noise.model != "independent"
-            and jones is not None
-            and jones.M is not None
-            and self._resolved.execution.simulator == "rime"  # mmode refuses M
-        ):
+        if noise.model != "independent" and jones is not None and jones.M is not None:
             return needed
         return tuple(sorted(set(needed) - set(pairs)))
 
@@ -688,7 +683,6 @@ class Simulator:
         Every receiver table is checked against the instrument's antennas and
         the run's channels here, so a missing antenna, an unknown antenna, or a
         channel outside a table is refused before beams, skies or solvers run.
-        An m-mode run that would need an internal solve is refused here too.
         """
         noise = self._resolved.noise
         if noise is None or self._noise_receiver is not None:
@@ -698,41 +692,6 @@ class Simulator:
         from radiosim.core.jones.receptor import resolved_basis_transform_matrix
         from radiosim.core.noise import resolve_receiver
 
-        internal_pairs = self._internal_noise_pairs()
-        if self._resolved.execution.simulator == "mmode" and internal_pairs:
-            from radiosim.io.config import ConfigIssue
-            from radiosim.io.config_resolution import UnsupportedConfigError
-
-            if all(p != q for p, q in internal_pairs):
-                raise UnsupportedConfigError(
-                    [
-                        ConfigIssue(
-                            "noise.model",
-                            "mmode_noise_internal_baselines",
-                            "execution.simulator='mmode' cannot compute the "
-                            "internal baselines that model 'array_covariance' "
-                            "needs when the selection does not publish every pair "
-                            "of the instrument's antennas; select them all, use "
-                            "another model, or use rime",
-                            stage="unsupported",
-                        )
-                    ]
-                )
-            raise UnsupportedConfigError(
-                [
-                    ConfigIssue(
-                        "noise.sky_temperature",
-                        "mmode_noise_internal_autocorrelations",
-                        "execution.simulator='mmode' cannot compute the internal "
-                        "autocorrelations that sky_temperature "
-                        "'run_autocorrelations' needs when the selection does not "
-                        "publish every used antenna's autocorrelation; select "
-                        "correlations 'all', use sky_temperature 'excluded', or "
-                        "use rime",
-                        stage="unsupported",
-                    )
-                ]
-            )
         receptors = self.receptors
         native_output = {"linear": "linear_xy", "circular": "circular_rl"}
         antennas = self._instrument_state.instrument.antennas
@@ -883,9 +842,17 @@ class Simulator:
             request = dataclasses.replace(
                 base_request, instrument=internal_view, jones=internal_jones
             )
-            solved = np.asarray(
-                backend.to_numpy(solver.solve(request).receptor_visibilities)
-            )
+            try:
+                outcome = solver.solve(request)
+            except Exception as error:
+                # An m-mode solve certifies its own pairs, so the internal one
+                # can be refused after the published one passed.
+                error.add_note(
+                    "raised while solving the pairs the noise needs but the "
+                    f"selection does not publish: {missing}"
+                )
+                raise
+            solved = np.asarray(backend.to_numpy(outcome.receptor_visibilities))
             internal = {pair: solved[:, index] for index, pair in enumerate(missing)}
         correlated = noise.model != "independent"
         time_grid = self._resolved.observation.time_grid

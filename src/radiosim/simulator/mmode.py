@@ -82,9 +82,8 @@ MMODE_GAUSSIAN_EXTENT_MESSAGE: Final = (
 MMODE_OFFSET_REFLECTOR_CODE: Final = "mmode_offset_reflector"
 MMODE_OFFSET_REFLECTOR_MESSAGE: Final = (
     "execution.simulator='mmode' does not support beams.model.offset_reflector: "
-    "its two circular hands sample the scalar pattern at displaced directions, "
-    "the same structure as beams.squint, which the m-mode solver refuses; use "
-    "rime or remove the block."
+    "its two displaced circular hands have not been checked against the direct "
+    "solver under m-mode; use rime or remove the block."
 )
 
 
@@ -301,8 +300,8 @@ class MModeSimulator(VisibilitySimulator):
         radiosim.io.config_resolution.UnsupportedConfigError
             If a point source has a malformed shape
             (``mmode_point_morphology_malformed``), a Gaussian is too extended
-            (``mmode_gaussian_extent``), or for any
-            ``mmode_public_*`` issue.
+            (``mmode_gaussian_extent``), or a Jones term is not stationary in
+            the frozen frame.
         radiosim.core.mmode.frame.MModeHorizonUnresolved
             If either horizon census cannot be certified.
         radiosim.core.mmode.solver.MModeTruncationGateFailed
@@ -590,8 +589,10 @@ def static_public_capability_issues(
     known before any data is read: the requested sky representation, the
     resolved Jones inventory, and the resolved beam assignments.
 
-    The view holds no sky payload and no source arrays; the two remaining
-    rules, the Jones inventory and the beam squint, need neither.
+    The view holds no sky payload and no source arrays; the rules need
+    neither: they read the resolved Jones inventory and the beam assignments.
+    The elevation conditions of ``T`` and ``Z`` need the sky and are applied by
+    the solver.
 
     Parameters
     ----------
@@ -608,7 +609,7 @@ def static_public_capability_issues(
     Returns
     -------
     tuple of ConfigIssue
-        The ``mmode_public_*`` issues, empty when none applies.
+        The stationarity and beam issues, empty when none applies.
     """
     from types import SimpleNamespace
 

@@ -75,7 +75,9 @@ MMODE_MESSAGES: dict[str, str] = {
         "jones.Q.time_smearing must be false."
     ),
     "mmode_static_gain": (
-        "execution.simulator='mmode' requires jones.G.time_model.kind='constant'."
+        "execution.simulator='mmode' requires a gain that is constant in time: "
+        "jones.G.time_model.kind='constant' (array-wide and per antenna) and no "
+        "jones.G.fluctuation."
     ),
     "mmode_phase_center": (
         "execution.simulator='mmode' requires the canonical fixed zenith-drift "
@@ -204,6 +206,40 @@ FIXTURES: dict[str, bytes] = {
         )
     ),
     "m1.config.mmode_phase_center": _mmode_document(
+        extra=(
+            "visibility:\n"
+            "  phase_center:\n"
+            "    kind: tracked\n"
+            "    name: field\n"
+            "    frame: icrs\n"
+            "    ra_deg: 60.0\n"
+            "    dec_deg: -75.0\n"
+        )
+    ),
+    "m1.config.gain-per-antenna": _mmode_document(
+        extra=(
+            "jones:\n"
+            "  G:\n"
+            "    amplitude_error: 0.05\n"
+            "    per_antenna:\n"
+            "      - antenna: 1\n"
+            "        feed: 0\n"
+            "        time_model: {kind: sinusoidal, depth: 0.1, period_hours: 3.0, phase_rad: 0.0}\n"
+        )
+    ),
+    "m1.config.gain-fluctuation": _mmode_document(
+        extra=(
+            "jones:\n"
+            "  G:\n"
+            "    fluctuation:\n"
+            "      kind: squared_exponential\n"
+            "      amplitude_sigma: 0.01\n"
+            "      phase_sigma_rad: 0.01\n"
+            "      correlation_time_hours: 2.0\n"
+            "      seed: 3\n"
+        )
+    ),
+    "m1.config.pointing": _mmode_document(
         extra=(
             "beams:\n"
             "  mode: analytic\n"
@@ -636,14 +672,43 @@ def test_a_nonconstant_gain_time_model_is_rejected(tmp_path) -> None:
     _assert_issue(excinfo.value, "mmode_static_gain")
 
 
-def test_a_boresight_displaced_from_the_zenith_is_rejected(tmp_path) -> None:
-    """``mmode_phase_center``; the driver fixes the zenith boresight."""
+@pytest.mark.parametrize(
+    ("case", "path"),
+    [
+        ("m1.config.gain-per-antenna", "jones.G.per_antenna[0].time_model.kind"),
+        ("m1.config.gain-fluctuation", "jones.G.fluctuation"),
+    ],
+)
+def test_every_document_level_gain_variation_is_rejected(
+    tmp_path, case: str, path: str
+) -> None:
+    """The rule used to read the array-wide ``time_model`` alone."""
+    from radiosim.io.config_resolution import ConfigSemanticError
+
+    with pytest.raises(ConfigSemanticError) as excinfo:
+        _resolve(tmp_path, case)
+
+    _assert_issue(excinfo.value, "mmode_static_gain")
+    assert path in [issue.path for issue in excinfo.value.issues]
+
+
+def test_a_pointing_offset_is_accepted(tmp_path) -> None:
+    """A tilt is fixed to the ground, so it is stationary in the frozen frame."""
+    bundle = _resolve(tmp_path, "m1.config.pointing")
+
+    assert bundle.runtime.execution.simulator == "mmode"
+    assert bundle.runtime.beams.pointing is not None
+
+
+def test_a_tracked_phase_centre_is_rejected(tmp_path) -> None:
+    """``mmode_phase_center``; a tracked centre moves through the frozen frame."""
     from radiosim.io.config_resolution import ConfigSemanticError
 
     with pytest.raises(ConfigSemanticError) as excinfo:
         _resolve(tmp_path, "m1.config.mmode_phase_center")
 
-    _assert_issue(excinfo.value, "mmode_phase_center")
+    codes = [issue.code for issue in excinfo.value.issues]
+    assert "mmode_phase_center" in codes
 
 
 def test_a_typed_rejection_creates_no_backend_and_no_output_path(tmp_path) -> None:

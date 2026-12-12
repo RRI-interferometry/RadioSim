@@ -4094,7 +4094,9 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "jones.Q.time_smearing must be false."
     ),
     "mmode_static_gain": (
-        "execution.simulator='mmode' requires jones.G.time_model.kind='constant'."
+        "execution.simulator='mmode' requires a gain that is constant in time: "
+        "jones.G.time_model.kind='constant' (array-wide and per antenna) and no "
+        "jones.G.fluctuation."
     ),
     "mmode_phase_center": (
         "execution.simulator='mmode' requires the canonical fixed zenith-drift "
@@ -4241,11 +4243,15 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             issues.append(_mmode_issue("jones.Q.time_smearing", "mmode_time_smearing"))
         gain = getattr(jones, "G", None)
         if gain is not None:
-            model = getattr(gain, "time_model", None)
-            if model is not None and getattr(model, "kind", "constant") != "constant":
-                issues.append(
-                    _mmode_issue("jones.G.time_model.kind", "mmode_static_gain")
-                )
+            models = [("jones.G.time_model.kind", gain.time_model)] + [
+                (f"jones.G.per_antenna[{index}].time_model.kind", entry.time_model)
+                for index, entry in enumerate(gain.per_antenna)
+            ]
+            for path, model in models:
+                if model is not None and model.kind != "constant":
+                    issues.append(_mmode_issue(path, "mmode_static_gain"))
+            if gain.fluctuation is not None:
+                issues.append(_mmode_issue("jones.G.fluctuation", "mmode_static_gain"))
 
     # A programmatic polarized input without a declared source
     # convention is rejected.  A document that *declares* linear polarization
@@ -4269,12 +4275,8 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             )
         )
 
-    # The phase centre and boresight are the existing fixed zenith.
-    # A ``beams.pointing`` block only validates when at least one authored
-    # offset is non-zero, so its presence is the displacement.
-    if getattr(config.beams, "pointing", None) is not None:
-        issues.append(_mmode_issue("beams.pointing", "mmode_phase_center"))
-    # A tracked phase centre moves s0(t) through the sky, so the phase is not
+    # The phase centre is the existing fixed zenith.  A tracked phase centre
+    # moves s0(t) through the sky, so the phase is not
     # stationary in the m-mode solver's frozen frame.
     if isinstance(config.visibility.phase_center, TrackedPhaseCenterConfig):
         issues.append(
