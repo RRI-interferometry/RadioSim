@@ -47,6 +47,7 @@ from scipy.optimize import brentq
 from scipy.special import j0, j1
 
 from radiosim import Simulator
+from radiosim.core.iers import pinned_earth_orientation
 from radiosim.core.instrument import AntennaId
 from radiosim.core.jones.beam.analytic import (
     cosine_taper,
@@ -360,7 +361,13 @@ def test_aperture_physics_pupil_realizes_the_requested_edge(
     mean = aperture._profile(  # pyright: ignore[reportPrivateUsage]
         spec, radius, np.dtype(np.float64)
     )
-    assert float(np.sum(0.5 * weights * mean * radius)) == pytest.approx(0.5, abs=1e-15)
+    # Each of the rule's terms carries a rounding of up to eps times its value and
+    # they sum to 0.5, so the sum is good to nodes * eps * 0.5 (4.4e-15): it came
+    # out 1.05e-15 low on linux-64 with scipy 1.16.1 and 1.18.0.
+    rounding = nodes.size * np.finfo(np.float64).eps * 0.5
+    assert float(np.sum(0.5 * weights * mean * radius)) == pytest.approx(
+        0.5, abs=rounding
+    )
 
 
 def test_out_of_range_gaussian_edge_taper_is_rejected_at_load(tmp_path: Path) -> None:
@@ -493,7 +500,10 @@ def test_default_beam_run_attenuates_an_off_axis_source_by_the_exact_transform(
     )
     frame = _altaz_frame(simulator)
     zenith_deg = 5.0
-    with iers.conf.set_temp("auto_download", False):
+    # The frame uses the solver's own Earth-orientation table.  Astropy's default
+    # one replaces the measured rows by IERS-B, which moved this source by enough
+    # to change the total by 1.2e-9 under astropy-iers-data 0.2026.7.13.
+    with pinned_earth_orientation():
         coordinates = SkyCoord(
             alt=(90.0 - zenith_deg) * u.deg, az=63.0 * u.deg, frame=frame
         ).transform_to("icrs")
