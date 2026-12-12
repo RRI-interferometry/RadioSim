@@ -50,6 +50,21 @@ def _healpix_pixel_centers(
     return SkyCoord(ra=phi, dec=lat_rad, unit="rad", frame="icrs")
 
 
+def _query_strip(
+    nside: int, theta_min: float, theta_max: float, *, nest: bool
+) -> np.ndarray:
+    """Pixels whose centres have colatitude in ``[theta_min, theta_max]``.
+
+    Always asks healpy in RING order and renumbers for NEST: healpy 1.18 ends
+    the whole process (an uncaught C++ exception) on
+    ``query_strip(..., nest=True)``, so it can be neither used nor caught.
+    """
+    ipix = np.asarray(hp.query_strip(nside, theta_min, theta_max), dtype=np.int64)
+    if not nest or ipix.size == 0:
+        return ipix
+    return np.asarray(hp.ring2nest(nside, ipix), dtype=np.int64)
+
+
 def _cover_margin_rad(nside: int) -> float:
     """Distance bound from a pixel centre to any point of that pixel.
 
@@ -533,14 +548,11 @@ class CoordinateRangeRegion(SkyRegion):
             dec_lo, dec_hi = self._dec_bounds_rad()
             # Candidates: the ring strip widened by a hair, so no pixel whose
             # centre the exact test below accepts is left out.
-            ipix = np.asarray(
-                hp.query_strip(
-                    nside,
-                    max(np.pi / 2 - dec_hi - 1e-9, 0.0),
-                    min(np.pi / 2 - dec_lo + 1e-9, np.pi),
-                    nest=nest,
-                ),
-                dtype=np.int64,
+            ipix = _query_strip(
+                nside,
+                max(np.pi / 2 - dec_hi - 1e-9, 0.0),
+                min(np.pi / 2 - dec_lo + 1e-9, np.pi),
+                nest=nest,
             )
             if ipix.size == 0:
                 return mask
@@ -604,14 +616,8 @@ class CoordinateRangeRegion(SkyRegion):
             dec_lo, dec_hi = self._dec_bounds_rad()
             dec_min = max(dec_lo - margin, -np.pi / 2)
             dec_max = min(dec_hi + margin, np.pi / 2)
-            ipix = np.asarray(
-                hp.query_strip(
-                    nside,
-                    np.pi / 2 - dec_max,
-                    np.pi / 2 - dec_min,
-                    nest=nest,
-                ),
-                dtype=np.int64,
+            ipix = _query_strip(
+                nside, np.pi / 2 - dec_max, np.pi / 2 - dec_min, nest=nest
             )
             if ipix.size == 0:
                 return mask
