@@ -208,9 +208,11 @@ Added
   2025-01-01T00:00:00, 6272 of 8640 centres used to be farther from the exact
   instant than that rounding allows, by up to 1.12e-11 s against a correctly
   rounded worst case of 2.38e-12 s; now none is. On the two shipped
-  configurations the centres moved by at most 4.8e-12 s and the visibility
-  cubes stayed bit-identical; their ``scientific_sha256``, which hashes the
-  time coordinates, moved. The new required ``obs_time.exposure_rule`` (no
+  configurations the centres moved by at most 4.8e-12 s and, on osx-arm64, the
+  visibility cubes stayed bit-identical; on linux-64 one of the 60 samples of
+  ``config.yaml`` moved by 2.8e-13 of the peak, where that shift crosses a
+  rounding step of ERFA's Earth rotation angle. Their ``scientific_sha256``,
+  which hashes the time coordinates, moved. The new required ``obs_time.exposure_rule`` (no
   default) chooses the last sample when ``duration_seconds`` is not a whole
   number of cadences: ``full_cadence`` keeps every sample one cadence wide, the
   last running past the interval (the earlier behaviour), and ``clip_last``
