@@ -58,7 +58,12 @@ from astropy.coordinates import AltAz
 from radiosim.backends import ArrayBackend
 from radiosim.core.apparent_tangents import apparent_solid_angle_ratio
 from radiosim.core.beam import BeamSystem
-from radiosim.core.contraction import baseline_contraction_for
+from radiosim.core.contraction import (
+    ChannelOperands,
+    baseline_contraction_for,
+    channel_blocks,
+    contract_channel_block,
+)
 from radiosim.core.iers import (
     require_iers_coverage,
     runs_under_pinned_earth_orientation,
@@ -630,6 +635,12 @@ def _calculate_visibility_healpix(
         for ant1, ant2 in selected_pairs
     )
     selected_rows = tuple(instrument.row_for_number(number) for number in ant_nums)
+    # Where each baseline's two antennas sit in the evaluated batch.
+    _position = {row: index for index, row in enumerate(selected_rows)}
+    antenna_pairs = (
+        tuple(_position[row_p] for row_p, _ in selected_row_pairs),
+        tuple(_position[row_q] for _, row_q in selected_row_pairs),
+    )
 
     # The one compiled kernel, built once per call rather than per step: a fresh
     # closure on every step would defeat the compilation cache entirely
@@ -639,8 +650,8 @@ def _calculate_visibility_healpix(
     # ==========================================================================
     # TIME LOOP
     #
-    # Output accumulation: one (B, 2, 2) block per (time, frequency), one (B, F, 2, 2) block per
-    # time, and exactly one (T, B, F, 2, 2) assembly per call.
+    # Output accumulation: one (B, 2, 2) block per channel, one (B, F, 2, 2)
+    # block per time, and exactly one (T, B, F, 2, 2) assembly per call.
     #
     # Every time step reads only run-constant inputs and produces its own
     # independent block, so contiguous time ranges are exactly the unit of
@@ -691,7 +702,7 @@ def _calculate_visibility_healpix(
         dir_l, dir_m, dir_n = _host_direction_cosines(alt_vis, az_vis)
         # P-b repeats a finite real visible direction before any backend or
         # Jones work. Signal is converted from logical HEALPix temperatures and
-        # zero-padded separately inside the frequency loop below.
+        # zero-padded separately for each channel below.
         alt_vis = _pad_host_repeated(alt_vis, source_bucket)
         az_vis = _pad_host_repeated(az_vis, source_bucket)
         dir_l = _pad_host_repeated(dir_l, source_bucket)
@@ -724,9 +735,6 @@ def _calculate_visibility_healpix(
             ),
         )
 
-        # ======================================================================
-        # FREQUENCY LOOP
-        # ======================================================================
         angle_xp = (
             backend.asarray(
                 _pad_host_repeated(transport_angle, source_bucket),
@@ -751,8 +759,28 @@ def _calculate_visibility_healpix(
             if pixel_measure == "apparent_brightness"
             else None
         )
-        freq_blocks: list[Any] = []
-        for freq_idx, freq in enumerate(frequencies):
+
+        def _phase(uvw_wavelengths: Any) -> Any:
+            """Geometric phase (K) of ``(N, 3)`` baselines: ``(N, n_visible)``.
+
+            From the one shared implementation. The phase argument and its
+            exponential are float64; the phasor then enters the sum over pixels
+            at the accumulation precision, exactly as on the point path.
+            """
+            return backend.asarray(
+                geometric_phase(
+                    uvw_wavelengths=uvw_wavelengths,
+                    dir_l=dir_l_xp,
+                    dir_m=dir_m_xp,
+                    dir_n=dir_n_xp,
+                    backend=backend,
+                    phase_center_enu=phase_center_enu_t,
+                ),
+                dtype=jones_complex_dtype,
+            )
+
+        def _channel_operands(freq_idx: int, freq: Any) -> tuple[ChannelOperands, Any]:
+            """Build one channel's kernel operands, and its ``M`` factor."""
             wavelength_m = float(C_LIGHT) / float(freq)
 
             if use_polarization:
@@ -940,37 +968,9 @@ def _calculate_visibility_healpix(
                 dtype=jones_complex_dtype,
             )
 
-            # Geometric phase (K), from the one shared implementation, batched
-            # over baselines: (B, n_visible).
             uvw_wavelengths = uvw_in_wavelengths(
                 baseline_vectors_m=baseline_vectors,
                 wavelength_m=wavelength_m,
-            )
-            phase = geometric_phase(
-                uvw_wavelengths=uvw_wavelengths,
-                dir_l=dir_l_xp,
-                dir_m=dir_m_xp,
-                dir_n=dir_n_xp,
-                backend=backend,
-                phase_center_enu=phase_center_enu_t,
-            )
-            # The phase argument and its exponential are float64; the phasor
-            # then enters the sum over pixels at the accumulation precision,
-            # exactly as on the point path.
-            phase = backend.asarray(phase, dtype=jones_complex_dtype)
-
-            # Per-baseline antenna Jones batches: (B, n_visible, 2, 2). Routed
-            # through the backend's array namespace rather than through
-            # ``ArrayBackend.stack``: that method is the solvers' one
-            # *accumulation* primitive, and this is kernel input
-            # batching, not output accumulation.
-            J_p = xp.stack(
-                [jones_by_row[row_p] for row_p, _ in selected_row_pairs],
-                axis=0,
-            )
-            J_q = xp.stack(
-                [jones_by_row[row_q] for _, row_q in selected_row_pairs],
-                axis=0,
             )
 
             # The baseline-dependent Hadamard terms, through the
@@ -1002,25 +1002,57 @@ def _calculate_visibility_healpix(
                     # ``Q`` *is* the envelope here rather than a factor of it.
                     envelope = baseline_factors.envelope
 
-            # The one compiled kernel: one (B, 2, 2) block for
-            # all baselines at this (time, frequency). The HEALPix path always
-            # carries an explicit coherency -- the I-only branch builds
-            # ``C = (I/2) I_2`` above -- so it never takes the unpolarized
-            # specialization.
             if not isinstance(envelope, float):
                 envelope = backend.asarray(envelope, dtype=accumulation_real_dtype)
-            block = contraction(
-                J_p,
-                J_q,
-                backend.asarray(coherency, dtype=jones_complex_dtype),
-                phase,
-                envelope,
-                None,
+            # The HEALPix path always carries an explicit coherency -- the
+            # I-only branch builds ``C = (I/2) I_2`` above -- so it never takes
+            # the kernel's unpolarized specialization.
+            return (
+                ChannelOperands(
+                    jones=tuple(jones_by_row[row] for row in selected_rows),
+                    coherency=backend.asarray(coherency, dtype=jones_complex_dtype),
+                    stokes_i=None,
+                    uvw_wavelengths=uvw_wavelengths,
+                    envelope=envelope,
+                ),
+                baseline_factors.correlation,
             )
-            if baseline_factors.correlation is not None:
-                # ``M``, before the output cast, exactly as on the point path.
-                block = block * baseline_factors.correlation
-            freq_blocks.append(backend.asarray(block, dtype=output_complex_dtype))
+
+        # ======================================================================
+        # CHANNEL BLOCKS
+        # ======================================================================
+        freq_blocks: list[Any] = []
+        for block_channels in channel_blocks(
+            n_freqs,
+            n_antennas=len(selected_rows),
+            n_baselines=n_baselines,
+            n_sources=kernel_n_visible,
+            has_envelope=bool(baseline_terms),
+        ):
+            operands, correlations = zip(
+                *(
+                    _channel_operands(freq_idx, frequencies[freq_idx])
+                    for freq_idx in block_channels
+                ),
+                strict=True,
+            )
+            # The one compiled kernel, batched over all baselines and every
+            # channel of the block: one (B, 2, 2) block per channel.
+            blocks = contract_channel_block(
+                contraction,
+                operands,
+                antenna_pairs=antenna_pairs,
+                phase=_phase,
+                backend=backend,
+            )
+            for block, correlation in zip(blocks, correlations, strict=True):
+                accumulated = block
+                if correlation is not None:
+                    # ``M``, before the output cast, exactly as on the point path.
+                    accumulated = block * correlation
+                freq_blocks.append(
+                    backend.asarray(accumulated, dtype=output_complex_dtype)
+                )
 
         if time_idx % 10 == 0 or time_idx == n_times - 1:
             logger.debug(

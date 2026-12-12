@@ -1,53 +1,76 @@
-"""The one compiled solver kernel: the per-(time, frequency) contraction.
+"""The one compiled solver kernel: the per-time contraction over channels.
 
 RadioSim compiles exactly **one** kernel, and this module is it: the
-baseline-batched contraction that
-turns the per-antenna Jones matrices, the coherency matrices, the geometric
-phase, and the Gaussian envelope for one ``(time, frequency)`` pair into the one
-``(B, 2, 2)`` block that the per-time accumulation assembles.
+contraction, batched over baselines and frequency channels, that turns the
+per-antenna Jones matrices, the coherency matrices, the geometric phase, and the
+Gaussian envelope of one time step into its ``(B, F, 2, 2)`` block.
 
 Three properties make the private six-argument leaf the right and only
 compilation boundary:
 
 - it is pure -- every input is an array, nothing is read from or written to
   enclosing state;
-- P-b stabilizes its source shape and P-a presents ordered baseline chunks; a
-  full chunk and uneven tail may have different baseline shapes, but each
-  recurring leaf signature is reusable;
+- the solvers stabilize its source axis and this module schedules its baseline
+  and channel axes; a full chunk and an uneven tail may have different shapes,
+  but each recurring leaf signature is reusable;
 - it is where essentially all of the solver's floating-point work happens, while
-  everything around it (astropy coordinate transforms, the horizon mask, the
-  Planck conversion, pyuvdata beam interpolation) is host-side by nature and is
-  explicitly out of scope for compilation.
+  the astropy coordinate transforms, the horizon mask, the Planck conversion and
+  the beam evaluation around it are host-side by nature and are explicitly out
+  of scope for compilation.
 
 The uncompiled :func:`baseline_contraction` function is the reference leaf and
-is what NumPy and Dask execute. :func:`baseline_contraction_for` always returns
-an uncompiled Python scheduling wrapper. The wrapper chunks only baseline-
-bearing operands, calls one private six-argument leaf in baseline order, and
-concatenates its ``(chunk_B, 2, 2)`` outputs. A backend whose
-``supports_compilation`` is ``True`` gets ``backend.compile`` applied exactly
-once to that private leaf, never to the scheduling wrapper; there is no separate
-"enable jit" switch.
+is what NumPy and Dask execute. Its operands may carry a channel axis between
+the baseline and the source axis; the sum runs over sources only, so a channel
+computed in a batch is the same arithmetic as that channel computed alone.
+:func:`baseline_contraction_for` always returns an uncompiled Python scheduling
+wrapper. The wrapper chunks only baseline-bearing operands, calls one private
+six-argument leaf in baseline order, and concatenates its outputs. A backend
+whose ``supports_compilation`` is ``True`` gets ``backend.compile`` applied
+exactly once to that private leaf, never to the scheduling wrapper; there is no
+separate "enable jit" switch.
+
+:func:`contract_channel_block` is what both solvers call. It takes the
+per-channel host-side operands of a block of channels, forms the
+baseline-bearing ones -- the gathered antenna Jones matrices and the geometric
+phase -- one bounded baseline chunk at a time, and hands each chunk to the
+contraction. :func:`channel_blocks` picks the block.
 
 ``vmap`` is deliberately not used: each leaf is already expressed as batched
-array operations over a leading baseline axis, which XLA fuses directly, and
-``vmap`` is permitted only *inside* that leaf, never over the wrapper,
-time, or frequency axes.
+array operations over leading baseline and channel axes, which XLA fuses
+directly, and ``vmap`` is permitted only *inside* that leaf, never over the
+wrapper or the time axis.
 """
 
+import math
 import operator
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 if TYPE_CHECKING:
     from radiosim.backends.base import ArrayBackend
 
-__all__ = ["baseline_contraction", "baseline_contraction_for"]
+__all__ = [
+    "ChannelOperands",
+    "baseline_contraction",
+    "baseline_contraction_for",
+    "channel_blocks",
+    "contract_channel_block",
+]
 
 
-#: Maximum desired baseline-source pairs in one contraction leaf invocation.
-#: It is a target rather than a hard cap because preserving the accepted source
-#: reduction order means a source axis larger than this value still executes one
-#: complete baseline at a time.
+#: Maximum desired baseline-channel-source pairs in one contraction leaf
+#: invocation. It is a target rather than a hard cap because preserving the
+#: accepted source reduction order means a source axis larger than this value
+#: still executes one complete baseline at a time.
 _TARGET_KERNEL_PAIRS = 131_072
+
+#: Maximum desired ``2x2`` matrices held for one block of channels before any
+#: baseline chunk is formed: 64 MiB at ``complex128``. One channel is always
+#: taken, however large its operands are.
+_TARGET_CHANNEL_BLOCK_MATRICES = 1_048_576
 
 
 def baseline_contraction(
@@ -60,30 +83,33 @@ def baseline_contraction(
     *,
     backend: "ArrayBackend",
 ) -> Any:
-    """Contract one ``(time, frequency)`` step over sources, for all baselines.
+    """Contract one time step over sources, for all baselines and channels.
 
-    Computes, for every baseline ``b``::
+    Computes, for every baseline ``b`` and channel ``f``::
 
-        V[b] = sum_s  weight[b, s] * (J_p[b, s] @ C[s] @ J_q[b, s]^H)
+        V[b, f] = sum_s  weight[b, f, s] * (J_p[b, f, s] @ C[f, s] @ J_q[b, f, s]^H)
+
+    The channel axis is optional: every operand has it, as the shapes below, or
+    none does.
 
     Parameters
     ----------
     jones_p, jones_q : array
-        Per-baseline, per-source antenna Jones matrices, shape ``(B, S, 2, 2)``.
+        Per-baseline antenna Jones matrices, shape ``(B, F, S, 2, 2)``.
     coherency : array or None
-        Per-source coherency matrices, shape ``(S, 2, 2)``. ``None`` selects the
+        Per-source coherency matrices, shape ``(F, S, 2, 2)``. ``None`` selects the
         unpolarized specialization, which skips both coherency products and
         applies the Stokes I scaling as a scalar instead. The two forms are not
         interchangeable bit-for-bit -- floating-point multiplication is not
         associative -- so which one runs is part of the scientific identity of a
         run, not an optimization detail.
     phase : array
-        Geometric phase ``exp(-2*pi*i*b.s)``, shape ``(B, S)``.
+        Geometric phase ``exp(-2*pi*i*b.s)``, shape ``(B, F, S)``.
     envelope : array or float
-        Gaussian morphology attenuation, shape ``(B, S)``, or the scalar ``1.0``
+        Gaussian morphology attenuation, shape ``(B, F, S)``, or the scalar ``1.0``
         when no source is resolved.
     stokes_i : array or None
-        Per-source Stokes I in Jy, shape ``(S,)``. Required exactly when
+        Per-source Stokes I in Jy, shape ``(F, S)``. Required exactly when
         ``coherency`` is ``None``.
     backend : ArrayBackend
         Array backend supplying ``matmul``, ``conjugate_transpose``, and ``sum``.
@@ -91,7 +117,7 @@ def baseline_contraction(
     Returns
     -------
     array
-        One ``(B, 2, 2)`` block, in the backend's own array domain and in
+        One ``(B, F, 2, 2)`` block, in the backend's own array domain and in
         selected-baseline order.
 
     Notes
@@ -132,6 +158,11 @@ def _require_target_kernel_pairs(value: int | None) -> int | None:
     if target <= 0:
         raise ValueError("target_kernel_pairs must be positive")
     return target
+
+
+def _baseline_chunk(n_baselines: int, pairs_per_baseline: int, target: int) -> int:
+    """Return how many baselines one leaf takes: at least one, at most all."""
+    return max(1, min(n_baselines, target // max(1, pairs_per_baseline)))
 
 
 def _baseline_contraction_for_policy(
@@ -176,9 +207,11 @@ def _baseline_contraction_for_policy(
         envelope: Any,
         stokes_i: Any,
     ) -> Any:
+        # Everything between the baseline axis and the 2x2 matrix is one
+        # baseline's share of the leaf: channels, if present, times sources.
         n_baselines = int(jones_p.shape[0])
-        n_sources = int(jones_p.shape[1])
-        if target is None or n_baselines == 0 or n_sources == 0:
+        pairs_per_baseline = math.prod(int(size) for size in jones_p.shape[1:-2])
+        if target is None or n_baselines == 0 or pairs_per_baseline == 0:
             return compiled_leaf(
                 jones_p,
                 jones_q,
@@ -188,7 +221,7 @@ def _baseline_contraction_for_policy(
                 stokes_i,
             )
 
-        chunk_baselines = max(1, min(n_baselines, target // n_sources))
+        chunk_baselines = _baseline_chunk(n_baselines, pairs_per_baseline, target)
         if chunk_baselines == n_baselines:
             return compiled_leaf(
                 jones_p,
@@ -238,3 +271,168 @@ def baseline_contraction_for(backend: "ArrayBackend") -> Any:
         backend,
         target_kernel_pairs=_TARGET_KERNEL_PAIRS,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelOperands:
+    """The operands of one channel of one time step, as the solvers build them.
+
+    ``jones`` holds one ``(S, 2, 2)`` matrix batch per evaluated antenna, in the
+    order ``contract_channel_block``'s ``antenna_pairs`` index. ``envelope`` is
+    an array for every channel of a run or the scalar ``1.0`` for every one, and
+    exactly one of ``coherency`` and ``stokes_i`` is an array likewise.
+    """
+
+    jones: tuple[Any, ...]
+    coherency: Any
+    stokes_i: Any
+    uvw_wavelengths: Any
+    envelope: Any
+
+
+def channel_blocks(
+    n_channels: int,
+    *,
+    n_antennas: int,
+    n_baselines: int,
+    n_sources: int,
+    has_envelope: bool,
+) -> list[range]:
+    """Split the channel axis into the blocks one contraction batch covers.
+
+    A block holds every channel it can while the operands kept for all of its
+    channels at once stay within ``_TARGET_CHANNEL_BLOCK_MATRICES``, and while
+    one baseline of it stays within one leaf's pair target. The kept operands
+    are the per-antenna Jones matrices, and the ``(B, S)`` real envelope when
+    the run has one (eight reals to a matrix). The split never changes a
+    result: channels are independent.
+    """
+    matrices = n_antennas * n_sources
+    if has_envelope:
+        matrices += n_baselines * n_sources // 8
+    size = max(
+        1,
+        min(
+            n_channels,
+            _TARGET_CHANNEL_BLOCK_MATRICES // max(1, matrices),
+            _TARGET_KERNEL_PAIRS // max(1, n_sources),
+        ),
+    )
+    return [
+        range(start, min(start + size, n_channels))
+        for start in range(0, n_channels, size)
+    ]
+
+
+def _gather(backend: "ArrayBackend", values: Any, rows: np.ndarray) -> Any:
+    """Return ``values[rows]`` along the leading axis.
+
+    A compiling backend builds one executable for every distinct static slice,
+    so there the rows are handed over as an array: every chunk of one shape then
+    shares one executable.
+    """
+    if backend.supports_compilation:
+        return backend.xp.take(values, backend.asarray(rows), axis=0, mode="clip")
+    return values[rows]
+
+
+def contract_channel_block(
+    contraction: Any,
+    channels: Sequence[ChannelOperands],
+    *,
+    antenna_pairs: tuple[Sequence[int], Sequence[int]],
+    phase: Callable[[Any], Any],
+    backend: "ArrayBackend",
+) -> list[Any]:
+    """Contract one block of channels of one time step, for all baselines.
+
+    Parameters
+    ----------
+    contraction : callable
+        The scheduler from :func:`baseline_contraction_for`, built once per
+        solver call.
+    channels : sequence of ChannelOperands
+        The block's channels, in order.
+    antenna_pairs : tuple of two sequences of int
+        For every baseline, the position of its first and of its second antenna
+        in ``ChannelOperands.jones``.
+    phase : callable
+        ``phase(uvw_wavelengths)`` returns the ``(N, S)`` geometric phase of
+        ``N`` baseline vectors at the accumulation precision.
+    backend : ArrayBackend
+        Array backend of every operand.
+
+    Returns
+    -------
+    list of array
+        One ``(B, 2, 2)`` block per channel of the block, in channel order, each
+        in selected-baseline order.
+
+    Notes
+    -----
+    The ``(B, F, S)`` operands are never formed whole: their size is that of
+    the leaf's own baseline chunk, so batching the channels does not multiply
+    the solver's memory by their number.
+    """
+    xp = backend.xp
+    n_channels = len(channels)
+    first = channels[0]
+
+    # (A, F, S, 2, 2): antenna-major, so a gather copies whole antennas.
+    # ``xp.stack`` rather than ``ArrayBackend.stack``: that method is the solvers'
+    # one *accumulation* primitive, and this is input batching for the kernel.
+    jones = xp.stack(
+        [
+            channel.jones[position]
+            for position in range(len(first.jones))
+            for channel in channels
+        ],
+        axis=0,
+    )
+    jones = jones.reshape((len(first.jones), n_channels, *jones.shape[1:]))
+    uvw = xp.stack([channel.uvw_wavelengths for channel in channels], axis=1)
+    coherency = (
+        None
+        if first.coherency is None
+        else xp.stack([channel.coherency for channel in channels], axis=0)
+    )
+    stokes_i = (
+        None
+        if first.stokes_i is None
+        else xp.stack([channel.stokes_i for channel in channels], axis=0)
+    )
+    envelope = (
+        first.envelope
+        if isinstance(first.envelope, float)
+        else xp.stack([channel.envelope for channel in channels], axis=1)
+    )
+
+    signal = coherency if coherency is not None else stokes_i
+    if signal is None:
+        raise ValueError("a channel needs either a coherency or a Stokes I array")
+    n_sources = int(signal.shape[1])
+    n_baselines = len(antenna_pairs[0])
+    position_p = np.asarray(antenna_pairs[0], dtype=np.intp)
+    position_q = np.asarray(antenna_pairs[1], dtype=np.intp)
+    chunk = _baseline_chunk(n_baselines, n_channels * n_sources, _TARGET_KERNEL_PAIRS)
+    blocks: list[Any] = []
+    for start in range(0, n_baselines, chunk):
+        rows = np.arange(start, min(start + chunk, n_baselines), dtype=np.intp)
+        n_rows = len(rows)
+        chunk_phase = phase(
+            _gather(backend, uvw, rows).reshape((n_rows * n_channels, 3))
+        )
+        blocks.append(
+            contraction(
+                _gather(backend, jones, position_p[rows]),
+                _gather(backend, jones, position_q[rows]),
+                coherency,
+                chunk_phase.reshape((n_rows, n_channels, n_sources)),
+                envelope
+                if isinstance(envelope, float)
+                else _gather(backend, envelope, rows),
+                stokes_i,
+            )
+        )
+    block = blocks[0] if len(blocks) == 1 else xp.concatenate(blocks, axis=0)
+    return list(xp.moveaxis(block, 1, 0))

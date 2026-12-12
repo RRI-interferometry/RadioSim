@@ -1027,7 +1027,7 @@ def test_perf001_p_b_measures_real_private_solver_memory_and_retracing(
         assert all(item[3] > 0 for item in state_deltas if item[2] > 0)
     for record in (retracing_reference, retracing_production):
         assert all(
-            observation.jones_p_shape is not None and observation.jones_p_shape[1] > 0
+            observation.jones_p_shape is not None and observation.jones_p_shape[-3] > 0
             for observation in record.observed_signatures
         )
     assert memory_reference.context.input_identity_sha256 == (

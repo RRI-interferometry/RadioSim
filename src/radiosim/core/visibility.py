@@ -24,7 +24,12 @@ from typing_extensions import override
 # Import backend abstraction
 from radiosim.backends import ArrayBackend
 from radiosim.core.beam import BeamSystem
-from radiosim.core.contraction import baseline_contraction_for
+from radiosim.core.contraction import (
+    ChannelOperands,
+    baseline_contraction_for,
+    channel_blocks,
+    contract_channel_block,
+)
 from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu, source_tangent_uv
 from radiosim.core.gaussian_sphere import (
     GAUSSIAN_SOURCE_MODELS,
@@ -469,7 +474,7 @@ def _resolved_receptor_terms(
     every ``(time, frequency)`` chain.  That preserves the property for
     the HEALPix path (the constant receptor factor is not rebuilt per time
     sample) and extends it to the point path, which used to reconstruct both
-    terms inside the frequency loop.
+    terms for every channel.
 
     The terms are immutable after construction and their evaluation is pure, so
     sharing them across solver worker threads is safe.
@@ -696,6 +701,12 @@ def _calculate_visibility(
     selected_rows = tuple(
         row for row in range(len(instrument.antenna_numbers)) if row in _selected_rows
     )
+    # Where each baseline's two antennas sit in the evaluated batch.
+    _position = {row: index for index, row in enumerate(selected_rows)}
+    antenna_pairs = (
+        tuple(_position[row_p] for row_p, _ in selected_row_pairs),
+        tuple(_position[row_q] for _, row_q in selected_row_pairs),
+    )
 
     def _zero_cube() -> Any:
         return backend.zeros_complex(
@@ -789,9 +800,9 @@ def _calculate_visibility(
     # ===========================================================================
     # TIME LOOP: Iterate over time steps, updating source positions each step
     #
-    # Output accumulation: one (B, 2, 2) block per (time, frequency), one (B, F, 2, 2) block per
-    # time, and exactly one (T, B, F, 2, 2) assembly per call. Nothing is
-    # written into a pre-allocated cube, so an immutable-array backend performs
+    # Output accumulation: one (B, 2, 2) block per channel, one (B, F, 2, 2)
+    # block per time, and exactly one (T, B, F, 2, 2) assembly per call. Nothing
+    # is written into a pre-allocated cube, so an immutable-array backend performs
     # one assembly instead of T*B*F whole-cube functional copies.
     #
     # Because every time step reads only run-constant inputs and produces its
@@ -1059,8 +1070,29 @@ def _calculate_visibility(
             if transport_angle is not None
             else None
         )
-        freq_blocks: list[Any] = []
-        for freq_idx, freq in enumerate(frequencies):
+
+        def _phase(uvw_wavelengths: Any) -> Any:
+            """Geometric phase (K) of ``(N, 3)`` baselines: ``(N, n_sources)``.
+
+            K is applied separately from the chain because it is per-baseline.
+            The phase argument and its exponential are float64; the phasor then
+            enters the sum over sources at the accumulation precision, so a
+            complex128 phasor cannot promote a ``single`` sum.
+            """
+            return backend.asarray(
+                geometric_phase(
+                    uvw_wavelengths=uvw_wavelengths,
+                    dir_l=l_dir,
+                    dir_m=m_dir,
+                    dir_n=n_dir,
+                    backend=backend,
+                    phase_center_enu=phase_center_enu_t,
+                ),
+                dtype=jones_complex_dtype,
+            )
+
+        def _channel_operands(freq_idx: int, freq: Any) -> tuple[ChannelOperands, Any]:
+            """Build one channel's kernel operands, and its ``M`` factor."""
             # Resolve Stokes at this observation frequency. Reads the matching
             # channel when per_channel_flux is populated;
             # otherwise applies spectral-index extrapolation + Faraday rotation.
@@ -1093,9 +1125,12 @@ def _calculate_visibility(
                     Q_scaled, U_scaled, angle_xp, xp=xp
                 )
 
-            # Coherency matrices: (n_sources, 2, 2)
-            coherency_matrices = stokes_to_coherency(
-                I_scaled, Q_scaled, U_scaled, V_scaled, xp=xp
+            # Coherency matrices: (n_sources, 2, 2); the unpolarized kernel
+            # specialization reads Stokes I instead.
+            coherency_matrices = (
+                None
+                if is_unpolarized
+                else stokes_to_coherency(I_scaled, Q_scaled, U_scaled, V_scaled, xp=xp)
             )
 
             # Build JonesChain (without K — K is applied separately)
@@ -1130,40 +1165,10 @@ def _calculate_visibility(
                 dtype=jones_complex_dtype,
             )
 
-            # Per-baseline antenna Jones batches: (B, n_sources, 2, 2). These
-            # go through the backend's array namespace rather than through
-            # ``ArrayBackend.stack``, deliberately: ``stack`` is documented as
-            # the solvers' one *accumulation* primitive, and this
-            # is input batching for the kernel, not output accumulation. Keeping
-            # the two apart is what lets the accumulation invariants stay
-            # countable.
-            J_p = xp.stack(
-                [jones_by_row[row_p] for row_p, _ in selected_row_pairs],
-                axis=0,
-            )
-            J_q = xp.stack(
-                [jones_by_row[row_q] for _, row_q in selected_row_pairs],
-                axis=0,
-            )
-
-            # Geometric phase (K), applied separately from the chain because it
-            # is per-baseline, and batched over baselines: (B, n_sources).
             uvw_wavelengths = uvw_in_wavelengths(
                 baseline_vectors_m=baseline_vectors,
                 wavelength_m=float(C_LIGHT) / float(freq),
             )
-            phase = geometric_phase(
-                uvw_wavelengths=uvw_wavelengths,
-                dir_l=l_dir,
-                dir_m=m_dir,
-                dir_n=n_dir,
-                backend=backend,
-                phase_center_enu=phase_center_enu_t,
-            )
-            # The phase argument and its exponential are float64; the phasor
-            # then enters the sum over sources at the accumulation precision,
-            # so a complex128 phasor cannot promote a ``single`` sum.
-            phase = backend.asarray(phase, dtype=jones_complex_dtype)
 
             # Gaussian envelope: scalar attenuation per (baseline, source)
             if has_gaussians:
@@ -1214,28 +1219,57 @@ def _calculate_visibility(
             if not isinstance(envelope, float):
                 envelope = backend.asarray(envelope, dtype=accumulation_real_dtype)
 
-            # The one compiled kernel: one (B, 2, 2) block for
-            # all baselines at this (time, frequency).
-            block = contraction(
-                J_p,
-                J_q,
-                None
-                if is_unpolarized
-                else backend.asarray(coherency_matrices, dtype=jones_complex_dtype),
-                phase,
-                envelope,
-                backend.asarray(I_scaled, dtype=accumulation_real_dtype)
-                if is_unpolarized
-                else None,
+            return (
+                ChannelOperands(
+                    jones=tuple(jones_by_row[row] for row in selected_rows),
+                    coherency=None
+                    if coherency_matrices is None
+                    else backend.asarray(coherency_matrices, dtype=jones_complex_dtype),
+                    stokes_i=backend.asarray(I_scaled, dtype=accumulation_real_dtype)
+                    if is_unpolarized
+                    else None,
+                    uvw_wavelengths=uvw_wavelengths,
+                    envelope=envelope,
+                ),
+                baseline_factors.correlation,
             )
-            if baseline_factors.correlation is not None:
-                # ``M``, elementwise on the kernel's own output shape and
-                # *before* the output cast, so closure errors participate at
-                # accumulation precision.  Nothing
-                # downstream of this line changes: the per-frequency list, the
-                # per-time assembly, and the final cube assembly are unchanged.
-                block = block * baseline_factors.correlation
-            freq_blocks.append(backend.asarray(block, dtype=output_complex_dtype))
+
+        freq_blocks: list[Any] = []
+        for block_channels in channel_blocks(
+            n_freq,
+            n_antennas=len(selected_rows),
+            n_baselines=n_baselines,
+            n_sources=n_sources,
+            has_envelope=bool(has_gaussians or baseline_terms),
+        ):
+            operands, correlations = zip(
+                *(
+                    _channel_operands(freq_idx, frequencies[freq_idx])
+                    for freq_idx in block_channels
+                ),
+                strict=True,
+            )
+            # The one compiled kernel, batched over all baselines and every
+            # channel of the block: one (B, 2, 2) block per channel.
+            blocks = contract_channel_block(
+                contraction,
+                operands,
+                antenna_pairs=antenna_pairs,
+                phase=_phase,
+                backend=backend,
+            )
+            for block, correlation in zip(blocks, correlations, strict=True):
+                accumulated = block
+                if correlation is not None:
+                    # ``M``, elementwise on the kernel's own output shape and
+                    # *before* the output cast, so closure errors participate
+                    # at accumulation precision.  Nothing downstream of this
+                    # line changes: the per-frequency list, the per-time
+                    # assembly, and the final cube assembly are unchanged.
+                    accumulated = block * correlation
+                freq_blocks.append(
+                    backend.asarray(accumulated, dtype=output_complex_dtype)
+                )
 
         # One (B, F, 2, 2) block for this time step.
         return backend.stack(freq_blocks, axis=1)

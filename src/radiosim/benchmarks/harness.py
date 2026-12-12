@@ -2510,7 +2510,7 @@ def _require_observed_source_counts(
     scope: str,
 ) -> None:
     observed = {
-        int(observation.jones_p_shape[1])
+        int(observation.jones_p_shape[-3])
         for observation in observations
         if observation.jones_p_shape is not None
     }

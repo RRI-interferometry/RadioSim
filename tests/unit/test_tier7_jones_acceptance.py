@@ -1179,9 +1179,9 @@ def test_the_closure_error_does_not_move_the_accumulation(tmp_path) -> None:
         source = _source(f"src/radiosim/core/{name}")
         assert source.count("backend.stack(") == 2, name
 
-        multiply = source.index("block = block * baseline_factors.correlation")
-        kernel = source.index("block = contraction(")
-        cast = source.index("freq_blocks.append(backend.asarray(block")
+        multiply = source.index("accumulated = block * correlation")
+        kernel = source.index("blocks = contract_channel_block(")
+        cast = source.index("backend.asarray(accumulated, dtype=output_complex_dtype)")
         assert kernel < multiply < cast, name
 
     # And numerically: with ``M`` enabled the cube is still assembled once per

@@ -284,11 +284,13 @@ so NumPy and Dask inherit "no compilation" without importing anything. The JAX
 backend overrides them with ``True`` and ``jax.jit``.
 
 Exactly **one** kernel is compiled --
-:func:`radiosim.core.contraction.baseline_contraction`, the baseline-batched
-per-``(time, frequency)`` contraction that turns the per-antenna Jones matrices,
-the coherency matrices, the geometric phase, and the Gaussian envelope into one
-``(B, 2, 2)`` block. It is the only place in RadioSim that calls
-``backend.compile``. The uncompiled function stays the reference implementation
+:func:`radiosim.core.contraction.baseline_contraction`, the per-time
+contraction, batched over baselines and frequency channels, that turns the
+antenna Jones matrices, the coherency matrices, the geometric phase, and the
+Gaussian envelope into ``(B, F, 2, 2)`` visibilities. It is the only place in
+RadioSim that calls ``backend.compile``. The sum runs over sources only, so a
+channel computed in a batch is the same arithmetic as that channel computed
+alone, and the batching moves no NumPy or Dask ``whole_array`` bit. The uncompiled function stays the reference implementation
 and is what NumPy and Dask always execute.
 
 There is no separate "enable jit" switch. Compilation follows from
@@ -304,11 +306,16 @@ Two consequences of compiling this kernel, both measurable with
   source count costs far more than a repeat call at the same count. A long
   observation whose above-horizon set changes at most steps will pay this
   repeatedly.
-- **Working set.** The kernel materializes ``(B, S, 2, 2)`` antenna-Jones batches,
-  so its peak host allocation grows with ``baselines x sources``, not with
-  sources alone, and linearly in that product. Shipped configurations and the
-  parity workloads use a handful of baselines, so this is invisible in normal
-  use; a large array against a populated catalogue is not normal use.
+- **Working set.** The solver splits the channels into blocks and each block
+  into baseline chunks. One kernel call covers at most 131072
+  baseline-channel-source triples (one whole baseline when that alone is more),
+  and the gathered antenna Jones matrices and the phase are formed for that
+  chunk only. What is held for a whole block are the per-antenna Jones matrices,
+  at most ``2**20`` of them (64 MiB at ``complex128``) unless a single channel
+  needs more, and, for a run with flat-envelope Gaussian sources or ``jones.Q``,
+  a real ``(B, F, S)`` envelope counted against the same limit. The compiled
+  kernel therefore sees up to two baseline-chunk sizes and up to two channel
+  counts per source bucket, and compiles once for each combination.
 
 Host-side stages
 ----------------
