@@ -62,7 +62,10 @@ tqdm = "*"
 h5py = "*"
 healpy = "*"
 pympler = "*"
-pydantic = ">=2.0"
+# One minor: `io/model_base.py` rewrites Pydantic's core schemas, whose layout is
+# internal to each minor. Raise it one minor at a time, with the tests of
+# `tests/unit/test_io` passing on the new one.
+pydantic = ">=2.12.5,<2.13"
 pydantic-settings = ">=2.0"
 scipy = "*"
 ruff = "*"
@@ -85,7 +88,8 @@ reproject = ">=0.18.0,<0.20"
 [pypi-dependencies]
 pygdsm = "*"
 pyradiosky = "*"
-pysm3 = "*"
+# 3.4.1 is the first release that evaluates its models in float64.
+pysm3 = ">=3.4.1"
 radiosim = { path = ".", editable = true }
 
 [feature.py311.dependencies]
