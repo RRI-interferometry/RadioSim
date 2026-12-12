@@ -318,11 +318,16 @@ Which beam and why:
   the parallel-hand auto ``k T / A_a`` in the ``sum`` convention, so the
   receiver power ``k T_rx / A_a`` and the sky power from
   ``sky_temperature: run_autocorrelations`` are on one scale.
-- Blockage, support legs, illumination tapers, squint, pointing offsets and
-  full-efield responses all enter through the pattern. A pointing offset or
-  squint makes the beam zero below the horizon of the frame it is sampled in
-  (the pointed beam's, or each native feed's), a great circle tilted against
-  the true horizon; the integral is split along it (below).
+- Blockage, support legs, illumination tapers, squint, offset reflectors,
+  pointing offsets and full-efield responses all enter through the pattern. A
+  pointing offset, squint or offset reflector makes the beam zero below the
+  horizon of the frame it is sampled in (the pointed beam's, each native feed's
+  or each circular hand's), a great circle tilted against the true horizon; the
+  integral is split along it (below).
+- The pattern is composed with the antenna's own receptor matrix ``C``,
+  general feed pairs included. A single-feed antenna has the area of its one
+  receptor, and takes shared receiver values only: a receptor pair is refused,
+  because the value for the absent feed would never be read.
 - The Ruze surface-error factor is divided out. RadioSim applies Ruze as a
   uniform scale ``eta_s`` on the power pattern and keeps none of the scattered
   power, so the run's flux scale is that of the smooth surface. The area that
@@ -345,7 +350,7 @@ relative ``1e-10``; it refuses with ``noise_beam_area_unconverged`` after six
 rounds. The record names the method, the tolerance and the largest observed
 change.
 
-A pointed or squinted beam is cut along each sampled frame's horizon, and a
+A pointed, squinted or offset-reflector beam is cut along each sampled frame's horizon, and a
 rule that does not follow the cut converges only as fast as the jump it
 straddles allows: before this was handled, a 14 m dish pointed 1 degree off
 the zenith stalled near ``1e-8`` and was refused. For such a beam the rule is
@@ -354,7 +359,7 @@ the feature scale and split at every azimuth where two cuts cross or a cut
 meets the horizon; zenith angle inside, along each meridian, split at the
 exact angle where the meridian crosses each cut. Every piece then carries a
 smooth integrand and the same doubling test applies. A zenith-pointed beam
-without squint keeps the first rule, and its areas are unchanged.
+without squint or an offset reflector keeps the first rule, and its areas are unchanged.
 
 Checks against independent values:
 

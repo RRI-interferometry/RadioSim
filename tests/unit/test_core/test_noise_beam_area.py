@@ -283,6 +283,38 @@ def test_a_squinted_beam_integrates_each_displaced_feed(
     )
 
 
+def test_an_offset_reflector_integrates_each_displaced_hand(tmp_path: Path) -> None:
+    """Each circular receptor sees the pattern displaced by
+    ``asin(lambda sin(theta_0) / (4 pi F))``, cut at that hand's own horizon."""
+    focal_length_m, feed_tilt_deg = 14.0, 31.67
+    beams = _circular({"kind": "uniform"})
+    beams["model"]["offset_reflector"] = {
+        "convention": "adatia_rudge_squint_equivalent_v1",
+        "system": "single_offset",
+        "focal_length_m": focal_length_m,
+        "feed_tilt_deg": feed_tilt_deg,
+        "aperture_centre_offset_m": 8.4,
+        "offset_direction_position_angle_deg": 30.0,
+    }
+    area, _ = _areas(
+        tmp_path,
+        POINTED_MHZ,
+        beams,
+        receptors={
+            "default": {"basis": "circular"},
+            "output_basis": "circular",
+            "frame": "celestial",
+        },
+    )
+    wavelength = SPEED_OF_LIGHT / (POINTED_MHZ * 1e6)
+    tilt = math.asin(
+        wavelength
+        * math.sin(math.radians(feed_tilt_deg))
+        / (4.0 * math.pi * focal_length_m)
+    )
+    np.testing.assert_allclose(area, _tilted_reference(tilt), rtol=1e-11, atol=0.0)
+
+
 def test_a_pointed_and_squinted_beam_integrates_both_feeds(tmp_path: Path) -> None:
     # Boresight tilted t = 30 deg; each feed displaced by d = 4 deg along the
     # squint direction, at position angle 35 + 90 = 125 deg from body North,

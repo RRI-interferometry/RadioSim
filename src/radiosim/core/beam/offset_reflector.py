@@ -136,6 +136,25 @@ def squint_sine(offset: ResolvedOffsetReflector, frequency_hz: float) -> float:
     )
 
 
+def hand_displacement(
+    offset: ResolvedOffsetReflector, frequency_hz: float
+) -> tuple[float, float]:
+    """Return ``(beta_R, delta)``: the axis angle and the R hand's displacement.
+
+    The R hand's pattern is displaced by ``+delta`` along position angle
+    ``beta_R = phi_off + 90 deg`` (wrapped to ``[-pi, pi)``), the L hand's by
+    ``-delta``.
+    """
+    from radiosim.core.beam.runtime import (
+        _wrap_to_pi,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    beta_r = _wrap_to_pi(
+        math.radians(offset.offset_direction_position_angle_deg) + math.pi / 2.0
+    )
+    return beta_r, math.asin(squint_sine(offset, frequency_hz))
+
+
 def check_offset_reflector(
     offset: ResolvedOffsetReflector,
     *,
@@ -195,7 +214,6 @@ class OffsetReflectorEvaluator:
         from radiosim.core.beam.runtime import (
             _displaced_beam_directions,  # pyright: ignore[reportPrivateUsage]
             _native_receptor_matrix,  # pyright: ignore[reportPrivateUsage]
-            _wrap_to_pi,  # pyright: ignore[reportPrivateUsage]
         )
 
         if (
@@ -221,11 +239,7 @@ class OffsetReflectorEvaluator:
                 "offset-reflector squint sine left [-1, 1] at evaluation time "
                 f"after the load check accepted it; observed {argument!r}."
             )
-        delta = math.asin(argument)
-        beta_r = _wrap_to_pi(
-            math.radians(self._offset.offset_direction_position_angle_deg)
-            + math.pi / 2.0
-        )
+        beta_r, delta = hand_displacement(self._offset, frequency_hz)
         altitude = np.asarray(altitude_rad, dtype=np.float64)
         azimuth = np.asarray(azimuth_rad, dtype=np.float64)
         if not (np.all(np.isfinite(altitude)) and np.all(np.isfinite(azimuth))):
@@ -275,6 +289,7 @@ __all__ = [
     "NONLINEARITY_BOUND",
     "OffsetReflectorEvaluator",
     "check_offset_reflector",
+    "hand_displacement",
     "rotation_nonlinearity",
     "squint_sine",
 ]
