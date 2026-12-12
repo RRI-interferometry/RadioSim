@@ -52,6 +52,7 @@ one typed source and does not preserve compatibility aliases.
 - `get_location_and_time()` without arguments returns the site pyuvdata's
   registry holds for HERA (-30.72152612068925, 21.42830382686301, 1051.69 m);
   it returned a site 21.3 m higher. Pass the three values to keep another site.
+  `radiosim init` writes the same height, 1051.69 m, into its template.
 - A local layout can state its mounts with `instrument.mount_type` and
   `instrument.mount_overrides`.
 

@@ -74,7 +74,10 @@ Added
   the mounts of a ``radiosim``, ``casa_loc`` or ``mwa_metafits`` layout, which
   before only a dataset or known telescope could have.
   ``get_location_and_time`` without arguments returns the HERA site of
-  pyuvdata's registry, 1051.69 m high instead of 1073 m. The shipped example
+  pyuvdata's registry, 1051.69 m high instead of 1073 m. The HERA examples in
+  the README, the documentation, the command-line help, ``examples/`` and the
+  ``radiosim init`` template use that height too; the files in ``configs/``
+  keep 1073 m. The shipped example
   ``1101503312_metafits.fits`` has the columns and the ``INSTRUME`` card of a
   real metafits, so pyuvdata reads it; its tile positions are still made up.
   ``scientific_sha256`` hashes the resolved site, so it can move, under
@@ -2183,12 +2186,12 @@ Fixed
   short of 180 degrees, and is now 8.9e-16 mas and 1.3e-7 mas (180 degrees
   itself is stored to 5e-8 mas). The observability planner uses both, so at a
   polar site it evaluated the reference beam at those azimuths.
-
-- ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
-  every value is positive (Stokes I). The linear scale ran from the faintest to
   ``core.jones.beam.compute_beam_power_on_radec_grid`` had its own copy of the
   azimuth formula, with the same 90 or 270 degrees at a pole and the same
   azimuth 0 near the zenith; it now calls ``radec_to_za_az``.
+
+- ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
+  every value is positive (Stokes I). The linear scale ran from the faintest to
   the brightest pixel, and on a sky map a few bright pixels set the top of the
   scale, so nearly the whole panel came out in the bottom colour. Maps that
   change sign (Q, U, V) keep the linear scale, and the mean-subtracted panel is
