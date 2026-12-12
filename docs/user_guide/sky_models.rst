@@ -1734,6 +1734,17 @@ HEALPix solver. The solver's ``output_units="K.sr"`` exists only on the
 Stokes-I path; asking for it with polarized maps and ``include_polarization``
 raises ``ValueError``.
 
+**Maps in Jy/sr.** ``HealpixData`` also takes a map whose unit is ``"Jy/sr"``
+(``i_unit``, ``q_unit``, ``u_unit``, ``v_unit``) and stores kelvin. Such a map is
+an intensity, so no law changes the sky it describes: the model holds each
+Stokes map as the temperature of the given intensity under the law it declares
+(or Rayleigh-Jeans under ``coherent_brightness_conversion``), and re-declaring
+the law with ``sky.replace(brightness_conversion=...)`` converts the stored
+kelvin with it. ``HealpixData.intensity_maps`` names the maps given this way. A
+map given in kelvin is different: its numbers are read with whatever law the
+model declares. Planck has no temperature for an intensity that is not strictly
+positive, so a ``planck`` model refuses a ``Jy/sr`` map with such a pixel.
+
 **skyh5 files.** pyradiosky defines a skyh5 file's kelvin as Rayleigh-Jeans,
 and ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5`` always read
 them that way. ``brightness_conversion`` sets only the label a map is *held*
@@ -2333,6 +2344,19 @@ Define custom point sources programmatically using ``create_from_arrays()``:
 
 RadioSim keeps custom catalogs in columnar arrays rather than per-source
 dictionaries, so ``create_from_arrays()`` is the direct construction API.
+
+``sky.check()`` looks for values that no simulation can use and lists every
+problem in one ``ValueError``: positions that are not directions in radians (a
+declination beyond a pole, a right ascension outside ``[-2 pi, 2 pi]``),
+non-finite fluxes, Stokes Q/U/V, spectral terms or rotation measures, and map
+pixels that are not finite or hold ``healpy.UNSEEN``. A source whose polarized
+flux exceeds ``|I|`` gives a ``UserWarning`` and passes. ``check()`` is a call
+you make; ``Simulator`` does not make it for you.
+
+Reference frequencies and rotation measures are stored as float64 under every
+precision preset. The ``single`` and ``mixed`` presets shorten fluxes, spectral
+indices and maps only; the direct-sum solver still evaluates a closed-form
+spectrum in the preset's ``default`` precision.
 
 An omitted ``spectral_index`` is 0 (flat). Every source with a nonzero
 spectral index or spectral coefficient, or with a nonzero rotation measure and

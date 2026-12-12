@@ -32,6 +32,25 @@ one typed source and does not preserve compatibility aliases.
   `last_center_iso_utc` have nine fractional digits instead of three, and the
   new `observation.start_time_iso_utc` is the exact start.
 
+## Sky containers: units, checks and float64 columns
+
+- A `HealpixData` map given with `i_unit="Jy/sr"` keeps its intensity under a
+  `brightness_conversion="planck"` model. Regenerate results made from such a
+  map under `planck`: they were too faint. A `planck` model now refuses a
+  `Jy/sr` map with a zero or negative pixel when it is built, not in the solver.
+- `ref_freq` and `rotation_measure` are float64 in every sky container.
+  Code that compared their dtype with the flux dtype must change, and `single`
+  and `mixed` results change slightly for tabulated, re-anchored or rasterized
+  catalogues.
+- Densify a model with `sky.to_dense()`. `sky.replace(healpix=sky.healpix.to_dense())`
+  still works, except for a map with native polarization evidence.
+- `materialize_healpix_model()` refuses a model that already holds a HEALPix
+  map. Use `prepare_sky_model([sky], representation="healpix_map", ...)` to add
+  the sources to that map, or `sky.replace(healpix=None)` to convert the sources
+  alone.
+- `healpix_map_to_point_arrays()` needs `freq_index` or
+  `observation_frequencies` when Q, U or V maps are given.
+
 ## Removed dead modules and members
 
 - `radiosim.io.readers` (`read_hdf5_file`, `print_attributes`,

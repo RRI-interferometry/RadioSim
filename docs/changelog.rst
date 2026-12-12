@@ -6,6 +6,52 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Sky containers: units, checks, dense copies and float64 columns.** Old
+  values were measured on ``af63110``.
+
+  - A HEALPix map given in ``Jy/sr`` is held in the kelvin of the law the model
+    declares. It was always converted with Rayleigh-Jeans, and a
+    ``brightness_conversion="planck"`` model then read that kelvin with the
+    Planck law. Uniform NSIDE 4 maps at 120 and 150 MHz: a 1000 Jy/sr map came
+    back 1.3e-3 and 2.5e-3 low and a 1 Jy/sr map 0.78 and 0.97 low; both now
+    return the given intensity within 4e-16. The same holds for Q, U and V
+    under ``polarization_brightness_conversion``, and for
+    ``coherent_brightness_conversion``. ``HealpixData.intensity_maps`` is new
+    and names the maps given in ``Jy/sr``. Maps given in kelvin are unchanged.
+  - A ``Jy/sr`` map passed to ``HealpixData`` with positional arguments is
+    converted. It was stored unconverted, so a 1000 Jy/sr map at 150 MHz became
+    1000 K instead of 1.4466 K. ``SkyModel`` likewise applies its precision to a
+    positional payload, and ``SkyProvenance`` derives its coverage fields from
+    positional arguments; both read keyword arguments alone.
+  - ``SkyModel.check()`` reports positions that are not directions in radians,
+    non-finite Stokes Q/U/V, rotation measures, spectral coefficients and
+    sampled spectra, and map pixels that are not finite or are
+    ``healpy.UNSEEN``; it passed all of them. It warns about a source whose
+    polarized flux exceeds ``|I|``.
+  - ``HealpixData.to_dense()`` works on a sparse map with attached native
+    polarization evidence, such as one reloaded with ``load_skyh5``; it raised
+    ``native identity materialization mismatch``. The new
+    ``SkyModel.to_dense()`` densifies a model and issues the evidence again for
+    the dense map.
+  - ``ref_freq`` and the rotation measure are float64 in every container, under
+    every precision preset. ``single`` and ``mixed`` rounded them to float32:
+    151234567 Hz was stored 7 Hz low. ``with_reference_frequency`` re-anchors at
+    the requested frequency, not at its float32 neighbour. Results under those
+    two presets change where the package evaluates the catalogue on the host.
+    Sample: 200 polarized power-law sources with rotation measures within 100
+    rad/m^2, two antennas, two time samples. Metric: largest difference from the
+    ``double`` cube over its largest visibility. A catalogue tabulated at the
+    run's channels went from 1.1e-5 to 6e-7, a re-anchored one from 8.8e-6 to
+    4.8e-6, a rasterized one from 4.2e-6 to 3.6e-6. A plain catalogue keeps its
+    bits (8.8e-6), because the direct-sum solver itself evaluates a closed-form
+    spectrum in float32 there. ``double`` cubes are bit-identical in all four.
+  - **Breaking:** ``materialize_healpix_model`` refuses a model that also holds
+    a HEALPix map; it returned the rasterized sources and discarded that map.
+    ``prepare_sky_model`` adds the sources to the map.
+  - **Breaking:** ``healpix_map_to_point_arrays`` refuses Q/U/V maps when
+    neither ``freq_index`` nor ``observation_frequencies`` says which channel
+    the plane is; it returned unpolarized sources.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
