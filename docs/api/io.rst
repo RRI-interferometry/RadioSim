@@ -340,6 +340,21 @@ baselines, pyuvdata warns that "the uvw_array does not match the expected
 values": that message compares the file with the chord.  RadioSim's readers
 compare ``w`` and the length of ``(u, v)`` instead.
 
+A run with ``jones.Q`` is smeared as by a correlator that removed the delay of
+the run's own phase centre: the fixed local zenith at every sample, or the tracked
+centre.  The file is phased to one sidereal centre either way, and its samples
+cannot show which delay the correlator removed, so a smeared file states it in one
+HISTORY line, for example ``smearing=bandwidth+time;
+correlator_delay_reference=local_zenith_at_each_sample;residual_delay=b.(s-z)/c``
+(one line, no space), and in the ``smearing`` field of the projection record.  The
+JSON summary has the same record as ``jones.smearing``; an HDF5 result holds the
+``Q`` settings and the phase centre it follows from.  A file without the line was
+computed without smearing.  Compare a drift file with a simulator that smears about
+zero delay, or about the file's phase centre, only after allowing for that
+difference.
+
+.. autofunction:: radiosim.io.standard_visibility.smearing_convention
+
 Polarization mapping
 ^^^^^^^^^^^^^^^^^^^^
 

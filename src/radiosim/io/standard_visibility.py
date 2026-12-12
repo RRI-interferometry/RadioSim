@@ -166,6 +166,7 @@ _OPTIONAL_PROJECTION_RECORD_FIELDS = frozenset(
         "uvfits_precision",
         "export_feed_label_order",
         "noise_weights_export",
+        "smearing",
     }
 )
 #: What the weights of a UVFITS or MS export mean (``noise.weights_export``).
@@ -1272,6 +1273,69 @@ def to_pyuvdata_unprojected_convention(
     return np.array(converted, dtype=dtype, order="C", copy=True, subok=False)
 
 
+#: What the correlator of a smeared run compensated, by phase-centre kind:
+#: the delay reference of ``jones.Q`` and its residual delay in pyuvdata's
+#: ``b = x_2 - x_1``.  ``z`` is the fixed local zenith and ``s0(t)`` the tracked
+#: centre.
+_SMEARING_DELAY_REFERENCES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
+    {
+        "zenith_drift": ("local_zenith_at_each_sample", "b.(s-z)/c"),
+        "tracked": ("tracked_phase_center", "b.(s-s0(t))/c"),
+    }
+)
+
+
+def smearing_convention(result: SimulationResult) -> dict[str, object] | None:
+    """Return the correlator-delay convention behind a run's smearing, or ``None``.
+
+    ``jones.Q`` averages each visibility over the channel and the integration
+    of a correlator that removed the delay of the run's own phase centre, so
+    the visibility is reduced by the residual delay and fringe rate about that
+    centre.  A standard file is phased to one sidereal centre whatever the
+    correlator did: for a zenith-drift run that is the first sample's zenith,
+    and unprojecting the file restores ``exp(2 pi i w)`` at the channel centre
+    but not a smearing about zero delay.  The stored samples do not show which
+    it was, so the files and the JSON summary state it.
+
+    ``kinds`` lists the averages taken (``bandwidth``, ``time``),
+    ``correlator_delay_reference`` the direction compensated and
+    ``residual_delay`` the delay that smears.  ``bandwidth_delay_terms`` repeats
+    the term list of the same name in the ``Q`` snapshot when the run states
+    one.  A run without ``Q`` is not smeared and gives ``None``.
+    """
+    terms = cast(Mapping[str, object], dict(result.jones).get("term_snapshots", {}))
+    snapshot = cast(Mapping[str, object] | None, terms.get("Q"))
+    if snapshot is None:
+        return None
+    reference, residual = _SMEARING_DELAY_REFERENCES[result.phase_center.kind]
+    convention: dict[str, object] = {
+        "kinds": [
+            kind for kind in ("bandwidth", "time") if snapshot.get(f"{kind}_smearing")
+        ],
+        "correlator_delay_reference": reference,
+        "residual_delay": residual,
+    }
+    delay_terms = snapshot.get("bandwidth_delay_terms")
+    if delay_terms is not None:
+        convention["bandwidth_delay_terms"] = [
+            str(letter) for letter in cast(Sequence[object], delay_terms)
+        ]
+    return convention
+
+
+def _smearing_line(convention: Mapping[str, object]) -> str:
+    """Return the plain HISTORY line of :func:`smearing_convention`."""
+    line = (
+        f"smearing={'+'.join(cast(list[str], convention['kinds']))};"
+        f"correlator_delay_reference={convention['correlator_delay_reference']};"
+        f"residual_delay={convention['residual_delay']}"
+    )
+    if "bandwidth_delay_terms" in convention:
+        listed = cast(list[str], convention["bandwidth_delay_terms"])
+        line += f";bandwidth_delay_terms={'+'.join(listed) or 'none'}"
+    return line
+
+
 def _original_phase_lines(result: SimulationResult) -> tuple[str, str]:
     """The two plain HISTORY lines naming the source phase model."""
     phase = result.phase_center
@@ -1331,6 +1395,9 @@ def _projection_history(
     feed_label_lines: tuple[str, ...] = ()
     if export_feed_label_order is not None:
         feed_label_lines = (_EXPORT_FEED_LABEL_ORDER_LINES[export_feed_label_order],)
+    # Present only for a smeared run, so every other file keeps its bytes.
+    smearing = smearing_convention(result)
+    smearing_lines = () if smearing is None else (_smearing_line(smearing),)
     solver = result.solver
     components = ",".join(solver.components)
     element_counts = ",".join(str(count) for count in solver.component_element_counts)
@@ -1370,6 +1437,7 @@ def _projection_history(
             f"source_scientific_sha256={result.scientific_sha256}",
             f"source_provenance_sha256={result.provenance_sha256}",
             *_original_phase_lines(result),
+            *smearing_lines,
             _EXPORT_POL_CONVENTION_LINES[export_pol_convention],
             *feed_label_lines,
             f"receptor_frame={result.receptors.frame or 'not_named'}",
@@ -1399,6 +1467,8 @@ def _projection_history(
         record["export_feed_label_order"] = export_feed_label_order
     if uvfits_precision is not None:
         record["uvfits_precision"] = uvfits_precision
+    if smearing is not None:
+        record["smearing"] = smearing
     # Present only for a noisy result, so every noiseless file keeps its
     # record.  The reader needs it to undo the ``avg`` factor on the weights.
     weights_choice = noise_weights_export(result)
@@ -3067,6 +3137,10 @@ def _validate_projection_record(record: dict[str, object]) -> None:
     if "provenance_omitted" in record and record["provenance_omitted"] is not True:
         raise UnsafeResultInputError(
             "standard input projection HISTORY has invalid omission metadata"
+        )
+    if "smearing" in record and type(record["smearing"]) is not dict:
+        raise UnsafeResultInputError(
+            "standard input projection HISTORY smearing must be an object"
         )
     for name in ("instrument", "beam", "solver"):
         if type(record[name]) is not dict:

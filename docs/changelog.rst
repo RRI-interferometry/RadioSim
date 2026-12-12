@@ -6,6 +6,16 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Exports of a smeared run state the correlator delay behind the smearing.**
+  ``jones.Q`` smears about the delay of the run's phase centre (the local zenith
+  at every sample, or the tracked centre), while a UVFITS or Measurement Set file
+  is phased to one sidereal centre and said nothing about it. Both formats now
+  carry one ``smearing=...`` HISTORY line and a ``smearing`` field in the
+  projection record, and the JSON summary has ``jones.smearing``: the averages
+  taken, the direction the correlator compensated and the residual delay, with
+  ``bandwidth_delay_terms`` when ``Q`` records that list. No visibility changes,
+  and a run without ``Q`` writes neither the line nor the field.
+
 - **UVFITS and Measurement Set tables state what CASA reads from them.**
   Checked with CASA 6.7.6 on three-antenna linear and circular runs.
 
