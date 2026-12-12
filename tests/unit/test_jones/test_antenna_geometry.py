@@ -599,6 +599,14 @@ def test_the_choice_enters_the_receptor_fingerprint_only_where_it_is_read(
         assert snapshot["antenna_geometry"] == geometry
         digests[geometry] = snapshot["receptor_sha256"]
     assert digests["per_antenna"] != digests["array_reference"]
+    # ``array_reference`` is the only geometry there was before the field, so its
+    # digest is the one of the payload without the field.
+    from radiosim.core.receptor import _compute_receptor_sha256
+
+    receptors = simulator.receptors
+    assert digests["array_reference"] == _compute_receptor_sha256(
+        receptors.output_basis, receptors.receptor_by_antenna, "ludwig3"
+    )
     celestial = _document(tmp_path, 14.0, receptors={"frame": "celestial"})
     celestial.setup()
     assert "antenna_geometry" not in celestial.receptors.to_snapshot()

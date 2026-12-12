@@ -619,9 +619,12 @@ def _canonical_receptor_fingerprint_payload(
 ) -> dict[str, Any]:
     """Return the exact canonical receptor hash payload in antenna order.
 
-    ``frame`` and ``antenna_geometry`` are keys of the payload only when they are
-    set, for the same reason the parked feed angle is a key of a row only when it
-    is set.
+    ``frame`` is a key of the payload only when it is set, for the same reason
+    the parked feed angle is a key of a row only when it is set.
+    ``antenna_geometry`` is a key only for ``per_antenna``: a rotating frame always
+    states its geometry, so a payload with such a frame and no key is
+    ``array_reference``, the one geometry there was before the field existed, and
+    it keeps its fingerprint.
     """
     payload: dict[str, Any] = {
         "schema_version": _RECEPTOR_SCHEMA_VERSION,
@@ -633,7 +636,7 @@ def _canonical_receptor_fingerprint_payload(
     }
     if frame is not None:
         payload["frame"] = frame
-    if antenna_geometry is not None:
+    if antenna_geometry == "per_antenna":
         payload["antenna_geometry"] = antenna_geometry
     return payload
 
@@ -794,6 +797,8 @@ class ResolvedReceptorSet:
             self.frame,
             self.antenna_geometry,
         )
+        if self.antenna_geometry is not None:
+            payload["antenna_geometry"] = self.antenna_geometry
         payload["receptor_sha256"] = self.provenance.receptor_sha256
         payload["requested_output_basis"] = self.provenance.requested_output_basis
         payload["output_basis_rule"] = self.provenance.output_basis_rule

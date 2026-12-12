@@ -14,9 +14,10 @@ one typed source and does not preserve compatibility aliases.
 - `array_reference` is refused when an antenna stands more than 1 km from the
   array reference position (for `receptors`, not counting `equatorial`
   antennas). Use `per_antenna` there.
-- The choice enters `receptor_sha256` (with `az_za` or `ludwig3`) and
-  `jones_sha256` (with `T` or `Z`), so those digests and `scientific_sha256`
-  differ from earlier runs even where the visibilities do not.
+- `per_antenna` enters `receptor_sha256`. `array_reference` is the geometry there
+  was before and leaves that digest as it was; the receptor snapshot names either.
+  `jones_sha256` covers the `T` and `Z` blocks as written, so it changes with the
+  new field, and `scientific_sha256` with it, even where the visibilities do not.
 - Every polarized result under `receptors.frame: celestial` moves at the 1e-7 to
   1e-6 level: North is now the direction of the Celestial Intermediate Pole, as
   in Astropy's `TETE`, not the Earth-fixed axis. Under `az_za`, `ludwig3` and
