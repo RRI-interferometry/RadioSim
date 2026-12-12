@@ -560,8 +560,9 @@ class _EfieldReceptorExpectation:
     antenna_id: AntennaId
     basis: str
     feed_rotation_rad: float
-    feed_array: tuple[str, str]
-    feed_angle_rad: tuple[float, float]
+    feed_array: tuple[str, ...]
+    feed_angle_rad: tuple[float, ...]
+    single_feed: ResolvedSingleFeed | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -585,6 +586,7 @@ class _EfieldPlan:
     receptor_basis: str
     feed_rotation_rad: float
     celestial_pole_beam_frame: tuple[float, float, float]
+    single_feed: ResolvedSingleFeed | None = None
 
 
 class _UVBeamLike(Protocol):
@@ -727,12 +729,15 @@ def _response_key(
             squint_payload["single_feed"] = squint_plan.single_feed.to_payload()
         payload["squint"] = squint_payload
     if efield_plan is not None:
-        payload["efield"] = {
+        efield_payload: dict[str, Any] = {
             "normalization": efield_plan.normalization,
             "accepted_subset_version": efield_plan.accepted_subset_version,
             "receptor_basis": efield_plan.receptor_basis,
             "feed_rotation_rad": efield_plan.feed_rotation_rad,
         }
+        if efield_plan.single_feed is not None:
+            efield_payload["single_feed"] = efield_plan.single_feed.to_payload()
+        payload["efield"] = efield_payload
     digest = _canonical_digest(payload)
     return f"{handler_id}+{digest[:16]}"
 
@@ -1711,10 +1716,17 @@ class BeamSystem:
 
         efield_plan = self.__runtime.efield_by_antenna.get(canonical)
         if efield_plan is not None:
-            receptor = _native_receptor_matrix(
-                efield_plan.receptor_basis,
-                efield_plan.feed_rotation_rad,
-                np.dtype(host_result.dtype),
+            # A single feed's ``C`` is its row ``c`` in its label's slot and a
+            # zero row, so ``C^dagger J_native`` is ``c^dagger j`` with ``j`` that
+            # label's row of the file, and ``C E = [j R; 0]`` because ``|c| = 1``.
+            receptor = (
+                _native_receptor_matrix(
+                    efield_plan.receptor_basis,
+                    efield_plan.feed_rotation_rad,
+                    np.dtype(host_result.dtype),
+                )
+                if efield_plan.single_feed is None
+                else efield_plan.single_feed.matrix(host_result.dtype)
             )
             # ``J_native`` acts on the beam-frame tangent pair at the very
             # direction the evaluator sampled; the sky coherency is stated in
@@ -1975,6 +1987,54 @@ def _is_short_dipole_definition(definition: object) -> bool:
     )
 
 
+#: The ellipticity, under the IAU sign, of the ideal feed each label names.
+_IDEAL_LABEL_ELLIPTICITY_RAD = {
+    "x": 0.0,
+    "y": 0.0,
+    "r": math.pi / 4.0,
+    "l": -math.pi / 4.0,
+}
+
+
+def _require_single_feed_the_file_can_describe(
+    antenna_id: AntennaId, single: ResolvedSingleFeed, *, short_dipole: bool
+) -> None:
+    """Refuse a single feed whose declared ellipse a full-efield beam ignores.
+
+    ``C`` cancels in ``C E = J_native R``: the response is the file's, whatever
+    ellipse the receptor declares.  The file can name its feed only by label and
+    angle, so the declared ellipse must be the ideal one of its label; the label
+    and angle are then compared with the file's at load.
+    """
+    where = (
+        "beams: canonical antenna "
+        f"number={antenna_id.number}, name={antenna_id.name!r} has a "
+        "single feed (receptors.*.single_feed) and a full-efield beam"
+    )
+    if short_dipole:
+        raise UnsupportedFeedGeometryError(
+            f"{where}, the analytic 'short_dipole'. That model is a pair of "
+            "dipoles; choosing one of them for a one-receptor antenna is not "
+            "implemented. Use a one-feed or two-feed BeamFITS file, or a scalar "
+            "or squinted beam."
+        )
+    from radiosim.core.receptor import ResolvedFeed
+
+    feed = single.feed
+    sign = -1.0 if single.handedness == "optics" else 1.0
+    if type(feed) is not ResolvedFeed or (
+        sign * feed.ellipticity_rad != _IDEAL_LABEL_ELLIPTICITY_RAD[single.label]
+    ):
+        raise UnsupportedFeedGeometryError(
+            f"{where}. The file already is the feed's polarization response, so a "
+            "declared ellipse other than the ideal one of the label "
+            f"{single.label!r} (ellipticity 0 for x and y, right-handed 45 for r, "
+            "left-handed 45 for l), or one tabulated against frequency, would "
+            "never be read. Declare the ideal ellipse, or use a scalar or "
+            "squinted beam."
+        )
+
+
 def _efield_receptor_expectations(
     resolved_state: ResolvedBeamState,
     *,
@@ -2015,14 +2075,10 @@ def _efield_receptor_expectations(
             )
         canonical = AntennaId(antenna_id.number, antenna_id.name)
         if receptor.single_feed is not None:
-            raise UnsupportedFeedGeometryError(
-                "beams: canonical antenna "
-                f"number={antenna_id.number}, name={antenna_id.name!r} has a "
-                "single feed (receptors.*.single_feed) and a full-efield beam. "
-                "The beam describes a native feed pair; choosing one of its feeds "
-                "for a one-receptor antenna is not implemented, and the single "
-                "feed's ellipse would be read a second time. Use a scalar or "
-                "squinted beam with a single feed."
+            _require_single_feed_the_file_can_describe(
+                antenna_id,
+                receptor.single_feed,
+                short_dipole=_is_short_dipole_definition(assignment.definition),
             )
         if receptor.feed_pair is not None:
             raise UnsupportedFeedGeometryError(
@@ -2050,6 +2106,7 @@ def _efield_receptor_expectations(
             feed_rotation_rad=receptor.feed_rotation_rad,
             feed_array=receptor.feed_array,
             feed_angle_rad=receptor.feed_angle_rad,
+            single_feed=receptor.single_feed,
         )
     return expectations
 
@@ -2309,6 +2366,7 @@ def _load_beam_system(
                         efield_latitude_rad,
                     ),
                 ),
+                single_feed=expectation.single_feed,
             )
         # Pointing and surface errors are per-antenna and are applied around the
         # evaluator, never inside it, so they take no part in the preload

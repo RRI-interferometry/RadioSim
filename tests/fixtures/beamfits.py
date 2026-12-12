@@ -1094,9 +1094,11 @@ def build_efield_variant(
             science=science,
             dtype=dtype,
             feed_array=("x", "y"),
-            feed_angle_rad=(0.0, np.pi / 2.0),
+            feed_angle_rad=(np.pi / 2.0, 0.0),
         )
-        beam.feed_array = np.array(["y", "x"])
+        # One linear and one circular feed: pyuvdata accepts it, and no one
+        # receptor basis describes it.
+        beam.feed_array = np.array(["x", "l"])
         return EfieldVariantFixture(variant, classification, beam)
     if variant is UnsupportedEfieldVariant.FEED_ANGLE:
         return EfieldVariantFixture(

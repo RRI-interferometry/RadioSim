@@ -283,7 +283,8 @@ def test_an_unauthored_definition_keeps_its_three_key_fingerprint(
         {"normalization": FULL, "zenith_row_tolerance": 0.0},
         {"normalization": FULL, "zenith_row_tolerance": 0.5},
         {"normalization": FULL, "zenith_row_tolerance": float("nan")},
-        {"normalization": FULL, "file_normalization": "solid_angle"},
+        {"normalization": "peak", "file_normalization": "solid_angle"},
+        {"normalization": FULL, "file_normalization": "unit_peak"},
     ],
 )
 def test_the_config_rejects_preparation_outside_the_full_efield_subset(

@@ -371,6 +371,9 @@ class FITSBeamSourceConfig(_BeamInputModel):
     divided by its own maximum over both vector axes, both feeds and the
     complete stored grid, and the bandpass is reset to one.  The default
     ``peak`` requires an already peak-normalized file with unit bandpass.
+    ``file_normalization: solid_angle`` does the same for a file labelled
+    ``'solid_angle'``: that label is the peak beam divided by its solid angle, one
+    positive constant per channel, so the same division recovers the peak beam.
 
     ``zenith_row_tolerance`` relaxes the zenith predicate to a relative spread
     of the de-spun ``za = 0`` row, and replaces that row by its de-spun
@@ -387,7 +390,7 @@ class FITSBeamSourceConfig(_BeamInputModel):
     normalization: Literal["peak", "uvbeam_peak_common_v1"] = "peak"
     angular_interpolation: Literal["bilinear"] = "bilinear"
     frequency_interpolation: Literal["cubic", "linear"] = "cubic"
-    file_normalization: Literal["peak", "physical"] = "peak"
+    file_normalization: Literal["peak", "physical", "solid_angle"] = "peak"
     zenith_row_tolerance: (
         Annotated[float, Field(strict=True, gt=0.0, le=0.1, allow_inf_nan=False)] | None
     ) = None
@@ -416,7 +419,7 @@ class FITSBeamSourceConfig(_BeamInputModel):
             return self
         if self.file_normalization != "peak":
             raise ValueError(
-                "file_normalization: 'physical' is accepted only with "
+                f"file_normalization: {self.file_normalization!r} is accepted only with "
                 "normalization: 'uvbeam_peak_common_v1'; the scalar 'peak' "
                 "subset reads an already peak-normalized file unchanged."
             )

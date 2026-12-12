@@ -588,6 +588,13 @@ def fits_definition_payload(
     return payload
 
 
+#: The ``file_normalization`` settings that rescale a file to unit peak; each
+#: accepts the ``data_normalization`` of its own name.  Both labels differ from
+#: ``'peak'`` by one positive constant per channel (an antenna gain, or
+#: ``1/Omega`` of the beam solid angle), which the rescale removes.
+_RESCALED_FILE_NORMALIZATIONS = frozenset({"physical", "solid_angle"})
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedFITSBeamDefinition(_ResolvedValue):
     """One resolved BeamFITS definition.
@@ -610,7 +617,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     frequency_interpolation: Literal["cubic", "linear"]
     path_provenance_key: str
     definition_fingerprint: str
-    file_normalization: Literal["physical"] | None = None
+    file_normalization: Literal["physical", "solid_angle"] | None = None
     zenith_row_tolerance: float | None = None
 
     #: Left out of the resolved-configuration echo while ``None``, so a document
@@ -645,9 +652,11 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
         _require_fingerprint(self.definition_fingerprint, "definition_fingerprint")
         if self.file_normalization is not None and (
             type(self.file_normalization) is not str
-            or self.file_normalization != "physical"
+            or self.file_normalization not in _RESCALED_FILE_NORMALIZATIONS
         ):
-            raise ValueError("file_normalization must be 'physical' or None")
+            raise ValueError(
+                "file_normalization must be 'physical', 'solid_angle' or None"
+            )
         if self.zenith_row_tolerance is not None:
             _require_float(
                 self.zenith_row_tolerance, "zenith_row_tolerance", positive=True
@@ -658,7 +667,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
             self.file_normalization is not None or self.zenith_row_tolerance is not None
         ):
             raise ValueError(
-                "file_normalization 'physical' and zenith_row_tolerance require "
+                "file_normalization and zenith_row_tolerance require "
                 "normalization 'uvbeam_peak_common_v1'"
             )
         # The fingerprint binds only the load settings, never the path: the
@@ -1504,6 +1513,10 @@ def _copy_integer_tuple(value: Any, field_name: str) -> tuple[int, ...]:
     return copied
 
 
+#: The feeds a one-feed full-efield file may hold.
+_ONE_FEED_ARRAYS = frozenset({("x",), ("y",), ("r",), ("l",)})
+
+
 @dataclass(frozen=True, slots=True)
 class BeamFileProvenance(_ResolvedValue):
     """Detached immutable provenance for one validated BeamFITS transport.
@@ -1541,14 +1554,14 @@ class BeamFileProvenance(_ResolvedValue):
     normalization_absolute_tolerance: float
     accepted_subset_version: str | None = None
     radiosim_normalization: str | None = None
-    resolved_feed_array: tuple[str, str] | None = None
+    resolved_feed_array: tuple[str, ...] | None = None
     derived_x_orientation_verdict: str | None = None
     basis_vector_convention: str | None = None
     factorization_convention: str | None = None
     stored_grid_peak_by_frequency: tuple[tuple[float, float], ...] | None = None
     #: The two authored file-preparation settings of the full-efield subset,
     #: ``None`` unless authored: ``file_normalization`` is then ``'physical'``
-    #: (the file's own label, rescaled to the ``peak`` the record states), and
+    #: or ``'solid_angle'`` (the file's own label, rescaled to the ``peak`` the record states), and
     #: ``zenith_row_tolerance`` the relative zenith-row bound.
     file_normalization: str | None = None
     zenith_row_tolerance: float | None = None
@@ -1590,11 +1603,18 @@ class BeamFileProvenance(_ResolvedValue):
                 raise ValueError(f"{field_name} must be {expected!r}")
 
         feed_array = _copy_string_tuple(self.feed_array, "feed_array")
-        if feed_array not in {("x", "y"), ("r", "l")}:
-            raise ValueError("feed_array must be exactly ('x', 'y') or ('r', 'l')")
+        # One feed of a pair belongs to the full-efield record alone.
+        one_feed = self.resolved_feed_array is not None and len(feed_array) == 1
+        if feed_array not in {("x", "y"), ("r", "l")} and not (
+            one_feed and feed_array in _ONE_FEED_ARRAYS
+        ):
+            raise ValueError(
+                "feed_array must be exactly ('x', 'y') or ('r', 'l'), or one feed "
+                "of a full-efield file"
+            )
         data_shape = _copy_integer_tuple(self.data_shape, "data_shape")
-        if len(data_shape) != 5 or data_shape[:2] != (2, 2):
-            raise ValueError("data_shape must be exactly (2, 2, Nfreq, Nza, Naz)")
+        if len(data_shape) != 5 or data_shape[:2] != (2, len(feed_array)):
+            raise ValueError("data_shape must be exactly (2, Nfeeds, Nfreq, Nza, Naz)")
         if self.native_dtype not in {"complex64", "complex128"}:
             raise ValueError("native_dtype must be 'complex64' or 'complex128'")
 
@@ -1634,9 +1654,11 @@ class BeamFileProvenance(_ResolvedValue):
                 "full-efield record"
             )
         if self.file_normalization is not None and (
-            self.file_normalization != "physical"
+            self.file_normalization not in _RESCALED_FILE_NORMALIZATIONS
         ):
-            raise ValueError("file_normalization must be 'physical' or None")
+            raise ValueError(
+                "file_normalization must be 'physical', 'solid_angle' or None"
+            )
         if self.zenith_row_tolerance is not None:
             _require_float(
                 self.zenith_row_tolerance, "zenith_row_tolerance", positive=True
@@ -1681,9 +1703,9 @@ class BeamFileProvenance(_ResolvedValue):
             self.resolved_feed_array,
             "resolved_feed_array",
         )
-        if resolved_feeds not in {("x", "y"), ("r", "l")}:
+        if resolved_feeds not in {("x", "y"), ("r", "l"), *_ONE_FEED_ARRAYS}:
             raise ValueError(
-                "resolved_feed_array must be exactly ('x', 'y') or ('r', 'l')"
+                "resolved_feed_array must be ('x', 'y'), ('r', 'l') or one feed"
             )
         verdict = _require_normalized_string(
             self.derived_x_orientation_verdict,

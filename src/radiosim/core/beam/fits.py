@@ -32,6 +32,7 @@ from radiosim.core.beam.errors import (
     UnsupportedBeamTypeError,
 )
 from radiosim.core.beam.models import (
+    _RESCALED_FILE_NORMALIZATIONS,  # pyright: ignore[reportPrivateUsage]
     BeamFileProvenance,
     LoadedBeamHandlerState,
     ResolvedFITSBeamDefinition,
@@ -87,7 +88,8 @@ _ZENITH_ROW_REGULARIZATION = "despun_azimuth_mean_v1"
 #: second difference is compared against eight times the interior maximum.
 _WRAP_SECOND_DIFFERENCE_FACTOR = 8.0
 
-#: The two accepted ordered native feed pairs.
+#: The two native feed pairs in canonical order.  A file may store the rows in
+#: either order, or hold one feed of a pair; rows are matched by label.
 _ACCEPTED_FEED_PAIRS = (("x", "y"), ("r", "l"))
 
 #: pyuvdata 3.2.1's nine mount literals; only ``fixed`` declares that the
@@ -106,8 +108,8 @@ class _Snapshot:
 class _ValidatedEfieldFacts:
     """The full-efield facts retained beside the shared ones."""
 
-    feed_array: tuple[str, str]
-    feed_angle_rad: tuple[float, float]
+    feed_array: tuple[str, ...]
+    feed_angle_rad: tuple[float, ...]
     x_orientation: str | None
     derived_x_orientation_verdict: str
     stored_grid_peak_by_frequency: tuple[tuple[float, float], ...]
@@ -393,8 +395,12 @@ def _owned_uvbeam(
     path: Path,
     *,
     rescaled_to_peak: bool = False,
+    feed_rows: tuple[tuple[str, ...], tuple[float, ...]] | None = None,
 ) -> _UVBeamLike:
     """Return a private detached copy carrying ``data`` and ``basis``.
+
+    ``feed_rows`` names the labels and angles of ``data``'s two feed rows when
+    they are not the file's own rows in the file's own order.
 
     With ``rescaled_to_peak`` the copy also carries a unit bandpass and the
     ``'peak'`` label, because ``data`` is then the rescaled private copy of a
@@ -404,6 +410,13 @@ def _owned_uvbeam(
         owned = copy.deepcopy(beam)
         if owned is beam:
             raise TypeError("dependency deepcopy returned the mutable source object")
+        relabelled: dict[str, np.ndarray] = {}
+        if feed_rows is not None:
+            owned.Nfeeds = len(feed_rows[0])
+            relabelled = {
+                "feed_array": np.array(feed_rows[0]),
+                "feed_angle": np.array(feed_rows[1], dtype=np.float64),
+            }
         array_names = (
             "basis_vector_array",
             "freq_array",
@@ -415,6 +428,7 @@ def _owned_uvbeam(
         )
         for name in array_names:
             value = basis if name == "basis_vector_array" else getattr(beam, name, None)
+            value = relabelled.get(name, value)
             if rescaled_to_peak and name == "bandpass_array" and value is not None:
                 value = np.ones(np.shape(value), dtype=np.float64)
             if value is not None:
@@ -554,13 +568,20 @@ def _validate_beam_family(beam: Any, path: Path) -> None:
     if beam_type != "efield":
         raise UnsupportedBeamTypeError(
             f"BeamFITS {path}: beam_type={beam_type!r} is unsupported; RadioSim "
-            "requires beam_type='efield', antenna_type='simple', scalar X/Y "
-            "identity-basis response."
+            "requires beam_type='efield', antenna_type='simple'. A power beam "
+            "stores products of feed voltages, J J^H, which fix the voltage "
+            "response J only up to a unitary matrix in every direction: the "
+            "response to a polarized source, or between antennas with different "
+            "beams, is not in the file. Provide the E-field beam the power beam "
+            "was computed from."
         )
     if antenna_type != "simple":
         raise UnsupportedBeamTypeError(
             f"BeamFITS {path}: antenna_type={antenna_type!r} is unsupported; RadioSim "
-            "requires antenna_type='simple' without phased-array coupling."
+            "requires antenna_type='simple' without phased-array coupling. A "
+            "phased-array file describes a station (element locations, delays and "
+            "a coupling matrix) that needs beamforming weights; RadioSim reads "
+            "one antenna's response and would drop them."
         )
 
     coordinate_system = _require_attr(beam, "pixel_coordinate_system", path)
@@ -571,9 +592,24 @@ def _validate_beam_family(beam: Any, path: Path) -> None:
             f"type {type(coordinate_system).__name__!r}; RadioSim requires 'az_za'."
         ) from cause
     if coordinate_system != "az_za":
+        reasons = {
+            "healpix": (
+                " pyuvdata interpolates a HEALPix E-field by averaging the "
+                "azimuth and zenith-angle components of neighbouring pixels, and "
+                "those components belong to a basis that turns about the zenith, "
+                "so the response near the zenith is wrong at any nside. Export "
+                "the beam on an az/ZA grid from its source; regridding the "
+                "HEALPix file with pyuvdata goes through the same interpolation."
+            ),
+            "orthoslant_zenith": (
+                " pyuvdata defines no interpolation for an orthoslant grid and "
+                "states no basis for its vector components."
+            ),
+        }
         raise UnsupportedBeamCoordinateError(
             f"BeamFITS {path}: pixel_coordinate_system={coordinate_system!r} is "
             "unsupported; RadioSim requires a regular full-horizon 'az_za' grid."
+            + reasons.get(coordinate_system, "")
         )
 
 
@@ -900,8 +936,8 @@ def _validate_beam(beam: Any, path: Path) -> _ValidatedBeam:
 
 
 def _derive_x_orientation(
-    feed_array: tuple[str, str],
-    feed_angle_rad: tuple[float, float],
+    feed_array: tuple[str, ...],
+    feed_angle_rad: tuple[float, ...],
     path: Path,
 ) -> str | None:
     """Return pyuvdata 3.2.1's ``get_x_orientation_from_feeds`` verdict exactly.
@@ -937,18 +973,30 @@ def _derive_x_orientation(
 def _validate_efield_receptor_agreement(
     *,
     path: Path,
-    feeds: tuple[str, str],
-    feed_angle: tuple[float, float],
+    feeds: tuple[str, ...],
+    feed_angle: tuple[float, ...],
     receptors: tuple[_EfieldReceptorExpectation, ...],
 ) -> str:
-    """Run items 5b, 6, and 7 against every antenna the file is assigned to."""
-    file_verdict = _derive_x_orientation(feeds, feed_angle, path)
+    """Run items 5b, 6, and 7 against every antenna the file is assigned to.
+
+    ``feeds`` and ``feed_angle`` are the file's, in canonical order.  An antenna
+    with a feed pair must match both rows.  An antenna with a single feed must
+    match the one row of its own label, which is the row it reads; a second
+    feed in the file belongs to no receptor of that antenna.
+    """
+    file_feeds, file_angles = feeds, feed_angle
+    whole_verdict = _derive_x_orientation(file_feeds, file_angles, path)
     for expectation in receptors:
         antenna = expectation.antenna_id
+        feeds, feed_angle, file_verdict = file_feeds, file_angles, whole_verdict
+        if expectation.single_feed and expectation.feed_array[0] in file_feeds:
+            row = file_feeds.index(expectation.feed_array[0])
+            feeds, feed_angle = (file_feeds[row],), (file_angles[row],)
+            file_verdict = _derive_x_orientation(feeds, feed_angle, path)
         if expectation.feed_array != feeds:
             raise UnsupportedBeamFeedError(
                 f"BeamFITS {path}: feed_array={feeds!r} does not equal the "
-                f"resolved receptor feed pair {expectation.feed_array!r} of "
+                f"resolved receptor feeds {expectation.feed_array!r} of "
                 f"canonical antenna number={antenna.number}, "
                 f"name={antenna.name!r}; the accepted full-efield subset "
                 "requires the file row labels to be exactly that antenna's own."
@@ -986,7 +1034,7 @@ def _validate_efield_receptor_agreement(
                 f"{receptor_verdict!r}; it is consistency metadata and is never "
                 "applied as a second rotation."
             )
-    return "none" if file_verdict is None else file_verdict
+    return "none" if whole_verdict is None else whole_verdict
 
 
 def _validate_stored_basis(
@@ -1175,9 +1223,9 @@ def _validate_efield_beam(
 ) -> _ValidatedBeam:
     """Validate one file against the ordered full-efield contract.
 
-    ``file_normalization='physical'`` and ``zenith_row_tolerance`` are the two
-    authored file-preparation settings: the first accepts a ``'physical'``
-    file and divides every intrinsic channel of the private copy by its own
+    ``file_normalization`` (``'physical'`` or ``'solid_angle'``) and
+    ``zenith_row_tolerance`` are the two authored file-preparation settings: the
+    first accepts a file with that label and divides every intrinsic channel of the private copy by its own
     full-stored-grid maximum, after the second has (when set) replaced each
     ``za = 0`` row by its de-spun azimuth mean.  The file is never changed.
 
@@ -1214,15 +1262,16 @@ def _validate_efield_beam(
             f"BeamFITS {path}: Naxes_vec={naxes!r}, "
             f"Ncomponents_vec={ncomponents!r} is unsupported; a three-component "
             "field has no two-column tangent image and no frozen conversion in "
-            "the accepted full-efield subset."
+            "the accepted full-efield subset. A far field has no radial "
+            "component; write the two tangential ones."
         )
 
     # 5. Feed identity.
     feed_count = _require_attr(beam, "Nfeeds", path)
-    if type(feed_count) is not int or feed_count != 2:
+    if type(feed_count) is not int or feed_count not in (1, 2):
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: Nfeeds={feed_count!r} is unsupported; the accepted "
-            "full-efield subset requires exactly two native feeds."
+            "full-efield subset requires one or two native feeds."
         )
     feed_value = _require_attr(beam, "feed_array", path)
     try:
@@ -1233,38 +1282,42 @@ def _validate_efield_beam(
     except (TypeError, ValueError, OverflowError) as exc:
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: feed_array must be a one-dimensional dependency "
-            "array containing the ordered pair ('x', 'y') or ('r', 'l')."
+            "array containing feeds of the pair ('x', 'y') or ('r', 'l')."
         ) from exc
-    if feeds not in _ACCEPTED_FEED_PAIRS:
+    pair = next(
+        (pair for pair in _ACCEPTED_FEED_PAIRS if set(feeds) <= set(pair)), None
+    )
+    if pair is None or len(feeds) != feed_count or len(set(feeds)) != feed_count:
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: feed_array={feeds!r} is unsupported; the accepted "
-            "full-efield subset requires exactly the ordered pair ('x', 'y') or "
-            "('r', 'l')."
+            "full-efield subset requires the pair ('x', 'y') or ('r', 'l'), in "
+            "either order, or one feed of it. A file mixing the two has no one "
+            "receptor basis."
         )
-    ordered_feeds = cast(tuple[str, str], feeds)
+    # Rows are matched by label from here on: ``stored_rows`` lists the file's
+    # rows in canonical label order.
+    ordered_feeds = tuple(label for label in pair if label in feeds)
+    stored_rows = tuple(feeds.index(label) for label in ordered_feeds)
 
     # 6. Feed angles.  7. Derived orientation consistency.
     try:
         feed_angle_array = np.asarray(_require_attr(beam, "feed_angle", path))
-        if feed_angle_array.shape != (2,):
-            raise TypeError("feed_angle must have shape (2,)")
+        if feed_angle_array.shape != (feed_count,):
+            raise TypeError(f"feed_angle must have shape ({feed_count},)")
         feed_angle_finite = bool(np.all(np.isfinite(feed_angle_array)))
-        feed_angle = (
-            float(feed_angle_array[0]),
-            float(feed_angle_array[1]),
-        )
+        feed_angle = tuple(float(feed_angle_array[row]) for row in stored_rows)
     except BeamError:
         raise
     except (TypeError, ValueError, OverflowError) as exc:
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: feed_angle must be a finite numeric dependency "
-            "array with shape (2,)."
+            f"array with shape ({feed_count},)."
         ) from exc
     if not feed_angle_finite:
         raise UnsupportedBeamFeedError(
             f"BeamFITS {path}: feed_angle={tuple(feed_angle_array)!r} is "
-            "unsupported; the accepted full-efield subset requires two finite "
-            "radian angles."
+            "unsupported; the accepted full-efield subset requires one finite "
+            "radian angle per feed."
         )
     verdict = _validate_efield_receptor_agreement(
         path=path,
@@ -1323,7 +1376,7 @@ def _validate_efield_beam(
     if not isinstance(data_value, np.ndarray):
         raise UnsupportedBeamBasisError(
             f"BeamFITS {path}: data_array must be a NumPy array with full "
-            "E-field shape (2, 2, Nfreq, Nza, Naz)."
+            "E-field shape (2, Nfeeds, Nfreq, Nza, Naz)."
         )
     data_array = cast(np.ndarray[Any, Any], data_value)
     native_dtype = data_array.dtype
@@ -1334,7 +1387,7 @@ def _validate_efield_beam(
         )
     expected_data_shape = (
         2,
-        2,
+        feed_count,
         int(frequencies.size),
         int(zenith_angle.size),
         int(azimuth.size),
@@ -1350,7 +1403,16 @@ def _validate_efield_beam(
         )
 
     scalar_atol, scalar_rtol, normalization_atol = _dtype_tolerances(native_dtype)
-    canonical_data = np.array(data_array, dtype=np.complex128, copy=True, order="C")
+    as_stored = ordered_feeds == pair and stored_rows == (0, 1)
+    if as_stored:
+        canonical_data = np.array(data_array, dtype=np.complex128, copy=True, order="C")
+    else:
+        # The two-row matrix the runtime composes with.  The row of a feed the
+        # file does not have is zero, and only an antenna without that receptor
+        # can be assigned the file, so no product reads it.
+        canonical_data = np.zeros((2, 2, *data_array.shape[2:]), dtype=np.complex128)
+        for label, row in zip(ordered_feeds, stored_rows, strict=True):
+            canonical_data[:, pair.index(label)] = data_array[:, row]
 
     _validate_converted_continuity(
         path=path,
@@ -1371,19 +1433,22 @@ def _validate_efield_beam(
             f"{type(normalization).__name__!r}; the accepted full-efield subset "
             "requires exact 'peak'."
         ) from cause
-    expected_normalization = "peak" if file_normalization is None else "physical"
+    expected_normalization = (
+        "peak" if file_normalization is None else file_normalization
+    )
     if normalization != expected_normalization:
-        if normalization == "physical":
+        if normalization in _RESCALED_FILE_NORMALIZATIONS:
             remedy = (
-                " Set file_normalization: physical on this FITS beam block to "
+                f" Set file_normalization: {normalization} on this FITS beam block to "
                 "have RadioSim divide every channel by its full-stored-grid "
                 "maximum and reset the bandpass to one, or provide an already "
                 "normalized 'peak' beam."
             )
         elif file_normalization is not None:
             remedy = (
-                " file_normalization: physical is authored, so the file must "
-                "declare 'physical'; remove the setting for a 'peak' file."
+                f" file_normalization: {file_normalization} is authored, so the "
+                f"file must declare {file_normalization!r}; remove the setting for "
+                "a 'peak' file."
             )
         else:
             remedy = " Provide an already normalized 'peak' beam."
@@ -1417,7 +1482,7 @@ def _validate_efield_beam(
         if not bool(np.all(bandpass > 0.0)):
             raise BeamNormalizationError(
                 f"BeamFITS {path}: bandpass_array has a non-positive entry; a "
-                "'physical' file needs a positive per-channel gain."
+                f"{file_normalization!r} file needs a positive per-channel gain."
             )
         rescaled: list[tuple[float, float]] = []
         for index in range(int(frequencies.size)):
@@ -1428,8 +1493,9 @@ def _validate_efield_beam(
             if not math.isfinite(file_peak) or file_peak <= 0.0:
                 raise BeamNormalizationError(
                     f"BeamFITS {path}: full-stored-grid maximum at frequency "
-                    f"{frequencies[index]!r} Hz is {file_peak!r}; a 'physical' "
-                    "file needs a positive finite maximum in every channel."
+                    f"{frequencies[index]!r} Hz is {file_peak!r}; a "
+                    f"{file_normalization!r} file needs a positive finite maximum in "
+                    "every channel."
                 )
             canonical_data[:, :, index] /= file_peak
             rescaled.append((float(frequencies[index]), file_peak))
@@ -1498,6 +1564,19 @@ def _validate_efield_beam(
         canonical_basis,
         path,
         rescaled_to_peak=file_normalization is not None,
+        feed_rows=(
+            None
+            if as_stored
+            else (
+                pair,
+                tuple(
+                    feed_angle[ordered_feeds.index(label)]
+                    if label in ordered_feeds
+                    else math.nan
+                    for label in pair
+                ),
+            )
+        ),
     )
     return _ValidatedBeam(
         beam=owned,
