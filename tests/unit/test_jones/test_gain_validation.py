@@ -63,12 +63,29 @@ def test_an_amplitude_error_just_above_minus_one_is_accepted(tmp_path) -> None:
 def test_a_linear_drift_that_reaches_zero_inside_the_run_is_refused(
     tmp_path,
 ) -> None:
-    """``1 - 3600 h`` is zero one second after ``t0``, the last sample."""
+    """``1 - h / 0.1875`` is zero 675 s after ``t0``, the last sample.
+
+    675 s is 2**-7 day, so both sample dates and their difference are exact in
+    float64 and the factor is exactly zero.  One second, which is not exact,
+    left ``1 - 3600 h`` at a few 1e-12 of either sign by the rounding of the date.
+    """
     with pytest.raises(InvalidJonesConfigError, match=r"jones\.G\.time_model"):
         resolve_for(
             tmp_path,
-            {"G": {"time_model": {"kind": "linear_drift", "rate_per_hour": -3600.0}}},
-            **_TWO_SECONDS,
+            {
+                "G": {
+                    "time_model": {
+                        "kind": "linear_drift",
+                        "rate_per_hour": -1.0 / 0.1875,
+                    }
+                }
+            },
+            obs_time={
+                "start_time": "2025-01-01T00:00:00",
+                "duration_seconds": 1350.0,
+                "time_step_seconds": 675.0,
+                "exposure_rule": "full_cadence",
+            },
         )
 
 
