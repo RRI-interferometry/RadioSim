@@ -204,6 +204,10 @@ def offline_diffuse(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda _path: _FakeDiffuseModel,
     )
     monkeypatch.setattr(diffuse_module, "require_service", lambda *a, **k: None)
+    # The stand-in reads no data file, so an offline run must not look for one.
+    monkeypatch.setattr(
+        diffuse_module, "_offline_pygdsm_note", lambda _model: "offline: stand-in"
+    )
 
 
 def _direct_diffuse(nside: int):
