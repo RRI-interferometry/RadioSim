@@ -305,7 +305,7 @@ def plot_linear_polarization(
 
     _validate_plot_mode(sky, "healpix")
     freq = _resolve_plot_frequency(sky, frequency)
-    pol = compute_linear_polarization(sky, frequency=freq)
+    pol = compute_linear_polarization(sky, frequency=freq, payload="healpix")
     p_map = ring_ordered(sky.healpix, pol["P"])
     chi_map = ring_ordered(sky.healpix, pol["chi_deg"])
     frac_pol = pol["frac_pol"]
