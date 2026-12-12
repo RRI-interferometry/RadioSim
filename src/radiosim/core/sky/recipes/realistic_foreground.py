@@ -505,10 +505,11 @@ def _load_diffuse(
         kwargs["include_cmb"] = include_cmb
     elif include_cmb:
         raise ValueError(
-            f"Diffuse loader '{name}' has no include_cmb option. For 'pysm3', "
-            "add the CMB as a component instead, e.g. "
-            "diffuse_kwargs={'components': ['s1', 'c1']}, and leave "
-            "include_cmb=False."
+            f"Diffuse loader '{name}' has no include_cmb option. PySM3 has no "
+            "CMB monopole: its CMB presets (c1-c4) are anisotropy maps with "
+            "zero mean, so a pysm3 template carries no 2.725 K whatever its "
+            "components. Use a pygdsm template with include_cmb for the "
+            "monopole, and leave include_cmb=False here."
         )
     if region is not None:
         kwargs["region"] = region
@@ -1072,8 +1073,9 @@ def realistic_foreground_sky(
         coverage.
     include_cmb
         If True, the diffuse loader is asked to include the CMB directly.
-        Only the pygdsm models accept it; for ``"pysm3"`` add a ``"c1"``
-        component through ``diffuse_kwargs`` instead.
+        Only the pygdsm models accept it. ``"pysm3"`` refuses it: no PySM3
+        preset carries the CMB monopole (``c1``-``c4`` are zero-mean
+        anisotropy maps).
     seed
         RNG seed forwarded to the Poisson loader.
     brightness_conversion

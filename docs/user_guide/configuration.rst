@@ -581,7 +581,10 @@ message naming both replacements.
 falls back to threads when they cannot; ``thread`` forces threads; ``process``
 demands processes and fails loudly if the arguments cannot cross the boundary.
 Global offline policy is installed in every worker, so an offline run cannot
-reach the network from inside one.
+reach the network from inside one. Offline, ``diffuse_sky`` and ``pysm3``
+sources read their data files from astropy's download cache, record that in the
+provenance notes, and raise ``CachedDataUnavailableError`` for a file that is
+not there; catalogue sources are refused.
 
 ``solver.workers`` parallelizes the **time axis only**: each worker computes a
 contiguous block of time samples and the blocks are reassembled in time order,

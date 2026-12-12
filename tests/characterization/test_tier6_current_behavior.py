@@ -1958,11 +1958,11 @@ def test_require_service_consults_the_installed_offline_policy(
 ) -> None:
     """``require_service`` consults the installed offline policy.
 
-    The gate reads ``is_online()``, which itself consults the policy first, so a
+    The gate reads the policy before it probes the service's own host, so a
     forced-offline run fails a network-requiring loader without a probe.
     """
     source = inspect.getsource(network_module.require_service)
-    assert "if not is_online():" in source
+    assert source.index("if _offline_policy:") < source.index("if not check_service(")
     assert "offline" not in inspect.signature(network_module.require_service).parameters
 
     probed: list[tuple[str, int]] = []

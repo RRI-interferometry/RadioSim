@@ -1551,8 +1551,10 @@ class Simulator:
         # Network connectivity check (before sky model loading)
         from radiosim.utils import network as network_module
         from radiosim.utils.network import (
+            CACHED_DATA_SERVICES,
             SERVICE_DISPLAY_NAMES,
             get_network_status,
+            get_required_hosts,
             get_required_services,
         )
 
@@ -1561,15 +1563,23 @@ class Simulator:
         # loader worker. ``setup()`` restores the caller's previous policy after
         # this setup attempt succeeds or fails.
         network_module.set_offline_policy(self._offline)
-        self._network_status = get_network_status(offline=self._offline)
-
         sky_config = self._resolved.sky_model
         required_services = get_required_services(
             {"sources": [{"kind": request.kind} for request in sky_config.sources]}
         )
+        # Only the hosts this run's sources ask are probed: a run with no
+        # network-dependent source opens no connection.
+        required_hosts = get_required_hosts(
+            (request.kind, request.options) for request in sky_config.sources
+        )
+        self._network_status = get_network_status(
+            offline=self._offline, hosts=required_hosts
+        )
 
         if self._network_status.forced_offline:
             status_label = "offline (forced)"
+        elif self._network_status.internet is None:
+            status_label = "not checked"
         elif self._network_status.is_online:
             status_label = "online"
         else:
@@ -1580,13 +1590,29 @@ class Simulator:
             print_info(
                 f"Network: {status_label} (required: {', '.join(service_names)})"
             )
-            if not self._network_status.is_online:
-                for service, models in required_services.items():
-                    display = SERVICE_DISPLAY_NAMES.get(service, service)
-                    model_names = ", ".join(models)
+            forced = self._network_status.forced_offline
+            for service, models in required_services.items():
+                if not forced and (
+                    self._network_status.service_available(service) is not False
+                ):
+                    continue
+                display = SERVICE_DISPLAY_NAMES.get(service, service)
+                model_names = ", ".join(models)
+                if forced and service in CACHED_DATA_SERVICES:
+                    print_info(
+                        f"Sky model(s) [{model_names}] read {display} from the "
+                        f"local cache only"
+                    )
+                elif forced:
                     print_warning(
                         f"Sky model(s) [{model_names}] require {display} "
                         f"but network is unavailable"
+                    )
+                else:
+                    asked = ", ".join(required_hosts[service])
+                    print_warning(
+                        f"Sky model(s) [{model_names}] require {display} "
+                        f"but not every host answers ({asked})"
                     )
         else:
             print_info(f"Network: {status_label} (no network-dependent models)")

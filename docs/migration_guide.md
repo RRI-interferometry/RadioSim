@@ -174,6 +174,35 @@ inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
 `radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`. Cubes with
 `jones.Q.time_smearing: true` change (see the changelog).
 
+## FITS image axes and coverage
+
+- A `fits_image` cube with a velocity or wavelength axis has real channel
+  frequencies now. Drop any `image_spectrum` that made it load before, and ask
+  for frequencies that are its planes, or set `frequency_resampling`.
+- Such a cube needs `RESTFRQ` or `RESTWAV` for a velocity axis, and `VELREF`
+  for the AIPS spelling `VELO-xxx`. A third axis named `CHANNEL`, or not named,
+  is refused when it has more than one plane.
+- A one-plane image whose `STOKES` code is 2, 3 or 4 loads as Q, U or V, not I.
+  Q and U need `polarization_reference`.
+- A patch image has `sky_coverage` `partial_sky` and a footprint. Code that
+  relied on `full_sky` can pass `provenance`.
+
+## Network checks and offline data
+
+- `execution.offline: true` no longer refuses `diffuse_sky` and `pysm3`
+  sources: they read astropy's download cache and raise
+  `CachedDataUnavailableError` (a `ConnectionError`) for a file that is not
+  there. To prepare an offline machine, run the same sources once online.
+- `require_service(..., strict=False)` returns under the offline policy
+  instead of raising. Third-party code that downloads through
+  `astropy.utils.data` must then run inside
+  `radiosim.utils.network.third_party_data_policy()`.
+- `get_network_status(offline, hosts)` probes exactly the hosts it is given;
+  `get_required_hosts()` lists those of a set of sources. Without hosts
+  `NetworkStatus.internet` is `None`, and `is_online` is `False`.
+- The probes no longer ask 8.8.8.8, so `internet` means "a probed service host
+  answered", and `radiosim status` lists services only.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see
@@ -801,8 +830,9 @@ than assumed.
 
 `execution.offline: true` is now authoritative for loaders under both
 executors. A configuration that previously reached the network from inside a
-worker despite being offline now fails fast with `ConnectionError` instead. This
-is a behavior change for any offline run that was quietly online.
+worker despite being offline now fails fast with `ConnectionError` instead,
+except for pygdsm and PySM3 data already in the local cache, which are read from
+there. This is a behavior change for any offline run that was quietly online.
 
 ### Solver accumulation restructure
 

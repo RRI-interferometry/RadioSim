@@ -9,11 +9,18 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.error import URLError
 
 import numpy as np
 
-from radiosim.utils.network import require_service
+from radiosim.utils.network import (
+    CachedDataUnavailableError,
+    offline_policy,
+    pygdsm_data_host,
+    require_service,
+    third_party_data_policy,
+)
 
 from ..containers import (
     MonopoleConvention,
@@ -22,6 +29,7 @@ from ..containers import (
     SubtractionGateMode,
     TangentPolarizationFrame,
 )
+from ..containers.constants import C_LIGHT, H_PLANCK, K_BOLTZMANN
 from ..containers.point import POSITION_ANGLE_NORTH_THROUGH_WEST
 from ..operations.frame_conversion import (
     HealpixFrame,
@@ -170,6 +178,7 @@ def declared_diffuse_provenance(model: str) -> SkyProvenance | None:
         model=model,
         info=info,
         init_kwargs=dict(info.init_kwargs),
+        include_cmb=bool(info.init_kwargs.get("include_cmb", False)),
         region=None,
         first_full_sky_mean=None,
     )
@@ -197,6 +206,8 @@ def load_diffuse_sky(
     output_frame: HealpixFrame,
     precision: PrecisionConfig,
     working_nside: int | None = None,
+    haslam_spectral_index: float | None = None,
+    cmb_brightness: CmbBrightness | None = None,
     region: SkyRegion | None = None,
     memmap_path: str | None = None,
     brightness_conversion: str = "rayleigh-jeans",
@@ -231,8 +242,30 @@ def load_diffuse_sky(
         the final average (both routes). ``None`` uses the model's native
         NSIDE (GSM2008 and Haslam 512, GSM2016 1024, LFSM 256).
     include_cmb : bool or None, default=None
-        Include CMB contribution in the sky model. If None, uses the
-        default from the model's ``init_kwargs`` (False for all models).
+        Add the CMB to the map. If None, uses the default from the model's
+        ``init_kwargs`` (False for all models). RadioSim adds it itself, in
+        the form ``cmb_brightness`` names; pygdsm's own ``include_cmb`` is
+        never used.
+    haslam_spectral_index : float or None
+        Required for ``"haslam"``, refused for the other models: the
+        brightness-temperature index ``beta`` of the single power law
+        ``T(nu) = T_408 (nu / 408 MHz)**beta`` that carries the 408 MHz map
+        to every frequency. There is no default; pygdsm's own -2.6 is one
+        choice, measured values run from about -2.5 to -2.9 with frequency
+        and sky position.
+    cmb_brightness : {"rayleigh_jeans", "thermodynamic", "linearized"} or None
+        How the CMB at ``T0 = 2.725 K`` (pygdsm's value) enters the
+        Rayleigh-Jeans map, with ``x = h nu / (k T0)`` (CODATA 2018
+        constants). ``"rayleigh_jeans"``: as its Rayleigh-Jeans brightness
+        ``T0 x / (exp(x) - 1)``. ``"thermodynamic"``: as ``T0`` itself, which
+        is what pygdsm adds for GSM2008 and removes from Haslam and LFSM.
+        ``"linearized"``: as ``T0 x**2 exp(x) / (exp(x) - 1)**2``, the
+        brightness of a small CMB temperature change scaled to ``T0``, which
+        is what pygdsm's GSM2016 ``include_cmb`` adds (2.1795 K at 94 GHz).
+        The three agree to 0.01 K up to 408 MHz. Required when ``include_cmb`` is
+        True, and for ``"haslam"`` and ``"lfsm"`` always, because pygdsm
+        removes the CMB from those templates (from the 408 MHz Haslam map
+        before scaling, from each LFSM map); refused otherwise.
     basemap : str or None, default=None
         GSM2008-only: resolution basemap to use for PCA reconstruction.
         ``"haslam"`` (1 deg, best <1 GHz), ``"wmap"`` (2 deg, best for
@@ -265,7 +298,11 @@ def load_diffuse_sky(
     ------
     ValueError
         If ``frequencies`` is missing or invalid, if the model name is unknown,
-        or if ``basemap``/``interpolation`` are set for a non-GSM2008 model.
+        or if ``basemap``/``interpolation`` are set for a non-GSM2008 model,
+        if a frequency lies outside the model's range (``freq_range_hz`` of
+        :func:`get_diffuse_model_info`), or if ``haslam_spectral_index`` or
+        ``cmb_brightness`` is missing where required or set where it has no
+        effect.
 
     Examples
     --------
@@ -305,6 +342,20 @@ def load_diffuse_sky(
         frequencies,
         label="load_diffuse_sky frequencies",
     )
+    add_cmb = bool(
+        info.init_kwargs.get("include_cmb", False)
+        if include_cmb is None
+        else include_cmb
+    )
+    issues = diffuse_convention_issues(
+        model,
+        include_cmb=add_cmb,
+        haslam_spectral_index=haslam_spectral_index,
+        cmb_brightness=cmb_brightness,
+    )
+    if issues:
+        raise ValueError(f"load_diffuse_sky({model!r}): " + "; ".join(issues))
+    _require_model_frequencies(model, info, frequencies)
 
     model_class = _resolve_model_class(info.class_path)
     n_freq = len(frequencies)
@@ -316,14 +367,22 @@ def load_diffuse_sky(
     logger.info(f"Model info: {info.description}")
 
     init_kwargs = dict(info.init_kwargs)
-    if include_cmb is not None:
-        init_kwargs["include_cmb"] = include_cmb
+    # The CMB is added below, in the form cmb_brightness names.
+    init_kwargs["include_cmb"] = False
+    if haslam_spectral_index is not None:
+        init_kwargs["spectral_index"] = float(haslam_spectral_index)
     if basemap is not None:
         init_kwargs["basemap"] = basemap
     if interpolation is not None:
         init_kwargs["interpolation"] = interpolation
 
-    require_service("pygdsm_data", f"load {model.upper()}", strict=False)
+    require_service(
+        "pygdsm_data",
+        f"load {model.upper()}",
+        strict=False,
+        host=pygdsm_data_host(model),
+    )
+    cache_note = _offline_pygdsm_note(model) if offline_policy() else None
     pygdsm_instance = _instantiate_pygdsm(model, model_class, init_kwargs)
 
     npix = hp.nside2npix(nside)
@@ -333,7 +392,14 @@ def load_diffuse_sky(
     def _iter_stokes_rows():
         nonlocal first_full_sky_mean, used_working_nside
         for fi, freq in enumerate(frequencies):
-            native = np.asarray(pygdsm_instance.generate(freq), dtype=np.float64)
+            native = _pygdsm_rayleigh_jeans(model, pygdsm_instance, float(freq))
+            native = native + _cmb_adjustment_k(
+                info,
+                float(freq),
+                include_cmb=add_cmb,
+                cmb_brightness=cmb_brightness,
+                haslam_spectral_index=haslam_spectral_index,
+            )
             work = int(hp.get_nside(native)) if working is None else working
             used_working_nside = work
             if fi == 0:
@@ -370,11 +436,24 @@ def load_diffuse_sky(
             model=model,
             info=info,
             init_kwargs=init_kwargs,
+            include_cmb=add_cmb,
             region=region,
             first_full_sky_mean=first_full_sky_mean,
         )
         provenance = provenance.replace(
-            notes=f"{provenance.notes}; " + _frame_note(frame, used_working_nside)
+            notes="; ".join(
+                [
+                    f"{provenance.notes}",
+                    *_convention_notes(
+                        model,
+                        include_cmb=add_cmb,
+                        haslam_spectral_index=haslam_spectral_index,
+                        cmb_brightness=cmb_brightness,
+                    ),
+                    _frame_note(frame, used_working_nside),
+                    *([cache_note] if cache_note is not None else []),
+                ]
+            )
         )
 
     return SkyModel(
@@ -384,6 +463,227 @@ def load_diffuse_sky(
         provenance=provenance,
         precision=precision,
     )
+
+
+#: How the CMB enters a Rayleigh-Jeans map (``cmb_brightness``).
+CmbBrightness = Literal["rayleigh_jeans", "thermodynamic", "linearized"]
+_CMB_BRIGHTNESS: tuple[str, ...] = ("rayleigh_jeans", "thermodynamic", "linearized")
+
+#: The CMB temperature pygdsm adds and subtracts (K).
+PYGDSM_T_CMB_K = 2.725
+
+
+def cmb_rayleigh_jeans_k(frequency_hz: float, t_cmb_k: float = PYGDSM_T_CMB_K) -> float:
+    """Rayleigh-Jeans brightness of a blackbody at ``t_cmb_k`` (K).
+
+    ``T x / (exp(x) - 1)`` with ``x = h nu / (k T)``, CODATA 2018 constants;
+    ``expm1`` keeps it exact to rounding at low frequency.
+    """
+    x = H_PLANCK * frequency_hz / (K_BOLTZMANN * t_cmb_k)
+    return float(t_cmb_k * x / np.expm1(x))
+
+
+def cmb_linearized_k(frequency_hz: float, t_cmb_k: float = PYGDSM_T_CMB_K) -> float:
+    """``T dB/dT`` of a blackbody at ``t_cmb_k``, in Rayleigh-Jeans kelvin.
+
+    ``T x**2 exp(x) / (exp(x) - 1)**2``: the brightness of a small temperature
+    change, applied to the whole of ``t_cmb_k``. This is pygdsm's GSM2016
+    ``include_cmb`` term (``K_CMB2MJysr(T0, nu)``), with CODATA 2018 constants.
+    """
+    x = H_PLANCK * frequency_hz / (K_BOLTZMANN * t_cmb_k)
+    return float(t_cmb_k * x * x * np.exp(x) / np.expm1(x) ** 2)
+
+
+def cmb_brightness_k(form: str, frequency_hz: float) -> float:
+    """The CMB at ``T0 = 2.725 K`` in Rayleigh-Jeans kelvin, in a named form."""
+    if form == "rayleigh_jeans":
+        return cmb_rayleigh_jeans_k(frequency_hz)
+    if form == "linearized":
+        return cmb_linearized_k(frequency_hz)
+    if form == "thermodynamic":
+        return PYGDSM_T_CMB_K
+    raise ValueError(f"unknown cmb_brightness {form!r}")
+
+
+def diffuse_convention_issues(
+    model: str,
+    *,
+    include_cmb: bool,
+    haslam_spectral_index: float | None,
+    cmb_brightness: str | None,
+) -> list[str]:
+    """What a pygdsm load leaves unstated or states without effect.
+
+    Empty when the load is fully stated. ``haslam_spectral_index`` belongs to
+    ``"haslam"`` alone. ``cmb_brightness`` is needed when the CMB is added
+    (``include_cmb``) or when pygdsm removed it from the template (Haslam,
+    LFSM), and refused when neither holds.
+    """
+    model = model.lower()
+    if model not in DIFFUSE_MODELS:
+        return []
+    info = DIFFUSE_MODELS[model]
+    issues: list[str] = []
+    if model == "haslam":
+        if haslam_spectral_index is None:
+            issues.append(
+                "'haslam_spectral_index' is required (no default): the "
+                "brightness-temperature index beta of the power law from 408 "
+                "MHz, for example -2.6 (pygdsm's value)"
+            )
+        elif not np.isfinite(float(haslam_spectral_index)):
+            issues.append("'haslam_spectral_index' must be finite")
+    elif haslam_spectral_index is not None:
+        issues.append(
+            f"'haslam_spectral_index' applies only to 'haslam', not {model!r}"
+        )
+    needs_cmb = include_cmb or info.template_cmb != "none"
+    if needs_cmb and cmb_brightness is None:
+        why = (
+            "include_cmb adds the CMB"
+            if include_cmb
+            else f"pygdsm removed the CMB from the {model} template"
+        )
+        issues.append(
+            f"'cmb_brightness' is required ({why}): 'rayleigh_jeans' (the CMB's "
+            "Rayleigh-Jeans brightness T0 x/(exp(x)-1)), 'thermodynamic' "
+            "(T0 = 2.725 K itself, as pygdsm's GSM2008, Haslam and LFSM) or "
+            "'linearized' (T0 x^2 e^x/(e^x-1)^2, as pygdsm's GSM2016)"
+        )
+    elif cmb_brightness is not None and cmb_brightness not in _CMB_BRIGHTNESS:
+        issues.append(
+            f"'cmb_brightness' must be one of {list(_CMB_BRIGHTNESS)}, "
+            f"got {cmb_brightness!r}"
+        )
+    elif not needs_cmb and cmb_brightness is not None:
+        issues.append(
+            f"'cmb_brightness' has no effect on {model!r} without include_cmb; "
+            "remove it"
+        )
+    return issues
+
+
+def _require_model_frequencies(
+    model: str, info: DiffuseModelEntry, frequencies: np.ndarray
+) -> None:
+    """Refuse frequencies outside the model's stated range."""
+    low, high = info.freq_range
+    outside = [float(f) for f in frequencies if not low <= float(f) <= high]
+    if outside:
+        raise ValueError(
+            f"{model} is defined from {low / 1e6:g} to {high / 1e6:g} MHz; "
+            f"{len(outside)} frequenc{'y' if len(outside) == 1 else 'ies'} "
+            f"outside it (first {outside[0] / 1e6:g} MHz)"
+        )
+
+
+#: K_RJ per MJy/sr at 1 Hz: ``1e-20 c^2 / (2 k)``, CODATA 2018.
+_K_RJ_PER_MJYSR_HZ2 = 1e-20 * float(C_LIGHT) ** 2 / (2.0 * K_BOLTZMANN)
+
+
+def gsm2016_mjysr_float64(instance: Any, frequency_hz: float) -> np.ndarray:
+    """pygdsm's GSM2016 intensity (MJy/sr, RING) at one frequency, in float64.
+
+    The same PCA as ``GlobalSkyModel16.generate``: the component spectra and
+    the overall scaling interpolated in log frequency (pchip or cubic, as the
+    instance is set), then summed over the six component maps. pygdsm rounds
+    that sum to float32 (``np.single``), a floor of 6e-8 relative; it is
+    kept in float64 here. The frequency is converted to GHz through astropy
+    units, as pygdsm does: ``150e6 / 1e9`` is 0.15 but astropy gives
+    0.15000000000000002, and that last bit moved 2 of 12.6 million
+    float32 pixels by one ulp (hi resolution, cubic, 150 MHz). With the same
+    conversion, ``np.single`` of this result equals pygdsm's ``generate``
+    bit for bit in every case measured: both resolutions, pchip and cubic,
+    15 frequencies from 10 MHz to 5 THz.
+    """
+    import importlib
+
+    # scipy.interpolate and astropy.units ship no usable type information.
+    interpolate: Any = importlib.import_module("scipy.interpolate")
+    units: Any = importlib.import_module("astropy.units")
+    interp1d, pchip = interpolate.interp1d, interpolate.pchip
+    spec = np.asarray(instance.spec_nf, dtype=np.float64)
+    ln_freqs = np.log(spec[0])
+    if instance.interpolation_method == "cubic":
+        scaling_fn = interp1d(ln_freqs, np.log(spec[1]), kind="cubic")
+        component_fns = [
+            interp1d(ln_freqs, spec[2 + i], kind="cubic") for i in range(6)
+        ]
+    else:
+        scaling_fn = pchip(ln_freqs, np.log(spec[1]))
+        component_fns = [pchip(ln_freqs, spec[2 + i]) for i in range(6)]
+    frequency_ghz = (np.array(frequency_hz) * units.Unit("Hz")).to("GHz").value
+    ln_f = np.log(np.array([frequency_ghz], dtype=np.float64))
+    components: np.ndarray = np.vstack(
+        [np.asarray(fn(ln_f), dtype=np.float64) for fn in component_fns]
+    )
+    scaling = np.exp(np.asarray(scaling_fn(ln_f), dtype=np.float64))
+    nested = np.einsum("cf,pc,f->fp", components, instance.map_ni.T, scaling)[0]
+    return np.asarray(hp.reorder(nested, n2r=True), dtype=np.float64)
+
+
+def _pygdsm_rayleigh_jeans(
+    model: str, instance: Any, frequency_hz: float
+) -> np.ndarray:
+    """A pygdsm model's CMB-free map at one frequency, in K_RJ, float64."""
+    if model == "gsm2016":
+        mjysr = gsm2016_mjysr_float64(instance, frequency_hz)
+        return mjysr * (_K_RJ_PER_MJYSR_HZ2 / frequency_hz**2)
+    return np.asarray(instance.generate(frequency_hz), dtype=np.float64)
+
+
+def _cmb_adjustment_k(
+    info: DiffuseModelEntry,
+    frequency_hz: float,
+    *,
+    include_cmb: bool,
+    cmb_brightness: str | None,
+    haslam_spectral_index: float | None,
+) -> float:
+    """What RadioSim adds (K) to pygdsm's CMB-free map at one frequency.
+
+    pygdsm removed ``T0`` (thermodynamic) from the Haslam 408 MHz map and from
+    each LFSM map; under another form the removed amount becomes that form's
+    brightness (carried by the Haslam power law), and under ``thermodynamic``
+    nothing changes. ``include_cmb`` then adds the CMB in the stated form.
+    """
+    if cmb_brightness is None:
+        return 0.0
+    t0 = PYGDSM_T_CMB_K
+    adjustment = 0.0
+    if cmb_brightness != "thermodynamic":
+        if info.template_cmb == "subtracted_at_reference":
+            reference = info.template_cmb_frequency_hz
+            assert reference is not None and haslam_spectral_index is not None
+            adjustment += (t0 - cmb_brightness_k(cmb_brightness, reference)) * (
+                frequency_hz / reference
+            ) ** float(haslam_spectral_index)
+        elif info.template_cmb == "subtracted_per_frequency":
+            adjustment += t0 - cmb_brightness_k(cmb_brightness, frequency_hz)
+    if include_cmb:
+        adjustment += cmb_brightness_k(cmb_brightness, frequency_hz)
+    return adjustment
+
+
+def _convention_notes(
+    model: str,
+    *,
+    include_cmb: bool,
+    haslam_spectral_index: float | None,
+    cmb_brightness: str | None,
+) -> list[str]:
+    """Provenance notes stating the conventions a pygdsm load used."""
+    notes: list[str] = []
+    if haslam_spectral_index is not None:
+        notes.append(f"haslam_spectral_index={float(haslam_spectral_index)!r}")
+    if cmb_brightness is not None:
+        notes.append(
+            f"cmb_brightness={cmb_brightness}, T_CMB={PYGDSM_T_CMB_K} K, "
+            f"CMB {'added' if include_cmb else 'not added'}"
+        )
+    if model == "gsm2016":
+        notes.append("PCA summed in float64; MJy/sr to K_RJ with CODATA 2018")
+    return notes
 
 
 def _validate_diffuse_model_args(
@@ -419,10 +719,52 @@ def _frame_note(frame: HealpixFrame, working_nside: int | None) -> str:
     return f"output_frame={frame}, {route} working_nside={working_nside}"
 
 
+def pygdsm_data_urls(model: str) -> tuple[str, ...]:
+    """The URLs pygdsm tries for the data file of ``model``, in its order.
+
+    Read from ``pygdsm.component_data``; astropy's download cache files a
+    data file under the URL it came from.
+    """
+    import importlib
+
+    # pygdsm ships no type information.
+    data: Any = importlib.import_module("pygdsm.component_data")
+    name = {
+        "gsm2008": "GSM_DATA_URL",
+        "gsm2016": "GSM2016_DATA_URL",
+        "lfsm": "LFSM_DATA_URL",
+        "haslam": "HASLAM_DATA_URL",
+    }[model]
+    return tuple(str(url) for url in getattr(data, name))
+
+
+def _offline_pygdsm_note(model: str) -> str:
+    """Provenance note naming the cached file an offline load reads.
+
+    Raises :class:`CachedDataUnavailableError` when none of the model's URLs
+    is in astropy's download cache, before pygdsm is entered.
+    """
+    import importlib
+
+    # astropy.utils.data ships no type information.
+    data: Any = importlib.import_module("astropy.utils.data")
+    urls = pygdsm_data_urls(model)
+    for url in urls:
+        if data.is_url_in_cache(url):
+            return f"offline: pygdsm data read from the astropy download cache ({url})"
+    raise CachedDataUnavailableError(
+        f"Cannot load {model.upper()}: its pygdsm data file is not in the astropy "
+        f"download cache and the offline policy forbids fetching it. Load the "
+        f"model once with network access; the cache is searched for "
+        f"{' and '.join(urls)}."
+    )
+
+
 def _instantiate_pygdsm(model: str, model_class: type, init_kwargs: dict) -> Any:
     """Construct a pygdsm model instance, mapping network failures cleanly."""
     try:
-        return model_class(**init_kwargs)
+        with third_party_data_policy():
+            return model_class(**init_kwargs)
     except (TypeError, ValueError, KeyError, ImportError):
         # Bad basemap/version/argument or a missing optional dependency is a
         # configuration error, not a network failure: surface it as-is rather
@@ -433,7 +775,7 @@ def _instantiate_pygdsm(model: str, model_class: type, init_kwargs: dict) -> Any
             f"Failed to initialize {model.upper()}: {e}\n"
             "This model requires internet access to download data files "
             "on first use. Check your network connection, or verify that "
-            "Zenodo (zenodo.org) is reachable."
+            f"{pygdsm_data_host(model)} is reachable."
         ) from e
 
 
@@ -442,11 +784,13 @@ def _build_diffuse_provenance(
     model: str,
     info: DiffuseModelEntry,
     init_kwargs: dict,
+    include_cmb: bool,
     region: SkyRegion | None,
     first_full_sky_mean: float | None,
 ) -> SkyProvenance:
     """Assemble pygdsm provenance from catalog metadata + runtime choices."""
-    if init_kwargs.get("include_cmb", False):
+    del init_kwargs
+    if include_cmb:
         monopole_convention = MonopoleConvention.ABSOLUTE_WITH_CMB
     else:
         monopole_convention = info.default_monopole_convention
@@ -505,6 +849,7 @@ def create_pygdsm_model(
     include_cmb: bool | None = None,
     basemap: str | None = None,
     interpolation: str | None = None,
+    haslam_spectral_index: float | None = None,
 ) -> Any:
     """Create a pygdsm model instance for standalone use.
 
@@ -522,11 +867,16 @@ def create_pygdsm_model(
         GSM2008-only basemap parameter.
     interpolation : str or None
         GSM2008-only interpolation parameter.
+    haslam_spectral_index : float or None
+        Required for ``"haslam"`` (pygdsm's ``spectral_index``), refused
+        otherwise; there is no default.
 
     Returns
     -------
     object
-        A pygdsm model instance (e.g. GlobalSkyModel).
+        A pygdsm model instance (e.g. GlobalSkyModel). It is pygdsm's own
+        object: ``include_cmb`` is pygdsm's (thermodynamic 2.725 K, and for
+        GSM2016 a linearised term), and GSM2016 returns float32.
     """
     model = model.lower()
     if model not in DIFFUSE_MODELS:
@@ -542,7 +892,15 @@ def create_pygdsm_model(
         init_kwargs["basemap"] = basemap
     if interpolation is not None:
         init_kwargs["interpolation"] = interpolation
-    return model_class(**init_kwargs)
+    if (model == "haslam") != (haslam_spectral_index is not None):
+        raise ValueError(
+            "'haslam_spectral_index' is required for 'haslam' and refused for "
+            f"other models (model={model!r})"
+        )
+    if haslam_spectral_index is not None:
+        init_kwargs["spectral_index"] = float(haslam_spectral_index)
+    with third_party_data_policy():
+        return model_class(**init_kwargs)
 
 
 def create_gsm_observer(
@@ -589,13 +947,14 @@ def create_gsm_observer(
     """
     from pygdsm import GlobalSkyModel, GSMObserver08
 
-    gsm = GlobalSkyModel(
-        freq_unit="Hz",
-        basemap=basemap,
-        interpolation=interpolation,
-        include_cmb=include_cmb,
-    )
-    observer = GSMObserver08()
+    with third_party_data_policy():
+        gsm = GlobalSkyModel(
+            freq_unit="Hz",
+            basemap=basemap,
+            interpolation=interpolation,
+            include_cmb=include_cmb,
+        )
+        observer = GSMObserver08()
     observer.gsm = gsm
     return observer
 
@@ -618,6 +977,76 @@ def pysm3_native_nside(components: Sequence[str]) -> int:
             raise ValueError(f"Unknown PySM3 preset {name!r}; known: {sorted(presets)}")
         native.append(int(presets[name].get("max_nside", 512)))
     return max(native)
+
+
+def pysm3_evaluation_note(version: str, n_float32_exact: int, n_values: int) -> str:
+    """Provenance note: the PySM3 release, and how many of the emitted values
+    (native units, every Stokes row and frequency of this load) are exact
+    float32 numbers.
+
+    Measured, not inferred from the release: on PySM3 3.4.0 every ``s1`` and
+    ``d1`` value is an exact float32 number (NSIDE 64 and 512, 150 MHz and
+    30 GHz), although the returned array is float64, while no ``c1`` value
+    is. A load whose values are all float32 numbers carries no more than
+    float32 precision (about 6e-8 relative), whatever the precision preset.
+    PySM3's changelog lists "Make sure models are evaluated in double
+    precision" (galsci/pysm pull request 196) under 3.4.1; that release is
+    not installed here and was not measured.
+    """
+    if n_values > 0 and n_float32_exact == n_values:
+        return (
+            f"pysm3 {version}: all {n_values} emitted values are exact float32 "
+            "numbers (float32-limited, about 6e-8 relative)"
+        )
+    return (
+        f"pysm3 {version}: {n_float32_exact} of {n_values} emitted values are "
+        "exact float32 numbers"
+    )
+
+
+#: PySM3 classes whose presets (``c1``-``c4`` in PySM3 3.4) are CMB maps:
+#: lensed or unlensed anisotropy with no monopole.
+PYSM3_CMB_CLASSES = frozenset({"CMBLensed", "CMBMap", "WebSkyCMB"})
+
+
+def pysm3_cmb_presets(components: Sequence[str]) -> list[str]:
+    """The presets in ``components`` that PySM3 builds from a CMB class.
+
+    Decided by each preset's ``class`` in PySM3's ``presets.cfg``, not by its
+    name: ``co1`` (CO lines) and ``cib1`` (CIB) are not CMB.
+    """
+    import importlib
+
+    presets: dict[str, dict[str, Any]] = importlib.import_module(
+        "pysm3.sky"
+    ).PRESET_MODELS
+    found: list[str] = []
+    for name in components:
+        if name not in presets:
+            raise ValueError(f"Unknown PySM3 preset {name!r}; known: {sorted(presets)}")
+        if presets[name].get("class") in PYSM3_CMB_CLASSES:
+            found.append(name)
+    return found
+
+
+#: Provenance note of a PySM3 load under the offline policy.
+PYSM3_OFFLINE_NOTE = (
+    "offline: PySM3 data read from local files only (the astropy download "
+    "cache or a PySM3 data folder)"
+)
+
+
+def _pysm3_cache_error(
+    components: Sequence[str], error: Exception
+) -> CachedDataUnavailableError:
+    """Name the data file an offline PySM3 load did not find."""
+    return CachedDataUnavailableError(
+        f"Cannot load PySM3 {list(components)}: a data file is not in the astropy "
+        f"download cache and the offline policy forbids fetching it ({error}). "
+        "Load the components once with network access at the same "
+        "'working_nside' and frequencies, which decide the files some "
+        "components need."
+    )
 
 
 @loader_registry.register_loader(
@@ -750,8 +1179,11 @@ def load_pysm3(
     warn_if_working_below_output(working, nside, label="load_pysm3")
 
     try:
-        pysm_sky = pysm3.Sky(nside=working, preset_strings=components_list)
+        with third_party_data_policy():
+            pysm_sky = pysm3.Sky(nside=working, preset_strings=components_list)
     except Exception as e:
+        if offline_policy() and isinstance(e, URLError):
+            raise _pysm3_cache_error(components_list, e) from e
         raise ConnectionError(
             f"Failed to initialize PySM3 with components {components_list}: {e}\n"
             "PySM3 requires internet access to download data files on "
@@ -760,11 +1192,25 @@ def load_pysm3(
         ) from e
     npix = hp.nside2npix(nside)
     first_full_sky_mean: float | None = None
+    # (exact float32 values, all values) over the native emission of the load.
+    float32_census = [0, 0]
 
     def _iter_stokes_rows():
         nonlocal first_full_sky_mean
         for fi, freq in enumerate(frequencies):
-            emission = pysm_sky.get_emission(freq * pysm3_u.Hz)
+            # Some components (the WebSky ones) read data files here.
+            try:
+                with third_party_data_policy():
+                    emission = pysm_sky.get_emission(freq * pysm3_u.Hz)
+            except URLError as e:
+                if offline_policy():
+                    raise _pysm3_cache_error(components_list, e) from e
+                raise
+            native = np.asarray(emission.value, dtype=np.float64)
+            float32_census[0] += int(
+                np.count_nonzero(native == native.astype(np.float32))
+            )
+            float32_census[1] += int(native.size)
             emission_krj = emission.to(
                 pysm3_u.K_RJ,
                 equivalencies=pysm3_u.cmb_equivalencies(freq * pysm3_u.Hz),
@@ -816,14 +1262,19 @@ def load_pysm3(
         f"{', stokes=IQU' if include_polarization else ''}"
     )
 
-    # PySM3 components are absolute, CMB-free brightness templates (unless "c1"
-    # is requested, which adds CMB).  Detect the CMB component to set the
-    # monopole convention; otherwise fall back to ABSOLUTE_NO_CMB.
-    includes_cmb = any(c.lower().startswith("c") for c in components_list)
+    # No PySM3 preset carries the 2.725 K CMB monopole: the CMB presets are
+    # anisotropy maps with zero mean, every other preset an absolute,
+    # CMB-free brightness.
+    cmb_presets = pysm3_cmb_presets(components_list)
     monopole_convention = (
-        MonopoleConvention.ABSOLUTE_WITH_CMB
-        if includes_cmb
+        MonopoleConvention.MEAN_SUBTRACTED
+        if len(cmb_presets) == len(components_list)
         else MonopoleConvention.ABSOLUTE_NO_CMB
+    )
+    cmb_note = (
+        f"; CMB anisotropy only ({'+'.join(cmb_presets)}), no 2.725 K monopole"
+        if cmb_presets
+        else ""
     )
 
     # PySM3's native resolution depends on the chosen preset; as a conservative
@@ -834,6 +1285,9 @@ def load_pysm3(
     coverage = coverage_provenance(is_full_sky=True, region=region)
     monopole_k = first_full_sky_mean if region is None else None
 
+    evaluation_note = pysm3_evaluation_note(
+        str(getattr(pysm3, "__version__", "unknown")), *float32_census
+    )
     generated_provenance = SkyProvenance(
         angular_resolution_rad=angular_resolution_rad,
         sky_coverage=coverage.sky_coverage,
@@ -842,7 +1296,11 @@ def load_pysm3(
         monopole_convention=monopole_convention,
         monopole_k=monopole_k,
         source_subtraction=SourceSubtractionStatus.NONE,
-        notes=f"pysm3:{'+'.join(components_list)}; {_frame_note(frame, working)}",
+        notes=(
+            f"pysm3:{'+'.join(components_list)}; {_frame_note(frame, working)}"
+            f"{cmb_note}; {evaluation_note}"
+            f"{f'; {PYSM3_OFFLINE_NOTE}' if offline_policy() else ''}"
+        ),
     )
     model_provenance = generated_provenance if provenance is None else provenance
 

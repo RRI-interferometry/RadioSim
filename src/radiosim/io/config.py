@@ -771,11 +771,32 @@ class DiffuseSkySourceConfig(SkySourceConfig):
     include_cmb: bool | None = None
     basemap: str | None = None
     interpolation: str | None = None
+    #: Required for ``model: haslam``, refused otherwise; no default.
+    haslam_spectral_index: FiniteFloat | None = None
+    #: How the CMB enters the map; required where it matters (see the loader).
+    cmb_brightness: Literal["rayleigh_jeans", "thermodynamic", "linearized"] | None = (
+        None
+    )
 
     @field_validator("nside")
     @classmethod
     def validate_nside(cls, value: int) -> int:
         return _validate_nside(value)
+
+    @model_validator(mode="after")
+    def require_stated_conventions(self) -> Self:
+        """The Haslam index and the CMB form have no default."""
+        _require_diffuse_conventions(
+            self.kind,
+            {
+                "model": self.model,
+                "include_cmb": self.include_cmb,
+                "haslam_spectral_index": self.haslam_spectral_index,
+                "cmb_brightness": self.cmb_brightness,
+            },
+            field_name="diffuse_sky",
+        )
+        return self
 
     @field_validator("working_nside")
     @classmethod
@@ -800,7 +821,14 @@ class DiffuseSkySourceConfig(SkySourceConfig):
                 "output_frame": self.output_frame,
             }
         )
-        for name in ("working_nside", "include_cmb", "basemap", "interpolation"):
+        for name in (
+            "working_nside",
+            "include_cmb",
+            "basemap",
+            "interpolation",
+            "haslam_spectral_index",
+            "cmb_brightness",
+        ):
             value = getattr(self, name)
             if value is not None:
                 kwargs[name] = value
@@ -1449,6 +1477,66 @@ def _require_diffuse_output_frame(
     )
 
 
+def _validate_haslam_spectral_index(value: Any) -> float:
+    """``haslam_spectral_index``: a finite number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("haslam_spectral_index must be a number")
+    if not math.isfinite(float(value)):
+        raise ValueError("haslam_spectral_index must be finite")
+    return float(value)
+
+
+def _validate_cmb_brightness(value: Any) -> str:
+    """``cmb_brightness``: ``rayleigh_jeans``, ``thermodynamic`` or ``linearized``."""
+    if value not in ("rayleigh_jeans", "thermodynamic", "linearized"):
+        raise ValueError(
+            "cmb_brightness must be 'rayleigh_jeans', 'thermodynamic' or "
+            f"'linearized', got {value!r}"
+        )
+    return str(value)
+
+
+def _diffuse_model(kind: str, options: Mapping[str, Any] | None) -> str | None:
+    """The pygdsm model a ``diffuse_sky`` loader kind (or alias) loads, or None."""
+    from radiosim.core.sky.registry import loader_registry
+
+    if loader_registry.resolve_name(kind) != "diffuse_sky":
+        return None
+    definition = loader_registry.definition(kind)
+    alias = definition.alias_defaults.get(kind.lower(), {})
+    return str(dict(options or {}).get("model", alias.get("model", "gsm2008")))
+
+
+def _require_diffuse_conventions(
+    kind: str,
+    options: Mapping[str, Any] | None,
+    *,
+    field_name: str,
+    include_cmb: bool | None = None,
+) -> None:
+    """Refuse a pygdsm source that leaves a stated convention out.
+
+    ``haslam_spectral_index`` (Haslam) and ``cmb_brightness`` (whenever the
+    CMB is added, and for Haslam and LFSM always) have no default; the rule is
+    the loader's own (:func:`diffuse_convention_issues`).
+    """
+    from radiosim.core.sky.loaders.diffuse import diffuse_convention_issues
+
+    model = _diffuse_model(kind, options)
+    if model is None:
+        return
+    stated = dict(options or {})
+    cmb = stated.get("include_cmb") if include_cmb is None else include_cmb
+    issues = diffuse_convention_issues(
+        model,
+        include_cmb=bool(cmb),
+        haslam_spectral_index=stated.get("haslam_spectral_index"),
+        cmb_brightness=stated.get("cmb_brightness"),
+    )
+    if issues:
+        raise ValueError(f"{field_name} for {kind!r}: " + "; ".join(issues))
+
+
 def _validate_registered_options(
     kind: str,
     options: Mapping[str, Any] | None,
@@ -1520,6 +1608,12 @@ def _validate_registered_options(
             if not isinstance(value, bool):
                 raise ValueError(f"{source_name} must be a boolean")
             validated[source_name] = value
+            continue
+        if source_name == "haslam_spectral_index":
+            validated[source_name] = _validate_haslam_spectral_index(value)
+            continue
+        if source_name == "cmb_brightness":
+            validated[source_name] = _validate_cmb_brightness(value)
             continue
         if source_name in {"model", "basemap", "interpolation", "components"}:
             if not isinstance(value, str) or not value.strip():
@@ -1690,6 +1784,12 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         """A registered diffuse loader needs its output frame chosen."""
         _require_diffuse_output_frame(
             self.diffuse, self.diffuse_kwargs, field_name="diffuse_kwargs"
+        )
+        _require_diffuse_conventions(
+            self.diffuse,
+            self.diffuse_kwargs,
+            field_name="diffuse_kwargs",
+            include_cmb=self.include_cmb,
         )
         return self
 
@@ -1914,6 +2014,7 @@ class CustomRegisteredSourceConfig(SkySourceConfig):
     def require_diffuse_output_frame(self) -> CustomRegisteredSourceConfig:
         """A diffuse alias (``gsm2008``, ``haslam``, ...) needs its frame."""
         _require_diffuse_output_frame(self.kind, self.options, field_name="options")
+        _require_diffuse_conventions(self.kind, self.options, field_name="options")
         return self
 
     @override
@@ -4192,6 +4293,49 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return issues
 
 
+def _diffuse_frequency_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """A pygdsm source whose model is not defined at every observation channel.
+
+    The same rule the loader applies at setup (``_require_model_frequencies``),
+    from the registry's static ranges, so ``radiosim validate`` reports it.
+    """
+    from radiosim.core.sky.registry import DIFFUSE_MODELS
+    from radiosim.io.config_resolution import (
+        _resolve_frequency,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    channels = _resolve_frequency(config.obs_frequency).channel_frequencies_hz
+    issues: list[ConfigIssue] = []
+    for index, source in enumerate(config.sky_model.sources):
+        if isinstance(source, DiffuseSkySourceConfig):
+            model, path = _diffuse_model(source.kind, {"model": source.model}), "model"
+        elif isinstance(source, RealisticForegroundSourceConfig):
+            model = _diffuse_model(source.diffuse, source.diffuse_kwargs)
+            path = "diffuse"
+        elif isinstance(source, CustomRegisteredSourceConfig):
+            model, path = _diffuse_model(source.kind, source.options), "kind"
+        else:
+            continue
+        if model is None or model not in DIFFUSE_MODELS:
+            continue
+        low, high = DIFFUSE_MODELS[model].freq_range
+        outside = [f for f in channels if not low <= f <= high]
+        if outside:
+            issues.append(
+                ConfigIssue(
+                    f"sky_model.sources[{index}].{path}",
+                    "diffuse_model_frequency_range",
+                    f"{model} is defined from {low / 1e6:g} to {high / 1e6:g} MHz; "
+                    f"{len(outside)} observation channel"
+                    f"{'' if len(outside) == 1 else 's'} outside it (first "
+                    f"{outside[0] / 1e6:g} MHz)",
+                    "Choose a model defined over the band, or observe inside "
+                    "its range.",
+                )
+            )
+    return issues
+
+
 def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     """Return the cross-section rules of the ``noise:`` section.
 
@@ -4278,6 +4422,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     issues.extend(_mmode_semantic_issues(config))
     issues.extend(_noise_semantic_issues(config))
     issues.extend(_dask_semantic_issues(config))
+    issues.extend(_diffuse_frequency_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
         config.obs_time.time_step_seconds > config.obs_time.duration_seconds
     ):

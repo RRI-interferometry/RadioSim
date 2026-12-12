@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import NotRequired, TypedDict, cast
+from typing import Literal, NotRequired, TypedDict, cast
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -168,10 +168,26 @@ class DiffuseModelEntry(_CatalogBase):
             "interpolation": "interpolation",
             "output_frame": "output_frame",
             "working_nside": "working_nside",
+            "haslam_spectral_index": "haslam_spectral_index",
+            "cmb_brightness": "cmb_brightness",
         },
         description="Config field to loader kwarg mapping",
     )
     class_path: str = Field(..., description="Fully qualified Python class path")
+    template_cmb: Literal[
+        "none", "subtracted_at_reference", "subtracted_per_frequency"
+    ] = Field(
+        default="none",
+        description=(
+            "Whether pygdsm removed the CMB (T0 = 2.725 K) from the template: "
+            "not at all, once from the reference map before scaling it "
+            "(``template_cmb_frequency_hz``), or from each generated map."
+        ),
+    )
+    template_cmb_frequency_hz: float | None = Field(
+        default=None,
+        description="Frequency of the map pygdsm removed the CMB from (Hz).",
+    )
     freq_range: tuple[float, float] = Field(
         ..., description="Valid frequency range in Hz (min, max)"
     )
@@ -2081,6 +2097,7 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         reference_url="https://ui.adsabs.harvard.edu/abs/2017MNRAS.469.4537D/abstract",
         freq_range=(10e6, 408e6),
         init_kwargs={"freq_unit": "Hz", "include_cmb": False},
+        template_cmb="subtracted_per_frequency",
         # pygdsm reads the file's 3.0 deg component maps
         # (``lfsm_component_maps_3.0deg.dat``), not its 5.1 deg ones, the
         # resolution Dowell et al. state for the published model.
@@ -2094,7 +2111,7 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         description=(
             "Haslam 408 MHz all-sky survey (Haslam et al. 1982, "
             "reprocessed Remazeilles et al. 2015). "
-            "Single power-law extrapolation, nside=512. "
+            "Single power-law extrapolation with a stated index, nside=512. "
             "The pygdsm version uses the Remazeilles 2015 source-subtracted, "
             "destriped map: extragalactic sources brighter than ~2 Jy at 408 MHz "
             "have been removed and the holes inpainted via 2D Gaussian fitting "
@@ -2102,11 +2119,10 @@ DIFFUSE_MODELS: dict[str, DiffuseModelEntry] = {
         ),
         reference_url="https://ui.adsabs.harvard.edu/abs/1982A%26AS...47....1H/abstract",
         freq_range=(10e6, 100e9),
-        init_kwargs={
-            "freq_unit": "Hz",
-            "spectral_index": -2.6,
-            "include_cmb": False,
-        },
+        # No spectral index: the load must state it (haslam_spectral_index).
+        init_kwargs={"freq_unit": "Hz", "include_cmb": False},
+        template_cmb="subtracted_at_reference",
+        template_cmb_frequency_hz=408e6,
         native_resolution_arcmin=56.0,
         default_monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
         source_subtracted_above_jy=2.0,

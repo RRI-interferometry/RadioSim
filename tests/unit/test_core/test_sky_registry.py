@@ -377,7 +377,13 @@ class TestSourceSpecs:
         spec = parse_sky_source_config(
             {
                 "kind": "gsm2016",
-                "options": {"model": "haslam", "nside": 128, "output_frame": "icrs"},
+                "options": {
+                    "model": "haslam",
+                    "nside": 128,
+                    "output_frame": "icrs",
+                    "haslam_spectral_index": -2.6,
+                    "cmb_brightness": "thermodynamic",
+                },
             }
         )
         kind, kwargs = spec.to_loader_request()

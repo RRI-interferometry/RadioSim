@@ -60,6 +60,15 @@ sky_model:
       # native NSIDE (512) and then averaged down to nside.
       diffuse_kwargs:
         output_frame: icrs
+        # Required, no default: the brightness-temperature index beta that
+        # carries the 408 MHz map to each frequency, T = T_408 (nu/408 MHz)^beta
+        # (-2.6 is pygdsm's value; measured values run from about -2.5 to -2.9).
+        haslam_spectral_index: -2.6
+        # Required for Haslam: pygdsm removed the 2.725 K CMB from the 408 MHz
+        # map. rayleigh_jeans counts it as its Rayleigh-Jeans brightness
+        # (2.7152 K at 408 MHz); thermodynamic as 2.725 K, as pygdsm does;
+        # linearized as T0 x^2 e^x/(e^x-1)^2 (2.7250 K at 408 MHz).
+        cmb_brightness: rayleigh_jeans
       bright_catalogs: gleam
       bright_catalog_kwargs:
         # The VizieR server to ask (required, no default): any VizieR host,

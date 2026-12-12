@@ -63,6 +63,129 @@ All notable changes to RadioSim are documented here.
     ``"scalar"`` and ``"polarized"``, so correcting it moves scientific pins and
     needs a result-model change; it is left for a separate decision.
 
+Changed (FITS images)
+^^^^^^^^^^^^^^^^^^^^^
+
+- **Spectral axes are read through the WCS.** ``fits_image`` read ``CDELT3``
+  alone and knew only ``FREQ``. A ``CD3_3`` header of 1 MHz channels loaded with
+  1 Hz spacing, a ``PCi_j`` factor was ignored, and a velocity or wavelength
+  cube became its first plane at every channel. Now ``CDELTi``, ``PCi_j`` and
+  ``CDi_j`` agree, and ``VRAD``, ``VOPT``, ``ZOPT``, ``VELO``, ``BETA``,
+  ``WAVE``, ``WAVN`` and ``AFRQ`` axes are converted to frequency and noted in
+  provenance. Other spectral types, a velocity axis without a rest frequency,
+  and an unnamed axis of several planes raise the new ``FitsSpectralAxisError``
+  or ``FitsAxisError`` (both ``ValueError``). For random ``FREQ`` headers with
+  ``CDELT3`` and 8 channels, the frequencies are unchanged bit for bit in Hz
+  (8,000 headers) and differ by at most 7 ulp in kHz, MHz and GHz (12,000).
+- **A single plane is the Stokes parameter its header names.** Any one-plane
+  image loaded as Stokes I, whatever its ``STOKES`` code. A Q, U or V image now
+  loads as that, with zero Stokes I, a warning and a note. An image with no
+  Stokes plane (correlation products, code 0) raises ``FitsStokesAxisError``.
+- **A patch image is partial sky.** The HEALPix route recorded every image as
+  ``full_sky`` with coverage 1.0, and the point route gave no footprint. Both
+  now record the image's footprint (ICRS, NSIDE 256, without blank pixels), cut
+  to ``region``. All-sky CAR, MOL, AIT and CEA images stay ``full_sky``. Map
+  and source values are unchanged bit for bit in 27 loads of IQUV ``FREQ`` cubes
+  (SIN ICRS, TAN FK5 and CAR Galactic; K, Jy/pixel and Jy/beam; both HEALPix
+  methods and the point route).
+
+Changed (network)
+^^^^^^^^^^^^^^^^^
+
+- **Offline runs read cached pygdsm and PySM3 data.** Under
+  ``execution.offline: true`` a ``diffuse_sky`` or ``pysm3`` load reads its
+  data files from astropy's download cache (PySM3 also from its own data
+  folders) and opens no connection; before, it was refused even with every
+  file on disk. The provenance notes say so, and for pygdsm name the cached
+  URL. A file that is not cached raises the new
+  ``CachedDataUnavailableError`` (a ``ConnectionError``) naming it. Haslam and
+  polarized PySM3 ``s1`` runs of the example recipe's instrument (ICRS,
+  NSIDE 16) gave bit-identical visibilities and the same
+  ``scientific_sha256`` offline and online, with files cached and the network
+  blocked. Their ``provenance_sha256`` differs. VizieR and CASDA loads are
+  still refused offline.
+- **Only the services' own hosts are probed.** RadioSim no longer connects to
+  8.8.8.8. ``Simulator.setup()`` probes the hosts its sky sources ask (none
+  for a run without a network source), and each loader probes its own host.
+  The pygdsm host is now ``apps.datacentral.org.au``, which pygdsm asks first,
+  instead of its fallback ``zenodo.org``; the Haslam map's is
+  ``lambda.gsfc.nasa.gov``. ``radiosim status`` has no "Internet" row.
+  ``NetworkStatus.internet`` says whether any probed service host answered and
+  is ``None`` when none was probed; ``is_online()`` probes the services with a
+  fixed host until one answers.
+- **HTTP error statuses are named.** A VizieR or CASDA answer with an error
+  status (404, 503, ...) is reported as, for example, ``HTTP status 404 (Not
+  Found)``, and no longer as a possible schema change. CASDA's 400, which a
+  TAP server gives for a query it cannot run, still mentions the schema.
+  ``get_catalog_columns`` names the status too, where it said "No tables
+  returned".
+
+Changed (diffuse loaders)
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **pygdsm loads state their conventions (breaking).** ``haslam`` requires
+  ``haslam_spectral_index`` (pygdsm's built-in -2.6 is no longer applied
+  silently; -2.5 against -2.6 is a factor 0.81 at 50 MHz) and refuses it for
+  other models. ``cmb_brightness`` is required when ``include_cmb`` adds the
+  CMB and, for ``haslam`` and ``lfsm``, always, because pygdsm removes 2.725 K
+  from those templates. It takes three values, with ``x = h nu / (k T0)``:
+  ``rayleigh_jeans`` (``T0 x / (e^x - 1)``, CODATA 2018), ``thermodynamic``
+  (``T0`` itself) and ``linearized`` (``T0 x^2 e^x / (e^x - 1)^2``).
+  ``thermodynamic`` is what pygdsm's GSM2008 ``include_cmb`` adds and what it
+  removes from Haslam and LFSM; ``linearized`` is what its GSM2016
+  ``include_cmb`` adds (2.1795 K at 94 GHz, 2.6625 K at 30 GHz). On the
+  parent ``include_cmb`` used pygdsm's own form for each model; the
+  thermodynamic 2.725 K exceeds the CMB's Rayleigh-Jeans brightness by 0.24 mK
+  at 10 MHz, 3.6 mK at 150 MHz, 9.8 mK at 408 MHz and 1.66 K at 94 GHz
+  (closed form; also the median difference over the map at 10 and 150 MHz on
+  gsm2008, haslam and lfsm, 408 MHz on lfsm, 94 GHz on gsm2008). Under
+  ``rayleigh_jeans`` or ``linearized`` RadioSim also replaces the 2.725 K
+  pygdsm removed by that form's brightness. RadioSim now adds the CMB itself
+  and never passes ``include_cmb`` to pygdsm. Every pygdsm model refuses
+  frequencies outside its registry range, and ``radiosim validate`` reports
+  it; the parent loaded Haslam at 1 MHz and 200 GHz and validated LFSM at
+  450 MHz. Configs, ``realistic_foreground`` ``diffuse_kwargs`` and
+  ``configs/realistic_foreground_example.yaml`` (now ``-2.6`` and
+  ``rayleigh_jeans``) state both fields.
+- **GSM2016 in float64 with CODATA constants.** The loader sums pygdsm's
+  GSM2016 PCA itself in float64 and converts MJy/sr to K_RJ with CODATA 2018.
+  On the parent the map was pygdsm's float32 output (5.96e-8 relative, at most
+  4.9 K on the 10 MHz map at NSIDE 1024) converted with pygdsm's truncated
+  ``k`` and ``c``, a -3.78e-6 relative bias (median over the map at 10 MHz,
+  150 MHz, 1 GHz and 100 GHz). The frequency is converted to GHz through
+  astropy units, as pygdsm does (``150e6 / 1e9`` differs in the last bit and
+  moved 2 of 12.6 million pixels by one float32 ulp at 150 MHz, cubic);
+  ``np.single`` of the new sum equals pygdsm's ``generate`` bit for bit in
+  all 60 cases measured (hi and low resolution, pchip and cubic, 15
+  frequencies from 10 MHz to 5 THz).
+- **PySM3 CMB presets.** The monopole convention no longer comes from the
+  first letter of a preset: ``co1``-``co3`` (CO lines) and ``cib1`` were
+  labelled ``absolute_with_cmb``. No PySM3 preset carries the CMB monopole;
+  ``c1``-``c4`` (classes ``CMBLensed``, ``CMBMap``, ``WebSkyCMB``) alone are
+  ``mean_subtracted``, any other load ``absolute_no_cmb``, with a note naming
+  the CMB anisotropy presets. The ``realistic_foreground`` refusal of
+  ``include_cmb`` with ``pysm3`` no longer suggests adding ``c1`` for the
+  monopole. A CMB-only load is therefore refused by the combination beside an
+  absolute model; the user guide says how to relabel it.
+- **PySM3 precision in provenance.** A ``pysm3`` load's notes name the PySM3
+  release and count how many of its emitted values are exact float32
+  numbers; when all are, the load is float32-limited (about 6e-8 relative).
+  On 3.4.0 all ``s1``, ``d1`` and ``s1`` + ``c1`` values are, and no ``c1``
+  value is. PySM3's changelog lists double-precision model evaluation under
+  3.4.1 (galsci/pysm pull request 196); that release is not measured here.
+- **Q/U rotation needs healpy's pixel weights.** From NSIDE 32,
+  ``rotate_linear_polarization`` (the polarized ``icrs`` route of ``pysm3``)
+  raises ``PixelWeightsUnavailableError`` when healpy's weight file is neither
+  cached nor fetchable, instead of rotating without weights. Under the
+  offline policy the lookup reads the cache only and makes no network
+  attempt. Dropping the weights moved the result, as max|unweighted -
+  weighted| over max|weighted| on PySM3 3.4.0 ``s1`` at 150 MHz, Galactic to
+  ICRS, by 5.1e-3 (Q) and 5.2e-3 (U) at working and output NSIDE 64, and by
+  1.7e-3 and 1.9e-3 at working NSIDE 64 with output NSIDE 32. Below NSIDE 32
+  (no published file) the rotation runs unweighted with no lookup. With the
+  weight files cached, the output is unchanged bit for bit (``s1``, NSIDE 32
+  out, working NSIDE 64 and 16).
+
 Added
 ^^^^^
 

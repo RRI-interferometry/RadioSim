@@ -18,7 +18,11 @@ from ...registry import (
     VIZIER_POINT_CATALOGS,
     CatalogFluxColumn,
 )
-from .core import Vizier, _VizierQueries
+from .core import (
+    Vizier,
+    _check_empty_answer,  # pyright: ignore[reportPrivateUsage]
+    _VizierQueries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -272,6 +276,13 @@ def get_catalog_columns(catalog_key: str, *, vizier_host: str) -> dict[str, Any]
     try:
         tables = v.get_catalogs(info.vizier_table)
         if not tables:
+            # astroquery parses an HTTP error page to no tables too: the raw
+            # repeat names the status or the server's error.
+            _check_empty_answer(
+                v.get_catalogs_async(info.vizier_table),
+                vizier_table=info.vizier_table,
+                columns=(),
+            )
             raise RuntimeError(f"No tables returned from VizieR for '{catalog_key}'.")
 
         catalog = next(

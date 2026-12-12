@@ -319,6 +319,7 @@ class TestLoaderPopulation:
             nside=nside,
             frequencies=np.array([100e6]),
             include_cmb=True,
+            cmb_brightness="thermodynamic",
             precision=precision,
         )
         assert (
@@ -429,6 +430,8 @@ class TestLoaderPopulation:
             model="haslam",
             nside=nside,
             frequencies=np.array([408e6]),
+            haslam_spectral_index=-2.6,
+            cmb_brightness="thermodynamic",
             precision=precision,
         )
         prov = sky.provenance

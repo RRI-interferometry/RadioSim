@@ -1490,6 +1490,91 @@ Configuration:
            nside: 64
            output_frame: icrs
 
+Stated choices, precision and the CMB
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Every pygdsm load refuses a frequency outside the model's range
+(``freq_range_hz`` of ``get_diffuse_model_info``: GSM2008 10 MHz to 94 GHz,
+GSM2016 10 MHz to 5 THz, LFSM 10 to 408 MHz, Haslam 10 MHz to 100 GHz), and
+``radiosim validate`` reports a source whose model does not cover every
+observation channel. The Haslam range is RadioSim's own; pygdsm sets none for
+it.
+
+``haslam_spectral_index`` is required for ``haslam`` and has no default: the
+brightness-temperature index ``beta`` of the one power law
+``T(nu) = T_408 (nu / 408 MHz)**beta`` that carries the 408 MHz map to every
+frequency. pygdsm uses -2.6; the measurements its documentation lists run
+from -2.46 to -2.61 between 50 and 190 MHz (EDGES, by sidereal time) and
+-2.85 to -2.91 between 0.4 and 44 GHz (C-BASS). -2.5 against -2.6 changes the
+map by a factor 0.81 at 50 MHz.
+
+``cmb_brightness`` states how the CMB at ``T0 = 2.725 K`` (pygdsm's value)
+enters these Rayleigh-Jeans maps, with ``x = h nu / (k T0)`` and CODATA 2018
+constants:
+
+* ``rayleigh_jeans``: as its Rayleigh-Jeans brightness ``T0 x / (exp(x) - 1)``,
+  2.7214 K at 150 MHz and 1.0650 K at 94 GHz;
+* ``thermodynamic``: as ``T0`` itself. It exceeds the Rayleigh-Jeans
+  brightness by 0.24 mK at 10 MHz, 3.6 mK at 150 MHz and 1.66 K at 94 GHz;
+* ``linearized``: as ``T0 x**2 exp(x) / (exp(x) - 1)**2``, the brightness of a
+  small CMB temperature change applied to the whole of ``T0``: 2.7250 K at
+  150 MHz, 2.7249 K at 1 GHz, 2.6625 K at 30 GHz and 2.1795 K at 94 GHz.
+
+The three differ by less than 0.01 K up to 408 MHz (0.024 K at 1 GHz). Which
+one pygdsm itself uses depends on the model: GSM2008's ``include_cmb`` adds ``thermodynamic``,
+GSM2016's adds ``linearized`` (pygdsm's ``K_CMB2MJysr(T0, nu)``), and the 2.725 K
+pygdsm removes from the 408 MHz Haslam map and from every LFSM map is
+``thermodynamic``. So ``thermodynamic`` reproduces pygdsm for gsm2008, haslam
+and lfsm, and ``linearized`` for gsm2016.
+
+``cmb_brightness`` is required when ``include_cmb`` adds the CMB, and for
+``haslam`` and ``lfsm`` whether or not it does: under ``rayleigh_jeans`` or
+``linearized`` RadioSim replaces the 2.725 K pygdsm removed by that form's
+brightness (``2.725 K - T_RJ`` is 9.8 mK at 408 MHz, carried by the Haslam
+power law). RadioSim adds the CMB itself and never uses pygdsm's
+``include_cmb``. The provenance notes name the index and the CMB form.
+
+GSM2016 is evaluated by RadioSim from pygdsm's own PCA components, in
+float64, and converted from MJy/sr to K_RJ with CODATA 2018 constants.
+pygdsm's ``generate`` rounds the sum to float32 (5.96e-8 relative, 4.9 K on
+the 10 MHz map) and converts with a truncated ``k`` and ``c`` that bias the
+result by -3.78e-6. The frequency is converted to GHz through astropy units,
+as pygdsm does, and the float64 sum rounded to float32 equals pygdsm's
+``generate`` bit for bit in all 60 cases measured (hi and low resolution,
+pchip and cubic, 15 frequencies from 10 MHz to 5 THz).
+
+The provenance notes of a ``pysm3`` load name the PySM3 release and count how
+many of the values it emitted (native units, every Stokes row and frequency)
+are exact float32 numbers. When all of them are, the load carries no more than
+float32 precision, about 6e-8 relative, whatever the precision preset. On
+PySM3 3.4.0 that holds for ``s1``, ``d1`` and ``s1`` + ``c1`` (PySM3 sums the
+components in float32) and for none of ``c1``'s values, although the returned
+array is float64 in every case. PySM3's changelog lists "Make sure models are
+evaluated in double precision" (galsci/pysm pull request 196) under 3.4.1; the
+pull request changes the CMB, CO line, dust, interpolating, power-law,
+spinning-dust and WebSky models. That release is not installed in RadioSim's
+environment and has not been measured here. None of the
+PySM3 presets carries the 2.725 K CMB monopole: ``c1`` to ``c4`` are
+zero-mean anisotropy maps, so a load of CMB presets alone is
+``mean_subtracted`` and any other load ``absolute_no_cmb``, with a note.
+(``tsz1`` and ``ksz1``, the SZ distortions, are not CMB-class presets and load
+as ``absolute_no_cmb``.)
+
+Two consequences for combining models. First, the combination refuses a
+``mean_subtracted`` model beside an absolute one under every
+``mixed_model_policy``, so a CMB-only PySM3 load (``c1``) cannot be combined
+with a pygdsm template or a catalogue as it stands, although adding a
+zero-mean anisotropy map to an absolute map is well defined; load ``c1``
+together with the foreground presets in one ``pysm3`` source, or relabel it
+before combining with ``with_monopole(sky, 0.0, "absolute_no_cmb")``, which
+keeps the map. (``with_monopole`` adds one scalar to every channel, so it
+cannot add a CMB monopole whose Rayleigh-Jeans brightness changes with
+frequency.) Second, the CMB form is
+recorded only in the provenance notes: two models labelled
+``absolute_with_cmb`` are combined whether their CMB is ``rayleigh_jeans``,
+``thermodynamic`` or ``linearized``, so state the same form for every source
+that adds the CMB.
+
 Output frame
 ^^^^^^^^^^^^
 
@@ -1562,14 +1647,22 @@ with ``working_nside=512``), the error the ``icrs`` route removes. Convert
 the native-NSIDE map (512 for Haslam; converted and then averaged to 64 it
 equals the ``icrs`` load), or load in the frame you need.
 
-The Q/U rotation integrates with healpy's pixel weights. healpy reads the
-weight file for the working NSIDE from its cache or downloads it, which
-``execution.offline`` does not govern. The file for NSIDE 4096 is 101 MB and
+The Q/U rotation integrates with healpy's pixel weights. RadioSim looks the
+weight file for the working NSIDE up as healpy does: in the astropy download
+cache, then on healpy's data site and its mirror, except under the offline
+policy (``execution.offline``), where it reads the cache only and makes no
+network attempt. The file for NSIDE 4096 is 101 MB and
 the one for NSIDE 8192 is 403 MB; healpy's main data site lacks the NSIDE
-8192 file and healpy fetches it from its GitHub mirror. healpy publishes no weight file below NSIDE 32: there, or when the
-file cannot be fetched, healpy logs a warning and rotates without weights,
-and an exact l = 2 test field then comes back to 3.9e-3 of its peak (NSIDE
-16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
+8192 file and healpy fetches it from its GitHub mirror. From NSIDE 32 the
+file is required: when it is neither cached nor fetchable the load raises
+``PixelWeightsUnavailableError`` rather than rotating without weights.
+Dropping the weights moves the result, as max|unweighted - weighted| over
+max|weighted| (PySM3 3.4.0 ``s1``, 150 MHz, Galactic to ICRS), by 5.1e-3 in Q
+and 5.2e-3 in U at working and output NSIDE 64, 1.7e-3 and 1.9e-3 at working
+NSIDE 64 with output NSIDE 32, and 3.8e-3 and 4.8e-3 at NSIDE 128. A
+polarized ICRS load is therefore the same whatever the cache holds. healpy publishes no weight file below NSIDE 32, and there the rotation
+always runs without weights: an exact l = 2 test field then comes back to
+3.9e-3 of its peak (NSIDE 16) instead of 4.1e-13. A ``working_nside`` below the output NSIDE is
 accepted, with a warning: the map is rotated at that NSIDE and then upgraded
 by pixel duplication.
 
@@ -1707,6 +1800,8 @@ and explicit fields still win:
            model: haslam
            nside: 64
            output_frame: icrs
+           haslam_spectral_index: -2.6
+           cmb_brightness: rayleigh_jeans
 
 HEALPix NSIDE
 ^^^^^^^^^^^^^
@@ -2896,6 +2991,51 @@ images with compact sources (CLEAN or model images). It has two routes, and
    image loaded this way carries no source sizes. Its cost grows with the
    number of nonzero pixels.
 
+Axes and coverage
+^^^^^^^^^^^^^^^^^
+
+Every axis is read through ``astropy.wcs``, so it does not matter whether the
+header writes increments as ``CDELTi``, ``PCi_j`` or ``CDi_j``.
+
+The spectral axis may be ``FREQ``, or one of these, which are converted to
+frequency (FITS WCS paper III; ``nu0`` is the rest frequency):
+
+============ ==================================== ================
+``CTYPE``    Frequency                            Needs
+============ ==================================== ================
+``WAVE``     ``c / lambda`` (vacuum)
+``WAVN``     ``c k``
+``AFRQ``     ``omega / 2 pi``
+``VRAD``     ``nu0 (1 - v/c)``                    rest frequency
+``VOPT``     ``nu0 / (1 + v/c)``                  rest frequency
+``ZOPT``     ``nu0 / (1 + z)``                    rest frequency
+``VELO``     ``nu0 sqrt((1 - v/c) / (1 + v/c))``  rest frequency
+``BETA``     the same, with ``v/c`` the value     rest frequency
+============ ==================================== ================
+
+The rest frequency comes from ``RESTFRQ`` or ``RESTWAV``. The provenance notes
+record the conversion. The frequencies are those of the header's own
+``SPECSYS``: no correction from, say, ``LSRK`` to the telescope's frame is made,
+for a ``FREQ`` axis neither. The AIPS spellings ``FREQ-LSR``, ``FELO-HEL`` and
+``VELO-LSR`` are understood; ``VELO-xxx`` needs the ``VELREF`` card that says
+whether the velocity is optical or radio. Anything else (``AWAV``, ``ENER``, a
+missing rest frequency) raises ``FitsSpectralAxisError``, and an axis of several
+planes with another name, ``CHANNEL`` or none for example, raises
+``FitsAxisError``.
+
+Each plane is the Stokes parameter its ``STOKES`` code names (1 to 4: I, Q, U,
+V), a single plane too; without a ``STOKES`` axis it is Stokes I. A file that
+holds only Q, U or V loads with zero Stokes I, with a warning and a provenance
+note, so separate files per Stokes parameter can be listed as separate sources
+and add up. An image of correlation products (``XX``, ``RR``, ...) raises
+``FitsStokesAxisError``.
+
+On both routes the provenance carries the image's own footprint, on an ICRS
+HEALPix grid at NSIDE 256. A patch is ``partial_sky``; only an image that covers
+the whole sphere is ``full_sky``. Blank (``NaN``) pixels are not covered, pixels
+that hold zero are. The footprint includes the HEALPix pixels the image's edge
+touches, and a ``region`` cuts it.
+
 Resolution limit
 ^^^^^^^^^^^^^^^^
 
@@ -3160,7 +3300,7 @@ RadioSim reads them only at their samples (owner decision D10):
 * **pyradiosky** ``subband`` **files** given observation frequencies are
   interpolated at load with pyradiosky's cubic rule, as pyuvsim does (point
   and HEALPix alike); ``full`` files are matched by the rule above.
-* **A 2-D FITS image** (no ``FREQ`` axis) is at no stated frequency. One
+* **A 2-D FITS image** (no spectral axis) is at no stated frequency. One
   observation channel takes it as it is; several need a stated spectrum,
   ``image_spectrum: flat`` (the same ``BUNIT`` value at every channel) or
   ``image_spectrum: power_law`` with ``image_frequency_hz`` and

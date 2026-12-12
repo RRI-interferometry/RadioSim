@@ -346,6 +346,49 @@ def test_a_programming_error_of_a_racs_query_is_not_relabelled(
     assert raised.value is error
 
 
+class _TapAnswer:
+    """What ``http.client`` hands astroquery's TAP client."""
+
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self.reason = "reason phrase"
+        self._body = body
+
+    def getheaders(self) -> list[tuple[str, str]]:
+        return [("Content-Type", "text/html")]
+
+    def read(self) -> bytes:
+        return self._body
+
+
+@pytest.mark.parametrize(
+    ("status", "named", "schema"),
+    [
+        (404, "HTTP status 404 (Not Found)", False),
+        (503, "HTTP status 503 (Service Unavailable)", False),
+        # TAP answers 400 to a query it cannot run: an unknown column is one.
+        (400, "HTTP status 400 (Bad Request)", True),
+    ],
+)
+def test_an_http_error_status_of_casda_is_named(
+    monkeypatch: pytest.MonkeyPatch, status: int, named: str, schema: bool
+) -> None:
+    """Through astroquery's own TAP client. The parent called every one of
+    these a possible schema change."""
+
+    def answer(*_args: object, **_kwargs: object) -> _TapAnswer:
+        return _TapAnswer(status, b"<html><body>server text</body></html>")
+
+    monkeypatch.setattr(
+        "astroquery.utils.tap.conn.tapconn.TapConn.execute_tappost", answer
+    )
+    with pytest.raises(RuntimeError, match="Failed to fetch RACS-low") as raised:
+        _ = racs_mod._run_racs_tap_job("SELECT 1", table="t", region=None, band="low")
+    text = str(raised.value)
+    assert named in text and "server text" in text
+    assert ("schema" in text) is schema
+
+
 def test_load_racs_names_its_table_and_region_on_a_network_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

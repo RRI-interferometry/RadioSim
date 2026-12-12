@@ -208,6 +208,8 @@ def _install_fake_pysm3(
         def __init__(self, data: np.ndarray) -> None:
             self._data = data
             self.shape = data.shape
+            # A Quantity's numbers in its native unit.
+            self.value = data
 
         def to(self, *_args: object, **_kwargs: object) -> _Emission:
             return self
@@ -250,8 +252,21 @@ def _frame_kwargs(loader: Callable[..., Any], frame: str) -> dict[str, str]:
 
 def _load_haslam(nside: int = OUT_NSIDE, **kwargs: Any):
     return load_diffuse_sky(
-        model="haslam", nside=nside, frequencies=FREQ, precision=EXTENDED, **kwargs
+        model="haslam",
+        nside=nside,
+        frequencies=FREQ,
+        precision=EXTENDED,
+        **_haslam_conventions(),
+        **kwargs,
     )
+
+
+def _haslam_conventions() -> dict[str, Any]:
+    """pygdsm's own Haslam choices, stated (required since row 73); the
+    parent's loader took neither."""
+    if "haslam_spectral_index" in inspect.signature(load_diffuse_sky).parameters:
+        return {"haslam_spectral_index": -2.6, "cmb_brightness": "thermodynamic"}
+    return {}
 
 
 def _maps(sky: Any, field: str = "maps") -> np.ndarray:
@@ -720,8 +735,20 @@ def test_every_diffuse_document_must_choose_the_frame() -> None:
     [
         (
             [
-                {"kind": "haslam", "options": {"output_frame": "galactic"}},
-                {"kind": "diffuse_sky", "model": "lfsm", "output_frame": "icrs"},
+                {
+                    "kind": "haslam",
+                    "options": {
+                        "output_frame": "galactic",
+                        "haslam_spectral_index": -2.6,
+                        "cmb_brightness": "thermodynamic",
+                    },
+                },
+                {
+                    "kind": "diffuse_sky",
+                    "model": "lfsm",
+                    "output_frame": "icrs",
+                    "cmb_brightness": "thermodynamic",
+                },
             ],
             True,
         ),
@@ -734,7 +761,14 @@ def test_every_diffuse_document_must_choose_the_frame() -> None:
         ),
         (
             [
-                {"kind": "haslam", "options": {"output_frame": "galactic"}},
+                {
+                    "kind": "haslam",
+                    "options": {
+                        "output_frame": "galactic",
+                        "haslam_spectral_index": -2.6,
+                        "cmb_brightness": "thermodynamic",
+                    },
+                },
                 {"kind": "pysm3", "output_frame": "galactic"},
                 {"kind": "test_sources"},
             ],
@@ -832,7 +866,11 @@ def test_the_recipe_bins_its_catalog_into_a_galactic_map() -> None:
             diffuse_kwargs={"provenance": provenance}, **common
         )
     sky = realistic_foreground_sky(
-        diffuse_kwargs={"output_frame": "galactic", "provenance": provenance},
+        diffuse_kwargs={
+            "output_frame": "galactic",
+            "provenance": provenance,
+            **_haslam_conventions(),
+        },
         **common,
     )
     diffuse = _load_haslam(output_frame="galactic")

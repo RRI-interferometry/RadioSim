@@ -26,7 +26,12 @@ from astropy.coordinates import Angle, SkyCoord
 from astroquery.vizier import VizierClass
 from typing_extensions import override
 
-from radiosim.utils.network import require_service
+from radiosim.utils.network import (
+    HTTPStatusError,
+    http_error_status,
+    http_status_text,
+    require_service,
+)
 from radiosim.utils.vizier_host import validate_vizier_host
 
 from ...operations.factories import create_empty, create_from_arrays
@@ -692,6 +697,8 @@ def _judge_answer(
     content = getattr(response, "content", None)
     if not isinstance(status_code, int) or not isinstance(content, bytes):
         raise ValueError("VizieR returned no HTTP response")
+    if status_code != 200:
+        raise HTTPStatusError(status_code, "VizieR")
     answer = _read_vizier_answer(
         status_code, content, vizier_table=vizier_table, columns=columns
     )
@@ -1130,6 +1137,16 @@ def _fetch_vizier_catalog(
         # is named below like any other.
         raise
     except Exception as e:
+        status = http_error_status(e)
+        if status is not None:
+            # The request reached a server, which refused or failed it: that
+            # is neither a missing connection nor anything about the schema.
+            raise RuntimeError(
+                f"Failed to fetch catalog '{catalog_key}' from VizieR ({asked}): "
+                f"the server answered {http_status_text(status)}, not a "
+                f"catalogue. The host is reachable but did not serve the "
+                f"request; try again later or set another vizier_host."
+            ) from e
         raise RuntimeError(
             f"Failed to fetch catalog '{catalog_key}' from VizieR ({asked}): {e}\n"
             f"If this is a network issue, check your connection. "
