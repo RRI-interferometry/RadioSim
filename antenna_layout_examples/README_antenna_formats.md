@@ -19,6 +19,12 @@ Set `instrument.source.kind` to `layout_file` and choose exactly one format:
   tile ID, as pyuvdata numbers them), `correlator_input` (the `Antenna` column,
   the 0-based correlator input) or `tile_rank` (tiles numbered 1 to N in
   increasing `Tile` order, as WODEN numbers them). The name is `TileName`.
+  It also requires `tile_height`, what the `Height` column holds:
+  `height_code` (the MWA definition, which includes the altitude of the array
+  centre) or `local_up` (the Up offset from the array centre as it stands, as
+  pyuvdata reads it). `1101503312_metafits.fits` is a synthetic example with
+  made-up tile positions in the layout of a real file; read it with
+  `height_code`.
 
   ```yaml
   instrument:
@@ -28,6 +34,7 @@ Set `instrument.source.kind` to `layout_file` and choose exactly one format:
       format: mwa_metafits
       telescope_name: MWA
       antenna_numbering: tile
+      tile_height: height_code
   ```
 
 The `radiosim`, `casa_loc`, and `mwa_metafits` formats require an explicit
