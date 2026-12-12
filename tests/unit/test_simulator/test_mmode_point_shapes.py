@@ -30,6 +30,7 @@ from radiosim.core.sky.containers import (
 )
 from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
+from tests.support.digest_cells import assert_digest_in_cell
 from tests.unit.test_simulator.test_mmode_public_capabilities import (
     PipelineReached,
     _mapping,  # pyright: ignore[reportPrivateUsage]
@@ -320,13 +321,26 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: tier-1c limits became relative.  Re-measured again on 2026-12-11 (queue row
 #: 62, item b): the analytic beam now takes ``sin(theta)`` from ``cos(alt)``
 #: instead of ``sin(fl(pi/2) - alt)``, which moves the cube by at most 5.4e-16
-#: of its peak; it was ``f15675a7...`` before, on the parent ``b55f779``.  The
-#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``d0b7a3ea...``
-#: (``5b0dc636...`` before).  A morphology block of zero axes gives the same
-#: cube.
-POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "b16d878a499dcb297ffe2c5124f460bf9f84f9dad5d6e8d659fc09cf4b6161a9"
-)
+#: of its peak; it was ``f15675a7...`` before, on the parent ``b55f779``.  A
+#: morphology block of zero axes gives the same cube.
+#: One value per cell (queue row 47): the digest hashes the SHA-256 of the
+#: packaged IERS table, which the two locked Python environments carry in
+#: different ``astropy-iers-data`` releases, and the cube's platform round-off.
+#: No osx-64 value is recorded yet.
+POINT_ONLY_SCIENTIFIC_SHA256 = {
+    "osx-arm64-py311": (
+        "b16d878a499dcb297ffe2c5124f460bf9f84f9dad5d6e8d659fc09cf4b6161a9"
+    ),
+    "osx-arm64-py312": (
+        "d0b7a3eaaa55e776374ff6c1b61aaed6b188e0c919f049253e9b907c591e0e26"
+    ),
+    "linux-64-py311": (
+        "a823cc3949b287c57876ac35e9e59448d17db5742fab34f3ff9c45d0a6d27172"
+    ),
+    "linux-64-py312": (
+        "138ef811596b6a4c0e45445863e3ceb2023fa5f6f124a173e9a70a62ee8ed5b1"
+    ),
+}
 
 
 def _compact_mmode_mapping(tmp_path: Path) -> dict[str, Any]:
@@ -379,4 +393,6 @@ def test_a_point_only_mmode_run_keeps_its_scientific_sha256(
     result = Simulator.from_mapping(
         _compact_mmode_mapping(tmp_path), base_dir=tmp_path
     ).run(progress=False)
-    assert result.scientific_sha256 == POINT_ONLY_SCIENTIFIC_SHA256
+    assert_digest_in_cell(
+        POINT_ONLY_SCIENTIFIC_SHA256, "point-only m-mode run", result.scientific_sha256
+    )

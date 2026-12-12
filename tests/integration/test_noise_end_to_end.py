@@ -18,6 +18,7 @@ from radiosim.core.noise import NOISE_GENERATOR
 from radiosim.core.result import SimulationResult
 from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import backend_execution, hybrid_config_mapping
+from tests.support.digest_cells import assert_digest_in_cell
 
 pytestmark = pytest.mark.integration
 
@@ -115,22 +116,50 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: The two changes met at a merge and both were re-measured there (two fresh
 #: processes): the noisy and noiseless cubes are bit-identical to row 62's, and
 #: row 70's dates enter the digest on top; a tree holding only those two changes
-#: gives the same values.  They are the osx-arm64 Python 3.11 ones; Python 3.12
-#: gives ``3743a71d...`` and ``18f03841...``.
-NOISY_HYBRID_SCIENTIFIC_SHA256 = (
-    "237c3e0ea87c54d9fd80b2f17d13565cea2cb2920200843fca47c7224192a343"
-)
-NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
-    "f6870e7682186ebfbddbed44c8848964265f59733cf1788ec4b0111a19f45690"
-)
+#: gives the same values.
+#: One value per cell (queue row 47).  The four cells' sigmas are bit-identical
+#: and their noiseless cubes differ by round-off: at most 4.1e-15 of the peak
+#: between the two Pythons of one platform, 4.9e-13 between osx-arm64 and
+#: linux-64.  No osx-64 value is recorded yet.
+NOISY_HYBRID_SCIENTIFIC_SHA256 = {
+    "osx-arm64-py311": (
+        "237c3e0ea87c54d9fd80b2f17d13565cea2cb2920200843fca47c7224192a343"
+    ),
+    "osx-arm64-py312": (
+        "3743a71daf564494d5a1c9c1f28fd2cf7a790b80d779c0273bb7163eb18c002d"
+    ),
+    "linux-64-py311": (
+        "b905476a593ef99addd831a4f8cc86c4b1bd5b85b4394e0849014de88f617108"
+    ),
+    "linux-64-py312": (
+        "22826f3776754be777eeb02dcb658bdc81f1dad9aaeb6128a7a62cc0203b62aa"
+    ),
+}
+NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
+    "osx-arm64-py311": (
+        "f6870e7682186ebfbddbed44c8848964265f59733cf1788ec4b0111a19f45690"
+    ),
+    "osx-arm64-py312": (
+        "18f0384138de9547b98bdb461fcbed36dd7c6d35579ea7b1fd698dd0d213cbe6"
+    ),
+    "linux-64-py311": (
+        "d97e6cebed9bdc35b94913fda55bcb4481b852f2ef654bfde7693f6ea0fe44a7"
+    ),
+    "linux-64-py312": (
+        "4bf6156eb1cc6e4523c02a4869e0f4eff58677014c1bd3eadf1fd8134a1e4b52"
+    ),
+}
 
 
 def test_the_noisy_scientific_digest_is_pinned(tmp_path: Path) -> None:
     result = _run(tmp_path, noise=_noise())
-    assert result.scientific_sha256 == NOISY_HYBRID_SCIENTIFIC_SHA256
-    assert (
-        result.noise["noiseless_scientific_sha256"]
-        == NOISELESS_HYBRID_SCIENTIFIC_SHA256
+    assert_digest_in_cell(
+        NOISELESS_HYBRID_SCIENTIFIC_SHA256,
+        "noiseless hybrid run",
+        result.noise["noiseless_scientific_sha256"],
+    )
+    assert_digest_in_cell(
+        NOISY_HYBRID_SCIENTIFIC_SHA256, "noisy hybrid run", result.scientific_sha256
     )
 
 
@@ -445,7 +474,11 @@ def test_mmode_supports_noise_through_the_same_stage(
     result = Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
     assert result.solver.solver == "mmode"
     # The noiseless parent is the pinned m-mode digest of the same run.
-    assert result.noise["noiseless_scientific_sha256"] == POINT_ONLY_SCIENTIFIC_SHA256
+    assert_digest_in_cell(
+        POINT_ONLY_SCIENTIFIC_SHA256,
+        "point-only m-mode run",
+        result.noise["noiseless_scientific_sha256"],
+    )
     assert result.noise_sigma is not None and np.all(result.noise_sigma > 0.0)
 
 
