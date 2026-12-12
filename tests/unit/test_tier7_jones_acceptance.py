@@ -818,6 +818,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
                 "kind": "gradient",
                 "vertical_tec_tecu": 40.0,
                 "gradient_east_tecu_per_km": 0.6,
+                "evaluated_at": "pierce_point_shell",
             },
             "minimum_elevation_deg": 0.0,
         }

@@ -1616,14 +1616,16 @@ rotation and scales exactly as :math:`1/\nu^2` through :math:`\lambda^2`. The
 two are separable by that difference alone: halve the frequency and the phase
 doubles while the rotation angle quadruples.
 
-:math:`k_\mathrm{TEC} = 40.308 \times 10^{16} / c \approx 1.3445 \times 10^{9}`
-Hz TECU⁻¹, which is the standard :math:`40.308\, \mathrm{TEC}/\nu^2` excess path
-written as a phase, with one TECU being :math:`10^{16}` electrons m⁻².
+:math:`k_\mathrm{TEC} = K \times 10^{16} / c = 1.34453659 \times 10^{9}`
+Hz TECU⁻¹ with :math:`K = e^2 / (8 \pi^2 \epsilon_0 m_e) = 40.308193`
+m³ s⁻² from the CODATA 2022 constants: the standard
+:math:`K\, \mathrm{TEC}/\nu^2` excess path written as a phase, with one TECU
+being :math:`10^{16}` electrons m⁻².
 
 **The sign is a phase advance.** A plasma has refractive index
-:math:`n = 1 - 40.308\, N_e/\nu^2 < 1`, so the excess *phase* path is
-:math:`-40.308\, \mathrm{TEC}/\nu^2` while the excess *group* path is
-:math:`+40.308\, \mathrm{TEC}/\nu^2`: the ionosphere advances the carrier and
+:math:`n = 1 - K\, N_e/\nu^2 < 1`, so the excess *phase* path is
+:math:`-K\, \mathrm{TEC}/\nu^2` while the excess *group* path is
+:math:`+K\, \mathrm{TEC}/\nu^2`: the ionosphere advances the carrier and
 delays the envelope. RadioSim maps a delay :math:`\tau` to
 :math:`e^{-2\pi i \nu \tau}` everywhere (``Kd``, ``Rc``, ``T`` and the
 geometric :math:`K = e^{-2\pi i\, \vec b \cdot \vec s}` with
@@ -1637,7 +1639,7 @@ The visible consequence is the direction of refraction. Under a column that
 grows along :math:`\hat x` on the ground, a baseline picks up
 :math:`\phi_p - \phi_q = -2\pi k_\mathrm{TEC}(\mathrm{sTEC}_q -
 \mathrm{sTEC}_p)/\nu`, the geometric phase of a source displaced by
-:math:`\delta\theta = 40.308\, \partial\mathrm{TEC}/\partial x\,/\nu^2`
+:math:`\delta\theta = K\, \partial\mathrm{TEC}/\partial x\,/\nu^2`
 radians **toward higher TEC**: the wavefront is advanced where the column is
 larger, so it arrives as if from that side. At 150 MHz a 0.01 TECU km⁻¹
 gradient moves sources by about 37 arcsec.
@@ -1667,23 +1669,215 @@ for a 350 km shell — so ``Z`` cannot produce an unbounded phase. What fails at
 low elevation is the thin-shell approximation itself, which is why ``Z`` carries
 a minimum elevation too.
 
-Two vertical-TEC models are offered:
+Four vertical-TEC models are offered:
 
 * ``constant`` — one column for the whole array. Every antenna sees the same
   scalar phase for a given direction, so it cancels source by source on every
   baseline and changes no visibility, for a single source or a wide field.
-* ``gradient`` — a linear gradient in topocentric East and North, evaluated at
-  **each antenna's own ionospheric pierce point**. This is the minimal model
-  that makes the phase differ between antennas, and therefore the minimal model
-  with a closure-visible effect.
+* ``gradient`` — a linear gradient in topocentric East and North. This is the
+  minimal model that makes the phase differ between antennas. What "per
+  kilometre" is measured along is a required choice (below).
+* ``turbulent`` — a seeded von Kármán or Kolmogorov screen added to a background
+  column, optionally drifting with frozen flow (below).
+* ``ionex`` — the vertical column read from IONEX 1.x global maps (below).
+
+Where a gradient is evaluated
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``evaluated_at`` is required with ``kind: gradient``; its three values are three
+different statements about the ionosphere:
+
+``pierce_point_shell``
+    :math:`\mathrm{VTEC} = V_0 + \vec g \cdot \vec x`, with :math:`\vec x` the
+    arc on the shell from the point above the array reference position to the
+    antenna's own pierce point.
+``pierce_point_ground_projected``
+    The same point, with the arc projected to the ground, so it is
+    :math:`R_E/(R_E+h)` as long.
+``antenna``
+    :math:`\mathrm{VTEC} = V_0 + \vec g \cdot \vec b`, with :math:`\vec b` the
+    antenna's own offset: one vertical column per antenna, the same in every
+    direction before the slant factor (the isoplanatic reading).
+
+The pierce points come from intersecting each antenna's ray with the shell in
+three dimensions. Two parallel rays a distance :math:`b` apart cross the shell
+:math:`b` apart at zenith, but only :math:`b \cos z/\cos z'` apart along the
+azimuth at zenith angle :math:`z`. So the readings differ. Differential slant
+column of an eastward 3 km baseline seen due East, for a 350 km shell and a
+gradient of (0.05, 0.03) TECU km⁻¹:
+
+=========  ======================  ==================================  ============
+Elevation  ``pierce_point_shell``  ``pierce_point_ground_projected``   ``antenna``
+=========  ======================  ==================================  ============
+90°        0.1500 TECU             0.1422 TECU                         0.1500 TECU
+70°        0.1575 TECU             0.1493 TECU                         0.1586 TECU
+45°        0.1926 TECU             0.1825 TECU                         0.2021 TECU
+20°        0.2483 TECU             0.2354 TECU                         0.3300 TECU
+=========  ======================  ==================================  ============
+
+The slant factor itself is evaluated once per direction, at the array
+reference's elevation, for every antenna.
+
+Turbulent screens and frozen flow
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A ``turbulent`` screen is a Gaussian random vertical-TEC fluctuation with the
+power spectrum :math:`\Phi(\kappa) = A\,(\kappa^2 + \kappa_0^2)^{-11/6}`. With
+:math:`D(r) = 2\int \mathrm{d}^2\kappa\, \Phi\,(1-\cos \kappa\cdot r)`, the pure
+power law gives :math:`D(r) = K_D A\, r^{5/3}`, :math:`K_D = 14.0534`. Every
+choice is required:
+
+``strength``
+    ``r0`` (Fried's length of the *phase* at ``reference_frequency_hz`` through
+    the vertical column, :math:`D_\phi = 6.8839\,(r/r_0)^{5/3}`),
+    ``diffractive_scale`` (:math:`D_\phi(r_\mathrm{diff}) = 1\ \mathrm{rad^2}`
+    at ``reference_frequency_hz``, the LOFAR convention) or
+    ``differential_tec_rms`` (``rms_tecu`` at ``separation_m``). All three set
+    the inertial-range amplitude :math:`A`; under a finite outer scale the
+    realised structure function at large separations is lower, as it should be.
+``outer_scale``
+    ``von_karman`` with ``outer_scale_m`` (:math:`\kappa_0 = 2\pi/L_0`), or
+    ``kolmogorov`` with ``largest_scale_m``: the pure law down to
+    :math:`2\pi/L_\mathrm{max}`. The missing large scales make the structure
+    function fall short of the pure law by a relative
+    :math:`(3\pi/K_D)\,(2\pi r/L_\mathrm{max})^{1/3} = 0.6706\,(2\pi
+    r/L_\mathrm{max})^{1/3}` at separation :math:`r`: 2.7 % at 1 km and 7.2 % at
+    20 km for :math:`L_\mathrm{max} = 10^8` m, 12.4 % at 1 km for
+    :math:`10^6` m. It falls only as :math:`L_\mathrm{max}^{-1/3}`, so 1 % at
+    20 km needs :math:`L_\mathrm{max} \approx 10^{12}` m (a few hundred more
+    modes). The 1 m inner cut adds a shortfall of
+    :math:`(12\pi/5K_D)\,(2\pi r/1\,\mathrm{m})^{-5/3} = 0.5365\,(\dots)^{-5/3}`,
+    below :math:`10^{-4}` beyond 5 m.
+``screen_plane``
+    ``ground_projected`` or ``shell``: arcs to each antenna's own pierce point,
+    projected to the ground or on the shell (:math:`(R_E+h)/R_E` as long). The screen's lengths and its drift
+    velocity are measured in this plane.
+``seed``
+    The realisation, an integer in :math:`[0, 2^{63})`.
+
+The screen is a sum of Fourier modes evaluated exactly at every pierce point,
+so it has no grid and no interpolation artefact. The wavenumber plane from the
+lowest wavenumber to :math:`2\pi / 1\ \mathrm{m}` is cut into 16 log-spaced
+radial bins per decade and 8 sectors; each cell holds one mode with its exact
+spectral weight, a wavenumber drawn inside the cell with density
+:math:`\propto \Phi`, and two standard normals. The ensemble structure function
+therefore equals the continuous one over that band; one realisation is not
+ergodic. Every draw comes from Philox4x32-10 under this screen's own key, so the
+screen depends on the seed alone — not on the backend, the worker count, or the
+antennas and times of the run. Measured: with :math:`L_\mathrm{max} = 10^6` m,
+over 800 realisations, the structure function equals the band-limited law
+(Fried's law minus the shortfall above) to within 0.6 % ± 0.9 % at 50 m, 1 km
+and 3 km, where that law is 4.6 %, 12.4 % and 18 % below Fried's; a von Kármán
+screen agrees with its closed form from 200 m to 40 km within four standard
+errors.
+
+An optional ``drift`` moves the screen rigidly. Its value at position
+:math:`x` and time :math:`t` is the static value at
+:math:`x - v\,(t - t_\mathrm{ref})`, with :math:`t - t_\mathrm{ref}` in SI seconds
+from the required ``reference_epoch_utc``, so a run over some of the times gets
+the same values at those times as the full run. The velocity is
+``east_north`` (components) or ``speed_azimuth`` with an azimuth from North
+through East and a required ``azimuth_names``: ``toward`` (the direction the
+screen moves to) or ``from`` (the direction it comes from, the wind
+convention).
+
+A ``gradient`` takes the same ``drift``, but only together with
+``faraday_from_tec`` (below). Translating a linear gradient adds a uniform
+column. Through the dispersive phase a uniform column cancels in every
+correlation, so the drift would be a configured effect with no effect and is
+refused; through a rotation measure derived from the column it turns the
+polarization of every antenna, which polarized visibilities see.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: turbulent
+         vertical_tec_tecu: 15.0
+         strength: {kind: r0, r0_m: 5000.0, reference_frequency_hz: 1.5e8}
+         outer_scale: {kind: von_karman, outer_scale_m: 30000.0}
+         screen_plane: shell
+         seed: 20261211
+         drift:
+           velocity:
+             kind: speed_azimuth
+             speed_m_per_s: 150.0
+             azimuth_deg: 60.0
+             azimuth_names: toward
+           reference_epoch_utc: "2025-01-01T00:00:00"
+       minimum_elevation_deg: 5.0
+
+IONEX maps
+~~~~~~~~~~
+
+``ionex`` reads two-dimensional TEC maps, and RMS maps when present, from an
+IONEX 1.x file (Schaer, Gurtner & Feltens 1998) with a reader in RadioSim and no
+new dependency. ``time_interpolation`` is required: ``rotated_linear`` (the
+standard's recommendation: each map turned about the polar axis by the Earth's
+rotation since its epoch, 360° per day, then weighted linearly), ``linear``,
+``rotated_nearest`` or ``nearest``. ``spatial_interpolation`` is required:
+``bilinear`` (the standard's 4-point formula) or ``nearest``.
+
+The shell is the file's own: its ``BASE RADIUS`` and single-layer ``HGT1``. The
+pierce point is found on that sphere from the antenna's geocentric latitude
+(the standard tabulates geocentric latitude). ``shell_height_km`` is therefore
+refused with ``ionex``. The file enters ``jones_sha256`` by its SHA-256, not by
+its path; a relative path resolves against the document.
+
+``slant_mapping`` is required and turns the interpolated vertical column into
+the slant one. ``thin_shell`` is :math:`1/\cos z'` on the file's layer.
+``modified_single_layer`` is the MSLM of Schaer and CODE,
+:math:`1/\cos z''` with :math:`\sin z'' = R \sin(\alpha z)/(R + H)`, where
+``height_km`` (:math:`H`) and ``alpha`` are required: CODE estimates its global
+maps with :math:`H = 506.7` km and :math:`\alpha = 0.9782`, a fit to JPL's
+extended slab model. The pierce point stays on the file's layer either way;
+with :math:`\alpha = 1` and :math:`H` the layer height the MSLM is the thin
+shell.
+
+The file's ``MAPPING FUNCTION`` record (``COSZ``, ``QFAC``, ``NONE`` or absent)
+describes how the producer estimated the maps and is recorded; it does not gate
+the file, because the values are vertical TEC in every case. CODE's production
+maps say ``NONE``.
+
+Height maps, which the standard's own two-dimensional example carries, are
+read: maps of zeros describe the one shell at ``HGT1`` and are accepted and
+recorded; a non-zero or unavailable height describes a layer of varying height,
+which a thin shell does not model, and is refused.
+
+Refused: three-dimensional maps; height maps that are not zero everywhere; a
+map with a negative value; a run whose times reach outside the maps (they are
+not extrapolated); a pierce point outside the map's latitudes, or one whose
+interpolation needs a ``9999`` value.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: ionex
+         file: COD0OPSFIN_20250010000_01D_01H_GIM.INX
+         time_interpolation: rotated_linear
+         spatial_interpolation: bilinear
+         slant_mapping:
+           kind: modified_single_layer
+           height_km: 506.7
+           alpha: 0.9782
+       minimum_elevation_deg: 10.0
 
 Faraday rotation, and the boundary with the sky
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:math:`\mathrm{RM_{ion}}` is configured directly, per array or per antenna. It
-is **not** derived from the electron column and a geomagnetic field model:
-RadioSim has no magnetic-field model and does not ingest one. ``RMextract`` is
-the tool that produces the number to write here.
+The ionospheric rotation measure :math:`\mathrm{RM_{ion}}` has two readings, and
+a ``Z`` block carries at most one:
+
+``faraday``
+    The number itself, per array or per antenna, used as written in every
+    direction and at every time. This is where a value computed elsewhere goes,
+    with ``RMextract`` for example.
+``faraday_from_tec``
+    Derived, per antenna, direction and time, from this block's own slant column
+    and the geomagnetic field.
 
 ``jones.Z`` owns *ionospheric* rotation only. A source's own
 ``rotation_measure`` is intrinsic, belongs to the sky model, and is applied
@@ -1691,6 +1885,79 @@ there (:doc:`sky_models`). The two live in different objects and different
 frames: they **compose**, rotating the observed polarization angle by
 :math:`(\mathrm{RM_{src}} + \mathrm{RM_{ion}}) \lambda^2`, and they cannot be
 configured twice by accident.
+
+Faraday rotation from the TEC and the geomagnetic field
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With every electron on the thin shell, the line-of-sight integral is a product
+at the pierce point:
+
+.. math::
+
+   \mathrm{RM_{ion}} = \frac{e^3}{8 \pi^2 \epsilon_0 m_e^2 c^3}
+       \int n_e B_\parallel\, \mathrm{d}l
+       = 2.6312 \times 10^{-13}\; \mathrm{sTEC}\; B_\parallel
+       \quad [\mathrm{rad\,m^{-2}};\ \mathrm{m^{-2}},\ \mathrm{T}].
+
+:math:`B_\parallel` is the field along the direction of propagation, **positive
+toward the observer**. A positive :math:`\mathrm{RM}` raises the IAU position
+angle (North through East) by :math:`\mathrm{RM}\,\lambda^2`, as a source's own
+``rotation_measure`` does. The field points down in the northern hemisphere and
+up in the southern one, so for 10 TECU overhead on 2025-01-01 the derived value
+is +1.04 rad m⁻² at LOFAR and −0.55 rad m⁻² at HERA. At HERA it runs from −0.81 to
+−0.29 rad m⁻² around the 45° circle: one number for the whole field is not a good
+description of a wide one.
+
+``sTEC`` is this block's own slant column, from any of the four TEC kinds, so the
+rotation follows a drifting screen or a series of IONEX maps in time. Every
+choice is required:
+
+``field_model``
+    ``igrf14``, the 14th generation International Geomagnetic Reference Field
+    (1900.0 to 2030.0, degree 13), evaluated from IAGA's own coefficient table,
+    which ships with RadioSim and is checked against its SHA-256.
+``field_epoch``
+    ``{kind: observation_time}`` reads the field at each sample's UTC date:
+    linear in decimal year between the model's five-year epochs, and with its
+    secular variation after 2025.0. ``{kind: fixed, decimal_year: 2025.0}`` freezes
+    it at one epoch.
+``pierce_point_coordinates``
+    ``geocentric`` finds the pierce point on the thin shell's own spherical
+    Earth, with the site at its geocentric latitude. ``geodetic`` follows the true
+    ray from the WGS84 site to the height above the ellipsoid.
+``field_height``
+    ``{kind: screen_height}`` reads the field at the screen's shell (the file's
+    with ``ionex``). ``{kind: explicit, height_km: 450.0}`` reads it where the same
+    ray reaches another height; the column is unchanged.
+``slant_tec``
+    Asked only with the ``ionex`` ``modified_single_layer`` mapping, the one
+    screen with two slant factors, and refused elsewhere:
+    ``screen_slant_mapping`` uses the same column as the dispersive phase,
+    ``thin_shell`` the geometric factor of the file's layer.
+
+For 10 TECU, over a grid of 36 azimuths at 90°, 70°, 45° and 20° elevation, the
+largest change of the derived value was 0.004 (HERA) and 0.007 rad m⁻² (LOFAR)
+between the two coordinate readings, 0.013 at both sites between 2025.0 and
+2029.0, and 0.033 and 0.094 rad m⁻² between field heights of 350 and 450 km.
+
+.. code-block:: yaml
+
+   jones:
+     Z:
+       tec:
+         kind: constant
+         vertical_tec_tecu: 10.0
+       shell_height_km: 350.0
+       minimum_elevation_deg: 5.0
+       faraday_from_tec:
+         field_model: igrf14
+         field_epoch: {kind: observation_time}
+         pierce_point_coordinates: geodetic
+         field_height: {kind: screen_height}
+
+The IGRF-14 coefficients are those of IAGA Working Group V-MOD,
+`doi:10.5281/zenodo.14218973 <https://doi.org/10.5281/zenodo.14218973>`_
+(CC BY 4.0).
 
 Configuration
 ~~~~~~~~~~~~~
@@ -1700,11 +1967,11 @@ Configuration
    jones:
      Z:
        tec:
-         kind: constant             # constant | gradient
+         kind: constant             # constant | gradient | turbulent | ionex
          vertical_tec_tecu: 10.0
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
-       faraday:                     # optional; absent means phase only
+       faraday:                     # optional; or faraday_from_tec, never both
          rotation_measure_rad_m2: 0.5
          per_antenna:
            - antenna: 1
@@ -1712,7 +1979,8 @@ Configuration
 
 A ``gradient`` screen adds ``gradient_east_tecu_per_km`` and
 ``gradient_north_tecu_per_km``, at least one of which must be non-zero — a
-gradient model with no gradient is the constant model written the long way.
+gradient model with no gradient is the constant model written the long way —
+and the required ``evaluated_at``.
 The per-antenna override carries no ``feed``: a rotation measure is a property
 of the line of sight, not of a receptor.
 
@@ -1722,19 +1990,26 @@ What an interferometer actually sees
 The dispersive phase is a **scalar**, so a ``constant`` screen — which every
 antenna shares — cancels exactly in :math:`J_p C_s J_p^H`, on every baseline and
 for any field width. That is why the ``gradient`` model exists: it is the
-smallest model whose pierce points differ between antennas, and therefore the
+smallest model whose column differs between antennas, and therefore the
 smallest one with a closure-visible dispersive effect.
 
 The Faraday half is not scalar, so it survives even when both antennas share it:
 :math:`F C F^H` rotates :math:`(Q, U)` and leaves an unpolarized sky untouched.
-A ``Z`` configured with a rotation measure changes a polarized run on any array.
+A ``Z`` with a rotation measure, configured or derived, changes a polarized run
+on any array.
 
 Rejections
 ~~~~~~~~~~
 
 * A negative ``vertical_tec_tecu`` is rejected: there is no such thing as a
-  negative electron column.
-* A ``Z`` with no electrons and no rotation measure is rejected as an identity.
+  negative electron column. The same holds for the background of a
+  ``turbulent`` screen and for any value of an IONEX map.
+* A ``Z`` with no electrons and no rotation measure is rejected as an identity,
+  including IONEX maps that are zero everywhere and a ``faraday_from_tec`` over a
+  column of zero. A drift with zero velocity is
+  refused, and a turbulent strength must be positive.
+* A ``faraday_from_tec`` whose run, or whose fixed epoch, lies outside 1900.0 to
+  2030.0 is refused; the field model is not extrapolated.
 * A direction below ``minimum_elevation_deg`` is rejected when the solver
   evaluates it, exactly as for ``T``; the message names the thin-shell
   approximation rather than a divergence, because the slant factor does not
@@ -2018,8 +2293,7 @@ knowing which claim rests on which.
 computes the reference value from the published closed form *written out in the
 test body*, not by calling the production function — a test that calls the code
 it is testing is a tautology. ``Z``'s dispersive phase is checked against
-``40.308 TEC / nu^2`` metres (TMS eq. 13.128) and ``k_TEC = 1.3445e9 Hz
-TECU^-1``, with the phase-advance sign derived from ``n < 1``, a positive group
+``K TEC / nu^2`` metres (TMS eq. 13.128) with ``K`` from CODATA, with the phase-advance sign derived from ``n < 1``, a positive group
 delay, and the refraction of a source toward higher TEC through ``Simulator.run``;
 ``D``'s ``ixr`` kind against the singular-value IXR of Carozzi & Woan (2011)
 and its unpolarized cross-hand response; ``T``'s zenith hydrostatic delay and

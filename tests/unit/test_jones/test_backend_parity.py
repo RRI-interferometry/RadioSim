@@ -750,9 +750,49 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
             "vertical_tec_tecu": 40.0,
             "gradient_east_tecu_per_km": 0.5,
             "gradient_north_tecu_per_km": -0.3,
+            "evaluated_at": "pierce_point_shell",
         },
         "shell_height_km": 250.0,
         "minimum_elevation_deg": 0.0,
+    }
+}
+
+#: A seeded turbulent screen drifting with frozen flow: the screen's column
+#: is computed on the host and must reach every backend unchanged.
+_PARITY_IONOSPHERE_TURBULENT: dict[str, Any] = {
+    "Z": {
+        "tec": {
+            "kind": "turbulent",
+            "vertical_tec_tecu": 25.0,
+            "strength": {"kind": "r0", "r0_m": 600.0, "reference_frequency_hz": 1.5e8},
+            "outer_scale": {"kind": "von_karman", "outer_scale_m": 20000.0},
+            "screen_plane": "shell",
+            "seed": 20261211,
+            "drift": {
+                "velocity": {
+                    "kind": "east_north",
+                    "east_m_per_s": 180.0,
+                    "north_m_per_s": -60.0,
+                },
+                "reference_epoch_utc": "2024-12-31T23:00:00",
+            },
+        },
+        "minimum_elevation_deg": 0.0,
+    }
+}
+
+#: A rotation measure derived from the column and the IGRF: one angle per
+#: antenna and direction, computed on the host.
+_PARITY_IONOSPHERE_DERIVED_FARADAY: dict[str, Any] = {
+    "Z": {
+        "tec": {"kind": "constant", "vertical_tec_tecu": 60.0},
+        "minimum_elevation_deg": 0.0,
+        "faraday_from_tec": {
+            "field_model": "igrf14",
+            "field_epoch": {"kind": "observation_time"},
+            "pierce_point_coordinates": "geodetic",
+            "field_height": {"kind": "screen_height"},
+        },
     }
 }
 
@@ -799,6 +839,8 @@ _PARITY_7G_CASES = [
     ("T-simple", _PARITY_TROPOSPHERE_SIMPLE),
     ("Z", _PARITY_IONOSPHERE),
     ("Z-gradient", _PARITY_IONOSPHERE_GRADIENT),
+    ("Z-turbulent", _PARITY_IONOSPHERE_TURBULENT),
+    ("Z-faraday-from-tec", _PARITY_IONOSPHERE_DERIVED_FARADAY),
     ("T+Z", {**_PARITY_TROPOSPHERE, **_PARITY_IONOSPHERE}),
 ]
 

@@ -321,6 +321,68 @@ Added
   (measured on the fixture with no ``jones:``, and with ``G``, ``B`` and
   ``Kd`` blocks). The m-mode solver still refuses every optional term.
 
+- **Ionospheric Faraday rotation derived from the TEC.**
+  ``jones.Z.faraday_from_tec`` computes ``RM = K_F sTEC B_par`` per antenna,
+  direction and time from the block's own slant column (any ``tec`` kind) and
+  the IGRF-14 field at the pierce point, positive toward the observer;
+  ``K_F = e^3 / (8 pi^2 eps_0 m_e^2 c^3)`` from CODATA 2022. Required, with no
+  default: ``field_model`` (``igrf14``), ``field_epoch`` (``observation_time``, or
+  ``fixed`` at a decimal year), ``pierce_point_coordinates`` (``geocentric`` or
+  ``geodetic``) and ``field_height`` (``screen_height`` or ``explicit``);
+  ``slant_tec`` is asked only with the ``ionex`` ``modified_single_layer``
+  mapping. ``faraday``, the configured rotation measure, is the other reading
+  and is unchanged; a block takes one or the other. IAGA's coefficient table
+  ships with the package (no new dependency). Measured: the field equals
+  ``ppigrf`` 2.2.0 to 7e-11 nT at 40 random points at each of 1900.0, 1995.0,
+  2020.0 and 2025.0 (between epochs ``ppigrf`` interpolates in days, the IGRF
+  definition in decimal years, up to 0.13 nT apart in 2012 and 2026); an axial
+  dipole over a uniform column equals its closed form to 1e-8; and the size and
+  sense of the rotation equal those of a wave propagated through a magnetized
+  electron gas at 1 GHz to 2e-5. A ``gradient`` screen accepts the frozen-flow
+  ``drift`` with ``faraday_from_tec``, where it changes polarized visibilities.
+  ``mmode`` refuses it like every optional Jones term. Documents without the
+  block keep their cube and every fingerprint (six documents, with and without
+  ``jones.Z``).
+
+- **Ionosphere: turbulent screens, frozen flow and IONEX maps.** ``jones.Z.tec``
+  gains two kinds. ``turbulent`` is a seeded von Karman or Kolmogorov
+  vertical-TEC screen added to a background column; ``strength`` (``r0`` or
+  ``diffractive_scale`` at a reference frequency, or ``differential_tec_rms``
+  at a separation), ``outer_scale`` (``von_karman`` or ``kolmogorov`` with a
+  largest scale), ``screen_plane`` (``ground_projected`` or ``shell``) and
+  ``seed`` are required. The screen is a Fourier-mode sum evaluated exactly at
+  every pierce point (no grid), drawn from Philox4x32-10 under its own key, so
+  it does not depend on the backend, worker count, antennas or times of a run.
+  The modelled band (``2 pi / L_max`` or ``0`` to ``2 pi / 1 m``) makes a
+  Kolmogorov screen's structure function fall short of ``6.8839 (r/r0)^(5/3)``
+  by ``0.6706 (2 pi r / L_max)^(1/3)`` to leading order: 2.7 % at 1 km and
+  7.2 % at 20 km for ``L_max = 1e8 m``, 12.4 % at 1 km for ``1e6 m``. Over 800
+  realisations with ``L_max = 1e6 m`` the mode sum equals that band-limited law
+  to within 0.6 % +- 0.9 % at 50 m, 1 km and 3 km; a von Karman screen agrees
+  with its closed form from 200 m to 40 km within four standard errors. An optional ``drift``
+  translates it with frozen flow from a required ``reference_epoch_utc``; the
+  velocity is ``east_north`` or ``speed_azimuth`` with a required
+  ``azimuth_names: toward | from``. A ``gradient`` without a
+  derived rotation measure takes no drift, because a translated linear gradient
+  then changes no visibility (measured: 1.4e-12 relative on the fixture
+  workload). ``ionex`` reads IONEX 1.x TEC and RMS maps with a
+  reader in RadioSim; ``time_interpolation`` (``rotated_linear``, ``linear``,
+  ``rotated_nearest``, ``nearest``) and ``spatial_interpolation``
+  (``bilinear``, ``nearest``) are required, and so is ``slant_mapping``:
+  ``thin_shell`` or ``modified_single_layer`` with a required ``height_km``
+  and ``alpha`` (CODE uses 506.7 km and 0.9782). The pierce layer is the
+  file's own, so ``shell_height_km`` is refused with it; the file enters
+  ``jones_sha256`` by its SHA-256. The file's ``MAPPING FUNCTION`` record is
+  recorded and does not gate the file (CODE's production maps say ``NONE``);
+  height maps of zeros are read and recorded. Three-dimensional maps, height
+  maps that are not zero, negative map values and runs outside the maps are
+  refused. A CODE final map file (2025-01-01) was read and checked against
+  values taken from its text by hand. Adding these kinds moved no cube,
+  ``scientific_sha256``, ``provenance_sha256`` or ``jones_sha256`` of a document
+  that does not use them (four documents: no ``jones``, ``constant`` with
+  Faraday, ``gradient``, ``T`` with ``Z``); the TEC entry under "Changed" moves
+  the three with ``Z``.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
@@ -2110,6 +2172,23 @@ Changed
   times, one Dask ``whole_array`` solve took 7351 s and 14.4 GB peak RSS, and
   NumPy took 29.9 s (2026-12-11, M1 Max). The figures are in
   ``docs/user_guide/backends.rst``, "Realistic-array workload".
+
+- **Breaking:** ``jones.Z.tec`` with ``kind: gradient`` requires
+  ``evaluated_at``: ``pierce_point_shell``, ``pierce_point_ground_projected`` or
+  ``antenna``. The column was evaluated at the reference ray's ground arc plus
+  the antenna's unprojected ground offset, which is no point on the shell: for a
+  350 km shell, a (0.05, 0.03) TECU/km gradient and eastward baselines of
+  0.1 to 10.8 km seen due East, its differential column was 5.5 % above the
+  ground-projected reading's at zenith and 40 % above at 20 degrees elevation,
+  and 0.7 %, 5 % and 33 % above the shell reading's at 70, 45 and 20 degrees.
+  Each antenna's own ray is now intersected with the shell in three dimensions.
+  ``antenna`` keeps the previous differential column, as a stated choice. The
+  ``turbulent`` screen uses the same pierce points. The TEC phase constant is now derived
+  from CODATA 2022, ``e^2 / (8 pi^2 eps_0 m_e) = 40.308193`` instead of
+  ``40.308``, which raises every dispersive phase by 4.79e-6 of itself. A
+  missing ``evaluated_at`` or ``ionex.slant_mapping`` is refused with the values
+  it accepts. Runs without ``jones.Z`` are unchanged. See
+  :doc:`migration_guide`.
 
 - **Breaking:** a UVFITS export states two choices where they matter, each
   refused by name before the run when required and missing, and refused for

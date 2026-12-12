@@ -1487,6 +1487,7 @@ def test_the_gradient_screen_reads_the_instruments_own_positions(tmp_path) -> No
                     "kind": "gradient",
                     "vertical_tec_tecu": 10.0,
                     "gradient_east_tecu_per_km": 0.2,
+                    "evaluated_at": "pierce_point_shell",
                 },
                 "minimum_elevation_deg": 1.0,
             }

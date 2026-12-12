@@ -94,7 +94,29 @@ from radiosim.core.jones.gain import (
     ResolvedGainTimeModel,
 )
 from radiosim.core.jones.gain_table import GainTableError, read_gain_table
-from radiosim.core.jones.ionosphere import IonosphereJones, ResolvedTecModel
+from radiosim.core.jones.geomagnetic import (
+    ResolvedGeomagneticFaraday,
+    decimal_year,
+    igrf14,
+)
+from radiosim.core.jones.ionex import (
+    IonexFormatError,
+    ResolvedIonexTecModel,
+    geocentric_antenna_coordinates,
+    read_ionex,
+)
+from radiosim.core.jones.ionosphere import (
+    EARTH_RADIUS_M,
+    IonosphereJones,
+    ResolvedTecModel,
+)
+from radiosim.core.jones.ionosphere_screens import (
+    ResolvedFrozenFlow,
+    ResolvedTurbulentTecModel,
+    TurbulentScreen,
+    screen_velocity_east_north,
+    tec_structure_amplitude,
+)
 from radiosim.core.jones.parallactic import SUPPORTED_MOUNT_TYPES
 from radiosim.core.jones.polarization_leakage import (
     LeakageCoefficient,
@@ -1344,24 +1366,218 @@ def _resolve_troposphere_term(
     )
 
 
+def _resolve_screen_drift(config: Any) -> ResolvedFrozenFlow | None:
+    """Return the resolved frozen-flow drift of a ``jones.Z`` screen, or ``None``."""
+    if config is None:
+        return None
+    velocity = config.velocity
+    if velocity.kind == "east_north":
+        east, north = float(velocity.east_m_per_s), float(velocity.north_m_per_s)
+    else:
+        east, north = screen_velocity_east_north(
+            speed_m_per_s=float(velocity.speed_m_per_s),
+            azimuth_deg=float(velocity.azimuth_deg),
+            azimuth_names=velocity.azimuth_names,
+        )
+    return ResolvedFrozenFlow(
+        velocity_east_m_per_s=east,
+        velocity_north_m_per_s=north,
+        reference_epoch_utc=str(config.reference_epoch_utc),
+    )
+
+
+def _resolve_turbulent_tec_model(config: Any) -> ResolvedTurbulentTecModel:
+    """Return the resolved ``turbulent`` screen of a ``jones.Z`` block."""
+    strength = config.strength
+    if strength.kind == "r0":
+        amplitude = tec_structure_amplitude(
+            "r0",
+            length_m=float(strength.r0_m),
+            reference_frequency_hz=float(strength.reference_frequency_hz),
+        )
+    elif strength.kind == "diffractive_scale":
+        amplitude = tec_structure_amplitude(
+            "diffractive_scale",
+            length_m=float(strength.diffractive_scale_m),
+            reference_frequency_hz=float(strength.reference_frequency_hz),
+        )
+    else:
+        amplitude = tec_structure_amplitude(
+            "differential_tec_rms",
+            length_m=float(strength.separation_m),
+            rms_tecu=float(strength.rms_tecu),
+        )
+    outer = config.outer_scale
+    length_m = float(
+        outer.outer_scale_m if outer.kind == "von_karman" else outer.largest_scale_m
+    )
+    try:
+        screen = TurbulentScreen(
+            amplitude=amplitude,
+            outer_scale=outer.kind,
+            length_m=length_m,
+            seed=int(config.seed),
+        )
+    except ValueError as exc:
+        raise InvalidJonesConfigError(f"jones.Z.tec.outer_scale: {exc}") from exc
+    return ResolvedTurbulentTecModel(
+        vertical_tec_tecu=float(config.vertical_tec_tecu),
+        screen=screen,
+        screen_plane=config.screen_plane,
+        drift=_resolve_screen_drift(config.drift),
+        strength=strength.model_dump(mode="json"),
+    )
+
+
+def _resolve_ionex_tec_model(
+    config: Any,
+    *,
+    instrument: ResolvedInstrument,
+    run_times_mjd: np.ndarray,
+) -> ResolvedIonexTecModel:
+    """Return the resolved ``ionex`` maps of a ``jones.Z`` block.
+
+    Refuses a file this reader cannot use, a map with a negative column (R9),
+    and a run that reaches outside the file's epochs.
+    """
+    try:
+        ionex = read_ionex(config.file)
+    except (OSError, IonexFormatError) as exc:
+        raise InvalidJonesConfigError(f"jones.Z.tec.file: {exc}") from exc
+    finite = ionex.tec_tecu[np.isfinite(ionex.tec_tecu)]
+    if finite.size and float(np.min(finite)) < 0.0:
+        raise InvalidJonesConfigError(
+            f"jones.Z.tec.file: the IONEX maps hold a negative column "
+            f"({float(np.min(finite))} TECU); a vertical electron column must be "
+            "non-negative."
+        )
+    first, last = float(ionex.epochs_mjd[0]), float(ionex.epochs_mjd[-1])
+    tolerance_days = 1e-6 / 86400.0
+    if (
+        float(np.min(run_times_mjd)) < first - tolerance_days
+        or float(np.max(run_times_mjd)) > last + tolerance_days
+    ):
+        raise InvalidJonesConfigError(
+            f"jones.Z.tec.file: the run's times, MJD {float(np.min(run_times_mjd))} "
+            f"to {float(np.max(run_times_mjd))}, reach outside the IONEX maps, MJD "
+            f"{first} to {last}; the maps are not extrapolated."
+        )
+    location = instrument.location
+    latitudes, longitudes = geocentric_antenna_coordinates(
+        latitude_deg=float(location.latitude_deg),
+        longitude_deg=float(location.longitude_deg),
+        height_m=float(location.height_m),
+        positions_enu_m=[antenna.position_enu_m for antenna in instrument.antennas],
+    )
+    return ResolvedIonexTecModel(
+        ionex=ionex,
+        time_interpolation=config.time_interpolation,
+        spatial_interpolation=config.spatial_interpolation,
+        antenna_latitudes_rad=latitudes,
+        antenna_longitudes_rad=longitudes,
+        mslm_height_m=(
+            None
+            if config.slant_mapping.kind == "thin_shell"
+            else 1000.0 * float(config.slant_mapping.height_km)
+        ),
+        mslm_alpha=(
+            None
+            if config.slant_mapping.kind == "thin_shell"
+            else float(config.slant_mapping.alpha)
+        ),
+    )
+
+
+def _resolve_geomagnetic_faraday(
+    config: Any,
+    *,
+    tec_model: ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel,
+    shell_height_m: float,
+    instrument: ResolvedInstrument,
+    run_times_mjd: np.ndarray,
+) -> ResolvedGeomagneticFaraday | None:
+    """Return the resolved ``jones.Z.faraday_from_tec`` block, or ``None``.
+
+    Refuses a run or a fixed epoch outside the field model's years.
+    """
+    if config is None:
+        return None
+    coefficients = igrf14()
+    fixed = (
+        float(config.field_epoch.decimal_year)
+        if config.field_epoch.kind == "fixed"
+        else None
+    )
+    years = (
+        [fixed]
+        if fixed is not None
+        else [decimal_year(float(np.min(run_times_mjd)))]
+        + [decimal_year(float(np.max(run_times_mjd)))]
+    )
+    location = instrument.location
+    try:
+        for year in years:
+            _ = coefficients.at(year)
+    except ValueError as exc:
+        raise InvalidJonesConfigError(
+            f"jones.Z.faraday_from_tec.field_epoch: {exc}"
+        ) from exc
+    return ResolvedGeomagneticFaraday(
+        coefficients=coefficients,
+        field_model=str(config.field_model),
+        fixed_decimal_year=fixed,
+        pierce_coordinates=config.pierce_point_coordinates,
+        field_height_m=(
+            1000.0 * float(config.field_height.height_km)
+            if config.field_height.kind == "explicit"
+            else shell_height_m
+        ),
+        base_radius_m=(
+            tec_model.ionex.base_radius_m
+            if isinstance(tec_model, ResolvedIonexTecModel)
+            else EARTH_RADIUS_M
+        ),
+        slant_tec=config.slant_tec or "screen_slant_mapping",
+        latitude_deg=float(location.latitude_deg),
+        longitude_deg=float(location.longitude_deg),
+        height_m=float(location.height_m),
+        antenna_positions_enu_m=[
+            antenna.position_enu_m for antenna in instrument.antennas
+        ],
+    )
+
+
 def _resolve_ionosphere_term(
     config: IonosphereTermConfig,
     *,
     instrument: ResolvedInstrument,
     antenna_numbers: Sequence[int],
     overrides: Mapping[int, Any],
+    run_times_mjd: np.ndarray,
 ) -> IonosphereJones:
     """Build the ``Z`` term from a validated ``jones.Z`` block."""
     tec_config = config.tec
-    tec_model = ResolvedTecModel(
-        vertical_tec_tecu=float(tec_config.vertical_tec_tecu),
-        gradient_east_tecu_per_km=float(
-            getattr(tec_config, "gradient_east_tecu_per_km", 0.0)
-        ),
-        gradient_north_tecu_per_km=float(
-            getattr(tec_config, "gradient_north_tecu_per_km", 0.0)
-        ),
-    )
+    tec_model: ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel
+    shell_height_m = 1000.0 * float(config.shell_height_km)
+    if tec_config.kind == "ionex":
+        tec_model = _resolve_ionex_tec_model(
+            tec_config, instrument=instrument, run_times_mjd=run_times_mjd
+        )
+        shell_height_m = tec_model.shell_height_m
+    elif tec_config.kind == "turbulent":
+        tec_model = _resolve_turbulent_tec_model(tec_config)
+    else:
+        tec_model = ResolvedTecModel(
+            vertical_tec_tecu=float(tec_config.vertical_tec_tecu),
+            gradient_east_tecu_per_km=float(
+                getattr(tec_config, "gradient_east_tecu_per_km", 0.0)
+            ),
+            gradient_north_tecu_per_km=float(
+                getattr(tec_config, "gradient_north_tecu_per_km", 0.0)
+            ),
+            evaluated_at=getattr(tec_config, "evaluated_at", None),
+            drift=_resolve_screen_drift(getattr(tec_config, "drift", None)),
+        )
     default_rotation_measure = (
         0.0 if config.faraday is None else float(config.faraday.rotation_measure_rad_m2)
     )
@@ -1379,9 +1595,16 @@ def _resolve_ionosphere_term(
     return IonosphereJones(
         tec_model=tec_model,
         antenna_positions_enu_m=positions,
-        shell_height_m=1000.0 * float(config.shell_height_km),
+        shell_height_m=shell_height_m,
         rotation_measures_rad_m2=rotation_measures,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        geomagnetic_faraday=_resolve_geomagnetic_faraday(
+            config.faraday_from_tec,
+            tec_model=tec_model,
+            shell_height_m=shell_height_m,
+            instrument=instrument,
+            run_times_mjd=run_times_mjd,
+        ),
     )
 
 
@@ -1868,7 +2091,8 @@ def resolve_jones_terms(
     if "Z" in configured:
         ionosphere_config = config.Z
         assert ionosphere_config is not None
-        _reject_negative_tec(float(ionosphere_config.tec.vertical_tec_tecu))
+        if ionosphere_config.tec.kind != "ionex":
+            _reject_negative_tec(float(ionosphere_config.tec.vertical_tec_tecu))
     if "Q" in configured:
         smearing_config = config.Q
         assert smearing_config is not None
@@ -1977,6 +2201,9 @@ def resolve_jones_terms(
             instrument=instrument,
             antenna_numbers=antenna_numbers,
             overrides=ionosphere_overrides,
+            run_times_mjd=np.asarray(
+                time_grid.as_astropy().mjd, dtype=np.float64
+            ).reshape(-1),
         )
 
     built_baseline: dict[str, JonesBaselineTerm] = {}
@@ -2031,6 +2258,18 @@ def resolve_jones_terms(
         letter for letter in BASELINE_TERM_ORDER if letter in built_baseline
     )
     term_snapshots = _term_snapshots(written, _draw_and_table_records(written, built))
+    ionosphere_term = built.get("Z")
+    if (
+        isinstance(ionosphere_term, IonosphereJones)
+        and type(ionosphere_term.tec_model) is ResolvedIonexTecModel
+    ):
+        # The IONEX file enters the fingerprint by its content, not its path.
+        z_snapshot = dict(term_snapshots["Z"])
+        tec_snapshot = dict(z_snapshot["tec"])
+        tec_snapshot.pop("file")
+        tec_snapshot["file_sha256"] = ionosphere_term.tec_model.ionex.sha256
+        z_snapshot["tec"] = tec_snapshot
+        term_snapshots["Z"] = z_snapshot
     provenance = JonesProvenance(
         schema_version=JONES_SCHEMA_VERSION,
         enabled_terms=enabled_terms,

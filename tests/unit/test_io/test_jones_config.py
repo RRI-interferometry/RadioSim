@@ -436,6 +436,9 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
     noticed in review or not at all.
     """
     dimensionless = {
+        "evaluated_at",
+        "faraday_from_tec",
+        "drift",
         "amplitude_error",
         "depth",
         "elevation_curve",
@@ -784,6 +787,7 @@ def test_each_zenith_delay_kind_selects_its_own_model(
                 "kind": "gradient",
                 "vertical_tec_tecu": 5.0,
                 "gradient_north_tecu_per_km": 0.1,
+                "evaluated_at": "pierce_point_shell",
             },
             GradientTecModel,
         ),
@@ -803,7 +807,11 @@ def test_a_gradient_model_with_no_gradient_is_rejected() -> None:
     with pytest.raises(ValidationError) as caught:
         IonosphereTermConfig.model_validate(
             {
-                "tec": {"kind": "gradient", "vertical_tec_tecu": 5.0},
+                "tec": {
+                    "kind": "gradient",
+                    "vertical_tec_tecu": 5.0,
+                    "evaluated_at": "antenna",
+                },
                 "minimum_elevation_deg": 5.0,
             }
         )

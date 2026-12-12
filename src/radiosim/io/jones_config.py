@@ -73,6 +73,8 @@ read in the internal convention under either setting.
 
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, TypeAlias, cast
 
@@ -103,11 +105,16 @@ __all__ = [
     "DelayOverrideConfig",
     "DelayScatterConfig",
     "DelayTermConfig",
+    "DiffractiveScaleStrength",
+    "DifferentialTecStrength",
+    "EastNorthScreenVelocity",
     "ExplicitFeedLeakage",
     "ExplicitLeakageModel",
     "ExplicitZenithDelay",
     "FrequencyPolynomialFeedLeakage",
     "FrequencyPolynomialLeakageModel",
+    "FriedLengthStrength",
+    "FrozenFlowDriftConfig",
     "GainFluctuationConfig",
     "GainOverrideConfig",
     "GainScatterConfig",
@@ -117,6 +124,8 @@ __all__ = [
     "GradientTecModel",
     "IXRFeedLeakage",
     "IXRLeakageModel",
+    "IonexTecModel",
+    "FaradayFromTecConfig",
     "IonosphereTermConfig",
     "IonosphericFaradayConfig",
     "IonosphericFaradayOverrideConfig",
@@ -124,16 +133,26 @@ __all__ = [
     "JONES_VALUE_CONVENTIONS",
     "JonesConfig",
     "JonesValueConvention",
+    "KolmogorovOuterScale",
     "LeakageOverrideConfig",
     "LeakageTermConfig",
     "LinearDriftTimeModel",
+    "ModifiedSingleLayerSlantMapping",
+    "OuterScaleConfig",
     "SaastamoinenZenithDelay",
+    "ScreenVelocityConfig",
     "SinusoidalTimeModel",
+    "SlantMappingConfig",
     "SmearingTermConfig",
+    "SpeedAzimuthScreenVelocity",
     "StaticTimeModel",
+    "ThinShellSlantMapping",
     "TroposphereTermConfig",
     "TroposphericOpacityConfig",
+    "TurbulenceStrengthConfig",
+    "TurbulentTecModel",
     "VALUE_CONVENTION_TERMS",
+    "VonKarmanOuterScale",
     "as_complex",
 ]
 
@@ -1269,13 +1288,140 @@ class TroposphereTermConfig(StrictFrozenModel):
 
 # --------------------------------------------------------------------------- Z
 
+#: An ISO 8601 UTC calendar time without a zone suffix, the form ``obs_time``
+#: start times are written in: ``2025-01-01T00:00:00`` with optional fraction.
+_ISO_UTC_EPOCH = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?")
+
+
+class EastNorthScreenVelocity(StrictFrozenModel):
+    """A screen velocity given by its topocentric East and North components.
+
+    The velocity of the screen itself, in metres per second, in the plane the
+    screen is defined in (see the screen's own documentation for that plane).
+    Signed; at least one component must be non-zero.
+    """
+
+    kind: Literal["east_north"]
+    east_m_per_s: _StrictFiniteFloat
+    north_m_per_s: _StrictFiniteFloat
+
+    @model_validator(mode="after")
+    def require_motion(self) -> Self:
+        if self.east_m_per_s == 0.0 and self.north_m_per_s == 0.0:
+            raise ValueError(
+                "a drift velocity with both components zero does not move the "
+                "screen; remove the drift block for a static screen"
+            )
+        return self
+
+
+class SpeedAzimuthScreenVelocity(StrictFrozenModel):
+    """A screen velocity given as a speed and an azimuth.
+
+    Parameters
+    ----------
+    speed_m_per_s
+        The screen speed in metres per second.  Positive.
+    azimuth_deg
+        Azimuth measured from North through East, in ``[0, 360)`` degrees.
+    azimuth_names
+        Which direction ``azimuth_deg`` names.  Both readings are in common use
+        and neither is a default: ``toward`` is the direction the screen moves
+        to (the vector convention of the velocity itself); ``from`` is the
+        direction it comes from (the meteorological wind convention), so
+        ``from`` at azimuth ``a`` is ``toward`` at ``a + 180``.
+    """
+
+    kind: Literal["speed_azimuth"]
+    speed_m_per_s: _StrictPositiveFloat
+    azimuth_deg: Annotated[
+        float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=360.0)
+    ]
+    azimuth_names: Literal["toward", "from"]
+
+
+ScreenVelocityConfig = Annotated[
+    EastNorthScreenVelocity | SpeedAzimuthScreenVelocity,
+    Field(discriminator="kind"),
+]
+
+
+class FrozenFlowDriftConfig(StrictFrozenModel):
+    """Frozen-flow drift of an ionospheric screen.
+
+    The screen is a pattern fixed in its own frame that translates rigidly with
+    ``velocity``: its value at position ``x`` and time ``t`` is the value the
+    static screen has at ``x - v (t - t_ref)``.  The displacement is computed
+    from the absolute time, so a run over a subset of the times sees the same
+    values at the times it shares with the full run.
+
+    Parameters
+    ----------
+    velocity
+        The screen velocity, ``east_north`` or ``speed_azimuth``.
+    reference_epoch_utc
+        ``t_ref``: the UTC time at which the screen sits at its undisplaced
+        position, written as ``YYYY-MM-DDTHH:MM:SS[.fff]``.  Required: the
+        first sample of a run would make the values depend on which samples the
+        run holds.
+    """
+
+    velocity: ScreenVelocityConfig
+    reference_epoch_utc: str
+
+    @model_validator(mode="after")
+    def require_iso_epoch(self) -> Self:
+        text = self.reference_epoch_utc
+        if not _ISO_UTC_EPOCH.fullmatch(text):
+            raise ValueError(
+                f"reference_epoch_utc={text!r} must be an ISO 8601 UTC time "
+                "written as YYYY-MM-DDTHH:MM:SS with an optional fraction"
+            )
+        try:
+            _ = datetime.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError(
+                f"reference_epoch_utc={text!r} is not a calendar time: {exc}"
+            ) from exc
+        return self
+
+
+def _omit_absent_fields(
+    model: StrictFrozenModel,
+    handler: SerializerFunctionWrapHandler,
+    names: tuple[str, ...],
+) -> object:
+    """Dump ``model`` without the named fields that are ``None``.
+
+    Fields added to an existing block must not change the dump of a document
+    that does not use them: the dump is what ``jones_sha256`` and
+    ``provenance_sha256`` hash.
+    """
+    data: object = handler(model)
+    if isinstance(data, dict):
+        mapping = cast(dict[str, object], data)
+        for name in names:
+            if getattr(model, name) is None:
+                _ = mapping.pop(name, None)
+    return cast(object, data)
+
+
+def _require_choice(data: object, name: str, choices: str) -> object:
+    """Refuse a mapping without ``name``, naming the values it accepts.
+
+    Pydantic's own message for a missing field is "Field required"; a required
+    choice has no default on purpose, so the message must list the choices.
+    """
+    if isinstance(data, dict) and name not in cast(dict[str, object], data):
+        raise ValueError(f"{name} is required; set it to {choices}")
+    return cast(object, data)
+
 
 class ConstantTecModel(StrictFrozenModel):
     """One vertical electron column for the whole array.
 
-    Produces an antenna-common but direction-varying phase: a single source at
-    zenith changes no visibility, while a wide field does -- which is the
-    discriminating test.
+    Produces an antenna-common but direction-varying phase, which cancels source
+    by source on every baseline: alone, it changes no visibility.
 
     Parameters
     ----------
@@ -1291,27 +1437,62 @@ class ConstantTecModel(StrictFrozenModel):
 class GradientTecModel(StrictFrozenModel):
     """A vertical column with a linear gradient across the array's sky.
 
-    The column is evaluated at each antenna's own ionospheric **pierce point**,
-    so two antennas looking at the same direction see different columns.  That is
-    the minimal model with a closure-visible effect, and it is why this variant
-    exists at all rather than being expressible as a constant.
+    Two antennas looking at the same direction see different columns.  That is
+    the minimal model that changes a visibility through the dispersive phase, and
+    it is why this variant exists rather than being expressible as a constant.
 
     Parameters
     ----------
     vertical_tec_tecu
         The column at the array reference position, in TECU.
     gradient_east_tecu_per_km, gradient_north_tecu_per_km
-        The gradient with the pierce point's topocentric East and North offset,
-        in TECU per kilometre.  Signed.  At least one must be non-zero: a
+        The gradient with topocentric East and North offset, in TECU per
+        kilometre.  Signed.  At least one must be non-zero: a
         gradient model with no gradient is the constant model written the long
         way, and accepting it would let a document say ``gradient`` while meaning
         something else.
+    evaluated_at
+        What "per kilometre" is measured along.  ``pierce_point_shell``: the arc
+        on the shell to the antenna's own pierce point.
+        ``pierce_point_ground_projected``: that arc projected to the ground,
+        ``R_E / (R_E + h)`` as long.  ``antenna``: the antenna's own offset, so
+        each antenna has one vertical column for every direction.  Required: at
+        20 degrees elevation the differential column of the ``antenna`` reading
+        is 33 % larger than the shell reading's (350 km shell, baseline along
+        the azimuth).
+
+    Notes
+    -----
+    ``drift`` is accepted only with ``jones.Z.faraday_from_tec``.  Translating a
+    linear gradient by ``v dt`` adds the uniform column ``-g . v dt``, which is
+    common to every antenna for a given direction: through the dispersive phase
+    it cancels in every correlation, and a configured effect that cannot change
+    the run is refused.  Through a rotation measure derived from the column it
+    turns the polarization of every antenna alike, and ``F C F^H`` rotates ``Q``
+    and ``U``.
     """
 
     kind: Literal["gradient"]
     vertical_tec_tecu: _StrictFiniteFloat
     gradient_east_tecu_per_km: _StrictFiniteFloat = 0.0
     gradient_north_tecu_per_km: _StrictFiniteFloat = 0.0
+    evaluated_at: Literal[
+        "antenna", "pierce_point_ground_projected", "pierce_point_shell"
+    ]
+    drift: FrozenFlowDriftConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_drift(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("drift",))
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_evaluation_points(cls, data: object) -> object:
+        return _require_choice(
+            data,
+            "evaluated_at",
+            "'antenna', 'pierce_point_ground_projected' or 'pierce_point_shell'",
+        )
 
     @model_validator(mode="after")
     def require_a_gradient(self) -> Self:
@@ -1327,8 +1508,190 @@ class GradientTecModel(StrictFrozenModel):
         return self
 
 
+class FriedLengthStrength(StrictFrozenModel):
+    """Screen strength as Fried's ``r0`` of the phase at a reference frequency.
+
+    ``D_phi(r) = 6.8839 (r / r0)^(5/3)`` through the vertical column at
+    ``reference_frequency_hz``; this sets the inertial-range amplitude.
+    """
+
+    kind: Literal["r0"]
+    r0_m: _StrictPositiveFloat
+    reference_frequency_hz: _StrictPositiveFloat
+
+
+class DiffractiveScaleStrength(StrictFrozenModel):
+    """Screen strength as the diffractive scale at a reference frequency.
+
+    ``D_phi(r) = (r / r_diff)^(5/3)`` through the vertical column at
+    ``reference_frequency_hz``: the separation at which the phase structure
+    function is one rad^2 (Mevius et al. 2016).
+    """
+
+    kind: Literal["diffractive_scale"]
+    diffractive_scale_m: _StrictPositiveFloat
+    reference_frequency_hz: _StrictPositiveFloat
+
+
+class DifferentialTecStrength(StrictFrozenModel):
+    """Screen strength as the rms vertical-TEC difference at a separation.
+
+    ``sqrt(D_TEC(separation_m)) = rms_tecu`` on the inertial-range power law.
+    """
+
+    kind: Literal["differential_tec_rms"]
+    rms_tecu: _StrictPositiveFloat
+    separation_m: _StrictPositiveFloat
+
+
+TurbulenceStrengthConfig = Annotated[
+    FriedLengthStrength | DiffractiveScaleStrength | DifferentialTecStrength,
+    Field(discriminator="kind"),
+]
+
+
+class VonKarmanOuterScale(StrictFrozenModel):
+    """A finite outer scale: ``Phi = A (kappa^2 + (2 pi / L_0)^2)^(-11/6)``."""
+
+    kind: Literal["von_karman"]
+    outer_scale_m: _StrictPositiveFloat
+
+
+class KolmogorovOuterScale(StrictFrozenModel):
+    """No outer scale: the pure ``kappa^(-11/3)`` law down to ``2 pi / L_max``.
+
+    ``largest_scale_m`` is the largest scale the realisation models.  The
+    structure function then falls short of the pure law by a relative
+    ``(3 pi / K_D) (2 pi r / L_max)^(1/3) = 0.6706 (2 pi r / L_max)^(1/3)``
+    (``K_D = 14.0534``): 7.2 % at 20 km for ``L_max = 1e8 m``, 12.4 % at 1 km
+    for ``1e6 m``.  The shortfall falls only as ``L_max^(-1/3)``, so ``L_max``
+    must be many orders of magnitude above the largest separation of interest
+    (about ``1e12 m`` for 1 % at 20 km); wavenumbers are log-spaced, so that
+    costs a few hundred more modes.
+    """
+
+    kind: Literal["kolmogorov"]
+    largest_scale_m: _StrictPositiveFloat
+
+
+OuterScaleConfig = Annotated[
+    VonKarmanOuterScale | KolmogorovOuterScale,
+    Field(discriminator="kind"),
+]
+
+
+class TurbulentTecModel(StrictFrozenModel):
+    """A seeded Kolmogorov or von Karman vertical-TEC screen.
+
+    The vertical column at a pierce point is ``vertical_tec_tecu`` plus the
+    screen's fluctuation there.  See
+    :mod:`radiosim.core.jones.ionosphere_screens` for the realisation.
+
+    Parameters
+    ----------
+    vertical_tec_tecu
+        The background column, TECU.  Non-negative.
+    strength
+        ``r0``, ``diffractive_scale`` or ``differential_tec_rms``; each sets the
+        inertial-range amplitude of the spectrum.
+    outer_scale
+        ``von_karman`` (a finite ``L_0``) or ``kolmogorov`` (a largest modelled
+        scale).  Required: the two give different screens at large separations.
+    screen_plane
+        ``ground_projected`` (arcs projected to the ground) or ``shell``
+        (arcs on the shell, ``(R_E + h) / R_E`` times longer).  The screen's
+        lengths and its drift velocity are measured in this plane.
+    seed
+        The realisation, an integer in ``[0, 2**63)``.
+    drift
+        Optional frozen-flow drift.  Absent is a static screen; an absent block
+        is left out of the dump.
+    """
+
+    kind: Literal["turbulent"]
+    vertical_tec_tecu: _StrictFiniteFloat
+    strength: TurbulenceStrengthConfig
+    outer_scale: OuterScaleConfig
+    screen_plane: Literal["ground_projected", "shell"]
+    seed: Annotated[int, Field(strict=True, ge=0, lt=2**63)]
+    drift: FrozenFlowDriftConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_drift(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("drift",))
+
+
+class ThinShellSlantMapping(StrictFrozenModel):
+    """Vertical to slant TEC by ``1 / cos z'`` on the file's own layer."""
+
+    kind: Literal["thin_shell"]
+
+
+class ModifiedSingleLayerSlantMapping(StrictFrozenModel):
+    """The modified single-layer mapping (MSLM) of Schaer and CODE.
+
+    ``F(z) = 1 / cos z'`` with ``sin z' = R sin(alpha z) / (R + H)``, ``R`` the
+    file's base radius.  CODE's global maps are estimated with
+    ``H = 506.7 km`` and ``alpha = 0.9782``, the fit to JPL's extended slab
+    model; both are written here rather than assumed.  ``alpha = 1`` with ``H``
+    the file's height is the thin shell.  The pierce point stays on the file's
+    own layer: only the slant factor uses ``H`` and ``alpha``.
+    """
+
+    kind: Literal["modified_single_layer"]
+    height_km: _StrictPositiveFloat
+    alpha: Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0, le=1.0)]
+
+
+SlantMappingConfig = Annotated[
+    ThinShellSlantMapping | ModifiedSingleLayerSlantMapping,
+    Field(discriminator="kind"),
+]
+
+
+class IonexTecModel(StrictFrozenModel):
+    """Vertical TEC from an IONEX 1.x global map file.
+
+    The file's own single-layer height and base radius define the shell, so
+    ``jones.Z.shell_height_km`` must not be written with this model.  The file
+    enters the fingerprint by its SHA-256, not by its path.  See
+    :mod:`radiosim.core.jones.ionex` for the reader and the interpolation.
+
+    Parameters
+    ----------
+    file
+        The IONEX file, resolved against the document's directory.
+    time_interpolation
+        ``rotated_linear`` (the standard's recommendation), ``linear``,
+        ``rotated_nearest`` or ``nearest``.  Required: no scheme is a default.
+    spatial_interpolation
+        ``bilinear`` (the standard's 4-point formula) or ``nearest``.
+    slant_mapping
+        ``thin_shell`` or ``modified_single_layer`` (with its height and alpha).
+        Required: a producer's maps may have been estimated with either.
+    """
+
+    kind: Literal["ionex"]
+    file: Path
+    time_interpolation: Literal[
+        "rotated_linear", "linear", "rotated_nearest", "nearest"
+    ]
+    spatial_interpolation: Literal["bilinear", "nearest"]
+    slant_mapping: SlantMappingConfig
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_slant_mappings(cls, data: object) -> object:
+        return _require_choice(
+            data,
+            "slant_mapping",
+            "{kind: thin_shell} or {kind: modified_single_layer, height_km: ..., "
+            "alpha: ...}",
+        )
+
+
 TecModelConfig = Annotated[
-    ConstantTecModel | GradientTecModel,
+    ConstantTecModel | GradientTecModel | TurbulentTecModel | IonexTecModel,
     Field(discriminator="kind"),
 ]
 
@@ -1358,10 +1721,10 @@ class IonosphericFaradayConfig(StrictFrozenModel):
     ----------
     rotation_measure_rad_m2
         The array-wide ionospheric rotation measure ``RM_ion``, in rad m^-2.
-        Configured directly and **not** derived from the electron column and a
-        geomagnetic field model: RadioSim has no magnetic-field model and
-        does not ingest the data for one.  ``RMextract`` is
-        the tool that produces the number to write here.
+        Used as written, in every direction and at every time: the total along
+        the line of sight, computed with ``RMextract`` for example.  To derive it
+        from the electron column and the geomagnetic field, write
+        ``faraday_from_tec`` instead of ``faraday``.
     per_antenna
         Ordered per-antenna overrides, keyed by antenna number alone.
 
@@ -1376,6 +1739,109 @@ class IonosphericFaradayConfig(StrictFrozenModel):
     per_antenna: tuple[IonosphericFaradayOverrideConfig, ...] = ()
 
 
+class ObservationTimeFieldEpoch(StrictFrozenModel):
+    """The field at each sample's own UTC date, secular variation included."""
+
+    kind: Literal["observation_time"]
+
+
+class FixedFieldEpoch(StrictFrozenModel):
+    """The field frozen at one decimal year, for every sample.
+
+    What a run that keeps a model's published epoch uses, 2025.0 for example.
+    """
+
+    kind: Literal["fixed"]
+    decimal_year: _StrictFiniteFloat
+
+
+FieldEpochConfig = Annotated[
+    ObservationTimeFieldEpoch | FixedFieldEpoch,
+    Field(discriminator="kind"),
+]
+
+
+class ScreenFieldHeight(StrictFrozenModel):
+    """The field is read at the height of the screen's own thin shell."""
+
+    kind: Literal["screen_height"]
+
+
+class ExplicitFieldHeight(StrictFrozenModel):
+    """The field is read where the line of sight reaches ``height_km``.
+
+    The column still comes from the screen's shell: only the point at which
+    ``B`` is evaluated moves along the ray.
+    """
+
+    kind: Literal["explicit"]
+    height_km: _StrictPositiveFloat
+
+
+FieldHeightConfig = Annotated[
+    ScreenFieldHeight | ExplicitFieldHeight,
+    Field(discriminator="kind"),
+]
+
+
+class FaradayFromTecConfig(StrictFrozenModel):
+    """Ionospheric Faraday rotation derived from the slant TEC and the IGRF.
+
+    ``RM = K_F sTEC B_par`` with ``K_F = 2.6312e-13`` rad m^-2 per (m^-2 T) and
+    ``B_par`` the field along the line of sight at the pierce point, positive
+    toward the observer.  A positive ``RM`` raises the IAU position angle by
+    ``RM lambda^2``.  See :mod:`radiosim.core.jones.geomagnetic`.
+
+    Parameters
+    ----------
+    field_model
+        ``igrf14``: the 14th generation International Geomagnetic Reference
+        Field, 1900.0 to 2030.0.
+    field_epoch
+        ``{kind: observation_time}`` reads the field at each sample's date, with
+        the secular variation; ``{kind: fixed, decimal_year: ...}`` freezes it.
+    pierce_point_coordinates
+        ``geocentric``: the pierce point on the thin shell's own spherical Earth,
+        the site at its geocentric latitude.  ``geodetic``: the point where the
+        true ray from the WGS84 site reaches the height above the ellipsoid.
+    field_height
+        ``{kind: screen_height}`` or ``{kind: explicit, height_km: ...}``.
+    slant_tec
+        Which slant factor ``sTEC`` carries in ``RM``: ``screen_slant_mapping``
+        (the same column as the dispersive phase) or ``thin_shell``.  Required
+        with an ``ionex`` ``modified_single_layer`` mapping, the one screen on
+        which the two differ, and refused elsewhere.
+    """
+
+    field_model: Literal["igrf14"]
+    field_epoch: FieldEpochConfig
+    pierce_point_coordinates: Literal["geocentric", "geodetic"]
+    field_height: FieldHeightConfig
+    slant_tec: Literal["screen_slant_mapping", "thin_shell"] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_choices(cls, data: object) -> object:
+        for name, choices in (
+            ("field_model", "igrf14"),
+            (
+                "field_epoch",
+                "{kind: observation_time} or {kind: fixed, decimal_year: ...}",
+            ),
+            ("pierce_point_coordinates", "'geocentric' or 'geodetic'"),
+            (
+                "field_height",
+                "{kind: screen_height} or {kind: explicit, height_km: ...}",
+            ),
+        ):
+            data = _require_choice(data, name, choices)
+        return data
+
+    @model_serializer(mode="wrap")
+    def omit_absent_slant(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("slant_tec",))
+
+
 class IonosphereTermConfig(StrictFrozenModel):
     """The ``Z`` term: ionospheric dispersive phase and Faraday rotation.
 
@@ -1386,19 +1852,25 @@ class IonosphereTermConfig(StrictFrozenModel):
     Parameters
     ----------
     tec
-        The vertical-TEC model, ``constant`` or ``gradient``.
+        The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a
+        seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).
     shell_height_km
         The thin shell's height above the surface, in kilometres.  350 km is the
-        conventional value and the default.
+        conventional value and the default.  Not written with ``ionex``, whose
+        file defines its own shell.
     minimum_elevation_deg
         The elevation below which this run declines to evaluate the thin-shell
         mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s
         ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about
-        3.13 for a 350 km shell -- so what fails at low elevation is the
+        3.14 for a 350 km shell -- so what fails at low elevation is the
         thin-shell approximation rather than the arithmetic.
     faraday
-        The optional Faraday sub-block.  Absent means dispersive phase only, in
-        which case ``Z`` is a scalar phase and commutes with everything.
+        A configured rotation measure, used as written.  Optional; with neither
+        Faraday block ``Z`` is a scalar phase and commutes with everything.
+    faraday_from_tec
+        A rotation measure derived from this block's own slant column and the
+        geomagnetic field.  Optional, and exclusive with ``faraday``; an absent
+        block is left out of the dump.
     """
 
     tec: TecModelConfig
@@ -1407,6 +1879,59 @@ class IonosphereTermConfig(StrictFrozenModel):
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
     faraday: IonosphericFaradayConfig | None = None
+    faraday_from_tec: FaradayFromTecConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_derivation(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("faraday_from_tec",))
+
+    @model_validator(mode="after")
+    def require_one_reading_of_the_rotation(self) -> Self:
+        derived = self.faraday_from_tec
+        if derived is not None and self.faraday is not None:
+            raise ValueError(
+                "faraday and faraday_from_tec are two readings of one rotation "
+                "measure; write the configured value or derive it, not both"
+            )
+        tec = self.tec
+        if (
+            isinstance(tec, GradientTecModel)
+            and tec.drift is not None
+            and derived is None
+        ):
+            raise ValueError(
+                "a gradient's drift adds a uniform column, which changes no "
+                "visibility through the dispersive phase; it is accepted only with "
+                "faraday_from_tec, where it rotates the polarization"
+            )
+        if derived is None:
+            return self
+        differs = (
+            isinstance(tec, IonexTecModel)
+            and tec.slant_mapping.kind == "modified_single_layer"
+        )
+        if differs and derived.slant_tec is None:
+            raise ValueError(
+                "faraday_from_tec.slant_tec is required with slant_mapping "
+                "modified_single_layer; set it to 'screen_slant_mapping' or "
+                "'thin_shell'"
+            )
+        if not differs and derived.slant_tec is not None:
+            raise ValueError(
+                "faraday_from_tec.slant_tec is read only with an ionex "
+                "modified_single_layer slant_mapping; every other screen has the "
+                "thin shell's slant factor, so delete it"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def refuse_a_second_shell_for_ionex(self) -> Self:
+        if self.tec.kind == "ionex" and "shell_height_km" in self.model_fields_set:
+            raise ValueError(
+                "shell_height_km must not be set with tec.kind: ionex; the IONEX "
+                "file's own HGT1 and BASE RADIUS define the shell"
+            )
+        return self
 
 
 # ------------------------------------------------------------------------- M

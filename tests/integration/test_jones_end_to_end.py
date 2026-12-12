@@ -97,6 +97,7 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
                 "kind": "gradient",
                 "vertical_tec_tecu": 25.0,
                 "gradient_east_tecu_per_km": 0.3,
+                "evaluated_at": "pierce_point_shell",
             },
             "shell_height_km": 300.0,
             "minimum_elevation_deg": 1.0,

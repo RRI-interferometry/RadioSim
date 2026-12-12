@@ -3449,6 +3449,21 @@ What changes:
 - **The Faraday-rotation half is unchanged**: `F(RM lambda^2)` still raises
   the IAU position angle by `RM lambda^2` for `RM > 0`.
 
+## A TEC gradient names where it is evaluated, and the TEC constant is CODATA's
+
+- **`jones.Z.tec` with `kind: gradient` requires `evaluated_at`.** The previous
+  code added each antenna's ground offset to the reference ray's ground arc, so
+  the column differed between antennas as under `evaluated_at: antenna`. That
+  value reproduces the old visibilities of a run without other changes, up to
+  the new constant. `pierce_point_shell` and `pierce_point_ground_projected` use
+  each antenna's own pierce point, on the shell or projected to the ground.
+- **`k_TEC` is `e^2 / (8 pi^2 eps_0 m_e) 1e16 / c = 1344536590.70` Hz per TECU**
+  from CODATA 2022, not `40.308e16 / c = 1344530154.92`: every dispersive phase
+  grows by 4.79e-6 of itself, and the fingerprints of every run with a nonzero
+  electron column can change.
+- `ResolvedTecModel` takes `evaluated_at`, required with a gradient, and
+  `pierce_point_offset_m` takes `antenna_position_enu_m`.
+
 ## Tapered circular apertures are the exact transforms of their illumination
 
 The `gaussian`, `parabolic`, `parabolic_squared` and `cosine` tapers of

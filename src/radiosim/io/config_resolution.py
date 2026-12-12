@@ -1926,28 +1926,39 @@ def _resolve_jones_paths(
     jones: JonesConfig | None,
     resolver: _PathResolver,
 ) -> JonesConfig | None:
-    """Return the ``jones:`` section with the ``G`` gain-table file absolute.
+    """Return the ``jones:`` section with its input files made absolute.
 
-    Resolved against the document's directory like every other input path and
-    recorded in the configuration provenance.  The term snapshot records the
-    file's SHA-256 rather than this path.
+    The ``G`` gain-table file and the ``Z`` IONEX file are resolved against the
+    document's directory like every other input path and recorded in the
+    configuration provenance.  The term snapshots record each file's SHA-256
+    rather than these paths, so ``jones_sha256`` follows the contents.
     """
-    if jones is None or jones.G is None or jones.G.table is None:
-        return jones
-    table = jones.G.table
-    resolved = resolver.path(
-        table.path,
-        logical_path="jones.G.table.path",
-        origin="document",
-        expected="file",
-    )
-    return jones.model_copy(
-        update={
-            "G": jones.G.model_copy(
-                update={"table": table.model_copy(update={"path": resolved})}
-            )
-        }
-    )
+    if jones is None:
+        return None
+    update: dict[str, Any] = {}
+    if jones.G is not None and jones.G.table is not None:
+        table = jones.G.table
+        resolved = resolver.path(
+            table.path,
+            logical_path="jones.G.table.path",
+            origin="document",
+            expected="file",
+        )
+        update["G"] = jones.G.model_copy(
+            update={"table": table.model_copy(update={"path": resolved})}
+        )
+    if jones.Z is not None and jones.Z.tec.kind == "ionex":
+        tec = jones.Z.tec
+        resolved = resolver.path(
+            tec.file,
+            logical_path="jones.Z.tec.file",
+            origin="document",
+            expected="file",
+        )
+        update["Z"] = jones.Z.model_copy(
+            update={"tec": tec.model_copy(update={"file": resolved})}
+        )
+    return jones.model_copy(update=update) if update else jones
 
 
 def resolve_config(

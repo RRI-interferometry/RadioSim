@@ -1,24 +1,24 @@
 """The sign of ``Z``'s dispersive phase, from first principles.
 
-A cold plasma has phase refractive index ``n = 1 - 40.308 N_e / nu^2`` (SI,
+A cold plasma has phase refractive index ``n = 1 - K N_e / nu^2`` (SI,
 ``N_e`` in electrons m^-3), which is below one.  Integrated along the line of
-sight, the excess *phase* path is ``L_phase = -40.308 TEC / nu^2`` (a phase
-advance) and the excess *group* path ``+40.308 TEC / nu^2`` (a group delay);
+sight, the excess *phase* path is ``L_phase = -K TEC / nu^2`` (a phase
+advance) and the excess *group* path ``+K TEC / nu^2`` (a group delay);
 TEC in electrons m^-2, one TECU is ``1e16`` of them.
 
 RadioSim's documented delay convention -- ``Kd = exp(-2 pi i nu tau)`` for a
 delay ``tau``, and the geometric ``K = exp(-2 pi i b.s / lambda)`` with
 ``b = x_q - x_p`` -- turns a phase path ``L`` into ``exp(-2 pi i nu L / c)``.
 The ionospheric factor must therefore be ``exp(+2 pi i k sTEC / nu)`` with
-``k = 40.308e16 / c``, and its group delay
+``k = K 1e16 / c``, and its group delay
 ``-(1/2 pi) d(arg Z)/d nu`` must be positive.
 
 Every expected value below is built in the test body from those constants
-(``40.308``, ``1e16``, ``c = 299792458`` m/s written out) and from an
+(``K = 40.308193``, ``1e16``, ``c = 299792458`` m/s written out) and from an
 independent ray-sphere slant factor; nothing is read back from
 ``radiosim.core.jones.ionosphere``.  The refraction test then checks the
 observable consequence through ``Simulator.run``: under a TEC gradient a source
-appears displaced **toward higher TEC**, by ``40.308 dTEC/dx / nu^2`` radians,
+appears displaced **toward higher TEC**, by ``K dTEC/dx / nu^2`` radians,
 which the visibility phases must reproduce both against the analytic slope and
 against RadioSim's own geometric phase for a source actually moved East.
 """
@@ -43,8 +43,9 @@ _BACKEND = get_backend("numpy")
 
 #: SI-exact speed of light, written out so the oracle imports nothing from src.
 _C_M_PER_S = 299_792_458.0
-#: The plasma constant of the refractive index, m^3 s^-2.
-_PLASMA_CONSTANT = 40.308
+#: The plasma constant of the refractive index, ``e^2 / (8 pi^2 eps_0 m_e)`` from
+#: CODATA 2022, m^3 s^-2, written out.
+_PLASMA_CONSTANT = 40.30819293981814
 _TECU = 1.0e16
 _EARTH_RADIUS_M = 6_371_000.0
 
@@ -74,7 +75,7 @@ def ray_sphere_slant_factor(alt_rad: np.ndarray, shell_height_m: float) -> np.nd
 
 
 def first_principles_phase(slant_tec_tecu: Any, frequency_hz: float) -> np.ndarray:
-    """``-2 pi nu L_phase / c`` with ``L_phase = -40.308 TEC / nu^2``."""
+    """``-2 pi nu L_phase / c`` with ``L_phase = -K TEC / nu^2``."""
     phase_path_m = (
         -_PLASMA_CONSTANT * np.asarray(slant_tec_tecu) * _TECU / frequency_hz**2
     )
@@ -158,7 +159,7 @@ def test_a_uniform_column_is_a_phase_advance_of_the_published_size(
 
 
 def test_the_column_delays_the_group_and_advances_the_phase(tmp_path) -> None:
-    """``tau_group = -(1/2 pi) d(arg Z)/d nu = +40.308 sTEC / (c nu^2) > 0``.
+    """``tau_group = -(1/2 pi) d(arg Z)/d nu = +K sTEC / (c nu^2) > 0``.
 
     The same derivative applied to ``Kd = exp(-2 pi i nu tau)`` returns
     ``+tau``, so this is the statement that the ionosphere *delays* the group in
@@ -294,7 +295,7 @@ def test_a_tec_gradient_displaces_the_source_toward_higher_tec(tmp_path) -> None
 
     With the column growing toward East (and North), the wavefront is advanced
     on that side, so it arrives as if from that side: the apparent source moves
-    by ``dtheta = 40.308 grad(TEC) / nu^2`` radians toward higher TEC (37
+    by ``dtheta = K grad(TEC) / nu^2`` radians toward higher TEC (37
     arcsec per 0.01 TECU/km East at 150 MHz).  In ``V_pq`` with
     ``b = x_q - x_p`` that is the extra phase
     ``-2 pi (b . dtheta) / lambda = -2 pi k (sTEC_q - sTEC_p) / nu``.
@@ -311,6 +312,7 @@ def test_a_tec_gradient_displaces_the_source_toward_higher_tec(tmp_path) -> None
                 "vertical_tec_tecu": 10.0,
                 "gradient_east_tecu_per_km": _GRADIENT_EAST_TECU_PER_KM,
                 "gradient_north_tecu_per_km": _GRADIENT_NORTH_TECU_PER_KM,
+                "evaluated_at": "pierce_point_shell",
             },
             "shell_height_km": 350.0,
             "minimum_elevation_deg": 1.0,
@@ -322,8 +324,8 @@ def test_a_tec_gradient_displaces_the_source_toward_higher_tec(tmp_path) -> None
     assert pairs == refracted_pairs
     measured = np.angle(refracted / clean)
 
-    # The analytic extra phase: the two antennas look along the same direction,
-    # so their pierce points are separated by exactly the antenna separation.
+    # The analytic extra phase: parallel rays near zenith cross the shell one
+    # antenna separation apart, measured on the shell.
     wavelength = _C_M_PER_S / _FREQUENCY_HZ
     dtheta_east = (
         _PLASMA_CONSTANT
