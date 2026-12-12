@@ -2440,7 +2440,12 @@ def _loaded_noise_snapshot(
     mapping = cast(Mapping[str, object], snapshot)
     if not mapping:
         return MappingProxyType({})
-    if set(mapping) != _NOISE_SNAPSHOT_KEYS:
+    # A correlated model also records its ``covariance``; the independent one
+    # never does.
+    expected = _NOISE_SNAPSHOT_KEYS | (
+        frozenset() if mapping.get("model") == "independent" else {"covariance"}
+    )
+    if set(mapping) != expected:
         raise InvalidResultError("noise snapshot has unexpected fields")
     digest = mapping["noiseless_scientific_sha256"]
     if type(digest) is not str or _SHA256.fullmatch(digest) is None:

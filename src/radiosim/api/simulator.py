@@ -629,26 +629,34 @@ class Simulator:
             for baseline in self._instrument_state.selection.baselines
         )
 
-    def _missing_noise_autocorrelations(self) -> tuple[int, ...]:
-        """Return the antennas whose noiseless auto the noise needs but no
-        published baseline holds.
+    def _internal_noise_pairs(self) -> tuple[tuple[int, int], ...]:
+        """Return the pairs the noise needs solved but not published.
 
-        Empty when the run has no noise or excludes the sky.
+        Empty when the run has no noise or excludes the sky.  The independent
+        model needs autocorrelations alone.  A correlated model needs the
+        coherence of the voltages, which a correlator's closure error ``M`` is
+        no part of, so with ``M`` every pair it uses is solved again without it.
         """
         noise = self._resolved.noise
-        if noise is None or noise.sky_temperature != "run_autocorrelations":
+        if noise is None or self._instrument_state is None:
             return ()
-        from radiosim.core.noise import (
-            autocorrelation_antennas,
-            needed_power_antennas,
-        )
+        from radiosim.core.noise import needed_coherence_pairs
 
         pairs = self._noise_pairs()
-        return tuple(
-            sorted(
-                set(needed_power_antennas(pairs)) - set(autocorrelation_antennas(pairs))
-            )
+        needed = needed_coherence_pairs(
+            noise,
+            pairs,
+            [a.id.number for a in self._instrument_state.instrument.antennas],
         )
+        jones = self._resolved.jones
+        if (
+            noise.model != "independent"
+            and jones is not None
+            and jones.M is not None
+            and self._resolved.execution.simulator == "rime"  # mmode refuses M
+        ):
+            return needed
+        return tuple(sorted(set(needed) - set(pairs)))
 
     def _ensure_noise_receiver(self) -> None:
         """Resolve the ``noise:`` receiver tables before any side effect.
@@ -656,22 +664,36 @@ class Simulator:
         Every receiver table is checked against the instrument's antennas and
         the run's channels here, so a missing antenna, an unknown antenna, or a
         channel outside a table is refused before beams, skies or solvers run.
-        An m-mode run that would need internal autocorrelations is refused
-        here too.
+        An m-mode run that would need an internal solve is refused here too.
         """
         noise = self._resolved.noise
         if noise is None or self._noise_receiver is not None:
             return
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
+        from radiosim.core.jones.receptor import basis_transform_matrix
         from radiosim.core.noise import resolve_receiver
 
-        if self._resolved.execution.simulator == "mmode" and (
-            self._missing_noise_autocorrelations()
-        ):
+        internal_pairs = self._internal_noise_pairs()
+        if self._resolved.execution.simulator == "mmode" and internal_pairs:
             from radiosim.io.config import ConfigIssue
             from radiosim.io.config_resolution import UnsupportedConfigError
 
+            if all(p != q for p, q in internal_pairs):
+                raise UnsupportedConfigError(
+                    [
+                        ConfigIssue(
+                            "noise.model",
+                            "mmode_noise_internal_baselines",
+                            "execution.simulator='mmode' cannot compute the "
+                            "internal baselines that model 'array_covariance' "
+                            "needs when the selection does not publish every pair "
+                            "of the instrument's antennas; select them all, use "
+                            "another model, or use rime",
+                            stage="unsupported",
+                        )
+                    ]
+                )
             raise UnsupportedConfigError(
                 [
                     ConfigIssue(
@@ -705,16 +727,28 @@ class Simulator:
             frequencies_hz=np.asarray(
                 self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
             ),
+            output_transforms=(
+                None
+                if noise.model == "independent"
+                else [
+                    basis_transform_matrix(
+                        receptors.receptor_by_antenna[antenna.id].basis,
+                        receptors.output_basis,
+                    )
+                    for antenna in antennas
+                ]
+            ),
         )
 
     def _noise_plan(self, solver: Any) -> Any:
         """Return the frozen noise plan for this run, or ``None`` without noise.
 
         When the sky enters the system power and the selection does not publish
-        an autocorrelation the noise needs, those autocorrelations are solved
-        here through the same strategy, backend and request, with the baseline
-        set replaced and the per-baseline closure error ``M`` (which has no
-        entry for an autocorrelation) dropped, and are never published.
+        an autocorrelation (or, for a correlated model, a baseline) the noise
+        needs, those pairs are solved here through the same strategy, backend
+        and request, with the baseline set replaced and the per-baseline closure
+        error ``M`` (a correlator error, not part of the voltages' coherence)
+        dropped, and are never published.
         """
         noise = self._resolved.noise
         if noise is None:
@@ -778,8 +812,8 @@ class Simulator:
                 aperture_physics=aperture,
             )
             receiver = receiver.with_beam_area(area, quadrature)
-        internal: dict[int, np.ndarray] = {}
-        missing = self._missing_noise_autocorrelations()
+        internal: dict[tuple[int, int], np.ndarray] = {}
+        missing = self._internal_noise_pairs()
         if missing:
             import dataclasses
 
@@ -789,21 +823,28 @@ class Simulator:
             backend = self._backend
             if view is None or backend is None:
                 raise RuntimeError("Simulation setup did not publish solver state")
-            auto_view = SolverInstrumentView(
+            rows = view.row_index_by_number
+            internal_view = SolverInstrumentView(
                 antenna_numbers=view.antenna_numbers,
                 antenna_names=view.antenna_names,
                 positions_enu_m=view.positions_enu_m,
                 diameters_m=view.diameters_m,
                 row_index_by_number=view.row_index_by_number,
-                selected_pairs=tuple((number, number) for number in missing),
-                baseline_vectors_enu_m=np.zeros((len(missing), 3), dtype=np.float64),
+                selected_pairs=missing,
+                baseline_vectors_enu_m=np.array(
+                    [
+                        view.positions_enu_m[rows[q]] - view.positions_enu_m[rows[p]]
+                        for p, q in missing
+                    ],
+                    dtype=np.float64,
+                ),
             )
             base_request = self.build_solve_request()
             # The closure error M is resolved against the published baselines
-            # and has no entry for an autocorrelation, so the internal auto
-            # request drops it; every other term, the sky, the beams and the
+            # and is no part of the voltages' coherence, so the internal request
+            # drops it; every other term, the sky, the beams and the
             # backend stay as the run has them.
-            auto_jones = dataclasses.replace(
+            internal_jones = dataclasses.replace(
                 base_request.jones,
                 baseline_terms=tuple(
                     term
@@ -812,16 +853,13 @@ class Simulator:
                 ),
             )
             request = dataclasses.replace(
-                base_request, instrument=auto_view, jones=auto_jones
+                base_request, instrument=internal_view, jones=internal_jones
             )
-            autos = np.asarray(
+            solved = np.asarray(
                 backend.to_numpy(solver.solve(request).receptor_visibilities)
             )
-            for index, number in enumerate(missing):
-                internal[number] = np.stack(
-                    (autos[:, index, :, 0, 0].real, autos[:, index, :, 1, 1].real),
-                    axis=-1,
-                ).astype(np.float64)
+            internal = {pair: solved[:, index] for index, pair in enumerate(missing)}
+        correlated = noise.model != "independent"
         time_grid = self._resolved.observation.time_grid
         return build_noise_plan(
             noise,
@@ -833,7 +871,17 @@ class Simulator:
             channel_widths_hz=np.array(
                 self._resolved.frequency.channel_widths_hz, dtype=np.float64, copy=True
             ),
-            internal_autocorrelations=internal,
+            internal_autocorrelations=(
+                {}
+                if correlated
+                else {
+                    p: np.stack(
+                        (auto[:, :, 0, 0].real, auto[:, :, 1, 1].real), axis=-1
+                    ).astype(np.float64)
+                    for (p, _), auto in internal.items()
+                }
+            ),
+            internal_coherences=internal if correlated else {},
         )
 
     def _ensure_beam_assignments(self) -> None:

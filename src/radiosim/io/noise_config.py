@@ -8,7 +8,12 @@ Every choice the physics does not settle is required, with no default:
 
 * ``seed`` keys the counter-based generator.
 * ``generator`` names the generator and its normal transform.
-* ``model`` names the noise model.  Only ``independent`` exists.
+* ``model`` says what is correlated with what.  ``independent`` draws every
+  correlation alone; ``baseline_covariance`` gives the four correlations of one
+  baseline the covariance of a correlator's noise, the strong-source term
+  included, and keeps different baselines independent; ``array_covariance``
+  does so between every two correlations of the array.  The variance of each
+  correlation is the same under all three.
 * ``receiver`` gives the receiver as a per-receptor SEFD in Jy or as a
   receiver temperature in K with an effective area in m^2, configured or
   derived from the run's own beam (``from_beam_solid_angle``).
@@ -301,7 +306,7 @@ class NoiseConfig(StrictFrozenModel):
 
     seed: _Seed
     generator: Literal["radiosim.philox4x32-10.box-muller.v1"]
-    model: Literal["independent"]
+    model: Literal["independent", "baseline_covariance", "array_covariance"]
     receiver: ReceiverConfig
     sky_temperature: Literal["run_autocorrelations", "excluded"]
     autocorrelations: (

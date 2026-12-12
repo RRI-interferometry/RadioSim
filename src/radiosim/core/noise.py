@@ -28,6 +28,28 @@ complex noise with ``E|n|^2 = P_pa P_pb / N`` and ``YX = conj(XY)`` exactly.
 Every published parallel-hand auto also gets the receiver-power bias
 ``SEFD/2``.  ``receiver_bias_only`` adds the bias and no noise.
 
+Models
+------
+The formula above is the variance of each correlation, and it holds under every
+``noise.model``.  The models differ in what is correlated with what.  With ``R``
+the total coherence between receptors (the run's noiseless visibilities, plus
+the receiver power on each antenna's own 2x2 block), the Gaussian limit of a
+correlator's noise has, for correlations ``ij`` and ``kl``,
+
+    E[n_ij n_kl*] = R_ik R_jl* / N,    E[n_ij n_kl] = R_il R_jk* / N.
+
+``independent``
+    every correlation is drawn alone, real and imaginary parts alike.
+``baseline_covariance``
+    both moments hold between the four correlations of one baseline, the
+    strong-source term ``E[n_ij^2] = R_ij^2 / N`` included; two different
+    baselines are independent, also when they share an antenna.
+``array_covariance``
+    both moments hold between every two correlations of the array.
+
+The correlated models draw ``n = L W L^H / sqrt(N)`` with ``R = L L^H`` and
+``W`` Hermitian, built from the same unit draws the independent model uses.
+
 Generator
 ---------
 Philox4x32-10 (Salmon et al. 2011), implemented here in NumPy integer
@@ -38,7 +60,9 @@ of one complex draw is ``(time index, channel index, antenna p,
 output words become two 53-bit uniforms and one float64 Box-Muller pair, so a
 draw depends only on the identity of its cell: not on the backend, the
 worker count, the time partition, the chunking, or which other baselines the
-selection holds.
+selection holds.  ``baseline_covariance`` needs four more real normals per cross
+baseline and takes them from counters with bit 30 of the antenna ``p`` word set,
+which no other draw uses.
 """
 
 from __future__ import annotations
@@ -48,7 +72,7 @@ import dataclasses
 import hashlib
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, cast
@@ -73,6 +97,8 @@ NOISE_SCHEMA: Final = "radiosim.noise.v1"
 NOISE_CONVENTION: Final = "radiosim.noise.sum-convention.v1"
 #: The generator implemented here.
 NOISE_GENERATOR: Final = "radiosim.philox4x32-10.box-muller.v1"
+#: How the correlated models draw, recorded with them.
+NOISE_COVARIANCE_SCHEME: Final = "radiosim.noise.receptor-wishart.v1"
 #: Boltzmann's constant, exact in SI since 2019.
 BOLTZMANN_J_PER_K: Final = 1.380649e-23
 #: One jansky in W m^-2 Hz^-1.
@@ -170,13 +196,19 @@ def complex_unit_normals(
     antenna_p: npt.ArrayLike,
     antenna_q: npt.ArrayLike,
     product: npt.ArrayLike,
+    *,
+    lane: int = 0,
 ) -> np.ndarray:
     """Return circular complex normals with ``E|z|^2 = 1`` for each cell.
 
     The inputs broadcast together; each output element depends only on its
-    own ``(seed, time index, channel index, p, q, product)``.  The first
+    own ``(seed, time index, channel index, p, q, product)`` and the ``lane``.
+    Lane 0 holds the noise draws; lane 1 the auxiliary draws of
+    ``baseline_covariance``, at counters lane 0 never reaches.  The first
     uniform is shifted by half an ulp so the logarithm never sees zero.
     """
+    if lane not in (0, 1):
+        raise ValueError("lane must be 0 or 1")
     t, f, p, q, k = np.broadcast_arrays(
         np.asarray(time_index, dtype=np.int64),
         np.asarray(channel_index, dtype=np.int64),
@@ -196,7 +228,7 @@ def complex_unit_normals(
     ):
         raise ValueError("a generator counter field is out of range")
     w0, w1, w2, w3 = philox4x32_10(
-        (t, f, p, q * 4 + k),
+        (t, f, p + (lane << 30), q * 4 + k),
         noise_key(seed),
     )
     radius_uniform = _uniform53(w0, w1) + 0.5 / 9007199254740992.0
@@ -612,6 +644,10 @@ class ResolvedReceiver:
     effective_area_m2: np.ndarray | None
     effective_area_source: Literal["configured", "beam_solid_angle"] | None
     beam_area_quadrature: Mapping[str, object] | None = None
+    #: Each antenna's basis transform ``H`` from its receptors to the reported
+    #: correlations, for the correlated models; ``None`` for the independent
+    #: model, which then refuses unequal receptors on a transformed antenna.
+    output_transforms: tuple[np.ndarray, ...] | None = None
 
     @property
     def complete(self) -> bool:
@@ -636,13 +672,14 @@ class ResolvedReceiver:
         # A beam whose two receptors differ beyond rounding cannot be drawn
         # independently on an antenna reported in another basis; a scalar
         # beam's two receptors agree to rounding and pass.
-        _refuse_unequal_receptors_off_basis(
-            self.antenna_numbers,
-            self.native_is_output_basis,
-            area,
-            path="noise.receiver.effective_area_m2",
-            relative_tolerance=BEAM_AREA_RECEPTOR_RTOL,
-        )
+        if self.output_transforms is None:
+            _refuse_unequal_receptors_off_basis(
+                self.antenna_numbers,
+                self.native_is_output_basis,
+                area,
+                path="noise.receiver.effective_area_m2",
+                relative_tolerance=BEAM_AREA_RECEPTOR_RTOL,
+            )
         sefd = _sefd_from_temperature(self.t_rx_k, area)
         area.setflags(write=False)
         sefd.setflags(write=False)
@@ -653,6 +690,31 @@ class ResolvedReceiver:
             effective_area_m2=area,
             beam_area_quadrature=MappingProxyType(dict(quadrature)),
         )
+
+    def output_power(self, row: int) -> np.ndarray:
+        """Return antenna ``row``'s receiver power ``(F, 2, 2)`` as reported.
+
+        ``H diag(SEFD_a / 2) H^H``: diagonal when the antenna is reported in
+        its own basis or its receptors are equal, and otherwise with the
+        coherence that mixing two unequal receptors gives.
+        """
+        if self.sefd_per_receptor_jy is None or self.output_transforms is None:
+            raise ValueError("the receiver has no SEFD or no basis transforms")
+        power = 0.5 * self.sefd_per_receptor_jy[row]
+        out = np.zeros((power.shape[0], 2, 2), dtype=np.complex128)
+        if self.native_is_output_basis[row]:
+            out[:, 0, 0] = power[:, 0]
+            out[:, 1, 1] = power[:, 1]
+            return out
+        # H is unitary, so the mean stays on the diagonal exactly and only
+        # half the difference is transformed.
+        transform = self.output_transforms[row]
+        mixed = transform @ np.diag([1.0, -1.0]) @ transform.conj().T
+        mean = 0.5 * (power[:, 0] + power[:, 1])
+        out[:, 0, 0] = mean
+        out[:, 1, 1] = mean
+        half_difference = 0.5 * (power[:, 0] - power[:, 1])
+        return out + half_difference[:, None, None] * mixed[None]
 
     def to_snapshot(self) -> dict[str, object]:
         """Return the JSON-safe receiver record.
@@ -692,6 +754,7 @@ def resolve_receiver(
     receptor_feeds: Sequence[tuple[str, str]],
     native_is_output_basis: Sequence[bool],
     frequencies_hz: np.ndarray,
+    output_transforms: Sequence[np.ndarray] | None = None,
 ) -> ResolvedReceiver:
     """Resolve the receiver to a per-receptor SEFD in Jy per antenna and channel.
 
@@ -699,8 +762,10 @@ def resolve_receiver(
     ``native_is_output_basis`` whether the run reports that antenna in its own
     receptor basis.  Two receptors with different values are refused on an
     antenna reported in another basis: the reported correlations then mix
-    both receptors, and their noise is no longer independent per product
-    (stage S4).  With ``effective_area_m2: from_beam_solid_angle`` the SEFD is
+    both receptors, and their noise is no longer independent per product.  The
+    correlated models draw that noise; they pass each antenna's
+    ``output_transforms`` (:func:`~radiosim.core.jones.receptor.basis_transform_matrix`)
+    and are not refused.  With ``effective_area_m2: from_beam_solid_angle`` the SEFD is
     left for :meth:`ResolvedReceiver.with_beam_area`.
     """
     numbers = tuple(int(number) for number in antenna_numbers)
@@ -708,6 +773,8 @@ def resolve_receiver(
     native = tuple(bool(flag) for flag in native_is_output_basis)
     if len(feeds) != len(numbers) or len(native) != len(numbers):
         raise ValueError("give one feed pair and one basis flag per antenna")
+    if output_transforms is not None and len(output_transforms) != len(numbers):
+        raise ValueError("give one basis transform per antenna")
     out_of_range = [n for n in numbers if not 0 <= n <= MAX_ANTENNA_NUMBER]
     if out_of_range:
         raise NoiseUnsupportedError(
@@ -754,9 +821,13 @@ def resolve_receiver(
     for array in (sefd, t_rx, area):
         if array is not None:
             array.setflags(write=False)
-    _refuse_unequal_receptors_off_basis(
-        numbers, native, (sefd if sefd is not None else t_rx), path="noise.receiver"
-    )
+    if output_transforms is None:
+        _refuse_unequal_receptors_off_basis(
+            numbers,
+            native,
+            (sefd if sefd is not None else t_rx),
+            path="noise.receiver",
+        )
     return ResolvedReceiver(
         quantity=quantity,
         antenna_numbers=numbers,
@@ -767,6 +838,14 @@ def resolve_receiver(
         t_rx_k=t_rx,
         effective_area_m2=area,
         effective_area_source=area_source,
+        output_transforms=(
+            None
+            if output_transforms is None
+            else tuple(
+                np.array(matrix, dtype=np.complex128, copy=True)
+                for matrix in output_transforms
+            )
+        ),
     )
 
 
@@ -800,8 +879,9 @@ def _refuse_unequal_receptors_off_basis(
                 "receptors, so each reported correlation mixes both receptors; "
                 "different values for its two receptors would correlate the "
                 "noise between products, which the independent model does not "
-                "draw.  Give both receptors one value, or report the antenna in "
-                "its own basis",
+                "draw.  Give both receptors one value, report the antenna in "
+                "its own basis, or use model 'baseline_covariance' or "
+                "'array_covariance'",
             )
 
 
@@ -1265,6 +1345,93 @@ def needed_power_antennas(pairs: Sequence[tuple[int, int]]) -> tuple[int, ...]:
     return tuple(sorted({number for pair in pairs for number in pair}))
 
 
+def needed_coherence_pairs(
+    config: NoiseConfig,
+    pairs: Sequence[tuple[int, int]],
+    antenna_numbers: Sequence[int],
+) -> tuple[tuple[int, int], ...]:
+    """Return every pair whose noiseless visibility the noise model uses.
+
+    Nothing with the sky excluded.  ``independent`` uses the autocorrelation of
+    each antenna a published pair has; ``baseline_covariance`` those and the
+    published pairs; ``array_covariance`` every pair of the instrument's
+    antennas, published or not, so that its draws do not depend on the
+    selection.
+    """
+    if config.sky_temperature != "run_autocorrelations":
+        return ()
+    if config.model == "array_covariance":
+        numbers = sorted(antenna_numbers)
+        return tuple((p, q) for index, p in enumerate(numbers) for q in numbers[index:])
+    needed = {(number, number) for number in needed_power_antennas(pairs)}
+    if config.model == "baseline_covariance":
+        needed |= set(pairs)
+    return tuple(sorted(needed))
+
+
+# The correlated models use elementwise arithmetic and einsum loops only, never
+# BLAS or LAPACK: a threaded library may round differently with its thread
+# count, and a noise realisation must not.
+
+
+def _product(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    return np.einsum("...ij,...jk->...ik", left, right, optimize=False)
+
+
+def _adjoint(matrix: np.ndarray) -> np.ndarray:
+    return np.conj(np.swapaxes(matrix, -1, -2))
+
+
+def _cholesky_lower(matrix: np.ndarray) -> np.ndarray:
+    """Return the lower Cholesky factor of a stack of Hermitian matrices.
+
+    A pivot that does not stand above the rounding of its own diagonal entry is
+    refused: the matrix is then not a coherence matrix (a visibility exceeds
+    what its two powers allow), or float64 cannot resolve the receiver power
+    against the sky.
+    """
+    work = np.array(matrix, dtype=np.complex128, copy=True)
+    size = work.shape[-1]
+    floor = 64.0 * size * np.finfo(np.float64).eps
+    diagonal = np.einsum("...ii->...i", work).real.copy()
+    factor = np.zeros_like(work)
+    for column in range(size):
+        pivot = work[..., column, column].real
+        if not np.all(pivot > floor * diagonal[..., column]):
+            raise NoiseResolutionError(
+                "noise.model",
+                "noise_coherence_not_positive",
+                "the receptor coherence matrix (the noiseless visibilities plus "
+                "the receiver power) is not positive definite to float64 "
+                "precision, so no voltages have it; a visibility is larger than "
+                "its two receptor powers allow, or the receiver power is lost in "
+                "the rounding of the sky power",
+            )
+        root = np.sqrt(pivot)
+        values = work[..., column:, column] / root[..., None]
+        values[..., 0] = root
+        factor[..., column:, column] = values
+        below = values[..., 1:]
+        work[..., column + 1 :, column + 1 :] -= (
+            below[..., :, None] * np.conj(below)[..., None, :]
+        )
+    return factor
+
+
+def _hermitian_unit(draws: np.ndarray) -> np.ndarray:
+    """Return the Hermitian ``W`` of one antenna from its four unit draws.
+
+    Real unit normals on the diagonal and one unit complex normal off it, the
+    same use of the draws as the independent model's autocorrelations.
+    """
+    matrix = np.zeros((*draws.shape[:-1], 2, 2), dtype=np.complex128)
+    matrix[..., 0, 0] = math.sqrt(2.0) * draws[..., 0].real
+    matrix[..., 1, 1] = math.sqrt(2.0) * draws[..., 3].real
+    matrix[..., 0, 1] = draws[..., 1]
+    matrix[..., 1, 0] = np.conj(draws[..., 1])
+    return matrix
+
+
 @dataclass(frozen=True, slots=True)
 class ThermalNoisePlan:
     """Everything the stage needs except the noiseless cube itself.
@@ -1273,7 +1440,10 @@ class ThermalNoisePlan:
     parallel-hand auto powers ``(T, F, 2)`` from an internal solve, for each
     antenna the published selection uses but whose autocorrelation it does not
     publish.  It is empty when the sky is excluded or the selection already
-    publishes every needed autocorrelation.
+    publishes every needed autocorrelation.  It serves the independent model;
+    the correlated models take ``internal_coherences`` instead, which maps a
+    pair to its noiseless ``(T, F, 2, 2)`` visibility from an internal solve
+    and, where given, replaces the published one.
 
     Construction refuses a generator this module does not implement, a
     receiver whose beam-derived area is still pending, and a missing internal
@@ -1286,6 +1456,9 @@ class ThermalNoisePlan:
     integration_time_seconds: np.ndarray
     channel_widths_hz: np.ndarray
     internal_autocorrelations: Mapping[int, np.ndarray]
+    internal_coherences: Mapping[tuple[int, int], np.ndarray] = field(
+        default_factory=dict[tuple[int, int], np.ndarray]
+    )
 
     def __post_init__(self) -> None:
         if self.config.generator != NOISE_GENERATOR:
@@ -1299,7 +1472,27 @@ class ThermalNoisePlan:
             raise ValueError(
                 "the receiver's effective area from the beam is not resolved yet"
             )
-        if self.config.sky_temperature == "run_autocorrelations":
+        correlated = self.config.model != "independent"
+        if correlated != (self.receiver.output_transforms is not None):
+            raise ValueError(
+                "the correlated noise models, and only they, need the receiver "
+                "resolved with output_transforms"
+            )
+        if correlated:
+            missing_pairs = (
+                set(
+                    needed_coherence_pairs(
+                        self.config, self.pairs, self.receiver.antenna_numbers
+                    )
+                )
+                - set(self.pairs)
+                - set(self.internal_coherences)
+            )
+            if missing_pairs:
+                raise ValueError(
+                    f"internal coherences are missing for pairs {sorted(missing_pairs)}"
+                )
+        elif self.config.sky_temperature == "run_autocorrelations":
             missing = set(needed_power_antennas(self.pairs)) - set(
                 autocorrelation_antennas(self.pairs)
             )
@@ -1314,8 +1507,14 @@ class ThermalNoisePlan:
         return cast(np.ndarray, self.receiver.sefd_per_receptor_jy)
 
     def record(self) -> dict[str, object]:
-        """Return the JSON-safe noise record, without the noiseless digest."""
-        return {
+        """Return the JSON-safe noise record, without the noiseless digest.
+
+        A correlated model adds ``covariance``: the scheme, what is correlated,
+        and how many pairs were solved internally.  The covariance itself is not
+        stored; it follows from the noiseless visibilities, the receiver and
+        the sample count (see the module docstring).
+        """
+        record: dict[str, object] = {
             "schema": NOISE_SCHEMA,
             "convention": NOISE_CONVENTION,
             "generator": self.config.generator,
@@ -1325,8 +1524,32 @@ class ThermalNoisePlan:
             "sky_temperature": self.config.sky_temperature,
             "autocorrelations": self.config.autocorrelations,
             "bandwidth_factor": self.config.bandwidth_factor,
-            "internal_autocorrelation_antennas": sorted(self.internal_autocorrelations),
+            "internal_autocorrelation_antennas": sorted(
+                set(self.internal_autocorrelations)
+                | {p for p, q in self.internal_coherences if p == q}
+            ),
         }
+        if self.config.model != "independent":
+            record["covariance"] = {
+                "scheme": NOISE_COVARIANCE_SCHEME,
+                "within_baseline": True,
+                "between_baselines": self.config.model == "array_covariance",
+                "internal_pair_count": len(self.internal_coherences),
+            }
+        return record
+
+    def _sample_counts(self) -> np.ndarray:
+        """Return ``N = dnu * tau`` per time and channel, ``(T, F)``."""
+        factor = (
+            1.0
+            if self.config.bandwidth_factor is None
+            else float(self.config.bandwidth_factor)
+        )
+        return (
+            np.asarray(self.integration_time_seconds, dtype=np.float64)[:, None]
+            * np.asarray(self.channel_widths_hz, dtype=np.float64)[None, :]
+            * factor
+        )
 
     def _receptor_powers(self, host_cube: np.ndarray) -> dict[int, np.ndarray]:
         """Return ``P`` per antenna as ``(T, F, 2)`` float64 in the sum convention."""
@@ -1371,17 +1594,10 @@ class ThermalNoisePlan:
         time_count, baseline_count, channel_count = cube.shape[:3]
         if cube.shape[3:] != (2, 2) or baseline_count != len(self.pairs):
             raise ValueError("host cube does not match the noise plan")
+        if self.config.model != "independent":
+            return self._realise_correlated(cube)
         powers = self._receptor_powers(cube)
-        factor = (
-            1.0
-            if self.config.bandwidth_factor is None
-            else float(self.config.bandwidth_factor)
-        )
-        samples = (
-            np.asarray(self.integration_time_seconds, dtype=np.float64)[:, None]
-            * np.asarray(self.channel_widths_hz, dtype=np.float64)[None, :]
-            * factor
-        )
+        samples = self._sample_counts()
         row_of = {
             number: index for index, number in enumerate(self.receiver.antenna_numbers)
         }
@@ -1439,6 +1655,221 @@ class ThermalNoisePlan:
             store_noiseless=self.config.store_noiseless,
         )
 
+    # ------------------------------------------------------- correlated models
+
+    def _coherence(
+        self, cube: np.ndarray, published: Mapping[tuple[int, int], int], p: int, q: int
+    ) -> np.ndarray:
+        """Return the total coherence ``R_pq`` as ``(T, F, 2, 2)``."""
+        shape = (cube.shape[0], cube.shape[2], 2, 2)
+        if self.config.sky_temperature == "excluded":
+            sky = np.zeros(shape, dtype=np.complex128)
+        elif (p, q) in self.internal_coherences:
+            sky = np.asarray(self.internal_coherences[(p, q)], dtype=np.complex128)
+        else:
+            sky = np.asarray(cube[:, published[(p, q)]], dtype=np.complex128)
+        if sky.shape != shape:
+            raise ValueError(f"the coherence of pair {(p, q)} must have shape {shape}")
+        if p != q:
+            return sky
+        row = self.receiver.antenna_numbers.index(p)
+        total = 0.5 * (sky + _adjoint(sky)) + self.receiver.output_power(row)[None]
+        power = np.einsum("...ii->...i", total).real
+        if not np.all(np.isfinite(power)) or np.any(power <= 0.0):
+            raise NoiseResolutionError(
+                "noise.sky_temperature",
+                "noise_nonpositive_power",
+                f"antenna {p} has a nonpositive or nonfinite receptor power (sky "
+                "autocorrelation plus receiver); the radiometer equation needs a "
+                "positive power",
+            )
+        return total
+
+    def _unit_draws(
+        self,
+        times: np.ndarray,
+        channels: np.ndarray,
+        p: npt.ArrayLike,
+        q: npt.ArrayLike,
+        *,
+        lane: int = 0,
+    ) -> np.ndarray:
+        """Return unit draws with the four products on a new last axis."""
+        return complex_unit_normals(
+            self.config.seed,
+            times[..., None],
+            channels[..., None],
+            np.asarray(p)[..., None],
+            np.asarray(q)[..., None],
+            np.arange(4, dtype=np.int64),
+            lane=lane,
+        )
+
+    def _realise_correlated(self, cube: np.ndarray) -> NoiseRealisation:
+        """Draw ``L W L^H / sqrt(N)`` for a correlated model."""
+        time_count, baseline_count, channel_count = cube.shape[:3]
+        published = {pair: index for index, pair in enumerate(self.pairs)}
+        powers = {
+            number: np.einsum(
+                "...ii->...i", self._coherence(cube, published, number, number)
+            ).real
+            for number in needed_power_antennas(self.pairs)
+        }
+        samples = self._sample_counts()
+        sigma = np.zeros((time_count, baseline_count, channel_count, 4))
+        noise = np.zeros(
+            (time_count, baseline_count, channel_count, 4), dtype=np.complex128
+        )
+        bias_only = self.config.autocorrelations == "receiver_bias_only"
+        # Without the sky no two antennas are coherent, and the array's
+        # factorisation is the one of each baseline alone.
+        if (
+            self.config.model == "array_covariance"
+            and self.config.sky_temperature == "run_autocorrelations"
+        ):
+            self._draw_array(cube, published, samples, noise)
+        else:
+            self._draw_baselines(cube, published, samples, noise)
+        for baseline, (p, q) in enumerate(self.pairs):
+            if p == q:
+                cell = noise[:, baseline]
+                if bias_only:
+                    cell[...] = 0.0
+                else:
+                    cell[..., 0] = cell[..., 0].real
+                    cell[..., 3] = cell[..., 3].real
+                    cell[..., 2] = np.conj(cell[..., 1])
+                row = self.receiver.antenna_numbers.index(p)
+                cell += self.receiver.output_power(row).reshape(channel_count, 4)
+                if bias_only:
+                    continue
+            sigma[:, baseline] = np.sqrt(
+                (powers[p][:, :, :, None] * powers[q][:, :, None, :]).reshape(
+                    time_count, channel_count, 4
+                )
+                / samples[:, :, None]
+            )
+        noise.setflags(write=False)
+        sigma.setflags(write=False)
+        return NoiseRealisation(
+            noise=noise,
+            sigma=sigma,
+            record=self.record(),
+            store_noiseless=self.config.store_noiseless,
+        )
+
+    def _draw_baselines(
+        self,
+        cube: np.ndarray,
+        published: Mapping[tuple[int, int], int],
+        samples: np.ndarray,
+        noise: np.ndarray,
+    ) -> None:
+        """Fill ``noise`` baseline by baseline, each with its own ``W``.
+
+        ``R`` is the 4x4 coherence of the baseline's own receptors.  The
+        ``pq`` block of ``L W L^H`` is ``L_pp (W_pp L_qp^H + W_pq L_qq^H)``;
+        ``W_pq`` is the baseline's independent draw and ``W_pp`` comes from its
+        auxiliary lane, not from antenna ``p``'s autocorrelation, so no two
+        baselines share a draw.
+        """
+        time_count, channel_count = samples.shape
+        rows_per_block = max(1, _CELLS_PER_BLOCK // (16 * channel_count))
+        for baseline, (p, q) in enumerate(self.pairs):
+            auto_p = self._coherence(cube, published, p, p)
+            auto_q = auto_p if p == q else self._coherence(cube, published, q, q)
+            cross = auto_p if p == q else self._coherence(cube, published, p, q)
+            for start in range(0, time_count, rows_per_block):
+                rows = slice(start, min(time_count, start + rows_per_block))
+                times, channels = np.meshgrid(
+                    np.arange(time_count, dtype=np.int64)[rows],
+                    np.arange(channel_count, dtype=np.int64),
+                    indexing="ij",
+                )
+                draws = self._unit_draws(times, channels, p, q)
+                if p == q:
+                    factor = _cholesky_lower(auto_p[rows])
+                    block = _product(
+                        _product(factor, _hermitian_unit(draws)), _adjoint(factor)
+                    )
+                else:
+                    joint = np.empty((*times.shape, 4, 4), dtype=np.complex128)
+                    joint[..., :2, :2] = auto_p[rows]
+                    joint[..., :2, 2:] = cross[rows]
+                    joint[..., 2:, :2] = _adjoint(cross[rows])
+                    joint[..., 2:, 2:] = auto_q[rows]
+                    factor = _cholesky_lower(joint)
+                    auxiliary = self._unit_draws(times, channels, p, q, lane=1)
+                    inner = _product(
+                        _hermitian_unit(auxiliary), _adjoint(factor[..., 2:, :2])
+                    ) + _product(
+                        draws.reshape(*times.shape, 2, 2),
+                        _adjoint(factor[..., 2:, 2:]),
+                    )
+                    block = _product(factor[..., :2, :2], inner)
+                noise[rows, baseline] = (
+                    block.reshape(*times.shape, 4) / np.sqrt(samples[rows])[..., None]
+                )
+
+    def _draw_array(
+        self,
+        cube: np.ndarray,
+        published: Mapping[tuple[int, int], int],
+        samples: np.ndarray,
+        noise: np.ndarray,
+    ) -> None:
+        """Fill ``noise`` from one ``W`` over every receptor of the array.
+
+        The antennas are the whole instrument's in increasing number, so the
+        draw of a baseline does not depend on the selection.  Memory and time
+        per cell grow as the square and the cube of the antenna count.
+        """
+        time_count, channel_count = samples.shape
+        numbers = sorted(self.receiver.antenna_numbers)
+        position = {number: index for index, number in enumerate(numbers)}
+        pairs = needed_coherence_pairs(self.config, self.pairs, numbers)
+        first = np.array([position[p] for p, _ in pairs], dtype=np.int64)
+        second = np.array([position[q] for _, q in pairs], dtype=np.int64)
+        antenna_p = np.array([p for p, _ in pairs], dtype=np.int64)
+        antenna_q = np.array([q for _, q in pairs], dtype=np.int64)
+        crossed = first != second
+        coherences = [self._coherence(cube, published, p, q) for p, q in pairs]
+        size = 2 * len(numbers)
+        cells = time_count * channel_count
+        cells_per_block = max(1, _CELLS_PER_BLOCK // (size * size))
+
+        def hermitian(blocks: np.ndarray) -> np.ndarray:
+            """Place the ``(cell, pair, 2, 2)`` blocks and their mirror images."""
+            matrix = np.zeros((blocks.shape[0], size, size), dtype=np.complex128)
+            for a in range(2):
+                for b in range(2):
+                    matrix[:, 2 * first + a, 2 * second + b] = blocks[:, :, a, b]
+                    matrix[:, 2 * second[crossed] + b, 2 * first[crossed] + a] = (
+                        np.conj(blocks[:, crossed, a, b])
+                    )
+            return matrix
+
+        for start in range(0, cells, cells_per_block):
+            times, channels = np.divmod(
+                np.arange(start, min(cells, start + cells_per_block), dtype=np.int64),
+                channel_count,
+            )
+            factor = _cholesky_lower(
+                hermitian(np.stack([c[times, channels] for c in coherences], axis=1))
+            )
+            draws = self._unit_draws(
+                times[:, None], channels[:, None], antenna_p[None], antenna_q[None]
+            )
+            unit = draws.reshape(*draws.shape[:2], 2, 2).copy()
+            unit[:, ~crossed] = _hermitian_unit(draws[:, ~crossed])
+            full = _product(_product(factor, hermitian(unit)), _adjoint(factor))
+            full /= np.sqrt(samples[times, channels])[:, None, None]
+            for baseline, (p, q) in enumerate(self.pairs):
+                row, column = 2 * position[p], 2 * position[q]
+                noise[times, baseline, channels] = full[
+                    :, row : row + 2, column : column + 2
+                ].reshape(-1, 4)
+
 
 def build_noise_plan(
     config: NoiseConfig,
@@ -1448,6 +1879,7 @@ def build_noise_plan(
     channel_widths_hz: np.ndarray,
     integration_time_seconds: np.ndarray,
     internal_autocorrelations: Mapping[int, np.ndarray] | None = None,
+    internal_coherences: Mapping[tuple[int, int], np.ndarray] | None = None,
 ) -> ThermalNoisePlan:
     """Freeze one plan for this run: the one way ``Simulator.run`` builds it.
 
@@ -1465,6 +1897,7 @@ def build_noise_plan(
         ),
         channel_widths_hz=np.array(channel_widths_hz, dtype=np.float64, copy=True),
         internal_autocorrelations=dict(internal_autocorrelations or {}),
+        internal_coherences=dict(internal_coherences or {}),
     )
 
 
@@ -1473,6 +1906,7 @@ __all__ = [
     "BEAM_AREA_RTOL",
     "BOLTZMANN_J_PER_K",
     "NOISE_CONVENTION",
+    "NOISE_COVARIANCE_SCHEME",
     "NOISE_GENERATOR",
     "NOISE_SCHEMA",
     "NoiseRealisation",
@@ -1487,6 +1921,7 @@ __all__ = [
     "beam_receptor_solid_angle",
     "build_noise_plan",
     "complex_unit_normals",
+    "needed_coherence_pairs",
     "needed_power_antennas",
     "noise_key",
     "philox4x32_10",
