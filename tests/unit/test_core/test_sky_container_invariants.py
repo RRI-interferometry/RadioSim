@@ -339,20 +339,23 @@ class TestReferenceFrequencyReanchor:
                     atol=2e-13,
                 )
 
-    def test_reanchor_uses_the_stored_float32_reference_wavelength(self):
+    def test_reanchor_keeps_the_requested_reference_under_float32_storage(self):
+        """The reference frequency is float64 even where the flux is float32.
+
+        It was rounded to float32 (123456792 Hz here), and the fluxes were
+        re-anchored at the rounded value.
+        """
         sky = self._polarized_power_law(
             PrecisionConfig.mixed(), np.array([50.0, -35.0, 0.0])
         )
         requested = 123456789.0
-        stored = float(np.float32(requested))
-        assert stored != requested
+        assert float(np.float32(requested)) != requested
         out = sky.with_reference_frequency(requested)
 
-        assert out.point.ref_freq.dtype == np.dtype("float32")
-        np.testing.assert_array_equal(out.point.ref_freq, np.full(3, stored))
-        expected = self._analytic_stokes(sky, stored)
-        # Computing reference Q/U at the unrepresentable request would leave a
-        # much larger phase error than float32 storage roundoff at these RMs.
+        assert out.point.flux.dtype == np.dtype("float32")
+        assert out.point.ref_freq.dtype == np.dtype("float64")
+        np.testing.assert_array_equal(out.point.ref_freq, np.full(3, requested))
+        expected = self._analytic_stokes(sky, requested)
         np.testing.assert_allclose(
             np.stack(
                 (
@@ -370,7 +373,7 @@ class TestReferenceFrequencyReanchor:
         # from the float32 evaluator's separate phase-arithmetic error.
         promoted = out.replace(precision=PrecisionConfig.double())
         np.testing.assert_allclose(
-            self._evaluate(promoted, stored), expected, rtol=5e-7, atol=5e-7
+            self._evaluate(promoted, requested), expected, rtol=5e-7, atol=5e-7
         )
 
     def test_reanchor_resolves_all_zero_source_refs_from_model_reference(

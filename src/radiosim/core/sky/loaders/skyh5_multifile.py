@@ -1024,7 +1024,7 @@ def _assemble_point_sky(
                 "stokes_q": q_ref[mask],
                 "stokes_u": u_ref[mask],
                 "stokes_v": v_ref[mask],
-                "ref_freq": np.full(n_kept, ref_freq_hz, dtype=flux_dt),
+                "ref_freq": np.full(n_kept, ref_freq_hz, dtype=np.float64),
                 "source_name": source_name,
                 "spectrum": PointSpectrum(
                     flux=_masked_cube(cubes.flux),

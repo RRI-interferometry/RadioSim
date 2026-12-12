@@ -446,7 +446,7 @@ def concat_point_sources(
             for m in populated
             if m.point is not None
         ]
-    ).astype(flux_dt)
+    ).astype(np.float64)
 
     n = len(ra)
 
@@ -456,7 +456,7 @@ def concat_point_sources(
         lambda p: (
             p.polarization.rotation_measure if p.polarization is not None else None
         ),
-        dtype=flux_dt,
+        dtype=np.dtype(np.float64),
     )
 
     # --- Optional: Gaussian morphology ---

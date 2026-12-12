@@ -9,8 +9,8 @@ Sparse :class:`HealpixData` is the canonical form for partial-sky inputs and
 propagates losslessly through load → combine → simulate.  Operations that
 genuinely need a full-sky array (plotting, harmonic regridding, lightcurves,
 observability projections, bright-source subtraction) raise — densify
-explicitly with ``sky.replace(healpix=sky.healpix.to_dense())`` rather than
-relying on implicit densification.
+explicitly with ``sky.to_dense()`` rather than relying on implicit
+densification.
 
 Subpackages :mod:`.support`, :mod:`.recipes`, and :mod:`.io` expose selective
 re-exports of their most useful helpers; the imports below remain the canonical

@@ -31,6 +31,7 @@ from ._shared import (
     _freeze,
     _require_floating_array,
     _validate_mask,
+    as_float64_column,
     validate_frequency_axis,
 )
 from .constants import SpectralType
@@ -996,14 +997,14 @@ class PointPolarization:
     :class:`PointSourceData`.
     """
 
-    rotation_measure: np.ndarray  # shape (N,), rad/m^2
+    rotation_measure: np.ndarray  # shape (N,), rad/m^2, always float64
 
     @model_validator(mode="after")
     def _freeze_arrays(self) -> PointPolarization:
-        _require_floating_array(
+        rotation_measure = as_float64_column(
             self.rotation_measure, label="PointPolarization.rotation_measure"
         )
-        _freeze(self.rotation_measure)
+        object.__setattr__(self, "rotation_measure", _freeze(rotation_measure))
         return self
 
     @property
@@ -1229,7 +1230,8 @@ class PointSourceData:
     whose Q and U are 0 at every frequency rotates nothing; such a row needs
     no reference frequency and keeps its rotation measure as stored. A row
     with none of these is flat and may carry ``0.0`` for "no reference
-    frequency".
+    frequency". It is always stored as float64, whatever the flux precision,
+    like the rotation measure and the frequency axes.
 
     Fixed polarization
     ------------------
@@ -1413,6 +1415,11 @@ class PointSourceData:
                     "when I == 0."
                 )
 
+        object.__setattr__(
+            self,
+            "ref_freq",
+            as_float64_column(self.ref_freq, label="PointSourceData.ref_freq"),
+        )
         self._require_reference_frequencies()
         self._validate_sampled_polarization()
         self._validate_piecewise()

@@ -12,6 +12,7 @@ the frequency axis.
 """
 
 import logging
+import warnings
 from dataclasses import field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
@@ -19,10 +20,11 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 from pydantic import model_validator
 from pydantic.dataclasses import dataclass
+from pydantic_core import ArgsKwargs
 
 from radiosim.core.precision import PrecisionConfig
 
-from ._shared import _FROZEN_NDARRAY_CONFIG
+from ._shared import _FROZEN_NDARRAY_CONFIG, named_arguments
 from .constants import BrightnessConversion
 from .footprint import SkyCoverage
 from .healpix import HealpixData
@@ -40,6 +42,9 @@ if TYPE_CHECKING:
     from ..operations.region import SkyRegion
 
 logger = logging.getLogger(__name__)
+
+#: ``healpy.UNSEEN``, the sentinel of an unobserved pixel, without loading healpy.
+_UNSEEN = -1.6375e30
 
 
 # =============================================================================
@@ -65,6 +70,102 @@ def _coerce_format(representation: "SkyFormat | str") -> SkyFormat:
             f"Unknown representation '{representation}'. "
             f"Supported: SkyFormat.POINT_SOURCES, SkyFormat.HEALPIX."
         ) from None
+
+
+def _unusable_positions(point: PointSourceData) -> list[str]:
+    """One message per coordinate with a value that is no angle in radians."""
+    problems: list[str] = []
+    for name, bound, shown in (
+        ("ra_rad", 2.0 * np.pi, "[-2 pi, 2 pi]"),
+        ("dec_rad", 0.5 * np.pi, "[-pi/2, pi/2]"),
+    ):
+        values: np.ndarray = getattr(point, name)
+        # float32(pi/2) is larger than pi/2 and is still the pole, also after a
+        # cast to float64, so the bound is the float32 one. NaN is never inside.
+        rows = np.flatnonzero(~(np.abs(values) <= float(np.float32(bound))))
+        if rows.size:
+            problems.append(
+                f"point.{name} has {rows.size} value(s) that are not finite "
+                f"angles in {shown} radians (row {int(rows[0])}: "
+                f"{float(values[rows[0]])!r}); numpy.deg2rad converts degrees"
+            )
+    return problems
+
+
+def _non_finite_point_columns(point: PointSourceData) -> list[str]:
+    """One message per point column holding a NaN or infinite value."""
+    columns: list[tuple[str, np.ndarray | None]] = [
+        (f"point.{name}", getattr(point, name))
+        for name in (
+            "flux",
+            "stokes_q",
+            "stokes_u",
+            "stokes_v",
+            "spectral_index",
+            "ref_freq",
+            "spectral_coeffs",
+        )
+    ]
+    if point.polarization is not None:
+        columns.append(
+            (
+                "point.polarization.rotation_measure",
+                point.polarization.rotation_measure,
+            )
+        )
+    if point.spectrum is not None:
+        columns.extend(
+            (f"point.spectrum.{name}", getattr(point.spectrum, name))
+            for name in ("flux", "stokes_q", "stokes_u", "stokes_v")
+        )
+    return [
+        f"{label} contains non-finite values"
+        for label, values in columns
+        if values is not None and not np.all(np.isfinite(values))
+    ]
+
+
+def _unusable_map_pixels(healpix: HealpixData) -> list[str]:
+    """One message per Stokes map with a pixel that is not a brightness."""
+    problems: list[str] = []
+    for name in ("maps", "q_maps", "u_maps", "v_maps"):
+        values: np.ndarray | None = getattr(healpix, name)
+        if values is None:
+            continue
+        # Summed over channels, so a large cube needs no mask of its own size.
+        n_bad = sum(
+            int(np.count_nonzero(~np.isfinite(row) | (row == row.dtype.type(_UNSEEN))))
+            for row in values
+        )
+        if n_bad:
+            problems.append(
+                f"healpix.{name} has {n_bad} of {values.size} pixels that are not "
+                "finite or are healpy.UNSEEN; leave unobserved pixels out with "
+                "hpx_inds"
+            )
+    return problems
+
+
+def _warn_over_polarized(point: PointSourceData) -> None:
+    """Warn about sources whose reference polarized flux exceeds ``|I|``."""
+    total = np.abs(point.flux.astype(np.float64))
+    linear = np.hypot(
+        point.stokes_q.astype(np.float64), point.stokes_u.astype(np.float64)
+    )
+    polarized = np.hypot(linear, point.stokes_v.astype(np.float64))
+    # A fully polarized source rounds to either side of 1 in its own dtype.
+    slack = 4.0 * float(np.finfo(point.flux.dtype).eps)
+    with np.errstate(invalid="ignore"):
+        rows = np.flatnonzero(polarized > total * (1.0 + slack))
+    if rows.size:
+        warnings.warn(
+            f"SkyModel.check(): {rows.size} of {point.n_sources} source(s) have "
+            "sqrt(Q^2 + U^2 + V^2) larger than |I| at the reference frequency "
+            f"(first at row {int(rows[0])}). No partially polarized source can; "
+            "noisy catalogue values and CLEAN components can.",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 # =============================================================================
@@ -138,13 +239,8 @@ class SkyModel:
         E4 round-trip test).  Pydantic constructs the frozen instance from the
         transformed inputs, so no ``object.__setattr__`` gymnastics are needed.
         """
-        if isinstance(values, dict):
-            kwargs = dict(values)
-            is_argskwargs = False
-        elif hasattr(values, "kwargs") and isinstance(values.kwargs, dict):
-            kwargs = dict(values.kwargs)
-            is_argskwargs = True
-        else:
+        kwargs = named_arguments(cls, values)
+        if kwargs is None:
             return values
 
         bc = kwargs.get("brightness_conversion")
@@ -187,15 +283,13 @@ class SkyModel:
                 kwargs["point"] = cls._cast_point_data(point, precision)
             healpix = kwargs.get("healpix")
             if healpix is not None:
+                if isinstance(healpix, HealpixData):
+                    healpix = cls._hold_intensity_maps(healpix, kwargs)
                 kwargs["healpix"] = cls._cast_healpix_data(
                     healpix, precision, bc_for_cast
                 )
 
-        if is_argskwargs:
-            from pydantic_core import ArgsKwargs
-
-            return ArgsKwargs(values.args, kwargs)
-        return kwargs
+        return kwargs if isinstance(values, dict) else ArgsKwargs((), kwargs)
 
     @model_validator(mode="after")
     def _validate_state(self) -> "SkyModel":
@@ -224,9 +318,21 @@ class SkyModel:
         ``check()`` and the project's pre-flight collector — that gathers all
         issues at once instead of failing on the first.  Structural problems
         (missing payload, shape/length mismatches) are always checked; value
-        *acceptability* problems (non-finite or negative flux, non-positive
-        reference frequencies in use) are checked when ``run_check_acceptability``
-        is True.
+        *acceptability* problems are checked when ``run_check_acceptability`` is
+        True:
+
+        - a position that is not a direction in radians: not finite, ``dec_rad``
+          outside ``[-pi/2, pi/2]``, or ``ra_rad`` outside ``[-2 pi, 2 pi]``
+          (which admits the ``[0, 2 pi)`` and the ``[-pi, pi)`` convention);
+        - a non-finite flux, Stokes Q/U/V, spectral index or coefficient, or
+          rotation measure, at the reference or in a sampled spectrum;
+        - a negative reference flux on a logarithmic spectrum, or a negative
+          reference frequency;
+        - a non-finite or ``healpy.UNSEEN`` HEALPix pixel in any Stokes map.
+
+        A source whose polarized flux ``sqrt(Q^2 + U^2 + V^2)`` exceeds ``|I|``
+        is reported with a ``UserWarning`` and is not a problem: noisy catalogue
+        values and CLEAN components do this legitimately.
 
         Raises
         ------
@@ -246,8 +352,8 @@ class SkyModel:
         if run_check_acceptability:
             point = self.point
             if point is not None and not point.is_empty:
-                if not np.all(np.isfinite(point.flux)):
-                    problems.append("point.flux contains non-finite values")
+                problems.extend(_unusable_positions(point))
+                problems.extend(_non_finite_point_columns(point))
                 # Ordinary-polynomial (LogarithmicSI=false) rows may carry a
                 # negative reference flux (CLEAN components), and so may a
                 # sampled spectrum (a mean-subtracted map's pixels); only the
@@ -259,17 +365,16 @@ class SkyModel:
                 )
                 if np.any(point.flux[logarithmic_rows] < 0):
                     problems.append("point.flux contains negative values")
-                for name in ("ra_rad", "dec_rad", "spectral_index"):
-                    if not np.all(np.isfinite(getattr(point, name))):
-                        problems.append(f"point.{name} contains non-finite values")
                 if np.any(point.ref_freq < 0):
                     problems.append("point.ref_freq contains negative values")
+                _warn_over_polarized(point)
             healpix = self.healpix
             if healpix is not None:
                 if not np.all(np.isfinite(healpix.frequencies)):
                     problems.append("healpix.frequencies contains non-finite values")
                 if np.any(healpix.frequencies <= 0):
                     problems.append("healpix.frequencies contains non-positive values")
+                problems.extend(_unusable_map_pixels(healpix))
 
         if problems:
             raise ValueError(
@@ -299,14 +404,15 @@ class SkyModel:
             stokes_q=np.asarray(point.stokes_q, dtype=flux_dt),
             stokes_u=np.asarray(point.stokes_u, dtype=flux_dt),
             stokes_v=np.asarray(point.stokes_v, dtype=flux_dt),
-            ref_freq=np.asarray(point.ref_freq, dtype=flux_dt),
+            # float64 under every preset, as PointSourceData stores it.
+            ref_freq=np.asarray(point.ref_freq, dtype=np.float64),
             polarization=(
                 None
                 if polarization is None
                 else PointPolarization(
                     rotation_measure=np.asarray(
                         polarization.rotation_measure,
-                        dtype=flux_dt,
+                        dtype=np.float64,
                     )
                 )
             ),
@@ -381,6 +487,26 @@ class SkyModel:
                 if point.polarization_table is None
                 else point.polarization_table.with_stokes_dtype(np.dtype(flux_dt))
             ),
+        )
+
+    @staticmethod
+    def _hold_intensity_maps(healpix: HealpixData, kwargs: dict[str, Any]) -> Any:
+        """Maps given in ``Jy/sr``, in the kelvin this model's solver reads.
+
+        ``kwargs`` holds the model's arguments by name. The laws are the
+        declared ones, or Rayleigh-Jeans for every Stokes parameter under
+        ``coherent_brightness_conversion``. A payload with attached evidence is
+        fixed data and is returned as it is; the constructor refuses it if its
+        law differs from the model's.
+        """
+        if healpix.polarization_materialization is not None:
+            return healpix
+        rayleigh_jeans = BrightnessConversion.RAYLEIGH_JEANS
+        if kwargs.get("coherent_brightness_conversion", False):
+            return healpix.with_brightness_laws(rayleigh_jeans, rayleigh_jeans)
+        return healpix.with_brightness_laws(
+            kwargs.get("brightness_conversion", rayleigh_jeans),
+            kwargs.get("polarization_brightness_conversion", rayleigh_jeans),
         )
 
     @classmethod
@@ -553,6 +679,38 @@ class SkyModel:
         # constructor own the single cast.
         return SkyModel(**data)
 
+    def to_dense(self, fill: float = 0.0) -> "SkyModel":
+        """Return this model with its HEALPix payload on the full-sky grid.
+
+        Pixels the map does not store get ``fill`` in every Stokes map; see
+        :meth:`HealpixData.to_dense` for what ``0.0`` and ``nan`` mean there. A
+        model without a sparse map is returned unchanged.
+
+        Native polarization evidence certifies the stored pixels, so it cannot
+        stay on a dense map, and :meth:`replace` refuses to drop it. Here the
+        dense model gets fresh evidence of its own values, under the same
+        tangent frame. A non-finite ``fill`` cannot be certified and gives a
+        model without evidence.
+        """
+        healpix = self.healpix
+        if healpix is None or not healpix.is_sparse:
+            return self
+        dense = healpix.to_dense(fill)
+        data: dict[str, Any] = {
+            name: getattr(self, name) for name in self._REPLACE_FIELDS
+        }
+        data["healpix"] = dense
+        out = SkyModel(**data)
+        if healpix.polarization_materialization is None or not np.isfinite(fill):
+            return out
+        from ._polarization_materialization import complete_model_native_identity
+
+        return complete_model_native_identity(
+            out,
+            source_profile="radiosim_ne_iau_v1",
+            tangent_frame=healpix.tangent_polarization_frame,
+        )
+
     # =========================================================================
     # Per-Source Field Helpers
     # =========================================================================
@@ -643,7 +801,7 @@ class SkyModel:
         :func:`~radiosim.core.sky.support.region_filter.apply_point_region_filter`
         used by file loaders).  For HEALPix data, crops to a sparse
         representation that stores only the in-region pixels (use
-        ``healpix.to_dense()`` afterwards if a full-grid array is required).
+        :meth:`to_dense` afterwards if a full-grid array is required).
         When both representations are present, both are filtered.
 
         The coverage becomes the model's footprint (its survey footprint, or
@@ -790,17 +948,12 @@ class SkyModel:
             per_source_reference_frequencies,
         )
 
-        new_ref = np.full(point.n_sources, new_freq, dtype=point.ref_freq.dtype)
-        # Use the frequency actually stored, including under float32 precision,
-        # so subsequent evaluation subtracts the same reference wavelength.
-        stored_new_freq = float(new_ref[0])
+        new_ref = np.full(point.n_sources, new_freq, dtype=np.float64)
         # A row without a positive reference frequency is one whose flux
         # nothing scales or rotates (PointSourceData admits no other);
         # compute_spectral_scale and apply_faraday_rotation leave it unchanged.
         old_ref = per_source_reference_frequencies(point)
-        scale = compute_spectral_scale(
-            point.spectral_index, None, stored_new_freq, old_ref
-        )
+        scale = compute_spectral_scale(point.spectral_index, None, new_freq, old_ref)
         spectral_index = point.spectral_index
         piecewise = point.piecewise
         if piecewise is not None:
@@ -809,14 +962,14 @@ class SkyModel:
             # The new reference must be a frequency the spectrum is valid at;
             # a piecewise row is re-anchored along its own segments and takes
             # the index of the segment that now holds the reference.
-            require_within_bounds(piecewise, stored_new_freq)
+            require_within_bounds(piecewise, new_freq)
             rows = piecewise.piecewise_rows
             scale = np.where(
                 rows,
                 piecewise_power_law_scale(
                     piecewise.break_frequencies,
                     piecewise.segment_indices,
-                    stored_new_freq,
+                    new_freq,
                     np.where(rows, old_ref, 1.0),
                 ),
                 scale,
@@ -841,7 +994,7 @@ class SkyModel:
             point.stokes_q,
             point.stokes_u,
             rotation_measure,
-            stored_new_freq,
+            new_freq,
             old_ref,
             polarization_scale,
         )
