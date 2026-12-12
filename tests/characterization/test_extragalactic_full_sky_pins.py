@@ -1,20 +1,19 @@
-"""Pin full-sky extragalactic draws (measured across the H44 region fix).
+"""Pin full-sky extragalactic draws.
 
-The H44 fix changed only region-limited draws: clustered point and streamed
-HEALPix draws with a ``region`` now populate every pixel that intersects it
-and reject dithered positions outside it. A draw without a region must stay
-bit-identical. The digests below were measured on HEAD ``a0859f1`` (before
-the fix) and re-measured after it, identically, on osx-arm64 under both
-locked Python environments (py311: python 3.11.13, numpy 2.3.2; py312:
-python 3.12.13, numpy 2.4.6).
+The digests were measured on osx-arm64 under both locked Python environments
+(py311: python 3.11.13, numpy 2.3.2; py312: python 3.12.13, numpy 2.4.6),
+identically, when two changes gave every seed a new sky: each loader, count
+model and flux band draws from its own ``SeedSequence`` child stream, and the
+``dN/dS`` integrals and the flux sampler became exact to rounding. The older
+digests (``a0859f1``, before) belong to the shared ``default_rng(seed)`` stream.
 
 The draws pass through vectorized ``exp``/``log``/``arcsin`` and healpy's
 ``alm2map``, whose last bits can differ between platforms, so a digest is
 only meaningful in the environment class it was measured in. The other
 platform cells have not been measured and fail closed; record a value for
-them only after confirming on that platform that the pre-fix code produces
-it too. The platform-independent replay of the documented draw order lives
-in ``tests/unit/test_core/test_sky_extragalactic_region_counts.py``.
+them only when the replay tests pass on that platform. The
+platform-independent replay of the documented draw order lives in
+``tests/unit/test_core/test_sky_extragalactic_region_counts.py``.
 """
 
 from __future__ import annotations
@@ -49,29 +48,23 @@ def _environment_key() -> str:
 
 _ENVIRONMENT_KEY = _environment_key()
 
-#: (source or pixel count, sha256 of the float64 payload) per draw.  The HEALPix
-#: draws were re-measured (osx-arm64 py311 and py312, identical) when
-#: ``PrecisionConfig.double()`` began storing HEALPix maps in float64 (owner
-#: decision D08); the old maps equal the new ones rounded to float32.
-#: They were re-measured again (osx-arm64 py311 and py312, identical, two runs
-#: each) when every Rayleigh-Jeans factor became correctly rounded: the float64
-#: maps moved by at most 2 ulp (3.9e-16 relative) and are unchanged in float32.
+#: (source or pixel count, sha256 of the float64 payload) per draw.
 _FULL_SKY = {
     "point_isotropic": (
-        286560,
-        "6ce052afa431dcd3e24cdbd747e878c3c2b840913dd53ae39e0399414a9c8f21",
+        287651,
+        "3605071777191f2dfc4ef357872bbd7d50bb08d81d936ce552a3074fbab35bc7",
     ),
     "point_clustered": (
-        286640,
-        "5e4d7bd0925a880ac708b71e55c0f7aa2e9a74eda0397322aa2c20cf35b8e8d1",
+        287762,
+        "cbf09c050b99dec4c1e16ddc5c328c43e26967d958e0d84c284825a1fb0c49a5",
     ),
     "healpix_isotropic": (
         3072,
-        "b8b524a26bbdbf1c905b363bd9f1028c9fa11f16255c050d93d7cdaff62b01de",
+        "742014d15e48d720f06fafc12cdae639ee548dbcf8c4dbdecefe42613ff5d9b7",
     ),
     "healpix_clustered": (
         3072,
-        "639d72a17f05a8fdd7de3986648c3dc7c690f25e70c33a1d27e078f4b99dd591",
+        "f4b48823a97e8cb26a8c647f12106d4621bdb8bace82899db6d4046aae958ec4",
     ),
 }
 _PINS = {"osx-arm64-py311": _FULL_SKY, "osx-arm64-py312": _FULL_SKY}
@@ -117,7 +110,7 @@ def test_full_sky_draw_matches_its_pin(name):
         pytest.fail(
             f"No full-sky extragalactic pin has been measured for "
             f"{_ENVIRONMENT_KEY!r} (measured {measured!r}). Confirm on this "
-            "platform that the pre-fix code (a0859f1) yields the same value "
-            "before recording it; never reuse another environment's digest."
+            "platform that the replay tests (test_sky_extragalactic_region_counts) "
+            "pass before recording it; never reuse another environment's digest."
         )
     assert measured == pins[name]

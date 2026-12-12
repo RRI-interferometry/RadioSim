@@ -6,6 +6,40 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+Changed (synthetic sources)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **A given seed now draws a different sky (breaking).** This holds for every
+  ``poisson_confusion`` and ``extragalactic_point_sources`` draw, and for a
+  ``realistic_foreground`` with a confusion band. ``test_sources`` draws the
+  same sky as before.
+- **One independent stream per loader, count model and band.** All draws came
+  from ``default_rng(seed)`` with the source count first, so two bands or two
+  loaders under one seed got the same count deviation: over 60 seeds the counts
+  of two ``poisson_confusion`` bands and an isotropic extragalactic draw had
+  correlation 1.0000. Each population now has its own
+  ``numpy.random.SeedSequence`` child stream. Over 40000 seeds the three
+  correlations are -0.011, -0.001 and 0.004, with a standard error of 0.005.
+  Adding a population does not change the draws of the others. The region is
+  not part of the stream, so give one population in two regions two seeds.
+- **Source counts are integrated to rounding.** The integral of ``dN/dS`` used
+  a 4096-point trapezoid rule and was high by 1.2e-7 to 7.4e-6 (7 bands of the
+  4 presets, against 30-digit mpmath integrals). It is now Gauss-Legendre in
+  ``ln S`` and within 9e-16. The flux sampler had the same error in its law: for
+  Gervasi et al. 2008 over 1 uJy to 100 Jy its mean flux was high by 6.1e-6 and
+  is now within 1e-12.
+- **poisson_confusion asks what an index outside [-2.5, 0.5] becomes.** Its
+  documentation promised a truncated normal and the code clipped. When a drawn
+  index falls outside, ``spectral_index_bounds`` is now required: ``clip`` (the
+  old behaviour) or ``truncate``. In ``realistic_foreground`` it is
+  ``confusion_spectral_index_bounds``. At the default (-0.8, 0.2) an index falls
+  outside with probability 4e-11, so a default load is not asked.
+- **test_sources polarization is physical and signed.** A source with
+  ``polarization_fraction**2 + stokes_v_fraction**2`` above 1 is refused, in
+  YAML and in ``create_test_sources``, and so is a negative
+  ``polarization_fraction``. A negative ``stokes_v_fraction`` gives negative
+  Stokes V; it was dropped in Python and refused in YAML.
+
 Changed (point loaders)
 ^^^^^^^^^^^^^^^^^^^^^^^
 

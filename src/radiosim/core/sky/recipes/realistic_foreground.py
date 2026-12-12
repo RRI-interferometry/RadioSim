@@ -26,7 +26,7 @@ import math
 import warnings
 from collections.abc import Sequence
 from numbers import Real
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
@@ -899,6 +899,7 @@ def _check_confusion_frequency(
         "confusion_flux_range_jy",
         "confusion_dn_ds",
         "confusion_spectral_index_dist",
+        "confusion_spectral_index_bounds",
         "nside",
         "include_cmb",
         "seed",
@@ -917,6 +918,7 @@ def realistic_foreground_sky(
     confusion_spectral_index_dist: tuple[
         float, float
     ] = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
+    confusion_spectral_index_bounds: Literal["clip", "truncate"] | None = None,
     frequencies: np.ndarray,
     nside: int = 128,
     region: SkyRegion | None = None,
@@ -1024,6 +1026,10 @@ def realistic_foreground_sky(
         cannot be paired with any shipped preset.
     confusion_spectral_index_dist
         ``(mean, σ)`` for per-source spectral-index draw in the Poisson layer.
+    confusion_spectral_index_bounds
+        ``"clip"`` or ``"truncate"``, the ``spectral_index_bounds`` of
+        :func:`load_poisson_confusion`: required when a drawn index falls
+        outside ``[-2.5, +0.5]``.
     frequencies
         Observation frequency grid (Hz).
     nside
@@ -1267,6 +1273,7 @@ def realistic_foreground_sky(
             representation="point_sources",
             seed=seed,
             spectral_index_dist=confusion_spectral_index_dist,
+            spectral_index_bounds=confusion_spectral_index_bounds,
             brightness_conversion=brightness_conversion,
             precision=precision,
         )

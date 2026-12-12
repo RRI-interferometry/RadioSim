@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from importlib import import_module
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -25,6 +26,7 @@ from ..containers.model import SkyFormat, _coerce_format
 from ..registry import loader_registry
 from ..support.dnds import DNDSModel, resolve_dn_ds
 from ..support.provenance_coverage import coverage_provenance
+from ..support.random_streams import population_generator
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -33,6 +35,9 @@ if TYPE_CHECKING:
     from ..operations.region import SkyRegion
 
 logger = logging.getLogger(__name__)
+
+#: Bounds of the spectral indices ``poisson_confusion`` draws.
+CONFUSION_SPECTRAL_INDEX_BOUNDS = (-2.5, 0.5)
 
 
 @loader_registry.register_loader(
@@ -92,7 +97,8 @@ def load_test_sources(
     Every source has the spectrum
     ``S(nu) = S (nu / reference_frequency_hz) ** spectral_index``; a nonzero
     ``spectral_index`` needs ``reference_frequency_hz``, and the default is
-    flat. ``representation="healpix_map"`` then rasterizes the catalog at
+    flat. ``polarization_fraction`` and the signed ``stokes_v_fraction`` must
+    satisfy ``p**2 + v**2 <= 1``. ``representation="healpix_map"`` then rasterizes the catalog at
     ``nside`` over ``frequencies``, with the same spectrum.
 
     Raises
@@ -187,6 +193,59 @@ def _region_area_sr(region: SkyRegion | None) -> float:
     return float(region.area_sr())
 
 
+def _bounded_spectral_indices(
+    n: int,
+    dist: tuple[float, float],
+    rule: str | None,
+    rng: np.random.Generator,
+) -> tuple[np.ndarray, int]:
+    """Draw ``n`` indices from ``N(mean, sigma)`` held to the confusion bounds.
+
+    Returns them and how many of the normal draws fell outside. Those become
+    the nearer bound (``"clip"``) or a new draw from the truncated normal
+    (``"truncate"``), which leaves the whole sample truncated-normal. Without
+    a ``rule`` a draw outside raises, since the two give different samples.
+    """
+    mean, sigma = (float(value) for value in dist)
+    low, high = CONFUSION_SPECTRAL_INDEX_BOUNDS
+    if rule is not None and rule not in ("clip", "truncate"):
+        raise ValueError(
+            f"spectral_index_bounds must be 'clip' or 'truncate', got {rule!r}."
+        )
+    alpha = rng.normal(mean, sigma, size=n) if sigma > 0 else np.full(n, mean)
+    outside = (alpha < low) | (alpha > high)
+    n_outside = int(np.count_nonzero(outside))
+    if not n_outside:
+        return alpha, 0
+    if rule is None:
+        raise ValueError(
+            f"{n_outside} of {n} spectral indices drawn from N({mean:g}, {sigma:g}) "
+            f"lie outside [{low:g}, {high:g}]. State spectral_index_bounds: 'clip' "
+            "(each becomes the nearer bound) or 'truncate' (redrawn, so the sample "
+            "is a truncated normal). There is no default."
+        )
+    if rule == "clip":
+        alpha = np.clip(alpha, low, high)
+    elif sigma > 0:
+        # scipy ships no type information; loaded by name it is typed ``Any``.
+        scipy_stats: Any = import_module("scipy.stats")
+        redrawn: np.ndarray = scipy_stats.truncnorm.rvs(
+            (low - mean) / sigma,
+            (high - mean) / sigma,
+            loc=mean,
+            scale=sigma,
+            size=n_outside,
+            random_state=rng,
+        )
+        alpha[outside] = np.clip(redrawn, low, high)
+    else:
+        raise ValueError(
+            f"spectral_index_bounds='truncate' cannot truncate the single index "
+            f"{mean:g} (sigma = 0), which lies outside [{low:g}, {high:g}]."
+        )
+    return alpha, n_outside
+
+
 def _sample_points_on_region(
     n: int,
     region: SkyRegion | None,
@@ -259,6 +318,7 @@ def _sample_points_on_region(
         "nside",
         "seed",
         "spectral_index_dist",
+        "spectral_index_bounds",
     ],
 )
 def load_poisson_confusion(
@@ -273,6 +333,7 @@ def load_poisson_confusion(
     frequencies: Sequence[float] | np.ndarray | None = None,
     seed: int | None = None,
     spectral_index_dist: tuple[float, float] = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
+    spectral_index_bounds: Literal["clip", "truncate"] | None = None,
     brightness_conversion: str = "rayleigh-jeans",
     precision: PrecisionConfig,
     memmap_path: str | None = None,
@@ -284,8 +345,8 @@ def load_poisson_confusion(
     in the band is ``λ = ∫ dN/dS · dS · area_sr``; the actual count is drawn
     from ``Poisson(λ)``.  Fluxes are sampled from the validated ``dN/dS`` PDF
     via inverse-CDF sampling, positions drawn uniformly on the sphere
-    (restricted by ``region`` if supplied), and spectral indices drawn from a
-    truncated normal ``N(mean, σ)``.
+    (restricted by ``region`` if supplied), and spectral indices from a normal
+    ``N(mean, σ)`` held to ``[-2.5, +0.5]`` as ``spectral_index_bounds`` states.
 
     Parameters
     ----------
@@ -307,10 +368,18 @@ def load_poisson_confusion(
         Forwarded to :func:`materialize_healpix_model` when
         ``representation == "healpix_map"``.
     seed
-        RNG seed.  Set for reproducible confusion realisations.
+        RNG seed.  Set for reproducible confusion realisations.  The stream
+        also depends on this loader, ``dn_ds`` and ``flux_range_jy``
+        (:mod:`~radiosim.core.sky.support.random_streams`), so another band or
+        loader under the same seed is an independent draw.
     spectral_index_dist
-        ``(mean, σ)`` of the per-source spectral-index draw.  Values are
-        clipped to ``[-2.5, +0.5]``.
+        ``(mean, σ)`` of the per-source spectral-index draw.
+    spectral_index_bounds
+        What an index drawn outside ``[-2.5, +0.5]`` becomes: ``"clip"``, the
+        nearer bound, which piles those sources up there, or ``"truncate"``, a
+        new draw, which makes the sample a truncated normal.  Required, with no
+        default, when an index falls outside; at the default distribution that
+        has probability 4e-11 per source.
     brightness_conversion, precision
         Standard RadioSim loader arguments.
 
@@ -359,7 +428,9 @@ def load_poisson_confusion(
     # Resolve seed=None to a concrete drawn seed *before* use so the resulting
     # realization is reproducible from its own recorded provenance.
     resolved_seed = seed if seed is not None else int(np.random.SeedSequence().entropy)
-    rng = np.random.default_rng(resolved_seed)
+    rng = population_generator(
+        resolved_seed, "poisson_confusion", model.name, flux_range_jy
+    )
     n = int(rng.poisson(expected_n))
     logger.info(
         "load_poisson_confusion: dn_ds=%s, band=%.3g–%.3g Jy, area=%.3g sr, "
@@ -402,12 +473,15 @@ def load_poisson_confusion(
     flux_jy = model.sample_flux(n, rng, flux_range_jy[0], flux_range_jy[1])
     ra_rad, dec_rad = _sample_points_on_region(n, region, rng)
 
-    alpha_mean, alpha_sigma = spectral_index_dist
-    if alpha_sigma > 0:
-        alpha = rng.normal(alpha_mean, alpha_sigma, size=n)
-    else:
-        alpha = np.full(n, float(alpha_mean))
-    _ = np.clip(alpha, -2.5, 0.5, out=alpha)
+    alpha, n_outside = _bounded_spectral_indices(
+        n, spectral_index_dist, spectral_index_bounds, rng
+    )
+    bounds_note = (
+        f"; spectral_index_bounds={spectral_index_bounds} decided {n_outside} of "
+        f"{n} indices"
+        if n_outside
+        else ""
+    )
 
     sky = create_from_arrays(
         ra_rad=ra_rad,
@@ -432,7 +506,7 @@ def load_poisson_confusion(
         monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
         monopole_k=None,
         source_subtraction=SourceSubtractionStatus.NONE,
-        notes=f"poisson_{model.name} (λ={expected_n:.1f}, N={n})",
+        notes=f"poisson_{model.name} (λ={expected_n:.1f}, N={n}){bounds_note}",
         rng_seed=resolved_seed,
     )
     sky = sky.replace(provenance=provenance)

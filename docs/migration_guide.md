@@ -3,6 +3,21 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Synthetic sources
+
+- **The same seed gives a different sky** in `poisson_confusion`,
+  `extragalactic_point_sources` and the confusion layer of
+  `realistic_foreground`. Nothing restores the old draws; re-run and replace
+  stored results that depend on one. `test_sources` is unchanged.
+- One seed is now enough for several bands or loaders. Seeds that differed only
+  to avoid correlated draws can stay. Two regions of the same band still need
+  two seeds.
+- `poisson_confusion` with a wide `spectral_index_dist` needs
+  `spectral_index_bounds: clip` (the old draw) or `truncate`, and
+  `realistic_foreground` needs `confusion_spectral_index_bounds`.
+- `test_sources` with a total polarized fraction above 1 is refused: lower
+  `polarization_fraction` or `stokes_v_fraction`.
+
 ## Point loaders
 
 | Source | Before | Now |

@@ -2067,6 +2067,10 @@ Configuration:
 together or not at all; with neither, fluxes span 1 to 10 Jy. ``flux_max``
 must be at least ``flux_min``.
 
+``polarization_fraction`` (linear, 0 to 1) and ``stokes_v_fraction`` (-1 to 1,
+signed as Stokes V is) apply to every source. The sum of their squares cannot
+exceed 1.
+
 The default provenance declares full-sky coverage whatever the declination
 band: the sources are the whole synthetic sky, and nothing exists outside the
 band. Set ``provenance_override`` to declare otherwise.
@@ -2125,7 +2129,19 @@ Configuration (aliases ``eps`` and ``mittal2024`` also work):
            seed: 42
 
 The realization is reproducible from the seed recorded in the model's
-provenance. Note one deliberate difference from the ``epspy`` reference
+provenance. ``extragalactic_point_sources`` and ``poisson_confusion`` draw each
+population from its own stream, set by the seed, the loader, ``dn_ds`` and
+``flux_range_jy``. Several bands or loaders can therefore share one seed and
+stay independent, and adding one leaves the others as they were. The region is
+not part of the stream: give the same band in two regions two seeds.
+
+``poisson_confusion`` draws its spectral indices from a normal distribution
+held to [-2.5, 0.5]. When a drawn index falls outside, the load needs
+``spectral_index_bounds``: ``clip`` moves it to the nearer bound, which piles
+sources up there, and ``truncate`` draws it again, which gives a truncated
+normal. With the default (-0.8, 0.2) none is expected to fall outside.
+
+Note one deliberate difference from the ``epspy`` reference
 implementation: fluxes are sampled from the stated ``dN/dS`` with the
 correct integration measure, whereas ``epspy``'s log-grid draw omits the
 ``dS`` cell widths and therefore realizes a fainter ``dN/dS · S⁻¹``

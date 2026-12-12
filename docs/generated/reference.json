@@ -6237,6 +6237,11 @@
             0.2
           ],
           "required": false
+        },
+        {
+          "argument": "spectral_index_bounds",
+          "config_key": "spectral_index_bounds",
+          "required": "unknown"
         }
       ],
       "output_mode": "polymorphic",
@@ -6513,6 +6518,11 @@
             0.2
           ],
           "required": false
+        },
+        {
+          "argument": "confusion_spectral_index_bounds",
+          "config_key": "confusion_spectral_index_bounds",
+          "required": "unknown"
         },
         {
           "argument": "nside",

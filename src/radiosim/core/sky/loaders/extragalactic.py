@@ -66,6 +66,7 @@ from ..support.clustering import (
 from ..support.dnds import DNDSModel, resolve_dn_ds
 from ..support.healpy import lazy_healpy as hp
 from ..support.provenance_coverage import coverage_provenance
+from ..support.random_streams import population_generator
 
 # Runtime (not TYPE_CHECKING) imports above are deliberate: the config layer
 # resolves this loader's type hints with ``get_type_hints`` to validate YAML
@@ -201,7 +202,10 @@ def load_extragalactic_point_sources(
         ignored for point output (the simulator injects it).
     seed
         RNG seed. Set for reproducible realizations; the resolved seed is
-        always recorded in the provenance. Draw order is part of the
+        always recorded in the provenance. The stream also depends on this
+        loader, ``dn_ds`` and ``flux_range_jy``
+        (:mod:`~radiosim.core.sky.support.random_streams`), so another band or
+        loader under the same seed is an independent draw. Draw order is part of the
         contract and differs per mode: isotropic point draws count, then
         fluxes, positions, spectral indices; clustered point draws alms,
         counts (on the region's cover pixels when a region is given),
@@ -292,7 +296,9 @@ def load_extragalactic_point_sources(
     # Resolve seed=None to a concrete drawn seed *before* use so the resulting
     # realization is reproducible from its own recorded provenance.
     resolved_seed = seed if seed is not None else int(np.random.SeedSequence().entropy)
-    rng = np.random.default_rng(resolved_seed)
+    rng = population_generator(
+        resolved_seed, "extragalactic_point_sources", model.name, flux_range_jy
+    )
 
     model_name = f"extragalactic_{model.name}"
     mode_note = (

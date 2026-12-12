@@ -1374,7 +1374,8 @@ class TestSourcesConfig(SkySourceConfig):
         float, Field(ge=0.0, le=1.0, allow_inf_nan=False)
     ] = 0.0
     polarization_angle_deg: FiniteFloat = 0.0
-    stokes_v_fraction: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = (
+    #: Signed, as Stokes V is.
+    stokes_v_fraction: Annotated[float, Field(ge=-1.0, le=1.0, allow_inf_nan=False)] = (
         0.0
     )
     nside: int | None = None
@@ -1383,6 +1384,20 @@ class TestSourcesConfig(SkySourceConfig):
     @classmethod
     def validate_nside(cls, value: int | None) -> int | None:
         return None if value is None else _validate_nside(value)
+
+    @model_validator(mode="after")
+    def validate_polarized_fraction(self) -> Self:
+        """Linear and circular polarization together cannot exceed Stokes I."""
+        from radiosim.core.sky.operations.factories import (
+            polarization_fraction_message,
+        )
+
+        message = polarization_fraction_message(
+            self.polarization_fraction, self.stokes_v_fraction
+        )
+        if message is not None:
+            raise ValueError(message)
+        return self
 
     @override
     def declared_healpix_frame(self) -> str | None:
@@ -1470,6 +1485,10 @@ def _validate_poisson_option(name: str, value: Any) -> Any:
     if name == "representation":
         if value not in {"point_sources", "healpix_map"}:
             raise ValueError("representation must be point_sources or healpix_map")
+        return value
+    if name == "spectral_index_bounds":
+        if value not in (None, "clip", "truncate"):
+            raise ValueError("spectral_index_bounds must be clip or truncate")
         return value
     if name == "dn_ds":
         if not isinstance(value, str) or not value.strip():
@@ -1748,6 +1767,8 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
     confusion_flux_range_jy: FinitePair | None = None
     confusion_dn_ds: str = "franzen2019_gleam_154mhz"
     confusion_spectral_index_dist: FinitePair = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
+    #: Required when a drawn index falls outside [-2.5, 0.5].
+    confusion_spectral_index_bounds: Literal["clip", "truncate"] | None = None
     nside: int = 128
     include_cmb: bool = False
     seed: int | None = None
@@ -1841,6 +1862,7 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
                 "confusion_flux_range_jy": self.confusion_flux_range_jy,
                 "confusion_dn_ds": self.confusion_dn_ds,
                 "confusion_spectral_index_dist": self.confusion_spectral_index_dist,
+                "confusion_spectral_index_bounds": self.confusion_spectral_index_bounds,
                 "nside": self.nside,
                 "include_cmb": self.include_cmb,
                 "seed": self.seed,

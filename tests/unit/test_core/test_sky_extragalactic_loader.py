@@ -24,6 +24,7 @@ from radiosim.core.sky.support.clustering import (
 )
 from radiosim.core.sky.support.dnds import DNDS_MODELS
 from radiosim.core.sky.support.healpy import lazy_healpy as hp
+from tests.support.population_streams import population_stream
 
 
 @pytest.fixture
@@ -51,7 +52,11 @@ class TestExtragalacticLoader:
         flux_range = (1e-2, 1e-1)
         expected_n = model.integrated_counts(*flux_range) * cone.area_sr()
         seed = 7
-        expected_count = int(np.random.default_rng(seed).poisson(expected_n))
+        expected_count = int(
+            population_stream(
+                seed, "extragalactic_point_sources", model.name, flux_range
+            ).poisson(expected_n)
+        )
 
         sky = load_extragalactic_point_sources(
             flux_range_jy=flux_range,
@@ -154,7 +159,11 @@ class TestExtragalacticLoader:
         flux_range = (10.0, 100.0)
         expected_n = model.integrated_counts(*flux_range) * cone.area_sr()
         seed = 9
-        expected_count = int(np.random.default_rng(seed).poisson(expected_n))
+        expected_count = int(
+            population_stream(
+                seed, "extragalactic_point_sources", model.name, flux_range
+            ).poisson(expected_n)
+        )
         assert expected_count == 0
 
         sky = load_extragalactic_point_sources(
