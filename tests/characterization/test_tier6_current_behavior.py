@@ -1797,6 +1797,13 @@ def test_jax_cpu_dependency_remains_exact_in_every_cpu_pixi_environment() -> Non
     ``default``'s own solve group.  The Linux-only, non-gating ``gpu``
     environment intentionally omits ``jax-cpu`` because the CUDA plugin/PJRT
     stack has a separate ``gpu-py311`` solve group.
+
+    The optional reference-simulator environments (one ``crossval-<name>`` per
+    simulator) are ``default`` plus their feature.  Those whose dependencies
+    leave ``default``'s lock unchanged share its solve group; ``fftvis``,
+    ``oskar`` and ``casa`` have their own, because their native dependencies
+    would move it.  ``crossval-casa`` omits ``jax-cpu``: conda-forge's
+    ``casatools`` and ``jaxlib`` need different ``libabseil`` builds.
     """
     pixi_toml = _source("pixi.toml")
     assert "[feature.jax-cpu.dependencies]" in pixi_toml
@@ -1806,7 +1813,26 @@ def test_jax_cpu_dependency_remains_exact_in_every_cpu_pixi_environment() -> Non
 
     manifest = tomllib.loads(pixi_toml)
     environments = manifest["environments"]
-    assert set(environments) == {"default", "py312", "crossval", "gpu"}
+    shared_group = {
+        "crossval-matvis",
+        "crossval-africanus",
+        "crossval-ehtim",
+        "crossval-herasim",
+    }
+    own_group = {"crossval-fftvis", "crossval-oskar", "crossval-casa"}
+    assert (
+        set(environments)
+        == {"default", "py312", "crossval", "gpu"} | shared_group | own_group
+    )
+    for name in shared_group | own_group:
+        expected = ["py311", "jax-cpu", name]
+        if name == "crossval-casa":
+            expected = ["py311", name]
+        assert environments[name]["features"] == expected, name
+        same_group = (
+            environments[name]["solve-group"] == environments["default"]["solve-group"]
+        )
+        assert same_group is (name in shared_group), name
     for name in ("default", "py312", "crossval"):
         declaration = environments[name]
         features = (

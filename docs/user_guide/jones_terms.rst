@@ -1781,11 +1781,120 @@ flag is not vacuous.
 
 **An optional comparison against another simulator.** A comparison of the
 forward model against ``pyuvsim 1.4.0`` is available in an optional ``crossval``
-pixi environment that no continuous-integration job builds. It never gates, and
-no agreement with ``pyuvsim`` is claimed here:
+pixi environment. A weekly workflow runs it, outside the gate (see
+"Cross-Validation Runs" in :doc:`../contributing`), and no agreement with
+``pyuvsim`` is claimed here:
 
 .. code-block:: bash
 
    pixi install --locked -e crossval
-   pixi run --environment crossval -- \
-       python -m pytest tests/crossvalidation/ -m crossval
+   pixi run -e crossval crossval
+
+**Further reference simulators, one optional environment each.** Each module
+in ``tests/crossvalidation/`` builds one small case in RadioSim and in one
+reference code, applies the convention mapping explicitly in code, and bounds
+the residual by a floor derived for that case (the module docstring states
+the mapping and the bound). None of these environments is part of
+``default``, no gate builds them, and every module skips at import where its
+simulator is absent. Every reference-side ``astropy`` transform uses the
+Earth-orientation table RadioSim pins (see :doc:`earth_orientation`).
+
+.. code-block:: bash
+
+   pixi run -e crossval-matvis crossval-matvis
+   pixi run -e crossval-fftvis crossval-fftvis
+   pixi run -e crossval-africanus crossval-africanus
+   pixi run -e crossval-ehtim crossval-ehtim
+   pixi run -e crossval-herasim crossval-herasim
+   pixi run -e crossval-casa crossval-casa
+   pixi run -e crossval-oskar crossval-oskar-build   # OSKAR is built from source
+   pixi run -e crossval-oskar crossval-oskar
+
+Measured on an Apple M1 Max (osx-arm64), 2026-12-11. "Headline" is
+``max|ours - theirs| / max|theirs|`` over the cube after the mapping; "floor"
+is the bound's unit before its multiple, which is ten, or one where the floor is
+already a first-order worst case (eht-imaging, hera_sim) (``rho64`` is the
+float64 floor ``u (2 pi |b|max / lambda + log2 N) S1 / max|V|``).  Every
+module also passes on linux-64 (AMD Ryzen 9 5900X), with headlines at most 1.5
+times those below.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Reference
+     - Case
+     - Mapping
+     - Headline
+     - Floor
+   * - matvis 1.3.3
+     - 7 antennas to 115 m, 40 sources, Airy 14 m, Stokes I
+     - ``conj(V) exp(+2 pi i w nu / c)``
+     - 1.1e-14
+     - 1.3e-13
+   * - fftvis 1.1.2
+     - same case, NUFFT ``eps = 1e-13``
+     - as matvis
+     - 3.6e-14
+     - 2.8e-13 (with ``eps S1``)
+   * - codex-africanus 0.4.5
+     - 30 full-Stokes sources; linear and circular, ``celestial``; linear, ``az_za``
+     - factor 2, X = North swap, feed angle ``-chi`` or ``psi - chi``, ``chi``
+       in closed form
+     - 2.0e-14 to 2.1e-14
+     - 2.4e-13 to 2.5e-13 (plus 2e-15 for the angle)
+   * - eht-imaging 1.3.2
+     - circular; alt-az, Nasmyth, equatorial; feed rotation, D, G
+     - D and G unchanged; ``fr_off = feed_rotation_deg``; gain draw made
+       deterministic
+     - 5.1e-16
+     - 1.4e-14 (worst case, multiple 1)
+   * - hera_sim 4.3.1
+     - G, B, Kd, Rc on a polarized sky
+     - ``value_convention: pyuvdata``; ``Rc`` phase negated
+     - 4.9e-16
+     - 2.9e-14 (largest element's worst case, multiple 1; every element is
+       within its own)
+   * - OSKAR 2.12.3-dev (a31fa3e)
+     - 4 stations to 1.4 km, 20 sources, isotropic, Stokes I
+     - ``V_OSKAR = 2 V``
+     - 8.4e-13
+     - 1.5e-12
+   * - CASA casatools 6.8.0.3
+     - ``corrupt`` of the MS with one caltable per term: G, B, K, Dfgen, Xf
+     - unchanged; ``K`` and ``Xf`` as in the CASA mapping table on this page
+     - 9.6e-8 to 1.6e-7
+     - bound ``20 * 2**-24`` (complex64 ``DATA``)
+   * - CASA casatools 6.8.0.3
+     - ``corrupt`` with ``parang``: circular receptors on ``ALT-AZ`` against
+       ``az_za``, one source at the field, latitude 0
+     - CASA's per-antenna angle (its ``measures`` tool) transferred onto
+       RadioSim's site-wide one
+     - 1.6e-7
+     - bound ``20 * 2**-24``
+
+Each module also runs at least one control with a mapping step left out
+(no conjugate, no factor 2, the opposite sign of a phase, swapped feeds or
+leakages), and asserts that it fails. Not brought in: PySM3 (already a
+``default`` dependency, but its comparison needs network data) and croissant
+(its own rotation about the FK5 pole dominates the residual at 2e-3).
+
+The polarized pyuvsim comparison keeps the fringe mapping's ``w`` term and
+takes its frame-transport angle in closed form; its linear-polarization
+residual is 2.6e-14 against ten times a derived floor of 1.7e-13.
+
+**Closed-form oracles** (``test_closed_form_oracles.py``, in the ``crossval``
+environment) cover effects no reference simulator here expresses, each with an
+oracle that shares no code with RadioSim: beam squint against Uson and
+Cotton's two displaced Airy hands (2.1e-14 against 4.1e-12); the ``Q`` time
+envelope against the fringe averaged at astropy's positions; and the
+open-waveguide H-plane factor against a quadrature of the TE10 aperture (8e-16
+on a 41-point grid, 7.3e-15 at 1e-3 from its removable singularity; bound
+1.8e-14).  Two are strict expected
+failures that record a measured disagreement: the ``Q`` envelope is 3.2e-7
+from the averaged fringe on a 9 km array with 1 s integrations (bound 3.5e-9),
+because RadioSim's fringe rate is up to 1.1e-6 relative off (partly because it
+rotates about the geodetic pole rather than the CIP; the rest was not
+identified); and the open-waveguide formula loses precision at 1e-6 and closer
+to ``2 b sin(theta) / lambda = 1`` (2.0e-11 at 1e-6, 4.5e-5 at 1e-12).  The E-plane ``cos(theta)``
+and the symmetrisation ``sqrt(|E| |H|)`` are modelling choices that no
+external reference expresses.

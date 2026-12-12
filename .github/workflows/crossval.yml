@@ -1,0 +1,82 @@
+name: Cross-validation
+
+# Not a gate. It runs on a schedule and by hand, never on a push or a pull
+# request, so a red run blocks nothing: it is something to read. Do not add it
+# to a branch protection rule. GitHub runs a schedule from the default branch
+# only. The heavier reference simulators run as a Slurm job instead
+# (tests/crossvalidation/checkpoint.sbatch).
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crossval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  crossval:
+    name: pyuvsim, closed-form oracles and slow tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RESULTS: output/crossval
+      RADIOSIM_CROSSVAL_METRICS: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      # No cache: GitHub drops an entry unused for seven days, about the
+      # interval of this schedule, and another 3 GB entry would push out the
+      # ones ci.yml restores on every run.
+      - name: Install locked crossval Pixi environment
+        id: install
+        uses: prefix-dev/setup-pixi@v0.9.3
+        with:
+          pixi-version: v0.84.2
+          environments: crossval
+          locked: true
+          cache: false
+
+      - name: Run the pyuvsim comparison and the closed-form oracles
+        run: >-
+          pixi run --environment crossval
+          crossval -- -n auto --dist worksteal
+          -o junit_logging=system-out --junitxml="$RESULTS/pyuvsim.xml"
+
+      # ci.yml runs `-m "not slow"`, so no other job runs these. `crossval` is
+      # `default` plus pyuvsim, which saves installing a second environment.
+      - name: Run the remaining slow tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: >-
+          pixi run --environment crossval
+          test -- -m "slow and not crossval and not performance"
+          --ignore=tests/crossvalidation
+          -o junit_logging=system-out --junitxml="$RESULTS/slow.xml"
+
+      # Fails too when a module skipped (a missing simulator skips at import) or
+      # left no result. One slow test skips here by design: it needs a VizieR
+      # host in RADIOSIM_LIVE_VIZIER.
+      - name: Write the summary
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # `shell: bash` turns on pipefail; the default shell would report tee's
+        # status and hide a failed summary.
+        shell: bash
+        run: |
+          echo "Commit \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          pixi run --environment crossval -- \
+            python tests/crossvalidation/summarize_results.py "$RESULTS" \
+            pyuvsim slow --allow-skips slow | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the result files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossval-results
+          path: output/crossval/
+          if-no-files-found: warn
+          retention-days: 30

@@ -170,6 +170,73 @@ Added
   realistic-foreground recipe's coverage with GLEAM and layers of different
   regions is now that union instead of ``UNKNOWN``.
 
+- **Cross-simulator comparisons as optional environments.** Seven reference
+  simulators the 2026-11 audit compared against outside the repository now
+  have a module in ``tests/crossvalidation/`` and an optional pixi environment
+  and task each: ``crossval-matvis``, ``crossval-fftvis``,
+  ``crossval-africanus``, ``crossval-ehtim``, ``crossval-herasim``,
+  ``crossval-casa`` and ``crossval-oskar`` (OSKAR is built from source by
+  ``tests/crossvalidation/build_oskar.sh``, task ``crossval-oskar-build``). Each
+  module states its convention mapping and bounds the residual by a floor
+  derived for its case; on an Apple M1 Max the headline residuals
+  (``max|ours - theirs| / max|theirs|``) were 1.1e-14 (matvis), 3.6e-14
+  (fftvis), 2.0e-14 to 2.1e-14 (codex-africanus), about 5e-16 (eht-imaging),
+  4.9e-16 (hera_sim), 8.4e-13 (OSKAR) and 9.6e-8 to 1.6e-7 (CASA, against
+  complex64 Measurement Set data). None of these environments is part of
+  ``default``, and the resolved packages of ``default``, ``py312``,
+  ``crossval`` and ``gpu`` are unchanged; ``fftvis``, ``oskar`` and ``casa``
+  have their own solve groups, and ``crossval-casa`` carries no JAX. On
+  linux-64 (one AMD Ryzen 9 5900X) every module passes too, with headline
+  residuals 1.3e-14, 3.3e-14, 3.0e-14 to 3.1e-14, 5.2e-16, 6.5e-16, 6.2e-13
+  and 9.6e-8 to 1.6e-7 in the same order.
+
+- **Two non-gating cross-validation jobs.** ``.github/workflows/crossval.yml``
+  runs the ``pyuvsim`` comparison, the closed-form oracles and the slow tests
+  that ``ci.yml`` deselects, weekly and by hand, never on a push or a pull
+  request. ``tests/crossvalidation/checkpoint.sbatch`` runs all eight reference
+  simulators as one Slurm job and writes a result file for each and a summary.
+  Both classify a run with ``tests/crossvalidation/summarize_results.py``,
+  which does not let a skipped or missing comparison count as a pass. The
+  ``crossval`` environment has a task, ``pixi run -e crossval crossval``. The
+  polarized ``pyuvsim`` comparison failed on linux-64: its check that pyuvsim's
+  whole-sky run equals the sum of pyuvsim's one-source runs had a fixed 2e-15
+  bound, but there NumPy's ``dot`` rounds the two fringe arguments one unit in
+  the last place apart and the sums differ by 3.2e-14. The bound is now twice
+  the derived fringe floor (3.8e-13). See "Cross-Validation Runs" in
+  :doc:`contributing`.
+
+- **Tighter cross-simulator bounds and three new oracles.** In
+  ``tests/crossvalidation/``: the polarized pyuvsim comparison keeps the ``w``
+  term of the fringe mapping (its UVFITS array is not exactly coplanar, up to
+  9.2e-11 m of Up) and takes the frame-transport angle from a closed form
+  (``crossval_shared.closed_form_transport``: the ERFA steps of astropy's
+  ``AltAz`` path, tangents carried through light deflection and aberration by
+  their invariance about each step's centre), which agrees with RadioSim's
+  exact-derivative angle to 1.3e-15 rad (five sources, three epochs).  Its
+  linear-polarization residual was 1.7e-8 against a 5e-10 bound with the old
+  difference-quotient angle, a failure at ``9b180f6``; it is now 2.6e-14
+  against 10 times a derived floor of 1.7e-13, intensity 3.1e-14 against
+  10 x 3.1e-14.  codex-africanus uses the same closed form: 2.0e-14 to
+  2.1e-14 (was 3.0e-13 to 4.3e-13; the old ``az_za`` bound 1.2e-10 is now
+  2.4e-12).  eht-imaging's gain draw is now the same in every process (its
+  hash seed shadowed by a SHA-256), residual 5.1e-16 against a derived
+  worst-case floor of 1.4e-14; hera_sim is bounded element by element by a
+  derived worst-case floor (headline 4.9e-16 against 2.9e-14, was 2.1e-13).
+  New: CASA ``corrupt`` with ``parang`` on circular receptors against
+  RadioSim's ``az_za`` (1.6e-7, complex64; at latitude 0, because casacore's
+  ``AZEL`` zenith is geocentric, which moves CASA's angle 2.5e-3 rad at
+  -30.7 deg); RadioSim's ``Q`` time envelope against the fringe averaged at
+  astropy positions; circular beam squint against Uson and Cotton's two
+  displaced Airy hands (2.1e-14 against 4.1e-12); and the open-waveguide
+  H-plane factor against a quadrature of the TE10 aperture (8e-16 on a
+  41-point grid, 7.3e-15 at 1e-3 from its removable singularity; bound 1.8e-14). Two of them disagree and are marked
+  ``xfail(strict=True)``: the ``Q`` envelope misses the averaged fringe by
+  3.2e-7 on a 9 km array with 1 s integrations (bound 3.5e-9; RadioSim's
+  fringe rate is up to 1.1e-6 relative off, partly because it rotates about
+  the geodetic pole instead of the CIP), and the open-waveguide formula
+  cancels near ``2 b sin(theta) / lambda = 1`` (4.5e-5 at a distance of 1e-12,
+  bound 1.8e-14). All figures are from one run on an Apple M1 Max.
+
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
   NumPy, for ``rime`` on point, HEALPix and hybrid skies, for every backend,
