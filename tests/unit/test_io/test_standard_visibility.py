@@ -957,7 +957,7 @@ def test_projection_history_rejects_a_pre_conversion_v1_identity() -> None:
     projected = dict(_as_dict(record["projected_phase"]))
     projected["transformation"] = "astropy-zenith-icrs+pyuvdata-phase_to_time.v1"
     record["projected_phase"] = projected
-    assert PROJECTION_TRANSFORMATION.endswith(".v2")
+    assert PROJECTION_TRANSFORMATION.endswith(".v3")
     with pytest.raises(UnsafeResultInputError, match="projected phase"):
         projection_record_from_history(_projection_history(record))
 

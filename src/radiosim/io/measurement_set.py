@@ -6,6 +6,7 @@ import os
 import re
 import stat
 from collections.abc import Mapping
+from fractions import Fraction
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -60,8 +61,11 @@ from radiosim.io.standard_visibility import (
     projection_record_from_history,
     require_file_pol_convention,
     standard_visibility_from_uvdata,
+    two_part_difference_seconds,
     validate_projection_result,
     validate_standard_metadata,
+    warn_uvw_disagreement,
+    without_chord_uvw_warning,
 )
 
 _COLUMN_NAME = re.compile(r"[A-Z][A-Z0-9_]*\Z")
@@ -146,7 +150,7 @@ def _read_ms(
         # under the pinned offline IERS table and never downloads.  Only this
         # call is pinned: metadata screening before it must not pay for
         # loading the table.
-        with pinned_earth_orientation():
+        with pinned_earth_orientation(), without_chord_uvw_warning():
             uvdata.read_ms(
                 str(path),
                 data_column=data_column,
@@ -155,6 +159,7 @@ def _read_ms(
                 run_check=True,
                 fix_autos=False,
             )
+        warn_uvw_disagreement(uvdata)
     except ResultIOError:
         raise
     except Exception as exc:
@@ -372,6 +377,31 @@ def _chunked_column(
     if not chunks:
         return np.empty(0, dtype=dtype)
     return np.concatenate(chunks, axis=0)
+
+
+#: The Julian date of MJD 0, the origin of a Measurement Set's ``TIME``.
+_MJD_ORIGIN_JD: Final = Fraction(4_800_001, 2)
+
+
+def _mjd_seconds(utc_jd1: np.ndarray, utc_jd2: np.ndarray) -> np.ndarray:
+    """Return two-part UTC Julian dates as correctly rounded MJD seconds.
+
+    A Measurement Set's ``TIME`` is one float64 count of seconds, which
+    resolves 9.5e-7 s in this century, so a stored time is within 4.8e-7 s.
+    """
+    return np.array(
+        [
+            float((Fraction(first) - _MJD_ORIGIN_JD + Fraction(second)) * 86400)
+            for first, second in zip(utc_jd1.tolist(), utc_jd2.tolist(), strict=True)
+        ],
+        dtype=np.float64,
+    )
+
+
+def _two_part_from_mjd_seconds(seconds: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return MJD seconds as a whole Julian date and a fraction of a day."""
+    days, rest = np.divmod(seconds, 86400.0)
+    return days + 2400001.0, rest / 86400.0 - 0.5
 
 
 def _read_ms_metadata(
@@ -919,6 +949,7 @@ def _read_ms_metadata(
             channel_width=width_array,
             phase_center_catalog=phase_catalog,
             time_array=time_seconds / 86400.0 + 2400000.5,
+            utc_two_part=_two_part_from_mjd_seconds(np.unique(time_seconds)),
             integration_time=exposures,
             uvw_array=uvw,
             telescope=SimpleNamespace(
@@ -988,9 +1019,7 @@ def _assert_round_trip(
             atol=absolute,
         ):
             raise AtomicWriteError(f"temporary MS readback changed {field_name}")
-    expected_jd = expected.utc_jd1 + expected.utc_jd2
-    observed_jd = observed.utc_jd1 + observed.utc_jd2
-    if not np.allclose(observed_jd, expected_jd, rtol=0.0, atol=5e-10):
+    if np.any(np.abs(two_part_difference_seconds(observed, expected)) > 1e-6):
         raise AtomicWriteError("temporary MS readback changed time coordinates")
     if observed.phase_center != expected.phase_center:
         raise AtomicWriteError("temporary MS readback changed projected phase")
@@ -1054,6 +1083,7 @@ def _verify_temporary_measurement_set(
         loaded,
         format="ms",
         expected_projection_record=metadata.projection_record,
+        utc_two_part=metadata.utc_two_part,
     )
     _assert_round_trip(expected, observed)
 
@@ -1089,6 +1119,38 @@ def _cleanup_published_directory(
     except Exception as exc:
         if temporary.exists():
             raise PartialCleanupError(temporary) from exc
+
+
+def _write_two_part_times(payload: Path, expected: StandardVisibilityData) -> None:
+    """Store the sample times rounded once from the two-part Julian dates.
+
+    pyuvdata converts its one float64 Julian date, already rounded by up to
+    2.0e-5 s, to MJD seconds.  ``TIME`` and ``TIME_CENTROID`` of the main
+    table and ``TIME`` and ``TIME_ORIGIN`` of ``POINTING`` hold sample times;
+    they are replaced by the correctly rounded seconds.  ``FIELD``, ``SOURCE``
+    and ``FEED`` keep pyuvdata's one time, the mean of the samples.
+    """
+    exact = _mjd_seconds(expected.utc_jd1, expected.utc_jd2)
+    tables = import_module("casacore.tables")
+    for location, names in (
+        (payload, ("TIME", "TIME_CENTROID")),
+        (payload / "POINTING", ("TIME", "TIME_ORIGIN")),
+    ):
+        table = tables.table(str(location), readonly=False, ack=False)
+        try:
+            for name in names:
+                stored, sample = np.unique(
+                    np.asarray(table.getcol(name)), return_inverse=True
+                )
+                if stored.shape != exact.shape or np.any(np.abs(stored - exact) > 1e-3):
+                    raise FormatRepresentationError(
+                        f"the Measurement Set column {name} does not hold the "
+                        "result's sample times"
+                    )
+                table.putcol(name, exact[sample])
+            table.flush()
+        finally:
+            table.close()
 
 
 def _write_noise_sigma_columns(
@@ -1251,6 +1313,7 @@ def write_measurement_set(
             clobber=False,
             force_phase=False,
         )
+        _write_two_part_times(payload, projected.data)
         _write_noise_sigma_columns(
             payload,
             typed,
@@ -1381,6 +1444,7 @@ def read_measurement_set(
             loaded,
             format="ms",
             expected_projection_record=metadata.projection_record,
+            utc_two_part=metadata.utc_two_part,
         )
     except ResultIOError:
         raise

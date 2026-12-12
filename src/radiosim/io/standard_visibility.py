@@ -7,7 +7,8 @@ import json
 import math
 import re
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from importlib import import_module
 from types import MappingProxyType
@@ -19,8 +20,8 @@ from typing_extensions import override
 from radiosim.core.iers import runs_under_pinned_earth_orientation
 from radiosim.core.phase_center import (
     TrackedPhaseCenter,
-    phase_center_enu,
     phase_center_from_snapshot,
+    phase_center_uvw_axes,
 )
 from radiosim.core.polarization_basis import (
     AIPS_CODES_CANONICAL,
@@ -49,29 +50,30 @@ if TYPE_CHECKING:
 STANDARD_SCHEMA: Final = "radiosim.standard-visibility.v1"
 PROJECTED_PHASE_SCHEMA: Final = "radiosim.projected-phase-center.v1"
 # The exported-data transformation, in order: RadioSim's internal zenith-referenced
-# ``exp(-2*pi*i*(u*l + v*m + w*(n - 1)))`` cube is mapped onto pyuvdata's
-# unprojected ``exp(+2*pi*i*(u*l + v*m + w*n))`` convention by
-# ``conj(V) * exp(+2*pi*i*w)`` (see :func:`to_pyuvdata_unprojected_convention`),
-# then phased by pyuvdata to the Astropy ICRS zenith of the first time sample.
+# ``exp(-2*pi*i*(u*l + v*m + w*(n - 1)))`` cube is mapped onto pyuvdata's phased
+# ``exp(+2*pi*i*b.(s - s0)/lambda)`` convention by
+# ``conj(V) * exp(+2*pi*i*(b_up - w)*nu/c)`` (see
+# :func:`to_pyuvdata_unprojected_convention`), with ``w = b.s0(t)`` and ``s0(t)``
+# the Astropy ICRS zenith of the first time sample carried to each sample's
+# two-part UTC instant.  ``v`` is the exact image of the frame's north
+# (:func:`radiosim.core.phase_center.phase_center_uvw_axes`).
 PROJECTION_TRANSFORMATION: Final = (
-    "radiosim-conj-times-exp-plus-2pi-i-w-to-pyuvdata-unprojected"
-    "+astropy-zenith-icrs+pyuvdata-phase_to_time.v2"
+    "radiosim-conj-times-exp-plus-2pi-i-b_up-minus-w"
+    "+astropy-zenith-icrs+exact-frame-north-uvw+two-part-utc.v3"
 )
-# The same mapping for a tracked RadioSim cube: the tracked phase is undone with
-# the solver's own ``s0(t)`` (``exp(+2*pi*i*b.s0)`` restores ``b.s``), then
-# pyuvdata phases the unprojected cube to the declared sidereal centre.
+# The same mapping for a tracked RadioSim cube.  The file's centre is the
+# solver's own ``s0(t)``, so ``b.s0 - w`` is zero and the file holds ``conj(V)``.
 TRACKED_PROJECTION_TRANSFORMATION: Final = (
-    "radiosim-conj-times-exp-plus-2pi-i-b-dot-s0-to-pyuvdata-unprojected"
-    "+radiosim-tracked-centre+pyuvdata-phase.v1"
+    "radiosim-conj+radiosim-tracked-centre+exact-frame-north-uvw+two-part-utc.v2"
 )
 TRACKED_EXPORT_VISIBILITY_CONVENTION: Final = (
     "pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
-    "from_radiosim=conj(V_radiosim)*exp(+2j*pi*(x2-x1).s0_radiosim*nu/c)-then-phase"
+    "from_radiosim=conj(V_radiosim)"
 )
 # The one plain HISTORY line stating the stored data convention.
 EXPORT_VISIBILITY_CONVENTION: Final = (
     "pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
-    "from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time"
+    "from_radiosim=conj(V_radiosim)*exp(+2j*pi*(w_up-w)*nu/c)"
 )
 _SPEED_OF_LIGHT_M_PER_S: Final = 299792458.0
 PROJECTION_HISTORY_PREFIX: Final = "RADIOSIM_PROJECTION_JSON="
@@ -1221,6 +1223,9 @@ def to_pyuvdata_unprojected_convention(
         projections ``b . s0(t)`` in metres of each baseline on the solver's
         own tracked direction; the factor becomes ``exp(+2*pi*i*b.s0*nu/c)``,
         which undoes the tracked phase exactly as ``b_up`` undoes the zenith.
+        Subtracting the file's ``w`` from these projections gives the cube
+        phased to the file's centre with one exponential, which is how
+        :func:`project_simulation_result` calls it.
 
     Returns
     -------
@@ -2294,6 +2299,89 @@ def uvfits_choice_failures(
     return failures
 
 
+def _enu_to_itrs_rotation(location: Any) -> np.ndarray:
+    """Return the matrix whose columns are the site's East, North, Up in ITRS.
+
+    The axes are those of the geodetic latitude and longitude, the ones
+    Astropy's ``AltAz`` and pyuvdata's ``ECEF_from_ENU`` use.  Rotating an
+    offset directly keeps its own precision; adding the site's geocentric
+    vector and subtracting it again rounds the offset to the spacing of
+    doubles near 5e6 m, 9.3e-10 m.
+    """
+    longitude = float(location.lon.rad)
+    latitude = float(location.lat.rad)
+    sin_lon, cos_lon = math.sin(longitude), math.cos(longitude)
+    sin_lat, cos_lat = math.sin(latitude), math.cos(latitude)
+    return np.array(
+        [
+            [-sin_lon, -sin_lat * cos_lon, cos_lat * cos_lon],
+            [cos_lon, -sin_lat * sin_lon, cos_lat * sin_lon],
+            [0.0, cos_lat, sin_lat],
+        ],
+        dtype=np.float64,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectedGeometry:
+    """The file's phase-centre geometry at every sample's two-part UTC instant."""
+
+    #: ``(n_time, n_baseline, 3)`` metres, ``x_ant2 - x_ant1`` on (u, v, w).
+    uvw_m: np.ndarray
+    #: ``(n_time,)`` local apparent sidereal time, radians.
+    lst_rad: np.ndarray
+    #: ``(n_time,)`` apparent place and frame position angle, radians, in
+    #: pyuvdata's ``phase_center_app_ra`` / ``app_dec`` / ``frame_pa`` sense.
+    app_ra_rad: np.ndarray
+    app_dec_rad: np.ndarray
+    frame_pa_rad: np.ndarray
+
+
+def _projected_geometry(
+    centre: TrackedPhaseCenter,
+    *,
+    times: Any,
+    location: Any,
+    baseline_vectors_enu_m: np.ndarray,
+) -> _ProjectedGeometry:
+    """Evaluate the phased geometry without pyuvdata's one-part Julian dates.
+
+    ``w`` is the solver's own ``s0(t)`` and ``v`` the exact derivative of the
+    frame's north (:func:`~radiosim.core.phase_center.phase_center_uvw_axes`).
+    pyuvdata instead measures the frame position angle along a 1 degree chord,
+    which turns ``u`` and ``v`` about ``w`` by an amount growing like the
+    tangent of the declination, and evaluates it at the time rounded to one
+    float64 Julian date.
+    """
+    axes = np.stack(
+        [
+            phase_center_uvw_axes(centre, times[index], location)
+            for index in range(len(times))
+        ]
+    )
+    # ``+ 0.0`` turns a negative zero of an autocorrelation into zero.
+    uvw = np.einsum("bj,tkj->tbk", baseline_vectors_enu_m, axes) + 0.0
+    v_hat, w_hat = axes[:, 1], axes[:, 2]
+    latitude = float(location.lat.rad)
+    pole = np.array([0.0, math.cos(latitude), math.sin(latitude)])
+    toward_meridian = np.array([0.0, -math.sin(latitude), math.cos(latitude)])
+    hour_angle = np.arctan2(-w_hat[:, 0], w_hat @ toward_meridian)
+    lst = np.asarray(
+        times.sidereal_time("apparent", longitude=location.lon).rad, dtype=np.float64
+    )
+    return _ProjectedGeometry(
+        uvw_m=uvw,
+        lst_rad=lst,
+        app_ra_rad=np.mod(lst - hour_angle, 2.0 * math.pi),
+        app_dec_rad=np.arcsin(np.clip(w_hat @ pole, -1.0, 1.0)),
+        # The angle of the frame's north from the apparent north, positive
+        # through the apparent east ``pole x w``.
+        frame_pa_rad=np.arctan2(
+            np.sum(v_hat * np.cross(pole, w_hat), axis=1), v_hat @ pole
+        ),
+    )
+
+
 @runs_under_pinned_earth_orientation
 def project_simulation_result(
     result: SimulationResult,
@@ -2315,11 +2403,15 @@ def project_simulation_result(
     :class:`StandardVisibilityData` (the view a reader returns) holds the
     ``sum`` data.
 
-    The RadioSim cube is first mapped onto pyuvdata's unprojected convention
-    (:func:`to_pyuvdata_unprojected_convention`), handed to
-    ``UVData.new`` as unprojected data, and then phased by pyuvdata to the
-    Astropy ICRS zenith of the first time sample.  The stored file data
-    therefore follow pyuvdata's phased convention, not RadioSim's internal one.
+    The stored data follow pyuvdata's phased convention, not RadioSim's
+    internal one: ``conj(V) * exp(+2*pi*i*(b_up - w)*nu/c)``
+    (:func:`to_pyuvdata_unprojected_convention`), phased to the Astropy ICRS
+    zenith of the first time sample, or to the tracked centre, for which the
+    factor is 1.  The ``uvw``, the sidereal times and the phasing are
+    evaluated here at the two-part UTC instants of the time grid
+    (:func:`_projected_geometry`); ``UVData`` itself keeps one float64 Julian
+    date per row, which rounds a time by up to 2.0e-5 s, and the writers put
+    the two-part instants back into the file.
 
     The mapping and the phasing run in ``complex128`` for both formats and both
     result precisions.  A cube the file stores as ``complex64`` (every
@@ -2392,33 +2484,10 @@ def project_simulation_result(
     tracked_centre = (
         typed.phase_center if type(typed.phase_center) is TrackedPhaseCenter else None
     )
-    reference_projection_m = None
-    if tracked_centre is not None:
-        # The solver's own s0(t): the same transform, at the same sample
-        # centres, under the same pinned Earth-orientation table.
-        sample_times = typed.time_grid.as_astropy()
-        earth = import_module("astropy.coordinates").EarthLocation.from_geocentric(
-            *typed.instrument.location.itrs_xyz_m, unit="m"
-        )
-        centre_enu = np.stack(
-            [
-                phase_center_enu(tracked_centre, sample_times[index], earth)
-                for index in range(len(typed.time_grid))
-            ]
-        )
-        reference_projection_m = centre_enu @ baseline_vectors_enu_m.T
-    data = to_pyuvdata_unprojected_convention(
-        data,
-        baseline_vectors_enu_m=baseline_vectors_enu_m,
-        frequencies_hz=np.asarray(typed.frequencies_hz, dtype=np.float64),
-        dtype=_PHASING_VISIBILITY_DTYPE,
-        reference_projection_m=reference_projection_m,
-    )
     flags = np.array(typed.flags, dtype=np.bool_, order="C", copy=True, subok=False)
     weights = export_weights(typed)
 
     pyuvdata = import_module("pyuvdata")
-    utilities = import_module("pyuvdata.utils")
     coordinates = import_module("astropy.coordinates")
     units = import_module("astropy.units")
     time_module = import_module("astropy.time")
@@ -2430,15 +2499,7 @@ def project_simulation_result(
         [antenna.position_enu_m for antenna in typed.instrument.antennas],
         dtype=np.float64,
     )
-    absolute_ecef = np.asarray(
-        utilities.ECEF_from_ENU(enu, center_loc=earth_location),
-        dtype=np.float64,
-    )
-    center_ecef = np.asarray(
-        typed.instrument.location.itrs_xyz_m,
-        dtype=np.float64,
-    )
-    relative_ecef = absolute_ecef - center_ecef
+    relative_ecef = enu @ _enu_to_itrs_rotation(earth_location).T
     antenna_numbers = [number + file_offset for number in resolved_numbers]
     telescope = pyuvdata.Telescope.new(
         name=typed.instrument.name,
@@ -2486,13 +2547,6 @@ def project_simulation_result(
             typed.channel_widths_hz,
             dtype=np.float64,
             copy=True,
-        ),
-        data_array=data.reshape(time_count * baseline_count, frequency_count, 4),
-        flag_array=flags.reshape(time_count * baseline_count, frequency_count, 4),
-        nsample_array=weights.reshape(
-            time_count * baseline_count,
-            frequency_count,
-            4,
         ),
         history="",
         vis_units="Jy",
@@ -2555,23 +2609,6 @@ def project_simulation_result(
             cat_type="sidereal",
             cat_name=tracked_centre.name,
         )
-    # A phasing that changed the dtype would have rounded the cube inside
-    # pyuvdata, before the rounding below.  pyuvdata 3.2.1 multiplies in place,
-    # which keeps the dtype.
-    if np.asarray(uvdata.data_array).dtype != _PHASING_VISIBILITY_DTYPE:
-        raise FormatRepresentationError("pyuvdata phasing changed the visibility dtype")
-    if stored_dtype != _PHASING_VISIBILITY_DTYPE:
-        # The one rounding to the file's storage precision, taken after every
-        # transformation (convention mapping and phasing) has run in
-        # ``complex128``.  NumPy rounds the real and imaginary parts to
-        # nearest, ties to even.
-        uvdata.data_array = np.array(
-            uvdata.data_array,
-            dtype=stored_dtype,
-            order="C",
-            copy=True,
-            subok=False,
-        )
     if len(uvdata.phase_center_catalog) != 1:
         raise FormatRepresentationError(
             "standard projection did not produce exactly one phase catalog"
@@ -2605,6 +2642,48 @@ def project_simulation_result(
         raise FormatRepresentationError(
             "pyuvdata projected catalog disagrees with the declared phase centre"
         )
+    sample_times = typed.time_grid.as_astropy()
+    file_centre = (
+        TrackedPhaseCenter(
+            frame="icrs",
+            ra_deg=math.degrees(longitude) % 360.0,
+            dec_deg=math.degrees(latitude),
+            name=str(catalog["cat_name"]),
+        )
+        if tracked_centre is None
+        else tracked_centre
+    )
+    geometry = _projected_geometry(
+        file_centre,
+        times=sample_times,
+        location=earth_location,
+        baseline_vectors_enu_m=baseline_vectors_enu_m,
+    )
+    w_m = geometry.uvw_m[:, :, 2]
+    # The solver's phase reference: the fixed zenith, or the same ``s0(t)`` the
+    # file is phased to, whose difference from ``w`` is zero.
+    reference_m = baseline_vectors_enu_m[:, 2] if tracked_centre is None else w_m
+    phased = to_pyuvdata_unprojected_convention(
+        data,
+        baseline_vectors_enu_m=baseline_vectors_enu_m,
+        frequencies_hz=np.asarray(typed.frequencies_hz, dtype=np.float64),
+        dtype=_PHASING_VISIBILITY_DTYPE,
+        reference_projection_m=reference_m - w_m,
+    )
+    row_shape = (time_count * baseline_count, frequency_count, 4)
+    # The one rounding to the file's storage precision, taken after the
+    # convention mapping and the phasing have run in ``complex128``.  NumPy
+    # rounds the real and imaginary parts to nearest, ties to even.
+    uvdata.data_array = np.array(
+        phased.reshape(row_shape), dtype=stored_dtype, order="C", copy=True
+    )
+    uvdata.flag_array = flags.reshape(row_shape)
+    uvdata.nsample_array = weights.reshape(row_shape)
+    uvdata.uvw_array = geometry.uvw_m.reshape(-1, 3)
+    uvdata.lst_array = np.repeat(geometry.lst_rad, baseline_count)
+    uvdata.phase_center_app_ra = np.repeat(geometry.app_ra_rad, baseline_count)
+    uvdata.phase_center_app_dec = np.repeat(geometry.app_dec_rad, baseline_count)
+    uvdata.phase_center_frame_pa = np.repeat(geometry.frame_pa_rad, baseline_count)
     projected_phase = ProjectedPhaseCenter(
         longitude_rad=longitude,
         latitude_rad=latitude,
@@ -2719,6 +2798,79 @@ def project_simulation_result(
         weights_meaning=weights_meaning(typed),
     )
     return _ProjectedVisibility(uvdata=uvdata, data=standard)
+
+
+def canonical_two_part_jd(
+    jd1: np.ndarray, jd2: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the same instants as a whole ``jd1`` and ``|jd2| <= 0.5``."""
+    first = np.asarray(jd1, dtype=np.float64)
+    whole = np.rint(first)
+    rest = (first - whole) + np.asarray(jd2, dtype=np.float64)
+    carry = np.rint(rest)
+    return whole + carry, rest - carry
+
+
+def two_part_difference_seconds(
+    observed: StandardVisibilityData, expected: StandardVisibilityData
+) -> np.ndarray:
+    """Return ``observed - expected`` sample times in seconds.
+
+    The whole-day parts are subtracted first, so the difference does not pass
+    through one float64 Julian date.
+    """
+    return 86400.0 * (
+        (observed.utc_jd1 - expected.utc_jd1) + (observed.utc_jd2 - expected.utc_jd2)
+    )
+
+
+@contextmanager
+def without_chord_uvw_warning() -> Iterator[None]:
+    """Silence pyuvdata's ``uvw`` comparison while it reads a file.
+
+    A file does not hold the frame position angle, so pyuvdata recomputes it
+    along a 1 degree chord and warns when the stored ``uvw`` differ from that
+    prediction by more than 1 m: 67 m on a 1.8 km baseline 1 degree from the
+    pole, for exact ``uvw``.  :func:`warn_uvw_disagreement` then makes the
+    comparison without the angle.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message="The uvw_array does not match the expected values",
+            category=UserWarning,
+        )
+        yield
+
+
+def warn_uvw_disagreement(uvdata: Any) -> None:
+    """Warn when a loaded ``uvw`` disagrees with the antenna positions.
+
+    Compares ``w`` and the length of ``(u, v)``, which a turn of the axes about
+    ``w`` leaves alone, with pyuvdata's 1 m limit.
+    """
+    expected = uvdata.copy(metadata_only=True)
+    expected.set_uvws_from_antenna_positions()
+    stored = np.asarray(uvdata.uvw_array, dtype=np.float64)
+    wanted = np.asarray(expected.uvw_array, dtype=np.float64)
+    worst = max(
+        float(np.max(np.abs(stored[:, 2] - wanted[:, 2]))),
+        float(
+            np.max(
+                np.abs(
+                    np.hypot(stored[:, 0], stored[:, 1])
+                    - np.hypot(wanted[:, 0], wanted[:, 1])
+                )
+            )
+        ),
+    )
+    if worst > 1.0:
+        warnings.warn(
+            "standard input uvw disagree with its antenna positions and phase "
+            f"centre by {worst:.3g} m in w or in the length of (u, v)",
+            UserWarning,
+            stacklevel=2,
+        )
 
 
 def enforce_standard_read_limits(
@@ -3089,7 +3241,6 @@ def projected_phase_from_uvdata(
 
 
 def _snapshot_from_uvdata(uvdata: Any) -> dict[str, object]:
-    utilities = import_module("pyuvdata.utils")
     telescope = uvdata.telescope
     numbers = np.asarray(telescope.antenna_numbers, dtype=np.int64)
     names = np.asarray(telescope.antenna_names)
@@ -3098,13 +3249,7 @@ def _snapshot_from_uvdata(uvdata: Any) -> dict[str, object]:
         [value.to_value("m") for value in telescope.location.geocentric],
         dtype=np.float64,
     )
-    positions_enu = np.asarray(
-        utilities.ENU_from_ECEF(
-            relative_ecef + center,
-            center_loc=telescope.location,
-        ),
-        dtype=np.float64,
-    )
+    positions_enu = relative_ecef @ _enu_to_itrs_rotation(telescope.location)
     diameters = np.asarray(telescope.antenna_diameters, dtype=np.float64)
     if (
         positions_enu.shape != (numbers.size, 3)
@@ -3237,8 +3382,15 @@ def standard_visibility_from_uvdata(
     *,
     format: Literal["ms", "uvfits"],
     expected_projection_record: Mapping[str, object] | None = None,
+    utc_two_part: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> StandardVisibilityData:
-    """Canonicalize fully loaded rectangular UVData into immutable axes."""
+    """Canonicalize fully loaded rectangular UVData into immutable axes.
+
+    ``utc_two_part`` holds the file's distinct times as increasing two-part
+    UTC Julian dates, read from the file itself.  ``UVData.time_array`` keeps
+    one float64 per row and rounds them by up to 2.0e-5 s; it is used for the
+    row order only when ``utc_two_part`` is given.
+    """
     basis = validate_standard_metadata(uvdata)
     record, history = projection_record_from_history(uvdata.history)
     if expected_projection_record is not None and record != dict(
@@ -3356,8 +3508,16 @@ def standard_visibility_from_uvdata(
         baseline_count,
         3,
     )
-    time_module = import_module("astropy.time")
-    astropy_times = time_module.Time(unique_times, format="jd", scale="utc")
+    if utc_two_part is None:
+        utc_jd1, utc_jd2 = canonical_two_part_jd(unique_times, np.zeros(time_count))
+    else:
+        utc_jd1, utc_jd2 = canonical_two_part_jd(*utc_two_part)
+        if utc_jd1.shape != unique_times.shape or not np.allclose(
+            utc_jd1 + utc_jd2, unique_times, rtol=0.0, atol=1e-9
+        ):
+            raise UnsafeResultInputError(
+                "standard input times disagree with the loaded time axis"
+            )
     scientific = cast(str, record["source_scientific_sha256"])
     provenance = cast(str, record["source_provenance_sha256"])
     return build_standard_visibility_data(
@@ -3366,8 +3526,8 @@ def standard_visibility_from_uvdata(
         visibilities=np.asarray(data),
         flags=np.asarray(flags, dtype=np.bool_),
         weights=weights,
-        utc_jd1=np.asarray(astropy_times.jd1, dtype=np.float64),
-        utc_jd2=np.asarray(astropy_times.jd2, dtype=np.float64),
+        utc_jd1=utc_jd1,
+        utc_jd2=utc_jd2,
         exposure_seconds=exposures_by_row[:, 0],
         frequencies_hz=np.asarray(uvdata.freq_array, dtype=np.float64).reshape(-1),
         channel_widths_hz=np.asarray(
