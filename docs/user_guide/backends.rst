@@ -378,8 +378,9 @@ the backend design, the parity tests and those runs establish is:
   noticeably on small workloads where per-call dispatch dominates, and
   first-call compilation adds a one-off cost. This is not a defect: backend
   *correctness* parity and the compilation boundary are complete, but
-  device-resident orchestration is not. The solver still drives its time and
-  frequency axes from host-side Python, and coordinate transforms and beam
+  device-resident orchestration is not. The contraction takes many channels per
+  call, but the solver still drives its time axis, and evaluates each channel's
+  Jones chain, from host-side Python, and coordinate transforms and beam
   interpolation still run on the host, so an XLA backend pays dispatch and
   transfer costs it cannot yet amortize.
 
@@ -401,19 +402,19 @@ integrations of 8 s. Its cost is ``S x B x F x T = 3.9e7``
 source-baseline-channel-time terms per call. It stays marked ``performance`` and
 ``slow`` and asserts only record completeness and parity, never a time.
 
-One run (2026-12-11T21:42Z, Apple M1 Max, 10 cores, 64 GB, load average
-about 5; the record ``output/benchmarks/20261211T214254Z-darwin-arm64.json``,
-5 steady iterations each):
+Two runs with the channel axis inside the kernel (2026-12-12, Apple M1 Max, 10
+cores, 64 GB, other jobs running, load average about 10; 5 steady iterations
+each), next to two of the commit before it, taken in alternation:
 
-- NumPy: 4.78 s per call (median; range 4.74 to 4.85 s), about 120 ns per term;
-  ``tracemalloc`` peak 197 MB. ``max|V| = 16.4``.
-- JAX-CPU: 44.9 s for the first call, compilation included, then 16.1 s per call
-  (median; range 16.0 to 16.3 s), 3.4 times the NumPy time.
-  ``max|dV| = 5.3e-12`` against NumPy, inside the
-  ``atol = 1.64e-11`` the relative rule gives at this ``max|V|``. Its
-  ``tracemalloc`` peak (2.5 MB) does not count XLA's own buffers.
-- The whole bench run (every workload, every backend, the m-mode record checks)
-  took 222 s, with a peak RSS of 2.3 GB.
+- NumPy: medians 5.37 and 5.39 s per call, against 5.10 and 5.27 s before;
+  ``tracemalloc`` peak 96 MB against 197 MB. ``max|V| = 16.4``, and the cubes
+  are byte-identical.
+- JAX-CPU: 14.4 and 16.4 s for the first call, compilation included, against
+  47.3 and 49.4 s before; then medians of 12.3 and 12.6 s per call against
+  16.7 s in both earlier runs, 2.3 times the NumPy time.
+  ``max|dV| = 5.3e-12`` against NumPy, inside the ``atol = 1.64e-11`` the
+  relative rule gives at this ``max|V|``. Its ``tracemalloc`` peak (3.7 MB) does
+  not count XLA's own buffers.
 
 **Dask is not timed on this workload, and that is a stated limit.** One solve of
 the same array with 100 sources drawn the same way (another seed), 16 channels

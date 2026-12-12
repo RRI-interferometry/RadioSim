@@ -6,6 +6,35 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **The frequency axis is inside the compiled contraction kernel.** Both
+  direct-sum solvers used to call the kernel once per time and channel. They now
+  hand it a block of channels at once, ``(B, F, S, 2, 2)``, and the antenna Jones
+  matrices and the geometric phase of a call are formed for its own baseline
+  chunk instead of for every baseline first. The host-side stages (Astropy
+  transforms, horizon mask, Planck conversion, beam evaluation) and the one
+  compilation boundary are unchanged.
+
+  - No result moves: 41 documents (point, HEALPix and hybrid skies, every
+    optional Jones term, ``M`` and ``Q``, general and single feeds, Gaussian
+    sources, a tracked phase centre, three workers, three precisions, 1 to 33
+    channels) are byte-identical on NumPy and on Dask ``whole_array`` before and
+    after, and JAX-CPU stays within 1e-12 of the largest visibility at
+    ``double``. Both fingerprints are kept.
+  - Measured with ``pixi run bench``'s tests on the 128-tile MWA workload (8128
+    baselines, 100 sources, 12 channels, 4 times; Apple M1 Max, load average
+    about 10, two runs of each commit in alternation): the first JAX-CPU call
+    takes 14.4 and 16.4 s instead of 47.3 and 49.4 s, a later one 12.3 and 12.6 s
+    instead of 16.7 s. NumPy is 2 to 6 % slower there (5.37 and 5.39 s against
+    5.10 and 5.27 s) with half the traced peak memory (96 against 197 MB). JAX-CPU
+    is still slower than NumPy.
+  - The two-antenna workloads of one to three channels gain nothing. Their steady
+    medians changed by between -13 % and +16 % with the two runs of each commit
+    mostly overlapping; the Gaussian, scalar HEALPix and 4096-source ones were 3
+    to 16 % slower in both runs on NumPy and on JAX-CPU.
+  - ``RIMESimulator.get_memory_estimate`` counts the new working set, and its
+    ``details`` gain ``channel_block``. The PERF-001 retracing records accept
+    leaf shapes with a channel axis.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
