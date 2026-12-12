@@ -1403,6 +1403,14 @@ through the one field ``beams.beam.normalization``, and through nothing else:
        kind: fits
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1   # or the default: peak
+       time_convention: exp_plus_i_omega_t    # or exp_minus_i_omega_t
+
+``time_convention`` states the sign of the time dependence of the file's complex
+samples. It is required of a file with any complex sample, under either
+``normalization``, and refused for a file whose samples are all real; both raise
+``BeamTimeConventionError`` when the file is loaded. BeamFITS does not record it
+and the two readings give different visibilities, so there is no default. See
+:ref:`beamfits-time-convention`.
 
 ``peak`` is the accepted scalar subset that has always been there: the file's
 response is read as one complex voltage on the diagonal of ``E``.
@@ -1475,6 +1483,7 @@ file:
        normalization: uvbeam_peak_common_v1
        file_normalization: physical
        zenith_row_tolerance: 0.001
+       time_convention: exp_plus_i_omega_t   # state the exporter's own
 
 - ``file_normalization: physical`` (default ``peak``) requires
   ``data_normalization: physical`` and a positive bandpass, divides every
@@ -1539,10 +1548,8 @@ block — writing it on an analytic model, on ``beams.aperture_physics``, or on
 ``beams.squint`` is Pydantic's own ``extra_forbidden``, and an unrecognized
 value is Pydantic's own ``literal_error``.
 
-Nothing else in the document changes, and the accepted ``peak`` path is
-untouched: a run that does not author ``uvbeam_peak_common_v1`` has the same
-resolved configuration, the same beam fingerprints, the same
-``scientific_sha256``, and the same result bytes as before.
+Nothing else in the document changes, and the literal does not touch the
+accepted ``peak`` path.
 
 .. _thermal-noise-declarations:
 

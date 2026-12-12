@@ -3,13 +3,46 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## BeamFITS files with complex samples need `time_convention`
+
+A `kind: fits` beam block whose file has any complex sample must state the sign
+of the time dependence its phases follow, under `normalization: peak` as well as
+`uvbeam_peak_common_v1`:
+
+```yaml
+beams:
+  mode: shared_fits
+  beam:
+    kind: fits
+    path: beams/shared.beamfits
+    time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
+```
+
+- `exp_plus_i_omega_t` is what RadioSim used to assume without saying so: the
+  samples are used as stored, and the visibilities do not change.
+- `exp_minus_i_omega_t` conjugates the samples on load. If that is what your file
+  holds, earlier results used the conjugate of its phases.
+
+Without it such a file is refused with the new `BeamTimeConventionError`. A file
+whose samples are all real needs nothing, and is refused if you state one. See
+"Time convention of complex BeamFITS samples" in
+`docs/user_guide/beam_models.rst`.
+
+The value is recorded in the beam definition and the file record, so the
+`scientific_sha256` and `provenance_sha256` of every run with a complex BeamFITS
+file change, also where the visibilities do not. Documents with real files or
+analytic beams keep theirs. Changes for code: `ResolvedFITSBeamDefinition` and
+`BeamFileProvenance` have a last field `time_convention` (`None` when unstated),
+and beam snapshots carry it when it is stated.
+
 ## More full-efield BeamFITS files
 
 Under `normalization: uvbeam_peak_common_v1`, `file_normalization` also accepts
 `solid_angle`; a file may hold its feeds in either order or hold one feed; and a
 `single_feed` antenna may be assigned a full-efield file (it was refused). See
-`docs/user_guide/configuration.rst`. Documents that loaded before keep all
-fingerprints. Changes for code: `BeamFileProvenance.feed_array`,
+`docs/user_guide/configuration.rst`. These additions leave the fingerprints of
+documents that loaded before alone (`time_convention` above does not). Changes
+for code: `BeamFileProvenance.feed_array`,
 `resolved_feed_array` and `data_shape[1]` have one entry for a one-feed file. The
 feeds are recorded in the order `x, y` or `r, l` whatever order the file stores.
 

@@ -189,6 +189,25 @@ Changed (diffuse loaders)
 Added
 ^^^^^
 
+- **A required time convention for complex BeamFITS samples (breaking).** A
+  ``kind: fits`` beam block takes ``time_convention: exp_plus_i_omega_t`` or
+  ``exp_minus_i_omega_t``. BeamFITS has no field for the sign of the time
+  dependence its phases follow; RadioSim read every file as the first without
+  saying so. A file with any complex sample is now refused without the field,
+  under both normalizations, and the message names both readings
+  (``BeamTimeConventionError``). A file whose samples are all real is refused
+  with it, because the two readings give the same cube bytes there.
+  ``exp_minus_i_omega_t`` conjugates RadioSim's private copy as the last step of
+  loading, so the ``mmode`` solver gets the same beam. Checked against an oracle
+  built from real waveforms, dipoles and time delays and one Fourier transform:
+  for a partly polarized source and a shared full-efield file of two delayed,
+  leaky dipoles, at 100 to 130 MHz, files written in either convention give its
+  visibilities to ``6.6e-5`` of the largest one on a one-degree grid (``1.3e-5``
+  on a half-degree grid) and are off by 0.22 under the other reading. For scalar
+  ``peak`` files, with one antenna delayed by 1.7 ns, the figures are ``4.9e-16``
+  and 1.97. Cubes of complex files do not change under ``exp_plus_i_omega_t``;
+  their ``scientific_sha256`` and ``provenance_sha256`` do, because the value is
+  recorded. Three documents with real files kept cube bytes and both digests.
 - **More full-efield BeamFITS files.** ``file_normalization: solid_angle``
   accepts a file normalized by its beam solid angle and divides each channel by
   its full-grid maximum, as ``physical`` does; a quadrupolar test beam so labelled

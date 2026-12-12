@@ -401,7 +401,9 @@ A FITS source has ``kind: fits``, ``path``, ``normalization: peak`` or
 ``angular_interpolation: bilinear``, and ``frequency_interpolation: cubic`` or
 ``linear``. The first three option values shown are defaults where applicable.
 That one ``normalization`` field selects which of **two** accepted subsets of
-the same file RadioSim reads, and nothing else in the document does.
+the same file RadioSim reads, and nothing else in the document does. A file with
+complex samples also needs ``time_convention``, under either subset
+(:ref:`beamfits-time-convention`).
 
 The default ``peak`` subset is deliberately scalar. RadioSim accepts finite
 ``efield`` or ``simple`` data on a regular full-visible-hemisphere ``az_za``
@@ -433,6 +435,7 @@ accepted subset below (:ref:`stage3-full-efield`).
        normalization: peak
        angular_interpolation: bilinear
        frequency_interpolation: cubic
+       # time_convention: required here if the file has complex samples
 
    # Ordered per-antenna FITS assignments
    beams:
@@ -1122,6 +1125,60 @@ illumination models do not take the block.
 (``mmode_offset_reflector``). A document without the block keeps its
 handlers, cube and fingerprints.
 
+.. _beamfits-time-convention:
+
+Time convention of complex BeamFITS samples
+-------------------------------------------
+
+A complex beam sample is a phasor, and its phase has a meaning only together
+with the sign of the time dependence it was computed for. BeamFITS has no field
+for that sign, so RadioSim asks for it:
+
+.. code-block:: yaml
+
+   beams:
+     mode: shared_fits
+     beam:
+       kind: fits
+       path: beams/shared.beamfits
+       time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``time_convention``
+     - A delay :math:`\tau` is stored as
+     - RadioSim
+   * - ``exp_plus_i_omega_t``
+     - :math:`\exp(-i\omega\tau)`
+     - uses the samples as stored (its own convention)
+   * - ``exp_minus_i_omega_t``
+     - :math:`\exp(+i\omega\tau)`
+     - conjugates the samples when it loads the file
+
+There is no default. Use what the program that computed the beam documents. If
+the file keeps a delay of the antenna, its phase falls with frequency under the
+first and rises under the second.
+
+A file with any nonzero imaginary part, in any stored channel, is refused
+without the field (``BeamTimeConventionError``). A file whose samples are all
+real is refused **with** it: both readings are the same beam, so the setting
+would never be read, and stating one suggests phases the file does not hold.
+Both are decided when the file is loaded, so ``radiosim validate``, which reads
+no beam file, cannot report them.
+
+The wrong reading is not a small error. With a scalar file that delays one
+antenna of a baseline by 1.7 ns, it changes the visibilities at 100 to 130 MHz by
+up to 1.97 times their largest value. With a full-efield file of two dipoles
+whose outputs have gains of magnitude 0.25 to 1 and delays of 0 to 1.7 ns, shared by both
+antennas, it changes them by 0.22 of the largest value for a partly polarized
+source. One scalar file shared by two antennas that point alike cancels its own
+phase, but the loader sees a file, not a baseline, and asks all the same.
+
+The conjugation is part of loading the beam, so both solvers get the same beam.
+It applies to BeamFITS samples alone: the analytic models, including their
+aperture phases, are defined in RadioSim's convention.
+
 .. _stage3-full-efield:
 
 Full-efield BeamFITS
@@ -1141,6 +1198,7 @@ physics.
        kind: fits
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1
+       time_convention: exp_plus_i_omega_t   # required of complex samples
 
 **Two subsets, not a widening.** The literal names an accepted *interpretation*
 of the committed bytes, not an operation applied to them: RadioSim renormalizes
