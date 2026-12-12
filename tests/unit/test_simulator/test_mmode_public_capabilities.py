@@ -203,10 +203,12 @@ _JONES_CASES = {
         },
         "geoid_undulation_m": 0.0,
         "mapping_function": "niell",
+        "antenna_geometry": "array_reference",
         "minimum_elevation_deg": 1.0,
     },
     "Z": {
         "tec": {"kind": "constant", "vertical_tec_tecu": 12.0},
+        "antenna_geometry": "array_reference",
         "minimum_elevation_deg": 1.0,
     },
     "M": {"matrix": [[[1.04, 0.0], [0.98, 0.02]], [[0.98, -0.02], [0.96, 0.0]]]},

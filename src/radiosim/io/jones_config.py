@@ -1366,6 +1366,13 @@ TroposphericOpacityConfig = Annotated[
 ]
 
 
+#: The choices a missing ``antenna_geometry`` is refused with.
+_GEOMETRY_CHOICES = (
+    "'per_antenna' (each antenna's own horizon) or 'array_reference' (the array "
+    "reference position's, for arrays within 1 km of it)"
+)
+
+
 class TroposphereTermConfig(StrictFrozenModel):
     """The ``T`` term: tropospheric delay and opacity.
 
@@ -1380,6 +1387,12 @@ class TroposphereTermConfig(StrictFrozenModel):
         Niell (1996) three-term continued fraction with its published
         latitude-, season- and height-dependent coefficients.  It carries both
         the delay and the opacity.  Required, with no default.
+    antenna_geometry
+        Whose elevation the mapping functions read, and whose latitude the
+        Niell and Saastamoinen formulae do.  Required, with no default.
+        ``per_antenna`` is each antenna's own; ``array_reference`` is the array
+        reference position's for every antenna, refused when an antenna stands
+        more than 1 km from it.
     minimum_elevation_deg
         The elevation below which this run declines to evaluate the mapping
         function, which diverges at the horizon.  Required.  ``0`` accepts
@@ -1403,12 +1416,18 @@ class TroposphereTermConfig(StrictFrozenModel):
 
     zenith_delay: ZenithDelayConfig
     mapping_function: Literal["simple", "niell"]
+    antenna_geometry: Literal["per_antenna", "array_reference"]
     minimum_elevation_deg: Annotated[
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
     surface_meteorology: SurfaceMeteorologyConfig | None = None
     geoid_undulation_m: _StrictFiniteFloat | None = None
     opacity: TroposphericOpacityConfig | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_antenna_geometry(cls, data: object) -> object:
+        return _require_choice(cls, data, "antenna_geometry", _GEOMETRY_CHOICES)
 
     @model_validator(mode="after")
     def require_inputs_exactly_when_read(self) -> Self:
@@ -2031,6 +2050,12 @@ class IonosphereTermConfig(StrictFrozenModel):
     tec
         The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a
         seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).
+    antenna_geometry
+        Whose slant factor and elevation floor each antenna gets.  Required,
+        with no default.  ``per_antenna`` is the antenna's own;
+        ``array_reference`` is the array reference position's for every antenna,
+        refused when one stands more than 1 km from it.  Pierce points are each
+        antenna's own under both.
     shell_height_km
         The thin shell's height above the surface, in kilometres.  350 km is the
         conventional value and the default.  Not written with ``ionex``, whose
@@ -2051,12 +2076,18 @@ class IonosphereTermConfig(StrictFrozenModel):
     """
 
     tec: TecModelConfig
+    antenna_geometry: Literal["per_antenna", "array_reference"]
     shell_height_km: _StrictPositiveFloat = 350.0
     minimum_elevation_deg: Annotated[
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
     faraday: IonosphericFaradayConfig | None = None
     faraday_from_tec: FaradayFromTecConfig | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_antenna_geometry(cls, data: object) -> object:
+        return _require_choice(cls, data, "antenna_geometry", _GEOMETRY_CHOICES)
 
     @model_serializer(mode="wrap")
     def omit_absent_derivation(self, handler: SerializerFunctionWrapHandler) -> object:

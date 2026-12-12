@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from radiosim import Simulator
+from tests.fixtures.configs import frame_section
 from tests.support import mmode_oracle as oracle
 
 #: The machine-precision bound for the horizon-free comparisons; measured
@@ -141,7 +142,7 @@ def mmode_mapping(
         "workflow": {"save_results": False, "output_dir": str(root / "out")},
     }
     if frame is not None:
-        document["receptors"] = {"frame": frame}
+        document["receptors"] = frame_section(frame)
     return document
 
 

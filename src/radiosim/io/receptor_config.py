@@ -33,6 +33,9 @@ OutputBasisRequest = Literal["auto", "linear", "circular"]
 #: own (a scalar beam, or a squinted one built from it).  There is no default;
 #: see :class:`ReceptorsConfig`.
 ReceptorFrameName = Literal["celestial", "az_za", "ludwig3"]
+#: Where the angles of a term that reads an antenna's horizon are taken.  There
+#: is no default.
+AntennaGeometryName = Literal["per_antenna", "array_reference"]
 #: Which reading of "right-handed" a feed's ellipticity sign follows.  ``ieee``
 #: and ``iau`` are the same reading (the IAU adopted the IEEE definition in
 #: 1973): positive ellipticity is right-handed, the feed whose parallel-hand
@@ -315,8 +318,17 @@ class ReceptorsConfig(StrictFrozenModel):
         not all be rotated alike.  A run that needs it and omits it is
         rejected before the solver runs.  ``equatorial`` antennas (feeds that
         track the sky) and full-efield beams (which carry their own feed
-        frame) are never rotated by it.  The ``mmode`` solver accepts only
-        ``celestial`` in this release.
+        frame) are never rotated by it.
+    antenna_geometry
+        Where the angles of an ``az_za`` or ``ludwig3`` frame are taken.
+        Required with either of them, with no default, and refused with
+        ``celestial`` or no frame, which read no antenna's horizon:
+
+        * ``per_antenna`` -- each antenna's own latitude, longitude and
+          vertical, so every feed follows its own ground.
+        * ``array_reference`` -- every antenna uses the angles at the array
+          reference position.  Refused when an antenna that is not on an
+          ``equatorial`` mount stands more than 1 km from it.
 
     Notes
     -----
@@ -330,6 +342,32 @@ class ReceptorsConfig(StrictFrozenModel):
     overrides: tuple[ReceptorOverrideConfig, ...] = ()
     output_basis: OutputBasisRequest = "auto"
     frame: ReceptorFrameName | None = None
+    antenna_geometry: AntennaGeometryName | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_geometry(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``antenna_geometry`` out of the document dump."""
+        data: Any = handler(self)
+        if isinstance(data, dict) and self.antenna_geometry is None:
+            cast("dict[str, Any]", data).pop("antenna_geometry", None)
+        return data
+
+    @model_validator(mode="after")
+    def require_geometry_exactly_when_read(self) -> Self:
+        reads_horizon = self.frame in ("az_za", "ludwig3")
+        if reads_horizon and self.antenna_geometry is None:
+            raise ValueError(
+                f"receptors.antenna_geometry is required with frame {self.frame!r}: "
+                "choose 'per_antenna' (the angles at each antenna's own latitude, "
+                "longitude and vertical) or 'array_reference' (one set of angles at "
+                "the array reference position, for arrays within 1 km of it)"
+            )
+        if not reads_horizon and self.antenna_geometry is not None:
+            raise ValueError(
+                "receptors.antenna_geometry is read only with frame 'az_za' or "
+                f"'ludwig3'; receptors.frame is {self.frame!r}, so delete it"
+            )
+        return self
 
     @model_validator(mode="after")
     def require_override_content(self) -> Self:
@@ -383,6 +421,7 @@ class ReceptorsConfig(StrictFrozenModel):
 
 
 __all__ = [
+    "AntennaGeometryName",
     "FeedEllipseConfig",
     "FeedPairConfig",
     "HandednessConvention",

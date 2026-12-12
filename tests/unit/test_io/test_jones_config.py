@@ -480,6 +480,7 @@ def test_every_unit_bearing_field_carries_its_unit_in_its_name() -> None:
         # sub-blocks; ``zenith_opacity`` is dimensionless by definition (it is
         # an optical depth in nepers).
         "mapping_function",
+        "antenna_geometry",
         "tec",
         "faraday",
         "opacity",
@@ -717,6 +718,7 @@ jones:
       model: itu_r_p676_12_annex2
       water_vapour: integrated_water_vapour
       integrated_water_vapour_kg_per_m2: 20.0
+    antenna_geometry: array_reference
     minimum_elevation_deg: 5.0
 """
 
@@ -736,6 +738,7 @@ def _troposphere(**fields: Any) -> dict[str, Any]:
     block: dict[str, Any] = {
         "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
         "mapping_function": "simple",
+        "antenna_geometry": "array_reference",
         "minimum_elevation_deg": 5.0,
     }
     block.update(fields)
@@ -856,6 +859,7 @@ jones:
       kind: constant
       vertical_tec_tecu: 10.0
     shell_height_km: 350.0
+    antenna_geometry: array_reference
     minimum_elevation_deg: 5.0
     faraday:
       rotation_measure_rad_m2: 0.5
@@ -946,6 +950,7 @@ def test_each_zenith_delay_kind_selects_its_own_model(
             "mapping_function": "niell",
             "geoid_undulation_m": 0.0,
             "zenith_delay": block,
+            "antenna_geometry": "array_reference",
             "minimum_elevation_deg": 5.0,
             **weather,
         }
@@ -972,7 +977,11 @@ def test_each_tec_kind_selects_its_own_model(
     block: dict[str, Any], expected: type
 ) -> None:
     config = IonosphereTermConfig.model_validate(
-        {"tec": block, "minimum_elevation_deg": 5.0}
+        {
+            "tec": block,
+            "antenna_geometry": "array_reference",
+            "minimum_elevation_deg": 5.0,
+        }
     )
     assert type(config.tec) is expected
 
@@ -987,6 +996,7 @@ def test_a_gradient_model_with_no_gradient_is_rejected() -> None:
                     "vertical_tec_tecu": 5.0,
                     "evaluated_at": "antenna",
                 },
+                "antenna_geometry": "array_reference",
                 "minimum_elevation_deg": 5.0,
             }
         )
@@ -999,6 +1009,7 @@ def test_an_unknown_tec_or_delay_kind_is_rejected_by_the_discriminator() -> None
         IonosphereTermConfig.model_validate(
             {
                 "tec": {"kind": "ionex", "vertical_tec_tecu": 5.0},
+                "antenna_geometry": "array_reference",
                 "minimum_elevation_deg": 5.0,
             }
         )
@@ -1007,6 +1018,7 @@ def test_an_unknown_tec_or_delay_kind_is_rejected_by_the_discriminator() -> None
             {
                 "mapping_function": "niell",
                 "zenith_delay": {"kind": "vmf3", "zenith_wet_delay_m": 0.1},
+                "antenna_geometry": "array_reference",
                 "minimum_elevation_deg": 5.0,
             }
         )
@@ -1019,6 +1031,7 @@ def test_an_unknown_mapping_function_is_rejected() -> None:
             {
                 "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
                 "mapping_function": "vienna",
+                "antenna_geometry": "array_reference",
                 "minimum_elevation_deg": 5.0,
             }
         )
@@ -1041,7 +1054,7 @@ def test_the_minimum_elevation_is_required_and_bounded(model: type) -> None:
         }
         if model is TroposphereTermConfig
         else {"tec": {"kind": "constant", "vertical_tec_tecu": 5.0}}
-    )
+    ) | {"antenna_geometry": "array_reference"}
 
     with pytest.raises(ValidationError):
         model.model_validate(base)
@@ -1067,7 +1080,7 @@ def test_a_negative_range_value_parses_and_is_rejected_at_resolution(
         _document(
             tmp_path,
             "jones:\n  Z:\n    tec:\n      kind: constant\n"
-            "      vertical_tec_tecu: -1.0\n    minimum_elevation_deg: 5.0\n",
+            "      vertical_tec_tecu: -1.0\n    antenna_geometry: array_reference\n    minimum_elevation_deg: 5.0\n",
         )
     )
     assert config.jones is not None
@@ -1103,7 +1116,7 @@ def test_an_unknown_key_inside_the_new_blocks_is_rejected(tmp_path) -> None:
                 tmp_path,
                 "jones:\n  T:\n    zenith_delay:\n      kind: explicit\n"
                 "      zenith_hydrostatic_delay_m: 2.3\n"
-                "    minimum_elevation_deg: 5.0\n    wet_model: askap\n",
+                "    antenna_geometry: array_reference\n    minimum_elevation_deg: 5.0\n    wet_model: askap\n",
             )
         )
     with pytest.raises(ValidationError):
@@ -1112,7 +1125,7 @@ def test_an_unknown_key_inside_the_new_blocks_is_rejected(tmp_path) -> None:
                 tmp_path,
                 "jones:\n  Z:\n    tec:\n      kind: constant\n"
                 "      vertical_tec_tecu: 5.0\n      ionex_path: /tmp/x.ionex\n"
-                "    minimum_elevation_deg: 5.0\n",
+                "    antenna_geometry: array_reference\n    minimum_elevation_deg: 5.0\n",
             )
         )
 

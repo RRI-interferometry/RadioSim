@@ -130,7 +130,7 @@ def test_an_empty_batch_is_legal() -> None:
 
 
 def test_the_declared_field_set_is_the_designed_one() -> None:
-    """The nine fields, in order."""
+    """The eight arrays, their length and the celestial pole, in order."""
     assert _batch().field_names == (
         "alt_rad",
         "az_rad",
@@ -141,6 +141,8 @@ def test_the_declared_field_set_is_the_designed_one() -> None:
         "dec_rad",
         "hour_angle_rad",
         "n_dir",
+        "pole_altitude_rad",
+        "pole_azimuth_rad",
     )
 
 

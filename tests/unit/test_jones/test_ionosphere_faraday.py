@@ -474,6 +474,7 @@ _TURBULENT: dict[str, Any] = {
 def _block(tec: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return {
         "tec": tec,
+        "antenna_geometry": "array_reference",
         "minimum_elevation_deg": 0.0,
         "faraday_from_tec": {**_DERIVED, **changes},
     }
@@ -529,16 +530,30 @@ def test_a_gradient_drifts_only_with_a_derived_rotation() -> None:
     IonosphereTermConfig.model_validate(_block(drifting))
     with pytest.raises(ValidationError, match="accepted only with faraday_from_tec"):
         IonosphereTermConfig.model_validate(
-            {"tec": drifting, "minimum_elevation_deg": 0.0}
+            {
+                "tec": drifting,
+                "antenna_geometry": "array_reference",
+                "minimum_elevation_deg": 0.0,
+            }
         )
 
 
 def test_a_block_without_the_new_fields_dumps_as_it_did() -> None:
     """The dump is what the fingerprints hash."""
     block = IonosphereTermConfig.model_validate(
-        {"tec": _GRADIENT, "minimum_elevation_deg": 0.0}
+        {
+            "tec": _GRADIENT,
+            "antenna_geometry": "array_reference",
+            "minimum_elevation_deg": 0.0,
+        }
     ).model_dump(mode="json")
-    assert set(block) == {"tec", "shell_height_km", "minimum_elevation_deg", "faraday"}
+    assert set(block) == {
+        "tec",
+        "antenna_geometry",
+        "shell_height_km",
+        "minimum_elevation_deg",
+        "faraday",
+    }
     assert "drift" not in block["tec"]
     derived = IonosphereTermConfig.model_validate(_block(_CONSTANT)).model_dump(
         mode="json"
@@ -783,7 +798,13 @@ def _cube(tmp_path, jones, *, polarized: bool = True, workers: int = 1, grid=Non
 
 def test_the_derived_rotation_changes_polarized_visibilities_alone(tmp_path) -> None:
     """A constant column cancels in the phase, so the change is the rotation's."""
-    plain = {"Z": {"tec": _CONSTANT, "minimum_elevation_deg": 0.0}}
+    plain = {
+        "Z": {
+            "tec": _CONSTANT,
+            "antenna_geometry": "array_reference",
+            "minimum_elevation_deg": 0.0,
+        }
+    }
     derived = {"Z": _block(_CONSTANT)}
     reference = _cube(tmp_path / "a", plain)
     rotated = _cube(tmp_path / "b", derived)
@@ -880,6 +901,7 @@ def test_one_source_at_one_time_equals_the_configured_reading(tmp_path) -> None:
         "configured",
         {
             "tec": _CONSTANT,
+            "antenna_geometry": "array_reference",
             "minimum_elevation_deg": 0.0,
             "faraday": {
                 "rotation_measure_rad_m2": per_row[0],
@@ -890,7 +912,14 @@ def test_one_source_at_one_time_equals_the_configured_reading(tmp_path) -> None:
             },
         },
     )
-    clean, _ = run("clean", {"tec": _CONSTANT, "minimum_elevation_deg": 0.0})
+    clean, _ = run(
+        "clean",
+        {
+            "tec": _CONSTANT,
+            "antenna_geometry": "array_reference",
+            "minimum_elevation_deg": 0.0,
+        },
+    )
     scale = float(np.max(np.abs(configured)))
     np.testing.assert_allclose(derived, configured, rtol=0.0, atol=1e-13 * scale)
     assert float(np.max(np.abs(derived - clean))) / scale > 1e-2

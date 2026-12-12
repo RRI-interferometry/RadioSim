@@ -34,6 +34,7 @@ from radiosim.core.receptor import (
     ReceptorFrameDomainError,
     ReceptorFrameRequiredError,
 )
+from tests.fixtures.configs import frame_section
 
 LATITUDE_RAD = math.radians(-30.72152)
 
@@ -359,14 +360,22 @@ def test_a_parked_feed_angle_is_rejected_outside_ludwig3(tmp_path: Path) -> None
     with pytest.raises(ConfigSchemaError, match="ludwig3"):
         _simulator(
             tmp_path,
-            receptors={"frame": "az_za", "default": {"parked_feed_angle_deg": 10.0}},
+            receptors={
+                "frame": "az_za",
+                "antenna_geometry": "array_reference",
+                "default": {"parked_feed_angle_deg": 10.0},
+            },
         )
 
 
 def test_ludwig3_requires_a_parked_angle_for_a_rotating_dish_at_the_zenith(
     tmp_path: Path,
 ) -> None:
-    simulator = _simulator(tmp_path, mount="alt-az", receptors={"frame": "ludwig3"})
+    simulator = _simulator(
+        tmp_path,
+        mount="alt-az",
+        receptors={"frame": "ludwig3", "antenna_geometry": "array_reference"},
+    )
     with pytest.raises(ParkedFeedAngleError, match="parked_feed_angle_deg"):
         simulator.setup()
 
@@ -388,7 +397,7 @@ def test_ludwig3_reads_no_parked_angle_off_the_zenith(tmp_path: Path) -> None:
         tmp_path / "ok",
         mount="alt-az",
         beams=beams,
-        receptors={"frame": "ludwig3"},
+        receptors={"frame": "ludwig3", "antenna_geometry": "array_reference"},
         sky_sources=_POLARIZED_SKY,
     )
     assert np.all(np.isfinite(accepted.run(progress=False).visibilities))
@@ -396,7 +405,11 @@ def test_ludwig3_reads_no_parked_angle_off_the_zenith(tmp_path: Path) -> None:
         tmp_path / "no",
         mount="alt-az",
         beams=beams,
-        receptors={"frame": "ludwig3", "default": {"parked_feed_angle_deg": 5.0}},
+        receptors={
+            "frame": "ludwig3",
+            "antenna_geometry": "array_reference",
+            "default": {"parked_feed_angle_deg": 5.0},
+        },
     )
     with pytest.raises(ParkedFeedAngleError, match="never be read"):
         rejected.setup()
@@ -410,6 +423,7 @@ def test_a_parked_angle_override_on_a_fixed_antenna_is_rejected(
         mount=("alt-az", "fixed"),
         receptors={
             "frame": "ludwig3",
+            "antenna_geometry": "array_reference",
             "default": {"parked_feed_angle_deg": 5.0},
             "overrides": [
                 {
@@ -460,7 +474,7 @@ def test_frames_change_polarized_but_not_unpolarized_visibilities(
         for frame in ("celestial", "az_za", "ludwig3"):
             simulator = _simulator(
                 tmp_path / f"{sky_name}-{frame}",
-                receptors={"frame": frame},
+                receptors=frame_section(frame),
                 sky_sources=sky,
             )
             cubes[(sky_name, frame)] = np.asarray(
@@ -500,12 +514,14 @@ def test_celestial_builds_no_frame_term_and_az_za_on_fixed_equals_alt_az(
         is None
     )
     fixed = _simulator(
-        tmp_path / "f", receptors={"frame": "az_za"}, sky_sources=_POLARIZED_SKY
+        tmp_path / "f",
+        receptors={"frame": "az_za", "antenna_geometry": "array_reference"},
+        sky_sources=_POLARIZED_SKY,
     ).run(progress=False)
     altaz = _simulator(
         tmp_path / "a",
         mount="alt-az",
-        receptors={"frame": "az_za"},
+        receptors={"frame": "az_za", "antenna_geometry": "array_reference"},
         sky_sources=_POLARIZED_SKY,
     ).run(progress=False)
     assert np.array_equal(fixed.visibilities, altaz.visibilities)

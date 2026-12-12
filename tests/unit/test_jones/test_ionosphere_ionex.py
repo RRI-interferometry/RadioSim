@@ -486,10 +486,12 @@ def test_the_slant_column_is_the_interpolated_vertical_times_the_slant_factor(
         spatial_interpolation="bilinear",
         antenna_latitudes_rad=np.array([lat_a]),
         antenna_longitudes_rad=np.array([lon_a]),
+        reference_latitude_rad=lat_a,
+        reference_longitude_rad=lon_a,
     )
     alts = np.radians([85.0, 50.0, 20.0])
     azs = np.radians([0.0, 120.0, 250.0])
-    got = model.slant_tec_tecu(0, alts, azs, _MJD0 + 0.5 / 24)
+    got = model.slant_tec_tecu(0, alts, azs, _MJD0 + 0.5 / 24, own_elevation=True)
     for k in range(3):
         p_lat, p_lon, slant = _ray_sphere(
             lat_a, lon_a, alts[k], azs[k], 6_371_000.0, 450_000.0
@@ -517,6 +519,7 @@ def _ionex_block(
                 "spatial_interpolation": "bilinear",
                 "slant_mapping": slant_mapping or {"kind": "thin_shell"},
             },
+            "antenna_geometry": "array_reference",
             "minimum_elevation_deg": 0.0,
             **extra,
         }
@@ -667,6 +670,7 @@ def test_a_uniform_map_is_the_constant_model_on_the_same_shell(tmp_path) -> None
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 25.0},
                 "shell_height_km": 450.0,
+                "antenna_geometry": "array_reference",
                 "minimum_elevation_deg": 0.0,
             }
         },

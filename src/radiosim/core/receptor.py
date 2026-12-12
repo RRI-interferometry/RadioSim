@@ -63,6 +63,7 @@ from radiosim.core.instrument import (
 from radiosim.core.polarization_basis import PolarizationBasis
 
 if TYPE_CHECKING:
+    from radiosim.core.jones.antenna_geometry import AntennaLocalFrames
     from radiosim.io.receptor_config import ReceptorsConfig
 
 ReceptorBasis = Literal["linear", "circular"]
@@ -614,11 +615,13 @@ def _canonical_receptor_fingerprint_payload(
     output_basis: PolarizationBasis,
     receptor_by_antenna: Mapping[AntennaId, ResolvedReceptor],
     frame: str | None = None,
+    antenna_geometry: str | None = None,
 ) -> dict[str, Any]:
     """Return the exact canonical receptor hash payload in antenna order.
 
-    ``frame`` is a key of the payload only when it is set, for the same reason
-    the parked feed angle is a key of a row only when it is set.
+    ``frame`` and ``antenna_geometry`` are keys of the payload only when they are
+    set, for the same reason the parked feed angle is a key of a row only when it
+    is set.
     """
     payload: dict[str, Any] = {
         "schema_version": _RECEPTOR_SCHEMA_VERSION,
@@ -630,6 +633,8 @@ def _canonical_receptor_fingerprint_payload(
     }
     if frame is not None:
         payload["frame"] = frame
+    if antenna_geometry is not None:
+        payload["antenna_geometry"] = antenna_geometry
     return payload
 
 
@@ -637,11 +642,12 @@ def _compute_receptor_sha256(
     output_basis: PolarizationBasis,
     receptor_by_antenna: Mapping[AntennaId, ResolvedReceptor],
     frame: str | None = None,
+    antenna_geometry: str | None = None,
 ) -> str:
     """Compute SHA-256 over the canonical UTF-8 JSON receptor payload."""
     encoded = json.dumps(
         _canonical_receptor_fingerprint_payload(
-            output_basis, receptor_by_antenna, frame
+            output_basis, receptor_by_antenna, frame, antenna_geometry
         ),
         sort_keys=True,
         separators=(",", ":"),
@@ -678,12 +684,16 @@ class ResolvedReceptorSet:
     frame
         ``receptors.frame``: ``celestial``, ``az_za``, ``ludwig3``, or ``None``
         when the document does not name one.
+    antenna_geometry
+        ``receptors.antenna_geometry``: ``per_antenna`` or ``array_reference``
+        with an ``az_za`` or ``ludwig3`` frame, ``None`` otherwise.
     """
 
     output_basis: PolarizationBasis
     receptor_by_antenna: Mapping[AntennaId, ResolvedReceptor]
     provenance: ReceptorProvenance
     frame: str | None = None
+    antenna_geometry: str | None = None
 
     def __post_init__(self) -> None:
         if self.output_basis not in _OUTPUT_BASIS_BY_NATIVE.values():
@@ -712,7 +722,22 @@ class ResolvedReceptorSet:
                 f"{', '.join(RECEPTOR_FRAMES)}."
             )
 
-        expected = _compute_receptor_sha256(self.output_basis, canonical, self.frame)
+        if self.frame in ("az_za", "ludwig3"):
+            if self.antenna_geometry not in ("per_antenna", "array_reference"):
+                raise InvalidReceptorConfigError(
+                    f"receptors.antenna_geometry={self.antenna_geometry!r} must be "
+                    "'per_antenna' or 'array_reference' with receptors.frame "
+                    f"{self.frame!r}."
+                )
+        elif self.antenna_geometry is not None:
+            raise InvalidReceptorConfigError(
+                "receptors.antenna_geometry is read only with receptors.frame "
+                "'az_za' or 'ludwig3'."
+            )
+
+        expected = _compute_receptor_sha256(
+            self.output_basis, canonical, self.frame, self.antenna_geometry
+        )
         if self.provenance.receptor_sha256 != expected:
             raise ValueError(
                 "provenance.receptor_sha256 does not match canonical receptor content"
@@ -767,6 +792,7 @@ class ResolvedReceptorSet:
             self.output_basis,
             self.receptor_by_antenna,
             self.frame,
+            self.antenna_geometry,
         )
         payload["receptor_sha256"] = self.provenance.receptor_sha256
         payload["requested_output_basis"] = self.provenance.requested_output_basis
@@ -876,6 +902,45 @@ def _shown_reference(reference: object) -> str:
     raise TypeError("override antenna must be an exact AntennaReference")
 
 
+def _reject_oversized_array(instrument: ResolvedInstrument) -> None:
+    """Refuse ``array_reference`` when a ground-fixed antenna is too far away.
+
+    ``equatorial`` antennas are left out: their feeds track the sky and the
+    frame never rotates them.
+    """
+    from radiosim.core.jones.antenna_geometry import array_reference_violation
+
+    antennas = [item for item in instrument.antennas if item.mount_type != "equatorial"]
+    if not antennas:
+        return
+    reason = array_reference_violation(
+        [item.position_enu_m for item in antennas],
+        [str(item.id.name) for item in antennas],
+    )
+    if reason is not None:
+        raise InvalidReceptorConfigError(f"receptors.antenna_geometry: {reason}")
+
+
+def receptor_local_frames(
+    receptors: ResolvedReceptorSet, *, positions_enu_m: Any, location: Any
+) -> AntennaLocalFrames | None:
+    """Return the antennas' own horizon frames, or ``None`` for the reference's.
+
+    ``positions_enu_m`` is in solver antenna-row order and ``location`` is the
+    array reference position (an astropy ``EarthLocation``).
+    """
+    if receptors.antenna_geometry != "per_antenna":
+        return None
+    from radiosim.core.jones.antenna_geometry import AntennaLocalFrames
+
+    return AntennaLocalFrames.from_site(
+        latitude_deg=float(location.lat.deg),
+        longitude_deg=float(location.lon.deg),
+        height_m=float(location.height.to_value("m")),
+        positions_enu_m=positions_enu_m,
+    )
+
+
 def resolve_receptors(
     config: ReceptorsConfig,
     instrument: ResolvedInstrument,
@@ -937,6 +1002,9 @@ def resolve_receptors(
         raise InvalidReceptorConfigError(
             f"receptors.frame={frame!r} is not one of {', '.join(RECEPTOR_FRAMES)}."
         )
+    antenna_geometry = config.antenna_geometry
+    if antenna_geometry == "array_reference":
+        _reject_oversized_array(instrument)
     default_parked_deg = (
         None
         if config.default.parked_feed_angle_deg is None
@@ -1180,7 +1248,7 @@ def resolve_receptors(
         output_basis_rule=rule,
         override_applications=tuple(applications),
         receptor_sha256=_compute_receptor_sha256(
-            output_basis, receptor_by_antenna, frame
+            output_basis, receptor_by_antenna, frame, antenna_geometry
         ),
     )
     return ResolvedReceptorSet(
@@ -1188,6 +1256,7 @@ def resolve_receptors(
         receptor_by_antenna=receptor_by_antenna,
         provenance=provenance,
         frame=frame,
+        antenna_geometry=antenna_geometry,
     )
 
 
@@ -1558,6 +1627,7 @@ __all__ = [
     "check_receptor_frame_named",
     "is_full_efield_definition",
     "receptor_frame_plan",
+    "receptor_local_frames",
     "sky_carries_linear_polarization",
     "OutputBasisRule",
     "ParkedFeedAngleError",

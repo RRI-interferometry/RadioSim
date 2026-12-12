@@ -68,6 +68,7 @@ from tests.characterization.test_tier6_current_behavior import (
     WORKLOAD_TIME_GRID,
     _workload_point_sources,
 )
+from tests.fixtures.configs import frame_section
 from tests.unit.test_core.test_jones_resolution import (
     solver_components_with_jones,
 )
@@ -758,7 +759,7 @@ def _cube(
     jones = None
     if frame is not None:
         receptors = dict(section_overrides.pop("receptors", {}))
-        receptors["frame"] = frame
+        receptors.update(frame_section(frame))
         section_overrides["receptors"] = receptors
     instrument, beam_system, receptors, jones_terms, frequencies = (
         solver_components_with_jones(
@@ -876,7 +877,10 @@ def test_the_solver_term_uses_the_instruments_own_latitude(tmp_path) -> None:
     from radiosim.core.visibility import build_receptor_frame_term
 
     instrument, beam_system, receptors, _, _ = solver_components_with_jones(
-        tmp_path, None, mount_types="alt-az", receptors={"frame": "az_za"}
+        tmp_path,
+        None,
+        mount_types="alt-az",
+        receptors={"frame": "az_za", "antenna_geometry": "array_reference"},
     )
     term = build_receptor_frame_term(
         instrument=instrument,

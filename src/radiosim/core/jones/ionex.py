@@ -450,6 +450,20 @@ def site_ecef_frame(
     return origin, axes
 
 
+def _radial_axes(latitude_rad: float, longitude_rad: float) -> npt.NDArray[np.float64]:
+    """Return the East, North and Up rows of the frame whose vertical is radial."""
+    sin_lat, cos_lat = math.sin(latitude_rad), math.cos(latitude_rad)
+    sin_lon, cos_lon = math.sin(longitude_rad), math.cos(longitude_rad)
+    return np.array(
+        [
+            [-sin_lon, cos_lon, 0.0],
+            [-sin_lat * cos_lon, -sin_lat * sin_lon, cos_lat],
+            [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat],
+        ],
+        dtype=np.float64,
+    )
+
+
 def geocentric_antenna_coordinates(
     *,
     latitude_deg: float,
@@ -485,8 +499,9 @@ def ionex_pierce_point(
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
     """Return pierce latitude, longitude (degrees) and the slant factor.
 
-    ``latitude_rad`` is the antenna's geocentric latitude.  See the module
-    docstring for the spherical formulas.
+    ``latitude_rad`` is the antenna's geocentric latitude, and ``alt_rad`` and
+    ``az_rad`` are the direction's at that antenna.  See the module docstring for
+    the spherical formulas.
     """
     altitude = np.asarray(alt_rad, dtype=np.float64)
     azimuth = np.asarray(az_rad, dtype=np.float64)
@@ -659,6 +674,9 @@ class ResolvedIonexTecModel:
         The configured choices.
     antenna_latitudes_rad, antenna_longitudes_rad
         Geocentric latitude and longitude of each antenna row.
+    reference_latitude_rad, reference_longitude_rad
+        The same of the array reference position, where the directions handed to
+        :meth:`slant_tec_tecu` are measured.
     mslm_height_m, mslm_alpha
         ``None`` for the thin shell; the MSLM height and ``alpha`` otherwise.
     """
@@ -668,6 +686,8 @@ class ResolvedIonexTecModel:
     spatial_interpolation: IonexSpatialInterpolation
     antenna_latitudes_rad: npt.NDArray[np.float64]
     antenna_longitudes_rad: npt.NDArray[np.float64]
+    reference_latitude_rad: float
+    reference_longitude_rad: float
     mslm_height_m: float | None = None
     mslm_alpha: float | None = None
 
@@ -693,6 +713,11 @@ class ResolvedIonexTecModel:
             object.__setattr__(self, name, array)
         if self.antenna_latitudes_rad.shape != self.antenna_longitudes_rad.shape:
             raise ValueError("one latitude and one longitude per antenna row")
+        for name in ("reference_latitude_rad", "reference_longitude_rad"):
+            value = float(getattr(self, name))
+            if not math.isfinite(value):
+                raise ValueError(f"ResolvedIonexTecModel {name} must be finite")
+            object.__setattr__(self, name, value)
         if (self.mslm_height_m is None) != (self.mslm_alpha is None):
             raise ValueError("the MSLM needs both a height and an alpha")
         if self.mslm_height_m is not None and self.mslm_alpha is not None:
@@ -716,6 +741,37 @@ class ResolvedIonexTecModel:
     def shell_height_m(self) -> float:
         return self.ionex.shell_height_m
 
+    def antenna_horizontal(
+        self, row: int, alt_rad: Any, az_rad: Any
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+        """Return a direction's altitude and azimuth at one antenna, radians.
+
+        The same vector in the antenna's frame instead of the reference's, both
+        with the vertical along the sphere's radius, which is the vertical the
+        standard's formulas take.  The rays of two antennas are then parallel.
+        """
+        altitude = np.asarray(alt_rad, dtype=np.float64)
+        azimuth = np.asarray(az_rad, dtype=np.float64)
+        latitude = float(self.antenna_latitudes_rad[row])
+        longitude = float(self.antenna_longitudes_rad[row])
+        if (
+            latitude == self.reference_latitude_rad
+            and longitude == self.reference_longitude_rad
+        ):
+            return altitude, azimuth
+        rotation = (
+            _radial_axes(latitude, longitude)
+            @ _radial_axes(self.reference_latitude_rad, self.reference_longitude_rad).T
+        )
+        cosine = np.cos(altitude)
+        reference = np.stack(
+            (cosine * np.sin(azimuth), cosine * np.cos(azimuth), np.sin(altitude)),
+            axis=-1,
+        )
+        own = reference @ rotation.T
+        east, north, up = own[..., 0], own[..., 1], own[..., 2]
+        return np.arctan2(up, np.hypot(east, north)), np.arctan2(east, north)
+
     def slant_tec_tecu(
         self,
         row: int,
@@ -723,21 +779,28 @@ class ResolvedIonexTecModel:
         az_rad: Any,
         time_mjd: float,
         *,
+        own_elevation: bool,
         thin_shell_factor: bool = False,
     ) -> npt.NDArray[np.float64]:
         """Return the slant column of one antenna row per direction, in TECU.
 
+        ``alt_rad`` and ``az_rad`` are measured at the array reference position.
+        The pierce point is always the antenna's own.  ``own_elevation`` takes
+        the slant factor at the antenna's elevation, and otherwise at the
+        reference one.
         ``thin_shell_factor`` multiplies the same vertical column by the thin
         shell's factor whatever the configured ``slant_mapping``.
         """
+        own_altitude, own_azimuth = self.antenna_horizontal(row, alt_rad, az_rad)
         lat, lon, thin_shell = ionex_pierce_point(
             latitude_rad=float(self.antenna_latitudes_rad[row]),
             longitude_rad=float(self.antenna_longitudes_rad[row]),
-            alt_rad=alt_rad,
-            az_rad=az_rad,
+            alt_rad=own_altitude,
+            az_rad=own_azimuth,
             base_radius_m=self.ionex.base_radius_m,
             shell_height_m=self.ionex.shell_height_m,
         )
+        factor_altitude = own_altitude if own_elevation else alt_rad
         vertical = interpolate_ionex(
             self.ionex,
             lat,
@@ -747,9 +810,17 @@ class ResolvedIonexTecModel:
             spatial_interpolation=self.spatial_interpolation,
         )
         if thin_shell_factor or self.mslm_height_m is None or self.mslm_alpha is None:
-            return vertical * thin_shell
+            if own_elevation:
+                return vertical * thin_shell
+            # ``alpha = 1`` at the shell's own height is the thin shell.
+            return vertical * modified_single_layer_factor(
+                factor_altitude,
+                base_radius_m=self.ionex.base_radius_m,
+                height_m=self.ionex.shell_height_m,
+                alpha=1.0,
+            )
         return vertical * modified_single_layer_factor(
-            alt_rad,
+            factor_altitude,
             base_radius_m=self.ionex.base_radius_m,
             height_m=self.mslm_height_m,
             alpha=self.mslm_alpha,

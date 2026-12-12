@@ -38,7 +38,7 @@ from radiosim.core.receptor import (
     resolve_receptors,
 )
 from radiosim.io.receptor_config import ReceptorsConfig
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import frame_section, valid_config_mapping
 from tests.unit.test_core.test_receptor_feed_pairs import (
     _zenith_beam_is_unit,
     _zenith_solve,
@@ -392,7 +392,10 @@ def _mapping(
     mapping["sky_model"]["sources"][0].update(
         {"polarization_fraction": 0.3, "stokes_v_fraction": 0.1}
     )
-    mapping["receptors"] = {"frame": "az_za", **receptors}
+    mapping["receptors"] = {
+        **frame_section(str(receptors.get("frame", "az_za"))),
+        **receptors,
+    }
     for key, value in sections.items():
         mapping[key] = value
     return mapping

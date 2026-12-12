@@ -380,6 +380,7 @@ def _write_ms(
         "default": {"basis": basis, "feed_rotation_deg": 0.0},
         "output_basis": "auto",
         "frame": frame,
+        **({"antenna_geometry": "array_reference"} if frame == "az_za" else {}),
     }
     if jones is not None:
         mapping["jones"] = jones

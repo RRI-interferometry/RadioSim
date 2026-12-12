@@ -259,7 +259,9 @@ def test_short_dipole_needs_no_receptor_frame_and_changes_visibilities(
     (tmp_path / "s").mkdir()
     scalar = Simulator.from_mapping(
         valid_config_mapping(
-            tmp_path / "s", sky_sources=sky, receptors={"frame": "ludwig3"}
+            tmp_path / "s",
+            sky_sources=sky,
+            receptors={"frame": "ludwig3", "antenna_geometry": "array_reference"},
         ),
         base_dir=tmp_path / "s",
     ).run(progress=False)

@@ -68,6 +68,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
+from radiosim.core.jones.antenna_geometry import (
+    AntennaLocalFrames,
+    array_reference_violation,
+)
 from radiosim.core.jones.bandpass import (
     BandpassJones,
     BandpassResponse,
@@ -1352,6 +1356,30 @@ def _antenna_ellipsoidal_heights_m(instrument: ResolvedInstrument) -> np.ndarray
     return wgs84_ellipsoidal_height_m(geocentric)
 
 
+def _resolve_local_frames(
+    letter: str, antenna_geometry: str, instrument: ResolvedInstrument
+) -> AntennaLocalFrames | None:
+    """Return the antennas' own frames, or ``None`` for ``array_reference``.
+
+    Refuses ``array_reference`` for an antenna too far from the reference.
+    """
+    positions = [antenna.position_enu_m for antenna in instrument.antennas]
+    if antenna_geometry == "array_reference":
+        reason = array_reference_violation(
+            positions, [str(antenna.id.name) for antenna in instrument.antennas]
+        )
+        if reason is not None:
+            raise InvalidJonesConfigError(f"jones.{letter}.antenna_geometry: {reason}")
+        return None
+    location = instrument.location
+    return AntennaLocalFrames.from_site(
+        latitude_deg=float(location.latitude_deg),
+        longitude_deg=float(location.longitude_deg),
+        height_m=float(location.height_m),
+        positions_enu_m=positions,
+    )
+
+
 def _resolve_troposphere_term(
     config: TroposphereTermConfig,
     *,
@@ -1369,6 +1397,12 @@ def _resolve_troposphere_term(
     hydrostatic delay about 27 mm shorter.
     """
     latitude_deg = float(instrument.location.latitude_deg)
+    local_frames = _resolve_local_frames("T", config.antenna_geometry, instrument)
+    antenna_latitudes_deg = (
+        [latitude_deg] * len(instrument.antennas)
+        if local_frames is None
+        else [math.degrees(float(value)) for value in local_frames.latitudes_rad]
+    )
     ellipsoidal_m = _antenna_ellipsoidal_heights_m(instrument)
     rises_m = ellipsoidal_m - float(instrument.location.height_m)
     orthometric_m = (
@@ -1412,11 +1446,14 @@ def _resolve_troposphere_term(
             [
                 saastamoinen_zenith_hydrostatic_delay_m(
                     surface_pressure_hpa=float(pressure),
-                    latitude_deg=latitude_deg,
+                    latitude_deg=antenna_latitude,
                     height_m=float(height),
                 )
-                for pressure, height in zip(
-                    meteorology.total_pressure_hpa, orthometric_m, strict=True
+                for pressure, height, antenna_latitude in zip(
+                    meteorology.total_pressure_hpa,
+                    orthometric_m,
+                    antenna_latitudes_deg,
+                    strict=True,
                 )
             ],
             dtype=np.float64,
@@ -1483,6 +1520,7 @@ def _resolve_troposphere_term(
         orthometric_heights_m=orthometric_m,
         opacity=opacity,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        local_frames=local_frames,
     )
 
 
@@ -1583,18 +1621,24 @@ def _resolve_ionex_tec_model(
             f"{first} to {last}; the maps are not extrapolated."
         )
     location = instrument.location
+    # Row 0 is the reference position itself, then the antennas.
     latitudes, longitudes = geocentric_antenna_coordinates(
         latitude_deg=float(location.latitude_deg),
         longitude_deg=float(location.longitude_deg),
         height_m=float(location.height_m),
-        positions_enu_m=[antenna.position_enu_m for antenna in instrument.antennas],
+        positions_enu_m=[
+            (0.0, 0.0, 0.0),
+            *(antenna.position_enu_m for antenna in instrument.antennas),
+        ],
     )
     return ResolvedIonexTecModel(
         ionex=ionex,
         time_interpolation=config.time_interpolation,
         spatial_interpolation=config.spatial_interpolation,
-        antenna_latitudes_rad=latitudes,
-        antenna_longitudes_rad=longitudes,
+        antenna_latitudes_rad=latitudes[1:],
+        antenna_longitudes_rad=longitudes[1:],
+        reference_latitude_rad=float(latitudes[0]),
+        reference_longitude_rad=float(longitudes[0]),
         mslm_height_m=(
             None
             if config.slant_mapping.kind == "thin_shell"
@@ -1718,6 +1762,7 @@ def _resolve_ionosphere_term(
         shell_height_m=shell_height_m,
         rotation_measures_rad_m2=rotation_measures,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        local_frames=_resolve_local_frames("Z", config.antenna_geometry, instrument),
         geomagnetic_faraday=_resolve_geomagnetic_faraday(
             config.faraday_from_tec,
             tec_model=tec_model,

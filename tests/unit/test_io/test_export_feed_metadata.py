@@ -11,7 +11,7 @@ recovers the receptor orientation the solver simulated under
   (``XX - YY = Q cos 2a`` and ``XY + YX = Q sin 2a`` for a feed at position
   angle ``a``, North through East);
 * the position angle each pyuvdata convention implies is computed from Astropy
-  geometry alone: apparent celestial north (``HADec``) for ``equatorial``,
+  geometry alone: apparent celestial north (``TETE``) for ``equatorial``,
   the vertical circle for ``alt-az`` (plus or minus the elevation for the two
   Nasmyth mounts), and Ludwig-3 about the zenith of the ground feed direction
   for ``fixed``.
@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 import pytest
 from astropy import units as u
-from astropy.coordinates import ICRS, AltAz, EarthLocation, HADec, SkyCoord
+from astropy.coordinates import ICRS, TETE, AltAz, EarthLocation, SkyCoord
 from astropy.time import Time
 from astropy.utils import iers
 from click.testing import CliRunner
@@ -49,6 +49,7 @@ from radiosim.io.standard_visibility import (
     projection_record_from_history,
 )
 from radiosim.io.uvfits import read_uvfits
+from tests.fixtures.configs import frame_section
 from tests.unit.test_core.test_jones_resolution import restamp_mount_types
 
 pyuvdata = pytest.importorskip("pyuvdata")
@@ -104,15 +105,9 @@ def _north_tangent(frame: Any) -> np.ndarray:
     step = 1e-5
 
     def shifted(sign: float) -> np.ndarray:
-        if isinstance(frame, HADec):
-            moved = SkyCoord(
-                ha=here.ha, dec=here.dec + sign * step * u.rad, frame=frame
-            )
-        else:
-            moved = SkyCoord(
-                ra=here.ra, dec=here.dec + sign * step * u.rad, frame=frame
-            )
-        return _enu(moved)
+        return _enu(
+            SkyCoord(ra=here.ra, dec=here.dec + sign * step * u.rad, frame=frame)
+        )
 
     direction = _enu(SOURCE)
     delta = shifted(1.0) - shifted(-1.0)
@@ -123,7 +118,9 @@ def _north_tangent(frame: Any) -> np.ndarray:
 DIRECTION = _enu(SOURCE)
 NORTH = _north_tangent(ICRS())
 EAST = np.cross(NORTH, DIRECTION)
-APPARENT_NORTH = _north_tangent(HADec(obstime=START, location=LOCATION))
+# North of the coordinates of date.  Astropy's ``HADec`` would be about the
+# Earth-fixed axis instead, which polar motion separates from the pole of date.
+APPARENT_NORTH = _north_tangent(TETE(obstime=START, location=LOCATION))
 
 
 def _position_angle(vector: np.ndarray) -> float:
@@ -210,7 +207,7 @@ def _mapping(
         default["parked_feed_angle_deg"] = PARKED_DEG
     section: dict[str, Any] = receptors or {"default": default}
     if frame is not None:
-        section = {**section, "frame": frame}
+        section = {**section, **frame_section(frame)}
     return {
         "receptors": section,
         "instrument": {

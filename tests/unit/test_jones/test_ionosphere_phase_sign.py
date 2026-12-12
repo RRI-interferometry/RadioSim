@@ -140,6 +140,7 @@ def test_a_uniform_column_is_a_phase_advance_of_the_published_size(
         {
             "tec": {"kind": "constant", "vertical_tec_tecu": vertical_tecu},
             "shell_height_km": shell_height_m / 1000.0,
+            "antenna_geometry": "array_reference",
             "minimum_elevation_deg": 0.0,
         },
     )
@@ -172,6 +173,7 @@ def test_the_column_delays_the_group_and_advances_the_phase(tmp_path) -> None:
         tmp_path,
         {
             "tec": {"kind": "constant", "vertical_tec_tecu": vertical_tecu},
+            "antenna_geometry": "array_reference",
             "minimum_elevation_deg": 0.0,
         },
     )
@@ -315,6 +317,7 @@ def test_a_tec_gradient_displaces_the_source_toward_higher_tec(tmp_path) -> None
                 "evaluated_at": "pierce_point_shell",
             },
             "shell_height_km": 350.0,
+            "antenna_geometry": "array_reference",
             "minimum_elevation_deg": 1.0,
         }
     }
@@ -397,6 +400,7 @@ def test_the_faraday_half_still_raises_the_position_angle_by_rm_lambda_squared(
         tmp_path,
         {
             "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
+            "antenna_geometry": "array_reference",
             "minimum_elevation_deg": 0.0,
             "faraday": {"rotation_measure_rad_m2": rotation_measure},
         },

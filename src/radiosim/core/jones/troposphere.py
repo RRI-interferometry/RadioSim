@@ -48,6 +48,13 @@ Standard Atmosphere 1976 at that lapse rate, and the vapour pressure from the
 relative humidity, held fixed, at the antenna's temperature, by the configured
 saturation formula (ITU-R P.453-14 over water or ice, or Bolton 1980).
 
+Elevation and latitude
+----------------------
+``jones.T.antenna_geometry`` states whose elevation the mapping functions read
+and whose latitude the Niell and Saastamoinen formulae do: each antenna's own
+(``per_antenna``), or the array reference position's for every antenna
+(``array_reference``, refused beyond 1 km from it).
+
 Zenith delays
 -------------
 ``ZHD``, the zenith hydrostatic delay, is either configured directly or computed
@@ -128,6 +135,7 @@ from radiosim.core.jones_errors import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from radiosim.core.jones.antenna_geometry import AntennaLocalFrames
     from radiosim.core.jones.directions import DirectionBatch
 
 __all__ = [
@@ -1057,7 +1065,7 @@ class TroposphereJones(JonesTerm):
         Which mapping function family carries both the delay and the opacity
         from zenith to the slant path.
     latitude_deg : float
-        The array's geodetic latitude, for the Niell tables.
+        The array reference position's geodetic latitude, for the Niell tables.
     orthometric_heights_m : ndarray or None
         ``(n_antenna_rows,)`` heights above mean sea level (the geoid) in
         metres, for the Niell hydrostatic height correction.  Required with
@@ -1069,6 +1077,10 @@ class TroposphereJones(JonesTerm):
     minimum_elevation_deg : float
         The elevation below which the mapping function is refused (R13).  ``0``
         accepts every direction the horizon mask passes.
+    local_frames : AntennaLocalFrames, optional
+        Each antenna row's own horizon frame and latitude (``per_antenna``
+        geometry).  ``None`` evaluates every row at the array reference
+        position (``array_reference``).
 
     Raises
     ------
@@ -1087,6 +1099,7 @@ class TroposphereJones(JonesTerm):
         orthometric_heights_m: npt.NDArray[np.float64] | None,
         opacity: ZenithOpacityTable | None,
         minimum_elevation_deg: float,
+        local_frames: AntennaLocalFrames | None = None,
     ) -> None:
         hydrostatic = np.array(
             zenith_hydrostatic_delay_m, dtype=np.float64, copy=True, order="C"
@@ -1136,6 +1149,12 @@ class TroposphereJones(JonesTerm):
             self._heights_m = _per_row_table(
                 "orthometric_heights_m", orthometric_heights_m, rows
             )
+        if local_frames is not None and local_frames.n_antenna_rows != rows:
+            raise ValueError(
+                f"TroposphereJones local_frames has {local_frames.n_antenna_rows} "
+                f"antenna rows, the zenith delays {rows}"
+            )
+        self._local_frames = local_frames
         self._mapping_function = str(mapping_function)
         self._latitude_deg = latitude
         self._opacity = opacity
@@ -1156,6 +1175,11 @@ class TroposphereJones(JonesTerm):
     def mapping_function(self) -> str:
         """The resolved mapping function name."""
         return self._mapping_function
+
+    @property
+    def antenna_geometry(self) -> str:
+        """``per_antenna`` or ``array_reference``."""
+        return "array_reference" if self._local_frames is None else "per_antenna"
 
     @property
     def opacity(self) -> ZenithOpacityTable | None:
@@ -1244,7 +1268,24 @@ class TroposphereJones(JonesTerm):
 
     # --------------------------------------------------------------- physics
 
-    def reject_low_elevation(self, directions: DirectionBatch) -> None:
+    def antenna_altitude_rad(
+        self, antenna_idx: int, directions: DirectionBatch
+    ) -> npt.NDArray[np.float64]:
+        """Return the elevations this antenna's mapping functions read, radians."""
+        row = self._require_row(antenna_idx)
+        if self._local_frames is None:
+            return directions.alt_rad
+        return self._local_frames.horizontal(row, directions)[0]
+
+    def _row_latitude_deg(self, row: int) -> float:
+        """Return the latitude this antenna's Niell coefficients are read at."""
+        if self._local_frames is None:
+            return self._latitude_deg
+        return math.degrees(float(self._local_frames.latitudes_rad[row]))
+
+    def reject_low_elevation(
+        self, directions: DirectionBatch, antenna_idx: int | None = None
+    ) -> None:
         """Raise R13 when a direction below the configured floor reaches ``T``.
 
         Raised at evaluation and not at resolution, because the condition R13
@@ -1254,7 +1295,14 @@ class TroposphereJones(JonesTerm):
         ``(time, frequency)`` step.  Both mapping functions grow without bound as
         ``el -> 0``, and RadioSim refuses rather than writing an unbounded delay
         into a visibility.
+
+        With ``per_antenna`` geometry the elevation is the antenna's own, and a
+        direction above the array reference's horizon can be at or below an
+        antenna's, where there is no slant path: refused at every floor.
         """
+        if self._local_frames is not None and antenna_idx is not None:
+            self._reject_low_antenna_elevation(directions, int(antenna_idx))
+            return
         if self._minimum_elevation_deg <= 0.0 or directions.n_dir == 0:
             return
         lowest_deg = math.degrees(float(np.min(directions.alt_rad)))
@@ -1267,6 +1315,25 @@ class TroposphereJones(JonesTerm):
             "horizon mask."
         )
 
+    def _reject_low_antenna_elevation(
+        self, directions: DirectionBatch, row: int
+    ) -> None:
+        """R13 at one antenna's own elevation."""
+        if directions.n_dir == 0:
+            return
+        lowest_deg = math.degrees(
+            float(np.min(self.antenna_altitude_rad(row, directions)))
+        )
+        if lowest_deg > 0.0 and lowest_deg >= self._minimum_elevation_deg:
+            return
+        raise InvalidJonesConfigError(
+            f"jones.T.minimum_elevation_deg={self._minimum_elevation_deg} excludes "
+            f"no direction, but one is at {lowest_deg:.6g} deg at antenna row {row} "
+            "(antenna_geometry 'per_antenna'), and the mapping function diverges at "
+            "that antenna's horizon; remove the sources that low from the sky, or "
+            "lower the minimum elevation if it is above 0 there."
+        )
+
     def mapping_factors(
         self,
         alt_rad: Any,
@@ -1274,7 +1341,7 @@ class TroposphereJones(JonesTerm):
         antenna_idx: int,
         time_mjd: float,
     ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-        """Return ``(m_h, m_w)`` for one antenna over a set of elevations.
+        """Return ``(m_h, m_w)`` for one antenna over a set of its elevations.
 
         Public because the two factors are what the invariant tests compare
         against the published Niell values and the ``1/sin(el)`` limit.
@@ -1288,14 +1355,14 @@ class TroposphereJones(JonesTerm):
         hydrostatic = niell_mapping_function(
             alt_rad,
             component="hydrostatic",
-            latitude_deg=self._latitude_deg,
+            latitude_deg=self._row_latitude_deg(row),
             height_m=float(self._heights_m[row]),
             day_of_year=day_of_year,
         )
         wet = niell_mapping_function(
             alt_rad,
             component="wet",
-            latitude_deg=self._latitude_deg,
+            latitude_deg=self._row_latitude_deg(row),
             day_of_year=day_of_year,
         )
         return hydrostatic, wet
@@ -1321,10 +1388,11 @@ class TroposphereJones(JonesTerm):
             ``sin(el)`` below about 4.3e-317 for a 2.3 m zenith delay.
         """
         row = self._require_row(antenna_idx)
-        delay = self._delay_seconds(row, directions.alt_rad, time_mjd)
+        altitude = self.antenna_altitude_rad(row, directions)
+        delay = self._delay_seconds(row, altitude, time_mjd)
         _refuse_overflow(
             "TroposphereJones.delay_s",
-            directions.alt_rad,
+            altitude,
             delay,
             "the slant delay",
             self._mapping_cause,
@@ -1399,14 +1467,14 @@ class TroposphereJones(JonesTerm):
             hydrostatic = _niell_from_sine(
                 sine_elevation,
                 component="hydrostatic",
-                latitude_deg=self._latitude_deg,
+                latitude_deg=self._row_latitude_deg(row),
                 height_m=float(self._heights_m[row]),
                 day_of_year=day_of_year,
             )
             wet = _niell_from_sine(
                 sine_elevation,
                 component="wet",
-                latitude_deg=self._latitude_deg,
+                latitude_deg=self._row_latitude_deg(row),
                 day_of_year=day_of_year,
             )
         with np.errstate(over="ignore", invalid="ignore"):
@@ -1422,7 +1490,7 @@ class TroposphereJones(JonesTerm):
                 zero_height = _niell_from_sine(
                     sine_elevation,
                     component="hydrostatic",
-                    latitude_deg=self._latitude_deg,
+                    latitude_deg=self._row_latitude_deg(row),
                     day_of_year=day_of_year,
                 )
                 height_mapping = _continued_fraction(
@@ -1473,16 +1541,15 @@ class TroposphereJones(JonesTerm):
             ``tau_0 = 0.1``).  A channel whose frequency is not the table's.
         """
         row = self._require_row(antenna_idx)
-        _ = _sine_above_horizon(
-            "TroposphereJones.opacity_attenuation", directions.alt_rad
-        )
+        altitude = self.antenna_altitude_rad(row, directions)
+        _ = _sine_above_horizon("TroposphereJones.opacity_attenuation", altitude)
         if not self._has_opacity:
             return np.ones(directions.n_dir, dtype=np.float64)
         assert self._opacity is not None
         hydrostatic, wet = self._opacity.at(row, freq_idx, frequency_hz)
         half_exponent = self._mapped_sum(
             row,
-            directions.alt_rad,
+            altitude,
             time_mjd,
             hydrostatic_weight=0.5 * hydrostatic,
             wet_weight=0.5 * wet,
@@ -1548,8 +1615,9 @@ class TroposphereJones(JonesTerm):
                 "TroposphereJones.compute_jones_batch needs a finite "
                 f"frequency_hz; got {frequency!r}"
             )
-        self.reject_low_elevation(directions)
         row = self._require_row(antenna_idx)
+        self.reject_low_elevation(directions, row)
+        altitude = self.antenna_altitude_rad(row, directions)
         attenuation = self.opacity_attenuation(
             row,
             directions,
@@ -1557,7 +1625,7 @@ class TroposphereJones(JonesTerm):
             frequency_hz=frequency,
             time_mjd=time_mjd,
         )
-        delay = self._delay_seconds(row, directions.alt_rad, time_mjd)
+        delay = self._delay_seconds(row, altitude, time_mjd)
         with np.errstate(over="ignore", invalid="ignore"):
             argument = -2j * np.pi * frequency * delay
         unrepresentable = ~np.isfinite(argument)
@@ -1565,7 +1633,7 @@ class TroposphereJones(JonesTerm):
             opaque = attenuation == 0.0
             _refuse_overflow(
                 "TroposphereJones.compute_jones_batch",
-                directions.alt_rad,
+                altitude,
                 np.where(unrepresentable & ~opaque, np.inf, 0.0),
                 "the delay phase 2 pi nu tau",
                 self._mapping_cause,
@@ -1588,6 +1656,7 @@ class TroposphereJones(JonesTerm):
             float(value) for value in self._zenith_wet_delay_m
         ]
         config["mapping_function"] = self._mapping_function
+        config["antenna_geometry"] = self.antenna_geometry
         config["latitude_deg"] = self._latitude_deg
         config["orthometric_heights_m"] = (
             None if self._heights_m is None else [float(h) for h in self._heights_m]
