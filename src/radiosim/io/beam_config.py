@@ -186,7 +186,9 @@ class OpenWaveguideIlluminationConfig(_BeamInputModel):
     the BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;
     ``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an
     E-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.
-    ``b_over_lambda`` is the broad wall, the H-plane dimension.
+    ``b_over_lambda`` is the broad wall, the H-plane dimension.  Both widths are
+    in wavelengths at every channel, so the feed is achromatic: its pattern does
+    not narrow with frequency as that of a waveguide of fixed size does.
     """
 
     kind: Literal["open_waveguide"] = "open_waveguide"
@@ -216,7 +218,8 @@ class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
     """Dipole-over-ground-plane illumination parameters.
 
     ``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the
-    pattern has a null on axis, so it has no on-axis normalization.
+    pattern has a null on axis, so it has no on-axis normalization.  The height
+    is in wavelengths at every channel, so the feed is achromatic.
     """
 
     kind: Literal["dipole_ground_plane"] = "dipole_ground_plane"
@@ -481,6 +484,13 @@ class FITSBeamSourceConfig(_BeamInputModel):
     hold the row only to about ``1e-4`` of its scale (``1e-3`` and above in
     extrapolated channels), so the bound is capped at ``0.1``.
 
+    ``angular_interpolation`` is the spline through the stored azimuth and
+    zenith-angle samples, under either ``normalization``: ``bilinear`` (error
+    second order in the grid step) or, opt-in, ``bicubic`` (fourth order for a
+    smooth beam; it needs at least four zenith-angle rows, may overshoot
+    between nodes, and spreads a sharp feature or noisy samples over
+    neighbouring cells).
+
     ``time_convention`` states which phasors the file's complex samples are,
     under either ``normalization``: ``exp_plus_i_omega_t`` (RadioSim's own
     convention, samples used as stored) or ``exp_minus_i_omega_t`` (samples
@@ -494,7 +504,7 @@ class FITSBeamSourceConfig(_BeamInputModel):
     kind: Literal["fits"] = "fits"
     path: Path
     normalization: Literal["peak", "uvbeam_peak_common_v1"] = "peak"
-    angular_interpolation: Literal["bilinear"] = "bilinear"
+    angular_interpolation: Literal["bilinear", "bicubic"] = "bilinear"
     frequency_interpolation: Literal["cubic", "linear"] = "cubic"
     file_normalization: Literal["peak", "physical", "solid_angle"] = "peak"
     zenith_row_tolerance: (

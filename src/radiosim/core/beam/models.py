@@ -726,7 +726,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     kind: Literal["fits"]
     path: Path
     normalization: Literal["peak", "uvbeam_peak_common_v1"]
-    angular_interpolation: Literal["bilinear"]
+    angular_interpolation: Literal["bilinear", "bicubic"]
     frequency_interpolation: Literal["cubic", "linear"]
     path_provenance_key: str
     definition_fingerprint: str
@@ -752,9 +752,10 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
             "uvbeam_peak_common_v1",
         }:
             raise ValueError("normalization must be 'peak' or 'uvbeam_peak_common_v1'")
-        _require_literal(
-            self.angular_interpolation, "bilinear", "angular_interpolation"
-        )
+        if type(self.angular_interpolation) is not str or (
+            self.angular_interpolation not in {"bilinear", "bicubic"}
+        ):
+            raise ValueError("angular_interpolation must be 'bilinear' or 'bicubic'")
         if type(self.frequency_interpolation) is not str or (
             self.frequency_interpolation not in {"cubic", "linear"}
         ):

@@ -373,6 +373,7 @@ def _controlled_evaluator(beam: Any):
     return _UVBeamScalarEvaluator(
         beam=beam,
         identity="beam-0000-controlled",
+        angular_interpolation="bilinear",
         frequency_interpolation="linear",
         frequencies_hz=np.array([100e6, 110e6]),
         scalar_absolute_tolerance=1e-12,

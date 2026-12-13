@@ -43,8 +43,10 @@ from radiosim.core.beam.runtime import (
     _FREQUENCY_MATCH_TOLERANCE_HZ,  # pyright: ignore[reportPrivateUsage]
     _FULL_EFIELD_NORMALIZATION,  # pyright: ignore[reportPrivateUsage]
     _FULL_EFIELD_SUBSET_VERSION,  # pyright: ignore[reportPrivateUsage]
+    _angular_spline_options,  # pyright: ignore[reportPrivateUsage]
     _chain_conversion,  # pyright: ignore[reportPrivateUsage]
     _converted_native_jones,  # pyright: ignore[reportPrivateUsage]
+    _despun_components,  # pyright: ignore[reportPrivateUsage]
     _EfieldReceptorExpectation,  # pyright: ignore[reportPrivateUsage]
     _preflight_frequency,  # pyright: ignore[reportPrivateUsage]
     _ProductionUVBeamLoader,  # pyright: ignore[reportPrivateUsage]
@@ -76,6 +78,16 @@ _STAT_FIELDS = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
 _BASIS_VECTOR_CONVENTION = "uvbeam_theta_phi_chain_tangent_v1"
 _FACTORIZATION_CONVENTION = "receptor_conjugated_celestial_native_efield_v2"
 _ZENITH_LIMIT_CONVENTION = "north_east_tangent_limit_v1"
+
+#: The quantity the angular spline of a full-efield file runs through:
+#: ``K = J R(az_uv)^T``, constant over the zenith row.  Files loaded before
+#: this literal existed were interpolated in the turning (azimuth, zenith-angle)
+#: components.
+_INTERPOLATION_BASIS = "zenith_despun_components_v1"
+
+#: A cubic spline needs one sample more than its degree along each axis.  The
+#: azimuth axis always has them: pyuvdata continues it by three on each side.
+_BICUBIC_MINIMUM_ROWS = 4
 
 #: The two authored file-preparation operations.  The rescale divides every
 #: intrinsic channel of a ``'physical'`` file by its maximum over both vector
@@ -1621,6 +1633,10 @@ def _validate_efield_beam(
         time_convention=time_convention,
         path=path,
     )
+    # Every check above reads the file's own components.  The evaluator's
+    # private copy holds them in the non-spinning basis it interpolates in, and
+    # turns each interpolated matrix back.
+    canonical_data = _despun_components(canonical_data, azimuth)
     canonical_basis = np.zeros(expected_basis_shape, dtype=np.float64)
     canonical_basis[0, 0] = 1.0
     canonical_basis[1, 1] = 1.0
@@ -1814,7 +1830,7 @@ def _scientific_fingerprint(
             "angular_interpolation": definition.angular_interpolation,
             "frequency_interpolation": definition.frequency_interpolation,
             "interpolation_function": "az_za_simple",
-            "spline_opts": {"kx": 1, "ky": 1, "s": 0},
+            "spline_opts": _angular_spline_options(definition.angular_interpolation),
         },
         "observation_frequencies_hz": observation_frequencies_hz,
         "native_grid_representation_scales": feature_scales,
@@ -1830,6 +1846,7 @@ def _scientific_fingerprint(
         payload["contracts"]["basis_vector_convention"] = _BASIS_VECTOR_CONVENTION
         payload["contracts"]["factorization_convention"] = _FACTORIZATION_CONVENTION
         payload["contracts"]["zenith_limit_convention"] = _ZENITH_LIMIT_CONVENTION
+        payload["contracts"]["angular_interpolation_basis"] = _INTERPOLATION_BASIS
         # The two file-preparation settings enter only when authored, so a
         # file loaded without them keeps its fingerprint byte for byte.
         if efield.file_normalization is not None:
@@ -1931,6 +1948,16 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
             zenith_row_tolerance=definition.zenith_row_tolerance,
             time_convention=definition.time_convention,
         )
+        if (
+            definition.angular_interpolation == "bicubic"
+            and validated.zenith_angle_rad.size < _BICUBIC_MINIMUM_ROWS
+        ):
+            raise UnsupportedBeamCoordinateError(
+                f"BeamFITS {definition.path}: angular_interpolation: bicubic needs "
+                f"at least {_BICUBIC_MINIMUM_ROWS} zenith-angle rows; the file has "
+                f"{validated.zenith_angle_rad.size}. Use angular_interpolation: "
+                "bilinear, or a file sampled more finely."
+            )
         try:
             current_stat = _stat_identity(os.stat(definition.path))
         except OSError as exc:
@@ -2049,6 +2076,7 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
             evaluator = _UVBeamScalarEvaluator(
                 beam=validated.beam,
                 identity=state.handler_id,
+                angular_interpolation=definition.angular_interpolation,
                 frequency_interpolation=definition.frequency_interpolation,
                 frequencies_hz=validated.frequencies_hz,
                 scalar_absolute_tolerance=validated.scalar_absolute_tolerance,
@@ -2060,6 +2088,7 @@ def _load_fits_handler(  # pyright: ignore[reportUnusedFunction]
             evaluator = _UVBeamEfieldEvaluator(
                 beam=validated.beam,
                 identity=state.handler_id,
+                angular_interpolation=definition.angular_interpolation,
                 frequency_interpolation=definition.frequency_interpolation,
                 frequencies_hz=validated.frequencies_hz,
                 feature_scale_rad=validated.feature_scale_rad,
