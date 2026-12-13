@@ -47,10 +47,22 @@ Horizon and refraction
 ``rime`` keeps a point source or a HEALPix pixel at a time sample when the
 altitude of its position, for a pixel its centre, is above zero, and drops it
 otherwise. A pixel therefore counts with its whole flux or not at all: it is not
-divided where the horizon crosses it, and it enters or leaves in one step. At
-the HERA site (latitude -30.72 deg), at 96 times 15 minutes apart on 2025
-January 1, the summed area of the pixels kept differed from 2 pi sr by at most
-6.5e-4 of 2 pi at NSIDE 16, 3.3e-4 at 32 and 2.0e-4 at 64.
+divided where the horizon crosses it, and it enters or leaves in one step. The
+summed area of the pixels kept therefore differs from 2 pi sr, in steps of
+``1 / (6 NSIDE**2)`` of 2 pi. For ICRS maps at the HERA site (latitude -30.7215 deg,
+longitude 21.428 deg, 1073 m), sampled every 10 s for 24 hours from
+2025-01-01T00:00:00 UTC, the difference as a fraction of 2 pi was:
+
+===== ======= =======
+NSIDE Largest RMS
+===== ======= =======
+16    1.30e-3 1.85e-4
+32    4.88e-4 1.14e-4
+64    3.66e-4 7.60e-5
+===== ======= =======
+
+The largest values held for one or two samples (10 to 20 s), so what a coarser time
+grid meets depends on its start time, and a finer one may find larger values.
 
 Neither solver models atmospheric refraction. The altitude and azimuth are those
 of the pressure-zero transform, so neither the horizon test, the beam nor the
