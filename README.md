@@ -268,9 +268,10 @@ Read these before using RadioSim for science.
   been slower than NumPy in every benchmark run so far, and no GPU or TPU run
   has been made. Run `pixi run bench` to measure your own machine.
 - `mmode` refuses any Jones term that changes with time and the turbulent
-  ionospheric screen, and its frame certificate or truncation gate refuses a sky that comes within
-  about a degree of the horizon or crosses it, so a full-sky HEALPix map
-  needs `rime`. A polarized `mmode` run must name `receptors.frame`. Use
+  ionospheric screen. Sources that rise and set are accurate to several per
+  cent at a small `lmax`, and its truncation gate refuses a source whose track
+  runs beside the horizon, so a full-sky HEALPix map
+  is better served by `rime`. A polarized `mmode` run must name `receptors.frame`. Use
   `rime` for these inputs.
 - Not supported: single-feed or multi-feed antennas, elliptical or
   non-orthogonal feed pairs, a receptor basis that changes with frequency or

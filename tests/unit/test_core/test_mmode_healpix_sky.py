@@ -47,7 +47,7 @@ NSIDE = 4
 FREQUENCIES = (50e6, 60e6)
 #: m-mode against ``rime`` on the same run: the frozen-frame floor, the
 #: certificate's own cube limit (``FRAME_CUBE_RELATIVE_LIMIT``).
-FRAME_FLOOR = 5e-5
+FRAME_FLOOR = 1e-5
 #: The cap's lowest pixels sit closer to the horizon than the point fixture's
 #: sources, so the horizon-free kernel needs more ``l``: the scalar ICRS cap
 #: measured 1.8e-4, 1.5e-7, 8.2e-10 and 2.4e-11 at lmax 16, 24, 32 and 48 (no
@@ -366,6 +366,7 @@ def test_the_healpix_harmonic_cube_matches_the_independent_direct_sum(
         "healpix_map",
         polarized=polarized,
         frame="ludwig3",
+        samples=2 * HARMONIC_LMAX + 1,
     )
     cube, info = oracle.mmode_horizon_free_cube(
         request, lmax=HARMONIC_LMAX, nside=HARMONIC_NSIDE
@@ -385,7 +386,11 @@ def test_a_hybrid_sky_is_the_point_cube_plus_the_map_cube(tmp_path: Path) -> Non
     maps = _cap_maps(NSIDE, polarized=True)
     points = solve_request(tmp_path / "q", frame="ludwig3").sky_model.point
     request = _request(
-        tmp_path / "h", _sky(maps, point=points), "hybrid", frame="ludwig3"
+        tmp_path / "h",
+        _sky(maps, point=points),
+        "hybrid",
+        frame="ludwig3",
+        samples=2 * HARMONIC_LMAX + 1,
     )
     cube, info = oracle.mmode_horizon_free_cube(
         request, lmax=HARMONIC_LMAX, nside=HARMONIC_NSIDE
@@ -446,10 +451,10 @@ def test_a_public_healpix_run_differs_from_rime_by_the_recorded_deficit(
 ) -> None:
     """A polarized Galactic NEST cap map through ``solve_mmode`` and the gate.
 
-    At ``lmax = 16`` the harmonic cube does not resolve the horizon cut, so it
-    differs from ``rime``, here by 2.06 per cent of the largest visibility. The
-    gate records that difference as its tier-2 deficit against the frozen
-    Gauss-128 direct cube, and that cube agrees with ``rime`` to the frozen-frame
+    At ``lmax = 16`` the harmonic cube carries the residual of the ``ludwig3``
+    window, here 1.8e-4 of the largest visibility; every pixel stays up, so no
+    horizon step enters it. The gate records that difference as its tier-2 deficit
+    against the frozen Gauss-128 direct cube, and that cube agrees with ``rime`` to the frozen-frame
     floor, so the measured gap to ``rime`` must equal the recorded deficit to
     within that floor (triangle inequality). The record counts every stored
     pixel, as ``rime`` does.
@@ -477,7 +482,7 @@ def test_a_public_healpix_run_differs_from_rime_by_the_recorded_deficit(
     assert scale > 0.1
     gap = float(np.max(np.abs(cube - expected)))
     assert abs(gap - record.direct_gate.deficit_max_jy) <= FRAME_FLOOR * scale
-    assert gap < 5e-2 * scale
+    assert gap < 3e-4 * scale
 
 
 def test_a_public_hybrid_run_integrates_both_components(tmp_path: Path) -> None:

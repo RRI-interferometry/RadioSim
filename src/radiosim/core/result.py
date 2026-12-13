@@ -1525,12 +1525,12 @@ def _characterization_dimensions(
     )
     _characterization_equal(
         snapshot["quadrature_policy"],
-        "iso-gauss-ring-production-plus-qcheck.v1",
+        "iso-gauss-ring-and-horizon-hemisphere-plus-qcheck.v2",
         "quadrature policy",
     )
     _characterization_equal(
         snapshot["truncation_policy"],
-        "complete-frozen-direct-plus-local-shells.v1",
+        "complete-frozen-direct-plus-local-shells.v2",
         "truncation policy",
     )
     _characterization_equal(phase["precision"], "standard", "phase precision")

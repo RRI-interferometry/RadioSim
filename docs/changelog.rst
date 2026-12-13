@@ -6,6 +6,79 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **m-mode: sources near and across the horizon, polarized** ``celestial`` **and**
+  ``az_za`` **frames, a better frozen frame and a stated accuracy (breaking; every
+  m-mode** ``scientific_sha256`` **moves).** Fractions below are of the run's
+  largest visibility; the fixture has three antennas with 3.4 to 4 m baselines and
+  2.5 m dishes at 50 MHz, ``lmax`` 16 unless stated, and ``rime`` is averaged over
+  each exposure.
+
+  - **The frame certificate no longer refuses a source that rises or sets.** It
+    took the sign of the elevation over an exposure piece beside a horizon root
+    from an interval bound that treats the three terms of ``A cos + B sin + C`` as
+    independent, so the bound straddled zero and the whole exposure went under the
+    error disk: 0.63 and 0.70 Jy against a 5e-5 Jy limit for a 1.1 Jy source at
+    Dec -30 and +20 deg under the short dipole. A piece outside every root
+    enclosure has one sign, and its midpoint gives it. The same two runs now have
+    1.4e-6 and 8.7e-7 Jy. No limit of the certificate changed.
+  - **Each source takes the transfer its horizon behaviour needs.** One that stays
+    up all day takes the transfer without the horizon's step, which is smooth and
+    equals the kernel wherever the source goes; one that rises or sets takes the
+    transfer with the step; one that never rises is left out. Circumpolar skies
+    used to carry the unresolved step of a horizon they never meet: a source at
+    Dec -60 deg, 0.7 deg above the horizon at its lowest, missed ``rime`` by 0.44
+    and now by 2.7e-6; two polarized sources under ``ludwig3`` by 8.65e-2 and now
+    by 2.9e-4; a map zero north of Dec -62 deg (``nside`` 4) by 1.5e-2 and now by
+    1.8e-4; the runs with ``T``, ``Z``, squint, tilts or all ten Jones terms by
+    2.2e-2 to 2.7e-2 and now by 6e-4 to 9e-4.
+  - **The horizon's step is integrated on the half sphere above it.** On the
+    iso-Gauss grid the horizon crosses the rings, and ``quadrature_nside`` 8 and 16
+    gave cubes 0.05 to 0.08 Jy apart for those two crossing sources; the new grid
+    gives 3.6e-8 Jy.
+  - **What crossing sources cost.** Their harmonic sum still converges slowly: at
+    Dec -40 to 40 deg the difference from the direct sum is 0.13 to 0.23 at
+    ``lmax`` 16 and 0.05 to 0.11 at 32. The gate refuses a source whose track runs
+    beside the horizon (within about 10 deg of the circumpolar limits here). A
+    full-sky ``nside`` 4 map passes the certificate; the gate refused it at ``lmax``
+    16 (0.114) and passed it at 32 (0.068). The table is in :doc:`user_guide/configuration`.
+  - **Polarized** ``celestial`` **and** ``az_za`` **runs converge where no source is
+    near the singular point.** The receptor basis winds about the celestial poles
+    or the zenith, and the kernel's jump there made every source converge as
+    ``l**-2``. The response is now multiplied by a window that is 1 wherever a
+    visible source goes and 0 at that point. ``az_za`` passes the gate with the
+    closest source 31 deg from the zenith at ``lmax`` 24 (residual 3.7e-4), and
+    ``celestial`` with one 22 deg from the pole at 32 (3.7e-4); 15 deg from the pole
+    needed 48. Closer sources are still refused, as are all three at ``lmax`` 16.
+  - **Frame model** ``radiosim.frozen-cirs-rigid-era.v2``. The celestial frame is
+    frozen at the middle of the cycle instead of its start, and the site's diurnal
+    aberration is applied as a fixed map of ground directions. Over a day the
+    largest direction error against Astropy fell from 3.0e-6 to 1.1e-6 rad (400
+    directions, 9 times), and at the anchor it is 9e-11 rad. ``v1`` is refused with
+    guidance.
+  - **Gate** ``sci004_two_tier_direct.v5``. Tier 1b, which was recorded only, now
+    holds the production cube's quadrature shell to tier 1a's ``1e-8`` limits. Tier
+    2 also accepts a deficit within ``1e-8`` of the largest visibility, where two
+    levels at rounding noise have no ratio. No other limit changed.
+  - **New required field** ``execution.mmode.deficit_tolerance``: the largest
+    tier-2 deficit accepted, as a fraction of the largest direct visibility, or
+    ``recorded_only``. The gate used to pass deficits of several per cent without
+    being asked.
+  - **The gate record is stored.** ``result.solver.direct_gate`` is part of the
+    solver snapshot, so it enters ``scientific_sha256`` and every result file, and a
+    loaded HDF5 result returns it instead of refusing. HDF5 files of m-mode results
+    written before this are refused for the missing key.
+  - **The dense stages run on the selected backend.** The per-``m`` products and the
+    time synthesis of every cube go through ``contract_per_m_block`` and
+    ``synthesize_time_series`` on ``execution.backend``, in blocks from
+    ``schedule_mmode_blocks``; they used to run in NumPy whatever was selected, and
+    ``actual_backend`` now names the selected backend. A ``working_memory_bytes``
+    below one block is refused at ``run()``. JAX-CPU agrees with NumPy to 1.4e-15 and
+    Dask with whole-array chunks bit for bit. NumPy stays the fastest: see :doc:`user_guide/backends`.
+  - **The horizon scan is smaller and faster.** Each direction is cut at its own
+    frozen roots instead of at every direction's, so its matrix no longer grows with
+    the square of the direction count. A complete run at ``lmax`` 16 and
+    ``quadrature_nside`` 8 took 101 s against 162 s on an M1 Max. @@CHGMEM@@
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)

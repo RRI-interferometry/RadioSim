@@ -197,13 +197,54 @@ description, not an advantage:
   synthesis -- :func:`radiosim.core.mmode.solver.contract_per_m_block` and
   :func:`radiosim.core.mmode.solver.synthesize_time_series`.
 
-The literal describes those helpers, not the production run.
-:func:`radiosim.core.mmode.solver.solve_mmode` calls neither: it contracts and
-synthesizes in NumPy for every backend, and the selected backend only wraps the
-finished receptor cube. M-mode result backend provenance therefore reports
-NumPy on CPU and ``compilation_used=False``. ``requested_backend`` retains the
-user selection; resolved precision and result dtype describe the output, while
-``actual_backend`` and ``device_kind`` describe the numerical computation.
+:func:`radiosim.core.mmode.solver.solve_mmode` takes every cube of a run through
+those two functions on the selected backend: the published cube and the ones the
+truncation gate compares it with. The per-``m`` products are taken one signed
+``m`` at a time, over blocks of channels and baselines no larger than
+:func:`radiosim.core.mmode.solver.schedule_mmode_blocks` allows. Result
+provenance names that backend as ``actual_backend`` with its ``device_kind``;
+``actual_precision`` is float64, which the dense stages always use, and
+``compilation_used`` is ``False``, because nothing of the m-mode solver is
+compiled.
+
+Measured on an Apple M1 Max, one cube of the dense stages alone (polarized
+tables, ``mmax = lmax - 1``, ``2 * lmax + 17`` samples, best of the repeats after the
+first call; random inputs, machine not idle):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 16 16 18 16
+
+   * - ``lmax``, baselines, channels
+     - NumPy (s)
+     - JAX-CPU (s)
+     - JAX-CPU, first call (s)
+     - Dask, ``whole_array`` (s)
+   * - 16, 3, 1
+     - 0.010
+     - 0.035
+     - 3.0
+     - 0.28
+   * - 32, 45, 4
+     - 0.058
+     - 0.27
+     - 3.7
+     - 2.2
+   * - 64, 45, 4
+     - 0.20
+     - 0.64
+     - 7.2
+     - 4.4
+   * - 64, 190, 8
+     - 1.2
+     - 2.0
+     - 11
+     - not run
+
+NumPy was the fastest in every case, and the dense stages are a small part of a
+run, which takes seven or more such cubes and minutes of frame certificate. The largest
+difference from NumPy was 1.4e-15 of the largest visibility for JAX and zero for
+Dask. Run on your own machine before choosing another backend for m-mode.
 
 Harmonic geometry is computed in float64 and reference coefficients in
 complex128; arrays are cast to the resolved accumulation dtype only before the
@@ -219,8 +260,8 @@ and never substitutes for the complex128 one.
 
 ``contract_per_m_block`` takes a ``workers`` count that is clamped to the
 frequency count, and assembles its blocks in canonical frequency order, so one
-worker and many workers meet the same predicate. The production run does not
-call it, and ``execution.solver.workers`` has no effect on an m-mode run.
+worker and many workers meet the same predicate. ``execution.solver.workers`` has
+no effect on an m-mode run.
 
 Backend performance of the m-mode solver remains a roadmap item; nothing here
 licenses a speedup, accelerator support, or a performance gate for it.
@@ -255,11 +296,13 @@ scheduler: it orders frequency, signed-``m`` and baseline blocks and takes the
 largest block that fits ``execution.mmode.working_memory_bytes`` under a
 component-by-component estimate. It never inspects free RAM and never reorders
 blocks after an allocation failure, so the schedule is a function of the
-declared budget alone. The production run does not use it yet:
-:func:`radiosim.core.mmode.solver.solve_mmode` builds the complete baseline
-transfer for the whole frequency and harmonic range as one array and contracts
-it in one pass, so ``working_memory_bytes`` bounds the estimate below, not the
-run's actual peak.
+declared budget alone. A run resolves it before any other work, so a budget below
+one block is refused there, and contracts in blocks of its channel and baseline
+extents: that bounds the transfer held on the backend at a time. It does not bound
+the run's peak. The complete transfer is still built on the host, the harmonic
+matrix it is summed from is taken in blocks of 256 MiB whatever the budget, and
+the frame certificate, whose matrix holds one value per direction and horizon
+scan boundary, usually needs the most.
 
 :meth:`radiosim.simulator.MModeSimulator.get_memory_estimate` reports seven
 components separately -- sky coefficients, quadrature directions and sampled

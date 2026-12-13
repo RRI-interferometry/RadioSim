@@ -4099,15 +4099,29 @@
       },
       "MModeExecutionConfig": {
         "additionalProperties": false,
-        "description": "The strict ``execution.mmode`` block.\n\nThe three convention fields are required exact literals, so a document\ncannot select an unreviewed forward model, frame or harmonic convention by\nspelling a different string.  Integers are strict and booleans are not\nintegers.  ``working_memory_bytes`` is used only for deterministic\nscheduling and does not enter ``scientific_sha256``; the resolved chunk\nschedule and the measured peak do enter provenance.",
+        "description": "The strict ``execution.mmode`` block.\n\nThe three convention fields are required exact literals, so a document\ncannot select an unreviewed forward model, frame or harmonic convention by\nspelling a different string.  Integers are strict and booleans are not\nintegers.  ``working_memory_bytes`` is used only for deterministic\nscheduling and does not enter ``scientific_sha256``; the resolved chunk\nschedule and the measured peak do enter provenance.\n\n``deficit_tolerance`` is the largest difference from the frozen direct sum\nthe truncation gate accepts, as a fraction of the largest direct visibility,\nor ``\"recorded_only\"`` to accept any converging difference and record it.\nIt has no default: a source that rises or sets leaves a difference of\nseveral per cent at a small ``lmax``, and whether that is acceptable is the\nuser's decision.",
         "properties": {
           "convention": {
             "const": "radiosim.mmode-forward.v1",
             "title": "Convention",
             "type": "string"
           },
+          "deficit_tolerance": {
+            "anyOf": [
+              {
+                "const": "recorded_only",
+                "type": "string"
+              },
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              }
+            ],
+            "title": "Deficit Tolerance"
+          },
           "frame_model": {
-            "const": "radiosim.frozen-cirs-rigid-era.v1",
+            "const": "radiosim.frozen-cirs-rigid-era.v2",
             "title": "Frame Model",
             "type": "string"
           },
@@ -4144,7 +4158,8 @@
           "lmax",
           "mmax",
           "quadrature_nside",
-          "working_memory_bytes"
+          "working_memory_bytes",
+          "deficit_tolerance"
         ],
         "title": "MModeExecutionConfig",
         "type": "object"

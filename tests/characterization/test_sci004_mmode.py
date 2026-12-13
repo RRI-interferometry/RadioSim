@@ -703,6 +703,20 @@ def test_every_new_family_records_its_six_section_11_parts(
     _require_recorded_observation(family_id, result.scientific_sha256)
 
 
+def test_a_cell_without_an_observation_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No platform passes, or skips, on a digest nobody has measured there."""
+    import sys
+
+    module = sys.modules[__name__]
+    for cell in ("linux-64-py311", "linux-64-py312", "osx-64-py311"):
+        monkeypatch.setattr(module, "_environment_cell", lambda cell=cell: cell)
+        for family_id in SECTION_11_FAMILIES:
+            with pytest.raises(pytest.fail.Exception, match=f"recorded for {cell}"):
+                _require_recorded_observation(family_id, "0" * 64)
+
+
 def _environment_cell() -> str:
     """Return this run's ``<platform>-py<version>`` observation cell."""
     import platform
@@ -718,9 +732,9 @@ def _environment_cell() -> str:
 def _require_recorded_observation(family_id: str, measured: str) -> None:
     """Compare one run with the stored observations of its environment cell.
 
-    A cell without observations is claimed by nobody, so the comparison is
-    skipped there, and the skip prints the value for a reviewer to admit.  A
-    value missing from a recorded cell fails: either the results moved, and the
+    A cell without observations fails, and the failure prints the value for a
+    reviewer to admit: a run nothing was compared with is not a pass.  A value
+    missing from a recorded cell fails too: either the results moved, and the
     table in ``radiosim.core.result`` is refreshed with the reason, or the
     change was not meant to move them.
     """
@@ -728,9 +742,10 @@ def _require_recorded_observation(family_id: str, measured: str) -> None:
 
     cell = _environment_cell()
     recorded = mmode_characterization_observation_set(family_id)
-    if cell not in recorded:
-        pytest.skip(
-            f"{family_id}: no observation is recorded for {cell}; measured {measured}"
+    if not recorded.get(cell):
+        pytest.fail(
+            f"{family_id}: no scientific_sha256 has been recorded for {cell}; "
+            f"measured {measured}"
         )
     assert measured in recorded[cell], (
         f"{family_id}: scientific_sha256 is not among the observations of {cell}.\n"

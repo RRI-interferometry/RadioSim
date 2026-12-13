@@ -123,9 +123,9 @@ and the two baseline-dependent terms ``M`` and ``Q``; all of them are
 configured under ``jones``, supported by ``rime``, and documented in
 :doc:`jones_terms`. The receptor frame (the ``P`` slot: ``celestial``,
 ``az_za`` or ``ludwig3``) is set by ``receptors.frame``; both solvers support
-all three and reject an omitted frame where it changes the result (the
-m-mode truncation gate refused ``az_za`` on the test fixture, see
-:doc:`configuration`). Elliptical or non-orthogonal feed pairs,
+all three and reject an omitted frame where it changes the result (under
+``mmode``, ``celestial`` and ``az_za`` need a larger ``lmax`` the closer a source
+comes to the pole or the zenith, see :ref:`mmode-singular-bases`). Elliptical or non-orthogonal feed pairs,
 single-feed and multi-feed antennas, and a frequency- or time-dependent receptor
 basis are not implemented. Arbitrary BeamFITS variants and explicit Measurement
 Set phase centres are also not implemented; worker policy is configurable

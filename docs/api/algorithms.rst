@@ -131,10 +131,10 @@ identical, through the same code path -- on both the production and the
 so Gauss-Legendre is spectrally exact through the band and any sign,
 normalization, weight, packing or dropped-mode defect fails sharply.
 
-*Tier 1b* records the with-horizon quadrature shell. It carries no universal
-limit, because the strict ``alt > 0`` factor makes no finite quadrature exact:
-that residual converges only as ``nside**-2``. Its bound is a reviewed
-per-fixture budget.
+*Tier 1b* holds the production cube's own quadrature shell, the horizon
+included, to the same ``1e-8`` limits. The strict ``alt > 0`` step is integrated
+on the half sphere above the horizon, where the kernel is smooth up to the edge,
+so this shell converges as tier 1a's does.
 
 *Tier 1c* gates convergence in ``l``, which tier 1a cannot see: tier 1a compares
 two quadratures of one truncated sum, so a kernel that converges slowly passes
@@ -147,9 +147,10 @@ relative, with no absolute floor, so the decision does not depend on the sky's
 brightness. A kernel smooth on the
 sphere converges faster than any power of ``l``; a receptor basis singular
 inside the beam (polarized ``celestial`` with the celestial pole above the
-horizon, polarized ``az_za``) converges about as ``l**-2``, and in every case
-measured (236) it was refused (owner decision R6-1). The residual bound is what
-refuses it where the fringe and the beam are not yet resolved at ``lmax``: the
+horizon, polarized ``az_za``) converges about as ``l**-2`` and is refused. The
+solver removes such a point from the kernel where no visible source comes close
+to it (:ref:`how and how close <mmode-singular-bases>`). The residual bound is
+what refuses a run whose fringe and beam are not yet resolved at ``lmax``: the
 smooth part then falls fast enough to carry the tail factor alone.
 
 *Tier 2* compares against the complete frozen-frame direct oracle and reports a
@@ -159,17 +160,25 @@ property of the method rather than a defect; for a delta sky it is exactly
 ``S*K_L(n_s)``. The obligation is convergence and disclosure: the run recomputes
 the deficit at a quarter and a half of its ``lmax`` -- as exact block-table
 projections of the retained vectors, never re-transforms -- and requires strict
-monotone decrease with a quarter-to-full factor of at least two. The measured
-deficit is retained on the live result only, as ``result.solver.direct_gate``:
-the stored solver snapshot omits the gate record, so it is neither part of
-``scientific_sha256`` nor written to any result file, and a deserialized m-mode
-result refuses ``direct_gate`` with ``InvalidResultError``.
+monotone decrease with a quarter-to-full factor of at least two, unless the
+deficit is already within ``1e-8`` of the largest direct visibility, where two
+levels are both at rounding noise and have no ratio. It also requires the deficit
+to be at most ``execution.mmode.deficit_tolerance`` times the largest direct
+visibility, the fraction the document states, or accepts any converging deficit
+when the document says ``recorded_only``. The whole gate record is
+``result.solver.direct_gate``. It is part of the solver snapshot, so it enters
+``scientific_sha256``, every result file carries it, and a loaded HDF5 result
+returns it.
+
+Where the deficit comes from depends on the sky. A source that stays above the
+horizon all day takes the transfer without the horizon's step, which is smooth,
+so its deficit is tier 1c's residual. A source that rises or sets takes the
+transfer with the step, whose harmonic sum converges slowly; a track that runs
+close to the horizon for a long time is refused here.
 
 Because tier 2 gates on convergence rather than equality, an acceptance fixture
-must sit in the convergent regime. The governing conditions are geometric: every
-payload direction must stay well clear of the horizon over the whole cycle, and
-``lmax`` is pinned by measurement, because the quarter-to-full factor is *not*
-monotone in ``lmax``. A fixture is qualified by measuring its three-level
+must sit in the convergent regime. ``lmax`` is pinned by measurement, because the
+quarter-to-full factor is *not* monotone in ``lmax``. A fixture is qualified by measuring its three-level
 deficit sequence and adopting it only with real margin; a predicate is never
 widened to admit a fixture.
 

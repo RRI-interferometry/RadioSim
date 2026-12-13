@@ -34,8 +34,8 @@ from tests.unit.test_core import test_mmode_receptor_frames as frames
 from tests.unit.test_core.test_mmode_healpix_sky import _rime_exposure_average
 
 #: Agreement of the converged harmonic cube with ``rime``, as a fraction of the
-#: largest visibility.  It is the frozen-frame error; 5.9e-6 to 8.0e-6 measured.
-FRAME_BOUND = 2e-5
+#: largest visibility.  It is the frozen-frame error; 2.5e-6 to 7.7e-6 measured.
+FRAME_BOUND = 1e-5
 
 #: Two circumpolar sources at latitude -50: lowest elevations 35 and 42 degrees.
 POINTS = (

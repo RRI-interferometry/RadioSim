@@ -171,14 +171,16 @@ DEFICIT_RESOLVED_FRACTION: Final[float] = 1e-8
 #: ``lcheck`` by at least ``max((lcheck / lmax) ** HORIZON_FREE_TAIL_ORDER,
 #: HORIZON_FREE_TAIL_FACTOR_MINIMUM)``.  A kernel that is smooth on the sphere
 #: converges faster than any power of ``l``; the ``ludwig3`` window of the
-#: ablation joins ``1`` with seven continuous derivatives, and a receptor frame
+#: horizon-free kernel joins ``1`` with seven continuous derivatives, and a receptor frame
 #: singular inside the beam (``celestial`` at a visible celestial pole,
 #: ``az_za`` at the zenith) converges roughly as ``l**-2`` with a residual that
 #: rises and falls by factors of two to four between neighbouring degrees.  The
 #: minimum keeps that fluctuation from passing at a large ``lmax``, where
 #: ``lcheck / lmax`` tends to ``1.125``.  Measured on 16 refused and 20 passing
 #: cases: refused tail factors at most 3.85, passing ones (with the residual
-#: above the limit) at least 11.9.
+#: above the limit) at least 11.9.  (These cases and the 880 below were measured
+#: before :func:`_singular_point_windows` existed, so with the singular points
+#: in the kernel, as they still are for a source too close to one.)
 #:
 #: A tail factor alone bounds no residual: where the fringe and the beam are not
 #: yet resolved at ``lmax`` the smooth part of the kernel falls fast and carries
@@ -1511,13 +1513,12 @@ def section6_kernel(
         polarized surface.
     horizon : bool
         When ``False`` the horizon factor is replaced by ``H === 1`` and
-        **everything else is identical**: same grids, same beam object, same
-        fringe, same packing, contraction and synthesis.  That is the
-        tier-1a ablation, and it runs through this one code path precisely so
-        the compared pipelines cannot diverge anywhere but the factor under
-        test.
+        **everything else is identical**: same beam object, same
+        fringe, same packing, contraction and synthesis.  That is the kernel of
+        every source that stays above the horizon all day, which it leaves
+        unchanged, and of tiers 1a and 1c.
 
-        The ablation removes *every* horizon truncation, not only the explicit
+        This removes *every* horizon truncation, not only the explicit
         factor.  The resolved ``BeamSystem`` applies its own cut -- its response
         drops from ``0.81`` at ``alt = +0.001`` degrees to exactly zero at
         ``alt = -0.001`` -- so leaving that in place would keep a step of the

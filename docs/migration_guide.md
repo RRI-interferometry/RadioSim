@@ -3,6 +3,26 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## m-mode: frame model v2, a required deficit tolerance, stored gate record
+
+- `execution.mmode.frame_model` must be `radiosim.frozen-cirs-rigid-era.v2`.
+  `v1` is refused.
+- `execution.mmode.deficit_tolerance` is required: the largest difference from the
+  direct sum the truncation gate may accept, as a fraction of the largest direct
+  visibility (for example `0.01`), or `recorded_only` to accept any converging
+  difference, which is what earlier versions did. A sky with rising and setting
+  sources needs several per cent at a small `lmax`.
+- Every m-mode cube and `scientific_sha256` changes. Circumpolar skies move by what
+  used to be the unresolved horizon step, one to ten per cent on the test fixture.
+- The gate record (`sci004_two_tier_direct.v5`) is the last key, `direct_gate`, of the
+  m-mode solver snapshot and is written to result files. It gains
+  `quadrature_shell_max_limit_jy`, `reference_max_jy`, `deficit_resolved_limit_jy` and
+  `deficit_tolerance`. HDF5 files of earlier m-mode runs are refused; re-run them.
+- `result.backend.actual_backend` of an m-mode run names the selected backend, which
+  now runs the dense stages.
+- `execution.mmode.working_memory_bytes` below one transfer block is refused at
+  `run()`.
+
 ## Time grid: exact start time and a required exposure rule
 
 - Every UTC-interval `obs_time` needs `exposure_rule: full_cadence` (the
