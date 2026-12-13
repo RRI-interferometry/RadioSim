@@ -20,9 +20,11 @@ All notable changes to RadioSim are documented here.
   - ``get_catalog_columns`` names an HTTP error as ``HTTP status 404 (Not
     Found)`` with astroquery 0.4.11 too, which raises its own error first.
   - Dependencies: ``pysm3>=3.4.1`` (models evaluated in float64) and
-    ``pydantic>=2.12.5,<2.13`` (the boolean guard rewrites Pydantic's internal
-    core schema, whose layout belongs to one minor version). The lock file moves
-    only ``pysm3``, ``pydantic`` and ``pydantic-core``.
+    ``pydantic>=2.12.5,<2.13``. The Pydantic bound is a precaution, not a fix
+    for a measured failure: the boolean guard rewrites Pydantic's internal core
+    schema, which is not a public interface. The ``io`` tests pass on 2.13.4
+    too. The lock file moves only ``pysm3``, ``pydantic`` and
+    ``pydantic-core``.
 
 - **Dead code and stale text removed.**
 

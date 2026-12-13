@@ -62,9 +62,10 @@ tqdm = "*"
 h5py = "*"
 healpy = "*"
 pympler = "*"
-# One minor: `io/model_base.py` rewrites Pydantic's core schemas, whose layout is
-# internal to each minor. Raise it one minor at a time, with the tests of
-# `tests/unit/test_io` passing on the new one.
+# One minor, as a precaution and not for a measured failure: `io/model_base.py`
+# rewrites Pydantic's core schemas, which are not a public interface.
+# `tests/unit/test_io` passes whole on 2.13.4 too. Raise the bound one minor at a
+# time, with those tests passing on the new one.
 pydantic = ">=2.12.5,<2.13"
 pydantic-settings = ">=2.0"
 scipy = "*"
