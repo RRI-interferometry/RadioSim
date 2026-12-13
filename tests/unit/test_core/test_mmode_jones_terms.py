@@ -292,10 +292,10 @@ def test_every_term_with_squint_and_pointing_passes_the_certificate_and_the_gate
 ) -> None:
     """All ten terms, squint and a tilt in one public solve, against ``rime``.
 
-    At ``lmax = 16`` the horizon cut is not resolved, so the cube differs from
-    ``rime`` by the deficit the gate records (2.5 per cent here, 3.8 without any
-    of these terms at ``quadrature_nside = 8``); that the two agree to the
-    frozen-frame floor leaves no room for a missing or misplaced term.
+    Both sources stay up, so the cube differs from ``rime`` by the deficit the gate
+    records, the truncation of the folded kernel at ``lmax = 16`` (6.6e-4 of the
+    largest visibility, 6.2e-4 without any of these terms); that the two agree to
+    the frozen-frame floor leaves no room for a missing or misplaced term.
     """
     troposphere = {
         **TROPOSPHERE_NIELL["T"],
@@ -333,7 +333,7 @@ def test_every_term_with_squint_and_pointing_passes_the_certificate_and_the_gate
     scale = float(np.max(np.abs(expected)))
     gap = float(np.max(np.abs(cube - expected)))
     assert abs(gap - gate.deficit_max_jy) < FRAME_BOUND * scale
-    assert gap < 4e-2 * scale
+    assert gap < 1e-3 * scale
 
 
 def test_a_turbulent_screen_is_not_resolved_by_the_harmonic_sum(tmp_path: Path) -> None:

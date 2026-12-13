@@ -337,12 +337,14 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: queue rows 31 and 64 (HEALPix and hybrid skies, every point spectrum, the
 #: harmonic fixes; ``062c0879...`` with those alone); with both merged it was
 #: ``c2f8129e...``.  Queue rows 32 to 34 (Jones terms, squint and pointing in
-#: the kernel) moved it to the value below on 2026-12-12 through the governed
-#: source bytes: the four family cubes of ``tests/characterization`` stayed
-#: bit-identical.  The value is the osx-arm64 Python 3.11 one; Python 3.12
-#: gives ``5a707c36...``.  A morphology block of zero axes gives the same cube.
+#: the kernel) moved it to ``a971cc68...`` through the governed source bytes
+#: alone.  Queue rows 35 to 37 and 65 moved it to the value below on 2026-12-13,
+#: and the cube with it: the sources stay up, so the unresolved horizon step is
+#: gone, the frozen frame changed, and the snapshot holds the gate record.  The
+#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``d19bc722...``.  A
+#: morphology block of zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "a971cc68d8041f8f5848403f821bbf1b21e98301e40f7dec94a296c2ad897cf7"
+    "3a75fcbb353f63aebb27dd1f6ea0d186c8728c3087e0394b86fa38e1d6ab962f"
 )
 
 

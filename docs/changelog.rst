@@ -77,7 +77,10 @@ All notable changes to RadioSim are documented here.
   - **The horizon scan is smaller and faster.** Each direction is cut at its own
     frozen roots instead of at every direction's, so its matrix no longer grows with
     the square of the direction count. A complete run at ``lmax`` 16 and
-    ``quadrature_nside`` 8 took 101 s against 162 s on an M1 Max. @@CHGMEM@@
+    ``quadrature_nside`` 8 took 101 s against 162 s on an M1 Max. The
+    scan evaluates 4253 boundaries per direction at ``lmax`` 32 with 79 samples
+    instead of 24821, and at ``lmax`` 64 with 143 samples its matrix is 2.0 GiB
+    instead of 39.2 GiB.
 
 - **Dead code and stale text removed.**
 

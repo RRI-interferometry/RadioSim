@@ -762,7 +762,7 @@ def _require_characterization_digest(
 #: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
 #: afterwards.
 #:
-#: The ``scientific_sha256`` values below were measured on 2026-12-12 from the
+#: The ``scientific_sha256`` values below were measured on 2026-12-13 from the
 #: live family fixtures, two polarized ones naming ``receptors.frame: ludwig3``,
 #: at the gate dimensions -- ``49`` sidereal samples, ``lmax = 16``,
 #: ``mmax = 15``, ``quadrature_nside = 8``, one 50 MHz channel, the qualified
@@ -775,10 +775,10 @@ def _require_characterization_digest(
 #: ===========================  ===================  ===================  ====================  ======
 #: family                       tier-1a max / limit  tier-1c resid / tail  deficit q>h>f         factor
 #: ===========================  ===================  ===================  ====================  ======
-#: ``mmode_single_scalar_mode``  1.283e-13/2.327e-08  1.028e-08 / 1.38e5    0.7367>0.1959>0.1240  5.943
-#: ``mmode_point_stokes_i``      3.668e-13/6.627e-08  2.121e-08 / 7.91e4    1.6323>0.5060>0.3165  5.157
-#: ``mmode_point_full_stokes``   6.614e-09/7.175e-08  5.090e-05 / 492.9     1.9582>0.6022>0.3623  5.405
-#: ``mmode_circular_receptor``   7.136e-09/7.289e-08  5.089e-05 / 455.3     1.7956>0.5566>0.3482  5.157
+#: ``mmode_single_scalar_mode``  1.212e-13/2.327e-08  1.028e-08 / 1.41e5    0.577>6.9e-3>1.0e-8  5.6e7
+#: ``mmode_point_stokes_i``      3.437e-13/6.627e-08  2.121e-08 / 8.12e4    1.112>1.5e-2>2.1e-8  5.2e7
+#: ``mmode_point_full_stokes``   6.614e-09/7.175e-08  5.090e-05 / 492.9     1.347>6.7e-2>5.1e-5  2.6e4
+#: ``mmode_circular_receptor``   7.136e-09/7.289e-08  5.089e-05 / 455.3     1.207>4.2e-2>5.1e-5  2.4e4
 #: ===========================  ===================  ===================  ====================  ======
 #:
 #: The tier-1c floor at these dimensions is ``(24/16)**6 = 11.39``.  The two
@@ -809,10 +809,16 @@ def _require_characterization_digest(
 #: sources), 62 (the analytic beam's ``sin(theta)``) and 27 and 69 (the receptor
 #: record) were merged.  The merge of those rows gave ``993413a8...``,
 #: ``c6ee34d6...``, ``e0bc75dc...`` and ``e76e6bef...``; queue rows 32 to 34
-#: (Jones terms, squint, pointing) moved them to the values below through the
-#: governed source bytes alone: all four cubes are bit-identical to the merge's.
+#: (Jones terms, squint, pointing) moved them to ``57bb7cc6...``,
+#: ``171690a6...``, ``7157fdff...`` and ``e001fea2...`` through the governed
+#: source bytes alone.  Rows 35 to 37 and 65 moved them to the values below, and
+#: the cubes with them: every family's sources stay above the horizon all day, so
+#: their cubes no longer carry its unresolved step (the deficits were 0.124,
+#: 0.317, 0.362 and 0.348 Jy), the frame is frozen at mid-cycle with diurnal
+#: aberration, and the snapshot holds the gate record.
 #:
-#: No other environment cell is claimed.  A further cell is admitted only after
+#: No other environment cell is claimed; a run in one fails the characterization
+#: test rather than skipping it.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
 _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
     Mapping[str, Mapping[str, tuple[str, ...]]]
@@ -821,40 +827,40 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "57bb7cc6294c0effc8a928043f212b9c6307f21757f16d9bb075df3e0fd8d5db",
+                    "dbd3a52a81f92688e1ca6dc2c01863b2a2d870e19faeacac33e7732beca9b40c",
                 ),
                 "osx-arm64-py312": (
-                    "1f6c316e7675493f59a7eec9bbef7690282aa32fd01475d949d3dade27b44c05",
+                    "c8a3a4074b95c251c3808418c84996a0e0399c78a1998aeb655c265f804c9ede",
                 ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "171690a60891d03499f9654240ce75394f30422ca874304ad69d4ab9f230dcda",
+                    "510c95128e17d466008fb5c18abeb3fc684ff3c805111db9de02650da190e659",
                 ),
                 "osx-arm64-py312": (
-                    "c121b3cd0e8c660985dc9ea03429e077156b2cd9419833b9aa95cc5347db05fb",
+                    "1e1850f8c2c3fa5fb8c043f4775a2e7e1898aad58097ed35c1969bce9ed013d8",
                 ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "7157fdff1fb0f935cb737257777fd898b437414ed877e8bc42d3a4fa44ed42c4",
+                    "6692c4ace72e3993a761bc9b704163ade0e66a7f5c2bbc969d1391ee308a5862",
                 ),
                 "osx-arm64-py312": (
-                    "76987ad16bc7e840777797334145073fab622dcc1f77e35507ce33e8c0780f08",
+                    "318a92587efc8cbdfabc3345ad2b8cad91e5303637c3090be98bab3f29248cbf",
                 ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "e001fea2a3650fdf920e82867e1d5b8f0fd5517d2035c0af75e468c1a7de5c22",
+                    "cd03daf500669b5599154ac1aba2468c1f294b12294ddc99fb99423d18d6c4a1",
                 ),
                 "osx-arm64-py312": (
-                    "5a4a3310008e24422390911a339c78474f3769ed7e6fd0afd0ef9a51ca68c8d8",
+                    "5021608a77e237ecd08bf3653896e57bb6c019f39050afbe006c1b3ea9afd19b",
                 ),
             }
         ),
