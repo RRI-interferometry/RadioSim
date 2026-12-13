@@ -8,9 +8,9 @@ All notable changes to RadioSim are documented here.
 
 - **Linux and Intel macOS defects found by the hosted CI run of 2026-12-12.**
 
-  - A HEALPix map made from point sources of the ``extended`` precision preset
-    raised ``TypeError`` on x86-64, where ``float128`` is wider than float64 and
-    ``np.bincount`` refuses it. The per-source values are now rounded to float64
+  - Combining point sources of the ``extended`` precision preset into a HEALPix
+    map raised ``TypeError`` on x86-64, where ``float128`` is wider than float64
+    and ``np.bincount`` refuses it. The per-source values are now rounded to float64
     before they are summed into pixels. Other presets and arm64 are unchanged.
   - ``SkyRegion`` masks and covers of a coordinate range in NESTED order ended
     the process under healpy 1.18.1 (the version locked for linux-64, Python
