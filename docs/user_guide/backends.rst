@@ -244,7 +244,10 @@ first call; random inputs, machine not idle):
 NumPy was the fastest in every case, and the dense stages are a small part of a
 run, which takes seven or more such cubes and minutes of frame certificate. The largest
 difference from NumPy was 1.4e-15 of the largest visibility for JAX and zero for
-Dask. Run on your own machine before choosing another backend for m-mode.
+Dask. The same script on an x86-64 Linux machine gave the same order, and there
+JAX on an RTX 3090 was slower still: 4.7 s for the largest case against 0.84 s for
+NumPy. That times these two functions alone, not a run, so ``supports_gpu`` stays
+``False``.
 
 Harmonic geometry is computed in float64 and reference coefficients in
 complex128; arrays are cast to the resolved accumulation dtype only before the

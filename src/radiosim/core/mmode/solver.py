@@ -4540,10 +4540,11 @@ def transfer_sample_rows(
 
     Each row's ``concatenation_sha256`` is the ``A`` identity over the
     direction-ledger-ordered concatenation of every catalogued direction's packed
-    contribution vector to the horizon-free transfer for that cell.  The concatenation is built one grid at a
-    time from the same per-node weighting the production transform accumulates,
-    so a catalogued node cannot be omitted, reordered or substituted while
-    preserving the digest, and no per-direction row array is retained.
+    contribution vector to the horizon-free transfer for that cell.  The
+    concatenation is built one grid at a time from the same per-node weighting
+    the production transform accumulates, so a catalogued node cannot be omitted,
+    reordered or substituted while preserving the digest, and no per-direction
+    row array is retained.
 
     A scalar block table evaluates the ``I`` field only; the three remaining
     fixed-order fields contribute exact complex zero and are recorded as such
@@ -5957,11 +5958,11 @@ def build_m1_evidence(request: SkySolveRequest) -> dict[str, Any]:
         return solved["synthesize_parts"](
             level,
             [
-                tuple(
-                    project_packed(values, source=check_table, target=level)
-                    for values in part
+                (
+                    project_packed(part_transfer, source=check_table, target=level),
+                    project_packed(part_sky, source=check_table, target=level),
                 )
-                for part in check_parts
+                for part_transfer, part_sky in check_parts
             ],
         )
 
@@ -6393,7 +6394,7 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     # The dense stages run on the selected backend, in blocks the declared budget
     # admits; a budget below one block is refused here, before any work.
     backend = request.backend
-    require_backend_complex128(str(getattr(backend, "name", "numpy")).split("-")[0])
+    _ = require_backend_complex128(str(getattr(backend, "name", "numpy")).split("-")[0])
     schedule = schedule_mmode_blocks(
         n_baselines=len(request.instrument.selected_pairs),
         n_frequencies=len(request.frequencies),
@@ -6616,11 +6617,11 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         level_cube = synthesize_parts(
             level_table,
             [
-                tuple(
-                    project_packed(values, source=table, target=level_table)
-                    for values in part
+                (
+                    project_packed(part_transfer, source=table, target=level_table),
+                    project_packed(part_sky, source=table, target=level_table),
                 )
-                for part in parts
+                for part_transfer, part_sky in parts
             ],
         )
         level_deficits.append(
@@ -7221,7 +7222,7 @@ def contract_per_m_block(
     and the sky block ``(frequency, field, packed)``.
     """
     resolved = backend if backend is not None else _numpy_backend()
-    require_backend_complex128(getattr(resolved, "name", "numpy").split("-")[0])
+    _ = require_backend_complex128(getattr(resolved, "name", "numpy").split("-")[0])
     transfer = np.asarray(transfer_block)
     sky = np.asarray(sky_block)
     if transfer.ndim != 5 or sky.ndim != 3:
@@ -7275,7 +7276,7 @@ def _exact_turn(value: str | Fraction | int) -> Fraction:
 def synthesize_time_series(
     *,
     mode_cube: np.ndarray,
-    era_turns: Sequence[str],
+    era_turns: Sequence[str | Fraction],
     exposure_width_turn: str | Fraction | None = None,
     backend: Any = None,
 ) -> np.ndarray:

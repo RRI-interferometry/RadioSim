@@ -294,7 +294,7 @@ def test_every_term_with_squint_and_pointing_passes_the_certificate_and_the_gate
 
     Both sources stay up, so the cube differs from ``rime`` by the deficit the gate
     records, the truncation of the folded kernel at ``lmax = 16`` (6.6e-4 of the
-    largest visibility, 6.2e-4 without any of these terms); that the two agree to
+    largest visibility); that the two agree to
     the frozen-frame floor leaves no room for a missing or misplaced term.
     """
     troposphere = {

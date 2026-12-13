@@ -66,6 +66,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from importlib import import_module
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -484,19 +485,19 @@ def build_frozen_frame(
     import erfa
     from astropy import units as u
     from astropy.coordinates import CIRS, EarthLocation
-    from astropy.time import Time
 
     from radiosim.core.mmode.time import ERA_RATE_TURNS_PER_UT1_DAY, installed_iers
 
+    time_type: Any = import_module("astropy.time").Time
     with installed_iers_context() as resolved:
-        start = Time(str(start_time).strip(), scale="utc")
+        start: Any = time_type(str(start_time).strip(), scale="utc")
         start_ut1 = start.ut1
         start_tt = start.tt
         ut1_two_part = (float(start_ut1.jd1), float(start_ut1.jd2))
         tt_two_part = (float(start_tt.jd1), float(start_tt.jd2))
         utc_two_part = (float(start.jd1), float(start.jd2))
         half_turn = Fraction(1, 2) / ERA_RATE_TURNS_PER_UT1_DAY
-        anchor = Time(
+        anchor: Any = time_type(
             ut1_two_part[0],
             float(Fraction(ut1_two_part[1]) + half_turn),
             format="jd",
