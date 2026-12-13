@@ -1,9 +1,11 @@
 """The channel axis of the one compiled contraction kernel (queue row 14).
 
-The kernel takes every channel of a block at once. Four things are checked:
+The kernel takes every channel of a block at once. Five things are checked:
 
 - the batched leaf against a sum written out source by source in Python, and
   against the same leaf applied to one channel at a time;
+- the gather in front of it, with a different Jones matrix for every antenna:
+  each baseline takes its own first and its own second antenna;
 - both solvers under a block of one channel (one kernel call per channel, the
   schedule before the channel axis existed) and under the production block:
   bit-identical on NumPy and Dask ``whole_array``, within ``rtol = 1e-12`` on
@@ -32,9 +34,11 @@ from radiosim.core.contraction import (
     _TARGET_CHANNEL_BLOCK_MATRICES,
     _TARGET_KERNEL_PAIRS,
     _TARGET_NUMPY_KERNEL_PAIRS,
+    ChannelOperands,
     baseline_contraction,
     baseline_contraction_for,
     channel_blocks,
+    contract_channel_block,
 )
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import create_from_arrays
@@ -158,6 +162,71 @@ def test_a_channel_in_a_batch_is_that_channel_alone(
             backend=backend,
         )
         assert batched[:, f].tobytes() == alone.tobytes()
+
+
+@pytest.mark.parametrize("name", ["numpy", "dask", "jax"])
+@pytest.mark.parametrize("polarized", [False, True], ids=["stokes-i", "coherency"])
+def test_each_baseline_takes_its_own_two_antennas(
+    monkeypatch: pytest.MonkeyPatch, name: str, polarized: bool
+) -> None:
+    """Every antenna differs, so a wrong, repeated or swapped one is visible.
+
+    The solver cases below cannot see one: they compare two schedules that share
+    the gather, so its error is on both sides.
+    """
+    pairs = ([0, 0, 2, 1, 3], [0, 1, 1, 3, 2])
+    n_antennas, n_channels, n_sources = 4, 3, 6
+    n_baselines = len(pairs[0])
+    # Two baselines a leaf: the gather is offset by the chunk's start as well.
+    target = 2 * n_channels * n_sources
+    monkeypatch.setattr(contraction, "_TARGET_KERNEL_PAIRS", target)
+    monkeypatch.setattr(contraction, "_TARGET_NUMPY_KERNEL_PAIRS", target)
+    jones, _, coherency, _, _, stokes_i = _operands(
+        n_antennas, n_channels, n_sources, polarized=polarized, scalar=True
+    )
+    rng = np.random.default_rng(14)
+    uvw = rng.uniform(-3.0, 3.0, (n_channels, n_baselines, 3))
+    directions = rng.uniform(-1.0, 1.0, (3, n_sources))
+    envelope = rng.uniform(0.1, 1.0, (n_baselines, n_channels, n_sources))
+
+    expected = np.zeros((n_channels, n_baselines, 2, 2), dtype=np.complex128)
+    for f, b, s in np.ndindex(n_channels, n_baselines, n_sources):
+        if coherency is None:
+            source = stokes_i[f, s] / 2.0 * np.eye(2)
+        else:
+            source = coherency[f, s]
+        fringe = np.exp(-2j * np.pi * (uvw[f, b] @ directions[:, s]))
+        expected[f, b] += (
+            envelope[b, f, s]
+            * fringe
+            * jones[pairs[0][b], f, s]
+            @ source
+            @ jones[pairs[1][b], f, s].conj().T
+        )
+
+    backend = _backend(name)
+    xp = backend.xp
+    phase_directions = backend.asarray(directions)
+    blocks = contract_channel_block(
+        baseline_contraction_for(backend),
+        [
+            ChannelOperands(
+                jones=tuple(
+                    backend.asarray(jones[antenna, f]) for antenna in range(n_antennas)
+                ),
+                coherency=None if coherency is None else backend.asarray(coherency[f]),
+                stokes_i=None if stokes_i is None else backend.asarray(stokes_i[f]),
+                uvw_wavelengths=backend.asarray(uvw[f]),
+                envelope=backend.asarray(envelope[:, f]),
+            )
+            for f in range(n_channels)
+        ],
+        antenna_pairs=pairs,
+        phase=lambda rows: xp.exp(-2j * np.pi * xp.matmul(rows, phase_directions)),
+        backend=backend,
+    )
+    actual = np.stack([backend.to_numpy(block) for block in blocks])
+    np.testing.assert_allclose(actual, expected, rtol=0.0, atol=1e-12)
 
 
 # -- the solvers ------------------------------------------------------------
