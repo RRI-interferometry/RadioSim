@@ -290,8 +290,9 @@ antenna Jones matrices, the coherency matrices, the geometric phase, and the
 Gaussian envelope into ``(B, F, 2, 2)`` visibilities. It is the only place in
 RadioSim that calls ``backend.compile``. The sum runs over sources only, so a
 channel computed in a batch is the same arithmetic as that channel computed
-alone, and the batching moves no NumPy or Dask ``whole_array`` bit. The uncompiled function stays the reference implementation
-and is what NumPy and Dask always execute.
+alone, and the batching moves no NumPy or Dask ``whole_array`` bit. The
+uncompiled function stays the reference implementation and is what NumPy and
+Dask always execute.
 
 There is no separate "enable jit" switch. Compilation follows from
 ``execution.backend: jax`` and nothing else, because a backend that advertised
@@ -308,10 +309,12 @@ Two consequences of compiling this kernel, both measurable with
   repeatedly.
 - **Working set.** The solver splits the channels into blocks and each block
   into baseline chunks. One kernel call covers at most 131072
-  baseline-channel-source triples (one whole baseline when that alone is more),
-  and the gathered antenna Jones matrices and the phase are formed for that
-  chunk only. What is held for a whole block are the per-antenna Jones matrices,
-  at most ``2**20`` of them (64 MiB at ``complex128``) unless a single channel
+  baseline-channel-source triples on JAX and Dask and 4096 on NumPy (one whole
+  baseline when that alone is more). NumPy allocates its temporaries on every
+  call, and larger ones cost more time than the batching saves. A block is one
+  channel on Dask, where batching only adds tasks to the graph. The gathered
+  antenna Jones matrices and the phase are formed for that chunk only. What is
+  held for a whole block are the per-antenna Jones matrices, at most ``2**20`` of them (64 MiB at ``complex128``) unless a single channel
   needs more, and, for a run with flat-envelope Gaussian sources or ``jones.Q``,
   a real ``(B, F, S)`` envelope counted against the same limit. The compiled
   kernel therefore sees up to two baseline-chunk sizes and up to two channel
@@ -402,16 +405,16 @@ integrations of 8 s. Its cost is ``S x B x F x T = 3.9e7``
 source-baseline-channel-time terms per call. It stays marked ``performance`` and
 ``slow`` and asserts only record completeness and parity, never a time.
 
-Two runs with the channel axis inside the kernel (2026-12-12, Apple M1 Max, 10
-cores, 64 GB, other jobs running, load average about 10; 5 steady iterations
+Two runs with the channel axis inside the kernel (2026-12-13, Apple M1 Max, 10
+cores, 64 GB, other jobs running, load average about 3; 5 steady iterations
 each), next to two of the commit before it, taken in alternation:
 
-- NumPy: medians 5.37 and 5.39 s per call, against 5.10 and 5.27 s before;
-  ``tracemalloc`` peak 96 MB against 197 MB. ``max|V| = 16.4``, and the cubes
+- NumPy: medians 4.68 and 4.69 s per call, against 4.79 and 4.86 s before;
+  ``tracemalloc`` peak 51 MB against 197 MB. ``max|V| = 16.4``, and the cubes
   are byte-identical.
-- JAX-CPU: 14.4 and 16.4 s for the first call, compilation included, against
-  47.3 and 49.4 s before; then medians of 12.3 and 12.6 s per call against
-  16.7 s in both earlier runs, 2.3 times the NumPy time.
+- JAX-CPU: 13.7 s for the first call in both runs, compilation included, against
+  42.5 and 42.6 s before; then medians of 11.4 and 11.7 s per call against 15.9
+  and 16.0 s, 2.4 to 2.5 times the NumPy time.
   ``max|dV| = 5.3e-12`` against NumPy, inside the ``atol = 1.64e-11`` the
   relative rule gives at this ``max|V|``. Its ``tracemalloc`` peak (3.7 MB) does
   not count XLA's own buffers.

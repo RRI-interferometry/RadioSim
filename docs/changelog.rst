@@ -18,19 +18,26 @@ All notable changes to RadioSim are documented here.
     optional Jones term, ``M`` and ``Q``, general and single feeds, Gaussian
     sources, a tracked phase centre, three workers, three precisions, 1 to 33
     channels) are byte-identical on NumPy and on Dask ``whole_array`` before and
-    after, and JAX-CPU stays within 1e-12 of the largest visibility at
-    ``double``. Both fingerprints are kept.
-  - Measured with ``pixi run bench``'s tests on the 128-tile MWA workload (8128
-    baselines, 100 sources, 12 channels, 4 times; Apple M1 Max, load average
-    about 10, two runs of each commit in alternation): the first JAX-CPU call
-    takes 14.4 and 16.4 s instead of 47.3 and 49.4 s, a later one 12.3 and 12.6 s
-    instead of 16.7 s. NumPy is 2 to 6 % slower there (5.37 and 5.39 s against
-    5.10 and 5.27 s) with half the traced peak memory (96 against 197 MB). JAX-CPU
-    is still slower than NumPy.
-  - The two-antenna workloads of one to three channels gain nothing. Their steady
-    medians changed by between -13 % and +16 % with the two runs of each commit
-    mostly overlapping; the Gaussian, scalar HEALPix and 4096-source ones were 3
-    to 16 % slower in both runs on NumPy and on JAX-CPU.
+    after (arm64 and x86-64), and JAX-CPU stays within 1e-12 of the largest
+    visibility at ``double``. Both fingerprints are kept.
+  - The batch is sized for the backend. JAX takes up to 131072
+    baseline-channel-source triples per call, NumPy up to 4096 (larger
+    temporaries cost more time to allocate than the batching saves), and Dask one
+    channel at a time, since a larger batch only adds tasks to its graph.
+  - Ryzen 9 5900X, one thread, 1000-source and 100-source point skies, medians
+    of the run before and after in one job: NumPy takes 0.84 to 0.97 of the time
+    on seven problems of 7 to 91 antennas and 1.05 on one (37 antennas, 100
+    sources). JAX-CPU takes 0.71 to 0.90 on six and 1.09 on one (7 antennas, 1000
+    sources). Dask ``whole_array`` takes 1.13 on the one problem timed.
+  - Apple M1 Max, the 128-tile MWA workload of ``pixi run bench`` (8128
+    baselines, 100 sources, 12 channels, 4 times), two runs of each commit: the
+    first JAX-CPU call takes 13.7 s instead of 42.5 s and a later one 11.4 and
+    11.7 s instead of 15.9 and 16.0 s; NumPy takes 4.7 s instead of 4.8 and 4.9 s
+    with a quarter of the traced peak memory (51 against 197 MB). The two-antenna
+    workloads gain nothing: the NumPy and JAX-CPU medians moved by -5 to +12 %
+    (one NumPy median doubled in one run and rose 2 % in the other), and Dask is
+    5 to 13 % slower on the polarized, HEALPix and hybrid ones.
+  - JAX-CPU is still slower than NumPy in every one of these runs.
   - ``RIMESimulator.get_memory_estimate`` counts the new working set, and its
     ``details`` gain ``channel_block``. The PERF-001 retracing records accept
     leaf shapes with a channel axis.
