@@ -495,14 +495,28 @@ def _gauss_legendre(order: int) -> tuple[np.ndarray, np.ndarray]:
 def _classify_piece(
     trajectory: FrozenHorizonTrajectory, lower: Fraction, upper: Fraction
 ) -> str:
-    """Classify one exposure piece as smooth above, smooth below, or ambiguous."""
+    """Classify one exposure piece as smooth above, smooth below, or ambiguous.
+
+    The frozen census is complete: the exact-rational case analysis proves that
+    a trajectory has no root or exactly two, and encloses both.  A piece that
+    meets no enclosure therefore keeps one strict sign, and the certified
+    interval value at its midpoint gives it.  Only a piece inside an enclosure,
+    or one whose midpoint value the certifier cannot separate from zero, is
+    ambiguous.
+
+    The sign is not read from the interval value of the whole piece: that
+    bounds ``A cos``, ``B sin`` and ``C`` separately, so beside a root, where
+    the three cancel, it straddles zero for a piece as wide as an exposure and
+    would put the whole exposure under the error disk.
+    """
     for root in trajectory.roots:
         if root.turn_lo < upper and lower < root.turn_hi:
             return "root_enclosure"
-    value_range = trajectory.value_interval(lower, upper)
+    middle = (lower + upper) / 2
+    value_range = trajectory.value_interval(middle, middle)
     if value_range[0] > 0.0:
         return "smooth_above"
-    if value_range[1] <= 0.0:
+    if value_range[1] < 0.0:
         return "smooth_below"
     return "root_enclosure"
 
