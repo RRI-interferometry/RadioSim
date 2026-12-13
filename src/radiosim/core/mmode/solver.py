@@ -3688,9 +3688,10 @@ def _classify_operational_direct_piece(
     ):
         raise ValueError("direct classification invalid summary projection")
     identifiers = [entry["direction_id"] for entry in scan.summary_rows]
+    known = set(identifiers)
     if (
-        len(set(identifiers)) != len(identifiers)
-        or any(entry["direction_id"] not in identifiers for entry in scan.crossing_rows)
+        len(known) != len(identifiers)
+        or any(entry["direction_id"] not in known for entry in scan.crossing_rows)
         or type(scan.guard_count) is not int
         or scan.guard_count
         != sum(
