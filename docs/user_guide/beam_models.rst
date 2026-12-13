@@ -241,6 +241,21 @@ no default, and it enters the beam's scientific fingerprint.
   written as a function of :math:`\psi`; nothing is added, so
   :math:`A(\psi) = P(\psi)`.
 
+**Sizes are in wavelengths, so the illumination does not change with
+frequency.** ``b_over_lambda``, ``narrow_wall_over_lambda`` and
+``height_wavelengths`` are one number per run, applied at every channel. The
+horn, waveguide or dipole therefore keeps its electrical size: at 200 MHz it is
+physically half as large as at 100 MHz, the dish field :math:`A(\psi)` is the
+same at both, and the beam is a function of :math:`D\sin\theta/\lambda` alone
+(``q`` and ``focal_ratio`` are dimensionless too). For all three illuminations
+under both models, the response at 200 MHz and :math:`\sin\theta/2` equals the
+one at 100 MHz and :math:`\sin\theta` to 2e-15 of the peak (400 directions,
+prime focus). A real feed has a fixed
+size in metres: its pattern narrows and the edge of the dish darkens as the
+frequency rises, which these models leave out. Over a narrow band, give the size
+at the band centre, :math:`a\nu/c`. Over a wide band, run each sub-band with its
+own value, or use a BeamFITS file, which holds every channel's own beam.
+
 **Bounds.** Both models require the rim to lie below 90 degrees from the axis
 as seen from the focus, :math:`\psi_e < 90^\circ`, which is the effective focal
 ratio :math:`M f/D > 0.25` (a deep Cassegrain primary with a shallow
@@ -398,8 +413,9 @@ FITS and assignment modes
 
 A FITS source has ``kind: fits``, ``path``, ``normalization: peak`` or
 ``normalization: uvbeam_peak_common_v1``,
-``angular_interpolation: bilinear``, and ``frequency_interpolation: cubic`` or
-``linear``. The first three option values shown are defaults where applicable.
+``angular_interpolation: bilinear`` or ``bicubic``, and
+``frequency_interpolation: cubic`` or ``linear``. The first three option values
+shown are defaults where applicable.
 That one ``normalization`` field selects which of **two** accepted subsets of
 the same file RadioSim reads, and nothing else in the document does. A file with
 complex samples also needs ``time_convention``, under either subset
@@ -412,9 +428,9 @@ basis transform, unit bandpass, peak normalization, and a strictly increasing
 frequency axis. The evaluated voltage is the scalar complex response on the
 diagonal of a 2x2 E-Jones matrix. Power beams, circular feeds in the *file*,
 non-identity bases, other coordinate systems or mounts, and arbitrary
-cross-polarization are rejected. Angular interpolation is bilinear; frequency
-interpolation is exactly linear or cubic with no extrapolation or method
-fallback.
+cross-polarization are rejected. Angular interpolation is bilinear or bicubic
+(:ref:`beamfits-angular-interpolation`); frequency interpolation is exactly
+linear or cubic. Neither extrapolates or falls back to another method.
 
 Rejecting circular feeds in a ``peak`` BeamFITS file does not restrict the
 receptor model. ``receptors`` supplies the receptor basis and any static feed
@@ -461,6 +477,85 @@ Assignments are ordered and nonempty. Antenna references are tagged by
 references without reading FITS content. ``Simulator.setup`` resolves every
 reference against the canonical instrument, requires complete coverage, and
 loads the resulting handlers atomically.
+
+.. _beamfits-angular-interpolation:
+
+Interpolation between the samples of a BeamFITS file
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``angular_interpolation`` is the spline through the stored azimuth and
+zenith-angle samples, for both ``normalization`` values. Both splines pass
+through every sample.
+
+``bilinear`` (the default)
+   Error second order in the grid step, at most :math:`h^2|f''|/8` along each
+   axis. It never exceeds its neighbouring samples.
+``bicubic``
+   Error fourth order for a smooth beam: pyuvdata's ``az_za_simple`` with its
+   default cubic degrees. It needs at least four zenith-angle rows. It can
+   overshoot between samples, and it spreads a jump or noise in the samples over
+   the cells around it, so it is the better choice only for a beam that is
+   smooth on its grid. The choice is recorded in the beam definition and changes
+   ``scientific_sha256``.
+
+Largest error of the response over 60 000 random directions, against closed
+forms, for full-efield files of two crossed dipoles, alone and times a Gaussian
+power beam of that full width (grid steps are azimuth by zenith angle, peak
+response 1):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Beam
+     - Grid (deg)
+     - ``bilinear``
+     - ``bicubic``
+   * - dipoles
+     - 1 x 1
+     - 7.6e-5
+     - 2.6e-9
+   * - dipoles, 30 deg
+     - 1 x 1
+     - 4.2e-4
+     - 9.6e-7
+   * - dipoles, 10 deg
+     - 1 x 1
+     - 3.5e-3
+     - 6.2e-5
+   * - dipoles, 10 deg
+     - 5 x 5
+     - 6.5e-2
+     - 9.3e-3
+
+On a 1 degree grid one call with 100 000 directions took 341 ms bilinear and
+367 ms bicubic for a scalar file, and 276 ms and 388 ms for a full-efield one
+(medians of 5, M1 Max).
+
+The m-mode solver's frame certificate integrates each sample over time by
+Gauss-Legendre quadrature and refuses a run whose integral still changes when the
+rule is refined. The slope of a bilinear beam jumps at every node, which slows
+that convergence. One smooth scalar file
+(:math:`\cos^2` of the zenith angle, 1 by 5 degree grid, one channel, three
+antennas) was refused by ``execution.simulator: mmode`` under ``bilinear``
+(``MModeFrameCertificateFailed``) and ran to the end under ``bicubic``.
+
+A full-efield file is not interpolated in its stored components. The azimuth and
+zenith-angle directions turn once per turn of azimuth, so next to the zenith even
+a uniform field varies as :math:`\cos` and :math:`\sin` of the azimuth, and
+interpolating it linearly errs by :math:`\Delta az^2/8` of the field itself.
+RadioSim interpolates :math:`K = J_{\rm native} R(az_{uv})^{\mathsf T}`, which is
+single valued at the zenith, and turns the result back by :math:`R(az_{uv})`. A
+field uniform in that basis has no interpolation error. For the dipoles on a
+2 by 1 degree grid the bilinear error within 5 degrees of the zenith is 3.8e-5,
+where the stored components give 1.9e-4. The gain is near the zenith, where a
+dish beam has its peak. Toward the horizon a bare dipole varies *twice* per turn
+in the new basis, and there bilinear is up to twice as far off as it was (3.0e-4
+against 1.5e-4 on that grid); use ``bicubic`` or a finer grid if that matters.
+
+pyuvdata, and so pyuvsim, interpolates the stored components. A full-efield
+response between samples therefore differs from pyuvdata's by the two
+interpolation errors, and not at the samples. A scalar response is pyuvdata's own
+under either method.
 
 Path and provenance rules
 -------------------------

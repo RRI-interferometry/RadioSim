@@ -3,6 +3,22 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Full-efield BeamFITS files are interpolated in another basis
+
+With `normalization: uvbeam_peak_common_v1` the response between the file's
+samples changes. No document needs an edit. The stored azimuth and zenith-angle
+components turn with azimuth; RadioSim now removes that turn before it
+interpolates and puts it back afterwards. At the samples nothing changes beyond
+rounding. Between them the change is of the size of the interpolation error and
+largest on coarse azimuth grids: about 1.5e-4 of the peak response for crossed
+dipoles near the zenith on a 2 degree azimuth grid, and 12% of the peak visibility
+for a test file with 45 degree azimuth cells, whose error fell from 12.5% to 0.32%. `scientific_sha256` changes for every run with such a file. Scalar
+(`normalization: peak`) files keep theirs.
+
+`angular_interpolation: bicubic` is new for both kinds of file and opt-in;
+`bilinear` stays the default. See "Interpolation between the samples of a BeamFITS
+file" in `docs/user_guide/beam_models.rst`.
+
 ## BeamFITS files with complex samples need `time_convention`
 
 A `kind: fits` beam block whose file has any complex sample must state the sign
@@ -1199,7 +1215,7 @@ to the documented scalar subset and never fall back to analytic evaluation.
 | `antenna_beam_map` / `beam_assignment` | ordered tagged `beams.assignments[]` entries |
 | `beam_files` / `beams_per_antenna` | ordered FITS assignment entries |
 | `beam_peak_normalize` | `normalization: peak` on each FITS source |
-| `beam_interp_function` / `beam_freq_interp` | `angular_interpolation: bilinear` and `frequency_interpolation: cubic` or `linear` |
+| `beam_interp_function` / `beam_freq_interp` | `angular_interpolation: bilinear` or `bicubic` and `frequency_interpolation: cubic` or `linear` |
 | `beam_za_max_deg` / `beam_za_buffer_deg` | no replacement; the full visible hemisphere |
 | `beam_freq_buffer_hz` / `beam_freq_buffer_mhz` | no replacement; the full declared frequency axis |
 | `aperture_shape` | tagged `beams.model.kind` |

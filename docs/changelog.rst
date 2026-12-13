@@ -6,6 +6,28 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **BeamFITS responses between the stored samples.**
+
+  - Full-efield files (``normalization: uvbeam_peak_common_v1``) are interpolated
+    in a basis that does not turn with azimuth (``J R(az)^T``) instead of in the
+    stored azimuth and zenith-angle components. Within 5 degrees of the zenith,
+    crossed dipoles on a 2 by 1 degree grid are now off by 3.8e-5 of the peak
+    response instead of 1.9e-4. Near the horizon the same bare dipoles are off by
+    3.0e-4 instead of 1.5e-4: the bilinear gain is at the zenith. Results and
+    ``scientific_sha256`` change for every run with such a file; the fingerprint
+    names the basis (``angular_interpolation_basis``). Scalar files are unchanged.
+  - ``angular_interpolation: bicubic`` is accepted beside ``bilinear``, which stays
+    the default, for scalar and full-efield files. On a 1 degree grid the largest
+    error over 60 000 directions falls from 7.6e-5 to 2.6e-9 for crossed dipoles
+    and from 3.5e-3 to 6.2e-5 for a 10 degree beam. A file with fewer than four
+    zenith-angle rows is refused under it. One smooth scalar file that
+    ``mmode`` refused under ``bilinear`` (frame certificate) runs under it. Because a cubic spline can exceed its
+    samples, ``BeamSystem.voltage_operator_ceiling`` bounds it by its spline
+    coefficients.
+  - The beam guide states that the illumination sizes ``b_over_lambda``,
+    ``narrow_wall_over_lambda`` and ``height_wavelengths`` are fixed in
+    wavelengths, so those illuminations do not change with frequency.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
