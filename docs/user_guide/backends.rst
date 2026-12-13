@@ -313,7 +313,8 @@ Two consequences of compiling this kernel, both measurable with
   baseline when that alone is more). NumPy allocates its temporaries on every
   call, and larger ones cost more time than the batching saves. The 4096 was
   swept on three problems on a Ryzen 9 5900X and one on an M1 Max, which prefer
-  different values; 131072 was not chosen by a sweep. A block is one channel on
+  different values; 131072 was not chosen by a
+  sweep (see `Effect of the channel batch`_). A block is one channel on
   Dask, where batching only adds tasks to the graph, and elsewhere no more
   channels than fit in one kernel call for a single baseline. The gathered
   antenna Jones matrices and the phase are formed for one chunk only. What is
@@ -546,6 +547,18 @@ antennas with 200 sources and 65 channels (1.08 to 1.25), and 37 antennas with
 1000 sources and 16 channels (0.74 to 1.06). An earlier measurement of the seven
 2-time problems on the same node gave 1.25 for JAX-CPU at 7 antennas and 1000
 sources, and 0.84 for NumPy at 37 antennas, 100 sources.
+
+The two rows with 37 antennas and 200 sources are not settled on one core. A
+second job on the same node, which timed the problems in another order and only on
+JAX-CPU, gave 0.83 for 9 channels and 0.72 for 65, against 1.17 and 1.08 in the
+table; for the other five 2-time problems it gave 0.97 to 1.22, slowest again for
+7 antennas with 1000 sources and 37 with 100. The time depends on how often the
+process returns memory to the system and faults it back in, which depends on what
+it ran before. That job also swept the JAX call size from 4096 to 131072 triples.
+32768 was as fast as 131072 or faster on five of the seven problems, with far
+fewer page faults on those that fault, and slower for 7 antennas with 1000 sources (0.35 against
+0.32 s); on 65 channels with 37 antennas the two rounds disagreed. The call size
+was left at 131072.
 
 The first JAX-CPU call also compiles, and it is what a single run pays. On one
 core it fell from 11.1 to 2.7 s for 91 antennas and 100 sources, and rose from

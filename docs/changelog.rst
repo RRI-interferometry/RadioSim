@@ -34,6 +34,8 @@ All notable changes to RadioSim are documented here.
       to 19 % for 37 antennas with 100 or 200 sources and few channels. Within
       2 % on three, and 0.74 to 0.94 on four, the most for 19 antennas and 1000
       sources.
+      Two of the seven, 37 antennas with 200 sources, depend on what the process
+      ran before: 1.17 and 1.08 there, 0.83 and 0.72 in a second job.
     - JAX-CPU with XLA's own threads on 20 hardware threads, seven of those
       problems: 0.71 to 0.85 on four and 0.98 to 1.02 on three.
     - The first JAX-CPU call, which also compiles, is what a single run pays. On
