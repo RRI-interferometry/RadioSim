@@ -1,21 +1,27 @@
 r"""The frozen-CIRS rigid-ERA frame and the frozen analytic horizon oracle.
 
-The m-mode frame literal ``radiosim.frozen-cirs-rigid-era.v1`` names a *site-specific
+The m-mode frame literal ``radiosim.frozen-cirs-rigid-era.v2`` names a *site-specific
 and executable* construction, not a shorthand for an unspecified Astropy
 transform.  The present direct path transforms ICRS directions to ``AltAz`` at
 every UTC instant and reconstructs an operational apparent direction; that is
 not a one-parameter rigid rotation about a fixed celestial ``z`` axis, and
 calling it m-mode compatible would recreate a frame ambiguity.
 
-Four things are therefore normative here.
+Five things are therefore normative here.
 
 1. **One polar-motion unit conversion.**  ``pm_xy`` returns arcseconds,
    ``float(erfa.DAS2R)`` converts once, and ``erfa.pom00`` receives radians.
    Passing the unitless arcsecond values, applying ``DAS2R`` twice, or taking a
    different unit path is forbidden, and both unit literals are serialized.
-2. **A geocentric anchor.**  The CIRS frame is explicitly ``CIRS(obstime=t0)``;
-   passing ``location=site`` is forbidden because it would add a different
-   topocentric/diurnal-aberration model.
+2. **A geocentric anchor at mid-cycle.**  The CIRS frame is explicitly
+   ``CIRS(obstime=t0)`` with ``t0`` half a turn after the first sample centre,
+   and polar motion is read there too.  What the frozen frame leaves out --
+   the annual aberration, precession and nutation of one day -- grows with the
+   distance from the anchor, so the middle of the cycle halves its largest
+   value.  The rotation phase is still counted from the first sample centre.
+   Passing ``location=site`` is forbidden: the diurnal aberration it would add
+   to the sky turns with the Earth, so it belongs to item 5 and not to a
+   frozen celestial frame.
 3. **The SOFA passive attitude.**  ``[ITRS] = RPOM0 R3(ERA) [CIRS]``, matching
    ``c2tcio``.  Because ``R3(a) R3(b) = R3(a+b)``, ``T(alpha) = T(0) R3(alpha)``
    and the ``exp(+i m alpha)`` transfer law follows.  No transpose,
@@ -24,6 +30,14 @@ Four things are therefore normative here.
    transport is Richardson-extrapolated from public ``SkyCoord`` transforms at
    ``h = 2**-12 rad``.  A private frame-graph helper or a position-angle
    shortcut is explicitly not an equivalent authority.
+5. **Diurnal aberration in the ground frame.**  The site moves East at a speed
+   that is constant in the terrestrial frame, so the aberration it causes is
+   one fixed map of terrestrial directions (:meth:`FrozenFrame.apparent_enu`).
+   The instrument's response to the sky is its response to the aberrated
+   direction, still a fixed function on the rotating sphere, so the
+   ``exp(+i m alpha)`` law is untouched.  East is perpendicular to Up, so the
+   map never changes the sign of the elevation and every horizon root below is
+   exactly the one without it.
 
 The frozen half also lives here.  For each frozen CIRS direction the
 attitude makes
@@ -105,6 +119,8 @@ __all__ = [
 PM_SOURCE_UNIT: Final = "arcsec"
 POM00_ARGUMENT_UNIT: Final = "rad"
 
+_SPEED_OF_LIGHT_M_PER_S: Final[float] = 299792458.0
+
 #: The fixed Richardson step and halving bound.
 TANGENT_STEP_RAD: Final[float] = 2.0**-12
 TANGENT_HALVING_LIMIT_RAD: Final[float] = 2e-10
@@ -150,7 +166,7 @@ SCAN_UNRESOLVED_WIDTH_TURN: Final[Fraction] = Fraction(1, 2**44)
 SCAN_ROOT_RESIDUAL: Final[float] = 5e-12
 
 #: The scan's schema and algorithm literal.
-SCAN_SCHEMA: Final = "radiosim.mmode-operational-horizon-scan.v1"
+SCAN_SCHEMA: Final = "radiosim.mmode-operational-horizon-scan.v2"
 
 #: The three exact terminal-cell classifications.
 SCAN_CLASSIFICATIONS: Final[tuple[str, ...]] = (
@@ -265,6 +281,15 @@ def _enu_basis(longitude_rad: float, latitude_rad: float) -> dict[str, np.ndarra
     }
 
 
+def _boosted_east(enu: Any, beta: float) -> np.ndarray:
+    """Return unit ``(E, N, U)`` directions aberrated by a velocity ``beta`` East."""
+    directions = np.atleast_2d(np.asarray(enu, dtype=np.float64))
+    contraction = math.sqrt((1.0 - beta) * (1.0 + beta))
+    moved = directions * contraction
+    moved[:, 0] = directions[:, 0] + beta
+    return moved / (1.0 + beta * directions[:, 0])[:, None]
+
+
 @dataclass(frozen=True, slots=True)
 class GeocentricCirsAnchor:
     """The retained record of the geocentric ``CIRS(obstime=t0)``.
@@ -328,6 +353,12 @@ class FrozenFrame:
     tt_two_part: tuple[float, float]
     ut1_two_part: tuple[float, float]
     utc_two_part: tuple[float, float]
+    #: The CIRS anchor instant, half a turn after the phase origin, as two-part
+    #: TT; ``tt_two_part``, ``ut1_two_part`` and ``utc_two_part`` are the phase
+    #: origin itself, the first sample centre.
+    anchor_tt_two_part: tuple[float, float]
+    #: The site's eastward speed in the terrestrial frame over that of light.
+    diurnal_aberration_beta: float
     cirs_frame: Any
     iers_resource_path: str
     iers_table_sha256: str
@@ -372,6 +403,22 @@ class FrozenFrame:
         return np.asarray(self.cirs_to_itrs_anchor) @ passive_r3(
             float(relative_phase_rad)
         )
+
+    def apparent_enu(self, enu: Any) -> np.ndarray:
+        r"""Return the aberrated ``(E, N, U)`` directions a moving site sees.
+
+        The aberration of a site moving East at ``beta c``,
+
+        .. math:: n' = \frac{n\sqrt{1-\beta^2}+\bigl(1+(1-\sqrt{1-\beta^2})\,
+            n_E/\beta\bigr)\beta\hat E}{1+\beta n_E},
+
+        whose Up component is ``n``'s times a positive factor.
+        """
+        return _boosted_east(enu, self.diurnal_aberration_beta)
+
+    def geometric_enu(self, apparent: Any) -> np.ndarray:
+        """Return the directions :meth:`apparent_enu` maps onto ``apparent``."""
+        return _boosted_east(apparent, -self.diurnal_aberration_beta)
 
     def transport_tangent_frame(
         self,
@@ -428,6 +475,9 @@ def build_frozen_frame(
 ) -> FrozenFrame:
     """Build the one frozen-CIRS rigid-ERA frame of a run.
 
+    ``start_time`` is the first sample centre, the origin of the rotation
+    phase; the celestial frame and polar motion are taken half a turn later.
+
     Every operation runs inside the installed bundled-IERS context, so no network lookup or implicit Astropy table selection can
     occur.
     """
@@ -436,15 +486,24 @@ def build_frozen_frame(
     from astropy.coordinates import CIRS, EarthLocation
     from astropy.time import Time
 
-    from radiosim.core.mmode.time import installed_iers
+    from radiosim.core.mmode.time import ERA_RATE_TURNS_PER_UT1_DAY, installed_iers
 
     with installed_iers_context() as resolved:
-        anchor = Time(str(start_time).strip(), scale="utc")
-        anchor_ut1 = anchor.ut1
+        start = Time(str(start_time).strip(), scale="utc")
+        start_ut1 = start.ut1
+        start_tt = start.tt
+        ut1_two_part = (float(start_ut1.jd1), float(start_ut1.jd2))
+        tt_two_part = (float(start_tt.jd1), float(start_tt.jd2))
+        utc_two_part = (float(start.jd1), float(start.jd2))
+        half_turn = Fraction(1, 2) / ERA_RATE_TURNS_PER_UT1_DAY
+        anchor = Time(
+            ut1_two_part[0],
+            float(Fraction(ut1_two_part[1]) + half_turn),
+            format="jd",
+            scale="ut1",
+        ).utc
         anchor_tt = anchor.tt
-        ut1_two_part = (float(anchor_ut1.jd1), float(anchor_ut1.jd2))
-        tt_two_part = (float(anchor_tt.jd1), float(anchor_tt.jd2))
-        utc_two_part = (float(anchor.jd1), float(anchor.jd2))
+        anchor_tt_two_part = (float(anchor_tt.jd1), float(anchor_tt.jd2))
 
         # Step 1: polar motion has exactly one unit conversion.
         xp_quantity, yp_quantity = resolved.table.pm_xy(anchor)
@@ -453,12 +512,12 @@ def build_frozen_frame(
         das2r_rad_per_arcsec = float(erfa.DAS2R)
         xp0_rad = xp0_arcsec * das2r_rad_per_arcsec
         yp0_rad = yp0_arcsec * das2r_rad_per_arcsec
-        sp0_rad = float(erfa.sp00(*tt_two_part))
+        sp0_rad = float(erfa.sp00(*anchor_tt_two_part))
         rpom0 = np.asarray(
             erfa.pom00(xp0_rad, yp0_rad, sp0_rad), dtype=np.float64
         ).reshape(3, 3)
 
-        # Step 3: the SOFA passive attitude at the anchor.
+        # Step 3: the SOFA passive attitude at the phase origin.
         era0_rad = float(erfa.era00(*ut1_two_part))
         anchor_matrix = rpom0 @ passive_r3(era0_rad)
 
@@ -485,6 +544,14 @@ def build_frozen_frame(
             ],
             dtype=np.float64,
         )
+        # Step 5: the site's eastward speed, as ``erfa.pvtob`` has it.  One UT1
+        # day is 86400 SI seconds to a few parts in 1e8.
+        rotation_rad_per_second = TAU * float(ERA_RATE_TURNS_PER_UT1_DAY) / 86400.0
+        diurnal_aberration_beta = (
+            rotation_rad_per_second
+            * math.hypot(float(itrs_xyz[0]), float(itrs_xyz[1]))
+            / _SPEED_OF_LIGHT_M_PER_S
+        )
 
     site_manifest = {
         "schema_version": "radiosim.mmode-site.v1",
@@ -496,7 +563,9 @@ def build_frozen_frame(
     site_sha256 = object_digest("radiosim.mmode-site.v1", site_manifest)
 
     frame_matrix_manifest = {
-        "schema_version": "radiosim.mmode-frame-matrices.v1",
+        "schema_version": "radiosim.mmode-frame-matrices.v2",
+        "anchor_tt_f64be": [f64be(value) for value in anchor_tt_two_part],
+        "diurnal_aberration_beta_f64be": f64be(diurnal_aberration_beta),
         "era0_rad_f64be": f64be(era0_rad),
         "rpom0_f64be": [f64be(value) for value in rpom0.reshape(-1).tolist()],
         "cirs_to_itrs_anchor_f64be": [
@@ -507,13 +576,13 @@ def build_frozen_frame(
         "local_up_itrs_f64be": [f64be(value) for value in basis["up"].tolist()],
     }
     frame_matrix_sha256 = object_digest(
-        "radiosim.mmode-frame-matrices.v1", frame_matrix_manifest
+        "radiosim.mmode-frame-matrices.v2", frame_matrix_manifest
     )
 
     resolved = installed_iers()
     return FrozenFrame(
         frame_model=MMODE_FRAME_MODEL,
-        start_time_iso=str(anchor.utc.isot),
+        start_time_iso=str(start.utc.isot),
         longitude_deg=longitude,
         latitude_deg=latitude,
         height_m=height,
@@ -535,6 +604,8 @@ def build_frozen_frame(
         tt_two_part=tt_two_part,
         ut1_two_part=ut1_two_part,
         utc_two_part=utc_two_part,
+        anchor_tt_two_part=anchor_tt_two_part,
+        diurnal_aberration_beta=diurnal_aberration_beta,
         cirs_frame=cirs_frame,
         iers_resource_path=resolved.resource_path,
         iers_table_sha256=resolved.table_sha256,
@@ -923,8 +994,11 @@ def scan_operational_horizon(
 
     The initial partition of ``[h_N^-, h_N^+]`` is the uniform exact-turn grid
     of spacing ``h_0 = 2**-12`` turn, refined so that every retained centre and
-    edge turn from the same grid object and every frozen root bound
-    is also a cell boundary.  ``f_o`` is evaluated exactly once at every
+    edge turn from the same grid object is also a cell boundary for every
+    direction, and each direction's own frozen root bounds are cell boundaries
+    for that direction.  (Until schema ``v1`` every direction was cut at every
+    other direction's bounds too, so the evaluation count and the memory grew
+    as the square of the direction count.)  ``f_o`` is evaluated exactly once at every
     distinct cell boundary; evaluations are batched, each boundary value is
     computed once and reused, and the evaluation set is deterministic.
 
@@ -987,8 +1061,6 @@ def scan_operational_horizon(
         lower, upper = grid.exposure_turns(index)
         base.add(lower)
         base.add(upper)
-    for bounds in frozen_root_bounds:
-        base.update(bounds)
     shared = sorted(bound for bound in base if horizon_lo <= bound <= horizon_hi)
 
     with installed_iers_context():
@@ -1008,6 +1080,35 @@ def scan_operational_horizon(
         root_free = margins > 0.0
         crossing = (low_values * high_values) < 0.0
         ambiguous = ~(root_free | crossing)
+
+        # A direction's own frozen root bounds cut the shared cells they fall
+        # in, for that direction only.  Such a cell leaves the vectorized pass,
+        # and its parts enter the queue below like any other unclassified cell.
+        owned_cuts: dict[tuple[int, int], set[Fraction]] = {}
+        for direction, bounds in enumerate(frozen_root_bounds):
+            for bound in bounds:
+                if not horizon_lo < bound < horizon_hi:
+                    continue
+                cell = bisect.bisect_right(shared, bound) - 1
+                if shared[cell] != bound:
+                    owned_cuts.setdefault((cell, direction), set()).add(bound)
+        cut_pairs = [
+            (key, bound) for key in sorted(owned_cuts) for bound in owned_cuts[key]
+        ]
+        cut_values = dict(
+            zip(
+                cut_pairs,
+                trajectory.at_pairs(
+                    [key[1] for key, _bound in cut_pairs],
+                    [bound for _key, bound in cut_pairs],
+                ).tolist(),
+                strict=True,
+            )
+        )
+        for cell, direction in owned_cuts:
+            root_free[cell, direction] = False
+            crossing[cell, direction] = False
+            ambiguous[cell, direction] = False
 
         # A shared-grid cell the vectorized pass did not prove root-free is
         # replaced in the terminal partition by whatever the queue produces
@@ -1037,6 +1138,24 @@ def scan_operational_horizon(
                     float(high_values[cell_index, direction]),
                 )
             )
+        for key in sorted(owned_cuts):
+            cell, direction = key
+            edges = [shared[cell], *sorted(owned_cuts[key]), shared[cell + 1]]
+            values = [
+                float(low_values[cell, direction]),
+                *(cut_values[(key, bound)] for bound in edges[1:-1]),
+                float(high_values[cell, direction]),
+            ]
+            for position in range(len(edges) - 1):
+                pending.append(
+                    (
+                        direction,
+                        edges[position],
+                        edges[position + 1],
+                        values[position],
+                        values[position + 1],
+                    )
+                )
 
         while pending:
             classified: list[tuple[int, Fraction, Fraction, float, float]] = []
@@ -1340,13 +1459,22 @@ def scan_operational_horizon(
         widest = len(shared) + max((len(rows) for rows in extra), default=0) + 1
         index_json = [str(index) for index in range(widest)]
         names = [json.dumps(field, ensure_ascii=True) for field in SCAN_ROW_FIELDS]
-        excluded_tail = (
-            f',{names[4]}:"ceiling_excludes_root"'
-            f',{names[5]}:"%s",{names[6]}:"%s",{names[7]}:"%s"'
-            f",{names[8]}:%s,{names[9]}:%s"
+        # One shared cell's text between its index and its first value, and the
+        # text after its values, which the two signs decide.
+        cell_text = [
+            f",{names[2]}:{shared_turn_json[cell]}"
+            f",{names[3]}:{shared_turn_json[cell + 1]}"
+            f',{names[4]}:"ceiling_excludes_root",{names[5]}:"'
+            for cell in range(len(shared) - 1)
+        ]
+        high_text, margin_text = f'",{names[6]}:"', f'",{names[7]}:"'
+        sign_text = {
+            (low, high): f'",{names[8]}:{low},{names[9]}:{high}'
             f",{names[10]}:null,{names[11]}:null"
             f",{names[12]}:null,{names[13]}:null}}"
-        )
+            for low in (-1, 0, 1)
+            for high in (-1, 0, 1)
+        }
         # Every extra row belongs to the shared cell its lower bound falls in,
         # which is what restores the ascending ``turn_lo`` order without a
         # global sort over exact rationals.
@@ -1373,8 +1501,13 @@ def scan_operational_horizon(
             margin_hex = (
                 np.ascontiguousarray(margins[:, direction], dtype=">f8").tobytes().hex()
             )
-            low_signs = np.sign(low_values[:, direction]).astype(np.int64)
-            high_signs = np.sign(high_values[:, direction]).astype(np.int64)
+            signs = list(
+                zip(
+                    np.sign(low_values[:, direction]).astype(np.int64).tolist(),
+                    np.sign(high_values[:, direction]).astype(np.int64).tolist(),
+                    strict=True,
+                )
+            )
 
             owned = parents[direction]
             by_parent: dict[int, list[dict[str, Any]]] = {}
@@ -1385,36 +1518,26 @@ def scan_operational_horizon(
             chunks: list[bytes] = []
             crossing_count = 0
             cell_index = 0
-            smallest = math.inf
-            for cell in range(len(shared) - 1):
-                if keep[cell]:
-                    margin = float(margins[cell, direction])
-                    if margin < smallest:
-                        smallest = margin
-                    chunks.append(
+            kept_margins = margins[keep, direction]
+            smallest = float(np.min(kept_margins)) if kept_margins.size else math.inf
+            # Runs of untouched shared cells, and the subdivided cell after each.
+            run_start = 0
+            for cell in [*np.flatnonzero(~keep).tolist(), len(shared) - 1]:
+                offset = cell_index - run_start
+                chunks.extend(
+                    [
                         (
-                            prefix
-                            + index_json[cell_index]
-                            + ","
-                            + names[2]
-                            + ":"
-                            + shared_turn_json[cell]
-                            + ","
-                            + names[3]
-                            + ":"
-                            + shared_turn_json[cell + 1]
-                            + excluded_tail
-                            % (
-                                low_hex[cell * 16 : cell * 16 + 16],
-                                high_hex[cell * 16 : cell * 16 + 16],
-                                margin_hex[cell * 16 : cell * 16 + 16],
-                                low_signs[cell],
-                                high_signs[cell],
-                            )
-                        ).encode("utf-8")
-                    )
-                    cell_index += 1
-                    continue
+                            f"{prefix}{index_json[offset + kept]}{cell_text[kept]}"
+                            f"{low_hex[kept * 16 : kept * 16 + 16]}{high_text}"
+                            f"{high_hex[kept * 16 : kept * 16 + 16]}{margin_text}"
+                            f"{margin_hex[kept * 16 : kept * 16 + 16]}"
+                            f"{sign_text[signs[kept]]}"
+                        ).encode()
+                        for kept in range(run_start, cell)
+                    ]
+                )
+                cell_index += cell - run_start
+                run_start = cell + 1
                 for row in by_parent.get(cell, ()):
                     canonical = {
                         "direction_id": direction_ids[direction],

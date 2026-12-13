@@ -491,8 +491,8 @@ class LoadedMModeSolverSnapshot:
     Reconstruction needs an
     object with the snapshot's own surface, and the *solver's*
     ``MModeSolverSnapshot`` is not it: that class also carries the
-    gate record and the frozen certificate cubes, which are deliberately kept
-    out of the serialized twenty-key set.  This is the reader's arm --
+    identities of the frozen certificate cubes, which are deliberately kept
+    out of the serialized key set.  This is the reader's arm --
     exactly the stored keys, in the stored order, and an explicit refusal for
     the run-time-only fields rather than a plausible-looking zero.
     """
@@ -537,11 +537,14 @@ class LoadedMModeSolverSnapshot:
 
     @property
     def direct_gate(self) -> Any:
-        """Refuse: the gate record is not part of the stored snapshot."""
-        raise InvalidResultError(
-            "a deserialized m-mode snapshot carries no gate record; "
-            "read it from the run that produced the file"
-        )
+        """Return the stored every-run gate record."""
+        from radiosim.core.mmode.solver import DirectGateRecord
+
+        stored = cast(Mapping[str, Any], _json_shaped(self.stored["direct_gate"]))
+        try:
+            return DirectGateRecord.from_stored_mapping(stored)
+        except (TypeError, ValueError) as exc:
+            raise InvalidResultError("the stored m-mode gate is invalid") from exc
 
     def as_mapping(self) -> dict[str, Any]:
         """Return the stored snapshot, in its stored key order.
@@ -1948,6 +1951,7 @@ MMODE_SOLVER_SNAPSHOT_KEYS: tuple[str, ...] = (
     "iers_table_sha256",
     "frame_certificate_sha256",
     "transform_execution_policy",
+    "direct_gate",
 )
 
 

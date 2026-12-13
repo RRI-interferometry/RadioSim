@@ -120,7 +120,7 @@ Truncation is gated, not assumed
 --------------------------------
 
 Every m-mode production run executes a **two-tier gate** (predicate
-``sci004_two_tier_direct.v4``) before any result or
+``sci004_two_tier_direct.v5``) before any result or
 output path is created. A run that fails it has no result: the limits are fixed
 and are never widened to admit a run.
 

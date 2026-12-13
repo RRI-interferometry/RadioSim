@@ -280,12 +280,13 @@ def test_mmode_refuses_a_tracked_centre_at_the_config_stage(tmp_path) -> None:
         "simulator": "mmode",
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
-            "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+            "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 64,
             "mmax": 64,
             "quadrature_nside": 64,
             "working_memory_bytes": 1073741824,
+            "deficit_tolerance": "recorded_only",
         },
         "solver": {"workers": 1, "executor": "thread"},
     }

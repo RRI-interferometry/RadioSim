@@ -130,12 +130,13 @@ def mmode_mapping(
             "simulator": "mmode",
             "mmode": {
                 "convention": "radiosim.mmode-forward.v1",
-                "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+                "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
                 "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                 "lmax": 16,
                 "mmax": 15,
                 "quadrature_nside": 8,
                 "working_memory_bytes": 1 << 30,
+                "deficit_tolerance": "recorded_only",
             },
         },
         "workflow": {"save_results": False, "output_dir": str(root / "out")},
@@ -221,9 +222,16 @@ def _random_directions(count: int, seed: int) -> np.ndarray:
     return oracle.unit(np.random.default_rng(seed).normal(size=(count, 3)))
 
 
-def _frozen_pair(context: Any, directions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _frozen_pair(
+    context: Any, location: Any, directions: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The frozen pair at the geometric direction, carried to the apparent one."""
     pole = np.asarray(context.frozen_pole_enu, dtype=float)
-    north = oracle.unit(pole - (directions @ pole)[:, None] * directions)
+    geometric = directions
+    for _ in range(3):  # the inverse of the aberration, by fixed point
+        geometric = geometric + directions - oracle.aberrated(geometric, location)
+    north = oracle.unit(pole - (geometric @ pole)[:, None] * geometric)
+    north = oracle.rodrigues(north, geometric, directions)
     return north, np.cross(north, directions)
 
 
@@ -239,7 +247,7 @@ def test_frame_maps_carry_the_frozen_pair_onto_the_receptor_frame(
     directions = _random_directions(3000, 7)
     directions = directions[directions[:, 2] > 1e-3]
     maps = solver._frozen_basis_maps(context, directions, horizon=True)  # pyright: ignore[reportPrivateUsage]
-    north, east = _frozen_pair(context, directions)
+    north, east = _frozen_pair(context, request.location, directions)
     up = np.array([0.0, 0.0, 1.0])
     if frame == "az_za":
         frame_north = oracle.unit(up - directions[:, 2:3] * directions)
@@ -307,7 +315,7 @@ def test_the_short_dipole_kernel_is_the_projected_dipole_field(
         )
     )
     jones = context.receptor_matrices[0] @ response @ maps[0]
-    north, east = _frozen_pair(context, directions)
+    north, east = _frozen_pair(context, request.location, directions)
     dipole = np.stack(
         (
             np.stack((north @ np.array([1.0, 0, 0]), east @ np.array([1.0, 0, 0])), -1),
@@ -315,7 +323,9 @@ def test_the_short_dipole_kernel_is_the_projected_dipole_field(
         ),
         -2,
     )
-    assert np.max(np.abs(jones - dipole)) < 1e-14
+    # 1.2e-14 at the direction closest to the pole, where the pair the oracle
+    # carries along is worst conditioned.
+    assert np.max(np.abs(jones - dipole)) < 3e-14
 
 
 # --- the harmonic path against an independent direct sum ---------------------------

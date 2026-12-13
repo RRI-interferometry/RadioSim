@@ -129,12 +129,13 @@ def _mmode(root: Path, fraction: float, monkeypatch: pytest.MonkeyPatch):
         "simulator": "mmode",
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
-            "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+            "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
             "mmax": 16,
             "quadrature_nside": 8,
             "working_memory_bytes": 1073741824,
+            "deficit_tolerance": "recorded_only",
         },
     }
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: _sky())

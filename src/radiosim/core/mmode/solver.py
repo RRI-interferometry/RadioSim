@@ -18,7 +18,7 @@ exposure-averaged synthesis is
     \bar V_k=\sum_{m=-m_{max}}^{m_{max}}w_m v_m e^{+i2\pi m u_k},
     \qquad w_m=\operatorname{sinc}(\pi m\,\Delta u).
 
-The truncation gate (``sci004_two_tier_direct.v4``,
+The truncation gate (``sci004_two_tier_direct.v5``,
 :func:`evaluate_two_tier_gate`) is not a fixture-only diagnostic: it runs on
 **every production run**, *before any result or output path is created*, and
 has four parts.
@@ -32,16 +32,18 @@ has four parts.
   passes at a residual of at most ``1e-8`` of the largest direct visibility,
   or at most ``1e-3`` of it with a tail that falls fast enough.  It is the
   check that the harmonic sum has converged in ``l``.
-* Tier 1b records the with-horizon shell (production against ``qcheck``
-  quadrature) with no limit.
+* Tier 1b holds the production cube's own quadrature shell (production against
+  ``qcheck`` quadrature, the horizon included) to tier 1a's limits.
 * Tier 2 compares the synthesized cube ``V0`` with the complete final
   128-node horizon-split frozen-frame direct cube ``F128`` and its
-  root-enclosure error cube ``EF``, through ``U = abs(V0 - F128) + EF``.  It
-  holds ``V0`` to **no absolute bound**: the strict horizon step makes the
-  with-horizon kernel non-band-limited, so the deficit is attributed rather
-  than called agreement, and the tier passes when ``max(U)`` falls strictly
-  from ``lmax / 4`` to ``lmax / 2`` to ``lmax`` and by at least a factor of
-  two from the first to the last.
+  root-enclosure error cube ``EF``, through ``U = abs(V0 - F128) + EF``.  The
+  horizon's step makes the kernel of a source that rises or sets
+  non-band-limited, so the deficit is attributed rather than called agreement.
+  The tier passes when ``max(U)`` falls strictly from ``lmax / 4`` to
+  ``lmax / 2`` to ``lmax`` and by at least a factor of two from the first to
+  the last, or is already within ``1e-8`` of the largest direct visibility;
+  and, when the run states ``execution.mmode.deficit_tolerance``, when it is
+  also at most that fraction of the largest direct visibility.
 
 One more mandatory step comes ahead of all of it: an authenticated
 ``FrameApplicabilityCertificate``, computed in memory for every solve, before
@@ -59,7 +61,7 @@ import hashlib
 import json
 import math
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from dataclasses import field as dataclass_field
 from fractions import Fraction
 from importlib import import_module
@@ -111,6 +113,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 __all__ = [
     "CONVERGENCE_FACTOR_FLOOR",
+    "DEFICIT_RESOLVED_FRACTION",
     "HORIZON_FREE_ABSOLUTE_FLOOR_JY",
     "HORIZON_FREE_L2_LIMIT",
     "HORIZON_FREE_RELATIVE_LIMIT",
@@ -149,7 +152,7 @@ __all__ = [
 ]
 
 #: The two-tier predicate identifier.
-TWO_TIER_PREDICATE_ID: Final = "sci004_two_tier_direct.v4"
+TWO_TIER_PREDICATE_ID: Final = "sci004_two_tier_direct.v5"
 
 #: The fixed tier-1a limits and tier-2 convergence floor.  New
 #: New bounds; no existing tolerance is changed and none may be widened.
@@ -157,6 +160,10 @@ HORIZON_FREE_RELATIVE_LIMIT: Final[float] = 1e-8
 HORIZON_FREE_ABSOLUTE_FLOOR_JY: Final[float] = 1e-10
 HORIZON_FREE_L2_LIMIT: Final[float] = 1e-8
 CONVERGENCE_FACTOR_FLOOR: Final[float] = 2.0
+
+#: The fraction of the largest direct visibility at which a tier-2 deficit is
+#: resolved and need not fall further.
+DEFICIT_RESOLVED_FRACTION: Final[float] = 1e-8
 
 #: Tier 1c's tail floor.  Unless the horizon-free truncation residual at
 #: ``lmax`` is already at most ``HORIZON_FREE_RELATIVE_LIMIT`` of the largest
@@ -226,7 +233,7 @@ FRAME_CERTIFICATE_FAILURE_TEMPLATE: Final = (
 
 @dataclass(frozen=True, slots=True)
 class DirectGateRecord:
-    """The ``sci004_two_tier_direct.v4`` every-run gate record.
+    """The ``sci004_two_tier_direct.v5`` every-run gate record.
 
     Tier 1a: the same pipeline evaluated with the horizon factor replaced by
     ``H === 1`` on the production and ``qcheck`` quadratures gives ``W0`` and
@@ -237,9 +244,10 @@ class DirectGateRecord:
     error only.  Defects of the harmonic pipeline are what tier 1c can see: its
     direct sum shares only the kernel and the resolved sky with it.
 
-    Tier 1b records the with-horizon shell.  It carries **no universal limit**:
-    the strict horizon step makes no finite quadrature exact, so its bound is a
-    reviewed per-fixture ``quadrature_budget_jy``.
+    Tier 1b holds the production cube's quadrature shell to the same limits.
+    The horizon's step is integrated on the half sphere above it, where the
+    kernel is smooth, so this shell converges as tier 1a's does; before ``v5``
+    the step crossed the quadrature's rings and the shell was recorded only.
 
     Tier 1c measures what tier 1a cannot: whether the horizon-free harmonic
     sum has converged in ``l``.  Tier 1a compares two quadratures of the same
@@ -254,9 +262,14 @@ class DirectGateRecord:
     tier, either on the tail factor or on the residual.
 
     Tier 2 is the attributed comparison.  The deficit is never called agreement
-    -- its obligations are convergence and disclosure -- and the reference is
-    the certificate's own retained final 128-node frozen direct cube and its
-    root-enclosure error cube, never an alternate recomputation or a subset.
+    -- its obligations are convergence, disclosure and the run's own stated
+    tolerance -- and the reference is the certificate's own retained final
+    128-node frozen direct cube and its root-enclosure error cube, never an
+    alternate recomputation or a subset.  ``deficit_tolerance`` is the
+    document's ``execution.mmode.deficit_tolerance``, ``None`` for
+    ``"recorded_only"``.  A deficit within ``deficit_resolved_limit_jy`` (``1e-8``
+    of the largest direct visibility) needs no further fall: once two levels are
+    both at rounding noise, neither is larger than the other by a factor.
     """
 
     predicate_id: str
@@ -276,6 +289,7 @@ class DirectGateRecord:
     horizon_free_shell_l2_limit: float
     quadrature_shell_max_jy: float
     quadrature_shell_l2: float
+    quadrature_shell_max_limit_jy: float
     horizon_free_direct_cube_sha256: str
     truncation_lmax: int
     truncation_lcheck: int
@@ -293,6 +307,9 @@ class DirectGateRecord:
     deficit_max_quarter_jy: float
     deficit_max_half_jy: float
     convergence_factor: float
+    reference_max_jy: float
+    deficit_resolved_limit_jy: float
+    deficit_tolerance: float | None
     pass_: bool
 
     def as_mapping(self) -> dict[str, Any]:
@@ -315,6 +332,7 @@ class DirectGateRecord:
             "horizon_free_shell_l2_limit": self.horizon_free_shell_l2_limit,
             "quadrature_shell_max_jy": self.quadrature_shell_max_jy,
             "quadrature_shell_l2": self.quadrature_shell_l2,
+            "quadrature_shell_max_limit_jy": self.quadrature_shell_max_limit_jy,
             "horizon_free_direct_cube_sha256": self.horizon_free_direct_cube_sha256,
             "truncation_lmax": self.truncation_lmax,
             "truncation_lcheck": self.truncation_lcheck,
@@ -336,8 +354,55 @@ class DirectGateRecord:
             "deficit_max_quarter_jy": self.deficit_max_quarter_jy,
             "deficit_max_half_jy": self.deficit_max_half_jy,
             "convergence_factor": self.convergence_factor,
+            "reference_max_jy": self.reference_max_jy,
+            "deficit_resolved_limit_jy": self.deficit_resolved_limit_jy,
+            "deficit_tolerance": self.deficit_tolerance,
             "pass": self.pass_,
         }
+
+    def stored_mapping(self) -> dict[str, Any]:
+        """Return :meth:`as_mapping` for JSON, an unbounded ratio as ``None``.
+
+        The two ratios are infinite only when their denominator, a residual of
+        an exactly zero sky, is zero.
+        """
+        return {
+            key: None if isinstance(value, float) and math.isinf(value) else value
+            for key, value in self.as_mapping().items()
+        }
+
+    @classmethod
+    def from_stored_mapping(cls, stored: Mapping[str, Any]) -> DirectGateRecord:
+        """Rebuild the record :meth:`stored_mapping` was written from.
+
+        Raises
+        ------
+        ValueError
+            The mapping does not have exactly the record's keys, or a value is
+            not a finite number, string or boolean of its field's type.
+        """
+        kinds = {
+            "pass" if entry.name == "pass_" else entry.name: str(entry.type)
+            for entry in fields(cls)
+        }
+        if set(stored) != set(kinds):
+            raise ValueError("a stored gate record must carry the exact key set")
+        values: dict[str, Any] = {}
+        for name, kind in kinds.items():
+            value = stored[name]
+            ratio = name in ("horizon_free_tail_factor", "convergence_factor")
+            if value is None and (ratio or name == "deficit_tolerance"):
+                values[name] = math.inf if ratio else None
+                continue
+            if kind.startswith("float"):
+                valid = type(value) in (int, float) and math.isfinite(value)
+                value = float(value) if valid else value
+            else:
+                valid = type(value).__name__ == kind
+            if not valid:
+                raise ValueError(f"a stored gate record has an invalid {name}")
+            values["pass_" if name == "pass" else name] = value
+        return cls(**values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,6 +470,7 @@ class MModeSolverSnapshot:
             "iers_table_sha256": self.iers_table_sha256,
             "frame_certificate_sha256": self.frame_certificate_sha256,
             "transform_execution_policy": MMODE_EXECUTION_POLICY,
+            "direct_gate": self.direct_gate.stored_mapping(),
         }
 
     def to_snapshot(self) -> dict[str, Any]:
@@ -536,15 +602,19 @@ def evaluate_two_tier_gate(
     horizon_free_direct_quadrature_jy: float,
     truncation_lmax: int,
     truncation_lcheck: int,
+    deficit_tolerance: float | None,
 ) -> DirectGateRecord:
     """Evaluate the every-run two-tier gate.
 
     It runs before any result or output path is created.  Tier 1a gates the
-    horizon-free shell at ``1e-8``; tier 1b records the with-horizon shell,
-    which carries no universal limit; tier 1c gates the horizon-free
+    horizon-free shell at ``1e-8`` and tier 1b the production cube's shell at
+    the same limits; tier 1c gates the horizon-free
     truncation against the exact horizon-free direct sum (see
     :class:`DirectGateRecord`); tier 2 gates the truncation deficit on strict
-    monotone decrease with ``deficit_max(L1) >= 2 * deficit_max(lmax)``.
+    monotone decrease with ``deficit_max(L1) >= 2 * deficit_max(lmax)`` (or a
+    deficit already within ``1e-8`` of the largest direct visibility), and on
+    ``deficit_tolerance`` times the largest direct visibility unless that is
+    ``None``.
 
     ``horizon_free_qcheck_cube`` is the ``lmax`` cube tier 1c reads,
     ``horizon_free_check_cube`` the same pipeline at ``(lcheck, mcheck)``, and
@@ -586,6 +656,10 @@ def evaluate_two_tier_gate(
     direct_quadrature = float(horizon_free_direct_quadrature_jy)
     if not math.isfinite(direct_quadrature) or direct_quadrature < 0.0:
         raise ValueError("the direct quadrature bound must be finite and non-negative")
+    if deficit_tolerance is not None and not (
+        math.isfinite(deficit_tolerance) and deficit_tolerance > 0.0
+    ):
+        raise ValueError("the deficit tolerance must be a positive finite fraction")
     lmax_level, lcheck_level = int(truncation_lmax), int(truncation_lcheck)
     if not 0 < lmax_level < lcheck_level:
         raise ValueError("tier 1c requires 0 < lmax < lcheck")
@@ -629,13 +703,18 @@ def evaluate_two_tier_gate(
         tail_factor >= tail_floor and truncation <= tail_residual_limit
     )
 
-    # -- Tier 1b: the with-horizon shell, recorded and fixture-budgeted -----
+    # -- Tier 1b: the production cube's shell, at tier 1a's limits -----------
     shell_delta = candidate - shell
     shell_max = float(np.max(np.abs(shell_delta)))
     shell_l2 = float(
         np.linalg.norm(shell_delta.reshape(-1))
         / max(float(np.linalg.norm(shell.reshape(-1))), root_cells)
     )
+    shell_max_limit = (
+        HORIZON_FREE_RELATIVE_LIMIT * max(1.0, float(np.max(np.abs(shell))))
+        + HORIZON_FREE_ABSOLUTE_FLOOR_JY
+    )
+    tier_one_b = shell_max <= shell_max_limit and shell_l2 <= HORIZON_FREE_L2_LIMIT
 
     # -- Tier 2: the attributed truncation deficit --------------------------
     reference_scale = max(1.0, float(np.max(np.abs(reference) + error)))
@@ -653,9 +732,15 @@ def evaluate_two_tier_gate(
         horizon_free_max <= horizon_free_max_limit
         and horizon_free_l2 <= HORIZON_FREE_L2_LIMIT
     )
-    # An exact-zero deficit satisfies both convergence lines.
-    converged = deficit_max == 0.0 or (
+    # A resolved deficit, an exact zero among them, satisfies both convergence
+    # lines; like tier 1c's limits it scales with the sky and has no floor.
+    reference_max = float(np.max(np.abs(reference)))
+    resolved_limit = DEFICIT_RESOLVED_FRACTION * reference_max
+    converged = deficit_max <= resolved_limit or (
         quarter > half > deficit_max and factor >= CONVERGENCE_FACTOR_FLOOR
+    )
+    tolerated = (
+        deficit_tolerance is None or deficit_max <= deficit_tolerance * reference_max
     )
     return DirectGateRecord(
         predicate_id=TWO_TIER_PREDICATE_ID,
@@ -677,6 +762,7 @@ def evaluate_two_tier_gate(
         horizon_free_shell_l2_limit=HORIZON_FREE_L2_LIMIT,
         quadrature_shell_max_jy=shell_max,
         quadrature_shell_l2=shell_l2,
+        quadrature_shell_max_limit_jy=shell_max_limit,
         horizon_free_direct_cube_sha256=_shell_identity(
             horizon_free_exact, "horizon_free_direct"
         ),
@@ -696,7 +782,12 @@ def evaluate_two_tier_gate(
         deficit_max_quarter_jy=quarter,
         deficit_max_half_jy=half,
         convergence_factor=factor,
-        pass_=bool(tier_one_a and tier_one_c and converged),
+        reference_max_jy=reference_max,
+        deficit_resolved_limit_jy=resolved_limit,
+        deficit_tolerance=deficit_tolerance,
+        pass_=bool(
+            tier_one_a and tier_one_b and tier_one_c and converged and tolerated
+        ),
     )
 
 
@@ -1015,6 +1106,11 @@ class KernelContext:
     frozen_pole_enu: np.ndarray = dataclass_field(
         default_factory=lambda: np.array([0.0, 0.0, 1.0])
     )
+    #: ``1 - cos(r)`` of the windows about the frozen north and south poles and
+    #: about the zenith, with ``r`` a distance no visible source comes within,
+    #: or ``0`` for no window: :func:`_singular_point_windows`.
+    pole_window: tuple[float, float] = (0.0, 0.0)
+    zenith_window: float = 0.0
 
     @property
     def n_baselines(self) -> int:
@@ -1040,20 +1136,37 @@ def _enu_components(frame: FrozenFrame, itrs: np.ndarray) -> np.ndarray:
     return np.asarray(itrs, dtype=np.float64) @ basis.T
 
 
+def _cirs_at_anchor(frame: FrozenFrame, enu: np.ndarray) -> np.ndarray:
+    """Return the frozen CIRS directions seen at geometric ``enu`` at phase zero."""
+    basis = np.stack(
+        (
+            np.asarray(frame.local_east_itrs, dtype=np.float64),
+            np.asarray(frame.local_north_itrs, dtype=np.float64),
+            np.asarray(frame.local_up_itrs, dtype=np.float64),
+        ),
+        axis=0,
+    )
+    itrs = np.asarray(enu, dtype=np.float64) @ basis
+    return itrs @ np.asarray(frame.cirs_to_itrs_anchor, dtype=np.float64)
+
+
 def frozen_enu_at_phase(
     frame: FrozenFrame, cirs: np.ndarray, relative_phase_rad: float
 ) -> np.ndarray:
-    """Return the frozen terrestrial ``(E, N, U)`` directions at one phase.
+    """Return the apparent terrestrial ``(E, N, U)`` directions at one phase.
 
     The rigid group composition makes this exact: the whole instrument
-    is fixed in the terrestrial frame and ``T(alpha) = T(0) R3(alpha)``.
+    is fixed in the terrestrial frame and ``T(alpha) = T(0) R3(alpha)``.  The
+    site's diurnal aberration is one more fixed map of terrestrial directions
+    (:meth:`~radiosim.core.mmode.frame.FrozenFrame.apparent_enu`), so it moves
+    every direction the response is read at and leaves the rotation law alone.
     """
     attitude = frame.attitude_at(float(relative_phase_rad))
     itrs = (
         np.atleast_2d(np.asarray(cirs, dtype=np.float64))
         @ np.asarray(attitude, dtype=np.float64).T
     )
-    return _enu_components(frame, itrs)
+    return frame.apparent_enu(_enu_components(frame, itrs))
 
 
 #: The number of continuous derivatives with which :func:`_fold_sine` joins
@@ -1216,6 +1329,128 @@ def elevation_floor_sine(frame: FrozenFrame, cirs: np.ndarray) -> float:
     return min(ELEVATION_FLOOR_SINE_MAXIMUM, minimum - ELEVATION_FLOOR_MARGIN)
 
 
+#: The order ``k`` of the windows about a receptor basis's singular points.  A
+#: larger order falls faster at a large degree and needs a larger one to start.
+#: Orders 5, 6, 8 and 10 were measured with the closest source 15 and 22 degrees
+#: from a pole (``celestial``) and 31 degrees from the zenith (``az_za``), 4 m
+#: baselines at 50 MHz, ``lmax`` 16 to 48 in steps of 8.  Order 10 met tier 1c's
+#: two conditions at the most of those 15 settings: 8, against 5 for order 8.
+SINGULAR_WINDOW_ORDER: Final[int] = 10
+
+#: How far, in radians, a window's edge is kept from the closest visible source.
+SINGULAR_WINDOW_MARGIN_RAD: Final[float] = 1e-3
+
+
+def _window_extent(cosine: float) -> float:
+    """Return ``1 - cos(r)`` for the closest source's distance less the margin."""
+    distance = math.acos(min(1.0, max(-1.0, cosine))) - SINGULAR_WINDOW_MARGIN_RAD
+    return 0.0 if distance <= SINGULAR_WINDOW_MARGIN_RAD else 1.0 - math.cos(distance)
+
+
+def singular_window_extents(
+    frame: FrozenFrame, cirs: np.ndarray
+) -> tuple[tuple[float, float], float]:
+    """Return the pole and zenith window extents a sky leaves room for.
+
+    A source keeps its distance from the frozen poles all day, and passes the
+    zenith at the distance of its highest elevation.  A source that never rises
+    contributes nothing and sets no limit; a source closer to a point than two
+    margins leaves no window there.
+    """
+    if np.size(cirs) == 0:
+        return (1.0, 1.0), 1.0
+    directions = np.atleast_2d(np.asarray(cirs, dtype=np.float64))
+    _lowest, highest = _sky_elevation_range(frame, directions)
+    visible = highest > 0.0
+    if not bool(np.any(visible)):
+        return (1.0, 1.0), 1.0
+    polar = directions[visible, 2]
+    return (
+        (_window_extent(float(np.max(polar))), _window_extent(-float(np.min(polar)))),
+        _window_extent(float(np.max(highest[visible]))),
+    )
+
+
+def _point_window(cosine: np.ndarray, extent: float) -> np.ndarray:
+    """Return ``1 - (1 - u)**k``, ``u = (1 - cos d) / extent``, capped at one.
+
+    ``cosine`` is ``cos d`` of the distance ``d`` from the point.  The window is
+    exactly one from the radius on, joins one with ``k - 1`` continuous
+    derivatives (:data:`SINGULAR_WINDOW_ORDER`), and falls as ``d**2`` at the point.
+    """
+    inside = np.asarray(
+        np.clip(1.0 - (1.0 - cosine) / extent, 0.0, 1.0), dtype=np.float64
+    )
+    return np.asarray(1.0 - inside**SINGULAR_WINDOW_ORDER, dtype=np.float64)
+
+
+def _singular_point_windows(
+    context: KernelContext, directions: np.ndarray
+) -> tuple[list[tuple[str, float]], list[np.ndarray | None]]:
+    r"""Return each antenna's receptor-basis class and response window.
+
+    A receptor basis that winds about a point has no value there.  Receptors
+    that follow the sky wind about the frozen celestial poles, and ``az_za``
+    receptors about the zenith and the nadir; ``ludwig3`` receptors and a
+    full-efield beam are regular over the visible sky.  A transfer function that
+    contains such a point is discontinuous, and its harmonic sum converges about
+    as ``l**-2`` at every source, however far from the point.
+
+    The cube reads the kernel only where a source is, as in
+    :func:`folded_directions`: multiplied by a smooth function that is exactly
+    one wherever a visible source goes and falls to zero at the point, the kernel
+    gives the same cube and is smooth.  An antenna's response takes the square
+    root of :func:`_point_window`, which is linear in the distance there, as
+    the winding of its basis needs.  Two antennas of one class share the winding,
+    so it cancels in their Stokes ``I`` and ``V`` kernels, which are regular and
+    take no window; their ``Q`` and ``U`` kernels, which wind twice, take both.
+    Two antennas of different classes take both windows in all four.
+
+    A source closer to the point than the margin leaves no window (extent zero)
+    and the kernel stays singular, for the gate to judge.  The window about the
+    nadir reaches to the horizon.
+    """
+    rows = len(context.antenna_ids)
+    flags = tuple(context.full_efield) or (False,) * rows
+    term = context.frame_term
+    classes: list[tuple[str, float]] = []
+    for index in range(rows):
+        if flags[index]:
+            classes.append(("regular", 0.0))
+        elif term is None or not term.rotates_row(index):
+            classes.append(("celestial", 0.0))
+        elif term.row_rule(index) == "az_za":
+            classes.append(("az_za", float(term.elevation_coefficient(index))))
+        else:
+            classes.append(("regular", 0.0))
+    responses: dict[str, np.ndarray | None] = {"regular": None}
+    if any(name == "celestial" for name, _ in classes):
+        north, south = context.pole_window
+        polar = context.frame.geometric_enu(directions) @ np.asarray(
+            context.frozen_pole_enu, dtype=np.float64
+        )
+        responses["celestial"] = _joint_response_window(
+            ((polar, north), (-polar, south))
+        )
+    if any(name == "az_za" for name, _ in classes):
+        responses["az_za"] = _joint_response_window(
+            ((directions[:, 2], context.zenith_window), (-directions[:, 2], 1.0))
+        )
+    return classes, [responses[name] for name, _ in classes]
+
+
+def _joint_response_window(
+    points: Sequence[tuple[np.ndarray, float]],
+) -> np.ndarray | None:
+    """Return the square root of the product of the open windows, if any."""
+    window: np.ndarray | None = None
+    for cosine, extent in points:
+        if extent > 0.0:
+            own = _point_window(cosine, extent)
+            window = own if window is None else window * own
+    return None if window is None else np.sqrt(window)
+
+
 def section6_kernel(
     context: KernelContext,
     enu: np.ndarray,
@@ -1243,7 +1478,8 @@ def section6_kernel(
     components in the frozen pair, so each field integrand keeps its spin
     weight whatever ``B_p`` does; how fast the harmonic sum converges depends
     on where the receptor frame is singular (the celestial poles for
-    ``celestial``, the zenith for ``az_za``).
+    ``celestial``, the zenith for ``az_za``), and where no visible source comes
+    near such a point :func:`_singular_point_windows` removes it.
 
     Optional Jones terms enter at the places the direct solver gives them.  The
     direction-independent ones make ``M_p`` a matrix per channel,
@@ -1346,6 +1582,7 @@ def section6_kernel(
         _direction_batch(context, directions) if context.baseline_terms else None
     )
     bases = _frozen_basis_maps(context, directions, horizon=horizon)
+    classes, windows = _singular_point_windows(context, directions)
     kernels = {
         name: np.zeros((count, n_baselines, n_frequencies, 4), dtype=np.complex128)
         for name in requested
@@ -1434,13 +1671,19 @@ def section6_kernel(
             jones_p = antenna_jones[first]
             jones_q = np.conjugate(antenna_jones[second]).transpose(0, 2, 1)
             factor = fringe[baseline_index][:, None] * horizon_factor[:, None]
+            windowed = factor
+            for row_window in (windows[first], windows[second]):
+                if row_window is not None:
+                    windowed = windowed * row_window[:, None]
+            alike = classes[first] == classes[second]
             for name in requested:
                 # ``[J_p (D P^X D) J_q^H]`` in the celestial tangent basis.
                 coherency = (jones_p @ bridged[name]) @ jones_q
                 if closure is not None:
                     coherency = coherency * closure[baseline_index]
                 kernels[name][:, baseline_index, frequency_index, :] = (
-                    coherency.reshape(count, 4) * factor
+                    coherency.reshape(count, 4)
+                    * (factor if alike and name in ("I", "V") else windowed)
                 )
     return kernels
 
@@ -1465,6 +1708,28 @@ def _tangent_pair(
     ``|p x n|``: the pair the coherency is stated in for that pole.
     """
     north = pole[None, :] - (directions @ pole)[:, None] * directions
+    return north, np.cross(north, directions)
+
+
+def _frozen_pair(
+    context: KernelContext, directions: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the frozen ``(North, East)`` pair carried to apparent directions.
+
+    The coherency is stated at the geometric direction ``n`` about the frozen
+    pole; aberration carries it along the great circle to the apparent direction
+    ``n'`` the response is read at, which takes a tangent vector ``v`` at ``n``
+    to ``v - (v.n') (n + n') / (1 + n.n')``.  Both vectors have length
+    ``|p x n|``.
+    """
+    geometric = context.frame.geometric_enu(directions)
+    north, _east = _tangent_pair(
+        np.asarray(context.frozen_pole_enu, dtype=np.float64), geometric
+    )
+    along = np.sum(north * directions, axis=1) / (
+        1.0 + np.sum(geometric * directions, axis=1)
+    )
+    north = north - along[:, None] * (geometric + directions)
     return north, np.cross(north, directions)
 
 
@@ -1515,8 +1780,7 @@ def _frozen_basis_maps(
         return [None] * rows
     latitude = float(context.latitude_rad)
     operational_pole = np.array([0.0, math.cos(latitude), math.sin(latitude)])
-    frozen_pole = np.asarray(context.frozen_pole_enu, dtype=np.float64)
-    frozen_north, _frozen_east = _tangent_pair(frozen_pole, directions)
+    frozen_north, frozen_east = _frozen_pair(context, directions)
 
     def transfer(sampled: np.ndarray, mirror: np.ndarray) -> np.ndarray:
         # Frozen North (reflected where mirrored) lies at position angle
@@ -1558,7 +1822,7 @@ def _frozen_basis_maps(
             folded_map[band] = _folded_tangent_map(
                 directions[band],
                 floor,
-                frozen_pole=frozen_pole,
+                frozen_pair=(frozen_north[band], frozen_east[band]),
                 operational_pole=operational_pole,
             )
 
@@ -1606,7 +1870,7 @@ def _folded_tangent_map(
     directions: np.ndarray,
     floor: float,
     *,
-    frozen_pole: np.ndarray,
+    frozen_pair: tuple[np.ndarray, np.ndarray],
     operational_pole: np.ndarray,
 ) -> np.ndarray:
     r"""Return the differential of the fold, frozen pair to operational pair.
@@ -1629,7 +1893,7 @@ def _folded_tangent_map(
         -sigma * slope / cosine_squared + (1.0 - sigma**2) * sine / cosine_squared**2
     ) / scale
     columns: list[np.ndarray] = []
-    for vector in _tangent_pair(frozen_pole, directions):
+    for vector in frozen_pair:
         unit = vector / np.linalg.norm(vector, axis=1, keepdims=True)
         carried = scale[:, None] * unit
         carried[:, :2] += (scale_slope * unit[:, 2])[:, None] * directions[:, :2]
@@ -3837,6 +4101,7 @@ def _direct_cubes(
                                 )
                         if folds:
                             _require_above_floor(context, enu)
+                        _require_unit_windows(context, enu)
                         kernels = section6_kernel(
                             context,
                             enu,
@@ -3982,6 +4247,22 @@ def _require_above_floor(context: KernelContext, enu: np.ndarray) -> None:
             "an m-mode source direction lies below the elevation floor of its "
             f"kernel: sin(el)={lowest!r}, floor={context.elevation_floor_sine!r}"
         )
+
+
+def _require_unit_windows(context: KernelContext, enu: np.ndarray) -> None:
+    """Refuse a source direction at which a singular-point window is not one.
+
+    The windows end :data:`SINGULAR_WINDOW_MARGIN_RAD` short of the closest
+    frozen source, so this too fails only if the operational and frozen
+    directions are further apart than that.
+    """
+    _classes, windows = _singular_point_windows(context, enu)
+    for window in windows:
+        if window is not None and bool(np.any(window != 1.0)):
+            raise ValueError(
+                "an m-mode source direction lies inside the window of its "
+                "kernel's singular receptor basis"
+            )
 
 
 #: Kernel rows evaluated per call of the horizon-free direct sum.
@@ -4258,7 +4539,7 @@ def transfer_sample_rows(
 
     Each row's ``concatenation_sha256`` is the ``A`` identity over the
     direction-ledger-ordered concatenation of every catalogued direction's packed
-    contribution vector for that cell.  The concatenation is built one grid at a
+    contribution vector to the horizon-free transfer for that cell.  The concatenation is built one grid at a
     time from the same per-node weighting the production transform accumulates,
     so a catalogued node cannot be omitted, reordered or substituted while
     preserving the digest, and no per-direction row array is retained.
@@ -4297,7 +4578,9 @@ def transfer_sample_rows(
                 packed_polarized_conjugate_harmonics(table, theta, phi)
             )
             fields = field_integrands(
-                section6_kernel(context, enu, stokes_fields=STOKES_COMPONENT_ORDER)
+                section6_kernel(
+                    context, enu, horizon=False, stokes_fields=STOKES_COMPONENT_ORDER
+                )
             )
             weighted_fields = {
                 name: fields[name] * weights[:, None, None, None]
@@ -4309,7 +4592,8 @@ def transfer_sample_rows(
         else:
             harmonics = np.conjugate(packed_conjugate_harmonics(table, theta, phi))
             weighted = (
-                section6_kernel(context, enu)["I"] * (weights[:, None, None, None])
+                section6_kernel(context, enu, horizon=False)["I"]
+                * (weights[:, None, None, None])
             )
         for baseline in range(context.n_baselines):
             for frequency in range(context.n_frequencies):
@@ -4363,6 +4647,10 @@ def transfer_sample_rows(
     return rows
 
 
+#: The most harmonic values one block of transfer nodes holds (256 MiB).
+_TRANSFER_HARMONIC_VALUES: Final[int] = 1 << 24
+
+
 def build_production_transfer(
     *,
     context: KernelContext,
@@ -4371,13 +4659,20 @@ def build_production_transfer(
     table: Any,
     horizon: bool = True,
 ) -> np.ndarray:
-    r"""Return ``B^X_{pqfc,lm}`` on the iso-Gauss grid.
+    r"""Return ``B^X_{pqfc,lm}``, with or without the horizon.
 
     ``B_lm = integral(K Y_lm dOmega)`` -- the harmonic is *unconjugated* against
     the conjugated sky expansion, so ``sum_lm B_lm a_lm`` reproduces
-    ``integral(K I dOmega)``.  The grid lives in the frozen CIRS frame, whose
+    ``integral(K I dOmega)``.  The harmonics live in the frozen CIRS frame, whose
     polar axis is the rotation axis, which is what makes the rigid
     group composition give ``B_lm(alpha) = B_lm(0) exp(+i m alpha)`` exactly.
+
+    Without the horizon the kernel is smooth on the whole sphere and the
+    integral is taken on the iso-Gauss grid about the celestial pole.  With it
+    the kernel steps to zero across a great circle that is tilted against that
+    grid's rings, so the integral is taken on the half sphere above the horizon
+    instead (:func:`~radiosim.core.mmode.transfer.horizon_quadrature_grid`),
+    where the kernel is smooth up to the edge.
 
     A scalar block table selects the ``B^I`` alone.  The four-field
     table selects the complete polarized set, with
@@ -4393,7 +4688,7 @@ def build_production_transfer(
     evaluated on the celestial angles of the same node, which is the basis
     the constant receptor cells are anchored to.
 
-    The grid's ``4 * nside`` equally spaced azimuths resolve ``abs(m) <
+    Either grid's ``4 * nside`` equally spaced azimuths resolve ``abs(m) <
     2 * nside`` only (``exp(+2i nside phi)`` equals ``exp(-2i nside phi)`` on
     them), so a table with ``mmax >= 2 * nside`` is refused here rather than
     projected onto an aliased pair.
@@ -4408,24 +4703,17 @@ def build_production_transfer(
         packed_conjugate_harmonics,
         packed_polarized_conjugate_harmonics,
     )
-    from radiosim.core.mmode.transfer import quadrature_grid
+    from radiosim.core.mmode.transfer import horizon_quadrature_grid, quadrature_grid
 
-    nodes, weights = quadrature_grid(nside)
-    enu = frozen_enu_at_phase(frame, nodes, 0.0)
-    theta = np.arccos(np.clip(nodes[:, 2], -1.0, 1.0))
-    phi = np.mod(np.arctan2(nodes[:, 1], nodes[:, 0]), 2.0 * math.pi)
-    if not _is_polarized_table(table):
-        kernel = section6_kernel(context, enu, horizon=horizon)["I"]
-        harmonics = np.conjugate(packed_conjugate_harmonics(table, theta, phi))
-        weighted = kernel * weights[:, None, None, None]
-        return np.einsum("nbfc,np->bfcp", weighted, harmonics)
-
-    fields = field_integrands(
-        section6_kernel(
-            context, enu, horizon=horizon, stokes_fields=STOKES_COMPONENT_ORDER
-        )
-    )
-    harmonics = np.conjugate(packed_polarized_conjugate_harmonics(table, theta, phi))
+    if horizon:
+        geometric, weights = horizon_quadrature_grid(nside)
+        enu = frame.apparent_enu(geometric)
+        nodes = _cirs_at_anchor(frame, geometric)
+    else:
+        nodes, weights = quadrature_grid(nside)
+        enu = frozen_enu_at_phase(frame, nodes, 0.0)
+    theta, phi = _celestial_angles(nodes)
+    polarized = _is_polarized_table(table)
     packed = np.zeros(
         (
             context.n_baselines,
@@ -4435,14 +4723,43 @@ def build_production_transfer(
         ),
         dtype=np.complex128,
     )
-    for name in table.field_order:
-        columns = field_columns(table, name)
-        if columns.size == 0:
+    # The harmonic matrix (nodes times packed modes) is by far the largest array
+    # of a solve, so the nodes are summed in fixed blocks of rows.  The block
+    # size depends on the table alone, so the sum has one order on every machine.
+    rows = max(1, _TRANSFER_HARMONIC_VALUES // max(1, int(table.packed_value_count)))
+    for start in range(0, int(enu.shape[0]), rows):
+        block = slice(start, start + rows)
+        if not polarized:
+            kernel = section6_kernel(context, enu[block], horizon=horizon)["I"]
+            harmonics = np.conjugate(
+                packed_conjugate_harmonics(table, theta[block], phi[block])
+            )
+            packed += np.einsum(
+                "nbfc,np->bfcp",
+                kernel * weights[block, None, None, None],
+                harmonics,
+            )
             continue
-        weighted = fields[name] * weights[:, None, None, None]
-        packed[:, :, :, columns] = np.einsum(
-            "nbfc,np->bfcp", weighted, harmonics[:, columns]
+        fields = field_integrands(
+            section6_kernel(
+                context,
+                enu[block],
+                horizon=horizon,
+                stokes_fields=STOKES_COMPONENT_ORDER,
+            )
         )
+        harmonics = np.conjugate(
+            packed_polarized_conjugate_harmonics(table, theta[block], phi[block])
+        )
+        for name in table.field_order:
+            columns = field_columns(table, name)
+            if columns.size == 0:
+                continue
+            packed[:, :, :, columns] += np.einsum(
+                "nbfc,np->bfcp",
+                fields[name] * weights[block, None, None, None],
+                harmonics[:, columns],
+            )
     return packed
 
 
@@ -4496,6 +4813,8 @@ def contract_and_synthesize(
     transfer: np.ndarray,
     sky: np.ndarray,
     mmax: int,
+    backend: Any = None,
+    schedule: MModeBlockSchedule | None = None,
 ) -> np.ndarray:
     r"""Return the exposure-averaged time-domain cube ``V0``.
 
@@ -4511,39 +4830,66 @@ def contract_and_synthesize(
     retained exact turns.  Neither step regenerates topology from ``k``, ``N``,
     radians or ``tau``.
 
-    The two one-half factors on the spin pair are :data:`SPIN_FIELD_WEIGHTS` --
-    a theorem, not a normalization choice -- applied per block row, which is
-    exactly one factor per field.  A scalar block table has one row per signed
-    ``m`` whose weight is ``1``, so its arithmetic is unchanged.
+    These are the two dense stages a backend may run
+    (:func:`contract_per_m_block`, :func:`synthesize_time_series`); ``backend``
+    defaults to NumPy, the reference.  The products are taken one signed ``m`` at
+    a time over blocks of channels and baselines no larger than those of
+    ``schedule`` (all of them without one), so no more than one such block of the
+    transfer is ever on the backend.  A scalar table fills the ``I`` field and
+    leaves the other three zero.
     """
-    from radiosim.core.mmode.time import exposure_sinc_weights, unit_circle_turn
-
+    resolved = backend if backend is not None else _numpy_backend()
     n_baselines, n_frequencies, n_correlations, _ = transfer.shape
-    samples = grid.sidereal_samples
-    weights = exposure_sinc_weights(grid, mmax=mmax)
     polarized = _is_polarized_table(table)
-    output = np.zeros(
-        (samples, n_baselines, n_frequencies, n_correlations), dtype=np.complex128
+    rows: dict[tuple[int, str], Mapping[str, Any]] = {
+        (int(row["m"]), str(row["field_name"]) if polarized else "I"): row
+        for row in table.block_rows
+    }
+    baseline_step = n_baselines if schedule is None else schedule.baseline_block_max
+    frequency_step = n_frequencies if schedule is None else schedule.frequency_block_max
+    modes = np.zeros(
+        (n_baselines, n_frequencies, n_correlations, 2 * int(mmax) + 1),
+        dtype=np.complex128,
     )
-    for row in table.block_rows:
-        order = int(row["m"])
-        if abs(order) > mmax:
+    for order in range(-int(mmax), int(mmax) + 1):
+        spans = {
+            name: (int(row["value_start"]), int(row["value_stop"]))
+            for name in FIELD_ORDER
+            if (row := rows.get((order, name))) is not None
+        }
+        width = max((stop - start for start, stop in spans.values()), default=0)
+        if width <= 0:
             continue
-        start, stop = int(row["value_start"]), int(row["value_stop"])
-        if stop <= start:
-            continue
-        # ``v_m`` for every baseline, frequency and correlation at once.
-        per_mode = np.einsum(
-            "bfcp,fp->bfc", transfer[:, :, :, start:stop], sky[:, start:stop]
+        sky_block = np.zeros(
+            (n_frequencies, len(FIELD_ORDER), width), dtype=np.complex128
         )
-        mode_weight = weights[order]
-        if polarized:
-            mode_weight = mode_weight * SPIN_FIELD_WEIGHTS[str(row["field_name"])]
-        weighted = per_mode * mode_weight
-        for sample_index in range(samples):
-            phase = unit_circle_turn(order * grid.center_turn(sample_index))
-            output[sample_index] += weighted * phase
-    return output
+        for name, (start, stop) in spans.items():
+            sky_block[:, FIELD_ORDER.index(name), : stop - start] = sky[:, start:stop]
+        for first in range(0, n_baselines, baseline_step):
+            baselines = slice(first, min(first + baseline_step, n_baselines))
+            for channel in range(0, n_frequencies, frequency_step):
+                channels = slice(channel, min(channel + frequency_step, n_frequencies))
+                part = transfer[baselines, channels]
+                block = np.zeros(
+                    (*part.shape[:3], len(FIELD_ORDER), width), dtype=np.complex128
+                )
+                for name, (start, stop) in spans.items():
+                    block[..., FIELD_ORDER.index(name), : stop - start] = part[
+                        ..., start:stop
+                    ]
+                modes[baselines, channels, :, order + int(mmax)] = contract_per_m_block(
+                    transfer_block=block,
+                    sky_block=sky_block[channels],
+                    backend=resolved,
+                )
+    return synthesize_time_series(
+        mode_cube=modes,
+        era_turns=[
+            grid.center_turn(index) for index in range(int(grid.sidereal_samples))
+        ],
+        exposure_width_turn=grid.exposure_width,
+        backend=resolved,
+    )
 
 
 def point_sky_coefficients(
@@ -4685,10 +5031,11 @@ class MModeTruncationGateFailed(RuntimeError):
     """The every-run two-tier gate rejected the run.
 
     The gate is authoritative and runs before any result or output path is
-    created.  Tier 1a's ``1e-8`` limits, tier 1c's residual limits and order
-    floor, and tier 2's monotone-decrease and quarter-to-full predicates are
-    fixed bounds and may not be widened, so a run whose pipeline or truncation
-    cannot meet them has no result.  A tier-1c failure leads the message: it
+    created.  The ``1e-8`` limits of tiers 1a and 1b, tier 1c's residual limits
+    and order floor, and tier 2's monotone-decrease and quarter-to-full
+    predicates are fixed bounds and may not be widened, so a run whose pipeline
+    or truncation cannot meet them has no result.  The deficit tolerance is the
+    document's own.  A tier-1c failure leads the message: it
     names ``lmax``, the measured residual and the limits, and the remedy that
     fits how fast the residual falls.
     """
@@ -4718,8 +5065,8 @@ def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
 
     A tier-1c failure leads.  A residual that falls fast but is still above
     the residual bound can be cured by a larger ``lmax``; one that falls
-    slowly is what a receptor basis singular inside the beam produces, and no
-    ``lmax`` measured cured that, so the advice names the frames and ``rime``.
+    slowly is what a source close to a singular point of its receptor basis
+    produces, so the advice names the frames and ``rime`` too.
     """
     lead = ""
     if not tier_one_c_passed(gate):
@@ -4728,11 +5075,11 @@ def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
             "it falls fast, so raise execution.mmode.lmax, or use "
             "execution.simulator='rime'. "
             if falling
-            else "it falls slowly, as it does for a receptor basis singular "
-            "inside the beam (polarized celestial with the celestial pole "
-            "above the horizon, polarized az_za), which no lmax measured "
-            "cured: use receptors.frame 'ludwig3' or a full-efield beam, or "
-            "execution.simulator='rime'. "
+            else "it falls slowly, as it does for a source close to a point "
+            "where the receptor basis is singular (a celestial pole for "
+            "polarized celestial, the zenith for polarized az_za): raise "
+            "execution.mmode.lmax, use receptors.frame 'ludwig3' or a "
+            "full-efield beam, or execution.simulator='rime'. "
         )
         lead = (
             "the horizon-free harmonic sum has not converged at "
@@ -4745,6 +5092,14 @@ def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
             f"{gate.truncation_lcheck} (floor="
             f"{gate.horizon_free_tail_factor_floor:.6f}); " + advice
         )
+    if gate.deficit_tolerance is None:
+        tolerance = "deficit_tolerance=recorded_only"
+    else:
+        tolerance = (
+            f"deficit_tolerance={gate.deficit_tolerance:.6e} of "
+            f"{gate.reference_max_jy:.6e} Jy, limit="
+            f"{gate.deficit_tolerance * gate.reference_max_jy:.6e} Jy"
+        )
     return (
         "execution.simulator='mmode' two-tier gate failed: "
         + lead
@@ -4752,6 +5107,8 @@ def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
         f"(limit={gate.horizon_free_shell_max_limit_jy:.6e} Jy); "
         f"horizon_free_l2={gate.horizon_free_shell_l2:.6e} "
         f"(limit={gate.horizon_free_shell_l2_limit:.6e}); "
+        f"quadrature_shell_max={gate.quadrature_shell_max_jy:.6e} Jy "
+        f"(limit={gate.quadrature_shell_max_limit_jy:.6e} Jy); "
         f"horizon_free_truncation={gate.horizon_free_truncation_jy:.6e} Jy "
         f"(tier_1c={_tier_one_c_outcome(gate)}, "
         f"limit={gate.horizon_free_truncation_limit_jy:.6e} Jy, "
@@ -4762,7 +5119,7 @@ def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
         f"(quarter={gate.deficit_max_quarter_jy:.6e}, "
         f"half={gate.deficit_max_half_jy:.6e}, "
         f"factor={gate.convergence_factor:.6f}, "
-        f"floor={CONVERGENCE_FACTOR_FLOOR:.6f})."
+        f"floor={CONVERGENCE_FACTOR_FLOOR:.6f}; {tolerance})."
     )
 
 
@@ -5569,7 +5926,6 @@ def build_m1_evidence(request: SkySolveRequest) -> dict[str, Any]:
     directions = solved["directions"]
     certificate = solved["certificate"]
     cube = solved["cube"]
-    sky = solved["sky"]
     table = solved["table"]
     polarized = solved["execution_path"] == "polarized"
 
@@ -5580,21 +5936,32 @@ def build_m1_evidence(request: SkySolveRequest) -> dict[str, Any]:
 
     catalog, catalog_sha256 = _transfer_catalog(directions)
     check_table = block_table(dimensions.lcheck, dimensions.mcheck)
-    check_transfer = build_production_transfer(
-        context=context, frame=frame, nside=dimensions.qcheck, table=check_table
+    # The pipeline's own split of the sky between the two transfers, and its own
+    # coefficient function: point and pixel rows, with Q and U already carried
+    # into the frozen ``CIRS(t0)`` expansion basis.
+    check_parts = solved["build_forward_parts"](
+        check_table,
+        dimensions.qcheck,
+        build_production_transfer(
+            context=context,
+            frame=frame,
+            nside=dimensions.qcheck,
+            table=check_table,
+            horizon=False,
+        ),
     )
-    # The pipeline's own coefficient function: point and pixel rows, with Q
-    # and U already carried into the frozen ``CIRS(t0)`` expansion basis.
-    check_sky = solved["sky_coefficients"](check_table)
 
     def synthesize(lmax: int, mmax: int) -> np.ndarray:
         level = block_table(lmax, mmax)
-        return contract_and_synthesize(
-            grid=grid,
-            table=level,
-            transfer=project_packed(check_transfer, source=check_table, target=level),
-            sky=project_packed(check_sky, source=check_table, target=level),
-            mmax=level.mmax,
+        return solved["synthesize_parts"](
+            level,
+            [
+                tuple(
+                    project_packed(values, source=check_table, target=level)
+                    for values in part
+                )
+                for part in check_parts
+            ],
         )
 
     operands = {
@@ -5734,11 +6101,9 @@ def build_m1_evidence(request: SkySolveRequest) -> dict[str, Any]:
     field_rows = _field_block_rows(
         grid=grid,
         check_table=check_table,
-        check_transfer=check_transfer,
-        check_sky=check_sky,
+        check_parts=check_parts,
         production_table=table,
-        production_transfer=solved["transfer"],
-        production_sky=sky,
+        production_parts=solved["forward_parts"],
         dimensions=dimensions,
     )
     shell_coverage = {
@@ -5799,11 +6164,9 @@ def _field_block_rows(
     *,
     grid: CanonicalEraGrid,
     check_table: Any,
-    check_transfer: np.ndarray,
-    check_sky: np.ndarray,
+    check_parts: Sequence[tuple[np.ndarray, np.ndarray]],
     production_table: Any,
-    production_transfer: np.ndarray,
-    production_sky: np.ndarray,
+    production_parts: Sequence[tuple[np.ndarray, np.ndarray]],
     dimensions: Any,
 ) -> list[dict[str, Any]]:
     """Return the per-field, per-signed-``m`` block diagnostics.
@@ -5823,7 +6186,7 @@ def _field_block_rows(
     from radiosim.core.mmode.time import exposure_sinc_weights, unit_circle_turn
 
     samples = grid.sidereal_samples
-    baselines, frequencies, correlations, _ = check_transfer.shape
+    baselines, frequencies, correlations, _ = check_parts[0][0].shape
     weights = exposure_sinc_weights(grid, mmax=dimensions.mcheck)
     phase_by_order = {
         order: np.asarray(
@@ -5859,8 +6222,8 @@ def _field_block_rows(
         ),
     }
     sources = {
-        "check": (check_table, check_transfer, check_sky),
-        "production": (production_table, production_transfer, production_sky),
+        "check": (check_table, check_parts),
+        "production": (production_table, production_parts),
     }
 
     def block_value(
@@ -5874,7 +6237,7 @@ def _field_block_rows(
         correlation: int,
     ) -> complex:
         """Return one operand's ``sum_l B_lm a_lm`` for one field and block."""
-        table, transfer, sky = sources[source]
+        table, parts = sources[source]
         if abs(order) > mmax or abs(order) > table.mmax:
             return 0j
         block = _packed_block_row(table, order, field)
@@ -5884,11 +6247,17 @@ def _field_block_rows(
         stop = int(block["value_stop"])
         degrees = np.arange(int(block["l_start"]), int(block["l_stop"]))
         keep = degrees <= lmax
-        return complex(
-            np.sum(
-                transfer[baseline, frequency, correlation, start:stop][keep]
-                * sky[frequency, start:stop][keep]
-            )
+        return sum(
+            (
+                complex(
+                    np.sum(
+                        transfer[baseline, frequency, correlation, start:stop][keep]
+                        * sky[frequency, start:stop][keep]
+                    )
+                )
+                for transfer, sky in parts
+            ),
+            0j,
         )
 
     rows: list[dict[str, Any]] = []
@@ -6020,6 +6389,20 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         mmax=int(block.mmax),
         quadrature_nside=int(block.quadrature_nside),
     )
+    # The dense stages run on the selected backend, in blocks the declared budget
+    # admits; a budget below one block is refused here, before any work.
+    backend = request.backend
+    require_backend_complex128(str(getattr(backend, "name", "numpy")).split("-")[0])
+    schedule = schedule_mmode_blocks(
+        n_baselines=len(request.instrument.selected_pairs),
+        n_frequencies=len(request.frequencies),
+        lmax=dimensions.lmax,
+        mmax=dimensions.mmax,
+        quadrature_nside=dimensions.quadrature_nside,
+        working_memory_bytes=int(block.working_memory_bytes),
+        n_antennas=len(request.instrument.antenna_numbers),
+        sidereal_samples=grid.sidereal_samples,
+    )
     longitude, latitude, height = _site_geodetic(request.location)
     frame = build_frozen_frame(
         start_time=grid.start_time_iso,
@@ -6045,8 +6428,12 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         native_icrs=native_icrs,
     )
     source_cirs = np.concatenate((point_cirs, native_cirs), axis=0)
+    pole_window, zenith_window = singular_window_extents(frame, source_cirs)
     context = replace(
-        context, elevation_floor_sine=elevation_floor_sine(frame, source_cirs)
+        context,
+        elevation_floor_sine=elevation_floor_sine(frame, source_cirs),
+        pole_window=pole_window,
+        zenith_window=zenith_window,
     )
     _require_term_elevations(request, context, frame, source_cirs)
     tangent_frame = _resolved_tangent_frame(request, point_stokes, native_stokes)
@@ -6092,67 +6479,95 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
             table=level_table, cirs=cirs, flux_per_frequency=stokes[:, :, 0].T
         )
 
-    def sky_coefficients(level_table: Any) -> np.ndarray:
+    visible_rows = {
+        "point": _horizon_classes(frame, point_cirs),
+        "native": _horizon_classes(frame, native_cirs),
+    }
+
+    def sky_coefficients(
+        level_table: Any, classes: Sequence[str] = HORIZON_CLASSES
+    ) -> np.ndarray:
         # Point and pixel coefficients are added in the fixed
         # ``("point", "healpix")`` order before any ``B_lm a_lm`` product; a
         # pixel is a delta function at its centre carrying its flux density,
         # the pixel-measure sky the direct oracle sums.
-        total = component_coefficients(level_table, point_cirs, point_stokes)
+        chosen = np.isin(visible_rows["point"], classes)
+        total = component_coefficients(
+            level_table, point_cirs[chosen], point_stokes[chosen]
+        )
         # Pixels in fixed blocks of rows, so the harmonic matrix of a large map
         # (rows times packed modes) is never held whole; the sum is linear.
-        for start in range(0, native_cirs.shape[0], _NATIVE_ROW_BLOCK):
-            stop = start + _NATIVE_ROW_BLOCK
+        native_rows = np.flatnonzero(np.isin(visible_rows["native"], classes))
+        for start in range(0, native_rows.size, _NATIVE_ROW_BLOCK):
+            rows = native_rows[start : start + _NATIVE_ROW_BLOCK]
             total = total + component_coefficients(
-                level_table, native_cirs[start:stop], native_stokes[start:stop]
+                level_table, native_cirs[rows], native_stokes[rows]
             )
         return total
 
+    crosses = any("crossing" in classes for classes in visible_rows.values())
+
+    def forward_parts(
+        level_table: Any, nside: int, horizon_free_transfer: np.ndarray
+    ) -> tuple[tuple[np.ndarray, np.ndarray], ...]:
+        # A source that stays up all day never meets the horizon factor, so it
+        # takes the smooth horizon-free transfer, which equals the kernel
+        # wherever it goes.  Only a source that rises or sets takes the transfer
+        # with the horizon's step, and one that never rises contributes nothing.
+        parts = [(horizon_free_transfer, sky_coefficients(level_table, ("up",)))]
+        if crosses:
+            parts.append(
+                (
+                    build_production_transfer(
+                        context=context, frame=frame, nside=nside, table=level_table
+                    ),
+                    sky_coefficients(level_table, ("crossing",)),
+                )
+            )
+        return tuple(parts)
+
+    def synthesize_parts(
+        level_table: Any, parts: Sequence[tuple[np.ndarray, np.ndarray]]
+    ) -> np.ndarray:
+        cubes = [
+            contract_and_synthesize(
+                grid=grid,
+                table=level_table,
+                transfer=part_transfer,
+                sky=part_sky,
+                mmax=level_table.mmax,
+                backend=backend,
+                schedule=schedule,
+            )
+            for part_transfer, part_sky in parts
+        ]
+        total = cubes[0]
+        for cube_part in cubes[1:]:
+            total = total + cube_part
+        return total
+
     table = block_table(dimensions.lmax, dimensions.mmax)
-    transfer = build_production_transfer(
-        context=context,
-        frame=frame,
-        nside=dimensions.quadrature_nside,
-        table=table,
-    )
     sky = sky_coefficients(table)
-    cube = contract_and_synthesize(
-        grid=grid, table=table, transfer=transfer, sky=sky, mmax=dimensions.mmax
+    # The same pipeline with ``H === 1`` on the two quadratures: tier 1a's
+    # pair, and the transfer of every source that stays above the horizon.
+    horizon_free_transfer, horizon_free_qcheck_transfer = (
+        build_production_transfer(
+            context=context, frame=frame, nside=nside, table=table, horizon=False
+        )
+        for nside in (dimensions.quadrature_nside, dimensions.qcheck)
+    )
+    parts = forward_parts(table, dimensions.quadrature_nside, horizon_free_transfer)
+    cube = synthesize_parts(table, parts)
+
+    # Tier 1b: the production cube on the ``qcheck`` quadrature.
+    shell_cube = synthesize_parts(
+        table, forward_parts(table, dimensions.qcheck, horizon_free_qcheck_transfer)
     )
 
-    # Tier 1b: the with-horizon quadrature shell, recorded and fixture-budgeted.
-    shell_transfer = build_production_transfer(
-        context=context, frame=frame, nside=dimensions.qcheck, table=table
-    )
-    shell_cube = contract_and_synthesize(
-        grid=grid, table=table, transfer=shell_transfer, sky=sky, mmax=dimensions.mmax
-    )
-
-    # Tier 1a: the same pipeline with ``H === 1`` and everything else identical.
-    horizon_free = contract_and_synthesize(
-        grid=grid,
-        table=table,
-        transfer=build_production_transfer(
-            context=context,
-            frame=frame,
-            nside=dimensions.quadrature_nside,
-            table=table,
-            horizon=False,
-        ),
-        sky=sky,
-        mmax=dimensions.mmax,
-    )
-    horizon_free_qcheck = contract_and_synthesize(
-        grid=grid,
-        table=table,
-        transfer=build_production_transfer(
-            context=context,
-            frame=frame,
-            nside=dimensions.qcheck,
-            table=table,
-            horizon=False,
-        ),
-        sky=sky,
-        mmax=dimensions.mmax,
+    # Tier 1a: the whole sky without the horizon, on both quadratures.
+    horizon_free = synthesize_parts(table, ((horizon_free_transfer, sky),))
+    horizon_free_qcheck = synthesize_parts(
+        table, ((horizon_free_qcheck_transfer, sky),)
     )
 
     # Tier 1c: the same ablation at the reserved ``(lcheck, mcheck)`` on the
@@ -6160,18 +6575,20 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     # ``lmax`` cube above are measured against.  The 64-node sum bounds the
     # 128-node sum's own time quadrature.
     check_table = block_table(dimensions.lcheck, dimensions.mcheck)
-    horizon_free_check = contract_and_synthesize(
-        grid=grid,
-        table=check_table,
-        transfer=build_production_transfer(
-            context=context,
-            frame=frame,
-            nside=dimensions.qcheck,
-            table=check_table,
-            horizon=False,
+    horizon_free_check = synthesize_parts(
+        check_table,
+        (
+            (
+                build_production_transfer(
+                    context=context,
+                    frame=frame,
+                    nside=dimensions.qcheck,
+                    table=check_table,
+                    horizon=False,
+                ),
+                sky_coefficients(check_table),
+            ),
         ),
-        sky=sky_coefficients(check_table),
-        mmax=dimensions.mcheck,
     )
     horizon_free_exact = horizon_free_direct_cube(
         grid=grid, frame=frame, context=context, directions=ledger, order=128
@@ -6195,12 +6612,15 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     level_deficits: list[float] = []
     for level in (quarter_level, half_level):
         level_table = block_table(level, min(dimensions.mmax, level))
-        level_cube = contract_and_synthesize(
-            grid=grid,
-            table=level_table,
-            transfer=project_packed(transfer, source=table, target=level_table),
-            sky=project_packed(sky, source=table, target=level_table),
-            mmax=level_table.mmax,
+        level_cube = synthesize_parts(
+            level_table,
+            [
+                tuple(
+                    project_packed(values, source=table, target=level_table)
+                    for values in part
+                )
+                for part in parts
+            ],
         )
         level_deficits.append(
             float(
@@ -6225,6 +6645,11 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         horizon_free_direct_quadrature_jy=horizon_free_direct_quadrature,
         truncation_lmax=dimensions.lmax,
         truncation_lcheck=dimensions.lcheck,
+        deficit_tolerance=(
+            None
+            if block.deficit_tolerance == "recorded_only"
+            else float(block.deficit_tolerance)
+        ),
     )
     return {
         "grid": grid,
@@ -6233,7 +6658,9 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         "dimensions": dimensions,
         "directions": ledger,
         "table": table,
-        "transfer": transfer,
+        "forward_parts": parts,
+        "build_forward_parts": forward_parts,
+        "synthesize_parts": synthesize_parts,
         "sky": sky,
         "cube": cube,
         "shell_cube": shell_cube,
@@ -6263,6 +6690,25 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         "quarter_level": quarter_level,
         "half_level": half_level,
     }
+
+
+#: What the horizon does to a source over the turn, in the frozen frame.
+HORIZON_CLASSES: Final[tuple[str, ...]] = ("up", "crossing", "down")
+
+
+def _horizon_classes(frame: FrozenFrame, cirs: np.ndarray) -> np.ndarray:
+    """Return each direction's entry of :data:`HORIZON_CLASSES`.
+
+    The frame certificate has compared every source's frozen horizon roots with
+    the operational ones before this is used, so a source that only one model
+    puts across the horizon never gets here.
+    """
+    if np.size(cirs) == 0:
+        return np.zeros(0, dtype="<U8")
+    lowest, highest = _sky_elevation_range(frame, cirs)
+    return np.where(
+        lowest > 0.0, "up", np.where(highest > 0.0, "crossing", "down")
+    ).astype("<U8")
 
 
 #: Pixel rows per block of the HEALPix sky-coefficient sum.
@@ -6578,6 +7024,10 @@ def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
     instead of being omitted from the calculation. The two-tier gate is then
     authoritative and runs before any result or output path is created, so a
     failing gate raises instead of returning a cube.
+
+    Every cube the gate compares, the published one included, takes its per-``m``
+    products and its time synthesis from the request's backend; everything else
+    runs in NumPy on the host.
     """
     from radiosim.io.config_resolution import UnsupportedConfigError
     from radiosim.simulator.base import SkySolveOutcome as Outcome
@@ -6760,7 +7210,8 @@ def contract_per_m_block(
     """Contract one dense per-``m`` block, optionally on a non-NumPy backend.
 
     JAX and Dask are admitted for exactly this stage and the time synthesis;
-    every other stage is host-side NumPy work.  ``workers`` owns independent
+    every other stage is host-side NumPy work.  :func:`contract_and_synthesize`
+    calls it for every cube of a solve.  ``workers`` owns independent
     frequency-block construction and is clamped to the frequency count, and the
     blocks are assembled in canonical frequency order, so one worker and many
     workers return **bit-identical** results rather than merely tolerant ones.
@@ -6852,26 +7303,25 @@ def synthesize_time_series(
     if samples < 2 * mmax + 1:
         raise ValueError("N >= 2*mmax+1 is mandatory for the retained modes")
 
-    orders = np.arange(-mmax, mmax + 1, dtype=np.int64)
+    from radiosim.core.mmode.time import unit_circle_turn
+
+    orders = range(-mmax, mmax + 1)
     window = np.ones(signed, dtype=np.float64)
     if exposure_width_turn is not None:
         width = _exact_turn(exposure_width_turn)
         for index, order in enumerate(orders):
-            if order == 0:
-                continue
-            argument = math.pi * float(order) * float(width)
-            window[index] = math.sin(argument) / argument
+            if order:
+                # ``sin(pi m Delta_u)`` is the imaginary part of half that turn.
+                window[index] = unit_circle_turn(order * width / 2).imag / (
+                    math.pi * float(order * width)
+                )
 
-    # ``exp(+i 2 pi m u_k)`` from the exact rational turn, through a correctly
-    # rounded unit-circle kernel rather than a regenerated radian array.
-    phases = np.empty((samples, signed), dtype=np.complex128)
-    for row, turn in enumerate(turns):
-        for column, order in enumerate(orders):
-            product = Fraction(int(order)) * turn
-            fractional = float(product - int(product))
-            phases[row, column] = complex(
-                math.cos(TAU * fractional), math.sin(TAU * fractional)
-            )
+    # ``exp(+i 2 pi m u_k)`` from the exact rational turn, through the one
+    # argument-reduced unit-circle kernel rather than a regenerated radian array.
+    phases = np.asarray(
+        [[unit_circle_turn(order * turn) for order in orders] for turn in turns],
+        dtype=np.complex128,
+    )
     weighted = resolved.asarray(modes * window[None, None, None, :])
     kernel = resolved.asarray(phases)
     contracted = resolved.xp.einsum("bfcm,km->kbfc", weighted, kernel)
@@ -7854,7 +8304,9 @@ def solve_polarized_fixture(
     horizon truncation removed on both the production and ``qcheck``
     quadratures; tier 1b records the with-horizon shell; tier 2 measures the
     truncation deficit against the complete frozen direct cube at ``L1``, ``L2``
-    and ``lmax`` and gates on strict monotone convergence.
+    and ``lmax`` and gates on strict monotone convergence.  The fixture keeps
+    the horizon's step on the iso-Gauss grid, so its tier 1b does not meet the
+    limits a production run is held to.
 
     The deficit is never called agreement: its obligations are convergence and
     disclosure.
@@ -7943,6 +8395,7 @@ def solve_polarized_fixture(
         horizon_free_direct_quadrature_jy=0.0,
         truncation_lmax=dimensions.lmax,
         truncation_lcheck=dimensions.lcheck,
+        deficit_tolerance=None,
     )
     component_order = (
         ("point", "healpix") if representation == "hybrid" else (representation,)

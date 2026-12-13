@@ -89,7 +89,7 @@ __all__ = [
 TAU: Final[float] = float.fromhex("0x1.921fb54442d18p+2")
 
 MMODE_CONVENTION: Final = "radiosim.mmode-forward.v1"
-MMODE_FRAME_MODEL: Final = "radiosim.frozen-cirs-rigid-era.v1"
+MMODE_FRAME_MODEL: Final = "radiosim.frozen-cirs-rigid-era.v2"
 MMODE_HARMONIC_CONVENTION: Final = "radiosim.shaw-polarized-harmonics.v2"
 MMODE_TIME_GRID_CONVENTION: Final = "radiosim.mmode-era-turn-grid.v1"
 MMODE_RADIAN_GRID_CONVENTION: Final = "radiosim.mmode-era-grid.v2"
@@ -112,8 +112,8 @@ MMODE_EXPANSION_TANGENT_FRAME: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 MMODE_STOKES_BRIDGE: Final = "radiosim.stokes-ne-theta-phi.v1"
-MMODE_QUADRATURE_POLICY: Final = "iso-gauss-ring-production-plus-qcheck.v1"
-MMODE_TRUNCATION_POLICY: Final = "complete-frozen-direct-plus-local-shells.v1"
+MMODE_QUADRATURE_POLICY: Final = "iso-gauss-ring-and-horizon-hemisphere-plus-qcheck.v2"
+MMODE_TRUNCATION_POLICY: Final = "complete-frozen-direct-plus-local-shells.v2"
 MMODE_EXECUTION_POLICY: Final = "host_harmonics_backend_native_dense_v1"
 
 SCALAR_BLOCK_TABLE_DOMAIN: Final = "radiosim.mmode-packed-block-table.v1"

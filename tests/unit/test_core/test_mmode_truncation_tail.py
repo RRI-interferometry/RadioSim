@@ -17,6 +17,7 @@ circumpolar polarized sources, 49 samples, quadrature ``nside`` 8).
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ TAIL_ORDER = 6.0
 TAIL_FACTOR_MINIMUM = 5.0
 
 
-def _ledger(request: Any, lmax: int) -> dict[str, Any]:
+def _ledger(request: Any, lmax: int, *, windows: bool = False) -> dict[str, Any]:
     from radiosim.core.mmode import solver
     from radiosim.core.mmode.types import derive_mmode_dimensions
 
@@ -49,6 +50,11 @@ def _ledger(request: Any, lmax: int) -> dict[str, Any]:
     cirs, stokes, icrs = solver._resolve_point_component(  # pyright: ignore[reportPrivateUsage]
         request, frame, context, lmax=lmax
     )
+    if windows:
+        pole_window, zenith_window = solver.singular_window_extents(frame, cirs)
+        context = dataclasses.replace(
+            context, pole_window=pole_window, zenith_window=zenith_window
+        )
     ledger = solver.build_direction_ledger(
         frame=frame,
         dimensions=dimensions,
@@ -70,10 +76,12 @@ def _ledger(request: Any, lmax: int) -> dict[str, Any]:
     }
 
 
-def _tier_one_c(request: Any, *, lmax: int) -> Any:
+def _tier_one_c(request: Any, *, lmax: int, windows: bool = False) -> Any:
     """Return the gate record whose tiers 1a and 1c are the run's own.
 
-    Tier 2 is given an exact candidate so that only tiers 1a and 1c decide.
+    Tiers 1b and 2 are given an exact candidate so that only tiers 1a and 1c
+    decide.  Without ``windows`` the kernel keeps its receptor basis's singular
+    points, as a run does whose sources come too close to them.
     """
     from radiosim.core.mmode import solver
     from radiosim.core.mmode.harmonics import (
@@ -81,7 +89,7 @@ def _tier_one_c(request: Any, *, lmax: int) -> Any:
         scalar_packed_block_table,
     )
 
-    state = _ledger(request, lmax)
+    state = _ledger(request, lmax, windows=windows)
     grid, frame, context = state["grid"], state["frame"], state["context"]
     dimensions, stokes = state["dimensions"], state["stokes"]
     polarized = solver._payload_is_polarized(stokes)  # pyright: ignore[reportPrivateUsage]
@@ -142,6 +150,7 @@ def _tier_one_c(request: Any, *, lmax: int) -> Any:
         horizon_free_direct_quadrature_jy=float(np.max(np.abs(exact - coarse))),
         truncation_lmax=lmax,
         truncation_lcheck=dimensions.lcheck,
+        deficit_tolerance=None,
     )
 
 
@@ -209,6 +218,35 @@ def test_tier_one_c_refuses_a_frame_singular_inside_the_beam(
     message = str(MModeTruncationGateFailed(record))
     assert f"has not converged at lmax={lmax}" in message
     assert "execution.simulator='rime'" in message
+
+
+@pytest.mark.parametrize(
+    ("frame", "lmax", "nside"), [("az_za", 24, 16), ("az_za", 32, 16)]
+)
+def test_the_windowed_singular_basis_converges(
+    tmp_path: Path, frame: str, lmax: int, nside: int
+) -> None:
+    """The gate passes the same sky once the kernel is smooth at the zenith.
+
+    The sources pass the zenith at 31.3 degrees.  Without the window the
+    residual is a few 1e-3 of the largest visibility and falls too slowly.
+    """
+    from radiosim import Simulator
+    from tests.unit.test_core.test_mmode_receptor_frames import mmode_mapping
+
+    mapping = mmode_mapping(tmp_path, frame=frame, samples=81)
+    mapping["execution"]["mmode"].update(
+        lmax=lmax, mmax=min(lmax, 2 * nside - 1), quadrature_nside=nside
+    )
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    _ = simulator.setup()
+    request = simulator.build_solve_request()
+    assert _tier_one_c(request, lmax=lmax).pass_ is False
+    record = _tier_one_c(request, lmax=lmax, windows=True)
+    assert record.horizon_free_truncation_jy < (
+        record.horizon_free_tail_residual_limit_jy
+    )
+    assert record.pass_ is True
 
 
 @pytest.mark.parametrize(

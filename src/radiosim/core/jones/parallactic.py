@@ -393,6 +393,10 @@ class ParallacticAngleJones(JonesTerm):
         """Return row ``antenna_idx``'s rule: ``identity``, ``az_za`` or ``ludwig3``."""
         return self._rows[int(antenna_idx)].rule
 
+    def elevation_coefficient(self, antenna_idx: int) -> float:
+        """Return row ``antenna_idx``'s signed Nasmyth elevation coefficient."""
+        return self._rows[int(antenna_idx)].nasmyth
+
     def boresight_enu(self, antenna_idx: int) -> npt.NDArray[np.float64]:
         """Return the unit ``(E, N, U)`` boresight of row ``antenna_idx``'s body frame.
 

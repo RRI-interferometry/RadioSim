@@ -79,6 +79,7 @@ __all__ = [
     "bridged_stokes_matrices",
     "build_polarized_baseline_transfer",
     "build_scalar_baseline_transfer",
+    "horizon_quadrature_grid",
     "quadrature_grid",
     "receptor_component_matrices",
     "receptor_row_indices",
@@ -94,6 +95,13 @@ FRINGE_CONVENTION: Final = "existing_geometric_phase_v1"
 N_CORRELATIONS: Final = 4
 
 _SPEED_OF_LIGHT_M_PER_S: Final[float] = 299792458.0
+
+
+def _require_quadrature_nside(nside: int) -> int:
+    resolution = int(nside)
+    if resolution < 2 or resolution & (resolution - 1):
+        raise ValueError("quadrature_nside must be a power of two, at least 2")
+    return resolution
 
 
 def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
@@ -120,9 +128,7 @@ def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
     are the direction cosines ``(l, m, n)`` the existing geometric phase
     consumes.
     """
-    resolution = int(nside)
-    if resolution < 2 or resolution & (resolution - 1):
-        raise ValueError("quadrature_nside must be a power of two, at least 2")
+    resolution = _require_quadrature_nside(nside)
     ring_count = 3 * resolution
     azimuth_count = 4 * resolution
     nodes, node_weights = np.polynomial.legendre.leggauss(ring_count)
@@ -142,6 +148,37 @@ def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
     directions = np.stack((radial * np.cos(phi), radial * np.sin(phi), up), axis=-1)
     weights = np.repeat(node_weights, azimuth_count) * (2.0 * math.pi / azimuth_count)
     return directions, weights
+
+
+def horizon_quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
+    """Return the directions and weights of the sky above the horizon.
+
+    ``3 * nside`` Gauss-Legendre rings in the elevation sine on ``[0, 1]``, each
+    with ``4 * nside`` uniform azimuths: as many nodes as
+    :func:`quadrature_grid`, all strictly above the horizon, as terrestrial
+    ``(East, North, Up)`` components.
+
+    The strict horizon factor is a step at an edge of this domain, not inside
+    it.  The kernel above the horizon is smooth up to that edge, so the rule
+    converges faster than any power of the ring count.  On
+    :func:`quadrature_grid`, whose rings are circles about the celestial pole,
+    the horizon is a tilted great circle that crosses the rings, and the rule
+    converges only as fast as the nodes on either side of a step balance.
+    """
+    resolution = _require_quadrature_nside(nside)
+    ring_count = 3 * resolution
+    azimuth_count = 4 * resolution
+    nodes, node_weights = np.polynomial.legendre.leggauss(ring_count)
+    up = np.repeat(0.5 * (nodes + 1.0), azimuth_count)
+    radial = np.sqrt((1.0 - up) * (1.0 + up))
+    phi = np.tile(
+        2.0 * math.pi * np.arange(azimuth_count, dtype=np.float64) / azimuth_count,
+        ring_count,
+    )
+    weights = np.repeat(0.5 * node_weights, azimuth_count) * (
+        2.0 * math.pi / azimuth_count
+    )
+    return np.stack((radial * np.cos(phi), radial * np.sin(phi), up), axis=-1), weights
 
 
 def _scalar_beam_response(

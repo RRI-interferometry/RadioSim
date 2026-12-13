@@ -271,12 +271,18 @@ def test_the_converged_harmonic_cube_is_the_rime_sum(tmp_path: Path, case: str) 
 def test_a_tilted_full_efield_beam_converges_to_the_rime_sum(tmp_path: Path) -> None:
     """The short dipole carries its own feed frame, which tilts with it."""
     dipole = {"mode": "analytic", "model": {"kind": "short_dipole"}}
+    # 97 samples, so that every order up to 48 is on the sampled grid.
     request = _request(
-        tmp_path / "with", beams={**dipole, "pointing": POINTING}, frame=None
+        tmp_path / "with",
+        beams={**dipole, "pointing": POINTING},
+        frame=None,
+        samples=97,
     )
     expected = _rime(request)
     assert _relative(_harmonic_cube(request, lmax=48, nside=32), expected) < FRAME_BOUND
-    without = _rime(_request(tmp_path / "without", beams=dipole, frame=None))
+    without = _rime(
+        _request(tmp_path / "without", beams=dipole, frame=None, samples=97)
+    )
     assert _relative(without, expected) > 20.0 * FRAME_BOUND
 
 
@@ -498,7 +504,10 @@ def test_the_tilted_full_efield_map_is_the_derivative_of_the_fold() -> None:
     for sine in (-0.45, -0.1, 0.0, 0.2, 0.49):
         n = _directions(np.array([sine]), azimuth=1.9)
         mapped = solver._folded_tangent_map(  # pyright: ignore[reportPrivateUsage]
-            n, floor, frozen_pole=frozen_pole, operational_pole=operational_pole
+            n,
+            floor,
+            frozen_pair=tuple(vector[None, :] for vector in pair(frozen_pole, n[0])),
+            operational_pole=operational_pole,
         )[0]
         step = 1e-5
         image = solver.folded_directions(n, floor, solver.BEAM_FOLD_ORDER)[0]

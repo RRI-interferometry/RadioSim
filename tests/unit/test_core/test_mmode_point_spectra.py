@@ -140,7 +140,7 @@ def _request(tmp_path: Path, point: PointSourceData, channels: np.ndarray) -> An
     """The short-dipole m-mode request of the stage A fixture with ``point``."""
     from radiosim import Simulator
 
-    mapping = mmode_mapping(tmp_path, beams=SHORT_DIPOLE)
+    mapping = mmode_mapping(tmp_path, beams=SHORT_DIPOLE, samples=65)
     mapping["obs_frequency"] = {
         "mode": "explicit",
         "channel_frequencies_hz": [float(f) for f in channels],

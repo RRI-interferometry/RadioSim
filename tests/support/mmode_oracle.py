@@ -12,6 +12,8 @@ beam pattern ``e(alt, az)`` and the resolved receptor matrices ``H C`` (direct
 solver code that this change does not touch).  Everything this change adds is
 computed here independently:
 
+* the aberration of the moving site, and the parallel transport of the
+  coherency's North along it;
 * receptor frames from 3D vectors (the vertical circle for ``az_za``,
   Ludwig's third definition about the zenith for ``ludwig3``, ground dipoles
   for the short dipole), expressed in the frozen celestial pair built from the
@@ -30,6 +32,9 @@ from typing import Any
 import numpy as np
 
 _C = 299792458.0
+
+#: The rate of the Earth rotation angle in rad/s, 2 pi 1.00273781191135448 / 86400.
+_EARTH_RATE = 7.29211514670698e-05
 
 
 def unit(vectors: np.ndarray) -> np.ndarray:
@@ -51,6 +56,23 @@ def north_east(vectors: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     pole = np.array([0.0, 0.0, 1.0])
     east = unit(np.cross(pole, vectors))
     return np.cross(vectors, east), east
+
+
+def aberrated(enu: np.ndarray, location: Any) -> np.ndarray:
+    """Return the directions seen by a site carried East by the Earth's rotation.
+
+    The vector form of relativistic aberration for a velocity ``v`` (in units
+    of ``c``), with the speed from the site's distance to the rotation axis.
+    """
+    speed = _EARTH_RATE * math.hypot(
+        float(location.x.to_value("m")), float(location.y.to_value("m"))
+    )
+    velocity = np.array([speed / _C, 0.0, 0.0])
+    gamma = 1.0 / math.sqrt(1.0 - float(velocity @ velocity))
+    along = (enu @ velocity)[:, None]
+    return (enu / gamma + velocity + along * velocity * gamma / (gamma + 1.0)) / (
+        1.0 + along
+    )
 
 
 def frozen_setup(request: Any) -> tuple[Any, Any, Any]:
@@ -340,10 +362,13 @@ def direct_oracle_cube(
             phase = 2.0 * math.pi * (centre_turn + 0.5 * width * node)
             cosine, sine = math.cos(phase), math.sin(phase)
             spin = np.array([[cosine, sine, 0.0], [-sine, cosine, 0.0], [0, 0, 1.0]])
-            enu = (cirs_all @ (anchor @ spin).T) @ axes.T
+            geometric = (cirs_all @ (anchor @ spin).T) @ axes.T
+            enu = aberrated(geometric, request.location)
             altitude = np.arcsin(np.clip(enu[:, 2], -1.0, 1.0))
             azimuth = np.arctan2(enu[:, 0], enu[:, 1])
-            frozen_north = unit(pole - (enu @ pole)[:, None] * enu)
+            frozen_north = rodrigues(
+                unit(pole - (geometric @ pole)[:, None] * geometric), geometric, enu
+            )
             frozen_east = np.cross(frozen_north, enu)
             if receptor_frame == "celestial":
                 frame_north, frame_east = frozen_north, frozen_east

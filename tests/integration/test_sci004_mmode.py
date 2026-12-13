@@ -71,7 +71,7 @@ import pytest
 pytestmark = pytest.mark.integration
 
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
-MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
+MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v2"
 MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 MMODE_TIME_GRID_CONVENTION = "radiosim.mmode-era-turn-grid.v1"
 MMODE_TANGENT_FRAME_M1 = "not_applicable_scalar_m1"
@@ -105,7 +105,7 @@ MMODE_SNAPSHOT_KEYS: tuple[str, ...] = (
     "transform_execution_policy",
 )
 
-#: The exact ``sci004_two_tier_direct.v4`` field surface, in order.
+#: The exact ``sci004_two_tier_direct.v5`` field surface, in order.
 TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "predicate_id",
     "reference_cube_sha256",
@@ -144,7 +144,7 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "pass",
 )
 
-TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v4"
+TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v5"
 
 #: The fixed horizon-free limits and the convergence floor.
 HORIZON_FREE_RELATIVE_LIMIT = 1e-8
@@ -191,6 +191,7 @@ execution:
     mmax: {MMAX}
     quadrature_nside: {QUADRATURE_NSIDE}
     working_memory_bytes: 1073741824
+    deficit_tolerance: recorded_only
 obs_frequency:
   mode: grid
   starting_frequency: {STARTING_FREQUENCY_MHZ}

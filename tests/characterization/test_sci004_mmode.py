@@ -123,7 +123,7 @@ FAMILY_CHANNEL_WIDTH_HZ = 1e6
 FAMILY_WORKING_MEMORY_BYTES = 1 << 30
 
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
-MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
+MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v2"
 MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 TANGENT_FRAME_SCHEMA = "radiosim.sky-tangent-polarization.v1"
 
@@ -308,6 +308,7 @@ def family_mapping(tmp_path: Path, family_id: str) -> dict[str, Any]:
                 "mmax": FAMILY_MMAX,
                 "quadrature_nside": FAMILY_QUADRATURE_NSIDE,
                 "working_memory_bytes": FAMILY_WORKING_MEMORY_BYTES,
+                "deficit_tolerance": "recorded_only",
             },
         },
     }

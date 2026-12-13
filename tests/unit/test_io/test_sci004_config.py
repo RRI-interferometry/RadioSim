@@ -107,7 +107,7 @@ MMODE_MESSAGES: dict[str, str] = {
 
 #: The three required exact convention literals.
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
-MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
+MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v2"
 MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 
 
@@ -124,6 +124,7 @@ execution:
     mmax: 64
     quadrature_nside: 64
     working_memory_bytes: 1073741824
+    deficit_tolerance: recorded_only
   solver:
     workers: 1
     executor: thread

@@ -2874,6 +2874,16 @@ RETIRED_MMODE_HARMONIC_CONVENTION_MESSAGE: Final = (
 )
 
 
+#: The retired m-mode frame model and the guidance its use gets.
+RETIRED_MMODE_FRAME_MODEL: Final = "radiosim.frozen-cirs-rigid-era.v1"
+RETIRED_MMODE_FRAME_MODEL_MESSAGE: Final = (
+    "execution.mmode.frame_model 'radiosim.frozen-cirs-rigid-era.v1' is retired: "
+    "it froze the celestial frame at the first sample and left out diurnal "
+    "aberration. Write 'radiosim.frozen-cirs-rigid-era.v2', which freezes it at "
+    "the middle of the cycle and applies diurnal aberration in the ground frame."
+)
+
+
 class MModeExecutionConfig(StrictFrozenModel):
     """The strict ``execution.mmode`` block.
 
@@ -2883,15 +2893,38 @@ class MModeExecutionConfig(StrictFrozenModel):
     integers.  ``working_memory_bytes`` is used only for deterministic
     scheduling and does not enter ``scientific_sha256``; the resolved chunk
     schedule and the measured peak do enter provenance.
+
+    ``deficit_tolerance`` is the largest difference from the frozen direct sum
+    the truncation gate accepts, as a fraction of the largest direct visibility,
+    or ``"recorded_only"`` to accept any converging difference and record it.
+    It has no default: a source that rises or sets leaves a difference of
+    several per cent at a small ``lmax``, and whether that is acceptable is the
+    user's decision.
     """
 
     convention: Literal["radiosim.mmode-forward.v1"]
-    frame_model: Literal["radiosim.frozen-cirs-rigid-era.v1"]
+    frame_model: Literal["radiosim.frozen-cirs-rigid-era.v2"]
     harmonic_convention: Literal["radiosim.shaw-polarized-harmonics.v2"]
     lmax: Annotated[int, Field(strict=True, ge=0)]
     mmax: Annotated[int, Field(strict=True, ge=0)]
     quadrature_nside: Annotated[int, Field(strict=True, ge=2)]
     working_memory_bytes: Annotated[int, Field(strict=True, ge=1)]
+    deficit_tolerance: (
+        Literal["recorded_only"]
+        | Annotated[float, Field(strict=True, gt=0.0, le=1.0, allow_inf_nan=False)]
+    )
+
+    @field_validator("frame_model", mode="before")
+    @classmethod
+    def reject_retired_frame_model(cls, value: Any) -> Any:
+        """Name ``v2`` when a document still writes the retired ``v1``."""
+        if value == RETIRED_MMODE_FRAME_MODEL:
+            raise PydanticCustomError(
+                "retired_frame_model",
+                "{message}",
+                {"message": RETIRED_MMODE_FRAME_MODEL_MESSAGE},
+            )
+        return value
 
     @field_validator("harmonic_convention", mode="before")
     @classmethod

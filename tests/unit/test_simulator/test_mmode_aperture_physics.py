@@ -226,12 +226,13 @@ def _compact_mapping(tmp_path: Path) -> dict[str, Any]:
         "sky_loading": {"executor": "thread", "max_workers": 1},
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
-            "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+            "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
             "mmax": 15,
             "quadrature_nside": 8,
             "working_memory_bytes": 1073741824,
+            "deficit_tolerance": "recorded_only",
         },
     }
     return mapping
