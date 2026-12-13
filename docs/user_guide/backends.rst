@@ -311,14 +311,18 @@ Two consequences of compiling this kernel, both measurable with
   into baseline chunks. One kernel call covers at most 131072
   baseline-channel-source triples on JAX and Dask and 4096 on NumPy (one whole
   baseline when that alone is more). NumPy allocates its temporaries on every
-  call, and larger ones cost more time than the batching saves. A block is one
-  channel on Dask, where batching only adds tasks to the graph. The gathered
-  antenna Jones matrices and the phase are formed for that chunk only. What is
-  held for a whole block are the per-antenna Jones matrices, at most ``2**20`` of them (64 MiB at ``complex128``) unless a single channel
-  needs more, and, for a run with flat-envelope Gaussian sources or ``jones.Q``,
-  a real ``(B, F, S)`` envelope counted against the same limit. The compiled
-  kernel therefore sees up to two baseline-chunk sizes and up to two channel
-  counts per source bucket, and compiles once for each combination.
+  call, and larger ones cost more time than the batching saves. The 4096 was
+  swept on three problems on a Ryzen 9 5900X and one on an M1 Max, which prefer
+  different values; 131072 was not chosen by a sweep. A block is one channel on
+  Dask, where batching only adds tasks to the graph, and elsewhere no more
+  channels than fit in one kernel call for a single baseline. The gathered
+  antenna Jones matrices and the phase are formed for one chunk only. What is
+  held for a whole block are the per-antenna Jones matrices, at most ``2**20``
+  of them (64 MiB at ``complex128``) unless a single channel needs more, and,
+  for a run with flat-envelope Gaussian sources or ``jones.Q``, a real
+  ``(B, F, S)`` envelope counted against the same limit. The compiled kernel
+  therefore sees up to two baseline-chunk sizes and up to two channel counts per
+  source bucket, and compiles once for each combination.
 
 Host-side stages
 ----------------
@@ -377,6 +381,8 @@ the backend design, the parity tests and those runs establish is:
   all-zero cube meets the floor. The atol is relative, so a faint workload is
   held to the same fraction of its peak as a bright one. Bit-identity is neither required nor
   asserted: XLA may fuse and reorder the source reduction.
+- Moving the channel axis into the kernel made JAX-CPU and Dask slower on some
+  x86-64 problems and faster on others; see `Effect of the channel batch`_.
 - On CPU-only hosts, JAX has been observed to be slower than NumPy, most
   noticeably on small workloads where per-call dispatch dominates, and
   first-call compilation adds a one-off cost. This is not a defect: backend
@@ -390,6 +396,164 @@ the backend design, the parity tests and those runs establish is:
 **No accelerator has been exercised.** RadioSim publishes no GPU, TPU, or
 distributed performance number, because none has been measured. A GPU claim
 requires a real accelerator run.
+
+Effect of the channel batch
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The kernel used to take one channel per call. The table gives the time of a
+repeated solve with the channel batch over the time without it, so a value above
+1 is a slowdown. AMD Ryzen 9 5900X (x86-64), reserved node, 2026-12-13, point
+skies with autocorrelations; each value is the median ratio of three alternating
+pairs of runs. "One core" means the process and XLA held to a single core; "all
+cores" leaves XLA's threading at its default on 20 hardware threads. A dash was
+not measured.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Antennas
+     - Sources
+     - Channels
+     - Times
+     - NumPy, one core
+     - JAX-CPU, one core
+     - JAX-CPU, all cores
+     - Dask ``whole_array``, one core
+   * - 7
+     - 100
+     - 5
+     - 2
+     - 0.97
+     - 0.98
+     - 1.00
+     - 1.26
+   * - 7
+     - 100
+     - 16
+     - 10
+     - 0.96
+     - 0.91
+     - --
+     - 1.12
+   * - 7
+     - 1000
+     - 9
+     - 2
+     - 1.03
+     - 1.05
+     - 0.98
+     - --
+   * - 7
+     - 1000
+     - 16
+     - 10
+     - 0.98
+     - 1.26
+     - --
+     - --
+   * - 14
+     - 100
+     - 65
+     - 2
+     - 1.03
+     - 1.01
+     - 0.84
+     - 1.18
+   * - 19
+     - 1000
+     - 16
+     - 10
+     - 0.85
+     - 0.74
+     - --
+     - --
+   * - 37
+     - 100
+     - 5
+     - 2
+     - 1.02
+     - 1.19
+     - 1.02
+     - --
+   * - 37
+     - 100
+     - 16
+     - 10
+     - 1.06
+     - 1.10
+     - --
+     - --
+   * - 37
+     - 200
+     - 9
+     - 2
+     - 0.87
+     - 1.17
+     - 0.82
+     - --
+   * - 37
+     - 200
+     - 65
+     - 2
+     - 0.99
+     - 1.08
+     - 0.85
+     - --
+   * - 37
+     - 1000
+     - 1
+     - 10
+     - 0.93
+     - 1.04
+     - --
+     - --
+   * - 37
+     - 1000
+     - 16
+     - 10
+     - 0.97
+     - 0.94
+     - --
+     - --
+   * - 37
+     - 1000
+     - 64
+     - 10
+     - 0.97
+     - 0.85
+     - --
+     - --
+   * - 91
+     - 100
+     - 5
+     - 2
+     - 0.97
+     - 0.99
+     - 0.71
+     - --
+   * - 91
+     - 1000
+     - 16
+     - 10
+     - 0.98
+     - --
+     - --
+     - --
+
+The three pairs agree within 0.09 except on one core for JAX-CPU at 7 antennas,
+1000 sources and 9 channels (1.03 to 1.21), 19 antennas (0.73 to 0.86), 37
+antennas with 200 sources and 65 channels (1.08 to 1.25), and 37 antennas with
+1000 sources and 16 channels (0.74 to 1.06). An earlier measurement of the seven
+2-time problems on the same node gave 1.25 for JAX-CPU at 7 antennas and 1000
+sources, and 0.84 for NumPy at 37 antennas, 100 sources.
+
+The first JAX-CPU call also compiles, and it is what a single run pays. On one
+core it fell from 11.1 to 2.7 s for 91 antennas and 100 sources, and rose from
+1.6 to 2.9 s and from 6.9 to 10.8 s for the two problems with 65 channels.
+
+On an Apple M1 Max shared with other jobs, JAX-CPU gained on all four problems
+tried (7 to 91 antennas, 0.58 to 0.80), NumPy took 0.74 to 0.97, and Dask took
+0.95 and 1.23; the spread between pairs there was up to 0.5.
 
 Realistic-array workload
 ~~~~~~~~~~~~~~~~~~~~~~~~
