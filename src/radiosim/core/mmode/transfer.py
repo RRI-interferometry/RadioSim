@@ -34,18 +34,28 @@ gives ``B_lm(alpha) = B_lm(0) exp(+i m alpha)``.
 
 Quadrature note
 ---------------
-The integral is evaluated on the **iso-Gauss** grid: ``3 * nside``
-Gauss-Legendre colatitude rings, each carrying ``4 * nside`` uniform azimuths
-from ``phi = 0``, for exactly the ``12 * nside**2`` nodes the declared
-``quadrature_nside`` names.  Two properties of the hard horizon force that
-choice.  A uniform-azimuth ring kills every ``m != 0`` response exactly, which
-an irregular grid does not.  And ``3 * nside`` is even for every supported
-``nside``, so no node lands on the equator, the strictly visible half of the
-sphere carries exactly half of the total quadrature weight, and the hemisphere
-area integrates exactly.  An equal-area HEALPix pixel-centre sum cannot: its
-visible-area error is exactly ``1/(3 * nside)`` -- ``2.08e-2`` at
-``nside = 16`` -- because the equatorial ring lies on the horizon and giving it
-half weight is exactly what must not be done.
+A kernel without the horizon is integrated on the **iso-Gauss** grid
+(:func:`quadrature_grid`): ``3 * nside`` Gauss-Legendre colatitude rings about
+the celestial pole, each carrying ``4 * nside`` uniform azimuths from
+``phi = 0``, for exactly the ``12 * nside**2`` nodes the declared
+``quadrature_nside`` names.  A uniform-azimuth ring kills every ``m != 0``
+response exactly, which an irregular grid does not, and a smooth kernel
+converges faster than any power of ``nside``.
+
+A kernel with the strict horizon is integrated on the half sphere above it
+(:func:`horizon_quadrature_grid`), with as many nodes.  On the iso-Gauss grid
+the horizon would be a great circle tilted by the site's colatitude, crossing
+every ring between two latitudes, and the rule would converge only as the nodes
+on either side of the step balance: one unpolarized source under a short dipole
+at ``lmax`` 16 moved by 0.05 to 0.08 Jy of 0.55 between ``nside`` 8 and 16 there,
+and by less than 4e-8 Jy on the half sphere.
+
+:func:`build_scalar_baseline_transfer` builds single transfers about a zenith
+pole for tests, where the horizon is the equator of the iso-Gauss grid.  There
+``3 * nside`` is even for every supported ``nside``, so no node lands on the
+equator and the visible hemisphere carries exactly half the weight.  An
+equal-area HEALPix pixel-centre sum cannot do that: its visible-area error is
+exactly ``1/(3 * nside)``, because its equatorial ring lies on the horizon.
 """
 
 from __future__ import annotations
@@ -115,9 +125,8 @@ def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
     ``2 * pi / (4 * nside)``.
 
     ``3 * nside`` is even for every accepted ``nside``, so no node lies on the
-    horizon-critical equator, the visible hemisphere carries exactly half the
-    total weight under any strict horizon through the equator, and the uniform
-    azimuths annihilate every ``m != 0`` mode of an azimuthally constant
+    equator, a horizon that coincides with the equator leaves exactly half the
+    total weight above it, and the uniform azimuths annihilate every ``m != 0`` mode of an azimuthally constant
     integrand exactly.  Equal-area HEALPix pixel-centre quadrature is rejected
     as a transfer quadrature: its equatorial ring sits *on* the horizon, and its
     visible-area error under the strict ``alt > 0`` factor is exactly
