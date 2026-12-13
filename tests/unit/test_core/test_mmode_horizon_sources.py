@@ -44,6 +44,7 @@ def _mapping(
     samples: int = 49,
     beams: dict[str, Any] | None = frames.SHORT_DIPOLE,
     frame: str | None = None,
+    execution: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     points = tuple(
         (f"P{index}", 120.0 + 37.0 * index, dec, 1.1, 0.22, -0.165, 0.033)
@@ -54,6 +55,7 @@ def _mapping(
     mapping["execution"]["mmode"].update(
         lmax=lmax, mmax=min(lmax, 2 * nside - 1), quadrature_nside=nside
     )
+    mapping["execution"].update(execution or {})
     return mapping
 
 
@@ -235,6 +237,98 @@ def test_each_source_takes_the_transfer_of_its_own_class(
     # The one that never rises adds nothing, and would add as much as the others.
     assert mixed["certificate"].passed
     assert mixed["gate"].pass_
+
+
+def test_the_dense_stages_run_on_the_selected_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every contraction gets the run's backend, and the cubes are NumPy's.
+
+    ``rtol = 1e-12`` is the fixed backend predicate; 6e-16 measured for JAX-CPU,
+    and Dask with whole-array chunks is bit-identical.
+    """
+    seen: list[str] = []
+    contract = solver.contract_per_m_block
+
+    def recorded(**arguments: Any) -> np.ndarray:
+        seen.append(str(arguments["backend"].name))
+        return contract(**arguments)
+
+    monkeypatch.setattr(solver, "contract_per_m_block", recorded)
+    cubes: dict[str, np.ndarray] = {}
+    for name, execution in (
+        ("numpy", {"backend": "numpy"}),
+        ("jax", {"backend": "jax"}),
+        ("dask", {"backend": "dask", "dask": {"chunks": "whole_array"}}),
+    ):
+        seen.clear()
+        _request, solved = _solve(
+            tmp_path / name,
+            monkeypatch,
+            (-75.0, 20.0),
+            lmax=12,
+            nside=8,
+            execution=execution,
+        )
+        assert solved["gate"].pass_
+        assert seen and all(entry.startswith(name) for entry in seen)
+        cubes[name] = solved["cube"]
+    scale = float(np.max(np.abs(cubes["numpy"])))
+    assert float(np.max(np.abs(cubes["jax"] - cubes["numpy"]))) < 1e-12 * scale
+    assert np.array_equal(cubes["dask"], cubes["numpy"])
+
+
+def test_the_block_schedule_does_not_change_the_cube(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A budget of barely one block streams single baselines, bit for bit."""
+    _request, roomy = _solve(
+        tmp_path / "roomy", monkeypatch, (-75.0, 20.0), lmax=12, nside=8
+    )
+    least = solver.estimate_mmode_memory(
+        n_baselines=3,
+        n_frequencies=1,
+        n_antennas=3,
+        lmax=12,
+        mmax=12,
+        quadrature_nside=8,
+        sidereal_samples=49,
+        working_memory_bytes=1 << 40,
+    ).one_block_minimum_bytes
+    tight_block = {
+        **frames.mmode_mapping(tmp_path / "m")["execution"]["mmode"],
+        "lmax": 12,
+        "mmax": 12,
+        "quadrature_nside": 8,
+    }
+    baselines: list[int] = []
+    contract = solver.contract_per_m_block
+
+    def recorded(**arguments: Any) -> np.ndarray:
+        baselines.append(int(arguments["transfer_block"].shape[0]))
+        return contract(**arguments)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(solver, "contract_per_m_block", recorded)
+        _request, tight = _solve(
+            tmp_path / "tight",
+            monkeypatch,
+            (-75.0, 20.0),
+            lmax=12,
+            nside=8,
+            execution={"mmode": {**tight_block, "working_memory_bytes": least}},
+        )
+    assert set(baselines) == {1}
+    assert np.array_equal(tight["cube"], roomy["cube"])
+    with pytest.raises(ValueError, match="below the one-block minimum"):
+        _solve(
+            tmp_path / "less",
+            monkeypatch,
+            (-75.0, 20.0),
+            lmax=12,
+            nside=8,
+            execution={"mmode": {**tight_block, "working_memory_bytes": least - 1}},
+        )
 
 
 def test_the_horizon_grid_integrates_the_visible_half_sphere() -> None:
