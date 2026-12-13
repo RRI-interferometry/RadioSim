@@ -23,7 +23,7 @@ Two oracles:
 2. **rime averaged by this test.**  ``rime`` samples instants; this test runs it
    at the eight Gauss-Legendre nodes of every exposure and averages.  The source
    never sets, so the m-mode cube holds no horizon step and the two agree to the
-   frozen-frame error: 2.1e-6 of the largest visibility measured, against a
+   frozen-frame error: 1.8e-6 of the largest visibility measured, against a
    tolerance of 1e-5.  (Until the solver split the sky by what the horizon does to
    each source, the unresolved step left 5.4e-2, and this test was a strict xfail
    for it.)
