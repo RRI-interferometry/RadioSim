@@ -1241,6 +1241,7 @@ def _calculate_visibility(
             n_baselines=n_baselines,
             n_sources=n_sources,
             has_envelope=bool(has_gaussians or baseline_terms),
+            backend=backend,
         ):
             operands, correlations = zip(
                 *(

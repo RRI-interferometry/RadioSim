@@ -67,6 +67,12 @@ __all__ = [
 #: still executes one complete baseline at a time.
 _TARGET_KERNEL_PAIRS = 131_072
 
+#: The same target for plain NumPy, where a leaf's temporaries are allocated and
+#: released by the host allocator on every call. At ``_TARGET_KERNEL_PAIRS`` they
+#: are megabytes each and the kernel maps fresh pages for them every time; at
+#: this size they are reused. The split never changes a result.
+_TARGET_NUMPY_KERNEL_PAIRS = 4_096
+
 #: Maximum desired ``2x2`` matrices held for one block of channels before any
 #: baseline chunk is formed: 64 MiB at ``complex128``. One channel is always
 #: taken, however large its operands are.
@@ -290,6 +296,11 @@ class ChannelOperands:
     envelope: Any
 
 
+def _leaf_pair_target(backend: "ArrayBackend") -> int:
+    """Return the baseline-channel-source pairs one leaf of ``backend`` aims at."""
+    return _TARGET_NUMPY_KERNEL_PAIRS if backend.xp is np else _TARGET_KERNEL_PAIRS
+
+
 def channel_blocks(
     n_channels: int,
     *,
@@ -297,16 +308,27 @@ def channel_blocks(
     n_baselines: int,
     n_sources: int,
     has_envelope: bool,
+    backend: "ArrayBackend | None" = None,
 ) -> list[range]:
     """Split the channel axis into the blocks one contraction batch covers.
 
     A block holds every channel it can while the operands kept for all of its
     channels at once stay within ``_TARGET_CHANNEL_BLOCK_MATRICES``, and while
-    one baseline of it stays within one leaf's pair target. The kept operands
-    are the per-antenna Jones matrices, and the ``(B, S)`` real envelope when
-    the run has one (eight reals to a matrix). The split never changes a
-    result: channels are independent.
+    one baseline of it stays within the pair target of ``backend``'s leaf. The
+    kept operands are the per-antenna Jones matrices, and the ``(B, S)`` real
+    envelope when the run has one (eight reals to a matrix). The split never
+    changes a result: channels are independent.
+
+    A lazy backend takes one channel at a time: batching saves dispatches and
+    compilations, and a task graph has neither, only more chunks to merge.
+    ``backend=None`` gives the largest blocks any backend forms, which is what
+    the memory estimate needs.
     """
+    target = _TARGET_KERNEL_PAIRS
+    if backend is not None:
+        if backend.xp is not np and not backend.supports_compilation:
+            return [range(channel, channel + 1) for channel in range(n_channels)]
+        target = _leaf_pair_target(backend)
     matrices = n_antennas * n_sources
     if has_envelope:
         matrices += n_baselines * n_sources // 8
@@ -315,7 +337,7 @@ def channel_blocks(
         min(
             n_channels,
             _TARGET_CHANNEL_BLOCK_MATRICES // max(1, matrices),
-            _TARGET_KERNEL_PAIRS // max(1, n_sources),
+            target // max(1, n_sources),
         ),
     )
     return [
@@ -378,18 +400,35 @@ def contract_channel_block(
     n_channels = len(channels)
     first = channels[0]
 
-    # (A, F, S, 2, 2): antenna-major, so a gather copies whole antennas.
     # ``xp.stack`` rather than ``ArrayBackend.stack``: that method is the solvers'
     # one *accumulation* primitive, and this is input batching for the kernel.
-    jones = xp.stack(
-        [
-            channel.jones[position]
-            for position in range(len(first.jones))
-            for channel in channels
-        ],
-        axis=0,
-    )
-    jones = jones.reshape((len(first.jones), n_channels, *jones.shape[1:]))
+    if backend.supports_compilation:
+        # (A, F, S, 2, 2): antenna-major, so a gather copies whole antennas.
+        stacked = xp.stack(
+            [
+                channel.jones[position]
+                for position in range(len(first.jones))
+                for channel in channels
+            ],
+            axis=0,
+        )
+        jones = stacked.reshape((len(first.jones), n_channels, *stacked.shape[1:]))
+
+        def baseline_jones(positions: np.ndarray) -> Any:
+            return _gather(backend, jones, positions)
+
+    else:
+        # Straight from the per-antenna arrays. Gathering from a stack would
+        # copy twice on NumPy, and on Dask cut one task per antenna and channel
+        # out of every gathered chunk.
+        def baseline_jones(positions: np.ndarray) -> Any:
+            rows_of_jones = xp.stack(
+                [channel.jones[p] for p in positions for channel in channels], axis=0
+            )
+            return rows_of_jones.reshape(
+                (len(positions), n_channels, *rows_of_jones.shape[1:])
+            )
+
     uvw = xp.stack([channel.uvw_wavelengths for channel in channels], axis=1)
     coherency = (
         None
@@ -414,7 +453,9 @@ def contract_channel_block(
     n_baselines = len(antenna_pairs[0])
     position_p = np.asarray(antenna_pairs[0], dtype=np.intp)
     position_q = np.asarray(antenna_pairs[1], dtype=np.intp)
-    chunk = _baseline_chunk(n_baselines, n_channels * n_sources, _TARGET_KERNEL_PAIRS)
+    chunk = _baseline_chunk(
+        n_baselines, n_channels * n_sources, _leaf_pair_target(backend)
+    )
     blocks: list[Any] = []
     for start in range(0, n_baselines, chunk):
         rows = np.arange(start, min(start + chunk, n_baselines), dtype=np.intp)
@@ -424,8 +465,8 @@ def contract_channel_block(
         )
         blocks.append(
             contraction(
-                _gather(backend, jones, position_p[rows]),
-                _gather(backend, jones, position_q[rows]),
+                baseline_jones(position_p[rows]),
+                baseline_jones(position_q[rows]),
                 coherency,
                 chunk_phase.reshape((n_rows, n_channels, n_sources)),
                 envelope

@@ -1028,6 +1028,7 @@ def _calculate_visibility_healpix(
             n_baselines=n_baselines,
             n_sources=kernel_n_visible,
             has_envelope=bool(baseline_terms),
+            backend=backend,
         ):
             operands, correlations = zip(
                 *(

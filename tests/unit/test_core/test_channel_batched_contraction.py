@@ -31,6 +31,7 @@ from radiosim.backends import get_backend
 from radiosim.core.contraction import (
     _TARGET_CHANNEL_BLOCK_MATRICES,
     _TARGET_KERNEL_PAIRS,
+    _TARGET_NUMPY_KERNEL_PAIRS,
     baseline_contraction,
     baseline_contraction_for,
     channel_blocks,
@@ -396,7 +397,12 @@ def test_the_block_of_channels_does_not_change_a_result(
 def test_the_channel_count_does_not_multiply_the_kernel_calls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sky: str
 ) -> None:
-    """One leaf call per time step here, whatever the number of channels."""
+    """One leaf call per time step, whatever the number of channels.
+
+    With a leaf target the run fits in: NumPy's own is smaller than 12 channels
+    of this sky.
+    """
+    monkeypatch.setattr(contraction, "_TARGET_NUMPY_KERNEL_PAIRS", _TARGET_KERNEL_PAIRS)
     shapes: list[tuple[int, ...]] = []
     original = contraction.baseline_contraction
 
@@ -460,3 +466,37 @@ def test_a_small_run_is_one_block() -> None:
     assert channel_blocks(
         64, n_antennas=8, n_baselines=36, n_sources=100, has_envelope=True
     ) == [range(64)]
+
+
+def test_the_block_and_leaf_sizes_follow_the_backend() -> None:
+    """NumPy takes small leaves, JAX large ones, and Dask one channel a block."""
+    sizes = {"n_antennas": 8, "n_baselines": 36, "n_sources": 1000}
+    numpy_blocks = channel_blocks(
+        64, **sizes, has_envelope=False, backend=get_backend("numpy")
+    )
+    jax_blocks = channel_blocks(
+        64, **sizes, has_envelope=False, backend=get_backend("jax")
+    )
+    dask_blocks = channel_blocks(
+        64,
+        **sizes,
+        has_envelope=False,
+        backend=get_backend("dask", chunks="whole_array"),
+    )
+    assert len(numpy_blocks[0]) == _TARGET_NUMPY_KERNEL_PAIRS // 1000
+    assert jax_blocks == channel_blocks(64, **sizes, has_envelope=False)
+    assert dask_blocks == [range(channel, channel + 1) for channel in range(64)]
+
+
+@pytest.mark.parametrize("target", [1, 700, 131_072])
+def test_the_numpy_leaf_size_does_not_move_a_bit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: int
+) -> None:
+    document = _document(tmp_path, "numpy", sky="point_sources", n_channels=5)
+    expected = Simulator.from_mapping(document, base_dir=tmp_path).run(progress=False)
+    monkeypatch.setattr(contraction, "_TARGET_NUMPY_KERNEL_PAIRS", target)
+    split = Simulator.from_mapping(document, base_dir=tmp_path).run(progress=False)
+    assert (
+        np.asarray(split.visibilities).tobytes()
+        == np.asarray(expected.visibilities).tobytes()
+    )
