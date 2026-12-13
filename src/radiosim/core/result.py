@@ -827,40 +827,40 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "dbd3a52a81f92688e1ca6dc2c01863b2a2d870e19faeacac33e7732beca9b40c",
+                    "1c781af6d36bf79dd05361b513aae31396e8dc54a567c0797d5b8193b8603ab1",
                 ),
                 "osx-arm64-py312": (
-                    "c8a3a4074b95c251c3808418c84996a0e0399c78a1998aeb655c265f804c9ede",
+                    "fd67d4b0445c2619b9237cd7707b07bde97287624c8c737f2ecbdd43afceb0ab",
                 ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "510c95128e17d466008fb5c18abeb3fc684ff3c805111db9de02650da190e659",
+                    "08b879cf2eaefe790488fd7b6758d6b7f788ac166112c24c3c06d2f343b875b7",
                 ),
                 "osx-arm64-py312": (
-                    "1e1850f8c2c3fa5fb8c043f4775a2e7e1898aad58097ed35c1969bce9ed013d8",
+                    "3bdad89961afc16d2e0d83da3e85290b2b8d41b3328c281e4a2f458594c53b1a",
                 ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "6692c4ace72e3993a761bc9b704163ade0e66a7f5c2bbc969d1391ee308a5862",
+                    "430cd399915abaed73686e78ac2bb4b1c291c27dda9bec46b379418ee86b608f",
                 ),
                 "osx-arm64-py312": (
-                    "318a92587efc8cbdfabc3345ad2b8cad91e5303637c3090be98bab3f29248cbf",
+                    "ad2581cc014f60de3f58f7db7f203337374402aa60d981b97663ff528656f89f",
                 ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "cd03daf500669b5599154ac1aba2468c1f294b12294ddc99fb99423d18d6c4a1",
+                    "d4dae9e765f91a61a8dbf8a657e6288093df768c92b59596c97cf87fbe729906",
                 ),
                 "osx-arm64-py312": (
-                    "5021608a77e237ecd08bf3653896e57bb6c019f39050afbe006c1b3ea9afd19b",
+                    "71121a2e23c1a610c977683dd40134434a3cbc47481a8aec3ae1f66bcfe35d39",
                 ),
             }
         ),

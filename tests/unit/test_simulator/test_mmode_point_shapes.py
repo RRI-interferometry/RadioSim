@@ -341,10 +341,10 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: alone.  Queue rows 35 to 37 and 65 moved it to the value below on 2026-12-13,
 #: and the cube with it: the sources stay up, so the unresolved horizon step is
 #: gone, the frozen frame changed, and the snapshot holds the gate record.  The
-#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``d19bc722...``.  A
+#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``e79a6bb0...``.  A
 #: morphology block of zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "3a75fcbb353f63aebb27dd1f6ea0d186c8728c3087e0394b86fa38e1d6ab962f"
+    "8981c6fe113aa7d771c04fdff2a6a955948243ba1281b8ed2bb4666dfa04f772"
 )
 
 
