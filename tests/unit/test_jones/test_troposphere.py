@@ -1181,6 +1181,7 @@ _SOLVER_DELAY_ONLY: dict[str, dict] = {
         "geoid_undulation_m": 0.0,
         "mapping_function": "niell",
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -1221,6 +1222,10 @@ def test_a_configured_troposphere_changes_the_visibilities(tmp_path) -> None:
                 "geoid_undulation_m": 0.0,
                 "zenith_delay": {"kind": "explicit"},
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {
+                    "slant_delay_m": 1e-3,
+                    "slant_opacity": 1e-3,
+                },
                 "minimum_elevation_deg": 0.0,
                 "opacity": {
                     "model": "per_channel",
@@ -1275,6 +1280,7 @@ def test_a_common_delay_cancels_on_a_flat_homogeneous_array(tmp_path) -> None:
                 },
                 "mapping_function": "simple",
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_delay_m": 1e-3},
                 "minimum_elevation_deg": 0.0,
             }
         },
@@ -1318,6 +1324,10 @@ def test_the_opacity_scales_the_visibility_by_exp_minus_tau(tmp_path) -> None:
                 "zenith_delay": {"kind": "explicit"},
                 "mapping_function": "simple",
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {
+                    "slant_delay_m": 1e-3,
+                    "slant_opacity": 1e-3,
+                },
                 "minimum_elevation_deg": 0.0,
                 "opacity": {
                     "model": "per_channel",

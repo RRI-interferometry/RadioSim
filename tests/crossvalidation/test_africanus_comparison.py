@@ -159,7 +159,14 @@ def _run_case(tmp_path: Path, basis: str, frame: str, stokes: np.ndarray, ra, de
         "default": {"basis": basis, "feed_rotation_deg": 0.0},
         "output_basis": "auto",
         "frame": frame,
-        **({"antenna_geometry": "array_reference"} if frame == "az_za" else {}),
+        **(
+            {
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+            }
+            if frame == "az_za"
+            else {}
+        ),
     }
     result = shared.run_radiosim(mapping)
     return result, shared.resolved_geometry(result)

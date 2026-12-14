@@ -617,6 +617,7 @@ def test_a_uniform_screen_takes_no_drift() -> None:
             {
                 "tec": tec,
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
             }
         )
@@ -634,6 +635,7 @@ _SOLVER_TURBULENT = {
             "drift": _DRIFT,
         },
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -641,6 +643,7 @@ _SOLVER_STATIC = {
     "Z": {
         "tec": {**_SOLVER_TURBULENT["Z"]["tec"]},
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -682,6 +685,7 @@ def test_a_negative_background_column_is_refused_with_r9(tmp_path) -> None:
         "Z": {
             "tec": {**_TURBULENT, "vertical_tec_tecu": -1.0},
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }
@@ -700,6 +704,7 @@ def test_an_outer_scale_below_the_smallest_modelled_scale_is_refused(tmp_path) -
                 "outer_scale": {"kind": "kolmogorov", "largest_scale_m": 0.5},
             },
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }

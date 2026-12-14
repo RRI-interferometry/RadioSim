@@ -14,11 +14,41 @@ km), so a document that uses one of those terms states ``antenna_geometry``:
     leaves out is the difference of diurnal aberration between stations, at
     most ``|dv| / c``, 7.3e-8 rad for a 300 km separation.
 ``array_reference``
-    Every antenna uses the angles at the array reference position.  Refused
-    when an antenna stands more than :data:`ARRAY_REFERENCE_LIMIT_M` from it.
+    Every antenna uses the angles at the array reference position.  The document
+    states the error it accepts from that (``array_reference_tolerance``), and
+    the run is refused when the largest error possible for one of its antennas
+    and directions exceeds it.
 
 The solver's own horizon mask and the primary beam ``E`` are evaluated at the
 array reference position under both.
+
+The error of ``array_reference``
+--------------------------------
+An antenna's vertical is tilted by ``theta`` from the reference one (about
+``d / R_E``).  Each bound below is the largest difference between the two
+choices over every azimuth of the direction and of the tilt, so it needs the
+direction's zenith distance ``z`` only.  None of them is a series in ``theta``.
+
+``az_za``
+    The feeds follow the great circle from the direction to the vertical.  In the
+    triangle of the direction and the two verticals the sine rule gives
+    ``sin(delta) <= sin(theta) / sin(z)``, reached where the own vertical is seen
+    at a right angle (:func:`az_za_angle_bound_rad`).  Within ``theta`` of the
+    zenith there is no bound.
+``ludwig3``
+    The feed axis is the ground's North carried along the great circle from the
+    boresight.  The two readings differ by the turn ``kappa`` of the ground about
+    the boresight (the convergence of the meridians, about
+    ``d tan(latitude) / R_E`` for an offset to the East) and by the area of the
+    triangle of the two boresights and the direction, at most
+    ``2 asin(tan(theta_b / 2) tan(z_b / 2))`` with ``z_b`` measured from the
+    boresight (:func:`ludwig3_angle_bound_rad`).
+``T`` and ``Z``
+    Both depend on the direction through a function of the elevation alone, and
+    the own elevation lies within ``theta`` of the reference one, so the extreme
+    values are those at the ends of that interval
+    (:meth:`~radiosim.core.jones.troposphere.TroposphereJones.shared_delay_error_bound_m`,
+    :meth:`~radiosim.core.jones.ionosphere.IonosphereJones.shared_slant_error_bound_tecu`).
 
 The celestial pole
 ------------------
@@ -32,8 +62,9 @@ transform itself uses, in the site's topocentric frame.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Final, Literal, TypeAlias
 
 import numpy as np
@@ -45,12 +76,14 @@ from radiosim.core.jones.ionex import site_ecef_frame
 
 __all__ = [
     "ANTENNA_GEOMETRIES",
-    "ARRAY_REFERENCE_LIMIT_M",
     "AntennaGeometry",
     "AntennaLocalFrames",
     "ApparentCelestialPole",
+    "SharedArrayGeometry",
     "apparent_celestial_pole",
-    "array_reference_violation",
+    "az_za_angle_bound_rad",
+    "ludwig3_angle_bound_rad",
+    "turn_about_axis_rad",
 ]
 
 AntennaGeometry: TypeAlias = Literal["per_antenna", "array_reference"]
@@ -61,31 +94,73 @@ ANTENNA_GEOMETRIES: Final[tuple[AntennaGeometry, ...]] = (
     "array_reference",
 )
 
-#: The largest horizontal distance of an antenna from the array reference
-#: position that ``array_reference`` accepts, in metres.  At the limit the local
-#: vertical is 1.6e-4 rad from the reference one.  The errors measured there are
-#: in ``docs/user_guide/jones_terms.rst``.
-ARRAY_REFERENCE_LIMIT_M: Final[float] = 1000.0
 
+def az_za_angle_bound_rad(tilt_rad: float, sine_zenith_distance: float) -> float:
+    """Return the largest ``az_za`` angle error for a vertical tilted by ``tilt_rad``.
 
-def array_reference_violation(
-    positions_enu_m: Any, antenna_names: Sequence[str]
-) -> str | None:
-    """Return why ``array_reference`` cannot serve this array, or ``None``.
+    ``asin(sin(theta) / sin(z))``; ``inf`` for a direction within ``theta`` of the
+    zenith, where the two vertical circles can make any angle.
 
-    The text names the farthest antenna, its distance and the remedy; the
-    caller puts the document path in front of it.
+    Parameters
+    ----------
+    tilt_rad
+        The angle between the antenna's vertical and the reference one.
+    sine_zenith_distance
+        ``sin(z)`` of the direction at the reference.  The bound falls with it, so
+        the smallest one of a batch covers the batch.
     """
-    positions = np.asarray(positions_enu_m, dtype=np.float64).reshape(-1, 3)
-    distances = np.hypot(positions[:, 0], positions[:, 1])
-    row = int(np.argmax(distances))
-    if float(distances[row]) <= ARRAY_REFERENCE_LIMIT_M:
-        return None
-    return (
-        "'array_reference' gives every antenna the angles at the array reference "
-        f"position and is accepted up to {ARRAY_REFERENCE_LIMIT_M:g} m from it; "
-        f"antenna {antenna_names[row]!r} is {float(distances[row]):.6g} m away. "
-        "Use 'per_antenna', which takes the angles at each antenna."
+    if tilt_rad == 0.0:
+        return 0.0
+    sine = math.sin(tilt_rad)
+    if tilt_rad >= 0.5 * math.pi or sine_zenith_distance <= sine:
+        return math.inf
+    return math.asin(sine / sine_zenith_distance)
+
+
+def ludwig3_angle_bound_rad(
+    turn_rad: float, tilt_rad: float, boresight_distance_rad: float
+) -> float:
+    """Return the largest ``ludwig3`` angle error of a tilted and turned antenna.
+
+    ``|kappa| + 2 asin(tan(theta_b / 2) tan(z_b / 2))``; ``inf`` where the product
+    reaches one, which is at or beyond the point opposite the boresight.
+
+    Parameters
+    ----------
+    turn_rad
+        ``kappa``, the turn about the boresight (:func:`turn_about_axis_rad`).
+    tilt_rad
+        ``theta_b``, the angle between the antenna's boresight under the two
+        choices.
+    boresight_distance_rad
+        ``z_b``, the direction's angle from the reference-frame boresight.  The
+        bound grows with it, so the largest one of a batch covers the batch.
+    """
+    if tilt_rad == 0.0:
+        return abs(turn_rad)
+    product = math.tan(0.5 * tilt_rad) * math.tan(0.5 * boresight_distance_rad)
+    if boresight_distance_rad >= math.pi or product >= 1.0:
+        return math.inf
+    return abs(turn_rad) + 2.0 * math.asin(product)
+
+
+def turn_about_axis_rad(rotation: Any, axis: Any) -> float:
+    """Return the turn about ``axis`` a rotation holds besides tilting ``axis``.
+
+    The rotation is the shortest one that carries ``axis`` to its image, after a
+    turn by the returned angle about ``axis``.
+    """
+    matrix = np.asarray(rotation, dtype=np.float64)
+    unit = np.asarray(axis, dtype=np.float64)
+    skew = np.array(
+        [
+            matrix[2, 1] - matrix[1, 2],
+            matrix[0, 2] - matrix[2, 0],
+            matrix[1, 0] - matrix[0, 1],
+        ]
+    )
+    return math.atan2(
+        float(unit @ skew), float(np.trace(matrix)) - float(unit @ matrix @ unit)
     )
 
 
@@ -163,6 +238,11 @@ class AntennaLocalFrames:
         """The number of antenna rows."""
         return int(self.rotations.shape[0])
 
+    def tilt_rad(self, row: int) -> float:
+        """Return the angle between an antenna's vertical and the reference one."""
+        east, north, up = (float(value) for value in self.rotations[row][2])
+        return math.atan2(math.hypot(east, north), up)
+
     def horizontal(
         self, row: int, directions: DirectionBatch
     ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
@@ -183,6 +263,110 @@ class AntennaLocalFrames:
     def to_reference(self, row: int, vector_enu: Any) -> npt.NDArray[np.float64]:
         """Return the reference components of a vector given in the antenna's frame."""
         return self.rotations[row].T @ np.asarray(vector_enu, dtype=np.float64)
+
+
+@dataclass(frozen=True, eq=False)
+class SharedArrayGeometry:
+    """An ``array_reference`` choice and the error its document accepts.
+
+    A term holding one evaluates at the array reference position and calls
+    :meth:`violation` with its own bound for the directions it was given.
+
+    Parameters
+    ----------
+    document_path
+        The block that states the choice, for the refusal: ``receptors``,
+        ``jones.T`` or ``jones.Z``.
+    frames
+        The antennas' own frames, the geometry the choice leaves out.
+    antenna_names, distances_m
+        Each antenna's name and horizontal distance from the reference.
+    tolerances
+        ``array_reference_tolerance`` as written, by field name.
+    """
+
+    document_path: str
+    frames: AntennaLocalFrames
+    antenna_names: tuple[str, ...]
+    distances_m: tuple[float, ...]
+    tolerances: Mapping[str, float]
+
+    def __post_init__(self) -> None:
+        rows = self.frames.n_antenna_rows
+        if len(self.antenna_names) != rows or len(self.distances_m) != rows:
+            raise ValueError(
+                "SharedArrayGeometry needs one name and one distance per antenna row"
+            )
+        tolerances = {name: float(value) for name, value in self.tolerances.items()}
+        if not all(math.isfinite(v) and v > 0.0 for v in tolerances.values()):
+            raise ValueError("SharedArrayGeometry tolerances must be positive")
+        object.__setattr__(self, "tolerances", MappingProxyType(tolerances))
+
+    @classmethod
+    def from_site(
+        cls,
+        *,
+        document_path: str,
+        latitude_deg: float,
+        longitude_deg: float,
+        height_m: float,
+        positions_enu_m: Any,
+        antenna_names: Sequence[str],
+        tolerances: Mapping[str, float],
+    ) -> SharedArrayGeometry:
+        """Build the geometry of antennas given by their reference ENU offsets."""
+        offsets = np.asarray(positions_enu_m, dtype=np.float64).reshape(-1, 3)
+        return cls(
+            document_path=document_path,
+            frames=AntennaLocalFrames.from_site(
+                latitude_deg=latitude_deg,
+                longitude_deg=longitude_deg,
+                height_m=height_m,
+                positions_enu_m=offsets,
+            ),
+            antenna_names=tuple(str(name) for name in antenna_names),
+            distances_m=tuple(float(math.hypot(x, y)) for x, y, _ in offsets),
+            tolerances=tolerances,
+        )
+
+    def violation(
+        self,
+        row: int,
+        bound_of: Callable[[int], float],
+        *,
+        tolerance: str,
+        quantity: str,
+        unit: str,
+        unbounded_where: str,
+        time_idx: int,
+    ) -> str | None:
+        """Return why this antenna row cannot use the reference angles, or ``None``.
+
+        ``bound_of`` gives an antenna row's largest possible error for the
+        directions at hand.  The text names the antenna with the largest one, not
+        the row that was asked about, so that one change of the tolerance is
+        enough for this time sample.
+        """
+        accepted = self.tolerances[tolerance]
+        if bound_of(row) <= accepted:
+            return None
+        bounds = [bound_of(index) for index in range(len(self.antenna_names))]
+        worst = int(np.argmax(bounds))
+        size = (
+            f"has no bound, because {unbounded_where}"
+            if math.isinf(bounds[worst])
+            else f"can be off by {bounds[worst]:.3g}{unit}"
+        )
+        return (
+            f"{self.document_path}.antenna_geometry: 'array_reference' gives every "
+            "antenna the angles at the array reference position. Antenna "
+            f"{self.antenna_names[worst]!r} is {self.distances_m[worst]:.6g} m from "
+            f"it, and for the directions at time sample {time_idx} its {quantity} "
+            f"{size}; array_reference_tolerance.{tolerance} accepts "
+            f"{accepted:.3g}{unit}. Use 'per_antenna', which takes the angles at "
+            "each antenna and has no such error"
+            + ("." if math.isinf(bounds[worst]) else ", or state a larger tolerance.")
+        )
 
 
 @dataclass(frozen=True, slots=True)

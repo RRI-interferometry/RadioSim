@@ -296,6 +296,7 @@ def _run(tmp_path: Path, *, corrupted: bool, gains, ra, dec):
     if corrupted:
         receptors["frame"] = "az_za"
         receptors["antenna_geometry"] = "array_reference"
+        receptors["array_reference_tolerance"] = {"frame_angle_rad": 1e-3}
         receptors["overrides"] = [
             {"antenna": {"kind": "number", "number": index}, "feed_rotation_deg": angle}
             for index, angle in enumerate(FEED_ROTATION_DEG)

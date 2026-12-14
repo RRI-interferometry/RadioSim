@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -571,6 +572,105 @@ def test_a_second_antenna_looks_along_a_parallel_ray(
             )
 
 
+@pytest.mark.parametrize("mapping", ["thin_shell", "modified_single_layer"])
+def test_the_shared_geometry_bound_is_the_largest_slant_error(
+    tmp_path: Path, mapping: str
+) -> None:
+    """Over azimuth, for a station 110 km to the North, with either slant factor.
+
+    The vertical column is uniform, so the slant factors alone differ.
+    """
+    from radiosim.core.jones.antenna_geometry import (
+        AntennaLocalFrames,
+        SharedArrayGeometry,
+    )
+    from radiosim.core.jones.directions import DirectionBatch
+    from radiosim.core.jones.ionosphere import IonosphereJones
+
+    path = write_ionex(
+        tmp_path / "uniform.25i", maps=[np.full_like(_linear_map(0), 10.0)] * 3
+    )
+    latitudes = np.radians([0.0, 1.0])
+    single = mapping == "modified_single_layer"
+    model = ResolvedIonexTecModel(
+        ionex=read_ionex(path),
+        time_interpolation="linear",
+        spatial_interpolation="bilinear",
+        antenna_latitudes_rad=latitudes,
+        antenna_longitudes_rad=np.zeros(2),
+        reference_latitude_rad=0.0,
+        reference_longitude_rad=0.0,
+        mslm_height_m=506_700.0 if single else None,
+        mslm_alpha=0.9782 if single else None,
+    )
+    positions = np.array([[0.0, 0.0, 0.0], [0.0, 1.11e5, 0.0]])
+    site = {
+        "latitude_deg": 0.0,
+        "longitude_deg": 0.0,
+        "height_m": 0.0,
+        "positions_enu_m": positions,
+    }
+    common = {
+        "tec_model": model,
+        "antenna_positions_enu_m": positions,
+        "shell_height_m": model.shell_height_m,
+        "rotation_measures_rad_m2": np.zeros(2),
+        "minimum_elevation_deg": 0.0,
+    }
+    own = IonosphereJones(**common, local_frames=AntennaLocalFrames.from_site(**site))
+    shared = IonosphereJones(
+        **common,
+        shared_geometry=SharedArrayGeometry.from_site(
+            document_path="jones.Z",
+            antenna_names=["A", "B"],
+            tolerances={"slant_tec_tecu": 1.0},
+            **site,
+        ),
+    )
+    azimuth = np.radians(np.arange(0.0, 360.0, 0.5))
+    time = _MJD0 + 0.01
+    for elevation_deg in (85.0, 45.0, 15.0):
+        altitude = np.full(azimuth.shape, math.radians(elevation_deg))
+        batch = DirectionBatch.from_horizontal(
+            alt_rad=altitude,
+            az_rad=azimuth,
+            dir_l=np.cos(altitude) * np.sin(azimuth),
+            dir_m=np.cos(altitude) * np.cos(azimuth),
+            dir_n=np.sin(altitude),
+            latitude_rad=0.0,
+            local_sidereal_time_rad=0.0,
+        )
+        assert shared.shared_slant_error_bound_tecu(0, batch, time_mjd=time) == 0.0
+        exact = np.abs(
+            own.slant_tec_tecu(1, batch, time_mjd=time)
+            - shared.slant_tec_tecu(1, batch, time_mjd=time)
+        )
+        bound = shared.shared_slant_error_bound_tecu(1, batch, time_mjd=time)
+        assert 0.9999 * bound < float(exact.max()) <= bound * (1.0 + 1e-9)
+        if single:
+            # A rotation measure on the thin shell reads that factor too.
+            derived = IonosphereJones(
+                **common,
+                shared_geometry=shared._shared_geometry,
+                geomagnetic_faraday=SimpleNamespace(
+                    n_antenna_rows=2, slant_tec="thin_shell"
+                ),
+            )
+            both = derived.shared_slant_error_bound_tecu(1, batch, time_mjd=time)
+            zenith = math.radians(90.0 - elevation_deg)
+            tilt = model.antenna_tilt_rad(1)
+            ratio = model.ionex.base_radius_m / (
+                model.ionex.base_radius_m + model.shell_height_m
+            )
+
+            def thin(angle: float, ratio: float = ratio) -> float:
+                return 10.0 / math.sqrt(1.0 - (ratio * math.sin(angle)) ** 2)
+
+            expected = thin(zenith + tilt) - thin(zenith)
+            assert both == pytest.approx(max(bound, expected), rel=1e-9)
+            assert expected > bound
+
+
 # ---------------------------------------------------------------------------
 # Through the configuration, the resolver and the solver
 # ---------------------------------------------------------------------------
@@ -589,6 +689,7 @@ def _ionex_block(
                 "slant_mapping": slant_mapping or {"kind": "thin_shell"},
             },
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
             **extra,
         }
@@ -740,6 +841,7 @@ def test_a_uniform_map_is_the_constant_model_on_the_same_shell(tmp_path) -> None
                 "tec": {"kind": "constant", "vertical_tec_tecu": 25.0},
                 "shell_height_km": 450.0,
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
             }
         },

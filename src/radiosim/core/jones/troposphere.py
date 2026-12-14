@@ -53,7 +53,12 @@ Elevation and latitude
 ``jones.T.antenna_geometry`` states whose elevation the mapping functions read
 and whose latitude the Niell and Saastamoinen formulae do: each antenna's own
 (``per_antenna``), or the array reference position's for every antenna
-(``array_reference``, refused beyond 1 km from it).
+(``array_reference``).  The second one is refused for directions at which it can
+move an antenna's slant delay, or its slant opacity, by more than
+``jones.T.array_reference_tolerance``: the mapping functions fall with elevation,
+and an antenna's own elevation lies within the tilt ``theta`` of its vertical of
+the reference one, so the largest error is the one at ``el - theta``
+(:meth:`TroposphereJones.shared_delay_error_bound_m`).
 
 Zenith delays
 -------------
@@ -135,7 +140,10 @@ from radiosim.core.jones_errors import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from radiosim.core.jones.antenna_geometry import AntennaLocalFrames
+    from radiosim.core.jones.antenna_geometry import (
+        AntennaLocalFrames,
+        SharedArrayGeometry,
+    )
     from radiosim.core.jones.directions import DirectionBatch
 
 __all__ = [
@@ -175,6 +183,15 @@ __all__ = [
 #: this integer by the SI rather than measured, and both copies are asserted
 #: equal to the canonical one in this module's tests.
 SPEED_OF_LIGHT_M_PER_S: Final[float] = 299_792_458.0
+
+#: The lowest elevation at which the bounds of the ``array_reference`` error read
+#: Niell's hydrostatic function at a negative height.  They need the function to
+#: fall with elevation and to be convex, as ``1 / sin(el)`` is.  At a height of
+#: zero or more it is, down to the horizon.  Below sea level its height correction
+#: is negative and diverges, and it is convex only above 0.31 degrees at -500 m and
+#: 0.40 degrees at -1000 m (measured over latitude and season in steps of 0.005
+#: degrees).
+_NIELL_BELOW_SEA_LEVEL_FLOOR_RAD: Final[float] = math.radians(0.4)
 
 #: The two mapping-function names the schema accepts, in the documented
 #: order.
@@ -1081,6 +1098,13 @@ class TroposphereJones(JonesTerm):
         Each antenna row's own horizon frame and latitude (``per_antenna``
         geometry).  ``None`` evaluates every row at the array reference
         position (``array_reference``).
+    shared_geometry : SharedArrayGeometry, optional
+        The error an ``array_reference`` document accepts; excludes
+        ``local_frames``.  ``None`` with no ``local_frames`` checks nothing.
+    own_zenith_hydrostatic_delay_m : ndarray, optional
+        With ``shared_geometry``, the zenith hydrostatic delays at the antennas'
+        own latitudes, where the model reads one; ``zenith_hydrostatic_delay_m``
+        when absent.
 
     Raises
     ------
@@ -1100,6 +1124,8 @@ class TroposphereJones(JonesTerm):
         opacity: ZenithOpacityTable | None,
         minimum_elevation_deg: float,
         local_frames: AntennaLocalFrames | None = None,
+        shared_geometry: SharedArrayGeometry | None = None,
+        own_zenith_hydrostatic_delay_m: npt.NDArray[np.float64] | None = None,
     ) -> None:
         hydrostatic = np.array(
             zenith_hydrostatic_delay_m, dtype=np.float64, copy=True, order="C"
@@ -1154,7 +1180,22 @@ class TroposphereJones(JonesTerm):
                 f"TroposphereJones local_frames has {local_frames.n_antenna_rows} "
                 f"antenna rows, the zenith delays {rows}"
             )
+        if shared_geometry is not None and (
+            local_frames is not None or shared_geometry.frames.n_antenna_rows != rows
+        ):
+            raise ValueError(
+                "TroposphereJones shared_geometry needs one row per antenna row and "
+                "no local_frames"
+            )
         self._local_frames = local_frames
+        self._shared_geometry = shared_geometry
+        self._own_zenith_hydrostatic_delay_m = (
+            hydrostatic
+            if own_zenith_hydrostatic_delay_m is None
+            else _per_row_table(
+                "own_zenith_hydrostatic_delay_m", own_zenith_hydrostatic_delay_m, rows
+            )
+        )
         self._mapping_function = str(mapping_function)
         self._latitude_deg = latitude
         self._opacity = opacity
@@ -1333,6 +1374,157 @@ class TroposphereJones(JonesTerm):
             "that antenna's horizon; remove the sources that low from the sky, or "
             "lower the minimum elevation if it is above 0 there."
         )
+
+    def _shared_error_bound(
+        self,
+        row: int,
+        lowest_rad: float,
+        time_mjd: float,
+        *,
+        hydrostatic: tuple[float, float],
+        wet: float,
+    ) -> float:
+        """Return the largest error of ``w_h m_h + w_w m_w`` at ``lowest_rad``.
+
+        ``hydrostatic`` is ``w_h`` at the antenna's own latitude and at the
+        reference's.  Both mapping functions fall with elevation, so over the own
+        elevations ``[el - theta, el + theta]`` each part is farthest from the
+        reference value at one of the two ends; the parts are added without their
+        signs.  ``inf`` where the own elevation can be at or below the horizon, or,
+        for Niell's function below sea level, within 0.4 degrees of it.
+        """
+        shared = self._shared_geometry
+        if shared is None:
+            raise ValueError("only a term with shared_geometry has this bound")
+        tilt = shared.frames.tilt_rad(row)
+        low = lowest_rad - tilt
+        height_m = 0.0 if self._heights_m is None else float(self._heights_m[row])
+        niell = self._mapping_function == "niell"
+        if low <= (
+            _NIELL_BELOW_SEA_LEVEL_FLOOR_RAD if niell and height_m < 0.0 else 0.0
+        ):
+            return math.inf
+        ends = np.array([low, min(lowest_rad + tilt, 0.5 * math.pi)])
+        own_latitude = math.degrees(float(shared.frames.latitudes_rad[row]))
+        day_of_year = day_of_year_from_mjd(time_mjd)
+
+        def largest(component: Literal["hydrostatic", "wet"], own: float, ref: float):
+            def mapping(altitude: Any, latitude_deg: float) -> Any:
+                if not niell:
+                    return simple_mapping_function(altitude)
+                return niell_mapping_function(
+                    altitude,
+                    component=component,
+                    latitude_deg=latitude_deg,
+                    height_m=height_m,
+                    day_of_year=day_of_year,
+                )
+
+            reference = ref * mapping(np.array([lowest_rad]), self._latitude_deg)
+            return float(np.max(np.abs(own * mapping(ends, own_latitude) - reference)))
+
+        own_weight, reference_weight = hydrostatic
+        return largest("hydrostatic", own_weight, reference_weight) + largest(
+            "wet", wet, wet
+        )
+
+    def shared_delay_error_bound_m(
+        self, antenna_idx: int, lowest_rad: float, time_mjd: float
+    ) -> float:
+        """Return the largest slant-delay error ``array_reference`` can make, in m.
+
+        For one antenna, over every azimuth of a direction at elevation
+        ``lowest_rad`` at the reference.  The bound falls with elevation, so the
+        lowest direction of a batch covers the batch.
+        """
+        row = self._require_row(antenna_idx)
+        return self._shared_error_bound(
+            row,
+            lowest_rad,
+            time_mjd,
+            hydrostatic=(
+                float(self._own_zenith_hydrostatic_delay_m[row]),
+                float(self._zenith_hydrostatic_delay_m[row]),
+            ),
+            wet=float(self._zenith_wet_delay_m[row]),
+        )
+
+    def shared_opacity_error_bound(
+        self,
+        antenna_idx: int,
+        lowest_rad: float,
+        time_mjd: float,
+        *,
+        freq_idx: int,
+        frequency_hz: float,
+    ) -> float:
+        """Return the largest slant-opacity error ``array_reference`` can make.
+
+        The opacity is on power, in nepers, as configured; see
+        :meth:`shared_delay_error_bound_m`.
+        """
+        row = self._require_row(antenna_idx)
+        if self._opacity is None:
+            return 0.0
+        hydrostatic, wet = self._opacity.at(row, freq_idx, frequency_hz)
+        return self._shared_error_bound(
+            row,
+            lowest_rad,
+            time_mjd,
+            hydrostatic=(hydrostatic, hydrostatic),
+            wet=wet,
+        )
+
+    def reject_shared_geometry(
+        self,
+        antenna_idx: int,
+        directions: DirectionBatch,
+        *,
+        freq_idx: int,
+        frequency_hz: float,
+        time_mjd: float,
+        time_idx: int,
+    ) -> None:
+        """Refuse directions the stated ``array_reference`` tolerance does not cover.
+
+        Raised at evaluation, like :meth:`reject_low_elevation` and for the same
+        reason: the bound belongs to directions.
+        """
+        shared = self._shared_geometry
+        if shared is None or directions.n_dir == 0:
+            return
+        lowest = float(np.min(directions.alt_rad))
+        unbounded_where = (
+            "a direction can be too close to that antenna's own horizon, or below "
+            "it, for the mapping function"
+        )
+        reason = shared.violation(
+            antenna_idx,
+            lambda row: self.shared_delay_error_bound_m(row, lowest, time_mjd),
+            tolerance="slant_delay_m",
+            quantity="slant delay",
+            unit=" m",
+            unbounded_where=unbounded_where,
+            time_idx=time_idx,
+        )
+        if reason is None and self._opacity is not None:
+            reason = shared.violation(
+                antenna_idx,
+                lambda row: self.shared_opacity_error_bound(
+                    row,
+                    lowest,
+                    time_mjd,
+                    freq_idx=freq_idx,
+                    frequency_hz=frequency_hz,
+                ),
+                tolerance="slant_opacity",
+                quantity="slant opacity",
+                unit="",
+                unbounded_where=unbounded_where,
+                time_idx=time_idx,
+            )
+        if reason is not None:
+            raise InvalidJonesConfigError(reason)
 
     def mapping_factors(
         self,
@@ -1617,6 +1809,14 @@ class TroposphereJones(JonesTerm):
             )
         row = self._require_row(antenna_idx)
         self.reject_low_elevation(directions, row)
+        self.reject_shared_geometry(
+            row,
+            directions,
+            freq_idx=freq_idx,
+            frequency_hz=frequency,
+            time_mjd=time_mjd,
+            time_idx=time_idx,
+        )
         altitude = self.antenna_altitude_rad(row, directions)
         attenuation = self.opacity_attenuation(
             row,
@@ -1657,6 +1857,8 @@ class TroposphereJones(JonesTerm):
         ]
         config["mapping_function"] = self._mapping_function
         config["antenna_geometry"] = self.antenna_geometry
+        if self._shared_geometry is not None:
+            config["array_reference_tolerance"] = dict(self._shared_geometry.tolerances)
         config["latitude_deg"] = self._latitude_deg
         config["orthometric_heights_m"] = (
             None if self._heights_m is None else [float(h) for h in self._heights_m]

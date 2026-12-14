@@ -535,3 +535,40 @@ def test_the_retired_v1_harmonic_convention_is_refused_with_guidance(
     text = str(raised.value)
     assert "is retired" in text
     assert "'radiosim.shaw-polarized-harmonics.v2'" in text
+
+
+@pytest.mark.parametrize("frame", ["az_za", "ludwig3"])
+def test_the_shared_geometry_tolerance_is_checked_at_the_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frame: str
+) -> None:
+    """The harmonic grid reaches the zenith; the error of the run is the sources'.
+
+    Station ANT1 is 3 km away, a tilt of 4.7e-4 rad.  Nearest the zenith, P1 is
+    31.3 degrees from it, where ``az_za`` is off by at most 9.1e-4 rad.  The solver
+    itself is replaced: the check runs before it.
+    """
+    from radiosim.core.mmode import solver
+    from radiosim.core.receptor import InvalidReceptorConfigError
+
+    class Reached(Exception):
+        """The check accepted the run."""
+
+    def reached(request: Any) -> None:
+        raise Reached
+
+    monkeypatch.setattr(solver, "solve_mmode", reached)
+
+    def run(tolerance: float) -> None:
+        document = mmode_mapping(tmp_path, frame=frame)
+        layout = Path(document["instrument"]["source"]["path"])
+        layout.write_text(LAYOUT.replace("ANT1 1 0 4.0", "ANT1 1 0 3000.0"))
+        document["receptors"]["array_reference_tolerance"] = {
+            "frame_angle_rad": tolerance
+        }
+        Simulator.from_mapping(document, base_dir=tmp_path).run(progress=False)
+
+    accepted, refused = {"az_za": (9.2e-4, 8.9e-4), "ludwig3": (1e-3, 2e-4)}[frame]
+    with pytest.raises(Reached):
+        run(accepted)
+    with pytest.raises(InvalidReceptorConfigError, match="'ANT1' is 3000 m from it"):
+        run(refused)

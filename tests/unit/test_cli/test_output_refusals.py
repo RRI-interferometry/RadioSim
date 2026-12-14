@@ -918,6 +918,7 @@ def _ludwig3_pointing_mapping(
     mapping["receptors"] = {
         "frame": "ludwig3",
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
         "default": {"basis": "linear"},
     }
     mapping["beams"] = {

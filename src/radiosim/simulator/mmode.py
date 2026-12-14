@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
 
+from radiosim.core.iers import runs_under_pinned_earth_orientation
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 from radiosim.core.mmode.types import MMODE_EXECUTION_POLICY
 from radiosim.simulator.base import (
@@ -338,9 +339,11 @@ class MModeSimulator(VisibilitySimulator):
         the solver's quadrature cloud (``mmode_gaussian_extent``) are refused,
         together with every
         public-scope issue ``solve_mmode`` would itself raise, so all refusals
-        are reported at once.  The check lives in this strategy, not in the
-        governed solver, so it guards ``Simulator.run()`` only: a direct call
-        to ``solve_mmode`` bypasses it.
+        are reported at once.  An ``array_reference`` receptor geometry whose
+        largest feed-angle error at the sources exceeds its stated tolerance is
+        refused next (:func:`_refuse_shared_geometry`).  These checks live in this
+        strategy, not in the governed solver, so they guard ``Simulator.run()``
+        only: a direct call to ``solve_mmode`` bypasses them.
 
         Raises
         ------
@@ -349,6 +352,8 @@ class MModeSimulator(VisibilitySimulator):
             (``mmode_point_morphology_malformed``), a Gaussian is too extended
             (``mmode_gaussian_extent``), or for any
             ``mmode_public_*`` issue.
+        radiosim.core.receptor.InvalidReceptorConfigError
+            If ``receptors.array_reference_tolerance`` does not cover the run.
         radiosim.core.mmode.frame.MModeHorizonUnresolved
             If either horizon census cannot be certified.
         radiosim.core.mmode.solver.MModeTruncationGateFailed
@@ -368,11 +373,12 @@ class MModeSimulator(VisibilitySimulator):
             *shapes,
             *_offset_reflector_issues(request.beam_system.state.resolved),
         )
-        if shapes:
-            public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
-                request
-            )
+        public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
+            request
+        )
+        if public or shapes:
             raise UnsupportedConfigError([*cast("list[ConfigIssue]", public), *shapes])
+        _refuse_shared_geometry(request)
         return solver.solve_mmode(request)
 
 
@@ -631,6 +637,72 @@ def _refuse_general_feed_pairs(receptors: ResolvedReceptorSet) -> None:
             "rebuild an ideal C from the basis and feed rotation alone. Use "
             "execution.simulator 'rime', or the ideal basis/feed_rotation_deg form."
         )
+
+
+@runs_under_pinned_earth_orientation
+def _refuse_shared_geometry(request: SkySolveRequest) -> None:
+    """Apply ``receptors.array_reference_tolerance`` to the run's point sources.
+
+    The harmonic solver evaluates the receptor frame over the whole sphere, where
+    the ``az_za`` bound has no limit, while the error in the result is the one at
+    the sources.  The bound is therefore taken as the direct solver takes it: at
+    each source above the horizon, at each time sample, in Astropy's ``AltAz``.  A
+    Gaussian counts at its centre.
+
+    Raises
+    ------
+    radiosim.core.receptor.InvalidReceptorConfigError
+        The largest possible feed-angle error exceeds the stated one.
+    """
+    arrays = request.source_arrays
+    if arrays is None or request.receptors.array_reference_tolerance_rad is None:
+        return
+    from astropy.coordinates import SkyCoord
+
+    from radiosim.core.jones.directions import DirectionBatch
+    from radiosim.core.visibility import (
+        _host_direction_cosines,  # pyright: ignore[reportPrivateUsage]
+        _host_preprocess_time_step,  # pyright: ignore[reportPrivateUsage]
+        build_receptor_frame_term,
+    )
+
+    term = build_receptor_frame_term(
+        instrument=request.instrument,
+        receptors=request.receptors,
+        beam_system=request.beam_system,
+        location=request.location,
+    )
+    if term is None:
+        return
+    sources: Any = SkyCoord(
+        ra=np.asarray(arrays["ra_rad"], dtype=np.float64),
+        dec=np.asarray(arrays["dec_rad"], dtype=np.float64),
+        unit="rad",
+        frame="icrs",
+    )
+    selected = sorted(
+        {
+            request.instrument.row_for_number(number)
+            for pair in request.instrument.selected_pairs
+            for number in pair
+        }
+    )
+    for time_idx, time in enumerate(request.time_grid.as_astropy()):
+        _, altitude, azimuth = _host_preprocess_time_step(
+            sources, time, request.location
+        )
+        east, north, up = _host_direction_cosines(altitude, azimuth)
+        directions = DirectionBatch.from_horizontal(
+            alt_rad=altitude,
+            az_rad=azimuth,
+            dir_l=east,
+            dir_m=north,
+            dir_n=up,
+            latitude_rad=float(request.location.lat.rad),
+            local_sidereal_time_rad=0.0,
+        )
+        for row in selected:
+            term.reject_shared_geometry(row, directions, time_idx)
 
 
 def static_public_capability_issues(

@@ -475,6 +475,7 @@ def _block(tec: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return {
         "tec": tec,
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
         "faraday_from_tec": {**_DERIVED, **changes},
     }
@@ -533,6 +534,7 @@ def test_a_gradient_drifts_only_with_a_derived_rotation() -> None:
             {
                 "tec": drifting,
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
             }
         )
@@ -544,12 +546,14 @@ def test_a_block_without_the_new_fields_dumps_as_it_did() -> None:
         {
             "tec": _GRADIENT,
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     ).model_dump(mode="json")
     assert set(block) == {
         "tec",
         "antenna_geometry",
+        "array_reference_tolerance",
         "shell_height_km",
         "minimum_elevation_deg",
         "faraday",
@@ -802,6 +806,7 @@ def test_the_derived_rotation_changes_polarized_visibilities_alone(tmp_path) -> 
         "Z": {
             "tec": _CONSTANT,
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }
@@ -902,6 +907,7 @@ def test_one_source_at_one_time_equals_the_configured_reading(tmp_path) -> None:
         {
             "tec": _CONSTANT,
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
             "faraday": {
                 "rotation_measure_rad_m2": per_row[0],
@@ -917,6 +923,7 @@ def test_one_source_at_one_time_equals_the_configured_reading(tmp_path) -> None:
         {
             "tec": _CONSTANT,
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         },
     )

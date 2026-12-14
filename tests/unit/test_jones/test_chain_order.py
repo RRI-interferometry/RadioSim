@@ -492,6 +492,7 @@ def _chain_with_parallactic(
         **(receptors or {}),
         "frame": "az_za",
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
     }
     instrument, beam_system, receptor_set, jones_terms, _frequencies = (
         solver_components_with_jones(

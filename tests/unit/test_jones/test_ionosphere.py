@@ -969,6 +969,7 @@ _SOLVER_IONOSPHERE = {
     "Z": {
         "tec": {"kind": "constant", "vertical_tec_tecu": 30.0},
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
         "faraday": {"rotation_measure_rad_m2": 1.5},
     }
@@ -1005,6 +1006,7 @@ def test_each_half_of_the_ionosphere_changes_the_visibilities_alone(
                     "evaluated_at": "pierce_point_shell",
                 },
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
             }
         },
@@ -1015,6 +1017,7 @@ def test_each_half_of_the_ionosphere_changes_the_visibilities_alone(
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
                 "faraday": {"rotation_measure_rad_m2": 1.5},
             }
@@ -1054,6 +1057,7 @@ def test_a_uniform_dispersive_screen_cancels_on_every_baseline(tmp_path) -> None
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 30.0},
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
             }
         },
@@ -1077,6 +1081,7 @@ def test_a_uniform_faraday_rotation_does_not_cancel(tmp_path) -> None:
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
                 "faraday": {"rotation_measure_rad_m2": 1.5},
             }
@@ -1089,6 +1094,7 @@ def test_a_uniform_faraday_rotation_does_not_cancel(tmp_path) -> None:
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
                 "faraday": {"rotation_measure_rad_m2": 1.5},
             }
@@ -1116,6 +1122,7 @@ def test_the_gradient_screen_is_a_different_run_from_the_uniform_one(
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 30.0},
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
             }
         },
@@ -1131,6 +1138,7 @@ def test_the_gradient_screen_is_a_different_run_from_the_uniform_one(
                     "evaluated_at": "pierce_point_shell",
                 },
                 "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
             }
         },

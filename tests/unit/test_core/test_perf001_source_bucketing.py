@@ -385,7 +385,11 @@ def test_padded_solver_with_direction_and_baseline_terms_matches_identity_contro
             tmp_path,
             {"Q": {"bandwidth_smearing": True, "time_smearing": True}},
             mount_types="alt-az",
-            receptors={"frame": "az_za", "antenna_geometry": "array_reference"},
+            receptors={
+                "frame": "az_za",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+            },
         )
     )
     backend = get_backend("jax", device="cpu")

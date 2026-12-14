@@ -79,6 +79,7 @@ from radiosim.core.receptor import (
     ResolvedReceptorSet,
     receptor_frame_plan,
     receptor_local_frames,
+    receptor_shared_geometry,
 )
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky.containers.constants import C_LIGHT
@@ -415,6 +416,12 @@ def build_receptor_frame_term(
         antennas=rows,
         local_frames=receptor_local_frames(
             receptors, positions_enu_m=instrument.positions_enu_m, location=location
+        ),
+        shared_geometry=receptor_shared_geometry(
+            receptors,
+            positions_enu_m=instrument.positions_enu_m,
+            antenna_names=instrument.antenna_names,
+            location=location,
         ),
     )
     return None if term.is_identity() else term

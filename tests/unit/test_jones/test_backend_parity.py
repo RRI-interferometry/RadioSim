@@ -590,25 +590,41 @@ _FRAME_CASES: tuple[tuple[str, dict[str, Any] | None, dict[str, Any], Any], ...]
     (
         "az_za",
         None,
-        {"frame": "az_za", "antenna_geometry": "array_reference"},
+        {
+            "frame": "az_za",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
         "alt-az",
     ),
     (
         "az_za-nasmyth",
         None,
-        {"frame": "az_za", "antenna_geometry": "array_reference"},
+        {
+            "frame": "az_za",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
         ("alt-az+nasmyth-l", "alt-az+nasmyth-r"),
     ),
     (
         "az_za-mixed",
         None,
-        {"frame": "az_za", "antenna_geometry": "array_reference"},
+        {
+            "frame": "az_za",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
         ("alt-az", "equatorial"),
     ),
     (
         "ludwig3",
         None,
-        {"frame": "ludwig3", "antenna_geometry": "array_reference"},
+        {
+            "frame": "ludwig3",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
         "fixed",
     ),
     (
@@ -617,6 +633,7 @@ _FRAME_CASES: tuple[tuple[str, dict[str, Any] | None, dict[str, Any], Any], ...]
         {
             "frame": "ludwig3",
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
             "default": {"parked_feed_angle_deg": 23.0},
         },
         ("alt-az", "alt-az+nasmyth-r"),
@@ -624,7 +641,11 @@ _FRAME_CASES: tuple[tuple[str, dict[str, Any] | None, dict[str, Any], Any], ...]
     (
         "all+az_za",
         _PARITY_ALL_TERMS,
-        {"frame": "az_za", "antenna_geometry": "array_reference"},
+        {
+            "frame": "az_za",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
         "alt-az",
     ),
 )
@@ -747,6 +768,7 @@ _PARITY_TROPOSPHERE: dict[str, Any] = {
         "geoid_undulation_m": 25.0,
         "mapping_function": "niell",
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
         "minimum_elevation_deg": 0.0,
         "opacity": {
             "model": "per_channel",
@@ -766,6 +788,7 @@ _PARITY_TROPOSPHERE_P676: dict[str, Any] = {
         "geoid_undulation_m": 25.0,
         "mapping_function": "niell",
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
         "minimum_elevation_deg": 5.0,
         "opacity": {"model": "itu_r_p676_12_annex2", "water_vapour": "surface_density"},
     }
@@ -790,6 +813,7 @@ _PARITY_TROPOSPHERE_SIMPLE: dict[str, Any] = {
         },
         "mapping_function": "simple",
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -799,6 +823,7 @@ _PARITY_IONOSPHERE: dict[str, Any] = {
         "tec": {"kind": "constant", "vertical_tec_tecu": 60.0},
         "shell_height_km": 350.0,
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
         "faraday": {
             "rotation_measure_rad_m2": 2.5,
@@ -818,6 +843,7 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
         },
         "shell_height_km": 250.0,
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -843,6 +869,7 @@ _PARITY_IONOSPHERE_TURBULENT: dict[str, Any] = {
             },
         },
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -853,6 +880,7 @@ _PARITY_IONOSPHERE_DERIVED_FARADAY: dict[str, Any] = {
     "Z": {
         "tec": {"kind": "constant", "vertical_tec_tecu": 60.0},
         "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
         "faraday_from_tec": {
             "field_model": "igrf14",
@@ -1042,7 +1070,11 @@ def test_point_path_parity_with_every_implemented_term(
             tmp_path,
             _PARITY_EVERY_TERM,
             mount_types="alt-az",
-            receptors={"frame": "az_za", "antenna_geometry": "array_reference"},
+            receptors={
+                "frame": "az_za",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+            },
         )
     )
     sources = _workload_point_sources(polarized=True, gaussian=False)

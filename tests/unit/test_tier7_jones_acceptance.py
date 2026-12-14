@@ -806,6 +806,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
         "Z": {
             "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
             "faraday": {"rotation_measure_rad_m2": 1.5},
         }
@@ -814,6 +815,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
         "Z": {
             "tec": {"kind": "constant", "vertical_tec_tecu": 40.0},
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }
@@ -826,6 +828,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
                 "evaluated_at": "pierce_point_shell",
             },
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }
@@ -834,6 +837,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
             "zenith_delay": {"kind": "explicit"},
             "mapping_function": "simple",
             "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
             "minimum_elevation_deg": 0.0,
             "opacity": {
                 "model": "per_channel",

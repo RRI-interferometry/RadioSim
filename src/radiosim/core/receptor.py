@@ -50,7 +50,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
@@ -63,7 +63,10 @@ from radiosim.core.instrument import (
 from radiosim.core.polarization_basis import PolarizationBasis
 
 if TYPE_CHECKING:
-    from radiosim.core.jones.antenna_geometry import AntennaLocalFrames
+    from radiosim.core.jones.antenna_geometry import (
+        AntennaLocalFrames,
+        SharedArrayGeometry,
+    )
     from radiosim.io.receptor_config import ReceptorsConfig
 
 ReceptorBasis = Literal["linear", "circular"]
@@ -690,6 +693,10 @@ class ResolvedReceptorSet:
     antenna_geometry
         ``receptors.antenna_geometry``: ``per_antenna`` or ``array_reference``
         with an ``az_za`` or ``ludwig3`` frame, ``None`` otherwise.
+    array_reference_tolerance_rad
+        ``receptors.array_reference_tolerance.frame_angle_rad``: set exactly with
+        ``array_reference``.  It decides whether a run is accepted and changes no
+        number in it, so the snapshot names it and the fingerprint does not.
     """
 
     output_basis: PolarizationBasis
@@ -697,6 +704,7 @@ class ResolvedReceptorSet:
     provenance: ReceptorProvenance
     frame: str | None = None
     antenna_geometry: str | None = None
+    array_reference_tolerance_rad: float | None = None
 
     def __post_init__(self) -> None:
         if self.output_basis not in _OUTPUT_BASIS_BY_NATIVE.values():
@@ -736,6 +744,13 @@ class ResolvedReceptorSet:
             raise InvalidReceptorConfigError(
                 "receptors.antenna_geometry is read only with receptors.frame "
                 "'az_za' or 'ludwig3'."
+            )
+        tolerance = self.array_reference_tolerance_rad
+        if (tolerance is not None) != (self.antenna_geometry == "array_reference"):
+            raise InvalidReceptorConfigError(
+                "receptors.array_reference_tolerance.frame_angle_rad is required "
+                "with receptors.antenna_geometry 'array_reference' and read only "
+                "there."
             )
 
         expected = _compute_receptor_sha256(
@@ -799,6 +814,10 @@ class ResolvedReceptorSet:
         )
         if self.antenna_geometry is not None:
             payload["antenna_geometry"] = self.antenna_geometry
+        if self.array_reference_tolerance_rad is not None:
+            payload["array_reference_tolerance"] = {
+                "frame_angle_rad": self.array_reference_tolerance_rad
+            }
         payload["receptor_sha256"] = self.provenance.receptor_sha256
         payload["requested_output_basis"] = self.provenance.requested_output_basis
         payload["output_basis_rule"] = self.provenance.output_basis_rule
@@ -907,25 +926,6 @@ def _shown_reference(reference: object) -> str:
     raise TypeError("override antenna must be an exact AntennaReference")
 
 
-def _reject_oversized_array(instrument: ResolvedInstrument) -> None:
-    """Refuse ``array_reference`` when a ground-fixed antenna is too far away.
-
-    ``equatorial`` antennas are left out: their feeds track the sky and the
-    frame never rotates them.
-    """
-    from radiosim.core.jones.antenna_geometry import array_reference_violation
-
-    antennas = [item for item in instrument.antennas if item.mount_type != "equatorial"]
-    if not antennas:
-        return
-    reason = array_reference_violation(
-        [item.position_enu_m for item in antennas],
-        [str(item.id.name) for item in antennas],
-    )
-    if reason is not None:
-        raise InvalidReceptorConfigError(f"receptors.antenna_geometry: {reason}")
-
-
 def receptor_local_frames(
     receptors: ResolvedReceptorSet, *, positions_enu_m: Any, location: Any
 ) -> AntennaLocalFrames | None:
@@ -943,6 +943,34 @@ def receptor_local_frames(
         longitude_deg=float(location.lon.deg),
         height_m=float(location.height.to_value("m")),
         positions_enu_m=positions_enu_m,
+    )
+
+
+def receptor_shared_geometry(
+    receptors: ResolvedReceptorSet,
+    *,
+    positions_enu_m: Any,
+    antenna_names: Sequence[str],
+    location: Any,
+) -> SharedArrayGeometry | None:
+    """Return the ``array_reference`` geometry and its tolerance, or ``None``.
+
+    The arguments are those of :func:`receptor_local_frames` and the antennas'
+    names in the same order.
+    """
+    tolerance = receptors.array_reference_tolerance_rad
+    if tolerance is None:
+        return None
+    from radiosim.core.jones.antenna_geometry import SharedArrayGeometry
+
+    return SharedArrayGeometry.from_site(
+        document_path="receptors",
+        latitude_deg=float(location.lat.deg),
+        longitude_deg=float(location.lon.deg),
+        height_m=float(location.height.to_value("m")),
+        positions_enu_m=positions_enu_m,
+        antenna_names=antenna_names,
+        tolerances={"frame_angle_rad": tolerance},
     )
 
 
@@ -1008,8 +1036,7 @@ def resolve_receptors(
             f"receptors.frame={frame!r} is not one of {', '.join(RECEPTOR_FRAMES)}."
         )
     antenna_geometry = config.antenna_geometry
-    if antenna_geometry == "array_reference":
-        _reject_oversized_array(instrument)
+    tolerance = config.array_reference_tolerance
     default_parked_deg = (
         None
         if config.default.parked_feed_angle_deg is None
@@ -1262,6 +1289,9 @@ def resolve_receptors(
         provenance=provenance,
         frame=frame,
         antenna_geometry=antenna_geometry,
+        array_reference_tolerance_rad=(
+            None if tolerance is None else tolerance.frame_angle_rad
+        ),
     )
 
 
@@ -1633,6 +1663,7 @@ __all__ = [
     "is_full_efield_definition",
     "receptor_frame_plan",
     "receptor_local_frames",
+    "receptor_shared_geometry",
     "sky_carries_linear_polarization",
     "OutputBasisRule",
     "ParkedFeedAngleError",

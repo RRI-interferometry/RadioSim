@@ -741,6 +741,18 @@ class ResolvedIonexTecModel:
     def shell_height_m(self) -> float:
         return self.ionex.shell_height_m
 
+    def antenna_tilt_rad(self, row: int) -> float:
+        """Return the angle between an antenna's radius and the reference one."""
+        own = _radial_axes(
+            float(self.antenna_latitudes_rad[row]),
+            float(self.antenna_longitudes_rad[row]),
+        )[2]
+        reference = _radial_axes(
+            self.reference_latitude_rad, self.reference_longitude_rad
+        )
+        east, north, up = (float(value) for value in reference @ own)
+        return math.atan2(math.hypot(east, north), up)
+
     def antenna_horizontal(
         self, row: int, alt_rad: Any, az_rad: Any
     ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:

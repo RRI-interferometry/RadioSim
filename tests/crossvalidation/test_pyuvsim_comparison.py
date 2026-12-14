@@ -132,7 +132,11 @@ POLARIZED_DEC_DEG = (-30.72, -26.0, -35.0)
 
 #: pyuvsim rotates every source's coherency into its local az/za basis
 #: whatever the mount; RadioSim's receptor frame that does the same.
-AZ_ZA_RECEPTORS = {"frame": "az_za", "antenna_geometry": "array_reference"}
+AZ_ZA_RECEPTORS = {
+    "frame": "az_za",
+    "antenna_geometry": "array_reference",
+    "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+}
 
 
 @dataclass(frozen=True)

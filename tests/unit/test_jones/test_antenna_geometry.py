@@ -26,8 +26,8 @@ from astropy.time import Time
 from radiosim import Simulator
 from radiosim.core.iers import pinned_earth_orientation
 from radiosim.core.jones.antenna_geometry import (
-    ARRAY_REFERENCE_LIMIT_M,
     AntennaLocalFrames,
+    SharedArrayGeometry,
     apparent_celestial_pole,
 )
 from radiosim.core.jones.directions import DirectionBatch, DirectionBatchError
@@ -40,7 +40,11 @@ from radiosim.core.jones.ionosphere import (
     slant_factor,
 )
 from radiosim.core.jones.parallactic import ParallacticAngleJones
-from radiosim.core.jones.troposphere import TroposphereJones, niell_mapping_function
+from radiosim.core.jones.troposphere import (
+    TroposphereJones,
+    ZenithOpacityTable,
+    niell_mapping_function,
+)
 from radiosim.core.jones_errors import InvalidJonesConfigError
 from radiosim.core.receptor import InvalidReceptorConfigError
 from radiosim.io.config_resolution import ConfigSchemaError
@@ -336,10 +340,7 @@ def test_ludwig3_is_about_each_antennas_own_zenith(row: int) -> None:
 
 
 def test_the_shared_geometry_error_grows_with_the_array() -> None:
-    """What ``array_reference`` leaves out at each station, at 11 to 80 degrees.
-
-    9e-4 rad is what the limit of 1 km allows at 80 degrees of elevation.
-    """
+    """What ``array_reference`` leaves out at each station, at 11 to 80 degrees."""
     alt, az = _angles(4000)
     keep = alt < math.radians(80.0)
     batch = _batch(alt[keep], az[keep])
@@ -524,14 +525,14 @@ _Z = {
 
 
 def _document(
-    tmp_path: Path, east_m: float, *, mount: str | None = None, **sections: Any
+    tmp_path: Path, east_m: float, *, north_m: float = 0.0, **sections: Any
 ) -> Simulator:
     tmp_path.mkdir(parents=True, exist_ok=True)
     layout = tmp_path / "pair.txt"
     layout.write_text(
         "Name Number BeamID E N U Diameter\n"
         "ANT0 0 0 0.0 0.0 0.0 14.0\n"
-        f"ANT1 1 0 {east_m} 0.0 0.0 14.0\n"
+        f"ANT1 1 0 {east_m} {north_m} 0.0 14.0\n"
     )
     mapping = valid_config_mapping(tmp_path, **sections)
     mapping["instrument"]["source"]["path"] = str(layout)
@@ -549,24 +550,68 @@ def test_a_propagation_block_must_state_its_geometry(
     assert "'per_antenna'" in text and "'array_reference'" in text
 
 
-@pytest.mark.parametrize(("letter", "block"), [("T", _T), ("Z", _Z)])
-def test_the_shared_geometry_is_refused_beyond_its_limit(
-    tmp_path: Path, letter: str, block: dict[str, Any]
-) -> None:
-    def resolve(east_m: float, geometry: str) -> Any:
-        simulator = _document(
-            tmp_path, east_m, jones={letter: {**block, "antenna_geometry": geometry}}
-        )
-        simulator.setup()
-        return simulator
+_FRAME = {
+    "frame": "ludwig3",
+    "antenna_geometry": "array_reference",
+    "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+}
 
-    assert ARRAY_REFERENCE_LIMIT_M == 1000.0
-    resolve(1000.0, "array_reference")
-    with pytest.raises(InvalidJonesConfigError) as raised:
-        resolve(1000.5, "array_reference")
-    assert f"jones.{letter}.antenna_geometry" in str(raised.value)
-    assert "'ANT1' is 1000.5 m away" in str(raised.value)
-    resolve(1000.5, "per_antenna")
+
+def _shared(block: dict[str, Any], **tolerance: float) -> dict[str, Any]:
+    return {
+        **block,
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": tolerance,
+    }
+
+
+@pytest.mark.parametrize(
+    ("letter", "block", "field"),
+    [("T", _T, "slant_delay_m"), ("Z", _Z, "slant_tec_tecu")],
+)
+def test_the_shared_geometry_must_state_its_tolerance(
+    tmp_path: Path, letter: str, block: dict[str, Any], field: str
+) -> None:
+    bare = {**block, "antenna_geometry": "array_reference"}
+    with pytest.raises(ConfigSchemaError) as raised:
+        _document(tmp_path, 14.0, jones={letter: bare})
+    text = str(raised.value)
+    assert "array_reference_tolerance is required" in text
+    assert field in text and "'per_antenna'" in text
+    with pytest.raises(ConfigSchemaError, match="read only with antenna_geometry"):
+        _document(
+            tmp_path,
+            14.0,
+            jones={
+                letter: {
+                    **_shared(block, **{field: 1.0}),
+                    "antenna_geometry": "per_antenna",
+                }
+            },
+        )
+    for value in (0.0, -1.0, float("inf"), float("nan")):
+        with pytest.raises(ConfigSchemaError):
+            _document(tmp_path, 14.0, jones={letter: _shared(block, **{field: value})})
+
+
+def test_an_opacity_needs_its_own_tolerance(tmp_path: Path) -> None:
+    opacity = {
+        "model": "per_channel",
+        "zenith_opacity": [0.1],
+        "mapping_component": "hydrostatic",
+    }
+    with pytest.raises(ConfigSchemaError, match="slant_opacity is required"):
+        _document(
+            tmp_path,
+            14.0,
+            jones={"T": _shared({**_T, "opacity": opacity}, slant_delay_m=1.0)},
+        )
+    with pytest.raises(ConfigSchemaError, match="slant_opacity is read only"):
+        _document(
+            tmp_path,
+            14.0,
+            jones={"T": _shared(_T, slant_delay_m=1.0, slant_opacity=1.0)},
+        )
 
 
 def test_a_ground_fixed_frame_must_state_its_geometry(tmp_path: Path) -> None:
@@ -578,25 +623,30 @@ def test_a_ground_fixed_frame_must_state_its_geometry(tmp_path: Path) -> None:
             14.0,
             receptors={"frame": "celestial", "antenna_geometry": "per_antenna"},
         )
-    far = {"frame": "ludwig3", "antenna_geometry": "array_reference"}
-    with pytest.raises(InvalidReceptorConfigError, match="'ANT1' is 1000.5 m away"):
-        _document(tmp_path, 1000.5, receptors=far).setup()
-    _document(tmp_path, 1000.0, receptors=far).setup()
+    bare = {"frame": "ludwig3", "antenna_geometry": "array_reference"}
+    with pytest.raises(ConfigSchemaError, match="array_reference_tolerance is req"):
+        _document(tmp_path, 14.0, receptors=bare)
+    with pytest.raises(ConfigSchemaError, match="delete it"):
+        _document(
+            tmp_path, 14.0, receptors={**_FRAME, "antenna_geometry": "per_antenna"}
+        )
 
 
 def test_the_choice_enters_the_receptor_fingerprint_only_where_it_is_read(
     tmp_path: Path,
 ) -> None:
     digests = {}
-    for geometry in ("per_antenna", "array_reference"):
-        simulator = _document(
-            tmp_path,
-            14.0,
-            receptors={"frame": "ludwig3", "antenna_geometry": geometry},
-        )
+    for geometry, section in (
+        ("per_antenna", {"frame": "ludwig3", "antenna_geometry": "per_antenna"}),
+        ("array_reference", _FRAME),
+    ):
+        simulator = _document(tmp_path, 14.0, receptors=section)
         simulator.setup()
         snapshot = simulator.receptors.to_snapshot()
         assert snapshot["antenna_geometry"] == geometry
+        assert snapshot.get("array_reference_tolerance") == section.get(
+            "array_reference_tolerance"
+        )
         digests[geometry] = snapshot["receptor_sha256"]
     assert digests["per_antenna"] != digests["array_reference"]
     # ``array_reference`` is the only geometry there was before the field, so its
@@ -746,3 +796,445 @@ def test_a_long_baseline_rotates_each_stations_own_feeds(tmp_path: Path) -> None
     np.testing.assert_allclose(turned, expected, atol=1e-13 * np.abs(sky).max())
     shared = rotations[0] @ sky @ rotations[0].T
     assert np.abs(shared - expected).max() > 1e-3 * np.abs(sky).max()
+
+
+# ---------------------------------------------------------------------------
+# The error of ``array_reference``
+# ---------------------------------------------------------------------------
+
+#: Eight stations on a ring of 1 km and eight on one of 100 km, 30 m up.
+_BEARINGS = np.arange(8) * np.pi / 4
+_RINGS = np.concatenate(
+    [
+        np.stack(
+            (
+                size * np.sin(_BEARINGS),
+                size * np.cos(_BEARINGS),
+                np.full(8, 30.0),
+            ),
+            axis=1,
+        )
+        for size in (1.0e3, 1.0e5)
+    ]
+)
+_TOLERANCES = {
+    "frame_angle_rad": 1e-9,
+    "slant_delay_m": 1e-9,
+    "slant_opacity": 1e-9,
+    "slant_tec_tecu": 1e-9,
+}
+
+
+def _ring_geometry(
+    latitude_deg: float = LATITUDE_DEG,
+) -> tuple[AntennaLocalFrames, SharedArrayGeometry]:
+    site = {
+        "latitude_deg": latitude_deg,
+        "longitude_deg": LONGITUDE_DEG,
+        "height_m": HEIGHT_M,
+        "positions_enu_m": _RINGS,
+    }
+    return AntennaLocalFrames.from_site(**site), SharedArrayGeometry.from_site(
+        document_path="jones.T",
+        antenna_names=[f"S{row}" for row in range(len(_RINGS))],
+        tolerances=_TOLERANCES,
+        **site,
+    )
+
+
+def _circle(elevation_deg: float, latitude_deg: float = LATITUDE_DEG) -> DirectionBatch:
+    """Every quarter degree of azimuth at one elevation."""
+    az = np.radians(np.arange(0.0, 360.0, 0.25))
+    alt = np.full(az.shape, math.radians(elevation_deg))
+    east, north, up = _vectors(alt, az).T
+    return DirectionBatch.from_horizontal(
+        alt_rad=alt,
+        az_rad=az,
+        dir_l=east,
+        dir_m=north,
+        dir_n=up,
+        latitude_rad=math.radians(latitude_deg),
+        local_sidereal_time_rad=0.0,
+    )
+
+
+def _assert_covers(exact: np.ndarray, bound: float, sharpness: float) -> None:
+    """``exact`` never exceeds ``bound`` and comes within ``sharpness`` of it.
+
+    The allowance is the rounding of the two angles that are subtracted.
+    """
+    largest = float(exact.max())
+    assert largest <= bound * (1.0 + 1e-9) + 1e-14
+    assert largest >= sharpness * bound
+
+
+@pytest.mark.parametrize("latitude_deg", [LATITUDE_DEG, 0.0, 78.0, -88.0])
+@pytest.mark.parametrize("elevation_deg", [80.0, 30.0, 10.0])
+@pytest.mark.parametrize("frame", ["az_za", "ludwig3"])
+def test_the_frame_angle_bound_is_the_largest_error(
+    frame: str, elevation_deg: float, latitude_deg: float
+) -> None:
+    """Against the two evaluations themselves, at every quarter degree."""
+    own_frames, shared = _ring_geometry(latitude_deg)
+    common = {
+        "latitude_rad": math.radians(latitude_deg),
+        "frame": frame,
+        "antennas": [_entry() for _ in _RINGS],
+    }
+    own = ParallacticAngleJones(**common, local_frames=own_frames)
+    reference = ParallacticAngleJones(**common, shared_geometry=shared)
+    batch = _circle(elevation_deg, latitude_deg)
+    for row in range(len(_RINGS)):
+        exact = _wrap(own.field_angles(row, batch) - reference.field_angles(row, batch))
+        bound = reference.shared_angle_error_bound_rad(row, batch)
+        _assert_covers(exact, bound, 0.99999)
+
+
+@pytest.mark.parametrize("frame", ["az_za", "ludwig3"])
+def test_the_frame_angle_bound_covers_offsets_and_nasmyth_feeds(frame: str) -> None:
+    """A dish tilted by 17 degrees under ``ludwig3``, a Nasmyth feed under ``az_za``."""
+    from radiosim.core.beam.models import ResolvedPointingOffset
+
+    own_frames, shared = _ring_geometry()
+    entry = (
+        _entry(
+            pointing=ResolvedPointingOffset(
+                azimuth_offset_rad=0.7, elevation_offset_rad=0.3
+            )
+        )
+        if frame == "ludwig3"
+        else _entry(mount_type="alt-az+nasmyth-r")
+    )
+    common = {
+        "latitude_rad": math.radians(LATITUDE_DEG),
+        "frame": frame,
+        "antennas": [entry for _ in _RINGS],
+    }
+    own = ParallacticAngleJones(**common, local_frames=own_frames)
+    reference = ParallacticAngleJones(**common, shared_geometry=shared)
+    for elevation_deg in (80.0, 45.0, 2.0):
+        batch = _circle(elevation_deg)
+        for row in range(len(_RINGS)):
+            exact = _wrap(
+                own.field_angles(row, batch) - reference.field_angles(row, batch)
+            )
+            bound = reference.shared_angle_error_bound_rad(row, batch)
+            _assert_covers(exact, bound, 0.4 if frame == "ludwig3" else 0.7)
+
+
+def test_the_az_za_bound_ends_at_the_tilt_of_the_vertical() -> None:
+    _, shared = _ring_geometry()
+    term = ParallacticAngleJones(
+        latitude_rad=math.radians(LATITUDE_DEG),
+        frame="az_za",
+        antennas=[_entry() for _ in _RINGS],
+        shared_geometry=shared,
+    )
+    tilt_deg = math.degrees(shared.frames.tilt_rad(0))
+    assert tilt_deg == pytest.approx(9.0e-3, rel=0.02)  # 0.54 arcmin for 1 km
+    just_outside = term.shared_angle_error_bound_rad(
+        0, _circle(90.0 - 1.0001 * tilt_deg)
+    )
+    assert 1.5 < just_outside < math.pi / 2
+    inside = _circle(90.0 - 0.9 * tilt_deg)
+    assert math.isinf(term.shared_angle_error_bound_rad(0, inside))
+
+
+def _ring_troposphere(
+    mapping: str,
+    *,
+    height_m: float = 500.0,
+    opacity: Any = None,
+    latitude_deg: float = LATITUDE_DEG,
+    **geometry: Any,
+) -> TroposphereJones:
+    rows = len(_RINGS)
+    return TroposphereJones(
+        zenith_hydrostatic_delay_m=np.full(rows, 2.3),
+        zenith_wet_delay_m=np.full(rows, 0.1),
+        mapping_function=mapping,
+        latitude_deg=latitude_deg,
+        orthometric_heights_m=np.full(rows, height_m),
+        opacity=opacity,
+        minimum_elevation_deg=0.0,
+        **geometry,
+    )
+
+
+@pytest.mark.parametrize("elevation_deg", [80.0, 30.0, 10.0, 2.0])
+@pytest.mark.parametrize("height_m", [500.0, -400.0])
+@pytest.mark.parametrize("mapping", ["simple", "niell"])
+def test_the_delay_and_opacity_bounds_are_the_largest_error(
+    mapping: str, height_m: float, elevation_deg: float
+) -> None:
+    rows = len(_RINGS)
+    frequency = np.array([1.4e9])
+    opacity = ZenithOpacityTable(
+        model="per_channel",
+        frequencies_hz=frequency,
+        hydrostatic=np.full((rows, 1), 0.05),
+        wet=np.full((rows, 1), 0.02),
+    )
+    own_frames, shared = _ring_geometry()
+    own = _ring_troposphere(
+        mapping, height_m=height_m, opacity=opacity, local_frames=own_frames
+    )
+    reference = _ring_troposphere(
+        mapping, height_m=height_m, opacity=opacity, shared_geometry=shared
+    )
+    batch, time = _circle(elevation_deg), 60_676.125
+    channel = {"freq_idx": 0, "frequency_hz": 1.4e9, "time_mjd": time}
+    for row in range(rows):
+        exact = 299_792_458.0 * np.abs(
+            own.delay_s(row, batch, time) - reference.delay_s(row, batch, time)
+        )
+        lowest = math.radians(elevation_deg)
+        _assert_covers(
+            exact, reference.shared_delay_error_bound_m(row, lowest, time), 0.999
+        )
+        # The voltage factor is exp(-opacity / 2).
+        exact = 2.0 * np.abs(
+            np.log(own.opacity_attenuation(row, batch, **channel))
+            - np.log(reference.opacity_attenuation(row, batch, **channel))
+        )
+        bound = reference.shared_opacity_error_bound(
+            row, lowest, time, freq_idx=0, frequency_hz=1.4e9
+        )
+        _assert_covers(exact, bound, 0.999)
+
+
+def test_the_delay_bound_is_unbounded_at_an_antennas_horizon() -> None:
+    """100 km away the vertical is 0.9 degrees off."""
+    _, shared = _ring_geometry()
+    reference = _ring_troposphere("simple", shared_geometry=shared)
+    assert math.isinf(
+        reference.shared_delay_error_bound_m(8, math.radians(0.8), 60_676.0)
+    )
+    assert math.isfinite(
+        reference.shared_delay_error_bound_m(8, math.radians(1.0), 60_676.0)
+    )
+
+
+def test_the_mapping_functions_have_the_shape_the_bounds_read() -> None:
+    """Falling with elevation, and a delay bound that falls with it too.
+
+    Both were derived for ``1 / sin(el)``; for Niell's function this is the check,
+    over latitude, season, height and tilt: to 0.01 degrees from the horizon, and
+    to the 0.4 degrees the bound stops at for a height below sea level.
+    """
+
+    def altitudes(height_m: float) -> np.ndarray:
+        start = 0.401 if height_m < 0.0 else 0.01
+        return np.radians(
+            np.concatenate((np.geomspace(start, 5.0, 150), np.arange(5.1, 90.0, 0.2)))
+        )
+
+    for latitude in (-80.0, -45.0, -15.0, 0.0, 37.0, 75.0):
+        for height in (-1000.0, -400.0, 0.0, 5000.0):
+            for day in (28.0, 119.0, 211.0):
+                hydrostatic = niell_mapping_function(
+                    altitudes(height),
+                    component="hydrostatic",
+                    latitude_deg=latitude,
+                    height_m=height,
+                    day_of_year=day,
+                )
+                assert np.all(np.diff(hydrostatic) < 0.0)
+        wet = niell_mapping_function(
+            altitudes(0.0), component="wet", latitude_deg=latitude
+        )
+        assert np.all(np.diff(wet) < 0.0)
+    for latitude in (LATITUDE_DEG, 0.0, 78.0):
+        _, shared = _ring_geometry(latitude)
+        for height in (-1000.0, -400.0, 0.0, 5000.0):
+            for mapping in ("simple", "niell"):
+                term = _ring_troposphere(
+                    mapping,
+                    height_m=height,
+                    latitude_deg=latitude,
+                    shared_geometry=shared,
+                )
+                for row in (0, 2, 8, 10):
+                    tilt = shared.frames.tilt_rad(row)
+                    bounds = [
+                        term.shared_delay_error_bound_m(row, float(value), 60_676.0)
+                        for value in altitudes(height) + tilt
+                        if value <= math.pi / 2
+                    ]
+                    assert np.all(np.isfinite(bounds))
+                    assert np.all(np.diff(bounds) < 0.0)
+    _, shared = _ring_geometry()
+    below = _ring_troposphere("niell", height_m=-400.0, shared_geometry=shared)
+    close = math.radians(0.39) + shared.frames.tilt_rad(0)
+    assert math.isinf(below.shared_delay_error_bound_m(0, close, 60_676.0))
+
+
+@pytest.mark.parametrize("elevation_deg", [90.0, 80.0, 30.0, 10.0, 0.3])
+def test_the_slant_column_bound_is_the_largest_error(elevation_deg: float) -> None:
+    own_frames, shared = _ring_geometry()
+
+    def term(**geometry: Any) -> IonosphereJones:
+        return IonosphereJones(
+            tec_model=ResolvedTecModel(10.0),
+            antenna_positions_enu_m=_RINGS,
+            shell_height_m=SHELL_M,
+            rotation_measures_rad_m2=np.zeros(len(_RINGS)),
+            minimum_elevation_deg=0.0,
+            **geometry,
+        )
+
+    own, reference = term(local_frames=own_frames), term(shared_geometry=shared)
+    batch = _circle(elevation_deg)
+    for row in range(len(_RINGS)):
+        exact = np.abs(
+            own.slant_tec_tecu(row, batch) - reference.slant_tec_tecu(row, batch)
+        )
+        bound = reference.shared_slant_error_bound_tecu(row, batch)
+        _assert_covers(exact, bound, 0.999 if elevation_deg < 90.0 else 0.0)
+
+
+_DOCUMENT_CASES = [
+    ("T", _T, "slant_delay_m", "slant delay"),
+    ("Z", _Z, "slant_tec_tecu", "slant column"),
+]
+
+
+@pytest.mark.parametrize(("letter", "block", "field", "quantity"), _DOCUMENT_CASES)
+def test_a_run_beyond_its_tolerance_is_refused(
+    tmp_path: Path, letter: str, block: dict[str, Any], field: str, quantity: str
+) -> None:
+    """One array and sky, accepted or not by the tolerance alone."""
+    _document(
+        tmp_path / "loose", 5000.0, jones={letter: _shared(block, **{field: 1e3})}
+    ).run(progress=False)
+    strict = _document(
+        tmp_path / "strict", 5000.0, jones={letter: _shared(block, **{field: 1e-7})}
+    )
+    with pytest.raises(InvalidJonesConfigError) as raised:
+        strict.run(progress=False)
+    text = str(raised.value)
+    assert text.startswith(f"jones.{letter}.antenna_geometry: 'array_reference'")
+    assert "Antenna 'ANT1' is 5000 m from it" in text
+    assert f"its {quantity} can be off by" in text
+    assert f"array_reference_tolerance.{field} accepts 1e-07" in text
+    assert "Use 'per_antenna'" in text
+    # The tolerance is per quantity, not a distance: no array is too large for it.
+    _document(
+        tmp_path / "own",
+        5000.0,
+        jones={letter: {**block, "antenna_geometry": "per_antenna"}},
+    ).run(progress=False)
+
+
+@pytest.mark.parametrize("frame", ["az_za", "ludwig3"])
+def test_a_frame_beyond_its_tolerance_is_refused(tmp_path: Path, frame: str) -> None:
+    def simulator(tolerance: float, **receptors: Any) -> Simulator:
+        section = {
+            **_FRAME,
+            "frame": frame,
+            "array_reference_tolerance": {"frame_angle_rad": tolerance},
+        }
+        return _document(tmp_path, 5000.0, receptors={**section, **receptors})
+
+    simulator(0.5).run(progress=False)
+    with pytest.raises(InvalidReceptorConfigError) as raised:
+        simulator(1e-5).run(progress=False)
+    text = str(raised.value)
+    assert text.startswith("receptors.antenna_geometry: 'array_reference'")
+    assert "Antenna 'ANT1' is 5000 m from it" in text
+    assert "its feed angle can be off by" in text
+    assert "array_reference_tolerance.frame_angle_rad accepts 1e-05 rad" in text
+    assert "Use 'per_antenna'" in text
+
+
+def test_the_delay_bound_reads_the_antennas_own_zenith_delay(tmp_path: Path) -> None:
+    """Saastamoinen's delay depends on latitude, which the shared one ignores."""
+    block = {
+        "zenith_delay": {"kind": "saastamoinen", "wet_model": "saastamoinen"},
+        "surface_meteorology": {
+            "pressure_hpa": 1013.25,
+            "temperature_k": 288.15,
+            "relative_humidity_percent": 0.0,
+            "saturation_vapour_pressure": "itu_r_p453_water",
+            "temperature_lapse_rate_k_per_km": 6.5,
+        },
+        "geoid_undulation_m": 0.0,
+        "mapping_function": "simple",
+        "minimum_elevation_deg": 0.0,
+    }
+    terms = {}
+    for name, section in (
+        ("shared", _shared(block, slant_delay_m=1.0)),
+        ("own", {**block, "antenna_geometry": "per_antenna"}),
+    ):
+        simulator = _document(tmp_path / name, 0.0, north_m=1.0e5, jones={"T": section})
+        simulator.setup()
+        terms[name] = simulator.jones_terms.term("T")
+    batch, time = _circle(89.0), 60_676.0
+    exact = 299_792_458.0 * np.abs(
+        terms["own"].delay_s(1, batch, time) - terms["shared"].delay_s(1, batch, time)
+    )
+    bound = terms["shared"].shared_delay_error_bound_m(1, math.radians(89.0), time)
+    _assert_covers(exact, bound, 0.999)
+    zenith_delays = [
+        float(term.zenith_hydrostatic_delay_m[1]) for term in terms.values()
+    ]
+    assert 1e-5 < abs(zenith_delays[0] - zenith_delays[1]) < 1e-3
+
+
+def test_an_opacity_beyond_its_tolerance_is_refused(tmp_path: Path) -> None:
+    opacity = {
+        "model": "per_channel",
+        "zenith_opacity": [0.1, 0.1, 0.1],
+        "mapping_component": "hydrostatic",
+    }
+    block = _shared({**_T, "opacity": opacity}, slant_delay_m=1e3, slant_opacity=1e-9)
+    simulator = _document(tmp_path, 900.0, jones={"T": block})
+    with pytest.raises(InvalidJonesConfigError) as raised:
+        simulator.run(progress=False)
+    assert "its slant opacity can be off by" in str(raised.value)
+    assert "array_reference_tolerance.slant_opacity accepts 1e-09" in str(raised.value)
+
+
+def test_antennas_the_frame_does_not_rotate_have_no_error() -> None:
+    """An equatorial antenna's feeds track the sky, however far away it is."""
+    _, shared = _ring_geometry()
+    entries = [_entry() for _ in _RINGS]
+    entries[8] = _entry(mount_type="equatorial", rotated=False)
+    for frame in ("az_za", "ludwig3"):
+        term = ParallacticAngleJones(
+            latitude_rad=math.radians(LATITUDE_DEG),
+            frame=frame,
+            antennas=entries,
+            shared_geometry=shared,
+        )
+        batch = _circle(30.0)
+        assert term.shared_angle_error_bound_rad(8, batch) == 0.0
+        assert term.shared_angle_error_bound_rad(9, batch) > 1e-3
+
+
+def test_a_refusal_names_the_antenna_with_the_largest_error() -> None:
+    """So that one change of the tolerance serves every antenna at that time."""
+    _, shared = _ring_geometry()
+    text = shared.violation(
+        0,
+        lambda row: float(row),
+        tolerance="slant_delay_m",
+        quantity="slant delay",
+        unit=" m",
+        unbounded_where="",
+        time_idx=3,
+    )
+    assert text is None  # Row 0 itself is within the tolerance.
+    text = shared.violation(
+        2,
+        lambda row: float(row),
+        tolerance="slant_delay_m",
+        quantity="slant delay",
+        unit=" m",
+        unbounded_where="",
+        time_idx=3,
+    )
+    assert text is not None
+    assert "Antenna 'S15' is 100000 m from it" in text
+    assert "time sample 3" in text and "off by 15 m" in text
