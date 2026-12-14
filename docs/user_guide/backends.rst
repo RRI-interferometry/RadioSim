@@ -726,9 +726,10 @@ count: joining the arrays of a 60-step block, up to 2100 in one operation, took
   500 sources and 60 times, 0.98 for 2 antennas, 4096 sources and 4 times, and
   1.01 for 2 antennas, 4000 sources and 60 times. Their first calls are 15, 9 and
   11 % slower.
-- Apple M1 Max, the problems of the table: JAX-CPU 0.89 to 0.98 on the three
-  60-step problems that batch steps and 1.00 to 1.03 on the other eight; the
-  first call is 8 % and 13 % slower on the two with 7 antennas.
+- Apple M1 Max shared with other jobs, the problems of the table, XLA on one
+  thread or on its default: JAX-CPU 0.88 to 0.98 on the three 60-step problems
+  that batch steps and 0.99 to 1.02 on the other eight; NumPy 0.94 to 1.02; the
+  first call is 7 to 8 % and 12 to 13 % slower on the two with 7 antennas.
 - ``pixi run bench`` on the M1 Max, two runs of each commit in alternation. On
   JAX-CPU ``point_scaled_4096_sources_4times`` is slower, 0.097 and 0.098
   against 0.087 and 0.088 s, and the first call of ``point_polarized_2times``
@@ -745,8 +746,9 @@ other than the two-antenna one. There all 60 at once were 2 % faster on the Ryze
 and 5 % on the M1 Max, with a first call 19 to 20 % slower. A number that leaves
 a shorter last block costs a second compilation in every solve, 0.04 to 0.07 s on
 the 17-step run, as much as the batching saves or more. The peak resident memory
-added by a 7-antenna, 5-channel, 60-step run on the Ryzen was 120 MB with 1 step in a call, 134 with 2,
-154 with 3, 171 with 4, 259 with 8, 284 with 16 and 310 with 60.
+added by a 7-antenna, 5-channel, 60-step run on the Ryzen was 118 MB with 1 step in a call, 133
+with 2, 155 with 3, 172 with 4, 261 with 8, 287 with 16 and 310 with 60 (medians
+of three).
 *Triples in a JAX call*, 8192 to 131072 on eight problems: 32768 against 131072
 takes 0.81 to 1.04 of the time on the Ryzen but 1.03 to 1.10 on six of eight on
 the M1 Max, so 131072 was kept for both. A run with 91 antennas on the Ryzen
