@@ -744,8 +744,8 @@ on five problems: 3 or 4 were fastest, or within 1 % of it, on the 60-step runs
 other than the two-antenna one. There all 60 at once were 2 % faster on the Ryzen
 and 5 % on the M1 Max, with a first call 19 to 20 % slower. A number that leaves
 a shorter last block costs a second compilation in every solve, 0.04 to 0.07 s on
-the 17-step run, as much as the batching saves or more. The peak resident memory added by a 7-antenna,
-5-channel, 60-step run on the Ryzen was 120 MB with 1 step in a call, 134 with 2,
+the 17-step run, as much as the batching saves or more. The peak resident memory
+added by a 7-antenna, 5-channel, 60-step run on the Ryzen was 120 MB with 1 step in a call, 134 with 2,
 154 with 3, 171 with 4, 259 with 8, 284 with 16 and 310 with 60.
 *Triples in a JAX call*, 8192 to 131072 on eight problems: 32768 against 131072
 takes 0.81 to 1.04 of the time on the Ryzen but 1.03 to 1.10 on six of eight on

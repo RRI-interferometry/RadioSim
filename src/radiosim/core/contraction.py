@@ -88,8 +88,8 @@ _TARGET_NUMPY_KERNEL_PAIRS = 4_096
 _TARGET_CHANNEL_BLOCK_MATRICES = 1_048_576
 
 #: Most time steps a compiling backend contracts in one block. Swept 1 to 60 on
-#: an M1 Max and a Ryzen 9 5900X: three or four were fastest, and more only add
-#: compilation.
+#: an M1 Max and a Ryzen 9 5900X: three or four were fastest on all but a
+#: two-antenna run, and more add compilation.
 _MAX_COMPILED_TIME_STEPS = 4
 
 #: How many arrays a compiling backend stacks, or unstacks, in one operation.
