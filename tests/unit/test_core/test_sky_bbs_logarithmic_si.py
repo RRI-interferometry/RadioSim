@@ -338,7 +338,7 @@ E2E_STOKES = (2.0, 0.4, 0.2, -0.1)  # I, Q, U, V at nu0 (Jy)
 E2E_COEFFS = (3.0, -15.0)  # S = 2 + 3x - 15x**2, x = nu/nu0 - 1; < 0 at 1.5
 LONGITUDE_DEG = 21.4283
 LATITUDE_DEG = -30.72152
-HEIGHT_M = 1073.0
+HEIGHT_M = 1051.69
 START_ISO = "2025-01-01T00:00:00"
 
 

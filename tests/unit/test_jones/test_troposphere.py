@@ -70,7 +70,7 @@ from tests.fixtures import niell_reference
 _BACKEND = get_backend("numpy")
 
 _SITE_LATITUDE_DEG = -30.72152
-_SITE_HEIGHTS_M = np.array([1073.0, 1073.0], dtype=np.float64)
+_SITE_HEIGHTS_M = np.array([1051.69, 1051.69], dtype=np.float64)
 _TIME_MJD = 60_676.0
 
 
@@ -237,7 +237,7 @@ def test_every_mapping_function_is_exactly_one_at_zenith(component: str) -> None
         0.5 * np.pi,
         component=component,
         latitude_deg=_SITE_LATITUDE_DEG,
-        height_m=1073.0,
+        height_m=1051.69,
         day_of_year=200.0,
     )
     assert float(value) == pytest.approx(1.0, abs=1e-12)
@@ -620,7 +620,7 @@ def test_t_names_a_delay_phase_beyond_the_float64_range(
         # The day of year moves the finite part of the mapping by O(1) against
         # a 1e310 total, far below a float64 rounding, so any day serves.
         mapping_h = _REFERENCE_HYDROSTATIC(
-            _GRAZING_RAD, _SITE_LATITUDE_DEG, 1.0, 1073.0
+            _GRAZING_RAD, _SITE_LATITUDE_DEG, 1.0, 1051.69
         )
         mapping_w = _REFERENCE_WET(_GRAZING_RAD, _SITE_LATITUDE_DEG)
     expected = (mp.mpf(2.3) * mapping_h + mp.mpf(0.1) * mapping_w) / mp.mpf(C_LIGHT)

@@ -36,7 +36,9 @@ from radiosim.core.polarization_transport import tangent_basis_angle
 
 SITES = {
     "high_north": EarthLocation.from_geodetic(15.6 * u.deg, 78.2 * u.deg, 500 * u.m),
-    "hera": EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m),
+    "hera": EarthLocation.from_geodetic(
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+    ),
 }
 EPOCHS = ("2025-01-01T00:00:00", "2025-07-01T13:21:00")
 LONGITUDES = np.array([0.0, 0.3, 1.0, 2.0, 3.0, np.pi, 4.4, 6.0])

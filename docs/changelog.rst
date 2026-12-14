@@ -13,11 +13,13 @@ Added
   ``configs/`` gave the site a height of 1073 m and now give 1051.69 m, the
   value in pyuvdata's registry. Longitude and latitude are unchanged. The
   largest visibility change, relative to the largest visibility of the run,
-  is 8.4e-11 for ``config.yaml`` and 1.4e-10 for
-  ``receptor_circular_example.yaml``; the other two files were not compared.
-  ``scientific_sha256`` and the cube digest of both runs changed. Their
-  osx-arm64 pins were re-measured under Python 3.11 and 3.12; with 1073 m put
-  back the earlier values reproduce.
+  is 8.4e-11 for ``config.yaml``, 1.4e-10 for
+  ``receptor_circular_example.yaml`` and 2.6e-10 for
+  ``hybrid_sky_example.yaml``; ``realistic_foreground_example.yaml`` needs a
+  download and was not compared. ``scientific_sha256`` of every run changes,
+  because it hashes the site. The tests that used 1073 m as the height of
+  HERA use 1051.69 m too. The pins that moved were re-measured on osx-arm64
+  only; with 1073 m the earlier values reproduce there.
 
 - **Exact UTC time grid, full-precision ``start_time`` and a required
   exposure rule (breaking).** ``obs_time.start_time`` is read digit for digit:

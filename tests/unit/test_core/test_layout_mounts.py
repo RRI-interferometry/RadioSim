@@ -22,7 +22,7 @@ from radiosim.core.sky.operations import parallel
 from radiosim.io.instrument_config import InstrumentConfig, MountType
 from tests.fixtures.configs import valid_config_mapping
 
-LOCATION = {"longitude_deg": 21.4283, "latitude_deg": -30.72152, "height_m": 1073.0}
+LOCATION = {"longitude_deg": 21.4283, "latitude_deg": -30.72152, "height_m": 1051.69}
 
 
 def _layout(tmp_path: Path) -> Path:

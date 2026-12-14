@@ -319,10 +319,12 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: gate's tier 1c, before its residual bound, and ``d96dda52...`` before both
 #: tier-1c limits became relative.  It was ``f15675a7...`` until the resolved
 #: site became the configured one (queue row 71): the latitude and height are
-#: hashed, and the cube stayed bit-identical.  A morphology block of zero axes
+#: hashed, and the cube stayed bit-identical.  It was ``e1950521...`` until the
+#: test site went from 1073 m to HERA's registry height, 1051.69 m (osx-arm64
+#: py311, two fresh processes).  A morphology block of zero axes
 #: gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "e1950521123e15002ad5d3f602c380a482b3b731dcff8c6370b6e03c0753b790"
+    "122b59b2deb838963ecf2cfb2e2f223e3ca21eedd7a3ee46a7e2d9b7ea6e370d"
 )
 
 

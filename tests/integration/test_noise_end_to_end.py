@@ -108,11 +108,14 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: digests hash, moved to their correctly rounded values, while the noisy and
 #: the noiseless cubes stayed bit-identical. They moved again, the cubes still
 #: bit-identical, when the resolved site became the configured one (queue row 71).
+#: They were re-measured (osx-arm64 py311, two fresh processes) when the test
+#: site went from 1073 m to HERA's registry height, 1051.69 m, which moves the
+#: cubes too.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = (
-    "5d9b57497adc2061949d88374c335255a47d1206024c1acb8f0e8e8bf35e4c7b"
+    "6e3e22122819a8cb445ffeebdbaf95607a40df7d3d69e2416be75ef580bfe62f"
 )
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
-    "ac7d07ced42ee1d75283c7b7e4af9bf5e6a6fac26026ed9462fc3d9adef86b0f"
+    "024df3cb6675d9f3d61dbac51b1950c4f3c89cb6f87993e5241620561df079b5"
 )
 
 

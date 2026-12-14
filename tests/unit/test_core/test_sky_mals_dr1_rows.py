@@ -1940,7 +1940,7 @@ def test_simulator_visibilities_use_one_detection_at_its_frequency(
     monkeypatch.setattr(iers.conf, "auto_download", False)
     start = "2025-01-01T00:00:00"
     location = EarthLocation.from_geodetic(
-        21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
     )
     zenith = SkyCoord(
         alt=90.0 * u.deg,

@@ -860,7 +860,7 @@ _WORKLOAD_FREQS = np.array([100e6, 101e6], dtype=np.float64)
 # low-level workloads run on the same instrument and time grid the
 # fixture would have produced through ``Simulator.setup()``.
 WORKLOAD_LOCATION = EarthLocation.from_geodetic(
-    21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
 )
 WORKLOAD_OBSTIME = Time("2025-01-01T00:00:00")
 WORKLOAD_TIME_GRID = build_observation_time_grid(
@@ -2529,6 +2529,13 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # rotation of the catalogue basis (the rotation part of the tangent map; owner
 # decision R2, queue rows 103 and 113): the polarized workloads here run under
 # the zero-angle transport ablation, so the angle is replaced, not computed.
+# When the shared test site took the registry height of HERA, 1051.69 m instead
+# of 1073 m, every ``osx-arm64`` cell of the workload tables below was
+# re-measured in two fresh processes per Python environment (46 cells; the
+# cubes moved by 1.2e-10 to 2.0e-10 of their peak, and the parent revision
+# reproduced every earlier value in the same session).  The ``linux-64`` and
+# ``osx-64`` cells still hold the 1073 m values and fail on those platforms
+# until re-measured there.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2539,10 +2546,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
         ),
         "osx-arm64-py311": (
-            "e5244ce6af81c48977a120a5098b9b8f548873c36a00d6bce8652654535faf85",
+            "9e202d6487e5220b3fac6cccb75608e14698404f4592c7339038051d6e6eaf1f",
         ),
         "osx-arm64-py312": (
-            "ae98fef801cc5122d25a70bd56dd3f1827706248fcada5090d7a796340aa97a4",
+            "511c445b4f7a5513a0a8594f9ab69c734d1b1f1c1372ed9059ab2ff056b2c2f0",
         ),
     },
     "healpix_scalar": {
@@ -2553,10 +2560,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "faa5b00af524da277d3ba66147c48aaf725677242a61177edec2e491849d28f0",
         ),
         "osx-arm64-py311": (
-            "408d7ab12270eb8697ae0f26858190061adc079de5dfd43eca9f1f21daf256a8",
+            "38a8619a574605fd7f29f6dc59d9946d41ca9d49d7dc467341ca57ae45d6ff9d",
         ),
         "osx-arm64-py312": (
-            "ff314251a3af1e806fe76f5ddd56fca80aaa4c18ee2d4597cca786e29c6b8953",
+            "4f268181cc2fee70d02a2b4fc2b9a48d829bbd881a52153484b8897bcbba18e0",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2570,10 +2577,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "834a972f3925e894b87a39f9df6dc21f76fd7faf7e81ef6ecbcc2d1ded58826d",
         ),
         "osx-arm64-py311": (
-            "0b67f896e27b43175cf3c09ea5dd5c642127a7da158dc5e0b65d3cfcca835687",
+            "bb73f5a5ef4558eea96a4ee54e76f7c575ccb3a267e9064f8bfc09c1c799bac5",
         ),
         "osx-arm64-py312": (
-            "0b67f896e27b43175cf3c09ea5dd5c642127a7da158dc5e0b65d3cfcca835687",
+            "bb73f5a5ef4558eea96a4ee54e76f7c575ccb3a267e9064f8bfc09c1c799bac5",
         ),
     },
     # Harvested only for the environment(s) in which it has been run; a later
@@ -2609,10 +2616,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "365e7d9220804f04938fd6ebfcb921cc3493f359ba9d3dcb7582b0db1e89e004",
         ),
         "osx-arm64-py311": (
-            "87ae1a927ffd6ae371979a9b2f11f5b6161acd3075f546e05c4c05f5a9a5e99d",
+            "b8c2eccd34bfd755c6e2ca6ea7bc0269f7117521ff642aa1d2c8200db95cf20d",
         ),
         "osx-arm64-py312": (
-            "87ae1a927ffd6ae371979a9b2f11f5b6161acd3075f546e05c4c05f5a9a5e99d",
+            "b8c2eccd34bfd755c6e2ca6ea7bc0269f7117521ff642aa1d2c8200db95cf20d",
         ),
     },
     "point_gaussian_morphology": {
@@ -2624,10 +2631,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "2745a9228f95190821a26bc1fac16b04b90340b7310e3410d0a1aac055365db5",
         ),
         "osx-arm64-py311": (
-            "695be696f1a0aee47a709493b874e4eee49841ab823ba7a91c182802ae4fc418",
+            "64561370c97f3fcea6c9a92f399d0469d773188c77c3abda47d26099d3e6dedd",
         ),
         "osx-arm64-py312": (
-            "695be696f1a0aee47a709493b874e4eee49841ab823ba7a91c182802ae4fc418",
+            "64561370c97f3fcea6c9a92f399d0469d773188c77c3abda47d26099d3e6dedd",
         ),
     },
     "point_polarized_2times": {
@@ -2639,10 +2646,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "064066471f97993f87e45042d3ea860e69e7ac1c714ecf75da0a62e6f28b678c",
         ),
         "osx-arm64-py311": (
-            "0dcc4d86a6295056e06271ff9a8f89bc9fb8da5120a0922afc1443f070687e14",
+            "9d55c7901de2217685ac3fc57a1bf259d325454f76d0ec175261d4cee3e09473",
         ),
         "osx-arm64-py312": (
-            "0dcc4d86a6295056e06271ff9a8f89bc9fb8da5120a0922afc1443f070687e14",
+            "9d55c7901de2217685ac3fc57a1bf259d325454f76d0ec175261d4cee3e09473",
         ),
     },
     # Harvested only for the environment(s) in which it has been run; a later
@@ -2669,10 +2676,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "a329944d0a5873c07787e7e73bf10374d3e6c1f1aefad7ea5ee4dbbc9451e98c",
         ),
         "osx-arm64-py311": (
-            "2b42465f7a36b2cd6bbfbdc2a2a48fcad1510194ca61eda08d5dbc2e67ef630d",
+            "0fe91719312336923bc8baf9d8d807f38d039e3daf6bef57c3a7b9909823e7b9",
         ),
         "osx-arm64-py312": (
-            "2b42465f7a36b2cd6bbfbdc2a2a48fcad1510194ca61eda08d5dbc2e67ef630d",
+            "0fe91719312336923bc8baf9d8d807f38d039e3daf6bef57c3a7b9909823e7b9",
         ),
     },
     "point_unpolarized_1time_2freq": {
@@ -2683,10 +2690,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "91b57e6405fff2c0b4206f0b976a2a91f5e67335e2c21118160c05692ee8c4f6",
         ),
         "osx-arm64-py311": (
-            "b4cc91e5852ef3ad5992c76a770950a68580da7ba73142b920cbcdc28d4f2510",
+            "2fba00ae14fad3c780f0b128797767baf2a1d05312c420b9f0dbd913e999f9d0",
         ),
         "osx-arm64-py312": (
-            "b4cc91e5852ef3ad5992c76a770950a68580da7ba73142b920cbcdc28d4f2510",
+            "2fba00ae14fad3c780f0b128797767baf2a1d05312c420b9f0dbd913e999f9d0",
         ),
     },
 }
@@ -2705,10 +2712,10 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
         "ec3a3d75cc81dbf460be289481be633f290090cb77d6135f8ad8308b014491ec",
     ),
     "osx-arm64-py311": (
-        "fdf093d0b713eb288bba732aa4409cb3ee67166c9e1132311e017c21d6ad293f",
+        "f18947f614e850b22b875d100eb95078da1d5ae0b3d82b6617307900fab24ec5",
     ),
     "osx-arm64-py312": (
-        "fdf093d0b713eb288bba732aa4409cb3ee67166c9e1132311e017c21d6ad293f",
+        "f18947f614e850b22b875d100eb95078da1d5ae0b3d82b6617307900fab24ec5",
     ),
 }
 
@@ -2752,10 +2759,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
         ),
         "osx-arm64-py311": (
-            "009727420ead51b273dc4893f9daa2f7e3b056a0407515744addae0d56c82657",
+            "adb3135aed3ac4fbe009b3dfbe6f717a564f56f54d1e805f68b98f8b70b7cc67",
         ),
         "osx-arm64-py312": (
-            "3fb0030fadb629ea99a5c28594f24d434e9936f411bd2afeaa2f209f6ee33c6d",
+            "6c3795956b9751e7601666992785237580783132b17f5226a33d982092ab935e",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2767,10 +2774,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "e7c817a48b55b164b7adb8189a743537afdbd4af88ecc3c6431cdf398de3a0b6",
         ),
         "osx-arm64-py311": (
-            "6e4be2138c2ee5a0a14db8015a668d5f8f7c814aed946e715c503fcdf1fd6389",
+            "27ae41dfb99b6371d25ebf699f206203d0b6b3e1b93f27a1e7fccdd86b2c8f50",
         ),
         "osx-arm64-py312": (
-            "6e4be2138c2ee5a0a14db8015a668d5f8f7c814aed946e715c503fcdf1fd6389",
+            "27ae41dfb99b6371d25ebf699f206203d0b6b3e1b93f27a1e7fccdd86b2c8f50",
         ),
     },
     "point_gaussian_morphology": {
@@ -2781,10 +2788,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "89a17588743c9fea17324bbfaf7f398812eed838adba47179c02b5688e749a7a",
         ),
         "osx-arm64-py311": (
-            "a87cf5ad065048a9480cf599d47712a74bf044dc2e839e89e382a78439d66688",
+            "5138d99743d1afb1a25d4b8b3d28b1da6f534cafe25e29e35e652b680e679a83",
         ),
         "osx-arm64-py312": (
-            "a87cf5ad065048a9480cf599d47712a74bf044dc2e839e89e382a78439d66688",
+            "5138d99743d1afb1a25d4b8b3d28b1da6f534cafe25e29e35e652b680e679a83",
         ),
     },
     "point_polarized_2times": {
@@ -2795,10 +2802,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "afe5c529f51b1da3048c7f532debacce974ad46795042b1ba2de34a1070efb31",
         ),
         "osx-arm64-py311": (
-            "6193b7438b4e30cd2fd9893fe346657fa16e490eaf3137c08e5872dca2cb1b56",
+            "082b764fece0eb6e88196eb1d76d10323aec59fbceaab07500a0f7d71e6b489e",
         ),
         "osx-arm64-py312": (
-            "6193b7438b4e30cd2fd9893fe346657fa16e490eaf3137c08e5872dca2cb1b56",
+            "082b764fece0eb6e88196eb1d76d10323aec59fbceaab07500a0f7d71e6b489e",
         ),
     },
     "point_squint_rotated_linear_receptor": {
@@ -2810,10 +2817,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "06c898df0c905b950f872ca45746736e7fa7d96c8061cabee0d3f24bbf482b45",
         ),
         "osx-arm64-py311": (
-            "b1539a3cc131ac7d7dcf860c8025189f10c8d599b067f9d090eda7bd88b32902",
+            "86e5c7e0976a4ebdbfb8fd144ca685b4956b18aa0843cd2db6074734e6328402",
         ),
         "osx-arm64-py312": (
-            "b1539a3cc131ac7d7dcf860c8025189f10c8d599b067f9d090eda7bd88b32902",
+            "86e5c7e0976a4ebdbfb8fd144ca685b4956b18aa0843cd2db6074734e6328402",
         ),
     },
 }
@@ -2839,10 +2846,10 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
         "80e9c6943f9dbc9a891bfad1076c716961b9e611915487b7d2e3dc039efd6cd6",
     ),
     "osx-arm64-py311": (
-        "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
+        "dbd11f7b50de4a8673f783f0af7876f8fd39dea9e57aa04b81fb36b3faa3ba66",
     ),
     "osx-arm64-py312": (
-        "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
+        "dbd11f7b50de4a8673f783f0af7876f8fd39dea9e57aa04b81fb36b3faa3ba66",
     ),
 }
 
@@ -2860,10 +2867,10 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # peak).
 _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
     "osx-arm64-py311": (
-        "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
+        "c86515a0845447c1c2a210d3d64329f1711630318a7f19f5a0b43688dbe49b40",
     ),
     "osx-arm64-py312": (
-        "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
+        "c86515a0845447c1c2a210d3d64329f1711630318a7f19f5a0b43688dbe49b40",
     ),
 }
 
@@ -3017,58 +3024,58 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "osx-arm64-py311": (
-            "5b0f8699ba10720b8649d09929955890fa7394b7dae08484b045a7740455d0df",
+            "ebe0ff79d93d5cb6ca07fd433be390ab29c2c874df63de3ea5b9bb97f0b07560",
         ),
         "osx-arm64-py312": (
-            "f28922c360932041f86fe4a2e9ac0b700fc71c49d879987355f49867c8da1750",
+            "5a09aa129e7382684946da7e30985361e14f0dd7316d357f43ba07caab932714",
         ),
     },
     "healpix_scalar": {
         "osx-arm64-py311": (
-            "4bf09426b15c2db94868e5f11832cb14ce88cd42e827d3fb182ab6b0317721b1",
+            "c84ab724e0722465e28f1ac38797bbc0b68e713e2411809af7c77e0dd31a3622",
         ),
         "osx-arm64-py312": (
-            "77f811b3b40aa1d1e257b33ea636a27c6e0b5e071d92798c728a3cf6cff9a178",
+            "84ef9a5f6e3952b2a553e4455b044bd5179ca8b01d653650b976fda3e00dc567",
         ),
     },
     "heterogeneous_receptor_bases": {
         "osx-arm64-py311": (
-            "a60a6ca9f350d9b4359c163d20cf07b96291cb7216487f64d138dcae1ea87499",
+            "6b4caf2a16f97bb44d42077ef26a08f9a1a01a4e4238a6d5e3016a6be29e7ef4",
         ),
         "osx-arm64-py312": (
-            "a60a6ca9f350d9b4359c163d20cf07b96291cb7216487f64d138dcae1ea87499",
+            "6b4caf2a16f97bb44d42077ef26a08f9a1a01a4e4238a6d5e3016a6be29e7ef4",
         ),
     },
     "point_gaussian_morphology": {
         "osx-arm64-py311": (
-            "a8bde5b8e0a816558bbacc679d9b8e618498048f48c13c1c5d15af2fad745fb6",
+            "69fca2afbd9f2d66a5391784352d004b058e8d3f41cd40419af25b3630372e8e",
         ),
         "osx-arm64-py312": (
-            "a8bde5b8e0a816558bbacc679d9b8e618498048f48c13c1c5d15af2fad745fb6",
+            "69fca2afbd9f2d66a5391784352d004b058e8d3f41cd40419af25b3630372e8e",
         ),
     },
     "point_polarized_2times": {
         "osx-arm64-py311": (
-            "b6155735aa6a24080fca3b44527d80f9b972aa79b7971dc5bca102c185b46408",
+            "764d3cf0b45da12c22b2f19a587bbe5dfa1df8898f40a9f2f9b8a277dfaeb4c9",
         ),
         "osx-arm64-py312": (
-            "b6155735aa6a24080fca3b44527d80f9b972aa79b7971dc5bca102c185b46408",
+            "764d3cf0b45da12c22b2f19a587bbe5dfa1df8898f40a9f2f9b8a277dfaeb4c9",
         ),
     },
     "point_squint_rotated_linear_receptor": {
         "osx-arm64-py311": (
-            "69e31e6235e6acd0a4446a8b97fcdb1ddd96d0734cf1f88bc67cd6b4bf84f638",
+            "6614172d5f79f3726265094c5abc7885a3376a369ac010f956d56e3414f84ebf",
         ),
         "osx-arm64-py312": (
-            "69e31e6235e6acd0a4446a8b97fcdb1ddd96d0734cf1f88bc67cd6b4bf84f638",
+            "6614172d5f79f3726265094c5abc7885a3376a369ac010f956d56e3414f84ebf",
         ),
     },
     "point_unpolarized_1time_2freq": {
         "osx-arm64-py311": (
-            "6dae003e20b9e2e4e0f99f0903c8f269229b76a5d58bfc173f7352b99bb29003",
+            "533b87746b8ae1676d99a85a3c06f8973ef397a1af47bb7e99bbef891ddd5fa2",
         ),
         "osx-arm64-py312": (
-            "6dae003e20b9e2e4e0f99f0903c8f269229b76a5d58bfc173f7352b99bb29003",
+            "533b87746b8ae1676d99a85a3c06f8973ef397a1af47bb7e99bbef891ddd5fa2",
         ),
     },
 }

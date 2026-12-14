@@ -45,7 +45,9 @@ RTOL = 1e-12
 ATOL_SCALE = 1e-12
 
 FREQUENCIES = np.array([100e6, 101e6], dtype=np.float64)
-LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m)
+LOCATION = EarthLocation.from_geodetic(
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+)
 OBSTIME = Time("2025-01-01T00:00:00")
 TIME_GRID = build_observation_time_grid(
     start_time=OBSTIME.isot,

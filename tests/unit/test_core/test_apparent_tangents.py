@@ -40,7 +40,9 @@ from radiosim.core.polarization_transport import tangent_basis_angle
 
 SITES = {
     "high_north": EarthLocation.from_geodetic(15.6 * u.deg, 78.2 * u.deg, 500 * u.m),
-    "hera": EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m),
+    "hera": EarthLocation.from_geodetic(
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+    ),
 }
 EPOCHS = ("2025-01-01T00:00:00", "2025-07-01T13:21:00")
 # Machine precision: nine float64 spacings at 1.
@@ -382,7 +384,7 @@ def test_inputs_without_an_exact_transport_are_refused() -> None:
 def test_an_array_of_locations_is_refused() -> None:
     lon, lat = _sample()
     sites = EarthLocation.from_geodetic(
-        [21.4283, 15.6] * u.deg, [-30.72152, 78.2] * u.deg, [1073, 500] * u.m
+        [21.4283, 15.6] * u.deg, [-30.72152, 78.2] * u.deg, [1051.69, 500] * u.m
     )
     time = Time(EPOCHS[0])
     with pytest.raises(ValueError, match="one location"):
