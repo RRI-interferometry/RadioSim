@@ -6,6 +6,35 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Several time steps share one call of the compiled contraction kernel.** Both
+  direct-sum solvers prepare each time step on the host as before, then contract
+  consecutive steps with the same number of visible sources in one call when all
+  their baselines and channels fit in it. Runs whose single step already fills a
+  call are scheduled as before. JAX takes at most four steps, and a number that
+  divides the run; Dask takes one.
+
+  - No result moves: 41 documents (sky types, every optional Jones term,
+    receptors, Gaussian sources, a tracked phase centre, three workers, three
+    precisions) are byte-identical on NumPy and on Dask ``whole_array`` before
+    and after, also with five steps forced into every block, and on Dask with
+    4096-byte chunks; JAX-CPU stays within 1e-12 of the largest visibility at
+    ``double``. Both fingerprints are kept.
+  - **Batching the time axis gains little.** On the runs it affects, a repeated
+    JAX-CPU solve on one core of a Ryzen 9 5900X took 0.91 to 1.01 of the time;
+    with all cores a two-step run is slower, 1.19, and the first call is 8 to
+    15 % slower. On an Apple M1 Max a four-step run with 4096 sources is about
+    11 % slower. NumPy gains 6 % on a two-antenna run and is unchanged on the
+    other ten problems.
+  - JAX now joins its input arrays sixteen at a time, because XLA compiles one
+    program per argument count. That helps larger JAX-CPU runs on the Ryzen:
+    0.73 to 0.92 of the time on one core for five of the six problems with 14 or
+    more antennas or 1000 sources, and 1.00 for 91 antennas, whose first call
+    takes 7.3 instead of 10.4 s. On the M1 Max those problems did not change. A
+    repeated JAX-CPU solve is still slower than a NumPy one on every problem
+    timed. Every number is in ``docs/user_guide/backends.rst``.
+  - ``RIMESimulator.get_memory_estimate`` counts every step of a block, and its
+    ``details`` gain ``time_block``.
+
 - **The frequency axis is inside the compiled contraction kernel.** Both
   direct-sum solvers used to call the kernel once per time and channel. They now
   hand it a block of channels at once, ``(B, F, S, 2, 2)``, and the antenna Jones

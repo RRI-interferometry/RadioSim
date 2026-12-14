@@ -392,13 +392,14 @@ the backend design, the parity tests and those runs establish is:
   asserted: XLA may fuse and reorder the source reduction.
 - Moving the channel axis into the kernel made JAX-CPU and Dask slower on some
   x86-64 problems and faster on others; see `Effect of the channel batch`_.
+  Batching time steps as well gains little; see `Effect of the time batch`_.
 - On CPU-only hosts, JAX has been observed to be slower than NumPy, most
   noticeably on small workloads where per-call dispatch dominates, and
   first-call compilation adds a one-off cost. This is not a defect: backend
   *correctness* parity and the compilation boundary are complete, but
-  device-resident orchestration is not. The contraction takes many channels per
-  call, but the solver still drives its time axis, and evaluates each channel's
-  Jones chain, from host-side Python, and coordinate transforms and beam
+  device-resident orchestration is not. The contraction takes many channels, and
+  a few time steps, per call, but the solver still prepares every time step, and
+  evaluates each channel's Jones chain, from host-side Python, and coordinate transforms and beam
   interpolation still run on the host, so an XLA backend pays dispatch and
   transfer costs it cannot yet amortize.
 
@@ -575,6 +576,181 @@ core it fell from 11.1 to 2.7 s for 91 antennas and 100 sources, and rose from
 On an Apple M1 Max shared with other jobs, JAX-CPU gained on all four problems
 tried (7 to 91 antennas, 0.58 to 0.80), NumPy took 0.74 to 0.97, and Dask took
 0.95 and 1.23; the spread between pairs there was up to 0.5.
+
+Effect of the time batch
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The kernel used to take the channels of one time step. It now also takes several
+steps in one call when they fit, and JAX joins its input arrays sixteen at a
+time instead of all in one operation, which changes every JAX run. The table
+gives time after over time before, as above: above 1 is slower. AMD Ryzen 9
+5900X, reserved node, 2026-12-14, point skies with autocorrelations, the median
+ratio of three alternating pairs, every sample in a fresh process. "One core" and
+"all cores" are as in the previous table. The three pairs agree within 0.08.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Antennas
+     - Sources
+     - Channels
+     - Times
+     - Steps in a JAX call
+     - NumPy, one core
+     - JAX-CPU, one core
+     - JAX-CPU, all cores
+     - First JAX-CPU call, one core
+   * - 2
+     - 10
+     - 2
+     - 60
+     - 4
+     - 0.94
+     - 0.91
+     - 0.91
+     - 1.08
+   * - 7
+     - 100
+     - 2
+     - 17
+     - 1
+     - 1.00
+     - 1.00
+     - 1.00
+     - 1.06
+   * - 7
+     - 100
+     - 2
+     - 60
+     - 4
+     - 1.00
+     - 0.96
+     - 0.99
+     - 1.11
+   * - 7
+     - 100
+     - 5
+     - 2
+     - 2
+     - 1.00
+     - 1.00
+     - 1.19
+     - 1.09
+   * - 7
+     - 100
+     - 5
+     - 60
+     - 4
+     - 0.99
+     - 1.00
+     - 1.02
+     - 1.09
+   * - 7
+     - 1000
+     - 9
+     - 20
+     - 1
+     - 1.00
+     - 0.87
+     - 0.94
+     - 0.91
+   * - 14
+     - 100
+     - 65
+     - 10
+     - 1
+     - 1.00
+     - 0.87
+     - 0.98
+     - 0.81
+   * - 37
+     - 100
+     - 2
+     - 60
+     - 1
+     - 1.00
+     - 0.84
+     - 0.94
+     - 0.87
+   * - 37
+     - 100
+     - 5
+     - 20
+     - 1
+     - 1.00
+     - 0.92
+     - 0.95
+     - 0.90
+   * - 37
+     - 200
+     - 9
+     - 10
+     - 1
+     - 1.00
+     - 0.73
+     - 0.95
+     - 0.77
+   * - 91
+     - 100
+     - 5
+     - 10
+     - 1
+     - 0.99
+     - 1.00
+     - 0.96
+     - 0.70
+
+**Batching the time axis itself gains little.** It only acts where a block holds
+more than one step. There a repeated JAX-CPU solve took 0.91 to 1.00 of the time
+on one core and 0.91 to 1.02 with all cores, except 1.19 on the two-step run; the first call is
+8 to 11 % slower, because larger shapes are compiled. Evaluating each antenna's
+Jones chain, one array operation after another, dominates such runs: in a profile
+of the 7-antenna, 5-channel, 60-step problem on an Apple M1 Max it took 1.5 of
+2.4 s, and the contraction and phase together 0.2 s.
+
+**The larger JAX-CPU gains come from joining arrays in groups.** They are on
+problems whose blocks hold one step. XLA compiles one program per argument
+count: joining the arrays of a 60-step block, up to 2100 in one operation, took
+2.9 s to compile on the M1 Max.
+
+- Row for row, NumPy is unchanged (0.99 to 1.00) except for the two-antenna run,
+  where one call takes all 60 steps: 0.94.
+- Dask ``whole_array``, two problems, one core: 0.98 and 0.99. It contracts one
+  step and one channel per call as before.
+- Eight larger problems on the same node (1000 sources, or 100 sources and 16
+  channels; 10 times): NumPy 0.99 to 1.00. JAX-CPU on one core, seven of them:
+  0.80 to 0.97. Two of those are not settled: the pairs spread from 0.73 to 1.07
+  for 37 antennas with 1000 sources and 16 channels, and from 0.79 to 1.14 for 19
+  antennas.
+- Three more four-step problems there, JAX-CPU on one core: 0.95 for 4 antennas,
+  500 sources and 60 times, 0.98 for 2 antennas, 4096 sources and 4 times, and
+  1.01 for 2 antennas, 4000 sources and 60 times. Their first calls are 15, 9 and
+  11 % slower.
+- Apple M1 Max, the problems of the table: JAX-CPU 0.89 to 0.98 on the three
+  60-step problems that batch steps and 1.00 to 1.03 on the other eight; the
+  first call is 8 % and 13 % slower on the two with 7 antennas.
+- ``pixi run bench`` on the M1 Max, two runs of each commit in alternation. On
+  JAX-CPU ``point_scaled_4096_sources_4times`` is slower, 0.097 and 0.098
+  against 0.087 and 0.088 s, and the first call of ``point_polarized_2times``
+  takes 0.52 and 0.53 s against 0.25 and 0.28 s. The first call of the 128-tile
+  workload below takes 12.4 and 12.5 s against 13.7 s in both runs; its repeated
+  calls did not change beyond their spread on NumPy (4.6 and 4.7 against 4.5 and
+  4.6 s) or JAX-CPU (11.4 and 11.7 against 11.5 and 11.8 s).
+- A repeated JAX-CPU solve is still slower than a NumPy one on every problem
+  timed on either machine.
+
+The sizes were chosen by sweeps on both machines. *Steps in a JAX call*, 1 to 60
+on five problems: 3 or 4 were fastest, or within 1 % of it, on the 60-step runs
+other than the two-antenna one. There all 60 at once were 2 % faster on the Ryzen
+and 5 % on the M1 Max, with a first call 19 to 20 % slower. A number that leaves
+a shorter last block costs a second compilation in every solve, 0.04 to 0.07 s on
+the 17-step run, as much as the batching saves or more. The peak resident memory added by a 7-antenna,
+5-channel, 60-step run on the Ryzen was 120 MB with 1 step in a call, 134 with 2,
+154 with 3, 171 with 4, 259 with 8, 284 with 16 and 310 with 60.
+*Triples in a JAX call*, 8192 to 131072 on eight problems: 32768 against 131072
+takes 0.81 to 1.04 of the time on the Ryzen but 1.03 to 1.10 on six of eight on
+the M1 Max, so 131072 was kept for both. A run with 91 antennas on the Ryzen
+would take 0.81 of the time, and 155 instead of 225 MB, with 32768.
 
 Realistic-array workload
 ~~~~~~~~~~~~~~~~~~~~~~~~
