@@ -216,7 +216,7 @@ def test_the_per_feed_smearing_is_bit_identical_on_dask(
 def test_small_chunks_stay_within_a_few_ulps_of_numpy(
     tmp_path: Path, case: tuple[str, bool, bool]
 ) -> None:
-    """64-byte chunks split the source sums; measured up to 5.5e-16 relative."""
+    """64-byte chunks split the source sums; measured up to 2.3e-16 relative."""
     sky, polarized, jones = case
     reference = _run(tmp_path / "numpy", sky, polarized, jones, None).visibilities
     candidate = _run(tmp_path / "dask", sky, polarized, jones, 64).visibilities

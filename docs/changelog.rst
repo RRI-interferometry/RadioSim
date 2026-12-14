@@ -6,6 +6,31 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **The sum over sources is pairwise, JAX starts from NumPy's bits, and the
+  compiled kernel is reused.** Results of the ``rime`` solver move at rounding
+  level, and so does ``scientific_sha256`` of every run whose cube moves.
+
+  - NumPy and Dask add the sources in a fixed pairwise order
+    (``radiosim.backends.numpy_backend.folded_sum``, reached through the new
+    ``ArrayBackend.stable_sum``) instead of one after another. With 1048576
+    random-phase sources the error against an exactly rounded sum falls from
+    9.8e-14 to 5.4e-16 of the visibility. Over 41 documents (Apple M1 Max) the
+    cubes moved by at most 5.1e-15 of the largest visibility at ``double`` and
+    4.4e-7 at ``single``. Dask ``whole_array`` stays bit-identical to NumPy.
+  - A ``jones.Q`` that smears the products of two feeds differently gave last
+    bits that depended on how many baselines and time steps shared one kernel
+    call. It no longer does.
+  - The baselines are divided by the wavelength on the host for every backend.
+    ``uvw_in_wavelengths`` takes the ``backend`` that receives the result. The
+    largest difference between JAX-CPU and NumPy over 37 ``double`` documents
+    falls from 9.1e-13 to 7.1e-16 of the largest visibility.
+  - JAX compiled the kernel again on every solve; it now compiles each operand
+    shape once per process. Repeated solves of four small problems take 0.38 to
+    0.88 of the time (M1 Max).
+  - Benchmark records are schema ``radiosim.benchmark.v2``: the new
+    ``first_call_kernel_traces`` and ``steady_state_kernel_traces`` say which
+    timed calls contain a compilation.
+
 - **Q can smear the products of two feeds differently.**
   ``jones.Q.bandwidth_delay_terms`` now accepts ``X``, ``Rc`` and a ``Kd`` whose
   two feeds differ, which were refused because ``Q`` was one real factor shared by

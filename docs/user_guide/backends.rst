@@ -81,7 +81,7 @@ other backend. ``result.backend.actual_backend`` records it, for example
   axis, including the source axis that the contraction sums over, may be
   split, and a split sum is combined in Dask's order rather than NumPy's.
 
-Measured on 2026-12-11 (M1 Max, NumPy 2.3.2, Dask 2025.7.0), through the public
+Measured on 2026-12-14 (M1 Max, NumPy 2.3.2, Dask 2025.7.0), through the public
 ``Simulator`` path, against a NumPy-backend run of the same document: 40-source
 point, 40-source ``nside: 8`` HEALPix and the two-component hybrid fixture skies,
 each unpolarized and polarized (fraction 0.3, ``V`` fraction 0.05), each without
@@ -91,8 +91,9 @@ and ``Q`` (12 cases):
 - ``whole_array`` and a 4096-byte limit: bit-identical in all 12 cases.
 - A 64-byte limit: the 4 hybrid cases bit-identical (the hybrid fixture has 2
   point sources and an ``nside: 1`` map); the 8 point and HEALPix cases not,
-  with ``max|dV| / max|V|`` from 2.3e-16 to 5.5e-16, the largest on the
-  polarized point sky with the ``jones:`` block.
+  with ``max|dV| / max|V|`` from 1.1e-16 to 2.3e-16, the largest on the
+  polarized HEALPix sky. With the running sum used before, it was 2.3e-16 to
+  5.5e-16.
 
 Other workloads are not covered by these numbers. Bit identity rests on Dask
 calling the same NumPy function on the same values in the same order; a chunk
@@ -295,6 +296,36 @@ and the batching moves no NumPy or Dask ``whole_array`` bit. The
 uncompiled function stays the reference implementation and is what NumPy and
 Dask always execute.
 
+**The order of the sum over sources.** NumPy and Dask add the sources in pairs,
+in an order their indices fix
+(:func:`radiosim.backends.numpy_backend.folded_sum`): with ``h`` the largest
+power of two below the count, source ``h + i`` is added to source ``i``, and the
+``h`` results are folded the same way. The result does not depend on the memory
+layout of the operands, and sources of zero weight appended to the axis do not
+change it. ``numpy.sum`` reduced this axis, which is not the contiguous one, with
+a running sum whose rounding grows with the source count. Measured against
+``math.fsum`` of the same rounded terms, four baselines, unit Jones matrices,
+Pareto fluxes and random phases, relative to each ``|V|``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Sources
+     - Running sum
+     - Pairwise
+   * - 4096
+     - 3.7e-15
+     - 1.1e-15
+   * - 65536
+     - 1.4e-14
+     - 4.4e-16
+   * - 1048576
+     - 9.8e-14
+     - 5.4e-16
+
+JAX keeps XLA's own reduction, which stayed within 2.0e-16 on sums of 4096 to
+1048576 nearly coherent terms on JAX-CPU.
+
 There is no separate "enable jit" switch. Compilation follows from
 ``execution.backend: jax`` and nothing else, because a backend that advertised
 compilation and then did not compile would be another unfulfilled claim.
@@ -305,9 +336,13 @@ Two consequences of compiling this kernel, both measurable with
 - **Retracing.** Both solvers mask sources and pixels by ``above_horizon`` at
   every time step, so the kernel's source axis changes size whenever the visible
   sky changes. XLA recompiles per distinct shape: the first call at a newly seen
-  source count costs far more than a repeat call at the same count. A long
-  observation whose above-horizon set changes at most steps will pay this
-  repeatedly.
+  source count costs far more than a repeat call at the same count. The
+  executables are kept for the life of the process and shared by every solver
+  call, ``Simulator`` and JAX backend in it, so a shape is compiled once. Counted
+  from JAX's own compile events on four problems (3 or 7 antennas, 1 to 16
+  channels, point and HEALPix), a repeated solve compiles nothing; before the
+  kernel was shared it compiled once each time. ``jax.clear_caches()`` releases
+  the executables.
 - **Working set.** The solver splits the channels into blocks and each block
   into baseline chunks. One kernel call covers at most 131072
   baseline-channel-source triples on JAX and Dask and 4096 on NumPy (one whole
@@ -392,7 +427,12 @@ the backend design, the parity tests and those runs establish is:
   magnitude, floored at the smallest normal float64 (2.2e-308) so that only an
   all-zero cube meets the floor. The atol is relative, so a faint workload is
   held to the same fraction of its peak as a bright one. Bit-identity is neither required nor
-  asserted: XLA may fuse and reorder the source reduction.
+  asserted: XLA may fuse and reorder the source reduction. Measured on 37
+  ``double`` documents (M1 Max: point, HEALPix and hybrid skies, every optional
+  Jones term, receptors, Gaussian sources, a tracked phase centre), the two
+  differ by at most 7.1e-16 of the largest visibility. It was up to 9.1e-13 while
+  the division of the baselines by the wavelength ran in the backend, where XLA
+  multiplies by the reciprocal; the host now divides for every backend.
 - Moving the channel axis into the kernel made JAX-CPU and Dask slower on some
   x86-64 problems and faster on others; see `Effect of the channel batch`_.
   Batching time steps as well gains little; see `Effect of the time batch`_.
@@ -742,13 +782,22 @@ count: joining the arrays of a 60-step block, up to 2100 in one operation, took
   4.6 s) or JAX-CPU (11.4 and 11.7 against 11.5 and 11.8 s).
 - A repeated JAX-CPU solve is still slower than a NumPy one on every problem
   timed on either machine.
+- The repeated JAX-CPU times in this section each contain one compilation of the
+  kernel, because every solve then compiled it again. Sharing it took a repeated
+  solve from 0.062 and 0.068 to 0.026 s (3 antennas, 30 sources, 2 channels, 1
+  time), 0.215 and 0.210 to 0.135 and 0.162 s (7 antennas, 300 sources, 5
+  channels, 3 times), 0.554 and 0.545 to 0.487 and 0.482 s (the same, polarized,
+  16 channels) and 0.256 and 0.252 to 0.197 and 0.185 s (``nside: 8`` HEALPix);
+  medians of five, two processes each, M1 Max.
 
 The sizes were chosen by sweeps on both machines. *Steps in a JAX call*, 1 to 60
 on five problems: 3 or 4 were fastest, or within 1 % of it, on the 60-step runs
 other than the two-antenna one. There all 60 at once were 2 % faster on the Ryzen
 and 5 % on the M1 Max, with a first call 19 to 20 % slower. A number that leaves
-a shorter last block costs a second compilation in every solve, 0.04 to 0.07 s on
-the 17-step run, as much as the batching saves or more. The peak resident memory
+a shorter last block costs a second compilation, 0.04 to 0.07 s on the 17-step
+run, as much as the batching saves or more. When these sweeps were made every
+solve paid it; now only the first solve of a process does, and the rule has not
+been swept again. The peak resident memory
 added by a 7-antenna, 5-channel, 60-step run on the Ryzen was 118 MB with 1 step in a call, 133
 with 2, 155 with 3, 172 with 4, 261 with 8, 287 with 16 and 310 with 60 (medians
 of three).
@@ -812,8 +861,9 @@ Each run writes ``output/benchmarks/<UTC timestamp>-<host tag>.json``, which is
 gitignored. Every record states the hardware, the accelerator (or its absence),
 the backend and its version, the full precision tree, the antenna, baseline,
 source, pixel, time and frequency counts, setup versus steady-state timing,
-compilation time, host-transfer time, peak host memory, and the correctness
-tolerance against NumPy. A record missing any of these is a
+first-call excess, how often the kernel was traced for the compiler in the first
+call and in the steady-state calls, host-transfer time, peak host memory, and the
+correctness tolerance against NumPy. A record missing any of these is a
 ``BenchmarkRecordError``, not a partial record.
 
 Precision
