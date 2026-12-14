@@ -1893,10 +1893,12 @@ formulas and messages.
 ``antenna_geometry`` is required with ``az_za`` and ``ludwig3``, has no default
 and is rejected with any other frame: ``per_antenna`` takes the angles at each
 antenna's own latitude, longitude and vertical, and ``array_reference`` takes
-them at the array reference position for every antenna, which is refused when an
-antenna that is not ``equatorial`` stands more than 1 km from it. ``jones.T`` and
-``jones.Z`` carry the same field for their elevations. See
-:ref:`antenna-geometry` for the measured size of the difference.
+them at the array reference position for every antenna. ``array_reference`` needs
+``array_reference_tolerance: {frame_angle_rad: ...}``, the largest error of one
+antenna's feed angle you accept; a run whose largest possible error exceeds it is
+refused. ``jones.T`` and ``jones.Z`` carry the same two fields for their
+elevations, with ``slant_delay_m`` (and ``slant_opacity`` beside an ``opacity``)
+and ``slant_tec_tecu``. See :ref:`antenna-geometry` for the bounds.
 
 .. code-block:: yaml
 

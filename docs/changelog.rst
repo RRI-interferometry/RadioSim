@@ -15,14 +15,23 @@ All notable changes to RadioSim are documented here.
     slant factor and the latitude at each antenna; ``array_reference`` takes them
     at the array reference position for every antenna, which is what every run did
     before. There is no default.
-  - ``array_reference`` is refused when an antenna stands more than 1 km from the
-    reference position. Measured against Astropy at an antenna 1 km away
-    (latitude -30.72 deg, 24 azimuths, four antenna directions), it is off by
-    up to 9.1e-4 rad in the ``az_za`` angle at 80 deg of elevation, and at 10 deg
-    by 12 mm of delay for a 2.3 m zenith delay and 5.2e-3 TECU for a 10 TECU
-    column under a 350 km shell. At 300 km and 10 deg the last two are 4.9 m and
-    1.6 TECU. ``per_antenna`` agrees with Astropy at antennas up to 316 km away to
-    the two sites' difference in diurnal aberration (7.7e-8 rad there).
+  - ``array_reference`` needs ``array_reference_tolerance``, the largest error of
+    one antenna the document accepts from it: ``frame_angle_rad`` on
+    ``receptors``, ``slant_delay_m`` on ``jones.T`` (and ``slant_opacity``, exactly
+    when the block has an ``opacity``), ``slant_tec_tecu`` on ``jones.Z``. There is
+    no default. The run is refused when the largest error possible for one of its
+    antennas, over every azimuth, at the zenith distances it computes, exceeds the
+    tolerance. The refusal names the antenna, its distance, the bound and
+    ``per_antenna``.
+  - The bounds are closed forms, derived in :ref:`antenna-geometry`. For an
+    antenna 1 km away (latitude -30.72 deg) they are 9.1e-4 rad in the ``az_za``
+    angle at 80 deg of elevation, and at 10 deg 12 mm of delay for a 2.3 m zenith
+    delay and 5.2e-3 TECU for a 10 TECU column under a 350 km shell; at 300 km and
+    10 deg the last two are 4.9 m and 1.7 TECU. Against the error evaluated with
+    Earth-fixed vectors, over 45 cases from 14 m to 300 km, they were never
+    exceeded and were reached to the four digits compared. ``per_antenna`` agrees
+    with Astropy at antennas up to 316 km away to the two sites' difference in
+    diurnal aberration (7.7e-8 rad there).
   - A ``constant`` ionospheric column or an explicit zenith delay, the same for
     every antenna, no longer cancels on every baseline under ``per_antenna``: two
     antennas see one source at two elevations.

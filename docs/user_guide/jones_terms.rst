@@ -1413,26 +1413,111 @@ whose angles are used:
     diurnal aberration between the two sites, at most
     :math:`|\Delta\mathbf{v}|/c`: 7.3e-8 rad for 300 km.
 ``array_reference``
-    The angles at the array reference position, for every antenna. It is
-    **refused** when an antenna stands more than **1 km** (horizontally) from
-    that position; for ``receptors``, ``equatorial`` antennas are not counted.
+    The angles at the array reference position, for every antenna. The document
+    states the error it accepts from that, in ``array_reference_tolerance``, and
+    the run is **refused** when the largest error possible for one of its
+    antennas and directions exceeds it. There is no limit on the array's size as
+    such.
 
-What ``array_reference`` leaves out for one antenna at the 1 km limit, measured
-against Astropy at the antenna (latitude -30.72 deg; the largest over 24 azimuths
-and antennas to the North, East, South and West):
+.. code-block:: yaml
 
-=========  ===================  ==============================  =================================
-Elevation  ``az_za`` angle      ``T``, 2.3 m zenith delay       ``Z``, 10 TECU, 350 km shell
-=========  ===================  ==============================  =================================
-80 deg     9.1e-4 rad           0.065 mm                        2.5e-4 TECU
-30 deg     1.8e-4 rad           1.3 mm                          3.3e-3 TECU (0.19 rad at 150 MHz)
-10 deg     1.6e-4 rad           12 mm (0.35 rad at 1.4 GHz)     5.2e-3 TECU (0.30 rad at 150 MHz)
-=========  ===================  ==============================  =================================
+   receptors:
+     frame: ludwig3
+     antenna_geometry: array_reference
+     array_reference_tolerance:
+       frame_angle_rad: 1.0e-3     # one antenna's feed angle
+   jones:
+     T:
+       # ...
+       antenna_geometry: array_reference
+       array_reference_tolerance:
+         slant_delay_m: 1.0e-3     # one antenna's slant delay, metres of path
+         slant_opacity: 1.0e-3     # exactly when the block has an opacity, nepers
+     Z:
+       # ...
+       antenna_geometry: array_reference
+       array_reference_tolerance:
+         slant_tec_tecu: 1.0e-2    # one antenna's slant column
 
-The errors grow in proportion to the distance, and a baseline between antennas
-on opposite sides of the reference position can have twice the value. The
-``az_za`` angle has no bound close to the zenith. At 300 km the same figures at
-10 deg of elevation are 4.8e-2 rad, 4.9 m and 1.6 TECU.
+Each quantity has its own field, because no one of them fixes the others: the
+delay's error is largest near the horizon and the ``az_za`` angle's near the
+zenith. The fields have no default, and they are refused with ``per_antenna``.
+Each is the error of **one antenna**; a baseline between antennas on opposite
+sides of the reference position can have twice it. An error :math:`x` in the angle
+of both ends turns :math:`Q+iU` by :math:`2x`, 1 m of delay is :math:`0.021`
+rad of phase per MHz, and 1 TECU is :math:`8.45\times10^{9}/\nu\,[\mathrm{Hz}]`
+rad. A rotation measure derived from the column (``faraday_from_tec``) is covered
+by ``slant_tec_tecu``: its error is at most 0.18 rad m\ :sup:`-2` per TECU, for
+a 70 microtesla field.
+
+The largest error of ``array_reference``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+An antenna a distance :math:`d` away has a vertical tilted by
+:math:`\theta\approx d/R_E` (1.57e-4 rad per kilometre); the code takes the angle
+between the two WGS84 normals. For a direction at zenith distance :math:`z`, the
+largest error over all azimuths is:
+
+``az_za``
+    :math:`\sin\delta=\sin\theta/\sin z`, the sine rule in the triangle of the
+    direction and the two verticals. Within :math:`\theta` of the zenith there is
+    no bound. On a Nasmyth mount the elevation term adds at most :math:`\theta`.
+``ludwig3``
+    :math:`\delta=|\kappa|+2\arcsin(\tan\tfrac{\theta}{2}\tan\tfrac{z}{2})`. The
+    second part is the area of the triangle of the two zeniths and the direction,
+    the turn a vector picks up when carried around it. :math:`\kappa` is the turn
+    of local North about the vertical (the convergence of the meridians), about
+    :math:`d\tan\phi/R_E` for an antenna to the East at latitude :math:`\phi`, so
+    it grows towards the poles. With a pointing offset both angles are measured
+    from the boresight.
+``T``
+    :math:`|\tau(\mathrm{el}-\theta)-\tau(\mathrm{el})|` for the slant delay or
+    opacity, because the mapping functions fall with elevation and are convex.
+    For a small :math:`\theta` and the flat mapping it is
+    :math:`Z\,\theta\cos\mathrm{el}/\sin^2\mathrm{el}`. It has no bound where the
+    antenna's own elevation could be zero. The antenna's own latitude in the Niell
+    and Saastamoinen formulae is included. For ``niell`` the shape was checked
+    numerically, not proved: at heights from zero to 9 km it holds from 0.005 deg
+    of elevation up, and below sea level (to -1000 m) above 0.4 deg, so there a
+    lower direction counts as having no bound.
+``Z``
+    The vertical column at each direction's own pierce point times the largest
+    change of the slant factor between :math:`z-\theta` and :math:`z+\theta`, with
+    :math:`\theta` between the radii of the shell's sphere. For ``gradient``,
+    ``turbulent`` and ``ionex`` screens the column is the one the run computes.
+
+None of these is an expansion in :math:`\theta`. Evaluated with Earth-fixed
+vectors (verticals from Astropy's ``EarthLocation``, 1440 azimuths, 72 antenna
+directions), the largest error never exceeded the bound and equalled it to the
+four digits compared, at distances of 14 m, 1, 10, 100 and 300 km, elevations of
+80, 30 and 10 deg and latitudes of -30.72, 52.9 and 78 deg. The bound is not sharp in
+two cases: a Nasmyth feed under ``az_za``, where it can be :math:`\sqrt 2` too
+large, and ``ludwig3`` with a pointing offset, where the direction farthest from
+the boresight need not lie on the worst side (2.3 times too large at 80 deg of
+elevation with a 17 deg offset).
+
+The bound for an antenna 1 km away (latitude -30.72 deg):
+
+=========  ===============  =================  ===========================  =================================
+Elevation  ``az_za`` angle  ``ludwig3`` angle  ``T``, 2.3 m zenith delay    ``Z``, 10 TECU, 350 km shell
+=========  ===============  =================  ===========================  =================================
+80 deg     9.1e-4 rad       1.1e-4 rad         0.065 mm                     2.5e-4 TECU
+30 deg     1.8e-4 rad       1.8e-4 rad         1.3 mm                       3.3e-3 TECU (0.19 rad at 150 MHz)
+10 deg     1.6e-4 rad       2.2e-4 rad         12 mm (0.35 rad at 1.4 GHz)  5.2e-3 TECU (0.30 rad at 150 MHz)
+=========  ===============  =================  ===========================  =================================
+
+The bounds grow in proportion to the distance to within 10 % up to 100 km. At
+300 km the last row is 4.8e-2 rad, 6.7e-2 rad, 4.9 m and 1.7 TECU.
+
+**When it is checked.** The bounds need the run's directions, so a run is refused
+while it computes, when it meets a time sample that breaks the tolerance, like the
+``minimum_elevation_deg`` floors. ``radiosim validate`` cannot tell. Every
+direction above the horizon counts, however faint: a source that transits close to
+the zenith can stop an ``az_za`` run late. Antennas the frame does not rotate
+(``equatorial`` mounts, full-efield beams) do not count for ``receptors``. The
+``mmode`` solver checks the sources, a Gaussian at its centre, at every time
+sample before it starts. The refusal names the antenna with the largest error, its
+distance, the bound, and ``per_antenna``.
 
 End to end, the largest change of a visibility from one choice to the other,
 relative to the largest visibility, for five polarized sources (one about 1 deg
@@ -1445,8 +1530,6 @@ Array                     ``az_za``    ``ludwig3``  ``T``    ``Z``
 cross of 900 m arms       1.1e-2       1.2e-4       9.6e-5   6.4e-3
 cross of 150 km arms      1.6          1.9e-2       1.7e-2   0.34
 ========================  ===========  ===========  =======  =======
-
-The last row was measured with the 1 km refusal lifted.
 
 Two parts of the model stay at the array reference position under both choices:
 the solver's horizon mask, and the primary beam ``E``, including the sky rotation
@@ -1745,8 +1828,8 @@ per-channel opacity, is an error, not a silent no-op.
 
 ``antenna_geometry`` is required: the elevation in :math:`m_h` and :math:`m_w`
 and the latitude in the Niell and Saastamoinen formulae are each antenna's own
-(``per_antenna``) or the array reference position's (``array_reference``, refused
-beyond 1 km). See :ref:`antenna-geometry` for the size of the difference.
+(``per_antenna``) or the array reference position's (``array_reference``, which
+needs an ``array_reference_tolerance``). See :ref:`antenna-geometry`.
 
 What an interferometer actually sees
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1913,7 +1996,8 @@ Elevation  ``pierce_point_shell``  ``pierce_point_ground_projected``   ``antenna
 The pierce points are each antenna's own under either ``antenna_geometry``. The
 slant *factor* follows that field: the shell's crossing angle of the antenna's
 own ray (``per_antenna``), or the reference elevation's for every antenna
-(``array_reference``, refused beyond 1 km). See :ref:`antenna-geometry`.
+(``array_reference``, which needs an ``array_reference_tolerance``). See
+:ref:`antenna-geometry`.
 
 Turbulent screens and frozen flow
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

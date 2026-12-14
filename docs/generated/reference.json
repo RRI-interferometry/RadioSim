@@ -3513,9 +3513,25 @@
         "title": "IonexTecModel",
         "type": "object"
       },
+      "IonosphereSharedGeometryTolerance": {
+        "additionalProperties": false,
+        "description": "The error ``jones.Z`` accepts from ``antenna_geometry: array_reference``.\n\nParameters\n----------\nslant_tec_tecu\n    The largest error of an antenna's slant column, in TECU; a baseline can\n    have twice it.  One TECU is ``8.45e9 / nu[Hz]`` radians of phase, and at\n    most 0.18 rad m^-2 of a rotation measure derived from the column, for a\n    70 microtesla field.",
+        "properties": {
+          "slant_tec_tecu": {
+            "exclusiveMinimum": 0.0,
+            "title": "Slant Tec Tecu",
+            "type": "number"
+          }
+        },
+        "required": [
+          "slant_tec_tecu"
+        ],
+        "title": "IonosphereSharedGeometryTolerance",
+        "type": "object"
+      },
       "IonosphereTermConfig": {
         "additionalProperties": false,
-        "description": "The ``Z`` term: ionospheric dispersive phase and Faraday rotation.\n\n``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the\nplasma's refractive index is below one, so the dispersive factor is a\nphase *advance* (positive phase for a positive slant TEC).\n\nParameters\n----------\ntec\n    The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a\n    seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).\nantenna_geometry\n    Whose slant factor and elevation floor each antenna gets.  Required,\n    with no default.  ``per_antenna`` is the antenna's own;\n    ``array_reference`` is the array reference position's for every antenna,\n    refused when one stands more than 1 km from it.  Pierce points are each\n    antenna's own under both.\nshell_height_km\n    The thin shell's height above the surface, in kilometres.  350 km is the\n    conventional value and the default.  Not written with ``ionex``, whose\n    file defines its own shell.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the thin-shell\n    mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s\n    ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about\n    3.14 for a 350 km shell -- so what fails at low elevation is the\n    thin-shell approximation rather than the arithmetic.\nfaraday\n    A configured rotation measure, used as written.  Optional; with neither\n    Faraday block ``Z`` is a scalar phase and commutes with everything.\nfaraday_from_tec\n    A rotation measure derived from this block's own slant column and the\n    geomagnetic field.  Optional, and exclusive with ``faraday``; an absent\n    block is left out of the dump.",
+        "description": "The ``Z`` term: ionospheric dispersive phase and Faraday rotation.\n\n``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the\nplasma's refractive index is below one, so the dispersive factor is a\nphase *advance* (positive phase for a positive slant TEC).\n\nParameters\n----------\ntec\n    The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a\n    seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).\nantenna_geometry\n    Whose slant factor and elevation floor each antenna gets.  Required,\n    with no default.  ``per_antenna`` is the antenna's own;\n    ``array_reference`` is the array reference position's for every antenna.\n    Pierce points are each antenna's own under both.\narray_reference_tolerance\n    The largest error accepted from ``array_reference``, and required with it.\n    The run is refused when the largest error possible for one of its\n    antennas and directions exceeds it.\nshell_height_km\n    The thin shell's height above the surface, in kilometres.  350 km is the\n    conventional value and the default.  Not written with ``ionex``, whose\n    file defines its own shell.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the thin-shell\n    mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s\n    ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about\n    3.14 for a 350 km shell -- so what fails at low elevation is the\n    thin-shell approximation rather than the arithmetic.\nfaraday\n    A configured rotation measure, used as written.  Optional; with neither\n    Faraday block ``Z`` is a scalar phase and commutes with everything.\nfaraday_from_tec\n    A rotation measure derived from this block's own slant column and the\n    geomagnetic field.  Optional, and exclusive with ``faraday``; an absent\n    block is left out of the dump.",
         "properties": {
           "antenna_geometry": {
             "enum": [
@@ -3524,6 +3540,17 @@
             ],
             "title": "Antenna Geometry",
             "type": "string"
+          },
+          "array_reference_tolerance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/IonosphereSharedGeometryTolerance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "faraday": {
             "anyOf": [
@@ -5323,9 +5350,25 @@
         "title": "ReceptorOverrideConfig",
         "type": "object"
       },
+      "ReceptorSharedGeometryTolerance": {
+        "additionalProperties": false,
+        "description": "The error ``receptors`` accepts from ``antenna_geometry: array_reference``.\n\nParameters\n----------\nframe_angle_rad\n    The largest error of one antenna's feed angle in a direction, in radians.\n    Turning both ends of a baseline by ``x`` turns ``Q + iU`` by ``2 x``.",
+        "properties": {
+          "frame_angle_rad": {
+            "exclusiveMinimum": 0.0,
+            "title": "Frame Angle Rad",
+            "type": "number"
+          }
+        },
+        "required": [
+          "frame_angle_rad"
+        ],
+        "title": "ReceptorSharedGeometryTolerance",
+        "type": "object"
+      },
       "ReceptorsConfig": {
         "additionalProperties": false,
-        "description": "Frozen receptor input before any instrument resolution.\n\nParameters\n----------\ndefault\n    The receptor definition applied to every antenna first.\noverrides\n    Ordered, immutable partial per-antenna overrides.\noutput_basis\n    The requested common output basis for the whole array.  ``auto``\n    follows a homogeneous array and rejects a mixed one.\nframe\n    Which way the receptors of a beam that carries no feed orientation of\n    its own -- a scalar beam ``E = e I2``, or a squinted beam built from\n    one -- point on the sky, on ``fixed``, unspecified, ``alt-az`` and\n    Nasmyth mounts.  One array-wide value, with no default:\n\n    * ``celestial`` -- the receptors follow the celestial ``(North, East)``\n      pair at every direction (``X`` is celestial East).  On a rotating\n      mount this describes an equatorial mount, not a parked dish.\n    * ``az_za`` -- the receptors follow each direction's own vertical\n      circle: the per-direction parallactic rotation of pyuvsim, matvis,\n      WODEN and OSKAR.  Undefined at the zenith, so a source exactly there\n      is rejected.\n    * ``ludwig3`` -- the ground-fixed frame: Ludwig's third definition\n      about the antenna's boresight, an orthonormal rotation at every\n      direction that equals the receptors' ground orientation at the\n      boresight.\n\n    The frame is required only when it can change the result: when the\n    sky carries Stokes ``Q`` or ``U``, or when the array's antennas would\n    not all be rotated alike.  A run that needs it and omits it is\n    rejected before the solver runs.  ``equatorial`` antennas (feeds that\n    track the sky) and full-efield beams (which carry their own feed\n    frame) are never rotated by it.\nantenna_geometry\n    Where the angles of an ``az_za`` or ``ludwig3`` frame are taken.\n    Required with either of them, with no default, and refused with\n    ``celestial`` or no frame, which read no antenna's horizon:\n\n    * ``per_antenna`` -- each antenna's own latitude, longitude and\n      vertical, so every feed follows its own ground.\n    * ``array_reference`` -- every antenna uses the angles at the array\n      reference position.  Refused when an antenna that is not on an\n      ``equatorial`` mount stands more than 1 km from it.\n\nNotes\n-----\nThe default instance resolves every antenna as linear with zero feed\nrotation and a ``linear_xy`` output basis.  Under the declared east-X\nconvention its receptor matrix is the North/East-to-X/Y permutation, not\nthe historical identity matrix.",
+        "description": "Frozen receptor input before any instrument resolution.\n\nParameters\n----------\ndefault\n    The receptor definition applied to every antenna first.\noverrides\n    Ordered, immutable partial per-antenna overrides.\noutput_basis\n    The requested common output basis for the whole array.  ``auto``\n    follows a homogeneous array and rejects a mixed one.\nframe\n    Which way the receptors of a beam that carries no feed orientation of\n    its own -- a scalar beam ``E = e I2``, or a squinted beam built from\n    one -- point on the sky, on ``fixed``, unspecified, ``alt-az`` and\n    Nasmyth mounts.  One array-wide value, with no default:\n\n    * ``celestial`` -- the receptors follow the celestial ``(North, East)``\n      pair at every direction (``X`` is celestial East).  On a rotating\n      mount this describes an equatorial mount, not a parked dish.\n    * ``az_za`` -- the receptors follow each direction's own vertical\n      circle: the per-direction parallactic rotation of pyuvsim, matvis,\n      WODEN and OSKAR.  Undefined at the zenith, so a source exactly there\n      is rejected.\n    * ``ludwig3`` -- the ground-fixed frame: Ludwig's third definition\n      about the antenna's boresight, an orthonormal rotation at every\n      direction that equals the receptors' ground orientation at the\n      boresight.\n\n    The frame is required only when it can change the result: when the\n    sky carries Stokes ``Q`` or ``U``, or when the array's antennas would\n    not all be rotated alike.  A run that needs it and omits it is\n    rejected before the solver runs.  ``equatorial`` antennas (feeds that\n    track the sky) and full-efield beams (which carry their own feed\n    frame) are never rotated by it.\nantenna_geometry\n    Where the angles of an ``az_za`` or ``ludwig3`` frame are taken.\n    Required with either of them, with no default, and refused with\n    ``celestial`` or no frame, which read no antenna's horizon:\n\n    * ``per_antenna`` -- each antenna's own latitude, longitude and\n      vertical, so every feed follows its own ground.\n    * ``array_reference`` -- every antenna uses the angles at the array\n      reference position.\narray_reference_tolerance\n    The largest feed-angle error accepted from ``array_reference``, and\n    required with it.  The run is refused when the largest error possible\n    for one of the antennas the frame rotates, at its directions, exceeds it.\n\nNotes\n-----\nThe default instance resolves every antenna as linear with zero feed\nrotation and a ``linear_xy`` output basis.  Under the declared east-X\nconvention its receptor matrix is the North/East-to-X/Y permutation, not\nthe historical identity matrix.",
         "properties": {
           "antenna_geometry": {
             "anyOf": [
@@ -5342,6 +5385,17 @@
             ],
             "default": null,
             "title": "Antenna Geometry"
+          },
+          "array_reference_tolerance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ReceptorSharedGeometryTolerance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "default": {
             "$ref": "#/$defs/ReceptorDefinitionConfig"
@@ -6653,9 +6707,38 @@
         "title": "TrackedPhaseCenterConfig",
         "type": "object"
       },
+      "TroposphereSharedGeometryTolerance": {
+        "additionalProperties": false,
+        "description": "The error ``jones.T`` accepts from ``antenna_geometry: array_reference``.\n\nEach value is for one antenna; a baseline can have twice it.\n\nParameters\n----------\nslant_delay_m\n    The largest error of an antenna's slant delay, in metres of path.\nslant_opacity\n    The largest error of an antenna's slant power opacity, in nepers.  Required\n    exactly when the block has an ``opacity``.",
+        "properties": {
+          "slant_delay_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Slant Delay M",
+            "type": "number"
+          },
+          "slant_opacity": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Slant Opacity"
+          }
+        },
+        "required": [
+          "slant_delay_m"
+        ],
+        "title": "TroposphereSharedGeometryTolerance",
+        "type": "object"
+      },
       "TroposphereTermConfig": {
         "additionalProperties": false,
-        "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  It carries both\n    the delay and the opacity.  Required, with no default.\nantenna_geometry\n    Whose elevation the mapping functions read, and whose latitude the\n    Niell and Saastamoinen formulae do.  Required, with no default.\n    ``per_antenna`` is each antenna's own; ``array_reference`` is the array\n    reference position's for every antenna, refused when an antenna stands\n    more than 1 km from it.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required.  ``0`` accepts\n    every direction the horizon mask passes; ITU-R P.676 opacity needs\n    at least 5.\nsurface_meteorology\n    The surface weather at the array reference position.  Required by\n    ``zenith_delay.kind: saastamoinen`` and by ITU-R P.676 opacity, refused\n    when nothing reads it.\ngeoid_undulation_m\n    ``N``, the height of the geoid above the WGS84 ellipsoid at the site,\n    in metres (EGM2008 or another geoid model; RadioSim ships none).  Each\n    antenna's height above mean sea level is its own ellipsoidal height\n    minus ``N``.  Required when a height above sea level is read\n    (Saastamoinen, Niell, ITU-R P.676) and refused otherwise.  ``0`` states\n    that the ellipsoidal heights are used as heights above sea level.\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
+        "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  It carries both\n    the delay and the opacity.  Required, with no default.\nantenna_geometry\n    Whose elevation the mapping functions read, and whose latitude the\n    Niell and Saastamoinen formulae do.  Required, with no default.\n    ``per_antenna`` is each antenna's own; ``array_reference`` is the array\n    reference position's for every antenna.\narray_reference_tolerance\n    The largest error accepted from ``array_reference``, and required with it.\n    The run is refused when the largest error possible for one of its\n    antennas and directions exceeds it.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required.  ``0`` accepts\n    every direction the horizon mask passes; ITU-R P.676 opacity needs\n    at least 5.\nsurface_meteorology\n    The surface weather at the array reference position.  Required by\n    ``zenith_delay.kind: saastamoinen`` and by ITU-R P.676 opacity, refused\n    when nothing reads it.\ngeoid_undulation_m\n    ``N``, the height of the geoid above the WGS84 ellipsoid at the site,\n    in metres (EGM2008 or another geoid model; RadioSim ships none).  Each\n    antenna's height above mean sea level is its own ellipsoidal height\n    minus ``N``.  Required when a height above sea level is read\n    (Saastamoinen, Niell, ITU-R P.676) and refused otherwise.  ``0`` states\n    that the ellipsoidal heights are used as heights above sea level.\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
         "properties": {
           "antenna_geometry": {
             "enum": [
@@ -6664,6 +6747,17 @@
             ],
             "title": "Antenna Geometry",
             "type": "string"
+          },
+          "array_reference_tolerance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TroposphereSharedGeometryTolerance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "geoid_undulation_m": {
             "anyOf": [
