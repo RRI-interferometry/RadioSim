@@ -67,7 +67,7 @@ IERS_RESOURCE = "data/finals2000A.all"
 #: The canonical bounded-driver site (the shipped HERA-like fixture location).
 SITE_LONGITUDE_DEG = 21.4283
 SITE_LATITUDE_DEG = -30.72152
-SITE_HEIGHT_M = 1073.0
+SITE_HEIGHT_M = 1051.69
 
 START_TIME = "2025-01-01T00:00:00"
 

@@ -105,7 +105,7 @@ REFERENCE_ASTROPY_VERSION = "7.1.0"
 
 LATITUDE_DEG = -30.72152
 LONGITUDE_DEG = 21.42830
-HEIGHT_M = 1073.0
+HEIGHT_M = 1051.69
 TELESCOPE_NAME = "CROSSVAL"
 
 # Coplanar in Up, so the `w` component of every baseline is exactly zero and
@@ -1050,9 +1050,9 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
 
     expected_exact_degrees = np.array(
         [
-            [0.054345212925136, 0.064500055921101, 0.042970437265188],
-            [0.054345990627089, 0.064500756258174, 0.042971289516061],
-            [0.054346765297796, 0.064501454583101, 0.042972137541478],
+            [0.054345212895900, 0.064500055902247, 0.042970437220533],
+            [0.054345990598286, 0.064500756239956, 0.042971289471686],
+            [0.054346765269375, 0.064501454565366, 0.042972137497332],
         ]
     )
     np.testing.assert_allclose(

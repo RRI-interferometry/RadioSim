@@ -23,7 +23,7 @@ from radiosim.core.jones.parallactic import parallactic_angle
 _SITE = EarthLocation.from_geodetic(
     lon=21.42830 * u.deg,
     lat=-30.72152 * u.deg,
-    height=1073.0 * u.m,
+    height=1051.69 * u.m,
 )
 _START_TIME = Time("2025-01-01T00:00:00", format="isot", scale="utc")
 _TIMES = _START_TIME + np.arange(3, dtype=np.float64) * 120.0 * u.s

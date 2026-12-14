@@ -57,7 +57,7 @@ def _mapping(tmp_path: Path, first: int, preset: str) -> dict[str, Any]:
             "location": {
                 "longitude_deg": 21.4,
                 "latitude_deg": -30.7,
-                "height_m": 1073.0,
+                "height_m": 1051.69,
             },
         },
         "baseline_selection": {"correlations": "all"},
@@ -136,7 +136,7 @@ def _simulate(layout: Path, target: Path, *options: str) -> Any:
             "--longitude",
             "21.4",
             "--height",
-            "1073",
+            "1051.69",
             "--start-time",
             "2025-01-01T00:00:00",
             "--exposure-rule",

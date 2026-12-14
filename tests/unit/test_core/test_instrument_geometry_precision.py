@@ -27,7 +27,7 @@ from radiosim.io.instrument_config import (
 
 SITES = (
     (116.67, -26.70, 377.0),
-    (21.4283, -30.72152, 1073.0),
+    (21.4283, -30.72152, 1051.69),
     (-107.6184, 34.0784, 2115.0),
 )
 
@@ -146,7 +146,7 @@ def test_an_explicit_site_is_the_origin_and_leaves_the_antennas_in_place(
 )
 @pytest.mark.parametrize(
     ("latitude", "height"),
-    [(-30.72152, 1073.0), (34.0784, 2115.0), (0.0, 0.0), (-90.0, 2835.0)],
+    [(-30.72152, 1051.69), (34.0784, 2115.0), (0.0, 0.0), (-90.0, 2835.0)],
 )
 def test_the_configured_site_is_resolved_unchanged(
     tmp_path: Path,
