@@ -657,7 +657,7 @@ def _refuse_shared_geometry(request: SkySolveRequest) -> None:
     arrays = request.source_arrays
     if arrays is None or request.receptors.array_reference_tolerance_rad is None:
         return
-    from astropy.coordinates import SkyCoord
+    from importlib import import_module
 
     from radiosim.core.jones.directions import DirectionBatch
     from radiosim.core.visibility import (
@@ -674,7 +674,9 @@ def _refuse_shared_geometry(request: SkySolveRequest) -> None:
     )
     if term is None:
         return
-    sources: Any = SkyCoord(
+    # An untyped library, held as ``Any`` (the repository's pattern for them).
+    coordinates: Any = import_module("astropy.coordinates")
+    sources: Any = coordinates.SkyCoord(
         ra=np.asarray(arrays["ra_rad"], dtype=np.float64),
         dec=np.asarray(arrays["dec_rad"], dtype=np.float64),
         unit="rad",
@@ -687,7 +689,8 @@ def _refuse_shared_geometry(request: SkySolveRequest) -> None:
             for number in pair
         }
     )
-    for time_idx, time in enumerate(request.time_grid.as_astropy()):
+    times: Any = request.time_grid.as_astropy()
+    for time_idx, time in enumerate(times):
         _, altitude, azimuth = _host_preprocess_time_step(
             sources, time, request.location
         )

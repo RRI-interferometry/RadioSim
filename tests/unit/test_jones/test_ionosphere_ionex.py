@@ -659,12 +659,15 @@ def test_the_shared_geometry_bound_is_the_largest_slant_error(
             both = derived.shared_slant_error_bound_tecu(1, batch, time_mjd=time)
             zenith = math.radians(90.0 - elevation_deg)
             tilt = model.antenna_tilt_rad(1)
+            column = float(np.max(model.ionex.tec_tecu))
             ratio = model.ionex.base_radius_m / (
                 model.ionex.base_radius_m + model.shell_height_m
             )
 
-            def thin(angle: float, ratio: float = ratio) -> float:
-                return 10.0 / math.sqrt(1.0 - (ratio * math.sin(angle)) ** 2)
+            def thin(
+                angle: float, ratio: float = ratio, column: float = column
+            ) -> float:
+                return column / math.sqrt(1.0 - (ratio * math.sin(angle)) ** 2)
 
             expected = thin(zenith + tilt) - thin(zenith)
             assert both == pytest.approx(max(bound, expected), rel=1e-9)

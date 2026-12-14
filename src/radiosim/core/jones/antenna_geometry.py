@@ -64,6 +64,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from decimal import ROUND_CEILING, Context
 from types import MappingProxyType
 from typing import Any, Final, Literal, TypeAlias
 
@@ -352,10 +353,16 @@ class SharedArrayGeometry:
             return None
         bounds = [bound_of(index) for index in range(len(self.antenna_names))]
         worst = int(np.argmax(bounds))
+        # Rounded up, so the printed number is itself a sufficient tolerance.
+        shown = float(
+            Context(prec=3, rounding=ROUND_CEILING).create_decimal_from_float(
+                bounds[worst]
+            )
+        )
         size = (
             f"has no bound, because {unbounded_where}"
             if math.isinf(bounds[worst])
-            else f"can be off by {bounds[worst]:.3g}{unit}"
+            else f"can be off by {shown:.3g}{unit}"
         )
         return (
             f"{self.document_path}.antenna_geometry: 'array_reference' gives every "

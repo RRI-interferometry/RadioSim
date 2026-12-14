@@ -1238,3 +1238,14 @@ def test_a_refusal_names_the_antenna_with_the_largest_error() -> None:
     assert text is not None
     assert "Antenna 'S15' is 100000 m from it" in text
     assert "time sample 3" in text and "off by 15 m" in text
+    # Rounded up: the number a user copies into the document is enough.
+    text = shared.violation(
+        2,
+        lambda row: 0.0010001,
+        tolerance="slant_delay_m",
+        quantity="slant delay",
+        unit=" m",
+        unbounded_where="",
+        time_idx=3,
+    )
+    assert text is not None and "off by 0.00101 m" in text

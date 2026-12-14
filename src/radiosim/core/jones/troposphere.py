@@ -187,7 +187,7 @@ SPEED_OF_LIGHT_M_PER_S: Final[float] = 299_792_458.0
 #: The lowest elevation at which the bounds of the ``array_reference`` error read
 #: Niell's hydrostatic function at a negative height.  They need the function to
 #: fall with elevation and to be convex, as ``1 / sin(el)`` is.  At a height of
-#: zero or more it is, down to the horizon.  Below sea level its height correction
+#: zero or more it is, from 0.005 degrees up.  Below sea level its height correction
 #: is negative and diverges, and it is convex only above 0.31 degrees at -500 m and
 #: 0.40 degrees at -1000 m (measured over latitude and season in steps of 0.005
 #: degrees).
