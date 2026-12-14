@@ -24,6 +24,7 @@ from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any, Union
 
 import numpy as np
+from typing_extensions import override
 
 from radiosim.backends.base import ArrayBackend, BackendNotAvailableError
 
@@ -244,6 +245,7 @@ class JAXBackend(ArrayBackend):
         return counted
 
     @property
+    @override
     def compile_scope(self) -> Hashable:
         """The class: every instance traces a kernel to the same operations.
 

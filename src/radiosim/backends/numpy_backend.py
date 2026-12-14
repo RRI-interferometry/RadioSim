@@ -25,6 +25,7 @@ import platform
 from typing import TYPE_CHECKING, Any, Union
 
 import numpy as np
+from typing_extensions import override
 
 from radiosim.backends.base import ArrayBackend
 
@@ -198,6 +199,7 @@ class NumPyBackend(ArrayBackend):
         """
         return np.matmul(a, b)
 
+    @override
     def stable_sum(self, x: Any, axis: int) -> np.ndarray:
         """Sum along one axis in the order :func:`folded_sum` defines."""
         return folded_sum(x, axis)

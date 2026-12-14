@@ -312,10 +312,11 @@ def _shared_leaf(backend: "ArrayBackend") -> Callable[..., Any]:
     scope = backend.compile_scope if backend.supports_compilation else None
     if scope is None:
         return _contraction_leaf(backend)
-    if scope not in _SHARED_LEAVES:
+    shared = _SHARED_LEAVES.get(scope)
+    if shared is None:
         # ``setdefault``: two threads may both get here, and one leaf must win.
-        _SHARED_LEAVES.setdefault(scope, _contraction_leaf(backend))
-    return _SHARED_LEAVES[scope]
+        shared = _SHARED_LEAVES.setdefault(scope, _contraction_leaf(backend))
+    return shared
 
 
 def _baseline_contraction_for_policy(
