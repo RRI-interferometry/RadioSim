@@ -23,9 +23,10 @@ What is compared, and what is not
 Both simulators evaluate the same RIME on the same inputs -- the same antenna
 ENU positions, the same UTC instants (as exact two-part Julian dates), the same
 frequencies, the same point-source catalogue read from one ``skyh5`` file, and
-the same primary beam read from one ``beamfits`` file whose response is
-identically ``1`` over the whole visible hemisphere so that beam interpolation
-cannot contribute a difference.  What is left is the part worth cross-checking:
+the same primary beam.  Except where a test says otherwise, that beam is read
+from one ``beamfits`` file whose response is identically ``1`` over the whole
+visible hemisphere so that beam interpolation cannot contribute a difference.
+What is left is the part worth cross-checking:
 the geometry (ENU baseline vectors, direction cosines, the ``ICRS -> AltAz``
 transform, sidereal time), the fringe, the flux and coherency normalisation,
 and -- in the polarized case -- the field rotation.
@@ -56,6 +57,17 @@ Two explicit convention mappings, each derived rather than fitted
    UVFITS is not exactly coplanar (the ECEF round trip leaves about 1e-10 m
    of Up), and for it the mapping keeps the ``w`` term:
    ``V_radiosim = exp(+2j pi w) * Herm(V_pyuvsim)``.
+
+   With two different Jones matrices ``A_s`` is not Hermitian and this mapping
+   does not hold.  None is needed beyond the plain conjugation the file writers
+   apply, ``conj(V_radiosim) * exp(+2j pi w) = V_pyuvsim``, with no correlation
+   swap and for any pair of beams, when RadioSim reads the beam file with
+   ``time_convention: exp_minus_i_omega_t``.  That reading conjugates the stored
+   samples ``A``, so ``conj(J_1 B J_2^H) = A_1 conj(B) A_2^H``, which is what
+   ``pyuvsim`` sums (``conj(B)`` is pyradiosky's coherency, see 2).
+   ``exp_plus_i_omega_t`` uses the samples as stored and gives
+   ``conj(A_1) conj(B) A_2^T`` instead: the other beam phase.
+   ``test_two_complex_beams_match_pyuvsim_under_the_minus_reading`` runs both.
 
 2. **The coherency's Stokes-V sign.**  RadioSim uses
    ``B = (1/2) [[I+Q, U+iV], [U-iV, I-Q]]`` (``core/polarization.py``); ``pyradiosky 1.1.0`` uses the mirror image,
@@ -256,7 +268,10 @@ def _write_sky(path: Path, iquv_by_source, ra_deg, dec_deg) -> object:
     return sky
 
 
-def _write_layout(path: Path) -> Path:
+def _write_layout(
+    path: Path,
+    antenna_enu_m: tuple[tuple[float, float, float], ...] = ANTENNA_ENU_M,
+) -> Path:
     """Write the array as a RadioSim ENU layout file.
 
     The layout format stores ENU metres verbatim, so the antennas are exactly
@@ -266,7 +281,7 @@ def _write_layout(path: Path) -> Path:
     about 1e-10 m of residual ``Up``, worth a 3e-10 rad phase at 140 MHz.
     """
     lines = ["Name    Number  BeamID  E       N       U       Diameter"]
-    for index, (east, north, up) in enumerate(ANTENNA_ENU_M):
+    for index, (east, north, up) in enumerate(antenna_enu_m):
         lines.append(
             f"A{index:03d}   {index}   0   {east}   {north}   {up}   "
             f"{ANTENNA_DIAMETER_M}"
@@ -412,8 +427,17 @@ def _pyuvsim_beam(beamfits: Path | None, beam=None):
     return UVBeam.from_file(str(beamfits))
 
 
-def _pyuvsim_cube(result, beamfits: Path | None, sky, beam=None) -> np.ndarray:
+def _pyuvsim_cube(
+    result,
+    beamfits: Path | None,
+    sky,
+    beam=None,
+    antenna_beamfits: dict[int, Path] | None = None,
+) -> np.ndarray:
     """Evaluate the same cube with ``pyuvsim``'s own engine.
+
+    ``antenna_beamfits`` gives each antenna number its own beam file; without it
+    every antenna carries the one beam ``beamfits`` or ``beam`` names.
 
     The antenna positions, the two-part UTC instants, the frequencies and the
     baseline ordering are taken from RadioSim's *resolved* result rather than
@@ -424,14 +448,21 @@ def _pyuvsim_cube(result, beamfits: Path | None, sky, beam=None) -> np.ndarray:
     from pyuvsim import Antenna, Baseline, BeamList, SkyModelData, Telescope, UVEngine
     from pyuvsim.uvsim import UVTask
 
-    beam_list = BeamList([_pyuvsim_beam(beamfits, beam)])
+    if antenna_beamfits is None:
+        beam_list = BeamList([_pyuvsim_beam(beamfits, beam)])
+        beam_index = {antenna.id.number: 0 for antenna in result.instrument.antennas}
+    else:
+        beam_list = BeamList(
+            [_pyuvsim_beam(path) for path in antenna_beamfits.values()]
+        )
+        beam_index = {number: i for i, number in enumerate(antenna_beamfits)}
     telescope = Telescope(TELESCOPE_NAME, _earth_location(), beam_list)
     antennas = {
         antenna.id.number: Antenna(
             f"A{antenna.id.number:03d}",
             int(antenna.id.number),
             np.asarray(antenna.position_enu_m, dtype=np.float64),
-            0,
+            beam_index[antenna.id.number],
         )
         for antenna in result.instrument.antennas
     }
@@ -720,15 +751,8 @@ def _numerical_north_image_transport(sky, time) -> np.ndarray:
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 
 
-def _exact_fringe_mapping(cube: np.ndarray, result) -> np.ndarray:
-    """Convention mapping 1 with the ``w`` term kept, for any array.
-
-    ``conj(exp(+2j pi (u l + v m + w n))) = exp(-2j pi (u l + v m + w (n - 1)))
-    * exp(-2j pi w)``, so ``V_radiosim = exp(+2j pi w) * Herm(V_pyuvsim)`` with
-    ``w = (Up(ant2) - Up(ant1)) nu / c`` from the resolved positions both codes
-    were given.  For a layout file ``w`` is exactly zero and this is mapping 1.
-    Axes: ``[..., baseline, frequency, pol]``.
-    """
+def _w_phase(result) -> np.ndarray:
+    """``exp(+2j pi w)``, ``w = (Up(ant2) - Up(ant1)) nu / c``, as ``[bl, freq, 1]``."""
     up_m = {
         antenna.id.number: float(np.asarray(antenna.position_enu_m)[2])
         for antenna in result.instrument.antennas
@@ -743,7 +767,19 @@ def _exact_fringe_mapping(cube: np.ndarray, result) -> np.ndarray:
     phase = np.exp(
         2j * np.pi * w_m[:, None] * frequencies[None, :] / SPEED_OF_LIGHT_M_PER_S
     )
-    return _apply_fringe_hermitian_mapping(cube) * phase[..., None]
+    return phase[..., None]
+
+
+def _exact_fringe_mapping(cube: np.ndarray, result) -> np.ndarray:
+    """Convention mapping 1 with the ``w`` term kept, for any array.
+
+    ``conj(exp(+2j pi (u l + v m + w n))) = exp(-2j pi (u l + v m + w (n - 1)))
+    * exp(-2j pi w)``, so ``V_radiosim = exp(+2j pi w) * Herm(V_pyuvsim)`` with
+    ``w = (Up(ant2) - Up(ant1)) nu / c`` from the resolved positions both codes
+    were given.  For a layout file ``w`` is exactly zero and this is mapping 1.
+    Axes: ``[..., baseline, frequency, pol]``.
+    """
+    return _apply_fringe_hermitian_mapping(cube) * _w_phase(result)
 
 
 def _apply_fringe_hermitian_mapping(cube: np.ndarray) -> np.ndarray:
@@ -1643,3 +1679,239 @@ def test_written_standard_files_match_pyuvsim_without_any_mapping(
             assert metrics[f"{name}_relative"] < 1e-4, metrics
         else:
             assert metrics[f"{name}_relative"] < tolerance[name], metrics
+
+
+# One physical array in two descriptions.  Antennas 0 and 1 carry crossed short
+# dipoles mounted this far (ENU metres) from the position the layout lists;
+# antenna 2's dipoles sit on its position.
+DIPOLE_DISPLACEMENT_ENU_M = (
+    (-0.25, 0.30, 0.20),
+    (0.35, -0.20, 0.50),
+    (0.0, 0.0, 0.0),
+)
+# 32 to 69 degrees of altitude over the three samples.
+DISPLACED_DIPOLE_RA_DEG = (95.0, 130.0, 150.0, 60.0)
+DISPLACED_DIPOLE_DEC_DEG = (-40.0, -10.0, -55.0, -20.0)
+DISPLACED_DIPOLE_FLUX_JY = (3.0, 1.5, 2.25, 0.75)
+# About ten times the largest measured residual, 1.8e-9.  It is the spline error of
+# the one-degree grid: a two-degree grid gives 2.9e-8, 16 times as much.
+TWO_BEAM_TOLERANCE = 2e-8
+
+
+def _write_displaced_dipole_beamfits(
+    path: Path, displacement_enu_m: tuple[float, float, float], sign: int
+) -> Path:
+    """Crossed short dipoles times ``exp(sign * i k d.s)``, on a 1 degree grid.
+
+    A wave from ``s`` reaches a receiver displaced by ``d`` earlier than the
+    origin by ``d.s / c``, so ``sign = +1`` is that receiver's far field in
+    ``exp(+i omega t)`` phasors and ``sign = -1`` in ``exp(-i omega t)`` ones.
+    Every observed channel is a stored one.
+    """
+    from pyuvdata import UVBeam
+
+    azimuth = np.deg2rad(np.arange(0.0, 360.0, 1.0))
+    zenith_angle = np.deg2rad(np.arange(0.0, 90.5, 1.0))
+    frequencies = np.array([1.1e8, *FREQUENCIES_HZ], dtype=np.float64)
+    za, az = np.meshgrid(zenith_angle, azimuth, indexing="ij")
+    # UVBeam azimuth runs from East to North.
+    direction = np.array([np.sin(za) * np.cos(az), np.sin(za) * np.sin(az), np.cos(za)])
+    path_m = np.einsum("i,izq->zq", np.asarray(displacement_enu_m), direction)
+    phase = np.exp(
+        sign * 2j * np.pi * frequencies[:, None, None] * path_m / SPEED_OF_LIGHT_M_PER_S
+    )
+    # (azimuth, zenith-angle) components by (east, north) dipole.
+    dipoles = np.array(
+        [
+            [-np.sin(az), np.cos(az)],
+            [np.cos(za) * np.cos(az), np.cos(za) * np.sin(az)],
+        ]
+    )
+    data = np.asarray(dipoles[:, :, None] * phase[None, None], dtype=np.complex128)
+    if not any(displacement_enu_m):
+        assert not np.any(data.imag)
+    beam = UVBeam.new(
+        telescope_name="RadioSim crossvalidation displaced dipoles",
+        data_normalization="peak",
+        freq_array=frequencies,
+        feed_name="crossval",
+        feed_version="1",
+        model_name="displaced short dipoles",
+        model_version="1",
+        feed_array=np.array(["x", "y"]),
+        x_orientation="east",
+        mount_type="fixed",
+        axis1_array=azimuth,
+        axis2_array=zenith_angle,
+        bandpass_array=np.ones(frequencies.size, dtype=np.float64),
+        data_array=data,
+        history="RadioSim displaced-receiver cross-validation beam. ",
+    )
+    beam.write_beamfits(str(path), clobber=True)
+    return path
+
+
+def _per_antenna_beams(
+    files: dict[int, Path], time_convention: str, complex_antennas: set[int]
+) -> dict:
+    """``beams:`` for one full-efield file per antenna.
+
+    A file of real samples must not state a time convention.
+    """
+    return {
+        "mode": "per_antenna_fits",
+        "assignments": [
+            {
+                "antenna": {"kind": "number", "number": number},
+                "beam": {
+                    "kind": "fits",
+                    "path": str(path),
+                    "normalization": "uvbeam_peak_common_v1",
+                    "angular_interpolation": "bicubic",
+                    **(
+                        {"time_convention": time_convention}
+                        if number in complex_antennas
+                        else {}
+                    ),
+                },
+            }
+            for number, path in files.items()
+        ],
+    }
+
+
+def _unprojected(result) -> np.ndarray:
+    """``conj(V) exp(+2j pi w)``: the writers' mapping, written out here."""
+    return np.conj(np.asarray(result.visibilities)) * _w_phase(result)
+
+
+def test_two_complex_beams_match_pyuvsim_under_the_minus_reading(tmp_path):
+    """Two different complex beams: the sign of a beam phase in both codes.
+
+    The same array is described twice.  "Moved": the layout lists where the
+    dipoles are and the beam file is real.  "Phase": the layout lists the
+    undisplaced positions and the beam files of antennas 0 and 1 carry the phase
+    of their two different displacements.  Both descriptions must give one
+    visibility, so each code says by itself, with no mapping between codes,
+    which sign of the stored phase it reads as that displacement:
+
+    * RadioSim under ``exp_plus_i_omega_t``: ``exp(+i k d.s)``;
+    * RadioSim under ``exp_minus_i_omega_t``, and pyuvsim: ``exp(-i k d.s)``.
+
+    Between the codes, ``conj(V) exp(+2j pi w)`` of the minus reading must equal
+    pyuvsim's cube in all four correlations for either file, with no correlation
+    swap, and the plus reading must not.
+
+    The sky is unpolarized.  pyuvsim's Stokes V response to a full-efield beam
+    has the opposite sign for real beams too, which no reading changes.  Both
+    codes interpolate the one-degree grid with a cubic spline, RadioSim in a
+    basis that does not turn with azimuth and pyuvsim in the stored one, so the
+    bound is an interpolation bound and not round-off.
+    """
+    from astropy.utils import iers
+
+    assert pyuvsim.__version__ == REFERENCE_PYUVSIM_VERSION
+
+    displacement = DIPOLE_DISPLACEMENT_ENU_M
+    complex_antennas = {n for n, d in enumerate(displacement) if any(d)}
+    assert complex_antennas == {0, 1}
+    centred = _write_displaced_dipole_beamfits(
+        tmp_path / "centred.beamfits", (0.0, 0.0, 0.0), +1
+    )
+    real_files = dict.fromkeys(range(len(displacement)), centred)
+    phase_files = {
+        name: {
+            number: (
+                _write_displaced_dipole_beamfits(
+                    tmp_path / f"{name}-{number}.beamfits", shift, sign
+                )
+                if number in complex_antennas
+                else centred
+            )
+            for number, shift in enumerate(displacement)
+        }
+        for name, sign in (("plus", +1), ("minus", -1))
+    }
+    listed = _write_layout(tmp_path / "listed.txt")
+    moved = _write_layout(
+        tmp_path / "moved.txt",
+        tuple(
+            tuple(float(x + d) for x, d in zip(position, shift, strict=True))
+            for position, shift in zip(ANTENNA_ENU_M, displacement, strict=True)
+        ),
+    )
+
+    iers_table = iers.IERS_A.open(iers.IERS_A_FILE)
+    with (
+        iers.conf.set_temp("auto_download", False),
+        iers.earth_orientation_table.set(iers_table),
+    ):
+        skyh5 = tmp_path / "sky.skyh5"
+        sky = _write_sky(
+            skyh5,
+            iquv_by_source=tuple((f, 0.0, 0.0, 0.0) for f in DISPLACED_DIPOLE_FLUX_JY),
+            ra_deg=DISPLACED_DIPOLE_RA_DEG,
+            dec_deg=DISPLACED_DIPOLE_DEC_DEG,
+        )
+
+        def ours(layout: Path, beams: dict, name: str):
+            return _run_radiosim(
+                array=layout,
+                beamfits=None,
+                skyh5=skyh5,
+                jones=None,
+                beams=beams,
+                output=tmp_path / name,
+            )
+
+        moved_result = ours(
+            moved, _per_antenna_beams(real_files, "", set()), "moved-out"
+        )
+        our_moved = _unprojected(moved_result)
+        their_moved = _pyuvsim_cube(
+            moved_result, None, sky, antenna_beamfits=real_files
+        )
+        our_phase = {}
+        their_phase = {}
+        for name, files in phase_files.items():
+            for reading in ("exp_plus_i_omega_t", "exp_minus_i_omega_t"):
+                result = ours(
+                    listed,
+                    _per_antenna_beams(files, reading, complex_antennas),
+                    f"{name}-{reading}",
+                )
+                our_phase[name, reading] = _unprojected(result)
+            # Positions, times and pairs do not depend on the reading.
+            their_phase[name] = _pyuvsim_cube(result, None, sky, antenna_beamfits=files)
+
+    def relative(cube: np.ndarray, reference: np.ndarray) -> float:
+        return float(np.max(np.abs(cube - reference)) / np.max(np.abs(reference)))
+
+    metrics = {"moved_between_codes": relative(our_moved, their_moved)}
+    for name in phase_files:
+        metrics[f"pyuvsim_file_{name}_own"] = relative(their_phase[name], their_moved)
+        for reading in ("plus", "minus"):
+            cube = our_phase[name, f"exp_{reading}_i_omega_t"]
+            metrics[f"radiosim_{reading}_file_{name}_own"] = relative(cube, our_moved)
+            metrics[f"radiosim_{reading}_file_{name}_between_codes"] = relative(
+                cube, their_phase[name]
+            )
+    _emit_metrics("two_complex_beams", metrics)
+
+    # Not vacuous: no correlation is zero, so a swapped XY and YX would show.
+    peaks = np.max(np.abs(their_moved), axis=(0, 1, 2))
+    assert np.all(peaks > 0.05 * np.max(peaks)), peaks
+
+    agree = {
+        "moved_between_codes",
+        "pyuvsim_file_minus_own",
+        "radiosim_plus_file_plus_own",
+        "radiosim_minus_file_minus_own",
+        "radiosim_minus_file_plus_between_codes",
+        "radiosim_minus_file_minus_between_codes",
+    }
+    for name, value in metrics.items():
+        if name in agree:
+            assert value < TWO_BEAM_TOLERANCE, (name, metrics)
+        else:
+            assert value > 0.1, (name, metrics)
