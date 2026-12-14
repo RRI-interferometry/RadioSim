@@ -23,9 +23,6 @@
    * - ``mmode_ionosphere_ionex``
      - ``jones.Z.tec``
      - execution.simulator='mmode' requires an ionosphere that is constant in time; these IONEX maps differ between epochs or are rotated with the Sun. Use execution.simulator='rime'.
-   * - ``mmode_ionosphere_turbulent``
-     - ``jones.Z.tec``
-     - execution.simulator='mmode' does not support the turbulent ionospheric screen: its structure reaches down to 1 m on the shell, far below the angular scale any accepted lmax resolves, so the harmonic sum loses the difference between two antennas' columns. Use execution.simulator='rime', or a constant or gradient tec.
    * - ``mmode_ionosphere_drift``
      - ``jones.Z.tec.drift``
      - execution.simulator='mmode' requires an ionospheric screen fixed to the ground; a screen that drifts over the array has no transfer function. Remove jones.Z.tec.drift or use execution.simulator='rime'.

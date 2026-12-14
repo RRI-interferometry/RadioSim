@@ -267,8 +267,9 @@ Read these before using RadioSim for science.
 - It is not fast. The time and frequency loops run in Python. JAX on CPU has
   been slower than NumPy in every benchmark run so far, and no GPU or TPU run
   has been made. Run `pixi run bench` to measure your own machine.
-- `mmode` refuses any Jones term that changes with time and the turbulent
-  ionospheric screen. Sources that rise and set are accurate to several per
+- `mmode` refuses any Jones term that changes with time. A static turbulent
+  ionospheric screen runs, but its fluctuation is integrated source by source and
+  is slow. Sources that rise and set are accurate to several per
   cent at a small `lmax`, and its truncation gate refuses a source whose track
   runs beside the horizon, so a full-sky HEALPix map
   is better served by `rime`. A polarized `mmode` run must name `receptors.frame`. Use

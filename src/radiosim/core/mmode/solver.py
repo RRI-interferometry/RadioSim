@@ -892,6 +892,9 @@ class FrameCertificate:
     frozen_enclosure_error: np.ndarray
     operational_enclosure_error: np.ndarray
     passed: bool
+    #: With a turbulent ``Z``, what the screen's fluctuation adds to the frozen
+    #: exposure averages (:class:`ScreenQuadrature`); ``None`` without one.
+    screen_fluctuation: np.ndarray | None = None
 
     @property
     def frozen_gauss128_cube_sha256(self) -> str:
@@ -2420,6 +2423,7 @@ def build_frame_certificate(
     directions: Sequence[LedgerDirection],
     beam_peak_ceiling: float,
     input_identity_sha256: str,
+    workers: int = 1,
 ) -> FrameCertificate:
     """Compute the certificate in memory, before harmonic work.
 
@@ -2517,6 +2521,7 @@ def build_frame_certificate(
         beam_peak_ceiling=beam_peak_ceiling,
         input_identity_sha256=input_identity_sha256,
         enclosure_manifest_sha256=enclosure_sha256,
+        workers=workers,
     )
 
     exact_tau = Fraction(*TAU.as_integer_ratio())
@@ -2744,6 +2749,16 @@ def build_frame_certificate(
         "basis_diagnostic_argmax_id": phase["basis_diagnostic_argmax_id"],
         "basis_diagnostic_argmax_phase": phase["basis_diagnostic_argmax_phase"],
     }
+    fluctuation = direct.get("fluctuation")
+    if fluctuation is not None:
+        row["screen_quadrature"] = {
+            "rule": SCREEN_QUADRATURE_ID,
+            "panel_half_phase_gauss64_rad": f64be(SCREEN_PANEL_HALF_PHASE_RAD),
+            "astrometry_support_seconds": f64be(SCREEN_ASTROMETRY_SECONDS),
+        }
+        row["screen_fluctuation_cube_sha256"] = _cube_identity(
+            fluctuation, "screen_fluctuation"
+        )
     passed = (
         root_count_mismatches == 0
         and orientation_mismatches == 0
@@ -2771,6 +2786,7 @@ def build_frame_certificate(
         frozen_enclosure_error=direct["EF"],
         operational_enclosure_error=direct["EO"],
         passed=passed,
+        screen_fluctuation=fluctuation,
     )
 
 
@@ -3249,6 +3265,40 @@ class _operational_directions:  # noqa: N801 - a callable evaluator, not a type
         altaz = self._coords.transform_to(
             AltAz(obstime=times[0], location=self._site, pressure=0)
         )
+        return self._triad(altaz, self._units)
+
+    def along_track(self, index: int, turns: np.ndarray) -> np.ndarray:
+        """Return one direction's operational triad at many close turns.
+
+        The same public transform, with Astropy's own interpolation of the slowly
+        varying astrometric quantities (precession, nutation, the Earth's
+        position) between supports :data:`SCREEN_ASTROMETRY_SECONDS` apart; the
+        Earth rotation angle is never interpolated.  Against the plain transform
+        the directions moved by at most ``9e-16`` (five exposures of a day).
+        """
+        from astropy import units as u
+        from astropy.coordinates import AltAz
+        from astropy.coordinates.erfa_astrom import (
+            ErfaAstromInterpolator,
+            erfa_astrom,
+        )
+        from astropy.time import Time
+
+        from radiosim.core.mmode.time import ERA_RATE_TURNS_PER_UT1_DAY
+
+        jd1, jd2 = self._frame.ut1_two_part
+        second = float(jd2) + np.asarray(turns, dtype=np.float64) / float(
+            ERA_RATE_TURNS_PER_UT1_DAY
+        )
+        times = Time(
+            np.full(second.shape, float(jd1)), second, format="jd", scale="ut1"
+        )
+        interpolator: Any = ErfaAstromInterpolator(SCREEN_ASTROMETRY_SECONDS * u.s)
+        science_state: Any = erfa_astrom
+        with science_state.set(interpolator):
+            altaz = self._coords[int(index)].transform_to(
+                AltAz(obstime=times, location=self._site, pressure=0)
+            )
         return self._triad(altaz, self._units)
 
     def at_pairs(self, indices: Sequence[int], turns: Sequence[Fraction]) -> np.ndarray:
@@ -3904,6 +3954,247 @@ def _classify_operational_direct_piece(
     return "smooth_above" if value > 0.0 else "smooth_below"
 
 
+# ---------------------------------------------------------------------------
+# The fluctuation of a turbulent screen, along each source's own track
+# ---------------------------------------------------------------------------
+
+#: Half the phase the screen's fastest Fourier mode may turn through in one
+#: panel of the 64-node rule; a panel of the 128-node rule takes twice as much.
+#: Gauss-Legendre with 64 nodes integrates ``exp(i theta x)`` on ``[-1, 1]`` to
+#: rounding up to ``theta = 80`` and with 128 nodes up to 160, so 48 and 96
+#: leave a factor 1.67 for the harmonics of a phase that is not small.  The
+#: certificate compares the two rules and refuses a run in which they differ by
+#: more than its Gauss limit.
+SCREEN_PANEL_HALF_PHASE_RAD: Final[float] = 48.0
+
+#: The spacing of the astrometric supports of the dense operational directions.
+SCREEN_ASTROMETRY_SECONDS: Final[float] = 10.0
+
+#: Kernel values (nodes times ``B * F * 4``) evaluated per chunk of a dense piece.
+_SCREEN_CHUNK_VALUES: Final[int] = 1 << 18
+
+#: The canonical statement of the dense rule, part of the certificate row.
+SCREEN_QUADRATURE_ID: Final = "radiosim.mmode-screen-along-track-gauss.v1"
+
+
+def _turbulent_screen_term(context: KernelContext) -> Any:
+    """Return the context's ``Z`` with a turbulent column, or ``None``."""
+    from radiosim.core.jones.ionosphere import IonosphereJones
+    from radiosim.core.jones.ionosphere_screens import ResolvedTurbulentTecModel
+
+    for term in context.sky_terms:
+        if (
+            type(term) is IonosphereJones
+            and type(term.tec_model) is ResolvedTurbulentTecModel
+        ):
+            return term
+    return None
+
+
+def background_screen_context(context: KernelContext) -> KernelContext:
+    """Return the context with a turbulent column replaced by its background.
+
+    The ``Z`` of the returned context carries the configured uniform vertical
+    column, and everything else of the term: the slant factor and the Faraday
+    rotation, configured or derived from that column.  A context without a
+    turbulent screen is returned unchanged.
+    """
+    import copy
+
+    from radiosim.core.jones.ionosphere import ResolvedTecModel
+
+    turbulent = _turbulent_screen_term(context)
+    if turbulent is None:
+        return context
+    background: Any = copy.copy(turbulent)
+    background._tec_model = ResolvedTecModel(
+        vertical_tec_tecu=turbulent.tec_model.vertical_tec_tecu
+    )
+    return replace(
+        context,
+        sky_terms=tuple(
+            background if term is turbulent else term for term in context.sky_terms
+        ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ScreenQuadrature:
+    r"""How finely a turbulent screen must be sampled along a source's track.
+
+    A turbulent column has structure down to 1 m on the shell, about 1e-6 rad
+    seen from the ground.  No transfer grid samples that, and no ``lmax`` expands
+    it, so the kernel ``K`` of such a run is split exactly,
+
+    .. math:: K = K_0 + (K - K_0),
+
+    with ``K_0`` the kernel of the screen's uniform background column
+    (:func:`background_screen_context`).  ``K_0`` takes the harmonic path.  The
+    sky is a sum of deltas, and a visibility reads ``K - K_0`` only along each
+    source's own track, where it is an ordinary function of one variable whose
+    highest wavenumber is known: the exposure average is integrated there, with no
+    harmonic and no angular grid.  The screen is fixed to the ground and the
+    source moves through it, so its phase cannot enter the sky coefficients
+    instead: it is a different number at every instant.
+
+    ``half_phase_per_turn(lowest_sine, polar_sine)`` bounds half the phase of the
+    fastest mode per turn of the Earth.  A pierce point lies at the arc
+    ``R_E gamma(z)`` from the vertical (times the shell's scale).  Both the radial
+    rate ``gamma'(z) = 1 - k cos z / sqrt(1 - k^2 sin^2 z)``,
+    ``k = R_E / (R_E + h)``, and the tangential one ``gamma / sin z``, at most
+    ``gamma'(z) z / sin z``, are largest at the largest zenith angle, and the
+    direction moves by ``2 pi cos(dec)`` per turn.
+    """
+
+    wavenumber_rad_per_m: float
+    arc_radius_m: float
+    shell_ratio: float
+
+    def half_phase_per_turn(self, lowest_sine: float, polar_sine: float) -> float:
+        """Return the bound for a track's lowest elevation sine and ``cos(dec)``."""
+        cosine = min(1.0, max(0.0, float(lowest_sine)))
+        zenith = math.acos(cosine)
+        sine = math.sin(zenith)
+        rate = 1.0 - self.shell_ratio * cosine / math.sqrt(
+            1.0 - (self.shell_ratio * sine) ** 2
+        )
+        if sine > 0.0:
+            rate *= zenith / sine
+        # An antenna away from the array reference sees the track at a slightly
+        # different zenith angle; two per cent covers a 100 km array.
+        speed = 1.02 * self.arc_radius_m * rate * TAU * float(polar_sine)
+        return 0.5 * self.wavenumber_rad_per_m * speed
+
+    @classmethod
+    def of(cls, context: KernelContext) -> ScreenQuadrature | None:
+        """Return the rule of the context's turbulent screen, if it has one."""
+        from radiosim.core.jones.ionosphere import EARTH_RADIUS_M
+
+        term = _turbulent_screen_term(context)
+        if term is None:
+            return None
+        shell_radius = float(EARTH_RADIUS_M) + float(term.shell_height_m)
+        return cls(
+            wavenumber_rad_per_m=float(term.tec_model.screen.wavenumber_range[1]),
+            arc_radius_m=(
+                shell_radius
+                if term.tec_model.screen_plane == "shell"
+                else float(EARTH_RADIUS_M)
+            ),
+            shell_ratio=float(EARTH_RADIUS_M) / shell_radius,
+        )
+
+
+def _composite_gauss(
+    lower: Fraction, upper: Fraction, panels: int, order: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return nodes in turns and weights summing to ``upper - lower``."""
+    nodes, weights = _gauss_legendre(order)
+    width = float(upper - lower) / panels
+    starts = float(lower) + width * np.arange(panels, dtype=np.float64)
+    turns = starts[:, None] + width * 0.5 * (nodes + 1.0)
+    return turns.reshape(-1), np.tile(weights * 0.5 * width, panels)
+
+
+def _frozen_track(frame: FrozenFrame, cirs: np.ndarray, turns: np.ndarray) -> Any:
+    """Return :func:`frozen_enu_at_phase` of one direction at many turns."""
+    phases = np.asarray(turns, dtype=np.float64) * TAU
+    cosine, sine = np.cos(phases), np.sin(phases)
+    x, y, z = (float(value) for value in np.asarray(cirs).reshape(3))
+    rotated = np.stack(
+        (cosine * x + sine * y, cosine * y - sine * x, np.full(phases.shape, z)),
+        axis=-1,
+    )
+    itrs = rotated @ np.asarray(frame.cirs_to_itrs_anchor, dtype=np.float64).T
+    return frame.apparent_enu(_enu_components(frame, itrs))
+
+
+@dataclass(frozen=True, slots=True)
+class _DensePiece:
+    """One model's exposure piece of a turbulent run under one composite rule."""
+
+    contribution: np.ndarray
+    fluctuation: np.ndarray | None
+    node_count: int
+    panel_count: int
+    turns_sha256: str
+    weights_sha256: str
+    integrand_sha256: str
+
+
+def _dense_piece(
+    *,
+    context: KernelContext,
+    background: KernelContext | None,
+    enu: np.ndarray,
+    turns: np.ndarray,
+    applied: np.ndarray,
+    panels: int,
+    payloads: Mapping[str, np.ndarray],
+    components: Sequence[str],
+    term_time_mjd: float | None,
+    workers: int,
+) -> _DensePiece:
+    """Integrate one piece over its composite nodes, in fixed chunks.
+
+    ``background`` asks for the integral of ``K - K_0`` beside that of ``K``.
+    The chunks are fixed by the array shape and summed in order, so the result
+    does not depend on ``workers``.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    cells = context.n_baselines * context.n_frequencies * 4
+    size = max(256, _SCREEN_CHUNK_VALUES // cells)
+    bounds = [
+        (start, min(turns.size, start + size)) for start in range(0, turns.size, size)
+    ]
+
+    def integrand_of(used: KernelContext, rows: np.ndarray) -> np.ndarray:
+        kernels = section6_kernel(
+            used, rows, stokes_fields=components, term_time_mjd=term_time_mjd
+        )
+        total = kernels["I"] * payloads["I"][None, None, :, None]
+        for name in components[1:]:
+            total = total + kernels[name] * payloads[name][None, None, :, None]
+        return total
+
+    def evaluate(bound: tuple[int, int]) -> tuple[np.ndarray, Any, bytes]:
+        start, stop = bound
+        rows, weights = enu[start:stop], applied[start:stop]
+        _require_above_floor(context, rows)
+        _require_unit_windows(context, rows)
+        values = integrand_of(context, rows)
+        difference = None
+        if background is not None:
+            difference = np.einsum(
+                "n,nbfc->bfc", weights, values - integrand_of(background, rows)
+            )
+        return (
+            np.einsum("n,nbfc->bfc", weights, values),
+            difference,
+            hashlib.sha256(values.astype(">c16").tobytes()).digest(),
+        )
+
+    if workers > 1 and len(bounds) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            parts = list(pool.map(evaluate, bounds))
+    else:
+        parts = [evaluate(bound) for bound in bounds]
+    return _DensePiece(
+        contribution=np.sum(np.stack([part[0] for part in parts]), axis=0),
+        fluctuation=(
+            None
+            if background is None
+            else np.sum(np.stack([part[1] for part in parts]), axis=0)
+        ),
+        node_count=int(turns.size),
+        panel_count=panels,
+        turns_sha256=hashlib.sha256(turns.astype(">f8").tobytes()).hexdigest(),
+        weights_sha256=hashlib.sha256(applied.astype(">f8").tobytes()).hexdigest(),
+        integrand_sha256=hashlib.sha256(b"".join(p[2] for p in parts)).hexdigest(),
+    )
+
+
 def _direct_cubes(
     *,
     grid: CanonicalEraGrid,
@@ -3916,6 +4207,7 @@ def _direct_cubes(
     beam_peak_ceiling: float,
     input_identity_sha256: str,
     enclosure_manifest_sha256: str,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Evaluate the four horizon-split direct cubes, both error cubes, and the
     ``direct_split_rows`` ledger they are reduced from.
@@ -3932,6 +4224,11 @@ def _direct_cubes(
     exactly zero at every frequency contributes exactly zero and is skipped, so
     a Stokes-``I`` sky evaluates precisely the arithmetic it did before the
     polarized fields existed.
+
+    With a turbulent ``Z`` every smooth piece takes the composite rules of
+    :class:`ScreenQuadrature` instead of one 64- and one 128-node rule, and the
+    frozen 64-node rule also integrates what the fluctuation adds to the
+    background column: the ``fluctuation`` cube.
     """
     from radiosim.core.mmode.frame import OperationalHorizonScan
     from radiosim.core.mmode.time import installed_iers, installed_iers_context
@@ -3968,6 +4265,8 @@ def _direct_cubes(
     scan_state = (live.evaluations, tuple(live.per_direction))
     exposure_centres_mjd = _sample_centres_mjd(grid) if context.sky_terms else None
     folds = bool(context.sky_terms) or any(context.displaced_beams)
+    screen = ScreenQuadrature.of(context)
+    background = None if screen is None else background_screen_context(context)
 
     samples = grid.sidereal_samples
     shape = (samples, context.n_baselines, context.n_frequencies, 4)
@@ -3975,6 +4274,7 @@ def _direct_cubes(
         name: np.zeros(shape, dtype=np.complex128)
         for name in ("F64", "F128", "O64", "O128")
     }
+    fluctuation = None if screen is None else np.zeros(shape, dtype=np.complex128)
     errors = {name: np.zeros(shape, dtype=np.float64) for name in ("EF", "EO")}
     nodes64, weights64 = _gauss_legendre(64)
     nodes128, weights128 = _gauss_legendre(128)
@@ -4037,6 +4337,14 @@ def _direct_cubes(
             ),
         )
         active = tuple(bool(value != 0.0) for value in total)
+        half_phase_rate = 0.0
+        if screen is not None:
+            lowest, _highest = _sky_elevation_range(frame, row.cirs_direction)
+            half_phase_rate = screen.half_phase_per_turn(
+                # The operational track may dip below the frozen one.
+                float(lowest[0]) - ELEVATION_FLOOR_MARGIN,
+                math.hypot(*(float(value) for value in row.cirs_direction[:2])),
+            )
         for sample_index in range(samples):
             exposures.add((row.direction_id, sample_index))
             lower, upper = grid.exposure_turns(sample_index)
@@ -4075,11 +4383,61 @@ def _direct_cubes(
                 }
                 applied: dict[int, np.ndarray] = {}
                 turn_arrays: dict[int, np.ndarray] = {}
+                dense: dict[tuple[str, int], _DensePiece] = {}
                 for model, classification in (
                     ("frozen", frozen_class),
                     ("operational", operational_class),
                 ):
                     if classification != "smooth_above":
+                        continue
+                    if screen is not None:
+                        term_time = (
+                            None
+                            if model == "frozen" or exposure_centres_mjd is None
+                            else float(exposure_centres_mjd[sample_index])
+                        )
+                        for order in (64, 128):
+                            panels = max(
+                                1,
+                                math.ceil(
+                                    half_phase_rate
+                                    * float(piece_hi - piece_lo)
+                                    / (SCREEN_PANEL_HALF_PHASE_RAD * (order // 64))
+                                ),
+                            )
+                            turns, rule = _composite_gauss(
+                                piece_lo, piece_hi, panels, order
+                            )
+                            if model == "frozen":
+                                enu = _frozen_track(frame, row.cirs_direction, turns)
+                            else:
+                                with installed_iers_context():
+                                    enu = witness_owner.along_track(index, turns)
+                            piece_result = _dense_piece(
+                                context=context,
+                                background=(
+                                    background
+                                    if model == "frozen" and order == 64
+                                    else None
+                                ),
+                                enu=enu,
+                                turns=turns,
+                                applied=rule / float(width),
+                                panels=panels,
+                                payloads=payloads,
+                                components=components,
+                                term_time_mjd=term_time,
+                                workers=workers,
+                            )
+                            dense[(model, order)] = piece_result
+                            cubes[("F" if model == "frozen" else "O") + str(order)][
+                                sample_index
+                            ] += piece_result.contribution
+                            if (
+                                fluctuation is not None
+                                and piece_result.fluctuation is not None
+                            ):
+                                fluctuation[sample_index] += piece_result.fluctuation
                         continue
                     for order, nodes, weights in orders:
                         turns = np.asarray(
@@ -4147,7 +4505,7 @@ def _direct_cubes(
                                                 "direct error accumulation is not finite"
                                             )
                                         errors[error_cube][cell] = updated
-                    elif classification == "smooth_above":
+                    elif classification == "smooth_above" and screen is None:
                         for order, _nodes, _weights in orders:
                             name = ("F" if model == "frozen" else "O") + str(order)
                             contribution = (
@@ -4190,6 +4548,7 @@ def _direct_cubes(
                                         integrands=integrands,
                                         applied=applied,
                                         turn_arrays=turn_arrays,
+                                        dense=dense,
                                         ceiling=ceiling,
                                         radius=radius,
                                         empty_rectangle=empty_rectangle,
@@ -4205,6 +4564,7 @@ def _direct_cubes(
     return {
         **cubes,
         **errors,
+        "fluctuation": fluctuation,
         "split_rows": split_rows,
         "split_ledger_sha256": object_digest(
             "radiosim.mmode-direct-split-ledger.v1", split_rows
@@ -4392,12 +4752,19 @@ def _direct_split_row(
     integrands: Mapping[str, Mapping[int, np.ndarray]],
     applied: Mapping[int, np.ndarray],
     turn_arrays: Mapping[int, np.ndarray],
+    dense: Mapping[tuple[str, int], _DensePiece],
     ceiling: float,
     radius: float,
     empty_rectangle: Sequence[str],
     node_totals: dict[str, int],
 ) -> dict[str, Any]:
-    """Build one ``direct_split_rows`` entry and its six digests."""
+    """Build one ``direct_split_rows`` entry and its six digests.
+
+    The four contribution manifests list every node of a 64- or 128-node rule.
+    A composite rule of a turbulent run has some 1e5 nodes per exposure, and its
+    ``v2`` manifest names them by digest: the turns, the weights, and the
+    integrand of every cell of the piece, as the digest of its chunks' digests.
+    """
     shared = {
         "input_identity_sha256": input_identity_sha256,
         "canonical_era_grid_sha256": grid.canonical_era_grid_sha256,
@@ -4431,6 +4798,35 @@ def _direct_split_row(
         prefix = "frozen" if model == "frozen" else "operational"
         for order in (64, 128):
             evaluated = payload_active and classification == "smooth_above"
+            composite = dense.get((model, order)) if evaluated else None
+            if composite is not None:
+                total = complex(
+                    composite.contribution[
+                        baseline_index, frequency_index, correlation_index
+                    ]
+                )
+                manifest = {
+                    "schema_version": "radiosim.mmode-direct-piece-cell.v2",
+                    "model": model,
+                    "gauss_order": order,
+                    **shared,
+                    "piece_class": classification,
+                    "panel_count": composite.panel_count,
+                    "node_count": composite.node_count,
+                    "node_turns_sha256": composite.turns_sha256,
+                    "weights_sha256": composite.weights_sha256,
+                    "piece_integrand_sha256": composite.integrand_sha256,
+                    "contribution_real_f64be": f64be(total.real),
+                    "contribution_imag_f64be": f64be(total.imag),
+                }
+                row[f"{prefix}_gauss{order}_node_count"] = composite.node_count
+                row[f"{prefix}_gauss{order}_contribution_sha256"] = object_digest(
+                    "radiosim.mmode-direct-piece-cell.v2", manifest
+                )
+                node_totals[("F" if model == "frozen" else "O") + str(order)] += (
+                    composite.node_count
+                )
+                continue
             if evaluated:
                 turns = turn_arrays[order]
                 weights = applied[order]
@@ -6459,9 +6855,14 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         directions=ledger,
         beam_peak_ceiling=_beam_operator_ceiling(context),
         input_identity_sha256=input_identity_sha256,
+        workers=int(getattr(request.worker_policy, "workers", 1)),
     )
     if not certificate.passed:
         raise MModeFrameCertificateFailed(certificate)
+    # From here on every kernel is the harmonic path's.  A turbulent column is
+    # not band-limited at any ``lmax``: the harmonic path takes its background,
+    # and what its fluctuation adds was integrated along each source's track.
+    context = background_screen_context(context)
 
     def block_table(level_lmax: int, level_mmax: int) -> Any:
         if polarized:
@@ -6529,7 +6930,7 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
             )
         return tuple(parts)
 
-    def synthesize_parts(
+    def synthesize_harmonic(
         level_table: Any, parts: Sequence[tuple[np.ndarray, np.ndarray]]
     ) -> np.ndarray:
         cubes = [
@@ -6549,6 +6950,15 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
             total = total + cube_part
         return total
 
+    def synthesize_parts(
+        level_table: Any, parts: Sequence[tuple[np.ndarray, np.ndarray]]
+    ) -> np.ndarray:
+        # A production cube: the harmonic sum and the turbulent fluctuation.
+        total = synthesize_harmonic(level_table, parts)
+        if certificate.screen_fluctuation is None:
+            return total
+        return total + certificate.screen_fluctuation
+
     table = block_table(dimensions.lmax, dimensions.mmax)
     sky = sky_coefficients(table)
     # The same pipeline with ``H === 1`` on the two quadratures: tier 1a's
@@ -6567,9 +6977,11 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
         table, forward_parts(table, dimensions.qcheck, horizon_free_qcheck_transfer)
     )
 
+    # Tiers 1a and 1c judge the harmonic path alone, so their cubes and their
+    # direct sum both leave a turbulent fluctuation out.
     # Tier 1a: the whole sky without the horizon, on both quadratures.
-    horizon_free = synthesize_parts(table, ((horizon_free_transfer, sky),))
-    horizon_free_qcheck = synthesize_parts(
+    horizon_free = synthesize_harmonic(table, ((horizon_free_transfer, sky),))
+    horizon_free_qcheck = synthesize_harmonic(
         table, ((horizon_free_qcheck_transfer, sky),)
     )
 
@@ -6578,7 +6990,7 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     # ``lmax`` cube above are measured against.  The 64-node sum bounds the
     # 128-node sum's own time quadrature.
     check_table = block_table(dimensions.lcheck, dimensions.mcheck)
-    horizon_free_check = synthesize_parts(
+    horizon_free_check = synthesize_harmonic(
         check_table,
         (
             (
@@ -6813,16 +7225,6 @@ MMODE_IONOSPHERE_DRIFT_MESSAGE: Final = (
     "Remove jones.Z.tec.drift or use execution.simulator='rime'."
 )
 
-#: The exact ``mmode_ionosphere_turbulent`` code and message.
-MMODE_IONOSPHERE_TURBULENT_CODE: Final = "mmode_ionosphere_turbulent"
-MMODE_IONOSPHERE_TURBULENT_MESSAGE: Final = (
-    "execution.simulator='mmode' does not support the turbulent ionospheric "
-    "screen: its structure reaches down to 1 m on the shell, far below the "
-    "angular scale any accepted lmax resolves, so the harmonic sum loses the "
-    "difference between two antennas' columns. Use execution.simulator='rime', "
-    "or a constant or gradient tec."
-)
-
 #: The exact ``mmode_ionosphere_ionex`` code and message.
 MMODE_IONOSPHERE_IONEX_CODE: Final = "mmode_ionosphere_ionex"
 MMODE_IONOSPHERE_IONEX_MESSAGE: Final = (
@@ -6868,15 +7270,11 @@ def _jones_stationarity_issues(jones: Any) -> list[Any]:
     * ``T``: every kind.  Niell's hydrostatic mapping has an annual term, which
       is evaluated at the run's first sample; the frame certificate compares
       that with the season of each exposure.
-    * ``Z``: ``constant`` and ``gradient`` screens without a drift; IONEX maps
-      only where every map of the file is the same and is not rotated with the
-      Sun; a field-derived rotation measure only with a fixed field epoch.  A
-      ``turbulent`` screen is refused even when it is static: two antennas'
-      columns differ by structure as fine as their separation on the shell,
-      about 1e-5 rad for 4 m at 350 km.  At 50 MHz on 4 m baselines the
-      harmonic sum was off by the whole effect of the fluctuation (2.8e-2 of
-      the largest visibility against 2.4e-2, for 0.1 TECU rms at 10 km) at
-      ``lmax`` 16, 32 and 48 alike.
+    * ``Z``: ``constant``, ``gradient`` and ``turbulent`` screens without a
+      drift; IONEX maps only where every map of the file is the same and is not
+      rotated with the Sun; a field-derived rotation measure only with a fixed
+      field epoch.  A turbulent screen's fluctuation does not go through the
+      transfer (:class:`ScreenQuadrature`).
 
     A term of any other class is refused: the list names what is accepted.
     """
@@ -6951,9 +7349,8 @@ def _jones_stationarity_issues(jones: Any) -> list[Any]:
 
 
 def _ionosphere_stationarity_issues(term: Any) -> list[Any]:
-    """Return the issues of a ``Z`` that moves or that ``lmax`` cannot resolve."""
+    """Return the issues of a ``Z`` that changes with time."""
     from radiosim.core.jones.ionex import ResolvedIonexTecModel
-    from radiosim.core.jones.ionosphere_screens import ResolvedTurbulentTecModel
     from radiosim.io.config import ConfigIssue
 
     issues: list[Any] = []
@@ -6972,15 +7369,6 @@ def _ionosphere_stationarity_issues(term: Any) -> list[Any]:
                     stage="unsupported",
                 )
             )
-    if type(model) is ResolvedTurbulentTecModel:
-        issues.append(
-            ConfigIssue(
-                "jones.Z.tec",
-                MMODE_IONOSPHERE_TURBULENT_CODE,
-                MMODE_IONOSPHERE_TURBULENT_MESSAGE,
-                stage="unsupported",
-            )
-        )
     if getattr(model, "drift", None) is not None:
         issues.append(
             ConfigIssue(

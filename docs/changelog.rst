@@ -6,6 +6,30 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **m-mode: a static turbulent ionosphere (every m-mode** ``scientific_sha256``
+  **moves).** ``jones.Z.tec.kind: turbulent`` without a ``drift`` runs under
+  ``execution.simulator: mmode``; the refusal ``mmode_ionosphere_turbulent`` is gone.
+  The screen's uniform background takes the harmonic path. What its fluctuation
+  adds is integrated exactly along each source's own track, over every exposure,
+  with panels that follow the screen's 1 m wavelength, so the screen is nowhere
+  band-limited. The certificate integrates the same tracks with a 64- and a
+  128-node rule on different panels and in both frames. No gate or certificate
+  limit changed, and a screen too strong for the frozen frame is refused by the
+  certificate. Fixture: three antennas with 3.4 to 4 m baselines, 50 MHz, 0.1 TECU
+  rms at 10 km, two polarized sources 8 and 15 deg from the pole, ``lmax`` 16, 49
+  samples. The fluctuation moves the cube by 7.7e-3 of the largest visibility, the
+  run passes with a deficit of 3.257e-4 (3.255e-4 with the uniform column alone),
+  and the certificate's frame error is 7.8e-5 Jy of its 7.9e-5 limit. For one
+  exposure of a source 1.5 deg from the pole, the fluctuation agrees with ``rime``
+  to 6e-6 of itself on ``rime``'s own directions. Each rule takes 1.1e5 nodes
+  per source and exposure there, and the run 21 minutes with 6 workers on an M1
+  Max (6 minutes for the uniform column);
+  ``execution.solver.workers`` now sets the threads of this integral.
+  The refusal's stated evidence was itself wrong: it compared the harmonic sum
+  with a ``rime`` average of eight samples per exposure, which does not resolve the
+  screen. On the first exposure of the 15 deg source the resolved fluctuation is
+  3.9e-3 Jy, and the eight-sample average misses it by 8.4e-3 Jy.
+
 - **m-mode: sources near and across the horizon, polarized** ``celestial`` **and**
   ``az_za`` **frames, a better frozen frame and a stated accuracy (breaking; every
   m-mode** ``scientific_sha256`` **moves).** Fractions below are of the run's
@@ -277,9 +301,7 @@ Added
   (``mmode_static_gain``, ``mmode_time_smearing``, ``mmode_ionosphere_drift``,
   ``mmode_ionosphere_ionex``, ``mmode_ionosphere_field_epoch``); the config-time
   gain rule, which read only the array-wide ``time_model``, now also reads the
-  per-antenna ones and ``fluctuation``. The ``turbulent`` screen is refused even when
-  static (``mmode_ionosphere_turbulent``): on 4 m baselines at 50 MHz the harmonic
-  sum missed the whole effect of the fluctuation at ``lmax`` 16, 32 and 48. ``T`` is
+  per-antenna ones and ``fluctuation``. ``T`` is
   refused for a sky that reaches the horizon (``mmode_troposphere_horizon``). Below
   the lowest elevation a visible source reaches, the kernel of ``T``, ``Z`` and a
   displaced beam is continued by a smooth fold of the direction; at and above it

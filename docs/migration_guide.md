@@ -309,8 +309,12 @@ keeps both fingerprints. With it:
   moves is refused by its own code: `mmode_static_gain` (now also for a
   per-antenna time model and a fluctuation at config time, and for a gain table
   with a time axis at setup), `mmode_time_smearing`, `mmode_ionosphere_drift`,
-  `mmode_ionosphere_ionex`, `mmode_ionosphere_field_epoch`. New refusals:
-  `mmode_ionosphere_turbulent` and `mmode_troposphere_horizon`.
+  `mmode_ionosphere_ionex`, `mmode_ionosphere_field_epoch`. New refusal:
+  `mmode_troposphere_horizon`.
+- A static `turbulent` screen runs; only a drifting one is refused. Its
+  fluctuation is integrated along each source's track, which is slow: set
+  `execution.solver.workers`, and keep the sky to a few sources. The frame
+  certificate refuses a screen too strong for the frozen frame.
 - Runs with `T`, `Z`, squint or a pointing offset need a finer transfer grid than
   a plain run (`quadrature_nside: 16` where 8 was enough on the test fixture).
 - `section6_kernel` takes `term_time_mjd`, and `KernelContext` has the fields

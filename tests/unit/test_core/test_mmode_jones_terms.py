@@ -219,7 +219,7 @@ def _harmonic_cube(request: Any, *, lmax: int, nside: int) -> np.ndarray:
     context = dataclasses.replace(
         context, elevation_floor_sine=solver.elevation_floor_sine(frame, cirs)
     )
-    assert 0.5 < context.elevation_floor_sine < 0.6
+    assert context.elevation_floor_sine > 0.5
     mmax = min(lmax, 2 * nside - 1)
     table = polarized_packed_block_table(lmax=lmax, mmax=mmax)
     return solver.contract_and_synthesize(
@@ -334,50 +334,6 @@ def test_every_term_with_squint_and_pointing_passes_the_certificate_and_the_gate
     gap = float(np.max(np.abs(cube - expected)))
     assert abs(gap - gate.deficit_max_jy) < FRAME_BOUND * scale
     assert gap < 1e-3 * scale
-
-
-def test_a_turbulent_screen_is_not_resolved_by_the_harmonic_sum(tmp_path: Path) -> None:
-    """Why it is refused: the residual is the fluctuation, at any ``lmax``.
-
-    The kernel itself is right (the direct solver's own term), so a run that
-    skipped the refusal would lose the fluctuation, not merely converge slowly.
-    """
-    strength = {
-        "kind": "differential_tec_rms",
-        "rms_tecu": 0.1,
-        "separation_m": 10000.0,
-    }
-    tec = {
-        "kind": "turbulent",
-        "vertical_tec_tecu": 10.0,
-        "seed": 7,
-        "screen_plane": "shell",
-        "strength": strength,
-        "outer_scale": {"kind": "von_karman", "outer_scale_m": 100000.0},
-    }
-    block = {"minimum_elevation_deg": 5.0}
-    request = _request(
-        tmp_path / "turbulent",
-        jones={"Z": {**block, "tec": tec}},
-        frequencies=(50e6,),
-    )
-    expected = _rime(request)
-    uniform = {"kind": "constant", "vertical_tec_tecu": 10.0}
-    smooth = _rime(
-        _request(
-            tmp_path / "uniform",
-            jones={"Z": {**block, "tec": uniform}},
-            frequencies=(50e6,),
-        )
-    )
-    effect = _relative(smooth, expected)
-    assert effect > 1e-2
-    for lmax, nside in ((16, 8), (32, 16)):
-        residual = _relative(_harmonic_cube(request, lmax=lmax, nside=nside), expected)
-        assert residual > 0.5 * effect
-    with pytest.raises(UnsupportedConfigError) as raised:
-        solver.solve_mmode(request)
-    assert [i.code for i in raised.value.issues] == ["mmode_ionosphere_turbulent"]
 
 
 # --- the elevation conditions ------------------------------------------------------

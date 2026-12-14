@@ -489,13 +489,10 @@ antennas or to the ground over the sidereal day:
      - taken only if constant
      - ``mmode_ionosphere_ionex`` unless every map of the file is the same and
        ``time_interpolation`` is ``nearest`` or ``linear``.
-   * - ``Z``: ``turbulent``, also without a drift
-     - refused
-     - ``mmode_ionosphere_turbulent``: static, but two antennas' columns differ by
-       structure as fine as their separation on the shell. On 4 m baselines at
-       50 MHz, with 0.1 TECU rms at 10 km, the harmonic sum missed ``rime`` by
-       2.8e-2, 2.8e-2 and 3.2e-2 of the largest visibility at ``lmax`` 16, 32 and
-       48, as much as the whole effect of the fluctuation (2.4e-2).
+   * - ``Z``: ``turbulent`` without a drift
+     - taken
+     - Its uniform background takes the harmonic path and its fluctuation is
+       integrated along each source's track; see below.
 
 ``T``, ``Z``, squint and pointing offsets are defined above the horizon, and the
 harmonic expansion needs them over the whole sphere. The cube reads the kernel
@@ -533,6 +530,46 @@ converged, those terms were within 2.5e-6 to 7.7e-6 of ``rime``, the largest for
 them. Constant IONEX maps converge more
 slowly because their interpolation has kinks at the map's grid lines. An ITU-R
 P.676 opacity was not measured.
+
+.. _mmode-turbulent-screen:
+
+**A static turbulent screen.** A ``turbulent`` ``tec`` has structure down to 1 m on
+the shell, about 1e-6 rad seen from the ground, so no transfer grid samples it and
+no ``lmax`` expands it. Nor can its phase be moved onto the sky: the screen is fixed
+to the ground and a source moves through it, so each source sees a different phase
+at every instant. The solver splits the kernel exactly into that of the screen's
+uniform background column, which takes the harmonic path like a ``constant``
+``tec``, and the rest. The rest is needed only along each source's own track, where
+it is a function of one variable whose fastest wavelength is the screen's 1 m, and
+the solver integrates it there over every exposure with Gauss-Legendre panels
+short enough to follow that wavelength. Nothing is band-limited and nothing is
+left out. This part is a direct sum, not a harmonic one: for it, ``mmode`` does what
+``rime`` would do with some 1e5 samples per exposure.
+
+* **What checks it.** The frame certificate integrates the same tracks, frozen and
+  operational, with 64- and 128-node rules on different panels and refuses a run
+  in which they differ by more than its 1e-11 limit. Tier 2 compares the complete
+  published cube with the 128-node frozen sum; tiers 1a and 1c judge the harmonic
+  path, so they see the background column. No limit changed.
+* **What limits it.** The frozen frame is off by up to 1.1e-6 rad over the day,
+  some tenths of a metre to a metre on the shell, as large as the screen's
+  smallest structure. The certificate bounds the result and refuses a screen that
+  is too strong. On the fixture above at 50 MHz (``lmax = 16``, 49 samples) 0.1
+  TECU rms at 10 km passed with 7.8e-5 Jy of a limit of 7.9e-5; the error grows with the
+  screen's strength and falls with frequency.
+* **What it costs.** The nodes are proportional to the distance the pierce point
+  covers: 1.1e5 for each exposure and rule on average, for two sources 8 and 15
+  degrees from the pole, each node evaluated over every Fourier mode of the
+  screen. There are two rules and two frames. That run took 21 minutes on an
+  M1 Max with ``execution.solver.workers: 6``, against 6 for a ``constant`` column.
+  The workers share this integral and change no bit of it. Use few sources.
+
+On that run the fluctuation moved the cube by 7.7e-3 of the largest visibility, and
+the recorded deficit was 3.257e-4, against 3.255e-4 with the uniform column alone.
+One exposure of a source 1.5 degrees from the pole agreed with ``rime``, averaged
+with 160 panels of 48 nodes, to 6e-6 of the fluctuation on ``rime``'s own
+directions. An average of ``rime`` over a few samples per exposure does not resolve
+the screen and is not a reference for it.
 
 A source that goes below a term's own ``minimum_elevation_deg`` is refused with
 the message ``rime`` gives. ``rime`` looks at its sample instants; m-mode

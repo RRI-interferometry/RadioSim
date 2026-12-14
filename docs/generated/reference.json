@@ -9010,16 +9010,6 @@
         },
         {
           "called_in_package": true,
-          "code": "mmode_ionosphere_turbulent",
-          "error": "UnsupportedConfigError",
-          "field": "jones.Z.tec",
-          "message": "execution.simulator='mmode' does not support the turbulent ionospheric screen: its structure reaches down to 1 m on the shell, far below the angular scale any accepted lmax resolves, so the harmonic sum loses the difference between two antennas' columns. Use execution.simulator='rime', or a constant or gradient tec.",
-          "raised_in": "radiosim.core.mmode.solver._ionosphere_stationarity_issues",
-          "solver": "mmode",
-          "stage": "run"
-        },
-        {
-          "called_in_package": true,
           "code": "mmode_ionosphere_drift",
           "error": "UnsupportedConfigError",
           "field": "jones.Z.tec.drift",

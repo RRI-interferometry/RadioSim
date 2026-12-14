@@ -297,6 +297,7 @@ _STATIC_VARIANTS: dict[str, dict[str, Any]] = {
             "faraday": {"rotation_measure_rad_m2": 0.5},
         }
     },
+    "Z-turbulent": {"Z": {"tec": _TURBULENT}},
     "Z-field-fixed-epoch": {
         "Z": {
             "tec": {"kind": "constant", "vertical_tec_tecu": 12.0},
@@ -320,14 +321,8 @@ _DRIFT = {
     "reference_epoch_utc": "2025-01-01T00:00:00",
 }
 
-#: Every kind of the surface that moves in the frozen frame, and the static
-#: screen no ``lmax`` resolves: section, code, path.
+#: Every kind of the surface that moves in the frozen frame: section, code, path.
 _VARYING_CASES: dict[str, tuple[dict[str, Any], str, str]] = {
-    "Z-turbulent": (
-        {"Z": {"tec": _TURBULENT}},
-        "mmode_ionosphere_turbulent",
-        "jones.Z.tec",
-    ),
     "Z-turbulent-drift": (
         {"Z": {"tec": {**_TURBULENT, "drift": _DRIFT}}},
         "mmode_ionosphere_drift",
@@ -699,7 +694,6 @@ def test_mmode_aggregates_unsupported_inputs_before_computation(
     # moving parts of the ionosphere remain.
     assert {(issue.path, issue.code) for issue in raised.value.issues} == {
         ("beams", "mmode_offset_reflector"),
-        ("jones.Z.tec", "mmode_ionosphere_turbulent"),
         ("jones.Z.tec.drift", "mmode_ionosphere_drift"),
         ("jones.Z.faraday_from_tec.field_epoch", "mmode_ionosphere_field_epoch"),
     }
