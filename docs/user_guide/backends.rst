@@ -284,13 +284,14 @@ so NumPy and Dask inherit "no compilation" without importing anything. The JAX
 backend overrides them with ``True`` and ``jax.jit``.
 
 Exactly **one** kernel is compiled --
-:func:`radiosim.core.contraction.baseline_contraction`, the per-time
-contraction, batched over baselines and frequency channels, that turns the
+:func:`radiosim.core.contraction.baseline_contraction`, the contraction,
+batched over baselines, frequency channels and time steps, that turns the
 antenna Jones matrices, the coherency matrices, the geometric phase, and the
-Gaussian envelope into ``(B, F, 2, 2)`` visibilities. It is the only place in
+Gaussian envelope into ``(B, F, 2, 2)`` visibilities, ``F`` counting the
+channels of every time step in the call. It is the only place in
 RadioSim that calls ``backend.compile``. The sum runs over sources only, so a
-channel computed in a batch is the same arithmetic as that channel computed
-alone, and the batching moves no NumPy or Dask ``whole_array`` bit. The
+channel or time step computed in a batch is the same arithmetic as it is alone,
+and the batching moves no NumPy or Dask ``whole_array`` bit. The
 uncompiled function stays the reference implementation and is what NumPy and
 Dask always execute.
 
@@ -313,8 +314,8 @@ Two consequences of compiling this kernel, both measurable with
   baseline when that alone is more). NumPy allocates its temporaries on every
   call, and larger ones cost more time than the batching saves. The 4096 was
   swept on three problems on a Ryzen 9 5900X and one on an M1 Max, which prefer
-  different values; 131072 was not chosen by a
-  sweep (see `Effect of the channel batch`_). A block is one channel on
+  different values; 131072 was swept on eight on each machine (see
+  `Effect of the time batch`_). A block is one channel on
   Dask, where batching only adds tasks to the graph, and elsewhere no more
   channels than fit in one kernel call for a single baseline. The gathered
   antenna Jones matrices and the phase are formed for one chunk only. What is
@@ -324,6 +325,13 @@ Two consequences of compiling this kernel, both measurable with
   ``(B, F, S)`` envelope counted against the same limit. The compiled kernel
   therefore sees up to two baseline-chunk sizes and up to two channel counts per
   source bucket, and compiles once for each combination.
+- **Time steps.** Each time step is prepared on the host on its own. Consecutive
+  steps with the same number of visible sources are contracted by one kernel
+  call when all their baselines and channels fit in it, so only runs whose single
+  step is small are affected. NumPy then fills the call. JAX takes at most four
+  steps, and the largest such number that divides the run (or a solver worker's
+  share of it), so that a shorter last block does not need a compilation of its
+  own; a run of 17 steps is not batched. Dask takes one step.
 
 Host-side stages
 ----------------

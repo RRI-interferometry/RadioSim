@@ -996,9 +996,13 @@ def test_geometric_phase_is_implemented_exactly_once() -> None:
     healpix = _source("src/radiosim/core/visibility_healpix.py")
     for text in (point, healpix):
         assert "GeometricPhaseJones" not in text
-        # The formula is called, never re-spelled.
+        # The formula is called, never re-spelled: both solvers take the phase of
+        # a block from the one helper that calls it.
         assert "backend.exp(-2j * np.pi" not in text
-        assert "geometric_phase(" in text
+        assert text.count("phase=block_phase(") == 1
+    block = _source("src/radiosim/core/contraction.py")
+    assert "backend.exp(-2j * np.pi" not in block
+    assert block.count("geometric_phase(") == 1
 
     geometric = _source("src/radiosim/core/jones/geometric.py")
     assert geometric.count("backend.exp(-2j * np.pi") == 1
@@ -1019,7 +1023,8 @@ def test_the_non_coplanar_w_contribution_is_already_exact(tmp_path) -> None:
     """
     assert "bl_w * (dir_n - 1.0)" in _source("src/radiosim/core/jones/geometric.py")
     for solver in ("visibility.py", "visibility_healpix.py"):
-        assert "geometric_phase(" in _source(f"src/radiosim/core/{solver}")
+        assert "phase=block_phase(" in _source(f"src/radiosim/core/{solver}")
+    assert "geometric_phase(" in _source("src/radiosim/core/contraction.py")
 
     instrument, beam_system, receptors = _solver_components(tmp_path)
     kwargs: dict[str, Any] = {
