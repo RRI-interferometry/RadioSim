@@ -472,6 +472,8 @@ def test_the_channel_count_does_not_multiply_the_kernel_calls(
     of this sky.
     """
     monkeypatch.setattr(contraction, "_TARGET_NUMPY_KERNEL_PAIRS", _TARGET_KERNEL_PAIRS)
+    # Time steps share a call too; that has its own tests.
+    monkeypatch.setattr(contraction, "time_block_limit", lambda *_, **__: 1)
     shapes: list[tuple[int, ...]] = []
     original = contraction.baseline_contraction
 

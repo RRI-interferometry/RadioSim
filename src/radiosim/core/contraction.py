@@ -1,9 +1,10 @@
-"""The one compiled solver kernel: the per-time contraction over channels.
+"""The one compiled solver kernel: the contraction over a block of cells.
 
 RadioSim compiles exactly **one** kernel, and this module is it: the
-contraction, batched over baselines and frequency channels, that turns the
-per-antenna Jones matrices, the coherency matrices, the geometric phase, and the
-Gaussian envelope of one time step into its ``(B, F, 2, 2)`` block.
+contraction, batched over baselines and over *cells* (one frequency channel of
+one time step each), that turns the per-antenna Jones matrices, the coherency
+matrices, the geometric phase, and the Gaussian envelope of a block of time
+steps and channels into its ``(B, F, 2, 2)`` block, ``F`` counting the cells.
 
 Three properties make the private six-argument leaf the right and only
 compilation boundary:
@@ -11,7 +12,7 @@ compilation boundary:
 - it is pure -- every input is an array, nothing is read from or written to
   enclosing state;
 - the solvers stabilize its source axis and this module schedules its baseline
-  and channel axes; a full chunk and an uneven tail may have different shapes,
+  and cell axes; a full chunk and an uneven tail may have different shapes,
   but each recurring leaf signature is reusable;
 - it is where essentially all of the solver's floating-point work happens, while
   the astropy coordinate transforms, the horizon mask, the Planck conversion and
@@ -19,9 +20,9 @@ compilation boundary:
   of scope for compilation.
 
 The uncompiled :func:`baseline_contraction` function is the reference leaf and
-is what NumPy and Dask execute. Its operands may carry a channel axis between
-the baseline and the source axis; the sum runs over sources only, so a channel
-computed in a batch is the same arithmetic as that channel computed alone.
+is what NumPy and Dask execute. Its operands may carry a cell axis between the
+baseline and the source axis; the sum runs over sources only, so a cell
+computed in a batch is the same arithmetic as that cell computed alone.
 :func:`baseline_contraction_for` always returns an uncompiled Python scheduling
 wrapper. The wrapper chunks only baseline-bearing operands, calls one private
 six-argument leaf in baseline order, and concatenates its outputs. A backend
@@ -30,34 +31,42 @@ exactly once to that private leaf, never to the scheduling wrapper; there is no
 separate "enable jit" switch.
 
 :func:`contract_channel_block` is what both solvers call. It takes the
-per-channel host-side operands of a block of channels, forms the
-baseline-bearing ones -- the gathered antenna Jones matrices and the geometric
-phase -- one bounded baseline chunk at a time, and hands each chunk to the
-contraction. :func:`channel_blocks` picks the block.
+per-cell operands of a block, forms the baseline-bearing ones -- the gathered
+antenna Jones matrices and the geometric phase -- one bounded baseline chunk at
+a time, and hands each chunk to the contraction. Two rules pick the block:
+:func:`time_blocks` groups consecutive time steps that fit one leaf call
+together, and :func:`channel_blocks` splits the channels of a time step that
+does not fit one. The per-time inputs (coordinates, horizon mask, beams) are
+always prepared one time step at a time, on the host.
 
 ``vmap`` is deliberately not used: each leaf is already expressed as batched
-array operations over leading baseline and channel axes, which XLA fuses
-directly, and ``vmap`` is permitted only *inside* that leaf, never over the
-wrapper or the time axis.
+array operations over leading baseline and cell axes, which XLA fuses directly,
+and ``vmap`` is permitted only *inside* that leaf, never over the wrapper.
 """
 
 import math
 import operator
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+from radiosim.core.jones.geometric import geometric_phase
 
 if TYPE_CHECKING:
     from radiosim.backends.base import ArrayBackend
 
 __all__ = [
     "ChannelOperands",
+    "TimeStep",
     "baseline_contraction",
     "baseline_contraction_for",
+    "block_phase",
     "channel_blocks",
     "contract_channel_block",
+    "time_block_limit",
+    "time_blocks",
 ]
 
 
@@ -73,10 +82,14 @@ _TARGET_KERNEL_PAIRS = 131_072
 #: this size they are reused. The split never changes a result.
 _TARGET_NUMPY_KERNEL_PAIRS = 4_096
 
-#: Maximum desired ``2x2`` matrices held for one block of channels before any
-#: baseline chunk is formed: 64 MiB at ``complex128``. One channel is always
-#: taken, however large its operands are.
+#: Maximum desired ``2x2`` matrices held for one block of cells before any
+#: baseline chunk is formed: 64 MiB at ``complex128``. One cell is always taken,
+#: however large its operands are.
 _TARGET_CHANNEL_BLOCK_MATRICES = 1_048_576
+
+#: How many arrays a compiling backend stacks, or unstacks, in one operation.
+#: XLA compiles one program per argument count, in a time that grows with it.
+_STACK_WIDTH = 16
 
 
 def baseline_contraction(
@@ -89,13 +102,14 @@ def baseline_contraction(
     *,
     backend: "ArrayBackend",
 ) -> Any:
-    """Contract one time step over sources, for all baselines and channels.
+    """Contract one block of cells over sources, for all baselines.
 
-    Computes, for every baseline ``b`` and channel ``f``::
+    Computes, for every baseline ``b`` and cell ``f`` (one channel of one time
+    step)::
 
         V[b, f] = sum_s  weight[b, f, s] * (J_p[b, f, s] @ C[f, s] @ J_q[b, f, s]^H)
 
-    The channel axis is optional: every operand has it, as the shapes below, or
+    The cell axis is optional: every operand has it, as the shapes below, or
     none does.
 
     Parameters
@@ -214,7 +228,7 @@ def _baseline_contraction_for_policy(
         stokes_i: Any,
     ) -> Any:
         # Everything between the baseline axis and the 2x2 matrix is one
-        # baseline's share of the leaf: channels, if present, times sources.
+        # baseline's share of the leaf: cells, if present, times sources.
         n_baselines = int(jones_p.shape[0])
         pairs_per_baseline = math.prod(int(size) for size in jones_p.shape[1:-2])
         if target is None or n_baselines == 0 or pairs_per_baseline == 0:
@@ -296,9 +310,61 @@ class ChannelOperands:
     envelope: Any
 
 
-def _leaf_pair_target(backend: "ArrayBackend") -> int:
-    """Return the baseline-channel-source pairs one leaf of ``backend`` aims at."""
-    return _TARGET_NUMPY_KERNEL_PAIRS if backend.xp is np else _TARGET_KERNEL_PAIRS
+@dataclass(frozen=True, slots=True)
+class TimeStep:
+    """One time step as a solver prepared it, before anything is contracted.
+
+    ``dir_l``, ``dir_m`` and ``dir_n`` are the ``(S,)`` direction cosines of the
+    step's visible sources in the backend's array domain, ``phase_center_enu``
+    the tracked centre's three ENU components at this instant (``None`` for the
+    fixed zenith), and ``channel_operands(channel)`` builds one channel's kernel
+    operands and its ``M`` factor on demand, so a step that waits for its block
+    holds no Jones matrices.
+    """
+
+    n_sources: int
+    dir_l: Any
+    dir_m: Any
+    dir_n: Any
+    phase_center_enu: tuple[float, float, float] | None
+    channel_operands: Callable[[int], tuple[ChannelOperands, Any]]
+
+
+def _leaf_pair_target(backend: "ArrayBackend | None") -> int:
+    """Return the baseline-cell-source triples one leaf of ``backend`` aims at.
+
+    ``None`` gives the largest target any backend has.
+    """
+    if backend is not None and backend.xp is np:
+        return _TARGET_NUMPY_KERNEL_PAIRS
+    return _TARGET_KERNEL_PAIRS
+
+
+def _is_lazy(backend: "ArrayBackend | None") -> bool:
+    """Whether ``backend`` builds a task graph rather than computing arrays.
+
+    Such a backend takes one cell at a time: batching saves dispatches and
+    compilations, and a task graph has neither, only more chunks to merge.
+    """
+    return (
+        backend is not None
+        and backend.xp is not np
+        and not backend.supports_compilation
+    )
+
+
+def _cells_held(
+    *, n_antennas: int, n_baselines: int, n_sources: int, has_envelope: bool
+) -> int:
+    """Return how many cells' kept operands fit the block's matrix target.
+
+    The kept operands are the per-antenna Jones matrices, and the ``(B, S)``
+    real envelope when the run has one (eight reals to a matrix).
+    """
+    matrices = n_antennas * n_sources
+    if has_envelope:
+        matrices += n_baselines * n_sources // 8
+    return _TARGET_CHANNEL_BLOCK_MATRICES // max(1, matrices)
 
 
 def channel_blocks(
@@ -315,34 +381,190 @@ def channel_blocks(
     A block holds every channel it can while the operands kept for all of its
     channels at once stay within ``_TARGET_CHANNEL_BLOCK_MATRICES``, and while
     one baseline of it stays within the pair target of ``backend``'s leaf. The
-    kept operands are the per-antenna Jones matrices, and the ``(B, S)`` real
-    envelope when the run has one (eight reals to a matrix). The split never
-    changes a result: channels are independent.
+    split never changes a result: channels are independent.
 
-    A lazy backend takes one channel at a time: batching saves dispatches and
-    compilations, and a task graph has neither, only more chunks to merge.
-    ``backend=None`` gives the largest blocks any backend forms, which is what
-    the memory estimate needs.
+    A lazy backend takes one channel at a time. ``backend=None`` gives the
+    largest blocks any backend forms, which is what the memory estimate needs.
     """
-    target = _TARGET_KERNEL_PAIRS
-    if backend is not None:
-        if backend.xp is not np and not backend.supports_compilation:
-            return [range(channel, channel + 1) for channel in range(n_channels)]
-        target = _leaf_pair_target(backend)
-    matrices = n_antennas * n_sources
-    if has_envelope:
-        matrices += n_baselines * n_sources // 8
-    size = max(
-        1,
-        min(
-            n_channels,
-            _TARGET_CHANNEL_BLOCK_MATRICES // max(1, matrices),
-            target // max(1, n_sources),
-        ),
-    )
+    if _is_lazy(backend):
+        size = 1
+    else:
+        size = max(
+            1,
+            min(
+                n_channels,
+                _cells_held(
+                    n_antennas=n_antennas,
+                    n_baselines=n_baselines,
+                    n_sources=n_sources,
+                    has_envelope=has_envelope,
+                ),
+                _leaf_pair_target(backend) // max(1, n_sources),
+            ),
+        )
     return [
         range(start, min(start + size, n_channels))
         for start in range(0, n_channels, size)
+    ]
+
+
+def time_block_limit(
+    n_channels: int,
+    *,
+    n_antennas: int,
+    n_baselines: int,
+    n_sources: int,
+    has_envelope: bool,
+    backend: "ArrayBackend | None" = None,
+) -> int:
+    """Return how many time steps of ``n_sources`` sources one block may hold.
+
+    Steps are batched while all baselines and channels of all of them fit
+    **one** leaf call, so a block of several steps is always one call of the
+    kernel. A step that fills a leaf by itself gains nothing from a neighbour,
+    which would only be held in memory beside it, and stays alone. A lazy
+    backend takes one step at a time; ``backend=None`` is as in
+    :func:`channel_blocks`.
+    """
+    if _is_lazy(backend):
+        return 1
+    triples = n_baselines * n_channels * n_sources
+    held = _cells_held(
+        n_antennas=n_antennas,
+        n_baselines=n_baselines,
+        n_sources=n_sources,
+        has_envelope=has_envelope,
+    )
+    return max(
+        1,
+        min(
+            _leaf_pair_target(backend) // max(1, triples),
+            held // max(1, n_channels),
+        ),
+    )
+
+
+def time_blocks(
+    steps: Iterable[TimeStep | None],
+    *,
+    n_channels: int,
+    n_antennas: int,
+    n_baselines: int,
+    has_envelope: bool,
+    backend: "ArrayBackend",
+) -> Iterator[list[TimeStep] | None]:
+    """Group consecutive time steps into the blocks one leaf call covers.
+
+    ``steps`` is consumed lazily and in order. Only steps with the same source
+    count share a block: the source axis is never padded for a batch, because
+    the host solvers would then sum a different number of terms. ``None``, a
+    step with nothing above the horizon, closes the open block and is passed
+    through, so the yielded steps are the given ones in the given order.
+    """
+    block: list[TimeStep] = []
+    limit = 1
+    for step in steps:
+        if block and (
+            step is None or step.n_sources != block[0].n_sources or len(block) >= limit
+        ):
+            yield block
+            block = []
+        if step is None:
+            yield None
+            continue
+        if not block:
+            limit = time_block_limit(
+                n_channels,
+                n_antennas=n_antennas,
+                n_baselines=n_baselines,
+                n_sources=step.n_sources,
+                has_envelope=has_envelope,
+                backend=backend,
+            )
+        block.append(step)
+    if block:
+        yield block
+
+
+def block_phase(
+    steps: Sequence[TimeStep],
+    n_channels: int,
+    *,
+    backend: "ArrayBackend",
+    dtype: Any,
+) -> Callable[[Any], Any]:
+    """Return ``contract_channel_block``'s phase for ``steps`` x ``n_channels``.
+
+    The geometric phase ``K`` is applied separately from the chain because it is
+    per-baseline. Its argument and exponential are ``float64``; the phasor then
+    enters the sum over sources at ``dtype``, the accumulation precision, so a
+    ``complex128`` phasor cannot promote a ``single`` sum.
+    """
+    first = steps[0]
+    centre: Any = first.phase_center_enu
+    if len(steps) == 1:
+        dir_l, dir_m, dir_n = first.dir_l, first.dir_m, first.dir_n
+    else:
+        cells = [step for step in steps for _ in range(n_channels)]
+        dir_l = _stack(backend, [cell.dir_l for cell in cells], 0)
+        dir_m = _stack(backend, [cell.dir_m for cell in cells], 0)
+        dir_n = _stack(backend, [cell.dir_n for cell in cells], 0)
+        if centre is not None:
+            centre = np.asarray(
+                [cell.phase_center_enu for cell in cells], dtype=np.float64
+            )
+
+    def phase(uvw_wavelengths: Any) -> Any:
+        return backend.asarray(
+            geometric_phase(
+                uvw_wavelengths=uvw_wavelengths,
+                dir_l=dir_l,
+                dir_m=dir_m,
+                dir_n=dir_n,
+                backend=backend,
+                phase_center_enu=centre,
+            ),
+            dtype=dtype,
+        )
+
+    return phase
+
+
+def _stack(backend: "ArrayBackend", arrays: Sequence[Any], axis: int) -> Any:
+    """Stack equal-shaped arrays along a new axis.
+
+    ``xp.stack`` rather than ``ArrayBackend.stack``: that method is the solvers'
+    one *accumulation* primitive, and this is input batching for the kernel. A
+    compiling backend joins ``_STACK_WIDTH`` arrays at a time, so the programs it
+    builds stay small and do not depend on how many arrays a block has.
+    """
+    xp = backend.xp
+    width = _STACK_WIDTH
+    if not backend.supports_compilation or len(arrays) <= width:
+        return xp.stack(arrays, axis=axis)
+    parts = [
+        xp.stack(arrays[start : start + width], axis=axis)
+        for start in range(0, len(arrays), width)
+    ]
+    while len(parts) > 1:
+        parts = [
+            xp.concatenate(parts[start : start + width], axis=axis)
+            for start in range(0, len(parts), width)
+        ]
+    return parts[0]
+
+
+def _unstack(backend: "ArrayBackend", values: Any) -> list[Any]:
+    """Return the entries of ``values`` along its leading axis, in order."""
+    size = int(values.shape[0])
+    if not backend.supports_compilation or size <= _STACK_WIDTH:
+        return list(values)
+    return [
+        entry
+        for start in range(0, size, _STACK_WIDTH)
+        for entry in _gather(
+            backend, values, np.arange(start, min(start + _STACK_WIDTH, size))
+        )
     ]
 
 
@@ -366,7 +588,10 @@ def contract_channel_block(
     phase: Callable[[Any], Any],
     backend: "ArrayBackend",
 ) -> list[Any]:
-    """Contract one block of channels of one time step, for all baselines.
+    """Contract one block of cells, for all baselines.
+
+    A cell is one channel of one time step. The block is the channels of one
+    step, or all channels of each of several steps, step after step.
 
     Parameters
     ----------
@@ -374,43 +599,43 @@ def contract_channel_block(
         The scheduler from :func:`baseline_contraction_for`, built once per
         solver call.
     channels : sequence of ChannelOperands
-        The block's channels, in order.
+        The block's cells, in order.
     antenna_pairs : tuple of two sequences of int
         For every baseline, the position of its first and of its second antenna
         in ``ChannelOperands.jones``.
     phase : callable
-        ``phase(uvw_wavelengths)`` returns the ``(N, S)`` geometric phase of
-        ``N`` baseline vectors at the accumulation precision.
+        ``phase(uvw_wavelengths)`` returns the ``(N, F, S)`` geometric phase of
+        the ``(N, F, 3)`` vectors of ``N`` baselines in the block's ``F`` cells,
+        at the accumulation precision. :func:`block_phase` builds it.
     backend : ArrayBackend
         Array backend of every operand.
 
     Returns
     -------
     list of array
-        One ``(B, 2, 2)`` block per channel of the block, in channel order, each
-        in selected-baseline order.
+        One ``(B, 2, 2)`` block per cell of the block, in cell order, each in
+        selected-baseline order.
 
     Notes
     -----
     The ``(B, F, S)`` operands are never formed whole: their size is that of
-    the leaf's own baseline chunk, so batching the channels does not multiply
-    the solver's memory by their number.
+    the leaf's own baseline chunk, so batching the cells does not multiply the
+    solver's memory by their number.
     """
     xp = backend.xp
     n_channels = len(channels)
     first = channels[0]
 
-    # ``xp.stack`` rather than ``ArrayBackend.stack``: that method is the solvers'
-    # one *accumulation* primitive, and this is input batching for the kernel.
     if backend.supports_compilation:
         # (A, F, S, 2, 2): antenna-major, so a gather copies whole antennas.
-        stacked = xp.stack(
+        stacked = _stack(
+            backend,
             [
                 channel.jones[position]
                 for position in range(len(first.jones))
                 for channel in channels
             ],
-            axis=0,
+            0,
         )
         jones = stacked.reshape((len(first.jones), n_channels, *stacked.shape[1:]))
 
@@ -429,21 +654,21 @@ def contract_channel_block(
                 (len(positions), n_channels, *rows_of_jones.shape[1:])
             )
 
-    uvw = xp.stack([channel.uvw_wavelengths for channel in channels], axis=1)
+    uvw = _stack(backend, [channel.uvw_wavelengths for channel in channels], 1)
     coherency = (
         None
         if first.coherency is None
-        else xp.stack([channel.coherency for channel in channels], axis=0)
+        else _stack(backend, [channel.coherency for channel in channels], 0)
     )
     stokes_i = (
         None
         if first.stokes_i is None
-        else xp.stack([channel.stokes_i for channel in channels], axis=0)
+        else _stack(backend, [channel.stokes_i for channel in channels], 0)
     )
     envelope = (
         first.envelope
         if isinstance(first.envelope, float)
-        else xp.stack([channel.envelope for channel in channels], axis=1)
+        else _stack(backend, [channel.envelope for channel in channels], 1)
     )
 
     signal = coherency if coherency is not None else stokes_i
@@ -459,16 +684,12 @@ def contract_channel_block(
     blocks: list[Any] = []
     for start in range(0, n_baselines, chunk):
         rows = np.arange(start, min(start + chunk, n_baselines), dtype=np.intp)
-        n_rows = len(rows)
-        chunk_phase = phase(
-            _gather(backend, uvw, rows).reshape((n_rows * n_channels, 3))
-        )
         blocks.append(
             contraction(
                 baseline_jones(position_p[rows]),
                 baseline_jones(position_q[rows]),
                 coherency,
-                chunk_phase.reshape((n_rows, n_channels, n_sources)),
+                phase(_gather(backend, uvw, rows)),
                 envelope
                 if isinstance(envelope, float)
                 else _gather(backend, envelope, rows),
@@ -476,4 +697,4 @@ def contract_channel_block(
             )
         )
     block = blocks[0] if len(blocks) == 1 else xp.concatenate(blocks, axis=0)
-    return list(xp.moveaxis(block, 1, 0))
+    return _unstack(backend, xp.moveaxis(block, 1, 0))

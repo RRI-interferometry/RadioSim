@@ -26,9 +26,12 @@ from radiosim.backends import ArrayBackend
 from radiosim.core.beam import BeamSystem
 from radiosim.core.contraction import (
     ChannelOperands,
+    TimeStep,
     baseline_contraction_for,
+    block_phase,
     channel_blocks,
     contract_channel_block,
+    time_blocks,
 )
 from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu, source_tangent_uv
 from radiosim.core.gaussian_sphere import (
@@ -57,7 +60,7 @@ from radiosim.core.jones.directions import (
     DirectionBatch,
 )
 from radiosim.core.jones.evaluate import evaluate_antenna_jones
-from radiosim.core.jones.geometric import geometric_phase, uvw_in_wavelengths
+from radiosim.core.jones.geometric import uvw_in_wavelengths
 from radiosim.core.jones.parallactic import (
     ParallacticAngleJones,
 )
@@ -800,19 +803,24 @@ def _calculate_visibility(
     # ===========================================================================
     # TIME LOOP: Iterate over time steps, updating source positions each step
     #
-    # Output accumulation: one (B, 2, 2) block per channel, one (B, F, 2, 2)
-    # block per time, and exactly one (T, B, F, 2, 2) assembly per call. Nothing
-    # is written into a pre-allocated cube, so an immutable-array backend performs
-    # one assembly instead of T*B*F whole-cube functional copies.
+    # Each time step is prepared on the host on its own (``_time_step``). Steps
+    # that fit one call of the kernel together are then contracted as one block
+    # (``_time_block``).
     #
-    # Because every time step reads only run-constant inputs and produces its
-    # own independent block, contiguous ranges of time indices are exactly the
-    # unit of solver worker parallelism. ``_time_block``
-    # below is that unit; ``execute_time_blocks`` runs it inline for
-    # ``workers=1`` and on a thread pool otherwise, with ordered reassembly.
+    # Output accumulation: one (B, 2, 2) block per time and channel, one
+    # (B, F, 2, 2) block per time, and exactly one (T, B, F, 2, 2) assembly per
+    # call. Nothing is written into a pre-allocated cube, so an immutable-array
+    # backend performs one assembly instead of T*B*F whole-cube functional copies.
+    #
+    # Because every time step reads only run-constant inputs, contiguous ranges
+    # of time indices are exactly the unit of solver worker parallelism.
+    # ``_time_range`` below is that unit; ``execute_time_blocks`` runs it inline
+    # for ``workers=1`` and on a thread pool otherwise, with ordered reassembly.
     # ===========================================================================
-    def _time_block(time_idx: int, empty_block: list[Any]) -> Any:
-        """Compute the ``(B, F, 2, 2)`` output block for one time index."""
+    has_envelope = bool(has_gaussians or baseline_terms)
+
+    def _time_step(time_idx: int) -> TimeStep | None:
+        """Prepare one time index on the host; ``None`` if nothing is visible."""
         current_obstime = sample_times[time_idx]
 
         # ---- host preprocessing (named stage; see _host_preprocess_time_step)
@@ -822,16 +830,7 @@ def _calculate_visibility(
             location,
         )
         if not np.any(above_horizon):
-            # No sources visible at this time - contribute an exactly zero block
-            # so the time axis keeps its slot in the single final assembly.
-            if not empty_block:
-                empty_block.append(
-                    backend.zeros_complex(
-                        (n_baselines, n_freq, 2, 2),
-                        dtype=output_complex_dtype,
-                    )
-                )
-            return empty_block[0]
+            return None
 
         # The tracked centre's ENU direction at this sample, through the same
         # transform as the sources (``None`` keeps the zenith-drift phase).
@@ -1071,28 +1070,9 @@ def _calculate_visibility(
             else None
         )
 
-        def _phase(uvw_wavelengths: Any) -> Any:
-            """Geometric phase (K) of ``(N, 3)`` baselines: ``(N, n_sources)``.
-
-            K is applied separately from the chain because it is per-baseline.
-            The phase argument and its exponential are float64; the phasor then
-            enters the sum over sources at the accumulation precision, so a
-            complex128 phasor cannot promote a ``single`` sum.
-            """
-            return backend.asarray(
-                geometric_phase(
-                    uvw_wavelengths=uvw_wavelengths,
-                    dir_l=l_dir,
-                    dir_m=m_dir,
-                    dir_n=n_dir,
-                    backend=backend,
-                    phase_center_enu=phase_center_enu_t,
-                ),
-                dtype=jones_complex_dtype,
-            )
-
-        def _channel_operands(freq_idx: int, freq: Any) -> tuple[ChannelOperands, Any]:
+        def _channel_operands(freq_idx: int) -> tuple[ChannelOperands, Any]:
             """Build one channel's kernel operands, and its ``M`` factor."""
+            freq = frequencies[freq_idx]
             # Resolve Stokes at this observation frequency. Reads the matching
             # channel when per_channel_flux is populated;
             # otherwise applies spectral-index extrapolation + Faraday rotation.
@@ -1234,53 +1214,94 @@ def _calculate_visibility(
                 baseline_factors.correlation,
             )
 
-        freq_blocks: list[Any] = []
+        return TimeStep(
+            n_sources=n_sources,
+            dir_l=l_dir,
+            dir_m=m_dir,
+            dir_n=n_dir,
+            phase_center_enu=phase_center_enu_t,
+            channel_operands=_channel_operands,
+        )
+
+    def _time_block(steps: list[TimeStep]) -> list[Any]:
+        """Contract one block of time steps: one ``(B, F, 2, 2)`` array a step.
+
+        A block of several steps holds all of their channels and is one call of
+        the kernel. Only a step that is alone can need several channel blocks.
+        """
+        freq_blocks: list[list[Any]] = [[] for _ in steps]
         for block_channels in channel_blocks(
             n_freq,
             n_antennas=len(selected_rows),
             n_baselines=n_baselines,
-            n_sources=n_sources,
-            has_envelope=bool(has_gaussians or baseline_terms),
+            n_sources=steps[0].n_sources,
+            has_envelope=has_envelope,
             backend=backend,
         ):
             operands, correlations = zip(
                 *(
-                    _channel_operands(freq_idx, frequencies[freq_idx])
+                    step.channel_operands(freq_idx)
+                    for step in steps
                     for freq_idx in block_channels
                 ),
                 strict=True,
             )
             # The one compiled kernel, batched over all baselines and every
-            # channel of the block: one (B, 2, 2) block per channel.
+            # cell of the block: one (B, 2, 2) block per time step and channel.
             blocks = contract_channel_block(
                 contraction,
                 operands,
                 antenna_pairs=antenna_pairs,
-                phase=_phase,
+                phase=block_phase(
+                    steps,
+                    len(block_channels),
+                    backend=backend,
+                    dtype=jones_complex_dtype,
+                ),
                 backend=backend,
             )
-            for block, correlation in zip(blocks, correlations, strict=True):
+            for cell, (block, correlation) in enumerate(
+                zip(blocks, correlations, strict=True)
+            ):
                 accumulated = block
                 if correlation is not None:
                     # ``M``, elementwise on the kernel's own output shape and
                     # *before* the output cast, so closure errors participate
-                    # at accumulation precision.  Nothing downstream of this
-                    # line changes: the per-frequency list, the per-time
-                    # assembly, and the final cube assembly are unchanged.
+                    # at accumulation precision.
                     accumulated = block * correlation
-                freq_blocks.append(
+                freq_blocks[cell // len(block_channels)].append(
                     backend.asarray(accumulated, dtype=output_complex_dtype)
                 )
 
-        # One (B, F, 2, 2) block for this time step.
-        return backend.stack(freq_blocks, axis=1)
+        # One (B, F, 2, 2) block per time step.
+        return [backend.stack(step_blocks, axis=1) for step_blocks in freq_blocks]
 
     def _time_range(start: int, stop: int) -> list[Any]:
         """Compute one contiguous worker share of the time axis, in order."""
-        empty_block: list[Any] = []
-        return [_time_block(time_idx, empty_block) for time_idx in range(start, stop)]
+        outputs: list[Any] = []
+        empty_block: Any = None
+        for steps in time_blocks(
+            (_time_step(time_idx) for time_idx in range(start, stop)),
+            n_channels=n_freq,
+            n_antennas=len(selected_rows),
+            n_baselines=n_baselines,
+            has_envelope=has_envelope,
+            backend=backend,
+        ):
+            if steps is not None:
+                outputs.extend(_time_block(steps))
+                continue
+            # Nothing visible at this time: an exactly zero block keeps the
+            # time axis' slot in the single final assembly.
+            if empty_block is None:
+                empty_block = backend.zeros_complex(
+                    (n_baselines, n_freq, 2, 2),
+                    dtype=output_complex_dtype,
+                )
+            outputs.append(empty_block)
+        return outputs
 
-    time_blocks = execute_time_blocks(
+    cube_blocks = execute_time_blocks(
         _time_range,
         n_times=n_times,
         solver_execution=solver_execution,
@@ -1288,7 +1309,7 @@ def _calculate_visibility(
     )
 
     # One (T, B, F, 2, 2) cube, assembled in a single operation.
-    return backend.stack(time_blocks, axis=0)
+    return backend.stack(cube_blocks, axis=0)
 
 
 def calculate_visibility(
