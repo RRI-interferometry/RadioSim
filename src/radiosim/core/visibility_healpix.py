@@ -1076,6 +1076,7 @@ def _calculate_visibility_healpix(
         empty_block: Any = None
         for steps in time_blocks(
             (_time_step(time_idx) for time_idx in range(start, stop)),
+            n_times=stop - start,
             n_channels=n_freqs,
             n_antennas=len(selected_rows),
             n_baselines=n_baselines,

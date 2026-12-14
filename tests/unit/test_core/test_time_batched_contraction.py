@@ -308,6 +308,7 @@ def test_blocks_keep_the_order_and_never_mix_source_counts(
     blocks = list(
         time_blocks(
             iter(steps),
+            n_times=len(steps),
             n_channels=1,
             n_antennas=2,
             n_baselines=3,
@@ -337,6 +338,7 @@ def test_steps_are_prepared_no_further_ahead_than_one_block(
 
     blocks = time_blocks(
         steps(),
+        n_times=10,
         n_channels=1,
         n_antennas=2,
         n_baselines=3,
@@ -347,6 +349,7 @@ def test_steps_are_prepared_no_further_ahead_than_one_block(
     assert prepared == 3
 
 
+@pytest.mark.parametrize("n_times", [1, 5, 60, 1000])
 @pytest.mark.parametrize("has_envelope", [False, True])
 @pytest.mark.parametrize("name", ["numpy", "jax"])
 @pytest.mark.parametrize(
@@ -360,34 +363,44 @@ def test_a_block_of_several_steps_fits_one_kernel_call(
     n_sources: int,
     name: str,
     has_envelope: bool,
+    n_times: int,
 ) -> None:
-    backend = _backend(name)
-    sizes = {
+    sizes: dict[str, Any] = {
         "n_antennas": n_antennas,
         "n_baselines": n_baselines,
         "n_sources": n_sources,
         "has_envelope": has_envelope,
-        "backend": backend,
     }
-    limit = time_block_limit(n_channels, **sizes)
-    target = contraction._leaf_pair_target(backend)
+    backend = _backend(name)
+    limit = time_block_limit(n_channels, n_times=n_times, **sizes, backend=backend)
     triples = n_baselines * n_channels * n_sources
-    assert limit >= 1
-    assert limit == 1 or limit * triples <= target
+    assert 1 <= limit <= n_times
+    assert limit == 1 or limit * triples <= contraction._leaf_pair_target(backend)
+    # The memory estimate, which names no backend, covers both.
+    assert limit <= time_block_limit(n_channels, n_times=n_times, **sizes)
     if limit > 1:
         # Then the channels of one step are one block as well.
-        assert contraction.channel_blocks(n_channels, **sizes) == [range(n_channels)]
+        blocks = contraction.channel_blocks(n_channels, **sizes, backend=backend)
+        assert blocks == [range(n_channels)]
 
 
-def test_dask_takes_one_step_a_block() -> None:
-    sizes = {
+def test_the_steps_of_a_block_follow_the_backend() -> None:
+    """NumPy fills a leaf, JAX takes a divisor of the run up to 4, Dask one."""
+    sizes: dict[str, Any] = {
         "n_antennas": 2,
         "n_baselines": 3,
         "n_sources": 10,
         "has_envelope": False,
     }
-    assert time_block_limit(1, **sizes, backend=_backend("dask")) == 1
-    assert time_block_limit(1, **sizes, backend=_backend("numpy")) == 4096 // 30
+
+    def limit(name: str, n_times: int) -> int:
+        return time_block_limit(1, n_times=n_times, **sizes, backend=_backend(name))
+
+    assert [limit("dask", n) for n in (1, 60)] == [1, 1]
+    assert [limit("numpy", n) for n in (1, 17, 1000)] == [1, 17, 4096 // 30]
+    pytest.importorskip("jax")
+    counts = (1, 2, 3, 4, 5, 6, 9, 10, 17, 60)
+    assert [limit("jax", n) for n in counts] == [1, 2, 3, 4, 1, 3, 3, 2, 1, 4]
 
 
 @pytest.mark.parametrize("axis", [0, 1])

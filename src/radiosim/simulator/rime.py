@@ -470,12 +470,13 @@ class RIMESimulator(VisibilitySimulator):
             )
             steps = time_block_limit(
                 n_frequencies,
+                n_times=n_times,
                 n_antennas=n_antennas,
                 n_baselines=n_baselines,
                 n_sources=resolved_kernel_sources,
                 has_envelope=has_envelope,
             )
-            return len(channels[0]) if channels else 0, max(1, min(n_times, steps))
+            return len(channels[0]) if channels else 0, steps
 
         channel_block, time_block = _block(has_envelope=False)
         envelope_channel_block, envelope_time_block = _block(has_envelope=True)

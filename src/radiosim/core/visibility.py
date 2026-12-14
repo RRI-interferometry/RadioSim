@@ -1282,6 +1282,7 @@ def _calculate_visibility(
         empty_block: Any = None
         for steps in time_blocks(
             (_time_step(time_idx) for time_idx in range(start, stop)),
+            n_times=stop - start,
             n_channels=n_freq,
             n_antennas=len(selected_rows),
             n_baselines=n_baselines,

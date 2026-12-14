@@ -87,6 +87,11 @@ _TARGET_NUMPY_KERNEL_PAIRS = 4_096
 #: however large its operands are.
 _TARGET_CHANNEL_BLOCK_MATRICES = 1_048_576
 
+#: Most time steps a compiling backend contracts in one block. Swept 1 to 60 on
+#: an M1 Max and a Ryzen 9 5900X: three or four were fastest, and more only add
+#: compilation.
+_MAX_COMPILED_TIME_STEPS = 4
+
 #: How many arrays a compiling backend stacks, or unstacks, in one operation.
 #: XLA compiles one program per argument count, in a time that grows with it.
 _STACK_WIDTH = 16
@@ -411,42 +416,52 @@ def channel_blocks(
 def time_block_limit(
     n_channels: int,
     *,
+    n_times: int,
     n_antennas: int,
     n_baselines: int,
     n_sources: int,
     has_envelope: bool,
     backend: "ArrayBackend | None" = None,
 ) -> int:
-    """Return how many time steps of ``n_sources`` sources one block may hold.
+    """Return how many of ``n_times`` steps of ``n_sources`` sources share a block.
 
-    Steps are batched while all baselines and channels of all of them fit
+    Steps are batched only while all baselines and channels of all of them fit
     **one** leaf call, so a block of several steps is always one call of the
     kernel. A step that fills a leaf by itself gains nothing from a neighbour,
-    which would only be held in memory beside it, and stays alone. A lazy
-    backend takes one step at a time; ``backend=None`` is as in
-    :func:`channel_blocks`.
+    which would only be held in memory beside it, and stays alone.
+
+    A compiling backend builds one program per block shape on every solver call.
+    It takes at most ``_MAX_COMPILED_TIME_STEPS`` steps, and the largest such
+    number that divides ``n_times``, so that no shorter last block needs a
+    program of its own. A lazy backend takes one step at a time.
+    ``backend=None`` is the largest block any backend forms.
     """
     if _is_lazy(backend):
         return 1
-    triples = n_baselines * n_channels * n_sources
+    triples = max(1, n_baselines * n_channels * n_sources)
     held = _cells_held(
         n_antennas=n_antennas,
         n_baselines=n_baselines,
         n_sources=n_sources,
         has_envelope=has_envelope,
-    )
-    return max(
-        1,
-        min(
-            _leaf_pair_target(backend) // max(1, triples),
-            held // max(1, n_channels),
-        ),
-    )
+    ) // max(1, n_channels)
+
+    def fitting(target: int) -> int:
+        return max(1, min(n_times, held, target // triples))
+
+    eager = fitting(_TARGET_NUMPY_KERNEL_PAIRS)
+    compiled = min(_MAX_COMPILED_TIME_STEPS, fitting(_TARGET_KERNEL_PAIRS))
+    if backend is None:
+        return max(eager, compiled)
+    if not backend.supports_compilation:
+        return eager
+    return next(steps for steps in range(compiled, 0, -1) if n_times % steps == 0)
 
 
 def time_blocks(
     steps: Iterable[TimeStep | None],
     *,
+    n_times: int,
     n_channels: int,
     n_antennas: int,
     n_baselines: int,
@@ -455,7 +470,7 @@ def time_blocks(
 ) -> Iterator[list[TimeStep] | None]:
     """Group consecutive time steps into the blocks one leaf call covers.
 
-    ``steps`` is consumed lazily and in order. Only steps with the same source
+    ``steps`` holds ``n_times`` entries and is consumed lazily and in order. Only steps with the same source
     count share a block: the source axis is never padded for a batch, because
     the host solvers would then sum a different number of terms. ``None``, a
     step with nothing above the horizon, closes the open block and is passed
@@ -475,6 +490,7 @@ def time_blocks(
         if not block:
             limit = time_block_limit(
                 n_channels,
+                n_times=n_times,
                 n_antennas=n_antennas,
                 n_baselines=n_baselines,
                 n_sources=step.n_sources,
