@@ -214,6 +214,15 @@ inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
 `radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`. Cubes with
 `jones.Q.time_smearing: true` change (see the changelog).
 
+## Q bandwidth smearing and delay terms
+
+A document with `jones.Q.bandwidth_smearing: true` and a delay in `Kd`, `X`,
+`Rc`, `T` or `Z` must now set `jones.Q.bandwidth_delay_terms`. Write `[]` for the
+earlier behaviour, where only the geometric delay smears the channel, or list
+those of `Kd`, `T` and `Z` whose delay acts before the signal is channelized.
+`SmearingFactorJones(...)` requires `non_geometric_delays`; pass `None` for the
+earlier behaviour.
+
 ## FITS image axes and coverage
 
 - A `fits_image` cube with a velocity or wavelength axis has real channel

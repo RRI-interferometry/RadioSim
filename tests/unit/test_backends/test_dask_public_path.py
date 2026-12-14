@@ -68,7 +68,11 @@ _JONES = {
             }
         ],
     },
-    "Q": {"bandwidth_smearing": True, "time_smearing": False},
+    "Q": {
+        "bandwidth_smearing": True,
+        "time_smearing": False,
+        "bandwidth_delay_terms": ["Kd"],
+    },
 }
 
 

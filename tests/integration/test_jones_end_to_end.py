@@ -168,7 +168,11 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
             "faraday": {"rotation_measure_rad_m2": 0.8},
         },
         "M": {"matrix": [[[1.03, 0.0], [0.97, 0.0]], [[0.97, 0.0], [0.95, 0.0]]]},
-        "Q": {"bandwidth_smearing": True, "time_smearing": True},
+        "Q": {
+            "bandwidth_smearing": True,
+            "time_smearing": True,
+            "bandwidth_delay_terms": ["Kd", "T", "Z"],
+        },
     },
 }
 
