@@ -11,7 +11,7 @@ Available implementations:
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Hashable, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
@@ -112,6 +112,15 @@ class ArrayBackend(ABC):
         implementation and is what NumPy and Dask always execute.
         """
         return func
+
+    @property
+    def compile_scope(self) -> Hashable | None:
+        """What may share one compiled kernel with this backend, or ``None``.
+
+        Two backends with equal scopes must give a kernel the same operations,
+        whatever their other settings. ``None``, the default, shares nothing.
+        """
+        return None
 
     def get_real_dtype(
         self,

@@ -129,6 +129,8 @@ def _complete_values(**overrides: Any) -> dict[str, Any]:
         "steady_state_min_seconds": 0.09,
         "steady_state_max_seconds": 0.12,
         "steady_state_iterations": 5,
+        "first_call_kernel_traces": 1,
+        "steady_state_kernel_traces": 0,
         "host_transfer_seconds": 0.001,
         "peak_host_bytes": 1024,
         "backend_memory_info": {"backend": "numpy"},
@@ -313,6 +315,34 @@ def test_p2_the_compiled_call_count_covers_every_timed_and_traced_call() -> None
 
     assert timing.steady_state_iterations == 5
     assert timing.compiled_calls == 7
+
+
+def test_p2_the_first_call_alone_holds_the_compilation() -> None:
+    """One trace in the first call, none in the five steady-state ones.
+
+    The operand shapes are used by no other test, so the first call has to
+    compile; timing the same call again finds the executable ready.
+    """
+    from radiosim.core.contraction import baseline_contraction_for
+
+    def call(backend: Any) -> Any:
+        jones = backend.asarray(np.ones((3, 2, 23, 2, 2), dtype=np.complex128))
+        phase = backend.asarray(np.ones((3, 2, 23), dtype=np.complex128))
+        coherency = backend.asarray(np.ones((2, 23, 2, 2), dtype=np.complex128))
+        # A new scheduler per call, as a new solver call builds one.
+        return lambda: baseline_contraction_for(backend)(
+            jones, jones, coherency, phase, 1.0, None
+        )
+
+    counts = []
+    for name in ("jax", "jax", "numpy"):
+        backend = get_backend(name, **({"device": "cpu"} if name == "jax" else {}))
+        timing = time_backend_call(call(backend), backend=backend)
+        counts.append(
+            (timing.first_call_kernel_traces, timing.steady_state_kernel_traces)
+        )
+
+    assert counts == [(1, 0), (0, 0), (0, 0)]
 
 
 def test_p2_the_retracing_record_reports_whether_the_kernel_was_compiled() -> None:

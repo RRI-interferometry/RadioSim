@@ -649,8 +649,8 @@ def _calculate_visibility_healpix(
         tuple(_position[row_q] for _, row_q in selected_row_pairs),
     )
 
-    # The one compiled kernel, built once per call rather than per step: a fresh
-    # closure on every step would defeat the compilation cache entirely
+    # The one compiled kernel. Solver calls share its leaf, so a compiling
+    # backend reuses the executables of shapes it has already seen.
     contraction = baseline_contraction_for(backend)
     baseline_terms = jones_terms.baseline_terms
 

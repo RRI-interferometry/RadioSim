@@ -699,8 +699,8 @@ def _calculate_visibility(
     n_freq = len(frequencies)
     sample_times = time_grid.as_astropy()
 
-    # The one compiled kernel, built once per call rather than per step: a fresh
-    # closure on every step would defeat the compilation cache entirely
+    # The one compiled kernel. Solver calls share its leaf, so a compiling
+    # backend reuses the executables of shapes it has already seen.
     contraction = baseline_contraction_for(backend)
     # The phase path is float64 under every precision configuration. Kept on the
     # host: ``uvw_in_wavelengths`` divides there and places the quotient.

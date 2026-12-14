@@ -31,7 +31,9 @@ wrapper. The wrapper chunks only baseline-bearing operands, calls one private
 leaf in baseline order, and concatenates its outputs. A backend
 whose ``supports_compilation`` is ``True`` gets ``backend.compile`` applied
 exactly once to that private leaf, never to the scheduling wrapper; there is no
-separate "enable jit" switch.
+separate "enable jit" switch. That leaf is one function object for the life of the
+process, because JAX finds its executables by function identity: a repeated
+solve compiles nothing for a shape it has already met (:func:`kernel_traces`).
 
 :func:`contract_channel_block` is what both solvers call. It takes the
 per-cell operands of a block, forms the baseline-bearing ones -- the gathered
@@ -49,7 +51,7 @@ and ``vmap`` is permitted only *inside* that leaf, never over the wrapper.
 
 import math
 import operator
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -70,6 +72,7 @@ __all__ = [
     "channel_blocks",
     "contract_channel_block",
     "feed_smearing_at",
+    "kernel_traces",
     "time_block_limit",
     "time_blocks",
 ]
@@ -257,19 +260,26 @@ def _rows(start: int, stop: int) -> Callable[[Any], Any]:
     return lambda values: values[start:stop]
 
 
-def _baseline_contraction_for_policy(
-    backend: "ArrayBackend",
-    *,
-    target_kernel_pairs: int | None,
-) -> Any:
-    """Build the contraction scheduler for one explicit pair-count policy.
+#: The one leaf of each compile scope, kept for the life of the process: a
+#: compiling backend reuses its executables only for the same function object.
+_SHARED_LEAVES: dict[Hashable, Callable[..., Any]] = {}
 
-    ``None`` is the retained unbounded control used by performance comparisons.
-    A positive target chunks only the baseline-bearing operands. The source
-    axis is never split because doing so would change its accepted floating-
-    point reduction order.
+_leaf_traces = 0
+
+
+def kernel_traces() -> int:
+    """Return how often this process has traced the kernel for a compiler.
+
+    The Python body of a compiled leaf runs only while it is traced, once per
+    new combination of operand shapes and dtypes; a call that reuses an
+    executable leaves the count alone. Take the difference of two readings.
     """
-    target = _require_target_kernel_pairs(target_kernel_pairs)
+    return _leaf_traces
+
+
+def _contraction_leaf(backend: "ArrayBackend") -> Callable[..., Any]:
+    """Return a new private leaf: the function a compiling backend compiles."""
+    traced = backend.supports_compilation
 
     def leaf(
         jones_p: Any,
@@ -280,6 +290,9 @@ def _baseline_contraction_for_policy(
         stokes_i: Any,
         feed_smearing: Any = None,
     ) -> Any:
+        global _leaf_traces
+        if traced:
+            _leaf_traces += 1
         return baseline_contraction(
             jones_p,
             jones_q,
@@ -291,6 +304,37 @@ def _baseline_contraction_for_policy(
             backend=backend,
         )
 
+    return leaf
+
+
+def _shared_leaf(backend: "ArrayBackend") -> Callable[..., Any]:
+    """Return the leaf every solver call in ``backend``'s compile scope uses."""
+    scope = backend.compile_scope if backend.supports_compilation else None
+    if scope is None:
+        return _contraction_leaf(backend)
+    if scope not in _SHARED_LEAVES:
+        # ``setdefault``: two threads may both get here, and one leaf must win.
+        _SHARED_LEAVES.setdefault(scope, _contraction_leaf(backend))
+    return _SHARED_LEAVES[scope]
+
+
+def _baseline_contraction_for_policy(
+    backend: "ArrayBackend",
+    *,
+    target_kernel_pairs: int | None,
+    leaf: Callable[..., Any] | None = None,
+) -> Any:
+    """Build the contraction scheduler for one explicit pair-count policy.
+
+    ``None`` is the retained unbounded control used by performance comparisons.
+    A positive target chunks only the baseline-bearing operands. The source
+    axis is never split because doing so would change its accepted floating-
+    point reduction order. Without ``leaf`` the scheduler gets a new one, which
+    has no executables yet: what a measurement of compilation needs.
+    """
+    target = _require_target_kernel_pairs(target_kernel_pairs)
+    if leaf is None:
+        leaf = _contraction_leaf(backend)
     compiled_leaf = backend.compile(leaf) if backend.supports_compilation else leaf
 
     def kernel(
@@ -358,9 +402,10 @@ def _baseline_contraction_for_policy(
 def baseline_contraction_for(backend: "ArrayBackend") -> Any:
     """Return the production contraction scheduler for one solver call.
 
-    Build this **once per solver call**, above the time loop, and reuse it. A
-    freshly created closure on every step would defeat the compilation cache and
-    turn a one-off compile into a per-step compile.
+    Every call for one compile scope wraps the same leaf, so a compiling backend
+    traces and compiles one signature once per process, however many solver
+    calls, ``Simulator`` objects or backend instances use it. The executables
+    stay in memory until the process ends or ``jax.clear_caches()`` drops them.
 
     Returns
     -------
@@ -372,6 +417,7 @@ def baseline_contraction_for(backend: "ArrayBackend") -> Any:
     return _baseline_contraction_for_policy(
         backend,
         target_kernel_pairs=_TARGET_KERNEL_PAIRS,
+        leaf=_shared_leaf(backend),
     )
 
 
@@ -522,7 +568,7 @@ def time_block_limit(
     kernel. A step that fills a leaf by itself gains nothing from a neighbour,
     which would only be held in memory beside it, and stays alone.
 
-    A compiling backend builds one program per block shape on every solver call.
+    A compiling backend builds one program per new block shape.
     It takes at most ``_MAX_COMPILED_TIME_STEPS`` steps, and the largest such
     number that divides ``n_times``, so that no shorter last block needs a
     program of its own. A lazy backend takes one step at a time.
