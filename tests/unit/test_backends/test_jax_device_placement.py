@@ -215,6 +215,41 @@ def test_a_cpu_request_leaves_the_gpu_alone(gpu_device, tmp_path, monkeypatch) -
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("other_batch", [1, 1000])
+def test_a_complex64_product_keeps_float32_precision(
+    gpu_device, other_batch: int
+) -> None:
+    """XLA may compute a float32 product in TF32, whose mantissa has 10 bits.
+
+    The shapes are the Jones chain's: a batch of directions times one matrix,
+    and times one matrix per direction. The oracle is the same product in
+    ``complex128`` on the host.
+    """
+    rng = np.random.default_rng(16)
+
+    def draw(batch: int) -> np.ndarray:
+        values = rng.normal(size=(batch, 2, 2)) + 1j * rng.normal(size=(batch, 2, 2))
+        return values.astype(np.complex64)
+
+    left, right = draw(1000), draw(other_batch)
+    exact = np.matmul(left.astype(np.complex128), right.astype(np.complex128))
+    backend = get_backend("gpu", precision="single")
+    assert backend.device == gpu_device
+    for a, b, expected in (
+        (left, right, exact),
+        (
+            right,
+            left,
+            np.matmul(right.astype(np.complex128), left.astype(np.complex128)),
+        ),
+    ):
+        product = backend.matmul(backend.asarray(a), backend.asarray(b))
+        assert product.dtype == np.complex64
+        error = np.abs(backend.to_numpy(product) - expected).max()
+        assert error < 1e-6 * np.abs(expected).max()
+
+
+@pytest.mark.gpu
 def test_gpu_memory_info_counts_the_backends_own_arrays(gpu_device) -> None:
     backend = get_backend("gpu")
     before = backend.memory_info()["device_bytes_in_use"]

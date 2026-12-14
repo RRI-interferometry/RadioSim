@@ -339,6 +339,10 @@ class JAXBackend(ArrayBackend):
     def matmul(self, a: Any, b: Any) -> Any:
         """Matrix multiplication on the selected JAX device.
 
+        The precision is asked for explicitly: at JAX's default, XLA may compute
+        a ``complex64`` product on an NVIDIA GPU in TF32, which keeps 10 of
+        ``float32``'s 23 mantissa bits.
+
         Args:
             a: First matrix
             b: Second matrix
@@ -346,7 +350,7 @@ class JAXBackend(ArrayBackend):
         Returns:
             Matrix product
         """
-        return jnp.matmul(a, b)
+        return jnp.matmul(a, b, precision=jax.lax.Precision.HIGHEST)
 
     def conjugate_transpose(self, a: Any) -> Any:
         """Hermitian conjugate.
