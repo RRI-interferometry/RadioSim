@@ -614,7 +614,10 @@ left out. This part is a direct sum, not a harmonic one: for it, ``mmode`` does 
   degrees from the pole, each node evaluated over every Fourier mode of the
   screen. There are two rules and two frames. The integral took 10 minutes on an
   M1 Max with ``execution.solver.workers: 6``, where the whole solve of a
-  ``constant`` column takes 20 seconds besides its certificate's horizon scan.
+  ``constant`` column takes 20 seconds besides its certificate's horizon scan. A
+  source that rises and sets costs more, because its pierce point moves fastest at
+  the horizon: one at Dec 0, with 0.02 TECU rms, took 33 minutes, and passed with
+  the deficit of the same run without the fluctuation (0.18).
   The workers share this integral and change no bit of it. Use few sources.
 
 On that run the fluctuation moved the cube by 7.7e-3 of the largest visibility, and
