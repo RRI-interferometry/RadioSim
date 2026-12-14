@@ -55,6 +55,45 @@ def _load_jax() -> bool:
     return True
 
 
+#: ``jax.numpy`` functions that create an array from something other than a JAX
+#: array, so that only their caller can say which device it belongs to.
+_CREATION_FUNCTIONS = frozenset(
+    {
+        "arange",
+        "array",
+        "asarray",
+        "empty",
+        "eye",
+        "full",
+        "identity",
+        "linspace",
+        "ones",
+        "zeros",
+    }
+)
+
+
+class _JAXArrayNamespace:
+    """The ``xp`` namespace of :class:`JAXBackend`.
+
+    It is ``jax.numpy``, except that a newly created array is committed to the
+    backend's device. JAX runs an operation whose operands are all uncommitted
+    on the process default device, which in a CUDA build is the GPU even when
+    the operands were created on the CPU.
+    """
+
+    def __init__(self, backend: "JAXBackend") -> None:
+        self._backend = backend
+
+    def __getattr__(self, item: str) -> Any:
+        function = getattr(jnp, item)
+        if item in _CREATION_FUNCTIONS:
+            function = functools.partial(self._backend.on_device, function)
+        # Cached on the instance, so ``__getattr__`` runs once per name.
+        setattr(self, item, function)
+        return function
+
+
 class JAXBackend(ArrayBackend):
     """JAX array backend for a requested available device.
 
@@ -145,7 +184,7 @@ class JAXBackend(ArrayBackend):
             )
 
         self._device_type = device
-        self._xp = jnp
+        self._xp = _JAXArrayNamespace(self)
         self._compiled_calls = 0
 
         # Query no platform when the caller requested JAX's runtime default.
@@ -200,8 +239,19 @@ class JAXBackend(ArrayBackend):
 
     @property
     def xp(self) -> Any:
-        """JAX numpy module."""
+        """``jax.numpy``, with new arrays committed to this backend's device."""
         return self._xp
+
+    def on_device(self, create: Any, *args: Any, **kwargs: Any) -> Any:
+        """Return ``create(*args, **kwargs)`` committed to this backend's device.
+
+        ``jax.default_device`` alone only says where the new array is stored. The
+        array stays uncommitted, and the next operation on it runs on the process
+        default device. Committing it with ``jax.device_put`` makes every later
+        operation follow the array.
+        """
+        with jax.default_device(self.device):
+            return jax.device_put(create(*args, **kwargs), self.device)
 
     @property
     def device_kind(self) -> str:
@@ -265,10 +315,10 @@ class JAXBackend(ArrayBackend):
             dtype: Optional data type
 
         Returns:
-            JAX array on device
+            JAX array committed to the device, so that what is computed from it
+            stays there
         """
-        with jax.default_device(self.device):
-            return jnp.asarray(arr, dtype=dtype)
+        return self.on_device(jnp.asarray, arr, dtype=dtype)
 
     def to_numpy(self, arr: Any) -> np.ndarray:
         """Convert JAX array to NumPy (copies from device).
@@ -361,9 +411,13 @@ class JAXBackend(ArrayBackend):
         """Get device memory information.
 
         Returns:
-            Dictionary with memory info
+            Dictionary with memory info. Where the device counts its allocations
+            (a GPU does, the CPU does not), ``device_bytes_in_use``,
+            ``device_peak_bytes_in_use`` and ``device_bytes_limit`` are the JAX
+            allocator's figures. The peak is over the whole process so far, and
+            the limit is the share of the device JAX reserved, not its size.
         """
-        info = {
+        info: dict[str, Any] = {
             "backend": "jax",
             "platform": self.device.platform,
             "note": "JAX manages memory automatically via XLA",
@@ -376,6 +430,11 @@ class JAXBackend(ArrayBackend):
                 info["device_kind"] = self.device.device_kind
             except Exception:
                 pass
+
+        stats: dict[str, Any] = self.device.memory_stats() or {}
+        for key in ("bytes_in_use", "peak_bytes_in_use", "bytes_limit"):
+            if key in stats:
+                info[f"device_{key}"] = int(stats[key])
 
         return info
 
