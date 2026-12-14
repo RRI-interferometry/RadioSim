@@ -320,6 +320,10 @@ keeps both fingerprints. With it:
 - `section6_kernel` takes `term_time_mjd`, and `KernelContext` has the fields
   `chain_matrices`, `sky_terms`, `baseline_terms`, `baseline_numbers`,
   `displaced_beams` and `elevation_floor_sine`.
+- `T` is continued below the lowest source by its mapping function
+  (`continued_mapping_sine`), not by the fold of the direction, and
+  `KernelContext` has the field `mapping_order`. Skies down to about 20 degrees
+  pass the gate with `lmax` 24 and `quadrature_nside` 32 on the test fixture.
 - Every m-mode `scientific_sha256` changes (the governed sources changed);
   a run without any of these inputs keeps its cube byte for byte on the four
   characterized families.

@@ -6,6 +6,28 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **m-mode: the troposphere on a lower sky (every m-mode** ``scientific_sha256``
+  **moves; cubes of runs with** ``T`` **change within their recorded deficit).**
+  ``jones.T`` passed the truncation gate with the lowest source at 35 deg and failed
+  at 20. The slow factor was the opacity, not the delay or the horizon: the delay
+  common to two antennas cancels (a 20 deg sky passed with the delay alone and the
+  ``simple`` mapping), and no source of such a sky meets the horizon. Below the
+  lowest source the kernel is free, and the solver folded the direction there down
+  to 0.27 of the lowest ``sin(el)``, where ``1 / sin(el)`` is 3.7 times its value at
+  that source. It now continues ``1 / sin(el)`` itself, as a Taylor polynomial about a
+  mirror plane just below the horizon, with an order that grows with ``lmax``; at
+  and above the lowest source nothing changes, bit for bit. No gate limit changed.
+  Two polarized sources at latitude -50, 3.4 to 4 m baselines, 50 MHz, 0.05 neper of
+  zenith opacity, ``quadrature_nside`` 32: the gate passes at 22.5 deg from ``lmax``
+  16 and at 20 deg from 24, with ``simple`` and ``niell``, and at 17.5 deg (``lmax`` 24)
+  and 15 deg (40) with ``simple``. At 20 deg and ``lmax`` 24 tier 1c's residual fell
+  from 1.2e-3 to 1.1e-4 of the largest visibility. Each of these runs differs from
+  ``rime`` by its recorded deficit to 3e-6. 12.5 deg is still refused at ``lmax`` 32
+  and 48. At 35 deg the converged cube is within 2.4e-6 of ``rime`` (7.7e-6 before, 50
+  and 60 MHz), and the ``simple`` mapping now passes at 60 MHz too. The refusal of a
+  run with ``T`` names its lowest elevation and
+  these limits.
+
 - **m-mode: a static turbulent ionosphere (every m-mode** ``scientific_sha256``
   **moves).** ``jones.Z.tec.kind: turbulent`` without a ``drift`` runs under
   ``execution.simulator: mmode``; the refusal ``mmode_ionosphere_turbulent`` is gone.

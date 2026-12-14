@@ -372,6 +372,39 @@ def test_the_screen_through_the_transfer_would_be_wrong(tmp_path: Path) -> None:
         assert np.max(np.abs(harmonic - truth)) > 0.5 * effect
 
 
+@pytest.mark.parametrize("turbulent", [True, False])
+def test_a_refused_screen_is_told_why(turbulent: bool) -> None:
+    row = {
+        "phase_max_rad": 2.5e-6,
+        "horizon_root_count_mismatches": 0,
+        "horizon_root_orientation_mismatches": 0,
+        "horizon_membership_mismatches": 0,
+        "horizon_outside_slab_sign_mismatches": 0,
+        "horizon_unresolved_interval_count": 0,
+        "horizon_root_max_rad": 0.0,
+        "horizon_mismatch_measure_rad": 0.0,
+        "horizon_mismatch_measure_limit_rad": 0.0,
+        "cube_max_jy": 1.7e-4,
+        "cube_limit_jy": 5.4e-5,
+        "cube_l2": 3.1e-5,
+    }
+    cube = np.zeros((1, 1, 1, 4), dtype=np.complex128)
+    certificate = solver.FrameCertificate(
+        certificate_sha256="0" * 64,
+        row=row,
+        frozen_gauss64=cube,
+        frozen_gauss128=cube,
+        operational_gauss64=cube,
+        operational_gauss128=cube,
+        frozen_enclosure_error=cube.real,
+        operational_enclosure_error=cube.real,
+        passed=False,
+        screen_fluctuation=cube if turbulent else None,
+    )
+    message = str(solver.MModeFrameCertificateFailed(certificate))
+    assert ("jones.Z.tec is turbulent" in message) is turbulent
+
+
 # --- the public path -----------------------------------------------------------------
 
 

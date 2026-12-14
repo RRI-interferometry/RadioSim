@@ -472,7 +472,8 @@ antennas or to the ground over the sidereal day:
    * - ``T``: every delay, opacity and mapping function
      - taken
      - Fixed to the ground. Refused with ``mmode_troposphere_horizon`` when a
-       source reaches the horizon, where the mapping diverges. Niell's
+       source reaches the horizon, where the mapping diverges, and by the gate on a
+       sky too low for the run's ``lmax`` (:ref:`measured <mmode-low-troposphere>`). Niell's
        hydrostatic function has an annual term: the kernel takes it at the first
        sample, and the frame certificate compares that with each exposure's date.
    * - ``Z``: ``constant`` and ``gradient`` ``tec``, ``faraday``, and
@@ -497,8 +498,10 @@ antennas or to the ground over the sidereal day:
 ``T``, ``Z``, squint and pointing offsets are defined above the horizon, and the
 harmonic expansion needs them over the whole sphere. The cube reads the kernel
 only where a source is, so below the lowest elevation any visible source reaches
-the solver folds the direction smoothly back up, and leaves it exactly
-unchanged above. Two consequences:
+the solver continues the kernel smoothly, and leaves it exactly unchanged above.
+For ``Z`` and a displaced beam it folds the direction back up. ``T`` depends on the
+elevation alone, so there it continues the mapping ``1 / sin(el)`` itself, with a
+join whose order grows with ``lmax``. The consequences:
 
 * These runs need more room than plain ones. On the three-antenna fixture
   (baselines of 3.4 to 4 m, 2.5 m dishes, 50 and 60 MHz, two polarized sources
@@ -507,25 +510,72 @@ unchanged above. Two consequences:
   a rotation measure; a field-derived one at 0.3 TECU), a 3 degree squint, a 4
   degree tilt, both together and a tilted short dipole at
   ``quadrature_nside = 8``, on tier 1a. At ``quadrature_nside = 16`` it passed all
-  of them but ``T`` with the ``simple`` mapping function, whose residual (1.3e-3,
-  at 60 MHz) is above tier 1c's limit; at 50 MHz alone that passed too, and so did
-  all ten terms with squint and tilt in one run. ``G``, ``B``, ``Rc``, ``Kd``, ``X``, ``D``, ``M`` and
+  of them, and at 50 MHz all ten terms with squint and tilt in one run. ``G``, ``B``, ``Rc``, ``Kd``, ``X``, ``D``, ``M`` and
   ``Q`` alone add nothing to expand and passed at 8.
-* The lower the sky, the sharper the fold. With the lowest source at 20 degrees
-  the gate refused ``T`` at ``lmax`` 16 and 24 and, with the ``simple`` mapping
-  function, at 32; it passed ``niell`` at ``lmax`` 32 with ``quadrature_nside``
-  32.
+* The lower the sky, the larger the ``lmax`` and ``quadrature_nside`` that ``T``
+  needs; the table below has the measured limits.
 * A tilted beam must stay above its own horizon down to the fold's lowest
   elevation, ``asin(0.21 sin(el))`` for a lowest source elevation ``el``: 6.9
   degrees for 35. A 10 degree tilt on the same sky was refused by tier 1a, although
   ``rime`` is right there.
 
-The passing runs, and the run without any of these, differed from ``rime``,
-averaged over each exposure, by 6.1e-4 to 9.0e-4 of the run's largest
+.. _mmode-low-troposphere:
+
+**How low a sky** ``T`` **takes.** A common delay cancels between two antennas, so
+what the harmonic sum has to expand is mostly the opacity, ``exp(-tau / sin(el))``.
+The gate's answers for two polarized sources at latitude -50, the second one's
+lowest elevation above the first's, on the same antennas at 50 MHz with 0.05 neper
+of zenith opacity and ``quadrature_nside = 32``. The percentages of the largest
+visibility are the recorded deficit of complete runs, which was the difference from
+``rime`` to 3e-6; an answer without one is tiers 1a and 1c alone:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 19 19 19 19
+
+   * - Lowest source
+     - ``lmax = 16``
+     - ``lmax = 24``
+     - ``lmax = 32``
+     - ``lmax = 40`` / ``48``
+   * - 22.5 deg, ``simple`` / ``niell``
+     - passed, 0.065 / 0.070 %
+     - passed (``nside`` 16 too)
+     - passed
+     - not run
+   * - 20 deg, ``simple`` / ``niell``
+     - refused by tier 1c
+     - passed, 0.010 / 0.009 %
+     - passed, 0.001 / 0.003 %
+     - not run
+   * - 17.5 deg, ``simple`` / ``niell``
+     - refused by tier 1c
+     - passed, 0.015 % / refused by tier 1c
+     - passed / refused by tier 1c
+     - not run
+   * - 15 deg, ``simple``
+     - not run
+     - refused by tier 1c, 0.047 %
+     - not run
+     - passed at 40, 0.004 %
+   * - 12.5 deg, ``simple``
+     - not run
+     - not run
+     - refused by tiers 1a and 1c, 0.027 %
+     - refused at 48 by tier 1c, 0.004 %
+
+With ``quadrature_nside = 16`` tier 1a refuses 20 degrees at ``lmax`` 24. The
+refusals at 15 and 12.5 degrees are of runs that were close to ``rime``: the gate
+also asks the residual to fall by a factor of 5 or more to ``lcheck``, and there it
+fell by 2.9 to 5.5. An opacity of 0.2 neper passed at 20 degrees and ``lmax`` 24
+(0.036 %). A refusal of a run with ``T`` names its lowest elevation. ``rime`` has no
+such limit.
+
+The passing runs above 35 degrees, and the run without any of these, differed from
+``rime``, averaged over each exposure, by 4.9e-4 to 9.0e-4 of the run's largest
 visibility, which is the recorded deficit to 1e-6. It is mostly the ``ludwig3``
 window described below. At ``lmax = 32`` with the horizon left out, where that has
-converged, those terms were within 2.5e-6 to 7.7e-6 of ``rime``, the largest for
-``T`` with the ``simple`` mapping function, and the tilted dipole within 2.7e-6 at
+converged, those terms were within 2.4e-6 to 2.8e-6 of ``rime``, and the tilted dipole within 2.7e-6 at
 ``lmax = 48``, against 2.5e-6, the frozen-frame error, for the same fixture without
 them. Constant IONEX maps converge more
 slowly because their interpolation has kinks at the map's grid lines. An ITU-R
@@ -555,8 +605,10 @@ left out. This part is a direct sum, not a harmonic one: for it, ``mmode`` does 
   some tenths of a metre to a metre on the shell, as large as the screen's
   smallest structure. The certificate bounds the result and refuses a screen that
   is too strong. On the fixture above at 50 MHz (``lmax = 16``, 49 samples) 0.1
-  TECU rms at 10 km passed with 7.8e-5 Jy of a limit of 7.9e-5; the error grows with the
-  screen's strength and falls with frequency.
+  TECU rms at 10 km passed with 7.8e-5 Jy of a limit of 7.9e-5, and 0.2 TECU, with one
+  source 10 degrees from the pole, was refused with 1.7e-4 of 5.4e-5. The error
+  grows with the screen's strength and falls with frequency: at 150 MHz 0.1 TECU
+  took 1.4e-5 of 5.0e-5.
 * **What it costs.** The nodes are proportional to the distance the pierce point
   covers: 1.1e5 for each exposure and rule on average, for two sources 8 and 15
   degrees from the pole, each node evaluated over every Fourier mode of the

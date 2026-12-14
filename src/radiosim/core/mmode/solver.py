@@ -1094,6 +1094,9 @@ class KernelContext:
     #: The sine of an elevation no visible source of the run goes below, or
     #: ``0`` when a source reaches the horizon: :func:`folded_directions`.
     elevation_floor_sine: float = 0.0
+    #: The order with which the continuation of ``T`` joins there:
+    #: :func:`mapping_continuation_order` of the run's ``lmax``.
+    mapping_order: int = 8
     #: The run's four resolved row-major correlation labels.
     correlation_labels: tuple[str, ...] = ()
     #: The dish diameters in metres, in solver row order.
@@ -1175,16 +1178,28 @@ def frozen_enu_at_phase(
 
 
 #: The number of continuous derivatives with which :func:`_fold_sine` joins
-#: ``abs(s)`` at the elevation floor, for the sky-side terms ``T`` and ``Z``.
-#: More derivatives fall faster at large ``l``, which tier 1a's quadrature
-#: check needs, but dip closer to the horizon, where ``T`` is steep.  On a sky
-#: with its lowest source at 35 degrees (50 MHz, 4 m baselines, quadrature
-#: ``nside`` 16, ``lmax`` 16, 24 and 32) order 4 passes tiers 1a and 1c for
-#: ``T`` and for a gradient ``Z`` with a rotation measure; 3 fails tier 1a for
-#: ``Z`` at 24 and 5 fails tier 1c for ``T`` at 16.
+#: ``abs(s)`` at the elevation floor, for the sky-side term ``Z``.  More
+#: derivatives fall faster at large ``l``, which tier 1a's quadrature check
+#: needs, but dip closer to the horizon.  On a sky with its lowest source at 35
+#: degrees (50 MHz, 4 m baselines, quadrature ``nside`` 16, ``lmax`` 16, 24 and
+#: 32) order 4 passes tiers 1a and 1c for a gradient ``Z`` with a rotation
+#: measure; 3 fails tier 1a at 24.
 SCREEN_FOLD_ORDER: Final[int] = 4
 
-#: The same for a displaced beam, which has no such dip to pay for: on the same
+#: How far below the horizon, as a fraction of the elevation floor, the mirror
+#: plane of :func:`continued_mapping_sine` lies, and its order per degree of
+#: ``lmax`` and radian of the floor's elevation, with the order's limits.
+#: Scanned on two polarized sources at latitude -50 (50 MHz, 4 m baselines,
+#: 0.05 neper of zenith opacity, the ``simple`` mapping): lowest elevations 12.5
+#: to 40 degrees, ``lmax`` 16 to 48, offsets 0.2, 0.3 and 0.4 with slopes 0.5,
+#: 0.6 and 0.7.  This pair met tier 1c's two conditions at 40 of the 50
+#: settings, the most of the nine pairs; the fold of the direction that ``Z``
+#: keeps met them at none with the lowest source at 20 degrees.
+MAPPING_MIRROR_FRACTION: Final[float] = 0.3
+MAPPING_ORDER_SLOPE: Final[float] = 0.6
+MAPPING_ORDER_LIMITS: Final[tuple[int, int]] = (3, 16)
+
+#: The same for a displaced beam, which has less of a dip to pay for: on the same
 #: sky order 7 passes both tiers at all three ``lmax`` for a 4 degree tilt with
 #: and without 3 degrees of squint and for the tilted short dipole, and 5 does
 #: not.  The beam must stay above its own horizon down to the fold's lowest
@@ -1239,8 +1254,8 @@ def _fold_sine(
 def folded_directions(enu: np.ndarray, floor: float, order: int) -> np.ndarray:
     r"""Return directions folded above the horizon below the elevation floor.
 
-    A static screen (``T``, ``Z``) and a beam tilted away from the zenith are
-    defined above the horizon only, and some of them diverge or step there, so
+    A static screen (``Z``) and a beam tilted away from the zenith are
+    defined above the horizon only, and some of them kink or step there, so
     the kernel of the harmonic expansion needs their continuation over the whole
     sphere.  The sky is a sum of delta functions: the cube reads the kernel at
     source directions alone, so any continuation that equals the kernel
@@ -1266,6 +1281,93 @@ def folded_directions(enu: np.ndarray, floor: float, order: int) -> np.ndarray:
             (1.0 - folded[inside, 2] ** 2) / (1.0 - sine[inside] ** 2)
         )[:, None]
     return folded
+
+
+def mapping_continuation_order(lmax: int, floor: float) -> int:
+    """Return the order of :func:`continued_mapping_sine` for a run.
+
+    A join of finite order has a tail that falls as a power of ``l``, so a tail
+    that must fall by a given factor between ``lmax`` and ``lcheck`` needs an
+    order that grows with ``lmax``.  A higher order also turns later, so it needs
+    a larger degree to start: the order is the one whose turn the retained
+    degrees resolve, proportional to ``lmax`` times the floor's elevation.
+    """
+    lowest, highest = MAPPING_ORDER_LIMITS
+    angle = math.asin(min(1.0, max(0.0, float(floor))))
+    return min(highest, max(lowest, round(MAPPING_ORDER_SLOPE * int(lmax) * angle)))
+
+
+def continued_mapping_sine(sine: np.ndarray, floor: float, order: int) -> np.ndarray:
+    r"""Return the elevation sine at which ``T`` is read, over the whole sphere.
+
+    ``T`` depends on the elevation alone, through mapping functions that behave
+    as ``1 / s`` and so diverge at the horizon.  As in :func:`folded_directions`
+    the kernel is free below ``floor``, where no visible source goes.  What is
+    continued here is ``1 / s`` itself rather than ``s``: the fold takes ``s`` down
+    to 0.27 of the floor, where ``1 / s`` is 3.7 times its value at the lowest
+    source, and an opacity ``exp(-tau / s)`` then carries a dip that no source
+    sees and that the harmonic sum has to expand.
+
+    With ``c`` the mirror plane's depth (:data:`MAPPING_MIRROR_FRACTION` of the
+    floor) and ``x = (s + c) / (floor + c)``,
+
+    .. math:: \frac1s = \frac{1}{(f+c)\,(\sqrt{1+t}-r)},\qquad
+        t = x^2 - 1,\quad r = \frac{c}{f+c},
+
+    and inside ``|x| < 1`` the returned sine is the inverse of this function's
+    Taylor polynomial of order ``k`` at ``t = 0``.  It joins ``s`` at the floor
+    with ``k`` continuous derivatives, is even about the mirror plane and is
+    never zero.  At and above the floor the sine is returned bit for bit; below
+    the mirror image of the floor it is the mirrored one.  A function of ``s``
+    alone is smooth at the nadir whatever it does there, which is why ``Z``, which
+    also depends on the azimuth, cannot use an off-centre mirror.
+    """
+    values = np.asarray(sine, dtype=np.float64)
+    if floor <= 0.0:
+        return np.abs(values)
+    depth = MAPPING_MIRROR_FRACTION * floor
+    span = floor + depth
+    ratio = depth / span
+    x = np.abs(values + depth) / span
+    result = np.where(values >= floor, values, span * x - depth)
+    inside = (x < 1.0) & (values < floor)
+    if bool(np.any(inside)):
+        # The series of ``sqrt(1 + t) - r``, then of its reciprocal.
+        root = np.ones(order + 1)
+        for degree in range(1, order + 1):
+            root[degree] = root[degree - 1] * (1.5 - degree) / degree
+        root[0] -= ratio
+        series = np.zeros(order + 1)
+        series[0] = 1.0 / root[0]
+        for degree in range(1, order + 1):
+            series[degree] = -series[0] * float(
+                np.dot(root[1 : degree + 1], series[degree - 1 :: -1])
+            )
+        t = x[inside] ** 2 - 1.0
+        mapping = np.zeros_like(t)
+        for coefficient in series[::-1]:
+            mapping = mapping * t + coefficient
+        result[inside] = span / mapping
+    return np.asarray(result, dtype=np.float64)
+
+
+def _mapping_directions(enu: np.ndarray, floor: float, order: int) -> np.ndarray:
+    """Return unit vectors at the elevations of :func:`continued_mapping_sine`."""
+    directions = np.atleast_2d(np.asarray(enu, dtype=np.float64)).copy()
+    sine = directions[:, 2].copy()
+    moved = sine < floor
+    if floor <= 0.0 or not bool(np.any(moved)):
+        return folded_directions(directions, floor, SCREEN_FOLD_ORDER)
+    directions[:, 2] = continued_mapping_sine(sine, floor, order)
+    horizontal = np.hypot(directions[moved, 0], directions[moved, 1])
+    cosine = np.sqrt(np.maximum(0.0, 1.0 - directions[moved, 2] ** 2))
+    # The azimuth means nothing to ``T``; at the nadir any one will do.
+    away = np.where(horizontal > 0.0, horizontal, 1.0)
+    directions[moved, 0] *= cosine / away
+    directions[moved, 1] = np.where(
+        horizontal > 0.0, directions[moved, 1] * cosine / away, cosine
+    )
+    return directions
 
 
 def _altitude_azimuth(directions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1493,8 +1595,8 @@ def section6_kernel(
     Faraday half is a rotation of the tangent plane, the same matrix in every
     right-handed orthonormal pair, so it may act on components in the frozen
     pair.  ``Q`` multiplies the fringe and ``M`` the four correlations.  A
-    sky-side term and a displaced beam are sampled at
-    :func:`folded_directions`, in the ablation and in production alike; ``Q``,
+    displaced beam and ``Z`` are sampled at :func:`folded_directions` and ``T`` at
+    :func:`continued_mapping_sine`, in the ablation and in production alike; ``Q``,
     like the fringe, is entire in the direction cosines and stays on the true
     direction.
 
@@ -1573,15 +1675,18 @@ def section6_kernel(
         sampled_altitude, sampled_azimuth = _altitude_azimuth(
             folded_directions(directions, floor, BEAM_FOLD_ORDER)
         )
-    sky_chain: Any = None
-    sky_batch: Any = None
-    if context.sky_terms:
+    # One chain per sky-side term, in canonical order, because ``T`` and ``Z``
+    # are continued below the floor in two ways.
+    sky_chains: list[tuple[Any, Any]] = []
+    for term in context.sky_terms:
         sky_chain = JonesChain(backend)
-        for term in context.sky_terms:
-            sky_chain.add_term(term)
-        sky_batch = _direction_batch(
-            context, folded_directions(directions, floor, SCREEN_FOLD_ORDER)
+        sky_chain.add_term(term)
+        sampled = (
+            _mapping_directions(directions, floor, context.mapping_order)
+            if term.name == "T"
+            else folded_directions(directions, floor, SCREEN_FOLD_ORDER)
         )
+        sky_chains.append((sky_chain, _direction_batch(context, sampled)))
     baseline_batch = (
         _direction_batch(context, directions) if context.baseline_terms else None
     )
@@ -1622,7 +1727,7 @@ def section6_kernel(
             jones if basis is None else jones @ basis
             for jones, basis in zip(antenna_jones, bases, strict=True)
         ]
-        if sky_chain is not None:
+        for sky_chain, sky_batch in sky_chains:
             screens: dict[int, Any] = evaluate_antenna_jones(
                 chain=sky_chain,
                 antenna_rows=tuple(range(len(context.antenna_ids))),
@@ -3276,28 +3381,25 @@ class _operational_directions:  # noqa: N801 - a callable evaluator, not a type
         Earth rotation angle is never interpolated.  Against the plain transform
         the directions moved by at most ``9e-16`` (five exposures of a day).
         """
-        from astropy import units as u
-        from astropy.coordinates import AltAz
-        from astropy.coordinates.erfa_astrom import (
-            ErfaAstromInterpolator,
-            erfa_astrom,
-        )
-        from astropy.time import Time
-
         from radiosim.core.mmode.time import ERA_RATE_TURNS_PER_UT1_DAY
 
+        astrometry: Any = import_module("astropy.coordinates.erfa_astrom")
+        altaz_type: Any = import_module("astropy.coordinates").AltAz
+        time_type: Any = import_module("astropy.time").Time
+        owner: Any = self
         jd1, jd2 = self._frame.ut1_two_part
         second = float(jd2) + np.asarray(turns, dtype=np.float64) / float(
             ERA_RATE_TURNS_PER_UT1_DAY
         )
-        times = Time(
+        times: Any = time_type(
             np.full(second.shape, float(jd1)), second, format="jd", scale="ut1"
         )
-        interpolator: Any = ErfaAstromInterpolator(SCREEN_ASTROMETRY_SECONDS * u.s)
-        science_state: Any = erfa_astrom
-        with science_state.set(interpolator):
-            altaz = self._coords[int(index)].transform_to(
-                AltAz(obstime=times, location=self._site, pressure=0)
+        support = astrometry.ErfaAstromInterpolator(
+            SCREEN_ASTROMETRY_SECONDS * owner._units.s
+        )
+        with astrometry.erfa_astrom.set(support):
+            altaz = owner._coords[int(index)].transform_to(
+                altaz_type(obstime=times, location=owner._site, pressure=0)
             )
         return self._triad(altaz, self._units)
 
@@ -5402,12 +5504,19 @@ class MModeFrameCertificateFailed(RuntimeError):
     work, and it has no waiver: a run whose frozen and operational censuses
     disagree, whose roots or mismatch measure exceed their fixed limits, or
     whose two models' direct cubes differ by more than the certified frame
-    bound has no result.
+    bound has no result.  A run with a turbulent screen whose cubes differ by too
+    much is also told what the frozen frame does to the screen.
     """
 
     def __init__(self, certificate: FrameCertificate) -> None:
         self.certificate = certificate
         row = certificate.row
+        advice = ""
+        if (
+            certificate.screen_fluctuation is not None
+            and row["cube_max_jy"] > row["cube_limit_jy"]
+        ):
+            advice = " " + TURBULENT_SCREEN_ADVICE
         super().__init__(
             render_frame_certificate_failure(
                 phase=row["phase_max_rad"],
@@ -5423,7 +5532,18 @@ class MModeFrameCertificateFailed(RuntimeError):
                 cube_limit=row["cube_limit_jy"],
                 cube_l2=row["cube_l2"],
             )
+            + advice
         )
+
+
+#: What a run with a turbulent screen that failed the cube limit is told.
+TURBULENT_SCREEN_ADVICE: Final = (
+    "jones.Z.tec is turbulent, with structure down to 1 m: the frozen celestial "
+    "frame displaces its pierce points by up to about a metre over the day, and this "
+    "screen is strong enough for that to exceed the cube limit. The error grows "
+    "with the screen's strength and falls with frequency; use "
+    "execution.simulator='rime' for it."
+)
 
 
 class MModeTruncationGateFailed(RuntimeError):
@@ -5436,12 +5556,47 @@ class MModeTruncationGateFailed(RuntimeError):
     or truncation cannot meet them has no result.  The deficit tolerance is the
     document's own.  A tier-1c failure leads the message: it
     names ``lmax``, the measured residual and the limits, and the remedy that
-    fits how fast the residual falls.
+    fits how fast the residual falls.  A run with ``T`` is also told its lowest
+    elevation, which sets how much its harmonic sum needs.
     """
 
-    def __init__(self, gate: DirectGateRecord) -> None:
+    def __init__(
+        self,
+        gate: DirectGateRecord,
+        *,
+        troposphere_elevation_deg: float | None = None,
+    ) -> None:
         self.gate = gate
-        super().__init__(render_truncation_gate_failure(gate))
+        message = render_truncation_gate_failure(gate)
+        if troposphere_elevation_deg is not None and not (
+            tier_one_a_passed(gate) and tier_one_c_passed(gate)
+        ):
+            message += " " + TROPOSPHERE_LOW_SKY_ADVICE.format(
+                elevation=troposphere_elevation_deg
+            )
+        super().__init__(message)
+
+
+#: What a run with ``T`` that failed tier 1a or 1c is told.  The numbers are one
+#: fixture's: two polarized points at latitude -50, 3.4 to 4 m baselines, 2.5 m
+#: dishes, 50 MHz, the ``simple`` mapping and 0.05 neper of zenith opacity.
+TROPOSPHERE_LOW_SKY_ADVICE: Final = (
+    "jones.T varies as 1/sin(elevation), and the lowest source of this run "
+    "reaches {elevation:.1f} degrees: the lower it is, the larger the lmax and "
+    "quadrature_nside its harmonic sum needs. For 4 m baselines at 50 MHz the gate "
+    "passed from 22.5 degrees at lmax=16, from 20 degrees at lmax=24 and at 15 "
+    "degrees at lmax=40, with quadrature_nside=32, and refused 12.5 degrees at "
+    "lmax=32 and 48. "
+    "execution.simulator='rime' has no such limit."
+)
+
+
+def tier_one_a_passed(gate: DirectGateRecord) -> bool:
+    """Return whether the record's horizon-free quadrature tier passed."""
+    return (
+        gate.horizon_free_shell_max_jy <= gate.horizon_free_shell_max_limit_jy
+        and gate.horizon_free_shell_l2 <= gate.horizon_free_shell_l2_limit
+    )
 
 
 def tier_one_c_passed(gate: DirectGateRecord) -> bool:
@@ -6831,6 +6986,9 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
     context = replace(
         context,
         elevation_floor_sine=elevation_floor_sine(frame, source_cirs),
+        mapping_order=mapping_continuation_order(
+            dimensions.lmax, elevation_floor_sine(frame, source_cirs)
+        ),
         pole_window=pole_window,
         zenith_window=zenith_window,
     )
@@ -7430,7 +7588,17 @@ def solve_mmode(request: SkySolveRequest) -> SkySolveOutcome:
     solved = _mmode_pipeline(request)
     gate = solved["gate"]
     if not gate.pass_:
-        raise MModeTruncationGateFailed(gate)
+        context = solved["context"]
+        raise MModeTruncationGateFailed(
+            gate,
+            troposphere_elevation_deg=(
+                math.degrees(
+                    math.asin(context.elevation_floor_sine + ELEVATION_FLOOR_MARGIN)
+                )
+                if any(term.name == "T" for term in context.sky_terms)
+                else None
+            ),
+        )
 
     grid = solved["grid"]
     dimensions = solved["dimensions"]

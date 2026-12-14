@@ -4,7 +4,7 @@ Every term fixed to the antennas or to the ground over the run is part of the
 m-mode kernel.  For a sky that never reaches the horizon the horizon-free
 harmonic cube (the solver's own tier-1a ablation) converges to the direct
 ``rime`` sum averaged over each exposure, up to the frozen-frame error, which is
-6e-6 to 8e-6 of the largest visibility on these fixtures.  So each case compares
+2.4e-6 to 2.8e-6 of the largest visibility on these fixtures.  So each case compares
 the converged harmonic cube with ``rime``, whose chain, beam adapter and
 baseline factors are separate code, and checks that leaving the term out would
 be far outside the bound.  The end-to-end tests run the certificate and the
@@ -34,7 +34,7 @@ from tests.unit.test_core import test_mmode_receptor_frames as frames
 from tests.unit.test_core.test_mmode_healpix_sky import _rime_exposure_average
 
 #: Agreement of the converged harmonic cube with ``rime``, as a fraction of the
-#: largest visibility.  It is the frozen-frame error; 2.5e-6 to 7.7e-6 measured.
+#: largest visibility.  It is the frozen-frame error; 2.4e-6 to 2.8e-6 measured.
 FRAME_BOUND = 1e-5
 
 #: Two circumpolar sources at latitude -50: lowest elevations 35 and 42 degrees.
