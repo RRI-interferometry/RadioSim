@@ -321,3 +321,43 @@ def test_a_one_signed_aperture_and_the_short_dipole_are_bounded_by_one(
     system = analytic_system(tmp_path, model)
     assert ceiling(system, 1.5e8) == 1.0
     assert sampled_norm(system, 1.5e8, step=4) <= 1.0 + ROUNDING
+
+
+@pytest.mark.parametrize("blockage", [None, {"central_diameter_ratio": 0.2}])
+def test_an_aberrated_and_blocked_pupil_stays_below_one(
+    tmp_path: Path, blockage: dict[str, Any] | None
+) -> None:
+    """Coma moves the peak off axis, and the pupil is normalized without it."""
+    physics: dict[str, Any] = {
+        "normalization": "unmodified_ideal_aperture_v1",
+        "zernike_surface": {
+            "convention": "radiosim.real_unit_rms_disk_surface_height.v1",
+            "modes": [{"n": 3, "m": 1, "surface_height_coefficient_m": 0.2}],
+        },
+    }
+    if blockage is not None:
+        physics["blockage"] = blockage
+    system = analytic_system(
+        tmp_path,
+        {"kind": "circular_aperture", "taper": {"kind": "uniform"}},
+        aperture_physics=physics,
+    )
+    # Coma keeps its mirror plane, so the displaced peak lies on the meridian.
+    zenith = np.linspace(-15.0, 15.0, 121) * DEGREE
+    meridian = system.evaluate_jones(
+        ANT0,
+        altitude_rad=np.pi / 2.0 - np.abs(zenith),
+        azimuth_rad=np.where(zenith < 0.0, np.pi, 0.0),
+        frequency_hz=1.5e8,
+        time_mjd=60000.0,
+    )
+    largest = float(np.max(np.abs(meridian[:, 0, 0])))
+    assert ceiling(system, 1.5e8) == 1.0
+    on_axis = system.evaluate_jones(
+        ANT0,
+        altitude_rad=np.array([np.pi / 2.0]),
+        azimuth_rad=np.zeros(1),
+        frequency_hz=1.5e8,
+        time_mjd=60000.0,
+    )
+    assert 1.05 * abs(on_axis[0, 0, 0]) < largest <= 1.0 + ROUNDING
