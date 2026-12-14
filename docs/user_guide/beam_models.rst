@@ -1462,7 +1462,7 @@ baselines of 0 to 50 wavelengths and four beams, was off by at most 3.8e-3 at
 the NSIDE advised for 1e-2, with the map pole at the zenith, and by 3.2e-4 for
 an ICRS map at HERA's latitude.
 
-Three things are outside that accuracy:
+Four things are outside that accuracy:
 
 - It is a fraction of the autocorrelation. A smooth sky leaves a long baseline
   much less signal than that (below 1e-4 at 50 wavelengths for a uniform sky and a
@@ -1473,11 +1473,16 @@ Three things are outside that accuracy:
   sky's visibility at 2 pixels per :math:`t_{pq}`, 6.8 % at 3 and 1.5 % at 5
   (rms, NSIDE 32, a 5 wavelength dish). No NSIDE advice from beam and fringe removes it.
 - BeamFITS products. Their scale describes the file's grid, and the three
-  conditions were measured with analytic beams only.
+  conditions were measured with analytic beams only. The warning for such a
+  product says that its limit is an estimate.
+- Squint, offset reflectors, blockage, surface errors and pointing offsets. The
+  measurements used analytic beams without them.
 
 The recommendation is the smallest power-of-two NSIDE, no larger than 65536, that
-satisfies the limit. A run uses the target 1e-2 and states it. For another
-target between 1e-3 and 1e-1, call the function with a set-up simulator:
+satisfies the limit. A run that sums a HEALPix map (``sky_representation:
+healpix_map`` or ``hybrid``) takes the target from the required field
+``visibility.pixel_sum_accuracy``, which has no default. To try another target
+without editing the document, call the function with a set-up simulator:
 
 .. code-block:: python
 
@@ -1498,11 +1503,23 @@ is resampled, mutated, or changed automatically. A coarse grid produces:
 .. code-block:: text
 
    HEALPix nside={actual} has pixel scale {pixel_rad:.6g} rad, above the
-   sampling limit {limit_rad:.6g} rad for a pixel-sum error of 0.01 of the
-   autocorrelation, set by {the beam product times the fringe | a map pole inside
-   the beam | the horizon cut} (beam product {product_rad:.6g} rad, fringe
+   sampling limit {limit_rad:.6g} rad derived for
+   visibility.pixel_sum_accuracy={accuracy:g} (a fraction of the autocorrelation),
+   set by {the beam product times the fringe | a map pole inside the beam | the
+   horizon cut} (beam product scale {product_rad:.6g} rad, fringe
    {fringe_rad:.6g} rad; baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at
-   least nside={recommended}; the run's NSIDE is unchanged.
+   least nside={recommended}; the run's NSIDE is unchanged. The limit was measured
+   with plain analytic beams and assumes a sky smooth on the pixel scale: a map
+   with independent values in its pixels has a further error that no such limit
+   covers.
+
+When a BeamFITS beam sets the limit, the scale is named ``beam product scale from
+the BeamFITS grid step`` and the last sentence starts:
+
+.. code-block:: text
+
+   The limit was measured with analytic beams only, so for this BeamFITS product it
+   is an estimate and the accuracy is not established; it also assumes ...
 
 Because the advice is logging-only, it never fails a run. A limit finer than
 NSIDE 65536 can resolve clamps the recommendation to 65536 and sets
@@ -1510,7 +1527,7 @@ NSIDE 65536 can resolve clamps the recommendation to 65536 and sets
 the advice is clamped. This happens with finely sampled BeamFITS grids: the
 smallest native-grid step sits on the first zenith-angle ring, at roughly
 :math:`\sin(\Delta\theta)\,\Delta\phi`, so a 0.5° × 0.5° grid already asks for
-a pixel finer than NSIDE 65536. Point-source runs log no NSIDE advice at all.
+a pixel finer than NSIDE 65536. Point-source runs compute and log no NSIDE advice.
 
 The baseline, frequency, handler identities, metric kind, feature scales,
 accuracy, limiting condition, pixel limit, and recommendation identify the exact

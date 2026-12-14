@@ -6,14 +6,32 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Breaking: a HEALPix run states its pixel-sum accuracy.**
+  ``visibility.pixel_sum_accuracy`` is required with ``sky_representation:
+  healpix_map`` and ``hybrid``, between 0.001 and 0.1, with no default. It is the
+  target of the HEALPix sampling advice, a fixed 1e-2 until now. A document that
+  omits it is refused, and one that sets it under ``point_sources`` is refused
+  too. ``radiosim simulate --sky-model gsm`` takes it as ``--pixel-sum-accuracy``.
+
+  - The value changes the advice and its warning only. For
+    ``configs/hybrid_sky_example.yaml`` run at 0.01 on this and the previous
+    commit, the visibilities and ``scientific_sha256`` are identical and
+    ``provenance_sha256`` differs, because the resolved configuration now holds
+    the field. Both hashes of the two shipped point-source examples are unchanged.
+  - The warning names the field and its value, and says that the limit does not
+    cover independent values in the pixels. For a BeamFITS beam it now says that
+    the limit is an estimate from the file's grid step; it claimed the accuracy
+    there, where none was measured.
+  - Point-source runs no longer compute the advice, which they never logged.
+
 - **HEALPix sampling advice at a stated accuracy.** The fixed factor of five pixels
   per feature is gone. The error of the pixel sum of beam, fringe and sky was measured
   for the analytic beams against a converged integral, and the advice now follows it
   (``docs/user_guide/beam_models.rst``, "HEALPix sampling advice").
 
   - **Breaking:** ``derive_beam_sampling_requirement`` needs ``accuracy``, the
-    acceptable error as a fraction of the autocorrelation, from 1e-3 to 1e-1. A
-    run uses 1e-2 and its warning says so. ``BeamSamplingRequirement`` loses
+    acceptable error as a fraction of the autocorrelation, from 1e-3 to 1e-1.
+    ``BeamSamplingRequirement`` loses
     ``safety_factor`` and gains ``accuracy`` and ``limiting_condition``.
   - The beam and the fringe were added in different units. An analytic beam
     product now counts as wavelength over diameter for two equal dishes, half of

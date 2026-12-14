@@ -32,6 +32,24 @@ one typed source and does not preserve compatibility aliases.
   `last_center_iso_utc` have nine fractional digits instead of three, and the
   new `observation.start_time_iso_utc` is the exact start.
 
+## HEALPix runs state their pixel-sum accuracy
+
+Add `pixel_sum_accuracy` to every document with `sky_representation: healpix_map` or
+`hybrid`:
+
+```yaml
+visibility:
+  sky_representation: healpix_map
+  pixel_sum_accuracy: 0.01
+```
+
+- `0.01` keeps the advice of the previous version. It is a fraction of the
+  autocorrelation, from 0.001 to 0.1. A smaller value asks for a finer map in the
+  warning; it does not change the map or the visibilities.
+- Leave it out with `point_sources`, where it is refused.
+- `radiosim simulate --sky-model gsm` needs `--pixel-sum-accuracy`.
+- `provenance_sha256` of these runs changes. `scientific_sha256` does not.
+
 ## Sky containers: units, checks and float64 columns
 
 - A `HealpixData` map given with `i_unit="Jy/sr"` keeps its intensity under a
@@ -52,7 +70,7 @@ one typed source and does not preserve compatibility aliases.
   that frequency. For the old reference values, omit `frequency`. Pass
   `payload="healpix"` or `payload="point"` for a model that holds both.
 - `derive_beam_sampling_requirement(...)` needs `accuracy=` (1e-3 to 1e-1; a run uses
-  1e-2). `BeamSamplingRequirement.safety_factor` is gone:
+  `visibility.pixel_sum_accuracy`). `BeamSamplingRequirement.safety_factor` is gone:
   `pixel_limit_rad` is the smallest of three limits and `limiting_condition` names
   it. `product_feature_scale_rad` is twice its old value for analytic beams.
 - A `memmap_path` directory keeps the maps of every model written to it, so
