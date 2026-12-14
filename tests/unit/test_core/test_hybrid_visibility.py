@@ -385,7 +385,7 @@ def test_healpix_request_over_a_diffuse_only_model_needs_no_opt_in() -> None:
 def test_setup_rejects_a_hybrid_request_over_a_point_only_config(tmp_path) -> None:
     data = valid_config_mapping(
         tmp_path,
-        visibility={"sky_representation": "hybrid"},
+        visibility={"sky_representation": "hybrid", "pixel_sum_accuracy": 0.01},
     )
     simulator = Simulator.from_mapping(data, base_dir=tmp_path)
     with pytest.raises(HybridSkyError) as excinfo:
@@ -437,6 +437,7 @@ def test_setup_rejects_a_healpix_request_that_would_rasterize(tmp_path) -> None:
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
         },
     )
     simulator = Simulator.from_mapping(data, base_dir=tmp_path)
@@ -451,6 +452,7 @@ def test_setup_accepts_the_rasterization_opt_in(tmp_path) -> None:
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             "allow_lossy_point_rasterization": True,
         },
     )

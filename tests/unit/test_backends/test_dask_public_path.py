@@ -37,6 +37,7 @@ from radiosim.io.config_resolution import (
 from tests.fixtures.configs import (
     hybrid_config_mapping,
     valid_config_mapping,
+    visibility_section,
     with_receptor_frame,
 )
 
@@ -86,7 +87,7 @@ def _mapping(tmp_path: Path, sky: str, polarized: bool, jones: bool) -> dict:
                     "seed": 3,
                 }
             ]
-            mapping["visibility"]["sky_representation"] = "healpix_map"
+            mapping["visibility"] = visibility_section("healpix_map")
         else:
             mapping["sky_model"]["sources"][0]["num_sources"] = 40
     if polarized:

@@ -89,7 +89,11 @@ def test_simulate_resolves_registered_sky_alias_to_typed_inputs(
     antenna_path = write_minimal_antenna_file(tmp_path)
 
     host = ["--vizier-host", "vizier.example.invalid"] if sky_alias == "gleam" else []
-    frame = ["--output-frame", "galactic"] if sky_alias == "gsm" else []
+    frame = (
+        ["--output-frame", "galactic", "--pixel-sum-accuracy", "0.003"]
+        if sky_alias == "gsm"
+        else []
+    )
     result = CliRunner().invoke(
         cli, _simulate_args(antenna_path, "--sky-model", sky_alias, *host, *frame)
     )
@@ -102,6 +106,9 @@ def test_simulate_resolves_registered_sky_alias_to_typed_inputs(
         assert (
             simulator.config.sky_model.sources[0].options["output_frame"] == "galactic"
         )
+        assert simulator.config.visibility["pixel_sum_accuracy"] == 0.003
+    else:
+        assert "pixel_sum_accuracy" not in simulator.config.visibility
 
 
 def test_simulate_requires_the_diffuse_output_frame(tmp_path, recording_simulator):
@@ -111,6 +118,37 @@ def test_simulate_requires_the_diffuse_output_frame(tmp_path, recording_simulato
     result = CliRunner().invoke(cli, _simulate_args(antenna_path, "--sky-model", "gsm"))
     assert result.exit_code == 1
     assert "--output-frame is required with --sky-model gsm" in result.output
+    assert recording_simulator.instances == []
+
+
+def test_simulate_requires_the_pixel_sum_accuracy_of_a_map(
+    tmp_path, recording_simulator
+):
+    """``--sky-model gsm`` without it names the option and what its values buy."""
+    antenna_path = write_minimal_antenna_file(tmp_path)
+    arguments = _simulate_args(
+        antenna_path, "--sky-model", "gsm", "--output-frame", "icrs"
+    )
+
+    result = CliRunner().invoke(cli, arguments)
+
+    assert result.exit_code == 1
+    output = " ".join(result.output.split())  # the log wraps at the terminal width
+    assert "--pixel-sum-accuracy is required with --sky-model gsm" in output
+    assert "64 at 0.01 and 512 at 0.001" in output
+    assert recording_simulator.instances == []
+
+
+def test_simulate_refuses_a_pixel_sum_accuracy_for_a_point_sky(
+    tmp_path, recording_simulator
+):
+    antenna_path = write_minimal_antenna_file(tmp_path)
+    result = CliRunner().invoke(
+        cli, _simulate_args(antenna_path, "--pixel-sum-accuracy", "0.01")
+    )
+    assert result.exit_code == 1
+    output = " ".join(result.output.split())
+    assert "--pixel-sum-accuracy applies only to a HEALPix sky model" in output
     assert recording_simulator.instances == []
 
 

@@ -27,7 +27,7 @@ from radiosim.core.sky import (
 )
 from radiosim.core.sky.combine import pipeline
 from radiosim.core.sky.support.frequencies import OffGridFrequencyError
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, visibility_section
 
 PRECISION = PrecisionConfig.double()
 NSIDE = 4
@@ -241,10 +241,10 @@ def _visibilities(
             "channel_frequencies_hz": frequencies.tolist(),
             "channel_widths_hz": [1e5] * len(frequencies),
         },
-        visibility={
-            "sky_representation": representation,
-            "allow_lossy_point_rasterization": representation == "healpix_map",
-        },
+        visibility=visibility_section(
+            representation,
+            allow_lossy_point_rasterization=representation == "healpix_map",
+        ),
         receptors={"frame": "celestial"},
     )
     monkeypatch.setattr(pipeline, "prepare_sky_model", lambda *a, **k: sky)

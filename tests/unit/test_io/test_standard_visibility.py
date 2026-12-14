@@ -44,6 +44,7 @@ from radiosim.io.standard_visibility import (
     require_polarization_basis,
     to_pyuvdata_unprojected_convention,
 )
+from tests.fixtures.configs import visibility_section
 from tests.support.uvfits_choices import uvfits_choices_for, uvfits_choices_if
 
 
@@ -134,7 +135,7 @@ def build_standard_result(
         receptors=receptors,
         telescope_name=telescope_name,
     )
-    mapping["visibility"] = {"sky_representation": sky_representation}
+    mapping["visibility"] = visibility_section(sky_representation)
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     simulator._ensure_instrument_state()
     simulator._ensure_receptor_set()
@@ -1339,7 +1340,7 @@ def build_mmode_result(
         channel_widths_hz=channel_widths_hz,
         receptors=receptors,
     )
-    mapping["visibility"] = {"sky_representation": sky_representation}
+    mapping["visibility"] = visibility_section(sky_representation)
     mapping["obs_time"] = {
         "mode": "full_sidereal",
         "start_time": "2025-01-01T00:00:00",

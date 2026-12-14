@@ -283,6 +283,16 @@ def cli(
     ),
 )
 @click.option(
+    "--pixel-sum-accuracy",
+    type=click.FloatRange(min=1e-3, max=1e-1),
+    default=None,
+    help=(
+        "Largest acceptable error of the sum over a HEALPix map's pixels, as a "
+        "fraction of the autocorrelation; a coarser map is reported, never "
+        "changed. Required with --sky-model gsm; no default."
+    ),
+)
+@click.option(
     "--output",
     default=None,
     help=(
@@ -427,6 +437,7 @@ def simulate(
     sky_model: str,
     vizier_host: str | None,
     output_frame: Literal["icrs", "galactic"] | None,
+    pixel_sum_accuracy: float | None,
     output: str | None,
     output_format: str,
     backend: BackendStrategy,
@@ -466,6 +477,7 @@ def simulate(
             sky_model=sky_model,
             vizier_host=vizier_host,
             output_frame=output_frame,
+            pixel_sum_accuracy=pixel_sum_accuracy,
             output=output,
             output_format=output_format,
             backend=backend,
@@ -722,6 +734,7 @@ def run_simulate_mode(
     uvfits_precision: Literal["float32", "float64"] | None = None,
     vizier_host: str | None = None,
     output_frame: Literal["icrs", "galactic"] | None = None,
+    pixel_sum_accuracy: float | None = None,
 ) -> int:
     """Resolve typed scientific parameters, run, and save explicitly.
 
@@ -729,6 +742,8 @@ def run_simulate_mode(
     required for one (there is no default) and refused for any other.
     ``output_frame`` is the map frame of a diffuse sky model, required for one
     (there is no default) and refused for any other.
+    ``pixel_sum_accuracy`` is ``visibility.pixel_sum_accuracy``, required for a
+    sky model solved as a HEALPix map and refused for any other.
     """
     from radiosim.utils.logging import get_logger, setup_logging
 
@@ -767,6 +782,7 @@ def run_simulate_mode(
         from radiosim.core.instrument_resolution import DiameterResolutionError
         from radiosim.core.sky.registry import loader_registry
         from radiosim.io.config import (
+            PIXEL_SUM_ACCURACY_GUIDANCE,
             DaskExecutionConfig,
             ExecutionConfig,
             PrecisionInput,
@@ -844,6 +860,19 @@ def run_simulate_mode(
                 f"--output-frame applies only to a diffuse sky model, not {sky_model!r}"
             )
             return 1
+        is_healpix = meta["representations"][0] == "healpix_map"
+        if is_healpix and pixel_sum_accuracy is None:
+            logger.error(
+                f"--pixel-sum-accuracy is required with --sky-model {sky_model}. "
+                f"{PIXEL_SUM_ACCURACY_GUIDANCE}. There is no default."
+            )
+            return 1
+        if not is_healpix and pixel_sum_accuracy is not None:
+            logger.error(
+                "--pixel-sum-accuracy applies only to a HEALPix sky model, not "
+                f"{sky_model!r}"
+            )
+            return 1
         try:
             instrument = InstrumentConfig(
                 source=LayoutFileSourceConfig(
@@ -868,10 +897,9 @@ def run_simulate_mode(
             visibility = VisibilityConfig(
                 sky_representation=cast(
                     Literal["point_sources", "healpix_map"],
-                    "healpix_map"
-                    if meta["representations"][0] == "healpix_map"
-                    else "point_sources",
-                )
+                    "healpix_map" if is_healpix else "point_sources",
+                ),
+                pixel_sum_accuracy=pixel_sum_accuracy,
             )
             execution = ExecutionConfig(
                 backend=backend,

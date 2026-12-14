@@ -92,6 +92,12 @@ sky_model:
 
 visibility:
   sky_representation: hybrid
+  # Required here, no default: the largest acceptable error of the sum over the
+  # map's pixels, as a fraction of the autocorrelation (0.001 to 0.1). RadioSim
+  # warns when the map is coarser than this needs and changes nothing.
+  # At this file's NSIDE 16, 0.01 warns and advises NSIDE 64 (0.1: 32,
+  # 0.001: 512); the map is kept small so the example runs quickly.
+  pixel_sum_accuracy: 0.01
 
 execution:
   backend: numpy

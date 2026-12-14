@@ -1348,7 +1348,10 @@ def _simulate_pixel_tagged_set(
                         }
                     ]
                 },
-                visibility={"sky_representation": "healpix_map"},
+                visibility={
+                    "sky_representation": "healpix_map",
+                    "pixel_sum_accuracy": 0.01,
+                },
             )
         ),
         base_dir=directory,

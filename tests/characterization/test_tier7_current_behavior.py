@@ -1428,6 +1428,8 @@ def test_shipped_hybrid_config_is_exactly_the_sum_of_its_components(
         data["sky_model"] = sky
         data["visibility"] = dict(data["visibility"])
         data["visibility"]["sky_representation"] = representation
+        if representation == "point_sources":
+            del data["visibility"]["pixel_sum_accuracy"]
         simulator = Simulator.from_mapping(data, base_dir=REPO_ROOT / "configs")
         simulator.setup()
         return simulator.run(progress=False)

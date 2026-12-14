@@ -41,6 +41,20 @@ def _deep_merge(
     return merged
 
 
+def visibility_section(
+    sky_representation: str, *, pixel_sum_accuracy: float = 0.01, **fields: object
+) -> dict[str, object]:
+    """Return a ``visibility`` section, with the accuracy a HEALPix sum must state.
+
+    ``visibility.pixel_sum_accuracy`` is required with ``healpix_map`` and
+    ``hybrid`` and refused with ``point_sources``.
+    """
+    section: dict[str, object] = {"sky_representation": sky_representation, **fields}
+    if sky_representation != "point_sources":
+        section["pixel_sum_accuracy"] = pixel_sum_accuracy
+    return section
+
+
 def with_receptor_frame(
     mapping: Mapping[str, Any], frame: str = "celestial"
 ) -> dict[str, Any]:
@@ -233,9 +247,7 @@ def hybrid_config_mapping(
             "mixed_model_policy": "allow",
             "sources": sources,
         },
-        visibility={
-            "sky_representation": representation,
-        },
+        visibility=visibility_section(representation),
         **section_overrides,
     )
 

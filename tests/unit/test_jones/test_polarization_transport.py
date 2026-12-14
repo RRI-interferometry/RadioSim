@@ -102,7 +102,7 @@ def test_public_direct_solver_transports_each_source_before_summing(
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.sky import HealpixData, SkyModel, create_from_arrays
     from radiosim.core.sky.operations import parallel
-    from tests.fixtures.configs import valid_config_mapping
+    from tests.fixtures.configs import valid_config_mapping, visibility_section
 
     if representation.startswith("point"):
         sky = create_from_arrays(
@@ -223,11 +223,9 @@ def test_public_direct_solver_transports_each_source_before_summing(
             "time_step_seconds": 2400.0,
             "exposure_rule": "full_cadence",
         },
-        visibility={
-            "sky_representation": "point_sources"
-            if representation.startswith("point")
-            else "healpix_map"
-        },
+        visibility=visibility_section(
+            "point_sources" if representation.startswith("point") else "healpix_map"
+        ),
         baseline_selection={"correlations": "auto"},
     )
     if not representation.startswith("point"):

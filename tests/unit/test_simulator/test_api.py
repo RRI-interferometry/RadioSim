@@ -721,6 +721,7 @@ def test_run_hands_the_resolved_receptor_set_to_the_healpix_solver(
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             # The sky sources here are point sources, so folding them
             # into the HEALPix grid is an explicit opt-in rather than a
             # silent conversion.
@@ -1074,6 +1075,7 @@ def test_healpix_results_include_fresh_beam_resolution(tmp_path):
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             # The sky sources here are point sources, so folding them
             # into the HEALPix grid is an explicit opt-in rather than a
             # silent conversion.
@@ -1112,7 +1114,17 @@ def test_sampling_derivation_precedes_device_backend_network_and_sky(
     tmp_path,
     monkeypatch,
 ):
-    simulator = Simulator.from_mapping(_explicit_data(tmp_path), base_dir=tmp_path)
+    simulator = Simulator.from_mapping(
+        _explicit_data(
+            tmp_path,
+            visibility={
+                "sky_representation": "healpix_map",
+                "pixel_sum_accuracy": 0.02,
+                "allow_lossy_point_rasterization": True,
+            },
+        ),
+        base_dir=tmp_path,
+    )
     events: list[str] = []
     healpix_module = importlib.import_module("radiosim.utils.healpix")
     original_device = importlib.import_module(
@@ -1126,6 +1138,7 @@ def test_sampling_derivation_precedes_device_backend_network_and_sky(
         assert kwargs["observation_frequencies_hz"] == (
             simulator.config.frequency.channel_frequencies_hz
         )
+        assert kwargs["accuracy"] == 0.02
         nside = kwargs["actual_nside"]
         pixel = float(hp.nside2resol(nside))
         return SimpleNamespace(
@@ -1203,7 +1216,17 @@ def test_invalid_sampling_derivation_retries_beam_construction_before_side_effec
 ):
     from radiosim.core.beam import BeamSamplingDerivationError
 
-    simulator = Simulator.from_mapping(_explicit_data(tmp_path), base_dir=tmp_path)
+    simulator = Simulator.from_mapping(
+        _explicit_data(
+            tmp_path,
+            visibility={
+                "sky_representation": "healpix_map",
+                "pixel_sum_accuracy": 0.02,
+                "allow_lossy_point_rasterization": True,
+            },
+        ),
+        base_dir=tmp_path,
+    )
     beam_module = importlib.import_module("radiosim.core.beam")
     healpix_module = importlib.import_module("radiosim.utils.healpix")
     original_load_beam_system = beam_module.load_beam_system
@@ -1264,6 +1287,7 @@ def test_coarse_pre_sky_warning_is_exact_ordered_and_never_mutates_nside(
         },
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             # The sky sources here are point sources, so folding them
             # into the HEALPix grid is an explicit opt-in rather than a
             # silent conversion.
@@ -1306,14 +1330,18 @@ def test_coarse_pre_sky_warning_is_exact_ordered_and_never_mutates_nside(
     expected = (
         f"HEALPix nside=64 has pixel scale "
         f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
-        f"sampling limit {requirement.pixel_limit_rad:.6g} rad for a pixel-sum "
-        f"error of 0.01 of the autocorrelation, set by a map pole inside the beam "
-        f"(beam product {requirement.product_feature_scale_rad:.6g} rad, "
+        f"sampling limit {requirement.pixel_limit_rad:.6g} rad derived for "
+        f"visibility.pixel_sum_accuracy=0.01 (a fraction of the autocorrelation), "
+        f"set by a map pole inside the beam "
+        f"(beam product scale {requirement.product_feature_scale_rad:.6g} rad, "
         f"no fringe on an autocorrelation; baseline "
         f"{requirement.baseline_ant1.number}:{requirement.baseline_ant1.name}-"
         f"{requirement.baseline_ant2.number}:{requirement.baseline_ant2.name}, "
         f"frequency {requirement.frequency_hz:.6g} Hz). Use at least "
-        f"nside={requirement.recommended_nside}; the run's NSIDE is unchanged."
+        f"nside={requirement.recommended_nside}; the run's NSIDE is unchanged. "
+        "The limit was measured with plain analytic beams and assumes a sky smooth "
+        "on the pixel scale: a map with independent values in its pixels has a "
+        "further error that no such limit covers."
     )
     messages = [
         record.getMessage()
@@ -1335,6 +1363,7 @@ def test_post_sky_warning_uses_actual_loaded_nside_without_mutation(
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             # The sky sources here are point sources, so folding them
             # into the HEALPix grid is an explicit opt-in rather than a
             # silent conversion.
@@ -1366,10 +1395,58 @@ def test_post_sky_warning_uses_actual_loaded_nside_without_mutation(
     # The requested NSIDE 64 is fine enough; the loaded 32 is not.
     assert len(messages) == 1
     assert messages[0].startswith("HEALPix nside=32 has pixel scale ")
-    assert messages[0].endswith("the run's NSIDE is unchanged.")
+    assert "the run's NSIDE is unchanged." in messages[0]
 
 
-def test_point_only_setup_derives_once_and_emits_no_nside_warning(
+@pytest.mark.parametrize(
+    ("accuracy", "advised"),
+    # The horizon condition, pixel <= 3 * accuracy rad, with the pixel scale
+    # sqrt(pi / 3) / NSIDE: the smallest power of two above 0.3411 / accuracy.
+    # At 0.1 that is 4, which the run's NSIDE 32 meets.
+    [(0.1, None), (0.01, 64), (0.002, 256), (0.001, 512)],
+)
+def test_the_stated_accuracy_sets_the_advice(tmp_path, caplog, accuracy, advised):
+    """The document's value reaches the bound: each target gets its own NSIDE."""
+    data = _explicit_data(
+        tmp_path,
+        sky_sources=[
+            {
+                "kind": "test_sources",
+                "representation": "healpix_map",
+                "nside": 32,
+                "num_sources": 1,
+                "seed": 7,
+            }
+        ],
+        beams={"mode": "analytic", "model": {"kind": "short_dipole"}},
+        visibility={
+            "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": accuracy,
+        },
+    )
+    data["baseline_selection"] = {"correlations": "auto"}
+    data["receptors"] = {"default": {"basis": "linear"}, "frame": "celestial"}
+    simulator = Simulator.from_mapping(data, base_dir=tmp_path)
+
+    with caplog.at_level(logging.WARNING, logger="radiosim.api.simulator"):
+        simulator.setup()
+
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "radiosim.api.simulator"
+        and "has pixel scale" in record.getMessage()
+    ]
+    if advised is None:
+        assert messages == []
+        return
+    (message,) = messages
+    assert f"visibility.pixel_sum_accuracy={accuracy:g} " in message
+    assert "set by the horizon cut" in message
+    assert f"Use at least nside={advised};" in message
+
+
+def test_point_only_setup_derives_no_advice_and_emits_no_nside_warning(
     tmp_path,
     monkeypatch,
     caplog,
@@ -1392,7 +1469,7 @@ def test_point_only_setup_derives_once_and_emits_no_nside_warning(
     with caplog.at_level(logging.WARNING, logger="radiosim.api.simulator"):
         simulator.setup()
 
-    assert actual_nsides == [64]
+    assert actual_nsides == []
     assert simulator._sky_model.healpix is None
     assert not any(
         record.name == "radiosim.api.simulator" and record.levelno == logging.WARNING
@@ -1443,6 +1520,7 @@ def test_fine_fits_grid_healpix_run_warns_with_clamped_advice(tmp_path, caplog):
         beams=_fine_grid_fits_beams(tmp_path),
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             "allow_lossy_point_rasterization": True,
         },
     )
@@ -1461,7 +1539,15 @@ def test_fine_fits_grid_healpix_run_warns_with_clamped_advice(tmp_path, caplog):
     assert len(messages) == 1
     assert "Use at least nside=65536" in messages[0]
     assert "finer than the retained maximum NSIDE 65536" in messages[0]
-    assert messages[0].endswith("the run's NSIDE is unchanged.")
+    # The BeamFITS scale is a grid step, for which no error was measured.
+    assert "(beam product scale from the BeamFITS grid step " in messages[0]
+    assert messages[0].endswith(
+        "the run's NSIDE is unchanged. The limit was measured with analytic beams "
+        "only, so for this BeamFITS product it is an estimate and the accuracy is "
+        "not established; it also assumes a sky smooth on the pixel scale: a map "
+        "with independent values in its pixels has a further error that no such "
+        "limit covers."
+    )
 
 
 def test_approximate_fwhm_advisor_is_absent_from_simulator_source() -> None:

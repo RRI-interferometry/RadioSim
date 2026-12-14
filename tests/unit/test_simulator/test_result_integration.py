@@ -13,7 +13,7 @@ from radiosim.api import Simulator
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.result import ResultUnavailableError, SimulationResult
 from radiosim.io.result_format import ResultFormat
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, visibility_section
 
 
 def _mapping(
@@ -44,7 +44,7 @@ def _mapping(
             "channel_widths_hz": [1e6, 0.5e6],
         },
         sky_model={"sources": [sky_source]},
-        visibility={"sky_representation": sky_representation},
+        visibility=visibility_section(sky_representation),
     )
 
 

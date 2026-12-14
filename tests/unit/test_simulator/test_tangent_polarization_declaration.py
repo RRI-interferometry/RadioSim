@@ -39,7 +39,7 @@ import numpy as np
 import pytest
 
 from radiosim.api import Simulator
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, visibility_section
 
 CANONICAL_FRAME: dict[str, str] = {
     "schema_version": "radiosim.sky-tangent-polarization.v1",
@@ -84,7 +84,7 @@ def _run(
         },
         baseline_selection={"correlations": correlations},
         sky_model={"sources": [source]},
-        visibility={"sky_representation": sky_representation},
+        visibility=visibility_section(sky_representation),
     )
     # A rime run whose result the receptor frame can change names it; ``celestial``
     # is the frame these values were pinned under.

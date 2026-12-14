@@ -282,6 +282,7 @@ def test_simulator_lossy_rasterization_opt_in_does_not_allow_gaussian_loss(
         sky_sources=[{"kind": "bbs", "filename": str(catalog)}],
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             "allow_lossy_point_rasterization": True,
         },
     )

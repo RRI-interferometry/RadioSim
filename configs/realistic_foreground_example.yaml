@@ -98,6 +98,12 @@ sky_model:
 
 visibility:
   sky_representation: healpix_map
+  # Required here, no default: the largest acceptable error of the sum over the
+  # map's pixels, as a fraction of the autocorrelation (0.001 to 0.1). RadioSim
+  # warns when the map is coarser than this needs and changes nothing.
+  # At this file's NSIDE 128, 0.1 and 0.01 are met (they need 64) and 0.001
+  # would warn and advise 512.
+  pixel_sum_accuracy: 0.01
 
 execution:
   backend: numpy

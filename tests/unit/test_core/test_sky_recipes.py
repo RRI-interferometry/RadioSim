@@ -904,7 +904,10 @@ class TestWholeSkyBrightCatalog:
                     }
                 ]
             },
-            "visibility": {"sky_representation": "healpix_map"},
+            "visibility": {
+                "sky_representation": "healpix_map",
+                "pixel_sum_accuracy": 0.01,
+            },
             "execution": {"sky_loading": {"executor": "thread", "max_workers": 1}},
             "workflow": {"output_dir": str(tmp_path), "save_results": False},
         }

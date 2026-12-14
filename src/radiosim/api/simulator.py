@@ -98,11 +98,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: Pixel-sum error, as a fraction of the autocorrelation, above which a HEALPix run
-#: logs that its grid is coarse. The message states it;
-#: ``derive_beam_sampling_requirement`` takes any other target.
-_HEALPIX_ADVICE_ACCURACY = 1e-2
-
 #: Declared canonical plot files, kept here so importing the API never imports
 #: Bokeh, Plotly, or any renderer module.
 _PLOT_FILENAMES: dict[str, str] = {
@@ -1108,16 +1103,28 @@ class Simulator:
             if requirement.recommended_nside_clamped
             else ""
         )
+        if requirement.metric_kind == "native_grid_representation_bound":
+            scale_name = "beam product scale from the BeamFITS grid step"
+            scope = (
+                "The limit was measured with analytic beams only, so for this "
+                "BeamFITS product it is an estimate and the accuracy is not "
+                "established; it also assumes"
+            )
+        else:
+            scale_name = "beam product scale"
+            scope = "The limit was measured with plain analytic beams and assumes"
         logger.warning(
             f"HEALPix nside={requirement.actual_nside} has pixel scale "
             f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
-            f"sampling limit {requirement.pixel_limit_rad:.6g} rad for a pixel-sum "
-            f"error of {requirement.accuracy:g} of the autocorrelation, set by "
-            f"{set_by} (beam product "
+            f"sampling limit {requirement.pixel_limit_rad:.6g} rad derived for "
+            f"visibility.pixel_sum_accuracy={requirement.accuracy:g} (a fraction of "
+            f"the autocorrelation), set by {set_by} ({scale_name} "
             f"{requirement.product_feature_scale_rad:.6g} rad, {fringe}; "
             f"baseline {p}-{q}, frequency {requirement.frequency_hz:.6g} Hz). "
             f"Use at least nside={requirement.recommended_nside}{clamped}; the "
-            "run's NSIDE is unchanged."
+            f"run's NSIDE is unchanged. {scope} a sky smooth on the pixel scale: a "
+            "map with independent values in its pixels has a further error that no "
+            "such limit covers."
         )
         return True
 
@@ -1482,6 +1489,9 @@ class Simulator:
 
         visibility_config = self._resolved.visibility
         sky_representation = visibility_config["sky_representation"]
+        # Absent for point sources, which sum no pixels, and for an m-mode
+        # document, whose HEALPix sky is refused at run(): no advice for either.
+        pixel_sum_accuracy = visibility_config.get("pixel_sum_accuracy")
         allow_lossy_point_materialization = visibility_config.get(
             "allow_lossy_point_materialization", False
         )
@@ -1494,7 +1504,7 @@ class Simulator:
         pre_load_nside = self._pre_load_healpix_nside()
         pre_sky_sampling = None
         pre_sky_warning_emitted = False
-        if pre_load_nside is not None:
+        if pixel_sum_accuracy is not None and pre_load_nside is not None:
             pre_sky_sampling = derive_beam_sampling_requirement(
                 selected_baselines=self.baselines,
                 beam_state=self.beam_state,
@@ -1502,12 +1512,11 @@ class Simulator:
                     self._resolved.frequency.channel_frequencies_hz
                 ),
                 actual_nside=pre_load_nside,
-                accuracy=_HEALPIX_ADVICE_ACCURACY,
+                accuracy=pixel_sum_accuracy,
             )
-            if sky_representation in {"healpix_map", "hybrid"}:
-                pre_sky_warning_emitted = self._warn_for_coarse_beam_sampling(
-                    pre_sky_sampling
-                )
+            pre_sky_warning_emitted = self._warn_for_coarse_beam_sampling(
+                pre_sky_sampling
+            )
 
         # Import core modules
         from radiosim.backends import get_backend
@@ -1833,7 +1842,7 @@ class Simulator:
         self._check_receptor_frame_named()
 
         # Get point source arrays for RIME calculator (not in healpix_map mode)
-        if self._sky_model.healpix is not None:
+        if pixel_sum_accuracy is not None and self._sky_model.healpix is not None:
             actual_nside = int(self._sky_model.healpix.nside)
             post_sky_sampling = derive_beam_sampling_requirement(
                 selected_baselines=self.baselines,
@@ -1842,7 +1851,7 @@ class Simulator:
                     self._resolved.frequency.channel_frequencies_hz
                 ),
                 actual_nside=actual_nside,
-                accuracy=_HEALPIX_ADVICE_ACCURACY,
+                accuracy=pixel_sum_accuracy,
             )
             if not (
                 pre_sky_warning_emitted

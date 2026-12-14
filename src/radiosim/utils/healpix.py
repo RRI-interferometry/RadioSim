@@ -457,8 +457,9 @@ def derive_beam_sampling_requirement(
 
     ``accuracy`` is the largest acceptable error of the pixel sum, a fraction of the
     autocorrelation of a uniform sky as bright as the brightest direction, between
-    1e-3 and 1e-1; it has no default. Ties retain stable selected-baseline order followed by exact observation
-    frequency order. The limit resolves the beam product and the fringe of each
+    1e-3 and 1e-1; it has no default. A run passes the document's
+    ``visibility.pixel_sum_accuracy``. Ties retain stable selected-baseline order
+    followed by exact observation frequency order. The limit resolves the beam product and the fringe of each
     baseline; sky structure finer than the pixels is not part of it. Any invalid,
     incomplete, ambiguous, non-finite, or unmatched canonical state raises
     :class:`BeamSamplingDerivationError`.
