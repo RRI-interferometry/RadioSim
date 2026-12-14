@@ -655,6 +655,41 @@ def _bicubic_operator_ceiling(
     return float(np.max(np.linalg.norm(visible, ord=2, axis=(-2, -1))))
 
 
+def _rows_to_horizon(values: np.ndarray, zenith_angle_rad: np.ndarray) -> np.ndarray:
+    """Return the nodes whose convex hull holds a bilinear visible hemisphere.
+
+    ``values`` is indexed ``[zenith angle, ...]``.  A grid may put the horizon
+    between two rows, and the visible part of that cell then takes a share of
+    the row below.  Cut there, the cell is still bilinear, so its corners are
+    the last row above the horizon and the interpolated row on it.
+    """
+    horizon = np.pi / 2.0
+    above = int(np.count_nonzero(zenith_angle_rad < horizon))
+    if above == zenith_angle_rad.size:
+        return values
+    upper = float(zenith_angle_rad[above])
+    lower = float(zenith_angle_rad[above - 1])
+    share = (horizon - lower) / (upper - lower)
+    on_horizon = values[above - 1] * (1.0 - share) + values[above] * share
+    return np.concatenate([values[:above], on_horizon[None]])
+
+
+def _similarity_norm_ceiling(receptor: np.ndarray) -> float:
+    """Return the largest ``||C^-1 D C||_2`` over diagonal ``D``, ``|D| <= 1``.
+
+    Scaling a row of ``C`` commutes with ``D`` and changes nothing, so take unit
+    rows with inner product ``c``.  Convexity puts the maximum on ``|d| = 1``,
+    where ``D = diag(1, -1)`` up to a phase is the worst case: ``C^-1 D C`` is
+    then a reflection of norm ``(1 + c) / |det C| = cond(C)``.  Orthogonal rows
+    give ``1``.
+    """
+    matrix = np.asarray(receptor, dtype=np.complex128)
+    rows = matrix / np.linalg.norm(matrix, axis=1, keepdims=True)
+    overlap = float(np.abs(np.sum(np.conj(rows[0]) * rows[1])))
+    determinant = float(abs(rows[0, 0] * rows[1, 1] - rows[0, 1] * rows[1, 0]))
+    return (1.0 + overlap) / determinant
+
+
 @dataclass(frozen=True, slots=True)
 class _EfieldReceptorExpectation:
     """One assigned antenna's resolved receptor, as items 5-7 compare it."""
@@ -744,6 +779,10 @@ class _BeamEvaluator(Protocol):
     ) -> NDArray[np.complexfloating[Any, Any]]: ...
 
     def voltage_feature_scale_rad(self, frequency_hz: float) -> float: ...
+
+    def native_operator_ceiling(self, frequency_hz: float) -> float:
+        """Return an upper bound on the norm of every matrix it can return."""
+        ...
 
 
 def _frame_payload(frame: ResolvedBodyFrame) -> dict[str, Any]:
@@ -1037,12 +1076,13 @@ def _validated_direction_arrays(
     return altitude_values, azimuth_values
 
 
-class _UVBeamScalarEvaluator:
+class _UVBeamScalarEvaluator:  # pyright: ignore[reportUnusedClass]
     """Private owned, locked evaluator for the accepted scalar ``e I2`` subset."""
 
     __slots__ = (
         "_angular_interpolation",
         "_beam",
+        "_ceiling_by_frequency",
         "_feature_scale_rad",
         "_frequency_interpolation",
         "_frequencies_hz",
@@ -1082,6 +1122,7 @@ class _UVBeamScalarEvaluator:
         self._feature_scale_rad = feature_scale_rad
         self._result_dtype = np.dtype(result_dtype)
         self._lock = threading.RLock()
+        self._ceiling_by_frequency: dict[float, float] = {}
 
     def voltage_feature_scale_rad(self, frequency_hz: float) -> float:
         """Return the fixed native-grid representation scale for an in-domain Hz."""
@@ -1226,16 +1267,26 @@ class _UVBeamScalarEvaluator:
     def native_operator_ceiling(self, frequency_hz: float) -> float:
         """Return a bound on ``|e|`` over the visible hemisphere.
 
-        ``1`` under ``bilinear``, the file's unit peak in every stored channel;
-        cubic *frequency* interpolation can exceed it between channels, which
-        this value does not count.  A ``bicubic`` spline can also exceed its
-        nodes and is bounded by its coefficients at the requested frequency
-        (:func:`_bicubic_operator_ceiling`), which counts both.
+        The file's unit peak holds in its stored channels and on its rows above
+        the horizon.  Cubic frequency interpolation can exceed it between
+        channels, so the nodes are first interpolated to the requested
+        frequency, exactly as an evaluation does.  Under ``bilinear`` every
+        response is then a convex combination of those nodes
+        (:func:`_rows_to_horizon`) and the bound is attained; a ``bicubic``
+        spline can exceed its nodes too and is bounded by its coefficients
+        (:func:`_bicubic_operator_ceiling`).
         """
         target = _require_exact_finite_float(frequency_hz, "frequency_hz")
-        if self._angular_interpolation != "bicubic":
-            return 1.0
+        _preflight_frequency(
+            frequencies_hz=self._frequencies_hz,
+            target_hz=target,
+            interpolation_kind=self._frequency_interpolation,
+            identity=self._identity,
+        )
         with self._lock:
+            known = self._ceiling_by_frequency.get(target)
+            if known is not None:
+                return known
             interpolated = self._beam.interp(
                 az_array=None,
                 za_array=None,
@@ -1245,15 +1296,21 @@ class _UVBeamScalarEvaluator:
                 freq_interp_tol=_FREQUENCY_MATCH_TOLERANCE_HZ,
                 return_basis_vector=False,
             )
-        data = np.asarray(cast(tuple[Any, ...], interpolated)[0])
-        return _bicubic_operator_ceiling(
-            data[0, 0, 0][..., None, None],
-            azimuth_rad=np.asarray(self._beam.axis1_array, dtype=np.float64),
-            zenith_angle_rad=np.asarray(self._beam.axis2_array, dtype=np.float64),
-        )
+            nodes = np.asarray(cast(tuple[Any, ...], interpolated)[0])[0, 0, 0]
+            zenith = np.asarray(self._beam.axis2_array, dtype=np.float64)
+            if self._angular_interpolation == "bicubic":
+                ceiling = _bicubic_operator_ceiling(
+                    nodes[..., None, None],
+                    azimuth_rad=np.asarray(self._beam.axis1_array, dtype=np.float64),
+                    zenith_angle_rad=zenith,
+                )
+            else:
+                ceiling = float(np.max(np.abs(_rows_to_horizon(nodes, zenith))))
+            self._ceiling_by_frequency[target] = ceiling
+            return ceiling
 
 
-class _UVBeamEfieldEvaluator:
+class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
     """Private owned, locked evaluator for the full-efield subset.
 
     ``beam`` holds the file's components in the non-spinning basis of
@@ -1281,6 +1338,7 @@ class _UVBeamEfieldEvaluator:
     __slots__ = (
         "_angular_interpolation",
         "_beam",
+        "_ceiling_by_frequency",
         "_feature_scale_rad",
         "_frequency_interpolation",
         "_frequencies_hz",
@@ -1314,6 +1372,7 @@ class _UVBeamEfieldEvaluator:
         self._feature_scale_rad = feature_scale_rad
         self._result_dtype = np.dtype(result_dtype)
         self._lock = threading.RLock()
+        self._ceiling_by_frequency: dict[float, float] = {}
 
     def voltage_feature_scale_rad(self, frequency_hz: float) -> float:
         """Return the fixed native-grid representation scale for an in-domain Hz."""
@@ -1382,23 +1441,39 @@ class _UVBeamEfieldEvaluator:
         return result
 
     def native_operator_ceiling(self, frequency_hz: float) -> float:
-        """Return the largest ``J_native`` operator norm over the native grid.
+        """Return a bound on the ``J_native`` operator norm above the horizon.
 
         The turn ``R(az_uv)`` is orthogonal, so ``K`` and ``J_native`` have the
         same norm.  The frequency interpolation is linear in the stored values
         and commutes with the angular one.  Under ``bilinear`` every
         interpolated ``K`` is a convex combination of the node matrices at that
         frequency.  The operator norm is convex, so its value at the nodes
-        bounds it everywhere in the visible hemisphere.  A ``bicubic`` spline
-        can exceed its nodes and is bounded by its coefficients instead
+        bounds it.  The nodes are the rows above the horizon and the row
+        interpolated onto it, which takes its share of a first row below when
+        the grid has none at the horizon.  A ``bicubic`` spline can exceed its
+        nodes and is bounded by its coefficients instead
         (:func:`_bicubic_operator_ceiling`).
         """
         target = _require_exact_finite_float(frequency_hz, "frequency_hz")
+        _preflight_frequency(
+            frequencies_hz=self._frequencies_hz,
+            target_hz=target,
+            interpolation_kind=self._frequency_interpolation,
+            identity=self._identity,
+        )
+        with self._lock:
+            known = self._ceiling_by_frequency.get(target)
+            if known is None:
+                known = self._derived_operator_ceiling(target)
+                self._ceiling_by_frequency[target] = known
+            return known
+
+    def _derived_operator_ceiling(self, target: float) -> float:
         azimuth = np.asarray(self._beam.axis1_array, dtype=np.float64)
         zenith = np.asarray(self._beam.axis2_array, dtype=np.float64)
         bicubic = self._angular_interpolation == "bicubic"
-        if not bicubic:
-            zenith = zenith[zenith <= np.pi / 2.0]
+        if not bicubic and zenith[-1] >= np.pi / 2.0:
+            zenith = np.append(zenith[zenith < np.pi / 2.0], np.pi / 2.0)
         grid_azimuth, grid_zenith = np.meshgrid(azimuth, zenith, indexing="xy")
         data_array, basis_array = self._interpolate(
             azimuth_uv=grid_azimuth.ravel(),
@@ -2012,15 +2087,25 @@ class BeamSystem:
     ) -> float:
         """Return an upper bound on ``||E(s)||_2`` over the visible sky.
 
-        A scalar response ``e I2`` is normalized to at most ``1``, and so is
-        the analytic short dipole: its two ground dipoles are an orthonormal
-        pair, so ``J_native^T J_native`` is the tangent-plane restriction of a
-        projector.  A full-efield BeamFITS response is bounded by its native
-        grid, and a scalar one read with ``bicubic`` angular interpolation,
-        which can overshoot the unit peak, by its spline coefficients
-        (``native_operator_ceiling``).  ``C``, ``R(psi)`` and pointing
-        offsets are unitary or only move directions, and a Ruze factor is at
-        most ``1``, so none of them raises the bound.
+        The bound is the evaluator's own (``native_operator_ceiling``), at the
+        requested frequency, never below ``1``:
+
+        * a BeamFITS response is bounded by its nodes after the frequency
+          interpolation, or under ``bicubic`` by its spline coefficients;
+        * an analytic aperture is normalized by the integral of its unblocked
+          field, so its response is at most the integral of the field's
+          magnitude over that one: ``1`` unless the dish field changes sign;
+        * the analytic short dipole is at most ``1``: its two ground dipoles are
+          an orthonormal pair, so ``J_native^T J_native`` is the tangent-plane
+          restriction of a projector.
+
+        ``R(psi)`` and an ideal ``C`` are unitary, pointing offsets only move
+        directions, and a Ruze factor is at most ``1``, so none of them raises
+        the bound.  Squint on a general feed pair does: ``E = C^-1 D_b C`` is
+        bounded by ``cond(C)`` times it (:func:`_similarity_norm_ceiling`).
+
+        This bounds the response in exact arithmetic.  An evaluated matrix is
+        rounded to the beam's precision and can exceed it by that rounding.
         """
         antenna_id = _require_lookup_antenna_id(antenna_id)
         canonical = AntennaId(antenna_id.number, antenna_id.name)
@@ -2033,9 +2118,13 @@ class BeamSystem:
                 f"number={canonical.number}, name={canonical.name!r}; loaded "
                 "beam state is inconsistent."
             )
-        if not isinstance(evaluator, (_UVBeamScalarEvaluator, _UVBeamEfieldEvaluator)):
-            return 1.0
-        return max(1.0, float(evaluator.native_operator_ceiling(frequency_hz)))
+        ceiling = float(evaluator.native_operator_ceiling(frequency_hz))
+        squint_plan = self.__runtime.squint_by_antenna.get(canonical)
+        if squint_plan is not None and squint_plan.feed_pair is not None:
+            ceiling *= _similarity_norm_ceiling(
+                squint_plan.feed_pair.matrix(frequency_hz=float(frequency_hz))
+            )
+        return max(1.0, ceiling)
 
     def evaluate_ruze_power_diagnostic(
         self,
