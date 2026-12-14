@@ -338,13 +338,15 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: harmonic fixes; ``062c0879...`` with those alone); with both merged it was
 #: ``c2f8129e...``.  Queue rows 32 to 34 (Jones terms, squint and pointing in
 #: the kernel) moved it to ``a971cc68...`` through the governed source bytes
-#: alone.  Queue rows 35 to 37 and 65 moved it to the value below on 2026-12-13,
+#: alone.  Queue rows 35 to 37 and 65 moved it on 2026-12-13,
 #: and the cube with it: the sources stay up, so the unresolved horizon step is
-#: gone, the frozen frame changed, and the snapshot holds the gate record.  The
-#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``28fe58e8...``.  A
+#: gone, the frozen frame changed, and the snapshot holds the gate record
+#: (``1634860c...``).  A static turbulent screen and a continued troposphere moved
+#: it to the value below through the governed source bytes alone.  The
+#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``32fe2a0c...``.  A
 #: morphology block of zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "1634860c0a655090a460c9933e73cf43569e5477d51d906616a25b84606c6966"
+    "cfb6a18f0c3526e43f06a94cc82d10895acaae9519af3826e5221fcb29001b1e"
 )
 
 

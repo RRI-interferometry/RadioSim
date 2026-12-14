@@ -811,11 +811,15 @@ def _require_characterization_digest(
 #: ``c6ee34d6...``, ``e0bc75dc...`` and ``e76e6bef...``; queue rows 32 to 34
 #: (Jones terms, squint, pointing) moved them to ``57bb7cc6...``,
 #: ``171690a6...``, ``7157fdff...`` and ``e001fea2...`` through the governed
-#: source bytes alone.  Rows 35 to 37 and 65 moved them to the values below, and
+#: source bytes alone.  Rows 35 to 37 and 65 moved them again, and
 #: the cubes with them: every family's sources stay above the horizon all day, so
 #: their cubes no longer carry its unresolved step (the deficits were 0.124,
 #: 0.317, 0.362 and 0.348 Jy), the frame is frozen at mid-cycle with diurnal
-#: aberration, and the snapshot holds the gate record.
+#: aberration, and the snapshot holds the gate record.  They were
+#: ``c0427b1d...``, ``939c9433...``, ``431f0567...`` and ``c6071098...`` (Python
+#: 3.11) until a static turbulent screen and a continued troposphere entered the
+#: solver (owner rows A5 and A6): the governed source bytes alone, every cube
+#: byte-identical.
 #:
 #: No other environment cell is claimed; a run in one fails the characterization
 #: test rather than skipping it.  A further cell is admitted only after
@@ -827,40 +831,40 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "c0427b1d2b6a122a9cffefc20f8a9341200862f2f2772087b6eb4010ac9fa46e",
+                    "0f2d576604d2c488c2e599a83c334407a445a7d595782adb9630dec104a6e7f9",
                 ),
                 "osx-arm64-py312": (
-                    "16befaf4bbe6782689500eae57b5fef99ecad3ed35f38973971b76ed23440b23",
+                    "bb3f777e0c047b3611bf4b3cf09382810344f7806551e9103b19df728ae9bc60",
                 ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "939c94339e195605537948a15714458e23dab536f2a82d9d6cd455dcf19d694f",
+                    "caafaf62496dea13b207be2633585e8da952319cc3377d5364413fc16ce045a0",
                 ),
                 "osx-arm64-py312": (
-                    "96e2bf4d39b8aa2de928993cd070e2a47c34e4f7ce6306c7c0d158ad96ba62ea",
+                    "461030f165f8f27fb5a9bf888089d406802c4b6abcd504d87451ea16e16bdd41",
                 ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "431f05677506e49a6075e52ee5f2e5b03dc83a960fd7f843d1b7ed99cc9436e1",
+                    "ae009486c965192243366e9f2a31b65ef953ce489ef99a6b4bc042682d97a6c9",
                 ),
                 "osx-arm64-py312": (
-                    "57984c551bfdde3cf5621e174f772779f82613ca36d052e32f038e6815e5b1a4",
+                    "cd9e731c1dd5d5fbd05f06a9cccc9daa50446b611820d4bc8dc7119b1095bb00",
                 ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "c6071098c61c99f76796bbaf35458c282db075329faadb09cf6e51a3b007b7ae",
+                    "d71d4fe26863116a49710aa1de2822810da0d2e6ec73b1d0cd845d169ffc8570",
                 ),
                 "osx-arm64-py312": (
-                    "d6f9a81e16d9a60168137bf81fe330db2510a214531d772051de4cd1a7005b75",
+                    "4f0283d47c328694a3a7617f47d15a8d42bf7a54fb58866cca3817f960ed8c86",
                 ),
             }
         ),
