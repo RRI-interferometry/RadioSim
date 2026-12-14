@@ -3359,14 +3359,14 @@ V_12 = sum_s conj(J_1 B_s J_2^H) exp(+2*pi*i*(u*l + v*m + w*n))
 ```
 
 with the Jones matrices and the coherency conjugated. Earlier versions of this
-section left the conjugate out. `J_1 B J_2^H exp(+2*pi*i*...)` is right only if
-its `J` and `B` already mean the conjugates of RadioSim's, and that is also how to
-read the `HISTORY` line below. matvis sums the conjugated form,
+section, and the `visibility_convention=` `HISTORY` line of files written before
+this change, left the conjugate out. `J_1 B J_2^H exp(+2*pi*i*...)` is right only
+if its `J` and `B` already mean the conjugates of RadioSim's. matvis sums the conjugated form,
 `conj(A_1) A_2^T` for an unpolarized sky with the stored beam samples `A`.
 pyuvsim has the same fringe but sums `A_1 conj(B) A_2^H`, so it agrees only where
 the beam phases cancel or the file holds `exp(-i*omega*t)` phasors (see "Time
 convention of complex BeamFITS samples" in `docs/user_guide/beam_models.rst`).
-The files themselves were right and have not changed: the writer stores, per
+The stored visibilities were right and have not changed: the writer stores, per
 baseline and channel centre frequency, for all four correlations:
 
 ```text
@@ -3395,7 +3395,7 @@ record moves from `astropy-zenith-icrs+pyuvdata-phase_to_time.v1` to
 and RadioSim's readers reject the `.v1` identity. `HISTORY` gains one line:
 
 ```text
-visibility_convention=pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time
+visibility_convention=pyuvdata-phased:V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time
 ```
 
 To compare a file with an in-memory result, read the file with pyuvdata, call

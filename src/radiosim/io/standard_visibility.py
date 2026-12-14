@@ -65,12 +65,12 @@ TRACKED_PROJECTION_TRANSFORMATION: Final = (
     "+radiosim-tracked-centre+pyuvdata-phase.v1"
 )
 TRACKED_EXPORT_VISIBILITY_CONVENTION: Final = (
-    "pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
+    "pyuvdata-phased:V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
     "from_radiosim=conj(V_radiosim)*exp(+2j*pi*(x2-x1).s0_radiosim*nu/c)-then-phase"
 )
 # The one plain HISTORY line stating the stored data convention.
 EXPORT_VISIBILITY_CONVENTION: Final = (
-    "pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
+    "pyuvdata-phased:V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
     "from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time"
 )
 _SPEED_OF_LIGHT_M_PER_S: Final = 299792458.0
@@ -1187,10 +1187,8 @@ def to_pyuvdata_unprojected_convention(
 
     ``V_12 = sum_s conj(J_1 B_s J_2^H) exp(+2*pi*i*(u*l + v*m + w*n))``
 
-    with ``uvw = x_2 - x_1`` in ENU and the full ``w*n`` term.  The exported
-    ``visibility_convention=`` HISTORY line writes ``J_1 B J_2^H`` there, with
-    ``J`` and ``B`` standing for these conjugates.  Every correlation maps by plain
-    conjugation with no label swap (RadioSim's coherency
+    with ``uvw = x_2 - x_1`` in ENU and the full ``w*n`` term.  Every correlation
+    maps by plain conjugation with no label swap (RadioSim's coherency
     ``(1/2)[[I+Q, U+iV], [U-iV, I-Q]]`` is the conjugate of pyradiosky's), and
     restoring the ``w*n`` term multiplies by ``exp(+2*pi*i*w)``::
 

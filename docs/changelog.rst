@@ -29,7 +29,8 @@ All notable changes to RadioSim are documented here.
     wavelengths, so those illuminations do not change with frequency.
 
 - **Beam phase sign and the visibility formula of exported files, corrected in
-  the documentation.** No result and no exported file changes.
+  the documentation and in the ``HISTORY`` of exported files.** No result and no
+  stored visibility changes.
 
   - The beam guide says which ``time_convention`` reading reproduces which
     simulator: ``exp_plus_i_omega_t`` has matvis's beam phase and
@@ -42,6 +43,9 @@ All notable changes to RadioSim are documented here.
     RadioSim's ``J`` and ``B`` pyuvdata's is
     ``sum conj(J_1 B J_2^H) exp(+2 pi i b.s / lambda)``, which is what the writers
     store and matvis computes; pyuvsim conjugates the other antenna's beam.
+  - The ``visibility_convention=`` ``HISTORY`` line of UVFITS and Measurement Set
+    files now has that conjugate, for zenith and tracked runs. RadioSim's readers
+    do not interpret the line, so files with the old one still load.
   - The optional pyuvsim comparison has its first case with complex beam files:
     two different displaced dipoles. Under ``exp_minus_i_omega_t`` the plainly
     conjugated cube agrees with pyuvsim 1.4.0 to 7e-10 of the largest visibility
