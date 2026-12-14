@@ -43,9 +43,9 @@ All notable changes to RadioSim are documented here.
   run passes with a deficit of 3.257e-4 (3.255e-4 with the uniform column alone),
   and the certificate's frame error is 7.8e-5 Jy of its 7.9e-5 limit. For one
   exposure of a source 1.5 deg from the pole, the fluctuation agrees with ``rime``
-  to 6e-6 of itself on ``rime``'s own directions. Each rule takes 1.1e5 nodes
-  per source and exposure there, and the run 21 minutes with 6 workers on an M1
-  Max (6 minutes for the uniform column);
+  to 6e-6 of itself on ``rime``'s own directions. Each rule takes 7.6e4 nodes
+  per source and exposure there, and the integral 10 minutes with 6 workers on an
+  M1 Max;
   ``execution.solver.workers`` now sets the threads of this integral.
   The refusal's stated evidence was itself wrong: it compared the harmonic sum
   with a ``rime`` average of eight samples per exposure, which does not resolve the

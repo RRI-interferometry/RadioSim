@@ -610,10 +610,11 @@ left out. This part is a direct sum, not a harmonic one: for it, ``mmode`` does 
   grows with the screen's strength and falls with frequency: at 150 MHz 0.1 TECU
   took 1.4e-5 of 5.0e-5.
 * **What it costs.** The nodes are proportional to the distance the pierce point
-  covers: 1.1e5 for each exposure and rule on average, for two sources 8 and 15
+  covers: 7.6e4 for each exposure and rule on average, for two sources 8 and 15
   degrees from the pole, each node evaluated over every Fourier mode of the
-  screen. There are two rules and two frames. That run took 21 minutes on an
-  M1 Max with ``execution.solver.workers: 6``, against 6 for a ``constant`` column.
+  screen. There are two rules and two frames. The integral took 10 minutes on an
+  M1 Max with ``execution.solver.workers: 6``, where the whole solve of a
+  ``constant`` column takes 20 seconds besides its certificate's horizon scan.
   The workers share this integral and change no bit of it. Use few sources.
 
 On that run the fluctuation moved the cube by 7.7e-3 of the largest visibility, and
