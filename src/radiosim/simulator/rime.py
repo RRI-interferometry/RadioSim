@@ -31,6 +31,7 @@ import numpy as np
 from radiosim.core.contraction import (  # pyright: ignore[reportPrivateUsage]
     _TARGET_KERNEL_PAIRS,
     channel_blocks,
+    time_block_limit,
 )
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 from radiosim.core.precision import PrecisionConfig
@@ -375,9 +376,9 @@ class RIMESimulator(VisibilitySimulator):
         """
         Estimate memory requirements for RIME simulation.
 
-        The estimate distinguishes the operands kept for one block of channels
-        from the source-dependent working set of one contraction leaf, gathered
-        Jones matrices and phase included. Output and assembly storage, and the
+        The estimate distinguishes the operands kept for one block of time
+        steps and channels from the source-dependent working set of one
+        contraction leaf, gathered Jones matrices and phase included. Output and assembly storage, and the
         optional morphology or smearing envelope, still grow with the logical
         baseline count.
 
@@ -453,59 +454,78 @@ class RIMESimulator(VisibilitySimulator):
         stokes_params = 4 * n_sources * flux_real
         logical_source_metadata = 8 * n_sources * default_real
 
-        # P-b first creates five padded horizontal/direction arrays, then
-        # DirectionBatch owns eight float64 copies. The point path can also
-        # retain four Stokes signals, three spectral scalars, three Gaussian
-        # morphology arrays, and four per-channel Stokes arrays. Counting all
-        # fixed-width optional arrays simultaneously is deliberately
-        # conservative and covers the smaller HEALPix payload as well.
-        padded_host_directions = 5 * resolved_kernel_sources * phase_real
-        direction_batch_host_arrays = 8 * resolved_kernel_sources * phase_real
-        fixed_signal_metadata_arrays = 10 + 4 * n_frequencies
-        padded_host_signal_metadata = (
-            fixed_signal_metadata_arrays * resolved_kernel_sources * default_real
-        )
-
-        # Backend copies coexist with the host batch. l/m/n plus the fixed
-        # signal/metadata payload are included; DirectionBatch itself stays
-        # host-owned and is counted immediately above.
-        backend_source_only_arrays = resolved_kernel_sources * (
-            3 * phase_real + fixed_signal_metadata_arrays * default_real
-        )
-
-        # The solver keeps the operands of one block of channels, then forms the
-        # baseline-bearing ones a leaf chunk at a time. Both splits come from the
-        # solver's own rule. An optional envelope makes the block smaller, so
-        # the two cases are sized apart and the larger terms kept.
-        def _channel_block(*, has_envelope: bool) -> int:
-            blocks = channel_blocks(
+        # The solver keeps the operands of one block, then forms the
+        # baseline-bearing ones a leaf chunk at a time. A block is the channels
+        # of one time step, or every channel of several steps that fit one leaf
+        # together; both splits come from the solver's own rules. An optional
+        # envelope makes the block smaller, so the two cases are sized apart and
+        # the larger terms kept.
+        def _block(*, has_envelope: bool) -> tuple[int, int]:
+            channels = channel_blocks(
                 n_frequencies,
                 n_antennas=n_antennas,
                 n_baselines=n_baselines,
                 n_sources=resolved_kernel_sources,
                 has_envelope=has_envelope,
             )
-            return len(blocks[0]) if blocks else 0
+            steps = time_block_limit(
+                n_frequencies,
+                n_antennas=n_antennas,
+                n_baselines=n_baselines,
+                n_sources=resolved_kernel_sources,
+                has_envelope=has_envelope,
+            )
+            return len(channels[0]) if channels else 0, max(1, min(n_times, steps))
 
-        channel_block = _channel_block(has_envelope=False)
-        envelope_channel_block = _channel_block(has_envelope=True)
+        channel_block, time_block = _block(has_envelope=False)
+        envelope_channel_block, envelope_time_block = _block(has_envelope=True)
+        cell_block = channel_block * time_block
+        envelope_cell_block = envelope_channel_block * envelope_time_block
+
+        # P-b first creates five padded horizontal/direction arrays, then
+        # DirectionBatch owns eight float64 copies. The point path can also
+        # retain four Stokes signals, three spectral scalars, three Gaussian
+        # morphology arrays, and four per-channel Stokes arrays. Counting all
+        # fixed-width optional arrays simultaneously is deliberately
+        # conservative and covers the smaller HEALPix payload as well. Every
+        # time step of a block keeps its own.
+        padded_host_directions = 5 * time_block * resolved_kernel_sources * phase_real
+        direction_batch_host_arrays = (
+            8 * time_block * resolved_kernel_sources * phase_real
+        )
+        fixed_signal_metadata_arrays = 10 + 4 * n_frequencies
+        padded_host_signal_metadata = (
+            fixed_signal_metadata_arrays
+            * time_block
+            * resolved_kernel_sources
+            * default_real
+        )
+
+        # Backend copies coexist with the host batch. l/m/n plus the fixed
+        # signal/metadata payload are included; DirectionBatch itself stays
+        # host-owned and is counted immediately above.
+        backend_source_only_arrays = (
+            time_block
+            * resolved_kernel_sources
+            * (3 * phase_real + fixed_signal_metadata_arrays * default_real)
+        )
 
         # Point-polarized and both HEALPix paths can materialize an explicit
         # per-source 2x2 coherency. This worst case also safely covers the point
         # I-only specialization's smaller Stokes-I vector. Here and below the
-        # factor 2 is the per-channel arrays coexisting with their stack.
+        # factor 2 is the per-cell arrays coexisting with their stack.
         source_only_coherency_or_stokes = (
             2
-            * channel_block
+            * cell_block
             * resolved_kernel_sources
             * matrix_factor
             * accumulation_complex
         )
         # Per-antenna Jones evaluations at the actual kernel source count, for
-        # every channel of the block.
+        # every cell of the block.
         beam_arrays = (
             2
-            * channel_block
+            * cell_block
             * n_antennas
             * resolved_kernel_sources
             * matrix_factor
@@ -515,13 +535,13 @@ class RIMESimulator(VisibilitySimulator):
         # input still formed for all baselines at once.
         caller_array_envelope = (
             2
-            * envelope_channel_block
+            * envelope_cell_block
             * n_baselines
             * resolved_kernel_sources
             * accumulation_real
         )
 
-        pairs_per_baseline = channel_block * resolved_kernel_sources
+        pairs_per_baseline = cell_block * resolved_kernel_sources
         if n_baselines == 0 or pairs_per_baseline == 0:
             max_kernel_baselines = 0
         else:
@@ -546,7 +566,7 @@ class RIMESimulator(VisibilitySimulator):
         # At concatenation, retained chunk outputs and the assembled output can
         # coexist. This remains O(B) and is deliberately outside the leaf bound.
         contraction_output_assembly = (
-            2 * channel_block * n_baselines * matrix_factor * accumulation_complex
+            2 * cell_block * n_baselines * matrix_factor * accumulation_complex
         )
 
         breakdown_bytes = {
@@ -608,6 +628,7 @@ class RIMESimulator(VisibilitySimulator):
                 "matrix_factor": matrix_factor,
                 "target_kernel_pairs": _TARGET_KERNEL_PAIRS,
                 "channel_block": channel_block,
+                "time_block": time_block,
                 "max_kernel_baselines": max_kernel_baselines,
                 "max_kernel_pair_count": max_kernel_pair_count,
                 "caller_array_envelope_assumption": (

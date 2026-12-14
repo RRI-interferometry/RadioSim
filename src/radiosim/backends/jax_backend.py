@@ -222,8 +222,8 @@ class JAXBackend(ArrayBackend):
         """Return an XLA-compiled form of ``func`` via :func:`jax.jit`.
 
         This is the *only* compilation entry point in RadioSim, and the solvers
-        apply it to exactly one function: the per-(time, frequency)
-        baseline-batched contraction. The uncompiled function remains the reference.
+        apply it to exactly one function: the contraction, batched over baselines
+        and over blocks of channels and time steps. The uncompiled function remains the reference.
 
         The returned function counts its calls in :attr:`compiled_calls`, so a
         run can record whether the compiled kernel actually ran rather than

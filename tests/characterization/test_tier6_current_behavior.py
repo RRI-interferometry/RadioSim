@@ -1777,18 +1777,18 @@ def test_healpix_solver_rebuilds_the_constant_receptor_transforms_per_time() -> 
 
     The run-constant receptor chain terms (``H_p`` and ``C_p``) are resolved by
     one ``_resolved_receptor_terms`` call above the time loop.  The per-time body
-    is the ``_time_block`` closure that solver workers call over contiguous time
-    ranges, and the per-channel body (``_channel_operands``, called for each
+    is the ``_time_step`` closure that each solver worker walks over its contiguous
+    time range, and the per-channel body (``_channel_operands``, called for each
     channel of each block) passes a frequency index to every term but never uses
     it to write into a cube.
     """
     source = _source("src/radiosim/core/visibility_healpix.py")
-    time_loop = source.index("def _time_block(time_idx: int")
+    time_loop = source.index("def _time_step(time_idx: int")
     transforms = source.index("receptor_terms = _resolved_receptor_terms(")
     channel_body = source.index("def _channel_operands(freq_idx: int")
     channel_loop = source.index("in channel_blocks(")
     assert transforms < time_loop < channel_body < channel_loop
-    assert source.count("def _time_block(") == 1
+    assert source.count("def _time_step(") == 1
     assert source.count("receptor_terms = _resolved_receptor_terms(") == 1
     assert "_receptor_transforms" not in source
     # No per-cell output write survives: the index reaches terms, not a cube.

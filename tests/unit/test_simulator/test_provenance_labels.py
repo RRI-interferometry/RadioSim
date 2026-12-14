@@ -115,15 +115,17 @@ def test_rime_memory_estimate_sizes_each_role_at_its_dtype(preset: str) -> None:
     assert estimate["output_bytes"] == (
         n_baselines * n_frequencies * n_times * 4 * output_complex
     )
+    # All three time steps of this small run are one block.
+    n_cells = n_frequencies * n_times
     assert breakdown["caller_jones_inputs"] == (
-        2 * n_baselines * n_frequencies * 128 * 4 * accumulation_complex
+        2 * n_baselines * n_cells * 128 * 4 * accumulation_complex
     )
     assert breakdown["caller_phase_input"] == (
-        n_baselines * n_frequencies * 128 * phase_complex
+        n_baselines * n_cells * 128 * phase_complex
     )
-    # One batch per antenna and channel, and their stack.
+    # One batch per antenna and cell, and their stack.
     assert breakdown["beam_patterns"] == (
-        2 * n_frequencies * n_antennas * 128 * 4 * accumulation_complex
+        2 * n_cells * n_antennas * 128 * 4 * accumulation_complex
     )
     assert estimate["total_bytes"] == (
         estimate["output_bytes"] + sum(breakdown.values())
