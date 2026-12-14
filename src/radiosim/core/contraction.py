@@ -192,7 +192,12 @@ def baseline_contraction(
         weight = phase * envelope
 
     if feed_smearing is not None:
-        product = product * _feed_smearing_factor(feed_smearing, backend)
+        # Named, not passed inline: NumPy writes a product into an unnamed
+        # operand above 256 KiB and swaps the two to do it, and a complex product
+        # with fused multiply-adds is not bit-commutative. The bits would then
+        # depend on how many cells share the call.
+        factor = _feed_smearing_factor(feed_smearing, backend)
+        product = product * factor
     return backend.sum(product * weight[..., None, None], axis=-3)
 
 
