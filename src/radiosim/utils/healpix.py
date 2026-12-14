@@ -1,10 +1,10 @@
-"""Conservative HEALPix sampling advice for canonical beam products.
+"""HEALPix sampling advice for canonical beam products at a stated accuracy.
 
 The pure recommendation helper converts an angular pixel limit into the
-smallest retained power-of-two NSIDE. The derivation uses immutable
-loaded handler feature scales and the length of every selected baseline at each
-exact observation frequency. It does not evaluate beams, reload files, or mutate
-sky state.
+smallest retained power-of-two NSIDE. The derivation takes an accuracy target and
+uses immutable loaded handler feature scales and the length of every selected
+baseline at each exact observation frequency. It does not evaluate beams, reload
+files, or mutate sky state.
 """
 
 from __future__ import annotations
@@ -24,13 +24,26 @@ from radiosim.core.instrument import AntennaId, ResolvedBaseline
 
 _MAX_NSIDE = 65536
 _MAX_VALID_NSIDE = 1 << 29
-_SAFETY_FACTOR = 5
+#: Error model of the pixel sum of beam product times fringe times sky, as a fraction
+#: of the autocorrelation of a uniform sky as bright as the brightest direction. The
+#: numbers are measurements (``docs/user_guide/beam_models.rst``, "HEALPix sampling
+#: advice") of analytic beams at accuracies inside ``_ACCURACY_DOMAIN``.
+#:
+#: Pixels per shortest period of beam product times fringe. The sum aliases abruptly
+#: below 1.1 to 1.3; two leave room for sky structure of 0.3 periods per pixel.
+_PIXELS_PER_INTEGRAND_SCALE = 2.0
+#: Error of a map pole in the beam: this times (pixel / beam product scale)**2.
+_GRID_POLE_ERROR = 0.6
+#: Error of a horizon that runs along a pixel ring: this times the pixel in radians.
+_HORIZON_ERROR_PER_RAD = 1.0 / 3.0
+_ACCURACY_DOMAIN = (1e-3, 1e-1)
 _SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 _SamplingMetric = Literal[
     "analytic_aperture_support",
     "native_grid_representation_bound",
 ]
 _HandlerKind = Literal["analytic", "fits"]
+_LimitingCondition = Literal["aliasing", "grid_pole", "horizon"]
 
 __all__ = [
     "BeamSamplingRequirement",
@@ -105,15 +118,57 @@ def recommend_nside_for_angular_scale(target_angular_scale_rad: object) -> int:
     return int(nside)
 
 
+def _require_accuracy(value: object) -> float:
+    """Return an accuracy target inside the range the error model was measured in."""
+    low, high = _ACCURACY_DOMAIN
+    if type(value) is not float or not low <= value <= high:
+        raise ValueError(
+            f"accuracy must be an exact float between {low:g} and {high:g}, the "
+            f"range the sampling error was measured in; got {value!r}."
+        )
+    return value
+
+
+def _voltage_angular_frequency(kind: _HandlerKind, scale_rad: float) -> float:
+    """Highest angular frequency of one antenna's voltage, in cycles per radian.
+
+    An analytic handler stores wavelength over diameter. The voltage pattern is the
+    transform of the aperture, which reaches half a diameter from its centre, so its
+    highest frequency is half the reciprocal. A FITS handler stores twice its grid
+    step, the shortest period that grid represents.
+    """
+    return 0.5 / scale_rad if kind == "analytic" else 1.0 / scale_rad
+
+
 def _integrand_scale_rad(product_scale: float, fringe_scale: float | None) -> float:
-    """Feature scale of the beam product times the fringe.
+    """Shortest period of the beam product times the fringe.
 
     A product of band-limited functions holds the sum of their highest angular
-    frequencies, so the reciprocal scales add, as they do for the two voltages.
+    frequencies, so the reciprocal periods add, as they do for the two voltages.
     """
     if fringe_scale is None:
         return product_scale
     return 1.0 / (1.0 / product_scale + 1.0 / fringe_scale)
+
+
+def _baseline_limit(
+    product_scale: float, integrand_scale: float, accuracy: float
+) -> tuple[float, _LimitingCondition]:
+    """Return the coarsest pixel one baseline's beams and fringe allow, and why."""
+    aliasing = integrand_scale / _PIXELS_PER_INTEGRAND_SCALE
+    pole = product_scale * math.sqrt(accuracy / _GRID_POLE_ERROR)
+    return (pole, "grid_pole") if pole < aliasing else (aliasing, "aliasing")
+
+
+def _pixel_limit(
+    product_scale: float, integrand_scale: float, accuracy: float
+) -> tuple[float, _LimitingCondition]:
+    """Return the coarsest pixel scale meeting ``accuracy`` and what sets it."""
+    limit, condition = _baseline_limit(product_scale, integrand_scale, accuracy)
+    horizon = accuracy / _HORIZON_ERROR_PER_RAD
+    if horizon < limit:
+        limit, condition = horizon, "horizon"
+    return limit, condition
 
 
 def _clamped_recommendation(limit_rad: float) -> tuple[int, bool]:
@@ -134,15 +189,28 @@ class BeamSamplingRequirement:
     """Detached immutable provenance for one HEALPix sampling decision.
 
     The pixel sum of one baseline integrates the product of two antenna
-    voltages and the fringe. ``product_feature_scale_rad`` is the voltage
-    product's feature scale, ``fringe_scale_rad`` the fringe's, wavelength over
-    baseline length (``None`` for an autocorrelation), and
-    ``integrand_feature_scale_rad`` that of the whole product, whose angular
-    frequencies add. The record describes the selected baseline and frequency
-    with the smallest of the last. ``pixel_limit_rad`` applies the exact
-    engineering safety factor of five to it. A FITS-involving limiting product
-    uses ``native_grid_representation_bound``; this describes the loaded grid
-    representation and is not a physical beam bandwidth or measured FWHM.
+    voltages and the fringe. ``product_feature_scale_rad`` is the shortest period
+    of the voltage product (wavelength over diameter for two equal dishes),
+    ``fringe_scale_rad`` the fringe's, wavelength over baseline length (``None``
+    for an autocorrelation), and ``integrand_feature_scale_rad`` that of the whole
+    product, whose angular frequencies add.
+
+    ``pixel_limit_rad`` is the coarsest pixel scale that keeps the pixel sum within
+    ``accuracy``, a fraction of the autocorrelation of a uniform sky as bright as
+    the brightest direction. It is the smallest of three limits, and
+    ``limiting_condition`` names the one that applied:
+
+    - ``aliasing``: two pixels per ``integrand_feature_scale_rad``;
+    - ``grid_pole``: the beam resolved finely enough for a pole of the map grid
+      inside it;
+    - ``horizon``: the horizon cut resolved, whatever the beam.
+
+    The record describes the selected baseline and frequency with the smallest of
+    the first two. The model behind the limits was measured for analytic beams and a
+    sky smooth on the pixel scale; structure finer than the pixels is not part of it.
+    A FITS-involving limiting product uses ``native_grid_representation_bound``;
+    this describes the loaded grid representation and is not a physical beam
+    bandwidth or measured FWHM, so ``accuracy`` has not been measured there.
 
     The advice is logging-only and must never fail a run. When
     ``pixel_limit_rad`` is finer than the retained maximum NSIDE can resolve,
@@ -166,7 +234,8 @@ class BeamSamplingRequirement:
     handler_kind_p: _HandlerKind
     handler_kind_q: _HandlerKind
     metric_kind: _SamplingMetric
-    safety_factor: Literal[5]
+    accuracy: float
+    limiting_condition: _LimitingCondition
     recommended_nside_clamped: bool = False
 
     def __post_init__(self) -> None:
@@ -206,9 +275,13 @@ class BeamSamplingRequirement:
                 "integrand_feature_scale_rad must combine product_feature_scale_rad "
                 "and fringe_scale_rad"
             )
-        if limit != integrand / float(_SAFETY_FACTOR):
+        accuracy = _require_accuracy(self.accuracy)
+        if (limit, self.limiting_condition) != _pixel_limit(
+            feature, integrand, accuracy
+        ):
             raise ValueError(
-                "pixel_limit_rad must equal integrand_feature_scale_rad / 5"
+                "pixel_limit_rad and limiting_condition must be the smallest of the "
+                "aliasing, grid-pole and horizon limits at this accuracy"
             )
         if type(self.recommended_nside_clamped) is not bool:
             raise TypeError("recommended_nside_clamped must be an exact bool")
@@ -266,8 +339,6 @@ class BeamSamplingRequirement:
         )
         if self.metric_kind != expected_metric:
             raise ValueError("metric_kind must match the exact endpoint handler kinds")
-        if type(self.safety_factor) is not int or self.safety_factor != 5:
-            raise ValueError("safety_factor must be the exact integer 5")
 
         object.__setattr__(self, "baseline_ant1", ant1)
         object.__setattr__(self, "baseline_ant2", ant2)
@@ -297,7 +368,8 @@ class BeamSamplingRequirement:
             "handler_kind_p": self.handler_kind_p,
             "handler_kind_q": self.handler_kind_q,
             "metric_kind": self.metric_kind,
-            "safety_factor": self.safety_factor,
+            "accuracy": self.accuracy,
+            "limiting_condition": self.limiting_condition,
             "recommended_nside_clamped": self.recommended_nside_clamped,
         }
 
@@ -379,13 +451,16 @@ def derive_beam_sampling_requirement(
     beam_state: object,
     observation_frequencies_hz: object,
     actual_nside: object,
+    accuracy: object,
 ) -> BeamSamplingRequirement:
     """Derive canonical advice from loaded handlers and selected baselines.
 
-    Ties retain stable selected-baseline order followed by exact observation
+    ``accuracy`` is the largest acceptable error of the pixel sum, a fraction of the
+    autocorrelation of a uniform sky as bright as the brightest direction, between
+    1e-3 and 1e-1; it has no default. Ties retain stable selected-baseline order followed by exact observation
     frequency order. The limit resolves the beam product and the fringe of each
-    baseline; the sky's own structure is not part of it. Any invalid, incomplete,
-    ambiguous, non-finite, or unmatched canonical state raises
+    baseline; sky structure finer than the pixels is not part of it. Any invalid,
+    incomplete, ambiguous, non-finite, or unmatched canonical state raises
     :class:`BeamSamplingDerivationError`.
     """
     if type(selected_baselines) is not tuple or not selected_baselines:
@@ -432,6 +507,10 @@ def derive_beam_sampling_requirement(
             "actual_nside must be a strict valid HEALPix NSIDE."
         )
     actual_nside_value = cast(int, actual_nside)
+    try:
+        accuracy_value = _require_accuracy(accuracy)
+    except ValueError as exc:
+        raise BeamSamplingDerivationError(str(exc)) from exc
 
     handlers_value = beam_state.handlers
     if type(handlers_value) is not tuple or not handlers_value:
@@ -491,6 +570,7 @@ def derive_beam_sampling_requirement(
         tuple[
             float,
             float,
+            float,
             float | None,
             ResolvedBaseline,
             float,
@@ -528,7 +608,10 @@ def derive_beam_sampling_requirement(
                     f"observation frequency {frequency_hz!r} Hz."
                 )
             try:
-                product_scale = 1.0 / (1.0 / scale_p + 1.0 / scale_q)
+                product_scale = 1.0 / (
+                    _voltage_angular_frequency(handler_p.kind, scale_p)
+                    + _voltage_angular_frequency(handler_q.kind, scale_q)
+                )
             except OverflowError as exc:
                 raise BeamSamplingDerivationError(
                     "baseline-product feature scale overflowed for "
@@ -547,8 +630,14 @@ def derive_beam_sampling_requirement(
                 else _SPEED_OF_LIGHT_M_PER_S / frequency_hz / baseline.length_m
             )
             integrand_scale = _integrand_scale_rad(product_scale, fringe_scale)
-            if limiting is None or integrand_scale < limiting[0]:
+            # The horizon limit is the same for every baseline, so it does not
+            # choose between them.
+            own_limit, _ = _baseline_limit(
+                product_scale, integrand_scale, accuracy_value
+            )
+            if limiting is None or own_limit < limiting[0]:
                 limiting = (
+                    own_limit,
                     integrand_scale,
                     product_scale,
                     fringe_scale,
@@ -563,10 +652,18 @@ def derive_beam_sampling_requirement(
         raise BeamSamplingDerivationError(
             "selected baseline and observation frequency domain is empty."
         )
-    integrand, feature, fringe, baseline, frequency, handler_p, handler_q, metric = (
-        limiting
-    )
-    limit = integrand / float(_SAFETY_FACTOR)
+    (
+        _own_limit,
+        integrand,
+        feature,
+        fringe,
+        baseline,
+        frequency,
+        handler_p,
+        handler_q,
+        metric,
+    ) = limiting
+    limit, condition = _pixel_limit(feature, integrand, accuracy_value)
     recommended, clamped = _clamped_recommendation(limit)
     return BeamSamplingRequirement(
         actual_nside=actual_nside_value,
@@ -584,6 +681,7 @@ def derive_beam_sampling_requirement(
         handler_kind_p=handlers_by_id[handler_p].kind,
         handler_kind_q=handlers_by_id[handler_q].kind,
         metric_kind=metric,
-        safety_factor=_SAFETY_FACTOR,
+        accuracy=accuracy_value,
+        limiting_condition=condition,
         recommended_nside_clamped=clamped,
     )

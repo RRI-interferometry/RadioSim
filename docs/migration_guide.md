@@ -51,8 +51,10 @@ one typed source and does not preserve compatibility aliases.
 - `compute_linear_polarization(sky, frequency=...)` evaluates point sources at
   that frequency. For the old reference values, omit `frequency`. Pass
   `payload="healpix"` or `payload="point"` for a model that holds both.
-- `BeamSamplingRequirement.pixel_limit_rad` is `integrand_feature_scale_rad / 5`,
-  not `product_feature_scale_rad / 5`.
+- `derive_beam_sampling_requirement(...)` needs `accuracy=` (1e-3 to 1e-1; a run uses
+  1e-2). `BeamSamplingRequirement.safety_factor` is gone:
+  `pixel_limit_rad` is the smallest of three limits and `limiting_condition` names
+  it. `product_feature_scale_rad` is twice its old value for analytic beams.
 - A `memmap_path` directory keeps the maps of every model written to it, so
   delete files you no longer need.
 - `healpix_map_to_point_arrays()` needs `freq_index` or

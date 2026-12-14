@@ -1142,7 +1142,8 @@ def test_sampling_derivation_precedes_device_backend_network_and_sky(
             handler_id_p="p",
             handler_id_q="q",
             metric_kind="analytic_aperture_support",
-            safety_factor=5,
+            accuracy=kwargs["accuracy"],
+            limiting_condition="aliasing",
         )
 
     def device():
@@ -1298,15 +1299,17 @@ def test_coarse_pre_sky_warning_is_exact_ordered_and_never_mutates_nside(
         beam_state=simulator.beam_state,
         observation_frequencies_hz=(simulator.config.frequency.channel_frequencies_hz),
         actual_nside=64,
+        accuracy=1e-2,
     )
+    assert requirement.limiting_condition == "grid_pole"
+    assert requirement.fringe_scale_rad is None
     expected = (
         f"HEALPix nside=64 has pixel scale "
         f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
-        f"sampling limit {requirement.pixel_limit_rad:.6g} rad "
-        f"(smallest feature {requirement.integrand_feature_scale_rad:.6g} rad "
-        f"from the beam product, {requirement.product_feature_scale_rad:.6g} rad, "
-        f"and the fringe, {requirement.fringe_scale_rad:.6g} rad; "
-        f"safety factor 5, baseline "
+        f"sampling limit {requirement.pixel_limit_rad:.6g} rad for a pixel-sum "
+        f"error of 0.01 of the autocorrelation, set by a map pole inside the beam "
+        f"(beam product {requirement.product_feature_scale_rad:.6g} rad, "
+        f"no fringe on an autocorrelation; baseline "
         f"{requirement.baseline_ant1.number}:{requirement.baseline_ant1.name}-"
         f"{requirement.baseline_ant2.number}:{requirement.baseline_ant2.name}, "
         f"frequency {requirement.frequency_hz:.6g} Hz). Use at least "
@@ -1360,12 +1363,10 @@ def test_post_sky_warning_uses_actual_loaded_nside_without_mutation(
     ]
     assert requested_nsides == [64]
     assert simulator._sky_model.healpix.nside == 32
-    # NSIDE 64 is too coarse for this baseline's fringe, so the requested grid is
-    # reported before the sky load and the loaded one after it.
-    assert len(messages) == 2
-    assert messages[0].startswith("HEALPix nside=64 has pixel scale ")
-    assert messages[1].startswith("HEALPix nside=32 has pixel scale ")
-    assert messages[1].endswith("the run's NSIDE is unchanged.")
+    # The requested NSIDE 64 is fine enough; the loaded 32 is not.
+    assert len(messages) == 1
+    assert messages[0].startswith("HEALPix nside=32 has pixel scale ")
+    assert messages[0].endswith("the run's NSIDE is unchanged.")
 
 
 def test_point_only_setup_derives_once_and_emits_no_nside_warning(

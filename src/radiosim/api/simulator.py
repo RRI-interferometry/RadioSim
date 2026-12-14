@@ -98,6 +98,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Pixel-sum error, as a fraction of the autocorrelation, above which a HEALPix run
+#: logs that its grid is coarse. The message states it;
+#: ``derive_beam_sampling_requirement`` takes any other target.
+_HEALPIX_ADVICE_ACCURACY = 1e-2
+
 #: Declared canonical plot files, kept here so importing the API never imports
 #: Bokeh, Plotly, or any renderer module.
 _PLOT_FILENAMES: dict[str, str] = {
@@ -1088,10 +1093,15 @@ class Simulator:
         p = f"{requirement.baseline_ant1.number}:{requirement.baseline_ant1.name}"
         q = f"{requirement.baseline_ant2.number}:{requirement.baseline_ant2.name}"
         fringe = (
-            "with no fringe on an autocorrelation"
+            "no fringe on an autocorrelation"
             if requirement.fringe_scale_rad is None
-            else f"and the fringe, {requirement.fringe_scale_rad:.6g} rad"
+            else f"fringe {requirement.fringe_scale_rad:.6g} rad"
         )
+        set_by = {
+            "aliasing": "the beam product times the fringe",
+            "grid_pole": "a map pole inside the beam",
+            "horizon": "the horizon cut",
+        }[requirement.limiting_condition]
         clamped = (
             f" (the limit is finer than the retained maximum NSIDE "
             f"{requirement.recommended_nside}, so the advice is clamped to it)"
@@ -1101,11 +1111,10 @@ class Simulator:
         logger.warning(
             f"HEALPix nside={requirement.actual_nside} has pixel scale "
             f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
-            f"sampling limit {requirement.pixel_limit_rad:.6g} rad "
-            f"(smallest feature "
-            f"{requirement.integrand_feature_scale_rad:.6g} rad from the beam "
-            f"product, {requirement.product_feature_scale_rad:.6g} rad, {fringe}; "
-            "safety factor 5, "
+            f"sampling limit {requirement.pixel_limit_rad:.6g} rad for a pixel-sum "
+            f"error of {requirement.accuracy:g} of the autocorrelation, set by "
+            f"{set_by} (beam product "
+            f"{requirement.product_feature_scale_rad:.6g} rad, {fringe}; "
             f"baseline {p}-{q}, frequency {requirement.frequency_hz:.6g} Hz). "
             f"Use at least nside={requirement.recommended_nside}{clamped}; the "
             "run's NSIDE is unchanged."
@@ -1493,6 +1502,7 @@ class Simulator:
                     self._resolved.frequency.channel_frequencies_hz
                 ),
                 actual_nside=pre_load_nside,
+                accuracy=_HEALPIX_ADVICE_ACCURACY,
             )
             if sky_representation in {"healpix_map", "hybrid"}:
                 pre_sky_warning_emitted = self._warn_for_coarse_beam_sampling(
@@ -1832,6 +1842,7 @@ class Simulator:
                     self._resolved.frequency.channel_frequencies_hz
                 ),
                 actual_nside=actual_nside,
+                accuracy=_HEALPIX_ADVICE_ACCURACY,
             )
             if not (
                 pre_sky_warning_emitted
