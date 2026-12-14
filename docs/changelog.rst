@@ -6,6 +6,31 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Q can smear the products of two feeds differently.**
+  ``jones.Q.bandwidth_delay_terms`` now accepts ``X``, ``Rc`` and a ``Kd`` whose
+  two feeds differ, which were refused because ``Q`` was one real factor shared by
+  the four correlations. With one of them listed, the channel average is one
+  complex factor per product of two native feeds: a finite sum of sincs over the
+  signal paths, exact for delays that do not depend on frequency, the cable
+  reflection included. It is applied to each source inside the compiled kernel,
+  and the reporting-basis transform ``H`` is applied after the sum.
+
+  - Against the same run averaged over 64 frequencies of the channel (one
+    polarized source, three antennas, 1 and 4 MHz channels at 150 MHz), the
+    largest error is 1.3e-14 of the largest averaged visibility for each term
+    alone and for all three with ``T``, ``G``, ``D`` and linear receptors reported
+    as circular. Leaving them out misses by 0.07 to 1.23.
+  - Autocorrelations change when one of them is listed, and with ``Rc`` the factor
+    can exceed 1, because it is relative to the ripple at the channel centre.
+  - Runs that list none of them do not move: 41 documents are byte-identical
+    before and after on NumPy, JAX-CPU and Dask ``whole_array`` (Apple M1 Max), and
+    keep their fingerprints. With them, seven documents are bit-identical between
+    NumPy and Dask ``whole_array``, and JAX-CPU is within 5.7e-14 of the largest
+    visibility.
+  - ``baseline_contraction`` takes an optional ``feed_smearing``;
+    ``CrosshandJones`` has ``delays_s``, ``CableReflectionJones`` has
+    ``cable_delays_s``, and ``C`` and ``H`` have ``matrices``.
+
 - **Several time steps share one call of the compiled contraction kernel.** Both
   direct-sum solvers prepare each time step on the host as before, then contract
   consecutive steps with the same number of visible sources in one call when all
@@ -104,8 +129,8 @@ All notable changes to RadioSim are documented here.
     it. With ``Kd`` listed, the case above agrees with the channel average to
     2.2e-14. ``Z`` enters by its group delay at the channel centre, which is
     first-order (largest error 1.5e-4 at 1 TECU/km, against 1.3e-3 without).
-  - Not covered: ``X``, ``Rc`` and a ``Kd`` whose two feeds differ are refused in
-    the list, because ``Q`` is one real factor shared by the four correlations.
+  - ``X``, ``Rc`` and a ``Kd`` whose two feeds differ can be listed too; see the
+    entry above.
   - ``SmearingFactorJones`` takes a required ``non_geometric_delays``
     (``NonGeometricDelays`` or ``None``), and ``DelayJones`` has a ``delays_s``
     property.

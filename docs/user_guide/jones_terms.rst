@@ -2235,7 +2235,9 @@ II*, ASP Conf. Ser. 180, 371; Thompson, Moran & Swenson (2017), 3rd ed.,
 Section 6.4.
 
 One real factor per baseline **and per direction**, applied alongside the
-Gaussian morphology envelope inside the visibility sum:
+Gaussian morphology envelope inside the visibility sum. (When a delay it includes
+differs between an antenna's two feeds, the bandwidth factor becomes one complex
+factor per product of two feeds; see below.)
 
 .. math::
 
@@ -2277,8 +2279,8 @@ for, and both readings are in use:
 * A phase error **per channel**, applied after the correlator, such as a residual
   of a delay calibration. Each channel turns as a whole and loses nothing.
 
-``bandwidth_delay_terms`` states the choice, term by term. A listed term's delay
-joins the residual delay of the bandwidth factor:
+``bandwidth_delay_terms`` states the choice, term by term. The delay of a listed
+term joins the residual delay of the bandwidth factor:
 
 .. math::
 
@@ -2306,18 +2308,84 @@ same array, with 1 TECU/km to the east, listing it brings the largest error from
 1.3e-3 down to 1.5e-4, nearly all of it a phase. ``Z``'s Faraday rotation is not
 a delay and its change across the channel is not averaged.
 
-Some delays cannot be listed, because ``Q`` is one real factor shared by the four
-correlations:
+Delays that differ between the feeds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-* ``X`` delays one feed only, so each correlation would need its own factor.
-* A ``Kd`` whose two feeds differ, for the same reason. This includes
-  ``Kd.scatter``, which draws each feed separately.
+``T``, the delay of ``Z`` and a ``Kd`` with equal feeds delay both feeds of an
+antenna alike, and then ``Q`` is the one real factor above. Three cases are
+different:
+
+* ``X`` delays one feed relative to the other.
+* A ``Kd`` whose two feeds differ. This includes ``Kd.scatter``, which draws each
+  feed separately.
 * ``Rc`` is a direct signal plus a delayed copy, not one delay.
 
-What this leaves out, measured as above on the parallel hands: up to 0.14 for a
-300 ns ``Kd`` on one feed of one antenna, 0.07 for a 200 ns ``X`` on one antenna,
-and 0.17 for an ``Rc`` of amplitude 0.1 and 1 µs on every feed. To model them,
-run several narrow channels and average the result.
+With any of them listed, ``Q`` has one factor for each product of a feed
+:math:`i` of antenna :math:`p` and a feed :math:`j` of antenna :math:`q`. ``Rc``,
+``Kd`` and ``X`` are diagonal in the native feeds and stand next to each other in
+the chain. A feed's response is therefore a sum of signal paths
+:math:`c\,e^{-2\pi i \nu \tau}`: one path, or two with ``Rc``. The product of two
+such sums has a phase linear in frequency in every term, so its average over the
+channel is exact:
+
+.. math::
+
+   F_{ij}(\mathbf{s}) = \sum_{k,l} c_{pik}\, c^{*}_{qjl}\,
+       \operatorname{sinc}\bigl(\pi \Delta\nu\,
+       (\tau_\mathrm{res}(\mathbf{s}) + \tau_{pik} - \tau_{qjl})\bigr)
+
+Here :math:`c` is the share of a path in the feed's own response at the channel
+centre (the shares of a feed add up to 1), and :math:`\tau_\mathrm{res}` keeps the
+listed delays that both feeds share. Without ``Rc`` every :math:`c` is 1. For
+``X``, feed 1 is *early* by ``delay_s``, because ``X`` has a positive exponent.
+
+The place where :math:`F` acts is fixed by the chain:
+
+* ``D``, ``C``, ``E``, ``P`` and the sky mix feeds on the sky side of the delays.
+  They keep their channel-centre values, and :math:`F` multiplies what comes out
+  of them.
+* ``G`` and ``B`` are diagonal, so they commute with :math:`F`.
+* ``H`` mixes the feeds *after* the delays. No factor on the reported
+  correlations is equal to :math:`F` when ``H`` is not the identity, so RadioSim
+  applies :math:`F` to the native products and ``H`` to the result.
+* :math:`F` depends on the direction, so it multiplies each source inside the
+  sum, in the compiled kernel.
+
+Measured on the three antennas above against the same run without ``Q`` averaged
+over 64 Gauss-Legendre frequencies of the channel, as the largest error over all
+baselines and all four products, divided by the largest averaged visibility:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 18 18 18
+
+   * - Delays, channel at 150 MHz
+     - listed, 1 MHz
+     - listed, 4 MHz
+     - ``[]``, 1 MHz
+   * - ``Kd`` 300 ns on one feed of one antenna
+     - 1.3e-14
+     - 2.2e-15
+     - 0.12
+   * - ``X`` 200 ns on one antenna
+     - 5.3e-15
+     - 1.5e-15
+     - 0.07
+   * - ``Rc``, amplitude 0.1 and 1 µs on every feed
+     - 3.4e-15
+     - 3.6e-15
+     - 0.20
+   * - All three, amplitudes up to 0.9, with ``G``, ``D`` and linear receptors
+       reported as circular
+     - 5.1e-15
+     - 6.6e-15
+     - 0.72
+   * - The same with ``T`` and ``Z``
+     - 4.3e-5
+     - 4.6e-4
+     - 0.72
+
+The last row is ``Z``'s curvature again, not the per-product factor.
 
 The fringe rate
 ~~~~~~~~~~~~~~~
@@ -2397,7 +2465,7 @@ Configuration
        bandwidth_smearing: true
        time_smearing: true
        # required with bandwidth_smearing when Kd, X, Rc, T or Z carries a delay
-       bandwidth_delay_terms: [Kd, T, Z]   # or any of them, or []
+       bandwidth_delay_terms: [Rc, Kd, X, T, Z]   # or any of them, or []
 
 Both switches are required and neither has a default: which mechanism a run
 models is a scientific decision, and a default would silently make it
@@ -2422,13 +2490,21 @@ neighbour. A single-channel observation is accepted for the same reason.
 What to expect
 ~~~~~~~~~~~~~~
 
-* :math:`Q \le 1` everywhere, and :math:`Q > 0` while the smearing argument is
+* With one factor per baseline, :math:`Q \le 1` everywhere, and :math:`Q > 0` while the smearing argument is
   below the first zero of the sinc. Beyond that the top-hat average changes
   sign, and RadioSim keeps the sign rather than clamping it, because a clamp
   would report a decorrelation no average produces.
-* The bandwidth factor is exactly ``1`` on any zero-length baseline, and at the
-  phase centre when no other delay is listed, because ``sinc(0)`` is exactly ``1``. Autocorrelations
-  are therefore bit-identical with ``Q`` enabled.
+* With one factor per baseline, the bandwidth factor is exactly ``1`` on any
+  zero-length baseline, and at the phase centre when no other delay is listed,
+  because ``sinc(0)`` is exactly ``1``. Autocorrelations are therefore
+  bit-identical with ``Q`` enabled.
+* With a factor per product, autocorrelations change too, and should: ``X`` and
+  unequal ``Kd`` feeds smear the cross hands of one antenna, and ``Rc`` changes
+  all its products. With ``Rc`` the factor can also exceed ``1``, because it is
+  relative to the ripple's value at the channel centre. A reflection of amplitude
+  0.6 and 1 µs whose minimum falls on the centre of a 1 MHz channel gives
+  :math:`(1 + 0.6^2)/(1 - 0.6)^2 = 8.5` on an autocorrelation: the channel holds
+  the whole ripple, not only its minimum.
 * Under zenith drift the **time** factor is near ``1`` at the phase centre
   only for a baseline with no East-West component (4.6e-12 below it for 900
   wavelengths and 10 s; not exactly ``1``, since the CIP is not the geodetic
@@ -2438,8 +2514,8 @@ What to expect
   :math:`\varphi` the geodetic latitude. That
   is what a drift-scan correlator does. With a tracked phase centre the time
   factor is exactly ``1`` at the centre on every baseline.
-* Smearing reduces the amplitude of a source's contribution and leaves its phase
-  alone. A visibility summed over *several* sources that decorrelate by
+* With one factor per baseline, smearing reduces the amplitude of a source's
+  contribution and leaves its phase alone (``Rc`` listed changes both). A visibility summed over *several* sources that decorrelate by
   different amounts does move in phase, which is the arithmetic of an average
   rather than a property of ``Q``.
 * With the geometric delay alone, decorrelation grows with baseline length and
@@ -2452,8 +2528,7 @@ Rejections
   indistinguishable from no term.
 * A missing ``bandwidth_delay_terms`` when ``bandwidth_smearing`` is on and
   another term carries a delay; a present one when nothing would read it.
-* A listed term that is not configured or carries no delay, a repeated term,
-  ``X`` or ``Rc``, and a ``Kd`` whose two feeds differ on some antenna.
+* A listed term that is not configured or carries no delay, and a repeated term.
 
 
 Rejections at a glance
@@ -2490,7 +2565,7 @@ decided until a solver has resolved one.
    * - ``Q``
      - Both smearing kinds disabled; ``bandwidth_delay_terms`` missing when
        another term carries a delay, present when nothing reads it, or naming a
-       delay one factor per baseline cannot hold.
+       term that carries none.
 
 
 Where the record goes

@@ -219,9 +219,17 @@ inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
 A document with `jones.Q.bandwidth_smearing: true` and a delay in `Kd`, `X`,
 `Rc`, `T` or `Z` must now set `jones.Q.bandwidth_delay_terms`. Write `[]` for the
 earlier behaviour, where only the geometric delay smears the channel, or list
-those of `Kd`, `T` and `Z` whose delay acts before the signal is channelized.
+those of `Rc`, `Kd`, `X`, `T` and `Z` whose delay acts before the signal is
+channelized.
 `SmearingFactorJones(...)` requires `non_geometric_delays`; pass `None` for the
 earlier behaviour.
+
+With `Rc`, `X` or a `Kd` whose two feeds differ in the list, `Q` has one factor
+per product of two native feeds and no single envelope. Code that calls the term
+itself then uses `compute_feed_smearing` and `compute_time_envelope`;
+`compute_baseline_factor` raises. `baseline_contraction` and the kernel take the
+result as an optional seventh argument, `feed_smearing`, and expect antenna
+chains without `H`.
 
 ## FITS image axes and coverage
 

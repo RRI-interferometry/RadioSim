@@ -322,7 +322,10 @@ Two consequences of compiling this kernel, both measurable with
   held for a whole block are the per-antenna Jones matrices, at most ``2**20``
   of them (64 MiB at ``complex128``) unless a single channel needs more, and,
   for a run with flat-envelope Gaussian sources or ``jones.Q``, a real
-  ``(B, F, S)`` envelope counted against the same limit. The compiled kernel
+  ``(B, F, S)`` envelope counted against the same limit. A ``jones.Q`` that
+  smears the products of two feeds differently holds one more such array, also
+  counted, and forms its ``(B, F, S, 2, 2)`` factor inside the kernel call;
+  ``RIMESimulator.get_memory_estimate`` does not include either. The compiled kernel
   therefore sees up to two baseline-chunk sizes and up to two channel counts per
   source bucket, and compiles once for each combination.
 - **Time steps.** Each time step is prepared on the host on its own. Consecutive
