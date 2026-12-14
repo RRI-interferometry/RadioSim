@@ -1262,6 +1262,54 @@ would never be read, and stating one suggests phases the file does not hold.
 Both are decided when the file is loaded, so ``radiosim validate``, which reads
 no beam file, cannot report them.
 
+**What known files hold.** The MWA beams pyuvdata builds and FEKO ``.ffe``
+exports are ``exp_plus_i_omega_t``. pyuvdata writes an MWA beamformer delay as
+:math:`\exp(-2\pi i\nu\tau)`, and FEKO leaves the factor
+:math:`e^{-j\beta R}/R` out of its far fields, which is an outgoing wave only
+under that convention; pyuvdata keeps the phases of a FEKO file as they are. The
+HERA file ``HERA_NicCST.beamfits`` probably holds the same one. That rests on a
+crude physical-optics fit out to 60 degrees from the zenith, which leaves 0.26
+of the power unexplained for the samples as stored and 0.37 for their
+conjugates; no statement by CST was found.
+
+**Which simulator each reading reproduces.** matvis and pyuvsim read the same
+file without asking, and they read it differently:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``time_convention``
+     - Same beam phase as
+     - Voltage of an antenna at :math:`x` with stored sample :math:`A`
+   * - ``exp_plus_i_omega_t``
+     - matvis
+     - :math:`A\,\exp(+i k\,x\cdot s)`
+   * - ``exp_minus_i_omega_t``
+     - pyuvsim
+     - :math:`A\,\exp(-i k\,x\cdot s)` in pyuvsim; RadioSim uses its conjugate
+
+A wave from direction :math:`s` reaches a receiver displaced by :math:`d` earlier
+by :math:`d\cdot s/c`, whether the displacement is written in the antenna layout
+or in the phase of the beam. The two phases must therefore carry the same sign,
+and the sign a simulator gives the antenna positions fixes the files it is right
+for: matvis for ``exp_plus_i_omega_t`` files, pyuvsim for ``exp_minus_i_omega_t``
+ones. Choose the reading from the file, not by matching a simulator: pyuvsim
+applies the conjugate beam phase to the MWA and FEKO files above.
+
+Measured with the dipoles of one antenna moved by 0.64 m, once in the layout and
+once in the beam file (unpolarized sky, 100 to 145 MHz, half-degree grid):
+matvis 1.3.3 and RadioSim's plus reading give the two descriptions the same
+visibilities to 1.9e-5 for the ``exp_plus_i_omega_t`` file and differ by 1.86
+times the largest one for the other file. pyuvsim 1.4.2 and the minus reading do the reverse.
+With two different complex beams on a one-degree grid and cubic interpolation in
+both codes, the minus reading agrees with pyuvsim 1.4.0 to 7e-10 in all four
+correlations, after the plain conjugation the file writers apply.
+
+The reading changes only the beam phase. With a full-efield file of real crossed
+dipoles, where no ``time_convention`` applies, pyuvsim 1.4.0 still gives Stokes V
+the opposite sign to RadioSim's cube after that plain conjugation (one source);
+the short-dipole comparison above uses the Hermitian conjugate, which hides it.
+
 The wrong reading is not a small error. With a scalar file that delays one
 antenna of a baseline by 1.7 ns, it changes the visibilities at 100 to 130 MHz by
 up to 1.97 times their largest value. With a full-efield file of two dipoles

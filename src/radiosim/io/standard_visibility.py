@@ -1182,13 +1182,14 @@ def to_pyuvdata_unprojected_convention(
 
     with ``(u, v, w) = (x_q - x_p) / lambda`` in local ENU and ``(l, m, n)`` the
     ENU direction cosines: an ``exp(+i*omega*t)`` time convention, referenced to
-    the fixed local zenith.  pyuvdata (and pyuvsim, matvis and CASA through the
-    pyuvdata writers) define *unprojected* data as
+    the fixed local zenith.  That is ``<V_1 V_2^*>``.  pyuvdata defines
+    ``V_12 = <V_1^* V_2>``, so *unprojected* data are, in RadioSim's ``J`` and ``B``,
 
-    ``V_12 = sum_s J_1 B_s J_2^H exp(+2*pi*i*(u*l + v*m + w*n))``
+    ``V_12 = sum_s conj(J_1 B_s J_2^H) exp(+2*pi*i*(u*l + v*m + w*n))``
 
-    with ``uvw = x_2 - x_1`` in ENU and the full ``w*n`` term.  Flipping the time
-    convention conjugates every field phasor, so every correlation maps by plain
+    with ``uvw = x_2 - x_1`` in ENU and the full ``w*n`` term.  The exported
+    ``visibility_convention=`` HISTORY line writes ``J_1 B J_2^H`` there, with
+    ``J`` and ``B`` standing for these conjugates.  Every correlation maps by plain
     conjugation with no label swap (RadioSim's coherency
     ``(1/2)[[I+Q, U+iV], [U-iV, I-Q]]`` is the conjugate of pyradiosky's), and
     restoring the ``w*n`` term multiplies by ``exp(+2*pi*i*w)``::

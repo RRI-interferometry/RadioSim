@@ -3350,18 +3350,32 @@ V_pq = sum_s J_p B_s J_q^H exp(-2*pi*i*(u*l + v*m + w*(n - 1)))
 That is a fixed-zenith reference with an `exp(+i*omega*t)` time convention and
 the coherency `B = (1/2)[[I+Q, U+iV], [U-iV, I-Q]]`.
 
-UVFITS and Measurement Set files follow pyuvdata's convention instead (the one
-pyuvsim, matvis, and CASA-through-pyuvdata use). Unprojected pyuvdata data are
-`V_12 = sum_s J_1 B_s J_2^H exp(+2*pi*i*(u*l + v*m + w*n))` with
-`uvw = x_2 - x_1`, so the writer stores, per baseline and channel centre
-frequency, for all four correlations:
+UVFITS and Measurement Set files follow pyuvdata's convention instead. pyuvdata
+defines `V_12 = <V_1^* V_2>` with `uvw = x_2 - x_1`, where RadioSim's cube is
+`<V_1 V_2^*>`. In RadioSim's own `J` and `B`, unprojected data are therefore
+
+```text
+V_12 = sum_s conj(J_1 B_s J_2^H) exp(+2*pi*i*(u*l + v*m + w*n))
+```
+
+with the Jones matrices and the coherency conjugated. Earlier versions of this
+section left the conjugate out. `J_1 B J_2^H exp(+2*pi*i*...)` is right only if
+its `J` and `B` already mean the conjugates of RadioSim's, and that is also how to
+read the `HISTORY` line below. matvis sums the conjugated form,
+`conj(A_1) A_2^T` for an unpolarized sky with the stored beam samples `A`.
+pyuvsim has the same fringe but sums `A_1 conj(B) A_2^H`, so it agrees only where
+the beam phases cancel or the file holds `exp(-i*omega*t)` phasors (see "Time
+convention of complex BeamFITS samples" in `docs/user_guide/beam_models.rst`).
+The files themselves were right and have not changed: the writer stores, per
+baseline and channel centre frequency, for all four correlations:
 
 ```text
 V_file = conj(V_radiosim) * exp(+2*pi*i * b_up * nu / c)
 ```
 
 and pyuvdata then phases those data to the ICRS zenith of the first time
-sample. Flipping the time convention conjugates every field phasor, so the
+sample. Moving the conjugate from one antenna's voltage to the other's
+conjugates each correlation in place, so the
 correlation labels are not swapped and the physical sign of Stokes V is
 preserved: the conjugate of RadioSim's coherency is pyradiosky's
 `(1/2)[[I+Q, U-iV], [U+iV, I-Q]]`. Autocorrelations have `b_up = 0`, so they
