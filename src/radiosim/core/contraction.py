@@ -22,6 +22,10 @@ The uncompiled :func:`baseline_contraction` function is the reference leaf and
 is what NumPy and Dask execute. Its operands may carry a cell axis between the
 baseline and the source axis; the sum runs over sources only, so a cell
 computed in a batch is the same arithmetic as that cell computed alone.
+On NumPy and Dask that sum is pairwise, in an order fixed by the source indices
+(:func:`~radiosim.backends.numpy_backend.folded_sum`): its rounding does not
+grow with the source count, and zero-weight sources appended to the axis do not
+change it. Under JAX it is XLA's own reduction.
 :func:`baseline_contraction_for` always returns an uncompiled Python scheduling
 wrapper. The wrapper chunks only baseline-bearing operands, calls one private
 leaf in baseline order, and concatenates its outputs. A backend
@@ -163,7 +167,8 @@ def baseline_contraction(
         transform ``H``. ``None`` leaves the arithmetic exactly as it is without
         the argument.
     backend : ArrayBackend
-        Array backend supplying ``matmul``, ``conjugate_transpose``, and ``sum``.
+        Array backend supplying ``matmul``, ``conjugate_transpose``, and
+        ``stable_sum``.
 
     Returns
     -------
@@ -198,7 +203,7 @@ def baseline_contraction(
         # depend on how many cells share the call.
         factor = _feed_smearing_factor(feed_smearing, backend)
         product = product * factor
-    return backend.sum(product * weight[..., None, None], axis=-3)
+    return backend.stable_sum(product * weight[..., None, None], axis=-3)
 
 
 def _require_target_kernel_pairs(value: int | None) -> int | None:

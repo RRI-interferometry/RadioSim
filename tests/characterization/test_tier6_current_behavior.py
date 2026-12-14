@@ -307,6 +307,21 @@ _IERS_UNMEASURED_ENVIRONMENTS = frozenset({"osx-64-py312"})
 #   there and by 0 on osx-arm64.  In the production cube that sample moved by
 #   2.8e-13 of the peak and the other 59 by at most 8.4e-16, as under row 62
 #   alone.
+#
+# Row 54 (2026-12-14): the NumPy sum over sources became pairwise in an order
+# fixed by the source indices (``radiosim.backends.numpy_backend.folded_sum``)
+# instead of a running sum.  Nine osx-arm64 digests moved in each Python
+# environment and were re-measured in two fresh processes each: the four of
+# ``config.yaml`` (122 to 131 sources a step; scientific and raw cube,
+# production and ablated), and the HEALPix workloads (6 pixels a step):
+# ``healpix_scalar`` in ``_WORKLOAD_DIGESTS`` and
+# ``_EXACT_TAPER_PRODUCTION_DIGESTS``, and ``healpix_polarized`` in those two and
+# in ``_POLARIZED_TRANSPORT_DIGESTS``.  Against the same run with each source sum
+# exactly rounded (``math.fsum``, py311), the largest error of the production
+# ``config.yaml`` cube fell from 9.8e-16 to 1.4e-16 of its peak; the HEALPix
+# cubes stayed within 1.9e-16 before and after.  The linux-64 and osx-64 values
+# of these nine digests were measured under the running sum: they fail there
+# until re-measured.
 
 
 def _thread_environment() -> str:
@@ -2219,10 +2234,10 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
             "47a66fb3c830d19bcb0ba1780f60d172371667e76e000b1818c3057835dee65a",
         ),
         "osx-arm64-py311": (
-            "39946db6cad15e73f5371787f2365b2a2cb04f09999bba4203c23427281d3c4b",
+            "c7623ab76b043cbd95ddd6f073724bbecbbcf7929a76be9d16380aa185cfd9e8",
         ),
         "osx-arm64-py312": (
-            "342be1afe8a45795dc623ea40f1d2c2da1ab9b7ce691853b6adcdc7b0093fb26",
+            "30652636045ea953c961f9137abcd05d7055687df92d4855f15f0bc5d5b131c1",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2272,10 +2287,10 @@ _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = 
             "24955254e40828694a001e485d037b59f2b666a35afbfb1ef7d94ecb678e5024",
         ),
         "osx-arm64-py311": (
-            "2a51d86203632a2bff8ff77932450ed9b177c2823b5061e1b1f890f579871bd1",
+            "d771eb7ab9e73d3b3ce88fbe6626c3b28244eb3ceed19abc67d35ada8c15d4a3",
         ),
         "osx-arm64-py312": (
-            "c4314c7fcaeddf274ce720b4678cabf45534d2e52e8cd7109471b3722f10f492",
+            "ead7d3e764923124b186c1bc08cfe64cd115016428324f37e8b43fbdf11c581b",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2333,10 +2348,10 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
             "e15ff1fac53adced0e340b133a40443eaacff42d81f412bd6af487b1a206e20d",
         ),
         "osx-arm64-py311": (
-            "9a9fc3816967cc4ff876a204130eacc3f82016e34d61ddfcb80385da4e9de84b",
+            "cf833138352d7bb2d8069de35296cbb64798437894d0319ef91a5cde7d2408ee",
         ),
         "osx-arm64-py312": (
-            "72e703564d65c07d6411a45ae8697c19cc1ff4478801cebe04f1ad58ce45c253",
+            "f83e23af85f53ccb62855db81080d113adb2ae3d8be1d67bc95789a550f5ec8c",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2370,10 +2385,10 @@ _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "e0401eccc04bfaacf87f1e570a06621fa028e9dd094d99237cb791c44a170709",
         ),
         "osx-arm64-py311": (
-            "926694dbb9bc9302256b709e7b83b41f1ce98011c527c9141798f3dde909838a",
+            "bb0374d37ab5cf0d4bdc28a1dabc859e5c37a3a605a65b4a4ebec25f2c7f3b2e",
         ),
         "osx-arm64-py312": (
-            "da368ad19ab37600c93b0016649219943ccae8c86036bf3253056ae868daabe2",
+            "f2f6525d90038024cb1a52e663793f3b1b73f1e135ce50e44fdb62b992a3ec8e",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2753,10 +2768,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
         ),
         "osx-arm64-py311": (
-            "2785be1dc2f1debc46391157aa36776b43b28e616849a7a50fd6c0b6e2d863e8",
+            "030c0b9be160b94e7621959668ad5ce7316d84dc02778c7755cfe48ddbb697c4",
         ),
         "osx-arm64-py312": (
-            "2c4c86a3ab08c62ffd9c8ef1ef8a5f4090e57691550471d34d7693ecf426e396",
+            "787d57539f88bbc59aa1cda07ff04ec1f9b4217ea440ec42c52b7f87d9f322ec",
         ),
     },
     "healpix_scalar": {
@@ -2770,10 +2785,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "faa5b00af524da277d3ba66147c48aaf725677242a61177edec2e491849d28f0",
         ),
         "osx-arm64-py311": (
-            "bfa36d1bb605705a6c2613193fe48e4a12365d39b76903981c0be562416931b1",
+            "aa9e028cf927c6d91b7c60aafdfa7a8f7ed94d5005f0f5679a1c9e0a74cd9e71",
         ),
         "osx-arm64-py312": (
-            "43fefe66adf6ea2ffdcda4bbfb9328129b7f3149f1cd6bd812742c3221b3fee7",
+            "aa9e028cf927c6d91b7c60aafdfa7a8f7ed94d5005f0f5679a1c9e0a74cd9e71",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -2986,10 +3001,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
         ),
         "osx-arm64-py311": (
-            "12b6735fb6323b846ad8d72f755f5e0783cd9ea1fa6c342462a81b3e4eca71c2",
+            "53f86581883854d682dbe76c86a3aa0d5387d1a238eeef62c1009b3de810515c",
         ),
         "osx-arm64-py312": (
-            "43f4002577e2d9df92d7086b7e9e1c063cb070254e077092d3d8c16242cb0bd6",
+            "2b5136f45faf567719604c3ac8ec0f7ede1827e306a18d09caaf666f083662fc",
         ),
     },
     "heterogeneous_receptor_bases": {
@@ -3286,10 +3301,10 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "6e12f0cff4414eaad0a42b5f31759fe4e4793a18aacaed994ac1b172af79a097",
         ),
         "osx-arm64-py311": (
-            "34da8f03190cfb0f21b40844a4f9d28f07f9bcd435b2f83f25f2bf7988fe0c85",
+            "a8e75893a32bca94228c0aef8f8857c2e089a54a02a437baa218064f677a48da",
         ),
         "osx-arm64-py312": (
-            "73ee6d4e973da28c8f78098461650e1678e2c06ee9ff31abb39c88bb255b12bf",
+            "b31fc53d3e7e3e7eaf07724865d7de5b485b92b34c76f8bdc29e97aa90dc3ce1",
         ),
     },
     "healpix_scalar": {
@@ -3300,10 +3315,10 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "1dba19970741ade3b5a00d56cdbdcade99f632560e1be4d727ad9fbfad090f72",
         ),
         "osx-arm64-py311": (
-            "725be8bcf4c9f39af4ad501901a1396d587975fd3fe40bd599bde437474a6940",
+            "37d731fc9f422bdb9c1082fad5278f72ab3b5884c31e4b1d58b9c4ebc9bb2361",
         ),
         "osx-arm64-py312": (
-            "a9897cd8fe9389226615e792644a4d92f3d67b503394958c10015687fedf32ec",
+            "a342c7c9e72e46faeb717d2635cb18a51b0c987477d6bc19b2047a670f03a681",
         ),
     },
     "heterogeneous_receptor_bases": {

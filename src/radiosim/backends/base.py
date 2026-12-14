@@ -530,6 +530,25 @@ class ArrayBackend(ABC):
         """
         return self.xp.sum(x, axis=axis)
 
+    def stable_sum(self, x: Any, axis: int) -> Any:
+        """Sum along one axis, with rounding that does not grow with its length.
+
+        The solvers' sum over sources. NumPy's own reduction of an axis that is
+        not the contiguous one adds its terms one after another, so the NumPy
+        and Dask backends override this with
+        :func:`radiosim.backends.numpy_backend.folded_sum`. The base returns
+        the backend's own reduction, which suits XLA: its CPU reduction stayed
+        within 2e-16 of the exact sum up to 1,048,576 terms.
+
+        Args:
+            x: Input array
+            axis: The axis to sum
+
+        Returns:
+            The sum, without ``axis``
+        """
+        return self.sum(x, axis=axis)
+
     # =========================================================================
     # Complex Number Operations
     # =========================================================================
