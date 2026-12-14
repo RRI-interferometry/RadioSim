@@ -162,6 +162,27 @@ def test_the_panel_rule_bounds_the_phase_of_the_fastest_mode(
         assert bound <= 2.3 * math.pi * fastest
 
 
+@pytest.mark.parametrize("declination", [-88.5, -60.0, -41.0, 10.0])
+def test_the_piece_bound_is_below_the_track_it_covers(
+    tmp_path: Path, declination: float
+) -> None:
+    """Over every exposure of the day, the two culminations among them."""
+    request = _request(
+        tmp_path,
+        points=(("P0", 60.0, declination, 1.0, 0.0, 0.0, 0.0),),
+        jones=_screen(),
+        frequencies=(FREQUENCY_HZ,),
+    )
+    frame, _context, cirs, _stokes = _solver_inputs(request)
+    for sample in range(request.era_grid.sidereal_samples):
+        lower, upper = request.era_grid.exposure_turns(sample)
+        turns = np.linspace(float(lower), float(upper), 501)
+        track = solver._frozen_track(frame, cirs[0], turns)  # pyright: ignore[reportPrivateUsage]
+        actual = float(np.min(track[:, 2]))
+        bound = solver._piece_lowest_sine(frame, cirs[0], lower, upper)  # pyright: ignore[reportPrivateUsage]
+        assert actual - 4e-3 < bound < actual
+
+
 def test_both_rules_integrate_a_wave_at_their_phase_limit() -> None:
     """``exp(i theta x)`` at 1.6 times the half phase a panel is allowed."""
     for order in (64, 128):

@@ -427,9 +427,16 @@ def test_validate_and_run_agree_on_document_only_rejections(
 def test_validate_reports_every_independent_setup_rejection_at_once(
     tmp_path: Path,
 ) -> None:
+    jones = _drifting_screen()
+    jones["Z"]["faraday_from_tec"] = {
+        "field_model": "igrf14",
+        "field_height": {"kind": "screen_height"},
+        "pierce_point_coordinates": "geocentric",
+        "field_epoch": {"kind": "observation_time"},
+    }
     mapping = _mmode(
         tmp_path,
-        jones=_drifting_screen(),
+        jones=jones,
         receptors={
             "default": {"basis": "linear"},
             "overrides": [
@@ -451,6 +458,7 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
     for code_message in (
         "does not support beams.model.offset_reflector",
         "requires an ionospheric screen fixed to the ground",
+        "requires a geomagnetic field that is constant in time",
     ):
         assert code_message in result.output
 

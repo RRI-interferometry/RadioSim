@@ -4187,6 +4187,25 @@ class ScreenQuadrature:
         )
 
 
+def _piece_lowest_sine(
+    frame: FrozenFrame, cirs: np.ndarray, lower: Fraction, upper: Fraction
+) -> float:
+    """Return a lower bound of a track's elevation sine over one piece.
+
+    ``sin(el) = A + B cos(alpha - alpha_0)`` (:func:`_sky_elevation_range`).  Its
+    minimum over a piece of width ``w`` is at an end, or at the lower culmination,
+    which is then within ``w / 2`` of an end and so at most ``B (1 - cos(w / 2))``
+    below it.  :data:`ELEVATION_FLOOR_MARGIN` covers the operational track.
+    """
+    lowest, highest = _sky_elevation_range(frame, cirs)
+    swing = 0.5 * (float(highest[0]) - float(lowest[0]))
+    ends = _frozen_track(frame, cirs, np.array([float(lower), float(upper)]))[:, 2]
+    width = float(upper - lower) * TAU
+    dip = swing * (1.0 - math.cos(0.5 * width))
+    bound = max(float(lowest[0]), float(np.min(ends)) - dip)
+    return bound - ELEVATION_FLOOR_MARGIN
+
+
 def _composite_gauss(
     lower: Fraction, upper: Fraction, panels: int, order: int
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -4439,14 +4458,6 @@ def _direct_cubes(
             ),
         )
         active = tuple(bool(value != 0.0) for value in total)
-        half_phase_rate = 0.0
-        if screen is not None:
-            lowest, _highest = _sky_elevation_range(frame, row.cirs_direction)
-            half_phase_rate = screen.half_phase_per_turn(
-                # The operational track may dip below the frozen one.
-                float(lowest[0]) - ELEVATION_FLOOR_MARGIN,
-                math.hypot(*(float(value) for value in row.cirs_direction[:2])),
-            )
         for sample_index in range(samples):
             exposures.add((row.direction_id, sample_index))
             lower, upper = grid.exposure_turns(sample_index)
@@ -4493,6 +4504,14 @@ def _direct_cubes(
                     if classification != "smooth_above":
                         continue
                     if screen is not None:
+                        half_phase_rate = screen.half_phase_per_turn(
+                            _piece_lowest_sine(
+                                frame, row.cirs_direction, piece_lo, piece_hi
+                            ),
+                            math.hypot(
+                                *(float(value) for value in row.cirs_direction[:2])
+                            ),
+                        )
                         term_time = (
                             None
                             if model == "frozen" or exposure_centres_mjd is None

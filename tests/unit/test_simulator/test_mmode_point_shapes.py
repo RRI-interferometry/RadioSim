@@ -343,10 +343,10 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: gone, the frozen frame changed, and the snapshot holds the gate record
 #: (``1634860c...``).  A static turbulent screen and a continued troposphere moved
 #: it to the value below through the governed source bytes alone.  The
-#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``32fe2a0c...``.  A
+#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``a6abe988...``.  A
 #: morphology block of zero axes gives the same cube.
 POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "cfb6a18f0c3526e43f06a94cc82d10895acaae9519af3826e5221fcb29001b1e"
+    "76450ea74e9b5c8f823638b8e6c4be443d40615d282e86e10eab6a08ec57a0a1"
 )
 
 
