@@ -23,6 +23,8 @@ All notable changes to RadioSim are documented here.
     antennas, over every azimuth, at the zenith distances it computes, exceeds the
     tolerance. The refusal names the antenna, its distance, the bound and
     ``per_antenna``.
+    An antenna on or above the shell of ``jones.Z`` has no bound, so it is refused
+    at any tolerance.
   - The bounds are closed forms, derived in :ref:`antenna-geometry`. For an
     antenna 1 km away (latitude -30.72 deg) they are 9.1e-4 rad in the ``az_za``
     angle at 80 deg of elevation, and at 10 deg 12 mm of delay for a 2.3 m zenith

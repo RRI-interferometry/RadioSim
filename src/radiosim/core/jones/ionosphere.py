@@ -930,6 +930,10 @@ class IonosphereJones(JonesTerm):
         own vertical column.  ``theta`` is the angle between the radii of the
         sphere the screen is on, not between the WGS84 normals.
 
+        ``inf`` for an antenna that stands on or above the shell, whose rays to
+        the sky do not cross it, whatever the directions; ``nan`` where a
+        direction or a column is.
+
         A rotation measure derived from the column with ``slant_tec: thin_shell``
         reads a second slant factor; the bound covers both.
 
@@ -969,11 +973,13 @@ class IonosphereJones(JonesTerm):
             horizontal, radius = math.hypot(east, north), EARTH_RADIUS_M + up
             tilt = math.atan2(horizontal, radius)
             shell = EARTH_RADIUS_M + self._shell_height_m
+            if math.hypot(horizontal, radius) >= shell:
+                return math.inf
             factors = [
                 (EARTH_RADIUS_M / shell, math.hypot(horizontal, radius) / shell, 1.0)
             ]
         vertical: npt.NDArray[np.float64] | None = None
-        largest = 0.0
+        errors: list[npt.NDArray[np.float64]] = []
         for reference_ratio, own_ratio, alpha in factors:
             reference, _ = _slant_factor_range(
                 zenith, 0.0, radius_ratio=reference_ratio, alpha=alpha
@@ -983,9 +989,9 @@ class IonosphereJones(JonesTerm):
             low, high = _slant_factor_range(
                 zenith, tilt, radius_ratio=own_ratio, alpha=alpha
             )
-            error = vertical * np.maximum(high - reference, reference - low)
-            largest = max(largest, float(np.max(error)))
-        return largest
+            errors.append(vertical * np.maximum(high - reference, reference - low))
+        # ``np.max`` keeps a ``nan``; Python's ``max`` can drop one.
+        return float(np.max(errors))
 
     def reject_shared_geometry(
         self,
@@ -1016,7 +1022,15 @@ class IonosphereJones(JonesTerm):
             tolerance="slant_tec_tecu",
             quantity="slant column",
             unit=" TECU",
-            unbounded_where="",
+            unbounded_where=(
+                "that antenna stands on or above the ionosphere's shell "
+                f"({self._shell_height_m / 1e3:.6g} km), which its rays to the "
+                "sources do not cross"
+            ),
+            unbounded_remedy=(
+                "'per_antenna' has no slant column there either: correct that "
+                "antenna's position, or raise the shell above it."
+            ),
             time_idx=time_idx,
         )
         if reason is not None:

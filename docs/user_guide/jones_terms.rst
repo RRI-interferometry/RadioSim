@@ -1485,6 +1485,10 @@ largest error over all azimuths is:
     change of the slant factor between :math:`z-\theta` and :math:`z+\theta`, with
     :math:`\theta` between the radii of the shell's sphere. For ``gradient``,
     ``turbulent`` and ``ionex`` screens the column is the one the run computes.
+    It has no bound for an antenna that stands on or above the shell, because its
+    rays to the sources do not cross it. An antenna at East 1300 km and Up 0 is
+    131 km above the Earth's sphere; one on the ground there has an Up of about
+    -134 km. ``per_antenna`` has no slant column there either.
 
 None of these is an expansion in :math:`\theta`. Evaluated with Earth-fixed
 vectors (verticals from Astropy's ``EarthLocation``, 1440 azimuths, 72 antenna

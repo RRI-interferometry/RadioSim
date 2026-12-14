@@ -551,7 +551,8 @@ class ParallacticAngleJones(JonesTerm):
         return ludwig3_angle_bound_rad(
             turn_about_axis_rad(shared.frames.rotations[row_index].T, boresight),
             tilt,
-            math.acos(max(-1.0, min(1.0, float(np.min(along))))),
+            # ``np.clip`` keeps a ``nan``; ``min(1.0, nan)`` is 1.0, the boresight.
+            math.acos(float(np.clip(np.min(along), -1.0, 1.0))),
         )
 
     def reject_shared_geometry(

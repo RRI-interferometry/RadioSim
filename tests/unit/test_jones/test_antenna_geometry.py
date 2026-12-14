@@ -674,13 +674,18 @@ _SOURCE_DEG = (60.0, 80.0)
 
 
 def _one_source_cube(
-    work: Path, backend: str = "numpy", **sections: Any
+    work: Path,
+    backend: str = "numpy",
+    *,
+    source_deg: tuple[float, float] = _SOURCE_DEG,
+    east_m: float = _EAST_M,
+    **sections: Any,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the 2x2 visibility of a polarized source on a 100 km baseline."""
+    """Return the 2x2 visibility of a polarized source on one East baseline."""
     work.mkdir(parents=True, exist_ok=True)
     source = SkyCoord(
-        alt=_SOURCE_DEG[0] * u.deg,
-        az=_SOURCE_DEG[1] * u.deg,
+        alt=source_deg[0] * u.deg,
+        az=source_deg[1] * u.deg,
         frame=AltAz(obstime=_START, location=SITE, pressure=0 * u.hPa),
     ).transform_to("icrs")
     ra, dec = float(source.ra.deg), float(source.dec.deg)
@@ -694,7 +699,7 @@ def _one_source_cube(
     layout.write_text(
         "Name Number BeamID E N U Diameter\n"
         "ANT0 0 0 0.0 0.0 0.0 1.0\n"
-        f"ANT1 1 0 {_EAST_M} 0.0 0.0 1.0\n"
+        f"ANT1 1 0 {east_m} 0.0 0.0 1.0\n"
     )
     mapping = valid_config_mapping(
         work,
@@ -1249,3 +1254,178 @@ def test_a_refusal_names_the_antenna_with_the_largest_error() -> None:
         time_idx=3,
     )
     assert text is not None and "off by 0.00101 m" in text
+
+
+def _far_ionosphere(
+    position_enu_m: tuple[float, float, float], shell_m: float, geometry: str
+) -> IonosphereJones:
+    """The reference antenna and one other, under a uniform 10 TECU shell."""
+    positions = np.array([(0.0, 0.0, 0.0), position_enu_m])
+    site = {
+        "latitude_deg": LATITUDE_DEG,
+        "longitude_deg": LONGITUDE_DEG,
+        "height_m": HEIGHT_M,
+        "positions_enu_m": positions,
+    }
+    shared = SharedArrayGeometry.from_site(
+        document_path="jones.Z",
+        antenna_names=("ANT0", "ANT1"),
+        tolerances={"slant_tec_tecu": 1e-3},
+        **site,
+    )
+    return IonosphereJones(
+        tec_model=ResolvedTecModel(10.0),
+        antenna_positions_enu_m=positions,
+        shell_height_m=shell_m,
+        rotation_measures_rad_m2=np.zeros(2),
+        minimum_elevation_deg=0.0,
+        **(
+            {"shared_geometry": shared}
+            if geometry == "array_reference"
+            else {"local_frames": AntennaLocalFrames.from_site(**site)}
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("east_m", "shell_m"), [(1.3e6, 1.0e5), (1.45e6, 1.0e5), (3.0e6, 3.5e5)]
+)
+@pytest.mark.parametrize("elevation_deg", [1.0, 89.0])
+def test_an_antenna_above_the_shell_has_no_slant_column_bound(
+    east_m: float, shell_m: float, elevation_deg: float
+) -> None:
+    """Its ray misses the shell near the horizon, where its own column is ``nan``."""
+    from radiosim.backends import get_backend
+
+    assert math.hypot(EARTH_RADIUS_M, east_m) > EARTH_RADIUS_M + shell_m
+    batch = _circle(elevation_deg)
+    own = _far_ionosphere((east_m, 0.0, 0.0), shell_m, "per_antenna")
+    with np.errstate(invalid="ignore"):
+        missed = np.isnan(own.slant_tec_tecu(1, batch))
+    assert bool(missed.any()) is (elevation_deg == 1.0)
+    term = _far_ionosphere((east_m, 0.0, 0.0), shell_m, "array_reference")
+    assert term.shared_slant_error_bound_tecu(0, batch) == 0.0
+    assert term.shared_slant_error_bound_tecu(1, batch) == math.inf
+    with pytest.raises(InvalidJonesConfigError) as raised:
+        term.compute_jones_batch(
+            antenna_idx=1,
+            directions=batch,
+            frequency_hz=1.5e8,
+            freq_idx=0,
+            time_mjd=60_676.0,
+            time_idx=0,
+            backend=get_backend("numpy"),
+            dtype=np.complex128,
+        )
+    text = str(raised.value)
+    assert f"stands on or above the ionosphere's shell ({shell_m / 1e3:.6g} km)" in text
+    # ``per_antenna`` has no value there either, so it is not the advice.
+    assert "Use 'per_antenna'" not in text and "larger tolerance" not in text
+
+
+def test_a_run_with_an_antenna_above_the_shell_is_refused(tmp_path: Path) -> None:
+    """A source 5 degrees up, whose ray from that antenna misses the shell."""
+    block = _shared({**_Z, "shell_height_km": 100.0}, slant_tec_tecu=1e-3)
+    with pytest.raises(InvalidJonesConfigError) as raised:
+        _one_source_cube(
+            tmp_path, source_deg=(5.0, 90.0), east_m=1.3e6, jones={"Z": block}
+        )
+    text = str(raised.value)
+    assert "Antenna 'ANT1' is 1.3e+06 m from it" in text
+    assert "has no bound, because that antenna stands on or above" in text
+
+
+def test_an_error_that_is_not_a_number_is_not_within_a_tolerance() -> None:
+    _, shared = _ring_geometry()
+    good = _circle(30.0)
+
+    def spoiled(name: str) -> Any:
+        values = np.array(getattr(good, name), copy=True)
+        values[7] = np.nan
+        return values
+
+    names = ("alt_rad", "az_rad", "dir_l", "dir_m", "dir_n")
+    # A bare holder: a batch with a ``nan`` is what no caller should build.
+    batch: Any = SimpleNamespace(
+        n_dir=good.n_dir, **{name: spoiled(name) for name in names}
+    )
+    entries = [_entry() for _ in _RINGS]
+    for frame in ("az_za", "ludwig3"):
+        term = ParallacticAngleJones(
+            latitude_rad=math.radians(LATITUDE_DEG),
+            frame=frame,
+            antennas=entries,
+            shared_geometry=shared,
+        )
+        assert math.isnan(term.shared_angle_error_bound_rad(8, batch))
+        with pytest.raises(InvalidReceptorConfigError, match="not a number"):
+            term.reject_shared_geometry(8, batch, 0)
+    troposphere = _ring_troposphere("simple", shared_geometry=shared)
+    # The mapping function itself refuses a ``nan`` elevation.
+    with pytest.raises(ValueError, match="alt_rad=nan"):
+        troposphere.reject_shared_geometry(
+            8, batch, freq_idx=0, frequency_hz=1.4e9, time_mjd=60_676.0, time_idx=0
+        )
+    ionosphere = _far_ionosphere((1.0e5, 0.0, 0.0), SHELL_M, "array_reference")
+    column = np.full(good.n_dir, 10.0)
+    column[7] = np.nan
+    assert math.isnan(
+        ionosphere.shared_slant_error_bound_tecu(1, good, slant_tecu=column)
+    )
+
+
+def test_the_delay_bound_reads_the_higher_end_of_the_elevations() -> None:
+    """Where the own zenith delay is the smaller, the error peaks high in the sky."""
+    own_frames, shared = _ring_geometry()
+    rows = len(_RINGS)
+
+    def term(zenith_m: float, **geometry: Any) -> TroposphereJones:
+        return TroposphereJones(
+            zenith_hydrostatic_delay_m=np.full(rows, zenith_m),
+            zenith_wet_delay_m=np.zeros(rows),
+            mapping_function="simple",
+            latitude_deg=LATITUDE_DEG,
+            orthometric_heights_m=np.zeros(rows),
+            opacity=None,
+            minimum_elevation_deg=0.0,
+            **geometry,
+        )
+
+    own = term(1.5, local_frames=own_frames)
+    reference = term(
+        2.3, shared_geometry=shared, own_zenith_hydrostatic_delay_m=np.full(rows, 1.5)
+    )
+    batch, time = _circle(10.0), 60_676.0
+    for row in range(rows):
+        exact = 299_792_458.0 * np.abs(
+            own.delay_s(row, batch, time) - reference.delay_s(row, batch, time)
+        )
+        bound = reference.shared_delay_error_bound_m(row, math.radians(10.0), time)
+        _assert_covers(exact, bound, 0.999)
+
+
+def test_the_slant_column_bound_covers_an_antenna_below_the_reference() -> None:
+    """Deeper under the shell the own factor is the smaller near the horizon."""
+    position = (1.0e3, 0.0, -3.0e3)
+    own = _far_ionosphere(position, SHELL_M, "per_antenna")
+    reference = _far_ionosphere(position, SHELL_M, "array_reference")
+    for elevation_deg in (30.0, 10.0, 2.0):
+        batch = _circle(elevation_deg)
+        signed = own.slant_tec_tecu(1, batch) - reference.slant_tec_tecu(1, batch)
+        # The excess above the reference alone would not cover the error.
+        assert -signed.min() > 1.5 * max(signed.max(), 0.0)
+        bound = reference.shared_slant_error_bound_tecu(1, batch)
+        _assert_covers(np.abs(signed), bound, 0.999)
+
+
+@pytest.mark.parametrize("value", [0.0, -1.0, math.inf, math.nan])
+def test_a_shared_geometry_takes_only_a_positive_tolerance(value: float) -> None:
+    _, shared = _ring_geometry()
+    with pytest.raises(ValueError, match="tolerances must be positive"):
+        SharedArrayGeometry(
+            document_path="jones.Z",
+            frames=shared.frames,
+            antenna_names=shared.antenna_names,
+            distances_m=shared.distances_m,
+            tolerances={"slant_tec_tecu": value},
+        )

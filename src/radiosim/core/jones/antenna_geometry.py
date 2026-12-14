@@ -340,6 +340,7 @@ class SharedArrayGeometry:
         unit: str,
         unbounded_where: str,
         time_idx: int,
+        unbounded_remedy: str | None = None,
     ) -> str | None:
         """Return why this antenna row cannot use the reference angles, or ``None``.
 
@@ -347,32 +348,46 @@ class SharedArrayGeometry:
         directions at hand.  The text names the antenna with the largest one, not
         the row that was asked about, so that one change of the tolerance is
         enough for this time sample.
+
+        ``inf`` means there is no bound, for the reason ``unbounded_where`` gives,
+        and ``nan`` that the bound could not be computed.  Neither is within any
+        tolerance.  ``unbounded_remedy`` replaces the advice to use
+        ``per_antenna`` where that choice has no value either.
         """
         accepted = self.tolerances[tolerance]
         if bound_of(row) <= accepted:
             return None
         bounds = [bound_of(index) for index in range(len(self.antenna_names))]
-        worst = int(np.argmax(bounds))
+        worst = int(np.argmax(bounds))  # The first ``nan``, where there is one.
+        per_antenna = (
+            "Use 'per_antenna', which takes the angles at each antenna and has no "
+            "such error"
+        )
         # Rounded up, so the printed number is itself a sufficient tolerance.
         shown = float(
             Context(prec=3, rounding=ROUND_CEILING).create_decimal_from_float(
                 bounds[worst]
             )
         )
-        size = (
-            f"has no bound, because {unbounded_where}"
-            if math.isinf(bounds[worst])
-            else f"can be off by {shown:.3g}{unit}"
-        )
+        if math.isnan(bounds[worst]):
+            size = (
+                "has an error that cannot be computed, because a direction or a "
+                "value the bound reads is not a number"
+            )
+            remedy = "Correct that input."
+        elif math.isinf(bounds[worst]):
+            size = f"has no bound, because {unbounded_where}"
+            remedy = unbounded_remedy or f"{per_antenna}."
+        else:
+            size = f"can be off by {shown:.3g}{unit}"
+            remedy = f"{per_antenna}, or state a larger tolerance."
         return (
             f"{self.document_path}.antenna_geometry: 'array_reference' gives every "
             "antenna the angles at the array reference position. Antenna "
             f"{self.antenna_names[worst]!r} is {self.distances_m[worst]:.6g} m from "
             f"it, and for the directions at time sample {time_idx} its {quantity} "
             f"{size}; array_reference_tolerance.{tolerance} accepts "
-            f"{accepted:.3g}{unit}. Use 'per_antenna', which takes the angles at "
-            "each antenna and has no such error"
-            + ("." if math.isinf(bounds[worst]) else ", or state a larger tolerance.")
+            f"{accepted:.3g}{unit}. {remedy}"
         )
 
 
