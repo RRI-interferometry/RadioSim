@@ -33,6 +33,12 @@ than inferred: a solver has to dispatch on something, and inferring it from
 that a baseline term cannot reach the point solver and silently not the diffuse
 one -- the same reason as for ``evaluate_antenna_jones``.
 
+``Q`` has a second form. When a delay it includes differs between an antenna's
+two feeds (``Kd``, ``X``) or is a direct plus a delayed path (``Rc``), the
+channel average is one complex factor per *product of two feeds*, and
+:class:`FeedSmearing` carries it into the sum over sources as the kernel's
+optional ``feed_smearing`` argument.
+
 References
 ----------
 Bridle & Schwab (1999), in *Synthesis Imaging in Radio Astronomy II*, ASP Conf.
@@ -50,7 +56,7 @@ import math
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -58,6 +64,8 @@ import numpy.typing as npt
 from radiosim.core.jones_errors import JonesEvaluationError
 
 if TYPE_CHECKING:
+    from radiosim.core.jones.crosshand import CrosshandJones
+    from radiosim.core.jones.delay import CableReflectionJones, DelayJones
     from radiosim.core.jones.directions import DirectionBatch
     from radiosim.core.jones.ionosphere import IonosphereJones
     from radiosim.core.jones.troposphere import TroposphereJones
@@ -66,11 +74,13 @@ __all__ = [
     "BASELINE_FACTOR_TARGETS",
     "BaselineFactors",
     "BaselineMultiplicativeJones",
+    "FeedSmearing",
     "JonesBaselineTerm",
     "NonGeometricDelays",
     "SmearingFactorJones",
     "apparent_sky_motion_enu",
     "evaluate_baseline_factors",
+    "smears_feed_products",
 ]
 
 _SPEED_OF_LIGHT_M_S = 299_792_458.0
@@ -303,21 +313,71 @@ class JonesBaselineTerm(ABC):
         """
 
 
+class FeedSmearing(NamedTuple):
+    """A channel average that differs between the four products of two feeds.
+
+    The factor of baseline ``b``, direction ``s`` and native-feed product
+    ``(i, j)`` is::
+
+        sum_k  weights[b, k, i, j] * sinc( pi (turns[b, s] + shifts[b, k, i, j]) )
+
+    ``k`` runs over the pairs of signal paths, one path of each antenna: one
+    pair without a cable reflection, four with one. Only ``turns`` depends on
+    the direction, so the per-product factor is formed inside the kernel and
+    never held for all baselines. A named tuple, so it is a pytree to JAX.
+
+    Attributes
+    ----------
+    turns : array
+        ``(B, n_dir)`` channel width times the delay both feeds share: the
+        geometric residual delay and any listed ``T``, ``Z`` and common ``Kd``.
+    shifts : array
+        ``(B, K, 2, 2)`` channel width times the delay of path pair ``k`` of
+        each product, beyond the shared one.
+    weights : array
+        ``(B, K, 2, 2)`` complex share of path pair ``k`` in the product's value
+        at the channel centre. The shares of one product add up to ``1``.
+    """
+
+    turns: Any
+    shifts: Any
+    weights: Any
+
+
 @dataclass(frozen=True, slots=True)
 class BaselineFactors:
-    """The two Hadamard factors for one ``(time, frequency)`` step.
+    """The Hadamard factors for one ``(time, frequency)`` step.
 
-    Each is ``None`` when no configured term declares that target, which lets a
-    solver skip optional baseline-factor multiplication when the run configured
-    no baseline term at all.
+    Each is ``None`` when no configured term gives one, which lets a solver skip
+    optional baseline-factor multiplication when the run configured no baseline
+    term at all. ``feed_smearing`` belongs to the products of *native* feeds: a
+    solver hands it to the kernel with Jones chains that stop short of ``H``,
+    and applies ``H`` to the contracted block.
     """
 
     envelope: Any = None
     correlation: Any = None
+    feed_smearing: FeedSmearing | None = None
 
     @property
     def is_empty(self) -> bool:
-        return self.envelope is None and self.correlation is None
+        return (
+            self.envelope is None
+            and self.correlation is None
+            and self.feed_smearing is None
+        )
+
+
+def smears_feed_products(terms: Sequence[JonesBaselineTerm]) -> bool:
+    """Whether a run's ``Q`` needs one channel average per product of feeds.
+
+    Known before the first step, because a solver then builds its antenna chains
+    without ``H``.
+    """
+    return any(
+        isinstance(term, SmearingFactorJones) and term.smears_feed_products
+        for term in terms
+    )
 
 
 def _require_envelope_factor(
@@ -404,9 +464,13 @@ def evaluate_baseline_factors(
         The product of all envelope factors and the product of all correlation
         factors, each ``None`` when no term declares that target.  Products are
         formed in term order, so the floating-point result is reproducible.
+        ``feed_smearing`` is set when ``Q`` smears the products of two feeds
+        differently; its ``weights`` are in ``complex_dtype`` and its other two
+        arrays in ``real_dtype``.
     """
     envelope: Any = None
     correlation: Any = None
+    feed_smearing: FeedSmearing | None = None
     n_baselines = len(baseline_pairs)
     for term in terms:
         target = term.hadamard_target
@@ -420,18 +484,28 @@ def evaluate_baseline_factors(
             if phase_center_enu is not None and isinstance(term, SmearingFactorJones)
             else {}
         )
-        factor = term.compute_baseline_factor(
+        step: dict[str, Any] = {
             **tracked,
-            baseline_pairs=tuple(baseline_pairs),
-            baseline_uvw_wavelengths=baseline_uvw_wavelengths,
-            directions=directions,
-            frequency_hz=frequency_hz,
-            freq_idx=freq_idx,
-            time_mjd=time_mjd,
-            time_idx=time_idx,
-            backend=backend,
-            dtype=real_dtype if target == "envelope" else complex_dtype,
-        )
+            "baseline_pairs": tuple(baseline_pairs),
+            "baseline_uvw_wavelengths": baseline_uvw_wavelengths,
+            "directions": directions,
+            "frequency_hz": frequency_hz,
+            "freq_idx": freq_idx,
+            "time_mjd": time_mjd,
+            "time_idx": time_idx,
+            "backend": backend,
+        }
+        if isinstance(term, SmearingFactorJones) and term.smears_feed_products:
+            feed_smearing = term.compute_feed_smearing(
+                **step, dtype=real_dtype, complex_dtype=complex_dtype
+            )
+            if not term.time_smearing:
+                continue
+            factor = term.compute_time_envelope(**step, dtype=real_dtype)
+        else:
+            factor = term.compute_baseline_factor(
+                **step, dtype=real_dtype if target == "envelope" else complex_dtype
+            )
         if target == "envelope":
             factor = _require_envelope_factor(
                 term.name,
@@ -445,7 +519,9 @@ def evaluate_baseline_factors(
                 term.name, factor, n_baselines=n_baselines
             )
             correlation = factor if correlation is None else correlation * factor
-    return BaselineFactors(envelope=envelope, correlation=correlation)
+    return BaselineFactors(
+        envelope=envelope, correlation=correlation, feed_smearing=feed_smearing
+    )
 
 
 def _read_only_array(name: str, values: Any, dtype: Any) -> npt.NDArray[Any]:
@@ -612,16 +688,29 @@ class NonGeometricDelays:
 
     ``jones.Q.bandwidth_delay_terms`` resolved: each source is the delay of one
     of the run's own chain terms, so the envelope and the fringe phase cannot
-    describe two different delays.  Every source gives one delay per antenna
-    (common to both feeds) and possibly per direction, positive for a late
-    signal, as in ``exp(-2 pi i nu tau)``.
+    describe two different delays.  A delay is positive for a late signal, as in
+    ``exp(-2 pi i nu tau)``.
+
+    ``instrumental_delay_s``, ``troposphere`` and ``ionosphere`` give one delay
+    per antenna, common to both feeds, and possibly per direction.
+    ``feed_delay``, ``crosshand`` and ``reflection`` differ between the feeds or
+    have two signal paths; with any of them the channel average is one factor
+    per product of two feeds (:attr:`per_feed`).
 
     Parameters
     ----------
     antenna_numbers : tuple of int
         Antenna numbers in solver row order, to find a baseline's two rows.
     instrumental_delay_s : ndarray or None
-        ``(n_antenna_rows,)`` delay of ``Kd``, one per antenna.
+        ``(n_antenna_rows,)`` delay of a ``Kd`` whose feeds agree.
+    feed_delay : DelayJones or None
+        The run's ``Kd`` when some antenna's two feeds differ, instead of
+        ``instrumental_delay_s``.
+    crosshand : CrosshandJones or None
+        The run's ``X``: feed 1 is *early* by its delay, because ``X`` carries a
+        positive exponent.
+    reflection : CableReflectionJones or None
+        The run's ``Rc``: a direct path and one delayed by the cable.
     troposphere : TroposphereJones or None
         The run's ``T``: its slant delay.
     ionosphere : IonosphereJones or None
@@ -634,10 +723,25 @@ class NonGeometricDelays:
     instrumental_delay_s: npt.NDArray[np.float64] | None = None
     troposphere: TroposphereJones | None = None
     ionosphere: IonosphereJones | None = None
+    feed_delay: DelayJones | None = None
+    crosshand: CrosshandJones | None = None
+    reflection: CableReflectionJones | None = None
 
     def __post_init__(self) -> None:
         if not self.term_names:
             raise ValueError("NonGeometricDelays needs at least one delay source")
+        if self.instrumental_delay_s is not None and self.feed_delay is not None:
+            raise ValueError(
+                "instrumental_delay_s and feed_delay are two forms of one Kd"
+            )
+        tables = (
+            None if self.feed_delay is None else self.feed_delay.delays_s,
+            None if self.crosshand is None else self.crosshand.delays_s,
+            None if self.reflection is None else self.reflection.cable_delays_s,
+        )
+        for per_feed in tables:
+            if per_feed is not None and len(per_feed) != len(self.antenna_numbers):
+                raise ValueError("a delay term must have one row per antenna")
         if self.instrumental_delay_s is not None:
             table = _read_only_array(
                 "instrumental_delay_s", self.instrumental_delay_s, np.float64
@@ -649,12 +753,93 @@ class NonGeometricDelays:
     @property
     def term_names(self) -> tuple[str, ...]:
         """The chain terms whose delays are included, in chain order."""
+        kd = self.instrumental_delay_s if self.feed_delay is None else self.feed_delay
         sources = (
-            ("Kd", self.instrumental_delay_s),
+            ("Rc", self.reflection),
+            ("Kd", kd),
+            ("X", self.crosshand),
             ("T", self.troposphere),
             ("Z", self.ionosphere),
         )
         return tuple(name for name, source in sources if source is not None)
+
+    @property
+    def per_feed(self) -> bool:
+        """Whether the channel average differs between products of two feeds."""
+        return (
+            self.feed_delay is not None
+            or self.crosshand is not None
+            or self.reflection is not None
+        )
+
+    @property
+    def has_common_delay(self) -> bool:
+        """Whether some listed delay is shared by both feeds of an antenna."""
+        return (
+            self.instrumental_delay_s is not None
+            or self.troposphere is not None
+            or self.ionosphere is not None
+        )
+
+    def feed_paths(
+        self, frequency_hz: float
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.complex128]]:
+        """Return every feed's signal paths at one channel centre.
+
+        ``(delays_s, shares)``, each ``(n_antenna_rows, 2, K)``: the delay of
+        path ``k`` beyond the antenna's common one, and the path's complex share
+        of the feed's own response at ``frequency_hz``.  ``K`` is 2 with ``Rc``
+        (the direct path and the reflection) and 1 without.  The shares of a
+        feed add up to 1, so a factor built from them corrects the value the
+        chain already applied at the channel centre.
+        """
+        delays = np.zeros((len(self.antenna_numbers), 2, 1), dtype=np.float64)
+        if self.feed_delay is not None:
+            delays[:, :, 0] += self.feed_delay.delays_s
+        if self.crosshand is not None:
+            delays[:, 1, 0] -= self.crosshand.delays_s
+        shares = np.ones(delays.shape, dtype=np.complex128)
+        if self.reflection is not None:
+            response = self.reflection.responses_at_frequency(frequency_hz)
+            delays = np.concatenate(
+                [delays, delays + self.reflection.cable_delays_s[:, :, None]], axis=2
+            )
+            shares = np.stack([1.0 / response, (response - 1.0) / response], axis=2)
+        return delays, shares
+
+    def product_paths(
+        self, baseline_pairs: Sequence[tuple[int, int]], frequency_hz: float
+    ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.complex128]]:
+        """Return the delay and share of every path pair of every product.
+
+        Each is ``(B, K * K, 2, 2)``, with the delay ``tau_pi - tau_qj`` and the
+        share ``c_pi conj(c_qj)`` of native-feed product ``(i, j)``.
+        """
+        rows = self._rows_for(baseline_pairs)
+        first = np.array([rows[int(pair[0])] for pair in baseline_pairs])
+        second = np.array([rows[int(pair[1])] for pair in baseline_pairs])
+        delays, shares = self.feed_paths(frequency_hz)
+        shape = (len(first), -1, 2, 2)
+        # (B, feed, path) -> (B, path p, path q, feed p, feed q)
+        delay_p = np.moveaxis(delays[first], 2, 1)[:, :, None, :, None]
+        delay_q = np.moveaxis(delays[second], 2, 1)[:, None, :, None, :]
+        share_p = np.moveaxis(shares[first], 2, 1)[:, :, None, :, None]
+        share_q = np.moveaxis(shares[second], 2, 1)[:, None, :, None, :]
+        return (
+            (delay_p - delay_q).reshape(shape),
+            (share_p * np.conj(share_q)).reshape(shape),
+        )
+
+    def _rows_for(self, baseline_pairs: Sequence[tuple[int, int]]) -> dict[int, int]:
+        """Return the antenna rows by number, refusing an unknown antenna."""
+        rows = {number: row for row, number in enumerate(self.antenna_numbers)}
+        for number in sorted({int(a) for pair in baseline_pairs for a in pair}):
+            if number not in rows:
+                raise JonesEvaluationError(
+                    "Jones term 'Q' was resolved against antennas "
+                    f"{self.antenna_numbers} but was evaluated for antenna {number}."
+                )
+        return rows
 
     def antenna_delay_s(
         self,
@@ -664,7 +849,7 @@ class NonGeometricDelays:
         frequency_hz: float,
         time_mjd: float,
     ) -> npt.NDArray[np.float64]:
-        """Return one antenna's summed delay per direction, ``(n_dir,)``."""
+        """Return the delay both feeds of one antenna share, ``(n_dir,)``."""
         from radiosim.core.jones.ionosphere import TEC_PHASE_CONSTANT_HZ_PER_TECU
 
         delay = np.zeros(directions.n_dir, dtype=np.float64)
@@ -689,19 +874,14 @@ class NonGeometricDelays:
         frequency_hz: float,
         time_mjd: float,
     ) -> npt.NDArray[np.float64]:
-        """Return ``tau_p - tau_q`` per baseline and direction, ``(B, n_dir)``.
+        """Return the shared ``tau_p - tau_q``, ``(B, n_dir)``.
 
         The difference has the sign of ``J_p ... J_q^H``: it adds to the
         geometric residual delay.  It is exactly zero on an autocorrelation.
         """
-        rows = {number: row for row, number in enumerate(self.antenna_numbers)}
+        rows = self._rows_for(baseline_pairs)
         delays: dict[int, npt.NDArray[np.float64]] = {}
         for number in sorted({int(a) for pair in baseline_pairs for a in pair}):
-            if number not in rows:
-                raise JonesEvaluationError(
-                    "Jones term 'Q' was resolved against antennas "
-                    f"{self.antenna_numbers} but was evaluated for antenna {number}."
-                )
             delays[number] = self.antenna_delay_s(
                 rows[number], directions, frequency_hz=frequency_hz, time_mjd=time_mjd
             )
@@ -755,12 +935,23 @@ class SmearingFactorJones(JonesBaselineTerm):
 
         tau_res -> tau_res + tau_p(s) - tau_q(s)
 
-    Only a delay common to an antenna's two feeds can be included (``T``, the
-    dispersive half of ``Z``, and a ``Kd`` with equal feeds), because this
-    factor is one real number per baseline and direction, shared by the four
-    correlations.  A cross-hand delay, feeds with different ``Kd`` and the
-    reflection of ``Rc`` would need one factor per correlation.  None of these
-    delays enters the time envelope.
+    ``T``, the dispersive half of ``Z`` and a ``Kd`` with equal feeds delay both
+    feeds alike, so the envelope stays one real number per baseline and
+    direction.  ``X``, a ``Kd`` whose feeds differ and ``Rc`` do not.  They are
+    diagonal in the native-feed basis and next to each other in the chain, so
+    the channel average of the product of feed ``i`` of ``p`` and feed ``j`` of
+    ``q`` is exact as a finite sum over their signal paths::
+
+        F_ij(s) = sum_kl c_pik conj(c_qjl)
+                  sinc( pi dnu (tau_res(s) + tau_pik - tau_qjl) )
+
+    with one path per feed, or two with ``Rc``, and ``c`` the path's share of the
+    feed's response at the channel centre.  Everything sky-side of them (``D``,
+    ``C``, ``E``, ``P`` and the sky) may mix feeds and is held at the channel
+    centre; ``G`` and ``B`` are diagonal and commute; ``H`` mixes feeds
+    *afterwards*.  So ``F`` multiplies each source's native-feed product, before
+    ``H`` and inside the sum over sources (:meth:`compute_feed_smearing`).  None
+    of these delays enters the time envelope.
 
     The fringe rate
     ---------------
@@ -967,6 +1158,14 @@ class SmearingFactorJones(JonesBaselineTerm):
         return self._non_geometric_delays
 
     @property
+    def smears_feed_products(self) -> bool:
+        """Whether the bandwidth factor differs between products of two feeds."""
+        return (
+            self._non_geometric_delays is not None
+            and self._non_geometric_delays.per_feed
+        )
+
+    @property
     def channel_frequencies_hz(self) -> npt.NDArray[np.float64]:
         return self._channel_frequencies_hz
 
@@ -1036,6 +1235,10 @@ class SmearingFactorJones(JonesBaselineTerm):
     ) -> Any:
         """Return the ``(B, n_dir)`` real smearing envelope.
 
+        Refused when :attr:`smears_feed_products` is true: no one number per
+        baseline and direction is then the factor.  Use
+        :meth:`compute_feed_smearing` and :meth:`compute_time_envelope`.
+
         ``phase_center_enu`` is a tracked phase centre's ENU unit vector
         ``s0`` at this step, or ``None`` for the fixed zenith; see the class
         docstring for what changes.
@@ -1048,7 +1251,133 @@ class SmearingFactorJones(JonesBaselineTerm):
         delays, formed on the host in ``float64`` like the chain terms they
         come from and handed across once.
         """
-        xp = backend.xp
+        if self.smears_feed_products:
+            raise JonesEvaluationError(
+                "Jones term 'Q' smears the products of two feeds differently in "
+                "this run, so it has no single envelope; use "
+                "compute_feed_smearing and compute_time_envelope."
+            )
+        factor: Any = None
+        if self._bandwidth_smearing:
+            factor = backend.xp.sinc(
+                self._shared_turns(
+                    baseline_pairs=baseline_pairs,
+                    baseline_uvw_wavelengths=baseline_uvw_wavelengths,
+                    directions=directions,
+                    frequency_hz=frequency_hz,
+                    freq_idx=freq_idx,
+                    time_mjd=time_mjd,
+                    backend=backend,
+                    dtype=dtype,
+                    phase_center_enu=phase_center_enu,
+                )
+            )
+        if self._time_smearing:
+            time_factor = self._time_factor(
+                baseline_uvw_wavelengths=baseline_uvw_wavelengths,
+                directions=directions,
+                time_mjd=time_mjd,
+                time_idx=time_idx,
+                backend=backend,
+                dtype=dtype,
+                phase_center_enu=phase_center_enu,
+            )
+            factor = time_factor if factor is None else factor * time_factor
+        return backend.xp.asarray(factor, dtype=dtype)
+
+    def compute_feed_smearing(
+        self,
+        *,
+        baseline_pairs: Sequence[tuple[int, int]],
+        baseline_uvw_wavelengths: Any,
+        directions: DirectionBatch,
+        frequency_hz: float,
+        freq_idx: int,
+        time_mjd: float,
+        time_idx: int,
+        backend: Any,
+        dtype: Any,
+        complex_dtype: Any,
+        phase_center_enu: Any = None,
+    ) -> FeedSmearing:
+        """Return the bandwidth factor of every product of two native feeds.
+
+        Only for a run with :attr:`smears_feed_products`.  The delay both feeds
+        share runs through the backend per direction, exactly as in
+        :meth:`compute_baseline_factor`; the per-product delays and shares do
+        not depend on direction and are formed on the host in double precision.
+        """
+        del time_idx
+        delays = self._non_geometric_delays
+        if delays is None or not delays.per_feed:
+            raise JonesEvaluationError(
+                "Jones term 'Q' has one envelope for all four products in this "
+                "run; use compute_baseline_factor."
+            )
+        turns = self._shared_turns(
+            baseline_pairs=baseline_pairs,
+            baseline_uvw_wavelengths=baseline_uvw_wavelengths,
+            directions=directions,
+            frequency_hz=frequency_hz,
+            freq_idx=freq_idx,
+            time_mjd=time_mjd,
+            backend=backend,
+            dtype=dtype,
+            phase_center_enu=phase_center_enu,
+        )
+        path_delays, shares = delays.product_paths(baseline_pairs, float(frequency_hz))
+        width_hz = self._channel_width(freq_idx, frequency_hz)
+        return FeedSmearing(
+            turns=backend.xp.asarray(turns, dtype=dtype),
+            shifts=backend.asarray(width_hz * path_delays, dtype=dtype),
+            weights=backend.asarray(shares, dtype=complex_dtype),
+        )
+
+    def compute_time_envelope(
+        self,
+        *,
+        baseline_pairs: Sequence[tuple[int, int]],
+        baseline_uvw_wavelengths: Any,
+        directions: DirectionBatch,
+        frequency_hz: float,
+        freq_idx: int,
+        time_mjd: float,
+        time_idx: int,
+        backend: Any,
+        dtype: Any,
+        phase_center_enu: Any = None,
+    ) -> Any:
+        """Return the ``(B, n_dir)`` time factor alone, shared by all products."""
+        del baseline_pairs, frequency_hz, freq_idx
+        if not self._time_smearing:
+            raise JonesEvaluationError(
+                "Jones term 'Q' has no time envelope: time_smearing is False."
+            )
+        factor = self._time_factor(
+            baseline_uvw_wavelengths=baseline_uvw_wavelengths,
+            directions=directions,
+            time_mjd=time_mjd,
+            time_idx=time_idx,
+            backend=backend,
+            dtype=dtype,
+            phase_center_enu=phase_center_enu,
+        )
+        return backend.xp.asarray(factor, dtype=dtype)
+
+    def _shared_turns(
+        self,
+        *,
+        baseline_pairs: Sequence[tuple[int, int]],
+        baseline_uvw_wavelengths: Any,
+        directions: DirectionBatch,
+        frequency_hz: float,
+        freq_idx: int,
+        time_mjd: float,
+        backend: Any,
+        dtype: Any,
+        phase_center_enu: Any,
+    ) -> Any:
+        """Return the channel width times the delay both feeds share."""
         uvw = baseline_uvw_wavelengths
         bl_u = uvw[:, 0:1]
         bl_v = uvw[:, 1:2]
@@ -1056,50 +1385,61 @@ class SmearingFactorJones(JonesBaselineTerm):
         dir_l = backend.asarray(directions.dir_l, dtype=dtype)
         dir_m = backend.asarray(directions.dir_m, dtype=dtype)
         dir_n = backend.asarray(directions.dir_n, dtype=dtype)
-
-        factor: Any = None
-        if self._bandwidth_smearing:
-            width_hz = self._channel_width(freq_idx, frequency_hz)
-            if phase_center_enu is None:
-                residual = bl_u * dir_l + bl_v * dir_m + bl_w * (dir_n - 1.0)
-            else:
-                l0, m0, n0 = (float(value) for value in phase_center_enu)
-                residual = (
-                    bl_u * (dir_l - l0) + bl_v * (dir_m - m0) + bl_w * (dir_n - n0)
-                )
-            residual_delay_s = residual / float(frequency_hz)
-            if self._non_geometric_delays is not None:
-                residual_delay_s = residual_delay_s + backend.asarray(
-                    self._non_geometric_delays.baseline_delay_s(
-                        baseline_pairs,
-                        directions,
-                        frequency_hz=float(frequency_hz),
-                        time_mjd=float(time_mjd),
-                    ),
-                    dtype=dtype,
-                )
-            factor = xp.sinc(width_hz * residual_delay_s)
-        if self._time_smearing:
-            integration_s = self._integration(time_idx, time_mjd)
-            assert self._sky_angular_velocity_enu is not None
-            assert self._aberration_drift_enu is not None
-            omega = self._sky_angular_velocity_enu[int(time_idx)]
-            beta_dot = self._aberration_drift_enu[int(time_idx)]
-            rate_e, rate_n, rate_u = _direction_rate(
-                dir_l, dir_m, dir_n, omega, beta_dot
+        width_hz = self._channel_width(freq_idx, frequency_hz)
+        if phase_center_enu is None:
+            residual = bl_u * dir_l + bl_v * dir_m + bl_w * (dir_n - 1.0)
+        else:
+            l0, m0, n0 = (float(value) for value in phase_center_enu)
+            residual = bl_u * (dir_l - l0) + bl_v * (dir_m - m0) + bl_w * (dir_n - n0)
+        residual_delay_s = residual / float(frequency_hz)
+        delays = self._non_geometric_delays
+        if delays is not None and delays.has_common_delay:
+            residual_delay_s = residual_delay_s + backend.asarray(
+                delays.baseline_delay_s(
+                    baseline_pairs,
+                    directions,
+                    frequency_hz=float(frequency_hz),
+                    time_mjd=float(time_mjd),
+                ),
+                dtype=dtype,
             )
-            if phase_center_enu is not None:
-                # The centre moves by the same law, so the residual rate is
-                # that of ``s - s0``.
-                l0, m0, n0 = (float(value) for value in phase_center_enu)
-                rate0_e, rate0_n, rate0_u = _direction_rate(l0, m0, n0, omega, beta_dot)
-                rate_e = rate_e - rate0_e
-                rate_n = rate_n - rate0_n
-                rate_u = rate_u - rate0_u
-            fringe_rate_hz = bl_u * rate_e + bl_v * rate_n + bl_w * rate_u
-            time_factor = xp.sinc(integration_s * fringe_rate_hz)
-            factor = time_factor if factor is None else factor * time_factor
-        return xp.asarray(factor, dtype=dtype)
+        return width_hz * residual_delay_s
+
+    def _time_factor(
+        self,
+        *,
+        baseline_uvw_wavelengths: Any,
+        directions: DirectionBatch,
+        time_mjd: float,
+        time_idx: int,
+        backend: Any,
+        dtype: Any,
+        phase_center_enu: Any,
+    ) -> Any:
+        """Return ``sinc(pi dt nu_f)`` per baseline and direction."""
+        uvw = baseline_uvw_wavelengths
+        bl_u = uvw[:, 0:1]
+        bl_v = uvw[:, 1:2]
+        bl_w = uvw[:, 2:3]
+        dir_l = backend.asarray(directions.dir_l, dtype=dtype)
+        dir_m = backend.asarray(directions.dir_m, dtype=dtype)
+        dir_n = backend.asarray(directions.dir_n, dtype=dtype)
+        integration_s = self._integration(time_idx, time_mjd)
+        assert self._sky_angular_velocity_enu is not None
+        assert self._aberration_drift_enu is not None
+        omega = self._sky_angular_velocity_enu[int(time_idx)]
+        beta_dot = self._aberration_drift_enu[int(time_idx)]
+        rate_e, rate_n, rate_u = _direction_rate(dir_l, dir_m, dir_n, omega, beta_dot)
+        if phase_center_enu is not None:
+            # The centre moves by the same law, so the residual rate is that of
+            # ``s - s0``.
+            l0, m0, n0 = (float(value) for value in phase_center_enu)
+            rate0_e, rate0_n, rate0_u = _direction_rate(l0, m0, n0, omega, beta_dot)
+            rate_e = rate_e - rate0_e
+            rate_n = rate_n - rate0_n
+            rate_u = rate_u - rate0_u
+        fringe_rate_hz = bl_u * rate_e + bl_v * rate_n + bl_w * rate_u
+        return backend.xp.sinc(integration_s * fringe_rate_hz)
 
     def get_config(self) -> dict[str, Any]:
         """Return this term's record, including the grids it smears over."""

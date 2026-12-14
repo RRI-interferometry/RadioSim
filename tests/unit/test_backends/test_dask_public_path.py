@@ -76,7 +76,23 @@ _JONES = {
 }
 
 
-def _mapping(tmp_path: Path, sky: str, polarized: bool, jones: bool) -> dict:
+#: The same inventory with delays that differ between the feeds and all of them
+#: in ``Q``, so the channel average is one factor per product of two feeds.
+_FEED_DELAY_JONES = {
+    **_JONES,
+    "X": {"reference_frequency_hz": 0.0, "phase_rad": 0.35, "delay_s": 2.0e-7},
+    "Kd": {
+        "reference_frequency_hz": 0.0,
+        "delay_s": 2.0e-9,
+        "per_antenna": [{"antenna": 1, "feed": 0, "delay_s": 3.0e-7}],
+    },
+    "Q": {**_JONES["Q"], "bandwidth_delay_terms": ["Rc", "Kd", "X"]},
+}
+
+
+def _mapping(
+    tmp_path: Path, sky: str, polarized: bool, jones: bool | dict[str, Any]
+) -> dict:
     if sky == "hybrid":
         mapping = hybrid_config_mapping(tmp_path)
     else:
@@ -99,7 +115,7 @@ def _mapping(tmp_path: Path, sky: str, polarized: bool, jones: bool) -> dict:
             source.update(_POLARIZATION)
         mapping = with_receptor_frame(mapping)
     if jones:
-        mapping["jones"] = _JONES
+        mapping["jones"] = _JONES if jones is True else jones
     return mapping
 
 
@@ -107,7 +123,7 @@ def _run(
     tmp_path: Path,
     sky: str,
     polarized: bool,
-    jones: bool,
+    jones: bool | dict[str, Any],
     chunks: object | None,
 ) -> Any:
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -167,6 +183,33 @@ def test_public_dask_run_uses_dask_arrays_and_is_bit_identical_to_numpy(
     assert np.array_equal(candidate.visibilities, reference.visibilities)
     # The backend is not science: the scientific fingerprint does not move.
     assert candidate.scientific_sha256 == reference.scientific_sha256
+
+
+@pytest.mark.parametrize("chunks", ["whole_array", 4096])
+@pytest.mark.parametrize("sky", ["point", "healpix", "hybrid"])
+def test_the_per_feed_smearing_is_bit_identical_on_dask(
+    tmp_path: Path, sky: str, chunks: object
+) -> None:
+    reference = _run(tmp_path / "numpy", sky, True, _FEED_DELAY_JONES, None)
+    candidate = _run(tmp_path / "dask", sky, True, _FEED_DELAY_JONES, chunks)
+    unsmeared = _run(
+        tmp_path / "centre",
+        sky,
+        True,
+        {
+            **_FEED_DELAY_JONES,
+            "Q": {**_JONES["Q"], "bandwidth_delay_terms": []},
+        },
+        None,
+    )
+
+    assert np.array_equal(candidate.visibilities, reference.visibilities)
+    assert candidate.scientific_sha256 == reference.scientific_sha256
+    # The listed delays changed the run, and its fingerprint.
+    scale = float(np.max(np.abs(unsmeared.visibilities)))
+    moved = float(np.max(np.abs(reference.visibilities - unsmeared.visibilities)))
+    assert moved > 1e-4 * scale
+    assert reference.scientific_sha256 != unsmeared.scientific_sha256
 
 
 @pytest.mark.parametrize("case", _CASES, ids=_case_id)

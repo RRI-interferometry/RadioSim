@@ -1127,13 +1127,15 @@ def test_both_sky_paths_carry_the_smearing_envelope(tmp_path) -> None:
 
 
 def test_the_compiled_kernel_is_untouched_by_the_hadamard_path() -> None:
-    """The compiled kernel boundary is unchanged.
+    """One compiled kernel, with six operands and one optional seventh.
 
-    The whole structural claim is that ``M`` and ``Q`` attach to a
-    signature that already existed: ``Q`` to the ``envelope`` argument and ``M``
-    to the ``(B, 2, 2)`` return.  So the kernel must be *byte for byte* the same
-    boundary it was before they were added: one ``backend.compile`` call site in ``src/``,
-    the same six positional parameters in the same order, and no ``vmap``.
+    ``Q`` attaches to the ``envelope`` argument and ``M`` to the ``(B, 2, 2)``
+    return, neither of which needed a new operand.  ``feed_smearing`` (queue row
+    58b) is the exception: a channel average that differs between the products
+    of two feeds is not one number per baseline and source, so it cannot travel
+    in ``envelope``.  It defaults to ``None``, which leaves the arithmetic of
+    every other run alone.  There is still one ``backend.compile`` call site in
+    ``src/`` and no ``vmap``.
     """
     import inspect as _inspect
 
@@ -1154,8 +1156,10 @@ def test_the_compiled_kernel_is_untouched_by_the_hadamard_path() -> None:
         "phase",
         "envelope",
         "stokes_i",
+        "feed_smearing",
         "backend",
     ]
+    assert signature.parameters["feed_smearing"].default is None
     inner = _inspect.signature(baseline_contraction_for)
     assert list(inner.parameters) == ["backend"]
 

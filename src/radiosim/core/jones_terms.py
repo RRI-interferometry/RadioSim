@@ -1977,21 +1977,17 @@ def _common_feed_delays(
     *,
     antenna_numbers: Sequence[int],
     receptor_slots: Mapping[int, tuple[bool, bool]] | None,
-) -> np.ndarray:
-    """Return ``Kd``'s one delay per antenna, refusing feeds that differ (R19)."""
+) -> np.ndarray | None:
+    """Return ``Kd``'s one delay per antenna, or ``None`` if some feeds differ.
+
+    An absent feed forms no product, so its row does not count.
+    """
     common = np.empty(len(antenna_numbers), dtype=np.float64)
     for row, number in enumerate(antenna_numbers):
         slots = (True, True) if receptor_slots is None else receptor_slots[number]
         delays = [float(term.delays_s[row, feed]) for feed in (0, 1) if slots[feed]]
         if any(delay != delays[0] for delay in delays):
-            raise InvalidJonesConfigError(
-                "jones.Q.bandwidth_delay_terms lists 'Kd', but the two feeds of "
-                f"antenna {number} have different delays ({delays[0]!r} s and "
-                f"{delays[1]!r} s). Q is one factor shared by all four "
-                "correlations, so it cannot include a delay that differs between "
-                "feeds. Give both feeds the same delay, or leave 'Kd' out to "
-                "apply it at the channel centre only."
-            )
+            return None
         common[row] = delays[0]
     return common
 
@@ -2028,7 +2024,7 @@ def _resolve_non_geometric_delays(
         raise InvalidJonesConfigError(
             "jones.Q.bandwidth_delay_terms is required because bandwidth_smearing "
             f"is on and these terms carry a delay: {', '.join(carrying)}. List the "
-            "ones (Kd, T, Z) whose delay acts on the signal before it is "
+            "ones (Rc, Kd, X, T, Z) whose delay acts on the signal before it is "
             "channelized, so that it decorrelates the channel. A term left out is "
             "applied as a phase at the channel centre only; write [] to leave out "
             "all of them."
@@ -2041,13 +2037,21 @@ def _resolve_non_geometric_delays(
             )
     if not listed:
         return None
+    # A delay both feeds share keeps ``Q`` one real factor per baseline. Feeds
+    # that differ make it one factor per product of two feeds.
     instrumental: np.ndarray | None = None
-    if "Kd" in listed:
-        delay_term = built["Kd"]
-        assert isinstance(delay_term, DelayJones)
+    feed_delay = built["Kd"] if "Kd" in listed else None
+    assert feed_delay is None or isinstance(feed_delay, DelayJones)
+    if feed_delay is not None:
         instrumental = _common_feed_delays(
-            delay_term, antenna_numbers=antenna_numbers, receptor_slots=receptor_slots
+            feed_delay, antenna_numbers=antenna_numbers, receptor_slots=receptor_slots
         )
+        if instrumental is not None:
+            feed_delay = None
+    crosshand = built["X"] if "X" in listed else None
+    reflection = built["Rc"] if "Rc" in listed else None
+    assert crosshand is None or isinstance(crosshand, CrosshandJones)
+    assert reflection is None or isinstance(reflection, CableReflectionJones)
     troposphere = built["T"] if "T" in listed else None
     ionosphere = built["Z"] if "Z" in listed else None
     assert troposphere is None or isinstance(troposphere, TroposphereJones)
@@ -2057,6 +2061,9 @@ def _resolve_non_geometric_delays(
         instrumental_delay_s=instrumental,
         troposphere=troposphere,
         ionosphere=ionosphere,
+        feed_delay=feed_delay,
+        crosshand=crosshand,
+        reflection=reflection,
     )
 
 

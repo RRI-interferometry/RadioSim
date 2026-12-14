@@ -385,6 +385,11 @@ class _ReceptorTermBase(JonesTerm):
             for matrix in self._matrices
         )
 
+    @property
+    def matrices(self) -> tuple[npt.NDArray[np.complex128], ...]:
+        """One ``(2, 2)`` matrix per solver antenna row, in row order."""
+        return self._matrices
+
     def _antenna_id(self, antenna_idx: int) -> AntennaId:
         if type(antenna_idx) is not int:
             raise InstrumentAdapterInvariantError("antenna_idx must be an integer")

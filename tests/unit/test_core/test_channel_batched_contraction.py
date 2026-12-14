@@ -259,7 +259,11 @@ _JONES: dict[str, Any] = {
         },
     },
     "M": {"matrix": [[[1.04, 0.0], [0.98, 0.02]], [[0.98, -0.02], [0.96, 0.0]]]},
-    "Q": {"bandwidth_smearing": True, "time_smearing": True},
+    "Q": {
+        "bandwidth_smearing": True,
+        "time_smearing": True,
+        "bandwidth_delay_terms": ["Rc", "Kd", "Z"],
+    },
 }
 _TRACKED = {
     "phase_center": {

@@ -1208,13 +1208,13 @@ def _smearing(**extra: object) -> SmearingTermConfig:
 @pytest.mark.parametrize(
     ("terms", "message"),
     [
-        (["X"], "acts on one feed"),
-        (["Kd", "Rc"], "plus a delayed copy"),
         (["Kd", "Kd"], "more than once"),
         (["G"], "Input should be"),
     ],
 )
-def test_the_bandwidth_delay_terms_refuse_what_q_cannot_carry(terms, message) -> None:
+def test_the_bandwidth_delay_terms_refuse_a_repeat_and_a_term_without_delay(
+    terms, message
+) -> None:
     with pytest.raises(ValidationError, match=message):
         _smearing(bandwidth_delay_terms=terms)
 
@@ -1225,8 +1225,14 @@ def test_the_bandwidth_delay_terms_dump_only_when_written() -> None:
         "bandwidth_smearing": True,
         "time_smearing": False,
     }
-    ordered = _smearing(bandwidth_delay_terms=["Z", "Kd"]).model_dump(mode="json")
-    assert ordered["bandwidth_delay_terms"] == ["Kd", "Z"]
+    ordered = _smearing(bandwidth_delay_terms=["Z", "T", "X", "Kd", "Rc"])
+    assert ordered.model_dump(mode="json")["bandwidth_delay_terms"] == [
+        "Rc",
+        "Kd",
+        "X",
+        "T",
+        "Z",
+    ]
 
 
 @pytest.mark.parametrize(

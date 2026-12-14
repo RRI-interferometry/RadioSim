@@ -76,7 +76,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, TypeAlias, cast
+from typing import Annotated, Any, Literal, Self, TypeAlias, cast, get_args
 
 from pydantic import (
     Field,
@@ -2171,6 +2171,10 @@ class BaselineErrorTermConfig(StrictFrozenModel):
 # ------------------------------------------------------------------------- Q
 
 
+#: The terms that can delay the signal within a channel, in chain order.
+BandwidthDelayTerm: TypeAlias = Literal["Rc", "Kd", "X", "T", "Z"]
+
+
 class SmearingTermConfig(StrictFrozenModel):
     """The ``Q`` term: time and bandwidth smearing.
 
@@ -2185,16 +2189,14 @@ class SmearingTermConfig(StrictFrozenModel):
         it RadioSim's.  Both ``false`` parses and is then rejected at resolution.
     bandwidth_delay_terms
         Which of the run's non-geometric delay terms decorrelate the band within
-        a channel, beside the geometric delay: any of ``Kd``, ``T`` and ``Z``,
-        or ``[]`` for none.  Listing a term says its delay acts on the signal
-        before it is channelized; leaving it out says it is a phase per channel,
-        applied at the channel centre only.  Required when
-        ``bandwidth_smearing`` is on and the run carries a delay in ``Kd``,
-        ``X``, ``Rc``, ``T`` or ``Z``, and refused when nothing would read it.
-        ``X`` and ``Rc`` cannot be listed: their effect differs between
-        correlations, or is not a single delay, and ``Q`` is one real factor
-        shared by all four correlations.  The same holds for a ``Kd`` whose
-        two feeds differ, which resolution refuses.
+        a channel, beside the geometric delay: any of ``Rc``, ``Kd``, ``X``,
+        ``T`` and ``Z``, or ``[]`` for none.  Listing a term says its delay acts
+        on the signal before it is channelized; leaving it out says it is a
+        phase per channel, applied at the channel centre only.  Required when
+        ``bandwidth_smearing`` is on and the run carries a delay in one of the
+        five, and refused when nothing would read it.  With ``Rc``, ``X`` or a
+        ``Kd`` whose two feeds differ, the bandwidth factor differs between the
+        products of two feeds.
 
     Notes
     -----
@@ -2208,38 +2210,20 @@ class SmearingTermConfig(StrictFrozenModel):
 
     bandwidth_smearing: bool
     time_smearing: bool
-    bandwidth_delay_terms: tuple[Literal["Kd", "T", "Z"], ...] | None = None
-
-    @field_validator("bandwidth_delay_terms", mode="before")
-    @classmethod
-    def refuse_terms_one_factor_cannot_carry(cls, value: object) -> object:
-        """Say why ``X`` and ``Rc`` cannot be listed, instead of only that."""
-        raw: object = value
-        if isinstance(value, list | tuple):
-            named = cast("list[object] | tuple[object, ...]", value)
-            if "X" in named:
-                raise ValueError(
-                    "'X' cannot be listed: a cross-hand delay acts on one feed, "
-                    "and Q is one factor shared by all four correlations"
-                )
-            if "Rc" in named:
-                raise ValueError(
-                    "'Rc' cannot be listed: a cable reflection is a direct signal "
-                    "plus a delayed copy, not one delay"
-                )
-        return raw
+    bandwidth_delay_terms: tuple[BandwidthDelayTerm, ...] | None = None
 
     @field_validator("bandwidth_delay_terms", mode="after")
     @classmethod
     def name_each_delay_term_once(
-        cls, value: tuple[Literal["Kd", "T", "Z"], ...] | None
-    ) -> tuple[Literal["Kd", "T", "Z"], ...] | None:
+        cls, value: tuple[BandwidthDelayTerm, ...] | None
+    ) -> tuple[BandwidthDelayTerm, ...] | None:
         """Refuse a repeated name and keep chain order, whatever order was typed."""
         if value is None:
             return None
         if len(set(value)) != len(value):
             raise ValueError("names a term more than once")
-        return tuple(sorted(value, key=("Kd", "T", "Z").index))
+        order: tuple[BandwidthDelayTerm, ...] = get_args(BandwidthDelayTerm)
+        return tuple(sorted(value, key=order.index))
 
     @model_serializer(mode="wrap")
     def omit_absent_delay_terms(self, handler: SerializerFunctionWrapHandler) -> Any:

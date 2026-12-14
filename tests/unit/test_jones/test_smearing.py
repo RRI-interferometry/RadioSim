@@ -968,7 +968,7 @@ def _smear(*terms: str) -> dict[str, Any]:
     }
 
 
-def _channel_cube(tmp_path, jones, frequencies, widths):
+def _channel_cube(tmp_path, jones, frequencies, widths, *, receptors=None):
     """One flat-spectrum source through a frequency-independent beam.
 
     Returns the first time sample, ``(B, F, 4)``, and the baseline pairs, so
@@ -995,7 +995,7 @@ def _channel_cube(tmp_path, jones, frequencies, widths):
         jones,
         instrument={"source": {"path": str(layout)}},
         beams={"mode": "analytic", "model": {"kind": "short_dipole"}},
-        receptors={"frame": "celestial"},
+        receptors=receptors or {"frame": "celestial"},
         frequency={
             "mode": "explicit",
             "channel_frequencies_hz": [float(value) for value in frequencies],
@@ -1019,12 +1019,16 @@ def _channel_cube(tmp_path, jones, frequencies, widths):
     return first.reshape(*first.shape[:2], -1), tuple(instrument.selected_pairs)
 
 
-def _channel_average(tmp_path, jones) -> np.ndarray:
+def _channel_average(tmp_path, jones, *, receptors=None) -> np.ndarray:
     """Average the run over the channel: 48 Gauss-Legendre monochromatic runs."""
     nodes, weights = np.polynomial.legendre.leggauss(48)
     frequencies = _CHANNEL_HZ + 0.5 * _CHANNEL_WIDTH_HZ * nodes
     cube, _ = _channel_cube(
-        tmp_path, jones, frequencies, np.full(48, np.min(np.diff(frequencies)))
+        tmp_path,
+        jones,
+        frequencies,
+        np.full(48, np.min(np.diff(frequencies))),
+        receptors=receptors,
     )
     return np.einsum("bfc,f->bc", cube, 0.5 * weights)
 
@@ -1148,19 +1152,6 @@ def test_a_listed_term_must_carry_a_delay(tmp_path) -> None:
         resolve_for(tmp_path, {**_PAIR_DELAY, **_smear("Kd", "T")})
 
 
-def test_feeds_with_different_delays_cannot_be_included(tmp_path) -> None:
-    """One factor per baseline cannot hold two feed delays; ``[]`` still runs."""
-    split = {
-        "Kd": {
-            "reference_frequency_hz": 0.0,
-            "per_antenna": [{"antenna": 1, "feed": 0, "delay_s": 3.0e-7}],
-        }
-    }
-    with pytest.raises(InvalidJonesConfigError, match="two feeds of antenna 1"):
-        resolve_for(tmp_path, {**split, **_smear("Kd")})
-    resolve_for(tmp_path, {**split, **_smear()})
-
-
 def test_an_absent_feed_does_not_count_as_a_different_delay(tmp_path) -> None:
     """A single-feed antenna has one delay, whatever the absent feed's row says."""
     from radiosim.core.jones.delay import DelayJones
@@ -1185,3 +1176,301 @@ def test_the_listed_terms_enter_the_fingerprint_in_chain_order(tmp_path) -> None
         for terms in ((), ("Kd",), ("Z",), ("Kd", "Z"), ("Z", "Kd"))
     }
     assert len(digests) == 4
+
+
+# ---------------------------------------------------------------------------
+# Delays that differ between the products of two feeds
+# ---------------------------------------------------------------------------
+
+_SPLIT_DELAY = {
+    "Kd": {
+        "reference_frequency_hz": 1.4e8,
+        "per_antenna": [
+            {"antenna": 1, "feed": 0, "delay_s": 3.0e-7},
+            {"antenna": 2, "feed": 0, "delay_s": -2.0e-7},
+            {"antenna": 2, "feed": 1, "delay_s": 5.0e-7},
+        ],
+    }
+}
+_CROSSHAND = {
+    "value_convention": "casa_disk",
+    "X": {
+        "reference_frequency_hz": 1.4e8,
+        "phase_rad": 0.7,
+        "per_antenna": [{"antenna": 1, "delay_s": 2.0e-7}],
+    },
+}
+#: A strong reflection, different on every feed: 0.9 is where a first-order
+#: expansion in the amplitude would be useless.
+_REFLECTION = {
+    "Rc": {
+        "amplitude": 0.1,
+        "cable_delay_s": 1.0e-6,
+        "per_antenna": [
+            {"antenna": 1, "feed": 0, "amplitude": 0.9, "cable_delay_s": 7.0e-7},
+            {"antenna": 2, "feed": 1, "amplitude": 0.5, "phase_rad": 1.1},
+        ],
+    }
+}
+#: Terms that mix feeds on the sky side of the delays, and diagonal ones on the
+#: other side.
+_AROUND = {
+    "value_convention": "casa_disk",
+    "G": {"amplitude_error": 0.05},
+    "D": {"d_terms": {"kind": "explicit", "d0": [0.1, 0.05], "d1": [-0.08, 0.12]}},
+}
+#: Every per-feed delay on the shared two-antenna fixture.
+_PAIR_FEED_DELAYS = {
+    "Kd": {
+        "reference_frequency_hz": 1.4e8,
+        "per_antenna": [{"antenna": 1, "feed": 0, "delay_s": 3.0e-7}],
+    },
+    "X": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-7},
+    "Rc": {"amplitude": 0.6, "cable_delay_s": 1.0e-6},
+}
+_EVERY_FEED_DELAY = {**_SPLIT_DELAY, **_CROSSHAND, **_REFLECTION}
+#: Linear receptors reported in a circular basis, so ``H`` mixes the products.
+_CIRCULAR_REPORT = {"frame": "celestial", "output_basis": "circular"}
+
+
+@pytest.mark.parametrize(
+    ("jones", "listed", "receptors"),
+    [
+        (_SPLIT_DELAY, ("Kd",), None),
+        (_CROSSHAND, ("X",), None),
+        (_REFLECTION, ("Rc",), None),
+        (_EVERY_FEED_DELAY, ("Rc", "Kd", "X"), None),
+        ({**_AROUND, **_EVERY_FEED_DELAY}, ("Rc", "Kd", "X"), _CIRCULAR_REPORT),
+        (
+            {**_AROUND, **_EVERY_FEED_DELAY, **_TROPOSPHERE},
+            ("Rc", "Kd", "X", "T"),
+            _CIRCULAR_REPORT,
+        ),
+        ({**_DELAY, **_REFLECTION}, ("Rc", "Kd"), _CIRCULAR_REPORT),
+    ],
+    ids=["Kd-split", "X", "Rc", "all", "all+D+H", "all+D+H+T", "Rc+Kd-common"],
+)
+def test_the_per_feed_delays_reproduce_the_channel_average(
+    tmp_path, jones, listed, receptors
+) -> None:
+    """All four products equal the run averaged over 48 sub-channels.
+
+    The average runs the solver without ``Q``, so it shares none of the smearing
+    code. Left out of the list, the same terms miss it by more than 5 percent.
+    """
+    channel = ([_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ])
+    truth = _channel_average(tmp_path, jones, receptors=receptors)
+    included, _ = _channel_cube(
+        tmp_path, {**jones, **_smear(*listed)}, *channel, receptors=receptors
+    )
+    excluded, _ = _channel_cube(
+        tmp_path, {**jones, **_smear()}, *channel, receptors=receptors
+    )
+    scale = float(np.max(np.abs(truth)))
+
+    np.testing.assert_allclose(included[:, 0], truth, rtol=0.0, atol=1e-12 * scale)
+    assert np.max(np.abs(excluded[:, 0] - truth)) > 0.05 * scale
+
+
+def test_a_listed_and_an_unlisted_feed_delay_do_not_mix(tmp_path) -> None:
+    """With ``Kd`` listed and ``X`` not, only ``Kd`` is averaged.
+
+    ``X`` then multiplies the finished products by its value at the channel
+    centre, written out here: ``exp(i theta)`` on feed 1 of an antenna.
+    """
+    channel = ([_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ])
+    both, pairs = _channel_cube(
+        tmp_path, {**_SPLIT_DELAY, **_CROSSHAND, **_smear("Kd")}, *channel
+    )
+    alone, _ = _channel_cube(tmp_path, {**_SPLIT_DELAY, **_smear("Kd")}, *channel)
+    delays = {0: 0.0, 1: 2.0e-7, 2: 0.0}
+    feeds = {
+        antenna: np.array(
+            [1.0, np.exp(1j * (0.7 + 2.0 * np.pi * (_CHANNEL_HZ - 1.4e8) * delay))]
+        )
+        for antenna, delay in delays.items()
+    }
+    expected = np.stack(
+        [
+            alone[index, 0].reshape(2, 2) * np.outer(feeds[p], np.conj(feeds[q]))
+            for index, (p, q) in enumerate(pairs)
+        ]
+    )
+    np.testing.assert_allclose(both[:, 0].reshape(-1, 2, 2), expected, rtol=1e-13)
+
+
+def test_the_feed_path_equals_the_envelope_when_the_feeds_agree() -> None:
+    """One common ``Kd`` through the per-product path is the plain envelope."""
+    from radiosim.core.contraction import _feed_smearing_factor
+    from radiosim.core.jones.baseline_errors import NonGeometricDelays
+    from radiosim.core.jones.delay import DelayJones
+
+    common = np.array([0.0, 3.0e-7, -2.0e-7])
+    numbers = (0, 1, 2)
+    pairs = ((0, 1), (0, 2), (1, 2), (1, 1))
+    hour_angle = np.array([0.1, -0.4, 0.0])
+    directions = _directions_from_equatorial(
+        hour_angle, np.full(hour_angle.size, _LATITUDE_RAD + 0.2)
+    )
+    step = {
+        "baseline_pairs": pairs,
+        "baseline_uvw_wavelengths": np.array(
+            [[30.0, 5.0, 1.0], [-200.0, 90.0, 4.0], [-230.0, 85.0, 3.0], [0, 0, 0]],
+            dtype=np.float64,
+        ),
+        "directions": directions,
+        "frequency_hz": float(_FREQUENCIES[1]),
+        "freq_idx": 1,
+        "time_mjd": float(_TIMES_MJD[0]),
+        "time_idx": 0,
+        "backend": _BACKEND,
+        "dtype": np.float64,
+    }
+
+    def term(delays: NonGeometricDelays) -> SmearingFactorJones:
+        return SmearingFactorJones(
+            bandwidth_smearing=True,
+            time_smearing=False,
+            channel_frequencies_hz=_FREQUENCIES,
+            channel_widths_hz=_WIDTHS,
+            integration_time_s=_INTEGRATIONS,
+            sample_times_mjd=_TIMES_MJD,
+            longitude_rad=_LONGITUDE_RAD,
+            latitude_rad=_LATITUDE_RAD,
+            height_m=_HEIGHT_M,
+            non_geometric_delays=delays,
+        )
+
+    plain = term(NonGeometricDelays(numbers, instrumental_delay_s=common))
+    split = term(
+        NonGeometricDelays(
+            numbers,
+            feed_delay=DelayJones(
+                delays_s=np.stack([common, common], axis=1), reference_frequency_hz=0.0
+            ),
+        )
+    )
+    envelope = plain.compute_baseline_factor(**step)
+    smearing = split.compute_feed_smearing(**step, complex_dtype=np.complex128)
+    factor = _feed_smearing_factor(smearing, _BACKEND)
+
+    assert factor.shape == (4, 3, 2, 2)
+    np.testing.assert_allclose(
+        factor, np.broadcast_to(envelope[..., None, None], factor.shape), atol=1e-13
+    )
+    # Neither form answers for the other one.
+    with pytest.raises(JonesEvaluationError, match="no single envelope"):
+        split.compute_baseline_factor(**step)
+    with pytest.raises(JonesEvaluationError, match="one envelope for all four"):
+        plain.compute_feed_smearing(**step, complex_dtype=np.complex128)
+
+
+def test_the_autocorrelation_stays_hermitian_and_its_hands_smear(tmp_path) -> None:
+    """On one antenna ``X`` smears the cross hands and leaves the parallel ones.
+
+    Closed form: the delay between the feeds is the only one left, so the cross
+    hands lose ``sinc(pi dnu tau_x)``.
+    """
+    channel = ([_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ])
+    smeared, pairs = _channel_cube(tmp_path, {**_CROSSHAND, **_smear("X")}, *channel)
+    plain, _ = _channel_cube(tmp_path, _CROSSHAND, *channel)
+    auto = pairs.index((1, 1))
+    ratio = (smeared[auto, 0] / plain[auto, 0]).reshape(2, 2)
+    cross = float(np.sinc(_CHANNEL_WIDTH_HZ * 2.0e-7))
+
+    np.testing.assert_allclose(ratio, [[1.0, cross], [cross, 1.0]], atol=1e-13)
+    block = smeared[auto, 0].reshape(2, 2)
+    np.testing.assert_allclose(block, block.conj().T, rtol=1e-13)
+
+
+def test_the_time_envelope_multiplies_the_per_feed_factor(tmp_path) -> None:
+    """With one source, switching the time factor on is one real factor."""
+    channel = ([_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ])
+    both = {"Q": {**_smear("Rc", "Kd", "X")["Q"], "time_smearing": True}}
+    time_only = {"Q": {"bandwidth_smearing": False, "time_smearing": True}}
+    full, _ = _channel_cube(tmp_path, {**_EVERY_FEED_DELAY, **both}, *channel)
+    band, _ = _channel_cube(
+        tmp_path, {**_EVERY_FEED_DELAY, **_smear("Rc", "Kd", "X")}, *channel
+    )
+    time, _ = _channel_cube(tmp_path, {**_EVERY_FEED_DELAY, **time_only}, *channel)
+    plain, _ = _channel_cube(tmp_path, _EVERY_FEED_DELAY, *channel)
+
+    assert np.max(np.abs(time - plain)) > 1e-9 * np.max(np.abs(plain))
+    np.testing.assert_allclose(full / band, time / plain, rtol=1e-12)
+
+
+def test_the_diffuse_path_reproduces_the_channel_average(tmp_path) -> None:
+    """The same average on a polarized HEALPix sky.
+
+    The maps fall as ``nu^-2`` in temperature, so every pixel has the same flux
+    density at every sub-channel and only the delays vary across the channel.
+    """
+    from radiosim.core.precision import PrecisionConfig
+    from radiosim.core.sky import SkyModel
+    from radiosim.core.sky.containers.healpix import HealpixData
+    from radiosim.core.visibility_healpix import calculate_visibility_healpix
+    from tests.characterization.test_tier6_current_behavior import (
+        WORKLOAD_LOCATION,
+        WORKLOAD_TIME_GRID,
+    )
+    from tests.unit.test_core.test_jones_resolution import (
+        solver_components_with_jones,
+    )
+
+    jones = {**_AROUND, **_PAIR_FEED_DELAYS}
+
+    def cube(block, frequencies, widths) -> np.ndarray:
+        instrument, beams, receptors, terms, resolved = solver_components_with_jones(
+            tmp_path,
+            block,
+            beams={"mode": "analytic", "model": {"kind": "short_dipole"}},
+            receptors=_CIRCULAR_REPORT,
+            frequency={
+                "mode": "explicit",
+                "channel_frequencies_hz": [float(value) for value in frequencies],
+                "channel_widths_hz": [float(value) for value in widths],
+            },
+        )
+        pattern = np.linspace(1.0, 2.0, 48)
+        scale = (_CHANNEL_HZ / np.asarray(resolved))[:, None] ** 2
+        sky = SkyModel(
+            healpix=HealpixData(
+                maps=pattern * scale,
+                nside=2,
+                frequencies=np.asarray(resolved),
+                coordinate_frame="icrs",
+                q_maps=0.3 * pattern[::-1] * scale,
+                u_maps=-0.2 * pattern * scale,
+                v_maps=0.1 * pattern * scale,
+            ),
+            model_name="flat-flux",
+            brightness_conversion="rayleigh-jeans",
+            precision=PrecisionConfig.double(),
+        )
+        return np.asarray(
+            calculate_visibility_healpix(
+                sky_model=sky,
+                instrument=instrument,
+                beam_system=beams,
+                location=WORKLOAD_LOCATION,
+                time_grid=WORKLOAD_TIME_GRID,
+                frequencies=resolved,
+                backend=_BACKEND,
+                receptors=receptors,
+                jones_terms=terms,
+                include_polarization=True,
+                pixel_measure="catalogue_flux",
+            )
+        )[0]
+
+    nodes, weights = np.polynomial.legendre.leggauss(48)
+    frequencies = _CHANNEL_HZ + 0.5 * _CHANNEL_WIDTH_HZ * nodes
+    fine = cube(jones, frequencies, np.full(48, np.min(np.diff(frequencies))))
+    truth = np.einsum("bfij,f->bij", fine, 0.5 * weights)
+    channel = ([_CHANNEL_HZ], [_CHANNEL_WIDTH_HZ])
+    included = cube({**jones, **_smear("Rc", "Kd", "X")}, *channel)[:, 0]
+    excluded = cube({**jones, **_smear()}, *channel)[:, 0]
+    scale = float(np.max(np.abs(truth)))
+
+    np.testing.assert_allclose(included, truth, rtol=0.0, atol=1e-12 * scale)
+    assert np.max(np.abs(excluded - truth)) > 0.05 * scale

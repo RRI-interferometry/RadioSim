@@ -278,6 +278,11 @@ class CableReflectionJones(JonesTerm):
             )
 
     @property
+    def cable_delays_s(self) -> npt.NDArray[np.float64]:
+        """The resolved ``(n_antenna_rows, 2)`` reflection delays, read-only."""
+        return self._cable_delays_s
+
+    @property
     def name(self) -> str:
         return "Rc"
 
