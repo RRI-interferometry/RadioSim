@@ -44,8 +44,11 @@ All notable changes to RadioSim are documented here.
     ``sum conj(J_1 B J_2^H) exp(+2 pi i b.s / lambda)``, which is what the writers
     store and matvis computes; pyuvsim conjugates the other antenna's beam.
   - The ``visibility_convention=`` ``HISTORY`` line of UVFITS and Measurement Set
-    files now has that conjugate, for zenith and tracked runs. RadioSim's readers
-    do not interpret the line, so files with the old one still load.
+    files now has that conjugate, for zenith and tracked runs. The bytes of every
+    exported UVFITS and Measurement Set file therefore change, in that line alone;
+    HDF5 and summary JSON never held it, and ``scientific_sha256`` and
+    ``provenance_sha256`` do not change. RadioSim's readers do not interpret the
+    line, so files with the old one still load.
   - The optional pyuvsim comparison has its first case with complex beam files:
     two different displaced dipoles. Under ``exp_minus_i_omega_t`` the plainly
     conjugated cube agrees with pyuvsim 1.4.0 to 7e-10 of the largest visibility
