@@ -573,9 +573,10 @@ def _calculate_visibility_healpix(
     n_baselines = len(selected_pairs)
     n_freqs = len(frequencies)
 
-    # Pre-compute baseline vectors in local ENU.  The phase path is float64
-    # under every precision configuration.
-    baseline_vectors = backend.asarray(
+    # Baseline vectors in local ENU, kept on the host: ``uvw_in_wavelengths``
+    # divides there and places the quotient.  The phase path is float64 under
+    # every precision configuration.
+    baseline_vectors = np.asarray(
         instrument.baseline_vectors_enu_m,
         dtype=PHASE_PATH_REAL_DTYPE,
     )
@@ -972,6 +973,7 @@ def _calculate_visibility_healpix(
             uvw_wavelengths = uvw_in_wavelengths(
                 baseline_vectors_m=baseline_vectors,
                 wavelength_m=wavelength_m,
+                backend=backend,
             )
 
             # The baseline-dependent Hadamard terms, through the

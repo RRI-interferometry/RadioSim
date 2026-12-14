@@ -702,8 +702,9 @@ def _calculate_visibility(
     # The one compiled kernel, built once per call rather than per step: a fresh
     # closure on every step would defeat the compilation cache entirely
     contraction = baseline_contraction_for(backend)
-    # The phase path is float64 under every precision configuration.
-    baseline_vectors = backend.asarray(
+    # The phase path is float64 under every precision configuration. Kept on the
+    # host: ``uvw_in_wavelengths`` divides there and places the quotient.
+    baseline_vectors = np.asarray(
         instrument.baseline_vectors_enu_m,
         dtype=PHASE_PATH_REAL_DTYPE,
     )
@@ -1192,6 +1193,7 @@ def _calculate_visibility(
             uvw_wavelengths = uvw_in_wavelengths(
                 baseline_vectors_m=baseline_vectors,
                 wavelength_m=float(C_LIGHT) / float(freq),
+                backend=backend,
             )
 
             # Gaussian envelope: scalar attenuation per (baseline, source)
