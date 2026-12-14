@@ -9,6 +9,16 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **The shipped configurations put HERA at 1051.69 m.** The four files in
+  ``configs/`` gave the site a height of 1073 m and now give 1051.69 m, the
+  value in pyuvdata's registry. Longitude and latitude are unchanged. The
+  largest visibility change, relative to the largest visibility of the run,
+  is 8.4e-11 for ``config.yaml`` and 1.4e-10 for
+  ``receptor_circular_example.yaml``; the other two files were not compared.
+  ``scientific_sha256`` and the cube digest of both runs changed. Their
+  osx-arm64 pins were re-measured under Python 3.11 and 3.12; with 1073 m put
+  back the earlier values reproduce.
+
 - **Exact UTC time grid, full-precision ``start_time`` and a required
   exposure rule (breaking).** ``obs_time.start_time`` is read digit for digit:
   it used to be rounded to the millisecond before the grid was built
@@ -76,8 +86,7 @@ Added
   ``get_location_and_time`` without arguments returns the HERA site of
   pyuvdata's registry, 1051.69 m high instead of 1073 m. The HERA examples in
   the README, the documentation, the command-line help, ``examples/`` and the
-  ``radiosim init`` template use that height too; the files in ``configs/``
-  keep 1073 m. The shipped example
+  ``radiosim init`` template use that height too. The shipped example
   ``1101503312_metafits.fits`` has the columns and the ``INSTRUME`` card of a
   real metafits, so pyuvdata reads it; its tile positions are still made up.
   ``scientific_sha256`` hashes the resolved site, so it can move, under
