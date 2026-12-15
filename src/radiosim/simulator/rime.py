@@ -175,15 +175,20 @@ class RIMESimulator(VisibilitySimulator):
 
     @property
     def supports_gpu(self) -> bool:
-        """Whether an end-to-end accelerator run has been measured. It has not.
+        """Whether an end-to-end accelerator run has been measured: yes, on one GPU.
 
-        This does not return ``True`` merely because a JAX backend exists. No GPU or TPU run of this
-        simulator has ever been executed or measured: the per-time and per-frequency orchestration
-        is host-side Python, coordinate transforms run in astropy, and beam
-        interpolation runs in pyuvdata. This will return ``True`` when a
-        measured accelerator run exists.
+        Point-source and HEALPix skies, unpolarized and polarized, with and
+        without optional Jones terms, were solved through JAX on one NVIDIA
+        RTX 3090 and compared with NumPy. ``docs/user_guide/backends.rst``
+        ("First GPU run") lists the problems and times. It covers no other
+        accelerator, no TPU and no run on several devices.
+
+        It is not a promise of speed: the GPU was slower than NumPy on small
+        problems. Every time step is still prepared, and every channel's Jones
+        chain evaluated, from host-side Python, and coordinate transforms and
+        beam interpolation run on the host.
         """
-        return False
+        return True
 
     def calculate_visibilities(
         self,

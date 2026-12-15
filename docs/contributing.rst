@@ -123,7 +123,8 @@ Write tests for all new functionality:
 Test markers:
 
 - ``@pytest.mark.slow`` - Slow tests
-- ``@pytest.mark.gpu`` - GPU-required tests
+- ``@pytest.mark.gpu`` - tests that need a GPU JAX can see; they skip without one.
+  Run them with ``pixi run -e gpu python -m pytest -m gpu tests/unit/test_backends``
 - ``@pytest.mark.integration`` - Integration tests
 
 How the characterization digests are measured

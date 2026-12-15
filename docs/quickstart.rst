@@ -225,10 +225,10 @@ Configuration file
 NumPy is the deterministic default. ``jax``, ``dask``, and ``auto`` are the
 other selectable values; ``numba`` is removed. ``auto`` deterministically
 resolves to NumPy without importing or probing JAX. Selecting a backend proves
-nothing about GPU coverage: the standard gates use CPU-only JAX, while the
-isolated Linux GPU environment is readiness infrastructure and no accelerator
-has been measured. See
-:doc:`user_guide/backends` for the benchmark discussion.
+nothing about speed: one GPU has been measured, and it was faster than NumPy on
+larger problems and slower on small ones. The standard gates use CPU-only JAX;
+the isolated Linux ``gpu`` environment has the CUDA build. See
+:doc:`user_guide/backends` for the measurements.
 
 Next steps
 ----------

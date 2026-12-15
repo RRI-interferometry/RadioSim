@@ -265,8 +265,8 @@ Read these before using RadioSim for science.
   noise model is independent per correlation: no correlated noise between the
   products of one baseline and no strong-source correction.
 - It is not fast. The time and frequency loops run in Python. JAX on CPU has
-  been slower than NumPy in every benchmark run so far, and no GPU or TPU run
-  has been made. Run `pixi run bench` to measure your own machine.
+  been slower than NumPy in every benchmark run so far. On the one GPU measured
+  (RTX 3090), larger problems ran faster than NumPy and small ones slower. Run `pixi run bench` to measure your own machine.
 - `mmode` refuses at `run()`: HEALPix or hybrid skies, any optional Jones
   term, sampled, log-polynomial and ordinary-polynomial spectra, and
   `beams.squint`. A polarized `mmode` run must name `receptors.frame`. Use

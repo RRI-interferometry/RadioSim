@@ -9076,7 +9076,7 @@
       ],
       "description": "Direct RIME summation (accurate reference implementation)",
       "run_rules": [],
-      "supports_gpu": false,
+      "supports_gpu": true,
       "supports_polarization": true
     }
   },

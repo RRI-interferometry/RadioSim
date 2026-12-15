@@ -175,10 +175,12 @@ Simulator accelerator capability
 --------------------------------
 
 The inherited :attr:`radiosim.simulator.VisibilitySimulator.supports_gpu`
-value is ``False``, and both :class:`radiosim.simulator.RIMESimulator` and
-:class:`radiosim.simulator.MModeSimulator` state the same value explicitly. A
-simulator may return ``True`` only when an end-to-end accelerator run of that
-exact implementation has been measured. None has been. ``MModeSimulator.supports_polarization`` is ``True``; that is a
+value is ``False``. A simulator may return ``True`` only when an end-to-end
+accelerator run of that exact implementation has been measured.
+:class:`radiosim.simulator.RIMESimulator` returns ``True`` for one NVIDIA GPU (see
+`First GPU run`_), which is not a promise of speed.
+:class:`radiosim.simulator.MModeSimulator` returns ``False``: it computes on
+NumPy whatever backend is selected. ``MModeSimulator.supports_polarization`` is ``True``; that is a
 statement about which sky the solver integrates, and carries no speed or device
 claim of any kind.
 
@@ -403,9 +405,208 @@ the backend design, the parity tests and those runs establish is:
   interpolation still run on the host, so an XLA backend pays dispatch and
   transfer costs it cannot yet amortize.
 
-**No accelerator has been exercised.** RadioSim publishes no GPU, TPU, or
-distributed performance number, because none has been measured. A GPU claim
-requires a real accelerator run.
+- One GPU has been measured, an NVIDIA RTX 3090. It is slower than NumPy on
+  small problems and faster on larger ones; see `First GPU run`_. No other GPU,
+  no TPU and no run on several devices has been measured.
+
+First GPU run
+~~~~~~~~~~~~~
+
+The whole ``rime`` solver, host stages included, through JAX 0.10.2 on an NVIDIA
+RTX 3090 (24 GB, driver 580.196.07), against NumPy and JAX-CPU on the same
+machine, an AMD Ryzen 9 5900X. All three ran on 2026-12-14 in the same Slurm
+allocation, the whole node (20 hardware threads, one GPU) and nothing else
+running, each in a fresh process from the locked Pixi ``gpu`` environment. Times
+are medians of five repeated solves in seconds, up to the finished cube on the
+device. "First call" includes compilation. Every problem has 16 channels, 10
+times, all correlations with autocorrelations and an analytic beam, at
+``double`` precision. "GPU error" is the largest difference from NumPy divided by
+the largest NumPy visibility.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Sky
+     - Antennas
+     - Sources or pixels
+     - NumPy
+     - JAX-CPU
+     - GPU
+     - NumPy / GPU
+     - GPU first call
+     - GPU peak memory, MB
+     - GPU error
+   * - point
+     - 7
+     - 100
+     - 0.14
+     - 0.87
+     - 1.49
+     - 0.10
+     - 2.78
+     - 90
+     - 8.6e-16
+   * - point
+     - 7
+     - 1000
+     - 0.83
+     - 1.55
+     - 1.59
+     - 0.52
+     - 3.18
+     - 114
+     - 2.8e-15
+   * - point
+     - 37
+     - 100
+     - 1.73
+     - 5.51
+     - 6.79
+     - 0.26
+     - 8.61
+     - 106
+     - 8.6e-16
+   * - point
+     - 37
+     - 1000
+     - 15.1
+     - 22.0
+     - 8.04
+     - 1.87
+     - 9.98
+     - 209
+     - 2.8e-15
+   * - point, polarized
+     - 37
+     - 1000
+     - 22.2
+     - 27.3
+     - 8.41
+     - 2.63
+     - 10.7
+     - 211
+     - 2.6e-15
+   * - point
+     - 127
+     - 1000
+     - 163
+     - 221
+     - 38.8
+     - 4.19
+     - 40.5
+     - 464
+     - 2.8e-15
+   * - point
+     - 37
+     - 10000
+     - 140
+     - 309
+     - 30.4
+     - 4.62
+     - 31.6
+     - 226
+     - 6.8e-15
+   * - point
+     - 37
+     - 100000
+     - 1462
+     - --
+     - 210
+     - 6.98
+     - 208
+     - 1292
+     - 1.8e-14
+   * - HEALPix
+     - 19
+     - 3072
+     - 9.36
+     - 15.4
+     - 4.45
+     - 2.10
+     - 6.27
+     - 214
+     - 2.7e-15
+   * - HEALPix
+     - 19
+     - 12288
+     - 35.8
+     - 61.4
+     - 7.66
+     - 4.67
+     - 10.5
+     - 263
+     - 7.8e-15
+   * - HEALPix
+     - 19
+     - 49152
+     - 140
+     - 224
+     - 17.0
+     - 8.25
+     - 18.4
+     - 216
+     - 8.9e-15
+
+JAX-CPU was not run on the 100 000-source problem: at its pace on 10 000
+sources (308 s against NumPy's 140) the seven solves of a record would have taken
+about seven hours. That NumPy record took 1462 s per solve.
+
+- **Small problems lose.** With 7 antennas the GPU takes 1.9 to 10 times as long
+  as NumPy, and with 37 antennas and 100 sources 3.9 times. All nine workloads
+  of ``pixi run -e gpu bench-gpu`` are slower on the GPU than on NumPy too: 2.9
+  to 13 times on the eight with two antennas, and 7.40 against 5.26 s on the
+  128-tile MWA one, which has 100 sources.
+- **The gain grows with the number of sources.** Every antenna's Jones chain is
+  launched from Python, one operation at a time, for each channel and time step.
+  That costs about the same whatever the number of sources: with 37 antennas the
+  GPU takes 6.8 s for 100 sources and 8.0 s for 1000. The HEALPix problems gain most:
+  they have many pixels and only 19 antennas.
+- **Compilation** adds 1.2 to 2.8 s to the first solve in a process. Copying the cube to
+  the host took at most 0.09 s and is not in the table.
+- **Device memory is not the limit.** The solver contracts a bounded number of
+  baseline-channel-source triples per call. The largest problem with a NumPy
+  reference (37 antennas, 100 000 sources) peaked at 1.3 GB, and the largest of
+  the set (127 antennas, 100 000 sources) ran in one solve of 2350 s with a peak
+  of 3.6 GB. That one has no NumPy reference, which would take hours per solve, so it is not a
+  benchmark record. JAX reserves three quarters of the device when it starts
+  whatever it needs; the figures here are what its allocator handed out.
+- **NumPy ran with one solver worker**, which is its fastest setting here: with
+  ``execution.solver.workers`` at 5 and 10 the 1000-source problem with 37
+  antennas took 24 and 51 s instead of 15.1. The GPU took 6.5 and 6.9 s instead of 8.0.
+- **Call size matters little.** With 32768, 131072 (the default), 524288 and
+  2097152 triples in a call, the same problem took 12.6, 8.1, 7.3 and 7.2 s, and
+  the first call 14.5, 9.9, 9.8 and 11.7 s. One or ten time steps in a block
+  instead of four changed nothing beyond the spread. The CPU values were kept.
+
+*Precision.* ``double`` is native ``complex128`` on the GPU. Every result was
+within the tolerance JAX-CPU is held to (``rtol = 1e-12``, ``atol = 1e-12 *
+max|V|``): the problems above, the nine workloads, and 37 ``double`` documents
+run through ``Simulator.run()`` that cover point, HEALPix and hybrid skies, every
+optional Jones term, general and single feeds, Gaussian sources, a tracked phase
+centre and three solver workers. There the largest error was 5.9e-15 of the
+largest visibility, and every element was also within ``1e-12`` of its own NumPy
+value. ``mixed`` (two documents) agreed to 5.9e-17. ``single`` differs from NumPy
+``single`` by 5.1e-7 and 3.7e-7 of the largest visibility in two documents and by
+2.0e-6 on the 1000-source problem with 37 antennas, where JAX-CPU differs by
+1.9e-6. On that problem ``single`` is not faster than ``double`` (8.2 against 8.0 s).
+
+*What* ``supports_gpu`` *covers.* :attr:`RIMESimulator.supports_gpu
+<radiosim.simulator.RIMESimulator.supports_gpu>` is ``True`` for these runs: one
+NVIDIA GPU, one process, the ``rime`` solver with analytic beams. BeamFITS beams
+are interpolated on the host and were not run on the GPU.
+
+In the ``gpu`` environment ``execution.backend: jax`` uses the GPU, because it is
+JAX's default device there. ``get_backend("jax", device="cpu")`` computes on the
+CPU even so. Until this measurement it stored its inputs on the CPU and computed on
+the GPU while reporting ``cpu``.
+
+To repeat the correctness checks on a machine with a GPU:
+
+.. code-block:: bash
+
+   pixi run -e gpu python -m pytest -m gpu tests/unit/test_backends
+
+The tests marked ``gpu`` skip where JAX has no GPU.
 
 Effect of the channel batch
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -798,6 +999,7 @@ Reproducing the records
 .. code-block:: bash
 
    pixi run bench
+   pixi run -e gpu bench-gpu  # Linux with an NVIDIA GPU; fails without one
 
 The performance tests are marked ``performance`` and ``slow``, so
 ``pixi run test`` filtered by ``-m "not slow"`` and CI both exclude them; they

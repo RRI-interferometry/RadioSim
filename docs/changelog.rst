@@ -6,6 +6,40 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **First measured GPU run, and** ``RIMESimulator.supports_gpu`` **is** ``True``.
+  The ``rime`` solver was run end to end through JAX on one NVIDIA RTX 3090 and
+  compared with NumPy and JAX-CPU on the same Ryzen 9 5900X machine.
+
+  - The GPU is slower on small problems: 1.49 against 0.14 s for 7 antennas and
+    100 sources, 6.8 against 1.7 s for 37 antennas and 100 sources. It is faster
+    on larger ones: 8.0 against 15.1 s for 37 antennas and 1000 sources, 39
+    against 163 s for 127 antennas, 210 against 1462 s for 37 antennas and
+    100 000 sources, and 17 against 140 s for a HEALPix map of
+    ``nside: 64`` with 19 antennas (16 channels and 10 times each). Every number
+    is in ``docs/user_guide/backends.rst``, "First GPU run".
+  - At ``double`` the GPU results are within the tolerance JAX-CPU is held to,
+    ``rtol = 1e-12``.
+  - ``supports_gpu`` covers that one GPU and analytic beams. ``MModeSimulator``
+    stays ``False``; no other GPU and no TPU was measured.
+  - New tests marked ``gpu`` run the parity workloads on a GPU and skip where JAX
+    has none.
+
+- **A JAX backend computes on the device it was asked for.** In a CUDA build,
+  ``get_backend("jax", device="cpu")`` stored its inputs on the CPU, computed on
+  the GPU and reported ``device_kind: cpu``. New arrays are now committed to the
+  backend's device. With one kind of device, as in every standard environment,
+  nothing changes.
+
+- **Single precision on a GPU keeps float32 precision.** XLA computed some
+  ``complex64`` matrix products in TF32, whose mantissa has 10 bits, so a
+  ``single`` run on the RTX 3090 was off by up to 1.7e-3 of the largest
+  visibility. Full precision is now asked for, and the same run is off by 5.1e-7.
+  41 documents are byte-identical before and after these two fixes on NumPy, Dask
+  ``whole_array`` and JAX-CPU on an Apple M1 Max.
+
+- ``JAXBackend.memory_info()`` reports the allocator's counters of a GPU:
+  ``device_bytes_in_use``, ``device_peak_bytes_in_use``, ``device_bytes_limit``.
+
 - **Several time steps share one call of the compiled contraction kernel.** Both
   direct-sum solvers prepare each time step on the host as before, then contract
   consecutive steps with the same number of visible sources in one call when all

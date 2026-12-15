@@ -219,8 +219,8 @@ def get_backend(
                 "provides CPU-only JAX. Outside Pixi:\n"
                 "  pip install jax jaxlib\n"
                 "The device-named extras were removed before 0.3.0: RadioSim "
-                "has measured no accelerator, so supply a vendor JAX wheel "
-                "yourself if you have one."
+                "ships no accelerator build, so supply a vendor JAX wheel "
+                "yourself if you have a device."
             )
         # An omitted device delegates selection to the JAX runtime. Explicit
         # cpu/gpu/tpu values are strict requirements in JAXBackend.
@@ -241,7 +241,7 @@ def get_backend(
             raise BackendNotAvailableError(
                 "JAX required for TPU. Install the TPU JAX wheel for your "
                 "runtime; RadioSim ships no "
-                "device-named extra, because it has measured no accelerator."
+                "device-named extra, because it has measured no TPU."
             )
         return JAXBackend(device="tpu", precision=resolved_precision)
 

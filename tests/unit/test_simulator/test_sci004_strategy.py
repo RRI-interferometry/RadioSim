@@ -78,7 +78,8 @@ def test_the_registry_resolves_the_maintained_rime_strategy_today() -> None:
     simulator = get_simulator("rime")
     assert simulator.name == "rime"
     assert simulator.supports_polarization is True
-    assert simulator.supports_gpu is False
+    # Measured end to end on one NVIDIA GPU (docs/user_guide/backends.rst).
+    assert simulator.supports_gpu is True
 
     with pytest.raises(ValueError):
         get_simulator("definitely-not-registered")

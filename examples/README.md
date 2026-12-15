@@ -71,5 +71,6 @@ NumPy is the deterministic default. The selectable names are `numpy`, `jax`,
 that name never compiled a kernel. Selecting a backend is a correctness-parity
 choice, not a performance claim: Dask is expected to be
 bit-identical to NumPy, JAX-CPU has been observed to be slower than NumPy on
-small workloads, and no accelerator has been exercised. The full statement is in the repository
+small workloads, and the one GPU measured was faster than NumPy on larger problems
+and slower on small ones. The full statement is in the repository
 [README's backend section](../README.md#backends-and-performance).

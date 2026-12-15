@@ -285,9 +285,9 @@ and publishes state atomically. This does not imply arbitrary BeamFITS variants,
 GPU interpolation, automatic NSIDE mutation, or resampling support.
 
 NumPy is the deterministic backend default. Selecting ``jax``, ``dask``, or
-``auto`` does not establish accelerator coverage for the high-level workflow;
-no accelerator has been measured, and ``numba`` is no longer a selectable
-value.
+``auto`` does not put the whole workflow on an accelerator: one GPU has been
+measured (:doc:`backends`), with host-side stages around the device work. ``numba``
+is no longer a selectable value.
 
 Output boundary
 ---------------

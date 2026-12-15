@@ -1686,16 +1686,16 @@ def test_dask_backend_docstring_makes_no_compilation_claim() -> None:
     assert DaskBackend(mode="cpu", chunks="whole_array").xp is not np
 
 
-def test_rime_simulator_no_longer_claims_gpu_support() -> None:
-    """``RIMESimulator.supports_gpu`` is ``False``.
+def test_rime_simulator_claims_only_the_measured_gpu() -> None:
+    """``RIMESimulator.supports_gpu`` is ``True`` and names what was measured.
 
-    A JAX backend existing is not a measured accelerator run, so no GPU support
-    is claimed.
+    It was ``False`` until an end-to-end run on one NVIDIA GPU was recorded.
     """
     simulator = RIMESimulator()
-    assert simulator.supports_gpu is False
-    source = inspect.getsource(type(simulator).supports_gpu.fget)
-    assert "return False" in source
+    assert simulator.supports_gpu is True
+    docstring = " ".join((type(simulator).supports_gpu.__doc__ or "").split())
+    assert "RTX 3090" in docstring
+    assert "It is not a promise of speed" in docstring
 
 
 def test_rime_simulator_docstring_states_the_canonical_chain_order() -> None:
