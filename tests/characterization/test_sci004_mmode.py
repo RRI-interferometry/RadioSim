@@ -468,6 +468,7 @@ def healpix_bearing_mapping(tmp_path: Path) -> dict[str, Any]:
     mapping["visibility"] = {
         "sky_representation": "healpix_map",
         "pixel_sum_accuracy": 0.01,
+        "healpix_pixel_measure": "catalogue_flux",
     }
     mapping["sky_model"] = {
         "flux_unit": "Jy",

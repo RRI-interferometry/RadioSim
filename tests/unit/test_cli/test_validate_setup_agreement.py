@@ -219,7 +219,11 @@ def _rime_squint(tmp_path: Path, **sections: Any) -> dict[str, Any]:
 def _mmode_healpix(tmp_path: Path, **sections: Any) -> dict[str, Any]:
     mapping = _mmode(
         tmp_path,
-        visibility={"sky_representation": "healpix_map", "pixel_sum_accuracy": 0.01},
+        visibility={
+            "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
+            "healpix_pixel_measure": "catalogue_flux",
+        },
         **sections,
     )
     mapping["sky_model"] = _healpix_sky()
@@ -301,6 +305,7 @@ _CASES: dict[str, tuple[Builder, bool]] = {
                 visibility={
                     "sky_representation": "healpix_map",
                     "pixel_sum_accuracy": 0.01,
+                    "healpix_pixel_measure": "catalogue_flux",
                 },
             ),
             sky_model=_healpix_sky(),
@@ -311,7 +316,11 @@ _CASES: dict[str, tuple[Builder, bool]] = {
         lambda p: _with(
             _mmode(
                 p,
-                visibility={"sky_representation": "hybrid", "pixel_sum_accuracy": 0.01},
+                visibility={
+                    "sky_representation": "hybrid",
+                    "pixel_sum_accuracy": 0.01,
+                    "healpix_pixel_measure": "catalogue_flux",
+                },
             ),
             sky_model={
                 "flux_unit": "Jy",
@@ -459,7 +468,11 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
                 {"antenna": {"kind": "number", "number": 7}, "basis": "circular"}
             ],
         },
-        visibility={"sky_representation": "healpix_map", "pixel_sum_accuracy": 0.01},
+        visibility={
+            "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
+            "healpix_pixel_measure": "catalogue_flux",
+        },
     )
     mapping["beams"] = _offset_reflector_beams()
     mapping["sky_model"] = _healpix_sky()
@@ -603,7 +616,11 @@ def test_validate_names_checks_a_failed_step_withheld(tmp_path: Path) -> None:
     mapping = _mmode(
         tmp_path,
         jones={"G": {}},
-        visibility={"sky_representation": "healpix_map", "pixel_sum_accuracy": 0.01},
+        visibility={
+            "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
+            "healpix_pixel_measure": "catalogue_flux",
+        },
     )
     mapping["sky_model"] = _healpix_sky()
     config_path = write_config_yaml(tmp_path, mapping, name="withheld.yaml")
