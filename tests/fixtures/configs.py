@@ -75,15 +75,20 @@ def with_receptor_frame(
     return copied
 
 
-def visibility_section(sky_representation: str) -> dict[str, Any]:
+def visibility_section(
+    sky_representation: str, *, pixel_sum_accuracy: float = 0.01, **fields: object
+) -> dict[str, Any]:
     """Return a ``visibility`` section a ``rime`` document may carry as is.
 
-    A HEALPix component makes ``healpix_pixel_measure`` required;
-    ``catalogue_flux`` is the reading results were computed in before it existed.
+    A HEALPix component (``healpix_map`` or ``hybrid``) makes two fields
+    required: ``healpix_pixel_measure``, where ``catalogue_flux`` is the reading
+    results were computed in before it existed, and ``pixel_sum_accuracy``, the
+    accuracy a HEALPix sum must state (refused with ``point_sources``).
     """
-    section: dict[str, Any] = {"sky_representation": sky_representation}
+    section: dict[str, Any] = {"sky_representation": sky_representation, **fields}
     if sky_representation in ("healpix_map", "hybrid"):
         section["healpix_pixel_measure"] = "catalogue_flux"
+        section["pixel_sum_accuracy"] = pixel_sum_accuracy
     return section
 
 
@@ -270,9 +275,7 @@ def hybrid_config_mapping(
             "mixed_model_policy": "allow",
             "sources": sources,
         },
-        visibility={
-            "sky_representation": representation,
-        },
+        visibility=visibility_section(representation),
         **section_overrides,
     )
 

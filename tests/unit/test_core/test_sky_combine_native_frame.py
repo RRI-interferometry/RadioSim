@@ -35,7 +35,11 @@ from radiosim.core.sky.containers._polarization_materialization import (
     complete_model_native_identity,
 )
 from radiosim.core.sky.containers.point import TangentPolarizationFrame
-from tests.fixtures.configs import valid_config_mapping, with_receptor_frame
+from tests.fixtures.configs import (
+    valid_config_mapping,
+    visibility_section,
+    with_receptor_frame,
+)
 
 FLOAT64 = PrecisionConfig.double().with_overrides(sky_model={"healpix_maps": "float64"})
 FREQ_HZ = 150e6
@@ -292,7 +296,7 @@ def _simulator(
         },
         baseline_selection={"correlations": "all"},
         sky_model={"sources": sources, "mixed_model_policy": "allow"},
-        visibility={"sky_representation": representation},
+        visibility=visibility_section(representation),
     )
     return Simulator.from_mapping(with_receptor_frame(mapping), base_dir=directory)
 

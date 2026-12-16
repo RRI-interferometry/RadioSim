@@ -150,7 +150,11 @@ from radiosim.core.visibility_healpix import calculate_visibility_healpix
 from radiosim.io.config import ExecutionConfig, VisibilityConfig
 from radiosim.simulator.rime import RIMESimulator
 from radiosim.utils import network as network_module
-from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
+from tests.fixtures.configs import (
+    hybrid_config_mapping,
+    valid_config_mapping,
+    visibility_section,
+)
 from tests.support.catalogue_conventions import stated
 from tests.support.cpu_pin import verify_running_process
 from tests.support.repo_scan import PYTHON_SUFFIXES, iter_tracked_files
@@ -1234,10 +1238,10 @@ def test_each_representation_runs_exactly_its_own_components(
         calls.clear()
         data = valid_config_mapping(
             tmp_path,
-            visibility={
-                "sky_representation": representation,
-                "allow_lossy_point_rasterization": representation == "healpix_map",
-            },
+            visibility=visibility_section(
+                representation,
+                allow_lossy_point_rasterization=representation == "healpix_map",
+            ),
         )
         Simulator.from_mapping(data, base_dir=tmp_path).run(progress=False)
         assert calls == expected
@@ -1311,6 +1315,7 @@ def test_setup_publishes_the_payloads_the_requested_mode_solves(tmp_path) -> Non
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             "allow_lossy_point_rasterization": True,
         },
     )
@@ -1502,6 +1507,7 @@ def test_memory_estimate_counts_every_solved_component(tmp_path) -> None:
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             "allow_lossy_point_rasterization": True,
         },
     )

@@ -703,6 +703,7 @@ conversion — neither payload is materialized into the other.
    visibility:
      sky_representation: hybrid
      healpix_pixel_measure: catalogue_flux
+     pixel_sum_accuracy: 0.01
 
 The ``sky_model`` section must then contribute both kinds of payload — at least
 one source that resolves to point sources and at least one that resolves to a
@@ -710,6 +711,45 @@ HEALPix map. ``configs/hybrid_sky_example.yaml`` is a complete, offline,
 runnable document that does exactly that. The result records which components it
 solved, their element counts, and a separate timing for each, in
 ``result.solver`` and ``result.performance``.
+
+``pixel_sum_accuracy`` is required with ``healpix_map`` and ``hybrid`` and has no
+default. It is the largest error of the sum over the map's pixels you accept, as a
+fraction of the autocorrelation, from 0.001 to 0.1. RadioSim works out the NSIDE
+that target needs and warns when the map is coarser. It changes neither the NSIDE
+nor a visibility. The advice for equal circular dishes:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``pixel_sum_accuracy``
+     - Any array, at least
+     - Autocorrelation, 14 wavelength dishes
+     - 80 wavelength baseline, same dishes
+   * - 0.1
+     - NSIDE 4
+     - 64
+     - 256
+   * - 0.01
+     - 64
+     - 128
+     - 256
+   * - 0.001
+     - 512
+     - 512
+     - 512
+
+:doc:`beam_models` ("HEALPix sampling advice") gives the rule and what it leaves
+out. A document without the field is refused:
+
+.. code-block:: text
+
+   visibility.pixel_sum_accuracy: is required (no default) with
+   visibility.sky_representation='healpix_map'. It is the largest acceptable error
+   of the sum over HEALPix pixels, as a fraction of the autocorrelation, from 0.001
+   to 0.1. ...
+
+``point_sources`` sums no pixels, so the field is refused there. An ``mmode``
+document is not asked for it, because that solver refuses HEALPix maps.
 
 ``allow_lossy_point_rasterization`` (default ``false``) gates the one remaining
 lossy path: rasterizing point sources into a HEALPix grid, which quantizes

@@ -34,7 +34,7 @@ from radiosim.core.sky import HealpixData, SkyModel, create_from_arrays
 from radiosim.core.sky.combine.healpix import combine_healpix
 from radiosim.core.sky.combine.pipeline import prepare_sky_model
 from radiosim.core.sky.containers.constants import BrightnessConversion as BC
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, visibility_section
 
 RJ = "rayleigh-jeans"
 PLANCK = "planck"
@@ -502,7 +502,7 @@ def _simulator(
             "brightness_conversion": PLANCK,
             "mixed_model_policy": "allow",
         },
-        visibility={"sky_representation": representation},
+        visibility=visibility_section(representation),
         execution={
             "precision": {"preset": None, "sky_model": {"healpix_maps": "float64"}}
         },

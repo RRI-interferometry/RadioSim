@@ -1809,49 +1809,141 @@ representation that RadioSim can evaluate. It is not a measured FWHM, a
 physical beam bandwidth, or proof that the source beam was adequately sampled.
 
 For every selected canonical baseline :math:`(p,q)` and exact observation
-frequency :math:`\nu`, RadioSim forms the voltage-product feature scale
+frequency :math:`\nu`, RadioSim forms the shortest period of the voltage product,
 
 .. math::
 
-   s_{pq}(\nu) =
-   \left(s_p(\nu)^{-1} + s_q(\nu)^{-1}\right)^{-1}.
+   s_{pq}(\nu) = \left(k_p(\nu) + k_q(\nu)\right)^{-1},
 
-Only baselines retained by baseline selection participate. The global minimum
+from the highest angular frequency :math:`k` of each voltage pattern, in cycles
+per radian. A voltage pattern is the transform of its aperture, which reaches
+half a diameter from the centre, so an analytic handler has
+:math:`k = D / 2\lambda` and two equal dishes give :math:`s_{pq} = \lambda / D`.
+A BeamFITS handler has the reciprocal of its stored grid scale.
+
+Only baselines retained by baseline selection participate. The minimum
 therefore accounts for analytic aperture differences, different or shared FITS
 handlers, and mixed analytic/FITS products. An autocorrelation uses the same
-formula and naturally yields :math:`s_p/2`; an auto-only selection evaluates
-every selected auto. Stable selected-baseline order followed by exact frequency
-order breaks equal-scale ties.
+formula; an auto-only selection evaluates every selected auto. Stable
+selected-baseline order followed by exact frequency order breaks ties.
 
-The pixel sum of a baseline also has to resolve its fringe, whose scale is the
-wavelength over the baseline length, :math:`f_{pq}(\nu) = \lambda / |b_{pq}|`.
-The integrand is the voltage product times the fringe, so their angular
-frequencies add as well:
+The fringe of a baseline has the period :math:`\lambda / |b_{pq}|`. The
+integrand is the voltage product times the fringe, so their angular frequencies
+add:
 
 .. math::
 
    t_{pq}(\nu) =
    \left(s_{pq}(\nu)^{-1} + |b_{pq}| / \lambda\right)^{-1},
 
-with no fringe term on an autocorrelation. A pixel coarser than the fringe
-aliases it: for a fringe alone over the whole sphere (no beam, no horizon, 40
-random directions, NSIDE 32 and 64), the pixel sum was off by 1.1e-2 to 3.2e-2 of
-the autocorrelation at 0.5 and 1 pixel per :math:`\lambda / |b|`, and by at most
-1.3e-4 from 2 pixels up. The sky's own structure is not part of the advice.
+with no fringe term on an autocorrelation.
 
-The allowed HEALPix pixel scale is the minimum :math:`t_{pq}` divided by the
-fixed engineering safety factor five. The recommendation is the smallest
-power-of-two NSIDE, no larger than 65536, that satisfies that limit. Advice is
-logging-only: neither the requested NSIDE nor an already loaded payload is
-resampled, mutated, or changed automatically. A coarse grid produces:
+The advice takes an accuracy target :math:`\epsilon`, the largest acceptable error
+of the pixel sum as a fraction of the autocorrelation of a uniform sky as bright
+as the brightest direction. The pixel scale :math:`p` (the square root of the pixel
+area) must satisfy three conditions, and
+``BeamSamplingRequirement.limiting_condition`` names the tightest:
+
+``aliasing``
+   :math:`p \le t_{pq} / 2`. Below 1.1 to 1.3 pixels per :math:`t_{pq}` the sum
+   aliases and the error jumps from about 1e-3 or less to order one. That range
+   covers, with no map pole in the beam, all 18 circular aperture pairs tried
+   (1 to 28 wavelengths, uniform and 10 dB Gaussian taper, two unequal pairs)
+   at NSIDE 64 and 96, at errors of 3e-3 to 3e-2. Counting the beam product as
+   :math:`\lambda / 2D`, or the beam and fringe in quadrature or by their
+   larger one, spreads the same cliff by a factor of 1.3 to 1.9 instead of 1.2.
+   Sky structure adds its own frequency, and two pixels leave room for 0.3
+   cycles per pixel.
+
+``grid_pole``
+   :math:`p \le s_{pq} \sqrt{\epsilon / 0.6}`. At the two poles of the map grid
+   the sum is off by about a third of a pixel times the integrand there. For an
+   autocorrelation with the pole at boresight this is
+   :math:`0.27\,(p/s_{pq})^2` for a uniform aperture; it falls as NSIDE to the
+   power -2 and a fringe raises it, to at most 0.56 for :math:`p/s_{pq}`
+   between 0.05 and 0.45. It matters for a site near a pole of the Earth, and
+   for a Galactic-frame map at HERA's latitude, where the south Galactic pole
+   transits 3.7 degrees from the zenith.
+
+``horizon``
+   :math:`p \le 3\epsilon` radians. The horizon cuts through pixels. When it
+   runs along a pixel ring the error falls only as NSIDE to the power -1 and
+   reaches :math:`p/3` for an almost isotropic beam (a quarter of :math:`p` for
+   the short dipole). The advice does not evaluate beams, so it applies this to
+   all, although a dish many wavelengths across barely responds there.
+
+The constants come from package beams summed on rotated HEALPix grids against a
+quadrature that ends exactly at the horizon (for beams of 1 to 14 wavelengths
+it changed by less than 1e-12 of the autocorrelation on refinement). Applied to
+1320 random cases that were not used to fix them (beam pairs of 0.05 to 25
+wavelengths in four tapers and the short dipole, baselines of 0 to 90
+wavelengths, the map pole at random, at or near boresight) at the coarsest grid
+they allow, the largest error for a uniform sky was 0.83, 0.92, 0.95 and 0.73
+of the targets 1e-1, 3e-2, 1e-2 and 1e-3. Structured skies, with their peak
+brightness as the unit, reached at most 0.40. The ``rime`` HEALPix solver, run
+for three site and map-frame pairs, five NSIDE values from 16 to 256, 16
+baselines of 0 to 50 wavelengths and four beams, was off by at most 3.8e-3 at
+the NSIDE advised for 1e-2, with the map pole at the zenith, and by 3.2e-4 for
+an ICRS map at HERA's latitude.
+
+Four things are outside that accuracy:
+
+- It is a fraction of the autocorrelation. A smooth sky leaves a long baseline
+  much less signal than that (below 1e-4 at 50 wavelengths for a uniform sky and a
+  5 wavelength dish), so the error can exceed the visibility itself.
+- Sky structure finer than the pixels. If a map holds an independent value in every
+  pixel and the sky is taken as constant inside each, the beam and fringe vary
+  within a pixel and the sum at pixel centres misses that: by 24 % of that
+  sky's visibility at 2 pixels per :math:`t_{pq}`, 6.8 % at 3 and 1.5 % at 5
+  (rms, NSIDE 32, a 5 wavelength dish). No NSIDE advice from beam and fringe removes it.
+- BeamFITS products. Their scale describes the file's grid, and the three
+  conditions were measured with analytic beams only. The warning for such a
+  product says that its limit is an estimate.
+- Squint, offset reflectors, blockage, surface errors and pointing offsets. The
+  measurements used analytic beams without them.
+
+The recommendation is the smallest power-of-two NSIDE, no larger than 65536, that
+satisfies the limit. A run that sums a HEALPix map (``sky_representation:
+healpix_map`` or ``hybrid``) takes the target from the required field
+``visibility.pixel_sum_accuracy``, which has no default. To try another target
+without editing the document, call the function with a set-up simulator:
+
+.. code-block:: python
+
+   from radiosim.utils.healpix import derive_beam_sampling_requirement
+
+   advice = derive_beam_sampling_requirement(
+       selected_baselines=simulator.baselines,
+       beam_state=simulator.beam_state,
+       observation_frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
+       actual_nside=128,
+       accuracy=1e-3,
+   )
+   print(advice.recommended_nside, advice.limiting_condition)
+
+Advice is logging-only: neither the requested NSIDE nor an already loaded payload
+is resampled, mutated, or changed automatically. A coarse grid produces:
 
 .. code-block:: text
 
    HEALPix nside={actual} has pixel scale {pixel_rad:.6g} rad, above the
-   sampling limit {limit_rad:.6g} rad (smallest feature {feature_rad:.6g} rad from
-   the beam product, {product_rad:.6g} rad, and the fringe, {fringe_rad:.6g} rad;
-   safety factor 5, baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at least
-   nside={recommended}; the run's NSIDE is unchanged.
+   sampling limit {limit_rad:.6g} rad derived for
+   visibility.pixel_sum_accuracy={accuracy:g} (a fraction of the autocorrelation),
+   set by {the beam product times the fringe | a map pole inside the beam | the
+   horizon cut} (beam product scale {product_rad:.6g} rad, fringe
+   {fringe_rad:.6g} rad; baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at
+   least nside={recommended}; the run's NSIDE is unchanged. The limit was measured
+   with plain analytic beams and assumes a sky smooth on the pixel scale: a map
+   with independent values in its pixels has a further error that no such limit
+   covers.
+
+When a BeamFITS beam sets the limit, the scale is named ``beam product scale from
+the BeamFITS grid step`` and the last sentence starts:
+
+.. code-block:: text
+
+   The limit was measured with analytic beams only, so for this BeamFITS product it
+   is an estimate and the accuracy is not established; it also assumes ...
 
 Because the advice is logging-only, it never fails a run. A limit finer than
 NSIDE 65536 can resolve clamps the recommendation to 65536 and sets
@@ -1859,10 +1951,11 @@ NSIDE 65536 can resolve clamps the recommendation to 65536 and sets
 the advice is clamped. This happens with finely sampled BeamFITS grids: the
 smallest native-grid step sits on the first zenith-angle ring, at roughly
 :math:`\sin(\Delta\theta)\,\Delta\phi`, so a 0.5° × 0.5° grid already asks for
-a pixel finer than NSIDE 65536. Point-source runs log no NSIDE advice at all.
+a pixel finer than NSIDE 65536. Point-source runs compute and log no NSIDE advice.
 
-The baseline, frequency, handler identities, metric kind, feature scales, pixel
-limit, and recommendation identify the exact limiting canonical product.
+The baseline, frequency, handler identities, metric kind, feature scales,
+accuracy, limiting condition, pixel limit, and recommendation identify the exact
+limiting canonical product.
 Missing, ambiguous, non-finite, non-positive, or unmatched state raises
 ``BeamSamplingDerivationError`` rather than disabling advice.
 

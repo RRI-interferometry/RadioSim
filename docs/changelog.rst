@@ -207,6 +207,48 @@ All notable changes to RadioSim are documented here.
     new identities, and RadioSim's readers refuse files written under the old
     ones; see the migration guide.
 
+- **Breaking: a HEALPix run states its pixel-sum accuracy.**
+  ``visibility.pixel_sum_accuracy`` is required with ``sky_representation:
+  healpix_map`` and ``hybrid``, between 0.001 and 0.1, with no default. It is the
+  target of the HEALPix sampling advice, a fixed 1e-2 until now. A document that
+  omits it is refused, and one that sets it under ``point_sources`` is refused
+  too. ``radiosim simulate --sky-model gsm`` takes it as ``--pixel-sum-accuracy``.
+
+  - The value changes the advice and its warning only. For
+    ``configs/hybrid_sky_example.yaml`` run at 0.01 on this and the previous
+    commit, the visibilities and ``scientific_sha256`` are identical and
+    ``provenance_sha256`` differs, because the resolved configuration now holds
+    the field. Both hashes of the two shipped point-source examples are unchanged.
+  - The warning names the field and its value, and says that the limit does not
+    cover independent values in the pixels. For a BeamFITS beam it now says that
+    the limit is an estimate from the file's grid step; it claimed the accuracy
+    there, where none was measured.
+  - Point-source runs no longer compute the advice, which they never logged.
+
+- **HEALPix sampling advice at a stated accuracy.** The fixed factor of five pixels
+  per feature is gone. The error of the pixel sum of beam, fringe and sky was measured
+  for the analytic beams against a converged integral, and the advice now follows it
+  (``docs/user_guide/beam_models.rst``, "HEALPix sampling advice").
+
+  - **Breaking:** ``derive_beam_sampling_requirement`` needs ``accuracy``, the
+    acceptable error as a fraction of the autocorrelation, from 1e-3 to 1e-1.
+    ``BeamSamplingRequirement`` loses
+    ``safety_factor`` and gains ``accuracy`` and ``limiting_condition``.
+  - The beam and the fringe were added in different units. An analytic beam
+    product now counts as wavelength over diameter for two equal dishes, half of
+    the angular frequency used before; ``product_feature_scale_rad`` doubles for
+    analytic beams. In these units beam and fringe do add: the sum starts to alias
+    at 1.1 to 1.3 pixels per combined scale in 36 beam and NSIDE cases, against 0.7
+    to 1.3 in the old units. The advice asks for two.
+  - Two errors that the old rule did not name have their own limits: a pole of
+    the map grid inside the beam, and the horizon cut.
+  - At 1e-2, two equal 14 wavelength dishes on an 80 wavelength baseline get
+    NSIDE 256 (1024 before) and their autocorrelations 128 (256 before). Beams
+    below about 3 wavelengths with short baselines get NSIDE 64, more than
+    before, because of the horizon.
+  - Not covered: sky structure finer than the pixels, and BeamFITS beams, whose
+    scale describes the file's grid. No NSIDE is changed by the advice.
+
 - **Sky support code: clustering, memmap files, union deduplication, linear
   polarization and the HEALPix sampling advice.**
 

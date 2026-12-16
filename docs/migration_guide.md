@@ -251,6 +251,24 @@ used them as the layout's numbers needs the `ANTENNA` table keyword
 `radiosim_antenna_numbers` (present when the numbers are not 0 to N-1), the
 antenna `NAME`, or `read_measurement_set`, which returns the layout's numbers.
 
+## HEALPix runs state their pixel-sum accuracy
+
+Add `pixel_sum_accuracy` to every document with `sky_representation: healpix_map` or
+`hybrid`:
+
+```yaml
+visibility:
+  sky_representation: healpix_map
+  pixel_sum_accuracy: 0.01
+```
+
+- `0.01` keeps the advice of the previous version. It is a fraction of the
+  autocorrelation, from 0.001 to 0.1. A smaller value asks for a finer map in the
+  warning; it does not change the map or the visibilities.
+- Leave it out with `point_sources`, where it is refused.
+- `radiosim simulate --sky-model gsm` needs `--pixel-sum-accuracy`.
+- `provenance_sha256` of these runs changes. `scientific_sha256` does not.
+
 ## Sky containers: units, checks and float64 columns
 
 - A `HealpixData` map given with `i_unit="Jy/sr"` keeps its intensity under a
@@ -270,8 +288,10 @@ antenna `NAME`, or `read_measurement_set`, which returns the layout's numbers.
 - `compute_linear_polarization(sky, frequency=...)` evaluates point sources at
   that frequency. For the old reference values, omit `frequency`. Pass
   `payload="healpix"` or `payload="point"` for a model that holds both.
-- `BeamSamplingRequirement.pixel_limit_rad` is `integrand_feature_scale_rad / 5`,
-  not `product_feature_scale_rad / 5`.
+- `derive_beam_sampling_requirement(...)` needs `accuracy=` (1e-3 to 1e-1; a run uses
+  `visibility.pixel_sum_accuracy`). `BeamSamplingRequirement.safety_factor` is gone:
+  `pixel_limit_rad` is the smallest of three limits and `limiting_condition` names
+  it. `product_feature_scale_rad` is twice its old value for analytic beams.
 - A `memmap_path` directory keeps the maps of every model written to it, so
   delete files you no longer need.
 - `healpix_map_to_point_arrays()` needs `freq_index` or

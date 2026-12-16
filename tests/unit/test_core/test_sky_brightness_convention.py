@@ -54,7 +54,7 @@ from radiosim.core.sky.loaders.fits import load_fits_image
 from radiosim.core.sky.operations import factories
 from radiosim.core.sky.registry import loader_registry
 from radiosim.io.config import SkyModelConfig
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, visibility_section
 
 #: Coarse grid: the oracle is exact at any ``nside``; small keeps runs fast.
 NSIDE = 16
@@ -161,7 +161,7 @@ def _run(
         },
         baseline_selection={"correlations": "all"},
         sky_model=sky_model,
-        visibility={"sky_representation": representation},
+        visibility=visibility_section(representation),
         # Float64 maps and output so the oracle comparison resolves 1e-10.
         execution={
             "precision": {"preset": None, "sky_model": {"healpix_maps": "float64"}}

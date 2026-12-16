@@ -35,6 +35,7 @@ from tests.fixtures.beamfits import (
 from tests.fixtures.configs import (
     backend_execution,
     valid_config_mapping,
+    visibility_section,
     with_receptor_frame,
 )
 
@@ -158,9 +159,7 @@ def _beam_mapping(
             "channel_widths_hz": [1e6],
         },
         sky_model={"sources": [sky_source]},
-        visibility={
-            "sky_representation": "healpix_map" if healpix else "point_sources"
-        },
+        visibility=visibility_section("healpix_map" if healpix else "point_sources"),
     )
     # A rime run whose result the receptor frame can change names it; ``celestial``
     # is the frame these values were pinned under.

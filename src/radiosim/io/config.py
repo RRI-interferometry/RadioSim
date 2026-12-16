@@ -2784,22 +2784,37 @@ class VisibilityConfig(StrictFrozenModel):
     #: ``rime`` sky has a Gaussian source, and left out of every dump when
     #: absent.
     gaussian_source_model: Literal["flat_envelope", "sphere_exact"] | None = None
+    #: The pixel-sum error, as a fraction of the autocorrelation of a uniform
+    #: sky as bright as the brightest direction, that the HEALPix sampling
+    #: advice aims at.  Required with ``healpix_map`` and ``hybrid`` under the
+    #: ``rime`` solver and refused with ``point_sources``, which sums no pixels
+    #: (:func:`_pixel_sum_accuracy_semantic_issues`).  The bounds are the range
+    #: the error model was measured in
+    #: (:func:`radiosim.utils.healpix.derive_beam_sampling_requirement`).  It
+    #: changes the advice and its warning, never the NSIDE or a visibility.
+    #: ``None`` stays out of every dump.
+    pixel_sum_accuracy: Annotated[float, Field(ge=1e-3, le=1e-1)] | None = None
 
     @model_serializer(mode="wrap")
-    def omit_default_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
-        """Leave an absent or zenith-drift ``phase_center``, and an absent
-        ``healpix_pixel_measure`` or ``gaussian_source_model``, out of every
-        dump."""
+    def omit_absent_options(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave absent options and a zenith-drift ``phase_center`` out of dumps.
+
+        The absent options are ``healpix_pixel_measure``,
+        ``gaussian_source_model`` and ``pixel_sum_accuracy``.
+        """
         data: Any = handler(self)
-        is_default = self.phase_center is None or isinstance(
-            self.phase_center, ZenithDriftPhaseCenterConfig
-        )
-        if is_default and isinstance(data, dict):
-            cast(dict[str, Any], data).pop("phase_center", None)
-        if self.healpix_pixel_measure is None and isinstance(data, dict):
-            cast(dict[str, Any], data).pop("healpix_pixel_measure", None)
-        if self.gaussian_source_model is None and isinstance(data, dict):
-            cast(dict[str, Any], data).pop("gaussian_source_model", None)
+        if isinstance(data, dict):
+            fields = cast(dict[str, Any], data)
+            if self.phase_center is None or isinstance(
+                self.phase_center, ZenithDriftPhaseCenterConfig
+            ):
+                fields.pop("phase_center", None)
+            if self.healpix_pixel_measure is None:
+                fields.pop("healpix_pixel_measure", None)
+            if self.gaussian_source_model is None:
+                fields.pop("gaussian_source_model", None)
+            if self.pixel_sum_accuracy is None:
+                fields.pop("pixel_sum_accuracy", None)
         return cast(Any, data)
 
 
@@ -4604,6 +4619,52 @@ def _dask_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return []
 
 
+#: What the target means and buys, for the refusal and the CLI.  The NSIDE values
+#: are those of ``derive_beam_sampling_requirement``.
+PIXEL_SUM_ACCURACY_GUIDANCE: Final = (
+    "It is the largest acceptable error of the sum over HEALPix pixels, as a "
+    "fraction of the autocorrelation, from 0.001 to 0.1. RadioSim warns when the "
+    "map is coarser than that target needs; it never changes the NSIDE or the "
+    "visibilities. The horizon cut alone asks for NSIDE 4 at 0.1, 64 at 0.01 and "
+    "512 at 0.001, whatever the array; autocorrelations of dishes 14 wavelengths "
+    "across ask for 64, 128 and 512, and long baselines for more"
+)
+
+
+def _pixel_sum_accuracy_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """``visibility.pixel_sum_accuracy`` is stated exactly where it is used.
+
+    The m-mode solver refuses every HEALPix-bearing sky, so such a document is
+    left to that refusal and is not asked for an accuracy first.
+    """
+    visibility = config.visibility
+    representation = visibility.sky_representation
+    path = "visibility.pixel_sum_accuracy"
+    if representation == "point_sources":
+        if visibility.pixel_sum_accuracy is None:
+            return []
+        return [
+            ConfigIssue(
+                path,
+                "pixel_sum_accuracy_unused",
+                "must be absent with visibility.sky_representation='point_sources'; "
+                "a point-source run sums no pixels",
+            )
+        ]
+    if visibility.pixel_sum_accuracy is None and config.execution.simulator != "mmode":
+        return [
+            ConfigIssue(
+                path,
+                "pixel_sum_accuracy_required",
+                "is required (no default) with "
+                f"visibility.sky_representation={representation!r}. "
+                f"{PIXEL_SUM_ACCURACY_GUIDANCE}.",
+                "Set visibility.pixel_sum_accuracy, for example to 0.01.",
+            )
+        ]
+    return []
+
+
 def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     """Collect every pure cross-field issue from a valid input model."""
     issues: list[ConfigIssue] = _stage1_semantic_issues(config)
@@ -4617,6 +4678,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     issues.extend(_healpix_pixel_measure_issues(config))
     issues.extend(_gaussian_source_model_issues(config))
     issues.extend(_dask_semantic_issues(config))
+    issues.extend(_pixel_sum_accuracy_semantic_issues(config))
     issues.extend(_diffuse_frequency_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
         config.obs_time.time_step_seconds > config.obs_time.duration_seconds

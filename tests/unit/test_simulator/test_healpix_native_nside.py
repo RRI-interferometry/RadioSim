@@ -35,7 +35,7 @@ from radiosim.core.healpix_nside import (
 )
 from radiosim.core.precision import PrecisionConfig
 from radiosim.io.config_resolution import ConfigSemanticError
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, visibility_section
 
 FREQUENCIES_HZ = (100e6, 101e6)
 
@@ -92,7 +92,7 @@ def _mapping(
         },
         baseline_selection={"correlations": "auto"},
         sky_model={"sources": sources, "mixed_model_policy": "allow"},
-        visibility={"sky_representation": sky_representation},
+        visibility=visibility_section(sky_representation),
         **overrides,
     )
 

@@ -1342,7 +1342,7 @@ def build_mmode_result(
         channel_widths_hz=channel_widths_hz,
         receptors=receptors,
     )
-    mapping["visibility"] = {"sky_representation": sky_representation}
+    mapping["visibility"] = visibility_section(sky_representation)
     mapping["obs_time"] = {
         "mode": "full_sidereal",
         "start_time": "2025-01-01T00:00:00",

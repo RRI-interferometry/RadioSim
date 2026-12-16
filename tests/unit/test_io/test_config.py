@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
+from pathlib import Path
 
 import numpy as np
 import pytest
 import yaml
 from pydantic import ValidationError
 
+from radiosim.api import Simulator
 from radiosim.io.config import (
     CliWorkflowConfig,
+    ConfigIssue,
     CustomRegisteredSourceConfig,
     ExecutionConfig,
     ExplicitFrequencyConfig,
@@ -30,7 +34,11 @@ from radiosim.io.config import (
     load_config,
     parse_sky_source_config,
 )
-from radiosim.io.config_resolution import ConfigurationSource, resolve_config
+from radiosim.io.config_resolution import (
+    ConfigSemanticError,
+    ConfigurationSource,
+    resolve_config,
+)
 from tests.fixtures.configs import (
     resolved_config,
     valid_config_mapping,
@@ -1326,3 +1334,75 @@ def test_a_host_that_is_not_a_host_name_is_refused(host: str) -> None:
     ):
         with pytest.raises(ValidationError, match="must be a host name"):
             _ = parse_sky_source_config(document)
+
+
+# =========================================================================
+# visibility.pixel_sum_accuracy
+# =========================================================================
+
+
+def _accuracy_issues(tmp_path: Path, **visibility: object) -> list[ConfigIssue]:
+    config = RadioSimConfig.model_validate(
+        valid_config_mapping(tmp_path, visibility=visibility)
+    )
+    return [
+        issue
+        for issue in collect_config_issues(config)
+        if issue.path == "visibility.pixel_sum_accuracy"
+    ]
+
+
+@pytest.mark.parametrize("representation", ["healpix_map", "hybrid"])
+def test_a_healpix_run_must_state_its_pixel_sum_accuracy(
+    tmp_path: Path, representation: str
+) -> None:
+    (issue,) = _accuracy_issues(tmp_path, sky_representation=representation)
+
+    assert issue.code == "pixel_sum_accuracy_required"
+    rendered = issue.render()
+    assert rendered.startswith(
+        "visibility.pixel_sum_accuracy: is required (no default) with "
+        f"visibility.sky_representation='{representation}'."
+    )
+    assert "as a fraction of the autocorrelation" in rendered
+    assert "NSIDE 4 at 0.1, 64 at 0.01 and 512 at 0.001" in rendered
+
+    with pytest.raises(ConfigSemanticError, match="pixel_sum_accuracy: is required"):
+        Simulator.from_mapping(
+            valid_config_mapping(
+                tmp_path, visibility={"sky_representation": representation}
+            ),
+            base_dir=tmp_path,
+        )
+
+
+def test_a_stated_pixel_sum_accuracy_is_accepted_only_for_a_map(
+    tmp_path: Path,
+) -> None:
+    for representation in ("healpix_map", "hybrid"):
+        assert not _accuracy_issues(
+            tmp_path, sky_representation=representation, pixel_sum_accuracy=0.01
+        )
+    (issue,) = _accuracy_issues(
+        tmp_path, sky_representation="point_sources", pixel_sum_accuracy=0.01
+    )
+    assert issue.code == "pixel_sum_accuracy_unused"
+
+
+def test_pixel_sum_accuracy_bounds_are_the_measured_range() -> None:
+    """The config bounds and the function's own domain are the same numbers."""
+    from radiosim.utils import healpix
+
+    low, high = healpix._ACCURACY_DOMAIN
+    for value in (low, high, str(low)):
+        stated = VisibilityConfig.model_validate({"pixel_sum_accuracy": value})
+        assert stated.pixel_sum_accuracy == float(value)
+    for value in (math.nextafter(low, 0.0), math.nextafter(high, 1.0), math.nan, True):
+        with pytest.raises(ValidationError, match="pixel_sum_accuracy"):
+            VisibilityConfig.model_validate({"pixel_sum_accuracy": value})
+
+
+def test_an_absent_pixel_sum_accuracy_stays_out_of_every_dump() -> None:
+    assert "pixel_sum_accuracy" not in VisibilityConfig().model_dump(mode="json")
+    stated = VisibilityConfig(sky_representation="hybrid", pixel_sum_accuracy=0.01)
+    assert stated.model_dump(mode="json")["pixel_sum_accuracy"] == 0.01

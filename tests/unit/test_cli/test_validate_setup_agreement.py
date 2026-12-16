@@ -24,7 +24,10 @@ from click.testing import CliRunner
 
 from radiosim import Simulator
 from radiosim.cli.main import cli
-from radiosim.io.config_resolution import ConfigResolutionError
+from radiosim.io.config_resolution import (
+    ConfigResolutionError,
+    UnsupportedConfigError,
+)
 from tests.fixtures.configs import (
     HYBRID_SKY_SOURCES,
     valid_config_mapping,
@@ -663,3 +666,21 @@ def test_validate_states_what_a_mmode_run_still_reads(tmp_path: Path) -> None:
     assert "the m-mode spectrum check" in result.output
     assert "truncation gate" in result.output
     assert "A run can still fail on what was not checked." in result.output
+
+
+def test_an_mmode_map_is_not_asked_for_an_accuracy_because_it_is_refused(
+    tmp_path: Path,
+) -> None:
+    """``visibility.pixel_sum_accuracy`` is not required under ``mmode``.
+
+    The only reason is that the solver refuses every HEALPix sky. If this test
+    fails because ``mmode`` accepts one, drop the ``mmode`` exemption in
+    ``_pixel_sum_accuracy_semantic_issues``: the run would get no sampling
+    advice and no refusal.
+    """
+    simulator = Simulator.from_mapping(_mmode_healpix(tmp_path), base_dir=tmp_path)
+
+    with pytest.raises(UnsupportedConfigError) as raised:
+        simulator.run(progress=False)
+
+    assert [issue.code for issue in raised.value.issues] == ["mmode_public_components"]
