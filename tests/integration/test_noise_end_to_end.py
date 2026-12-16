@@ -133,16 +133,16 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: each receptor's rule, so every ``scientific_sha256`` moved once.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "237c3e0ea87c54d9fd80b2f17d13565cea2cb2920200843fca47c7224192a343"
+        "8ce70b6259ca182496883d730a5d6b200f0f59f70253dbaa72fe19f7f81b0891"
     ),
     "osx-arm64-py312": (
-        "3743a71daf564494d5a1c9c1f28fd2cf7a790b80d779c0273bb7163eb18c002d"
+        "a8e6f206f721842b182cde08313620d62df0c029442c8ae2596e4bd82a404a18"
     ),
     "linux-64-py311": (
-        "b905476a593ef99addd831a4f8cc86c4b1bd5b85b4394e0849014de88f617108"
+        "3be4410f5a58f98d90f591dbb8e9baf5b54f73bfce1be2eed126178a29f7de75"
     ),
     "linux-64-py312": (
-        "22826f3776754be777eeb02dcb658bdc81f1dad9aaeb6128a7a62cc0203b62aa"
+        "4f228d90ad0d8224349e0d69d648859628aa3e376e9a85b6ba012bdc624eec0b"
     ),
 }
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
