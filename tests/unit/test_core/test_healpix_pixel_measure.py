@@ -466,7 +466,7 @@ def test_the_command_line_asks_for_the_measure(tmp_path, caplog) -> None:
         "backend": "numpy",
         "latitude": -30.7,
         "longitude": 21.4,
-        "height": 1073.0,
+        "height": 1051.69,
         "start_time": EPOCHS[0],
         "exposure_rule": "full_cadence",
     }

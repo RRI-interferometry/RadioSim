@@ -35,7 +35,7 @@ _BACKEND = get_backend("numpy")
 #: The shipped fixture's site, geodetic (WGS84).
 _LATITUDE_RAD = math.radians(-30.72152)
 _LONGITUDE_RAD = math.radians(21.4283)
-_HEIGHT_M = 1073.0
+_HEIGHT_M = 1051.69
 
 #: One sample grid the tests resolve every term against.
 _FREQUENCIES = np.array([1.0e8, 1.1e8], dtype=np.float64)

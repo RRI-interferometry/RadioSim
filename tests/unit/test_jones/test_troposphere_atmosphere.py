@@ -427,7 +427,7 @@ def test_the_opacity_airmass_is_the_configured_mapping_function() -> None:
     function said: 3.7 % more airmass than Niell's hydrostatic function at
     10 degrees.  ``m_h`` and ``m_w`` are the 40-digit reference values.
     """
-    latitude, height, tau_h, tau_w = -30.72152, 1073.0, 0.2, 0.1
+    latitude, height, tau_h, tau_w = -30.72152, 1051.69, 0.2, 0.1
     frequency = 1.4e9
     term = TroposphereJones(
         zenith_hydrostatic_delay_m=np.zeros(1),

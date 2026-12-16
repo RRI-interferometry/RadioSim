@@ -49,9 +49,9 @@ SPEED_OF_LIGHT_M_S = 299792458.0
 START = "2025-01-01T00:00:00"
 FREQUENCY_HZ = 150e6
 #: The dataset's own site: (lon deg, lat deg, height m), far from the fixture's
-#: default ``instrument.location`` (21.4283, -30.72152, 1073).
+#: default ``instrument.location`` (21.4283, -30.72152, 1051.69).
 DATASET_SITE = (116.67, -26.70, 377.0)
-DEFAULT_SITE = (21.4283, -30.72152, 1073.0)
+DEFAULT_SITE = (21.4283, -30.72152, 1051.69)
 ANTENNAS_ENU_M = np.array([[0.0, 0.0, 0.0], [300.0, 0.0, 0.0], [0.0, 400.0, 0.0]])
 
 

@@ -387,7 +387,7 @@ def _baseline_terms() -> list[JonesBaselineTerm]:
             sample_times_mjd=np.array([60_000.0]),
             longitude_rad=0.374,
             latitude_rad=-0.5362,
-            height_m=1073.0,
+            height_m=1051.69,
             non_geometric_delays=None,
         ),
     ]

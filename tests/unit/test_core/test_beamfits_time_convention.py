@@ -230,7 +230,7 @@ def test_the_minus_reading_conjugates_every_accepted_variant(
 _POSITIONS = np.array([[7.0, -2.0, 0.4], [0.0, 0.0, 0.0]])
 _STOKES = (3.0, 0.6, -0.5, 0.4)
 _RA_DEG, _DEC_DEG = 80.0, -20.0
-_LOCATION = (21.4283, -30.72152, 1073.0)
+_LOCATION = (21.4283, -30.72152, 1051.69)
 _START = "2024-12-31T20:00:00"
 
 #: Feed outputs as ``(gain, delay in s)`` of the east and the north dipole.

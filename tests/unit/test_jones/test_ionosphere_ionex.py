@@ -952,7 +952,7 @@ def test_the_geocentric_antenna_coordinates_match_astropy() -> None:
 
     from radiosim.core.jones.ionex import geocentric_antenna_coordinates
 
-    lat, lon, height = -30.72152, 21.4283, 1073.0
+    lat, lon, height = -30.72152, 21.4283, 1051.69
     enu = np.array(
         [[0.0, 0.0, 0.0], [3000.0, -1200.0, 15.0], [-25000.0, 40000.0, -3.0]]
     )

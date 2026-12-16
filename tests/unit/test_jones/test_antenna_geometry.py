@@ -50,7 +50,7 @@ from radiosim.core.receptor import InvalidReceptorConfigError
 from radiosim.io.config_resolution import ConfigSchemaError
 from tests.fixtures.configs import valid_config_mapping
 
-LONGITUDE_DEG, LATITUDE_DEG, HEIGHT_M = 21.4283, -30.72152, 1073.0
+LONGITUDE_DEG, LATITUDE_DEG, HEIGHT_M = 21.4283, -30.72152, 1051.69
 SITE = EarthLocation.from_geodetic(
     LONGITUDE_DEG * u.deg, LATITUDE_DEG * u.deg, HEIGHT_M * u.m
 )

@@ -44,7 +44,9 @@ from tests.fixtures.configs import (
 
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 FLOAT64_EPS = float(np.finfo(np.float64).eps)
-LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m)
+LOCATION = EarthLocation.from_geodetic(
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+)
 #: Non-coplanar layout: every cross baseline has a nonzero Up component.
 LAYOUT = (
     "Name Number BeamID E N U Diameter\n"

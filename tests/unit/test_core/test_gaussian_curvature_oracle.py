@@ -56,7 +56,9 @@ from radiosim.core.sky.operations import parallel
 from tests.fixtures.configs import valid_config_mapping
 
 SPEED_OF_LIGHT_M_S = 299792458.0
-LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m)
+LOCATION = EarthLocation.from_geodetic(
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+)
 #: ENU antenna positions in metres; 8 km east and a baseline with a large
 #: vertical component make ``w_s`` large, which is what curvature scales with.
 ANTENNAS_ENU_M = np.array([[0.0, 0.0, 0.0], [8000.0, 0.0, 0.0], [0.0, 3000.0, 2500.0]])

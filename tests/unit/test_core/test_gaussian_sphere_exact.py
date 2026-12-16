@@ -39,7 +39,9 @@ from tests.fixtures.configs import backend_execution, valid_config_mapping
 
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 FWHM_TO_SIGMA = 1.0 / (2.0 * math.sqrt(2.0 * math.log(2.0)))
-LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m)
+LOCATION = EarthLocation.from_geodetic(
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+)
 START = "2025-01-01T00:00:00"
 #: A long east baseline and one with a large vertical component, so the
 #: curvature phase -pi w |delta|^2 is large.

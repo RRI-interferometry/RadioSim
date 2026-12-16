@@ -45,7 +45,9 @@ pyradiosky = pytest.importorskip("pyradiosky")
 pytestmark = pytest.mark.integration
 
 START = "2025-01-01T00:00:00"
-LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m)
+LOCATION = EarthLocation.from_geodetic(
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+)
 
 
 @pytest.fixture(autouse=True)

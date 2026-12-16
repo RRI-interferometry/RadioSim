@@ -427,7 +427,7 @@ def _write_uvcal(
     times_jd = _run_times(tmp_path) + 2400000.5
     telescope = Telescope.new(
         name="TEST",
-        location=EarthLocation.from_geodetic(21.4, -30.7, 1073.0),
+        location=EarthLocation.from_geodetic(21.4, -30.7, 1051.69),
         antenna_positions=np.array(
             [[0.0, 0.0, 0.0], [14.0, 0.0, 0.0], [7.0, 12.0, 0.0]]
         ),

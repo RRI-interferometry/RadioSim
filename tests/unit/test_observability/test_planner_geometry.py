@@ -37,7 +37,7 @@ from radiosim.core.precision import PrecisionConfig  # noqa: E402
 from radiosim.core.sky import HealpixData, create_from_arrays  # noqa: E402
 from radiosim.core.sky.containers.model import SkyModel  # noqa: E402
 
-SITE = (21.4283, -30.72152, 1073.0)
+SITE = (21.4283, -30.72152, 1051.69)
 FREQUENCY_HZ = 150_000_000.0
 
 

@@ -52,7 +52,7 @@ _C = 299_792_458.0
 _K_F = codata.e**3 / (8.0 * math.pi**2 * codata.epsilon_0 * codata.m_e**2 * codata.c**3)
 _R = 6_371_000.0
 _MJD = 60676.0  # 2025-01-01 00:00 UTC
-_LATITUDE, _LONGITUDE, _HEIGHT = -30.72152, 21.4283, 1073.0
+_LATITUDE, _LONGITUDE, _HEIGHT = -30.72152, 21.4283, 1051.69
 _POSITIONS = np.array([[0.0, 0.0, 0.0], [3000.0, 1000.0, 5.0], [-1500.0, 2500.0, 2.0]])
 
 
