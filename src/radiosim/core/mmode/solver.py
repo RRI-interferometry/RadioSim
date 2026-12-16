@@ -1088,6 +1088,14 @@ class KernelContext:
     #: antenna numbers of each selected pair they are evaluated for.
     baseline_terms: tuple[Any, ...] = ()
     baseline_numbers: tuple[tuple[int, int], ...] = ()
+    #: Whether ``Q`` smears the four products of two native feeds differently
+    #: (``smears_feed_products``).  The constant matrices then stop at the
+    #: native feeds, without ``H``, as the direct solver's chains do, and the
+    #: kernel applies ``Q``'s factor to each native product before ``H``.
+    native_feeds: bool = False
+    #: With :attr:`native_feeds`, each antenna row's ``H_p``, applied after
+    #: ``Q``'s factor; empty when every antenna reports in its own basis.
+    reporting_matrices: tuple[np.ndarray, ...] = ()
     #: Per antenna row: whether its beam samples a frame displaced from the
     #: topocentric one (a pointing offset or native-feed squint).
     displaced_beams: tuple[bool, ...] = ()
@@ -1642,6 +1650,7 @@ def section6_kernel(
         the frame error the certificate bounds.
     """
     from radiosim.backends import get_backend
+    from radiosim.core.contraction import _feed_smearing_factor
     from radiosim.core.jones import geometric_phase
     from radiosim.core.jones.baseline_errors import evaluate_baseline_factors
     from radiosim.core.jones.chain import JonesChain
@@ -1690,6 +1699,8 @@ def section6_kernel(
     baseline_batch = (
         _direction_batch(context, directions) if context.baseline_terms else None
     )
+    baseline_terms = _continued_baseline_terms(context)
+    reporting = tuple(context.reporting_matrices)
     bases = _frozen_basis_maps(context, directions, horizon=horizon)
     classes, windows = _singular_point_windows(context, directions)
     kernels = {
@@ -1758,9 +1769,10 @@ def section6_kernel(
             dtype=np.complex128,
         )
         closure = None
+        smearing = None
         if baseline_batch is not None:
             factors = evaluate_baseline_factors(
-                context.baseline_terms,
+                baseline_terms,
                 baseline_pairs=context.baseline_numbers,
                 baseline_uvw_wavelengths=uvw,
                 directions=baseline_batch,
@@ -1776,6 +1788,13 @@ def section6_kernel(
                 fringe = fringe * np.asarray(factors.envelope, dtype=np.float64)
             if factors.correlation is not None:
                 closure = np.asarray(factors.correlation, dtype=np.complex128)
+            if factors.feed_smearing is not None:
+                # ``(B, count, 2, 2)``: the direct solver's own per-product
+                # channel average, from the same function its kernel calls.
+                smearing = np.asarray(
+                    _feed_smearing_factor(factors.feed_smearing, backend),
+                    dtype=np.complex128,
+                )
         for baseline_index, (first, second) in enumerate(context.selected_pairs):
             jones_p = antenna_jones[first]
             jones_q = np.conjugate(antenna_jones[second]).transpose(0, 2, 1)
@@ -1788,6 +1807,14 @@ def section6_kernel(
             for name in requested:
                 # ``[J_p (D P^X D) J_q^H]`` in the celestial tangent basis.
                 coherency = (jones_p @ bridged[name]) @ jones_q
+                if smearing is not None:
+                    # ``Q`` on the products of the native feeds, then ``H``,
+                    # then ``M``: the direct solver's order.
+                    coherency = coherency * smearing[baseline_index]
+                    if reporting:
+                        coherency = (reporting[first] @ coherency) @ np.conjugate(
+                            reporting[second]
+                        ).T
                 if closure is not None:
                     coherency = coherency * closure[baseline_index]
                 kernels[name][:, baseline_index, frequency_index, :] = (
@@ -4455,6 +4482,7 @@ def _direct_cubes(
                 0.5,
                 beam_peak_ceiling**2,
                 _closure_entry_ceiling(context),
+                *((_feed_smearing_ceiling(context),) if context.native_feeds else ()),
             ),
         )
         active = tuple(bool(value != 0.0) for value in total)
@@ -4714,6 +4742,33 @@ def _closure_entry_ceiling(context: KernelContext) -> float:
         if term.hadamard_target == "correlation":
             ceiling = max(ceiling, float(np.max(np.abs(term.matrices))))
     return ceiling
+
+
+def _feed_smearing_ceiling(context: KernelContext) -> float:
+    """Return a bound on what ``Q``'s per-product factor does to a kernel entry.
+
+    Each native product is multiplied by ``F_ij = sum_k w_k sinc(...)``, so
+    ``|F_ij| <= sum_k |w_k|`` (``w`` the path shares, ``|sinc| <= 1``), and an
+    entry of ``F o A`` is at most that times ``||A||_2``.  A basis transform
+    ``H`` applied afterwards mixes the four entries: an entry of
+    ``H (F o A) H^H`` is at most ``||F o A||_F <= max|F| sqrt(2) ||A||_2`` for a
+    unitary ``H`` and a ``2 x 2`` ``A``.  Rounded up.
+    """
+    from radiosim.core.jones.baseline_errors import SmearingFactorJones
+
+    bound = 1.0
+    for term in context.baseline_terms:
+        if not (isinstance(term, SmearingFactorJones) and term.smears_feed_products):
+            continue
+        delays = term.non_geometric_delays
+        for frequency in context.frequencies_hz:
+            _paths, shares = delays.product_paths(
+                context.baseline_numbers, float(frequency)
+            )
+            bound = max(bound, float(np.max(np.sum(np.abs(shares), axis=1))))
+    if context.reporting_matrices:
+        bound *= math.sqrt(2.0)
+    return float(np.nextafter(bound * (1.0 + 2.0**-48), math.inf))
 
 
 def _require_above_floor(context: KernelContext, enu: np.ndarray) -> None:
@@ -5730,9 +5785,11 @@ def _kernel_context(
     from astropy.time import Time
 
     from radiosim.core.beam.runtime import AntennaId
+    from radiosim.core.jones.baseline_errors import smears_feed_products
     from radiosim.core.mmode.transfer import (
         resolved_chain_matrices,
         resolved_receptor_matrices,
+        resolved_reporting_matrices,
     )
     from radiosim.core.polarization_basis import CORRELATION_LABELS
     from radiosim.core.receptor import is_full_efield_definition
@@ -5760,6 +5817,7 @@ def _kernel_context(
     constant_terms = tuple(
         term for term in request.jones.chain_terms if not term.is_direction_dependent
     )
+    native_feeds = smears_feed_products(tuple(request.jones.baseline_terms))
     return KernelContext(
         frame=frame,
         beam_system=request.beam_system,
@@ -5779,7 +5837,9 @@ def _kernel_context(
         # The constant ``M_p = H_p C_p``, from the maintained direct-RIME
         # receptor code objects rather than a second derivation.
         receptor_matrices=resolved_receptor_matrices(
-            receptors=request.receptors, instrument=instrument
+            receptors=request.receptors,
+            instrument=instrument,
+            native_feeds=native_feeds,
         ),
         chain_matrices=(
             resolved_chain_matrices(
@@ -5788,6 +5848,7 @@ def _kernel_context(
                 terms=constant_terms,
                 frequencies_hz=frequencies,
                 time_mjd=reference_mjd,
+                native_feeds=native_feeds,
             )
             if constant_terms
             else ()
@@ -5798,6 +5859,14 @@ def _kernel_context(
             if term.is_direction_dependent
         ),
         baseline_terms=tuple(request.jones.baseline_terms),
+        native_feeds=native_feeds,
+        reporting_matrices=(
+            resolved_reporting_matrices(
+                receptors=request.receptors, instrument=instrument
+            )
+            if native_feeds
+            else ()
+        ),
         baseline_numbers=tuple(
             (int(first), int(second)) for first, second in instrument.selected_pairs
         ),
@@ -5842,6 +5911,87 @@ def _kernel_context(
             @ np.array([0.0, 0.0, 1.0]),
         ),
     )
+
+
+class _ContinuedDelaySource:
+    """A ``T`` or ``Z`` whose delay ``Q`` reads at the kernel's continued directions.
+
+    ``Q``'s bandwidth envelope reads the slant delay of each listed ``T`` and
+    ``Z``.  The kernel evaluates those terms' own factors at directions
+    continued below the elevation floor (:func:`_mapping_directions` for ``T``,
+    :func:`folded_directions` for ``Z``), because the transfer grid covers the
+    whole sphere and ``T``'s mapping is defined above the horizon only.  This
+    hands ``Q`` the same continued directions, so the envelope and the factor
+    describe one delay, and both equal the term's own at every source direction.
+    """
+
+    __slots__ = ("_context", "_continue", "_term")
+
+    def __init__(self, term: Any, context: KernelContext, continue_: Any) -> None:
+        self._term = term
+        self._context = context
+        self._continue = continue_
+
+    def _continued(self, directions: Any) -> Any:
+        enu = np.stack(
+            [
+                np.asarray(directions.dir_l, dtype=np.float64),
+                np.asarray(directions.dir_m, dtype=np.float64),
+                np.asarray(directions.dir_n, dtype=np.float64),
+            ],
+            axis=-1,
+        )
+        return _direction_batch(self._context, self._continue(enu))
+
+    def delay_s(self, antenna_idx: int, directions: Any, time_mjd: float) -> Any:
+        return self._term.delay_s(antenna_idx, self._continued(directions), time_mjd)
+
+    def slant_tec_tecu(
+        self, antenna_idx: int, directions: Any, *, time_mjd: float | None = None
+    ) -> Any:
+        return self._term.slant_tec_tecu(
+            antenna_idx, self._continued(directions), time_mjd=time_mjd
+        )
+
+
+def _continued_baseline_terms(context: KernelContext) -> tuple[Any, ...]:
+    """Return the baseline terms with ``Q``'s ``T`` and ``Z`` delays continued.
+
+    A ``Q`` whose ``bandwidth_delay_terms`` list neither is returned as it is,
+    the same object, so its arithmetic is untouched.
+    """
+    import copy
+    import dataclasses
+
+    from radiosim.core.jones.baseline_errors import SmearingFactorJones
+
+    floor = float(context.elevation_floor_sine)
+    order = int(context.mapping_order)
+    terms: list[Any] = []
+    for term in context.baseline_terms:
+        delays = (
+            term.non_geometric_delays if isinstance(term, SmearingFactorJones) else None
+        )
+        if delays is None or (delays.troposphere is None and delays.ionosphere is None):
+            terms.append(term)
+            continue
+        changes: dict[str, Any] = {}
+        if delays.troposphere is not None:
+            changes["troposphere"] = _ContinuedDelaySource(
+                delays.troposphere,
+                context,
+                lambda enu: _mapping_directions(enu, floor, order),
+            )
+        if delays.ionosphere is not None:
+            changes["ionosphere"] = _ContinuedDelaySource(
+                delays.ionosphere,
+                context,
+                lambda enu: folded_directions(enu, floor, SCREEN_FOLD_ORDER),
+            )
+        continued = copy.copy(term)
+        continued._non_geometric_delays = dataclasses.replace(delays, **changes)
+        terms.append(continued)
+    return tuple(terms)
 
 
 def _without_elevation_floor(term: Any) -> Any:

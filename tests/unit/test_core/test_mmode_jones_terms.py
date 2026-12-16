@@ -166,6 +166,28 @@ POINTING: dict[str, Any] = {
 }
 
 
+#: ``Kd`` whose two feeds differ on one antenna, ``Rc`` and ``X``: each makes
+#: ``Q``'s channel average differ between the four products of two feeds.
+FEED_DELAY: dict[str, Any] = {
+    "reference_frequency_hz": 0.0,
+    "delay_s": 0.0,
+    "per_antenna": [
+        {"antenna": 1, "feed": 0, "delay_s": 4e-7},
+        {"antenna": 1, "feed": 1, "delay_s": 1e-7},
+    ],
+}
+REFLECTION: dict[str, Any] = {"amplitude": 0.3, "cable_delay_s": 4e-7}
+CROSSHAND_DELAY: dict[str, Any] = {"reference_frequency_hz": 0.0, "delay_s": 3e-7}
+
+
+def _smearing(*terms: str) -> dict[str, Any]:
+    return {
+        "bandwidth_smearing": True,
+        "time_smearing": False,
+        "bandwidth_delay_terms": list(terms),
+    }
+
+
 def _mapping(
     root: Path,
     *,
@@ -176,6 +198,7 @@ def _mapping(
     latitude_deg: float = LATITUDE_DEG,
     frequencies: tuple[float, ...] = FREQUENCIES,
     samples: int = 65,
+    output_basis: str | None = None,
 ) -> dict[str, Any]:
     mapping = frames.mmode_mapping(
         root, frame=frame, beams=beams or APERTURE, samples=samples
@@ -191,6 +214,8 @@ def _mapping(
     }
     if jones is not None:
         mapping["jones"] = jones
+    if output_basis is not None:
+        mapping["receptors"]["output_basis"] = output_basis
     return mapping
 
 
@@ -266,6 +291,175 @@ CASES: dict[str, dict[str, Any]] = {
 }
 
 
+#: ``Q`` with a delay that differs between the feeds: its factor multiplies each
+#: native product, before ``H`` and before ``M``.  ``closure`` and ``circular``
+#: catch an ``M`` or an ``H`` on the wrong side of it.
+FEED_SMEARING_CASES: dict[str, dict[str, Any]] = {
+    "unequal-feed-delay": {"jones": {"Kd": FEED_DELAY, "Q": _smearing("Kd")}},
+    "cable-reflection": {"jones": {"Rc": REFLECTION, "Q": _smearing("Rc")}},
+    "crosshand-delay": {"jones": {"X": CROSSHAND_DELAY, "Q": _smearing("X")}},
+    "closure": {
+        "jones": {
+            "value_convention": "casa_disk",
+            "M": BASELINE["M"],
+            "Kd": FEED_DELAY,
+            "Q": _smearing("Kd"),
+        }
+    },
+    "circular": {
+        "jones": {"Kd": FEED_DELAY, "Q": _smearing("Kd")},
+        "output_basis": "circular",
+    },
+    "circular-closure": {
+        "jones": {
+            "value_convention": "casa_disk",
+            "M": BASELINE["M"],
+            "Kd": FEED_DELAY,
+            "Q": _smearing("Kd"),
+        },
+        "output_basis": "circular",
+    },
+}
+
+
+@pytest.mark.parametrize("case", FEED_SMEARING_CASES)
+def test_bandwidth_smearing_of_each_feed_product_converges_to_the_rime_sum(
+    tmp_path: Path, case: str
+) -> None:
+    """At ``1456e56b`` m-mode dropped this factor, geometry included: 2.2e-1 of
+    the largest visibility for the unequal ``Kd``, 9.4e-2 for ``Rc``, 2.3e-2 for
+    ``X``, 1.4e-1 in the circular basis."""
+    kwargs = FEED_SMEARING_CASES[case]
+    request = _request(tmp_path / "with", **kwargs)
+    expected = _rime(request)
+    assert _relative(_harmonic_cube(request, lmax=32, nside=16), expected) < FRAME_BOUND
+    # The delays' own share of the smearing is visible: the same run with the
+    # geometric smearing alone is far outside the bound.
+    geometric = {**kwargs["jones"], "Q": _smearing()}
+    without = _rime(_request(tmp_path / "without", **{**kwargs, "jones": geometric}))
+    assert _relative(without, expected) > 20.0 * FRAME_BOUND
+
+
+@pytest.mark.parametrize(
+    "jones",
+    [
+        {**TROPOSPHERE_SIMPLE, "Q": _smearing("T")},
+        {**IONOSPHERE_GRADIENT, "Q": _smearing("Z")},
+    ],
+    ids=["T", "Z"],
+)
+def test_a_listed_troposphere_or_ionosphere_delay_is_continued_with_its_term(
+    tmp_path: Path, jones: dict[str, Any]
+) -> None:
+    """``Q`` reads ``T``'s and ``Z``'s delays where the kernel reads the terms,
+    continued below the floor; at ``1456e56b`` ``[T]`` raised ``ValueError`` at a
+    quadrature node below the horizon."""
+    request = _request(tmp_path, jones=jones)
+    assert _relative(_harmonic_cube(request, lmax=32, nside=16), _rime(request)) < (
+        FRAME_BOUND
+    )
+
+
+def _low_cube(request: Any, *, lmax: int, nside: int) -> np.ndarray:
+    """The horizon-free harmonic cube of a sky that comes near the horizon."""
+    from radiosim.core.mmode.frame import build_frozen_frame
+    from radiosim.core.mmode.harmonics import polarized_packed_block_table
+    from radiosim.core.mmode.types import MMODE_EXPANSION_TANGENT_FRAME
+
+    grid = request.era_grid
+    longitude, latitude, height = solver._site_geodetic(  # pyright: ignore[reportPrivateUsage]
+        request.location
+    )
+    frame = build_frozen_frame(
+        start_time=grid.start_time_iso,
+        longitude_deg=longitude,
+        latitude_deg=latitude,
+        height_m=height,
+    )
+    context = solver._kernel_context(request, frame, grid)  # pyright: ignore[reportPrivateUsage]
+    cirs, stokes, _icrs = solver._resolve_point_component(  # pyright: ignore[reportPrivateUsage]
+        request, frame, context, lmax=lmax
+    )
+    floor = solver.elevation_floor_sine(frame, cirs)
+    assert 0.0 < floor < 0.05
+    context = dataclasses.replace(
+        context,
+        elevation_floor_sine=floor,
+        mapping_order=solver.mapping_continuation_order(lmax, floor),
+    )
+    mmax = min(lmax, 2 * nside - 1)
+    table = polarized_packed_block_table(lmax=lmax, mmax=mmax)
+    return solver.contract_and_synthesize(
+        grid=grid,
+        table=table,
+        transfer=solver.build_production_transfer(
+            context=context, frame=frame, nside=nside, table=table, horizon=False
+        ),
+        sky=solver.polarized_point_sky_coefficients(
+            table=table,
+            cirs=cirs,
+            stokes_per_frequency=stokes,
+            tangent_frame=MMODE_EXPANSION_TANGENT_FRAME,
+        ),
+        mmax=mmax,
+    )
+
+
+@pytest.mark.parametrize(
+    ("letter", "term"),
+    [
+        (
+            "T",
+            {
+                **TROPOSPHERE_SIMPLE["T"],
+                "array_reference_tolerance": {
+                    "slant_delay_m": 0.05,
+                    "slant_opacity": 1e-2,
+                },
+            },
+        ),
+        (
+            "Z",
+            {
+                **IONOSPHERE_GRADIENT["Z"],
+                "array_reference_tolerance": {"slant_tec_tecu": 0.5},
+            },
+        ),
+    ],
+)
+def test_a_listed_delay_of_a_low_source_moves_the_cube_as_it_moves_rime(
+    tmp_path: Path, letter: str, term: dict[str, Any]
+) -> None:
+    """A source 2.7 degrees up at its lowest, where the kernel is continued
+    just below it.  Neither cube has converged at ``lmax`` 32 (``8e-3`` and
+    ``5e-2`` of the largest visibility, the same with and without the delay),
+    so the delay's effect is compared: m-mode's change with ``rime``'s.
+
+    ``Z``'s gradient gives each antenna its own slant TEC, a change of 6.1e-5 of
+    the largest visibility, matched to 1.2e-6 here and 2.3e-7 at ``lmax`` 64.
+    ``T`` under ``array_reference`` gives both antennas one slant delay, so its
+    difference cancels exactly in both solvers; at ``1456e56b`` the m-mode run
+    raised ``ValueError`` instead."""
+    term = {**term, "minimum_elevation_deg": 2.0}
+    cubes, sums = [], []
+    for name, listed in (("listed", (letter,)), ("geometric", ())):
+        request = _request(
+            tmp_path / name,
+            jones={letter: term, "Q": _smearing(*listed)},
+            points=LOW,
+            latitude_deg=-30.7,
+        )
+        cubes.append(_low_cube(request, lmax=32, nside=16))
+        sums.append(_rime(request))
+    scale = float(np.max(np.abs(sums[0])))
+    change = (cubes[0] - cubes[1]) - (sums[0] - sums[1])
+    assert float(np.max(np.abs(change))) < 3e-6 * scale
+    if letter == "T":
+        assert np.array_equal(cubes[0], cubes[1])
+    else:
+        assert float(np.max(np.abs(sums[0] - sums[1]))) > 3e-5 * scale
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_the_converged_harmonic_cube_is_the_rime_sum(tmp_path: Path, case: str) -> None:
     request = _request(tmp_path / "with", **CASES[case])
@@ -319,10 +513,11 @@ def test_every_term_with_squint_and_pointing_passes_the_certificate_and_the_gate
         **BASELINE,
         **IONOSPHERE_GRADIENT,
         "B": {"model": polynomial},
+        "X": {**ELECTRONICS["X"], "delay_s": 5e-8},
         "T": troposphere,
-        # Row 58 made the choice explicit; [] keeps every non-geometric delay out
-        # of the bandwidth envelope, as this test measured before it existed.
-        "Q": {**BASELINE["Q"], "bandwidth_delay_terms": []},
+        # Every delay of the chain in the bandwidth envelope: ``Rc``, ``X`` and
+        # the unequal ``Kd`` smear each product of two feeds differently.
+        "Q": _smearing("Rc", "Kd", "X", "T", "Z"),
     }
     mapping = _mapping(
         tmp_path,

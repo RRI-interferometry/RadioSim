@@ -95,6 +95,7 @@ __all__ = [
     "receptor_row_indices",
     "resolved_chain_matrices",
     "resolved_receptor_matrices",
+    "resolved_reporting_matrices",
 ]
 
 #: ``K`` is the *existing* geometric phase at its established sign, so
@@ -468,7 +469,9 @@ def bridged_stokes_matrices() -> dict[str, np.ndarray]:
     }
 
 
-def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any, ...]:
+def resolved_receptor_matrices(
+    *, receptors: Any, instrument: Any, native_feeds: bool = False
+) -> tuple[Any, ...]:
     r"""Return each solver antenna row's constant sky-basis receptor matrix.
 
     The canonical chain is ``J_p = H_p ... C_p E_p P_p ...``; an antenna's
@@ -494,6 +497,11 @@ def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any,
         The resolved array-wide receptor inventory and its one ``output_basis``.
     instrument : SolverInstrumentView
         The solver view whose antenna row order indexes the returned tuple.
+    native_feeds : bool, optional
+        Stop at the native feeds: return ``C_p`` without ``H_p``, for a run
+        whose ``Q`` multiplies each product of two native feeds by its own
+        channel average (:func:`resolved_reporting_matrices` is then applied
+        after that factor).
     """
     from radiosim.core.jones.receptor import basis_transform_matrix, receptor_matrix
 
@@ -505,9 +513,33 @@ def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any,
     for number in instrument.antenna_numbers:
         resolved = by_number[int(number)]
         config = receptor_matrix(resolved.basis, float(resolved.feed_rotation_rad))
+        if native_feeds:
+            matrices.append(np.asarray(config, dtype=np.complex128))
+            continue
         transform = basis_transform_matrix(resolved.basis, receptors.output_basis)
         matrices.append(np.asarray(transform @ config, dtype=np.complex128))
     return tuple(matrices)
+
+
+def resolved_reporting_matrices(*, receptors: Any, instrument: Any) -> tuple[Any, ...]:
+    """Return each antenna row's basis transform ``H_p``, or ``()`` if all are ``I``.
+
+    The matrices of the direct solver's own
+    :class:`~radiosim.core.jones.receptor.BasisTransformJones`, the same ones
+    :func:`~radiosim.core.visibility.reporting_basis_transform` applies to a
+    contracted block of native-feed products.
+    """
+    from radiosim.core.jones.receptor import BasisTransformJones
+
+    matrices = tuple(
+        np.asarray(matrix, dtype=np.complex128)
+        for matrix in BasisTransformJones(
+            receptors=receptors, instrument=instrument
+        ).matrices
+    )
+    if all(bool(np.all(matrix == np.eye(2))) for matrix in matrices):
+        return ()
+    return matrices
 
 
 def resolved_chain_matrices(
@@ -517,6 +549,7 @@ def resolved_chain_matrices(
     terms: Sequence[Any],
     frequencies_hz: np.ndarray,
     time_mjd: float,
+    native_feeds: bool = False,
 ) -> tuple[np.ndarray, ...]:
     r"""Return each antenna row's ``H_p (...) C_p`` product at every channel.
 
@@ -544,6 +577,9 @@ def resolved_chain_matrices(
         The run's channel centres.
     time_mjd : float
         The run's first sample, UTC Modified Julian Date.
+    native_feeds : bool, optional
+        Leave ``H`` out, as the direct solver's chain does when ``Q`` smears
+        the products of two native feeds differently.
 
     Returns
     -------
@@ -558,10 +594,11 @@ def resolved_chain_matrices(
     from radiosim.core.jones_terms import CANONICAL_CHAIN_ORDER
 
     by_letter: dict[str, Any] = {
-        "H": BasisTransformJones(receptors=receptors, instrument=instrument),
         "C": ReceptorConfigJones(receptors=receptors, instrument=instrument),
         **{str(term.name): term for term in terms},
     }
+    if not native_feeds:
+        by_letter["H"] = BasisTransformJones(receptors=receptors, instrument=instrument)
     if any(by_letter[letter].is_direction_dependent for letter in by_letter):
         raise ValueError("a direction-dependent term has no constant chain matrix")
     backend = NumPyBackend()
