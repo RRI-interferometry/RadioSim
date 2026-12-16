@@ -50,11 +50,8 @@ from radiosim.core.receptor import InvalidReceptorConfigError
 from radiosim.io.config_resolution import ConfigSchemaError
 from tests.fixtures.configs import valid_config_mapping, visibility_section
 
-# The site stays at 1073 m, not HERA's registry 1051.69 m: this file builds its
-# own site, and the exact zero at the reference antenna below holds because the
-# geodetic round trip of that position is exact at 1073 m (at 1051.69 m the
-# same comparison gives 4.4e-15 rad, a rounding difference).
-LONGITUDE_DEG, LATITUDE_DEG, HEIGHT_M = 21.4283, -30.72152, 1073.0
+# The shared test site (``valid_config_mapping``), at HERA's registry height.
+LONGITUDE_DEG, LATITUDE_DEG, HEIGHT_M = 21.4283, -30.72152, 1051.69
 SITE = EarthLocation.from_geodetic(
     LONGITUDE_DEG * u.deg, LATITUDE_DEG * u.deg, HEIGHT_M * u.m
 )
@@ -124,8 +121,10 @@ def _vectors(alt: np.ndarray, az: np.ndarray) -> np.ndarray:
     )
 
 
-def _batch(alt: np.ndarray, az: np.ndarray) -> DirectionBatch:
-    pole = apparent_celestial_pole(TIME, SITE)
+def _batch(
+    alt: np.ndarray, az: np.ndarray, site: EarthLocation = SITE
+) -> DirectionBatch:
+    pole = apparent_celestial_pole(TIME, site)
     east, north, up = _vectors(alt, az).T
     return DirectionBatch.from_horizontal(
         alt_rad=alt,
@@ -139,11 +138,11 @@ def _batch(alt: np.ndarray, az: np.ndarray) -> DirectionBatch:
     )
 
 
-def _frames() -> AntennaLocalFrames:
+def _frames(height_m: float = HEIGHT_M) -> AntennaLocalFrames:
     return AntennaLocalFrames.from_site(
         latitude_deg=LATITUDE_DEG,
         longitude_deg=LONGITUDE_DEG,
-        height_m=HEIGHT_M,
+        height_m=height_m,
         positions_enu_m=POSITIONS,
     )
 
@@ -347,8 +346,15 @@ def test_the_shared_geometry_error_grows_with_the_array() -> None:
     """What ``array_reference`` leaves out at each station, at 11 to 80 degrees."""
     alt, az = _angles(4000)
     keep = alt < math.radians(80.0)
-    batch = _batch(alt[keep], az[keep])
-    own, shared = _frame_term("az_za", _frames()), _frame_term("az_za", None)
+    site_1073 = EarthLocation.from_geodetic(
+        LONGITUDE_DEG * u.deg, LATITUDE_DEG * u.deg, 1073.0 * u.m
+    )
+    batch = _batch(alt[keep], az[keep], site_1073)
+    # At 1073 m the reference antenna's geodetic round trip is exact, so its own
+    # frame equals the shared one to the bit; at 1051.69 m the round trip leaves
+    # 4.4e-15 rad.  The shared frame does not use the height.
+    own = _frame_term("az_za", _frames(height_m=1073.0))
+    shared = _frame_term("az_za", None)
     sizes = [
         float(
             _wrap(own.field_angles(row, batch) - shared.field_angles(row, batch)).max()

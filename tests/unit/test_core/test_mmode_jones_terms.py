@@ -320,6 +320,9 @@ def test_every_term_with_squint_and_pointing_passes_the_certificate_and_the_gate
         **IONOSPHERE_GRADIENT,
         "B": {"model": polynomial},
         "T": troposphere,
+        # Row 58 made the choice explicit; [] keeps every non-geometric delay out
+        # of the bandwidth envelope, as this test measured before it existed.
+        "Q": {**BASELINE["Q"], "bandwidth_delay_terms": []},
     }
     mapping = _mapping(
         tmp_path,
