@@ -1237,12 +1237,15 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
 
     # Measured with RadioSim's pole at the Celestial Intermediate Pole.  About the
     # Earth-fixed axis, as before, the same angles were up to 4.3e-5 deg larger
-    # and drifted 4 to 11 times faster over the three samples.
+    # and drifted 4 to 11 times faster over the three samples.  Re-measured at
+    # checkpoint 2 (two fresh processes, osx-arm64) when the HERA site took its
+    # registry height, 1051.69 m (row A3): every angle fell by 1.8e-11 to
+    # 4.5e-11 deg, the same amounts as on the A3 branch without the pole change.
     expected_exact_degrees = np.array(
         [
-            [0.05431539923982403, 0.06448037250910961, 0.04292970563445364],
-            [0.054315262255598455, 0.0644801789657417, 0.04292962608310695],
-            [0.054315124595288734, 0.06447998498869878, 0.0429295454980291],
+            [0.05431539921056293, 0.06448037249022984, 0.04292970558979865],
+            [0.054315262226795356, 0.06448017894752348, 0.04292962603873185],
+            [0.05431512456684185, 0.06447998497098945, 0.042929545453857555],
         ]
     )
     np.testing.assert_allclose(
