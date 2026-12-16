@@ -495,9 +495,11 @@ def test_every_term_with_squint_and_pointing_passes_the_certificate_and_the_gate
     """All ten terms, squint and a tilt in one public solve, against ``rime``.
 
     Both sources stay up, so the cube differs from ``rime`` by the deficit the gate
-    records, the truncation of the folded kernel at ``lmax = 16`` (6.6e-4 of the
-    largest visibility); that the two agree to
+    records, the truncation of the folded kernel at ``lmax = 16`` (4.9e-4 of the
+    largest visibility, the two within 5.0e-7 of it); that the two agree to
     the frozen-frame floor leaves no room for a missing or misplaced term.
+    ``Q`` lists every delay of the chain, so ``Rc``, ``X`` and the unequal ``Kd``
+    smear each product of two feeds differently.
     """
     troposphere = {
         **TROPOSPHERE_NIELL["T"],
