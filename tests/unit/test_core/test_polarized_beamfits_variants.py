@@ -369,7 +369,11 @@ def test_a_mixed_run_reproduces_the_dual_run_on_every_formed_product(
     _, other = _run(
         tmp_path / "s",
         scalar,
-        {"frame": "az_za", **_one_single(_single("x", 90.0, 0.0))},
+        {
+            "frame": "az_za",
+            "antenna_geometry": "per_antenna",
+            **_one_single(_single("x", 90.0, 0.0)),
+        },
     )
     difference = np.abs(other.visibilities[formed] - mixed.visibilities[formed])
     assert np.max(difference) > 1e-2 * scale

@@ -138,7 +138,13 @@ def test_simulate_requires_the_pixel_sum_accuracy_of_a_map(
     """``--sky-model gsm`` without it names the option and what its values buy."""
     antenna_path = write_minimal_antenna_file(tmp_path)
     arguments = _simulate_args(
-        antenna_path, "--sky-model", "gsm", "--output-frame", "icrs"
+        antenna_path,
+        "--sky-model",
+        "gsm",
+        "--output-frame",
+        "icrs",
+        "--healpix-pixel-measure",
+        "catalogue_flux",
     )
 
     result = CliRunner().invoke(cli, arguments)

@@ -671,7 +671,9 @@ def test_oskar_noise_is_the_same_on_numpy_jax_and_dask(tmp_path: Path) -> None:
 
     results = {
         backend: _run(
-            tmp_path / backend, noise=_oskar_noise(), execution={"backend": backend}
+            tmp_path / backend,
+            noise=_oskar_noise(),
+            execution=backend_execution(backend),
         )
         for backend in ("numpy", "jax", "dask")
     }

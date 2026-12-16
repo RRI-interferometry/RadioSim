@@ -399,6 +399,8 @@ def test_calculation_type_is_absent_from_the_schema_and_the_package() -> None:
         "healpix_pixel_measure",
         # How a Gaussian source is evaluated; unrelated too.
         "gaussian_source_model",
+        # The pixel-sum accuracy the HEALPix sampling advice aims at; unrelated too.
+        "pixel_sum_accuracy",
     }
     assert set(
         RadioSimConfig.model_fields["visibility"].annotation.model_fields

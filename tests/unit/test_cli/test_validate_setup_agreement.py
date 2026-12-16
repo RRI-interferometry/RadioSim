@@ -164,6 +164,7 @@ def _drifting_screen() -> dict[str, Any]:
     """A ``jones:`` section m-mode refuses: a screen that drifts over the array."""
     return {
         "Z": {
+            "antenna_geometry": "per_antenna",
             "tec": {
                 "kind": "turbulent",
                 "vertical_tec_tecu": 10.0,
@@ -458,7 +459,7 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
                 {"antenna": {"kind": "number", "number": 7}, "basis": "circular"}
             ],
         },
-        visibility={"sky_representation": "healpix_map"},
+        visibility={"sky_representation": "healpix_map", "pixel_sum_accuracy": 0.01},
     )
     mapping["beams"] = _offset_reflector_beams()
     mapping["sky_model"] = _healpix_sky()
@@ -602,7 +603,7 @@ def test_validate_names_checks_a_failed_step_withheld(tmp_path: Path) -> None:
     mapping = _mmode(
         tmp_path,
         jones={"G": {}},
-        visibility={"sky_representation": "healpix_map"},
+        visibility={"sky_representation": "healpix_map", "pixel_sum_accuracy": 0.01},
     )
     mapping["sky_model"] = _healpix_sky()
     config_path = write_config_yaml(tmp_path, mapping, name="withheld.yaml")

@@ -48,9 +48,13 @@ from radiosim.core.jones.troposphere import (
 from radiosim.core.jones_errors import InvalidJonesConfigError
 from radiosim.core.receptor import InvalidReceptorConfigError
 from radiosim.io.config_resolution import ConfigSchemaError
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, visibility_section
 
-LONGITUDE_DEG, LATITUDE_DEG, HEIGHT_M = 21.4283, -30.72152, 1051.69
+# The site stays at 1073 m, not HERA's registry 1051.69 m: this file builds its
+# own site, and the exact zero at the reference antenna below holds because the
+# geodetic round trip of that position is exact at 1073 m (at 1051.69 m the
+# same comparison gives 4.4e-15 rad, a rounding difference).
+LONGITUDE_DEG, LATITUDE_DEG, HEIGHT_M = 21.4283, -30.72152, 1073.0
 SITE = EarthLocation.from_geodetic(
     LONGITUDE_DEG * u.deg, LATITUDE_DEG * u.deg, HEIGHT_M * u.m
 )
@@ -207,7 +211,7 @@ def test_both_solvers_hand_the_terms_the_pole_of_date(
     assert visibility.DirectionBatch is visibility_healpix.DirectionBatch
     for representation in ("point_sources", "healpix_map"):
         mapping = valid_config_mapping(
-            tmp_path, visibility={"sky_representation": representation}
+            tmp_path, visibility=visibility_section(representation)
         )
         source = mapping["sky_model"]["sources"][0]
         source["representation"] = representation

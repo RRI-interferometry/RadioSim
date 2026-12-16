@@ -240,6 +240,7 @@ _JONES: dict[str, Any] = {
     "Rc": {"amplitude": 0.02, "cable_delay_s": 1.5e-7},
     "Kd": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-9},
     "Z": {
+        "antenna_geometry": "per_antenna",
         "tec": {
             "kind": "gradient",
             "vertical_tec_tecu": 40.0,
@@ -249,6 +250,7 @@ _JONES: dict[str, Any] = {
         "minimum_elevation_deg": 0.0,
     },
     "T": {
+        "antenna_geometry": "per_antenna",
         "zenith_delay": {"kind": "explicit"},
         "mapping_function": "simple",
         "minimum_elevation_deg": 0.0,

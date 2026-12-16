@@ -465,7 +465,10 @@ def healpix_bearing_mapping(tmp_path: Path) -> dict[str, Any]:
     measure the cube it integrates now.
     """
     mapping = family_mapping(tmp_path, "mmode_point_stokes_i")
-    mapping["visibility"] = {"sky_representation": "healpix_map"}
+    mapping["visibility"] = {
+        "sky_representation": "healpix_map",
+        "pixel_sum_accuracy": 0.01,
+    }
     mapping["sky_model"] = {
         "flux_unit": "Jy",
         "sources": [

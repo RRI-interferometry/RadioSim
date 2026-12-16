@@ -167,7 +167,14 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mount: str) -> np.ndar
         execution={"sky_loading": {"executor": "thread", "max_workers": 1}},
     )
     mapping["instrument"] = _instrument(tmp_path, mount_type=mount)
-    mapping["receptors"] = {**mapping.get("receptors", {}), "frame": "az_za"}
+    mapping["receptors"] = {
+        **mapping.get("receptors", {}),
+        "frame": "az_za",
+        # One shared frame: XX + YY is invariant under a rotation common to both
+        # antennas, which per-antenna frames would not give.
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-4},
+    }
     result = Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
     assert {a.mount_type for a in result.instrument.antennas} == {mount}
     return np.asarray(result.visibilities)

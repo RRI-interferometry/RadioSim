@@ -932,6 +932,7 @@ _PAIR_DELAY = {
 #: height gives the antennas different zenith delays.
 _TROPOSPHERE = {
     "T": {
+        "antenna_geometry": "per_antenna",
         "mapping_function": "niell",
         "geoid_undulation_m": 0.0,
         "minimum_elevation_deg": 1.0,
@@ -947,6 +948,7 @@ _TROPOSPHERE = {
 }
 _IONOSPHERE = {
     "Z": {
+        "antenna_geometry": "per_antenna",
         "minimum_elevation_deg": 1.0,
         "tec": {
             "kind": "gradient",
@@ -1121,6 +1123,7 @@ def test_the_choice_is_required_when_a_term_carries_a_delay(
         {"Rc": {"amplitude": 0.1, "cable_delay_s": 0.0}},
         {
             "Z": {
+                "antenna_geometry": "per_antenna",
                 "minimum_elevation_deg": 1.0,
                 "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
                 "faraday": {"rotation_measure_rad_m2": 0.5},

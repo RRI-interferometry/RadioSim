@@ -1147,8 +1147,12 @@ def test_public_factory_and_evaluation_signatures_hide_loader_seam() -> None:
         "frequency_hz",
         "time_mjd",
         "backend",
+        "celestial_pole_enu",
     )
     assert operation.parameters["backend"].default is None
+    # The pole of date in the beam's local frame (row 56); ``None`` keeps the
+    # geodetic pole for callers that state no time-dependent pole.
+    assert operation.parameters["celestial_pole_enu"].default is None
     # No boresight keywords: the beam system resolves each antenna's body
     # frame at load and reads a squint feed's boresight altitude from it.
 

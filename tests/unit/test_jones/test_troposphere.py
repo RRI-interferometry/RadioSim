@@ -1096,7 +1096,7 @@ def test_the_resolved_atmosphere_is_in_the_terms_own_record() -> None:
         "hydrostatic_zenith_opacity": [[0.03], [0.03]],
         "wet_zenith_opacity": [[0.0], [0.0]],
     }
-    assert config["orthometric_heights_m"] == [1073.0, 1073.0]
+    assert config["orthometric_heights_m"] == [1051.69, 1051.69]
     assert config["zenith_hydrostatic_delay_m"] == [2.25, 2.25]
 
 

@@ -395,7 +395,10 @@ def _mapping(tmp_path: Path, measure: str | None, representation: str = "healpix
             }
         ],
     )
-    mapping["visibility"] = {"sky_representation": representation}
+    mapping["visibility"] = {
+        "sky_representation": representation,
+        "pixel_sum_accuracy": 0.01,
+    }
     if measure is not None:
         mapping["visibility"]["healpix_pixel_measure"] = measure
     return mapping
