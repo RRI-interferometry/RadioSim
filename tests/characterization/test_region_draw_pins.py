@@ -103,8 +103,8 @@ _MEASURED = {
         "26856f11d907d9f38cad12861f8090453f4954bb4b41de2742288fc91556a116",
     ),
     "cone/extragalactic_point_clustered": (
-        8263,
-        "69fd6a2d0e4a3fd90c3c0d96e7100b781b1af6d66d2dc77caecfa58164d36158",
+        8265,
+        "e6585616860c6bc16a8b3ef3aeb7a8014fcbf80962783a4da20141b50a6e20e3",
     ),
     "cone/extragalactic_healpix_isotropic": (
         22,
@@ -112,7 +112,7 @@ _MEASURED = {
     ),
     "cone/extragalactic_healpix_clustered": (
         22,
-        "a56bed588320c2a386efcc1cfe6cf859b9459063da1038f6b47af3aee81026c2",
+        "f061fde431b10245bfea2b034473d303c48c068e9dcc48d2d15bc11421400508",
     ),
     "box/poisson_point": (
         6096,
@@ -123,8 +123,8 @@ _MEASURED = {
         "92d0dea581fba0586a4c668591dac31757eaa00b95c6f86ed44ac6e1dc6eb482",
     ),
     "box/extragalactic_point_clustered": (
-        5508,
-        "f158e9473a0f83d9739cdef583ad60916620b445d4dc27f72cbf8fde8d05e901",
+        5507,
+        "970cf3bb9a04d3e48af02090cb2036bd0b3f4fa1b373889b4fb998849417e69c",
     ),
     "box/extragalactic_healpix_isotropic": (
         20,
@@ -132,7 +132,7 @@ _MEASURED = {
     ),
     "box/extragalactic_healpix_clustered": (
         20,
-        "8c68843362e7e94e32b86930ed2789a54a962fa41409b17001e1a488d1f371e1",
+        "a210c131c5ab5e9e0620e2a3d9df0e9922955e4370936404ac6c30ffaf491dfd",
     ),
     "union/poisson_point": (
         4092,
@@ -143,8 +143,8 @@ _MEASURED = {
         "c1d1b9fa19f3faab98a939ae379a3f461f7758b288c978e8974d3fc36d34dbd5",
     ),
     "union/extragalactic_point_clustered": (
-        3646,
-        "355ef3c745b9d6979545ebc05965786f51c428c030ff4cf2a7f3dd3f3fc8bbe1",
+        3648,
+        "0e76ca193d4a4c1ae009f27af663ceca1336c66cc8803cdb2f349e00b35cb45a",
     ),
     "union/extragalactic_healpix_isotropic": (
         14,
@@ -152,7 +152,7 @@ _MEASURED = {
     ),
     "union/extragalactic_healpix_clustered": (
         14,
-        "2982e5c53bdac6417fa56a5d2b5537d824c5b1df8d02f0f5f5fa85865558131a",
+        "074e6c7a94cd80bbcf4d2137ccd83e15440cf39d9bfdfac05b70090fd0e976d3",
     ),
 }
 #: The linux-64 cells, measured on 2026-12-11 on ``compute04`` (AMD Ryzen 9
@@ -170,56 +170,76 @@ _MEASURED = {
 #: (``GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX``) moved 16 of the 20
 #: draws, so they also depend on the host's glibc, which the session requires
 #: at its default selection.
-#: The clustered cells are ``None`` since the 2PACF transform changed: their
-#: earlier values describe the old transform and no new ones were measured on
-#: linux-64, so they fail until somebody records them there.
+#: At checkpoint 2 (2026-12-16) every linux-64 cell was re-measured on
+#: ``compute04`` (four processes, py311 and py312 alike, all equal): queue row 79
+#: gave each synthetic population its own random stream and integrated the
+#: source counts to rounding, which moves every draw, and the 2PACF fix moves
+#: the clustered ones.  No merge after both rows (``a4a0afe5``) moved a draw.
 _MEASURED_LINUX_64: dict[str, tuple[int, str] | None] = {
     "sky/poisson_point": (
-        71509,
-        "57f80c05708637ff39929d990a38b23d681e5fe8d3e71296e5e36ebe6ae227a3",
+        70560,
+        "d52861c8d5f1fb672845540609990c98173ee4bdb580b79f2d2a222734957155",
     ),
     "cone/poisson_point": (
-        9596,
-        "1ee31ee83016fea125e42cf5b76740ddf46634e3e43e66a766f04ef1a9b53d1e",
+        9378,
+        "1ef17e392dfb03371bf766e51652eaeb0819faf30777fd91f3d87c01f2149add",
     ),
     "cone/extragalactic_point_isotropic": (
-        7635,
-        "28d88f585911ccc717722a9ceab2775c63528cb4d65fcf342c4fb014b1d9e9d5",
+        7809,
+        "8cf05a0549fc11f79624fd101b09098859f1582ab2dd368414cff042e2fb287d",
     ),
-    "cone/extragalactic_point_clustered": None,
+    "cone/extragalactic_point_clustered": (
+        8265,
+        "aa145ffe5771e59cdd7fc70b180d95c1cf15ea45b90cbfcf0f84c4badf43bfe4",
+    ),
     "cone/extragalactic_healpix_isotropic": (
         22,
-        "a9384e9f45f44790fbef07a125468914615196c634b5c50f176341311541d201",
+        "3b83266a81704ac7a5bda02caff0e8452a626b5096dd0b43c34133dadb4d12bf",
     ),
-    "cone/extragalactic_healpix_clustered": None,
+    "cone/extragalactic_healpix_clustered": (
+        22,
+        "f061fde431b10245bfea2b034473d303c48c068e9dcc48d2d15bc11421400508",
+    ),
     "box/poisson_point": (
-        6272,
-        "c53337df7af4ea3b38b7dd988b25ae127bdfce75a239e639f33876ae8e6b47dc",
+        6096,
+        "fabccbfcc510407748cbebbf9230ba907f6b388e9b17a7f76e117427c826ab0f",
     ),
     "box/extragalactic_point_isotropic": (
-        4959,
-        "b9e6d488d7bf0330d9e5e7a3edc4a72485f3acc4d24dfba75243fd7dfa292dd9",
+        5099,
+        "6cfa9b623a33608f9b8d7c662a985c415281b9efe9e1d3e9e3354c273072d355",
     ),
-    "box/extragalactic_point_clustered": None,
+    "box/extragalactic_point_clustered": (
+        5507,
+        "d5f7441176405d6f8dc781350132f8bae06c65178e46add0ba0cce4cad2f9322",
+    ),
     "box/extragalactic_healpix_isotropic": (
         20,
-        "f30b24afd316b59f020b49b7ec35542d6698fa08b9c73d63ebda07618af98cb7",
+        "32b5ff81b86f841bd8df885ea783333182622ba6f4cc04820bc5635af0897ab9",
     ),
-    "box/extragalactic_healpix_clustered": None,
+    "box/extragalactic_healpix_clustered": (
+        20,
+        "a210c131c5ab5e9e0620e2a3d9df0e9922955e4370936404ac6c30ffaf491dfd",
+    ),
     "union/poisson_point": (
-        4236,
-        "3f7b58e2f5cc0962d21568ec6712b9def54b366660ae51cac12bb03321d2aec9",
+        4092,
+        "8543491dbcbe3fcd925012faed93c1114345002d85de6bc42e73b498529b8a58",
     ),
     "union/extragalactic_point_isotropic": (
-        3326,
-        "e2601fe693c0a9937188634d8293e469a20b29b293c64b81e5d7dc8d338a6790",
+        3440,
+        "c2662fe352851347d60b0af90d24c31d31fe394cf0cf214a1c6da2a06dbf63c7",
     ),
-    "union/extragalactic_point_clustered": None,
+    "union/extragalactic_point_clustered": (
+        3648,
+        "f2bc6be8e9aa928cfd5db0cf9c2fc9cf4fc93cf41d9d9a216c76f4996852fc99",
+    ),
     "union/extragalactic_healpix_isotropic": (
         14,
-        "518ff4800c7f7e6754d4745469d1eb292b2bf512b6858b8439b2dd1dbfcb9af6",
+        "0988317acf1f6df2644367851ee7f06dee61ff8cb8b8f37763e7b559d6fa2936",
     ),
-    "union/extragalactic_healpix_clustered": None,
+    "union/extragalactic_healpix_clustered": (
+        14,
+        "074e6c7a94cd80bbcf4d2137ccd83e15440cf39d9bfdfac05b70090fd0e976d3",
+    ),
 }
 _PINS = {
     "linux-64-py311": _MEASURED_LINUX_64,

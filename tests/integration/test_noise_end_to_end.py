@@ -129,6 +129,8 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: the test site went from 1073 m to HERA's registry height, 1051.69 m (row A3).
 #: The two rows were measured on a branch without rows 47 and 62; every cell
 #: was re-measured on the merged tree at checkpoint 2.
+#: Row 69 then moved both digests again: ``receptor_sha256`` no longer hashes
+#: each receptor's rule, so every ``scientific_sha256`` moved once.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
         "237c3e0ea87c54d9fd80b2f17d13565cea2cb2920200843fca47c7224192a343"
@@ -145,16 +147,16 @@ NOISY_HYBRID_SCIENTIFIC_SHA256 = {
 }
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "f6870e7682186ebfbddbed44c8848964265f59733cf1788ec4b0111a19f45690"
+        "dbb75f0b46e85e02d8de81d67493e52052230601bf9af26bae896bfe94fed407"
     ),
     "osx-arm64-py312": (
-        "18f0384138de9547b98bdb461fcbed36dd7c6d35579ea7b1fd698dd0d213cbe6"
+        "b30846504732854de4caca92fe125fd16aa70ad16004e7b696a77559a4cf8e82"
     ),
     "linux-64-py311": (
-        "d97e6cebed9bdc35b94913fda55bcb4481b852f2ef654bfde7693f6ea0fe44a7"
+        "6af8c002c8bd2b2eb8e7063946d9b9d5a07ef929debfa097aa24d12ee65a1b58"
     ),
     "linux-64-py312": (
-        "4bf6156eb1cc6e4523c02a4869e0f4eff58677014c1bd3eadf1fd8134a1e4b52"
+        "ac0f276a10de805c1cd07375d49bcf7973ddddbd9f454f2069fa4bb62037cf59"
     ),
 }
 

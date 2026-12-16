@@ -896,6 +896,13 @@ def _require_characterization_digest(
 #: 3.11) until a static turbulent screen and a continued troposphere entered the
 #: solver (owner rows A5 and A6): the governed source bytes alone, every cube
 #: byte-identical.
+#: At checkpoint 2 (2026-12-16) they moved once more, measured on the merged
+#: tree: row 69 and owner item A7 took each receptor's rule out of
+#: ``receptor_sha256`` and the gate record out of the digest, and the governed
+#: sources changed (a docstring and the low-elevation advice).  The osx-arm64
+#: cells (Python 3.11) were ``8cb4d1c2...`` (point Stokes I), ``93bb92f5...`` (point full Stokes), ``adf185f7...`` (circular receptor) and
+#: ``4277f7f4...`` (single scalar mode) before.  The linux-64 cells were measured then
+#: for the first time, on ``compute04`` under the test session's CPU pin.
 #:
 #: No other environment cell is claimed; a run in one fails the characterization
 #: test rather than skipping it.  A further cell is admitted only after
@@ -906,41 +913,65 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
     {
         "mmode_single_scalar_mode": MappingProxyType(
             {
+                "linux-64-py311": (
+                    "42581fc1e101fff31e0e938d246822570d456a5f24d894ea630d322fdb6db570",
+                ),
+                "linux-64-py312": (
+                    "23b7d339c55ed070c25b3e8de09e6bb9548ee63557938fcf373fdf4651f48f93",
+                ),
                 "osx-arm64-py311": (
-                    "4277f7f404c7109442f9b0713390ef361c7820e1f5b055b0f3455a514770809a",
+                    "fc09aaf0e51ac79cc4c55f89ad5e94fffcac24b5fe1dc64c880e614e04191faa",
                 ),
                 "osx-arm64-py312": (
-                    "16acb30158e69cb550dfe24b9584ca286b590eafd121a9677c5691b64f65eaed",
+                    "874208b979d180da412c1f2d2b132dd8bdb5604354b8871ba61c1f999ff3b21f",
                 ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
+                "linux-64-py311": (
+                    "b2cac73b871fa7c2d755fec2c6f430eb3d76c86cfecacb6e6f9571916a4caf2b",
+                ),
+                "linux-64-py312": (
+                    "235aea559d6d427a80cc72763e182d01facc99325b10503171fbb7f8a51674f6",
+                ),
                 "osx-arm64-py311": (
-                    "8cb4d1c29075e6e36bee20254d81c575f9b1df7486e92612ce635dfe3936d6a5",
+                    "92286dd6c40f8f0642c17596230fcff67a5baaad1c348be4f9978da4415fcacc",
                 ),
                 "osx-arm64-py312": (
-                    "87237c05dafd13466de41341e4b93011dea63749a3cc5b32ad7c38d403256c29",
+                    "beea43feb3fdc241fab73934f93bbc2c5f2185e902028f3b3a6a94070543c67f",
                 ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
+                "linux-64-py311": (
+                    "7a7f61b66b579918f5b86615bbfc1b3453319ca5cd9d990d79f6d4f8b9317d6d",
+                ),
+                "linux-64-py312": (
+                    "5f7b511d755ddea9fb2dc71cdb440fb1bc30a9f2c380b7438b0ebe2b87728a4d",
+                ),
                 "osx-arm64-py311": (
-                    "93bb92f58120d6026d67f2bbf2aefb8167c9add004f9f64110164359b50f3936",
+                    "7ec4cb215a5705aa75a859913be97dcb8c3e4876074c8b9d1b2879b4a047f8c2",
                 ),
                 "osx-arm64-py312": (
-                    "c561cee619921510656a4736d169e9ccc75e50f457c658ede0ae10de6d9a57a3",
+                    "17aee3f9d3af5d98276f49c38bcc1f7881d7932e07747b4a17677be6cccfb10f",
                 ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
+                "linux-64-py311": (
+                    "cfdfd9435ad45c9c476c6998ae38c7cdb689049cd7d35edfedb7216b70305683",
+                ),
+                "linux-64-py312": (
+                    "c734f426539b591b2f9a5eabdf2367a80a587f710e8dee6670150fa6ccbd589b",
+                ),
                 "osx-arm64-py311": (
-                    "adf185f7a386a8d2032517b7fde03aad9d91b9cb5908167d68b673b11de8cc2c",
+                    "d0c39bb63764dbb63576c6b4083ad3a1f2b8fa7722100929ad078dd10814f5e9",
                 ),
                 "osx-arm64-py312": (
-                    "cbabb5c9c26471c09e3069fb0afd88dbbc117a3d7a7c90eb0548903e2505d4f3",
+                    "1e52dc33b5491ddefcbba3e16ec4c6be9c286481624b125b9c32fa944c38a9c6",
                 ),
             }
         ),

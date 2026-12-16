@@ -363,19 +363,21 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: the latitude and height are hashed, the cube stayed bit-identical) and when
 #: the test site went from 1073 m to HERA's registry height, 1051.69 m (row A3).
 #: Those rows were measured without rows 47 and 62; every cell was re-measured
-#: on the merged tree at checkpoint 2.
+#: on the merged tree at checkpoint 2, after row 69 and A7 (the receptor
+#: fingerprint without its rule, the gate record out of the digest, and the
+#: governed sources' docstring and advice, which the frame certificate hashes).
 POINT_ONLY_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "b16d878a499dcb297ffe2c5124f460bf9f84f9dad5d6e8d659fc09cf4b6161a9"
+        "ff1cf86b5425ae15b6c578fb7d0044b36b7a0844924c710732576dbcc5b7a3d3"
     ),
     "osx-arm64-py312": (
-        "d0b7a3eaaa55e776374ff6c1b61aaed6b188e0c919f049253e9b907c591e0e26"
+        "9691264dc496ab2eb980fd4c9f0f01f3f631ea068241a3fc2cb797515ff8d33c"
     ),
     "linux-64-py311": (
-        "a823cc3949b287c57876ac35e9e59448d17db5742fab34f3ff9c45d0a6d27172"
+        "fc3ed6ee9263688cd2279795133737e16d271a8d21c44592220fdcd1a43dc8f7"
     ),
     "linux-64-py312": (
-        "138ef811596b6a4c0e45445863e3ceb2023fa5f6f124a173e9a70a62ee8ed5b1"
+        "841999f21457aa4267b984516e1814113a50516f39e8abe45d0cfd8cf93a73dd"
     ),
 }
 

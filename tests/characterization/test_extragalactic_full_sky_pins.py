@@ -69,8 +69,8 @@ _FULL_SKY = {
         "3605071777191f2dfc4ef357872bbd7d50bb08d81d936ce552a3074fbab35bc7",
     ),
     "point_clustered": (
-        287762,
-        "cbf09c050b99dec4c1e16ddc5c328c43e26967d958e0d84c284825a1fb0c49a5",
+        287724,
+        "8afd9e6a3c76d96c340a58b3d3b66709663f33cf26037456caae11a13f371b8c",
     ),
     "healpix_isotropic": (
         3072,
@@ -78,7 +78,7 @@ _FULL_SKY = {
     ),
     "healpix_clustered": (
         3072,
-        "f4b48823a97e8cb26a8c647f12106d4621bdb8bace82899db6d4046aae958ec4",
+        "9aad1007edc354ba7878aeef3e7bf3a29471565d16cfba806c211e7522a171ac",
     ),
 }
 #: The linux-64 cells, measured on 2026-12-11 on ``compute04`` (AMD Ryzen 9
@@ -95,20 +95,28 @@ _FULL_SKY = {
 #: (``GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX``) moved 16 of the 20
 #: draws, so they also depend on the host's glibc, which the session requires
 #: at its default selection.
-#: The clustered cells are ``None`` since the 2PACF transform changed: their
-#: earlier values describe the old transform and no new ones were measured on
-#: linux-64, so they fail until somebody records them there.
+#: At checkpoint 2 (2026-12-16) every linux-64 cell was re-measured on
+#: ``compute04`` (four processes, py311 and py312 alike, all equal): queue row 79
+#: gave each synthetic population its own random stream and integrated the
+#: source counts to rounding, which moves every draw, and the 2PACF fix moves
+#: the clustered ones.  No merge after both rows (``a4a0afe5``) moved a draw.
 _FULL_SKY_LINUX_64: dict[str, tuple[int, str] | None] = {
     "point_isotropic": (
-        286560,
-        "1b6d893333bab31f3231b91afe2e3ff2e0ad82d8e295320402702c56e73fa03d",
+        287651,
+        "7e17df0eabd428d255909a62197f4faac49ce0a271a74bddcc069a543d99dd8f",
     ),
-    "point_clustered": None,
+    "point_clustered": (
+        287724,
+        "c67a6c4fbeb932d5c8e9444747a703541aceda4306592be6b09486179b8e22ec",
+    ),
     "healpix_isotropic": (
         3072,
-        "09467f8ed3f039380250a31e8fe8446a1ef2b9e2465d1253b92095f5f1ad12c9",
+        "3b912ec8b83b1a502ae4ba8ced28f15c4cf3aa1e5fcb9708e05c1f52bd46aa67",
     ),
-    "healpix_clustered": None,
+    "healpix_clustered": (
+        3072,
+        "aaf77a3be22aa89ce4946d1ef277ce9ff7322867e0018b9607206fe286910d95",
+    ),
 }
 _PINS = {
     "linux-64-py311": _FULL_SKY_LINUX_64,
