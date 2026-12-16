@@ -48,7 +48,11 @@ from radiosim.core.jones.troposphere import (
 from radiosim.core.jones_errors import InvalidJonesConfigError
 from radiosim.core.receptor import InvalidReceptorConfigError
 from radiosim.io.config_resolution import ConfigSchemaError
-from tests.fixtures.configs import valid_config_mapping, visibility_section
+from tests.fixtures.configs import (
+    backend_execution,
+    valid_config_mapping,
+    visibility_section,
+)
 
 # The shared test site (``valid_config_mapping``), at HERA's registry height.
 LONGITUDE_DEG, LATITUDE_DEG, HEIGHT_M = 21.4283, -30.72152, 1051.69
@@ -725,7 +729,7 @@ def _one_source_cube(
             "exposure_rule": "full_cadence",
         },
         baseline_selection={"correlations": "cross"},
-        execution={"backend": backend},
+        execution=backend_execution(backend),
         **sections,
     )
     mapping["instrument"]["source"]["path"] = str(layout)

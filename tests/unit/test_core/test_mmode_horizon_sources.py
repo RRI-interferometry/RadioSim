@@ -258,7 +258,7 @@ def test_the_dense_stages_run_on_the_selected_backend(
     cubes: dict[str, np.ndarray] = {}
     for name, execution in (
         ("numpy", {"backend": "numpy"}),
-        ("jax", {"backend": "jax"}),
+        ("jax", {"backend": "jax", "jax": {"device": "cpu"}}),
         ("dask", {"backend": "dask", "dask": {"chunks": "whole_array"}}),
     ):
         seen.clear()
