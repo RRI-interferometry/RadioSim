@@ -47,6 +47,13 @@ PARITY_TOLERANCE: dict[str, dict[str, float]] = {
     "jax": {"rtol": 1e-12, "atol": 0.0},
 }
 
+#: Absolute floor for the JAX cases that need one, as a fraction of the cube's
+#: largest element: one float64 epsilon.  The cross-hands of the ``az_za`` and
+#: ``ludwig3`` HEALPix cases cancel to order 1e-16 beside parallel hands of 4.69, so they
+#: are round-off of that sum with no digit of their own to compare.  The two
+#: backends differ there by 1.8e-16 on linux-64; on osx-arm64 both cancel alike.
+CANCELLED_CROSS_HAND_FLOOR = float(np.finfo(np.float64).eps)
+
 
 def _optional_backend(name: str):
     if name == "jax":
@@ -66,6 +73,7 @@ def assert_backend_parity(
     build_cube: Callable[[Any], Any],
     *,
     backend_name: str,
+    jax_peak_floor: float = 0.0,
 ) -> None:
     """Assert the parity rule for one cube builder on one backend.
 
@@ -78,6 +86,10 @@ def assert_backend_parity(
         rather than the noise floor.
     backend_name
         ``"dask"`` or ``"jax"``.  NumPy is the reference and is always run.
+    jax_peak_floor
+        Absolute floor for JAX, as a fraction of the reference cube's largest
+        element.  Zero unless the case has correlations that cancel to round-off;
+        Dask stays bit-identical whatever is passed.
     """
     reference_backend = get_backend("numpy")
     reference = np.asarray(reference_backend.to_numpy(build_cube(reference_backend)))
@@ -90,7 +102,13 @@ def assert_backend_parity(
     if tolerance["rtol"] == 0.0 and tolerance["atol"] == 0.0:
         np.testing.assert_array_equal(actual, reference)
     else:
-        np.testing.assert_allclose(actual, reference, **tolerance)
+        floor = jax_peak_floor * float(np.max(np.abs(reference)))
+        np.testing.assert_allclose(
+            actual,
+            reference,
+            rtol=tolerance["rtol"],
+            atol=tolerance["atol"] + floor,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -329,6 +347,7 @@ def _efield_beams_block(tmp_path) -> dict[str, Any]:
             "kind": "fits",
             "path": str(written.path),
             "normalization": "uvbeam_peak_common_v1",
+            "time_convention": "exp_plus_i_omega_t",
         },
     }
 
@@ -591,22 +610,67 @@ def test_healpix_path_parity_with_a_configured_term(
 # ``ludwig3`` on an alt-az array needs a parked feed angle at the zenith.
 
 _FRAME_CASES: tuple[tuple[str, dict[str, Any] | None, dict[str, Any], Any], ...] = (
-    ("az_za", None, {"frame": "az_za"}, "alt-az"),
+    (
+        "az_za",
+        None,
+        {
+            "frame": "az_za",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
+        "alt-az",
+    ),
     (
         "az_za-nasmyth",
         None,
-        {"frame": "az_za"},
+        {
+            "frame": "az_za",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
         ("alt-az+nasmyth-l", "alt-az+nasmyth-r"),
     ),
-    ("az_za-mixed", None, {"frame": "az_za"}, ("alt-az", "equatorial")),
-    ("ludwig3", None, {"frame": "ludwig3"}, "fixed"),
+    (
+        "az_za-mixed",
+        None,
+        {
+            "frame": "az_za",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
+        ("alt-az", "equatorial"),
+    ),
+    (
+        "ludwig3",
+        None,
+        {
+            "frame": "ludwig3",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
+        "fixed",
+    ),
     (
         "ludwig3-parked",
         None,
-        {"frame": "ludwig3", "default": {"parked_feed_angle_deg": 23.0}},
+        {
+            "frame": "ludwig3",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+            "default": {"parked_feed_angle_deg": 23.0},
+        },
         ("alt-az", "alt-az+nasmyth-r"),
     ),
-    ("all+az_za", _PARITY_ALL_TERMS, {"frame": "az_za"}, "alt-az"),
+    (
+        "all+az_za",
+        _PARITY_ALL_TERMS,
+        {
+            "frame": "az_za",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        },
+        "alt-az",
+    ),
 )
 
 
@@ -692,7 +756,13 @@ def test_healpix_path_parity_with_the_receptor_frame(
             pixel_measure="catalogue_flux",
         )
 
-    assert_backend_parity(build, backend_name=backend_name)
+    assert_backend_parity(
+        build,
+        backend_name=backend_name,
+        jax_peak_floor=(
+            CANCELLED_CROSS_HAND_FLOOR if label in {"az_za", "ludwig3"} else 0.0
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -727,6 +797,8 @@ _PARITY_TROPOSPHERE: dict[str, Any] = {
         "surface_meteorology": _PARITY_SURFACE_METEOROLOGY,
         "geoid_undulation_m": 25.0,
         "mapping_function": "niell",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
         "minimum_elevation_deg": 0.0,
         "opacity": {
             "model": "per_channel",
@@ -745,6 +817,8 @@ _PARITY_TROPOSPHERE_P676: dict[str, Any] = {
         "surface_meteorology": _PARITY_SURFACE_METEOROLOGY,
         "geoid_undulation_m": 25.0,
         "mapping_function": "niell",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
         "minimum_elevation_deg": 5.0,
         "opacity": {"model": "itu_r_p676_12_annex2", "water_vapour": "surface_density"},
     }
@@ -768,6 +842,8 @@ _PARITY_TROPOSPHERE_SIMPLE: dict[str, Any] = {
             "zenith_wet_delay_m": 0.3,
         },
         "mapping_function": "simple",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -776,6 +852,8 @@ _PARITY_IONOSPHERE: dict[str, Any] = {
     "Z": {
         "tec": {"kind": "constant", "vertical_tec_tecu": 60.0},
         "shell_height_km": 350.0,
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
         "faraday": {
             "rotation_measure_rad_m2": 2.5,
@@ -794,6 +872,8 @@ _PARITY_IONOSPHERE_GRADIENT: dict[str, Any] = {
             "evaluated_at": "pierce_point_shell",
         },
         "shell_height_km": 250.0,
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -818,6 +898,8 @@ _PARITY_IONOSPHERE_TURBULENT: dict[str, Any] = {
                 "reference_epoch_utc": "2024-12-31T23:00:00",
             },
         },
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -827,6 +909,8 @@ _PARITY_IONOSPHERE_TURBULENT: dict[str, Any] = {
 _PARITY_IONOSPHERE_DERIVED_FARADAY: dict[str, Any] = {
     "Z": {
         "tec": {"kind": "constant", "vertical_tec_tecu": 60.0},
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
         "faraday_from_tec": {
             "field_model": "igrf14",
@@ -866,13 +950,47 @@ _PARITY_EVERY_TERM = {
     **_PARITY_TROPOSPHERE,
     **_PARITY_IONOSPHERE,
     **_PARITY_CLOSURE_ERROR,
-    **_PARITY_SMEARING,
+    # The feeds of ``Kd`` differ and ``X`` and ``Rc`` are there, so ``Q`` is one
+    # complex factor per product of two feeds.
+    "Q": {
+        **_PARITY_SMEARING["Q"],
+        "bandwidth_delay_terms": ["Rc", "Kd", "X", "T", "Z"],
+    },
 }
 
 _PARITY_7H_CASES = [
     ("M", _PARITY_CLOSURE_ERROR),
     ("Q", _PARITY_SMEARING),
     ("M+Q", {**_PARITY_CLOSURE_ERROR, **_PARITY_SMEARING}),
+    (
+        "Q-delays",
+        {
+            "Kd": {
+                "reference_frequency_hz": 0.0,
+                "per_antenna": [
+                    {"antenna": 1, "feed": 0, "delay_s": 3.0e-7},
+                    {"antenna": 1, "feed": 1, "delay_s": 3.0e-7},
+                ],
+            },
+            **_PARITY_IONOSPHERE_GRADIENT,
+            "Q": {**_PARITY_SMEARING["Q"], "bandwidth_delay_terms": ["Kd", "Z"]},
+        },
+    ),
+    (
+        "Q-feed-delays",
+        {
+            "Rc": {"amplitude": 0.4, "cable_delay_s": 7.0e-7},
+            "Kd": {
+                "reference_frequency_hz": 0.0,
+                "per_antenna": [{"antenna": 1, "feed": 0, "delay_s": 3.0e-7}],
+            },
+            "X": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-7},
+            "Q": {
+                **_PARITY_SMEARING["Q"],
+                "bandwidth_delay_terms": ["Rc", "Kd", "X"],
+            },
+        },
+    ),
 ]
 
 _PARITY_7G_CASES = [
@@ -1017,7 +1135,11 @@ def test_point_path_parity_with_every_implemented_term(
             tmp_path,
             _PARITY_EVERY_TERM,
             mount_types="alt-az",
-            receptors={"frame": "az_za"},
+            receptors={
+                "frame": "az_za",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+            },
         )
     )
     sources = _workload_point_sources(polarized=True, gaussian=False)

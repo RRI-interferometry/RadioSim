@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
@@ -15,6 +16,11 @@ from radiosim.core.beam.aperture import (
     _gauss_legendre,  # pyright: ignore[reportPrivateUsage]
     build_aperture_specification,
     evaluate_aperture_response,
+)
+from radiosim.core.beam.dual_reflector import (
+    DUAL_REFLECTOR_CONTRACT,
+    OffsetDualReflectorEvaluator,
+    dual_reflector_optics,
 )
 from radiosim.core.beam.errors import (
     BeamAngularDomainError,
@@ -44,6 +50,7 @@ from radiosim.core.beam.models import (
     ResolvedEllipticalApertureBeamModel,
     ResolvedGaussianTaper,
     ResolvedNumericalIlluminationBeamModel,
+    ResolvedOffsetDualReflectorBeamModel,
     ResolvedOpenWaveguideIllumination,
     ResolvedParabolicSquaredTaper,
     ResolvedParabolicTaper,
@@ -1523,6 +1530,96 @@ def _converged_hankel(
     return result
 
 
+def _numerical_dish_field(
+    model: ResolvedNumericalIlluminationBeamModel,
+    diameter_m: float,
+    *,
+    real_dtype: np.dtype[Any],
+) -> Callable[[np.ndarray], np.ndarray]:
+    """Return the dish field as a function of the radius in units of ``D/2``."""
+    radius_m = real_dtype.type(diameter_m) / real_dtype.type(2.0)
+
+    def field(radii: np.ndarray) -> np.ndarray:
+        return _dish_field(
+            model.illumination,
+            _illumination_edge_angles(
+                model,
+                radii * radius_m,
+                diameter_m,
+                real_dtype=real_dtype,
+            ),
+            real_dtype=real_dtype,
+        )
+
+    return field
+
+
+#: Radial panels per unit of waveguide wall (in wavelengths) over which the
+#: magnitude integral of a sign-changing dish field is bounded.
+_MAGNITUDE_PANELS_PER_WALL = 64
+
+
+def _numerical_voltage_ceiling(
+    model: ResolvedNumericalIlluminationBeamModel,
+    diameter_m: float,
+    blockage_ratio: float | None,
+) -> float:
+    """Return a bound on ``|E|`` of a numerically integrated dish field.
+
+    ``E(u) = int_eps^1 f J0(pi u r) r dr / int_0^1 f r dr`` and ``|J0| <= 1``, so
+    ``|E| <= int_eps^1 |f| r dr / |int_0^1 f r dr|``, which is at most ``1`` for
+    a field of one sign.  The effective edge angle ``psi_e`` is below 90
+    degrees, where every illumination formula but one is nonnegative; the TE10
+    ground-plane waveguide ``(E + H)/2`` changes sign once a wall is wide
+    enough.  It is proved nonnegative by ``(b/lambda) sin(psi_e) <= 1`` for the
+    narrow wall (the first zero of the E-plane ``sinc``) and
+    ``(a/lambda) sin(psi_e) <= 3/2`` for the broad one (the H-plane's).
+
+    Otherwise ``int |f| r dr`` is bounded panel by panel with Cauchy-Schwarz,
+    ``sqrt(int f^2 r dr int r dr)``.  That needs no zero of ``f``, its
+    integrands are smooth, and it exceeds the integral by the square of the
+    panel width.
+    """
+    illumination = model.illumination
+    if (
+        type(illumination) is not ResolvedOpenWaveguideIllumination
+        or illumination.form != WAVEGUIDE_FORM_BOR1
+    ):
+        return 1.0
+    narrow = cast(float, illumination.narrow_wall_over_lambda)
+    broad = illumination.b_over_lambda
+    real_dtype = np.dtype(np.float64)
+    edge_angle = _illumination_edge_angles(
+        model,
+        np.array([diameter_m / 2.0], dtype=np.float64),
+        diameter_m,
+        real_dtype=real_dtype,
+    )
+    sin_edge = float(np.sin(edge_angle[0]))
+    if narrow * sin_edge <= 1.0 and broad * sin_edge <= 1.5:
+        return 1.0
+    field = _numerical_dish_field(model, diameter_m, real_dtype=real_dtype)
+    # First: a wall too wide for the evaluator's quadrature raises here too.
+    normalization = abs(
+        float(
+            _converged_hankel(
+                field, np.zeros(1, dtype=np.float64), 0.0, real_dtype=real_dtype
+            )[0]
+        )
+    )
+    if normalization <= np.finfo(np.float64).tiny:
+        raise BeamSamplingDerivationError(
+            "Numerical illumination has a zero or non-finite Hankel normalization."
+        )
+    lower = 0.0 if blockage_ratio is None else float(blockage_ratio)
+    panels = _MAGNITUDE_PANELS_PER_WALL * math.ceil(max(narrow, broad, 1.0))
+    radii, jacobian = _panel_nodes(lower, panels, real_dtype=real_dtype)
+    power = (np.asarray(field(radii)) ** 2 * radii * jacobian).reshape(panels, -1)
+    area = (radii * jacobian).reshape(panels, -1)
+    magnitude = np.sum(np.sqrt(np.sum(power, axis=1) * np.sum(area, axis=1)))
+    return float(magnitude) / normalization
+
+
 def _numerical_voltage(
     model: ResolvedNumericalIlluminationBeamModel,
     sin_theta: np.ndarray,
@@ -1539,20 +1636,7 @@ def _numerical_voltage(
     integrates the lit ring ``[epsilon, 1]``, so the boresight response carries
     the blockage loss.  Both integrals use :func:`_converged_hankel`.
     """
-    radius_m = real_dtype.type(diameter_m) / real_dtype.type(2.0)
-
-    def field(radii: np.ndarray) -> np.ndarray:
-        return _dish_field(
-            model.illumination,
-            _illumination_edge_angles(
-                model,
-                radii * radius_m,
-                diameter_m,
-                real_dtype=real_dtype,
-            ),
-            real_dtype=real_dtype,
-        )
-
+    field = _numerical_dish_field(model, diameter_m, real_dtype=real_dtype)
     normalization = _converged_hankel(
         field, np.zeros(1, dtype=real_dtype), 0.0, real_dtype=real_dtype
     )[0]
@@ -1578,6 +1662,7 @@ class _AnalyticScalarEvaluator:
     __slots__ = (
         "_antenna_diameter_m",
         "_aperture",
+        "_ceiling",
         "_definition",
         "_identity",
         "_real_dtype",
@@ -1606,6 +1691,7 @@ class _AnalyticScalarEvaluator:
         self._science = science
         self._taper = taper
         self._aperture = aperture
+        self._ceiling: float | None = None
 
     def voltage_feature_scale_rad(self, frequency_hz: float) -> float:
         if type(frequency_hz) is not float or not math.isfinite(frequency_hz):
@@ -1617,6 +1703,26 @@ class _AnalyticScalarEvaluator:
                 f"{self._identity}: frequency_hz must be positive."
             )
         return _C_M_PER_S / frequency_hz / self._science.diameter_max_m
+
+    def native_operator_ceiling(self, frequency_hz: float) -> float:
+        """Return a bound on ``|e|`` at every direction and frequency.
+
+        Every tapered, sinc and Airy response is the transform of a nonnegative
+        pupil over its own integral, and a mask, a surface phase or a second
+        mirror's shadow only lowers the integrand's magnitude, so ``1`` bounds
+        them.  A numerically integrated dish field may change sign
+        (:func:`_numerical_voltage_ceiling`); its shape is fixed in wavelengths,
+        so its bound does not depend on frequency either.
+        """
+        _ = self.voltage_feature_scale_rad(frequency_hz)
+        model = self._definition.model
+        if type(model) is not ResolvedNumericalIlluminationBeamModel:
+            return 1.0
+        if self._ceiling is None:
+            self._ceiling = _numerical_voltage_ceiling(
+                model, self._antenna_diameter_m, self._science.blockage_ratio
+            )
+        return self._ceiling
 
     def evaluate_numpy(
         self,
@@ -1869,6 +1975,11 @@ class _ShortDipoleEfieldEvaluator:
             )
         return _SHORT_DIPOLE_FEATURE_SCALE_RAD
 
+    def native_operator_ceiling(self, frequency_hz: float) -> float:
+        """Return ``1``: ``J_native`` projects an orthonormal pair of axes."""
+        _ = self.voltage_feature_scale_rad(frequency_hz)
+        return 1.0
+
     def evaluate_numpy(
         self,
         altitude_rad: np.ndarray,
@@ -1954,6 +2065,7 @@ class _LoadedAnalyticHandler:
         _AnalyticScalarEvaluator
         | _ShortDipoleEfieldEvaluator
         | OffsetReflectorEvaluator
+        | OffsetDualReflectorEvaluator
     )
 
 
@@ -2046,6 +2158,56 @@ def _with_secondary_shadow(
     return replace(specification, epsilon=max(authored, science.blockage_ratio))
 
 
+def _load_dual_reflector(
+    definition: ResolvedAnalyticBeamDefinition,
+    model: ResolvedOffsetDualReflectorBeamModel,
+    *,
+    antenna_diameter_m: float,
+    frequencies: tuple[float, ...],
+    real_dtype: np.dtype[Any],
+    result_dtype: np.dtype[Any],
+    handler_ordinal: int,
+) -> _LoadedAnalyticHandler:
+    """Load one traced offset pair; the model and its contract are the identity."""
+    scales = tuple(
+        (frequency, _C_M_PER_S / frequency / antenna_diameter_m)
+        for frequency in frequencies
+    )
+    fingerprint = _canonical_digest(
+        {
+            "schema_version": "tier3-beam-v1",
+            "kind": "analytic_handler",
+            "contract": DUAL_REFLECTOR_CONTRACT,
+            "model": model,
+            "effective_dimensions": _effective_assignment_dimensions(
+                definition, antenna_diameter_m
+            ),
+            "observation_frequencies_hz": frequencies,
+            "voltage_feature_scale_by_frequency": scales,
+        }
+    )
+    handler_id = f"beam-{handler_ordinal:04d}-{fingerprint[:12]}"
+    optics = dual_reflector_optics(
+        model, diameter_m=antenna_diameter_m, identity=handler_id
+    )
+    return _LoadedAnalyticHandler(
+        state=LoadedBeamHandlerState(
+            handler_id=handler_id,
+            kind="analytic",
+            definition_fingerprint=definition.definition_fingerprint,
+            scientific_fingerprint=fingerprint,
+            file=None,
+            voltage_feature_scale_by_frequency=scales,
+        ),
+        evaluator=OffsetDualReflectorEvaluator(
+            optics,
+            identity=handler_id,
+            real_dtype=real_dtype,
+            result_dtype=result_dtype,
+        ),
+    )
+
+
 def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
     definition: ResolvedAnalyticBeamDefinition,
     *,
@@ -2101,6 +2263,21 @@ def _load_analytic_handler(  # pyright: ignore[reportUnusedFunction]
                 real_dtype=real_dtype,
                 result_dtype=result_dtype,
             ),
+        )
+    if type(definition.model) is ResolvedOffsetDualReflectorBeamModel:
+        if aperture_physics is not None:
+            raise TypeError(
+                "the offset dual reflector carries no aperture physics; "
+                "configuration validation should already have rejected it"
+            )
+        return _load_dual_reflector(
+            definition,
+            definition.model,
+            antenna_diameter_m=antenna_diameter_m,
+            frequencies=frequencies,
+            real_dtype=real_dtype,
+            result_dtype=result_dtype,
+            handler_ordinal=handler_ordinal,
         )
     science = _science(definition, antenna_diameter_m)
     taper = _resolve_taper_transform(definition, science, real_dtype=real_dtype)

@@ -241,6 +241,21 @@ no default, and it enters the beam's scientific fingerprint.
   written as a function of :math:`\psi`; nothing is added, so
   :math:`A(\psi) = P(\psi)`.
 
+**Sizes are in wavelengths, so the illumination does not change with
+frequency.** ``b_over_lambda``, ``narrow_wall_over_lambda`` and
+``height_wavelengths`` are one number per run, applied at every channel. The
+horn, waveguide or dipole therefore keeps its electrical size: at 200 MHz it is
+physically half as large as at 100 MHz, the dish field :math:`A(\psi)` is the
+same at both, and the beam is a function of :math:`D\sin\theta/\lambda` alone
+(``q`` and ``focal_ratio`` are dimensionless too). For all three illuminations
+under both models, the response at 200 MHz and :math:`\sin\theta/2` equals the
+one at 100 MHz and :math:`\sin\theta` to 2e-15 of the peak (400 directions,
+prime focus). A real feed has a fixed
+size in metres: its pattern narrows and the edge of the dish darkens as the
+frequency rises, which these models leave out. Over a narrow band, give the size
+at the band centre, :math:`a\nu/c`. Over a wide band, run each sub-band with its
+own value, or use a BeamFITS file, which holds every channel's own beam.
+
 **Bounds.** Both models require the rim to lie below 90 degrees from the axis
 as seen from the focus, :math:`\psi_e < 90^\circ`, which is the effective focal
 ratio :math:`M f/D > 0.25` (a deep Cassegrain primary with a shallow
@@ -315,7 +330,8 @@ beam-assignment resolution with ``InvalidBeamGeometryError``. With
 ``aperture_physics.blockage`` the two central disks combine by set union (the
 larger one is the shadow and the support legs run from its edge). The mode
 leaves out diffraction at the second mirror, shaped mirrors, off-axis layouts
-and the wave calculation of the pair; for those dishes use a BeamFITS file.
+and the wave calculation of the pair. Unblocked offset pairs, shaped ones
+included, are :ref:`offset-dual-reflector`; for the rest use a BeamFITS file.
 
 The elliptical aperture is a uniformly illuminated elliptical pupil with
 diameter :math:`D_N` along North and :math:`D_E` along East. Mapping the pupil
@@ -398,10 +414,13 @@ FITS and assignment modes
 
 A FITS source has ``kind: fits``, ``path``, ``normalization: peak`` or
 ``normalization: uvbeam_peak_common_v1``,
-``angular_interpolation: bilinear``, and ``frequency_interpolation: cubic`` or
-``linear``. The first three option values shown are defaults where applicable.
+``angular_interpolation: bilinear`` or ``bicubic``, and
+``frequency_interpolation: cubic`` or ``linear``. The first three option values
+shown are defaults where applicable.
 That one ``normalization`` field selects which of **two** accepted subsets of
-the same file RadioSim reads, and nothing else in the document does.
+the same file RadioSim reads, and nothing else in the document does. A file with
+complex samples also needs ``time_convention``, under either subset
+(:ref:`beamfits-time-convention`).
 
 The default ``peak`` subset is deliberately scalar. RadioSim accepts finite
 ``efield`` or ``simple`` data on a regular full-visible-hemisphere ``az_za``
@@ -410,9 +429,9 @@ basis transform, unit bandpass, peak normalization, and a strictly increasing
 frequency axis. The evaluated voltage is the scalar complex response on the
 diagonal of a 2x2 E-Jones matrix. Power beams, circular feeds in the *file*,
 non-identity bases, other coordinate systems or mounts, and arbitrary
-cross-polarization are rejected. Angular interpolation is bilinear; frequency
-interpolation is exactly linear or cubic with no extrapolation or method
-fallback.
+cross-polarization are rejected. Angular interpolation is bilinear or bicubic
+(:ref:`beamfits-angular-interpolation`); frequency interpolation is exactly
+linear or cubic. Neither extrapolates or falls back to another method.
 
 Rejecting circular feeds in a ``peak`` BeamFITS file does not restrict the
 receptor model. ``receptors`` supplies the receptor basis and any static feed
@@ -433,6 +452,7 @@ accepted subset below (:ref:`stage3-full-efield`).
        normalization: peak
        angular_interpolation: bilinear
        frequency_interpolation: cubic
+       # time_convention: required here if the file has complex samples
 
    # Ordered per-antenna FITS assignments
    beams:
@@ -458,6 +478,85 @@ Assignments are ordered and nonempty. Antenna references are tagged by
 references without reading FITS content. ``Simulator.setup`` resolves every
 reference against the canonical instrument, requires complete coverage, and
 loads the resulting handlers atomically.
+
+.. _beamfits-angular-interpolation:
+
+Interpolation between the samples of a BeamFITS file
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``angular_interpolation`` is the spline through the stored azimuth and
+zenith-angle samples, for both ``normalization`` values. Both splines pass
+through every sample.
+
+``bilinear`` (the default)
+   Error second order in the grid step, at most :math:`h^2|f''|/8` along each
+   axis. It never exceeds its neighbouring samples.
+``bicubic``
+   Error fourth order for a smooth beam: pyuvdata's ``az_za_simple`` with its
+   default cubic degrees. It needs at least four zenith-angle rows. It can
+   overshoot between samples, and it spreads a jump or noise in the samples over
+   the cells around it, so it is the better choice only for a beam that is
+   smooth on its grid. The choice is recorded in the beam definition and changes
+   ``scientific_sha256``.
+
+Largest error of the response over 60 000 random directions, against closed
+forms, for full-efield files of two crossed dipoles, alone and times a Gaussian
+power beam of that full width (grid steps are azimuth by zenith angle, peak
+response 1):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Beam
+     - Grid (deg)
+     - ``bilinear``
+     - ``bicubic``
+   * - dipoles
+     - 1 x 1
+     - 7.6e-5
+     - 2.6e-9
+   * - dipoles, 30 deg
+     - 1 x 1
+     - 4.2e-4
+     - 9.6e-7
+   * - dipoles, 10 deg
+     - 1 x 1
+     - 3.5e-3
+     - 6.2e-5
+   * - dipoles, 10 deg
+     - 5 x 5
+     - 6.5e-2
+     - 9.3e-3
+
+On a 1 degree grid one call with 100 000 directions took 341 ms bilinear and
+367 ms bicubic for a scalar file, and 276 ms and 388 ms for a full-efield one
+(medians of 5, M1 Max).
+
+The m-mode solver's frame certificate integrates each sample over time by
+Gauss-Legendre quadrature and refuses a run whose integral still changes when the
+rule is refined. The slope of a bilinear beam jumps at every node, which slows
+that convergence. One smooth scalar file
+(:math:`\cos^2` of the zenith angle, 1 by 5 degree grid, one channel, three
+antennas) was refused by ``execution.simulator: mmode`` under ``bilinear``
+(``MModeFrameCertificateFailed``) and ran to the end under ``bicubic``.
+
+A full-efield file is not interpolated in its stored components. The azimuth and
+zenith-angle directions turn once per turn of azimuth, so next to the zenith even
+a uniform field varies as :math:`\cos` and :math:`\sin` of the azimuth, and
+interpolating it linearly errs by :math:`\Delta az^2/8` of the field itself.
+RadioSim interpolates :math:`K = J_{\rm native} R(az_{uv})^{\mathsf T}`, which is
+single valued at the zenith, and turns the result back by :math:`R(az_{uv})`. A
+field uniform in that basis has no interpolation error. For the dipoles on a
+2 by 1 degree grid the bilinear error within 5 degrees of the zenith is 3.8e-5,
+where the stored components give 1.9e-4. The gain is near the zenith, where a
+dish beam has its peak. Toward the horizon a bare dipole varies *twice* per turn
+in the new basis, and there bilinear is up to twice as far off as it was (3.0e-4
+against 1.5e-4 on that grid); use ``bicubic`` or a finer grid if that matters.
+
+pyuvdata, and so pyuvsim, interpolates the stored components. A full-efield
+response between samples therefore differs from pyuvdata's by the two
+interpolation errors, and not at the samples. A scalar response is pyuvdata's own
+under either method.
 
 Path and provenance rules
 -------------------------
@@ -1038,7 +1137,8 @@ Every field is required.
   (they describe the equivalent paraboloid of an offset dual-reflector system,
   W. V. T. Rusch et al., IEEE Trans. Antennas Propag. 38, 1141, 1990). Both
   use the same formula. A Mizuguchi-compensated pair has zero equivalent tilt,
-  so its block would be the identity and is rejected.
+  so its block would be the identity and is rejected; write such a pair as an
+  ``offset_dual_reflector`` beam instead.
 - ``feed_tilt_deg``: the angle between the feed axis and the parent axis,
   positive toward the aperture centre, nonzero and inside (-90, 90). A feed
   aimed at the rim bisector has
@@ -1114,13 +1214,330 @@ at F/D 1 with a clearance of 0.1 D the peak cross-polar level is -28.25 dB
 (PO) against -28.23 dB (closed form), and at F/D 0.6 with no clearance
 -22.38 dB against -22.31 dB. The co-polar pattern is the authored symmetric
 beam: the offset dish's asymmetric illumination is not modelled, and the
-illumination models do not take the block.
+illumination models do not take the block. For two-mirror dishes
+:ref:`offset-dual-reflector` traces the whole aperture field.
 
 **Exclusions.** An antenna may not carry both the block and ``beams.squint``
 (the same mechanism twice; ``OffsetReflectorError``), and
 ``execution.simulator: mmode`` refuses the block
 (``mmode_offset_reflector``). A document without the block keeps its
 handlers, cube and fingerprints.
+
+.. _offset-dual-reflector:
+
+Offset dual reflectors, conic and shaped
+----------------------------------------
+
+``beams.model.kind: offset_dual_reflector`` is an unblocked offset Gregorian
+or Cassegrain pair, as on MeerKAT (unshaped), SKA-Mid and the ngVLA (shaped).
+RadioSim traces the feed's rays over both mirrors in geometrical optics and
+transforms the field they leave on the aperture.
+
+.. code-block:: yaml
+
+   beams:
+     mode: analytic
+     model:
+       kind: offset_dual_reflector
+       convention: geometrical_optics_aperture_field_v1
+       system: gregorian                    # or cassegrain
+       main_focal_length_m: 7.2
+       aperture_centre_offset_m: 9.1
+       offset_direction_position_angle_deg: 180.0
+       subreflector_eccentricity: 0.28959   # < 1 gregorian, > 1 cassegrain
+       interfocal_distance_m: 1.25
+       subreflector_axis_angle_deg: 56.365  # beta
+       feed_axis_angle_deg: 88.410          # alpha
+       subreflector_half_angle_deg: 55.0
+       feed: {kind: gaussian, edge_taper_db: 16.0}
+       compensation: {kind: mizuguchi_dragone, max_equivalent_tilt_deg: 0.01}
+       shaping: {kind: uniform_gaussian, edge_taper_db: 12.0, uniform_radius_fraction: 0.5}
+
+The example is an 18 m dish (``instrument.default_diameter_m: 18.0``) with the
+7.2 m focal length, 9.1 m offset and 55 degree cone of ngVLA Antenna Memo 4
+(S. Srikanth, 2019); the eccentricity and angles were solved here for a
+compensated pair whose cone fills the rim. Every field is required.
+
+**Geometry.** All in the plane of symmetry; the antenna diameter ``D`` is the
+diameter of the projected aperture.
+
+- ``aperture_centre_offset_m``: from the main axis to the aperture centre.
+  ``offset_direction_position_angle_deg`` is that direction, North through East
+  in the dish body frame, looking out along the boresight.
+- ``interfocal_distance_m``: from the main focus to the feed (the conic's
+  ``2c``). ``subreflector_axis_angle_deg`` (``beta``) tilts that line from the
+  main axis, positive when the feed lies on the far side of the main axis from
+  the aperture centre.
+- ``feed_axis_angle_deg`` (``alpha``): from that line to the feed axis, signed so
+  that a compensated pair obeys the condition below.
+- ``subreflector_half_angle_deg``: the half angle of the feed cone the
+  subreflector fills. This states its size. For conic surfaces light reaches
+  the aperture inside this cone and inside the main rim, whichever is smaller;
+  for shaped ones the cone is mapped onto the rim.
+
+**Feed.** A balanced (Huygens) feed: ``gaussian`` with ``edge_taper_db`` of power
+at the cone edge, or ``cosine_power`` with the voltage ``cos(psi)^exponent``. The
+feed's own cross-polarization is ``jones.D``.
+
+**Compensation.** The pair acts as one paraboloid of focal length
+:math:`F\,|1-e^2|/|1+e^2-2e\cos\beta|`. Its axis is the feed axis, and the
+geometric cross-polarization of the offset is zero, when
+
+.. math::
+
+   \tan\frac{\alpha}{2} = \frac{1+e}{1-e}\,\tan\frac{\beta}{2}
+
+(Mizuguchi et al. 1976; Dragone 1978; printed in arXiv:1311.1879, Eq. 2.1, whose
+design, ``e = 0.2714``, ``beta = 35.4``, ``alpha = 58.2`` degrees, meets it to the
+printed digit). ``compensation`` says what the document means:
+``mizuguchi_dragone`` refuses a feed axis more than ``max_equivalent_tilt_deg``
+from the compensated one and names the angle needed; ``not_claimed`` uses the
+authored angle. Either way the response is traced, never assumed to be zero.
+
+**Shaping.** ``conic`` keeps the mirrors as authored. ``uniform`` and
+``uniform_gaussian`` reshape both so that the aperture *power* density is 1, or 1
+inside ``uniform_radius_fraction`` :math:`r_q` of the radius and
+:math:`10^{-(T/10)\,[(q-r_q)/(1-r_q)]^2}` outside it, with ``T = edge_taper_db``.
+This is the hybrid distribution of D. I. L. de Villiers and R. Lehmensiek (URSI
+Radio Sci. Lett. 3, 2021, Eq. 2) with :math:`b_q = T\ln 10/10`. RadioSim solves
+the two surfaces: equal paths make the aperture phase uniform, and conservation
+of power in each ray tube fixes the rest (the Monge-Ampere problem of A. R. Assis
+et al., J. Microw. Optoelectron. Electromagn. Appl. 19, 177, 2020). The usual
+shortcut maps feed cones to concentric aperture circles; on an offset pair that
+relaxes a condition real surfaces must obey (V. Galindo-Israel et al., TDA
+Progress Report 42-100, 1990), so it is not used. The solved pair must meet the
+prescribed density to 1e-3 (power-weighted RMS) and the rim to 1e-4 of the
+radius, or the load stops with ``DualReflectorError``. On two wide-angle designs
+(18 m and 15 m, cones 55 and 58 degrees, feed edge 12 and 16 dB) the ``uniform`` and
+``r_q = 0`` cases reached 3e-8 or better and ``r_q = 0.5`` 5e-4.
+
+Shaping gives part of the cross-polarization back. The compensation belongs to
+the conics, and the shaped surfaces are not conics. On the 18 m example with a
+16 dB feed the aperture field turns by up to 2.2 degrees for the prescription
+above and 4.5 degrees for ``uniform``; the peak cross-polar response of
+``uniform`` is -29.5 dB.
+
+**Response.** A balanced feed's aperture field is its polarization turned by an
+angle :math:`t`, the same for both ports, so
+
+.. math::
+
+   E = a\,I_2 - c \begin{pmatrix}0 & 1\\ -1 & 0\end{pmatrix},\quad
+   (a, c) = \frac{\int A\,(\cos t, \sin t)\,e^{+ik\,\mathbf s\cdot\mathbf u}\,dA}
+                {\int A\,dA},
+
+the form of the offset-reflector block: it commutes with every rotation of the
+tangent pair and works on every mount and in every receptor frame. The
+normalization is the in-phase aperture sum, so a turned field shows a boresight
+response just below 1 and spilled power is not in ``E``. Where the offset block
+keeps only the linear part of :math:`t` around an authored symmetric beam, this
+model traces the whole field, its asymmetric illumination included.
+``radiosim.core.beam.dual_reflector.describe_offset_dual_reflector`` returns the
+equivalent focal length and tilt, the largest turn, the subreflector width and
+the shaping errors.
+
+**Checks.** Against a separate ray trace in plain vectors the aperture points
+agree to 2e-14 m and the polarization to 1e-15; the response of a tilted pair
+agrees with a brute-force integration of that trace to 2e-13; a compensated pair
+whose cone fills the rim equals ``numerical_illumination`` at the equivalent
+focal ratio to 6e-12.
+
+.. _where-geometrical-optics-stops:
+
+Where geometrical optics stops
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Rays know nothing of the wavelength. What they leave out is diffraction at the
+subreflector, and it is not small. A two-stage physical-optics integration (feed
+to subreflector currents to main-reflector currents to far field) of the 18 m
+geometry was compared with this model:
+
+.. list-table:: Physical optics (PO) against this model (GO)
+   :header-rows: 1
+
+   * - Pair
+     - Subreflector width
+     - Boresight power, PO/GO
+     - Largest \|co\| difference
+     - Peak cross-polar, GO / PO
+   * - Compensated conic, 12 dB feed
+     - 5 wavelengths
+     - 0.870
+     - 0.095
+     - none / -29.7 dB
+   * -
+     - 10
+     - 0.902
+     - 0.065
+     - none / -35.3 dB
+   * -
+     - 20
+     - 0.928
+     - 0.042
+     - none / -41.2 dB
+   * -
+     - 40
+     - 0.948
+     - 0.028
+     - none / -47.2 dB
+   * - Conic, feed 8 degrees off, 45 degree cone
+     - 5
+     - 0.860
+     - 0.099
+     - -35.4 / -29.8 dB
+   * -
+     - 40
+     - 0.944
+     - 0.029
+     - -35.4 / -35.4 dB
+   * - Shaped ``uniform``, 16 dB feed
+     - 5
+     - 0.823
+     - 0.113
+     - -29.5 / -28.1 dB
+   * -
+     - 40
+     - 0.955
+     - 0.023
+     - -29.5 / -29.4 dB
+
+The differences are of boresight-normalized voltages within 4 ``lambda/D`` of
+boresight on the two principal planes. Published work finds the same order: for
+a 15 m shaped SKA design with a 4 m subreflector, geometrical optics missed the
+PO + PTD aperture efficiency by 3 to 9 % and the first sidelobe by 2 to 7 dB on
+average between 0.35 and 1.05 GHz (D. I. L. de Villiers et al., EuCAP 2015,
+table I).
+
+What this model covers, and what must come in as a file:
+
+- **Here:** the aperture amplitude, its asymmetry, the uniform phase, and the
+  geometric cross-polarization, for conic and shaped unblocked pairs. The model
+  is good to a few per cent of the beam peak once the subreflector is some tens of
+  wavelengths across.
+- **A** :ref:`full-efield BeamFITS file <stage3-full-efield>` **from a physical-optics or
+  full-wave solver:** subreflector and rim diffraction, so any cross-polarization
+  below the PO column above and any sidelobe better than a few dB; spillover past
+  the subreflector and the main reflector, and subreflector extensions; struts
+  and partly blocked apertures; feed and subreflector interaction (the frequency
+  ripple); a feed that is not balanced beyond ``jones.D``, or off the focus.
+
+RadioSim contains no such solver. It does not refuse an electrically small dish:
+the table is the guide.
+
+**Refusals.** ``DualReflectorError`` at load (and in ``radiosim validate``): a
+false compensation claim; a feed or subreflector in front of the aperture (for
+an on-axis pair use ``numerical_illumination`` with ``cassegrain``); rays that
+miss; a prescription no surface pair meets; ``beams.squint`` on the same antenna.
+``aperture_physics`` and the Ruze power diagnostic are refused as for any beam
+without a circular pupil profile, and ``execution.simulator: mmode`` refuses the
+model (``mmode_offset_dual_reflector``).
+
+**Cost.** A shaped pair takes a few seconds to solve, once per antenna diameter.
+The transform integrates the aperture for every direction: cost grows as
+``(D sin(theta)/lambda)^2``, so near-boresight sources are cheap and an all-sky map
+at large ``D/lambda`` is slow.
+
+.. _beamfits-time-convention:
+
+Time convention of complex BeamFITS samples
+-------------------------------------------
+
+A complex beam sample is a phasor, and its phase has a meaning only together
+with the sign of the time dependence it was computed for. BeamFITS has no field
+for that sign, so RadioSim asks for it:
+
+.. code-block:: yaml
+
+   beams:
+     mode: shared_fits
+     beam:
+       kind: fits
+       path: beams/shared.beamfits
+       time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``time_convention``
+     - A delay :math:`\tau` is stored as
+     - RadioSim
+   * - ``exp_plus_i_omega_t``
+     - :math:`\exp(-i\omega\tau)`
+     - uses the samples as stored (its own convention)
+   * - ``exp_minus_i_omega_t``
+     - :math:`\exp(+i\omega\tau)`
+     - conjugates the samples when it loads the file
+
+There is no default. Use what the program that computed the beam documents. If
+the file keeps a delay of the antenna, its phase falls with frequency under the
+first and rises under the second.
+
+A file with any nonzero imaginary part, in any stored channel, is refused
+without the field (``BeamTimeConventionError``). A file whose samples are all
+real is refused **with** it: both readings are the same beam, so the setting
+would never be read, and stating one suggests phases the file does not hold.
+Both are decided when the file is loaded, so ``radiosim validate``, which reads
+no beam file, cannot report them.
+
+**What known files hold.** The MWA beams pyuvdata builds and FEKO ``.ffe``
+exports are ``exp_plus_i_omega_t``. pyuvdata writes an MWA beamformer delay as
+:math:`\exp(-2\pi i\nu\tau)`, and FEKO leaves the factor
+:math:`e^{-j\beta R}/R` out of its far fields, which is an outgoing wave only
+under that convention; pyuvdata keeps the phases of a FEKO file as they are. The
+HERA file ``HERA_NicCST.beamfits`` probably holds the same one. That rests on a
+crude physical-optics fit out to 60 degrees from the zenith, which leaves 0.26
+of the power unexplained for the samples as stored and 0.37 for their
+conjugates; no statement by CST was found.
+
+**Which simulator each reading reproduces.** matvis and pyuvsim read the same
+file without asking, and they read it differently:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``time_convention``
+     - Same beam phase as
+     - Voltage of an antenna at :math:`x` with stored sample :math:`A`
+   * - ``exp_plus_i_omega_t``
+     - matvis
+     - :math:`A\,\exp(+i k\,x\cdot s)`
+   * - ``exp_minus_i_omega_t``
+     - pyuvsim
+     - :math:`A\,\exp(-i k\,x\cdot s)` in pyuvsim; RadioSim uses its conjugate
+
+A wave from direction :math:`s` reaches a receiver displaced by :math:`d` earlier
+by :math:`d\cdot s/c`, whether the displacement is written in the antenna layout
+or in the phase of the beam. The two phases must therefore carry the same sign,
+and the sign a simulator gives the antenna positions fixes the files it is right
+for: matvis for ``exp_plus_i_omega_t`` files, pyuvsim for ``exp_minus_i_omega_t``
+ones. Choose the reading from the file, not by matching a simulator: pyuvsim
+applies the conjugate beam phase to the MWA and FEKO files above.
+
+Measured with the dipoles of one antenna moved by 0.64 m, once in the layout and
+once in the beam file (unpolarized sky, 100 to 145 MHz, half-degree grid):
+matvis 1.3.3 and RadioSim's plus reading give the two descriptions the same
+visibilities to 1.9e-5 for the ``exp_plus_i_omega_t`` file and differ by 1.86
+times the largest one for the other file. pyuvsim 1.4.2 and the minus reading do the reverse.
+With two different complex beams on a one-degree grid and cubic interpolation in
+both codes, the minus reading agrees with pyuvsim 1.4.0 to 7e-10 in all four
+correlations, after the plain conjugation the file writers apply.
+
+The reading changes only the beam phase. With a full-efield file of real crossed
+dipoles, where no ``time_convention`` applies, pyuvsim 1.4.0 still gives Stokes V
+the opposite sign to RadioSim's cube after that plain conjugation (one source);
+the short-dipole comparison above uses the Hermitian conjugate, which hides it.
+
+The wrong reading is not a small error. With a scalar file that delays one
+antenna of a baseline by 1.7 ns, it changes the visibilities at 100 to 130 MHz by
+up to 1.97 times their largest value. With a full-efield file of two dipoles
+whose outputs have gains of magnitude 0.25 to 1 and delays of 0 to 1.7 ns, shared by both
+antennas, it changes them by 0.22 of the largest value for a partly polarized
+source. One scalar file shared by two antennas that point alike cancels its own
+phase, but the loader sees a file, not a baseline, and asks all the same.
+
+The conjugation is part of loading the beam, so both solvers get the same beam.
+It applies to BeamFITS samples alone: the analytic models, including their
+aperture phases, are defined in RadioSim's convention.
 
 .. _stage3-full-efield:
 
@@ -1141,6 +1558,7 @@ physics.
        kind: fits
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1
+       time_convention: exp_plus_i_omega_t   # required of complex samples
 
 **Two subsets, not a widening.** The literal names an accepted *interpretation*
 of the committed bytes, not an operation applied to them: RadioSim renormalizes
@@ -1157,7 +1575,10 @@ peak and the de-spin predicate below. ``file_normalization: physical`` and
 ``zenith_row_tolerance`` accept it by preparing RadioSim's private copy: the
 ``za = 0`` row becomes :math:`\bar J R(az_{uv})`, with :math:`\bar J` the
 azimuth mean of the de-spun row, and each channel is then divided by its
-full-stored-grid maximum. :doc:`configuration` gives the fields.
+full-stored-grid maximum. ``file_normalization: solid_angle`` applies the same
+division to a file normalized by its beam solid angle. :doc:`configuration`
+gives the fields, and the files that stay refused
+(:ref:`beamfits-refused-variants`).
 
 **Basis conversion.** pyuvdata stores an ``az_za`` E-field beam as two vector
 components per feed, azimuth first and zenith angle second. RadioSim converts
@@ -1192,9 +1613,11 @@ unchanged and still fixes only *where* the pattern is sampled.
 **The sky frame.** The coherency every source carries is stated in the
 **celestial** tangent pair :math:`(\hat{\mathbf N}, \hat{\mathbf E})` at
 its direction — the operational apparent North/East basis that catalogue
-``Q``/``U`` are transported into, whose pole is
-:math:`\mathbf p = (0, \cos\phi, \sin\phi)` in topocentric
-(East, North, Up) at site latitude :math:`\phi`. The full-efield ``E``
+``Q``/``U`` are transported into. Its pole :math:`\mathbf p` is the Celestial
+Intermediate Pole in topocentric (East, North, Up) for the ``rime`` solver, and
+:math:`(0, \cos\phi, \sin\phi)` at geodetic latitude :math:`\phi` for the
+``mmode`` solver, which states its sky against that pole; the result does not
+depend on which, because both sides use the same one. The full-efield ``E``
 therefore carries the per-direction frame change from that pair into the
 beam-frame pair:
 
@@ -1228,8 +1651,7 @@ dipole along :math:`\mathbf d_f` then delivers exactly
 \sum_k (J_{\rm native} R(\psi))_{fk}\, e_k`, which is the first-principles
 oracle the gating tests hold the whole public path to. The rotation belongs to
 ``E``, not to ``P``: ``P`` is the identity for the ``fixed`` and unspecified
-mounts every layout-file and known-telescope instrument resolves to, and a
-full-efield beam on any other mount is rejected (see
+mounts, and a full-efield beam on any other mount is rejected (see
 :ref:`Full-efield beams and mounts <full-efield-beams-and-mounts>` below).
 
 Ludwig's third definition (A. C. Ludwig, *The definition of cross
@@ -1316,7 +1738,9 @@ receptor_conjugated_celestial_native_efield_v2``.
 That :math:`C` is read from the same resolved receptor set the chain's own
 ``C`` term is built from, so the two cannot disagree — which is why the file's
 feed pair, feed angles and derived x-orientation must match **every** antenna
-it is assigned to. ``E`` is generally full for both receptor bases and for a
+it is assigned to. A one-receptor antenna takes part with its one row
+:math:`c` in place of :math:`C` and reads the file's row of the same label
+(:doc:`jones_matrices`). ``E`` is generally full for both receptor bases and for a
 rotated linear receptor, so ``C E P`` and ``C P E`` genuinely differ.
 
 .. _full-efield-beams-and-mounts:
@@ -1385,32 +1809,141 @@ representation that RadioSim can evaluate. It is not a measured FWHM, a
 physical beam bandwidth, or proof that the source beam was adequately sampled.
 
 For every selected canonical baseline :math:`(p,q)` and exact observation
-frequency :math:`\nu`, RadioSim forms the voltage-product feature scale
+frequency :math:`\nu`, RadioSim forms the shortest period of the voltage product,
 
 .. math::
 
-   s_{pq}(\nu) =
-   \left(s_p(\nu)^{-1} + s_q(\nu)^{-1}\right)^{-1}.
+   s_{pq}(\nu) = \left(k_p(\nu) + k_q(\nu)\right)^{-1},
 
-Only baselines retained by baseline selection participate. The global minimum
+from the highest angular frequency :math:`k` of each voltage pattern, in cycles
+per radian. A voltage pattern is the transform of its aperture, which reaches
+half a diameter from the centre, so an analytic handler has
+:math:`k = D / 2\lambda` and two equal dishes give :math:`s_{pq} = \lambda / D`.
+A BeamFITS handler has the reciprocal of its stored grid scale.
+
+Only baselines retained by baseline selection participate. The minimum
 therefore accounts for analytic aperture differences, different or shared FITS
 handlers, and mixed analytic/FITS products. An autocorrelation uses the same
-formula and naturally yields :math:`s_p/2`; an auto-only selection evaluates
-every selected auto. Stable selected-baseline order followed by exact frequency
-order breaks equal-scale ties.
+formula; an auto-only selection evaluates every selected auto. Stable
+selected-baseline order followed by exact frequency order breaks ties.
 
-The allowed HEALPix pixel scale is the minimum product scale divided by the
-fixed engineering safety factor five. The recommendation is the smallest
-power-of-two NSIDE, no larger than 65536, that satisfies that limit. Advice is
-logging-only: neither the requested NSIDE nor an already loaded payload is
-resampled, mutated, or changed automatically. A coarse grid produces:
+The fringe of a baseline has the period :math:`\lambda / |b_{pq}|`. The
+integrand is the voltage product times the fringe, so their angular frequencies
+add:
+
+.. math::
+
+   t_{pq}(\nu) =
+   \left(s_{pq}(\nu)^{-1} + |b_{pq}| / \lambda\right)^{-1},
+
+with no fringe term on an autocorrelation.
+
+The advice takes an accuracy target :math:`\epsilon`, the largest acceptable error
+of the pixel sum as a fraction of the autocorrelation of a uniform sky as bright
+as the brightest direction. The pixel scale :math:`p` (the square root of the pixel
+area) must satisfy three conditions, and
+``BeamSamplingRequirement.limiting_condition`` names the tightest:
+
+``aliasing``
+   :math:`p \le t_{pq} / 2`. Below 1.1 to 1.3 pixels per :math:`t_{pq}` the sum
+   aliases and the error jumps from about 1e-3 or less to order one. That range
+   covers, with no map pole in the beam, all 18 circular aperture pairs tried
+   (1 to 28 wavelengths, uniform and 10 dB Gaussian taper, two unequal pairs)
+   at NSIDE 64 and 96, at errors of 3e-3 to 3e-2. Counting the beam product as
+   :math:`\lambda / 2D`, or the beam and fringe in quadrature or by their
+   larger one, spreads the same cliff by a factor of 1.3 to 1.9 instead of 1.2.
+   Sky structure adds its own frequency, and two pixels leave room for 0.3
+   cycles per pixel.
+
+``grid_pole``
+   :math:`p \le s_{pq} \sqrt{\epsilon / 0.6}`. At the two poles of the map grid
+   the sum is off by about a third of a pixel times the integrand there. For an
+   autocorrelation with the pole at boresight this is
+   :math:`0.27\,(p/s_{pq})^2` for a uniform aperture; it falls as NSIDE to the
+   power -2 and a fringe raises it, to at most 0.56 for :math:`p/s_{pq}`
+   between 0.05 and 0.45. It matters for a site near a pole of the Earth, and
+   for a Galactic-frame map at HERA's latitude, where the south Galactic pole
+   transits 3.7 degrees from the zenith.
+
+``horizon``
+   :math:`p \le 3\epsilon` radians. The horizon cuts through pixels. When it
+   runs along a pixel ring the error falls only as NSIDE to the power -1 and
+   reaches :math:`p/3` for an almost isotropic beam (a quarter of :math:`p` for
+   the short dipole). The advice does not evaluate beams, so it applies this to
+   all, although a dish many wavelengths across barely responds there.
+
+The constants come from package beams summed on rotated HEALPix grids against a
+quadrature that ends exactly at the horizon (for beams of 1 to 14 wavelengths
+it changed by less than 1e-12 of the autocorrelation on refinement). Applied to
+1320 random cases that were not used to fix them (beam pairs of 0.05 to 25
+wavelengths in four tapers and the short dipole, baselines of 0 to 90
+wavelengths, the map pole at random, at or near boresight) at the coarsest grid
+they allow, the largest error for a uniform sky was 0.83, 0.92, 0.95 and 0.73
+of the targets 1e-1, 3e-2, 1e-2 and 1e-3. Structured skies, with their peak
+brightness as the unit, reached at most 0.40. The ``rime`` HEALPix solver, run
+for three site and map-frame pairs, five NSIDE values from 16 to 256, 16
+baselines of 0 to 50 wavelengths and four beams, was off by at most 3.8e-3 at
+the NSIDE advised for 1e-2, with the map pole at the zenith, and by 3.2e-4 for
+an ICRS map at HERA's latitude.
+
+Four things are outside that accuracy:
+
+- It is a fraction of the autocorrelation. A smooth sky leaves a long baseline
+  much less signal than that (below 1e-4 at 50 wavelengths for a uniform sky and a
+  5 wavelength dish), so the error can exceed the visibility itself.
+- Sky structure finer than the pixels. If a map holds an independent value in every
+  pixel and the sky is taken as constant inside each, the beam and fringe vary
+  within a pixel and the sum at pixel centres misses that: by 24 % of that
+  sky's visibility at 2 pixels per :math:`t_{pq}`, 6.8 % at 3 and 1.5 % at 5
+  (rms, NSIDE 32, a 5 wavelength dish). No NSIDE advice from beam and fringe removes it.
+- BeamFITS products. Their scale describes the file's grid, and the three
+  conditions were measured with analytic beams only. The warning for such a
+  product says that its limit is an estimate.
+- Squint, offset reflectors, blockage, surface errors and pointing offsets. The
+  measurements used analytic beams without them.
+
+The recommendation is the smallest power-of-two NSIDE, no larger than 65536, that
+satisfies the limit. A run that sums a HEALPix map (``sky_representation:
+healpix_map`` or ``hybrid``) takes the target from the required field
+``visibility.pixel_sum_accuracy``, which has no default. To try another target
+without editing the document, call the function with a set-up simulator:
+
+.. code-block:: python
+
+   from radiosim.utils.healpix import derive_beam_sampling_requirement
+
+   advice = derive_beam_sampling_requirement(
+       selected_baselines=simulator.baselines,
+       beam_state=simulator.beam_state,
+       observation_frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
+       actual_nside=128,
+       accuracy=1e-3,
+   )
+   print(advice.recommended_nside, advice.limiting_condition)
+
+Advice is logging-only: neither the requested NSIDE nor an already loaded payload
+is resampled, mutated, or changed automatically. A coarse grid produces:
 
 .. code-block:: text
 
    HEALPix nside={actual} has pixel scale {pixel_rad:.6g} rad, above the
-   beam-product limit {limit_rad:.6g} rad (smallest feature {feature_rad:.6g} rad,
-   safety factor 5, baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at least
-   nside={recommended}; the run's NSIDE is unchanged.
+   sampling limit {limit_rad:.6g} rad derived for
+   visibility.pixel_sum_accuracy={accuracy:g} (a fraction of the autocorrelation),
+   set by {the beam product times the fringe | a map pole inside the beam | the
+   horizon cut} (beam product scale {product_rad:.6g} rad, fringe
+   {fringe_rad:.6g} rad; baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at
+   least nside={recommended}; the run's NSIDE is unchanged. The limit was measured
+   with plain analytic beams and assumes a sky smooth on the pixel scale: a map
+   with independent values in its pixels has a further error that no such limit
+   covers.
+
+When a BeamFITS beam sets the limit, the scale is named ``beam product scale from
+the BeamFITS grid step`` and the last sentence starts:
+
+.. code-block:: text
+
+   The limit was measured with analytic beams only, so for this BeamFITS product it
+   is an estimate and the accuracy is not established; it also assumes ...
 
 Because the advice is logging-only, it never fails a run. A limit finer than
 NSIDE 65536 can resolve clamps the recommendation to 65536 and sets
@@ -1418,10 +1951,11 @@ NSIDE 65536 can resolve clamps the recommendation to 65536 and sets
 the advice is clamped. This happens with finely sampled BeamFITS grids: the
 smallest native-grid step sits on the first zenith-angle ring, at roughly
 :math:`\sin(\Delta\theta)\,\Delta\phi`, so a 0.5° × 0.5° grid already asks for
-a pixel finer than NSIDE 65536. Point-source runs log no NSIDE advice at all.
+a pixel finer than NSIDE 65536. Point-source runs compute and log no NSIDE advice.
 
-The baseline, frequency, handler identities, metric kind, feature scale, pixel
-limit, and recommendation identify the exact limiting canonical product.
+The baseline, frequency, handler identities, metric kind, feature scales,
+accuracy, limiting condition, pixel limit, and recommendation identify the exact
+limiting canonical product.
 Missing, ambiguous, non-finite, non-positive, or unmatched state raises
 ``BeamSamplingDerivationError`` rather than disabling advice.
 

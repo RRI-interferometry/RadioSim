@@ -17,11 +17,12 @@ input-identity digests use the namespaced domains
 ``SimulationResult`` exactly as the strict validator re-derives them; the
 solver-internal domains do not apply to a result-derived record.
 
-The public solve path supports point and Gaussian skies with scalar and
-full-efield beams, so HEALPix-bearing skies and squinted beams are refused
-with typed ``mmode_public_components`` and ``mmode_public_beam`` issues before
-any solver work.  The rejection oracles at the end of the file pin those codes and
-messages.  A family fixture must also run to completion, not merely resolve:
+The public solve path supports point, Gaussian, HEALPix and hybrid skies
+with scalar and full-efield beams, squint, pointing offsets and every Jones
+term fixed to the ground; a term that moves is refused with a typed issue before
+any solver work.  The rejection oracle at the end of the file pins those codes
+and messages, and HEALPix-bearing and squinted family configurations are shown
+to reach the solver.  A family fixture must also run to completion, not merely resolve:
 a configuration that resolves but yields an identically zero cube would pass
 the truncation gate vacuously, so the end-to-end control runs one family.
 
@@ -33,17 +34,23 @@ m-mode solve.
 binds the platform/Python cells it was run on; every other cell and every newly
 observed NumPy/OpenBLAS dispatch class enters afterwards by admission.  A digest
 is therefore never a pin by itself, and this module requires the pin surface to
-*be* an observation set.
+*be* an observation set.  Each family run compares its ``scientific_sha256``
+with the observations of its own cell; until 2026-12-12 nothing did, and the
+stored values had gone stale through four merged changes without a failure.
 
-**Why the family dimensions are lmax = mmax = 16 with 49 samples.** The
+**Why the family dimensions are lmax = 16, mmax = 15 with 49 samples.** The
 every-run two-tier truncation gate is unforgiving, and ``lmax = 16`` is the
 truncation the m-mode integration fixture was qualified at rather than chosen
 for convenience.  The same geometry at ``lmax = mmax = 8``,
 ``quadrature_nside = 4`` and ``33`` sidereal samples fails the tier-1a
 horizon-free shell at ``3.480803e-06`` Jy against its ``2.261455e-08`` Jy
 limit (measured under the pre-2026-11-05 Gaussian taper formula; the exact
-transform moves the single-scalar limit to ``2.327e-08`` Jy), so the family fixtures use ``49`` samples, ``lmax = mmax = 16`` and
-``quadrature_nside = 8``.  The three point families qualify at those
+transform moves the single-scalar limit to ``2.327e-08`` Jy), so the family fixtures use ``49`` samples, ``lmax = 16`` and
+``quadrature_nside = 8``.  ``mmax`` was ``16`` until 2026-12-11: the
+quadrature's ``4 * 8`` equally spaced azimuths cannot tell ``m = 16`` from
+``m = -16``, so ``mmax`` must stay below ``2 * quadrature_nside``
+(``mmode_quadrature_azimuth``) and the families moved to ``mmax = 15``.
+The three point families qualified at ``mmax = 16`` with
 dimensions with four to five orders of margin on tier 1a and convergence
 factors between ``5.157`` and ``6.090`` against the ``2.0`` floor;
 ``mmode_circular_receptor`` must be qualified by the same protocol before it
@@ -106,7 +113,7 @@ CHARACTERIZATION_INPUT_V2_DOMAIN = "radiosim.sci004.characterization-input.v2"
 #: The qualified truncation and geometry shared by every family.
 FAMILY_SIDEREAL_SAMPLES = 49
 FAMILY_LMAX = 16
-FAMILY_MMAX = 16
+FAMILY_MMAX = 15
 FAMILY_QUADRATURE_NSIDE = 8
 FAMILY_BASELINE_EAST_M = 4.0
 FAMILY_DISH_DIAMETER_M = 2.5
@@ -116,7 +123,7 @@ FAMILY_CHANNEL_WIDTH_HZ = 1e6
 FAMILY_WORKING_MEMORY_BYTES = 1 << 30
 
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
-MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
+MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v2"
 MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 TANGENT_FRAME_SCHEMA = "radiosim.sky-tangent-polarization.v1"
 
@@ -131,19 +138,46 @@ CANONICAL_TANGENT_FRAME: dict[str, str] = {
     "stokes_v": "iau_incoming_r_minus_l",
 }
 
-#: The exact ``mmode_public_components`` and ``mmode_public_beam`` codes and
-#: messages. The rejection oracles compare against these literally.
-MMODE_PUBLIC_COMPONENTS_CODE = "mmode_public_components"
-MMODE_PUBLIC_COMPONENTS_MESSAGE = (
-    "execution.simulator='mmode' supports point-source components only in this "
-    "phase; a HEALPix-bearing sky requires a future accepted phase."
-)
-MMODE_PUBLIC_BEAM_CODE = "mmode_public_beam"
-MMODE_PUBLIC_BEAM_MESSAGE = (
-    "execution.simulator='mmode' does not support beams.squint; use rime or "
-    "remove the squint. Scalar beams, full-efield FITS beams and the analytic "
-    "short_dipole are supported."
-)
+#: The exact codes and messages of the stationarity refusals.  The rejection
+#: oracle compares against these literally.
+STATIONARITY_REJECTIONS: dict[str, str] = {
+    "mmode_public_jones": (
+        "execution.simulator='mmode' has no stationarity rule for this Jones term; "
+        "use execution.simulator='rime' or remove the term."
+    ),
+    "mmode_static_gain": (
+        "execution.simulator='mmode' requires a gain that is constant in time: a "
+        "time-varying gain multiplies the visibilities of one sample only and has "
+        "no transfer function; use execution.simulator='rime'."
+    ),
+    "mmode_time_smearing": (
+        "execution.simulator='mmode' integrates each exposure exactly; "
+        "jones.Q.time_smearing must be false, and bandwidth_smearing may stay true."
+    ),
+    "mmode_ionosphere_drift": (
+        "execution.simulator='mmode' requires an ionospheric screen fixed to the "
+        "ground; a screen that drifts over the array has no transfer function. "
+        "Remove jones.Z.tec.drift or use execution.simulator='rime'."
+    ),
+    "mmode_ionosphere_ionex": (
+        "execution.simulator='mmode' requires an ionosphere that is constant in "
+        "time; these IONEX maps differ between epochs or are rotated with the Sun. "
+        "Use execution.simulator='rime'."
+    ),
+    "mmode_ionosphere_field_epoch": (
+        "execution.simulator='mmode' requires a geomagnetic field that is constant "
+        "in time; jones.Z.faraday_from_tec.field_epoch kind 'observation_time' reads "
+        "the field at each sample's date. Use kind 'fixed' with a decimal_year, or "
+        "execution.simulator='rime'."
+    ),
+    "mmode_troposphere_horizon": (
+        "execution.simulator='mmode' supports jones.T only for a sky that stays "
+        "above the horizon: a source here sets or comes within about 0.1 degrees of "
+        "the horizon, where the mapping function diverges and its harmonic "
+        "expansion does not converge; use execution.simulator='rime' or a "
+        "circumpolar sky."
+    ),
+}
 
 
 def _point_source(
@@ -199,9 +233,15 @@ _FAMILY_SKY: dict[str, dict[str, Any]] = {
 #: 455 times. The scalar families take the shipped default, which is already
 #: east-X, and need no frame.
 _FAMILY_RECEPTORS: dict[str, dict[str, Any]] = {
-    "mmode_point_full_stokes": {"frame": "ludwig3"},
+    "mmode_point_full_stokes": {
+        "frame": "ludwig3",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+    },
     "mmode_circular_receptor": {
         "frame": "ludwig3",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
         "default": {"basis": "circular"},
     },
 }
@@ -267,6 +307,7 @@ def family_mapping(tmp_path: Path, family_id: str) -> dict[str, Any]:
                 "mmax": FAMILY_MMAX,
                 "quadrature_nside": FAMILY_QUADRATURE_NSIDE,
                 "working_memory_bytes": FAMILY_WORKING_MEMORY_BYTES,
+                "deficit_tolerance": "recorded_only",
             },
         },
     }
@@ -416,13 +457,19 @@ def _semantic_layout_mutation(
 def healpix_bearing_mapping(tmp_path: Path) -> dict[str, Any]:
     """Return a public m-mode configuration whose sky carries a HEALPix payload.
 
-    This is the input ``mmode_public_components`` must refuse. Without the
-    guard the run completes in about ``107 s`` and publishes an identically
-    zero cube whose ``component_element_counts`` is ``[0]``, which the
-    truncation gate passes vacuously under its exact-zero corner.
+    ``mmode_public_components`` refused this input until 2026-12-11, when the
+    HEALPix component reached the public path.  Before that refusal existed
+    the run completed and published an identically zero cube whose
+    ``component_element_counts`` was ``[0]``, because the pipeline ignored the
+    map; the HEALPix oracles of ``tests/unit/test_core/test_mmode_healpix_sky.py``
+    measure the cube it integrates now.
     """
     mapping = family_mapping(tmp_path, "mmode_point_stokes_i")
-    mapping["visibility"] = {"sky_representation": "healpix_map"}
+    mapping["visibility"] = {
+        "sky_representation": "healpix_map",
+        "pixel_sum_accuracy": 0.01,
+        "healpix_pixel_measure": "catalogue_flux",
+    }
     mapping["sky_model"] = {
         "flux_unit": "Jy",
         "sources": [
@@ -444,15 +491,8 @@ def healpix_bearing_mapping(tmp_path: Path) -> dict[str, Any]:
     return mapping
 
 
-def non_scalar_beam_mapping(tmp_path: Path) -> dict[str, Any]:
-    """Return a public m-mode configuration whose beam is squinted.
-
-    ``beams.squint`` is the one beam subset the m-mode solver still refuses
-    (``mmode_public_beam``).  Without the guard the run fails after ``108.8 s``
-    deep inside beam evaluation, with an untyped ``BeamEvaluationError``
-    naming a missing ``boresight_parallactic_rad`` rather than a typed
-    rejection before any work.
-    """
+def squinted_beam_mapping(tmp_path: Path) -> dict[str, Any]:
+    """Return a public m-mode configuration whose beam is squinted."""
     mapping = family_mapping(tmp_path, "mmode_point_stokes_i")
     mapping["beams"] = {
         **mapping["beams"],
@@ -471,13 +511,6 @@ def non_scalar_beam_mapping(tmp_path: Path) -> dict[str, Any]:
 
 #: The exact retained bytes of the family inventory.
 FAMILY_INVENTORY_BYTES = ("\n".join(SECTION_11_FAMILIES) + "\n").encode("utf-8")
-
-#: The exact retained bytes of the two rejection contracts.
-REJECTION_CONTRACT_BYTES = (
-    f"{MMODE_PUBLIC_COMPONENTS_CODE}: {MMODE_PUBLIC_COMPONENTS_MESSAGE}\n"
-    f"{MMODE_PUBLIC_BEAM_CODE}: {MMODE_PUBLIC_BEAM_MESSAGE}\n"
-).encode()
-
 
 #: The exact retained bytes of the performance product: the three point-family
 #: groups crossed with the three backends.
@@ -669,6 +702,58 @@ def test_every_new_family_records_its_six_section_11_parts(
             family_id=family_id,
         )
         == record
+    )
+    _require_recorded_observation(family_id, result.scientific_sha256)
+
+
+def test_a_cell_without_an_observation_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No platform passes, or skips, on a digest nobody has measured there."""
+    import sys
+
+    module = sys.modules[__name__]
+    # The linux-64 cells were measured at checkpoint 2; osx-64 has none.
+    for cell in ("osx-64-py311", "osx-64-py312"):
+        monkeypatch.setattr(module, "_environment_cell", lambda cell=cell: cell)
+        for family_id in SECTION_11_FAMILIES:
+            with pytest.raises(pytest.fail.Exception, match=f"recorded for {cell}"):
+                _require_recorded_observation(family_id, "0" * 64)
+
+
+def _environment_cell() -> str:
+    """Return this run's ``<platform>-py<version>`` observation cell."""
+    import platform
+    import sys
+
+    system = {"Darwin": "osx", "Linux": "linux"}[platform.system()]
+    machine = {"arm64": "arm64", "aarch64": "aarch64", "x86_64": "64"}[
+        platform.machine()
+    ]
+    return f"{system}-{machine}-py{sys.version_info.major}{sys.version_info.minor}"
+
+
+def _require_recorded_observation(family_id: str, measured: str) -> None:
+    """Compare one run with the stored observations of its environment cell.
+
+    A cell without observations fails, and the failure prints the value for a
+    reviewer to admit: a run nothing was compared with is not a pass.  A value
+    missing from a recorded cell fails too: either the results moved, and the
+    table in ``radiosim.core.result`` is refreshed with the reason, or the
+    change was not meant to move them.
+    """
+    from radiosim.core.result import mmode_characterization_observation_set
+
+    cell = _environment_cell()
+    recorded = mmode_characterization_observation_set(family_id)
+    if not recorded.get(cell):
+        pytest.fail(
+            f"{family_id}: no scientific_sha256 has been recorded for {cell}; "
+            f"measured {measured}"
+        )
+    assert measured in recorded[cell], (
+        f"{family_id}: scientific_sha256 is not among the observations of {cell}.\n"
+        f"  measured: {measured}\n  recorded: {recorded[cell]}"
     )
 
 
@@ -909,48 +994,67 @@ def test_a_family_pin_is_a_ci001_observation_set_not_a_bare_digest() -> None:
 # --- public-path rejection oracles --------------------------------------------
 
 
-def test_a_healpix_bearing_sky_is_rejected_before_any_solver_work(
-    tmp_path: Path,
+def test_a_healpix_bearing_sky_reaches_the_solver_with_its_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``mmode_public_components`` is raised, with its exact message.
+    """A HEALPix-bearing family document is no longer refused.
 
-    The harmonic machinery reaches the public path only for point-source
-    payloads, so a HEALPix-bearing payload is rejected with a typed issue
-    before any work.  Without the guard the run would complete and publish a
-    vacuous zero cube.
+    The pipeline is replaced by a witness, so this costs setup only: the run
+    passes the public-capability rules and hands the solver a request that
+    carries the non-zero map.
     """
+    import numpy as np
+
     from radiosim.api.simulator import Simulator
-    from radiosim.io.config_resolution import UnsupportedConfigError
+    from radiosim.core.mmode import solver
 
-    with pytest.raises(UnsupportedConfigError) as raised:
-        Simulator.from_mapping(
-            healpix_bearing_mapping(tmp_path), base_dir=tmp_path
-        ).run(progress=False)
+    reached: list[Any] = []
 
-    codes = [issue.code for issue in raised.value.issues]
-    messages = [issue.message for issue in raised.value.issues]
-    assert MMODE_PUBLIC_COMPONENTS_CODE in codes
-    assert MMODE_PUBLIC_COMPONENTS_MESSAGE in messages
+    def witness(request: Any) -> None:
+        reached.append(request)
+        raise RuntimeError("witness")
+
+    monkeypatch.setattr(solver, "_mmode_pipeline", witness)
+    simulator = Simulator.from_mapping(
+        healpix_bearing_mapping(tmp_path), base_dir=tmp_path
+    )
+    with pytest.raises(RuntimeError, match="witness"):
+        simulator.run(progress=False)
+    assert len(reached) == 1
+    request = reached[0]
+    assert request.sky_representation == "healpix_map"
+    healpix = request.sky_model.healpix
+    assert healpix is not None and healpix.nside == 16
+    assert np.any(np.asarray(healpix.maps) != 0.0)
 
 
-def test_a_squinted_beam_is_rejected_before_any_solver_work(
-    tmp_path: Path,
+def test_a_squinted_beam_reaches_the_solver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``mmode_public_beam`` is raised, with its exact message.
-
-    The rejection must come before any solver work; otherwise the failure is
-    an untyped ``BeamEvaluationError`` raised deep inside beam evaluation after
-    the whole frame and transfer stage has run.
-    """
+    """``beams.squint`` was refused (``mmode_public_beam``) until 2026-12-12."""
     from radiosim.api.simulator import Simulator
-    from radiosim.io.config_resolution import UnsupportedConfigError
+    from radiosim.core.mmode import solver
 
-    with pytest.raises(UnsupportedConfigError) as raised:
-        Simulator.from_mapping(
-            non_scalar_beam_mapping(tmp_path), base_dir=tmp_path
-        ).run(progress=False)
+    def witness(_request: Any) -> None:
+        raise RuntimeError("witness")
 
-    codes = [issue.code for issue in raised.value.issues]
-    messages = [issue.message for issue in raised.value.issues]
-    assert MMODE_PUBLIC_BEAM_CODE in codes
-    assert MMODE_PUBLIC_BEAM_MESSAGE in messages
+    monkeypatch.setattr(solver, "_mmode_pipeline", witness)
+    with pytest.raises(RuntimeError, match="witness"):
+        Simulator.from_mapping(squinted_beam_mapping(tmp_path), base_dir=tmp_path).run(
+            progress=False
+        )
+
+
+def test_the_stationarity_refusals_keep_their_codes_and_messages() -> None:
+    """The refusals of the solver, read from its own constants."""
+    from radiosim.core.mmode import solver
+
+    names = [
+        name.removesuffix("_CODE")
+        for name in vars(solver)
+        if name.startswith("MMODE_") and name.endswith("_CODE")
+    ]
+    assert {
+        getattr(solver, f"{name}_CODE"): getattr(solver, f"{name}_MESSAGE")
+        for name in names
+    } == STATIONARITY_REJECTIONS

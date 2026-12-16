@@ -2,6 +2,7 @@
 
 import healpy as hp
 import numpy as np
+import pytest
 
 from radiosim.core.sky.containers.constants import (
     C_LIGHT,
@@ -161,19 +162,36 @@ class TestHealpixMapToPointArrays:
                 f"Key {key!r} should be empty for all-zero map"
             )
 
-    # 4. Negative temperatures ignored
-    def test_negative_temperatures_ignored(self):
+    # 4. Non-positive temperatures are emission too (pin P5)
+    def test_non_positive_temperatures_are_kept(self):
+        """Rayleigh-Jeans is linear, so every pixel with emission is a source."""
         nside = 8
         npix = hp.nside2npix(nside)
         temp_map = np.full(npix, -100.0)
-        # Set exactly 10 pixels positive
-        positive_count = 10
-        temp_map[:positive_count] = 50.0
+        temp_map[:10] = 50.0
+        temp_map[10] = 0.0  # polarized, with no Stokes I
+        temp_map[11] = 0.0  # no emission at all
+        q_map = np.zeros((1, npix))
+        q_map[0, 10] = -7.0
 
-        result = healpix_map_to_point_arrays(temp_map, FREQ_408MHZ, "rayleigh-jeans")
+        result = healpix_map_to_point_arrays(
+            temp_map,
+            FREQ_408MHZ,
+            "rayleigh-jeans",
+            healpix_q_maps=q_map,
+            freq_index=0,
+        )
 
-        assert len(result["flux"]) == positive_count
-        assert np.all(result["flux"] > 0)
+        kept = np.delete(np.arange(npix), 11)
+        jy_per_kelvin = (
+            2 * K_BOLTZMANN * FREQ_408MHZ**2 / C_LIGHT**2 * _omega(nside) / 1e-26
+        )
+        np.testing.assert_allclose(
+            result["flux"], temp_map[kept] * jy_per_kelvin, rtol=1e-14
+        )
+        np.testing.assert_allclose(
+            result["stokes_q"], q_map[0, kept] * jy_per_kelvin, rtol=1e-14
+        )
 
     # 5. Coordinate accuracy
     def test_coordinate_accuracy(self):
@@ -798,192 +816,64 @@ class TestPointSourcesToHealpixMapsOutputDtype:
 
 
 # ===========================================================================
-# TestSpectralIndexFitting
+# TestSpectrumIsCarriedExactly
 # ===========================================================================
 
 
-class TestSpectralIndexFitting:
-    """Tests for per-pixel spectral index fitting in healpix_map_to_point_arrays."""
+class TestSpectrumIsCarriedExactly:
+    """healpix_map_to_point_arrays keeps the cube's channels and fits nothing."""
 
-    def test_fitted_alpha_from_multi_channel_maps(self):
-        """Multi-channel HEALPix maps with known alpha should recover it."""
-        nside = 8
-        ref_freq = FREQ_100MHZ
-        freqs = np.array([FREQ_100MHZ, 150e6, FREQ_200MHZ])
-        alpha_true = -0.7
-
-        # Build a single source with known spectral index
-        ra = np.array([1.0])
-        dec = np.array([0.3])
-        flux = np.array([10.0])
-        alpha_arr = np.array([alpha_true])
-
-        # Forward: point sources -> healpix (bakes in the spectral info)
+    def test_power_law_round_trip_keeps_every_channel(self):
+        """PS -> HP -> PS returns S_ref (nu/nu_ref)^alpha at each channel."""
+        nside = 16
+        freqs = np.array([80e6, FREQ_100MHZ, 150e6, FREQ_200MHZ])
+        ra = np.array([0.5, 2.0, 4.0])
+        dec = np.array([0.2, -0.3, 0.8])
+        flux = np.array([10.0, 8.0, 3.0])
+        alphas = np.array([-0.7, -1.5, 0.3])
         i_maps, _, _, _, _ = point_sources_to_healpix_maps(
             ra,
             dec,
             flux,
-            alpha_arr,
-            spectral_coeffs=None,
-            stokes_q=None,
-            stokes_u=None,
-            stokes_v=None,
-            rotation_measure=None,
+            alphas,
             nside=nside,
             frequencies=freqs,
-            ref_frequency=ref_freq,
+            ref_frequency=FREQ_100MHZ,
             brightness_conversion="rayleigh-jeans",
+            output_dtype=np.float64,
         )
-
-        # Reverse: healpix -> point sources with spectral fitting
-        fi = 0  # reference frequency index
-        result = healpix_map_to_point_arrays(
-            i_maps[fi],
-            ref_freq,
-            "rayleigh-jeans",
-            observation_frequencies=freqs,
-            freq_index=fi,
-            healpix_maps=i_maps,
-        )
-
-        assert len(result["flux"]) == 1
-        np.testing.assert_allclose(
-            result["spectral_index"][0],
-            alpha_true,
-            atol=0.05,
-            err_msg="Fitted spectral index should match input alpha",
-        )
-
-    def test_single_channel_fallback_alpha_zero(self):
-        """Single-channel maps should produce alpha=0 (cannot fit)."""
-        nside = 8
-        npix = hp.nside2npix(nside)
-        temp_map = np.full(npix, 100.0)
-        freqs = np.array([FREQ_100MHZ])
 
         result = healpix_map_to_point_arrays(
-            temp_map,
+            i_maps[1],
             FREQ_100MHZ,
             "rayleigh-jeans",
             observation_frequencies=freqs,
-            healpix_maps=temp_map.reshape(1, npix),
+            freq_index=1,
+            healpix_maps=i_maps,
         )
 
-        np.testing.assert_array_equal(
-            result["spectral_index"],
-            0.0,
-            err_msg="Single-channel maps must get alpha=0",
+        order = np.argsort(hp.ang2pix(nside, np.pi / 2 - dec, ra))
+        expected = flux * (freqs[:, None] / FREQ_100MHZ) ** alphas
+        np.testing.assert_array_equal(result["channel_frequencies"], freqs)
+        np.testing.assert_allclose(
+            result["per_channel_flux"], expected[:, order], rtol=2e-14
         )
-
-    def test_no_healpix_maps_fallback_alpha_zero(self):
-        """When healpix_maps is not passed, alpha=0 (backward compat)."""
-        nside = 8
-        npix = hp.nside2npix(nside)
-        temp_map = np.full(npix, 100.0)
-
-        result = healpix_map_to_point_arrays(temp_map, FREQ_100MHZ, "rayleigh-jeans")
-
+        np.testing.assert_array_equal(result["per_channel_flux"][1], result["flux"])
         np.testing.assert_array_equal(result["spectral_index"], 0.0)
 
-    def test_round_trip_spectral_index_recovery(self):
-        """PS -> HP -> PS round-trip should recover spectral index."""
-        nside = 16
-        ref_freq = FREQ_100MHZ
-        freqs = np.array([80e6, FREQ_100MHZ, 150e6, FREQ_200MHZ])
-        alpha_true = -1.2
-
-        ra = np.array([0.5, 2.0, 4.0])
-        dec = np.array([0.2, -0.3, 0.8])
-        flux = np.array([5.0, 8.0, 3.0])
-        alpha_arr = np.full(3, alpha_true)
-
-        # Forward
-        i_maps, _, _, _, _ = point_sources_to_healpix_maps(
-            ra,
-            dec,
-            flux,
-            alpha_arr,
-            spectral_coeffs=None,
-            stokes_q=None,
-            stokes_u=None,
-            stokes_v=None,
-            rotation_measure=None,
-            nside=nside,
-            frequencies=freqs,
-            ref_frequency=ref_freq,
-            brightness_conversion="rayleigh-jeans",
-        )
-
-        # Reverse with fitting
-        fi = 1  # index of ref_freq in freqs
-        result = healpix_map_to_point_arrays(
-            i_maps[fi],
-            ref_freq,
-            "rayleigh-jeans",
-            observation_frequencies=freqs,
-            freq_index=fi,
-            healpix_maps=i_maps,
-        )
-
-        # All 3 sources should be in separate pixels at nside=16
-        assert len(result["spectral_index"]) == 3
-        np.testing.assert_allclose(
-            result["spectral_index"],
-            alpha_true,
-            atol=0.05,
-            err_msg="Round-trip should recover spectral index within tolerance",
-        )
-
-    def test_multiple_sources_different_alpha(self):
-        """Sources with different spectral indices should each be recovered."""
-        nside = 16
-        ref_freq = FREQ_100MHZ
-        freqs = np.array([FREQ_100MHZ, 150e6, FREQ_200MHZ])
-        alphas_true = np.array([-0.7, -1.5, 0.3])
-
-        ra = np.array([0.5, 2.0, 4.0])
-        dec = np.array([0.2, -0.3, 0.8])
-        flux = np.array([10.0, 10.0, 10.0])
-
-        # Forward
-        i_maps, _, _, _, _ = point_sources_to_healpix_maps(
-            ra,
-            dec,
-            flux,
-            alphas_true,
-            spectral_coeffs=None,
-            stokes_q=None,
-            stokes_u=None,
-            stokes_v=None,
-            rotation_measure=None,
-            nside=nside,
-            frequencies=freqs,
-            ref_frequency=ref_freq,
-            brightness_conversion="rayleigh-jeans",
-        )
-
-        # Reverse with fitting
-        result = healpix_map_to_point_arrays(
-            i_maps[0],
-            ref_freq,
-            "rayleigh-jeans",
-            observation_frequencies=freqs,
-            freq_index=0,
-            healpix_maps=i_maps,
-        )
-
-        # Match output pixels to input sources via HEALPix pixel index
-        in_pix = hp.ang2pix(nside, np.pi / 2 - dec, ra)
-        out_pix = hp.ang2pix(nside, np.pi / 2 - result["dec_rad"], result["ra_rad"])
-        # For each output pixel, find the matching input source
-        for i, op in enumerate(out_pix):
-            match = np.where(in_pix == op)[0]
-            assert len(match) == 1, f"Expected 1 match for pixel {op}"
-            np.testing.assert_allclose(
-                result["spectral_index"][i],
-                alphas_true[match[0]],
-                atol=0.05,
+    def test_a_cube_without_frequencies_is_refused(self):
+        cube = np.full((2, hp.nside2npix(2)), 100.0)
+        with pytest.raises(ValueError, match="pass observation_frequencies"):
+            healpix_map_to_point_arrays(
+                cube[0], FREQ_100MHZ, "rayleigh-jeans", healpix_maps=cube
             )
+
+    def test_one_plane_has_no_table_and_a_flat_index(self):
+        temp_map = np.full(hp.nside2npix(8), 100.0)
+        result = healpix_map_to_point_arrays(temp_map, FREQ_100MHZ, "rayleigh-jeans")
+        assert result["per_channel_flux"] is None
+        assert result["channel_frequencies"] is None
+        np.testing.assert_array_equal(result["spectral_index"], 0.0)
 
 
 # ===========================================================================
@@ -1152,7 +1042,6 @@ class TestCoherentBrightnessConversion:
             sky_coherent,
             nside=64,
             frequencies=np.array([80e6]),
-            clear_other=True,
         )
         # cube discards point payload — we have to use the healpix to
         # rebuild point sources. The brightness cycle alone is what
@@ -1161,7 +1050,6 @@ class TestCoherentBrightnessConversion:
             cube,
             frequency=80e6,
             lossy=True,
-            clear_other=True,
         )
         # Recovered total Stokes I flux should match the injected total
         # to bit-exact precision (linear-only conversion in coherent mode).

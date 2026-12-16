@@ -44,7 +44,9 @@ from tests.fixtures.configs import (
 
 SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 FLOAT64_EPS = float(np.finfo(np.float64).eps)
-LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m)
+LOCATION = EarthLocation.from_geodetic(
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+)
 #: Non-coplanar layout: every cross baseline has a nonzero Up component.
 LAYOUT = (
     "Name Number BeamID E N U Diameter\n"
@@ -284,12 +286,13 @@ def test_mmode_refuses_a_tracked_centre_at_the_config_stage(tmp_path) -> None:
         "simulator": "mmode",
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
-            "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+            "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 64,
             "mmax": 64,
             "quadrature_nside": 64,
             "working_memory_bytes": 1073741824,
+            "deficit_tolerance": "recorded_only",
         },
         "solver": {"workers": 1, "executor": "thread"},
     }

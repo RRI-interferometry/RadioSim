@@ -92,8 +92,16 @@ reading's differential column exceeds the shell reading's by 0.67 % at 70
 degrees elevation, 5 % at 45 and 33 % at 20, and the ground-projected one is
 5.2 % below the shell one at every elevation.
 
-The slant *factor* is still evaluated once per direction, at the array
-reference's elevation, for every antenna.
+Whose slant factor
+------------------
+The pierce points are each antenna's own under every configuration.  The slant
+*factor* follows ``jones.Z.antenna_geometry``.  ``per_antenna`` takes it at the
+angle between the direction and the shell's normal at the antenna's own pierce
+point (:func:`antenna_slant_factor`); ``array_reference`` uses the formula above
+at the reference elevation for every antenna, and is refused for directions at
+which that can move an antenna's slant column by more than
+``jones.Z.array_reference_tolerance.slant_tec_tecu``
+(:meth:`IonosphereJones.shared_slant_error_bound_tecu`).
 
 The two readings of ``RM_ion``
 ------------------------------
@@ -182,6 +190,10 @@ from radiosim.core.jones_errors import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from radiosim.core.jones.antenna_geometry import (
+        AntennaLocalFrames,
+        SharedArrayGeometry,
+    )
     from radiosim.core.jones.directions import DirectionBatch
 
 __all__ = [
@@ -191,6 +203,7 @@ __all__ = [
     "TEC_PHASE_CONSTANT_HZ_PER_TECU",
     "IonosphereJones",
     "ResolvedTecModel",
+    "antenna_slant_factor",
     "faraday_angle_rad",
     "pierce_point_offset_m",
     "slant_factor",
@@ -232,6 +245,73 @@ def slant_factor(alt_rad: Any, *, shell_height_m: float) -> npt.NDArray[np.float
     ratio = EARTH_RADIUS_M / (EARTH_RADIUS_M + float(shell_height_m))
     sine_shell_zenith = ratio * np.cos(altitude)
     return 1.0 / np.sqrt(1.0 - sine_shell_zenith**2)
+
+
+def antenna_slant_factor(
+    alt_rad: Any,
+    az_rad: Any,
+    *,
+    shell_height_m: float,
+    antenna_position_enu_m: Any,
+) -> npt.NDArray[np.float64]:
+    """Return the thin-shell slant factor along one antenna's own ray.
+
+    The antenna stands at ``o = (E, N, R_E + U)`` and its ray runs along the
+    direction's unit vector ``s``, the frame and the ray of
+    :func:`pierce_point_offset_m`.  The ray meets the sphere of radius
+    ``R_E + h`` at the zenith angle ``z'`` with ``sin z' = |o x s| / (R_E + h)``,
+    and the factor is ``1 / cos z'``.  At the reference position this is
+    :func:`slant_factor`.
+
+    Parameters
+    ----------
+    alt_rad, az_rad : array_like
+        Direction altitude and azimuth at the array reference position, radians.
+    shell_height_m : float
+        The thin shell's height above the surface, in metres.
+    antenna_position_enu_m : array_like
+        The antenna's topocentric East, North and Up, in metres.
+    """
+    altitude = np.asarray(alt_rad, dtype=np.float64)
+    azimuth = np.asarray(az_rad, dtype=np.float64)
+    cosine = np.cos(altitude)
+    ray_east = cosine * np.sin(azimuth)
+    ray_north = cosine * np.cos(azimuth)
+    ray_up = np.sin(altitude)
+    east0, north0, up0 = (float(value) for value in antenna_position_enu_m)
+    radius0 = EARTH_RADIUS_M + up0
+    moment = np.sqrt(
+        (north0 * ray_up - radius0 * ray_north) ** 2
+        + (radius0 * ray_east - east0 * ray_up) ** 2
+        + (east0 * ray_north - north0 * ray_east) ** 2
+    )
+    sine_shell_zenith = moment / (EARTH_RADIUS_M + float(shell_height_m))
+    return 1.0 / np.sqrt(1.0 - sine_shell_zenith**2)
+
+
+def _slant_factor_range(
+    zenith_rad: npt.NDArray[np.float64],
+    tilt_rad: float,
+    *,
+    radius_ratio: float,
+    alpha: float,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return the extreme slant factors within ``tilt_rad`` of a zenith distance.
+
+    The factor is ``1 / sqrt(1 - (radius_ratio sin(alpha z))^2)``, which rises to
+    ``z = pi / (2 alpha)`` and falls beyond it.
+    """
+
+    def factor(zenith: Any) -> npt.NDArray[np.float64]:
+        return 1.0 / np.sqrt(1.0 - (radius_ratio * np.sin(alpha * zenith)) ** 2)
+
+    low = np.maximum(zenith_rad - tilt_rad, 0.0)
+    high = zenith_rad + tilt_rad
+    peak = 0.5 * math.pi / alpha
+    return (
+        np.minimum(factor(low), factor(high)),
+        factor(np.clip(peak, low, high)),
+    )
 
 
 def pierce_point_offset_m(
@@ -440,6 +520,14 @@ class IonosphereJones(JonesTerm):
     geomagnetic_faraday : ResolvedGeomagneticFaraday, optional
         Derives the rotation measure from the slant column and a field model
         instead.  Exclusive with nonzero ``rotation_measures_rad_m2``.
+    local_frames : AntennaLocalFrames, optional
+        Each antenna row's own horizon frame (``per_antenna`` geometry), read for
+        the elevation floor; the slant factor is then the antenna's own.
+        ``None`` uses the array reference's elevation for both
+        (``array_reference``).
+    shared_geometry : SharedArrayGeometry, optional
+        The error an ``array_reference`` document accepts; excludes
+        ``local_frames``.  ``None`` with no ``local_frames`` checks nothing.
 
     Raises
     ------
@@ -457,6 +545,8 @@ class IonosphereJones(JonesTerm):
         rotation_measures_rad_m2: npt.NDArray[np.float64],
         minimum_elevation_deg: float,
         geomagnetic_faraday: ResolvedGeomagneticFaraday | None = None,
+        local_frames: AntennaLocalFrames | None = None,
+        shared_geometry: SharedArrayGeometry | None = None,
     ) -> None:
         if type(tec_model) not in (
             ResolvedTecModel,
@@ -515,8 +605,25 @@ class IonosphereJones(JonesTerm):
                     "IonosphereJones geomagnetic_faraday must have one antenna row "
                     "per position row"
                 )
+        if (
+            local_frames is not None
+            and local_frames.n_antenna_rows != positions.shape[0]
+        ):
+            raise ValueError(
+                "IonosphereJones local_frames must have one antenna row per position row"
+            )
+        if shared_geometry is not None and (
+            local_frames is not None
+            or shared_geometry.frames.n_antenna_rows != positions.shape[0]
+        ):
+            raise ValueError(
+                "IonosphereJones shared_geometry needs one row per position row and "
+                "no local_frames"
+            )
         positions.setflags(write=False)
         rotation_measures.setflags(write=False)
+        self._local_frames = local_frames
+        self._shared_geometry = shared_geometry
         self._tec_model = tec_model
         self._positions_enu_m = positions
         self._shell_height_m = height
@@ -548,6 +655,11 @@ class IonosphereJones(JonesTerm):
     ) -> ResolvedTecModel | ResolvedTurbulentTecModel | ResolvedIonexTecModel:
         """The resolved vertical-TEC model."""
         return self._tec_model
+
+    @property
+    def antenna_geometry(self) -> str:
+        """``per_antenna`` or ``array_reference``."""
+        return "array_reference" if self._local_frames is None else "per_antenna"
 
     @property
     def shell_height_m(self) -> float:
@@ -627,7 +739,9 @@ class IonosphereJones(JonesTerm):
 
     # --------------------------------------------------------------- physics
 
-    def reject_low_elevation(self, directions: DirectionBatch) -> None:
+    def reject_low_elevation(
+        self, directions: DirectionBatch, antenna_idx: int | None = None
+    ) -> None:
         """Raise R13 when a direction below the configured floor reaches ``Z``.
 
         The rejection is raised **here**, at evaluation, and not at resolution:
@@ -644,9 +758,28 @@ class IonosphereJones(JonesTerm):
         degrees is the thin-shell approximation itself.  This is the same bounded,
         named adaptation already granted to R5 for a term without feeds,
         and not a licence to reword a rejection in general.
+
+        With ``per_antenna`` geometry the elevation is the antenna's own.  With a
+        floor of ``0`` a direction just below that antenna's horizon is still
+        evaluated: the ray's crossing of the shell is defined there, and the
+        horizon mask is the solver's, at the array reference position.
         """
         if self._minimum_elevation_deg <= 0.0 or directions.n_dir == 0:
             return
+        if self._local_frames is not None and antenna_idx is not None:
+            row = int(antenna_idx)
+            altitude = self._local_frames.horizontal(row, directions)[0]
+            lowest_deg = math.degrees(float(np.min(altitude)))
+            if lowest_deg >= self._minimum_elevation_deg:
+                return
+            raise InvalidJonesConfigError(
+                f"jones.Z.minimum_elevation_deg={self._minimum_elevation_deg} "
+                f"excludes no direction, but one is at {lowest_deg:.6g} deg at "
+                f"antenna row {row} (antenna_geometry 'per_antenna'), and the "
+                "thin-shell mapping function is not trusted below the minimum; "
+                "remove the sources that low from the sky or lower the minimum "
+                "elevation."
+            )
         lowest_deg = math.degrees(float(np.min(directions.alt_rad)))
         if lowest_deg >= self._minimum_elevation_deg:
             return
@@ -682,7 +815,11 @@ class IonosphereJones(JonesTerm):
                     "IonosphereJones.slant_tec_tecu needs time_mjd for IONEX maps"
                 )
             return model.slant_tec_tecu(
-                row, directions.alt_rad, directions.az_rad, time_key
+                row,
+                directions.alt_rad,
+                directions.az_rad,
+                time_key,
+                own_elevation=self._local_frames is not None,
             )
         cache: dict[int, tuple[object, float | None, npt.NDArray[np.float64]]] | None
         cache = None
@@ -726,9 +863,17 @@ class IonosphereJones(JonesTerm):
                 if model.evaluated_at == "pierce_point_shell":
                     east, north = shell_scale * east, shell_scale * north
                 vertical = model.vertical_tec_tecu_at(east, north, time_mjd=time_key)
-        slant: npt.NDArray[np.float64] = vertical * slant_factor(
-            altitude, shell_height_m=self._shell_height_m
+        factor = (
+            slant_factor(altitude, shell_height_m=self._shell_height_m)
+            if self._local_frames is None
+            else antenna_slant_factor(
+                altitude,
+                directions.az_rad,
+                shell_height_m=self._shell_height_m,
+                antenna_position_enu_m=self._positions_enu_m[row],
+            )
         )
+        slant: npt.NDArray[np.float64] = vertical * factor
         if cache is not None:
             _ = slant.setflags(write=False)
             cache[row] = (directions, time_key, slant)
@@ -750,13 +895,146 @@ class IonosphereJones(JonesTerm):
         negative (``n < 1``: a phase advance, with a positive group delay), so
         the phase it produces is positive.
         """
+        return self._dispersive_phase_rad(
+            self.slant_tec_tecu(antenna_idx, directions, time_mjd=time_mjd),
+            frequency_hz,
+        )
+
+    @staticmethod
+    def _dispersive_phase_rad(
+        slant_tecu: npt.NDArray[np.float64], frequency_hz: float
+    ) -> npt.NDArray[np.float64]:
         return (
             2.0
             * math.pi
             * TEC_PHASE_CONSTANT_HZ_PER_TECU
-            * self.slant_tec_tecu(antenna_idx, directions, time_mjd=time_mjd)
+            * slant_tecu
             / float(frequency_hz)
         )
+
+    def shared_slant_error_bound_tecu(
+        self,
+        antenna_idx: int,
+        directions: DirectionBatch,
+        *,
+        time_mjd: float | None = None,
+        slant_tecu: npt.NDArray[np.float64] | None = None,
+    ) -> float:
+        """Return the largest slant-column error ``array_reference`` can make, TECU.
+
+        Over the batch, for one antenna, whatever the azimuths.  The pierce point,
+        and so the vertical column, is the antenna's own under both choices; the
+        slant factor alone differs.  It depends on the zenith distance at the
+        antenna, which lies within the tilt ``theta`` of the reference one, and
+        the bound takes its extremes over that interval, times each direction's
+        own vertical column.  ``theta`` is the angle between the radii of the
+        sphere the screen is on, not between the WGS84 normals.
+
+        ``inf`` for an antenna that stands on or above the shell, whose rays to
+        the sky do not cross it, whatever the directions; ``nan`` where a
+        direction or a column is.
+
+        A rotation measure derived from the column with ``slant_tec: thin_shell``
+        reads a second slant factor; the bound covers both.
+
+        ``slant_tecu`` is this antenna's :meth:`slant_tec_tecu` when the caller has
+        it already.
+        """
+        if self._shared_geometry is None:
+            raise ValueError("only a term with shared_geometry has this bound")
+        row = self._require_row(antenna_idx)
+        if directions.n_dir == 0:
+            return 0.0
+        slant = (
+            self.slant_tec_tecu(row, directions, time_mjd=time_mjd)
+            if slant_tecu is None
+            else slant_tecu
+        )
+        zenith = 0.5 * math.pi - np.asarray(directions.alt_rad, dtype=np.float64)
+        model = self._tec_model
+        # (reference ratio, own ratio, alpha) of each slant factor in use.
+        factors: list[tuple[float, float, float]]
+        if isinstance(model, ResolvedIonexTecModel):
+            tilt = model.antenna_tilt_rad(row)
+            base = model.ionex.base_radius_m
+            thin = base / (base + self._shell_height_m)
+            factors = [(thin, thin, 1.0)]
+            if model.mslm_height_m is not None and model.mslm_alpha is not None:
+                layer = base / (base + model.mslm_height_m)
+                single = (layer, layer, model.mslm_alpha)
+                geomagnetic = self._geomagnetic_faraday
+                factors = (
+                    [single, *factors]
+                    if geomagnetic is not None and geomagnetic.slant_tec == "thin_shell"
+                    else [single]
+                )
+        else:
+            east, north, up = (float(value) for value in self._positions_enu_m[row])
+            horizontal, radius = math.hypot(east, north), EARTH_RADIUS_M + up
+            tilt = math.atan2(horizontal, radius)
+            shell = EARTH_RADIUS_M + self._shell_height_m
+            if math.hypot(horizontal, radius) >= shell:
+                return math.inf
+            factors = [
+                (EARTH_RADIUS_M / shell, math.hypot(horizontal, radius) / shell, 1.0)
+            ]
+        vertical: npt.NDArray[np.float64] | None = None
+        errors: list[npt.NDArray[np.float64]] = []
+        for reference_ratio, own_ratio, alpha in factors:
+            reference, _ = _slant_factor_range(
+                zenith, 0.0, radius_ratio=reference_ratio, alpha=alpha
+            )
+            if vertical is None:
+                vertical = np.abs(slant) / reference
+            low, high = _slant_factor_range(
+                zenith, tilt, radius_ratio=own_ratio, alpha=alpha
+            )
+            errors.append(vertical * np.maximum(high - reference, reference - low))
+        # ``np.max`` keeps a ``nan``; Python's ``max`` can drop one.
+        return float(np.max(errors))
+
+    def reject_shared_geometry(
+        self,
+        antenna_idx: int,
+        directions: DirectionBatch,
+        *,
+        time_mjd: float,
+        time_idx: int,
+        slant_tecu: npt.NDArray[np.float64],
+    ) -> None:
+        """Refuse directions the stated ``array_reference`` tolerance does not cover.
+
+        Raised at evaluation, like :meth:`reject_low_elevation` and for the same
+        reason: the bound belongs to directions.
+        """
+        shared = self._shared_geometry
+        if shared is None:
+            return
+        asked = int(antenna_idx)
+        reason = shared.violation(
+            asked,
+            lambda row: self.shared_slant_error_bound_tecu(
+                row,
+                directions,
+                time_mjd=time_mjd,
+                slant_tecu=slant_tecu if row == asked else None,
+            ),
+            tolerance="slant_tec_tecu",
+            quantity="slant column",
+            unit=" TECU",
+            unbounded_where=(
+                "that antenna stands on or above the ionosphere's shell "
+                f"({self._shell_height_m / 1e3:.6g} km), which its rays to the "
+                "sources do not cross"
+            ),
+            unbounded_remedy=(
+                "'per_antenna' has no slant column there either: correct that "
+                "antenna's position, or raise the shell above it."
+            ),
+            time_idx=time_idx,
+        )
+        if reason is not None:
+            raise InvalidJonesConfigError(reason)
 
     def faraday_angle_rad(self, antenna_idx: int, frequency_hz: float) -> float:
         """Return this antenna's configured ``RM lambda^2`` angle, in radians.
@@ -819,6 +1097,7 @@ class IonosphereJones(JonesTerm):
                 directions.alt_rad,
                 directions.az_rad,
                 time_key,
+                own_elevation=self._local_frames is not None,
                 thin_shell_factor=True,
             )
         else:
@@ -867,10 +1146,16 @@ class IonosphereJones(JonesTerm):
         All trigonometry runs on the host over the batch's ``float64`` arrays; no
         array value is branched on and no device value is read back.
         """
-        self.reject_low_elevation(directions)
-        phase = self.dispersive_phase_rad(
-            antenna_idx, directions, frequency_hz, time_mjd=time_mjd
+        self.reject_low_elevation(directions, self._require_row(antenna_idx))
+        slant = self.slant_tec_tecu(antenna_idx, directions, time_mjd=time_mjd)
+        self.reject_shared_geometry(
+            antenna_idx,
+            directions,
+            time_mjd=time_mjd,
+            time_idx=time_idx,
+            slant_tecu=slant,
         )
+        phase = self._dispersive_phase_rad(slant, frequency_hz)
         phasor = np.exp(1j * phase)
         cosine: float | npt.NDArray[np.float64]
         sine: float | npt.NDArray[np.float64]
@@ -909,6 +1194,9 @@ class IonosphereJones(JonesTerm):
         else:
             config["vertical_tec_tecu"] = model.vertical_tec_tecu
             config["tec_screen"] = model.as_config()
+        config["antenna_geometry"] = self.antenna_geometry
+        if self._shared_geometry is not None:
+            config["array_reference_tolerance"] = dict(self._shared_geometry.tolerances)
         config["shell_height_m"] = self._shell_height_m
         config["rotation_measures_rad_m2"] = [
             float(value) for value in self._rotation_measures_rad_m2

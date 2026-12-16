@@ -69,8 +69,11 @@ import sys
 from dataclasses import dataclass
 
 #: NumPy 2.3 spells each x86 dispatch target singly; NumPy 2.4 groups them.
-_NUMPY_23_V2 = ("SSSE3", "SSE41", "POPCNT", "SSE42")
-_NUMPY_23_V3 = (*_NUMPY_23_V2, "AVX", "F16C", "FMA3", "AVX2")
+#: A target in a build's baseline is compiled in, so it is never in the dispatch
+#: list.  conda-forge's NumPy 2.3.2 has an SSE3 baseline on linux-64 and an SSSE3
+#: one on osx-64 (read from ``__cpu_baseline__`` of both builds).
+_NUMPY_23_V2_ABOVE_SSSE3 = ("SSE41", "POPCNT", "SSE42")
+_NUMPY_23_V3 = ("SSSE3", *_NUMPY_23_V2_ABOVE_SSSE3, "AVX", "F16C", "FMA3", "AVX2")
 
 
 @dataclass(frozen=True)
@@ -114,7 +117,7 @@ def pin_for_this_platform() -> CpuPin | None:
     """Return the pin for the running platform and NumPy, or ``None`` if none.
 
     NumPy 2.4 names the x86 dispatch levels ``X86_V2`` (its baseline),
-    ``X86_V3`` and ``X86_V4``; NumPy 2.3 lists single features above an SSE3
+    ``X86_V3`` and ``X86_V4``; NumPy 2.3 lists single features above its
     baseline.  Each pin is written in the spelling of the NumPy it runs under.
     """
     machine = _machine()
@@ -132,7 +135,9 @@ def pin_for_this_platform() -> CpuPin | None:
         # NumPy 2.4's baseline is X86_V2: enabling only it dispatches nothing
         # above the baseline (measured: effective dispatch list empty).
         enable, dispatch = (
-            ("X86_V2", ()) if numpy_24 else ((" ".join(_NUMPY_23_V2)), _NUMPY_23_V2)
+            ("X86_V2", ())
+            if numpy_24
+            else (" ".join(_NUMPY_23_V2_ABOVE_SSSE3), _NUMPY_23_V2_ABOVE_SSSE3)
         )
         return CpuPin(
             openblas_coretype="Nehalem",

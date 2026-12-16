@@ -507,7 +507,8 @@ def test_point_source_data_from_mapping_applies_precision_dtypes():
     assert psd.flux.dtype == np.float32
     assert psd.spectral_index.dtype == np.float32
     assert psd.stokes_q.dtype == np.float32
-    assert psd.ref_freq.dtype == np.float32
+    # A reference frequency is float64 under every preset too.
+    assert psd.ref_freq.dtype == np.float64
 
 
 def test_point_source_data_from_mapping_standard_precision_float64():

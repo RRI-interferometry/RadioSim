@@ -97,7 +97,7 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
         "antenna_layout_examples/hera_5.txt --frequencies 100,150,200 "
         "--channel-widths-mhz 1,1,1 "
         "--telescope-name HERA --default-diameter-m 14 "
-        "--latitude -30.7 --longitude 21.4 --height 1073 "
+        "--latitude -30.72152612 --longitude 21.42830383 --height 1051.69 "
         "--start-time 2025-01-01T00:00:00\n\n"
         "  # Show version\n"
         "  radiosim --version\n\n"
@@ -313,6 +313,16 @@ def cli(
     ),
 )
 @click.option(
+    "--pixel-sum-accuracy",
+    type=click.FloatRange(min=1e-3, max=1e-1),
+    default=None,
+    help=(
+        "Largest acceptable error of the sum over a HEALPix map's pixels, as a "
+        "fraction of the autocorrelation; a coarser map is reported, never "
+        "changed. Required with --sky-model gsm; no default."
+    ),
+)
+@click.option(
     "--output",
     default=None,
     help=(
@@ -464,6 +474,7 @@ def simulate(
     vizier_host: str | None,
     output_frame: Literal["icrs", "galactic"] | None,
     healpix_pixel_measure: Literal["catalogue_flux", "apparent_brightness"] | None,
+    pixel_sum_accuracy: float | None,
     output: str | None,
     output_format: str,
     backend: BackendStrategy,
@@ -486,8 +497,8 @@ def simulate(
     --output and --format must agree, and the format must be able to hold the
     run. UVFITS needs evenly spaced channels as wide as their spacing, antennas
     numbered 0 to 16777216 (numbers above 254 bring a caution),
-    antenna names of at most 8 ASCII characters, diameters exact in single
-    precision and an ASCII telescope name, and it needs
+    antenna names of at most 8 ASCII characters and an ASCII telescope name,
+    and it needs
     --uvfits-antenna-numbers when the numbers include 0 and --uvfits-precision
     for this command's default double-precision result. Measurement Set and
     UVFITS both need --export-pol-convention, and --export-feed-label-order
@@ -505,6 +516,7 @@ def simulate(
             vizier_host=vizier_host,
             output_frame=output_frame,
             healpix_pixel_measure=healpix_pixel_measure,
+            pixel_sum_accuracy=pixel_sum_accuracy,
             output=output,
             output_format=output_format,
             backend=backend,
@@ -768,6 +780,7 @@ def run_simulate_mode(
     healpix_pixel_measure: (
         Literal["catalogue_flux", "apparent_brightness"] | None
     ) = None,
+    pixel_sum_accuracy: float | None = None,
 ) -> int:
     """Resolve typed scientific parameters, run, and save explicitly.
 
@@ -777,6 +790,8 @@ def run_simulate_mode(
     (there is no default) and refused for any other.
     ``healpix_pixel_measure`` is ``visibility.healpix_pixel_measure``, required
     for a sky model solved as a HEALPix map and refused for any other.
+    ``pixel_sum_accuracy`` is ``visibility.pixel_sum_accuracy``, required for a
+    sky model solved as a HEALPix map and refused for any other.
     """
     from radiosim.utils.logging import get_logger, setup_logging
 
@@ -815,6 +830,7 @@ def run_simulate_mode(
         from radiosim.core.instrument_resolution import DiameterResolutionError
         from radiosim.core.sky.registry import loader_registry
         from radiosim.io.config import (
+            PIXEL_SUM_ACCURACY_GUIDANCE,
             DaskExecutionConfig,
             ExecutionConfig,
             JaxExecutionConfig,
@@ -908,6 +924,18 @@ def run_simulate_mode(
                 f"HEALPix map, not {sky_model!r}"
             )
             return 1
+        if is_healpix and pixel_sum_accuracy is None:
+            logger.error(
+                f"--pixel-sum-accuracy is required with --sky-model {sky_model}. "
+                f"{PIXEL_SUM_ACCURACY_GUIDANCE}. There is no default."
+            )
+            return 1
+        if not is_healpix and pixel_sum_accuracy is not None:
+            logger.error(
+                "--pixel-sum-accuracy applies only to a HEALPix sky model, not "
+                f"{sky_model!r}"
+            )
+            return 1
         try:
             instrument = InstrumentConfig(
                 source=LayoutFileSourceConfig(
@@ -935,6 +963,7 @@ def run_simulate_mode(
                     "healpix_map" if is_healpix else "point_sources",
                 ),
                 healpix_pixel_measure=healpix_pixel_measure,
+                pixel_sum_accuracy=pixel_sum_accuracy,
             )
             execution = ExecutionConfig(
                 backend=backend,

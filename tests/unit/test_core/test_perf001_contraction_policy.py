@@ -246,7 +246,8 @@ def test_jax_cpu_chunking_matches_unbounded_control_within_tolerance(
     )
 
 
-def test_public_factory_owns_the_production_target_and_six_argument_leaf() -> None:
+def test_public_factory_owns_the_production_target_and_the_leaf() -> None:
+    """Six operands, plus ``Q``'s optional per-product average (row 58b)."""
     assert _TARGET_KERNEL_PAIRS == 131_072
     backend = _RecordingCompilingBackend()
 
@@ -263,5 +264,7 @@ def test_public_factory_owns_the_production_target_and_six_argument_leaf() -> No
         "phase",
         "envelope",
         "stokes_i",
+        "feed_smearing",
     )
+    assert backend.leaf_signature.parameters["feed_smearing"].default is None
     assert [shapes[0][0] for shapes in backend.leaf_calls] == [1, 1, 1]

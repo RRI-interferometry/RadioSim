@@ -71,7 +71,7 @@ from tests.fixtures import niell_reference
 _BACKEND = get_backend("numpy")
 
 _SITE_LATITUDE_DEG = -30.72152
-_SITE_HEIGHTS_M = np.array([1073.0, 1073.0], dtype=np.float64)
+_SITE_HEIGHTS_M = np.array([1051.69, 1051.69], dtype=np.float64)
 _TIME_MJD = 60_676.0
 
 
@@ -267,7 +267,7 @@ def test_every_mapping_function_is_exactly_one_at_zenith(component: str) -> None
         0.5 * np.pi,
         component=component,
         latitude_deg=_SITE_LATITUDE_DEG,
-        height_m=1073.0,
+        height_m=1051.69,
         day_of_year=200.0,
     )
     assert float(value) == pytest.approx(1.0, abs=1e-12)
@@ -657,7 +657,7 @@ def test_t_names_a_delay_phase_beyond_the_float64_range(
         # The day of year moves the finite part of the mapping by O(1) against
         # a 1e310 total, far below a float64 rounding, so any day serves.
         mapping_h = _REFERENCE_HYDROSTATIC(
-            _GRAZING_RAD, _SITE_LATITUDE_DEG, 1.0, 1073.0
+            _GRAZING_RAD, _SITE_LATITUDE_DEG, 1.0, 1051.69
         )
         mapping_w = _REFERENCE_WET(_GRAZING_RAD, _SITE_LATITUDE_DEG)
     expected = (mp.mpf(2.3) * mapping_h + mp.mpf(0.1) * mapping_w) / mp.mpf(C_LIGHT)
@@ -1096,7 +1096,7 @@ def test_the_resolved_atmosphere_is_in_the_terms_own_record() -> None:
         "hydrostatic_zenith_opacity": [[0.03], [0.03]],
         "wet_zenith_opacity": [[0.0], [0.0]],
     }
-    assert config["orthometric_heights_m"] == [1073.0, 1073.0]
+    assert config["orthometric_heights_m"] == [1051.69, 1051.69]
     assert config["zenith_hydrostatic_delay_m"] == [2.25, 2.25]
 
 
@@ -1180,6 +1180,8 @@ _SOLVER_DELAY_ONLY: dict[str, dict] = {
         "surface_meteorology": _SURFACE_METEOROLOGY,
         "geoid_undulation_m": 0.0,
         "mapping_function": "niell",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3},
         "minimum_elevation_deg": 0.0,
     }
 }
@@ -1219,6 +1221,11 @@ def test_a_configured_troposphere_changes_the_visibilities(tmp_path) -> None:
                 "mapping_function": "niell",
                 "geoid_undulation_m": 0.0,
                 "zenith_delay": {"kind": "explicit"},
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {
+                    "slant_delay_m": 1e-3,
+                    "slant_opacity": 1e-3,
+                },
                 "minimum_elevation_deg": 0.0,
                 "opacity": {
                     "model": "per_channel",
@@ -1272,6 +1279,8 @@ def test_a_common_delay_cancels_on_a_flat_homogeneous_array(tmp_path) -> None:
                     "zenith_wet_delay_m": 0.2,
                 },
                 "mapping_function": "simple",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_delay_m": 1e-3},
                 "minimum_elevation_deg": 0.0,
             }
         },
@@ -1314,6 +1323,11 @@ def test_the_opacity_scales_the_visibility_by_exp_minus_tau(tmp_path) -> None:
             "T": {
                 "zenith_delay": {"kind": "explicit"},
                 "mapping_function": "simple",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {
+                    "slant_delay_m": 1e-3,
+                    "slant_opacity": 1e-3,
+                },
                 "minimum_elevation_deg": 0.0,
                 "opacity": {
                     "model": "per_channel",

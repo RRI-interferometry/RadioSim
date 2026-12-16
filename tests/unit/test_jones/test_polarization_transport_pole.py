@@ -33,10 +33,13 @@ from astropy.time import Time
 from astropy.utils import iers
 
 from radiosim.core.polarization_transport import tangent_basis_angle
+from tests.support.celestial_pole import celestial_pole_enu
 
 SITES = {
     "high_north": EarthLocation.from_geodetic(15.6 * u.deg, 78.2 * u.deg, 500 * u.m),
-    "hera": EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m),
+    "hera": EarthLocation.from_geodetic(
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+    ),
 }
 EPOCHS = ("2025-01-01T00:00:00", "2025-07-01T13:21:00")
 LONGITUDES = np.array([0.0, 0.3, 1.0, 2.0, 3.0, np.pi, 4.4, 6.0])
@@ -80,8 +83,8 @@ def _oracle_angle(
     derivative = derivative_along(north)
     east_derivative = derivative_along(east)
     centre = image(0.0, north)
-    latitude = location.lat.rad
-    pole = np.array([np.cos(latitude), 0.0, np.sin(latitude)])
+    # AltAz Cartesian axes are (North, East, Up).
+    pole = celestial_pole_enu(time, location)[[1, 0, 2]]
     operational_north = pole - (centre @ pole)[:, None] * centre
     operational_north /= np.linalg.norm(operational_north, axis=1)[:, None]
     # AltAz Cartesian axes are (North, East, Up), so East = centre x North.

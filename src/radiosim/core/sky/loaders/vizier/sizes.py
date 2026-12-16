@@ -13,6 +13,10 @@ Two catalogues need a further stated choice under ``intrinsic``:
   of the 572 such rows of 668 in a 2 deg cone at (150, +2), 2026-12-03):
   under ``zero`` it is a point, and under ``half`` or ``limit`` a circle
   whose diameter is that share of its minor-axis limit (the owner's choice).
+  Should a row with two limits have a position angle, ``half`` and ``limit``
+  need ``limit_sizes_with_angle``: ``point`` (two limits measure no size) or
+  ``ellipse`` (the scaled limits at that angle). Under ``zero`` such a row is
+  a point either way, so the choice is refused there.
 - TGSS sizes include the restoring beam. ``resolved_test`` judges each row
   resolved or not (``size_errors`` with a stated ``resolved_error_multiple``,
   or the survey paper's ``flux_ratio`` test); a resolved row loads its
@@ -64,6 +68,15 @@ _RESOLVED_NOT_ABOVE_BEAM = 3  # judged resolved, fitted major axis not above bea
 #: (owner's answer to R4-1, 2026-12-03).
 _LIMIT_CIRCLE = 4
 
+#: Both axes only upper limits, with a position angle: a point
+#: (``limit_sizes_with_angle='point'``, or two limits of 0) or an ellipse.
+_LIMITS_AS_POINT = 5
+_LIMITS_AS_ELLIPSE = 6
+
+#: ``limit_sizes_with_angle``: how a row whose axes are both upper limits but
+#: which has a position angle loads.
+LIMIT_SIZES_WITH_ANGLE = ("point", "ellipse")
+
 #: How ``size_upper_limits`` scales an axis that is only an upper limit.
 _LIMIT_FACTOR = {"zero": 0.0, "half": 0.5, "limit": 1.0}
 
@@ -74,6 +87,7 @@ class SizeRule:
 
     sizes: CatalogSizes
     upper_limits: str | None
+    limits_with_angle: str | None
     resolved_test: str | None
     error_multiple: float | None
 
@@ -97,6 +111,8 @@ class SizeRule:
         out = ["source_sizes=intrinsic"]
         if self.upper_limits is not None:
             out.append(f"size_upper_limits={self.upper_limits}")
+        if self.limits_with_angle is not None:
+            out.append(f"limit_sizes_with_angle={self.limits_with_angle}")
         if self.resolved_test is not None:
             out.append(f"resolved_test={self.resolved_test}")
         if self.error_multiple is not None:
@@ -112,6 +128,7 @@ def size_option_messages(
     apply); empty when they do."""
     source_sizes = options.get("source_sizes")
     upper = options.get("size_upper_limits")
+    with_angle = options.get("limit_sizes_with_angle")
     test = options.get("resolved_test")
     multiple = options.get("resolved_error_multiple")
     messages: list[str] = []
@@ -119,6 +136,7 @@ def size_option_messages(
         for name in (
             "source_sizes",
             "size_upper_limits",
+            "limit_sizes_with_angle",
             "resolved_test",
             "resolved_error_multiple",
         ):
@@ -151,10 +169,30 @@ def size_option_messages(
                 f"size_upper_limits must be one of {list(SIZE_UPPER_LIMIT_RULES)}, "
                 f"got {upper!r}"
             )
-    elif upper is not None:
-        messages.append(
-            f"{catalog} flags no upper-limit axes, so size_upper_limits is refused"
-        )
+        if with_angle is None:
+            if intrinsic and upper in ("half", "limit"):
+                messages.append(
+                    "limit_sizes_with_angle is required, with no default, under "
+                    "size_upper_limits 'half' or 'limit': give 'point' or "
+                    "'ellipse' (how a row loads whose axes are both upper limits "
+                    "but which has a position angle)"
+                )
+        elif not intrinsic or upper not in ("half", "limit"):
+            messages.append(
+                "limit_sizes_with_angle applies only to size_upper_limits 'half' "
+                "or 'limit'"
+            )
+        elif with_angle not in LIMIT_SIZES_WITH_ANGLE:
+            messages.append(
+                f"limit_sizes_with_angle must be one of "
+                f"{list(LIMIT_SIZES_WITH_ANGLE)}, got {with_angle!r}"
+            )
+    else:
+        for name in ("size_upper_limits", "limit_sizes_with_angle"):
+            if options.get(name) is not None:
+                messages.append(
+                    f"{catalog} flags no upper-limit axes, so {name} is refused"
+                )
     if sizes.beam_convolved is not None:
         if intrinsic and test is None:
             messages.append(
@@ -205,6 +243,7 @@ def resolve_size_rule(
     catalog: str,
     source_sizes: str | None,
     size_upper_limits: str | None,
+    limit_sizes_with_angle: str | None = None,
     resolved_test: str | None,
     resolved_error_multiple: float | None,
 ) -> SizeRule | None:
@@ -215,6 +254,7 @@ def resolve_size_rule(
     options: dict[str, Any] = {
         "source_sizes": source_sizes,
         "size_upper_limits": size_upper_limits,
+        "limit_sizes_with_angle": limit_sizes_with_angle,
         "resolved_test": resolved_test,
         "resolved_error_multiple": resolved_error_multiple,
     }
@@ -226,6 +266,7 @@ def resolve_size_rule(
     return SizeRule(
         sizes=sizes,
         upper_limits=size_upper_limits,
+        limits_with_angle=limit_sizes_with_angle,
         resolved_test=resolved_test,
         error_multiple=(
             None if resolved_error_multiple is None else float(resolved_error_multiple)
@@ -284,13 +325,25 @@ def load_sizes(
         # Both axes upper limits and no orientation: under ``half`` or
         # ``limit`` the row is a circle at that share of the minor-axis limit,
         # since two different limits with no angle make no ellipse.
-        circle = limit_major & limit_minor & ~np.isfinite(pa) & (factor > 0.0)
+        both = limit_major & limit_minor & (factor > 0.0)
+        circle = both & ~np.isfinite(pa)
+        # Both axes upper limits and an orientation: the stated choice.
+        oriented = both & np.isfinite(pa)
+        if rule.limits_with_angle == "point":
+            major = np.where(oriented, 0.0, major)
+            minor = np.where(oriented, 0.0, minor)
+            pa = np.where(oriented, 0.0, pa)
         major = np.where(limit_major, factor * major, major)
         minor = np.where(limit_minor, factor * minor, minor)
         major = np.where(circle, minor, major)
         case = np.where(major > 0.0, _GAUSSIAN, _POINT).astype(np.int8)
         # A minor-axis limit of 0 makes a 0 x 0 circle: that row is a point.
         case[circle & (major > 0.0)] = _LIMIT_CIRCLE
+        case[oriented] = np.where(
+            np.maximum(major, minor)[oriented] > 0.0,
+            _LIMITS_AS_ELLIPSE,
+            _LIMITS_AS_POINT,
+        )
         return LoadedSizes(major, minor, pa, case, limit_major, limit_minor)
 
     b = beam.beam_arcsec
@@ -409,7 +462,8 @@ def _report(
     provenance notes are joined with it)."""
     n = int(case.size)
     circles = int(np.count_nonzero(case == _LIMIT_CIRCLE))
-    gaussian = int(np.count_nonzero(case == _GAUSSIAN)) + circles
+    ellipses = int(np.count_nonzero(case == _LIMITS_AS_ELLIPSE))
+    gaussian = int(np.count_nonzero(case == _GAUSSIAN)) + circles + ellipses
     parts = [
         f"source sizes: {gaussian:,} of {n:,} rows Gaussian, {n - gaussian:,} points"
     ]
@@ -427,6 +481,11 @@ def _report(
             parts.append(
                 f"{circles:,} rows with both axes upper limits and no position "
                 f"angle loaded as circles of {share} minor-axis limit"
+            )
+            oriented = ellipses + int(np.count_nonzero(case == _LIMITS_AS_POINT))
+            parts.append(
+                f"{oriented:,} rows with both axes upper limits and a position "
+                f"angle loaded under limit_sizes_with_angle={rule.limits_with_angle}"
             )
     if rule.sizes.beam_convolved is not None:
         resolved = int(

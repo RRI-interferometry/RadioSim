@@ -30,6 +30,7 @@ from radiosim.core.sky.containers import (
 )
 from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
+from tests.support.digest_cells import assert_digest_in_cell
 from tests.unit.test_simulator.test_mmode_public_capabilities import (
     PipelineReached,
     _mapping,  # pyright: ignore[reportPrivateUsage]
@@ -230,11 +231,27 @@ def test_the_malformed_refusal_joins_the_other_public_refusals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipeline_sentinel: list[Any]
 ) -> None:
     mapping = _mapping(tmp_path)
-    mapping["jones"] = {"G": {"amplitude_error": 0.02}}
+    mapping["jones"] = {
+        "Z": {
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
+            "tec": {"kind": "constant", "vertical_tec_tecu": 5.0},
+            "faraday_from_tec": {
+                "field_model": "igrf14",
+                "field_epoch": {"kind": "observation_time"},
+                "field_height": {"kind": "screen_height"},
+                "pierce_point_coordinates": "geocentric",
+            },
+            "minimum_elevation_deg": 1.0,
+        }
+    }
     error = _refused(
         tmp_path, monkeypatch, pipeline_sentinel, _sky([0.0], [30.0]), mapping=mapping
     )
-    assert [i.code for i in error.issues] == ["mmode_public_jones", MALFORMED_CODE]
+    assert [i.code for i in error.issues] == [
+        "mmode_ionosphere_field_epoch",
+        MALFORMED_CODE,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -293,7 +310,13 @@ def _bbs_mmode_config(tmp_path: Path) -> Path:
     mapping = _mapping(tmp_path)
     mapping["sky_model"] = {
         "flux_unit": "Jy",
-        "sources": [{"kind": "bbs", "filename": str(sky_file)}],
+        "sources": [
+            {
+                "kind": "bbs",
+                "filename": str(sky_file),
+                "gaussian_shape_frame": "source",
+            }
+        ],
     }
     return write_config_yaml(tmp_path, mapping, name="gauss.yaml")
 
@@ -317,16 +340,49 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: the parent ``1bd0ae4``, ``d7617fc6...`` after the change's stage A and
 #: ``8b448309...`` after stage B and ``87801519...`` after the truncation
 #: gate's tier 1c, before its residual bound, and ``d96dda52...`` before both
-#: tier-1c limits became relative.  Re-measured again on 2026-12-11 (queue row
-#: 62, item b): the analytic beam now takes ``sin(theta)`` from ``cos(alt)``
-#: instead of ``sin(fl(pi/2) - alt)``, which moves the cube by at most 5.4e-16
-#: of its peak; it was ``f15675a7...`` before, on the parent ``b55f779``.  The
-#: value is the osx-arm64 Python 3.11 one; Python 3.12 gives ``d0b7a3ea...``
-#: (``5b0dc636...`` before).  A morphology block of zero axes gives the same
-#: cube.
-POINT_ONLY_SCIENTIFIC_SHA256 = (
-    "b16d878a499dcb297ffe2c5124f460bf9f84f9dad5d6e8d659fc09cf4b6161a9"
-)
+#: tier-1c limits became relative, and ``f15675a7...`` before two changes made
+#: on separate branches: the analytic beam taking ``sin(theta)`` from
+#: ``cos(alt)`` (queue row 62, item b; ``b16d878a...`` with that alone) and
+#: queue rows 31 and 64 (HEALPix and hybrid skies, every point spectrum, the
+#: harmonic fixes; ``062c0879...`` with those alone); with both merged it was
+#: ``c2f8129e...``.  Queue rows 32 to 34 (Jones terms, squint and pointing in
+#: the kernel) moved it to ``a971cc68...`` through the governed source bytes
+#: alone.  Queue rows 35 to 37 and 65 moved it on 2026-12-13,
+#: and the cube with it: the sources stay up, so the unresolved horizon step is
+#: gone, the frozen frame changed, and the snapshot holds the gate record
+#: (``1634860c...``).  A static turbulent screen and a continued troposphere moved
+#: it to the value below through the governed source bytes alone.  On the lane the
+#: osx-arm64 Python 3.11 value was ``76450ea7...`` and Python 3.12 gave
+#: ``a6abe988...``.  A
+#: morphology block of zero axes gives the same cube.
+#: One value per cell (queue row 47): the digest hashes the SHA-256 of the
+#: packaged IERS table, which the two locked Python environments carry in
+#: different ``astropy-iers-data`` releases, and the cube's platform round-off.
+#: No osx-64 value is recorded yet.
+#: It moved when the resolved site became the configured one (queue row 71:
+#: the latitude and height are hashed, the cube stayed bit-identical) and when
+#: the test site went from 1073 m to HERA's registry height, 1051.69 m (row A3).
+#: Those rows were measured without rows 47 and 62; every cell was re-measured
+#: on the merged tree at checkpoint 2, after row 69 and A7 (the receptor
+#: fingerprint without its rule, the gate record out of the digest, and the
+#: governed sources' docstring and advice, which the frame certificate hashes).
+#: The checkpoint 2 repair (``Q``'s per-feed smearing in the m-mode kernel)
+#: moved every cell through the governed source bytes alone, the cube
+#: bit-identical in all four cells; osx-arm64 Python 3.11 was ``ff1cf86b...``.
+POINT_ONLY_SCIENTIFIC_SHA256 = {
+    "osx-arm64-py311": (
+        "ddba9760c31b1ceb32baeaf7f89e2bb3126ce41a0453a065ca540ee8650cdbb4"
+    ),
+    "osx-arm64-py312": (
+        "b348eede1c1f9823d6d794849c89e34e5dc6b630cad0535765c9d7b85dd38d4b"
+    ),
+    "linux-64-py311": (
+        "79fa7564280b6245c73aba1a1d8528f2b0479fae4a584e58649fe48bcfb17c59"
+    ),
+    "linux-64-py312": (
+        "09744695524aa3b9a699d35e2b6167ffe1f21139ef798a7a875a231b23971c45"
+    ),
+}
 
 
 def _compact_mmode_mapping(tmp_path: Path) -> dict[str, Any]:
@@ -358,12 +414,13 @@ def _compact_mmode_mapping(tmp_path: Path) -> dict[str, Any]:
         "sky_loading": {"executor": "thread", "max_workers": 1},
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
-            "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+            "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
-            "mmax": 16,
+            "mmax": 15,
             "quadrature_nside": 8,
             "working_memory_bytes": 1073741824,
+            "deficit_tolerance": "recorded_only",
         },
     }
     return mapping
@@ -379,4 +436,6 @@ def test_a_point_only_mmode_run_keeps_its_scientific_sha256(
     result = Simulator.from_mapping(
         _compact_mmode_mapping(tmp_path), base_dir=tmp_path
     ).run(progress=False)
-    assert result.scientific_sha256 == POINT_ONLY_SCIENTIFIC_SHA256
+    assert_digest_in_cell(
+        POINT_ONLY_SCIENTIFIC_SHA256, "point-only m-mode run", result.scientific_sha256
+    )

@@ -598,6 +598,10 @@ class CanonicalEraGrid:
     ut1_two_part: tuple[np.ndarray, np.ndarray]
     lower_utc_two_part: tuple[np.ndarray, np.ndarray]
     upper_utc_two_part: tuple[np.ndarray, np.ndarray]
+    #: The exposure edges on the UT1 scale, the exact-turn edges themselves:
+    #: the ``ut1_manifest`` states them, never the UTC edges under a UT1 label.
+    lower_ut1_two_part: tuple[np.ndarray, np.ndarray]
+    upper_ut1_two_part: tuple[np.ndarray, np.ndarray]
     integration_time_seconds: np.ndarray
     integration_time_seconds_sha256: str
     era_center_max_residual_rad: float
@@ -819,6 +823,8 @@ def build_canonical_era_grid(
         ut1_two_part=mapping["ut1"],
         lower_utc_two_part=mapping["lower_utc"],
         upper_utc_two_part=mapping["upper_utc"],
+        lower_ut1_two_part=mapping["lower_ut1"],
+        upper_ut1_two_part=mapping["upper_ut1"],
         integration_time_seconds=mapping["integration_time_seconds"],
         integration_time_seconds_sha256=mapping["integration_time_seconds_sha256"],
         era_center_max_residual_rad=mapping["era_center_max_residual_rad"],
@@ -961,6 +967,8 @@ def _map_turns_to_time(exact: ExactTurnGrid, start_time: str) -> dict[str, Any]:
                 np.asarray(center_utc.jd2, dtype=np.float64),
             ),
             "ut1": center_ut1,
+            "lower_ut1": lower_ut1,
+            "upper_ut1": upper_ut1,
             "lower_utc": (
                 np.asarray(lower_utc.jd1, dtype=np.float64),
                 np.asarray(lower_utc.jd2, dtype=np.float64),
@@ -1084,8 +1092,8 @@ def _time_manifest(
         upper = grid.upper_utc_two_part
     else:
         center = grid.ut1_two_part
-        lower = grid.lower_utc_two_part
-        upper = grid.upper_utc_two_part
+        lower = grid.lower_ut1_two_part
+        upper = grid.upper_ut1_two_part
     manifest: dict[str, Any] = {
         "schema_version": domain,
         "scale": scale,

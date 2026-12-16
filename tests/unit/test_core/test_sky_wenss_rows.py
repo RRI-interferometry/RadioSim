@@ -394,6 +394,24 @@ def _cone_answered_with_margin(actual: dict, expected: dict) -> bool:
     )
 
 
+def _cone_of_the_same_radius(actual: dict, expected: dict) -> bool:
+    """Whether both ask for one cone, up to rounding of its radius.
+
+    A coordinate range's enclosing radius is the arccosine of a number near 1,
+    which turns one rounding of the cosine into ``eps / sin(radius)``: 3e-13 deg
+    for the 1.2 deg cone here.  The captured radius has the osx-arm64 value,
+    ``...5126143`` deg; osx-64 asks for ``...5123085`` (exact: ``...5123126``).
+    """
+    if "radius" not in actual or "radius" not in expected:
+        return False
+    (asked, unit), (captured, captured_unit) = actual["radius"], expected["radius"]
+    return (
+        unit == captured_unit == "deg"
+        and actual["center"] == expected["center"]
+        and abs(float(asked) - float(captured)) <= 1e-12
+    )
+
+
 def _same_request(actual: dict, expected: dict) -> bool:
     """Whether VizieR answers ``actual`` as it answered ``expected``.
 
@@ -401,9 +419,13 @@ def _same_request(actual: dict, expected: dict) -> bool:
     value, ``Sint>=43`` and ``Sint>=43.0`` with the same rows (checked on the
     IDIA and CfA mirrors, 2026-11-26), so the ``Sint`` constraints are
     compared by value and everything else as text, except the radius of a
-    cone captured before the loader's margin (:func:`_cone_answered_with_margin`)."""
+    cone: one captured before the loader's margin
+    (:func:`_cone_answered_with_margin`), or the same radius in another
+    platform's last digits (:func:`_cone_of_the_same_radius`)."""
     actual, expected = dict(actual), dict(expected)
-    if _cone_answered_with_margin(actual, expected):
+    if _cone_answered_with_margin(actual, expected) or _cone_of_the_same_radius(
+        actual, expected
+    ):
         actual["radius"] = expected["radius"]
     actual_filters = dict(actual.pop("filters"))
     expected_filters = dict(expected.pop("filters"))

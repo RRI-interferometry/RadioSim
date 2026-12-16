@@ -13,6 +13,7 @@ configuration API.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 import threading
@@ -203,6 +204,8 @@ class LoadedInstrumentSource:
     source_sha256: str | None
     #: The TILEDATA numbering chosen for an ``mwa_metafits`` source, else None.
     antenna_numbering: str | None = None
+    #: The reading of the Height column chosen for an ``mwa_metafits`` source.
+    tile_height: str | None = None
 
 
 def _hash_file(path: Path) -> str:
@@ -538,6 +541,81 @@ def _mwa_tile_table(hdus: _HduList, path: Path) -> tuple[_TableHdu, str]:
     return candidate, _MWA_UNNAMED_TABLE_LABEL
 
 
+MwaTileHeight = Literal["height_code", "local_up"]
+# The MWA array centre, which TILEDATA East, North and Height refer to: WGS84
+# geodetic radians as mwalib holds them (116d40m14.93485s, -26d42m11.94986s),
+# and the altitude the MWA metafits definition adds to a tile's local Up
+# (mwalib's MWALIB_MWA_HEIGHT_CODE_ARRAY_CENTRE_OFFSET_METRES).
+_MWA_LONGITUDE_RAD = 2.0362898668561042
+_MWA_LATITUDE_RAD = -0.4660608448386394
+_MWA_HEIGHT_OFFSET_M = 377.8269
+# WGS84 semi-major axis and flattening.
+_WGS84_A_M = 6_378_137.0
+_WGS84_F = 1.0 / 298.257223563
+# The tiles whose Height is ellipsoidal in a file without a Height_Code column.
+_MWA_LONG_BASELINE_PREFIX = "LB"
+
+
+def _mwa_ellipsoidal_height_m(east_m: float, north_m: float, up_m: float) -> float:
+    """Return the WGS84 height of a point given about the MWA array centre."""
+    sin_lat, cos_lat = math.sin(_MWA_LATITUDE_RAD), math.cos(_MWA_LATITUDE_RAD)
+    e2 = _WGS84_F * (2.0 - _WGS84_F)
+    normal = _WGS84_A_M / math.sqrt(1.0 - e2 * sin_lat * sin_lat)
+    radial = (normal + _MWA_HEIGHT_OFFSET_M + up_m) * cos_lat - north_m * sin_lat
+    z = (normal * (1.0 - e2) + _MWA_HEIGHT_OFFSET_M + up_m) * sin_lat
+    z += north_m * cos_lat
+    p = math.hypot(radial, east_m)
+    # Bowring's closed form; near the surface one step agrees with ERFA to a few
+    # nanometres, the rounding of float64 at this magnitude.
+    semi_minor = _WGS84_A_M * (1.0 - _WGS84_F)
+    parametric = math.atan2(z * _WGS84_A_M, p * semi_minor)
+    latitude = math.atan2(
+        z + e2 / (1.0 - e2) * semi_minor * math.sin(parametric) ** 3,
+        p - e2 * _WGS84_A_M * math.cos(parametric) ** 3,
+    )
+    sin_point, cos_point = math.sin(latitude), math.cos(latitude)
+    return (
+        p * cos_point
+        + z * sin_point
+        - _WGS84_A_M * math.sqrt(1.0 - e2 * sin_point * sin_point)
+    )
+
+
+def _mwa_up_from_ellipsoidal_height(
+    east_m: float, north_m: float, height_m: float
+) -> float:
+    """Return the local Up of a tile whose Height is above the ellipsoid.
+
+    Up is measured from the tangent plane at the array centre, which rises
+    above the ellipsoid with distance: 0.96 m at 3.5 km.  Moving along Up
+    changes the height by the cosine of the angle between the two verticals,
+    so the correction below settles after two or three steps.
+    """
+    up_m = height_m - _MWA_HEIGHT_OFFSET_M
+    for _ in range(4):
+        up_m += height_m - _mwa_ellipsoidal_height_m(east_m, north_m, up_m)
+    return up_m
+
+
+def _mwa_height_is_ellipsoidal(name: str, code: object, *, reference: str) -> bool:
+    """Say whether a tile's Height is ellipsoidal under the MWA definition.
+
+    ``code`` is the tile's ``Height_Code``: 0 (false) for a height above the
+    ellipsoid, 1 (true) for local Up plus the array centre's altitude; None in
+    a file without the column, where mwalib's rule by tile name applies.
+    """
+    if code is None:
+        return name.startswith(_MWA_LONG_BASELINE_PREFIX)
+    if code == 0:
+        return True
+    if code == 1:
+        return False
+    raise InstrumentFormatError(
+        f"{reference}: Height_Code must be 0 (height above the ellipsoid) or 1 "
+        f"(local Up plus the array centre's altitude), got {code!r}"
+    )
+
+
 # The TILEDATA column each numbering reads.
 _MWA_NUMBER_COLUMNS: Mapping[str, str] = MappingProxyType(
     {"tile": "Tile", "correlator_input": "Antenna", "tile_rank": "Tile"}
@@ -548,6 +626,7 @@ def _load_mwa(
     path: Path,
     telescope_name: str,
     antenna_numbering: MwaAntennaNumbering,
+    tile_height: MwaTileHeight,
     *,
     module_importer: ModuleImporter,
 ) -> LoadedInstrumentSource:
@@ -556,7 +635,9 @@ def _load_mwa(
     Each tile has one row per polarization; the rows of one tile must agree.
     ``antenna_numbering`` picks the number (see ``LayoutFileSourceConfig``);
     the name is always ``TileName``.  The antennas are ordered by the chosen
-    number, which need not be the order of the other column.
+    number, which need not be the order of the other column.  ``tile_height``
+    picks the reading of ``Height``: positions are always East, North and Up
+    about the array centre.
     """
     number_column = _MWA_NUMBER_COLUMNS[antenna_numbering]
     try:
@@ -592,6 +673,11 @@ def _load_mwa(
                 column: tuple(table[column][index] for index in range(row_count))
                 for column in required
             }
+            height_codes: tuple[object | None, ...] = (
+                tuple(table["Height_Code"][index] for index in range(row_count))
+                if tile_height == "height_code" and "Height_Code" in names
+                else (None,) * row_count
+            )
     except (InstrumentFormatError, EmptyInstrumentError):
         raise
     except (OSError, ValueError, TypeError, KeyError) as error:
@@ -626,6 +712,19 @@ def _load_mwa(
             ),
             reference=diagnostic_reference,
         )
+        if tile_height == "height_code":
+            east, north, height = position
+            ellipsoidal = _mwa_height_is_ellipsoidal(
+                name, height_codes[index], reference=diagnostic_reference
+            )
+            up = (
+                _mwa_up_from_ellipsoidal_height(east, north, height)
+                if ellipsoidal
+                else height - _MWA_HEIGHT_OFFSET_M
+            )
+            position = normalize_position(
+                (east, north, up), reference=diagnostic_reference
+            )
         key = (number, name)
         candidate = SourceAntenna(
             number=number,
@@ -687,6 +786,7 @@ def _load_mwa(
         pyuvdata_version=None,
         source_sha256=_hash_file(path),
         antenna_numbering=antenna_numbering,
+        tile_height=tile_height,
     )
 
 
@@ -1139,10 +1239,12 @@ def load_instrument_source(
     if source_format == "mwa_metafits":
         assert source.telescope_name is not None
         assert source.antenna_numbering is not None
+        assert source.tile_height is not None
         return _load_mwa(
             path,
             source.telescope_name,
             source.antenna_numbering,
+            source.tile_height,
             module_importer=module_importer,
         )
     return _load_dataset(

@@ -8,27 +8,42 @@
    * - Issue code
      - Field
      - Message
-   * - ``mmode_public_components``
-     - ``sky_model``
-     - execution.simulator='mmode' supports point-source components only in this phase; a HEALPix-bearing sky requires a future accepted phase.
+   * - ``mmode_troposphere_horizon``
+     - ``jones.T``
+     - execution.simulator='mmode' supports jones.T only for a sky that stays above the horizon: a source here sets or comes within about 0.1 degrees of the horizon, where the mapping function diverges and its harmonic expansion does not converge; use execution.simulator='rime' or a circumpolar sky.
+   * - ``mmode_static_gain``
+     - ``jones.G.<field>``
+     - execution.simulator='mmode' requires a gain that is constant in time: a time-varying gain multiplies the visibilities of one sample only and has no transfer function; use execution.simulator='rime'.
+   * - ``mmode_time_smearing``
+     - ``jones.Q.time_smearing``
+     - execution.simulator='mmode' integrates each exposure exactly; jones.Q.time_smearing must be false, and bandwidth_smearing may stay true.
    * - ``mmode_public_jones``
-     - ``jones``
-     - execution.simulator='mmode' does not yet support optional Jones terms; use rime or remove the jones configuration.
-   * - ``mmode_public_spectrum``
-     - ``sky_model``
-     - execution.simulator='mmode' supports power-law and piecewise power-law point-source spectra, with a rotation measure and polarization tables; sampled, log-polynomial and ordinary-polynomial spectra require rime.
-   * - ``mmode_public_beam``
-     - ``beams``
-     - execution.simulator='mmode' does not support beams.squint; use rime or remove the squint. Scalar beams, full-efield FITS beams and the analytic short_dipole are supported.
+     - ``jones.<term.name>``
+     - execution.simulator='mmode' has no stationarity rule for this Jones term; use execution.simulator='rime' or remove the term.
+   * - ``mmode_ionosphere_ionex``
+     - ``jones.Z.tec``
+     - execution.simulator='mmode' requires an ionosphere that is constant in time; these IONEX maps differ between epochs or are rotated with the Sun. Use execution.simulator='rime'.
+   * - ``mmode_ionosphere_drift``
+     - ``jones.Z.tec.drift``
+     - execution.simulator='mmode' requires an ionospheric screen fixed to the ground; a screen that drifts over the array has no transfer function. Remove jones.Z.tec.drift or use execution.simulator='rime'.
+   * - ``mmode_ionosphere_field_epoch``
+     - ``jones.Z.faraday_from_tec.field_epoch``
+     - execution.simulator='mmode' requires a geomagnetic field that is constant in time; jones.Z.faraday_from_tec.field_epoch kind 'observation_time' reads the field at each sample's date. Use kind 'fixed' with a decimal_year, or execution.simulator='rime'.
    * - ``mmode_point_morphology_malformed``
      - ``sky_model``
      - execution.simulator='mmode' refuses a malformed point-source shape: a positive minor axis with a zero major axis, a negative axis, or a non-finite axis is neither a point nor a Gaussian; correct the shape.
    * - ``mmode_gaussian_extent``
      - ``sky_model``
      - execution.simulator='mmode' integrates a Gaussian source on its orthographic tangent plane, and this source is too extended for it: its quadrature reaches beyond the plane's hemisphere or needs more nodes than the solver allows; use rime or a smaller source.
+   * - ``mmode_receptor_frequency_table``
+     - ``receptors``
+     - execution.simulator 'mmode' cannot carry a receptor tabulated against frequency (receptors.\*.feeds.frequency_table or receptors.\*.single_feed.frequency_table): its receptor cells build one C per antenna for the whole band. Use execution.simulator 'rime'.
    * - ``mmode_single_feed``
      - ``receptors``
      - execution.simulator 'mmode' cannot carry a single-feed antenna (receptors.\*.single_feed): its receptor cells build a two-feed C and publish all four products. Use execution.simulator 'rime'.
    * - ``mmode_offset_reflector``
      - ``beams``
-     - execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.
+     - execution.simulator='mmode' does not support beams.model.offset_reflector: its two displaced circular hands have not been checked against the direct solver under m-mode; use rime or remove the block.
+   * - ``mmode_offset_dual_reflector``
+     - ``beams``
+     - execution.simulator='mmode' does not support beams.model.kind='offset_dual_reflector': its response is a full matrix outside the scalar and full-efield beams the m-mode solver was verified with; use rime.

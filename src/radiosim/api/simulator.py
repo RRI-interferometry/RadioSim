@@ -588,12 +588,19 @@ class Simulator:
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
 
-        from radiosim.core.receptor import resolve_receptors
+        from radiosim.core.receptor import (
+            check_receptor_frequencies,
+            resolve_receptors,
+        )
 
-        self._receptor_set = resolve_receptors(
+        receptors = resolve_receptors(
             self._resolved.receptors,
             self._instrument_state.instrument,
         )
+        check_receptor_frequencies(
+            receptors, self._resolved.frequency.channel_frequencies_hz
+        )
+        self._receptor_set = receptors
 
     def _ensure_jones_terms(self) -> None:
         """Resolve and atomically retain the canonical Jones-term inventory.
@@ -673,12 +680,7 @@ class Simulator:
             [a.id.number for a in self._instrument_state.instrument.antennas],
         )
         jones = self._resolved.jones
-        if (
-            noise.model != "independent"
-            and jones is not None
-            and jones.M is not None
-            and self._resolved.execution.simulator == "rime"  # mmode refuses M
-        ):
+        if noise.model != "independent" and jones is not None and jones.M is not None:
             return needed
         return tuple(sorted(set(needed) - set(pairs)))
 
@@ -688,7 +690,6 @@ class Simulator:
         Every receiver table is checked against the instrument's antennas and
         the run's channels here, so a missing antenna, an unknown antenna, or a
         channel outside a table is refused before beams, skies or solvers run.
-        An m-mode run that would need an internal solve is refused here too.
         """
         noise = self._resolved.noise
         if noise is None or self._noise_receiver is not None:
@@ -696,47 +697,16 @@ class Simulator:
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
         from radiosim.core.jones.receptor import resolved_basis_transform_matrix
-        from radiosim.core.noise import resolve_receiver
+        from radiosim.core.noise import (
+            OSKAR_NOISE_GENERATOR,
+            check_oskar_representable,
+            resolve_receiver,
+        )
 
-        internal_pairs = self._internal_noise_pairs()
-        if self._resolved.execution.simulator == "mmode" and internal_pairs:
-            from radiosim.io.config import ConfigIssue
-            from radiosim.io.config_resolution import UnsupportedConfigError
-
-            if all(p != q for p, q in internal_pairs):
-                raise UnsupportedConfigError(
-                    [
-                        ConfigIssue(
-                            "noise.model",
-                            "mmode_noise_internal_baselines",
-                            "execution.simulator='mmode' cannot compute the "
-                            "internal baselines that model 'array_covariance' "
-                            "needs when the selection does not publish every pair "
-                            "of the instrument's antennas; select them all, use "
-                            "another model, or use rime",
-                            stage="unsupported",
-                        )
-                    ]
-                )
-            raise UnsupportedConfigError(
-                [
-                    ConfigIssue(
-                        "noise.sky_temperature",
-                        "mmode_noise_internal_autocorrelations",
-                        "execution.simulator='mmode' cannot compute the internal "
-                        "autocorrelations that sky_temperature "
-                        "'run_autocorrelations' needs when the selection does not "
-                        "publish every used antenna's autocorrelation; select "
-                        "correlations 'all', use sky_temperature 'excluded', or "
-                        "use rime",
-                        stage="unsupported",
-                    )
-                ]
-            )
         receptors = self.receptors
         native_output = {"linear": "linear_xy", "circular": "circular_rl"}
         antennas = self._instrument_state.instrument.antennas
-        self._noise_receiver = resolve_receiver(
+        receiver = resolve_receiver(
             noise.receiver,
             antenna_numbers=[antenna.id.number for antenna in antennas],
             receptor_feeds=[
@@ -763,6 +733,24 @@ class Simulator:
                 ]
             ),
         )
+        if noise.generator == OSKAR_NOISE_GENERATOR:
+            # Again in the plan, once a beam-derived area is known; here so that
+            # a run OSKAR cannot represent is refused before beams and solvers.
+            check_oskar_representable(
+                noise,
+                receiver=receiver,
+                frequencies_hz=np.asarray(
+                    self._resolved.frequency.channel_frequencies_hz, dtype=np.float64
+                ),
+                channel_widths_hz=np.asarray(
+                    self._resolved.frequency.channel_widths_hz, dtype=np.float64
+                ),
+                integration_time_seconds=np.asarray(
+                    self._resolved.observation.time_grid.integration_time_seconds,
+                    dtype=np.float64,
+                ),
+            )
+        self._noise_receiver = receiver
 
     def _noise_plan(self, solver: Any) -> Any:
         """Return the frozen noise plan for this run, or ``None`` without noise.
@@ -883,9 +871,17 @@ class Simulator:
             request = dataclasses.replace(
                 base_request, instrument=internal_view, jones=internal_jones
             )
-            solved = np.asarray(
-                backend.to_numpy(solver.solve(request).receptor_visibilities)
-            )
+            try:
+                outcome = solver.solve(request)
+            except Exception as error:
+                # An m-mode solve certifies its own pairs, so the internal one
+                # can be refused after the published one passed.
+                error.add_note(
+                    "raised while solving the pairs the noise needs but the "
+                    f"selection does not publish: {missing}"
+                )
+                raise
+            solved = np.asarray(backend.to_numpy(outcome.receptor_visibilities))
             internal = {pair: solved[:, index] for index, pair in enumerate(missing)}
         correlated = noise.model != "independent"
         time_grid = self._resolved.observation.time_grid
@@ -910,6 +906,11 @@ class Simulator:
                 }
             ),
             internal_coherences=internal if correlated else {},
+            frequencies_hz=np.array(
+                self._resolved.frequency.channel_frequencies_hz,
+                dtype=np.float64,
+                copy=True,
+            ),
         )
 
     def _ensure_beam_assignments(self) -> None:
@@ -1087,21 +1088,44 @@ class Simulator:
             return False
         p = f"{requirement.baseline_ant1.number}:{requirement.baseline_ant1.name}"
         q = f"{requirement.baseline_ant2.number}:{requirement.baseline_ant2.name}"
+        fringe = (
+            "no fringe on an autocorrelation"
+            if requirement.fringe_scale_rad is None
+            else f"fringe {requirement.fringe_scale_rad:.6g} rad"
+        )
+        set_by = {
+            "aliasing": "the beam product times the fringe",
+            "grid_pole": "a map pole inside the beam",
+            "horizon": "the horizon cut",
+        }[requirement.limiting_condition]
         clamped = (
             f" (the limit is finer than the retained maximum NSIDE "
             f"{requirement.recommended_nside}, so the advice is clamped to it)"
             if requirement.recommended_nside_clamped
             else ""
         )
+        if requirement.metric_kind == "native_grid_representation_bound":
+            scale_name = "beam product scale from the BeamFITS grid step"
+            scope = (
+                "The limit was measured with analytic beams only, so for this "
+                "BeamFITS product it is an estimate and the accuracy is not "
+                "established; it also assumes"
+            )
+        else:
+            scale_name = "beam product scale"
+            scope = "The limit was measured with plain analytic beams and assumes"
         logger.warning(
             f"HEALPix nside={requirement.actual_nside} has pixel scale "
             f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
-            f"beam-product limit {requirement.pixel_limit_rad:.6g} rad "
-            f"(smallest feature "
-            f"{requirement.product_feature_scale_rad:.6g} rad, safety factor 5, "
+            f"sampling limit {requirement.pixel_limit_rad:.6g} rad derived for "
+            f"visibility.pixel_sum_accuracy={requirement.accuracy:g} (a fraction of "
+            f"the autocorrelation), set by {set_by} ({scale_name} "
+            f"{requirement.product_feature_scale_rad:.6g} rad, {fringe}; "
             f"baseline {p}-{q}, frequency {requirement.frequency_hz:.6g} Hz). "
             f"Use at least nside={requirement.recommended_nside}{clamped}; the "
-            "run's NSIDE is unchanged."
+            f"run's NSIDE is unchanged. {scope} a sky smooth on the pixel scale: a "
+            "map with independent values in its pixels has a further error that no "
+            "such limit covers."
         )
         return True
 
@@ -1435,7 +1459,7 @@ class Simulator:
                     SERVICE_DISPLAY_NAMES.get(service, service)
                 )
         payload_rules = "its payload decides the sky-representation checks" + (
-            ", the m-mode spectrum check (sampled, log-polynomial, ordinary-polynomial)"
+            ", the m-mode elevation checks of jones.T and jones.Z"
             " and the m-mode source-shape check (malformed axes, Gaussian extent)"
             if is_mmode
             else ""
@@ -1504,6 +1528,8 @@ class Simulator:
 
         visibility_config = self._resolved.visibility
         sky_representation = visibility_config["sky_representation"]
+        # Absent for point sources, which sum no pixels: no advice for them.
+        pixel_sum_accuracy = visibility_config.get("pixel_sum_accuracy")
         allow_lossy_point_materialization = visibility_config.get(
             "allow_lossy_point_materialization", False
         )
@@ -1516,7 +1542,7 @@ class Simulator:
         pre_load_nside = self._pre_load_healpix_nside()
         pre_sky_sampling = None
         pre_sky_warning_emitted = False
-        if pre_load_nside is not None:
+        if pixel_sum_accuracy is not None and pre_load_nside is not None:
             pre_sky_sampling = derive_beam_sampling_requirement(
                 selected_baselines=self.baselines,
                 beam_state=self.beam_state,
@@ -1524,11 +1550,11 @@ class Simulator:
                     self._resolved.frequency.channel_frequencies_hz
                 ),
                 actual_nside=pre_load_nside,
+                accuracy=pixel_sum_accuracy,
             )
-            if sky_representation in {"healpix_map", "hybrid"}:
-                pre_sky_warning_emitted = self._warn_for_coarse_beam_sampling(
-                    pre_sky_sampling
-                )
+            pre_sky_warning_emitted = self._warn_for_coarse_beam_sampling(
+                pre_sky_sampling
+            )
 
         # Import core modules
         from radiosim.backends import get_backend
@@ -1854,7 +1880,7 @@ class Simulator:
         self._check_receptor_frame_named()
 
         # Get point source arrays for RIME calculator (not in healpix_map mode)
-        if self._sky_model.healpix is not None:
+        if pixel_sum_accuracy is not None and self._sky_model.healpix is not None:
             actual_nside = int(self._sky_model.healpix.nside)
             post_sky_sampling = derive_beam_sampling_requirement(
                 selected_baselines=self.baselines,
@@ -1863,6 +1889,7 @@ class Simulator:
                     self._resolved.frequency.channel_frequencies_hz
                 ),
                 actual_nside=actual_nside,
+                accuracy=pixel_sum_accuracy,
             )
             if not (
                 pre_sky_warning_emitted
@@ -2131,15 +2158,12 @@ class Simulator:
             build_simulation_result,
         )
 
-        # The selected backend owns output wrapping/transfer. M-mode's
-        # numerical pipeline executes in NumPy regardless of that selection.
-        computation_backend = backend
+        # M-mode runs its per-m products and time synthesis on the selected
+        # backend, always in double precision; the execution policy of its solver
+        # record says which stages stay on the host.
+        actual_precision = backend.precision or PrecisionConfig.double()
         if self._resolved.execution.simulator == "mmode":
-            from radiosim.backends import get_backend
-
-            computation_backend = get_backend("numpy")
-
-        actual_precision = computation_backend.precision or PrecisionConfig.double()
+            actual_precision = PrecisionConfig.double()
         result_dtype = np.dtype(backend.get_complex_dtype("output")).name
         elapsed_before_result = time.perf_counter() - t_start
         performance = ResultPerformance(
@@ -2165,18 +2189,18 @@ class Simulator:
             phase_center=self.phase_center,
             backend_provenance=BackendResultProvenance(
                 requested_backend=self._resolved.execution.backend_strategy,
-                actual_backend=computation_backend.name,
+                actual_backend=backend.name,
                 requested_precision=self._resolved.execution.precision.model_dump(
                     mode="json"
                 ),
                 actual_precision=actual_precision.model_dump(mode="json"),
                 result_dtype=result_dtype,
-                device_kind=computation_backend.device_kind,
+                device_kind=backend.device_kind,
                 # Whether the compiled kernel ran in this solve, not whether
-                # the backend could compile: an m-mode run computes on NumPy,
+                # the backend could compile: an m-mode run compiles nothing,
                 # and a direct run whose sources never rise calls no kernel.
-                compilation_used=computation_backend is backend
-                and getattr(backend, "compiled_calls", 0) > compiled_calls_before,
+                compilation_used=getattr(backend, "compiled_calls", 0)
+                > compiled_calls_before,
             ),
             solver_provenance=(
                 # The solver record is a strict tagged union.  A direct run keeps
@@ -2840,6 +2864,7 @@ class Simulator:
         -------
         dict
             Memory estimates with human-readable sizes, including:
+
             - total_bytes: Total estimated bytes
             - total_human: Human-readable size
             - precision_factor: Always 1.0; the strategy sizes each array

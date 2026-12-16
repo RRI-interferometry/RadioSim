@@ -29,7 +29,8 @@ each stage before moving to the next:
    not share one ``ixr`` specification, which could not realize the configured
    intrinsic cross-polarization ratio);
 5. cross-object consistency -- bandpass frequency coverage (R11) and mount types
-   (R12);
+   (R12), and which non-geometric delays ``Q``'s bandwidth envelope includes
+   (R19);
 6. the identity check (R7), **last**, because it needs fully resolved values.
 
 R13, the low-elevation guard on ``T`` and ``Z``, is deliberately *not* here.
@@ -68,6 +69,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
+from radiosim.core.jones.antenna_geometry import (
+    AntennaLocalFrames,
+    SharedArrayGeometry,
+)
 from radiosim.core.jones.bandpass import (
     BandpassJones,
     BandpassResponse,
@@ -79,6 +84,7 @@ from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones.baseline_errors import (
     BaselineMultiplicativeJones,
     JonesBaselineTerm,
+    NonGeometricDelays,
     SmearingFactorJones,
 )
 from radiosim.core.jones.crosshand import CrosshandJones
@@ -1352,6 +1358,34 @@ def _antenna_ellipsoidal_heights_m(instrument: ResolvedInstrument) -> np.ndarray
     return wgs84_ellipsoidal_height_m(geocentric)
 
 
+def _resolve_antenna_geometry(
+    letter: str,
+    config: TroposphereTermConfig | IonosphereTermConfig,
+    instrument: ResolvedInstrument,
+) -> tuple[AntennaLocalFrames | None, SharedArrayGeometry | None]:
+    """Return ``(local_frames, shared_geometry)`` of a propagation block.
+
+    One of the two is set: the antennas' own frames for ``per_antenna``, or the
+    shared geometry with the error the document accepts for ``array_reference``.
+    """
+    location = instrument.location
+    site: dict[str, Any] = {
+        "latitude_deg": float(location.latitude_deg),
+        "longitude_deg": float(location.longitude_deg),
+        "height_m": float(location.height_m),
+        "positions_enu_m": [antenna.position_enu_m for antenna in instrument.antennas],
+    }
+    if config.antenna_geometry == "per_antenna":
+        return AntennaLocalFrames.from_site(**site), None
+    assert config.array_reference_tolerance is not None
+    return None, SharedArrayGeometry.from_site(
+        document_path=f"jones.{letter}",
+        antenna_names=[str(antenna.id.name) for antenna in instrument.antennas],
+        tolerances=config.array_reference_tolerance.model_dump(exclude_none=True),
+        **site,
+    )
+
+
 def _resolve_troposphere_term(
     config: TroposphereTermConfig,
     *,
@@ -1369,6 +1403,14 @@ def _resolve_troposphere_term(
     hydrostatic delay about 27 mm shorter.
     """
     latitude_deg = float(instrument.location.latitude_deg)
+    local_frames, shared_geometry = _resolve_antenna_geometry("T", config, instrument)
+    own_frames = local_frames
+    if shared_geometry is not None:
+        own_frames = shared_geometry.frames
+    assert own_frames is not None
+    own_latitudes_deg = [
+        math.degrees(float(value)) for value in own_frames.latitudes_rad
+    ]
     ellipsoidal_m = _antenna_ellipsoidal_heights_m(instrument)
     rises_m = ellipsoidal_m - float(instrument.location.height_m)
     orthometric_m = (
@@ -1401,6 +1443,7 @@ def _resolve_troposphere_term(
             float(delay_config.zenith_hydrostatic_delay_m),
             dtype=np.float64,
         )
+        own_hydrostatic = hydrostatic
         wet = np.full(
             ellipsoidal_m.shape,
             float(delay_config.zenith_wet_delay_m),
@@ -1408,18 +1451,30 @@ def _resolve_troposphere_term(
         )
     else:
         assert meteorology is not None and orthometric_m is not None
-        hydrostatic = np.array(
-            [
-                saastamoinen_zenith_hydrostatic_delay_m(
-                    surface_pressure_hpa=float(pressure),
-                    latitude_deg=latitude_deg,
-                    height_m=float(height),
-                )
-                for pressure, height in zip(
-                    meteorology.total_pressure_hpa, orthometric_m, strict=True
-                )
-            ],
-            dtype=np.float64,
+
+        def saastamoinen(latitudes_deg: Sequence[float]) -> np.ndarray:
+            return np.array(
+                [
+                    saastamoinen_zenith_hydrostatic_delay_m(
+                        surface_pressure_hpa=float(pressure),
+                        latitude_deg=antenna_latitude,
+                        height_m=float(height),
+                    )
+                    for pressure, height, antenna_latitude in zip(
+                        meteorology.total_pressure_hpa,
+                        orthometric_m,
+                        latitudes_deg,
+                        strict=True,
+                    )
+                ],
+                dtype=np.float64,
+            )
+
+        own_hydrostatic = saastamoinen(own_latitudes_deg)
+        hydrostatic = (
+            own_hydrostatic
+            if shared_geometry is None
+            else saastamoinen([latitude_deg] * len(instrument.antennas))
         )
         if delay_config.wet_model == "explicit":
             assert delay_config.zenith_wet_delay_m is not None
@@ -1483,6 +1538,9 @@ def _resolve_troposphere_term(
         orthometric_heights_m=orthometric_m,
         opacity=opacity,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        local_frames=local_frames,
+        shared_geometry=shared_geometry,
+        own_zenith_hydrostatic_delay_m=own_hydrostatic,
     )
 
 
@@ -1583,18 +1641,24 @@ def _resolve_ionex_tec_model(
             f"{first} to {last}; the maps are not extrapolated."
         )
     location = instrument.location
+    # Row 0 is the reference position itself, then the antennas.
     latitudes, longitudes = geocentric_antenna_coordinates(
         latitude_deg=float(location.latitude_deg),
         longitude_deg=float(location.longitude_deg),
         height_m=float(location.height_m),
-        positions_enu_m=[antenna.position_enu_m for antenna in instrument.antennas],
+        positions_enu_m=[
+            (0.0, 0.0, 0.0),
+            *(antenna.position_enu_m for antenna in instrument.antennas),
+        ],
     )
     return ResolvedIonexTecModel(
         ionex=ionex,
         time_interpolation=config.time_interpolation,
         spatial_interpolation=config.spatial_interpolation,
-        antenna_latitudes_rad=latitudes,
-        antenna_longitudes_rad=longitudes,
+        antenna_latitudes_rad=latitudes[1:],
+        antenna_longitudes_rad=longitudes[1:],
+        reference_latitude_rad=float(latitudes[0]),
+        reference_longitude_rad=float(longitudes[0]),
         mslm_height_m=(
             None
             if config.slant_mapping.kind == "thin_shell"
@@ -1712,12 +1776,15 @@ def _resolve_ionosphere_term(
     positions = np.array(
         [antenna.position_enu_m for antenna in instrument.antennas], dtype=np.float64
     )
+    local_frames, shared_geometry = _resolve_antenna_geometry("Z", config, instrument)
     return IonosphereJones(
         tec_model=tec_model,
         antenna_positions_enu_m=positions,
         shell_height_m=shell_height_m,
         rotation_measures_rad_m2=rotation_measures,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        local_frames=local_frames,
+        shared_geometry=shared_geometry,
         geomagnetic_faraday=_resolve_geomagnetic_faraday(
             config.faraday_from_tec,
             tec_model=tec_model,
@@ -1951,9 +2018,124 @@ def _reject_inert_smearing(config: SmearingTermConfig) -> None:
     )
 
 
+def _delay_carrying_terms(built: Mapping[str, JonesTerm]) -> tuple[str, ...]:
+    """Return the resolved terms that delay the signal, in chain order."""
+    carrying: list[str] = [
+        letter
+        for letter in ("Rc", "Kd", "X")
+        if letter in built and built[letter].is_frequency_dependent
+    ]
+    troposphere = built.get("T")
+    if isinstance(troposphere, TroposphereJones) and (
+        bool(np.any(troposphere.zenith_hydrostatic_delay_m != 0.0))
+        or bool(np.any(troposphere.zenith_wet_delay_m != 0.0))
+    ):
+        carrying.append("T")
+    ionosphere = built.get("Z")
+    if isinstance(ionosphere, IonosphereJones) and not ionosphere.tec_model.is_zero:
+        carrying.append("Z")
+    return tuple(carrying)
+
+
+def _common_feed_delays(
+    term: DelayJones,
+    *,
+    antenna_numbers: Sequence[int],
+    receptor_slots: Mapping[int, tuple[bool, bool]] | None,
+) -> np.ndarray | None:
+    """Return ``Kd``'s one delay per antenna, or ``None`` if some feeds differ.
+
+    An absent feed forms no product, so its row does not count.
+    """
+    common = np.empty(len(antenna_numbers), dtype=np.float64)
+    for row, number in enumerate(antenna_numbers):
+        slots = (True, True) if receptor_slots is None else receptor_slots[number]
+        delays = [float(term.delays_s[row, feed]) for feed in (0, 1) if slots[feed]]
+        if any(delay != delays[0] for delay in delays):
+            return None
+        common[row] = delays[0]
+    return common
+
+
+def _resolve_non_geometric_delays(
+    config: SmearingTermConfig,
+    *,
+    built: Mapping[str, JonesTerm],
+    antenna_numbers: Sequence[int],
+    receptor_slots: Mapping[int, tuple[bool, bool]] | None,
+) -> NonGeometricDelays | None:
+    """Resolve ``jones.Q.bandwidth_delay_terms`` (R19).
+
+    Required exactly when it can change the run: the bandwidth envelope is on
+    and some other configured term delays the signal.
+    """
+    listed = config.bandwidth_delay_terms
+    if not config.bandwidth_smearing:
+        if listed is not None:
+            raise InvalidJonesConfigError(
+                "jones.Q.bandwidth_delay_terms is set but bandwidth_smearing is "
+                "false, so nothing reads it; remove it."
+            )
+        return None
+    carrying = _delay_carrying_terms(built)
+    if not carrying:
+        if listed is not None:
+            raise InvalidJonesConfigError(
+                "jones.Q.bandwidth_delay_terms is set but no configured Jones term "
+                "carries a delay, so nothing reads it; remove it."
+            )
+        return None
+    if listed is None:
+        raise InvalidJonesConfigError(
+            "jones.Q.bandwidth_delay_terms is required because bandwidth_smearing "
+            f"is on and these terms carry a delay: {', '.join(carrying)}. List the "
+            "ones (Rc, Kd, X, T, Z) whose delay acts on the signal before it is "
+            "channelized, so that it decorrelates the channel. A term left out is "
+            "applied as a phase at the channel centre only; write [] to leave out "
+            "all of them."
+        )
+    for letter in listed:
+        if letter not in carrying:
+            raise InvalidJonesConfigError(
+                f"jones.Q.bandwidth_delay_terms lists {letter!r}, but jones.{letter} "
+                "is not configured or carries no delay."
+            )
+    if not listed:
+        return None
+    # A delay both feeds share keeps ``Q`` one real factor per baseline. Feeds
+    # that differ make it one factor per product of two feeds.
+    instrumental: np.ndarray | None = None
+    feed_delay = built["Kd"] if "Kd" in listed else None
+    assert feed_delay is None or isinstance(feed_delay, DelayJones)
+    if feed_delay is not None:
+        instrumental = _common_feed_delays(
+            feed_delay, antenna_numbers=antenna_numbers, receptor_slots=receptor_slots
+        )
+        if instrumental is not None:
+            feed_delay = None
+    crosshand = built["X"] if "X" in listed else None
+    reflection = built["Rc"] if "Rc" in listed else None
+    assert crosshand is None or isinstance(crosshand, CrosshandJones)
+    assert reflection is None or isinstance(reflection, CableReflectionJones)
+    troposphere = built["T"] if "T" in listed else None
+    ionosphere = built["Z"] if "Z" in listed else None
+    assert troposphere is None or isinstance(troposphere, TroposphereJones)
+    assert ionosphere is None or isinstance(ionosphere, IonosphereJones)
+    return NonGeometricDelays(
+        antenna_numbers=tuple(antenna_numbers),
+        instrumental_delay_s=instrumental,
+        troposphere=troposphere,
+        ionosphere=ionosphere,
+        feed_delay=feed_delay,
+        crosshand=crosshand,
+        reflection=reflection,
+    )
+
+
 def _resolve_smearing_term(
     config: SmearingTermConfig,
     *,
+    non_geometric_delays: NonGeometricDelays | None,
     instrument: ResolvedInstrument,
     frequencies_hz: np.ndarray,
     channel_widths_hz: np.ndarray,
@@ -1961,8 +2143,8 @@ def _resolve_smearing_term(
 ) -> SmearingFactorJones:
     """Resolve ``Q`` against the run's own frequency and time grids.
 
-    Neither grid comes from the ``jones.Q`` block, which carries two booleans and
-    nothing else: a smearing bandwidth or integration time that could disagree
+    Neither grid comes from the ``jones.Q`` block: a smearing bandwidth or
+    integration time that could disagree
     with the ones the run publishes in its own result would be a fabrication.
     """
     return SmearingFactorJones(
@@ -1977,6 +2159,7 @@ def _resolve_smearing_term(
         longitude_rad=math.radians(instrument.location.longitude_deg),
         latitude_rad=math.radians(instrument.location.latitude_deg),
         height_m=float(instrument.location.height_m),
+        non_geometric_delays=non_geometric_delays,
     )
 
 
@@ -2108,8 +2291,8 @@ def resolve_jones_terms(
     Raises
     ------
     InvalidJonesConfigError
-        R2, R5, R6, R8, R9, R10, R11, R16, R17, R18, or a derived default that cannot
-        be computed.  **Not** R13: its condition is about directions, so ``T`` and
+        R2, R5, R6, R8, R9, R10, R11, R16, R17, R18, R19, or a derived default that
+        cannot be computed.  **Not** R13: its condition is about directions, so ``T`` and
         ``Z`` raise it themselves at evaluation.
     JonesAssignmentError
         R4: a ``per_antenna`` entry names an antenna the instrument does not
@@ -2371,6 +2554,12 @@ def resolve_jones_terms(
         assert smearing_config is not None
         built_baseline["Q"] = _resolve_smearing_term(
             smearing_config,
+            non_geometric_delays=_resolve_non_geometric_delays(
+                smearing_config,
+                built=built,
+                antenna_numbers=antenna_numbers,
+                receptor_slots=receptor_slots,
+            ),
             instrument=instrument,
             frequencies_hz=frequencies,
             channel_widths_hz=widths,

@@ -81,7 +81,7 @@ other backend. ``result.backend.actual_backend`` records it, for example
   axis, including the source axis that the contraction sums over, may be
   split, and a split sum is combined in Dask's order rather than NumPy's.
 
-Measured on 2026-12-11 (M1 Max, NumPy 2.3.2, Dask 2025.7.0), through the public
+Measured on 2026-12-14 (M1 Max, NumPy 2.3.2, Dask 2025.7.0), through the public
 ``Simulator`` path, against a NumPy-backend run of the same document: 40-source
 point, 40-source ``nside: 8`` HEALPix and the two-component hybrid fixture skies,
 each unpolarized and polarized (fraction 0.3, ``V`` fraction 0.05), each without
@@ -91,8 +91,9 @@ and ``Q`` (12 cases):
 - ``whole_array`` and a 4096-byte limit: bit-identical in all 12 cases.
 - A 64-byte limit: the 4 hybrid cases bit-identical (the hybrid fixture has 2
   point sources and an ``nside: 1`` map); the 8 point and HEALPix cases not,
-  with ``max|dV| / max|V|`` from 2.3e-16 to 5.5e-16, the largest on the
-  polarized point sky with the ``jones:`` block.
+  with ``max|dV| / max|V|`` from 1.1e-16 to 2.3e-16, the largest on the
+  polarized HEALPix sky. With the running sum used before, it was 2.3e-16 to
+  5.5e-16.
 
 Other workloads are not covered by these numbers. Bit identity rests on Dask
 calling the same NumPy function on the same values in the same order; a chunk
@@ -260,13 +261,57 @@ description, not an advantage:
   synthesis -- :func:`radiosim.core.mmode.solver.contract_per_m_block` and
   :func:`radiosim.core.mmode.solver.synthesize_time_series`.
 
-The literal describes those helpers, not the production run.
-:func:`radiosim.core.mmode.solver.solve_mmode` calls neither: it contracts and
-synthesizes in NumPy for every backend, and the selected backend only wraps the
-finished receptor cube. M-mode result backend provenance therefore reports
-NumPy on CPU and ``compilation_used=False``. ``requested_backend`` retains the
-user selection; resolved precision and result dtype describe the output, while
-``actual_backend`` and ``device_kind`` describe the numerical computation.
+:func:`radiosim.core.mmode.solver.solve_mmode` takes every cube of a run through
+those two functions on the selected backend: the published cube and the ones the
+truncation gate compares it with. The per-``m`` products are taken one signed
+``m`` at a time, over blocks of channels and baselines no larger than
+:func:`radiosim.core.mmode.solver.schedule_mmode_blocks` allows. Result
+provenance names that backend as ``actual_backend`` with its ``device_kind``;
+``actual_precision`` is float64, which the dense stages always use, and
+``compilation_used`` is ``False``, because nothing of the m-mode solver is
+compiled.
+
+Measured on an Apple M1 Max, one cube of the dense stages alone (polarized
+tables, ``mmax = lmax - 1``, ``2 * lmax + 17`` samples, best of the repeats after the
+first call; random inputs, machine not idle):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 16 16 18 16
+
+   * - ``lmax``, baselines, channels
+     - NumPy (s)
+     - JAX-CPU (s)
+     - JAX-CPU, first call (s)
+     - Dask, ``whole_array`` (s)
+   * - 16, 3, 1
+     - 0.010
+     - 0.035
+     - 3.0
+     - 0.28
+   * - 32, 45, 4
+     - 0.058
+     - 0.27
+     - 3.7
+     - 2.2
+   * - 64, 45, 4
+     - 0.20
+     - 0.64
+     - 7.2
+     - 4.4
+   * - 64, 190, 8
+     - 1.2
+     - 2.0
+     - 11
+     - not run
+
+NumPy was the fastest in every case, and the dense stages are a small part of a
+run, which takes seven or more such cubes and minutes of frame certificate. The largest
+difference from NumPy was 1.4e-15 of the largest visibility for JAX and zero for
+Dask. The same script on an x86-64 Linux machine gave the same order, and there
+JAX on an RTX 3090 was slower still: 4.7 s for the largest case against 0.84 s for
+NumPy. That times these two functions alone, not a run, so ``supports_gpu`` stays
+``False``.
 
 Harmonic geometry is computed in float64 and reference coefficients in
 complex128; arrays are cast to the resolved accumulation dtype only before the
@@ -282,22 +327,20 @@ and never substitutes for the complex128 one.
 
 ``contract_per_m_block`` takes a ``workers`` count that is clamped to the
 frequency count, and assembles its blocks in canonical frequency order, so one
-worker and many workers meet the same predicate. The production run does not
-call it, and ``execution.solver.workers`` has no effect on an m-mode run.
+worker and many workers meet the same predicate. ``execution.solver.workers`` has
+no effect on an m-mode run.
 
 Backend performance of the m-mode solver remains a roadmap item; nothing here
 licenses a speedup, accelerator support, or a performance gate for it.
 
-The public m-mode path accepts point and Gaussian sources with power-law or
-piecewise power-law spectra (validity bounds, polarization tables and a
-rotation measure included), scalar beams (aperture physics included) and full-efield beams (the
-analytic ``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), every
-``receptors.frame``, and no optional Jones terms. At ``run()``, after setup but
-before solver computation, typed ``UnsupportedConfigError`` issues refuse
-HEALPix-bearing skies (``mmode_public_components``), nonempty optional Jones
-inventories (``mmode_public_jones``), sampled per-channel Stokes spectra and
-log-polynomial or ordinary-polynomial spectra (``mmode_public_spectrum``),
-``beams.squint`` (``mmode_public_beam``), malformed source shapes
+The public m-mode path accepts point, Gaussian, HEALPix and hybrid skies with
+every point spectrum the ``rime`` solver evaluates, scalar beams (aperture
+physics included) and full-efield beams (the analytic ``short_dipole`` and
+BeamFITS under ``uvbeam_peak_common_v1``), squint, pointing offsets, every
+``receptors.frame``, and the Jones terms that are fixed to the antennas or to
+the ground. At ``run()``, after setup but before solver computation,
+typed ``UnsupportedConfigError`` issues refuse a Jones term that moves
+(:ref:`the list <mmode-jones-scope>`), malformed source shapes
 (``mmode_point_morphology_malformed``) and Gaussian sources too extended for
 their tangent plane (``mmode_gaussian_extent``). Use ``rime`` for these inputs,
 except a malformed source shape, which needs correcting. The two source-shape
@@ -320,11 +363,13 @@ scheduler: it orders frequency, signed-``m`` and baseline blocks and takes the
 largest block that fits ``execution.mmode.working_memory_bytes`` under a
 component-by-component estimate. It never inspects free RAM and never reorders
 blocks after an allocation failure, so the schedule is a function of the
-declared budget alone. The production run does not use it yet:
-:func:`radiosim.core.mmode.solver.solve_mmode` builds the complete baseline
-transfer for the whole frequency and harmonic range as one array and contracts
-it in one pass, so ``working_memory_bytes`` bounds the estimate below, not the
-run's actual peak.
+declared budget alone. A run resolves it before any other work, so a budget below
+one block is refused there, and contracts in blocks of its channel and baseline
+extents: that bounds the transfer held on the backend at a time. It does not bound
+the run's peak. The complete transfer is still built on the host, the harmonic
+matrix it is summed from is taken in blocks of 256 MiB whatever the budget, and
+the frame certificate, whose matrix holds one value per direction and horizon
+scan boundary, usually needs the most.
 
 :meth:`radiosim.simulator.MModeSimulator.get_memory_estimate` reports seven
 components separately -- sky coefficients, quadrature directions and sampled
@@ -358,6 +403,36 @@ and the batching moves no NumPy or Dask ``whole_array`` bit. The
 uncompiled function stays the reference implementation and is what NumPy and
 Dask always execute.
 
+**The order of the sum over sources.** NumPy and Dask add the sources in pairs,
+in an order their indices fix
+(:func:`radiosim.backends.numpy_backend.folded_sum`): with ``h`` the largest
+power of two below the count, source ``h + i`` is added to source ``i``, and the
+``h`` results are folded the same way. The result does not depend on the memory
+layout of the operands, and sources of zero weight appended to the axis do not
+change it. ``numpy.sum`` reduced this axis, which is not the contiguous one, with
+a running sum whose rounding grows with the source count. Measured against
+``math.fsum`` of the same rounded terms, four baselines, unit Jones matrices,
+Pareto fluxes and random phases, relative to each ``|V|``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Sources
+     - Running sum
+     - Pairwise
+   * - 4096
+     - 3.7e-15
+     - 1.1e-15
+   * - 65536
+     - 1.4e-14
+     - 4.4e-16
+   * - 1048576
+     - 9.8e-14
+     - 5.4e-16
+
+JAX keeps XLA's own reduction, which stayed within 2.0e-16 on sums of 4096 to
+1048576 nearly coherent terms on JAX-CPU.
+
 There is no separate "enable jit" switch. Compilation follows from
 ``execution.backend: jax`` and nothing else, because a backend that advertised
 compilation and then did not compile would be another unfulfilled claim.
@@ -368,9 +443,13 @@ Two consequences of compiling this kernel, both measurable with
 - **Retracing.** Both solvers mask sources and pixels by ``above_horizon`` at
   every time step, so the kernel's source axis changes size whenever the visible
   sky changes. XLA recompiles per distinct shape: the first call at a newly seen
-  source count costs far more than a repeat call at the same count. A long
-  observation whose above-horizon set changes at most steps will pay this
-  repeatedly.
+  source count costs far more than a repeat call at the same count. The
+  executables are kept for the life of the process and shared by every solver
+  call, ``Simulator`` and JAX backend in it, so a shape is compiled once. Counted
+  from JAX's own compile events on four problems (3 or 7 antennas, 1 to 16
+  channels, point and HEALPix), a repeated solve compiles nothing; before the
+  kernel was shared it compiled once each time. ``jax.clear_caches()`` releases
+  the executables.
 - **Working set.** The solver splits the channels into blocks and each block
   into baseline chunks. One kernel call covers at most 131072
   baseline-channel-source triples on JAX and Dask and 4096 on NumPy (one whole
@@ -385,7 +464,10 @@ Two consequences of compiling this kernel, both measurable with
   held for a whole block are the per-antenna Jones matrices, at most ``2**20``
   of them (64 MiB at ``complex128``) unless a single channel needs more, and,
   for a run with flat-envelope Gaussian sources or ``jones.Q``, a real
-  ``(B, F, S)`` envelope counted against the same limit. The compiled kernel
+  ``(B, F, S)`` envelope counted against the same limit. A ``jones.Q`` that
+  smears the products of two feeds differently holds one more such array, also
+  counted, and forms its ``(B, F, S, 2, 2)`` factor inside the kernel call;
+  ``RIMESimulator.get_memory_estimate`` does not include either. The compiled kernel
   therefore sees up to two baseline-chunk sizes and up to two channel counts per
   source bucket, and compiles once for each combination.
 - **Time steps.** Each time step is prepared on the host on its own. Consecutive
@@ -452,7 +534,12 @@ the backend design, the parity tests and those runs establish is:
   magnitude, floored at the smallest normal float64 (2.2e-308) so that only an
   all-zero cube meets the floor. The atol is relative, so a faint workload is
   held to the same fraction of its peak as a bright one. Bit-identity is neither required nor
-  asserted: XLA may fuse and reorder the source reduction.
+  asserted: XLA may fuse and reorder the source reduction. Measured on 37
+  ``double`` documents (M1 Max: point, HEALPix and hybrid skies, every optional
+  Jones term, receptors, Gaussian sources, a tracked phase centre), the two
+  differ by at most 7.1e-16 of the largest visibility. It was up to 9.1e-13 while
+  the division of the baselines by the wavelength ran in the backend, where XLA
+  multiplies by the reciprocal; the host now divides for every backend.
 - Moving the channel axis into the kernel made JAX-CPU and Dask slower on some
   x86-64 problems and faster on others; see `Effect of the channel batch`_.
   Batching time steps as well gains little; see `Effect of the time batch`_.
@@ -974,7 +1061,8 @@ ratio of three alternating pairs, every sample in a fresh process. "One core" an
 
 **Batching the time axis itself gains little.** It only acts where a block holds
 more than one step. There a repeated JAX-CPU solve took 0.91 to 1.00 of the time
-on one core and 0.91 to 1.02 with all cores, except 1.19 on the two-step run; the first call is
+on one core and 0.91 to 1.02 with all cores, except the two-step run (1.19 in the first
+measurement; a second on the same node gave 1.00 to 1.06, and 0.95 for the first call); the first call is
 8 to 11 % slower, because larger shapes are compiled. Evaluating each antenna's
 Jones chain, one array operation after another, dominates such runs: in a profile
 of the 7-antenna, 5-channel, 60-step problem on an Apple M1 Max it took 1.5 of
@@ -995,7 +1083,9 @@ count: joining the arrays of a 60-step block, up to 2100 in one operation, took
   for 37 antennas with 1000 sources and 16 channels, and from 0.79 to 1.14 for 19
   antennas.
 - Three more four-step problems there, JAX-CPU on one core: 0.95 for 4 antennas,
-  500 sources and 60 times, 0.98 for 2 antennas, 4096 sources and 4 times, and
+  500 sources and 60 times, 0.98 for 2 antennas, 4096 sources and 4 times (a
+  second measurement on the same node gave 1.00 to 1.04, about 1.02, and with
+  all cores 1.08 to 1.17), and
   1.01 for 2 antennas, 4000 sources and 60 times. Their first calls are 15, 9 and
   11 % slower.
 - Apple M1 Max shared with other jobs, the problems of the table, XLA on one
@@ -1011,13 +1101,24 @@ count: joining the arrays of a 60-step block, up to 2100 in one operation, took
   4.6 s) or JAX-CPU (11.4 and 11.7 against 11.5 and 11.8 s).
 - A repeated JAX-CPU solve is still slower than a NumPy one on every problem
   timed on either machine.
+- The repeated JAX-CPU times in this section each contain one compilation of the
+  kernel, because every solve then compiled it again. Sharing it took a repeated
+  solve from 0.062 and 0.068 to 0.026 s (3 antennas, 30 sources, 2 channels, 1
+  time), 0.215 and 0.210 to 0.135 and 0.162 s (7 antennas, 300 sources, 5
+  channels, 3 times), 0.554 and 0.545 to 0.487 and 0.482 s (the same, polarized,
+  16 channels) and 0.256 and 0.252 to 0.197 and 0.185 s (``nside: 8`` HEALPix);
+  medians of five, two processes each, M1 Max.
 
 The sizes were chosen by sweeps on both machines. *Steps in a JAX call*, 1 to 60
 on five problems: 3 or 4 were fastest, or within 1 % of it, on the 60-step runs
-other than the two-antenna one. There all 60 at once were 2 % faster on the Ryzen
-and 5 % on the M1 Max, with a first call 19 to 20 % slower. A number that leaves
-a shorter last block costs a second compilation in every solve, 0.04 to 0.07 s on
-the 17-step run, as much as the batching saves or more. The peak resident memory
+other than the two-antenna one. There the sweep found all 60 at once 2 % faster on
+the Ryzen and 5 % on the M1 Max, with a first call 19 to 20 % slower; a second
+measurement on the Ryzen found 60 steps 16 % slower than four (0.466 against
+0.400 s, repeated solve), so the cap of four does not rest on that sweep alone. A number that leaves
+a shorter last block costs a second compilation, 0.04 to 0.07 s on the 17-step
+run, as much as the batching saves or more. When these sweeps were made every
+solve paid it; now only the first solve of a process does, and the rule has not
+been swept again. The peak resident memory
 added by a 7-antenna, 5-channel, 60-step run on the Ryzen was 118 MB with 1 step in a call, 133
 with 2, 155 with 3, 172 with 4, 261 with 8, 287 with 16 and 310 with 60 (medians
 of three).
@@ -1082,8 +1183,9 @@ Each run writes ``output/benchmarks/<UTC timestamp>-<host tag>.json``, which is
 gitignored. Every record states the hardware, the accelerator (or its absence),
 the backend and its version, the full precision tree, the antenna, baseline,
 source, pixel, time and frequency counts, setup versus steady-state timing,
-compilation time, host-transfer time, peak host memory, and the correctness
-tolerance against NumPy. A record missing any of these is a
+first-call excess, how often the kernel was traced for the compiler in the first
+call and in the steady-state calls, host-transfer time, peak host memory, and the
+correctness tolerance against NumPy. A record missing any of these is a
 ``BenchmarkRecordError``, not a partial record.
 
 Precision
@@ -1173,11 +1275,12 @@ different project of the same name.
 
 The standard pixi gates declare a **CPU-only** ``jax``/``jaxlib`` so the
 NumPy/JAX parity tests actually run rather than being skipped. The
-isolated Linux ``gpu`` environment carries the CUDA 13 JAX stack; it is the
-environment in which one NVIDIA RTX 3090 was measured (`First GPU run`_), and it
-gates nothing. The device-named PyPI extras ``gpu``, ``gpu-cuda``, ``gpu-rocm``
-and ``tpu`` were removed before ``0.3.0``, when RadioSim had measured no
-accelerator, so an installable extra named for one advertised a capability
-nothing had shown; one GPU measured since does not make a vendor build
-RadioSim's to ship. A user with their own accelerator hardware installs the
-vendor's JAX wheel directly and names the device in ``execution.jax.device``.
+isolated Linux ``gpu`` environment carries the CUDA 13 JAX stack and has a
+strict preflight; it is the environment in which one NVIDIA RTX 3090 was measured
+(`First GPU run`_), and it gates nothing. The device-named PyPI extras ``gpu``,
+``gpu-cuda``, ``gpu-rocm`` and ``tpu`` were removed before ``0.3.0``, when
+RadioSim had measured no accelerator, so an installable extra named for one
+advertised a capability nothing had shown; one GPU measured since does not make
+a vendor build RadioSim's to ship, so they stay removed. A user with their own
+accelerator hardware installs the vendor's JAX wheel directly and names the
+device in ``execution.jax.device``.

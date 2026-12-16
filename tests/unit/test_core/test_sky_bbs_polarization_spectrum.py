@@ -309,7 +309,7 @@ def test_write_bbs_refuses_both_readings_without_a_rotation_measure(tmp_path):
 
 LONGITUDE_DEG = 21.4283
 LATITUDE_DEG = -30.72152
-HEIGHT_M = 1073.0
+HEIGHT_M = 1051.69
 START_ISO = "2025-01-01T00:00:00"
 
 

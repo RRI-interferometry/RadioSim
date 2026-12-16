@@ -20,7 +20,21 @@ from radiosim.core.apparent_tangents import (
     single_time,
     spherical_tangent_basis,
 )
+from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.directions import equatorial_from_horizontal
+
+
+def icrs_to_galactic_coordinates(
+    ra_rad: npt.NDArray[np.float64], dec_rad: npt.NDArray[np.float64]
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return the Galactic longitude and latitude (radians) of ICRS positions."""
+    galactic = cast(
+        Any, SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs")
+    ).galactic
+    return (
+        np.asarray(galactic.l.rad, dtype=np.float64),
+        np.asarray(galactic.b.rad, dtype=np.float64),
+    )
 
 
 def icrs_to_galactic_tangent_angle(
@@ -106,6 +120,11 @@ def tangent_basis_angle(
 
     Notes
     -----
+    The operational North points to the Celestial Intermediate Pole that the
+    Astropy transform turns about
+    (:func:`~radiosim.core.jones.antenna_geometry.apparent_celestial_pole`), so
+    the operational pair is the one of apparent coordinates of date.
+
     The angle is the physical rotation of the catalogue basis: the rotation
     part of the map's polar decomposition (:func:`tangent_rotation_angle`),
     from the images of both catalogue North and East.  Light deflection by the
@@ -120,23 +139,37 @@ def tangent_basis_angle(
     north, east = apparent_enu_tangents(
         position, (catalogue_north, catalogue_east), frame
     )
+    pole = apparent_celestial_pole(single_time(obstime), location)
+    lat = pole.altitude_rad
     hour, dec = equatorial_from_horizontal(
         alt_rad=horizontal.alt.rad,
-        az_rad=horizontal.az.rad,
-        latitude_rad=location.lat.rad,
+        az_rad=np.asarray(horizontal.az.rad) - pole.azimuth_rad,
+        latitude_rad=lat,
     )
-    lat = location.lat.rad
+    # Axes turned about the vertical so that the second one lies under the pole.
+    north_side = np.sin(dec) * np.sin(hour)
+    north_under_pole = np.cos(lat) * np.cos(dec) + np.sin(lat) * np.sin(dec) * np.cos(
+        hour
+    )
+    east_side = np.cos(hour)
+    east_under_pole = -np.sin(lat) * np.sin(hour)
+    cos_turn, sin_turn = np.cos(pole.azimuth_rad), np.sin(pole.azimuth_rad)
     # Both in East, North, Up axes.
     operational_north = np.stack(
         (
-            np.sin(dec) * np.sin(hour),
-            np.cos(lat) * np.cos(dec) + np.sin(lat) * np.sin(dec) * np.cos(hour),
+            north_side * cos_turn + north_under_pole * sin_turn,
+            north_under_pole * cos_turn - north_side * sin_turn,
             np.sin(lat) * np.cos(dec) - np.cos(lat) * np.sin(dec) * np.cos(hour),
         ),
         axis=-1,
     )
     operational_east = np.stack(
-        (np.cos(hour), -np.sin(lat) * np.sin(hour), np.cos(lat) * np.sin(hour)), axis=-1
+        (
+            east_side * cos_turn + east_under_pole * sin_turn,
+            east_under_pole * cos_turn - east_side * sin_turn,
+            np.cos(lat) * np.sin(hour),
+        ),
+        axis=-1,
     )
     return tangent_rotation_angle(north, east, operational_north, operational_east)
 
@@ -163,6 +196,34 @@ def tangent_rotation_angle(
     b = np.sum(east_image * target_north, axis=-1)
     d = np.sum(east_image * target_east, axis=-1)
     return np.asarray(np.arctan2(c - b, a + d), dtype=np.float64)
+
+
+def great_circle_transport_angle(
+    source: npt.NDArray[np.float64],
+    source_north: npt.NDArray[np.float64],
+    target: npt.NDArray[np.float64],
+    target_north: npt.NDArray[np.float64],
+    target_east: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """Return the position angle of each source's North, carried to a target.
+
+    The North vector at ``source`` is parallel-transported along the great
+    circle to ``target`` and its position angle is measured North through East
+    in the target basis: the ``angle`` of :func:`transport_linear_stokes`. All
+    arguments are unit vectors in one Cartesian frame, shape ``(..., 3)``; the
+    two directions must not be antipodal.
+    """
+    cosine = np.sum(source * target, axis=-1)
+    carried = source_north - (np.sum(source_north * target, axis=-1) / (1.0 + cosine))[
+        ..., None
+    ] * (source + target)
+    return np.asarray(
+        np.arctan2(
+            np.sum(carried * target_east, axis=-1),
+            np.sum(carried * target_north, axis=-1),
+        ),
+        dtype=np.float64,
+    )
 
 
 def transport_linear_stokes(

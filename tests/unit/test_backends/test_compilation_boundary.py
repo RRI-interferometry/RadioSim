@@ -21,7 +21,12 @@ from radiosim.backends import get_backend
 from radiosim.backends.base import ArrayBackend
 from radiosim.backends.dask_backend import DaskBackend
 from radiosim.backends.numpy_backend import NumPyBackend
-from radiosim.core.contraction import baseline_contraction, baseline_contraction_for
+from radiosim.core.contraction import (
+    _baseline_contraction_for_policy,
+    baseline_contraction,
+    baseline_contraction_for,
+    kernel_traces,
+)
 from radiosim.core.precision import PrecisionConfig
 from tests.support.repo_scan import PYTHON_SUFFIXES, iter_tracked_files
 
@@ -181,3 +186,66 @@ def test_exactly_one_kernel_is_compiled_in_the_package() -> None:
 
     assert compile_sites == ["src/radiosim/core/contraction.py"]
     assert vmap_sites == []
+
+
+def test_solver_calls_reuse_the_compiled_kernel(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One shape compiles once per process, by JAX's own compilation log.
+
+    Each call builds a new scheduler on a new backend, as a new ``Simulator``
+    does. A scheduler with a leaf of its own compiles again.
+    """
+    jax = pytest.importorskip("jax")
+    values = _inputs(np.random.default_rng(54), 3, 37, np.complex128)
+
+    def compilations(factory) -> tuple[int, int, np.ndarray]:
+        backend = get_backend("jax", device="cpu")
+        operands = [backend.asarray(value) for value in values[:5]]
+        caplog.clear()
+        traces = kernel_traces()
+        with jax.log_compiles():
+            result = backend.to_numpy(factory(backend)(*operands, None))
+        compiled = [r for r in caplog.records if "XLA compilation" in r.getMessage()]
+        return len(compiled), kernel_traces() - traces, result
+
+    first = compilations(baseline_contraction_for)
+    again = [compilations(baseline_contraction_for) for _ in range(3)]
+    own = compilations(
+        lambda backend: _baseline_contraction_for_policy(
+            backend, target_kernel_pairs=None
+        )
+    )
+
+    assert first[:2] == (1, 1)
+    assert [counts[:2] for counts in again] == [(0, 0)] * 3
+    assert own[:2] == (1, 1)
+    for *_, result in (*again, own):
+        np.testing.assert_array_equal(result, first[2])
+
+
+def test_a_shared_leaf_follows_its_operands_dtype_and_branch() -> None:
+    """One function object serves both polarization forms and both precisions."""
+    rng = np.random.default_rng(55)
+    for dtype, rtol in ((np.complex128, 1e-12), (np.complex64, 1e-5)):
+        precision = "mixed" if dtype == np.complex64 else "double"
+        backend = get_backend("jax", device="cpu", precision=precision)
+        p, q, c, phase, envelope, stokes = _inputs(rng, 3, 41, dtype)
+        for coherency, stokes_i in ((c, None), (None, stokes)):
+            arguments = (p, q, coherency, phase, envelope, stokes_i)
+            expected = baseline_contraction(*arguments, backend=NumPyBackend())
+            result = backend.to_numpy(
+                baseline_contraction_for(backend)(
+                    *(None if a is None else backend.asarray(a) for a in arguments)
+                )
+            )
+            assert result.dtype == expected.dtype == np.dtype(dtype)
+            np.testing.assert_allclose(result, expected, rtol=rtol, atol=rtol)
+
+
+def test_only_jax_declares_a_compile_scope() -> None:
+    """A scope says two backends trace a kernel to the same operations."""
+    single = get_backend("jax", device="cpu", precision="single")
+    assert single.compile_scope == get_backend("jax", device="cpu").compile_scope
+    assert NumPyBackend().compile_scope is None
+    assert DaskBackend(mode="cpu", chunks="whole_array").compile_scope is None

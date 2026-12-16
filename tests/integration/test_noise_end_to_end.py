@@ -14,10 +14,14 @@ import numpy as np
 import pytest
 
 from radiosim.api.simulator import Simulator
-from radiosim.core.noise import NOISE_GENERATOR
+from radiosim.core.noise import (
+    NOISE_GENERATOR,
+    OSKAR_NOISE_GENERATOR,
+    NoiseUnsupportedError,
+)
 from radiosim.core.result import SimulationResult
-from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import backend_execution, hybrid_config_mapping
+from tests.support.digest_cells import assert_digest_in_cell
 
 pytestmark = pytest.mark.integration
 
@@ -115,22 +119,57 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: The two changes met at a merge and both were re-measured there (two fresh
 #: processes): the noisy and noiseless cubes are bit-identical to row 62's, and
 #: row 70's dates enter the digest on top; a tree holding only those two changes
-#: gives the same values.  They are the osx-arm64 Python 3.11 ones; Python 3.12
-#: gives ``3743a71d...`` and ``18f03841...``.
-NOISY_HYBRID_SCIENTIFIC_SHA256 = (
-    "237c3e0ea87c54d9fd80b2f17d13565cea2cb2920200843fca47c7224192a343"
-)
-NOISELESS_HYBRID_SCIENTIFIC_SHA256 = (
-    "f6870e7682186ebfbddbed44c8848964265f59733cf1788ec4b0111a19f45690"
-)
+#: gives the same values.
+#: One value per cell (queue row 47).  The four cells' sigmas are bit-identical
+#: and their noiseless cubes differ by round-off: at most 4.1e-15 of the peak
+#: between the two Pythons of one platform, 4.9e-13 between osx-arm64 and
+#: linux-64.  No osx-64 value is recorded yet.
+#: They moved again, the cubes still bit-identical, when the resolved site
+#: became the configured one (queue row 71), and again, the cubes too, when
+#: the test site went from 1073 m to HERA's registry height, 1051.69 m (row A3).
+#: The two rows were measured on a branch without rows 47 and 62; every cell
+#: was re-measured on the merged tree at checkpoint 2.
+#: Row 69 then moved both digests again: ``receptor_sha256`` no longer hashes
+#: each receptor's rule, so every ``scientific_sha256`` moved once.
+NOISY_HYBRID_SCIENTIFIC_SHA256 = {
+    "osx-arm64-py311": (
+        "8ce70b6259ca182496883d730a5d6b200f0f59f70253dbaa72fe19f7f81b0891"
+    ),
+    "osx-arm64-py312": (
+        "a8e6f206f721842b182cde08313620d62df0c029442c8ae2596e4bd82a404a18"
+    ),
+    "linux-64-py311": (
+        "3be4410f5a58f98d90f591dbb8e9baf5b54f73bfce1be2eed126178a29f7de75"
+    ),
+    "linux-64-py312": (
+        "4f228d90ad0d8224349e0d69d648859628aa3e376e9a85b6ba012bdc624eec0b"
+    ),
+}
+NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
+    "osx-arm64-py311": (
+        "dbb75f0b46e85e02d8de81d67493e52052230601bf9af26bae896bfe94fed407"
+    ),
+    "osx-arm64-py312": (
+        "b30846504732854de4caca92fe125fd16aa70ad16004e7b696a77559a4cf8e82"
+    ),
+    "linux-64-py311": (
+        "6af8c002c8bd2b2eb8e7063946d9b9d5a07ef929debfa097aa24d12ee65a1b58"
+    ),
+    "linux-64-py312": (
+        "ac0f276a10de805c1cd07375d49bcf7973ddddbd9f454f2069fa4bb62037cf59"
+    ),
+}
 
 
 def test_the_noisy_scientific_digest_is_pinned(tmp_path: Path) -> None:
     result = _run(tmp_path, noise=_noise())
-    assert result.scientific_sha256 == NOISY_HYBRID_SCIENTIFIC_SHA256
-    assert (
-        result.noise["noiseless_scientific_sha256"]
-        == NOISELESS_HYBRID_SCIENTIFIC_SHA256
+    assert_digest_in_cell(
+        NOISELESS_HYBRID_SCIENTIFIC_SHA256,
+        "noiseless hybrid run",
+        result.noise["noiseless_scientific_sha256"],
+    )
+    assert_digest_in_cell(
+        NOISY_HYBRID_SCIENTIFIC_SHA256, "noisy hybrid run", result.scientific_sha256
     )
 
 
@@ -411,21 +450,114 @@ def test_uvfits_and_ms_write_the_chosen_weight_meaning(
         assert np.all(weight_column == 1.0)
 
 
-def test_mmode_refuses_noise_that_needs_internal_autos(tmp_path: Path) -> None:
+def _witnessed_mmode_pairs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **sections: Any
+) -> list[tuple[tuple[tuple[int, int], ...], tuple[str, ...]]]:
+    """Run an m-mode document with a stand-in solver that returns flat spectra.
+
+    Returns the baseline pairs and the baseline terms of every solve the run
+    asked for: the published one, then any internal one.
+    """
+    from radiosim.simulator.base import SkySolveOutcome
+    from radiosim.simulator.mmode import MModeSimulator
     from tests.unit.test_simulator.test_mmode_point_shapes import (
         _compact_mmode_mapping,
     )
 
+    solved: list[tuple[tuple[tuple[int, int], ...], tuple[str, ...]]] = []
+
+    class Stop(Exception):
+        pass
+
+    def solve(self: Any, request: Any) -> Any:
+        pairs = tuple(request.instrument.selected_pairs)
+        solved.append((pairs, request.jones.baseline_letters))
+        if len(solved) == 2:
+            raise Stop
+        shape = (len(request.time_grid), len(pairs), len(request.frequencies), 2, 2)
+        return SkySolveOutcome(
+            receptor_visibilities=request.backend.asarray(np.zeros(shape, complex)),
+            components=("point",),
+            component_element_counts=(1,),
+            execution_path="scalar",
+            component_seconds=(0.0,),
+            solver_record=None,
+        )
+
+    monkeypatch.setattr(MModeSimulator, "solve", solve)
     mapping = _compact_mmode_mapping(tmp_path)
-    mapping["baseline_selection"] = {"correlations": "cross"}
-    mapping["noise"] = _noise(autocorrelations=None)
-    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
-    with pytest.raises(UnsupportedConfigError) as error:
-        simulator.run(progress=False)
-    assert [issue.code for issue in error.value.issues] == [
-        "mmode_noise_internal_autocorrelations"
+    mapping.update(sections)
+    with pytest.raises(Stop):
+        Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
+    return solved
+
+
+def test_mmode_solves_the_autocorrelations_the_noise_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cross-only selection asks the same strategy for the missing autos."""
+    solved = _witnessed_mmode_pairs(
+        tmp_path,
+        monkeypatch,
+        baseline_selection={"correlations": "cross"},
+        noise=_noise(autocorrelations=None),
+    )
+    assert solved == [(((0, 1),), ()), (((0, 0), (1, 1)), ())]
+
+
+@pytest.mark.slow
+def test_a_cross_only_mmode_run_draws_the_noise_of_a_full_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The internally solved autos are the published ones of a full selection.
+
+    The noise of a baseline is a function of its antennas, its sample and the
+    system powers, so the cross of both runs carries the same sigma and the same
+    draw exactly when the internal autocorrelations are right; the bound is
+    rounding, because the two solves sum their baselines in different batches.
+    """
+    from tests.unit.test_simulator.test_mmode_point_shapes import (
+        _compact_mmode_mapping,
+        _load_sky,
+        _sky,
+    )
+
+    _load_sky(monkeypatch, _sky(None))
+    results: dict[str, Any] = {}
+    for correlations in ("cross", "all"):
+        mapping = _compact_mmode_mapping(tmp_path)
+        mapping["baseline_selection"] = {"correlations": correlations}
+        # Receivers weak enough that the sky is a large part of the power.
+        mapping["noise"] = _noise(
+            receiver={"sefd_per_receptor_jy": 2.0},
+            **({"autocorrelations": None} if correlations == "cross" else {}),
+        )
+        results[correlations] = Simulator.from_mapping(mapping, base_dir=tmp_path).run(
+            progress=False
+        )
+    cross, full = results["cross"], results["all"]
+    assert [(b.ant1.number, b.ant2.number) for b in cross.selection.baselines] == [
+        (0, 1)
     ]
-    assert simulator.result is None
+    (index,) = [
+        position
+        for position, b in enumerate(full.selection.baselines)
+        if b.ant1.number != b.ant2.number
+    ]
+    np.testing.assert_allclose(
+        cross.noise_sigma[:, 0], full.noise_sigma[:, index], rtol=1e-13
+    )
+    np.testing.assert_allclose(
+        np.asarray(cross.visibilities)[:, 0],
+        np.asarray(full.visibilities)[:, index],
+        rtol=0.0,
+        atol=1e-13 * float(np.max(np.abs(full.visibilities))),
+    )
+    # The sky matters: without it the sigma is the receiver's alone.
+    receiver = 1.0 / np.sqrt(
+        np.asarray(cross.time_grid.integration_time_seconds)[0] * 1e6
+    )
+    assert float(np.max(cross.noise_sigma)) > 1.2 * receiver
 
 
 @pytest.mark.slow
@@ -445,7 +577,11 @@ def test_mmode_supports_noise_through_the_same_stage(
     result = Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
     assert result.solver.solver == "mmode"
     # The noiseless parent is the pinned m-mode digest of the same run.
-    assert result.noise["noiseless_scientific_sha256"] == POINT_ONLY_SCIENTIFIC_SHA256
+    assert_digest_in_cell(
+        POINT_ONLY_SCIENTIFIC_SHA256,
+        "point-only m-mode run",
+        result.noise["noiseless_scientific_sha256"],
+    )
     assert result.noise_sigma is not None and np.all(result.noise_sigma > 0.0)
 
 
@@ -520,3 +656,116 @@ def test_the_generator_check_is_on_the_run_path(
     with pytest.raises(noise_module.NoiseUnsupportedError) as error:
         _run(tmp_path, noise=_noise())
     assert error.value.code == "noise_generator_unknown"
+
+
+def _oskar_noise(**overrides: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "generator": OSKAR_NOISE_GENERATOR,
+        "sky_temperature": "excluded",
+        "autocorrelations": "oskar_noise_and_bias",
+    }
+    return _noise(**{**data, **overrides})
+
+
+def test_oskar_noise_is_the_same_on_numpy_jax_and_dask(tmp_path: Path) -> None:
+    """The added noise is identical: it is drawn on the host from the seed."""
+    from radiosim.core.noise import oskar_draw_index, oskar_unit_normals
+
+    results = {
+        backend: _run(
+            tmp_path / backend,
+            noise=_oskar_noise(),
+            execution=backend_execution(backend),
+        )
+        for backend in ("numpy", "jax", "dask")
+    }
+    reference = results["numpy"]
+    assert reference.noise["generator"] == OSKAR_NOISE_GENERATOR
+    assert reference.noise_sigma is not None
+    times, _, channels, _ = reference.visibilities.shape
+    slices = np.arange(times * channels).reshape(times, channels)
+    cross = next(
+        index
+        for index, baseline in enumerate(reference.selection.baselines)
+        if baseline.ant1 != baseline.ant2
+    )
+    # Two antennas: the one cross baseline is OSKAR's first draw of a slice.
+    draws = oskar_unit_normals(7, oskar_draw_index(2, 0, 1), slices)
+    expected = reference.noise_sigma[:, cross] / np.sqrt(2.0)
+    expected = expected * (draws[..., 0::2] + 1j * draws[..., 1::2])
+    for result in results.values():
+        assert result.noise_sigma is not None
+        assert np.array_equal(result.noise_sigma, reference.noise_sigma)
+        assert result.noiseless_visibilities is not None
+        added = result.visibilities - result.noiseless_visibilities
+        np.testing.assert_allclose(added[:, cross], expected, rtol=1e-9, atol=1e-12)
+
+
+def test_oskar_noise_survives_an_hdf5_round_trip(tmp_path: Path) -> None:
+    from radiosim.io.hdf5 import load_result_hdf5, write_result_hdf5
+
+    result = _run(tmp_path, noise=_oskar_noise())
+    path = tmp_path / "oskar.h5"
+    write_result_hdf5(result, path)
+    loaded = load_result_hdf5(path)
+    assert loaded.scientific_sha256 == result.scientific_sha256
+    assert dict(loaded.noise) == dict(result.noise)
+
+
+def test_a_run_oskar_cannot_hold_is_refused_before_the_beams(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_beams(*_: object, **__: object) -> None:
+        raise AssertionError("the beams were loaded")
+
+    monkeypatch.setattr(Simulator, "_ensure_beam_assignments", no_beams)
+    with pytest.raises(NoiseUnsupportedError) as error:
+        _run(
+            tmp_path,
+            noise=_oskar_noise(),
+            receptors={"default": {"basis": "linear"}, "output_basis": "circular"},
+        )
+    assert error.value.code == "noise_oskar_receptor_basis"
+
+
+def test_oskar_autocorrelations_survive_the_file_formats(tmp_path: Path) -> None:
+    """OSKAR draws XY and YX of an autocorrelation apart; the files keep both.
+
+    A file stores the conjugate of RadioSim's visibility (times a ``w`` phase that
+    is 1 on an autocorrelation).
+    """
+    from radiosim.io.measurement_set import (
+        read_measurement_set,
+        write_measurement_set,
+    )
+    from radiosim.io.uvfits import read_uvfits, write_uvfits
+
+    result = _run(tmp_path, noise=_oskar_noise(weights_export="inverse_variance"))
+    autos = [
+        index
+        for index, baseline in enumerate(result.selection.baselines)
+        if baseline.ant1 == baseline.ant2
+    ]
+    hands = result.visibilities[:, autos]
+    assert np.max(np.abs(hands[..., 1] - np.conj(hands[..., 2]))) > 1e-3
+    uvfits = write_uvfits(
+        result,
+        tmp_path / "oskar.uvfits",
+        export_pol_convention="avg",
+        export_feed_label_order="x_east",
+        uvfits_antenna_numbers="add_one",
+        uvfits_precision="float64",
+    )
+    ms = write_measurement_set(
+        result,
+        tmp_path / "oskar.ms",
+        export_pol_convention="avg",
+        export_feed_label_order="x_east",
+    )
+    for loaded, rtol in (
+        (read_uvfits(uvfits), 1e-12),
+        (read_measurement_set(ms), 1e-6),
+    ):
+        np.testing.assert_allclose(
+            np.conj(loaded.visibilities[:, autos]), hands, rtol=rtol
+        )

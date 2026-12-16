@@ -361,7 +361,8 @@ def test_a_recipe_s_bright_catalogue_states_the_frame():
             "haslam_spectral_index": -2.6,
             "cmb_brightness": "thermodynamic",
         },
-        "bright_catalog_flux_min_jy": 3.5,
+        "bright_catalog_flux_min_jy": 0.9,
+        "bright_catalog_spectral_index_range": [-2.5, 1.0],
         "bright_catalog_kwargs": bright,
     }
     with pytest.raises(ValueError, match="position_frame is required"):

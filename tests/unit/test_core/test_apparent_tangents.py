@@ -40,7 +40,9 @@ from radiosim.core.polarization_transport import tangent_basis_angle
 
 SITES = {
     "high_north": EarthLocation.from_geodetic(15.6 * u.deg, 78.2 * u.deg, 500 * u.m),
-    "hera": EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m),
+    "hera": EarthLocation.from_geodetic(
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+    ),
 }
 EPOCHS = ("2025-01-01T00:00:00", "2025-07-01T13:21:00")
 # Machine precision: nine float64 spacings at 1.
@@ -49,6 +51,11 @@ TOLERANCE = 2e-15
 # the map's derivative changes by 4e-2 over 1.4e-3 rad: one float64 spacing of
 # the direction moves it by a few 1e-15.
 SOLAR_TOLERANCE = 1e-14
+# The pole of date is itself a computed direction, held to one float64 spacing at
+# 1.  An error of that size in it turns the basis at a source a distance ``d``
+# from the pole by up to ``POLE_ROUNDING / d``, 1e-13 rad for the ICRS pole in
+# 2025; every other source keeps the bound above.
+POLE_ROUNDING = 2.3e-16
 # Far above any accuracy error and far below the error of a wrong row.
 MASK_TOLERANCE = 1e-9
 
@@ -99,7 +106,9 @@ class _ApparentMap:
             assert float(astrom[zero]) == 0.0
         for name in "eh em v bm1 bpn eral xpl ypl sphi cphi".split():
             setattr(self, name, _exact(astrom[name]))
-        self.latitude = mp.mpf(float(location.lat.rad))
+        #: The Celestial Intermediate Pole in East, North, Up.  Aberration and
+        #: light deflection move directions, not the axes of the frame.
+        self.pole = self._topocentric([mp.mpf(0), mp.mpf(0), mp.mpf(1)])
 
     def __call__(self: Any, p: Vector) -> Vector:
         # Twice the Sun's gravitational radius in au, the ERFA constant.
@@ -118,7 +127,10 @@ class _ApparentMap:
                 for a, b in zip(p, self.v, strict=True)
             ]
         )
-        p = _matrix(self.bpn, p)
+        return self._topocentric(_matrix(self.bpn, p))
+
+    def _topocentric(self: Any, p: Vector) -> Vector:
+        """Turn CIRS components into East, North, Up."""
         c, s = mp.cos(self.eral), mp.sin(self.eral)
         x, y, z = p[0] * c + p[1] * s, p[1] * c - p[0] * s, p[2]
         sx, cx = mp.sin(self.xpl), mp.cos(self.xpl)
@@ -170,8 +182,8 @@ def _reference_angle(
 ) -> Any:
     """Return the catalogue basis's rotation into the operational basis.
 
-    The basis is the exact tangent basis there of the site's celestial pole
-    ``(0, cos lat, sin lat)`` in East, North, Up: East along ``pole x r``.  The
+    The basis is the exact tangent basis there of the celestial pole of date
+    (the CIP) in East, North, Up: East along ``pole x r``.  The
     rotation is that of the map's polar decomposition, from the images of
     catalogue North and East (owner decision R2).
     """
@@ -184,8 +196,7 @@ def _reference_angle(
         mp.cos(alt_mp) * mp.cos(az_mp),
         mp.sin(alt_mp),
     ]
-    pole = [mp.mpf(0), mp.cos(apparent.latitude), mp.sin(apparent.latitude)]
-    operational_east = _unit(_cross(pole, centre))
+    operational_east = _unit(_cross(apparent.pole, centre))
     operational_north = _cross(centre, operational_east)
     a = _dot(image, operational_north)
     c = _dot(image, operational_east)
@@ -202,17 +213,23 @@ def _angle_errors(
     time: Time,
     location: Any,
 ) -> np.ndarray:
+    """Return each angle's error, less what the pole's rounding allows there."""
     apparent = _ApparentMap(time, location)
     rows = _rotation_to_icrs(coordinates.frame.name)
     horizontal = coordinates.transform_to(
         AltAz(obstime=time, location=location, pressure=0 * u.hPa)
     )
+    pole = np.array([float(x) for x in apparent.pole])
     errors = []
     for angle, *direction in zip(
         angles, lon, lat, horizontal.alt.rad, horizontal.az.rad, strict=True
     ):
         error = mp.mpf(float(angle)) - _reference_angle(apparent, rows, *direction)
-        errors.append(abs(float(mp.atan2(mp.sin(error), mp.cos(error)))))
+        alt, az = direction[2:]
+        centre = [np.cos(alt) * np.sin(az), np.cos(alt) * np.cos(az), np.sin(alt)]
+        distance = float(np.linalg.norm(np.cross(pole, centre)))
+        size = abs(float(mp.atan2(mp.sin(error), mp.cos(error))))
+        errors.append(max(0.0, size - POLE_ROUNDING * (1.0 / distance - 1.0)))
     return np.array(errors)
 
 
@@ -382,7 +399,7 @@ def test_inputs_without_an_exact_transport_are_refused() -> None:
 def test_an_array_of_locations_is_refused() -> None:
     lon, lat = _sample()
     sites = EarthLocation.from_geodetic(
-        [21.4283, 15.6] * u.deg, [-30.72152, 78.2] * u.deg, [1073, 500] * u.m
+        [21.4283, 15.6] * u.deg, [-30.72152, 78.2] * u.deg, [1051.69, 500] * u.m
     )
     time = Time(EPOCHS[0])
     with pytest.raises(ValueError, match="one location"):

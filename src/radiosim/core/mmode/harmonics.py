@@ -36,11 +36,13 @@ and are not represented by padding whose value could enter a digest.
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 
@@ -98,25 +100,82 @@ def _normalized_legendre_column(
     """
     if order < 0:
         raise ValueError("the normalized column recurrence takes m >= 0")
+    # The seed is carried as a mantissa and a binary exponent: ``sin(theta)**m``
+    # leaves the float64 range near the poles long before ``lmax = 4088``
+    # (``m = 1000`` at ``theta = 0.3`` is about ``1e-530``), and an underflowed
+    # seed would zero the whole column, including the degrees past the turning
+    # point where the true value is of order one.  ``frexp`` and ``ldexp`` are
+    # exact, so wherever the plain product stays in range the result is that
+    # product bit for bit.
     seed = np.full(cos_theta.shape, math.sqrt(1.0 / (4.0 * math.pi)), dtype=np.float64)
+    exponent = np.zeros(cos_theta.shape, dtype=np.int64)
     for level in range(1, order + 1):
         seed = -math.sqrt((2.0 * level + 1.0) / (2.0 * level)) * sin_theta * seed
+        seed, step = np.frexp(seed)
+        exponent += step
     column = np.zeros((lmax + 1, *cos_theta.shape), dtype=np.float64)
     if order > lmax:
         return column
-    column[order] = seed
-    if order + 1 <= lmax:
-        column[order + 1] = math.sqrt(2.0 * order + 3.0) * cos_theta * seed
-    for degree in range(order + 2, lmax + 1):
-        first = math.sqrt(
-            (4.0 * degree * degree - 1.0) / (degree * degree - order * order)
-        )
-        second = math.sqrt(
-            ((degree - 1.0) ** 2 - order * order) / (4.0 * (degree - 1.0) ** 2 - 1.0)
-        )
-        column[degree] = first * (
-            cos_theta * column[degree - 1] - second * column[degree - 2]
-        )
+    return _scaled_three_term_column(
+        column,
+        order,
+        seed,
+        exponent,
+        lambda degree, current, previous: (
+            math.sqrt(2.0 * order + 3.0) * cos_theta * current
+            if degree == order + 1
+            else math.sqrt(
+                (4.0 * degree * degree - 1.0) / (degree * degree - order * order)
+            )
+            * (
+                cos_theta * current
+                - math.sqrt(
+                    ((degree - 1.0) ** 2 - order * order)
+                    / (4.0 * (degree - 1.0) ** 2 - 1.0)
+                )
+                * previous
+            )
+        ),
+    )
+
+
+#: The rescaling step of :func:`_scaled_three_term_column`: a mantissa that
+#: grows past ``2**600`` is brought back by that factor.
+_RESCALE_BITS: Final = 600
+
+
+def _scaled_three_term_column(
+    column: np.ndarray,
+    start: int,
+    seed_mantissa: np.ndarray,
+    seed_exponent: np.ndarray,
+    step: Callable[[int, np.ndarray, np.ndarray], np.ndarray],
+) -> np.ndarray:
+    """Run a linear three-term recursion upward from a scaled seed.
+
+    The value at each degree is ``ldexp(mantissa, exponent)`` with one exponent
+    per direction, shared by the two retained mantissas because the recursion
+    is linear.  A mantissa past ``2**600`` is divided by ``2**600`` (exactly)
+    and the exponent raised to match, so a seed far below the float64 range
+    still grows into the correct value; a value whose exponent stays below the
+    range is returned as the zero or subnormal that ``ldexp`` gives it, which
+    is the correctly rounded result.  With every exponent zero the arithmetic
+    is the unscaled recursion's, operation for operation.
+    """
+    exponent = np.asarray(seed_exponent, dtype=np.int64).copy()
+    current = np.asarray(seed_mantissa, dtype=np.float64)
+    previous = np.zeros_like(current)
+    column[start] = np.ldexp(current, exponent)
+    limit = math.ldexp(1.0, _RESCALE_BITS)
+    for degree in range(start + 1, column.shape[0]):
+        following = step(degree, current, previous)
+        large = (np.abs(following) > limit) & (exponent < 0)
+        if np.any(large):
+            following = np.where(large, np.ldexp(following, -_RESCALE_BITS), following)
+            current = np.where(large, np.ldexp(current, -_RESCALE_BITS), current)
+            exponent = np.where(large, exponent + _RESCALE_BITS, exponent)
+        previous, current = current, following
+        column[degree] = np.ldexp(current, exponent)
     return column
 
 
@@ -284,8 +343,38 @@ def packed_values(
 # ---------------------------------------------------------------------------
 
 
-def _wigner_seed(first: int, second: int, colatitude: np.ndarray) -> np.ndarray:
-    r"""Return ``d^{l0}_{a,b}(theta)`` at ``l0 = max(abs(a), abs(b))``.
+@functools.lru_cache(maxsize=4096)
+def _log2_factorial_ratio(first: int, second: int) -> float:
+    """Return the base-2 logarithm of the seed's factorial ratio, to one rounding.
+
+    The ratio ``sqrt((l+a)!(l-a)!(l+b)!(l-b)!) / ((l+b-k)!(l-a-k)!k!(a-b+k)!)``
+    at ``l = l0`` is formed exactly in integers and only its logarithm is
+    rounded; differences of ``lgamma`` values near ``1e4`` would lose about
+    ``1e-11`` of it at ``lmax = 4088``.
+    """
+    order = max(abs(first), abs(second))
+    index = max(0, second - first)
+    numerator = (
+        math.factorial(order + first)
+        * math.factorial(order - first)
+        * math.factorial(order + second)
+        * math.factorial(order - second)
+    )
+    denominator = (
+        math.factorial(order + second - index)
+        * math.factorial(order - first - index)
+        * math.factorial(index)
+        * math.factorial(first - second + index)
+    ) ** 2
+    shift = numerator.bit_length() - denominator.bit_length()
+    scaled = Fraction(numerator, denominator) / Fraction(2) ** shift
+    return 0.5 * (shift + math.log2(float(scaled)))
+
+
+def _scaled_wigner_seed(
+    first: int, second: int, colatitude: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    r"""Return ``d^{l0}_{a,b}(theta)`` at ``l0 = max(abs(a), abs(b))``, scaled.
 
     Wigner's finite sum
 
@@ -298,8 +387,17 @@ def _wigner_seed(first: int, second: int, colatitude: np.ndarray) -> np.ndarray:
     runs over ``max(0, b-a) <= k <= min(l+b, l-a)``.  At ``l = l0`` those two
     bounds coincide, so exactly one term survives and the seed needs no
     cancellation-prone summation -- which is what makes it a safe start for the
-    upward recursion below.  Factorials are taken through ``lgamma`` so the seed
-    stays finite for the whole supported ``lmax`` range.
+    upward recursion of :func:`wigner_small_d_column`.  The seed is returned as
+    a mantissa and a binary exponent, ``ldexp(mantissa, exponent)`` its value.
+
+    The single surviving term is a factorial ratio of up to ``e**(2 l0)``
+    times two half-angle powers that each underflow on their own for large
+    ``l0`` (``abs(m)`` near 1030 at ``theta = 0.7``), so the plain product is
+    zero or overflows although the seed itself may be of ordinary size or
+    simply below the range.  Where the plain product's three factors are all
+    inside the float64 range it is evaluated exactly as before and returned
+    with exponent zero; elsewhere its base-2 logarithm is summed and split
+    into an exponent and a mantissa in ``[1, 2)``.
     """
     order = max(abs(int(first)), abs(int(second)))
     index = max(0, int(second) - int(first))
@@ -315,14 +413,35 @@ def _wigner_seed(first: int, second: int, colatitude: np.ndarray) -> np.ndarray:
         + math.lgamma(index + 1)
         + math.lgamma(first - second + index + 1)
     )
-    half_cos = np.cos(0.5 * colatitude)
-    half_sin = np.sin(0.5 * colatitude)
-    return (
-        ((-1.0) ** index)
-        * math.exp(numerator - denominator)
-        * half_cos ** (2 * order + second - first - 2 * index)
-        * half_sin ** (first - second + 2 * index)
-    )
+    theta = np.asarray(colatitude, dtype=np.float64)
+    half_cos = np.cos(0.5 * theta)
+    half_sin = np.sin(0.5 * theta)
+    cos_power = 2 * order + second - first - 2 * index
+    sin_power = first - second + 2 * index
+    sign = (-1.0) ** index
+    with np.errstate(divide="ignore"):
+        log_cos = cos_power * np.log2(half_cos) if cos_power else np.zeros_like(theta)
+        log_sin = sin_power * np.log2(half_sin) if sin_power else np.zeros_like(theta)
+    log_ratio = (numerator - denominator) / math.log(2.0)
+    # Inside these bounds no factor of the plain product leaves the normal range.
+    plain = (log_ratio < 1000.0) & (log_cos > -1000.0) & (log_sin > -1000.0)
+    plain &= log_ratio + log_cos + log_sin > -1000.0
+    mantissa = np.zeros_like(theta)
+    exponent = np.zeros(theta.shape, dtype=np.int64)
+    if np.any(plain):
+        ratio = math.exp(numerator - denominator) if log_ratio < 1000.0 else 0.0
+        mantissa = np.where(
+            plain,
+            sign * ratio * half_cos**cos_power * half_sin**sin_power,
+            mantissa,
+        )
+    scaled = ~plain & np.isfinite(log_cos + log_sin)
+    if np.any(scaled):
+        total = _log2_factorial_ratio(int(first), int(second)) + log_cos + log_sin
+        whole = np.floor(np.where(scaled, total, 0.0))
+        mantissa = np.where(scaled, sign * np.exp2(total - whole), mantissa)
+        exponent = np.where(scaled, whole.astype(np.int64), exponent)
+    return mantissa, exponent
 
 
 def wigner_small_d_column(
@@ -351,23 +470,23 @@ def wigner_small_d_column(
     column = np.zeros((int(lmax) + 1, theta.shape[0]), dtype=np.float64)
     if start > int(lmax):
         return column
-    column[start] = _wigner_seed(a, b, theta)
+    mantissa, exponent = _scaled_wigner_seed(a, b, theta)
     cosine = np.cos(theta)
-    previous = np.zeros_like(column[start])
-    for degree in range(start, int(lmax)):
+
+    def step(target: int, current: np.ndarray, previous: np.ndarray) -> np.ndarray:
+        degree = target - 1
         if degree == 0:
-            column[1] = cosine * column[0]
-        else:
-            lead = (2 * degree + 1) * (degree * (degree + 1) * cosine - a * b)
-            trail = (degree + 1) * math.sqrt(
-                (degree * degree - a * a) * (degree * degree - b * b)
-            )
-            divisor = degree * math.sqrt(
-                ((degree + 1) ** 2 - a * a) * ((degree + 1) ** 2 - b * b)
-            )
-            column[degree + 1] = (lead * column[degree] - trail * previous) / divisor
-        previous = column[degree]
-    return column
+            return cosine * current
+        lead = (2 * degree + 1) * (degree * (degree + 1) * cosine - a * b)
+        trail = (degree + 1) * math.sqrt(
+            (degree * degree - a * a) * (degree * degree - b * b)
+        )
+        divisor = degree * math.sqrt(
+            ((degree + 1) ** 2 - a * a) * ((degree + 1) ** 2 - b * b)
+        )
+        return (lead * current - trail * previous) / divisor
+
+    return _scaled_three_term_column(column, start, mantissa, exponent, step)
 
 
 def spin_ylm(

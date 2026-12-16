@@ -109,3 +109,19 @@ def test_set_at_remains_on_the_surface_after_the_restructure() -> None:
     updated = backend.set_at(arr, (0, 1), 3.0 + 1j)
 
     assert np.asarray(updated)[0, 1] == 3.0 + 1j
+
+
+def test_bincount_sums_long_double_weights_in_float64() -> None:
+    """``np.bincount`` refuses weights wider than float64, so they are rounded.
+
+    Only x86-64 has a wider ``long double``; on arm64 it is float64 and this
+    test cannot fail for that reason. Dask and JAX refuse ``float128`` runs.
+    """
+    weights = np.array([2.0, 3.0, 5.0], dtype=np.longdouble)
+
+    result = get_backend("numpy").bincount(
+        np.array([1, 1, 3]), weights=weights, minlength=5
+    )
+
+    assert result.dtype == np.float64
+    np.testing.assert_array_equal(result, [0.0, 5.0, 0.0, 5.0, 0.0])

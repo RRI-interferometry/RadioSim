@@ -20,6 +20,7 @@ from scipy import stats
 from radiosim.core.noise import (
     BOLTZMANN_J_PER_K,
     NOISE_GENERATOR,
+    OSKAR_NOISE_GENERATOR,
     NoiseResolutionError,
     ResolvedReceiver,
     ThermalNoisePlan,
@@ -743,8 +744,14 @@ def test_every_yaml_block_of_the_thermal_noise_guide_loads(tmp_path: Path) -> No
     from radiosim.io.yaml_loader import safe_load
 
     blocks = _yaml_blocks(_GUIDE)
-    assert len(blocks) == 5
-    complete = next(block for block in blocks if block.startswith("noise:"))
+    assert len(blocks) == 6
+    sections = [block for block in blocks if block.startswith("noise:")]
+    # The OSKAR example, then the complete section the receiver blocks go into.
+    assert [safe_load(block)["noise"]["generator"] for block in sections] == [
+        OSKAR_NOISE_GENERATOR,
+        NOISE_GENERATOR,
+    ]
+    complete = sections[-1]
     (tmp_path / "receiver_temperature.csv").write_text(
         "antenna_number,frequency_hz,value\n*,*,50\n3,1.0e8,62\n3,2.0e8,58\n",
         encoding="utf-8",

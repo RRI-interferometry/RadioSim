@@ -1089,8 +1089,11 @@ class BbsSourceConfig(SkySourceConfig):
     an empty or missing Stokes I or Gaussian shape field, and
     ``polarization_spectrum`` whether Q, U and V that no rotation measure sets
     stay fixed in Jy (DP3) or follow Stokes I (OSKAR) on a row with a spectral
-    slope. None has a default: each is required when the file has what it
-    concerns and refused when it has none, which only the loader can tell.
+    slope. ``gaussian_shape_frame`` is where a Gaussian's shape is measured on
+    a row that does not state ``OrientationIsAbsolute`` true: at the source
+    (OSKAR) or in the (l, m) plane of ``gaussian_phase_center_deg`` (DP3). None
+    has a default: each is required when the file has what it concerns and
+    refused when it has none, which only the loader can tell.
     """
 
     kind: Literal["bbs"] = "bbs"
@@ -1099,6 +1102,30 @@ class BbsSourceConfig(SkySourceConfig):
     plain_angle_unit: Literal["rad", "deg"] | None = None
     empty_field_convention: Literal["dp3", "oskar"] | None = None
     polarization_spectrum: Literal["fixed", "follows_stokes_i"] | None = None
+    gaussian_shape_frame: Literal["source", "phase_center"] | None = None
+    #: ``[ra, dec]`` in degrees; required with ``phase_center`` and only there.
+    gaussian_phase_center_deg: (
+        tuple[
+            FiniteFloat, Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+        ]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def validate_gaussian_phase_center(self) -> Self:
+        needed = self.gaussian_shape_frame == "phase_center"
+        if needed and self.gaussian_phase_center_deg is None:
+            raise ValueError(
+                "gaussian_shape_frame: phase_center requires "
+                "gaussian_phase_center_deg, the [ra, dec] in degrees the file's "
+                "Gaussian shapes are measured from; there is no default"
+            )
+        if not needed and self.gaussian_phase_center_deg is not None:
+            raise ValueError(
+                "gaussian_phase_center_deg applies only to "
+                "gaussian_shape_frame: phase_center"
+            )
+        return self
 
     @field_validator("filename", mode="before")
     @classmethod
@@ -1119,6 +1146,10 @@ class BbsSourceConfig(SkySourceConfig):
             kwargs["empty_field_convention"] = self.empty_field_convention
         if self.polarization_spectrum is not None:
             kwargs["polarization_spectrum"] = self.polarization_spectrum
+        if self.gaussian_shape_frame is not None:
+            kwargs["gaussian_shape_frame"] = self.gaussian_shape_frame
+        if self.gaussian_phase_center_deg is not None:
+            kwargs["gaussian_phase_center_deg"] = self.gaussian_phase_center_deg
         return self.kind, kwargs
 
 
@@ -1350,7 +1381,8 @@ class TestSourcesConfig(SkySourceConfig):
         float, Field(ge=0.0, le=1.0, allow_inf_nan=False)
     ] = 0.0
     polarization_angle_deg: FiniteFloat = 0.0
-    stokes_v_fraction: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = (
+    #: Signed, as Stokes V is.
+    stokes_v_fraction: Annotated[float, Field(ge=-1.0, le=1.0, allow_inf_nan=False)] = (
         0.0
     )
     nside: int | None = None
@@ -1359,6 +1391,20 @@ class TestSourcesConfig(SkySourceConfig):
     @classmethod
     def validate_nside(cls, value: int | None) -> int | None:
         return None if value is None else _validate_nside(value)
+
+    @model_validator(mode="after")
+    def validate_polarized_fraction(self) -> Self:
+        """Linear and circular polarization together cannot exceed Stokes I."""
+        from radiosim.core.sky.operations.factories import (
+            polarization_fraction_message,
+        )
+
+        message = polarization_fraction_message(
+            self.polarization_fraction, self.stokes_v_fraction
+        )
+        if message is not None:
+            raise ValueError(message)
+        return self
 
     @override
     def declared_healpix_frame(self) -> str | None:
@@ -1448,6 +1494,10 @@ def _validate_poisson_option(name: str, value: Any) -> Any:
     if name == "representation":
         if value not in {"point_sources", "healpix_map"}:
             raise ValueError("representation must be point_sources or healpix_map")
+        return value
+    if name == "spectral_index_bounds":
+        if value not in (None, "clip", "truncate"):
+            raise ValueError("spectral_index_bounds must be clip or truncate")
         return value
     if name == "dn_ds":
         if not isinstance(value, str) or not value.strip():
@@ -1725,9 +1775,14 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
     #: The bright catalogue's flux floor in Jy, sent to it as ``flux_limit``;
     #: required, with no default.
     bright_catalog_flux_min_jy: NonNegativeFiniteFloat
+    #: Lowest and highest source spectral index the floor has to allow for;
+    #: required beside a diffuse map subtracted above a flux threshold.
+    bright_catalog_spectral_index_range: FinitePair | None = None
     confusion_flux_range_jy: FinitePair | None = None
     confusion_dn_ds: str = "franzen2019_gleam_154mhz"
     confusion_spectral_index_dist: FinitePair = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
+    #: Required when a drawn index falls outside [-2.5, 0.5].
+    confusion_spectral_index_bounds: Literal["clip", "truncate"] | None = None
     nside: int = 128
     include_cmb: bool = False
     seed: int | None = None
@@ -1801,6 +1856,23 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         )
         return self
 
+    @model_validator(mode="after")
+    def check_bright_catalog_spectral_index_range(
+        self,
+    ) -> RealisticForegroundSourceConfig:
+        """The recipe's own rule for the index range, where the document alone
+        states the diffuse map's source subtraction."""
+        from radiosim.core.sky.recipes.realistic_foreground import (
+            check_document_spectral_index_range,
+        )
+
+        check_document_spectral_index_range(
+            self.diffuse,
+            self.diffuse_kwargs,
+            self.bright_catalog_spectral_index_range,
+        )
+        return self
+
     @override
     def declared_healpix_frame(self) -> str | None:
         frame = (self.diffuse_kwargs or {}).get("output_frame")
@@ -1818,9 +1890,13 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
                 "diffuse": self.diffuse,
                 "bright_catalogs": self.bright_catalogs,
                 "bright_catalog_flux_min_jy": self.bright_catalog_flux_min_jy,
+                "bright_catalog_spectral_index_range": (
+                    self.bright_catalog_spectral_index_range
+                ),
                 "confusion_flux_range_jy": self.confusion_flux_range_jy,
                 "confusion_dn_ds": self.confusion_dn_ds,
                 "confusion_spectral_index_dist": self.confusion_spectral_index_dist,
+                "confusion_spectral_index_bounds": self.confusion_spectral_index_bounds,
                 "nside": self.nside,
                 "include_cmb": self.include_cmb,
                 "seed": self.seed,
@@ -2708,22 +2784,37 @@ class VisibilityConfig(StrictFrozenModel):
     #: ``rime`` sky has a Gaussian source, and left out of every dump when
     #: absent.
     gaussian_source_model: Literal["flat_envelope", "sphere_exact"] | None = None
+    #: The pixel-sum error, as a fraction of the autocorrelation of a uniform
+    #: sky as bright as the brightest direction, that the HEALPix sampling
+    #: advice aims at.  Required with ``healpix_map`` and ``hybrid`` under
+    #: either solver and refused with ``point_sources``, which sums no pixels
+    #: (:func:`_pixel_sum_accuracy_semantic_issues`).  The bounds are the range
+    #: the error model was measured in
+    #: (:func:`radiosim.utils.healpix.derive_beam_sampling_requirement`).  It
+    #: changes the advice and its warning, never the NSIDE or a visibility.
+    #: ``None`` stays out of every dump.
+    pixel_sum_accuracy: Annotated[float, Field(ge=1e-3, le=1e-1)] | None = None
 
     @model_serializer(mode="wrap")
-    def omit_default_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
-        """Leave an absent or zenith-drift ``phase_center``, and an absent
-        ``healpix_pixel_measure`` or ``gaussian_source_model``, out of every
-        dump."""
+    def omit_absent_options(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave absent options and a zenith-drift ``phase_center`` out of dumps.
+
+        The absent options are ``healpix_pixel_measure``,
+        ``gaussian_source_model`` and ``pixel_sum_accuracy``.
+        """
         data: Any = handler(self)
-        is_default = self.phase_center is None or isinstance(
-            self.phase_center, ZenithDriftPhaseCenterConfig
-        )
-        if is_default and isinstance(data, dict):
-            cast(dict[str, Any], data).pop("phase_center", None)
-        if self.healpix_pixel_measure is None and isinstance(data, dict):
-            cast(dict[str, Any], data).pop("healpix_pixel_measure", None)
-        if self.gaussian_source_model is None and isinstance(data, dict):
-            cast(dict[str, Any], data).pop("gaussian_source_model", None)
+        if isinstance(data, dict):
+            fields = cast(dict[str, Any], data)
+            if self.phase_center is None or isinstance(
+                self.phase_center, ZenithDriftPhaseCenterConfig
+            ):
+                fields.pop("phase_center", None)
+            if self.healpix_pixel_measure is None:
+                fields.pop("healpix_pixel_measure", None)
+            if self.gaussian_source_model is None:
+                fields.pop("gaussian_source_model", None)
+            if self.pixel_sum_accuracy is None:
+                fields.pop("pixel_sum_accuracy", None)
         return cast(Any, data)
 
 
@@ -2896,6 +2987,16 @@ RETIRED_MMODE_HARMONIC_CONVENTION_MESSAGE: Final = (
 )
 
 
+#: The retired m-mode frame model and the guidance its use gets.
+RETIRED_MMODE_FRAME_MODEL: Final = "radiosim.frozen-cirs-rigid-era.v1"
+RETIRED_MMODE_FRAME_MODEL_MESSAGE: Final = (
+    "execution.mmode.frame_model 'radiosim.frozen-cirs-rigid-era.v1' is retired: "
+    "it froze the celestial frame at the first sample and left out diurnal "
+    "aberration. Write 'radiosim.frozen-cirs-rigid-era.v2', which freezes it at "
+    "the middle of the cycle and applies diurnal aberration in the ground frame."
+)
+
+
 class MModeExecutionConfig(StrictFrozenModel):
     """The strict ``execution.mmode`` block.
 
@@ -2905,15 +3006,38 @@ class MModeExecutionConfig(StrictFrozenModel):
     integers.  ``working_memory_bytes`` is used only for deterministic
     scheduling and does not enter ``scientific_sha256``; the resolved chunk
     schedule and the measured peak do enter provenance.
+
+    ``deficit_tolerance`` is the largest difference from the frozen direct sum
+    the truncation gate accepts, as a fraction of the largest direct visibility,
+    or ``"recorded_only"`` to accept any converging difference and record it.
+    It has no default: a source that rises or sets leaves a difference of
+    several per cent at a small ``lmax``, and whether that is acceptable is the
+    user's decision.
     """
 
     convention: Literal["radiosim.mmode-forward.v1"]
-    frame_model: Literal["radiosim.frozen-cirs-rigid-era.v1"]
+    frame_model: Literal["radiosim.frozen-cirs-rigid-era.v2"]
     harmonic_convention: Literal["radiosim.shaw-polarized-harmonics.v2"]
     lmax: Annotated[int, Field(strict=True, ge=0)]
     mmax: Annotated[int, Field(strict=True, ge=0)]
     quadrature_nside: Annotated[int, Field(strict=True, ge=2)]
     working_memory_bytes: Annotated[int, Field(strict=True, ge=1)]
+    deficit_tolerance: (
+        Literal["recorded_only"]
+        | Annotated[float, Field(strict=True, gt=0.0, le=1.0, allow_inf_nan=False)]
+    )
+
+    @field_validator("frame_model", mode="before")
+    @classmethod
+    def reject_retired_frame_model(cls, value: Any) -> Any:
+        """Name ``v2`` when a document still writes the retired ``v1``."""
+        if value == RETIRED_MMODE_FRAME_MODEL:
+            raise PydanticCustomError(
+                "retired_frame_model",
+                "{message}",
+                {"message": RETIRED_MMODE_FRAME_MODEL_MESSAGE},
+            )
+        return value
 
     @field_validator("harmonic_convention", mode="before")
     @classmethod
@@ -3196,6 +3320,7 @@ from radiosim.io.beam_config import (  # noqa: E402, I001
     EllipticalApertureBeamModelConfig,
     MixedBeamsConfig,
     NumericalIlluminationBeamModelConfig,
+    OffsetDualReflectorBeamModelConfig,
     PerAntennaFITSBeamsConfig,
     PointingOffsetConfig,
     RectangularApertureBeamModelConfig,
@@ -3265,7 +3390,7 @@ _REMOVED_BEAM_FIELD_GUIDANCE: dict[str, str] = {
         "normalization is not performed."
     ),
     "beam_interp_function": (
-        "Use beams.beam.angular_interpolation=bilinear and "
+        "Use beams.beam.angular_interpolation=bilinear or bicubic and "
         "beams.beam.frequency_interpolation=cubic or linear."
     ),
     "aperture_shape": (
@@ -3628,6 +3753,8 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
         return _Stage1Pupil("elliptical_aperture", None, False, False)
     if isinstance(model, ShortDipoleBeamModelConfig):
         return _Stage1Pupil("short_dipole", None, False, False)
+    if isinstance(model, OffsetDualReflectorBeamModelConfig):
+        return _Stage1Pupil("offset_dual_reflector", None, False, False)
     raise TypeError(f"unsupported analytic beam model {type(model).__name__}")
 
 
@@ -4138,12 +4265,20 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
     "mmode_quadrature": (
         "execution.mmode.lmax must be at most 2 * execution.mmode.quadrature_nside."
     ),
+    "mmode_quadrature_azimuth": (
+        "execution.mmode.mmax must be less than 2 * "
+        "execution.mmode.quadrature_nside: the transfer quadrature's "
+        "4 * quadrature_nside equally spaced azimuths cannot tell m = "
+        "2 * quadrature_nside from m = -2 * quadrature_nside."
+    ),
     "mmode_time_smearing": (
         "execution.simulator='mmode' owns ERA top-hat integration; "
         "jones.Q.time_smearing must be false."
     ),
     "mmode_static_gain": (
-        "execution.simulator='mmode' requires jones.G.time_model.kind='constant'."
+        "execution.simulator='mmode' requires a gain that is constant in time: "
+        "jones.G.time_model.kind='constant' (array-wide and per antenna) and no "
+        "jones.G.fluctuation."
     ),
     "mmode_phase_center": (
         "execution.simulator='mmode' requires the canonical fixed zenith-drift "
@@ -4179,10 +4314,6 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "execution.simulator='mmode' could not certify complete horizon-root "
         "isolation; tangent, identically-zero, and unresolved intervals are "
         "rejected."
-    ),
-    "mmode_m1_scalar_only": (
-        "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
-        "requires full-Stokes support."
     ),
 }
 
@@ -4259,6 +4390,9 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         issues.append(_mmode_issue("execution.mmode.lmax", "mmode_truncation_check"))
     if block.lmax > 2 * block.quadrature_nside:
         issues.append(_mmode_issue("execution.mmode.lmax", "mmode_quadrature"))
+    aliased = block.mmax >= 2 * block.quadrature_nside
+    if aliased:
+        issues.append(_mmode_issue("execution.mmode.mmax", "mmode_quadrature_azimuth"))
 
     if full_sidereal:
         # The frame is anchored at the millisecond label of the ERA grid, which
@@ -4270,15 +4404,17 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         samples = cast(FullSiderealObsTimeConfig, time_input).sidereal_samples
         if samples < 2 * block.mmax + 1:
             issues.append(_mmode_issue("obs_time.sidereal_samples", "mmode_nyquist"))
-        dimensions = derive_mmode_dimensions(
-            lmax=block.lmax,
-            mmax=block.mmax,
-            quadrature_nside=block.quadrature_nside,
-        )
-        if samples < 2 * dimensions.mcheck + 1:
-            issues.append(
-                _mmode_issue("obs_time.sidereal_samples", "mmode_tail_nyquist")
+        # An aliased mmax has no derived check levels; it is already refused.
+        if not aliased:
+            dimensions = derive_mmode_dimensions(
+                lmax=block.lmax,
+                mmax=block.mmax,
+                quadrature_nside=block.quadrature_nside,
             )
+            if samples < 2 * dimensions.mcheck + 1:
+                issues.append(
+                    _mmode_issue("obs_time.sidereal_samples", "mmode_tail_nyquist")
+                )
 
     # Every accepted Jones term must be stationary in the ground
     # frame, and the exact ERA top hat already owns exposure averaging.
@@ -4289,11 +4425,20 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             issues.append(_mmode_issue("jones.Q.time_smearing", "mmode_time_smearing"))
         gain = getattr(jones, "G", None)
         if gain is not None:
-            model = getattr(gain, "time_model", None)
-            if model is not None and getattr(model, "kind", "constant") != "constant":
+            if gain.time_model.kind != "constant":
                 issues.append(
                     _mmode_issue("jones.G.time_model.kind", "mmode_static_gain")
                 )
+            for index, entry in enumerate(gain.per_antenna):
+                if entry.time_model is not None and entry.time_model.kind != "constant":
+                    issues.append(
+                        _mmode_issue(
+                            f"jones.G.per_antenna[{index}].time_model.kind",
+                            "mmode_static_gain",
+                        )
+                    )
+            if gain.fluctuation is not None:
+                issues.append(_mmode_issue("jones.G.fluctuation", "mmode_static_gain"))
 
     # A programmatic polarized input without a declared source
     # convention is rejected.  A document that *declares* linear polarization
@@ -4317,12 +4462,8 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             )
         )
 
-    # The phase centre and boresight are the existing fixed zenith.
-    # A ``beams.pointing`` block only validates when at least one authored
-    # offset is non-zero, so its presence is the displacement.
-    if getattr(config.beams, "pointing", None) is not None:
-        issues.append(_mmode_issue("beams.pointing", "mmode_phase_center"))
-    # A tracked phase centre moves s0(t) through the sky, so the phase is not
+    # The phase centre is the existing fixed zenith.  A tracked phase centre
+    # moves s0(t) through the sky, so the phase is not
     # stationary in the m-mode solver's frozen frame.
     if isinstance(config.visibility.phase_center, TrackedPhaseCenterConfig):
         issues.append(
@@ -4406,12 +4547,18 @@ def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     autocorrelation and refused when it is ``cross``.  A ``receiver_bias_only``
     autocorrelation has no noise, so its sigma is zero, and an
     ``inverse_variance`` export of it would be an infinite weight: that pair is
-    refused whenever autocorrelations can be published.
+    refused whenever autocorrelations can be published.  The OSKAR generator
+    takes only what one OSKAR run can hold.
     """
     noise = config.noise
     if noise is None:
         return []
-    issues: list[ConfigIssue] = []
+    from radiosim.io.noise_config import (
+        OSKAR_NOISE_GENERATOR_ID,
+        oskar_generator_conflicts,
+    )
+
+    issues = [ConfigIssue(*conflict) for conflict in oskar_generator_conflicts(noise)]
     correlations = config.baseline_selection.correlations
     if correlations == "cross" and noise.autocorrelations is not None:
         issues.append(
@@ -4428,7 +4575,11 @@ def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                 "noise.autocorrelations",
                 "noise_autocorrelations_required",
                 "is required when the selection publishes autocorrelations: "
-                "'noise_and_receiver_bias' or 'receiver_bias_only'",
+                + (
+                    "'oskar_noise_and_bias' or 'oskar_noise_only'"
+                    if noise.generator == OSKAR_NOISE_GENERATOR_ID
+                    else "'noise_and_receiver_bias' or 'receiver_bias_only'"
+                ),
             )
         )
     if (
@@ -4464,6 +4615,20 @@ def _healpix_pixel_measure_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             )
         ]
     if config.execution.simulator == "mmode":
+        if measure is None:
+            return [
+                ConfigIssue(
+                    path,
+                    "healpix_pixel_measure_required",
+                    "is required when visibility.sky_representation has a "
+                    "HEALPix component: 'catalogue_flux' keeps each pixel's "
+                    "flux (brightness times the catalogue pixel area) when "
+                    "aberration moves it, 'apparent_brightness' keeps its "
+                    "brightness and uses the pixel's area in the apparent "
+                    "frame; execution.simulator='mmode' supports only "
+                    "'catalogue_flux'",
+                )
+            ]
         if measure != "apparent_brightness":
             return []
         return [
@@ -4600,6 +4765,52 @@ def _jax_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return []
 
 
+#: What the target means and buys, for the refusal and the CLI.  The NSIDE values
+#: are those of ``derive_beam_sampling_requirement``.
+PIXEL_SUM_ACCURACY_GUIDANCE: Final = (
+    "It is the largest acceptable error of the sum over HEALPix pixels, as a "
+    "fraction of the autocorrelation, from 0.001 to 0.1. RadioSim warns when the "
+    "map is coarser than that target needs; it never changes the NSIDE or the "
+    "visibilities. The horizon cut alone asks for NSIDE 4 at 0.1, 64 at 0.01 and "
+    "512 at 0.001, whatever the array; autocorrelations of dishes 14 wavelengths "
+    "across ask for 64, 128 and 512, and long baselines for more"
+)
+
+
+def _pixel_sum_accuracy_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """``visibility.pixel_sum_accuracy`` is stated exactly where it is used.
+
+    Both solvers sum HEALPix pixels, so the field is required with
+    ``healpix_map`` and ``hybrid`` under ``rime`` and ``mmode`` alike.
+    """
+    visibility = config.visibility
+    representation = visibility.sky_representation
+    path = "visibility.pixel_sum_accuracy"
+    if representation == "point_sources":
+        if visibility.pixel_sum_accuracy is None:
+            return []
+        return [
+            ConfigIssue(
+                path,
+                "pixel_sum_accuracy_unused",
+                "must be absent with visibility.sky_representation='point_sources'; "
+                "a point-source run sums no pixels",
+            )
+        ]
+    if visibility.pixel_sum_accuracy is None:
+        return [
+            ConfigIssue(
+                path,
+                "pixel_sum_accuracy_required",
+                "is required (no default) with "
+                f"visibility.sky_representation={representation!r}. "
+                f"{PIXEL_SUM_ACCURACY_GUIDANCE}.",
+                "Set visibility.pixel_sum_accuracy, for example to 0.01.",
+            )
+        ]
+    return []
+
+
 def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     """Collect every pure cross-field issue from a valid input model."""
     issues: list[ConfigIssue] = _stage1_semantic_issues(config)
@@ -4614,6 +4825,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     issues.extend(_gaussian_source_model_issues(config))
     issues.extend(_dask_semantic_issues(config))
     issues.extend(_jax_semantic_issues(config))
+    issues.extend(_pixel_sum_accuracy_semantic_issues(config))
     issues.extend(_diffuse_frequency_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
         config.obs_time.time_step_seconds > config.obs_time.duration_seconds
@@ -5160,6 +5372,12 @@ _BEAM_UNION_BRANCH_TAGS = frozenset(
         "analytical_illumination",
         "numerical_illumination",
         "short_dipole",
+        "offset_dual_reflector",
+        "cosine_power",
+        "mizuguchi_dragone",
+        "not_claimed",
+        "conic",
+        "uniform_gaussian",
     }
 )
 
@@ -5671,7 +5889,7 @@ def create_default_config(output_path: str | Path) -> DefaultConfigFiles:
             "location": {
                 "longitude_deg": 21.4283,
                 "latitude_deg": -30.72152,
-                "height_m": 1073.0,
+                "height_m": 1051.69,
             },
             "default_diameter_m": 14.0,
         },

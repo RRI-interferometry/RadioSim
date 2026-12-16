@@ -231,16 +231,17 @@ class TestBasicBehavior:
         assert isinstance(mapped.healpix.maps, np.memmap)
 
 
+def _with_map(sky: SkyModel, nside: int, frequencies: np.ndarray) -> SkyModel:
+    """A model holding both payloads, for tests of containers and filters."""
+    maps = materialize_healpix_model(sky, nside=nside, frequencies=frequencies)
+    return sky.replace(healpix=maps.healpix)
+
+
 class TestMaterialization:
-    def test_materialize_healpix_preserves_point_payload(
+    def test_a_model_can_hold_a_point_and_a_healpix_payload(
         self, test_sky, observation_frequencies
     ):
-        sky = materialize_healpix_model(
-            test_sky,
-            nside=16,
-            frequencies=observation_frequencies,
-            clear_other=False,
-        )
+        sky = _with_map(test_sky, 16, observation_frequencies)
         assert sky is not test_sky
         assert sky.point is not None
         assert sky.healpix is not None
@@ -295,12 +296,7 @@ class TestMaterialization:
         assert hp_sky.healpix.maps.shape == (1, hp.nside2npix(8))
 
     def test_counts_per_representation(self, test_sky, observation_frequencies):
-        hp_sky = materialize_healpix_model(
-            test_sky,
-            nside=8,
-            frequencies=observation_frequencies,
-            clear_other=False,
-        )
+        hp_sky = _with_map(test_sky, 8, observation_frequencies)
         assert hp_sky.n_point_sources == test_sky.n_point_sources
         assert hp_sky.n_sky_elements_for("point_sources") == test_sky.n_point_sources
         assert hp_sky.n_sky_elements_for("healpix_map") == hp_sky.n_healpix_pixels
@@ -312,12 +308,10 @@ class TestMaterialization:
 
     def test_materialize_point_sources_from_healpix(self, precision):
         sky = make_healpix_model(precision=precision, include_pol=True)
-        point = materialize_point_sources_model(
-            sky, frequency=100e6, lossy=True, clear_other=False
-        )
-        assert point.formats == {SkyFormat.POINT_SOURCES, SkyFormat.HEALPIX}
+        point = materialize_point_sources_model(sky, frequency=100e6, lossy=True)
+        assert point.formats == {SkyFormat.POINT_SOURCES}
         assert point.point is not None
-        assert point.healpix is not None
+        assert point.healpix is None
         assert point.n_point_sources > 0
 
     def test_materialize_point_sources_flux_limit_handles_optional_arrays(
@@ -337,12 +331,7 @@ class TestFilteringAndAccessors:
     def test_filter_region_filters_both_payloads(
         self, test_sky, observation_frequencies
     ):
-        hp_sky = materialize_healpix_model(
-            test_sky,
-            nside=8,
-            frequencies=observation_frequencies,
-            clear_other=False,
-        )
+        hp_sky = _with_map(test_sky, 8, observation_frequencies)
         region = SkyRegion.sky_circle(
             np.rad2deg(test_sky.point.ra_rad[0]),
             np.rad2deg(test_sky.point.dec_rad[0]),
@@ -372,12 +361,7 @@ class TestFilteringAndAccessors:
     ) -> None:
         """Parent: ``SkyProvenance`` refused the PARTIAL_SKY coverage the
         filter set beside a footprint of every pixel."""
-        hp_sky = materialize_healpix_model(
-            test_sky,
-            nside=8,
-            frequencies=observation_frequencies,
-            clear_other=False,
-        )
+        hp_sky = _with_map(test_sky, 8, observation_frequencies)
         hp_sky = hp_sky.replace(
             provenance=hp_sky.provenance.replace(sky_coverage=SkyCoverage.FULL_SKY)
         )

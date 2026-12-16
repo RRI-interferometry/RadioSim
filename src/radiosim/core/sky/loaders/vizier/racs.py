@@ -241,7 +241,10 @@ def load_racs(
         Minimum flux density in Jy, on the ``flux_quantity`` column; required,
         with no default. Converted to the column's unit for the TAP query.
     max_rows : int, default=1_000_000
-        Maximum rows to retrieve per TAP table (TOP N in ADQL).
+        Maximum rows to retrieve per TAP table (TOP N in ADQL). A query that
+        returns this many rows may have left others out: the load then warns,
+        says so in the provenance ``notes`` and declares no flux-completeness
+        band.
     brightness_conversion : str, default="rayleigh-jeans"
         Conversion method: "planck" or "rayleigh-jeans".
     region : SkyRegion, optional
@@ -315,6 +318,7 @@ def load_racs(
     parts: list[
         tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]
     ] = []
+    stopped_tables: list[str] = []
     for tap_table in tables.tap_tables:
         adql = _build_racs_adql(
             info=tables,
@@ -325,6 +329,8 @@ def load_racs(
             region=region,
         )
         result = _run_racs_tap_job(adql, table=tap_table, region=region, band=band)
+        if len(result) >= max_rows:
+            stopped_tables.append(tap_table)
         parts.append(
             parse_tap_point_catalog_results(
                 result,
@@ -334,6 +340,14 @@ def load_racs(
                 catalog_label=f"RACS-{band}",
             )
         )
+    row_limit_note: str | None = None
+    if stopped_tables:
+        row_limit_note = (
+            f"CASDA stopped the query of {' and '.join(stopped_tables)} at "
+            f"max_rows={max_rows}; the rows may not be a complete sample and an "
+            "identical request may return others"
+        )
+        logger.warning(f"RACS-{band}: {row_limit_note}.")
     ra_arr = np.concatenate([part[0] for part in parts])
     dec_arr = np.concatenate([part[1] for part in parts])
     flux_arr = np.concatenate([part[2] for part in parts])
@@ -374,6 +388,7 @@ def load_racs(
             flux_jy=None,
             catalog_key=f"racs_{band}",
             region=region,
+            row_limit_note=row_limit_note,
             settings=settings,
         )
         return create_empty(
@@ -415,6 +430,7 @@ def load_racs(
         flux_jy=flux_arr,
         catalog_key=f"racs_{band}",
         region=region,
+        row_limit_note=row_limit_note,
         settings=settings,
         reports=(spectral_report,),
     )

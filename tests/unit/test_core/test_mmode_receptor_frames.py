@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from radiosim import Simulator
+from tests.fixtures.configs import frame_section
 from tests.support import mmode_oracle as oracle
 
 #: The machine-precision bound for the horizon-free comparisons; measured
@@ -130,18 +131,19 @@ def mmode_mapping(
             "simulator": "mmode",
             "mmode": {
                 "convention": "radiosim.mmode-forward.v1",
-                "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+                "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
                 "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                 "lmax": 16,
-                "mmax": 16,
+                "mmax": 15,
                 "quadrature_nside": 8,
                 "working_memory_bytes": 1 << 30,
+                "deficit_tolerance": "recorded_only",
             },
         },
         "workflow": {"save_results": False, "output_dir": str(root / "out")},
     }
     if frame is not None:
-        document["receptors"] = {"frame": frame}
+        document["receptors"] = frame_section(frame)
     return document
 
 
@@ -221,9 +223,16 @@ def _random_directions(count: int, seed: int) -> np.ndarray:
     return oracle.unit(np.random.default_rng(seed).normal(size=(count, 3)))
 
 
-def _frozen_pair(context: Any, directions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _frozen_pair(
+    context: Any, location: Any, directions: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The frozen pair at the geometric direction, carried to the apparent one."""
     pole = np.asarray(context.frozen_pole_enu, dtype=float)
-    north = oracle.unit(pole - (directions @ pole)[:, None] * directions)
+    geometric = directions
+    for _ in range(3):  # the inverse of the aberration, by fixed point
+        geometric = geometric + directions - oracle.aberrated(geometric, location)
+    north = oracle.unit(pole - (geometric @ pole)[:, None] * geometric)
+    north = oracle.rodrigues(north, geometric, directions)
     return north, np.cross(north, directions)
 
 
@@ -239,7 +248,7 @@ def test_frame_maps_carry_the_frozen_pair_onto_the_receptor_frame(
     directions = _random_directions(3000, 7)
     directions = directions[directions[:, 2] > 1e-3]
     maps = solver._frozen_basis_maps(context, directions, horizon=True)  # pyright: ignore[reportPrivateUsage]
-    north, east = _frozen_pair(context, directions)
+    north, east = _frozen_pair(context, request.location, directions)
     up = np.array([0.0, 0.0, 1.0])
     if frame == "az_za":
         frame_north = oracle.unit(up - directions[:, 2:3] * directions)
@@ -307,7 +316,7 @@ def test_the_short_dipole_kernel_is_the_projected_dipole_field(
         )
     )
     jones = context.receptor_matrices[0] @ response @ maps[0]
-    north, east = _frozen_pair(context, directions)
+    north, east = _frozen_pair(context, request.location, directions)
     dipole = np.stack(
         (
             np.stack((north @ np.array([1.0, 0, 0]), east @ np.array([1.0, 0, 0])), -1),
@@ -315,7 +324,16 @@ def test_the_short_dipole_kernel_is_the_projected_dipole_field(
         ),
         -2,
     )
-    assert np.max(np.abs(jones - dipole)) < 1e-14
+    # North is the pole's projection, normalized: its rounding error grows as
+    # 1 / sin(distance to the pole axis), so the bound is on the error times that
+    # sine.  Over 37 direction sets the largest was 7.2e-15 on osx-arm64 and
+    # 6.0e-15 on osx-64 under Rosetta 2, while the unscaled error reached 4.7e-14
+    # at a direction 0.28 degree from the axis.
+    pole_sine = np.linalg.norm(
+        np.cross(directions, np.asarray(context.frozen_pole_enu, dtype=float)), axis=1
+    )
+    error = np.max(np.abs(jones - dipole), axis=(1, 2))
+    assert np.max(error * pole_sine) < 2e-14
 
 
 # --- the harmonic path against an independent direct sum ---------------------------
@@ -534,3 +552,40 @@ def test_the_retired_v1_harmonic_convention_is_refused_with_guidance(
     text = str(raised.value)
     assert "is retired" in text
     assert "'radiosim.shaw-polarized-harmonics.v2'" in text
+
+
+@pytest.mark.parametrize("frame", ["az_za", "ludwig3"])
+def test_the_shared_geometry_tolerance_is_checked_at_the_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frame: str
+) -> None:
+    """The harmonic grid reaches the zenith; the error of the run is the sources'.
+
+    Station ANT1 is 3 km away, a tilt of 4.7e-4 rad.  Nearest the zenith, P1 is
+    31.3 degrees from it, where ``az_za`` is off by at most 9.1e-4 rad.  The solver
+    itself is replaced: the check runs before it.
+    """
+    from radiosim.core.mmode import solver
+    from radiosim.core.receptor import InvalidReceptorConfigError
+
+    class Reached(Exception):
+        """The check accepted the run."""
+
+    def reached(request: Any) -> None:
+        raise Reached
+
+    monkeypatch.setattr(solver, "solve_mmode", reached)
+
+    def run(tolerance: float) -> None:
+        document = mmode_mapping(tmp_path, frame=frame)
+        layout = Path(document["instrument"]["source"]["path"])
+        layout.write_text(LAYOUT.replace("ANT1 1 0 4.0", "ANT1 1 0 3000.0"))
+        document["receptors"]["array_reference_tolerance"] = {
+            "frame_angle_rad": tolerance
+        }
+        Simulator.from_mapping(document, base_dir=tmp_path).run(progress=False)
+
+    accepted, refused = {"az_za": (9.2e-4, 8.9e-4), "ludwig3": (1e-3, 2e-4)}[frame]
+    with pytest.raises(Reached):
+        run(accepted)
+    with pytest.raises(InvalidReceptorConfigError, match="'ANT1' is 3000 m from it"):
+        run(refused)

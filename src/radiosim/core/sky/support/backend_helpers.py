@@ -47,3 +47,24 @@ def maybe_asarray(
     if backend is not None:
         return backend.asarray(x, dtype=dtype)
     return np.asarray(x, dtype=dtype)
+
+
+def sum_per_pixel(
+    ipix: Any,
+    weights: Any,
+    npix: int,
+    backend: ArrayBackend | None,
+) -> Any:
+    """Sum per-source ``weights`` into ``npix`` pixels, in float64.
+
+    ``np.bincount`` always sums in float64 and casts its weights under the
+    ``safe`` rule, so it refuses the ``float128`` source columns of the
+    ``extended`` preset wherever ``long double`` is wider than 64 bits (x86-64).
+    The weights are rounded to float64 here; HEALPix maps are stored at
+    ``float64`` at most.
+    """
+    if backend is None:
+        return np.bincount(
+            ipix, weights=np.asarray(weights, dtype=np.float64), minlength=npix
+        )
+    return backend.bincount(ipix, weights=weights, minlength=npix)

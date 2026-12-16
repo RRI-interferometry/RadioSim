@@ -9,11 +9,13 @@ re-runs every pydantic validator (use it instead of
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from pydantic import field_validator, model_validator
 from pydantic.dataclasses import dataclass
+from pydantic_core import ArgsKwargs
 
 from ..support.healpy import lazy_healpy as hp
 from ._shared import (
@@ -21,9 +23,14 @@ from ._shared import (
     _arrays_equal,
     _freeze,
     _require_floating_array,
+    named_arguments,
     validate_frequency_axis,
 )
-from .constants import BrightnessConversion
+from .constants import (
+    BrightnessConversion,
+    brightness_temp_to_flux_density,
+    flux_density_to_brightness_temp,
+)
 from .point import TangentPolarizationFrame
 from .polarization_materialization import PolarizationMaterializationEvidence
 
@@ -41,6 +48,28 @@ _NATURAL_ORDER_CHUNK = 1 << 20
 #: when that span is at most this many times the number of values; a wider
 #: span is checked by sorting.
 _DUPLICATE_FLAG_SPAN_FACTOR = 8
+
+
+#: ``(map field, unit field, brightness-law field)`` of each Stokes parameter.
+_STOKES_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("maps", "i_unit", "i_brightness_conversion"),
+    ("q_maps", "q_unit", "q_brightness_conversion"),
+    ("u_maps", "u_unit", "u_brightness_conversion"),
+    ("v_maps", "v_unit", "v_brightness_conversion"),
+)
+
+
+def _intensity_to_kelvin(
+    maps: np.ndarray, frequencies: np.ndarray, law: str
+) -> np.ndarray:
+    """``(n_freq, n_pix)`` surface brightness (Jy/sr) to kelvin under ``law``."""
+    out = np.empty(maps.shape, dtype=maps.dtype)
+    for channel, freq_hz in enumerate(frequencies):
+        # A solid angle of 1 sr turns the flux-density law into the Jy/sr one.
+        out[channel] = flux_density_to_brightness_temp(
+            maps[channel].astype(np.float64), float(freq_hz), 1.0, method=law
+        )
+    return out
 
 
 def _has_duplicates(indices: np.ndarray) -> bool:
@@ -120,6 +149,17 @@ class HealpixData:
     validator), so even a flux-dtype cast applied upstream is normalized back
     to float64 here.
 
+    Brightness units
+    ----------------
+    A map whose unit is ``"Jy/sr"`` is converted to kelvin at construction,
+    however the arguments are passed, with the law its
+    ``*_brightness_conversion`` field names (Rayleigh-Jeans when
+    ``i_brightness_conversion`` is ``None``, which is then recorded as
+    ``"rayleigh-jeans"``). Such a map is an intensity, so the sky it describes
+    does not depend on the law: a :class:`~.model.SkyModel` that reads its
+    kelvin with another law holds the temperature of the same intensity under
+    that law. A map given in ``"K"`` is read with the model's law as it stands.
+
     Brightness-map dtype policy
     ---------------------------
     ``maps`` and optional ``q_maps`` / ``u_maps`` / ``v_maps`` must use a
@@ -159,6 +199,11 @@ class HealpixData:
     q_brightness_conversion: str = "rayleigh-jeans"
     u_brightness_conversion: str = "rayleigh-jeans"
     v_brightness_conversion: str = "rayleigh-jeans"
+
+    #: Names of the maps that were given in ``Jy/sr``. Set by the constructor and
+    #: kept by :meth:`replace`; such a map stays the same intensity when the
+    #: model reads its kelvin with another law (:meth:`with_brightness_laws`).
+    intensity_maps: tuple[str, ...] = ()
 
     #: Canonical frame joined to the attached evidence; no implicit declaration.
     tangent_polarization_frame: TangentPolarizationFrame | None = None
@@ -307,55 +352,52 @@ class HealpixData:
 
         Runs before the field validators, so by the time ``_validate_unit``
         and the shape checks see the data, every map is in Kelvin and every
-        unit is ``"K"``.  A map declared ``Jy/sr`` is therefore *handled*
-        (converted via the Rayleigh-Jeans law at each channel frequency)
-        rather than silently mis-read as brightness temperature.
+        unit is ``"K"``.  Positional and keyword arguments are treated alike.
+        A map whose shape does not match the frequency axis, or whose axis or
+        law is invalid, is left as it is: the validator of that field raises.
         """
-        if isinstance(values, dict):
-            kwargs = values
-        elif hasattr(values, "kwargs") and isinstance(values.kwargs, dict):
-            kwargs = values.kwargs
-        else:
+        kwargs = named_arguments(cls, values)
+        if kwargs is None:
+            return values
+        intensities = {
+            map_key
+            for map_key, unit_key, _ in _STOKES_FIELDS
+            if kwargs.get(map_key) is not None and str(kwargs.get(unit_key)) == "Jy/sr"
+        }
+        if not intensities or kwargs.get("frequencies") is None:
+            return values
+        freqs = np.asarray(kwargs["frequencies"], dtype=np.float64)
+        if freqs.ndim != 1 or not np.all(np.isfinite(freqs) & (freqs > 0)):
             return values
 
-        freqs = kwargs.get("frequencies")
-        if freqs is None:
-            return values
-        freqs = np.asarray(freqs, dtype=np.float64)
-        # An invalid axis is left to the frequency validator to report.
-        frequencies_valid = freqs.ndim == 1 and bool(
-            np.all(np.isfinite(freqs) & (freqs > 0))
-        )
-
-        from .constants import flux_density_to_brightness_temp
-
-        def _convert(map_key: str, unit_key: str) -> None:
-            arr = kwargs.get(map_key)
-            unit = kwargs.get(unit_key, "K")
-            if not frequencies_valid or arr is None or unit is None:
-                return
-            if str(unit) != "Jy/sr":
-                return
-            arr = np.asarray(arr)
+        for map_key, unit_key, law_key in _STOKES_FIELDS:
+            if map_key not in intensities:
+                continue
+            arr = np.asarray(kwargs[map_key])
             if arr.ndim != 2 or arr.shape[0] != freqs.size:
-                return  # shape validator will report the mismatch
-            out = np.empty(arr.shape, dtype=arr.dtype)
-            for i in range(arr.shape[0]):
-                # solid_angle=1 sr → surface-brightness (Jy/sr) to T_b.
-                out[i] = flux_density_to_brightness_temp(
-                    arr[i].astype(np.float64),
-                    float(freqs[i]),
-                    1.0,
-                    method="rayleigh-jeans",
-                )
-            kwargs[map_key] = out
+                continue
+            law = BrightnessConversion(
+                kwargs.get(law_key) or BrightnessConversion.RAYLEIGH_JEANS
+            ).value
+            kwargs[map_key] = _intensity_to_kelvin(arr, freqs, law)
             kwargs[unit_key] = "K"
+            kwargs[law_key] = law
+            kwargs["intensity_maps"] = (
+                *(n for n in kwargs.get("intensity_maps") or () if n != map_key),
+                map_key,
+            )
+        return kwargs if isinstance(values, dict) else ArgsKwargs((), kwargs)
 
-        _convert("maps", "i_unit")
-        _convert("q_maps", "q_unit")
-        _convert("u_maps", "u_unit")
-        _convert("v_maps", "v_unit")
-        return values
+    @field_validator("intensity_maps", mode="before")
+    @classmethod
+    def _validate_intensity_maps(cls, value: object) -> tuple[str, ...]:
+        names = tuple(cast("Iterable[str]", value)) if value is not None else ()
+        known = tuple(map_key for map_key, _, _ in _STOKES_FIELDS)
+        if not set(names) <= set(known):
+            raise ValueError(
+                f"HealpixData.intensity_maps may name only {known}, got {names!r}."
+            )
+        return names
 
     @field_validator("i_unit", "q_unit", "u_unit", "v_unit", mode="before")
     @classmethod
@@ -619,8 +661,7 @@ class HealpixData:
         raise ValueError(
             f"{operation} requires a dense HEALPix cube; the input has "
             f"{self.n_pixels}/{self.full_n_pixels} pixels stored{order}. "
-            "Call sky.replace(healpix=sky.healpix.to_dense()) first to opt "
-            "in to densification."
+            "Call sky.to_dense() first to opt in to densification."
         )
 
     def to_dense(self, fill: float = 0.0) -> HealpixData:
@@ -646,6 +687,12 @@ class HealpixData:
 
         A dense input has no un-observed pixels, so ``fill`` is irrelevant and
         ``self`` is returned unchanged.
+
+        A map with attached native polarization evidence (one reloaded with
+        ``load_skyh5``, for example) is densified without it: the evidence
+        certifies the stored pixels, and the dense map is new data. Use
+        :meth:`radiosim.core.sky.SkyModel.to_dense` to densify a model, which
+        issues the evidence again for the dense map.
         """
         self.validate_polarization_materialization()
         if not self.is_sparse:
@@ -660,13 +707,18 @@ class HealpixData:
             dense_arr[:, self.hpx_inds] = arr
             return dense_arr
 
-        return self.replace(
+        fields = {name: getattr(self, name) for name in self._REPLACE_FIELDS}
+        fields.update(
             maps=_dense_copy(self.maps),
             hpx_inds=None,
             q_maps=_dense_copy(self.q_maps),
             u_maps=_dense_copy(self.u_maps),
             v_maps=_dense_copy(self.v_maps),
+            # New data: ``replace`` would keep evidence that no longer fits it.
+            tangent_polarization_frame=None,
+            polarization_materialization=None,
         )
+        return HealpixData(**fields)
 
     def reordered(self, target_ordering: str) -> HealpixData:
         """Return a copy with maps converted to ``target_ordering``.
@@ -806,9 +858,43 @@ class HealpixData:
         "q_brightness_conversion",
         "u_brightness_conversion",
         "v_brightness_conversion",
+        "intensity_maps",
         "tangent_polarization_frame",
         "polarization_materialization",
     )
+
+    def with_brightness_laws(self, i_law: str, polarization_law: str) -> HealpixData:
+        """Hold every map given in ``Jy/sr`` in the kelvin of the stated laws.
+
+        ``i_law`` applies to Stokes I and ``polarization_law`` to Q, U and V.
+        Only maps named in :attr:`intensity_maps` change: each goes from its
+        own law's kelvin to the intensity and to the new law's kelvin, so the
+        sky stays what was given. Maps given in kelvin keep their values; which
+        law they are in is for the model to state. A Planck target needs a
+        strictly positive intensity in every pixel and raises ``ValueError``
+        otherwise.
+        """
+        changes: dict[str, Any] = {}
+        for map_key, _, law_key in _STOKES_FIELDS:
+            arr = getattr(self, map_key)
+            if map_key not in self.intensity_maps or arr is None:
+                continue
+            held = BrightnessConversion(getattr(self, law_key)).value
+            law = i_law if map_key == "maps" else polarization_law
+            law = BrightnessConversion(law).value
+            if held == law:
+                continue
+            out = np.empty(arr.shape, dtype=arr.dtype)
+            for channel, freq_hz in enumerate(self.frequencies):
+                intensity = brightness_temp_to_flux_density(
+                    arr[channel], float(freq_hz), 1.0, method=held
+                )
+                out[channel] = flux_density_to_brightness_temp(
+                    intensity, float(freq_hz), 1.0, method=law
+                )
+            changes[map_key] = out
+            changes[law_key] = law
+        return self.replace(**changes) if changes else self
 
     def replace(self, **changes: Any) -> HealpixData:
         """Return a new ``HealpixData`` with the given fields replaced.

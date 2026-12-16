@@ -18,6 +18,7 @@ from radiosim.core.sky import (
     materialize_healpix_model,
     prepare_sky_model,
 )
+from tests.support.great_circle import at_pixel_centre
 
 FREQUENCIES_HZ = np.array([100e6, 150e6, 200e6])
 NSIDE = 8
@@ -86,20 +87,33 @@ def _kelvin_oracle(flux_jy: np.ndarray) -> np.ndarray:
     return expected
 
 
+def _centred(q: np.ndarray, u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each source's Q/U (Jy) in the basis of its pixel's centre."""
+    moved = at_pixel_centre(q + 1j * u, RA_RAD, DEC_RAD, NSIDE)
+    return moved.real, moved.imag
+
+
 def _assert_maps(
     sky: SkyModel, expected_quv: tuple[np.ndarray, np.ndarray, np.ndarray]
 ) -> None:
+    """``expected_quv`` are the sources' own Q/U/V in Jy, at their positions."""
     assert sky.healpix is not None
     np.testing.assert_allclose(
         sky.healpix.maps, _kelvin_oracle(SAMPLED_I), rtol=5e-15, atol=0
     )
+    amplitude = _kelvin_oracle(np.hypot(expected_quv[0], expected_quv[1])).max()
+    expected_quv = (*_centred(expected_quv[0], expected_quv[1]), expected_quv[2])
     for name, expected_jy in zip(
         ("q_maps", "u_maps", "v_maps"), expected_quv, strict=True
     ):
         actual = getattr(sky.healpix, name)
         assert actual is not None, f"sampled polarization was dropped from {name}"
+        # Rotating Q/U rounds each against the polarized amplitude; V is exact.
         np.testing.assert_allclose(
-            actual, _kelvin_oracle(expected_jy), rtol=5e-15, atol=0
+            actual,
+            _kelvin_oracle(expected_jy),
+            rtol=5e-15,
+            atol=0 if name == "v_maps" else 5e-15 * amplitude,
         )
         # Also check signed integrated flux after colliding sources are merged.
         omega_sr = 4 * np.pi / (12 * NSIDE**2)
@@ -198,10 +212,14 @@ def test_sampled_materialization_matches_existing_public_combination_path() -> N
         mixed_model_policy="allow",
     )
     assert combined.healpix is not None
-    for name, expected in (("q_maps", 2 * SAMPLED_POL), ("u_maps", -2 * SAMPLED_POL)):
+    expected_q, expected_u = _centred(2 * SAMPLED_POL, -2 * SAMPLED_POL)
+    amplitude = _kelvin_oracle(np.hypot(expected_q, expected_u)).max()
+    for name, expected in (("q_maps", expected_q), ("u_maps", expected_u)):
         actual = getattr(combined.healpix, name)
         assert actual is not None
-        np.testing.assert_allclose(actual, _kelvin_oracle(expected), rtol=5e-15, atol=0)
+        np.testing.assert_allclose(
+            actual, _kelvin_oracle(expected), rtol=5e-15, atol=5e-15 * amplitude
+        )
     materialized = materialize_healpix_model(
         sky, nside=NSIDE, frequencies=FREQUENCIES_HZ
     )

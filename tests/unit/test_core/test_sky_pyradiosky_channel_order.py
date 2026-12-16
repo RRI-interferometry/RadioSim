@@ -601,7 +601,10 @@ def test_unsorted_file_gives_bit_identical_visibilities_end_to_end(tmp_path):
                 "exposure_rule": "full_cadence",
             },
             sky_model={"sources": [{"kind": "pyradiosky_file", "filename": str(path)}]},
-            visibility={"sky_representation": "healpix_map"},
+            visibility={
+                "sky_representation": "healpix_map",
+                "pixel_sum_accuracy": 0.01,
+            },
         )
         simulator = Simulator.from_mapping(
             with_receptor_frame(mapping), base_dir=tmp_path

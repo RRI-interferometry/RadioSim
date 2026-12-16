@@ -1,11 +1,14 @@
 """Shared HEALPix geometry helpers.
 
-Consolidates three pieces of geometry that were duplicated across the sky
+Consolidates the pieces of geometry that were duplicated across the sky
 package:
 
 * :func:`pixel_solid_angle` — the ``4π / npix`` pixel-area expression
   inlined in ``subtraction.py``, ``region.py``, and ``convert.py``
   (spec item B2).
+* :func:`point_to_pixel_tangent_angle` — the Q/U rotation from a point
+  source's own tangent basis to that of the pixel it is binned into, shared by
+  ``operations/convert.py`` and ``combine/healpix.py``.
 * :func:`gnomonic_rotate` — the tangent-plane (gnomonic) projection
   written inline in ``operations/subtraction.py`` (spec item B4). The
   convention is preserved bit-for-bit from
@@ -173,6 +176,64 @@ def pixel_solid_angle(nside: int) -> float:
         Solid angle subtended by one pixel, in steradians.
     """
     return float(4.0 * np.pi / (12.0 * int(nside) ** 2))
+
+
+def point_to_pixel_tangent_angle(
+    ra_rad: np.ndarray,
+    dec_rad: np.ndarray,
+    ipix: np.ndarray,
+    nside: int,
+    *,
+    coordinate_frame: str,
+    nest: bool,
+) -> np.ndarray:
+    """Return the Q/U rotation angle from each source to its pixel centre.
+
+    A source's Q/U are written in the ICRS North/East basis at its own
+    position, a map pixel's in the map frame's basis at the pixel centre. The
+    angle is that of the source's North, rotated into the map frame at the
+    source position and parallel-transported along the great circle to the
+    centre of pixel ``ipix``, measured North through East there. It is the
+    ``angle`` of
+    :func:`~radiosim.core.polarization_transport.transport_linear_stokes`.
+
+    Parameters
+    ----------
+    ra_rad, dec_rad : np.ndarray
+        ICRS source coordinates in radians, shape ``(N,)``. The right
+        ascension names the basis of a source exactly at a pole.
+    ipix : np.ndarray
+        Pixel index of each source in the map's own frame and ordering.
+    nside : int
+        HEALPix NSIDE of the map.
+    coordinate_frame : {"icrs", "galactic"}
+        Frame of the map's pixel grid.
+    nest : bool
+        True for a NEST-ordered ``ipix``.
+
+    Returns
+    -------
+    np.ndarray
+        Angles in radians, float64, shape ``(N,)``.
+    """
+    from radiosim.core.apparent_tangents import spherical_tangent_basis
+    from radiosim.core.polarization_transport import (
+        great_circle_transport_angle,
+        icrs_to_galactic_coordinates,
+        icrs_to_galactic_tangent_angle,
+    )
+
+    lon_rad, lat_rad = ra_rad, dec_rad
+    frame_angle: np.ndarray | float = 0.0
+    if coordinate_frame == "galactic":
+        lon_rad, lat_rad = icrs_to_galactic_coordinates(ra_rad, dec_rad)
+        frame_angle = icrs_to_galactic_tangent_angle(ra_rad, dec_rad)
+    theta, phi = hp.pix2ang(nside, ipix, nest=nest)
+    source, _, source_north = spherical_tangent_basis(lon_rad, lat_rad)
+    centre, centre_east, centre_north = spherical_tangent_basis(phi, np.pi / 2 - theta)
+    return frame_angle + great_circle_transport_angle(
+        source, source_north, centre, centre_north, centre_east
+    )
 
 
 def close_memmap(arr: np.ndarray) -> None:

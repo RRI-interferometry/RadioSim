@@ -16,8 +16,9 @@ Deliberate deviations from the paper's reference implementation
   ``epspy`` weights its discrete log-spaced flux grid by ``dN/dS`` alone —
   omitting the ``dS ∝ S`` cell widths — which tilts its realized flux
   distribution to ``dN/dS · S⁻¹`` and lowers the realized mean sky
-  temperature (about 1.3 K instead of the ~17 K implied by the stated
-  Gervasi et al. 2008 counts over 1 µJy–100 mJy at 150 MHz).
+  temperature (about 1.3 K instead of the 37.6 K implied by the stated
+  Gervasi et al. 2008 counts over the paper's fiducial 1 µJy–100 Jy at
+  150 MHz).
 * In the ``point_sources`` representation, sources carry continuous sky
   positions (clustered draws are dithered to 1/256 of the pixel scale)
   instead of being accumulated at HEALPix pixel granularity.
@@ -66,6 +67,7 @@ from ..support.clustering import (
 from ..support.dnds import DNDSModel, resolve_dn_ds
 from ..support.healpy import lazy_healpy as hp
 from ..support.provenance_coverage import coverage_provenance
+from ..support.random_streams import population_generator
 
 # Runtime (not TYPE_CHECKING) imports above are deliberate: the config layer
 # resolves this loader's type hints with ``get_type_hints`` to validate YAML
@@ -149,7 +151,7 @@ def load_extragalactic_point_sources(
     flux_range_jy
         ``(S_min, S_max)`` band in Jy at ``reference_frequency``. The
         default ``(0.01, 0.1)`` matches the epspy package default; the
-        paper's fiducial deep range is ``(1e-6, 0.1)``.
+        paper's fiducial range is ``(1e-6, 100.0)``.
     reference_frequency
         Frequency (Hz) at which ``flux_range_jy`` is evaluated. Must match
         the model's calibration frequency exactly.
@@ -201,7 +203,10 @@ def load_extragalactic_point_sources(
         ignored for point output (the simulator injects it).
     seed
         RNG seed. Set for reproducible realizations; the resolved seed is
-        always recorded in the provenance. Draw order is part of the
+        always recorded in the provenance. The stream also depends on this
+        loader, ``dn_ds`` and ``flux_range_jy``
+        (:mod:`~radiosim.core.sky.support.random_streams`), so another band or
+        loader under the same seed is an independent draw. Draw order is part of the
         contract and differs per mode: isotropic point draws count, then
         fluxes, positions, spectral indices; clustered point draws alms,
         counts (on the region's cover pixels when a region is given),
@@ -292,7 +297,9 @@ def load_extragalactic_point_sources(
     # Resolve seed=None to a concrete drawn seed *before* use so the resulting
     # realization is reproducible from its own recorded provenance.
     resolved_seed = seed if seed is not None else int(np.random.SeedSequence().entropy)
-    rng = np.random.default_rng(resolved_seed)
+    rng = population_generator(
+        resolved_seed, "extragalactic_point_sources", model.name, flux_range_jy
+    )
 
     model_name = f"extragalactic_{model.name}"
     mode_note = (

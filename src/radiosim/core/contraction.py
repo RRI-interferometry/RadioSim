@@ -6,8 +6,7 @@ one time step each), that turns the per-antenna Jones matrices, the coherency
 matrices, the geometric phase, and the Gaussian envelope of a block of time
 steps and channels into its ``(B, F, 2, 2)`` block, ``F`` counting the cells.
 
-Three properties make the private six-argument leaf the right and only
-compilation boundary:
+Three properties make the private leaf the right and only compilation boundary:
 
 - it is pure -- every input is an array, nothing is read from or written to
   enclosing state;
@@ -23,12 +22,18 @@ The uncompiled :func:`baseline_contraction` function is the reference leaf and
 is what NumPy and Dask execute. Its operands may carry a cell axis between the
 baseline and the source axis; the sum runs over sources only, so a cell
 computed in a batch is the same arithmetic as that cell computed alone.
+On NumPy and Dask that sum is pairwise, in an order fixed by the source indices
+(:func:`~radiosim.backends.numpy_backend.folded_sum`): its rounding does not
+grow with the source count, and zero-weight sources appended to the axis do not
+change it. Under JAX it is XLA's own reduction.
 :func:`baseline_contraction_for` always returns an uncompiled Python scheduling
 wrapper. The wrapper chunks only baseline-bearing operands, calls one private
-six-argument leaf in baseline order, and concatenates its outputs. A backend
+leaf in baseline order, and concatenates its outputs. A backend
 whose ``supports_compilation`` is ``True`` gets ``backend.compile`` applied
 exactly once to that private leaf, never to the scheduling wrapper; there is no
-separate "enable jit" switch.
+separate "enable jit" switch. That leaf is one function object for the life of the
+process, because JAX finds its executables by function identity: a repeated
+solve compiles nothing for a shape it has already met (:func:`kernel_traces`).
 
 :func:`contract_channel_block` is what both solvers call. It takes the
 per-cell operands of a block, forms the baseline-bearing ones -- the gathered
@@ -46,7 +51,7 @@ and ``vmap`` is permitted only *inside* that leaf, never over the wrapper.
 
 import math
 import operator
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -56,6 +61,7 @@ from radiosim.core.jones.geometric import geometric_phase
 
 if TYPE_CHECKING:
     from radiosim.backends.base import ArrayBackend
+    from radiosim.core.jones.baseline_errors import FeedSmearing
 
 __all__ = [
     "ChannelOperands",
@@ -65,6 +71,8 @@ __all__ = [
     "block_phase",
     "channel_blocks",
     "contract_channel_block",
+    "feed_smearing_at",
+    "kernel_traces",
     "time_block_limit",
     "time_blocks",
 ]
@@ -97,6 +105,23 @@ _MAX_COMPILED_TIME_STEPS = 4
 _STACK_WIDTH = 16
 
 
+def _feed_smearing_factor(smearing: "FeedSmearing", backend: "ArrayBackend") -> Any:
+    """Return ``sum_k weights_k sinc(turns + shifts_k)``, ``(B, F, S, 2, 2)``.
+
+    One channel-average factor per source and native-feed product. The signal
+    paths ``k`` are summed one at a time, so the factor's temporaries do not
+    grow with their number, and in order, so the result is reproducible.
+    """
+    turns = smearing.turns[..., None, None]
+    factor: Any = None
+    for path in range(int(smearing.shifts.shape[-3])):
+        shift = smearing.shifts[..., None, path, :, :]
+        weight = smearing.weights[..., None, path, :, :]
+        term = weight * backend.xp.sinc(turns + shift)
+        factor = term if factor is None else factor + term
+    return factor
+
+
 def baseline_contraction(
     jones_p: Any,
     jones_q: Any,
@@ -104,6 +129,7 @@ def baseline_contraction(
     phase: Any,
     envelope: Any,
     stokes_i: Any,
+    feed_smearing: "FeedSmearing | None" = None,
     *,
     backend: "ArrayBackend",
 ) -> Any:
@@ -136,8 +162,16 @@ def baseline_contraction(
     stokes_i : array or None
         Per-source Stokes I in Jy, shape ``(F, S)``. Required exactly when
         ``coherency`` is ``None``.
+    feed_smearing : FeedSmearing or None
+        ``Q``'s channel average when it differs between the four products of two
+        feeds, with the cell axis after the baseline axis. Its factor multiplies
+        each source's product elementwise, so ``jones_p`` and ``jones_q`` must
+        then be the chains up to the native feeds, without the reporting-basis
+        transform ``H``. ``None`` leaves the arithmetic exactly as it is without
+        the argument.
     backend : ArrayBackend
-        Array backend supplying ``matmul``, ``conjugate_transpose``, and ``sum``.
+        Array backend supplying ``matmul``, ``conjugate_transpose``, and
+        ``stable_sum``.
 
     Returns
     -------
@@ -147,7 +181,7 @@ def baseline_contraction(
 
     Notes
     -----
-    ``coherency`` and ``stokes_i`` are ``None``-switched rather than passed as a
+    ``coherency``, ``stokes_i`` and ``feed_smearing`` are ``None``-switched rather than passed as a
     boolean flag on purpose: ``None`` is pytree *structure* to JAX, so the branch
     is resolved once at trace time and never becomes a traced value inside the
     compiled graph.
@@ -165,7 +199,14 @@ def baseline_contraction(
         product = backend.matmul(backend.matmul(jones_p, coherency), jones_q_hermitian)
         weight = phase * envelope
 
-    return backend.sum(product * weight[..., None, None], axis=-3)
+    if feed_smearing is not None:
+        # Named, not passed inline: NumPy writes a product into an unnamed
+        # operand above 256 KiB and swaps the two to do it, and a complex product
+        # with fused multiply-adds is not bit-commutative. The bits would then
+        # depend on how many cells share the call.
+        factor = _feed_smearing_factor(feed_smearing, backend)
+        product = product * factor
+    return backend.stable_sum(product * weight[..., None, None], axis=-3)
 
 
 def _require_target_kernel_pairs(value: int | None) -> int | None:
@@ -190,19 +231,55 @@ def _baseline_chunk(n_baselines: int, pairs_per_baseline: int, target: int) -> i
     return max(1, min(n_baselines, target // max(1, pairs_per_baseline)))
 
 
-def _baseline_contraction_for_policy(
-    backend: "ArrayBackend",
-    *,
-    target_kernel_pairs: int | None,
-) -> Any:
-    """Build the contraction scheduler for one explicit pair-count policy.
+def _map_feed_smearing(
+    function: Callable[[Any], Any], smearing: "FeedSmearing"
+) -> "FeedSmearing":
+    """Apply ``function`` to each of the three arrays."""
+    return type(smearing)(*(function(values) for values in smearing))
 
-    ``None`` is the retained unbounded control used by performance comparisons.
-    A positive target chunks only the baseline-bearing operands. The source
-    axis is never split because doing so would change its accepted floating-
-    point reduction order.
+
+def feed_smearing_at(
+    smearing: "FeedSmearing | None",
+    *,
+    backend: "ArrayBackend",
+    real_dtype: Any,
+    complex_dtype: Any,
+) -> "FeedSmearing | None":
+    """Return ``smearing`` at the accumulation precision, as both solvers hand it on."""
+    if smearing is None:
+        return None
+    return type(smearing)(
+        turns=backend.asarray(smearing.turns, dtype=real_dtype),
+        shifts=backend.asarray(smearing.shifts, dtype=real_dtype),
+        weights=backend.asarray(smearing.weights, dtype=complex_dtype),
+    )
+
+
+def _rows(start: int, stop: int) -> Callable[[Any], Any]:
+    """Return the function taking rows ``start`` to ``stop`` of an array."""
+    return lambda values: values[start:stop]
+
+
+#: The one leaf of each compile scope, kept for the life of the process: a
+#: compiling backend reuses its executables only for the same function object.
+_SHARED_LEAVES: dict[Hashable, Callable[..., Any]] = {}
+
+_leaf_traces = 0
+
+
+def kernel_traces() -> int:
+    """Return how often this process has traced the kernel for a compiler.
+
+    The Python body of a compiled leaf runs only while it is traced, once per
+    new combination of operand shapes and dtypes; a call that reuses an
+    executable leaves the count alone. Take the difference of two readings.
     """
-    target = _require_target_kernel_pairs(target_kernel_pairs)
+    return _leaf_traces
+
+
+def _contraction_leaf(backend: "ArrayBackend") -> Callable[..., Any]:
+    """Return a new private leaf: the function a compiling backend compiles."""
+    traced = backend.supports_compilation
 
     def leaf(
         jones_p: Any,
@@ -211,7 +288,11 @@ def _baseline_contraction_for_policy(
         phase: Any,
         envelope: Any,
         stokes_i: Any,
+        feed_smearing: Any = None,
     ) -> Any:
+        global _leaf_traces
+        if traced:
+            _leaf_traces += 1
         return baseline_contraction(
             jones_p,
             jones_q,
@@ -219,9 +300,42 @@ def _baseline_contraction_for_policy(
             phase,
             envelope,
             stokes_i,
+            feed_smearing,
             backend=backend,
         )
 
+    return leaf
+
+
+def _shared_leaf(backend: "ArrayBackend") -> Callable[..., Any]:
+    """Return the leaf every solver call in ``backend``'s compile scope uses."""
+    scope = backend.compile_scope if backend.supports_compilation else None
+    if scope is None:
+        return _contraction_leaf(backend)
+    shared = _SHARED_LEAVES.get(scope)
+    if shared is None:
+        # ``setdefault``: two threads may both get here, and one leaf must win.
+        shared = _SHARED_LEAVES.setdefault(scope, _contraction_leaf(backend))
+    return shared
+
+
+def _baseline_contraction_for_policy(
+    backend: "ArrayBackend",
+    *,
+    target_kernel_pairs: int | None,
+    leaf: Callable[..., Any] | None = None,
+) -> Any:
+    """Build the contraction scheduler for one explicit pair-count policy.
+
+    ``None`` is the retained unbounded control used by performance comparisons.
+    A positive target chunks only the baseline-bearing operands. The source
+    axis is never split because doing so would change its accepted floating-
+    point reduction order. Without ``leaf`` the scheduler gets a new one, which
+    has no executables yet: what a measurement of compilation needs.
+    """
+    target = _require_target_kernel_pairs(target_kernel_pairs)
+    if leaf is None:
+        leaf = _contraction_leaf(backend)
     compiled_leaf = backend.compile(leaf) if backend.supports_compilation else leaf
 
     def kernel(
@@ -231,9 +345,11 @@ def _baseline_contraction_for_policy(
         phase: Any,
         envelope: Any,
         stokes_i: Any,
+        feed_smearing: Any = None,
     ) -> Any:
         # Everything between the baseline axis and the 2x2 matrix is one
         # baseline's share of the leaf: cells, if present, times sources.
+        extra = () if feed_smearing is None else (feed_smearing,)
         n_baselines = int(jones_p.shape[0])
         pairs_per_baseline = math.prod(int(size) for size in jones_p.shape[1:-2])
         if target is None or n_baselines == 0 or pairs_per_baseline == 0:
@@ -244,6 +360,7 @@ def _baseline_contraction_for_policy(
                 phase,
                 envelope,
                 stokes_i,
+                *extra,
             )
 
         chunk_baselines = _baseline_chunk(n_baselines, pairs_per_baseline, target)
@@ -255,6 +372,7 @@ def _baseline_contraction_for_policy(
                 phase,
                 envelope,
                 stokes_i,
+                *extra,
             )
 
         envelope_shape = getattr(envelope, "shape", None)
@@ -271,6 +389,10 @@ def _baseline_contraction_for_policy(
                     phase[start:stop],
                     chunk_envelope,
                     stokes_i,
+                    *(
+                        _map_feed_smearing(_rows(start, stop), smearing)
+                        for smearing in extra
+                    ),
                 )
             )
         return backend.xp.concatenate(chunks, axis=0)
@@ -281,20 +403,22 @@ def _baseline_contraction_for_policy(
 def baseline_contraction_for(backend: "ArrayBackend") -> Any:
     """Return the production contraction scheduler for one solver call.
 
-    Build this **once per solver call**, above the time loop, and reuse it. A
-    freshly created closure on every step would defeat the compilation cache and
-    turn a one-off compile into a per-step compile.
+    Every call for one compile scope wraps the same leaf, so a compiling backend
+    traces and compiles one signature once per process, however many solver
+    calls, ``Simulator`` objects or backend instances use it. The executables
+    stay in memory until the process ends or ``jax.clear_caches()`` drops them.
 
     Returns
     -------
     callable
-        ``kernel(jones_p, jones_q, coherency, phase, envelope, stokes_i)``. It
-        schedules baseline chunks in Python around exactly one compiled leaf
+        ``kernel(jones_p, jones_q, coherency, phase, envelope, stokes_i)``, with
+        ``feed_smearing`` as an optional seventh argument. It schedules baseline chunks in Python around exactly one compiled leaf
         when the backend supports compilation, or one plain leaf otherwise.
     """
     return _baseline_contraction_for_policy(
         backend,
         target_kernel_pairs=_TARGET_KERNEL_PAIRS,
+        leaf=_shared_leaf(backend),
     )
 
 
@@ -306,6 +430,9 @@ class ChannelOperands:
     order ``contract_channel_block``'s ``antenna_pairs`` index. ``envelope`` is
     an array for every channel of a run or the scalar ``1.0`` for every one, and
     exactly one of ``coherency`` and ``stokes_i`` is an array likewise.
+    ``feed_smearing`` is ``Q``'s per-product channel average, for every channel
+    of a run or for none; with it, ``jones`` stops at the native feeds (no
+    ``H``).
     """
 
     jones: tuple[Any, ...]
@@ -313,6 +440,7 @@ class ChannelOperands:
     stokes_i: Any
     uvw_wavelengths: Any
     envelope: Any
+    feed_smearing: "FeedSmearing | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,15 +487,23 @@ def _is_lazy(backend: "ArrayBackend | None") -> bool:
 
 
 def _cells_held(
-    *, n_antennas: int, n_baselines: int, n_sources: int, has_envelope: bool
+    *,
+    n_antennas: int,
+    n_baselines: int,
+    n_sources: int,
+    has_envelope: bool,
+    has_feed_smearing: bool,
 ) -> int:
     """Return how many cells' kept operands fit the block's matrix target.
 
-    The kept operands are the per-antenna Jones matrices, and the ``(B, S)``
-    real envelope when the run has one (eight reals to a matrix).
+    The kept operands are the per-antenna Jones matrices, the ``(B, S)`` real
+    envelope when the run has one (eight reals to a matrix), and the ``(B, S)``
+    real delays of a per-product smearing likewise.
     """
     matrices = n_antennas * n_sources
     if has_envelope:
+        matrices += n_baselines * n_sources // 8
+    if has_feed_smearing:
         matrices += n_baselines * n_sources // 8
     return _TARGET_CHANNEL_BLOCK_MATRICES // max(1, matrices)
 
@@ -379,6 +515,7 @@ def channel_blocks(
     n_baselines: int,
     n_sources: int,
     has_envelope: bool,
+    has_feed_smearing: bool = False,
     backend: "ArrayBackend | None" = None,
 ) -> list[range]:
     """Split the channel axis into the blocks one contraction batch covers.
@@ -403,6 +540,7 @@ def channel_blocks(
                     n_baselines=n_baselines,
                     n_sources=n_sources,
                     has_envelope=has_envelope,
+                    has_feed_smearing=has_feed_smearing,
                 ),
                 _leaf_pair_target(backend) // max(1, n_sources),
             ),
@@ -421,6 +559,7 @@ def time_block_limit(
     n_baselines: int,
     n_sources: int,
     has_envelope: bool,
+    has_feed_smearing: bool = False,
     backend: "ArrayBackend | None" = None,
 ) -> int:
     """Return how many of ``n_times`` steps of ``n_sources`` sources share a block.
@@ -430,7 +569,7 @@ def time_block_limit(
     kernel. A step that fills a leaf by itself gains nothing from a neighbour,
     which would only be held in memory beside it, and stays alone.
 
-    A compiling backend builds one program per block shape on every solver call.
+    A compiling backend builds one program per new block shape.
     It takes at most ``_MAX_COMPILED_TIME_STEPS`` steps, and the largest such
     number that divides ``n_times``, so that no shorter last block needs a
     program of its own. A lazy backend takes one step at a time.
@@ -444,6 +583,7 @@ def time_block_limit(
         n_baselines=n_baselines,
         n_sources=n_sources,
         has_envelope=has_envelope,
+        has_feed_smearing=has_feed_smearing,
     ) // max(1, n_channels)
 
     def fitting(target: int) -> int:
@@ -466,6 +606,7 @@ def time_blocks(
     n_antennas: int,
     n_baselines: int,
     has_envelope: bool,
+    has_feed_smearing: bool = False,
     backend: "ArrayBackend",
 ) -> Iterator[list[TimeStep] | None]:
     """Group consecutive time steps into the blocks one leaf call covers.
@@ -495,6 +636,7 @@ def time_blocks(
                 n_baselines=n_baselines,
                 n_sources=step.n_sources,
                 has_envelope=has_envelope,
+                has_feed_smearing=has_feed_smearing,
                 backend=backend,
             )
         block.append(step)
@@ -687,6 +829,25 @@ def contract_channel_block(
         else _stack(backend, [channel.envelope for channel in channels], 1)
     )
 
+    # The same operand batching as the envelope, array by array.
+    feed_smearing = (
+        None
+        if first.feed_smearing is None
+        else type(first.feed_smearing)(
+            *(
+                _stack(backend, list(cells), 1)
+                for cells in zip(
+                    *(
+                        channel.feed_smearing
+                        for channel in channels
+                        if channel.feed_smearing is not None
+                    ),
+                    strict=True,
+                )
+            )
+        )
+    )
+
     signal = coherency if coherency is not None else stokes_i
     if signal is None:
         raise ValueError("a channel needs either a coherency or a Stokes I array")
@@ -710,6 +871,16 @@ def contract_channel_block(
                 if isinstance(envelope, float)
                 else _gather(backend, envelope, rows),
                 stokes_i,
+                *(
+                    ()
+                    if feed_smearing is None
+                    else (
+                        _map_feed_smearing(
+                            lambda values, rows=rows: _gather(backend, values, rows),
+                            feed_smearing,
+                        ),
+                    )
+                ),
             )
         )
     block = blocks[0] if len(blocks) == 1 else xp.concatenate(blocks, axis=0)

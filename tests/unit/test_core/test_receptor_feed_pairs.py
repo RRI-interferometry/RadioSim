@@ -635,7 +635,12 @@ def test_a_general_pair_run_round_trips_through_hdf5(tmp_path: Path) -> None:
     mapping["sky_model"]["sources"][0].update(
         {"polarization_fraction": 0.3, "stokes_v_fraction": 0.1}
     )
-    mapping["receptors"] = {**_two_pair_document(), "frame": "az_za"}
+    mapping["receptors"] = {
+        **_two_pair_document(),
+        "frame": "az_za",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+    }
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     simulator.setup()
     result = simulator.run()
@@ -649,7 +654,11 @@ def test_a_general_pair_run_round_trips_through_hdf5(tmp_path: Path) -> None:
     (tmp_path / "ideal").mkdir()
     ideal_mapping = valid_config_mapping(tmp_path / "ideal")
     ideal_mapping["sky_model"] = mapping["sky_model"]
-    ideal_mapping["receptors"] = {"frame": "az_za"}
+    ideal_mapping["receptors"] = {
+        "frame": "az_za",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+    }
     ideal = Simulator.from_mapping(ideal_mapping, base_dir=tmp_path / "ideal")
     ideal.setup()
     assert ideal.run().scientific_sha256 != result.scientific_sha256

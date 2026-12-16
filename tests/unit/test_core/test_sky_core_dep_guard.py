@@ -83,11 +83,14 @@ print("ok")
         assert result.returncode == 0, result.stderr or result.stdout
         assert "ok" in result.stdout
 
-    def test_healpix_operation_loads_healpy_when_present(self) -> None:
-        import radiosim.core.sky.support.healpy as healpy_support
-
-        healpy_support._HEALPY_MODULE = None
-        sys.modules.pop("healpy", None)
+    def test_healpix_operation_loads_healpy_when_present(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Both changes are undone after the test: a fresh ``healpy`` imported
+        # beside the submodules still in ``sys.modules`` lacks their attributes
+        # (``healpy.rotator``), which broke later tests in the same worker.
+        _reset_healpy_cache(monkeypatch)
+        monkeypatch.delitem(sys.modules, "healpy", raising=False)
 
         import radiosim.core.sky as sky
 

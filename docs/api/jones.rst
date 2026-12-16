@@ -46,6 +46,10 @@ Base classes, the chain, and the shared evaluator
    :members:
    :show-inheritance:
 
+.. automodule:: radiosim.core.jones.antenna_geometry
+   :members:
+   :show-inheritance:
+
 .. automodule:: radiosim.core.jones.evaluate
    :members:
    :show-inheritance:

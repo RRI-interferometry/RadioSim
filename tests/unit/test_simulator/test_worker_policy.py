@@ -540,7 +540,7 @@ def _point_source_arrays(*, polarized: bool) -> dict[str, Any]:
     from astropy.time import Time
 
     location = EarthLocation.from_geodetic(
-        21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
     )
     lst = Time("2025-01-01T00:00:00").sidereal_time("apparent", longitude=location.lon)
     zeros = np.zeros(2, dtype=np.float64)
@@ -592,7 +592,9 @@ def _solver_location():
     from astropy import units as u
     from astropy.coordinates import EarthLocation
 
-    return EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m)
+    return EarthLocation.from_geodetic(
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+    )
 
 
 def _resolved_solver_execution(workers: int):
@@ -703,7 +705,11 @@ def test_tier6e_q2_shared_fits_and_analytic_beams_are_thread_safe(tmp_path, work
             {"antenna": {"kind": "number", "number": 0}, "beam": {"kind": "analytic"}},
             {
                 "antenna": {"kind": "number", "number": 1},
-                "beam": {"kind": "fits", "path": beam_path.name},
+                "beam": {
+                    "kind": "fits",
+                    "path": beam_path.name,
+                    "time_convention": "exp_plus_i_omega_t",
+                },
             },
         ],
     }

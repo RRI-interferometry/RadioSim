@@ -1295,7 +1295,9 @@ Mounts
      - ``-1``
      - Nasmyth left: ``- el``
 
-An **unspecified** mount is the ``fixed`` case. Under ``az_za`` the elevation
+An **unspecified** mount is the ``fixed`` case. A dataset or known telescope
+carries its mounts; a local layout takes them from ``instrument.mount_type``
+and ``instrument.mount_overrides`` (see :doc:`instrument_resolution`). Under ``az_za`` the elevation
 is the direction's own, as ``jones.P`` applied it; under ``ludwig3`` it is the
 boresight's, a constant turn of the feeds relative to the dish. The sign of the
 Nasmyth term is the one the receptor rotation has always used; its
@@ -1308,6 +1310,7 @@ Configuration
 
    receptors:
      frame: ludwig3            # celestial | az_za | ludwig3; no default
+     antenna_geometry: per_antenna   # | array_reference; required with az_za, ludwig3
      default:
        basis: linear
        parked_feed_angle_deg: 30.0   # only for a rotating dish parked at the zenith
@@ -1322,6 +1325,10 @@ rejected after the sky is loaded and before the solver runs, with
 under a Stokes ``I`` (and ``V``) sky needs no setting: a common real rotation on
 both sides of a baseline commutes with an unpolarized (and a circularly
 polarized) coherency.
+
+``antenna_geometry`` is required with ``az_za`` and ``ludwig3`` and refused
+without them: whose vertical and boresight the angles are about, each antenna's
+or the array reference position's (:ref:`antenna-geometry`).
 
 ``parked_feed_angle_deg`` is the rotation of a parked dish's feed frame about
 the zenith, measured North through East like ``feed_rotation_deg`` and added to
@@ -1345,8 +1352,8 @@ The ``mmode`` solver applies the same rule (an omitted frame where it matters
 is rejected with ``ReceptorFrameRequiredError``) and the same three frames,
 through the ``rime`` solver's own frame term, re-expressed in its frozen
 ``CIRS(t0)`` basis. ``az_za`` is singular at the zenith, the beam's peak, and
-the m-mode truncation gate refused it on the test fixture; see
-:doc:`configuration`.
+``celestial`` at the poles; under ``mmode`` the ``lmax`` a polarized run needs
+grows as a source comes closer to that point (:ref:`mmode-singular-bases`).
 
 Rejections
 ~~~~~~~~~~
@@ -1384,18 +1391,175 @@ What ``P`` does and does not change
   :math:`(RR,RL,LR,LL)` respectively.
 * ``P`` is achromatic. The rotation is geometric; nothing in it depends on
   frequency.
-* The angles are evaluated at the array's own geodetic latitude, the same one
-  the direction batch inverted the horizontal transform with.
+* The angles are measured about the celestial pole the sky's ``(North, East)``
+  pair is built on, so the result of ``az_za`` and ``ludwig3`` does not depend
+  on which pole that is.
+
+.. _antenna-geometry:
+
+Whose horizon: ``antenna_geometry``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``P``, ``T`` and ``Z`` read angles that belong to an antenna: the parallactic
+angle, the elevation, the slant through a shell. Over an array the local vertical
+turns by 0.54 arcmin per kilometre. ``receptors.antenna_geometry`` (with
+``az_za`` or ``ludwig3``), ``jones.T.antenna_geometry`` and
+``jones.Z.antenna_geometry`` state, each for its own term and with no default,
+whose angles are used:
+
+``per_antenna``
+    Each antenna's own WGS84 vertical, latitude and longitude. A celestial source
+    is at infinity, so its direction is one vector for the array and the
+    antenna's altitude and azimuth are a fixed rotation of the reference ones.
+    They agree with Astropy's ``AltAz`` at the antenna to the difference of
+    diurnal aberration between the two sites, at most
+    :math:`|\Delta\mathbf{v}|/c`: 7.3e-8 rad for 300 km.
+``array_reference``
+    The angles at the array reference position, for every antenna. The document
+    states the error it accepts from that, in ``array_reference_tolerance``, and
+    the run is **refused** when the largest error possible for one of its
+    antennas and directions exceeds it. There is no limit on the array's size as
+    such.
+
+.. code-block:: yaml
+
+   receptors:
+     frame: ludwig3
+     antenna_geometry: array_reference
+     array_reference_tolerance:
+       frame_angle_rad: 1.0e-3     # one antenna's feed angle
+   jones:
+     T:
+       # ...
+       antenna_geometry: array_reference
+       array_reference_tolerance:
+         slant_delay_m: 1.0e-3     # one antenna's slant delay, metres of path
+         slant_opacity: 1.0e-3     # exactly when the block has an opacity, nepers
+     Z:
+       # ...
+       antenna_geometry: array_reference
+       array_reference_tolerance:
+         slant_tec_tecu: 1.0e-2    # one antenna's slant column
+
+Each quantity has its own field, because no one of them fixes the others: the
+delay's error is largest near the horizon and the ``az_za`` angle's near the
+zenith. The fields have no default, and they are refused with ``per_antenna``.
+Each is the error of **one antenna**; a baseline between antennas on opposite
+sides of the reference position can have twice it. An error :math:`x` in the angle
+of both ends turns :math:`Q+iU` by :math:`2x`, 1 m of delay is :math:`0.021`
+rad of phase per MHz, and 1 TECU is :math:`8.45\times10^{9}/\nu\,[\mathrm{Hz}]`
+rad. A rotation measure derived from the column (``faraday_from_tec``) is covered
+by ``slant_tec_tecu``: its error is at most 0.18 rad m\ :sup:`-2` per TECU, for
+a 70 microtesla field.
+
+The largest error of ``array_reference``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+An antenna a distance :math:`d` away has a vertical tilted by
+:math:`\theta\approx d/R_E` (1.57e-4 rad per kilometre); the code takes the angle
+between the two WGS84 normals. For a direction at zenith distance :math:`z`, the
+largest error over all azimuths is:
+
+``az_za``
+    :math:`\sin\delta=\sin\theta/\sin z`, the sine rule in the triangle of the
+    direction and the two verticals. Within :math:`\theta` of the zenith there is
+    no bound. On a Nasmyth mount the elevation term adds at most :math:`\theta`.
+``ludwig3``
+    :math:`\delta=|\kappa|+2\arcsin(\tan\tfrac{\theta}{2}\tan\tfrac{z}{2})`. The
+    second part is the area of the triangle of the two zeniths and the direction,
+    the turn a vector picks up when carried around it. :math:`\kappa` is the turn
+    of local North about the vertical (the convergence of the meridians), about
+    :math:`d\tan\phi/R_E` for an antenna to the East at latitude :math:`\phi`, so
+    it grows towards the poles. With a pointing offset both angles are measured
+    from the boresight.
+``T``
+    :math:`|\tau(\mathrm{el}-\theta)-\tau(\mathrm{el})|` for the slant delay or
+    opacity, because the mapping functions fall with elevation and are convex.
+    For a small :math:`\theta` and the flat mapping it is
+    :math:`Z\,\theta\cos\mathrm{el}/\sin^2\mathrm{el}`. It has no bound where the
+    antenna's own elevation could be zero. The antenna's own latitude in the Niell
+    and Saastamoinen formulae is included. For ``niell`` the shape was checked
+    numerically, not proved: at heights from zero to 9 km it holds from 0.005 deg
+    of elevation up, and below sea level (to -1000 m) above 0.4 deg, so there a
+    lower direction counts as having no bound.
+``Z``
+    The vertical column at each direction's own pierce point times the largest
+    change of the slant factor between :math:`z-\theta` and :math:`z+\theta`, with
+    :math:`\theta` between the radii of the shell's sphere. For ``gradient``,
+    ``turbulent`` and ``ionex`` screens the column is the one the run computes.
+    It has no bound for an antenna that stands on or above the shell, because its
+    rays to the sources do not cross it. An antenna at East 1300 km and Up 0 is
+    131 km above the Earth's sphere; one on the ground there has an Up of about
+    -134 km. ``per_antenna`` has no slant column there either.
+
+None of these is an expansion in :math:`\theta`. Evaluated with Earth-fixed
+vectors (verticals from Astropy's ``EarthLocation``, 1440 azimuths, 72 antenna
+directions), the largest error never exceeded the bound and equalled it to the
+four digits compared, at distances of 14 m, 1, 10, 100 and 300 km, elevations of
+80, 30 and 10 deg and latitudes of -30.72, 52.9 and 78 deg. The bound is not sharp in
+two cases: a Nasmyth feed under ``az_za``, where it can be :math:`\sqrt 2` too
+large, and ``ludwig3`` with a pointing offset, where the direction farthest from
+the boresight need not lie on the worst side (2.3 times too large at 80 deg of
+elevation with a 17 deg offset).
+
+The bound for an antenna 1 km away (latitude -30.72 deg):
+
+=========  ===============  =================  ===========================  =================================
+Elevation  ``az_za`` angle  ``ludwig3`` angle  ``T``, 2.3 m zenith delay    ``Z``, 10 TECU, 350 km shell
+=========  ===============  =================  ===========================  =================================
+80 deg     9.1e-4 rad       1.1e-4 rad         0.065 mm                     2.5e-4 TECU
+30 deg     1.8e-4 rad       1.8e-4 rad         1.3 mm                       3.3e-3 TECU (0.19 rad at 150 MHz)
+10 deg     1.6e-4 rad       2.2e-4 rad         12 mm (0.35 rad at 1.4 GHz)  5.2e-3 TECU (0.30 rad at 150 MHz)
+=========  ===============  =================  ===========================  =================================
+
+The bounds grow in proportion to the distance to within 10 % up to 100 km. At
+300 km the last row is 4.8e-2 rad, 6.7e-2 rad, 4.9 m and 1.7 TECU.
+
+**When it is checked.** The bounds need the run's directions, so a run is refused
+while it computes, when it meets a time sample that breaks the tolerance, like the
+``minimum_elevation_deg`` floors. ``radiosim validate`` cannot tell. Every
+direction above the horizon counts, however faint: a source that transits close to
+the zenith can stop an ``az_za`` run late. Antennas the frame does not rotate
+(``equatorial`` mounts, full-efield beams) do not count for ``receptors``. The
+``mmode`` solver checks the sources, a Gaussian at its centre, at every time
+sample before it starts. The refusal names the antenna with the largest error, its
+distance, the bound, and ``per_antenna``.
+
+End to end, the largest change of a visibility from one choice to the other,
+relative to the largest visibility, for five polarized sources (one about 1 deg
+from the zenith) at 150 MHz:
+
+========================  ===========  ===========  =======  =======
+Array                     ``az_za``    ``ludwig3``  ``T``    ``Z``
+========================  ===========  ===========  =======  =======
+5 antennas within 15 m    1.5e-4       1.9e-6       1.6e-6   1.1e-4
+cross of 900 m arms       1.1e-2       1.2e-4       9.6e-5   6.4e-3
+cross of 150 km arms      1.6          1.9e-2       1.7e-2   0.34
+========================  ===========  ===========  =======  =======
+
+Two parts of the model stay at the array reference position under both choices:
+the solver's horizon mask, and the primary beam ``E``, including the sky rotation
+inside a full-efield beam. For parked antennas hundreds of kilometres apart the
+beams therefore point at the reference zenith, not at each antenna's own.
+
+With ``per_antenna``, a direction above the reference horizon can be below an
+antenna's. ``T`` has no slant path there and refuses the run, naming the antenna
+row; so does a ``minimum_elevation_deg`` above zero, which is compared with the
+antenna's own elevation. ``Z`` with a floor of zero evaluates such a direction,
+because the ray's crossing of the shell is still defined.
 
 Polarization-frame accuracy boundary
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 RadioSim evaluates that geometry in its operational apparent frame. It first
-transforms each catalogue ICRS direction to topocentric ``AltAz``, then uses an
-ideal spherical inverse with geodetic latitude and local apparent sidereal time
-to recover the direction used for ``psi``. This is an internally consistent
-apparent/equinox-of-date, **TETE-like idealization**. It is neither an exact
-Astropy ``TETE`` transform nor a full apparent-place model.
+transforms each catalogue ICRS direction to topocentric ``AltAz``, then inverts
+that about the Celestial Intermediate Pole (CIP), the pole Astropy's transform
+turns about, to recover the hour angle, declination and right ascension of date.
+They are Astropy's ``TETE`` coordinates for the site: to 5e-15 rad in declination
+and 1e-14 rad in right ascension over 300 directions at each of five latitudes
+and two epochs. Earlier releases took the pole along the Earth-fixed axis, at the
+site's geodetic latitude, 1.6e-6 to 2.2e-6 rad away at the epochs measured (polar
+motion); under ``celestial`` that turned Q and U by the same order.
 
 The direct point and HEALPix solvers transport each catalogue tangent basis
 into this operational basis before constructing coherency matrices. A shared
@@ -1653,6 +1817,7 @@ Configuration
          temperature_lapse_rate_k_per_km: 6.5
        geoid_undulation_m: 20.0        # N at the site; H = h - N
        mapping_function: niell         # simple | niell; required, no default
+       antenna_geometry: per_antenna   # | array_reference; required, no default
        minimum_elevation_deg: 5.0
        opacity:                        # optional; absent means transparent
          model: itu_r_p676_12_annex2   # or per_channel
@@ -1667,17 +1832,24 @@ nothing reads is refused: ``surface_meteorology`` without Saastamoinen or P.676,
 or ``geoid_undulation_m`` with only explicit delays, ``simple`` mapping and a
 per-channel opacity, is an error, not a silent no-op.
 
+``antenna_geometry`` is required: the elevation in :math:`m_h` and :math:`m_w`
+and the latitude in the Niell and Saastamoinen formulae are each antenna's own
+(``per_antenna``) or the array reference position's (``array_reference``, which
+needs an ``array_reference_tolerance``). See :ref:`antenna-geometry`.
+
 What an interferometer actually sees
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``T``'s delay is a **scalar**, so on an array whose antennas resolve to the same
-zenith delay it enters the RIME as :math:`e^{i\phi} C_s e^{-i\phi} = C_s` and
+zenith delay and use the same elevation (``array_reference``) it enters the RIME as :math:`e^{i\phi} C_s e^{-i\phi} = C_s` and
 cancels *exactly*, source by source and baseline by baseline. That is
 interferometry rather than a limitation of this implementation: an
 interferometer measures the **differential** delay between two antennas.
 
-What breaks the symmetry in RadioSim's model is the antennas' own heights: their
-pressures, temperatures and humidities differ through the lapse, and the heights
+With ``per_antenna`` geometry two antennas see one source at two elevations, so
+even equal zenith delays leave a differential delay, in proportion to their
+distance. The other thing that breaks the symmetry in RadioSim's model is the
+antennas' own heights: their pressures, temperatures and humidities differ through the lapse, and the heights
 enter the Saastamoinen formula and the Niell height correction. An array on a
 slope has a real tropospheric phase; so, slightly, does a flat one, whose outer
 antennas stand above the ellipsoid at the centre. The opacity is different: it
@@ -1781,9 +1953,11 @@ a minimum elevation too.
 
 Four vertical-TEC models are offered:
 
-* ``constant`` — one column for the whole array. Every antenna sees the same
-  scalar phase for a given direction, so it cancels source by source on every
-  baseline and changes no visibility, for a single source or a wide field.
+* ``constant`` — one vertical column for the whole array. With
+  ``antenna_geometry: array_reference`` every antenna sees the same scalar phase
+  for a given direction, so it cancels source by source on every baseline and
+  changes no visibility. With ``per_antenna`` the slant factors of two antennas
+  differ, and so do their phases.
 * ``gradient`` — a linear gradient in topocentric East and North. This is the
   minimal model that makes the phase differ between antennas. What "per
   kilometre" is measured along is a required choice (below).
@@ -1825,8 +1999,11 @@ Elevation  ``pierce_point_shell``  ``pierce_point_ground_projected``   ``antenna
 20°        0.2483 TECU             0.2354 TECU                         0.3300 TECU
 =========  ======================  ==================================  ============
 
-The slant factor itself is evaluated once per direction, at the array
-reference's elevation, for every antenna.
+The pierce points are each antenna's own under either ``antenna_geometry``. The
+slant *factor* follows that field: the shell's crossing angle of the antenna's
+own ray (``per_antenna``), or the reference elevation's for every antenna
+(``array_reference``, which needs an ``array_reference_tolerance``). See
+:ref:`antenna-geometry`.
 
 Turbulent screens and frozen flow
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1916,6 +2093,7 @@ polarization of every antenna, which polarized visibilities see.
              azimuth_deg: 60.0
              azimuth_names: toward
            reference_epoch_utc: "2025-01-01T00:00:00"
+       antenna_geometry: per_antenna
        minimum_elevation_deg: 5.0
 
 IONEX maps
@@ -1931,7 +2109,12 @@ rotation since its epoch, 360° per day, then weighted linearly), ``linear``,
 
 The shell is the file's own: its ``BASE RADIUS`` and single-layer ``HGT1``. The
 pierce point is found on that sphere from the antenna's geocentric latitude
-(the standard tabulates geocentric latitude). ``shell_height_km`` is therefore
+(the standard tabulates geocentric latitude) and from the direction's elevation
+and azimuth at that antenna, so the rays of two antennas are parallel: 3 km apart
+on the ground they cross a 450 km shell 3000 m apart at 90 deg of elevation and
+2142 m apart at 20 deg. Earlier releases used the reference position's elevation
+at every antenna, which put them 3212 m apart at every elevation, so the
+differential column was 7 to 50 % too large. ``shell_height_km`` is therefore
 refused with ``ionex``. The file enters ``jones_sha256`` by its SHA-256, not by
 its path; a relative path resolves against the document.
 
@@ -1973,6 +2156,7 @@ interpolation needs a ``9999`` value.
            kind: modified_single_layer
            height_km: 506.7
            alpha: 0.9782
+       antenna_geometry: per_antenna
        minimum_elevation_deg: 10.0
 
 Faraday rotation, and the boundary with the sky
@@ -2057,6 +2241,7 @@ between the two coordinate readings, 0.013 at both sites between 2025.0 and
        tec:
          kind: constant
          vertical_tec_tecu: 10.0
+       antenna_geometry: per_antenna   # | array_reference; required, no default
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
        faraday_from_tec:
@@ -2079,6 +2264,7 @@ Configuration
        tec:
          kind: constant             # constant | gradient | turbulent | ionex
          vertical_tec_tecu: 10.0
+       antenna_geometry: per_antenna   # | array_reference; required, no default
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
        faraday:                     # optional; or faraday_from_tec, never both
@@ -2097,11 +2283,13 @@ of the line of sight, not of a receptor.
 What an interferometer actually sees
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The dispersive phase is a **scalar**, so a ``constant`` screen — which every
-antenna shares — cancels exactly in :math:`J_p C_s J_p^H`, on every baseline and
-for any field width. That is why the ``gradient`` model exists: it is the
-smallest model whose column differs between antennas, and therefore the
-smallest one with a closure-visible dispersive effect.
+The dispersive phase is a **scalar**, so a ``constant`` screen evaluated with
+``array_reference`` geometry — one phase that every antenna shares — cancels
+exactly in :math:`J_p C_s J_p^H`, on every baseline and for any field width. That
+is why the ``gradient`` model exists: it is the smallest model whose vertical
+column differs between antennas. With ``per_antenna`` geometry a ``constant``
+column already leaves a phase that grows with the baseline, because the antennas
+look through the shell at different angles.
 
 The Faraday half is not scalar, so it survives even when both antennas share it:
 :math:`F C F^H` rotates :math:`(Q, U)` and leaves an unpolarized sky untouched.
@@ -2234,16 +2422,24 @@ Q — time and bandwidth smearing
 II*, ASP Conf. Ser. 180, 371; Thompson, Moran & Swenson (2017), 3rd ed.,
 Section 6.4.
 
-A real, positive attenuation per baseline **and per direction**, applied
-alongside the Gaussian morphology envelope inside the visibility sum:
+One real factor per baseline **and per direction**, applied alongside the
+Gaussian morphology envelope inside the visibility sum. (When a delay it includes
+differs between an antenna's two feeds, the bandwidth factor becomes one complex
+factor per product of two feeds; see below.)
 
 .. math::
 
    Q_{pqs} = \operatorname{sinc}\bigl(\pi \, \Delta\nu \, \tau_{\mathrm{res}}\bigr)
              \;\operatorname{sinc}\bigl(\pi \, \Delta t \, \nu_f\bigr)
 
-Both factors are the exact average of the visibility phase over a top-hat
-channel and a top-hat integration.
+The first factor averages the visibility phase over a top-hat channel. It is
+exact for delays that do not depend on frequency, because their phase is linear
+in frequency. The second averages over a top-hat integration and is
+**first-order**: it holds the fringe rate at its value at the sample centre, so
+the change of the rate during the integration is left out (its size is measured
+below). Only the phase is averaged. The beam, the source spectrum and the
+amplitudes of the other Jones terms keep their values at the channel and sample
+centre.
 
 The residual delay
 ~~~~~~~~~~~~~~~~~~
@@ -2257,6 +2453,127 @@ This is the delay the correlator has **not** removed — the argument of
 RadioSim's own fringe phase, divided by frequency. The ``- 1`` is what makes it
 vanish at the phase centre, so bandwidth smearing does not decorrelate a source
 the array is perfectly phased to.
+
+Delays that are not geometric
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``Kd``, ``X``, ``Rc``, ``T`` and ``Z`` also give the visibility phase a slope in
+frequency. Whether that slope smears the channel depends on what the term stands
+for, and both readings are in use:
+
+* A delay of the signal **before** it is channelized, such as a cable length the
+  correlator did not remove, or the atmosphere. Frequencies inside the channel
+  arrive with different phases and the average loses amplitude.
+* A phase error **per channel**, applied after the correlator, such as a residual
+  of a delay calibration. Each channel turns as a whole and loses nothing.
+
+``bandwidth_delay_terms`` states the choice, term by term. The delay of a listed
+term joins the residual delay of the bandwidth factor:
+
+.. math::
+
+   \tau_{\mathrm{res}} \to \tau_{\mathrm{res}} + \tau_p(\mathbf{s})
+                                - \tau_q(\mathbf{s})
+
+with :math:`\tau` the ``Kd`` delay, the slant delay of ``T``, or the group delay
+:math:`+k_\mathrm{TEC}\,\mathrm{sTEC}/\nu^2` of ``Z`` at the channel centre. A
+term that is not listed is applied at the channel centre only, and ``[]`` leaves
+out all of them. The field is required when ``bandwidth_smearing`` is on and one
+of the five terms carries a delay, and refused when nothing would read it. No
+non-geometric delay enters the time factor.
+
+The choice can be large. For one source on three antennas (baselines of 104 m,
+1.04 km and 1.08 km), one 1 MHz channel at 150 MHz and ``Kd`` delays of 0, 300
+and -200 ns, the geometric factor is above 0.9997 on every baseline, while the
+run averaged over the channel (48 Gauss-Legendre frequencies) keeps 0.859, 0.942
+and 0.651 of the amplitude. With ``Kd`` listed the factor agrees with that
+average to 2.2e-14. With ``T`` listed (Saastamoinen delays, 300 m of height
+difference) it agrees to 1.8e-15, where leaving ``T`` out misses by up to
+1.2e-5.
+
+``Z`` is first-order too, because :math:`1/\nu` curves across the channel. On the
+same array, with 1 TECU/km to the east, listing it brings the largest error from
+1.3e-3 down to 1.5e-4, nearly all of it a phase. ``Z``'s Faraday rotation is not
+a delay and its change across the channel is not averaged.
+
+Delays that differ between the feeds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``T``, the delay of ``Z`` and a ``Kd`` with equal feeds delay both feeds of an
+antenna alike, and then ``Q`` is the one real factor above. Three cases are
+different:
+
+* ``X`` delays one feed relative to the other.
+* A ``Kd`` whose two feeds differ. This includes ``Kd.scatter``, which draws each
+  feed separately.
+* ``Rc`` is a direct signal plus a delayed copy, not one delay.
+
+With any of them listed, ``Q`` has one factor for each product of a feed
+:math:`i` of antenna :math:`p` and a feed :math:`j` of antenna :math:`q`. ``Rc``,
+``Kd`` and ``X`` are diagonal in the native feeds and stand next to each other in
+the chain. A feed's response is therefore a sum of signal paths
+:math:`c\,e^{-2\pi i \nu \tau}`: one path, or two with ``Rc``. The product of two
+such sums has a phase linear in frequency in every term, so its average over the
+channel is exact:
+
+.. math::
+
+   F_{ij}(\mathbf{s}) = \sum_{k,l} c_{pik}\, c^{*}_{qjl}\,
+       \operatorname{sinc}\bigl(\pi \Delta\nu\,
+       (\tau_\mathrm{res}(\mathbf{s}) + \tau_{pik} - \tau_{qjl})\bigr)
+
+Here :math:`c` is the share of a path in the feed's own response at the channel
+centre (the shares of a feed add up to 1), and :math:`\tau_\mathrm{res}` keeps the
+listed delays that both feeds share. Without ``Rc`` every :math:`c` is 1. For
+``X``, feed 1 is *early* by ``delay_s``, because ``X`` has a positive exponent.
+
+The place where :math:`F` acts is fixed by the chain:
+
+* ``D``, ``C``, ``E``, ``P`` and the sky mix feeds on the sky side of the delays.
+  They keep their channel-centre values, and :math:`F` multiplies what comes out
+  of them.
+* ``G`` and ``B`` are diagonal, so they commute with :math:`F`.
+* ``H`` mixes the feeds *after* the delays. No factor on the reported
+  correlations is equal to :math:`F` when ``H`` is not the identity, so RadioSim
+  applies :math:`F` to the native products and ``H`` to the result.
+* :math:`F` depends on the direction, so it multiplies each source inside the
+  sum, in the compiled kernel.
+
+Measured on the three antennas above against the same run without ``Q`` averaged
+over 64 Gauss-Legendre frequencies of the channel, as the largest error over all
+baselines and all four products, divided by the largest averaged visibility:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 46 18 18 18
+
+   * - Delays, channel at 150 MHz
+     - listed, 1 MHz
+     - listed, 4 MHz
+     - ``[]``, 1 MHz
+   * - ``Kd`` 300 ns on one feed of one antenna
+     - 1.3e-14
+     - 2.2e-15
+     - 0.12
+   * - ``X`` 200 ns on one antenna
+     - 5.3e-15
+     - 1.5e-15
+     - 0.07
+   * - ``Rc``, amplitude 0.1 and 1 µs on every feed
+     - 3.4e-15
+     - 3.6e-15
+     - 0.20
+   * - All three, amplitudes up to 0.9, with ``G``, ``D`` and linear receptors
+       reported as circular
+     - 5.1e-15
+     - 6.6e-15
+     - 0.72
+   * - The same with ``T`` and ``Z``
+     - 4.3e-5
+     - 4.6e-4
+     - 0.72
+
+The last row is ``Z``'s curvature again, not the per-product factor.
 
 The fringe rate
 ~~~~~~~~~~~~~~~
@@ -2284,7 +2601,8 @@ rotation), which is what moves the velocity aberration. Both are evaluated once
 per sample on the host, by central differences of 1 s and 2 s combined by
 Richardson extrapolation (:func:`radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`).
 The first term alone, about the geodetic site pole
-:math:`(0, \cos\varphi, \sin\varphi)` at a fixed rate, gives the textbook
+:math:`(0, \cos\varphi, \sin\varphi)` at a fixed rate, with :math:`\varphi` the
+**geodetic** (WGS84) latitude of the site, gives the textbook
 :math:`\omega_E \cos\delta \cos H` on an East-West baseline.
 
 Until this release ``Q`` used that rigid rotation at a fixed
@@ -2334,10 +2652,13 @@ Configuration
      Q:
        bandwidth_smearing: true
        time_smearing: true
+       # required with bandwidth_smearing when Kd, X, Rc, T or Z carries a delay
+       bandwidth_delay_terms: [Rc, Kd, X, T, Z]   # or any of them, or []
 
 Both switches are required and neither has a default: which mechanism a run
 models is a scientific decision, and a default would silently make it
-RadioSim's.
+RadioSim's. ``bandwidth_delay_terms`` is required for the same reason, whenever
+it can change the run.
 
 There is deliberately **no** ``channel_width_hz`` and **no**
 ``integration_time_s``. :math:`\Delta\nu` is the declared width of the channel
@@ -2357,33 +2678,45 @@ neighbour. A single-channel observation is accepted for the same reason.
 What to expect
 ~~~~~~~~~~~~~~
 
-* :math:`Q \le 1` everywhere, and :math:`Q > 0` while the smearing argument is
-  below the first zero of the sinc. Beyond that the exact top-hat average
-  genuinely changes sign; RadioSim computes the exact value rather than
-  clamping it, because a clamp would report a decorrelation no average produces.
-* The bandwidth factor is exactly ``1`` at the phase centre and on any
-  zero-length baseline, because ``sinc(0)`` is exactly ``1``. Autocorrelations
-  are therefore bit-identical with ``Q`` enabled.
+* With one factor per baseline, :math:`Q \le 1` everywhere, and :math:`Q > 0` while the smearing argument is
+  below the first zero of the sinc. Beyond that the top-hat average changes
+  sign, and RadioSim keeps the sign rather than clamping it, because a clamp
+  would report a decorrelation no average produces.
+* With one factor per baseline, the bandwidth factor is exactly ``1`` on any
+  zero-length baseline, and at the phase centre when no other delay is listed,
+  because ``sinc(0)`` is exactly ``1``. Autocorrelations are therefore
+  bit-identical with ``Q`` enabled.
+* With a factor per product, autocorrelations change too, and should: ``X`` and
+  unequal ``Kd`` feeds smear the cross hands of one antenna, and ``Rc`` changes
+  all its products. With ``Rc`` the factor can also exceed ``1``, because it is
+  relative to the ripple's value at the channel centre. A reflection of amplitude
+  0.6 and 1 µs whose minimum falls on the centre of a 1 MHz channel gives
+  :math:`(1 + 0.6^2)/(1 - 0.6)^2 = 8.5` on an autocorrelation: the channel holds
+  the whole ripple, not only its minimum.
 * Under zenith drift the **time** factor is near ``1`` at the phase centre
   only for a baseline with no East-West component (4.6e-12 below it for 900
   wavelengths and 10 s; not exactly ``1``, since the CIP is not the geodetic
   pole): a source at the zenith still drifts through it during an integration
   and decorrelates by about
-  :math:`\operatorname{sinc}(\pi \Delta t\, \omega_E u \cos\varphi)`. That
+  :math:`\operatorname{sinc}(\pi \Delta t\, \omega_E u \cos\varphi)`, with
+  :math:`\varphi` the geodetic latitude. That
   is what a drift-scan correlator does. With a tracked phase centre the time
   factor is exactly ``1`` at the centre on every baseline.
-* Smearing reduces the amplitude of a source's contribution and leaves its phase
-  alone. A visibility summed over *several* sources that decorrelate by
+* With one factor per baseline, smearing reduces the amplitude of a source's
+  contribution and leaves its phase alone (``Rc`` listed changes both). A visibility summed over *several* sources that decorrelate by
   different amounts does move in phase, which is the arithmetic of an average
   rather than a property of ``Q``.
-* Decorrelation grows with baseline length and with distance from the phase
-  centre, monotonically.
+* With the geometric delay alone, decorrelation grows with baseline length and
+  with distance from the phase centre until the first zero of the sinc.
 
 Rejections
 ~~~~~~~~~~
 
 * A ``Q`` with both switches ``false`` is rejected: an envelope of ones is
   indistinguishable from no term.
+* A missing ``bandwidth_delay_terms`` when ``bandwidth_smearing`` is on and
+  another term carries a delay; a present one when nothing would read it.
+* A listed term that is not configured or carries no delay, and a repeated term.
 
 
 Rejections at a glance
@@ -2418,7 +2751,9 @@ decided until a solver has resolved one.
      - A baseline outside the resolved selection; a repeated baseline; a complex
        parallel-hand factor on an autocorrelation.
    * - ``Q``
-     - Both smearing kinds disabled.
+     - Both smearing kinds disabled; ``bandwidth_delay_terms`` missing when
+       another term carries a delay, present when nothing reads it, or naming a
+       term that carries none.
 
 
 Where the record goes

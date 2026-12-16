@@ -18,9 +18,11 @@ import numpy as np
 from ..containers import (
     HealpixData,
     MonopoleConvention,
+    PointSpectrum,
 )
 from ..containers.constants import BrightnessConversion
 from ..containers.spectral import per_source_reference_frequencies
+from ..support.allocation import allocate_cube, finalize_cube
 from ..support.frequencies import validate_observation_frequencies
 from ..support.healpy import lazy_healpy as hp
 from ..support.point_builder import point_source_data_from_mapping
@@ -46,15 +48,20 @@ def materialize_healpix_model(
     frequencies: Sequence[float] | np.ndarray | None = None,
     ordering: str = "ring",
     memmap_path: str | None = None,
-    clear_other: bool = True,
     backend: ArrayBackend | None = None,
 ) -> SkyModel:
     """Materialize a HEALPix payload from a point-source payload.
 
-    By default the result is a HEALPix-only model — the original point
-    payload is dropped so the simulator and downstream code see exactly
-    one representation. Pass ``clear_other=False`` to keep the point
-    payload alongside the new HEALPix payload (a hybrid model).
+    The result is a HEALPix-only model: the new map replaces the point payload
+    it was made from. A model holding both would carry the same emission twice,
+    because a hybrid sky is the sum of its two payloads. ``sky`` itself is not
+    changed, so keep it when the point sources are still needed.
+
+    Each source's Q/U is parallel-transported along the great circle to its
+    pixel's centre, in whose North/East basis a map's Q/U are written.
+
+    A model that also holds a HEALPix map is refused, because the result has
+    room for one map: ``prepare_sky_model`` bins the sources into that map.
 
     Extended Gaussian components are rejected: this operation bins delta
     sources into pixels and cannot render their widths or position angles.
@@ -84,6 +91,14 @@ def materialize_healpix_model(
             "No point sources available for conversion. "
             "Load a point-source model first, for example with "
             "radiosim.core.sky.loaders.load_gleam()."
+        )
+    if sky.healpix is not None:
+        raise ValueError(
+            "materialize_healpix_model converts a point-source model, and this "
+            "model also holds a HEALPix map, which the result would not contain. "
+            "Use prepare_sky_model([sky], representation='healpix_map', ...) to "
+            "bin the sources into the model's own map, or "
+            "sky.replace(healpix=None) to convert the sources alone."
         )
 
     sky.point.reject_gaussian_rasterization("materialize_healpix_model")
@@ -186,9 +201,7 @@ def materialize_healpix_model(
         )
         new_prov = sky.provenance.replace(notes=merged_notes)
 
-    if clear_other:
-        return sky.replace(point=None, healpix=new_healpix, provenance=new_prov)
-    return sky.replace(healpix=new_healpix, provenance=new_prov)
+    return sky.replace(point=None, healpix=new_healpix, provenance=new_prov)
 
 
 def _lossy_conversion_frequency(
@@ -230,17 +243,29 @@ def materialize_point_sources_model(
     flux_limit: float = 0.0,
     *,
     lossy: bool = False,
-    clear_other: bool = True,
     backend: ArrayBackend | None = None,
 ) -> SkyModel:
     """Materialize a point-source payload from a HEALPix payload.
 
-    By default the result is a point-only model — the original HEALPix
-    payload is dropped so the simulator and downstream code see exactly
-    one representation. Pass ``clear_other=False`` to keep the HEALPix
-    payload alongside the new point payload (a hybrid model).
+    The result is a point-only model: the new sources replace the map they were
+    made from. A model holding both would carry the same emission twice,
+    because a hybrid sky is the sum of its two payloads. ``sky`` itself is not
+    changed, so keep it when the map is still needed.
 
-    The point fluxes are read from the map channel that is ``frequency`` (Hz);
+    Every pixel with emission becomes one source at the pixel centre, whatever
+    the sign of its Stokes I, with its Q/U/V; only a pixel that is exactly zero
+    in every map and channel is left out. A non-finite or ``healpy.UNSEEN``
+    pixel raises ``ValueError``. A positive ``flux_limit`` (Jy) keeps only the
+    sources with Stokes I at or above it at the reference channel, so it also
+    removes zero and negative ones.
+
+    The sources carry the map's own Stokes values at every channel in a
+    :class:`~radiosim.core.sky.containers.PointSpectrum`. No spectral law is
+    fitted, so they have no value between or outside the map's channels: asking
+    for one raises. The ``mmode`` solver refuses sampled spectra
+    (``mmode_public_spectrum``), these included.
+
+    The reference fluxes are read from the map channel that is ``frequency`` (Hz);
     without it, the channel that is the model's ``reference_frequency``;
     without either, the map's only channel. The channel is found by the D10
     frequency-match rule (1 Hz absolute): a frequency between channels or
@@ -289,8 +314,8 @@ def materialize_point_sources_model(
     warnings.warn(
         f"HEALPix-to-point-source conversion is lossy: positions are "
         f"quantized to pixel centers (nside={healpix.nside}, "
-        f"~{resol_arcmin:.1f}' resolution) and spectral indices are "
-        f"fit from {n_freq} channels. Use 'healpix_map' mode for "
+        f"~{resol_arcmin:.1f}' resolution) and the sources have values "
+        f"only at the map's {n_freq} channel(s). Use 'healpix_map' mode for "
         f"full-fidelity diffuse emission.",
         stacklevel=2,
     )
@@ -325,13 +350,15 @@ def materialize_point_sources_model(
         backend=backend,
         precision=sky.precision,
     )
-    if flux_limit > 0:
-        mask = arrays["flux"] >= flux_limit
-        arrays = {
-            key: (value[mask] if isinstance(value, np.ndarray) else value)
-            for key, value in arrays.items()
-        }
-
+    spectrum = None
+    if arrays["per_channel_flux"] is not None:
+        spectrum = PointSpectrum(
+            flux=arrays["per_channel_flux"],
+            frequencies=arrays["channel_frequencies"],
+            stokes_q=arrays["per_channel_stokes_q"],
+            stokes_u=arrays["per_channel_stokes_u"],
+            stokes_v=arrays["per_channel_stokes_v"],
+        )
     new_point = point_source_data_from_mapping(
         {
             "ra_rad": arrays["ra_rad"],
@@ -347,9 +374,12 @@ def materialize_point_sources_model(
             "minor_arcsec": arrays["minor_arcsec"],
             "pa_deg": arrays["pa_deg"],
             "spectral_coeffs": arrays["spectral_coeffs"],
+            "spectrum": spectrum,
         },
         precision=sky.precision,
     )
+    if flux_limit > 0:
+        new_point = new_point.masked(new_point.flux >= flux_limit)
 
     # Update provenance: the new point catalog has *no* sub-pixel positional
     # information.  Its effective angular resolution is the HEALPix pixel
@@ -362,16 +392,19 @@ def materialize_point_sources_model(
         angular_resolution_rad=(pixel_resolution_rad, float(np.pi)),
     )
 
-    if clear_other:
-        return sky.replace(point=new_point, healpix=None, provenance=new_prov)
-    return sky.replace(point=new_point, provenance=new_prov)
+    return sky.replace(point=new_point, healpix=None, provenance=new_prov)
 
 
 def with_memmap_backing(
     sky: SkyModel,
     path: str | None = None,
 ) -> SkyModel:
-    """Return a copy with HEALPix maps backed by memory-mapped files."""
+    """Return a copy with HEALPix maps backed by memory-mapped files.
+
+    The maps go to new files in ``path`` (a new temporary directory when it is
+    omitted). Files already there are left alone, whichever model wrote them, so
+    one directory can hold several models; delete files you no longer need.
+    """
     if sky.healpix is None:
         raise ValueError(
             "No HEALPix maps to back with memmap. Materialize a HEALPix payload first."
@@ -382,12 +415,11 @@ def with_memmap_backing(
 
     os.makedirs(path, exist_ok=True)
 
-    def _to_memmap(arr: np.ndarray, name: str) -> np.memmap:
-        fpath = os.path.join(path, f"{name}.dat")
-        mm = np.memmap(fpath, dtype=arr.dtype, mode="w+", shape=arr.shape)
-        mm[:] = arr
-        mm.flush()
-        return np.memmap(fpath, dtype=arr.dtype, mode="r", shape=arr.shape)
+    def _to_memmap(arr: np.ndarray, name: str) -> np.ndarray:
+        n_freq, n_pix = arr.shape
+        cube = allocate_cube((n_freq, n_pix), arr.dtype, path, name, zero_fill=False)
+        cube[:] = arr
+        return finalize_cube(cube)
 
     healpix = sky.healpix.replace(
         maps=_to_memmap(sky.healpix.maps, "i_maps"),

@@ -11,7 +11,7 @@ Available implementations:
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Hashable, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
@@ -112,6 +112,15 @@ class ArrayBackend(ABC):
         implementation and is what NumPy and Dask always execute.
         """
         return func
+
+    @property
+    def compile_scope(self) -> Hashable | None:
+        """What may share one compiled kernel with this backend, or ``None``.
+
+        Two backends with equal scopes must give a kernel the same operations,
+        whatever their other settings. ``None``, the default, shares nothing.
+        """
+        return None
 
     def get_real_dtype(
         self,
@@ -403,7 +412,10 @@ class ArrayBackend(ABC):
             return np.bincount(
                 np.asarray(x_backend),
                 weights=(
-                    None if weights_backend is None else np.asarray(weights_backend)
+                    # ``np.bincount`` sums in float64 and refuses wider weights.
+                    None
+                    if weights_backend is None
+                    else np.asarray(weights_backend, dtype=np.float64)
                 ),
                 minlength=minlength,
             )
@@ -529,6 +541,25 @@ class ArrayBackend(ABC):
             Sum of elements
         """
         return self.xp.sum(x, axis=axis)
+
+    def stable_sum(self, x: Any, axis: int) -> Any:
+        """Sum along one axis, with rounding that does not grow with its length.
+
+        The solvers' sum over sources. NumPy's own reduction of an axis that is
+        not the contiguous one adds its terms one after another, so the NumPy
+        and Dask backends override this with
+        :func:`radiosim.backends.numpy_backend.folded_sum`. The base returns
+        the backend's own reduction, which suits XLA: its CPU reduction stayed
+        within 2e-16 of the exact sum up to 1,048,576 terms.
+
+        Args:
+            x: Input array
+            axis: The axis to sum
+
+        Returns:
+            The sum, without ``axis``
+        """
+        return self.sum(x, axis=axis)
 
     # =========================================================================
     # Complex Number Operations

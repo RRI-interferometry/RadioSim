@@ -33,8 +33,8 @@ from ..containers.spectral import (
     per_source_reference_frequencies,
 )
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
-from ..support.backend_helpers import maybe_asarray
-from ..support.healpix_geometry import pixel_solid_angle
+from ..support.backend_helpers import maybe_asarray, sum_per_pixel
+from ..support.healpix_geometry import pixel_solid_angle, point_to_pixel_tangent_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.precision import get_sky_storage_dtype, resolve_combine_precision
 from .regrid import (
@@ -68,7 +68,7 @@ def _point_contributions_at_freq(
     that is each frequency, by the D10 match rule); otherwise falls back to power-law extrapolation
     plus Faraday rotation on the reference Stokes arrays.  Mirrors the
     behaviour of :func:`evaluate_point_flux_at_freq`, then accumulates by
-    pixel via :func:`np.bincount`.
+    pixel via :func:`sum_per_pixel`.
     """
     xp = np if backend is None else backend.xp
     stokes_i = maybe_asarray(backend, point.flux)
@@ -115,12 +115,11 @@ def _point_contributions_at_freq(
         from radiosim.core.polarization_transport import transport_linear_stokes
 
         q_f, u_f = transport_linear_stokes(q_f, u_f, polarization_angle, xp=xp)
-    bincount = np.bincount if backend is None else backend.bincount
     return (
-        bincount(ipix, weights=i_f, minlength=npix),
-        bincount(ipix, weights=q_f, minlength=npix),
-        bincount(ipix, weights=u_f, minlength=npix),
-        bincount(ipix, weights=v_f, minlength=npix),
+        sum_per_pixel(ipix, i_f, npix, backend),
+        sum_per_pixel(ipix, q_f, npix, backend),
+        sum_per_pixel(ipix, u_f, npix, backend),
+        sum_per_pixel(ipix, v_f, npix, backend),
     )
 
 
@@ -404,17 +403,20 @@ def combine_healpix(
                     point.spectrum.stokes_q,
                     point.spectrum.stokes_u,
                 ]
-            if coordinate_frame == "galactic" and any(
+            if any(
                 column is not None and bool(np.any(column != 0))
                 for column in linear_columns
             ):
-                from radiosim.core.polarization_transport import (
-                    icrs_to_galactic_tangent_angle,
-                )
-
                 polarization_angle = maybe_asarray(
                     backend,
-                    icrs_to_galactic_tangent_angle(point.ra_rad, point.dec_rad),
+                    point_to_pixel_tangent_angle(
+                        point.ra_rad,
+                        point.dec_rad,
+                        ipix_m,
+                        ref_nside,
+                        coordinate_frame=coordinate_frame,
+                        nest=nest,
+                    ),
                     dtype=np.float64,
                 )
             ps_models_data.append(
@@ -576,13 +578,13 @@ def combine_healpix(
     )
 
     # Flush and re-open read-only if memmap-backed.
-    combined_I = finalize_cube(combined_I, scratch, "i_maps")
+    combined_I = finalize_cube(combined_I)
     if combined_Q is not None:
-        combined_Q = finalize_cube(combined_Q, scratch, "q_maps")
+        combined_Q = finalize_cube(combined_Q)
     if combined_U is not None:
-        combined_U = finalize_cube(combined_U, scratch, "u_maps")
+        combined_U = finalize_cube(combined_U)
     if combined_V is not None:
-        combined_V = finalize_cube(combined_V, scratch, "v_maps")
+        combined_V = finalize_cube(combined_V)
 
     return {
         "healpix_maps": combined_I,

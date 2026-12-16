@@ -60,6 +60,7 @@ def _request(tmp_path: Path, *, polarized: bool, **kwargs: Any) -> Any:
     source: dict[str, Any] = {
         "kind": "bbs",
         "filename": str(_gaussian_bbs(tmp_path / "gauss.bbs", polarized=polarized)),
+        "gaussian_shape_frame": "source",
     }
     if polarized:
         source["tangent_polarization_frame"] = CANONICAL_TANGENT_FRAME
@@ -292,7 +293,13 @@ def test_a_gaussian_too_extended_for_its_tangent_plane_is_refused_by_name(
     )
     mapping["sky_model"] = {
         "flux_unit": "Jy",
-        "sources": [{"kind": "bbs", "filename": str(sky)}],
+        "sources": [
+            {
+                "kind": "bbs",
+                "filename": str(sky),
+                "gaussian_shape_frame": "source",
+            }
+        ],
     }
     with pytest.raises(UnsupportedConfigError) as raised:
         Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)

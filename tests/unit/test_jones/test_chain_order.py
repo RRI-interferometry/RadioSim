@@ -45,8 +45,10 @@ TIME_MJD = 60_676.0
 LOCATION = EarthLocation.from_geodetic(
     21.4283 * u.deg,
     -30.72152 * u.deg,
-    1073.0 * u.m,
+    1051.69 * u.m,
 )
+#: The celestial pole the beam systems here are loaded with.
+_POLE_ALTITUDE_RAD = float(LOCATION.lat.rad)
 
 #: The circular-basis ``S`` matrix, written out rather than imported.
 PLAN_S = (1.0 / np.sqrt(2.0)) * np.array(
@@ -119,6 +121,8 @@ def _directions(n_dir: int) -> DirectionBatch:
         dec_rad=values,
         hour_angle_rad=values,
         n_dir=n_dir,
+        pole_altitude_rad=_POLE_ALTITUDE_RAD,
+        pole_azimuth_rad=0.0,
     )
 
 
@@ -417,6 +421,8 @@ def test_composed_chain_equals_h_times_c_times_e(
                 dec_rad=np.zeros(n_sources),
                 hour_angle_rad=np.zeros(n_sources),
                 n_dir=n_sources,
+                pole_altitude_rad=_POLE_ALTITUDE_RAD,
+                pole_azimuth_rad=0.0,
             ),
             frequency_hz=float(FREQUENCIES_HZ[0]),
             freq_idx=0,
@@ -482,7 +488,12 @@ def _chain_with_parallactic(
             "channel_widths_hz": [1e6],
         }
     }
-    overrides["receptors"] = {**(receptors or {}), "frame": "az_za"}
+    overrides["receptors"] = {
+        **(receptors or {}),
+        "frame": "az_za",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+    }
     instrument, beam_system, receptor_set, jones_terms, _frequencies = (
         solver_components_with_jones(
             tmp_path,
@@ -849,6 +860,8 @@ def test_a_squint_enabled_chain_makes_the_h_c_e_order_observable(
         dec_rad=np.zeros(n_sources),
         hour_angle_rad=np.zeros(n_sources),
         n_dir=n_sources,
+        pole_altitude_rad=_POLE_ALTITUDE_RAD,
+        pole_azimuth_rad=0.0,
     )
 
     def _term(name: str) -> np.ndarray:
@@ -1012,6 +1025,7 @@ def _efield_solver_components(
                 "kind": "fits",
                 "path": str(written.path),
                 "normalization": STAGE3_NORMALIZATION,
+                "time_convention": "exp_plus_i_omega_t",
             },
         },
     )
@@ -1043,6 +1057,8 @@ def _stage3_directions(n_sources: int) -> tuple[np.ndarray, np.ndarray, Directio
             dec_rad=np.zeros(n_sources),
             hour_angle_rad=np.zeros(n_sources),
             n_dir=n_sources,
+            pole_altitude_rad=_POLE_ALTITUDE_RAD,
+            pole_azimuth_rad=0.0,
         ),
     )
 

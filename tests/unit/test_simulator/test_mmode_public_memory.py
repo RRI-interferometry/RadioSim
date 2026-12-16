@@ -30,12 +30,13 @@ def _mapping(
             "precision": {"preset": precision},
             "mmode": {
                 "convention": "radiosim.mmode-forward.v1",
-                "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+                "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
                 "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                 "lmax": lmax,
                 "mmax": mmax,
                 "quadrature_nside": nside,
                 "working_memory_bytes": budget,
+                "deficit_tolerance": "recorded_only",
             },
         }
     )

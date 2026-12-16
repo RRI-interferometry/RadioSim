@@ -25,11 +25,74 @@ import platform
 from typing import TYPE_CHECKING, Any, Union
 
 import numpy as np
+from typing_extensions import override
 
 from radiosim.backends.base import ArrayBackend
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
+
+
+def folded_sum(
+    x: Any, axis: int | tuple[int, ...], keepdims: bool = False
+) -> np.ndarray:
+    """Sum one axis pairwise, in an order fixed by the indices alone.
+
+    With ``h`` the largest power of two below the length ``n``, entry ``h + i``
+    is added to entry ``i``; the ``h`` results are folded the same way until one
+    is left. Every term passes at most ``ceil(log2(n))`` additions, against
+    ``n - 1`` for a running sum, so the rounding error does not grow with ``n``
+    in practice.
+
+    Each step is an elementwise addition. The result therefore depends neither
+    on the memory layout of ``x`` nor on how NumPy splits a reduction, and
+    zeros appended to the axis leave it unchanged (up to the sign of a zero),
+    which is not true of ``numpy.sum`` over a contiguous axis.
+
+    Parameters
+    ----------
+    x : array
+        Array to sum. It is not modified.
+    axis : int or tuple of one int
+        The axis to sum; a one-element tuple is what ``dask.array.reduction``
+        passes.
+    keepdims : bool
+        Keep the summed axis with length one.
+
+    Returns
+    -------
+    ndarray
+        The sum, in the dtype of ``x``.
+    """
+    values = np.asarray(x)
+    if isinstance(axis, tuple):
+        (axis,) = axis
+    axis = axis % values.ndim
+    size = values.shape[axis]
+    if size == 0:
+        return np.sum(values, axis=axis, keepdims=keepdims, dtype=values.dtype)
+
+    def span(start: int, stop: int) -> tuple[slice, ...]:
+        return (slice(None),) * axis + (slice(start, stop),)
+
+    folded = values
+    if size > 1:
+        half = 1 << ((size - 1).bit_length() - 1)
+        paired = size - half
+        folded = np.empty(
+            (*values.shape[:axis], half, *values.shape[axis + 1 :]), dtype=values.dtype
+        )
+        np.add(
+            values[span(0, paired)],
+            values[span(half, size)],
+            out=folded[span(0, paired)],
+        )
+        folded[span(paired, half)] = values[span(paired, half)]
+        while half > 1:
+            half //= 2
+            folded[span(0, half)] += folded[span(half, 2 * half)]
+    result = folded[span(0, 1)].copy()
+    return result if keepdims else np.squeeze(result, axis=axis)
 
 
 class NumPyBackend(ArrayBackend):
@@ -135,6 +198,11 @@ class NumPyBackend(ArrayBackend):
             Matrix product
         """
         return np.matmul(a, b)
+
+    @override
+    def stable_sum(self, x: Any, axis: int) -> np.ndarray:
+        """Sum along one axis in the order :func:`folded_sum` defines."""
+        return folded_sum(x, axis)
 
     def conjugate_transpose(self, a: Any) -> np.ndarray:
         """Hermitian conjugate.

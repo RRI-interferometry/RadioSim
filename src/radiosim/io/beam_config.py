@@ -186,7 +186,9 @@ class OpenWaveguideIlluminationConfig(_BeamInputModel):
     the BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;
     ``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an
     E-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.
-    ``b_over_lambda`` is the broad wall, the H-plane dimension.
+    ``b_over_lambda`` is the broad wall, the H-plane dimension.  Both widths are
+    in wavelengths at every channel, so the feed is achromatic: its pattern does
+    not narrow with frequency as that of a waveguide of fixed size does.
     """
 
     kind: Literal["open_waveguide"] = "open_waveguide"
@@ -216,7 +218,8 @@ class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
     """Dipole-over-ground-plane illumination parameters.
 
     ``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the
-    pattern has a null on axis, so it has no on-axis normalization.
+    pattern has a null on axis, so it has no on-axis normalization.  The height
+    is in wavelengths at every channel, so the feed is achromatic.
     """
 
     kind: Literal["dipole_ground_plane"] = "dipole_ground_plane"
@@ -437,13 +440,154 @@ class ShortDipoleBeamModelConfig(_BeamInputModel):
     kind: Literal["short_dipole"] = "short_dipole"
 
 
+class GaussianFeedConfig(_BeamInputModel):
+    """A balanced (Huygens) feed with a Gaussian voltage pattern.
+
+    ``edge_taper_db`` is the power the feed has lost at the edge of its cone,
+    ``subreflector_half_angle_deg`` from its axis; zero is an isotropic cone.
+    """
+
+    kind: Literal["gaussian"]
+    edge_taper_db: _StrictNonNegativeFiniteFloat
+
+
+class CosinePowerFeedConfig(_BeamInputModel):
+    """A balanced (Huygens) feed with the voltage pattern ``cos(psi)^exponent``."""
+
+    kind: Literal["cosine_power"]
+    exponent: _StrictPositiveFiniteFloat
+
+
+OpticsFeedConfig = Annotated[
+    GaussianFeedConfig | CosinePowerFeedConfig,
+    Field(discriminator="kind"),
+]
+
+
+class MizuguchiDragoneClaimConfig(_BeamInputModel):
+    """The pair is meant to be compensated; a feed axis off by more is refused.
+
+    ``max_equivalent_tilt_deg`` bounds the angle between the feed axis and the
+    axis of the equivalent paraboloid.
+    """
+
+    kind: Literal["mizuguchi_dragone"]
+    max_equivalent_tilt_deg: _StrictPositiveFiniteFloat
+
+
+class NoCompensationClaimConfig(_BeamInputModel):
+    """No claim: the feed axis is used as authored, whatever it gives."""
+
+    kind: Literal["not_claimed"]
+
+
+CompensationConfig = Annotated[
+    MizuguchiDragoneClaimConfig | NoCompensationClaimConfig,
+    Field(discriminator="kind"),
+]
+
+
+class ConicSurfacesConfig(_BeamInputModel):
+    """Unshaped surfaces: the paraboloid and the conic as authored."""
+
+    kind: Literal["conic"]
+
+
+class UniformApertureConfig(_BeamInputModel):
+    """Both surfaces shaped for a uniform aperture power density."""
+
+    kind: Literal["uniform"]
+
+
+class UniformGaussianApertureConfig(_BeamInputModel):
+    """Both surfaces shaped for a uniform centre with a Gaussian roll-off.
+
+    The aperture power density is 1 inside ``uniform_radius_fraction`` of the
+    aperture radius and falls as a Gaussian to ``edge_taper_db`` at the rim
+    (D. I. L. de Villiers and R. Lehmensiek, URSI Radio Sci. Lett. 3, 2021,
+    Eq. 2, with ``b_q = edge_taper_db ln(10)/10`` and ``r_q`` the fraction).
+    """
+
+    kind: Literal["uniform_gaussian"]
+    edge_taper_db: _StrictPositiveFiniteFloat
+    uniform_radius_fraction: Annotated[
+        float, Field(strict=True, ge=0.0, lt=1.0, allow_inf_nan=False)
+    ]
+
+
+ShapingConfig = Annotated[
+    ConicSurfacesConfig | UniformApertureConfig | UniformGaussianApertureConfig,
+    Field(discriminator="kind"),
+]
+
+_StrictAngleInsideHalfTurn = Annotated[
+    float,
+    BeforeValidator(_reject_bool_and_int),
+    Field(strict=True, gt=-180.0, lt=180.0, allow_inf_nan=False),
+]
+
+
+class OffsetDualReflectorBeamModelConfig(_BeamInputModel):
+    """An unblocked offset Gregorian or Cassegrain pair (D17, row 30).
+
+    The aperture field is traced in geometrical optics and transformed.  Every
+    field is required.  In the plane of symmetry, with the aperture centre at
+    ``aperture_centre_offset_m`` from the main axis:
+    ``subreflector_axis_angle_deg`` is the tilt of the line from the main focus
+    to the feed, positive when the feed lies on the far side of the main axis
+    from the aperture centre; ``feed_axis_angle_deg`` is the angle from that
+    line to the feed axis, signed so that a compensated pair has
+    ``tan(alpha/2) = (1 + e)/(1 - e) tan(beta/2)``.
+    ``subreflector_half_angle_deg`` is the half angle of the feed cone the
+    subreflector fills, which states its size.
+    ``offset_direction_position_angle_deg`` is the direction from the main axis
+    toward the aperture centre, North through East in the dish body frame, seen
+    looking out along the boresight.
+    """
+
+    kind: Literal["offset_dual_reflector"] = "offset_dual_reflector"
+    convention: Literal["geometrical_optics_aperture_field_v1"]
+    system: Literal["gregorian", "cassegrain"]
+    main_focal_length_m: _StrictPositiveFiniteFloat
+    aperture_centre_offset_m: _StrictPositiveFiniteFloat
+    offset_direction_position_angle_deg: Annotated[
+        float,
+        BeforeValidator(_reject_bool_and_int),
+        Field(strict=True, ge=-360.0, le=360.0, allow_inf_nan=False),
+    ]
+    subreflector_eccentricity: _StrictPositiveFiniteFloat
+    interfocal_distance_m: _StrictPositiveFiniteFloat
+    subreflector_axis_angle_deg: _StrictAngleInsideHalfTurn
+    feed_axis_angle_deg: _StrictAngleInsideHalfTurn
+    subreflector_half_angle_deg: Annotated[
+        float, Field(strict=True, gt=0.0, lt=90.0, allow_inf_nan=False)
+    ]
+    feed: OpticsFeedConfig
+    compensation: CompensationConfig
+    shaping: ShapingConfig
+
+    @model_validator(mode="after")
+    def _eccentricity_belongs_to_the_system(
+        self,
+    ) -> OffsetDualReflectorBeamModelConfig:
+        eccentricity = self.subreflector_eccentricity
+        if eccentricity == 1.0 or (eccentricity < 1.0) != (self.system == "gregorian"):
+            raise ValueError(
+                "subreflector_eccentricity must be below 1 (an ellipsoid) for "
+                "system: gregorian and above 1 (a hyperboloid) for system: "
+                f"cassegrain, got {eccentricity!r} with system: {self.system}"
+            )
+        return self
+
+
 AnalyticBeamModelConfig = Annotated[
     CircularApertureBeamModelConfig
     | RectangularApertureBeamModelConfig
     | EllipticalApertureBeamModelConfig
     | AnalyticalIlluminationBeamModelConfig
     | NumericalIlluminationBeamModelConfig
-    | ShortDipoleBeamModelConfig,
+    | ShortDipoleBeamModelConfig
+    | OffsetDualReflectorBeamModelConfig,
     Field(discriminator="kind"),
 ]
 
@@ -468,6 +612,9 @@ class FITSBeamSourceConfig(_BeamInputModel):
     divided by its own maximum over both vector axes, both feeds and the
     complete stored grid, and the bandpass is reset to one.  The default
     ``peak`` requires an already peak-normalized file with unit bandpass.
+    ``file_normalization: solid_angle`` does the same for a file labelled
+    ``'solid_angle'``: that label is the peak beam divided by its solid angle, one
+    positive constant per channel, so the same division recovers the peak beam.
 
     ``zenith_row_tolerance`` relaxes the zenith predicate to a relative spread
     of the de-spun ``za = 0`` row, and replaces that row by its de-spun
@@ -477,17 +624,34 @@ class FITSBeamSourceConfig(_BeamInputModel):
     ``complex128``) and no sample is changed.  Simulated beams
     hold the row only to about ``1e-4`` of its scale (``1e-3`` and above in
     extrapolated channels), so the bound is capped at ``0.1``.
+
+    ``angular_interpolation`` is the spline through the stored azimuth and
+    zenith-angle samples, under either ``normalization``: ``bilinear`` (error
+    second order in the grid step) or, opt-in, ``bicubic`` (fourth order for a
+    smooth beam; it needs at least four zenith-angle rows, may overshoot
+    between nodes, and spreads a sharp feature or noisy samples over
+    neighbouring cells).
+
+    ``time_convention`` states which phasors the file's complex samples are,
+    under either ``normalization``: ``exp_plus_i_omega_t`` (RadioSim's own
+    convention, samples used as stored) or ``exp_minus_i_omega_t`` (samples
+    conjugated on load).  BeamFITS has no field for it and the two readings
+    give different visibilities, so there is no default: a file with any
+    nonzero imaginary part is refused without it.  A file whose samples are
+    all real has no phase to read and is refused with it.  Both are decided
+    when the file is loaded, not when the document is validated.
     """
 
     kind: Literal["fits"] = "fits"
     path: Path
     normalization: Literal["peak", "uvbeam_peak_common_v1"] = "peak"
-    angular_interpolation: Literal["bilinear"] = "bilinear"
+    angular_interpolation: Literal["bilinear", "bicubic"] = "bilinear"
     frequency_interpolation: Literal["cubic", "linear"] = "cubic"
-    file_normalization: Literal["peak", "physical"] = "peak"
+    file_normalization: Literal["peak", "physical", "solid_angle"] = "peak"
     zenith_row_tolerance: (
         Annotated[float, Field(strict=True, gt=0.0, le=0.1, allow_inf_nan=False)] | None
     ) = None
+    time_convention: Literal["exp_plus_i_omega_t", "exp_minus_i_omega_t"] | None = None
 
     @field_validator("path", mode="before")
     @classmethod
@@ -498,13 +662,15 @@ class FITSBeamSourceConfig(_BeamInputModel):
     def _omit_unauthored_preparation(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
-        # A document that authors neither keeps its configuration snapshot
-        # and its provenance digest.
+        # A document that authors none of these keeps its configuration
+        # snapshot and its provenance digest.
         dumped = cast(dict[str, Any], handler(self))
         if self.file_normalization == "peak":
             dumped.pop("file_normalization", None)
         if self.zenith_row_tolerance is None:
             dumped.pop("zenith_row_tolerance", None)
+        if self.time_convention is None:
+            dumped.pop("time_convention", None)
         return dumped
 
     @model_validator(mode="after")
@@ -513,7 +679,7 @@ class FITSBeamSourceConfig(_BeamInputModel):
             return self
         if self.file_normalization != "peak":
             raise ValueError(
-                "file_normalization: 'physical' is accepted only with "
+                f"file_normalization: {self.file_normalization!r} is accepted only with "
                 "normalization: 'uvbeam_peak_common_v1'; the scalar 'peak' "
                 "subset reads an already peak-normalized file unchanged."
             )
@@ -1007,6 +1173,17 @@ __all__ = [
     "MixedBeamChoiceConfig",
     "MixedBeamsConfig",
     "NumericalIlluminationBeamModelConfig",
+    "CompensationConfig",
+    "ConicSurfacesConfig",
+    "CosinePowerFeedConfig",
+    "GaussianFeedConfig",
+    "MizuguchiDragoneClaimConfig",
+    "NoCompensationClaimConfig",
+    "OffsetDualReflectorBeamModelConfig",
+    "OpticsFeedConfig",
+    "ShapingConfig",
+    "UniformApertureConfig",
+    "UniformGaussianApertureConfig",
     "OffsetReflectorConfig",
     "OffsetReflectorConvention",
     "OpenWaveguideIlluminationConfig",

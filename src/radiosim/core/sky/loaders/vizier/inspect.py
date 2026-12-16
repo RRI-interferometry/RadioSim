@@ -9,7 +9,11 @@ from typing import Any
 
 from astroquery.utils.tap.core import TapPlus
 
-from radiosim.utils.network import require_service
+from radiosim.utils.network import (
+    http_error_status,
+    http_status_text,
+    require_service,
+)
 from radiosim.utils.vizier_host import validate_vizier_host
 
 from ...registry import (
@@ -308,9 +312,15 @@ def get_catalog_columns(catalog_key: str, *, vizier_host: str) -> dict[str, Any]
         # and a cached error dict would permanently poison the cache after a
         # single transient network failure. A raised exception is not cached,
         # so the next call retries cleanly.
+        # astroquery 0.4.11 raises requests' own HTTPError for an error status,
+        # 0.4.10 hands the answer back and it is judged here: one wording for both.
+        status = http_error_status(e)
+        reason = (
+            str(e) if status is None else f"VizieR answered {http_status_text(status)}"
+        )
         raise RuntimeError(
             f"Failed to query VizieR columns for '{catalog_key}' from "
-            f"{vizier_host}: {e}"
+            f"{vizier_host}: {reason}"
         ) from e
 
     return {

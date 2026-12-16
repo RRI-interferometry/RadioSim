@@ -39,7 +39,7 @@ import numpy as np
 import pytest
 
 from radiosim.api import Simulator
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import valid_config_mapping, visibility_section
 
 CANONICAL_FRAME: dict[str, str] = {
     "schema_version": "radiosim.sky-tangent-polarization.v1",
@@ -84,7 +84,7 @@ def _run(
         },
         baseline_selection={"correlations": correlations},
         sky_model={"sources": [source]},
-        visibility={"sky_representation": sky_representation},
+        visibility=visibility_section(sky_representation),
     )
     # A rime run whose result the receptor frame can change names it; ``celestial``
     # is the frame these values were pinned under.
@@ -228,12 +228,13 @@ def test_mmode_consumes_the_converted_point_payload(
                 "sky_loading": {"executor": "thread", "max_workers": 1},
                 "mmode": {
                     "convention": "radiosim.mmode-forward.v1",
-                    "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+                    "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
                     "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                     "lmax": 4,
                     "mmax": 4,
                     "quadrature_nside": 8,
                     "working_memory_bytes": 1073741824,
+                    "deficit_tolerance": "recorded_only",
                 },
             },
             sky_model={"sources": [_point_source(POL_ANGLE_DEG, frame)]},

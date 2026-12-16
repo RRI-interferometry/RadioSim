@@ -50,7 +50,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
@@ -63,6 +63,10 @@ from radiosim.core.instrument import (
 from radiosim.core.polarization_basis import PolarizationBasis
 
 if TYPE_CHECKING:
+    from radiosim.core.jones.antenna_geometry import (
+        AntennaLocalFrames,
+        SharedArrayGeometry,
+    )
     from radiosim.io.receptor_config import ReceptorsConfig
 
 ReceptorBasis = Literal["linear", "circular"]
@@ -124,8 +128,9 @@ class UnsupportedFeedGeometryError(InvalidReceptorConfigError):
     * the pyuvdata-based exports (UVData, UVFITS, Measurement Set), whose feed
       metadata can say only "ideal feed at this angle".
 
-    Single-feed and multi-feed antennas still have no field in the strict
-    ``receptors:`` schema and are rejected by Pydantic before resolution.
+    A receptor tabulated against frequency is refused in the same places.  A
+    single feed (``receptors.*.single_feed``) is too, except that a full-efield
+    BeamFITS file accepts one whose ellipse is the ideal one of its label.
     """
 
 
@@ -135,6 +140,16 @@ class DegenerateFeedPairError(InvalidReceptorConfigError):
     Their receptor matrix ``C`` is singular (``|det C|`` below
     :data:`MIN_FEED_PAIR_DETERMINANT`), so the pair measures one polarization
     twice and the squint composition ``E = C^-1 D C`` is undefined.
+    """
+
+
+class ReceptorFrequencyTableError(InvalidReceptorConfigError):
+    """A tabulated feed cannot give a response at a requested frequency.
+
+    The channel lies outside the table (and the document does not state
+    ``outside_table: hold_edge_value``), or is not a node under
+    ``interpolation: exact``; or two neighbouring nodes are too far apart for
+    the named rule to say which way the feed turns between them.
     """
 
 
@@ -189,6 +204,18 @@ MIN_FEED_PAIR_DETERMINANT: float = 1.0e-9
 #: ``iau`` are the same reading; ``optics`` is its opposite.
 HANDEDNESS_CONVENTIONS: tuple[str, ...] = ("ieee", "iau", "optics")
 _HANDEDNESS_SIGN: dict[str, int] = {"ieee": 1, "iau": 1, "optics": -1}
+
+#: How a tabulated feed is read between its nodes.  There is no default.
+FEED_TABLE_INTERPOLATIONS: tuple[str, ...] = (
+    "exact",
+    "linear_angles",
+    "linear_response",
+)
+#: What a channel outside the table does: be refused, or take the edge node's
+#: value.  A table is never extrapolated along a slope.
+FEED_TABLE_OUTSIDE_RULES: tuple[str, ...] = ("refuse", "hold_edge_value")
+#: A channel this close to a node, relative to the channel, is that node.
+FEED_TABLE_FREQUENCY_RTOL: float = 1.0e-12
 
 #: The three receptor-frame values ``receptors.frame`` accepts.
 RECEPTOR_FRAMES: tuple[str, ...] = ("celestial", "az_za", "ludwig3")
@@ -247,6 +274,159 @@ class ResolvedFeed:
         if not -math.pi / 4.0 <= ellipticity <= math.pi / 4.0:
             raise ValueError("ellipticity_rad must lie in [-pi/4, pi/4]")
 
+    def to_payload(self) -> dict[str, Any]:
+        """Return the canonical JSON-safe fingerprint payload."""
+        return {
+            "orientation_rad": self.orientation_rad,
+            "ellipticity_rad": self.ellipticity_rad,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedFeedTable:
+    """The frequency axis of a tabulated feed, and how it is read.
+
+    Parameters
+    ----------
+    frequencies_hz
+        Strictly increasing node frequencies in Hz.
+    interpolation
+        ``exact``: every channel must be a node.  ``linear_angles``: the
+        orientation and ellipticity are linear in frequency between nodes.
+        ``linear_response``: the complex response row is linear in frequency
+        between nodes and is rescaled to unit norm.
+    outside_table
+        ``refuse`` or ``hold_edge_value``.
+    """
+
+    frequencies_hz: tuple[float, ...]
+    interpolation: str
+    outside_table: str
+
+    def __post_init__(self) -> None:
+        nodes = tuple(self.frequencies_hz)
+        if not nodes or any(
+            type(node) is not float or not math.isfinite(node) or node <= 0.0
+            for node in nodes
+        ):
+            raise ValueError("frequencies_hz must be positive finite floats")
+        if any(b <= a for a, b in zip(nodes, nodes[1:], strict=False)):
+            raise ValueError("frequencies_hz must be strictly increasing")
+        if self.interpolation not in FEED_TABLE_INTERPOLATIONS:
+            raise InvalidReceptorConfigError(
+                f"interpolation={self.interpolation!r} is not one of "
+                f"{', '.join(FEED_TABLE_INTERPOLATIONS)}."
+            )
+        if self.outside_table not in FEED_TABLE_OUTSIDE_RULES:
+            raise InvalidReceptorConfigError(
+                f"outside_table={self.outside_table!r} is not one of "
+                f"{', '.join(FEED_TABLE_OUTSIDE_RULES)}."
+            )
+        object.__setattr__(self, "frequencies_hz", nodes)
+
+    def locate(self, frequency_hz: float) -> tuple[int, float]:
+        """Return ``(lower node, weight of the node above it)``.
+
+        The weight is exactly ``0`` on a node, so a node's own values are used
+        there without arithmetic.
+        """
+        frequency = float(frequency_hz)
+        nodes = self.frequencies_hz
+        for index, node in enumerate(nodes):
+            if abs(node - frequency) <= FEED_TABLE_FREQUENCY_RTOL * frequency:
+                return index, 0.0
+        if self.interpolation == "exact":
+            raise ReceptorFrequencyTableError(
+                f"no table frequency equals channel {frequency!r} Hz under "
+                "interpolation 'exact'; add the node or name "
+                "'linear_angles' or 'linear_response'"
+            )
+        if not nodes[0] < frequency < nodes[-1]:
+            if self.outside_table == "hold_edge_value":
+                return (0 if frequency < nodes[0] else len(nodes) - 1), 0.0
+            raise ReceptorFrequencyTableError(
+                f"channel {frequency!r} Hz lies outside the table "
+                f"[{nodes[0]!r}, {nodes[-1]!r}] Hz; extend the table, or state "
+                "outside_table: hold_edge_value to use the edge node's feeds there"
+            )
+        lower = next(i for i in range(len(nodes) - 1) if frequency < nodes[i + 1])
+        return lower, (frequency - nodes[lower]) / (nodes[lower + 1] - nodes[lower])
+
+    def to_payload(self) -> dict[str, Any]:
+        """Return the canonical JSON-safe fingerprint payload."""
+        return {
+            "frequencies_hz": list(self.frequencies_hz),
+            "interpolation": self.interpolation,
+            "outside_table": self.outside_table,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedFeedTrack:
+    """One feed's ellipse at every node of a :class:`ResolvedFeedTable`.
+
+    The angles are kept in degrees as declared, unwrapped, because
+    ``linear_angles`` interpolates the orientation along the path as written
+    (``179`` then ``181``, not ``-179``).  Each evaluated angle is then wrapped
+    and converted by the same two steps a constant feed goes through, so a
+    constant track gives a constant feed's bits.
+    """
+
+    orientation_deg: tuple[float, ...]
+    ellipticity_deg: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        orientation = tuple(self.orientation_deg)
+        ellipticity = tuple(self.ellipticity_deg)
+        if not orientation or len(orientation) != len(ellipticity):
+            raise ValueError("a feed track needs equally many angles of each kind")
+        for value in orientation:
+            _ = _finite_float(value, field_name="orientation_deg")
+        for value in ellipticity:
+            if not -45.0 <= _finite_float(value, field_name="ellipticity_deg") <= 45.0:
+                raise ValueError("ellipticity_deg must lie in [-45, 45]")
+        object.__setattr__(self, "orientation_deg", orientation)
+        object.__setattr__(self, "ellipticity_deg", ellipticity)
+
+    def feed(self, lower: int, weight: float = 0.0) -> ResolvedFeed:
+        """Return the feed at ``weight`` of the way from node ``lower`` upward."""
+        orientation = self.orientation_deg[lower]
+        ellipticity = self.ellipticity_deg[lower]
+        if weight != 0.0:
+            # ``a + w (b - a)`` is exactly ``a`` when the two nodes agree.
+            orientation += weight * (self.orientation_deg[lower + 1] - orientation)
+            ellipticity += weight * (self.ellipticity_deg[lower + 1] - ellipticity)
+            ellipticity = min(45.0, max(-45.0, ellipticity))
+        return ResolvedFeed(
+            orientation_rad=math.radians(
+                _normalize_rotation_deg(orientation, field_name="orientation_deg")
+            ),
+            ellipticity_rad=math.radians(ellipticity),
+        )
+
+    def to_payload(self) -> dict[str, Any]:
+        """Return the canonical JSON-safe fingerprint payload."""
+        return {
+            "orientation_deg": list(self.orientation_deg),
+            "ellipticity_deg": list(self.ellipticity_deg),
+        }
+
+
+def _check_feed_form(
+    feed: object, table: ResolvedFeedTable | None, *, field_name: str
+) -> None:
+    """Require a track of the table's length with a table, a feed without one."""
+    if table is None:
+        if type(feed) is not ResolvedFeed:
+            raise TypeError(f"{field_name} must be a ResolvedFeed value")
+        return
+    if type(table) is not ResolvedFeedTable:
+        raise TypeError("table must be a ResolvedFeedTable or None")
+    if type(feed) is not ResolvedFeedTrack:
+        raise TypeError(f"{field_name} must be a ResolvedFeedTrack with a table")
+    if len(feed.orientation_deg) != len(table.frequencies_hz):
+        raise ValueError(f"{field_name} must have one value per table frequency")
+
 
 def _feed_response_row(feed: ResolvedFeed, handedness: str, complex_dtype: Any) -> Any:
     """Return one feed's ``(2,)`` response row in ``(North, East)`` at a dtype."""
@@ -268,6 +448,34 @@ def _feed_response_row(feed: ResolvedFeed, handedness: str, complex_dtype: Any) 
     )
 
 
+def _feed_row_at(
+    feed: ResolvedFeed | ResolvedFeedTrack,
+    table: ResolvedFeedTable | None,
+    handedness: str,
+    complex_dtype: Any,
+    frequency_hz: float | None,
+) -> Any:
+    """Return one feed's response row, read from its table when it has one."""
+    import numpy as np
+
+    if type(feed) is ResolvedFeed:
+        return _feed_response_row(feed, handedness, complex_dtype)
+    assert type(feed) is ResolvedFeedTrack and table is not None
+    if frequency_hz is None:
+        raise ValueError("a tabulated feed needs frequency_hz")
+    lower, weight = table.locate(frequency_hz)
+    if weight == 0.0 or table.interpolation == "linear_angles":
+        return _feed_response_row(feed.feed(lower, weight), handedness, complex_dtype)
+    below = _feed_response_row(feed.feed(lower), handedness, complex_dtype)
+    above = _feed_response_row(feed.feed(lower + 1), handedness, complex_dtype)
+    if np.array_equal(below, above):
+        return below
+    real = below.real.dtype.type
+    blended = below + real(weight) * (above - below)
+    norm = np.sqrt(np.sum(blended.real**2 + blended.imag**2))
+    return np.asarray(blended / norm, dtype=complex_dtype)
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedSingleFeed:
     """One receptor: the antenna's only feed, its label and its ellipse.
@@ -281,7 +489,8 @@ class ResolvedSingleFeed:
 
     label: str
     handedness: str
-    feed: ResolvedFeed
+    feed: ResolvedFeed | ResolvedFeedTrack
+    table: ResolvedFeedTable | None = None
 
     def __post_init__(self) -> None:
         if self.label not in SINGLE_FEED_SLOT:
@@ -294,8 +503,7 @@ class ResolvedSingleFeed:
                 f"handedness={self.handedness!r} is not one of "
                 f"{', '.join(HANDEDNESS_CONVENTIONS)}."
             )
-        if type(self.feed) is not ResolvedFeed:
-            raise TypeError("feed must be a ResolvedFeed value")
+        _check_feed_form(self.feed, self.table, field_name="feed")
 
     @property
     def slot(self) -> int:
@@ -307,30 +515,37 @@ class ResolvedSingleFeed:
         """Return the basis the label reports in."""
         return _SINGLE_FEED_BASIS[self.label]
 
-    def row(self, dtype: Any = None) -> Any:
-        """Return the ``(2,)`` response row ``c`` at ``dtype`` (``complex128``)."""
+    def row(self, dtype: Any = None, *, frequency_hz: float | None = None) -> Any:
+        """Return the ``(2,)`` response row ``c`` at ``dtype`` (``complex128``).
+
+        ``frequency_hz`` is read only, and required, when the feed is tabulated.
+        """
         import numpy as np
 
         complex_dtype = np.dtype(np.complex128 if dtype is None else dtype)
-        return _feed_response_row(self.feed, self.handedness, complex_dtype)
+        return _feed_row_at(
+            self.feed, self.table, self.handedness, complex_dtype, frequency_hz
+        )
 
-    def matrix(self, dtype: Any = None) -> Any:
+    def matrix(self, dtype: Any = None, *, frequency_hz: float | None = None) -> Any:
         """Return ``C`` as a fresh ``(2, 2)`` array: ``c`` in its slot, zeros else."""
         import numpy as np
 
         complex_dtype = np.dtype(np.complex128 if dtype is None else dtype)
         matrix = np.zeros((2, 2), dtype=complex_dtype)
-        matrix[self.slot] = self.row(complex_dtype)
+        matrix[self.slot] = self.row(complex_dtype, frequency_hz=frequency_hz)
         return matrix
 
     def to_payload(self) -> dict[str, Any]:
         """Return the canonical JSON-safe fingerprint payload."""
-        return {
+        payload: dict[str, Any] = {
             "label": self.label,
             "handedness": self.handedness,
-            "orientation_rad": self.feed.orientation_rad,
-            "ellipticity_rad": self.feed.ellipticity_rad,
+            **self.feed.to_payload(),
         }
+        if self.table is not None:
+            payload["frequency_table"] = self.table.to_payload()
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,8 +560,9 @@ class ResolvedFeedPair:
 
     labels: ReceptorBasis
     handedness: str
-    first: ResolvedFeed
-    second: ResolvedFeed
+    first: ResolvedFeed | ResolvedFeedTrack
+    second: ResolvedFeed | ResolvedFeedTrack
+    table: ResolvedFeedTable | None = None
 
     def __post_init__(self) -> None:
         _ = _require_basis(self.labels, field_name="labels")
@@ -355,47 +571,58 @@ class ResolvedFeedPair:
                 f"handedness={self.handedness!r} is not one of "
                 f"{', '.join(HANDEDNESS_CONVENTIONS)}."
             )
-        if (
-            type(self.first) is not ResolvedFeed
-            or type(self.second) is not ResolvedFeed
-        ):
-            raise TypeError("first and second must be ResolvedFeed values")
+        _check_feed_form(self.first, self.table, field_name="first")
+        _check_feed_form(self.second, self.table, field_name="second")
 
-    def matrix(self, dtype: Any = None) -> Any:
+    def matrix(self, dtype: Any = None, *, frequency_hz: float | None = None) -> Any:
         """Return ``C`` as a fresh ``(2, 2)`` array at ``dtype``.
 
         ``dtype`` defaults to ``complex128``; any NumPy complex dtype is
         honoured, so an ``extended`` composition is not narrowed.
+        ``frequency_hz`` is read only, and required, when the pair is tabulated.
         """
         import numpy as np
 
         complex_dtype = np.dtype(np.complex128 if dtype is None else dtype)
         rows = [
-            _feed_response_row(feed, self.handedness, complex_dtype)
+            _feed_row_at(feed, self.table, self.handedness, complex_dtype, frequency_hz)
             for feed in (self.first, self.second)
         ]
         return np.stack(rows).astype(complex_dtype, copy=False)
 
-    def determinant_magnitude(self) -> float:
-        """Return ``|det C|`` at ``complex128``, in ``[0, 1]``."""
+    def determinant_magnitude(self, frequency_hz: float | None = None) -> float:
+        """Return ``|det C|`` at ``complex128``, in ``[0, 1]``.
 
-        matrix = self.matrix()
+        For a tabulated pair without ``frequency_hz``, the smallest value over
+        the table's nodes.
+        """
+        if self.table is not None and frequency_hz is None:
+            return min(
+                self.determinant_magnitude(node) for node in self.table.frequencies_hz
+            )
+        matrix = self.matrix(frequency_hz=frequency_hz)
         return float(abs(matrix[0, 0] * matrix[1, 1] - matrix[0, 1] * matrix[1, 0]))
 
     def to_payload(self) -> dict[str, Any]:
         """Return the canonical JSON-safe fingerprint payload."""
-        return {
+        payload: dict[str, Any] = {
             "labels": self.labels,
             "handedness": self.handedness,
-            "first": {
-                "orientation_rad": self.first.orientation_rad,
-                "ellipticity_rad": self.first.ellipticity_rad,
-            },
-            "second": {
-                "orientation_rad": self.second.orientation_rad,
-                "ellipticity_rad": self.second.ellipticity_rad,
-            },
+            "first": self.first.to_payload(),
+            "second": self.second.to_payload(),
         }
+        if self.table is not None:
+            payload["frequency_table"] = self.table.to_payload()
+        return payload
+
+
+def _feed_orientation_rad(feed: ResolvedFeed | ResolvedFeedTrack) -> float:
+    """Return a feed's one orientation, or NaN when it is tabulated."""
+    return feed.orientation_rad if type(feed) is ResolvedFeed else math.nan
+
+
+def _same_angle(left: float, right: float) -> bool:
+    return left == right or (math.isnan(left) and math.isnan(right))
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,6 +659,10 @@ class ResolvedReceptor:
         The antenna's only feed, or ``None`` for a pair.  When set, ``basis``
         is the label's basis, ``feed_array`` the one label, ``feed_angle_rad``
         and ``feed_rotation_rad`` the feed's orientation.
+
+    A tabulated pair or single feed (``feed_table`` is not ``None``) has no one
+    orientation: its ``feed_rotation_rad`` and ``feed_angle_rad`` are NaN
+    (``null`` in a JSON payload), never one node's value.
     """
 
     basis: ReceptorBasis
@@ -447,10 +678,19 @@ class ResolvedReceptor:
     def __post_init__(self) -> None:
         basis = _require_basis(self.basis, field_name="basis")
         rotation = self.feed_rotation_rad
-        if type(rotation) is not float or not math.isfinite(rotation):
-            raise ValueError("feed_rotation_rad must be a finite float")
-        if not -math.pi < rotation <= math.pi:
-            raise ValueError("feed_rotation_rad must lie in (-pi, pi]")
+        if self.feed_table is None:
+            if type(rotation) is not float or not math.isfinite(rotation):
+                raise ValueError("feed_rotation_rad must be a finite float")
+            if not -math.pi < rotation <= math.pi:
+                raise ValueError("feed_rotation_rad must lie in (-pi, pi]")
+        elif not (
+            math.isnan(rotation)
+            and all(math.isnan(angle) for angle in self.feed_angle_rad)
+        ):
+            raise ValueError(
+                "feed_rotation_rad and feed_angle_rad must be NaN for a tabulated "
+                "receptor, which has no one orientation"
+            )
         feed_array = tuple(self.feed_array)
         angles = tuple(self.feed_angle_rad)
         single = self.single_feed
@@ -463,8 +703,11 @@ class ResolvedReceptor:
                 raise ValueError("basis must be the single feed label's basis")
             if feed_array != (single.label,):
                 raise ValueError("feed_array must be the single feed's label alone")
-            if angles != (single.feed.orientation_rad,) or (
-                rotation != single.feed.orientation_rad
+            orientation = _feed_orientation_rad(single.feed)
+            if (
+                len(angles) != 1
+                or not _same_angle(angles[0], orientation)
+                or not _same_angle(rotation, orientation)
             ):
                 raise ValueError(
                     "feed_angle_rad and feed_rotation_rad must be the single "
@@ -477,7 +720,9 @@ class ResolvedReceptor:
                     f"for a {basis!r} receptor"
                 )
             if len(angles) != 2 or any(
-                type(angle) is not float or not math.isfinite(angle) for angle in angles
+                type(angle) is not float
+                or (self.feed_table is None and not math.isfinite(angle))
+                for angle in angles
             ):
                 raise ValueError("feed_angle_rad must be two finite floats")
         if not isinstance(self.source, AntennaFieldSource):
@@ -501,9 +746,15 @@ class ResolvedReceptor:
                 raise TypeError("feed_pair must be a ResolvedFeedPair or None")
             if pair.labels != basis:
                 raise ValueError("basis must equal feed_pair.labels")
-            if angles != (pair.first.orientation_rad, pair.second.orientation_rad):
+            orientations = [
+                _feed_orientation_rad(feed) for feed in (pair.first, pair.second)
+            ]
+            if not all(
+                _same_angle(angle, orientation)
+                for angle, orientation in zip(angles, orientations, strict=True)
+            ):
                 raise ValueError("feed_angle_rad must be the feed_pair orientations")
-            if rotation != pair.second.orientation_rad:
+            if not _same_angle(rotation, orientations[1]):
                 raise ValueError(
                     "feed_rotation_rad must be the second feed's orientation"
                 )
@@ -515,6 +766,13 @@ class ResolvedReceptor:
         object.__setattr__(self, "basis", basis)
         object.__setattr__(self, "feed_array", feed_array)
         object.__setattr__(self, "feed_angle_rad", angles)
+
+    @property
+    def feed_table(self) -> ResolvedFeedTable | None:
+        """Return the frequency table of a tabulated receptor, else ``None``."""
+        if self.single_feed is not None:
+            return self.single_feed.table
+        return None if self.feed_pair is None else self.feed_pair.table
 
     @property
     def receptor_slots(self) -> tuple[bool, bool]:
@@ -587,13 +845,17 @@ class ReceptorProvenance:
 def _receptor_row_payload(
     antenna_id: AntennaId, receptor: ResolvedReceptor
 ) -> dict[str, Any]:
+    # A tabulated receptor has no one orientation; its NaN is ``null`` in JSON.
+    tabulated = receptor.feed_table is not None
     row: dict[str, Any] = {
         "antenna_number": antenna_id.number,
         "antenna_name": antenna_id.name,
         "basis": receptor.basis,
-        "feed_rotation_rad": receptor.feed_rotation_rad,
+        "feed_rotation_rad": None if tabulated else receptor.feed_rotation_rad,
         "feed_array": list(receptor.feed_array),
-        "feed_angle_rad": list(receptor.feed_angle_rad),
+        "feed_angle_rad": [
+            None if tabulated else angle for angle in receptor.feed_angle_rad
+        ],
         "source": receptor.source.value,
     }
     # Present only when set, so a run without a parked feed angle keeps the
@@ -614,11 +876,16 @@ def _canonical_receptor_fingerprint_payload(
     output_basis: PolarizationBasis,
     receptor_by_antenna: Mapping[AntennaId, ResolvedReceptor],
     frame: str | None = None,
+    antenna_geometry: str | None = None,
 ) -> dict[str, Any]:
     """Return the exact canonical receptor hash payload in antenna order.
 
     ``frame`` is a key of the payload only when it is set, for the same reason
     the parked feed angle is a key of a row only when it is set.
+    ``antenna_geometry`` is a key only for ``per_antenna``: a rotating frame always
+    states its geometry, so a payload with such a frame and no key is
+    ``array_reference``, the one geometry there was before the field existed, and
+    it keeps its fingerprint.
     """
     payload: dict[str, Any] = {
         "schema_version": _RECEPTOR_SCHEMA_VERSION,
@@ -630,6 +897,8 @@ def _canonical_receptor_fingerprint_payload(
     }
     if frame is not None:
         payload["frame"] = frame
+    if antenna_geometry == "per_antenna":
+        payload["antenna_geometry"] = antenna_geometry
     return payload
 
 
@@ -637,12 +906,24 @@ def _compute_receptor_sha256(
     output_basis: PolarizationBasis,
     receptor_by_antenna: Mapping[AntennaId, ResolvedReceptor],
     frame: str | None = None,
+    antenna_geometry: str | None = None,
 ) -> str:
-    """Compute SHA-256 over the canonical UTF-8 JSON receptor payload."""
+    """Compute SHA-256 over the canonical UTF-8 JSON receptor payload.
+
+    Each row's ``source`` (which rule chose the receptor) and ``feed_array``
+    (the labels its basis implies) are left out: they say how the set was
+    resolved, not what it is, so an override that only restates the default
+    keeps the fingerprint.  The resolved configuration, which the provenance
+    fingerprint binds, still records how each receptor was chosen.
+    """
+    payload = _canonical_receptor_fingerprint_payload(
+        output_basis, receptor_by_antenna, frame, antenna_geometry
+    )
+    for row in payload["receptors"]:
+        del row["source"]
+        del row["feed_array"]
     encoded = json.dumps(
-        _canonical_receptor_fingerprint_payload(
-            output_basis, receptor_by_antenna, frame
-        ),
+        payload,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -678,12 +959,21 @@ class ResolvedReceptorSet:
     frame
         ``receptors.frame``: ``celestial``, ``az_za``, ``ludwig3``, or ``None``
         when the document does not name one.
+    antenna_geometry
+        ``receptors.antenna_geometry``: ``per_antenna`` or ``array_reference``
+        with an ``az_za`` or ``ludwig3`` frame, ``None`` otherwise.
+    array_reference_tolerance_rad
+        ``receptors.array_reference_tolerance.frame_angle_rad``: set exactly with
+        ``array_reference``.  It decides whether a run is accepted and changes no
+        number in it, so the snapshot names it and the fingerprint does not.
     """
 
     output_basis: PolarizationBasis
     receptor_by_antenna: Mapping[AntennaId, ResolvedReceptor]
     provenance: ReceptorProvenance
     frame: str | None = None
+    antenna_geometry: str | None = None
+    array_reference_tolerance_rad: float | None = None
 
     def __post_init__(self) -> None:
         if self.output_basis not in _OUTPUT_BASIS_BY_NATIVE.values():
@@ -712,7 +1002,29 @@ class ResolvedReceptorSet:
                 f"{', '.join(RECEPTOR_FRAMES)}."
             )
 
-        expected = _compute_receptor_sha256(self.output_basis, canonical, self.frame)
+        if self.frame in ("az_za", "ludwig3"):
+            if self.antenna_geometry not in ("per_antenna", "array_reference"):
+                raise InvalidReceptorConfigError(
+                    f"receptors.antenna_geometry={self.antenna_geometry!r} must be "
+                    "'per_antenna' or 'array_reference' with receptors.frame "
+                    f"{self.frame!r}."
+                )
+        elif self.antenna_geometry is not None:
+            raise InvalidReceptorConfigError(
+                "receptors.antenna_geometry is read only with receptors.frame "
+                "'az_za' or 'ludwig3'."
+            )
+        tolerance = self.array_reference_tolerance_rad
+        if (tolerance is not None) != (self.antenna_geometry == "array_reference"):
+            raise InvalidReceptorConfigError(
+                "receptors.array_reference_tolerance.frame_angle_rad is required "
+                "with receptors.antenna_geometry 'array_reference' and read only "
+                "there."
+            )
+
+        expected = _compute_receptor_sha256(
+            self.output_basis, canonical, self.frame, self.antenna_geometry
+        )
         if self.provenance.receptor_sha256 != expected:
             raise ValueError(
                 "provenance.receptor_sha256 does not match canonical receptor content"
@@ -767,7 +1079,14 @@ class ResolvedReceptorSet:
             self.output_basis,
             self.receptor_by_antenna,
             self.frame,
+            self.antenna_geometry,
         )
+        if self.antenna_geometry is not None:
+            payload["antenna_geometry"] = self.antenna_geometry
+        if self.array_reference_tolerance_rad is not None:
+            payload["array_reference_tolerance"] = {
+                "frame_angle_rad": self.array_reference_tolerance_rad
+            }
         payload["receptor_sha256"] = self.provenance.receptor_sha256
         payload["requested_output_basis"] = self.provenance.requested_output_basis
         payload["output_basis_rule"] = self.provenance.output_basis_rule
@@ -805,11 +1124,85 @@ def _feed_angles(basis: ReceptorBasis, rotation_rad: float) -> tuple[float, floa
     return (rotation_rad, rotation_rad)
 
 
+def _resolve_feed_table(config: Any) -> ResolvedFeedTable | None:
+    """Resolve the ``frequency_table`` of one ``feeds`` or ``single_feed`` block."""
+    table = config.frequency_table
+    if table is None:
+        return None
+    return ResolvedFeedTable(
+        frequencies_hz=tuple(table.frequencies_hz),
+        interpolation=table.interpolation,
+        outside_table=table.outside_table,
+    )
+
+
+def _resolve_feed_track(
+    config: Any, table: ResolvedFeedTable, handedness: str, *, field_name: str
+) -> ResolvedFeedTrack:
+    """Resolve one feed's tabulated ellipse.
+
+    A single number holds at every node.  Neighbouring nodes the named rule
+    cannot join without guessing are refused: an orientation step above 180
+    degrees under ``linear_angles`` (a value wrapped the other way round), and
+    response rows more than 90 degrees apart, ``Re(r_i . conj(r_j)) < 0``, under
+    ``linear_response`` (a sign flip, across which the blend would vanish).
+    """
+    count = len(table.frequencies_hz)
+
+    def column(value: float | tuple[float, ...]) -> tuple[float, ...]:
+        return value if isinstance(value, tuple) else (value,) * count
+
+    track = ResolvedFeedTrack(
+        orientation_deg=column(config.orientation_deg),
+        ellipticity_deg=column(config.ellipticity_deg),
+    )
+    for index in range(count - 1):
+        where = (
+            f"{field_name}: between {table.frequencies_hz[index]!r} and "
+            f"{table.frequencies_hz[index + 1]!r} Hz"
+        )
+        step = track.orientation_deg[index + 1] - track.orientation_deg[index]
+        if table.interpolation == "linear_angles" and abs(step) > 180.0:
+            raise ReceptorFrequencyTableError(
+                f"{where} orientation_deg steps by {step!r} degrees. Under "
+                "linear_angles the orientation follows the path as written, so "
+                "write it without wrapping (181 after 179, not -179), or add nodes."
+            )
+        if table.interpolation == "linear_response":
+            rows: list[list[complex]] = [
+                _feed_response_row(track.feed(node), handedness, complex).tolist()
+                for node in (index, index + 1)
+            ]
+            overlap = sum(
+                (low.conjugate() * high).real for low, high in zip(*rows, strict=True)
+            )
+            if overlap < -1e-12:
+                raise ReceptorFrequencyTableError(
+                    f"{where} the two response rows are more than 90 degrees "
+                    f"apart (Re(r_i . conj(r_j)) = {overlap!r}), so a straight line "
+                    "between them shrinks toward zero. A feed at t and one at "
+                    "t + 180 degrees have opposite signs: write the orientation "
+                    "continuously, add nodes, or use linear_angles."
+                )
+    return track
+
+
 def _resolve_feed_pair(pair_config: Any, *, field_name: str) -> ResolvedFeedPair:
     """Resolve one ``feeds`` block, refusing a degenerate pair."""
-    feeds: list[ResolvedFeed] = []
+    feeds: list[ResolvedFeed | ResolvedFeedTrack] = []
+    table = _resolve_feed_table(pair_config)
     for key in ("first", "second"):
         feed = getattr(pair_config, key)
+        if table is not None:
+            feeds.append(
+                _resolve_feed_track(
+                    feed,
+                    table,
+                    pair_config.handedness,
+                    field_name=f"{field_name}.{key}",
+                )
+            )
+            continue
         orientation_deg = _normalize_rotation_deg(
             feed.orientation_deg, field_name=f"{field_name}.{key}.orientation_deg"
         )
@@ -830,6 +1223,7 @@ def _resolve_feed_pair(pair_config: Any, *, field_name: str) -> ResolvedFeedPair
         handedness=pair_config.handedness,
         first=feeds[0],
         second=feeds[1],
+        table=table,
     )
     determinant = pair.determinant_magnitude()
     if determinant < MIN_FEED_PAIR_DETERMINANT:
@@ -844,6 +1238,16 @@ def _resolve_feed_pair(pair_config: Any, *, field_name: str) -> ResolvedFeedPair
 
 def _resolve_single_feed(config: Any, *, field_name: str) -> ResolvedSingleFeed:
     """Resolve one ``single_feed`` block."""
+    table = _resolve_feed_table(config)
+    if table is not None:
+        return ResolvedSingleFeed(
+            label=config.label,
+            handedness=config.handedness,
+            feed=_resolve_feed_track(
+                config, table, config.handedness, field_name=field_name
+            ),
+            table=table,
+        )
     orientation_deg = _normalize_rotation_deg(
         config.orientation_deg, field_name=f"{field_name}.orientation_deg"
     )
@@ -874,6 +1278,54 @@ def _shown_reference(reference: object) -> str:
     if type(reference) is AntennaNameReference:
         return f"name {reference.name!r}"
     raise TypeError("override antenna must be an exact AntennaReference")
+
+
+def receptor_local_frames(
+    receptors: ResolvedReceptorSet, *, positions_enu_m: Any, location: Any
+) -> AntennaLocalFrames | None:
+    """Return the antennas' own horizon frames, or ``None`` for the reference's.
+
+    ``positions_enu_m`` is in solver antenna-row order and ``location`` is the
+    array reference position (an astropy ``EarthLocation``).
+    """
+    if receptors.antenna_geometry != "per_antenna":
+        return None
+    from radiosim.core.jones.antenna_geometry import AntennaLocalFrames
+
+    return AntennaLocalFrames.from_site(
+        latitude_deg=float(location.lat.deg),
+        longitude_deg=float(location.lon.deg),
+        height_m=float(location.height.to_value("m")),
+        positions_enu_m=positions_enu_m,
+    )
+
+
+def receptor_shared_geometry(
+    receptors: ResolvedReceptorSet,
+    *,
+    positions_enu_m: Any,
+    antenna_names: Sequence[str],
+    location: Any,
+) -> SharedArrayGeometry | None:
+    """Return the ``array_reference`` geometry and its tolerance, or ``None``.
+
+    The arguments are those of :func:`receptor_local_frames` and the antennas'
+    names in the same order.
+    """
+    tolerance = receptors.array_reference_tolerance_rad
+    if tolerance is None:
+        return None
+    from radiosim.core.jones.antenna_geometry import SharedArrayGeometry
+
+    return SharedArrayGeometry.from_site(
+        document_path="receptors",
+        latitude_deg=float(location.lat.deg),
+        longitude_deg=float(location.lon.deg),
+        height_m=float(location.height.to_value("m")),
+        positions_enu_m=positions_enu_m,
+        antenna_names=antenna_names,
+        tolerances={"frame_angle_rad": tolerance},
+    )
 
 
 def resolve_receptors(
@@ -937,6 +1389,8 @@ def resolve_receptors(
         raise InvalidReceptorConfigError(
             f"receptors.frame={frame!r} is not one of {', '.join(RECEPTOR_FRAMES)}."
         )
+    antenna_geometry = config.antenna_geometry
+    tolerance = config.array_reference_tolerance
     default_parked_deg = (
         None
         if config.default.parked_feed_angle_deg is None
@@ -1100,13 +1554,13 @@ def resolve_receptors(
         angles: tuple[float, ...]
         if single is not None:
             basis = single.basis
-            rotation_rad = single.feed.orientation_rad
-            angles = (single.feed.orientation_rad,)
+            rotation_rad = _feed_orientation_rad(single.feed)
+            angles = (rotation_rad,)
             feed_array = (single.label,)
         elif pair is not None:
             basis = pair.labels
-            rotation_rad = pair.second.orientation_rad
-            angles = (pair.first.orientation_rad, pair.second.orientation_rad)
+            rotation_rad = _feed_orientation_rad(pair.second)
+            angles = (_feed_orientation_rad(pair.first), rotation_rad)
             feed_array = _NOMINAL_FEED_ARRAY[basis]
         else:
             angles = _feed_angles(basis, rotation_rad)
@@ -1180,7 +1634,7 @@ def resolve_receptors(
         output_basis_rule=rule,
         override_applications=tuple(applications),
         receptor_sha256=_compute_receptor_sha256(
-            output_basis, receptor_by_antenna, frame
+            output_basis, receptor_by_antenna, frame, antenna_geometry
         ),
     )
     return ResolvedReceptorSet(
@@ -1188,7 +1642,47 @@ def resolve_receptors(
         receptor_by_antenna=receptor_by_antenna,
         provenance=provenance,
         frame=frame,
+        antenna_geometry=antenna_geometry,
+        array_reference_tolerance_rad=(
+            None if tolerance is None else tolerance.frame_angle_rad
+        ),
     )
+
+
+def check_receptor_frequencies(
+    receptors: ResolvedReceptorSet, frequencies_hz: Any
+) -> None:
+    """Require every tabulated receptor to have a response at every channel.
+
+    Raises
+    ------
+    ReceptorFrequencyTableError
+        A channel is outside a table that does not hold its edges, or is not a
+        node of an ``exact`` table.
+    DegenerateFeedPairError
+        Between two sound nodes the pair's feeds meet at a channel.
+    """
+    for antenna_id, receptor in receptors.receptor_by_antenna.items():
+        if receptor.feed_table is None:
+            continue
+        for value in frequencies_hz:
+            frequency = float(value)
+            try:
+                _ = receptor.feed_table.locate(frequency)
+            except ReceptorFrequencyTableError as exc:
+                raise ReceptorFrequencyTableError(
+                    f"receptors: antenna {antenna_id.name!r}: {exc}."
+                ) from None
+            if receptor.feed_pair is None:
+                continue
+            determinant = receptor.feed_pair.determinant_magnitude(frequency)
+            if determinant < MIN_FEED_PAIR_DETERMINANT:
+                raise DegenerateFeedPairError(
+                    f"receptors: antenna {antenna_id.name!r}: at channel "
+                    f"{frequency!r} Hz the interpolated feeds are matched to the "
+                    f"same polarization (|det C| = {determinant!r} < "
+                    f"{MIN_FEED_PAIR_DETERMINANT!r})."
+                )
 
 
 #: Chain terms that need two receptors on every antenna they act on.
@@ -1544,20 +2038,27 @@ def check_receptor_frame_named(
 __all__ = [
     "AmbiguousOutputBasisError",
     "DegenerateFeedPairError",
+    "FEED_TABLE_INTERPOLATIONS",
+    "FEED_TABLE_OUTSIDE_RULES",
     "HANDEDNESS_CONVENTIONS",
     "InvalidReceptorConfigError",
     "MIN_FEED_PAIR_DETERMINANT",
     "ResolvedFeed",
     "ResolvedFeedPair",
+    "ResolvedFeedTable",
+    "ResolvedFeedTrack",
     "ResolvedSingleFeed",
     "SINGLE_FEED_SLOT",
     "SingleFeedTermError",
     "ReceptorFrameAntenna",
     "check_parked_feed_angles",
+    "check_receptor_frequencies",
     "check_single_feed_jones",
     "check_receptor_frame_named",
     "is_full_efield_definition",
     "receptor_frame_plan",
+    "receptor_local_frames",
+    "receptor_shared_geometry",
     "sky_carries_linear_polarization",
     "OutputBasisRule",
     "ParkedFeedAngleError",
@@ -1567,6 +2068,7 @@ __all__ = [
     "ReceptorError",
     "ReceptorFrameDomainError",
     "ReceptorFrameRequiredError",
+    "ReceptorFrequencyTableError",
     "ReceptorOverrideApplication",
     "ReceptorProvenance",
     "ResolvedReceptor",

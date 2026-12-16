@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import stat
 import sys
@@ -52,6 +53,7 @@ from radiosim.io.standard_visibility import (
     UvfitsPrecision,
     apply_export_feed_label_order,
     apply_export_pol_convention,
+    canonical_two_part_jd,
     enforce_standard_read_limits,
     export_feed_label_order_failures,
     export_pol_convention_failures,
@@ -61,10 +63,13 @@ from radiosim.io.standard_visibility import (
     require_file_pol_convention,
     require_polarization_basis,
     standard_visibility_from_uvdata,
+    two_part_difference_seconds,
     uvfits_choice_failures,
     uvfits_other_header_images,
     validate_projection_result,
     validate_standard_metadata,
+    warn_uvw_disagreement,
+    without_chord_uvw_warning,
 )
 
 if TYPE_CHECKING:
@@ -122,7 +127,8 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
     These are the limits of the ``AIPS AN`` table and the FITS header that a
     written file would fail to reproduce: antenna numbers, 8-character ASCII
     antenna names without the characters pyuvdata's reader deletes,
-    single-precision diameters, and an ASCII telescope name.  A character
+    diameters within the single-precision range (the table rounds them to it),
+    and an ASCII telescope name.  A character
     outside printable ASCII in a HISTORY line (an input file path in the
     projection record, for example) needs no rule: the writer escapes it.
     """
@@ -150,11 +156,12 @@ def uvfits_instrument_failures(instrument: ResolvedInstrument) -> list[str]:
             "which the UVFITS reader deletes"
         )
     if any(
-        c_float(antenna.diameter_m).value != antenna.diameter_m
+        not 0.0 < c_float(antenna.diameter_m).value < math.inf
         for antenna in instrument.antennas
     ):
         failures.append(
-            "UVFITS antenna diameters must be exact single-precision values"
+            "UVFITS antenna diameters must round to a positive finite "
+            "single-precision value"
         )
     if not instrument.name.isascii():
         failures.append("UVFITS telescope name must be ASCII")
@@ -371,6 +378,96 @@ def _write_uvfits(uvdata: Any, path: Path, **kwargs: object) -> None:
     uvdata.write_uvfits(str(path), **kwargs)
 
 
+def _date_parameters(path: Path, *, mode: str) -> tuple[Any, list[int], float]:
+    """Map a UVFITS file's groups and locate its ``DATE`` parameters.
+
+    Returns the ``(n_group, n_value)`` big-endian group array, the columns
+    named ``DATE`` and the sum of their ``PZERO``.  pyuvdata writes one
+    float64 column or two float32 ones, ``PSCAL`` 1 and ``PZERO`` midnight
+    UTC; any other ``PSCAL`` is refused.
+    """
+    fits = import_module("astropy.io.fits")
+    with fits.open(path, mode="readonly", memmap=True, lazy_load_hdus=True) as handle:
+        header = handle[0].header
+        offset = int(handle.fileinfo(0)["datLoc"])
+    bits = int(header["BITPIX"])
+    if bits not in (-32, -64):
+        raise UnsafeResultInputError("UVFITS input must hold floating-point groups")
+    parameters = int(header["PCOUNT"])
+    values = 1
+    for axis in range(2, int(header["NAXIS"]) + 1):
+        values *= int(header[f"NAXIS{axis}"])
+    columns = [
+        index
+        for index in range(parameters)
+        if str(header.get(f"PTYPE{index + 1}", "")).strip().upper() == "DATE"
+    ]
+    if not columns or any(
+        float(header.get(f"PSCAL{index + 1}", 1.0)) != 1.0 for index in columns
+    ):
+        raise UnsafeResultInputError("UVFITS input has unsupported DATE parameters")
+    zero = sum(float(header.get(f"PZERO{index + 1}", 0.0)) for index in columns)
+    groups = np.memmap(
+        path,
+        dtype=np.dtype(">f4" if bits == -32 else ">f8"),
+        mode=cast(Any, mode),
+        offset=offset,
+        shape=(int(header["GCOUNT"]), parameters + values),
+    )
+    return groups, columns, zero
+
+
+def _write_two_part_dates(
+    path: Path, *, utc_jd1: np.ndarray, utc_jd2: np.ndarray, baseline_count: int
+) -> None:
+    """Store every row's ``DATE`` from the two-part UTC Julian dates.
+
+    pyuvdata forms the offset from midnight from one float64 Julian date,
+    which is already rounded by up to 2.0e-5 s.  The offset itself resolves
+    about 1e-11 s in a float64 column and 2e-10 s in the two float32 ones
+    during the first day, so it is recomputed here and written over the
+    rounded one.  Nothing else in the file changes.
+    """
+    groups, columns, zero = _date_parameters(path, mode="r+")
+    if groups.shape[0] != utc_jd1.size * baseline_count:
+        raise FormatRepresentationError(
+            "the UVFITS group count does not match the result's times and baselines"
+        )
+    rest = np.repeat((utc_jd1 - zero) + utc_jd2, baseline_count)
+    for column in columns:
+        groups[:, column] = rest
+        rest = rest - np.asarray(groups[:, column], dtype=np.float64)
+    groups.flush()
+
+
+def _declare_time_system(path: Path) -> None:
+    """Add ``TIMSYS = 'UTC'`` to the antenna table header.
+
+    AIPS Memo 117 spells the keyword ``TIMSYS``; pyuvdata 3.2 writes only
+    ``TIMESYS``, which CASA's ``importuvfits`` does not read, so it labelled
+    the UTC times TAI.  Both keywords are kept.
+    """
+    fits = import_module("astropy.io.fits")
+    fits.setval(
+        path,
+        "TIMSYS",
+        value="UTC",
+        comment="time system of DATE (AIPS Memo 117)",
+        after="TIMESYS",
+        ext=("AIPS AN", 1),
+    )
+
+
+def _read_two_part_dates(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    """Return the distinct sample times, increasing, as two-part Julian dates."""
+    groups, columns, zero = _date_parameters(path, mode="r")
+    offsets = np.zeros(groups.shape[0], dtype=np.float64)
+    for column in columns:
+        offsets += np.asarray(groups[:, column], dtype=np.float64)
+    offsets = np.unique(offsets)
+    return canonical_two_part_jd(np.full(offsets.shape, zero), offsets)
+
+
 def _read_uvfits(path: Path, *, read_data: bool) -> Any:
     uvdata_class = _import_pyuvdata()
     uvdata = uvdata_class()
@@ -379,12 +476,14 @@ def _read_uvfits(path: Path, *, read_data: bool) -> Any:
         # under the pinned offline IERS table and never downloads.  Only this
         # call is pinned: header screening before it must not pay for loading
         # the table.
-        with pinned_earth_orientation():
+        with pinned_earth_orientation(), without_chord_uvw_warning():
             uvdata.read_uvfits(
                 str(path),
                 read_data=read_data,
                 run_check=read_data,
             )
+        if read_data:
+            warn_uvw_disagreement(uvdata)
     except ResultIOError:
         raise
     except Exception as exc:
@@ -597,12 +696,10 @@ def _assert_round_trip(
             atol=absolute,
         ):
             raise AtomicWriteError(f"temporary UVFITS readback changed {field_name}")
-    if not np.allclose(
-        observed.utc_jd1 + observed.utc_jd2,
-        expected.utc_jd1 + expected.utc_jd2,
-        rtol=0.0,
-        atol=5e-10,
-    ):
+    # ``DATE`` counts days from the first sample's midnight; two float32 values
+    # resolve it to about 3e-10 s per day of offset.
+    days = 2.0 + float(np.ptp(expected.utc_jd1))
+    if np.any(np.abs(two_part_difference_seconds(observed, expected)) > 1e-9 * days):
         raise AtomicWriteError("temporary UVFITS readback changed time coordinates")
     if observed.phase_center != expected.phase_center:
         raise AtomicWriteError("temporary UVFITS readback changed projected phase")
@@ -637,7 +734,9 @@ def _telescope_metadata_equal(expected: Any, observed: Any) -> bool:
         if (
             expected_antenna["number"] != observed_antenna["number"]
             or expected_antenna["name"] != observed_antenna["name"]
-            or expected_antenna["diameter_m"] != observed_antenna["diameter_m"]
+            # The table's DIAMETER column is single precision.
+            or c_float(expected_antenna["diameter_m"]).value
+            != observed_antenna["diameter_m"]
             or not np.allclose(
                 expected_antenna["position_enu_m"],
                 observed_antenna["position_enu_m"],
@@ -665,6 +764,7 @@ def _verify_temporary_uvfits(
         loaded,
         format="uvfits",
         expected_projection_record=projection_record,
+        utc_two_part=_read_two_part_dates(temporary),
     )
     _assert_round_trip(expected, observed)
 
@@ -770,6 +870,13 @@ def write_uvfits(
         )
         apply_export_feed_label_order(projected.uvdata, export_feed_label_order)
         _write_uvfits(projected.uvdata, temporary, force_phase=False)
+        _declare_time_system(temporary)
+        _write_two_part_dates(
+            temporary,
+            utc_jd1=projected.data.utc_jd1,
+            utc_jd2=projected.data.utc_jd2,
+            baseline_count=projected.data.visibilities.shape[1],
+        )
         temporary_fd = os.open(
             temporary.name,
             os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
@@ -850,6 +957,7 @@ def read_uvfits(
             loaded,
             format="uvfits",
             expected_projection_record=projection_record,
+            utc_two_part=_read_two_part_dates(source),
         )
     except ResultIOError:
         raise

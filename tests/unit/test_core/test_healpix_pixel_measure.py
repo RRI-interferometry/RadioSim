@@ -395,7 +395,10 @@ def _mapping(tmp_path: Path, measure: str | None, representation: str = "healpix
             }
         ],
     )
-    mapping["visibility"] = {"sky_representation": representation}
+    mapping["visibility"] = {
+        "sky_representation": representation,
+        "pixel_sum_accuracy": 0.01,
+    }
     if measure is not None:
         mapping["visibility"]["healpix_pixel_measure"] = measure
     return mapping
@@ -419,6 +422,25 @@ def test_the_measure_is_refused_where_no_pixel_is_solved(tmp_path) -> None:
         tmp_path, visibility={"healpix_pixel_measure": "catalogue_flux"}
     )
     assert _issue_codes(mapping, tmp_path) == {"healpix_pixel_measure_unused"}
+
+
+@pytest.mark.parametrize("representation", ["healpix_map", "hybrid"])
+def test_an_mmode_document_must_state_the_measure_too(tmp_path, representation) -> None:
+    """No silent ``catalogue_flux``: the message names both readings and says
+    which one m-mode computes."""
+    mapping = _mapping(tmp_path, None, representation)
+    mapping["execution"]["simulator"] = "mmode"
+    with pytest.raises(ConfigSemanticError) as caught:
+        Simulator.from_mapping(mapping, base_dir=tmp_path)
+    (issue,) = [
+        issue
+        for issue in caught.value.issues
+        if issue.path == "visibility.healpix_pixel_measure"
+    ]
+    assert issue.code == "healpix_pixel_measure_required"
+    assert "'catalogue_flux'" in issue.message
+    assert "'apparent_brightness'" in issue.message
+    assert "supports only 'catalogue_flux'" in issue.message
 
 
 def test_mmode_refuses_the_reading_it_does_not_compute(tmp_path) -> None:
@@ -466,7 +488,7 @@ def test_the_command_line_asks_for_the_measure(tmp_path, caplog) -> None:
         "backend": "numpy",
         "latitude": -30.7,
         "longitude": 21.4,
-        "height": 1073.0,
+        "height": 1051.69,
         "start_time": EPOCHS[0],
         "exposure_rule": "full_cadence",
     }

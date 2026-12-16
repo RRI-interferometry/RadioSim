@@ -43,6 +43,7 @@
                 "circular_aperture": "#/$defs/CircularApertureBeamModelConfig",
                 "elliptical_aperture": "#/$defs/EllipticalApertureBeamModelConfig",
                 "numerical_illumination": "#/$defs/NumericalIlluminationBeamModelConfig",
+                "offset_dual_reflector": "#/$defs/OffsetDualReflectorBeamModelConfig",
                 "rectangular_aperture": "#/$defs/RectangularApertureBeamModelConfig",
                 "short_dipole": "#/$defs/ShortDipoleBeamModelConfig"
               },
@@ -66,6 +67,9 @@
               },
               {
                 "$ref": "#/$defs/ShortDipoleBeamModelConfig"
+              },
+              {
+                "$ref": "#/$defs/OffsetDualReflectorBeamModelConfig"
               }
             ],
             "title": "Model"
@@ -219,6 +223,47 @@
           "diameter_m"
         ],
         "title": "AntennaDiameterOverrideConfig",
+        "type": "object"
+      },
+      "AntennaMountOverrideConfig": {
+        "additionalProperties": false,
+        "description": "The mount of one antenna named by a tagged reference.",
+        "properties": {
+          "antenna": {
+            "discriminator": {
+              "mapping": {
+                "name": "#/$defs/AntennaNameReference",
+                "number": "#/$defs/AntennaNumberReference"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/AntennaNumberReference"
+              },
+              {
+                "$ref": "#/$defs/AntennaNameReference"
+              }
+            ],
+            "title": "Antenna"
+          },
+          "mount_type": {
+            "enum": [
+              "alt-az",
+              "equatorial",
+              "fixed",
+              "alt-az+nasmyth-l",
+              "alt-az+nasmyth-r"
+            ],
+            "title": "Mount Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "antenna",
+          "mount_type"
+        ],
+        "title": "AntennaMountOverrideConfig",
         "type": "object"
       },
       "AntennaNameReference": {
@@ -1524,6 +1569,22 @@
         "title": "CmbBrightness",
         "type": "string"
       },
+      "ConicSurfacesConfig": {
+        "additionalProperties": false,
+        "description": "Unshaped surfaces: the paraboloid and the conic as authored.",
+        "properties": {
+          "kind": {
+            "const": "conic",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ConicSurfacesConfig",
+        "type": "object"
+      },
       "ConstantTecModel": {
         "additionalProperties": false,
         "description": "One vertical electron column for the whole array.\n\nProduces an antenna-common but direction-varying phase, which cancels source\nby source on every baseline: alone, it changes no visibility.\n\nParameters\n----------\nvertical_tec_tecu\n    The vertical column in TECU (``1 TECU = 1e16`` electrons m^-2).  A\n    negative column is rejected at resolution.",
@@ -1620,6 +1681,28 @@
           "pattern"
         ],
         "title": "CorrugatedHornIlluminationConfig",
+        "type": "object"
+      },
+      "CosinePowerFeedConfig": {
+        "additionalProperties": false,
+        "description": "A balanced (Huygens) feed with the voltage pattern ``cos(psi)^exponent``.",
+        "properties": {
+          "exponent": {
+            "exclusiveMinimum": 0.0,
+            "title": "Exponent",
+            "type": "number"
+          },
+          "kind": {
+            "const": "cosine_power",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "exponent"
+        ],
+        "title": "CosinePowerFeedConfig",
         "type": "object"
       },
       "CosineTaperConfig": {
@@ -1921,7 +2004,7 @@
       },
       "DipoleGroundPlaneIlluminationConfig": {
         "additionalProperties": false,
-        "description": "Dipole-over-ground-plane illumination parameters.\n\n``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the\npattern has a null on axis, so it has no on-axis normalization.",
+        "description": "Dipole-over-ground-plane illumination parameters.\n\n``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the\npattern has a null on axis, so it has no on-axis normalization.  The height\nis in wavelengths at every channel, so the feed is achromatic.",
         "properties": {
           "focal_ratio": {
             "default": 0.4,
@@ -2308,11 +2391,14 @@
       },
       "FITSBeamSourceConfig": {
         "additionalProperties": false,
-        "description": "One unresolved local BeamFITS source and fixed load options.\n\nThe full-efield accepted subset is selected with exactly one authored\nliteral on this block.  ``uvbeam_peak_common_v1`` names an accepted *subset* of the\ncommitted bytes, not a normalizing operation: RadioSim renormalizes nothing\nunder either literal, and the two are different accepted interpretations of\nthe same ``beam_type == \"efield\"`` file rather than a strict widening of one\nanother.\n\nTwo opt-in fields, accepted only with ``uvbeam_peak_common_v1``, let an\nunconverted electromagnetic-solver export (a CST or similar E-field file)\nreach that subset.  Each names the one operation RadioSim then performs on\nits private copy of the data; the file on disk is never changed.\n\n``file_normalization: physical`` accepts a file whose\n``data_normalization`` is ``'physical'``: every intrinsic channel is\ndivided by its own maximum over both vector axes, both feeds and the\ncomplete stored grid, and the bandpass is reset to one.  The default\n``peak`` requires an already peak-normalized file with unit bandpass.\n\n``zenith_row_tolerance`` relaxes the zenith predicate to a relative spread\nof the de-spun ``za = 0`` row, and replaces that row by its de-spun\nazimuth mean, so the zenith is one physical matrix: the spread must stay\nwithin ``atol + zenith_row_tolerance * scale``.  Unset, the strict bound\n``atol + rtol * scale`` applies (``1e-12 + 1e-10 * scale`` for\n``complex128``) and no sample is changed.  Simulated beams\nhold the row only to about ``1e-4`` of its scale (``1e-3`` and above in\nextrapolated channels), so the bound is capped at ``0.1``.",
+        "description": "One unresolved local BeamFITS source and fixed load options.\n\nThe full-efield accepted subset is selected with exactly one authored\nliteral on this block.  ``uvbeam_peak_common_v1`` names an accepted *subset* of the\ncommitted bytes, not a normalizing operation: RadioSim renormalizes nothing\nunder either literal, and the two are different accepted interpretations of\nthe same ``beam_type == \"efield\"`` file rather than a strict widening of one\nanother.\n\nTwo opt-in fields, accepted only with ``uvbeam_peak_common_v1``, let an\nunconverted electromagnetic-solver export (a CST or similar E-field file)\nreach that subset.  Each names the one operation RadioSim then performs on\nits private copy of the data; the file on disk is never changed.\n\n``file_normalization: physical`` accepts a file whose\n``data_normalization`` is ``'physical'``: every intrinsic channel is\ndivided by its own maximum over both vector axes, both feeds and the\ncomplete stored grid, and the bandpass is reset to one.  The default\n``peak`` requires an already peak-normalized file with unit bandpass.\n``file_normalization: solid_angle`` does the same for a file labelled\n``'solid_angle'``: that label is the peak beam divided by its solid angle, one\npositive constant per channel, so the same division recovers the peak beam.\n\n``zenith_row_tolerance`` relaxes the zenith predicate to a relative spread\nof the de-spun ``za = 0`` row, and replaces that row by its de-spun\nazimuth mean, so the zenith is one physical matrix: the spread must stay\nwithin ``atol + zenith_row_tolerance * scale``.  Unset, the strict bound\n``atol + rtol * scale`` applies (``1e-12 + 1e-10 * scale`` for\n``complex128``) and no sample is changed.  Simulated beams\nhold the row only to about ``1e-4`` of its scale (``1e-3`` and above in\nextrapolated channels), so the bound is capped at ``0.1``.\n\n``angular_interpolation`` is the spline through the stored azimuth and\nzenith-angle samples, under either ``normalization``: ``bilinear`` (error\nsecond order in the grid step) or, opt-in, ``bicubic`` (fourth order for a\nsmooth beam; it needs at least four zenith-angle rows, may overshoot\nbetween nodes, and spreads a sharp feature or noisy samples over\nneighbouring cells).\n\n``time_convention`` states which phasors the file's complex samples are,\nunder either ``normalization``: ``exp_plus_i_omega_t`` (RadioSim's own\nconvention, samples used as stored) or ``exp_minus_i_omega_t`` (samples\nconjugated on load).  BeamFITS has no field for it and the two readings\ngive different visibilities, so there is no default: a file with any\nnonzero imaginary part is refused without it.  A file whose samples are\nall real has no phase to read and is refused with it.  Both are decided\nwhen the file is loaded, not when the document is validated.",
         "properties": {
           "angular_interpolation": {
-            "const": "bilinear",
             "default": "bilinear",
+            "enum": [
+              "bilinear",
+              "bicubic"
+            ],
             "title": "Angular Interpolation",
             "type": "string"
           },
@@ -2320,7 +2406,8 @@
             "default": "peak",
             "enum": [
               "peak",
-              "physical"
+              "physical",
+              "solid_angle"
             ],
             "title": "File Normalization",
             "type": "string"
@@ -2353,6 +2440,22 @@
             "format": "path",
             "title": "Path",
             "type": "string"
+          },
+          "time_convention": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exp_plus_i_omega_t",
+                  "exp_minus_i_omega_t"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Time Convention"
           },
           "zenith_row_tolerance": {
             "anyOf": [
@@ -2456,17 +2559,39 @@
       },
       "FeedEllipseConfig": {
         "additionalProperties": false,
-        "description": "The polarization ellipse one feed is matched to.\n\nParameters\n----------\norientation_deg\n    Position angle of the ellipse's major axis, in degrees, North through\n    East, in the same topocentric frame and sense as ``feed_rotation_deg``\n    (so the frame rotation ``P`` acts on it exactly as on an ideal pair).\n    Normalized into ``(-180, 180]`` at resolution; a feed at ``theta`` and\n    one at ``theta + 180`` differ in the sign of their voltage.\nellipticity_deg\n    Ellipticity angle ``epsilon`` in ``[-45, 45]``: ``tan|epsilon|`` is the\n    minor-to-major axis ratio, ``0`` a linear feed, ``+-45`` a circular one.\n    The sign is the handedness, read under the pair's ``handedness``.",
+        "description": "The polarization ellipse one feed is matched to.\n\nParameters\n----------\norientation_deg\n    Position angle of the ellipse's major axis, in degrees, North through\n    East, in the same topocentric frame and sense as ``feed_rotation_deg``\n    (so the frame rotation ``P`` acts on it exactly as on an ideal pair).\n    Normalized into ``(-180, 180]`` at resolution; a feed at ``theta`` and\n    one at ``theta + 180`` differ in the sign of their voltage.\nellipticity_deg\n    Ellipticity angle ``epsilon`` in ``[-45, 45]``: ``tan|epsilon|`` is the\n    minor-to-major axis ratio, ``0`` a linear feed, ``+-45`` a circular one.\n    The sign is the handedness, read under the pair's ``handedness``.\n\nEither angle may be a list, one value per frequency of the pair's\n``frequency_table``; a single number beside it holds at every frequency.",
         "properties": {
           "ellipticity_deg": {
-            "maximum": 45.0,
-            "minimum": -45.0,
-            "title": "Ellipticity Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 45.0,
+                "minimum": -45.0,
+                "type": "number"
+              },
+              {
+                "items": {
+                  "maximum": 45.0,
+                  "minimum": -45.0,
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Ellipticity Deg"
           },
           "orientation_deg": {
-            "title": "Orientation Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Orientation Deg"
           }
         },
         "required": [
@@ -2476,12 +2601,62 @@
         "title": "FeedEllipseConfig",
         "type": "object"
       },
+      "FeedFrequencyTableConfig": {
+        "additionalProperties": false,
+        "description": "The frequencies a feed's ellipse is tabulated at, and how it is read.\n\nParameters\n----------\nfrequencies_hz\n    Strictly increasing node frequencies in Hz.\ninterpolation\n    How a channel between two nodes is read.  There is no default: the two\n    linear rules agree on the nodes and differ between them.\n\n    * ``exact`` -- nothing is interpolated; every channel must be a node.\n    * ``linear_angles`` -- ``orientation_deg`` and ``ellipticity_deg`` are\n      each linear in frequency.  The orientation follows the path as\n      written, so a feed turning through 180 degrees is written ``179``\n      then ``181``.\n    * ``linear_response`` -- the feed's complex response row is linear in\n      frequency and is rescaled to unit norm.\noutside_table\n    What a channel outside the table does.  ``refuse`` (also what an omitted\n    field means) rejects the run; ``hold_edge_value`` uses the edge node's\n    feed.  A table is never continued along a slope.",
+        "properties": {
+          "frequencies_hz": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            "minItems": 1,
+            "title": "Frequencies Hz",
+            "type": "array"
+          },
+          "interpolation": {
+            "enum": [
+              "exact",
+              "linear_angles",
+              "linear_response"
+            ],
+            "title": "Interpolation",
+            "type": "string"
+          },
+          "outside_table": {
+            "default": "refuse",
+            "enum": [
+              "refuse",
+              "hold_edge_value"
+            ],
+            "title": "Outside Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "frequencies_hz",
+          "interpolation"
+        ],
+        "title": "FeedFrequencyTableConfig",
+        "type": "object"
+      },
       "FeedPairConfig": {
         "additionalProperties": false,
-        "description": "A general receptor pair: two feeds, each its own polarization ellipse.\n\nThe pair need be neither orthogonal nor ideal.  Feed ``k``'s response row\nin the canonical sky columns ``(North, East)`` is::\n\n    r_k = cos(eps_k) (cos t_k, sin t_k) + i s sin(eps_k) (-sin t_k, cos t_k)\n\nwith ``t_k`` the orientation, ``eps_k`` the ellipticity and ``s = +1``\nunder ``ieee``/``iau``, ``-1`` under ``optics``; the receptor matrix is\n``C = [r_first; r_second]``.  ``eps = 0`` reproduces a linear feed at\n``t`` and ``eps = +-45`` (IAU sense) the circular ``R``/``L`` feeds,\nincluding the phase ``exp(-+i t)`` an ideal circular pair rotated by\n``t`` carries.\n\nParameters\n----------\nlabels\n    The correlation labels the pair's native products are reported\n    under: ``linear`` (feeds ``x``, ``y``; products ``XX..YY``) or\n    ``circular`` (``r``, ``l``; ``RR..LL``).  A general pair is always\n    reported natively, so ``receptors.output_basis`` must resolve to this\n    basis; a conversion into the other basis is refused.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\nfirst, second\n    The ``x`` (or ``r``) feed and the ``y`` (or ``l``) feed.",
+        "description": "A general receptor pair: two feeds, each its own polarization ellipse.\n\nThe pair need be neither orthogonal nor ideal.  Feed ``k``'s response row\nin the canonical sky columns ``(North, East)`` is::\n\n    r_k = cos(eps_k) (cos t_k, sin t_k) + i s sin(eps_k) (-sin t_k, cos t_k)\n\nwith ``t_k`` the orientation, ``eps_k`` the ellipticity and ``s = +1``\nunder ``ieee``/``iau``, ``-1`` under ``optics``; the receptor matrix is\n``C = [r_first; r_second]``.  ``eps = 0`` reproduces a linear feed at\n``t`` and ``eps = +-45`` (IAU sense) the circular ``R``/``L`` feeds,\nincluding the phase ``exp(-+i t)`` an ideal circular pair rotated by\n``t`` carries.\n\nParameters\n----------\nlabels\n    The correlation labels the pair's native products are reported\n    under: ``linear`` (feeds ``x``, ``y``; products ``XX..YY``) or\n    ``circular`` (``r``, ``l``; ``RR..LL``).  A general pair is always\n    reported natively, so ``receptors.output_basis`` must resolve to this\n    basis; a conversion into the other basis is refused.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\nfirst, second\n    The ``x`` (or ``r``) feed and the ``y`` (or ``l``) feed.\nfrequency_table\n    Set when an angle of either feed is a list\n    (:class:`FeedFrequencyTableConfig`): the pair, and so ``C``, then varies\n    with frequency.  Both feeds share the one table.",
         "properties": {
           "first": {
             "$ref": "#/$defs/FeedEllipseConfig"
+          },
+          "frequency_table": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeedFrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "handedness": {
             "enum": [
@@ -3251,6 +3426,28 @@
         "title": "GainTermConfig",
         "type": "object"
       },
+      "GaussianFeedConfig": {
+        "additionalProperties": false,
+        "description": "A balanced (Huygens) feed with a Gaussian voltage pattern.\n\n``edge_taper_db`` is the power the feed has lost at the edge of its cone,\n``subreflector_half_angle_deg`` from its axis; zero is an isotropic cone.",
+        "properties": {
+          "edge_taper_db": {
+            "minimum": 0.0,
+            "title": "Edge Taper Db",
+            "type": "number"
+          },
+          "kind": {
+            "const": "gaussian",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "edge_taper_db"
+        ],
+        "title": "GaussianFeedConfig",
+        "type": "object"
+      },
       "GaussianTaperConfig": {
         "additionalProperties": false,
         "description": "Gaussian direct circular-aperture illumination.",
@@ -3379,7 +3576,7 @@
       },
       "InstrumentConfig": {
         "additionalProperties": false,
-        "description": "Frozen instrument input before any source resolution.\n\nParameters\n----------\nsource\n    Exactly one discriminated source of positions and identities.\nlocation\n    Optional explicit location, required for local-layout formats.\ndefault_diameter_m\n    Optional strict positive fallback diameter.\ndiameter_overrides\n    Ordered, immutable tagged per-antenna diameter overrides.",
+        "description": "Frozen instrument input before any source resolution.\n\nParameters\n----------\nsource\n    Exactly one discriminated source of positions and identities.\nlocation\n    Optional explicit location, required for local-layout formats.\ndefault_diameter_m\n    Optional strict positive fallback diameter.\ndiameter_overrides\n    Ordered, immutable tagged per-antenna diameter overrides.\nmount_type\n    Optional mount of every antenna of a local layout (``radiosim``,\n    ``casa_loc`` or ``mwa_metafits``), formats that record none.  Unset, the\n    mount is unspecified, which the solvers treat as ``fixed``.  Rejected\n    for datasets and known telescopes, whose metadata carry the mount.\nmount_overrides\n    Ordered, immutable tagged per-antenna mounts for an array of mixed\n    mounts; each takes precedence over ``mount_type``.  Local layouts only.",
         "properties": {
           "default_diameter_m": {
             "anyOf": [
@@ -3412,6 +3609,33 @@
               }
             ],
             "default": null
+          },
+          "mount_overrides": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/AntennaMountOverrideConfig"
+            },
+            "title": "Mount Overrides",
+            "type": "array"
+          },
+          "mount_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "alt-az",
+                  "equatorial",
+                  "fixed",
+                  "alt-az+nasmyth-l",
+                  "alt-az+nasmyth-r"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mount Type"
           },
           "source": {
             "discriminator": {
@@ -3524,10 +3748,45 @@
         "title": "IonexTecModel",
         "type": "object"
       },
+      "IonosphereSharedGeometryTolerance": {
+        "additionalProperties": false,
+        "description": "The error ``jones.Z`` accepts from ``antenna_geometry: array_reference``.\n\nParameters\n----------\nslant_tec_tecu\n    The largest error of an antenna's slant column, in TECU; a baseline can\n    have twice it.  One TECU is ``8.45e9 / nu[Hz]`` radians of phase, and at\n    most 0.18 rad m^-2 of a rotation measure derived from the column, for a\n    70 microtesla field.",
+        "properties": {
+          "slant_tec_tecu": {
+            "exclusiveMinimum": 0.0,
+            "title": "Slant Tec Tecu",
+            "type": "number"
+          }
+        },
+        "required": [
+          "slant_tec_tecu"
+        ],
+        "title": "IonosphereSharedGeometryTolerance",
+        "type": "object"
+      },
       "IonosphereTermConfig": {
         "additionalProperties": false,
-        "description": "The ``Z`` term: ionospheric dispersive phase and Faraday rotation.\n\n``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the\nplasma's refractive index is below one, so the dispersive factor is a\nphase *advance* (positive phase for a positive slant TEC).\n\nParameters\n----------\ntec\n    The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a\n    seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).\nshell_height_km\n    The thin shell's height above the surface, in kilometres.  350 km is the\n    conventional value and the default.  Not written with ``ionex``, whose\n    file defines its own shell.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the thin-shell\n    mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s\n    ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about\n    3.14 for a 350 km shell -- so what fails at low elevation is the\n    thin-shell approximation rather than the arithmetic.\nfaraday\n    A configured rotation measure, used as written.  Optional; with neither\n    Faraday block ``Z`` is a scalar phase and commutes with everything.\nfaraday_from_tec\n    A rotation measure derived from this block's own slant column and the\n    geomagnetic field.  Optional, and exclusive with ``faraday``; an absent\n    block is left out of the dump.",
+        "description": "The ``Z`` term: ionospheric dispersive phase and Faraday rotation.\n\n``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the\nplasma's refractive index is below one, so the dispersive factor is a\nphase *advance* (positive phase for a positive slant TEC).\n\nParameters\n----------\ntec\n    The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a\n    seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).\nantenna_geometry\n    Whose slant factor and elevation floor each antenna gets.  Required,\n    with no default.  ``per_antenna`` is the antenna's own;\n    ``array_reference`` is the array reference position's for every antenna.\n    Pierce points are each antenna's own under both.\narray_reference_tolerance\n    The largest error accepted from ``array_reference``, and required with it.\n    The run is refused when the largest error possible for one of its\n    antennas and directions exceeds it.\nshell_height_km\n    The thin shell's height above the surface, in kilometres.  350 km is the\n    conventional value and the default.  Not written with ``ionex``, whose\n    file defines its own shell.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the thin-shell\n    mapping.  Required for the same reason as on ``T``.  Unlike ``T``'s\n    ``1 / sin(el)``, the slant factor is *bounded* at the horizon -- about\n    3.14 for a 350 km shell -- so what fails at low elevation is the\n    thin-shell approximation rather than the arithmetic.\nfaraday\n    A configured rotation measure, used as written.  Optional; with neither\n    Faraday block ``Z`` is a scalar phase and commutes with everything.\nfaraday_from_tec\n    A rotation measure derived from this block's own slant column and the\n    geomagnetic field.  Optional, and exclusive with ``faraday``; an absent\n    block is left out of the dump.",
         "properties": {
+          "antenna_geometry": {
+            "enum": [
+              "per_antenna",
+              "array_reference"
+            ],
+            "title": "Antenna Geometry",
+            "type": "string"
+          },
+          "array_reference_tolerance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/IonosphereSharedGeometryTolerance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "faraday": {
             "anyOf": [
               {
@@ -3591,6 +3850,7 @@
         },
         "required": [
           "tec",
+          "antenna_geometry",
           "minimum_elevation_deg"
         ],
         "title": "IonosphereTermConfig",
@@ -3884,7 +4144,7 @@
       },
       "LayoutFileSourceConfig": {
         "additionalProperties": false,
-        "description": "One retained local file or dataset instrument source.\n\nParameters\n----------\nkind\n    Discriminator for a layout-file source.\npath\n    Unresolved user-authored path. No filesystem access occurs here.\nformat\n    Exact retained source-format contract.\ntelescope_name\n    Explicit normalized instrument identity where required by the format.\nantenna_numbering\n    Required for ``mwa_metafits`` and rejected for every other format: the\n    TILEDATA column that numbers the antennas.  ``tile`` is the ``Tile``\n    column (the tile ID, as pyuvdata numbers MWA antennas),\n    ``correlator_input`` the ``Antenna`` column (the 0-based correlator\n    slot), and ``tile_rank`` numbers the tiles 1 to N in increasing ``Tile``\n    order (as WODEN does).  The antenna name is ``TileName`` in every case.",
+        "description": "One retained local file or dataset instrument source.\n\nParameters\n----------\nkind\n    Discriminator for a layout-file source.\npath\n    Unresolved user-authored path. No filesystem access occurs here.\nformat\n    Exact retained source-format contract.\ntelescope_name\n    Explicit normalized instrument identity where required by the format.\nantenna_numbering\n    Required for ``mwa_metafits`` and rejected for every other format: the\n    TILEDATA column that numbers the antennas.  ``tile`` is the ``Tile``\n    column (the tile ID, as pyuvdata numbers MWA antennas),\n    ``correlator_input`` the ``Antenna`` column (the 0-based correlator\n    slot), and ``tile_rank`` numbers the tiles 1 to N in increasing ``Tile``\n    order (as WODEN does).  The antenna name is ``TileName`` in every case.\ntile_height\n    Required for ``mwa_metafits`` and rejected for every other format: what\n    the TILEDATA ``Height`` column holds.  ``height_code`` is the MWA\n    definition, under which Height includes the altitude of the array\n    centre: local Up plus 377.8269 m, or the height above the ellipsoid for\n    the long-baseline tiles, as the ``Height_Code`` column says (without\n    that column, the tiles named ``LB...``).  ``local_up`` takes Height as\n    the Up offset from the array centre, unchanged, as pyuvdata does.",
         "properties": {
           "antenna_numbering": {
             "anyOf": [
@@ -3936,6 +4196,22 @@
             ],
             "default": null,
             "title": "Telescope Name"
+          },
+          "tile_height": {
+            "anyOf": [
+              {
+                "enum": [
+                  "height_code",
+                  "local_up"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tile Height"
           }
         },
         "required": [
@@ -4131,15 +4407,29 @@
       },
       "MModeExecutionConfig": {
         "additionalProperties": false,
-        "description": "The strict ``execution.mmode`` block.\n\nThe three convention fields are required exact literals, so a document\ncannot select an unreviewed forward model, frame or harmonic convention by\nspelling a different string.  Integers are strict and booleans are not\nintegers.  ``working_memory_bytes`` is used only for deterministic\nscheduling and does not enter ``scientific_sha256``; the resolved chunk\nschedule and the measured peak do enter provenance.",
+        "description": "The strict ``execution.mmode`` block.\n\nThe three convention fields are required exact literals, so a document\ncannot select an unreviewed forward model, frame or harmonic convention by\nspelling a different string.  Integers are strict and booleans are not\nintegers.  ``working_memory_bytes`` is used only for deterministic\nscheduling and does not enter ``scientific_sha256``; the resolved chunk\nschedule and the measured peak do enter provenance.\n\n``deficit_tolerance`` is the largest difference from the frozen direct sum\nthe truncation gate accepts, as a fraction of the largest direct visibility,\nor ``\"recorded_only\"`` to accept any converging difference and record it.\nIt has no default: a source that rises or sets leaves a difference of\nseveral per cent at a small ``lmax``, and whether that is acceptable is the\nuser's decision.",
         "properties": {
           "convention": {
             "const": "radiosim.mmode-forward.v1",
             "title": "Convention",
             "type": "string"
           },
+          "deficit_tolerance": {
+            "anyOf": [
+              {
+                "const": "recorded_only",
+                "type": "string"
+              },
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              }
+            ],
+            "title": "Deficit Tolerance"
+          },
           "frame_model": {
-            "const": "radiosim.frozen-cirs-rigid-era.v1",
+            "const": "radiosim.frozen-cirs-rigid-era.v2",
             "title": "Frame Model",
             "type": "string"
           },
@@ -4176,7 +4466,8 @@
           "lmax",
           "mmax",
           "quadrature_nside",
-          "working_memory_bytes"
+          "working_memory_bytes",
+          "deficit_tolerance"
         ],
         "title": "MModeExecutionConfig",
         "type": "object"
@@ -4240,6 +4531,7 @@
                 "circular_aperture": "#/$defs/CircularApertureBeamModelConfig",
                 "elliptical_aperture": "#/$defs/EllipticalApertureBeamModelConfig",
                 "numerical_illumination": "#/$defs/NumericalIlluminationBeamModelConfig",
+                "offset_dual_reflector": "#/$defs/OffsetDualReflectorBeamModelConfig",
                 "rectangular_aperture": "#/$defs/RectangularApertureBeamModelConfig",
                 "short_dipole": "#/$defs/ShortDipoleBeamModelConfig"
               },
@@ -4263,6 +4555,9 @@
               },
               {
                 "$ref": "#/$defs/ShortDipoleBeamModelConfig"
+              },
+              {
+                "$ref": "#/$defs/OffsetDualReflectorBeamModelConfig"
               }
             ],
             "title": "Analytic Model"
@@ -4332,6 +4627,28 @@
         "title": "MixedBeamsConfig",
         "type": "object"
       },
+      "MizuguchiDragoneClaimConfig": {
+        "additionalProperties": false,
+        "description": "The pair is meant to be compensated; a feed axis off by more is refused.\n\n``max_equivalent_tilt_deg`` bounds the angle between the feed axis and the\naxis of the equivalent paraboloid.",
+        "properties": {
+          "kind": {
+            "const": "mizuguchi_dragone",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_equivalent_tilt_deg": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max Equivalent Tilt Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "max_equivalent_tilt_deg"
+        ],
+        "title": "MizuguchiDragoneClaimConfig",
+        "type": "object"
+      },
       "ModifiedSingleLayerSlantMapping": {
         "additionalProperties": false,
         "description": "The modified single-layer mapping (MSLM) of Schaer and CODE.\n\n``F(z) = 1 / cos z'`` with ``sin z' = R sin(alpha z) / (R + H)``, ``R`` the\nfile's base radius.  CODE's global maps are estimated with\n``H = 506.7 km`` and ``alpha = 0.9782``, the fit to JPL's extended slab\nmodel; both are written here rather than assumed.  ``alpha = 1`` with ``H``\nthe file's height is the thin shell.  The pierce point stays on the file's\nown layer: only the slant factor uses ``H`` and ``alpha``.",
@@ -4373,6 +4690,22 @@
         "title": "MonopoleConvention",
         "type": "string"
       },
+      "NoCompensationClaimConfig": {
+        "additionalProperties": false,
+        "description": "No claim: the feed axis is used as authored, whatever it gives.",
+        "properties": {
+          "kind": {
+            "const": "not_claimed",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "NoCompensationClaimConfig",
+        "type": "object"
+      },
       "NoiseConfig": {
         "additionalProperties": false,
         "description": "The ``noise:`` section: additive thermal noise on the finished cube.",
@@ -4382,7 +4715,9 @@
               {
                 "enum": [
                   "noise_and_receiver_bias",
-                  "receiver_bias_only"
+                  "receiver_bias_only",
+                  "oskar_noise_and_bias",
+                  "oskar_noise_only"
                 ],
                 "type": "string"
               },
@@ -4407,7 +4742,10 @@
             "title": "Bandwidth Factor"
           },
           "generator": {
-            "const": "radiosim.philox4x32-10.box-muller.v1",
+            "enum": [
+              "radiosim.philox4x32-10.box-muller.v1",
+              "oskar.philox4x32-10.box-muller.v1"
+            ],
             "title": "Generator",
             "type": "string"
           },
@@ -4571,6 +4909,150 @@
         "title": "ObservationTimeFieldEpoch",
         "type": "object"
       },
+      "OffsetDualReflectorBeamModelConfig": {
+        "additionalProperties": false,
+        "description": "An unblocked offset Gregorian or Cassegrain pair (D17, row 30).\n\nThe aperture field is traced in geometrical optics and transformed.  Every\nfield is required.  In the plane of symmetry, with the aperture centre at\n``aperture_centre_offset_m`` from the main axis:\n``subreflector_axis_angle_deg`` is the tilt of the line from the main focus\nto the feed, positive when the feed lies on the far side of the main axis\nfrom the aperture centre; ``feed_axis_angle_deg`` is the angle from that\nline to the feed axis, signed so that a compensated pair has\n``tan(alpha/2) = (1 + e)/(1 - e) tan(beta/2)``.\n``subreflector_half_angle_deg`` is the half angle of the feed cone the\nsubreflector fills, which states its size.\n``offset_direction_position_angle_deg`` is the direction from the main axis\ntoward the aperture centre, North through East in the dish body frame, seen\nlooking out along the boresight.",
+        "properties": {
+          "aperture_centre_offset_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Aperture Centre Offset M",
+            "type": "number"
+          },
+          "compensation": {
+            "discriminator": {
+              "mapping": {
+                "mizuguchi_dragone": "#/$defs/MizuguchiDragoneClaimConfig",
+                "not_claimed": "#/$defs/NoCompensationClaimConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/MizuguchiDragoneClaimConfig"
+              },
+              {
+                "$ref": "#/$defs/NoCompensationClaimConfig"
+              }
+            ],
+            "title": "Compensation"
+          },
+          "convention": {
+            "const": "geometrical_optics_aperture_field_v1",
+            "title": "Convention",
+            "type": "string"
+          },
+          "feed": {
+            "discriminator": {
+              "mapping": {
+                "cosine_power": "#/$defs/CosinePowerFeedConfig",
+                "gaussian": "#/$defs/GaussianFeedConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/GaussianFeedConfig"
+              },
+              {
+                "$ref": "#/$defs/CosinePowerFeedConfig"
+              }
+            ],
+            "title": "Feed"
+          },
+          "feed_axis_angle_deg": {
+            "gt": -180.0,
+            "lt": 180.0,
+            "title": "Feed Axis Angle Deg",
+            "type": "number"
+          },
+          "interfocal_distance_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Interfocal Distance M",
+            "type": "number"
+          },
+          "kind": {
+            "const": "offset_dual_reflector",
+            "default": "offset_dual_reflector",
+            "title": "Kind",
+            "type": "string"
+          },
+          "main_focal_length_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Main Focal Length M",
+            "type": "number"
+          },
+          "offset_direction_position_angle_deg": {
+            "ge": -360.0,
+            "le": 360.0,
+            "title": "Offset Direction Position Angle Deg",
+            "type": "number"
+          },
+          "shaping": {
+            "discriminator": {
+              "mapping": {
+                "conic": "#/$defs/ConicSurfacesConfig",
+                "uniform": "#/$defs/UniformApertureConfig",
+                "uniform_gaussian": "#/$defs/UniformGaussianApertureConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ConicSurfacesConfig"
+              },
+              {
+                "$ref": "#/$defs/UniformApertureConfig"
+              },
+              {
+                "$ref": "#/$defs/UniformGaussianApertureConfig"
+              }
+            ],
+            "title": "Shaping"
+          },
+          "subreflector_axis_angle_deg": {
+            "gt": -180.0,
+            "lt": 180.0,
+            "title": "Subreflector Axis Angle Deg",
+            "type": "number"
+          },
+          "subreflector_eccentricity": {
+            "exclusiveMinimum": 0.0,
+            "title": "Subreflector Eccentricity",
+            "type": "number"
+          },
+          "subreflector_half_angle_deg": {
+            "exclusiveMaximum": 90.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Subreflector Half Angle Deg",
+            "type": "number"
+          },
+          "system": {
+            "enum": [
+              "gregorian",
+              "cassegrain"
+            ],
+            "title": "System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "convention",
+          "system",
+          "main_focal_length_m",
+          "aperture_centre_offset_m",
+          "offset_direction_position_angle_deg",
+          "subreflector_eccentricity",
+          "interfocal_distance_m",
+          "subreflector_axis_angle_deg",
+          "feed_axis_angle_deg",
+          "subreflector_half_angle_deg",
+          "feed",
+          "compensation",
+          "shaping"
+        ],
+        "title": "OffsetDualReflectorBeamModelConfig",
+        "type": "object"
+      },
       "OffsetReflectorConfig": {
         "additionalProperties": false,
         "description": "The cross-polarization of an offset paraboloid (owner decision D18, L3).\n\nEvery field is required.  ``system`` states what ``focal_length_m`` and\n``feed_tilt_deg`` describe: the parent paraboloid of a single offset\nreflector, or the equivalent paraboloid of an offset dual-reflector system\n(Rusch et al. 1990).  The two readings use the same closed form.\n``feed_tilt_deg`` is the angle between the feed axis and the parent axis,\npositive toward the aperture centre; zero is the identity and is rejected.\n``aperture_centre_offset_m`` is the distance of the projected aperture\ncentre from the parent axis.  ``offset_direction_position_angle_deg`` is the\ndirection from the parent axis toward the aperture centre in the aperture\nplane, North through East in the dish body frame, seen looking out along the\nboresight.",
@@ -4620,7 +5102,7 @@
       },
       "OpenWaveguideIlluminationConfig": {
         "additionalProperties": false,
-        "description": "Open-waveguide illumination parameters.\n\n``form`` is required, with no default (row 62): ``te10_ground_plane_bor1_v1``\nis the TE10 aperture on a ground plane (Balanis section 12.5.2) reduced to\nthe BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;\n``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an\nE-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.\n``b_over_lambda`` is the broad wall, the H-plane dimension.",
+        "description": "Open-waveguide illumination parameters.\n\n``form`` is required, with no default (row 62): ``te10_ground_plane_bor1_v1``\nis the TE10 aperture on a ground plane (Balanis section 12.5.2) reduced to\nthe BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;\n``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an\nE-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.\n``b_over_lambda`` is the broad wall, the H-plane dimension.  Both widths are\nin wavelengths at every channel, so the feed is achromatic: its pattern does\nnot narrow with frequency as that of a waveguide of fixed size does.",
         "properties": {
           "b_over_lambda": {
             "default": 0.7,
@@ -5346,10 +5828,53 @@
         "title": "ReceptorOverrideConfig",
         "type": "object"
       },
+      "ReceptorSharedGeometryTolerance": {
+        "additionalProperties": false,
+        "description": "The error ``receptors`` accepts from ``antenna_geometry: array_reference``.\n\nParameters\n----------\nframe_angle_rad\n    The largest error of one antenna's feed angle in a direction, in radians.\n    Turning both ends of a baseline by ``x`` turns ``Q + iU`` by ``2 x``.",
+        "properties": {
+          "frame_angle_rad": {
+            "exclusiveMinimum": 0.0,
+            "title": "Frame Angle Rad",
+            "type": "number"
+          }
+        },
+        "required": [
+          "frame_angle_rad"
+        ],
+        "title": "ReceptorSharedGeometryTolerance",
+        "type": "object"
+      },
       "ReceptorsConfig": {
         "additionalProperties": false,
-        "description": "Frozen receptor input before any instrument resolution.\n\nParameters\n----------\ndefault\n    The receptor definition applied to every antenna first.\noverrides\n    Ordered, immutable partial per-antenna overrides.\noutput_basis\n    The requested common output basis for the whole array.  ``auto``\n    follows a homogeneous array and rejects a mixed one.\nframe\n    Which way the receptors of a beam that carries no feed orientation of\n    its own -- a scalar beam ``E = e I2``, or a squinted beam built from\n    one -- point on the sky, on ``fixed``, unspecified, ``alt-az`` and\n    Nasmyth mounts.  One array-wide value, with no default:\n\n    * ``celestial`` -- the receptors follow the celestial ``(North, East)``\n      pair at every direction (``X`` is celestial East).  On a rotating\n      mount this describes an equatorial mount, not a parked dish.\n    * ``az_za`` -- the receptors follow each direction's own vertical\n      circle: the per-direction parallactic rotation of pyuvsim, matvis,\n      WODEN and OSKAR.  Undefined at the zenith, so a source exactly there\n      is rejected.\n    * ``ludwig3`` -- the ground-fixed frame: Ludwig's third definition\n      about the antenna's boresight, an orthonormal rotation at every\n      direction that equals the receptors' ground orientation at the\n      boresight.\n\n    The frame is required only when it can change the result: when the\n    sky carries Stokes ``Q`` or ``U``, or when the array's antennas would\n    not all be rotated alike.  A run that needs it and omits it is\n    rejected before the solver runs.  ``equatorial`` antennas (feeds that\n    track the sky) and full-efield beams (which carry their own feed\n    frame) are never rotated by it.  The ``mmode`` solver accepts only\n    ``celestial`` in this release.\n\nNotes\n-----\nThe default instance resolves every antenna as linear with zero feed\nrotation and a ``linear_xy`` output basis.  Under the declared east-X\nconvention its receptor matrix is the North/East-to-X/Y permutation, not\nthe historical identity matrix.",
+        "description": "Frozen receptor input before any instrument resolution.\n\nParameters\n----------\ndefault\n    The receptor definition applied to every antenna first.\noverrides\n    Ordered, immutable partial per-antenna overrides.\noutput_basis\n    The requested common output basis for the whole array.  ``auto``\n    follows a homogeneous array and rejects a mixed one.\nframe\n    Which way the receptors of a beam that carries no feed orientation of\n    its own -- a scalar beam ``E = e I2``, or a squinted beam built from\n    one -- point on the sky, on ``fixed``, unspecified, ``alt-az`` and\n    Nasmyth mounts.  One array-wide value, with no default:\n\n    * ``celestial`` -- the receptors follow the celestial ``(North, East)``\n      pair at every direction (``X`` is celestial East).  On a rotating\n      mount this describes an equatorial mount, not a parked dish.\n    * ``az_za`` -- the receptors follow each direction's own vertical\n      circle: the per-direction parallactic rotation of pyuvsim, matvis,\n      WODEN and OSKAR.  Undefined at the zenith, so a source exactly there\n      is rejected.\n    * ``ludwig3`` -- the ground-fixed frame: Ludwig's third definition\n      about the antenna's boresight, an orthonormal rotation at every\n      direction that equals the receptors' ground orientation at the\n      boresight.\n\n    The frame is required only when it can change the result: when the\n    sky carries Stokes ``Q`` or ``U``, or when the array's antennas would\n    not all be rotated alike.  A run that needs it and omits it is\n    rejected before the solver runs.  ``equatorial`` antennas (feeds that\n    track the sky) and full-efield beams (which carry their own feed\n    frame) are never rotated by it.\nantenna_geometry\n    Where the angles of an ``az_za`` or ``ludwig3`` frame are taken.\n    Required with either of them, with no default, and refused with\n    ``celestial`` or no frame, which read no antenna's horizon:\n\n    * ``per_antenna`` -- each antenna's own latitude, longitude and\n      vertical, so every feed follows its own ground.\n    * ``array_reference`` -- every antenna uses the angles at the array\n      reference position.\narray_reference_tolerance\n    The largest feed-angle error accepted from ``array_reference``, and\n    required with it.  The run is refused when the largest error possible\n    for one of the antennas the frame rotates, at its directions, exceeds it.\n\nNotes\n-----\nThe default instance resolves every antenna as linear with zero feed\nrotation and a ``linear_xy`` output basis.  Under the declared east-X\nconvention its receptor matrix is the North/East-to-X/Y permutation, not\nthe historical identity matrix.",
         "properties": {
+          "antenna_geometry": {
+            "anyOf": [
+              {
+                "enum": [
+                  "per_antenna",
+                  "array_reference"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Antenna Geometry"
+          },
+          "array_reference_tolerance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ReceptorSharedGeometryTolerance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "default": {
             "$ref": "#/$defs/ReceptorDefinitionConfig"
           },
@@ -5585,13 +6110,36 @@
       },
       "SingleFeedConfig": {
         "additionalProperties": false,
-        "description": "One receptor: an antenna with a single feed.\n\nThe feed's response row in the canonical sky columns ``(North, East)`` is\nthe one-feed form of :class:`FeedPairConfig`::\n\n    c = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)\n\nThe antenna has no second receptor, so every correlation product that would\nneed one is absent from its baselines: flagged, with zero weight and no\nvalue (NaN), never a zero.\n\nParameters\n----------\nlabel\n    The correlation slot the feed reports under: ``x`` or ``y`` (products\n    ``XX..YY``), ``r`` or ``l`` (``RR..LL``).  ``receptors.output_basis``\n    must resolve to the label's basis: a lone feed has no partner, so no\n    basis change exists for it.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\norientation_deg\n    Position angle of the ellipse's major axis, North through East, as for\n    :class:`FeedEllipseConfig`.  An ideal ``x`` feed of an unrotated\n    linear array is ``90`` (``X`` is East), an ideal ``y`` is ``0``.\nellipticity_deg\n    Ellipticity angle in ``[-45, 45]``: ``0`` linear, ``+-45`` circular.",
+        "description": "One receptor: an antenna with a single feed.\n\nThe feed's response row in the canonical sky columns ``(North, East)`` is\nthe one-feed form of :class:`FeedPairConfig`::\n\n    c = cos(eps) (cos t, sin t) + i s sin(eps) (-sin t, cos t)\n\nThe antenna has no second receptor, so every correlation product that would\nneed one is absent from its baselines: flagged, with zero weight and no\nvalue (NaN), never a zero.\n\nParameters\n----------\nlabel\n    The correlation slot the feed reports under: ``x`` or ``y`` (products\n    ``XX..YY``), ``r`` or ``l`` (``RR..LL``).  ``receptors.output_basis``\n    must resolve to the label's basis: a lone feed has no partner, so no\n    basis change exists for it.\nhandedness\n    The reading of the ellipticity sign; see :data:`HandednessConvention`.\norientation_deg\n    Position angle of the ellipse's major axis, North through East, as for\n    :class:`FeedEllipseConfig`.  An ideal ``x`` feed of an unrotated\n    linear array is ``90`` (``X`` is East), an ideal ``y`` is ``0``.\nellipticity_deg\n    Ellipticity angle in ``[-45, 45]``: ``0`` linear, ``+-45`` circular.\nfrequency_table\n    Set when either angle is a list (:class:`FeedFrequencyTableConfig`).",
         "properties": {
           "ellipticity_deg": {
-            "maximum": 45.0,
-            "minimum": -45.0,
-            "title": "Ellipticity Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 45.0,
+                "minimum": -45.0,
+                "type": "number"
+              },
+              {
+                "items": {
+                  "maximum": 45.0,
+                  "minimum": -45.0,
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Ellipticity Deg"
+          },
+          "frequency_table": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeedFrequencyTableConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "handedness": {
             "enum": [
@@ -5613,8 +6161,18 @@
             "type": "string"
           },
           "orientation_deg": {
-            "title": "Orientation Deg",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Orientation Deg"
           }
         },
         "required": [
@@ -6293,8 +6851,30 @@
       },
       "SmearingTermConfig": {
         "additionalProperties": false,
-        "description": "The ``Q`` term: time and bandwidth smearing.\n\n``Q_pqs = sinc(pi dnu tau_res) sinc(pi dt nu_f)``.\n\nParameters\n----------\nbandwidth_smearing, time_smearing\n    Which envelopes are active.  Both are **required** and neither has a\n    default, for the same reason ``P.enabled`` is required: which mechanism\n    a run models is a scientific decision, and a default would silently make\n    it RadioSim's.  Both ``false`` parses and is then rejected at resolution.\n\nNotes\n-----\nThere is deliberately no ``channel_width_hz`` and no ``integration_time_s``\nhere.  ``dnu`` is the run's own resolved per-channel width and ``dt`` its\nresolved per-sample integration time; a field for either would be a second,\ncontradictable statement of something the observation configuration already\nfixes, and a simulation that smeared over a bandwidth different from the one\nit reports in its own result would be exactly the fabrication.",
+        "description": "The ``Q`` term: time and bandwidth smearing.\n\n``Q_pqs = sinc(pi dnu tau_res) sinc(pi dt nu_f)``.\n\nParameters\n----------\nbandwidth_smearing, time_smearing\n    Which envelopes are active.  Both are **required** and neither has a\n    default, for the same reason ``P.enabled`` is required: which mechanism\n    a run models is a scientific decision, and a default would silently make\n    it RadioSim's.  Both ``false`` parses and is then rejected at resolution.\nbandwidth_delay_terms\n    Which of the run's non-geometric delay terms decorrelate the band within\n    a channel, beside the geometric delay: any of ``Rc``, ``Kd``, ``X``,\n    ``T`` and ``Z``, or ``[]`` for none.  Listing a term says its delay acts\n    on the signal before it is channelized; leaving it out says it is a\n    phase per channel, applied at the channel centre only.  Required when\n    ``bandwidth_smearing`` is on and the run carries a delay in one of the\n    five, and refused when nothing would read it.  With ``Rc``, ``X`` or a\n    ``Kd`` whose two feeds differ, the bandwidth factor differs between the\n    products of two feeds.\n\nNotes\n-----\nThere is deliberately no ``channel_width_hz`` and no ``integration_time_s``\nhere.  ``dnu`` is the run's own resolved per-channel width and ``dt`` its\nresolved per-sample integration time; a field for either would be a second,\ncontradictable statement of something the observation configuration already\nfixes, and a simulation that smeared over a bandwidth different from the one\nit reports in its own result would be exactly the fabrication.",
         "properties": {
+          "bandwidth_delay_terms": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "Rc",
+                    "Kd",
+                    "X",
+                    "T",
+                    "Z"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Bandwidth Delay Terms"
+          },
           "bandwidth_smearing": {
             "title": "Bandwidth Smearing",
             "type": "boolean"
@@ -6660,10 +7240,58 @@
         "title": "TrackedPhaseCenterConfig",
         "type": "object"
       },
+      "TroposphereSharedGeometryTolerance": {
+        "additionalProperties": false,
+        "description": "The error ``jones.T`` accepts from ``antenna_geometry: array_reference``.\n\nEach value is for one antenna; a baseline can have twice it.\n\nParameters\n----------\nslant_delay_m\n    The largest error of an antenna's slant delay, in metres of path.\nslant_opacity\n    The largest error of an antenna's slant power opacity, in nepers.  Required\n    exactly when the block has an ``opacity``.",
+        "properties": {
+          "slant_delay_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Slant Delay M",
+            "type": "number"
+          },
+          "slant_opacity": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Slant Opacity"
+          }
+        },
+        "required": [
+          "slant_delay_m"
+        ],
+        "title": "TroposphereSharedGeometryTolerance",
+        "type": "object"
+      },
       "TroposphereTermConfig": {
         "additionalProperties": false,
-        "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  It carries both\n    the delay and the opacity.  Required, with no default.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required.  ``0`` accepts\n    every direction the horizon mask passes; ITU-R P.676 opacity needs\n    at least 5.\nsurface_meteorology\n    The surface weather at the array reference position.  Required by\n    ``zenith_delay.kind: saastamoinen`` and by ITU-R P.676 opacity, refused\n    when nothing reads it.\ngeoid_undulation_m\n    ``N``, the height of the geoid above the WGS84 ellipsoid at the site,\n    in metres (EGM2008 or another geoid model; RadioSim ships none).  Each\n    antenna's height above mean sea level is its own ellipsoidal height\n    minus ``N``.  Required when a height above sea level is read\n    (Saastamoinen, Niell, ITU-R P.676) and refused otherwise.  ``0`` states\n    that the ellipsoidal heights are used as heights above sea level.\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
+        "description": "The ``T`` term: tropospheric delay and opacity.\n\n``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.\n\nParameters\n----------\nzenith_delay\n    The zenith delay pair, either written out or from Saastamoinen.\nmapping_function\n    ``simple`` is the flat-atmosphere ``1 / sin(el)``; ``niell`` is the\n    Niell (1996) three-term continued fraction with its published\n    latitude-, season- and height-dependent coefficients.  It carries both\n    the delay and the opacity.  Required, with no default.\nantenna_geometry\n    Whose elevation the mapping functions read, and whose latitude the\n    Niell and Saastamoinen formulae do.  Required, with no default.\n    ``per_antenna`` is each antenna's own; ``array_reference`` is the array\n    reference position's for every antenna.\narray_reference_tolerance\n    The largest error accepted from ``array_reference``, and required with it.\n    The run is refused when the largest error possible for one of its\n    antennas and directions exceeds it.\nminimum_elevation_deg\n    The elevation below which this run declines to evaluate the mapping\n    function, which diverges at the horizon.  Required.  ``0`` accepts\n    every direction the horizon mask passes; ITU-R P.676 opacity needs\n    at least 5.\nsurface_meteorology\n    The surface weather at the array reference position.  Required by\n    ``zenith_delay.kind: saastamoinen`` and by ITU-R P.676 opacity, refused\n    when nothing reads it.\ngeoid_undulation_m\n    ``N``, the height of the geoid above the WGS84 ellipsoid at the site,\n    in metres (EGM2008 or another geoid model; RadioSim ships none).  Each\n    antenna's height above mean sea level is its own ellipsoidal height\n    minus ``N``.  Required when a height above sea level is read\n    (Saastamoinen, Niell, ITU-R P.676) and refused otherwise.  ``0`` states\n    that the ellipsoidal heights are used as heights above sea level.\nopacity\n    The optional opacity sub-block.  Absent means a transparent atmosphere,\n    which is the case in which ``T`` is unitary.",
         "properties": {
+          "antenna_geometry": {
+            "enum": [
+              "per_antenna",
+              "array_reference"
+            ],
+            "title": "Antenna Geometry",
+            "type": "string"
+          },
+          "array_reference_tolerance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TroposphereSharedGeometryTolerance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "geoid_undulation_m": {
             "anyOf": [
               {
@@ -6749,6 +7377,7 @@
         "required": [
           "zenith_delay",
           "mapping_function",
+          "antenna_geometry",
           "minimum_elevation_deg"
         ],
         "title": "TroposphereTermConfig",
@@ -6844,6 +7473,51 @@
         "title": "TurbulentTecModel",
         "type": "object"
       },
+      "UniformApertureConfig": {
+        "additionalProperties": false,
+        "description": "Both surfaces shaped for a uniform aperture power density.",
+        "properties": {
+          "kind": {
+            "const": "uniform",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "UniformApertureConfig",
+        "type": "object"
+      },
+      "UniformGaussianApertureConfig": {
+        "additionalProperties": false,
+        "description": "Both surfaces shaped for a uniform centre with a Gaussian roll-off.\n\nThe aperture power density is 1 inside ``uniform_radius_fraction`` of the\naperture radius and falls as a Gaussian to ``edge_taper_db`` at the rim\n(D. I. L. de Villiers and R. Lehmensiek, URSI Radio Sci. Lett. 3, 2021,\nEq. 2, with ``b_q = edge_taper_db ln(10)/10`` and ``r_q`` the fraction).",
+        "properties": {
+          "edge_taper_db": {
+            "exclusiveMinimum": 0.0,
+            "title": "Edge Taper Db",
+            "type": "number"
+          },
+          "kind": {
+            "const": "uniform_gaussian",
+            "title": "Kind",
+            "type": "string"
+          },
+          "uniform_radius_fraction": {
+            "exclusiveMaximum": 1.0,
+            "minimum": 0.0,
+            "title": "Uniform Radius Fraction",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "edge_taper_db",
+          "uniform_radius_fraction"
+        ],
+        "title": "UniformGaussianApertureConfig",
+        "type": "object"
+      },
       "UniformTaperConfig": {
         "additionalProperties": false,
         "description": "Uniform direct circular-aperture illumination.",
@@ -6929,6 +7603,20 @@
             ],
             "default": null,
             "title": "Phase Center"
+          },
+          "pixel_sum_accuracy": {
+            "anyOf": [
+              {
+                "maximum": 0.1,
+                "minimum": 0.001,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pixel Sum Accuracy"
           },
           "sky_representation": {
             "default": "point_sources",
@@ -7241,6 +7929,16 @@
         {
           "argument": "polarization_spectrum",
           "config_key": "polarization_spectrum",
+          "required": "unknown"
+        },
+        {
+          "argument": "gaussian_shape_frame",
+          "config_key": "gaussian_shape_frame",
+          "required": "unknown"
+        },
+        {
+          "argument": "gaussian_phase_center_deg",
+          "config_key": "gaussian_phase_center_deg",
           "required": "unknown"
         }
       ],
@@ -7890,6 +8588,11 @@
           "required": "unknown"
         },
         {
+          "argument": "limit_sizes_with_angle",
+          "config_key": "limit_sizes_with_angle",
+          "required": "unknown"
+        },
+        {
           "argument": "spectral_index",
           "config_key": "spectral_index",
           "required": true,
@@ -7980,6 +8683,11 @@
             0.2
           ],
           "required": false
+        },
+        {
+          "argument": "spectral_index_bounds",
+          "config_key": "spectral_index_bounds",
+          "required": "unknown"
         }
       ],
       "output_mode": "polymorphic",
@@ -8017,8 +8725,7 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "loader_default": 0.0,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "reference_frequency_hz",
@@ -8234,6 +8941,11 @@
           "required_by": "loader signature"
         },
         {
+          "argument": "bright_catalog_spectral_index_range",
+          "config_key": "bright_catalog_spectral_index_range",
+          "required": "unknown"
+        },
+        {
           "argument": "confusion_flux_range_jy",
           "config_key": "confusion_flux_range_jy",
           "required": "unknown"
@@ -8257,6 +8969,11 @@
             0.2
           ],
           "required": false
+        },
+        {
+          "argument": "confusion_spectral_index_bounds",
+          "config_key": "confusion_spectral_index_bounds",
+          "required": "unknown"
         },
         {
           "argument": "nside",
@@ -8872,6 +9589,14 @@
           "stage": "config validation"
         },
         {
+          "code": "mmode_quadrature_azimuth",
+          "error": "ConfigSemanticError",
+          "field": "execution.mmode.mmax",
+          "message": "execution.mmode.mmax must be less than 2 * execution.mmode.quadrature_nside: the transfer quadrature's 4 * quadrature_nside equally spaced azimuths cannot tell m = 2 * quadrature_nside from m = -2 * quadrature_nside.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
           "code": "mmode_start_time_resolution",
           "error": "ConfigSemanticError",
           "field": "obs_time.start_time",
@@ -8907,7 +9632,23 @@
           "code": "mmode_static_gain",
           "error": "ConfigSemanticError",
           "field": "jones.G.time_model.kind",
-          "message": "execution.simulator='mmode' requires jones.G.time_model.kind='constant'.",
+          "message": "execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
+          "code": "mmode_static_gain",
+          "error": "ConfigSemanticError",
+          "field": "jones.G.per_antenna[<index>].time_model.kind",
+          "message": "execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
+          "code": "mmode_static_gain",
+          "error": "ConfigSemanticError",
+          "field": "jones.G.fluctuation",
+          "message": "execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.",
           "solver": "mmode",
           "stage": "config validation"
         },
@@ -8916,14 +9657,6 @@
           "error": "ConfigSemanticError",
           "field": "sky_model.sources[<index>].tangent_polarization_frame",
           "message": "polarized m-mode input requires an explicit canonical tangent-polarization frame.",
-          "solver": "mmode",
-          "stage": "config validation"
-        },
-        {
-          "code": "mmode_phase_center",
-          "error": "ConfigSemanticError",
-          "field": "beams.pointing",
-          "message": "execution.simulator='mmode' requires the canonical fixed zenith-drift phase centre.",
           "solver": "mmode",
           "stage": "config validation"
         },
@@ -8993,11 +9726,31 @@
       "run_rules": [
         {
           "called_in_package": true,
-          "code": "mmode_public_components",
+          "code": "mmode_troposphere_horizon",
           "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "execution.simulator='mmode' supports point-source components only in this phase; a HEALPix-bearing sky requires a future accepted phase.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
+          "field": "jones.T",
+          "message": "execution.simulator='mmode' supports jones.T only for a sky that stays above the horizon: a source here sets or comes within about 0.1 degrees of the horizon, where the mapping function diverges and its harmonic expansion does not converge; use execution.simulator='rime' or a circumpolar sky.",
+          "raised_in": "radiosim.core.mmode.solver._require_term_elevations",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_static_gain",
+          "error": "UnsupportedConfigError",
+          "field": "jones.G.<field>",
+          "message": "execution.simulator='mmode' requires a gain that is constant in time: a time-varying gain multiplies the visibilities of one sample only and has no transfer function; use execution.simulator='rime'.",
+          "raised_in": "radiosim.core.mmode.solver._jones_stationarity_issues",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_time_smearing",
+          "error": "UnsupportedConfigError",
+          "field": "jones.Q.time_smearing",
+          "message": "execution.simulator='mmode' integrates each exposure exactly; jones.Q.time_smearing must be false, and bandwidth_smearing may stay true.",
+          "raised_in": "radiosim.core.mmode.solver._jones_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
@@ -9005,39 +9758,39 @@
           "called_in_package": true,
           "code": "mmode_public_jones",
           "error": "UnsupportedConfigError",
-          "field": "jones",
-          "message": "execution.simulator='mmode' does not yet support optional Jones terms; use rime or remove the jones configuration.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
+          "field": "jones.<term.name>",
+          "message": "execution.simulator='mmode' has no stationarity rule for this Jones term; use execution.simulator='rime' or remove the term.",
+          "raised_in": "radiosim.core.mmode.solver._jones_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
         {
           "called_in_package": true,
-          "code": "mmode_public_spectrum",
+          "code": "mmode_ionosphere_ionex",
           "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "execution.simulator='mmode' supports power-law and piecewise power-law point-source spectra, with a rotation measure and polarization tables; sampled, log-polynomial and ordinary-polynomial spectra require rime.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
+          "field": "jones.Z.tec",
+          "message": "execution.simulator='mmode' requires an ionosphere that is constant in time; these IONEX maps differ between epochs or are rotated with the Sun. Use execution.simulator='rime'.",
+          "raised_in": "radiosim.core.mmode.solver._ionosphere_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
         {
           "called_in_package": true,
-          "code": "mmode_public_beam",
+          "code": "mmode_ionosphere_drift",
           "error": "UnsupportedConfigError",
-          "field": "beams",
-          "message": "execution.simulator='mmode' does not support beams.squint; use rime or remove the squint. Scalar beams, full-efield FITS beams and the analytic short_dipole are supported.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
+          "field": "jones.Z.tec.drift",
+          "message": "execution.simulator='mmode' requires an ionospheric screen fixed to the ground; a screen that drifts over the array has no transfer function. Remove jones.Z.tec.drift or use execution.simulator='rime'.",
+          "raised_in": "radiosim.core.mmode.solver._ionosphere_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
         {
-          "called_in_package": false,
-          "code": "mmode_m1_scalar_only",
+          "called_in_package": true,
+          "code": "mmode_ionosphere_field_epoch",
           "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V requires full-Stokes support.",
-          "raised_in": "radiosim.simulator.mmode.MModeSimulator.validate_scalar_sky_payload",
+          "field": "jones.Z.faraday_from_tec.field_epoch",
+          "message": "execution.simulator='mmode' requires a geomagnetic field that is constant in time; jones.Z.faraday_from_tec.field_epoch kind 'observation_time' reads the field at each sample's date. Use kind 'fixed' with a decimal_year, or execution.simulator='rime'.",
+          "raised_in": "radiosim.core.mmode.solver._ionosphere_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
@@ -9063,6 +9816,16 @@
         },
         {
           "called_in_package": true,
+          "code": "mmode_receptor_frequency_table",
+          "error": "UnsupportedConfigError",
+          "field": "receptors",
+          "message": "execution.simulator 'mmode' cannot carry a receptor tabulated against frequency (receptors.*.feeds.frequency_table or receptors.*.single_feed.frequency_table): its receptor cells build one C per antenna for the whole band. Use execution.simulator 'rime'.",
+          "raised_in": "radiosim.simulator.mmode._refuse_tabulated_receptors",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
           "code": "mmode_single_feed",
           "error": "UnsupportedConfigError",
           "field": "receptors",
@@ -9076,7 +9839,17 @@
           "code": "mmode_offset_reflector",
           "error": "UnsupportedConfigError",
           "field": "beams",
-          "message": "execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.",
+          "message": "execution.simulator='mmode' does not support beams.model.offset_reflector: its two displaced circular hands have not been checked against the direct solver under m-mode; use rime or remove the block.",
+          "raised_in": "radiosim.simulator.mmode._offset_reflector_issues",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_offset_dual_reflector",
+          "error": "UnsupportedConfigError",
+          "field": "beams",
+          "message": "execution.simulator='mmode' does not support beams.model.kind='offset_dual_reflector': its response is a full matrix outside the scalar and full-efield beams the m-mode solver was verified with; use rime.",
           "raised_in": "radiosim.simulator.mmode._offset_reflector_issues",
           "solver": "mmode",
           "stage": "run"

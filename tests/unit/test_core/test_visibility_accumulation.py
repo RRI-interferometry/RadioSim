@@ -84,7 +84,9 @@ from radiosim.core.visibility import calculate_visibility
 from radiosim.core.visibility_healpix import calculate_visibility_healpix
 from tests.fixtures.configs import valid_config_mapping
 
-LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m)
+LOCATION = EarthLocation.from_geodetic(
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+)
 OBSTIME = Time("2025-01-01T00:00:00")
 TIME_GRID = build_observation_time_grid(
     start_time=OBSTIME.isot,

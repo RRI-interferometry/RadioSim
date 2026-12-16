@@ -35,6 +35,9 @@ Input models
 .. autoclass:: radiosim.io.instrument_config.AntennaDiameterOverrideConfig
    :members:
 
+.. autoclass:: radiosim.io.instrument_config.AntennaMountOverrideConfig
+   :members:
+
 .. autoclass:: radiosim.io.instrument_config.BaselineSelectionConfig
    :members:
 
@@ -201,15 +204,17 @@ which names
 the time-grid, frame and harmonic conventions, the sidereal sample count and
 the ``lmax``/``mmax``/``quadrature_nside`` truncation, the quadrature and
 truncation policies, the tangent polarization frame, the Stokes ``V`` basis
-bridge, the bundled IERS table digest, the frame-certificate digest and the
-transform execution policy.  That arm's key set is ordered, so it is the one
+bridge, the bundled IERS table digest, the frame-certificate digest, the
+transform execution policy and the complete truncation-gate record
+(``direct_gate``).  That arm's key set is ordered, so it is the one
 provenance payload written in its declared order rather than alphabetically,
 and a reader that cannot reproduce the order refuses the file rather than
 accepting a re-sorted subset.  ``LoadedSimulationResult.solver`` returns the
 reconstructed arm — ``MModeSolverResultProvenance`` for an m-mode file — so a
-deserialized result is never silently relabelled ``rime``.  The gate record and
-frozen certificate cubes an m-mode *run* carries are deliberately outside the
-stored snapshot; the deserialized arm refuses them rather than returning a
+deserialized result is never silently relabelled ``rime``.  Its
+``direct_gate`` is the record of the run that wrote the file.  The identities of
+the frozen certificate cubes an m-mode *run* carries are outside the stored
+snapshot; the deserialized arm refuses them rather than returning a
 plausible-looking zero.
 
 An m-mode run's UTC sample centres and integration widths are mapped from its
@@ -322,10 +327,38 @@ their readers.  Neither reader reconstructs a native ``SimulationResult`` or
 baseline-inner layout and explicitly maps the result's own correlation labels —
 ``XX, XY, YX, YY`` for ``linear_xy`` or ``RR, RL, LR, LL`` for ``circular_rl`` —
 into each file's standard ordering.  It derives the ICRS first-time zenith from
-the first two-part UTC centre, phases exactly once before writing, records both
+the first two-part UTC centre, phases exactly once before writing (the stored
+data are ``conj(V) * exp(+2*pi*i*(b_up - w)*nu/c)``, or ``conj(V)`` for a tracked
+phase centre), records both
 source fingerprints, the resolved ``polarization_basis``, the
 ``receptor_sha256``, and the original zenith-drift semantics in HISTORY, and
 never mutates the source result.
+
+The ``uvw``, the sidereal times and the phasing are RadioSim's own, evaluated at
+each sample's two-part UTC instant: ``w`` points to the apparent phase centre and
+``v`` along the exact image of the phase frame's north.  pyuvdata measures that
+north along a 1 degree chord, so ``UVData.phase`` applied again turns ``u`` and
+``v`` about ``w`` (by 1.2e-5 rad at declination -31 degrees, 8.4e-5 at 69 and
+2e-2 at 89, each measured over one observation) without changing a visibility.
+When it loads a file whose phase centre is near a pole, or with very long
+baselines, pyuvdata warns that "the uvw_array does not match the expected
+values": that message compares the file with the chord.  RadioSim's readers
+compare ``w`` and the length of ``(u, v)`` instead.
+
+A run with ``jones.Q`` is smeared as by a correlator that removed the delay of
+the run's own phase centre: the fixed local zenith at every sample, or the tracked
+centre.  The file is phased to one sidereal centre either way, and its samples
+cannot show which delay the correlator removed, so a smeared file states it in one
+HISTORY line, for example ``smearing=bandwidth+time;
+correlator_delay_reference=local_zenith_at_each_sample;residual_delay=b.(s-z)/c``
+(one line, no space), and in the ``smearing`` field of the projection record.  The
+JSON summary has the same record as ``jones.smearing``; an HDF5 result holds the
+``Q`` settings and the phase centre it follows from.  A file without the line was
+computed without smearing.  Compare a drift file with a simulator that smears about
+zero delay, or about the file's phase centre, only after allowing for that
+difference.
+
+.. autofunction:: radiosim.io.standard_visibility.smearing_convention
 
 Polarization mapping
 ^^^^^^^^^^^^^^^^^^^^

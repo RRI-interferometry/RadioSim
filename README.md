@@ -107,7 +107,7 @@ instrument = InstrumentConfig(
     location=InstrumentLocationConfig(
         longitude_deg=21.4283,
         latitude_deg=-30.72152,
-        height_m=1073.0,
+        height_m=1051.69,
     ),
     default_diameter_m=14.0,
 )
@@ -154,7 +154,7 @@ instrument:
   location:
     longitude_deg: 21.4283
     latitude_deg: -30.72152
-    height_m: 1073.0
+    height_m: 1051.69
   default_diameter_m: 14.0
   diameter_overrides: []
 
@@ -231,7 +231,8 @@ every section.
   per-antenna dish diameters; baseline selection by correlation, length and
   azimuth.
 - **Beams**: analytic aperture beams (circular, rectangular, elliptical, with
-  illumination tapers), FITS beams through pyuvdata, per antenna or shared,
+  illumination tapers), traced offset dual reflectors (conic or shaped), FITS
+  beams through pyuvdata, per antenna or shared,
   and full-efield beams (`short_dipole` and FITS).
 - **Receptors**: linear or circular feed pairs with a static feed rotation;
   results in one array-wide basis.
@@ -269,9 +270,12 @@ Read these before using RadioSim for science.
 - It is not fast. The time and frequency loops run in Python. JAX on CPU has
   been slower than NumPy in every benchmark run so far. On the one GPU measured
   (RTX 3090), larger problems ran faster than NumPy and small ones slower. Run `pixi run bench` to measure your own machine.
-- `mmode` refuses at `run()`: HEALPix or hybrid skies, any optional Jones
-  term, sampled, log-polynomial and ordinary-polynomial spectra, and
-  `beams.squint`. A polarized `mmode` run must name `receptors.frame`. Use
+- `mmode` refuses any Jones term that changes with time. A static turbulent
+  ionospheric screen runs, but its fluctuation is integrated source by source and
+  is slow. Sources that rise and set are accurate to several per
+  cent at a small `lmax`, and its truncation gate refuses a source whose track
+  runs beside the horizon, so a full-sky HEALPix map
+  is better served by `rime`. A polarized `mmode` run must name `receptors.frame`. Use
   `rime` for these inputs.
 - Not supported: single-feed or multi-feed antennas, elliptical or
   non-orthogonal feed pairs, a receptor basis that changes with frequency or

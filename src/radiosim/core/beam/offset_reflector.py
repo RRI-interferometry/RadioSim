@@ -204,6 +204,10 @@ class OffsetReflectorEvaluator:
     def voltage_feature_scale_rad(self, frequency_hz: float) -> float:
         return float(self._scalar.voltage_feature_scale_rad(frequency_hz))
 
+    def native_operator_ceiling(self, frequency_hz: float) -> float:
+        """Return the scalar pattern's bound: ``C_c`` is unitary."""
+        return float(self._scalar.native_operator_ceiling(frequency_hz))
+
     def evaluate_numpy(
         self,
         altitude_rad: np.ndarray,

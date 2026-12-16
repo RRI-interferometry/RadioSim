@@ -109,7 +109,7 @@ def _simulate(
             "--longitude",
             "21.4",
             "--height",
-            "1073",
+            "1051.69",
             "--start-time",
             "2025-01-01T00:00:00",
             "--exposure-rule",
@@ -216,10 +216,11 @@ _REFUSALS: dict[str, tuple[dict[str, Any], dict[str, str], str]] = {
         "must not contain '!' or BEL",
     ),
     "name_with_bel": ({"second_name": "A\x07B"}, {}, "must not contain '!' or BEL"),
-    "diameter_not_single_precision": (
-        {"diameter_m": "14.6"},
+    # float32 holds 14.6 to 4e-7 m; this one it holds only as zero.
+    "diameter_below_single_precision": (
+        {"diameter_m": "1e-46"},
         {},
-        "exact single-precision values",
+        "positive finite single-precision value",
     ),
     "non_ascii_telescope": ({}, {"telescope": "Télescope"}, "name must be ASCII"),
 }
@@ -385,7 +386,7 @@ def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(
         tmp_path,
         second_number=16_777_217,
         second_name="ANTENNA_1",
-        diameter_m="13.6",
+        diameter_m="1e-46",
     )
     refused = _simulate(beyond, "--format", "uvfits", "--output", str(target))
     assert refused.exit_code == 1
@@ -394,7 +395,7 @@ def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(
         assert message in _flat(refused.output)
 
     layout = _layout(
-        tmp_path, second_number=16_777_216, second_name="ANTENNA1", diameter_m="13.5"
+        tmp_path, second_number=16_777_216, second_name="ANTENNA1", diameter_m="13.6"
     )
 
     result = _simulate(layout, "--format", "uvfits", "--output", str(target))
@@ -404,7 +405,10 @@ def test_simulate_decides_each_uvfits_antenna_limit_at_its_boundary(
     with fits.open(target) as handle:
         antennas = handle["AIPS AN"].data
         assert [str(name) for name in antennas["ANNAME"]] == ["ANT0", "ANTENNA1"]
-        assert [float(value) for value in antennas["DIAMETER"]] == [13.5, 13.5]
+        assert [float(value) for value in antennas["DIAMETER"]] == [
+            13.600000381469727,
+            13.600000381469727,
+        ]
 
 
 def test_simulate_writes_antenna_names_with_other_punctuation(
@@ -915,7 +919,12 @@ def _ludwig3_pointing_mapping(
     mapping["instrument"]["source"] = source
     if source["kind"] == "known_telescope":
         mapping["instrument"].pop("location", None)
-    mapping["receptors"] = {"frame": "ludwig3", "default": {"basis": "linear"}}
+    mapping["receptors"] = {
+        "frame": "ludwig3",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        "default": {"basis": "linear"},
+    }
     mapping["beams"] = {
         "mode": "analytic",
         "pointing": {"default": {"form": "azimuth_tilt", "elevation_offset_deg": 5.0}},

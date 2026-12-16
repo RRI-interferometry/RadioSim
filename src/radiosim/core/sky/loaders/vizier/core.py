@@ -2502,6 +2502,7 @@ def _load_from_vizier_catalog(
     load_duplicate_partners: bool = False,
     source_sizes: str | None = None,
     size_upper_limits: str | None = None,
+    limit_sizes_with_angle: str | None = None,
     resolved_test: str | None = None,
     resolved_error_multiple: float | None = None,
     spectral_index: str | None = None,
@@ -2623,6 +2624,10 @@ def _load_from_vizier_catalog(
     size_upper_limits : {"zero", "half", "limit"}
         Required under ``source_sizes="intrinsic"`` on NVSS, whose axes may be
         upper limits: such an axis loads as 0, half the limit or the limit.
+    limit_sizes_with_angle : {"point", "ellipse"}
+        Required under ``size_upper_limits`` ``"half"`` or ``"limit"``: a row
+        whose axes are both upper limits but which has a position angle loads
+        as a point, or as the ellipse of its scaled limits at that angle.
     resolved_test : {"size_errors", "flux_ratio"}
         Required under ``source_sizes="intrinsic"`` on TGSS, whose fitted
         axes include the 25 arcsec beam: how a row is judged resolved (and its
@@ -2672,6 +2677,7 @@ def _load_from_vizier_catalog(
         catalog=f"Catalog '{catalog_key}'",
         source_sizes=source_sizes,
         size_upper_limits=size_upper_limits,
+        limit_sizes_with_angle=limit_sizes_with_angle,
         resolved_test=resolved_test,
         resolved_error_multiple=resolved_error_multiple,
     )

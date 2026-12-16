@@ -72,7 +72,10 @@ def test_osx_64_is_pinned_at_the_sse42_level_rosetta_reports(monkeypatch) -> Non
     legacy = _x86_pin(monkeypatch, "darwin", (2, 3))
     grouped = _x86_pin(monkeypatch, "darwin", (2, 4))
     assert legacy.openblas_coretype == grouped.openblas_coretype == "Nehalem"
-    assert legacy.expected_dispatch == ("SSSE3", "SSE41", "POPCNT", "SSE42")
+    # conda-forge's osx-64 NumPy 2.3 is built with SSSE3 in its baseline, so the
+    # dispatch list starts above it (the linux-64 build's baseline stops at SSE3).
+    assert legacy.expected_dispatch == ("SSE41", "POPCNT", "SSE42")
+    assert legacy.numpy_enable == "SSE41 POPCNT SSE42"
     # NumPy 2.4's baseline is X86_V2 (SSE4.2); enabling only it dispatches nothing
     # above the baseline.
     assert (grouped.numpy_enable, grouped.expected_dispatch) == ("X86_V2", ())

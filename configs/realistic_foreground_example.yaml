@@ -14,7 +14,7 @@ instrument:
   location:
     longitude_deg: 21.4283
     latitude_deg: -30.72152
-    height_m: 1073.0
+    height_m: 1051.69
   default_diameter_m: 14.0
   diameter_overrides: []
 
@@ -87,11 +87,17 @@ sky_model:
         # (one stated index for every row).
         spectral_index: catalogue
         missing_spectral_index: -0.8
-      # Must equal haslam's 2 Jy source cut at 408 MHz scaled to gleam's
-      # 200 MHz with the power-law index -0.7, 2 * (200/408)**-0.7 Jy: the
-      # catalogue then starts where the map's sources stop. Any other value is
-      # refused (a lower floor counts sources twice, a higher one loses them).
-      bright_catalog_flux_min_jy: 3.2943604304344283
+      # haslam lacks every source of 2 Jy or more at 408 MHz; the recipe keeps
+      # exactly the gleam sources that reach 2 Jy there with their own spectrum.
+      # The source spectral indices (S ~ nu^alpha) the load must allow for
+      # (required, no default). The GLEAM EGC rows above 1 Jy run from -2.25 to
+      # +2.01.
+      bright_catalog_spectral_index_range: [-2.5, 2.1]
+      # How deep gleam is loaded at 200 MHz (required, no default). A source of
+      # 2 Jy at 408 MHz with index +2.1 has 2 * (200/408)**2.1 = 0.4475 Jy at
+      # 200 MHz; a higher floor than that is refused, a lower one only loads
+      # more rows.
+      bright_catalog_flux_min_jy: 0.44
       nside: 128
       include_cmb: false
       seed: 42
@@ -101,6 +107,12 @@ visibility:
   # What a pixel keeps when aberration moves it: its flux (catalogue_flux) or
   # its brightness (apparent_brightness). Required for a HEALPix component.
   healpix_pixel_measure: catalogue_flux
+  # Required here, no default: the largest acceptable error of the sum over the
+  # map's pixels, as a fraction of the autocorrelation (0.001 to 0.1). RadioSim
+  # warns when the map is coarser than this needs and changes nothing.
+  # At this file's NSIDE 128, 0.1 and 0.01 are met (they need 64) and 0.001
+  # would warn and advise 512.
+  pixel_sum_accuracy: 0.01
 
 execution:
   backend: numpy

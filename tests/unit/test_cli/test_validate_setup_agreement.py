@@ -24,7 +24,9 @@ from click.testing import CliRunner
 
 from radiosim import Simulator
 from radiosim.cli.main import cli
-from radiosim.io.config_resolution import ConfigResolutionError
+from radiosim.io.config_resolution import (
+    ConfigResolutionError,
+)
 from tests.fixtures.configs import (
     HYBRID_SKY_SOURCES,
     valid_config_mapping,
@@ -59,12 +61,13 @@ def _mmode(tmp_path: Path, **sections: Any) -> dict[str, Any]:
             "sky_loading": {"executor": "thread", "max_workers": 1},
             "mmode": {
                 "convention": "radiosim.mmode-forward.v1",
-                "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+                "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
                 "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
                 "lmax": 4,
                 "mmax": 4,
                 "quadrature_nside": 8,
                 "working_memory_bytes": 1 << 30,
+                "deficit_tolerance": "recorded_only",
             },
         },
         **sections,
@@ -111,7 +114,9 @@ def _fits_beams(tmp_path: Path, *, full_efield: bool) -> dict[str, Any]:
         written = write_efield_beamfits(tmp_path / "beam")
         return fits_beams_block(written.path, normalization=FULL_EFIELD_NORMALIZATION)
     written = write_scalar_efield_beamfits(tmp_path / "beam")
-    return fits_beams_block(written.path, normalization="peak")
+    return fits_beams_block(
+        written.path, normalization="peak", time_convention="exp_plus_i_omega_t"
+    )
 
 
 def _squint(
@@ -155,6 +160,55 @@ def _aperture_beams(*, legs: bool = False, surface: bool = False) -> dict[str, A
     }
 
 
+def _drifting_screen() -> dict[str, Any]:
+    """A ``jones:`` section m-mode refuses: a screen that drifts over the array."""
+    return {
+        "Z": {
+            "antenna_geometry": "per_antenna",
+            "tec": {
+                "kind": "turbulent",
+                "vertical_tec_tecu": 10.0,
+                "seed": 7,
+                "screen_plane": "ground_projected",
+                "strength": {
+                    "kind": "differential_tec_rms",
+                    "rms_tecu": 0.1,
+                    "separation_m": 10000.0,
+                },
+                "outer_scale": {"kind": "von_karman", "outer_scale_m": 100000.0},
+                "drift": {
+                    "velocity": {
+                        "kind": "east_north",
+                        "east_m_per_s": 100.0,
+                        "north_m_per_s": 0.0,
+                    },
+                    "reference_epoch_utc": "2025-01-01T00:00:00",
+                },
+            },
+            "minimum_elevation_deg": 1.0,
+        }
+    }
+
+
+def _offset_reflector_beams() -> dict[str, Any]:
+    """An offset reflector, the beam subset m-mode still refuses."""
+    return {
+        "mode": "analytic",
+        "model": {
+            "kind": "circular_aperture",
+            "taper": {"kind": "uniform"},
+            "offset_reflector": {
+                "convention": "adatia_rudge_squint_equivalent_v1",
+                "system": "single_offset",
+                "focal_length_m": 14.0,
+                "feed_tilt_deg": 31.67,
+                "aperture_centre_offset_m": 8.4,
+                "offset_direction_position_angle_deg": 30.0,
+            },
+        },
+    }
+
+
 def _rime_squint(tmp_path: Path, **sections: Any) -> dict[str, Any]:
     squint = sections.pop("squint")
     mapping = _rime(tmp_path, **sections)
@@ -164,7 +218,13 @@ def _rime_squint(tmp_path: Path, **sections: Any) -> dict[str, Any]:
 
 def _mmode_healpix(tmp_path: Path, **sections: Any) -> dict[str, Any]:
     mapping = _mmode(
-        tmp_path, visibility={"sky_representation": "healpix_map"}, **sections
+        tmp_path,
+        visibility={
+            "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
+            "healpix_pixel_measure": "catalogue_flux",
+        },
+        **sections,
     )
     mapping["sky_model"] = _healpix_sky()
     return mapping
@@ -240,14 +300,28 @@ _CASES: dict[str, tuple[Builder, bool]] = {
     "mmode_point_power_law": (_mmode, True),
     "mmode_healpix_sky": (
         lambda p: _with(
-            _mmode(p, visibility={"sky_representation": "healpix_map"}),
+            _mmode(
+                p,
+                visibility={
+                    "sky_representation": "healpix_map",
+                    "pixel_sum_accuracy": 0.01,
+                    "healpix_pixel_measure": "catalogue_flux",
+                },
+            ),
             sky_model=_healpix_sky(),
         ),
-        False,
+        True,
     ),
     "mmode_hybrid_sky": (
         lambda p: _with(
-            _mmode(p, visibility={"sky_representation": "hybrid"}),
+            _mmode(
+                p,
+                visibility={
+                    "sky_representation": "hybrid",
+                    "pixel_sum_accuracy": 0.01,
+                    "healpix_pixel_measure": "catalogue_flux",
+                },
+            ),
             sky_model={
                 "flux_unit": "Jy",
                 # The fixture's two payloads are disjoint by construction;
@@ -257,10 +331,14 @@ _CASES: dict[str, tuple[Builder, bool]] = {
                 "sources": [dict(source) for source in HYBRID_SKY_SOURCES],
             },
         ),
-        False,
+        True,
     ),
     "mmode_optional_jones": (
         lambda p: _mmode(p, jones={"G": {"amplitude_error": 0.02}}),
+        True,
+    ),
+    "mmode_moving_ionosphere": (
+        lambda p: _mmode(p, jones=_drifting_screen()),
         False,
     ),
     "mmode_jones_identity": (lambda p: _mmode(p, jones={"G": {}}), False),
@@ -269,7 +347,7 @@ _CASES: dict[str, tuple[Builder, bool]] = {
             _mmode(p),
             beams={**_mmode(p)["beams"], "squint": _SQUINT},
         ),
-        False,
+        True,
     ),
     "mmode_full_efield_fits_beam": (
         lambda p: _mmode(p, beams=_fits_beams(p, full_efield=True)),
@@ -302,9 +380,7 @@ _CASES: dict[str, tuple[Builder, bool]] = {
 #: more.  The builder is the same document with that first rejection removed:
 #: whatever its run raises is a rejection the document already decides, so
 #: validate must have reported it on the original document too.
-_FOLLOW_UPS: dict[str, Builder] = {
-    "mmode_jones_identity_with_healpix_sky": _mmode_healpix,
-}
+_FOLLOW_UPS: dict[str, Builder] = {}
 
 
 @pytest.fixture
@@ -376,18 +452,29 @@ def test_validate_and_run_agree_on_document_only_rejections(
 def test_validate_reports_every_independent_setup_rejection_at_once(
     tmp_path: Path,
 ) -> None:
+    jones = _drifting_screen()
+    jones["Z"]["faraday_from_tec"] = {
+        "field_model": "igrf14",
+        "field_height": {"kind": "screen_height"},
+        "pierce_point_coordinates": "geocentric",
+        "field_epoch": {"kind": "observation_time"},
+    }
     mapping = _mmode(
         tmp_path,
-        jones={"G": {"amplitude_error": 0.02}},
+        jones=jones,
         receptors={
             "default": {"basis": "linear"},
             "overrides": [
                 {"antenna": {"kind": "number", "number": 7}, "basis": "circular"}
             ],
         },
-        visibility={"sky_representation": "healpix_map"},
+        visibility={
+            "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
+            "healpix_pixel_measure": "catalogue_flux",
+        },
     )
-    mapping["beams"] = {**mapping["beams"], "squint": _SQUINT}
+    mapping["beams"] = _offset_reflector_beams()
     mapping["sky_model"] = _healpix_sky()
     config_path = write_config_yaml(tmp_path, mapping, name="many.yaml")
 
@@ -396,10 +483,11 @@ def test_validate_reports_every_independent_setup_rejection_at_once(
     assert result.exit_code == 1
     assert "4 issue(s)" in result.output
     assert "receptors.overrides[0] references antenna number 7" in result.output
+    # A HEALPix sky, squint and static Jones terms are no longer refused.
     for code_message in (
-        "does not support beams.squint",
-        "does not yet support optional Jones terms",
-        "supports point-source components only",
+        "does not support beams.model.offset_reflector",
+        "requires an ionospheric screen fixed to the ground",
+        "requires a geomagnetic field that is constant in time",
     ):
         assert code_message in result.output
 
@@ -528,7 +616,11 @@ def test_validate_names_checks_a_failed_step_withheld(tmp_path: Path) -> None:
     mapping = _mmode(
         tmp_path,
         jones={"G": {}},
-        visibility={"sky_representation": "healpix_map"},
+        visibility={
+            "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
+            "healpix_pixel_measure": "catalogue_flux",
+        },
     )
     mapping["sky_model"] = _healpix_sky()
     config_path = write_config_yaml(tmp_path, mapping, name="withheld.yaml")
@@ -536,7 +628,7 @@ def test_validate_names_checks_a_failed_step_withheld(tmp_path: Path) -> None:
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
     assert result.exit_code == 1
-    assert "2 issue(s)" in result.output
+    assert "1 issue(s)" in result.output
     assert "Not checked because a step they need failed:" in result.output
     assert (
         "m-mode public scope, Jones rule: needs the Jones inventory, which did "
@@ -558,10 +650,18 @@ def test_validate_says_a_skipped_instrument_source_did_not_fail(
 
     result = CliRunner().invoke(cli, ["validate", str(config_path)])
 
-    assert result.exit_code == 1
-    assert "1 issue(s)" in result.output
-    assert result.output.splitlines()[2:] == [
-        "  Not checked because setup reads the instrument source:",
+    # The HEALPix sky is accepted, so nothing fails; the deferral is still named.
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    first = (
+        "    - baseline selection, receptors, Jones terms, beam assignments and "
+        "the beam plans (squint, full-efield receptors): the instrument source "
+        "is read at setup"
+    )
+    # With nothing failed, the deferrals are listed under "Not checked".
+    start = lines.index(first)
+    assert "  Not checked (needs data or the run environment):" in lines[:start]
+    assert lines[start : start + 3] == [
         "    - baseline selection, receptors, Jones terms, beam assignments and "
         "the beam plans (squint, full-efield receptors): the instrument source "
         "is read at setup",
@@ -658,6 +758,6 @@ def test_validate_states_what_a_mmode_run_still_reads(tmp_path: Path) -> None:
     assert "Checked: m-mode public scope (components, Jones, beams)" in result.output
     assert "Checked: beam plans (squint, full-efield receptors)" in result.output
     assert "beam evaluators: built at setup" in result.output
-    assert "the m-mode spectrum check" in result.output
+    assert "the m-mode elevation checks of jones.T and jones.Z" in result.output
     assert "truncation gate" in result.output
     assert "A run can still fail on what was not checked." in result.output

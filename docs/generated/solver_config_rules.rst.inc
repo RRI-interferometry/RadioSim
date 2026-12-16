@@ -25,6 +25,10 @@
      - ``mmode``
      - ``execution.mmode.lmax``
      - execution.mmode.lmax must be at most 2 \* execution.mmode.quadrature_nside.
+   * - ``mmode_quadrature_azimuth``
+     - ``mmode``
+     - ``execution.mmode.mmax``
+     - execution.mmode.mmax must be less than 2 \* execution.mmode.quadrature_nside: the transfer quadrature's 4 \* quadrature_nside equally spaced azimuths cannot tell m = 2 \* quadrature_nside from m = -2 \* quadrature_nside.
    * - ``mmode_start_time_resolution``
      - ``mmode``
      - ``obs_time.start_time``
@@ -44,15 +48,19 @@
    * - ``mmode_static_gain``
      - ``mmode``
      - ``jones.G.time_model.kind``
-     - execution.simulator='mmode' requires jones.G.time_model.kind='constant'.
+     - execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.
+   * - ``mmode_static_gain``
+     - ``mmode``
+     - ``jones.G.per_antenna[<index>].time_model.kind``
+     - execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.
+   * - ``mmode_static_gain``
+     - ``mmode``
+     - ``jones.G.fluctuation``
+     - execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.
    * - ``mmode_polarization_frame``
      - ``mmode``
      - ``sky_model.sources[<index>].tangent_polarization_frame``
      - polarized m-mode input requires an explicit canonical tangent-polarization frame.
-   * - ``mmode_phase_center``
-     - ``mmode``
-     - ``beams.pointing``
-     - execution.simulator='mmode' requires the canonical fixed zenith-drift phase centre.
    * - ``mmode_phase_center``
      - ``mmode``
      - ``visibility.phase_center``

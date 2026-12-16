@@ -15,8 +15,9 @@ reproducible to the bit *within* one ``(platform, python)`` environment and is
 not reproducible across either axis. Corrected polarized production pins cover
 the same six environment cells, including translated Nehalem runtime classes
 on the x86 platforms. The corrected full-efield sky-frame production pin has
-been measured on osx-arm64 and linux-64 in both Python environments; its
-osx-64 cells remain uncharacterized and fail closed, while that workload's
+been measured on osx-arm64 in both Python environments since full-efield files
+are interpolated in a non-turning basis; its linux-64 and osx-64 cells fail
+closed until measured, while that workload's
 six pre-rotation cells survive as an explicit zero-rotation ablation. Every
 workload and shipped configuration whose beam is a tapered circular aperture
 (the default 10 dB Gaussian among them) changed when the taper became the exact
@@ -149,7 +150,11 @@ from radiosim.core.visibility_healpix import calculate_visibility_healpix
 from radiosim.io.config import ExecutionConfig, VisibilityConfig
 from radiosim.simulator.rime import RIMESimulator
 from radiosim.utils import network as network_module
-from tests.fixtures.configs import hybrid_config_mapping, valid_config_mapping
+from tests.fixtures.configs import (
+    hybrid_config_mapping,
+    valid_config_mapping,
+    visibility_section,
+)
 from tests.support.catalogue_conventions import stated
 from tests.support.cpu_pin import verify_running_process
 from tests.support.repo_scan import PYTHON_SUFFIXES, iter_tracked_files
@@ -288,6 +293,35 @@ _IERS_UNMEASURED_ENVIRONMENTS = frozenset({"osx-64-py312"})
 #   kernel and the AVX2 dispatch level, which is why these values are expected
 #   not to recur, and the first pinned AVX-512 run is the check.
 #
+# Checkpoint 2 re-measurement (2026-12-16).  Every cell below that moved was
+# re-measured on the merged tree: osx-arm64 on the M1 Max, linux-64 on
+# ``compute04`` under the CPU pin, py311 and py312 each.  Which merge moved what
+# was measured on linux-64 py311 at the merge commits in sequence (base
+# ``13915dd8``; ``45d24fc3`` rows 47, 56, A1; ``93d1ad00`` rows 71, 72, A3;
+# ``9b213b41`` rows 25, 30, 90, 63, 6c; ``9b781766`` the sky, export, user-guide
+# and solver lanes; ``29abb23b`` rows 16, A2, A9 and the m-mode lane; the tip,
+# row 69 and A7):
+#
+# * Row 56 (the pole of date): the polarized ``celestial`` cubes, at
+#   ``45d24fc3``.
+# * Row A3 (HERA's registry height, 1051.69 m): nearly every cube, at
+#   ``93d1ad00``; it moves the site the workloads and both configurations use.
+# * Row 63 (full-efield files interpolated in the non-turning basis): the
+#   full-efield production cube, at ``9b213b41``.
+# * Row 54 (pairwise source sums): the HEALPix workloads and the four
+#   configuration cubes, at ``9b781766``.  Its note names the ``config.yaml``
+#   and HEALPix ones; the ``receptor_circular_example.yaml`` cubes also moved
+#   there on linux-64 (not on osx-arm64).  The checkpoint verifier's control on
+#   linux-64 py311 confirms it: reverting the one ``backend.stable_sum`` line of
+#   ``core/contraction.py`` to ``backend.sum`` restores both cubes bit for bit,
+#   at that merge and at the checkpoint tip.
+# * Row 69 (``receptor_sha256`` without the receptor's rule): every
+#   ``scientific_sha256`` cell, at the tip, and no raw cube.
+#
+# The osx-arm64 cells were not staged this way; each lane measured its own
+# osx-arm64 move, and the merged values combine them.  The full-efield
+# production cell gained linux-64 values (none was recorded after row 63).
+#
 # linux-64 re-measurement of 2026-12-12, where rows 70 and 62 met these cells.
 # Measured on ``compute04`` under the CPU pin, in three separate processes with
 # 4, 3 and 2 workers per Python environment: 27 of the 31 digests moved, in py311
@@ -307,6 +341,21 @@ _IERS_UNMEASURED_ENVIRONMENTS = frozenset({"osx-64-py312"})
 #   there and by 0 on osx-arm64.  In the production cube that sample moved by
 #   2.8e-13 of the peak and the other 59 by at most 8.4e-16, as under row 62
 #   alone.
+#
+# Row 54 (2026-12-14): the NumPy sum over sources became pairwise in an order
+# fixed by the source indices (``radiosim.backends.numpy_backend.folded_sum``)
+# instead of a running sum.  Nine osx-arm64 digests moved in each Python
+# environment and were re-measured in two fresh processes each: the four of
+# ``config.yaml`` (122 to 131 sources a step; scientific and raw cube,
+# production and ablated), and the HEALPix workloads (6 pixels a step):
+# ``healpix_scalar`` in ``_WORKLOAD_DIGESTS`` and
+# ``_EXACT_TAPER_PRODUCTION_DIGESTS``, and ``healpix_polarized`` in those two and
+# in ``_POLARIZED_TRANSPORT_DIGESTS``.  Against the same run with each source sum
+# exactly rounded (``math.fsum``, py311), the largest error of the production
+# ``config.yaml`` cube fell from 9.8e-16 to 1.4e-16 of its peak; the HEALPix
+# cubes stayed within 1.9e-16 before and after.  The linux-64 and osx-64 values
+# of these nine digests were measured under the running sum: they fail there
+# until re-measured.
 
 
 def _thread_environment() -> str:
@@ -943,7 +992,7 @@ _WORKLOAD_FREQS = np.array([100e6, 101e6], dtype=np.float64)
 # low-level workloads run on the same instrument and time grid the
 # fixture would have produced through ``Simulator.setup()``.
 WORKLOAD_LOCATION = EarthLocation.from_geodetic(
-    21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
 )
 WORKLOAD_OBSTIME = Time("2025-01-01T00:00:00")
 WORKLOAD_TIME_GRID = build_observation_time_grid(
@@ -1133,6 +1182,7 @@ def _run_full_efield_workload(tmp_path: Path):
                 "kind": "fits",
                 "path": str(written.path),
                 "normalization": "uvbeam_peak_common_v1",
+                "time_convention": "exp_plus_i_omega_t",
             },
         },
     )
@@ -1217,10 +1267,10 @@ def test_each_representation_runs_exactly_its_own_components(
         calls.clear()
         data = valid_config_mapping(
             tmp_path,
-            visibility={
-                "sky_representation": representation,
-                "allow_lossy_point_rasterization": representation == "healpix_map",
-            },
+            visibility=visibility_section(
+                representation,
+                allow_lossy_point_rasterization=representation == "healpix_map",
+            ),
         )
         Simulator.from_mapping(data, base_dir=tmp_path).run(progress=False)
         assert calls == expected
@@ -1260,14 +1310,9 @@ def test_hybrid_model_under_point_representation_is_now_rejected(
 
     def hybridize(*args: Any, **kwargs: Any):
         resolved = original_prepare(*args, **kwargs)
-        hybrid_sky = materialize_healpix_model(
-            resolved,
-            nside=8,
-            frequencies=frequencies,
-            clear_other=False,
-        )
-        inflated = np.full_like(hybrid_sky.healpix.maps, 1.0e6)
-        return hybrid_sky.replace(healpix=hybrid_sky.healpix.replace(maps=inflated))
+        maps = materialize_healpix_model(resolved, nside=8, frequencies=frequencies)
+        inflated = np.full_like(maps.healpix.maps, 1.0e6)
+        return resolved.replace(healpix=maps.healpix.replace(maps=inflated))
 
     monkeypatch_target = pipeline
     saved = monkeypatch_target.prepare_sky_model
@@ -1299,6 +1344,7 @@ def test_setup_publishes_the_payloads_the_requested_mode_solves(tmp_path) -> Non
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             "allow_lossy_point_rasterization": True,
         },
     )
@@ -1490,6 +1536,7 @@ def test_memory_estimate_counts_every_solved_component(tmp_path) -> None:
         tmp_path,
         visibility={
             "sky_representation": "healpix_map",
+            "pixel_sum_accuracy": 0.01,
             "allow_lossy_point_rasterization": True,
         },
     )
@@ -2210,33 +2257,49 @@ def test_recommend_executor_is_registry_driven() -> None:
 # fresh processes per Python environment).  Every raw cube is bit-identical to
 # row 62's, so its cube cells stand; row 70's time coordinates enter the digest
 # on top.  A tree holding only those two changes gives the same eight values.
+#
+# When the resolved site became the configured one (queue row 71) the same
+# eight cells moved again and were re-measured in two fresh processes per Python
+# environment: the latitude went from -30.721519999999995 to -30.72152 and the
+# height from 1073.0000000011523 to 1073.0 m, the geocentric position is
+# unchanged, and every raw cube stayed bit-identical.
+#
+# When the shipped configurations took the registry height of HERA, 1051.69 m
+# instead of 1073 m, all sixteen ``osx-arm64`` cells of the four tables moved
+# and were re-measured in two fresh processes per Python environment; with
+# 1073 m put back in the document every earlier value reproduces.  No
+# visibility moved by more than 8.8e-11 (``config.yaml``) or 1.4e-10
+# (``receptor_circular_example.yaml``) of the largest one.
+#
+# The row 71 and HERA-height values were measured on a branch without row 62;
+# at checkpoint 2 the osx-arm64 cells were re-measured on the merged tree.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
-            "09b72f0b7ee262c8dcb3d91f685cfb6c27b7178f2920ba4e8da86a3f4ce3415b",
+            "66ac151d945398b52aee98a63229bb86ef5bfd77ab27627bf7b1daf8ae6d5047",
         ),
         "linux-64-py312": (
-            "47a66fb3c830d19bcb0ba1780f60d172371667e76e000b1818c3057835dee65a",
+            "61052dba1cf7e373998dd1330ab3de65b759c3fe464dc5bc8ff1ae052617cf38",
         ),
         "osx-arm64-py311": (
-            "39946db6cad15e73f5371787f2365b2a2cb04f09999bba4203c23427281d3c4b",
+            "869605d3760b74e347c5061a564780fc4bc2d6d06ff9db6fa168665664c08db8",
         ),
         "osx-arm64-py312": (
-            "342be1afe8a45795dc623ea40f1d2c2da1ab9b7ce691853b6adcdc7b0093fb26",
+            "8a1abbaf25ad36be97aec84c6298aea7175808c23e4e2bc4b88212e86b17002e",
         ),
     },
     "receptor_circular_example.yaml": {
         "linux-64-py311": (
-            "ef984d612acfa3b4585015c098999cdc09fe6504e0e5f0a6340a43b02addf521",
+            "4a4cd2f9b1047793ecfeaceb1972ba7dd16bea977763255f3dde3a7662f2f3a7",
         ),
         "linux-64-py312": (
-            "c99093577e289b876ad90a5c1e9073c1140a9072ed0f31e5d74016dee48ebd22",
+            "d8d36ba67a6386366691a149271229d115d3e1bea1af1dbcaf228072fc2c86b6",
         ),
         "osx-arm64-py311": (
-            "a6a265449b7423de887cbbb4986ad0a97509599b712b788195e00c9eba8ec522",
+            "135b1b77e4ee95d11afb4ad03c781dc0f33cac77366fbb00d1413e8bd4e971ce",
         ),
         "osx-arm64-py312": (
-            "06c2ba31dafaa5e96c3dce6c59bf0ca2ed4e81260dab711b57af78bb91d305f5",
+            "a3a28cb4cb2ab0a726f6eb34a77a78a4bc3bdf992fd223b8ba3e0c5864461109",
         ),
     },
 }
@@ -2266,30 +2329,30 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
 _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
-            "a404b1ff83700ab08682128833ef952a19319ee92c7401015ca2b1026ce0d2ee",
+            "f2e0ff0d138def48f54b9ef9c757de57fd8a70bee47459b9e32aaef955ca5bc2",
         ),
         "linux-64-py312": (
-            "24955254e40828694a001e485d037b59f2b666a35afbfb1ef7d94ecb678e5024",
+            "bea3f00aca0bf14edad02b24b58890fccff32183c1528f532bd94ab74df9b5ce",
         ),
         "osx-arm64-py311": (
-            "2a51d86203632a2bff8ff77932450ed9b177c2823b5061e1b1f890f579871bd1",
+            "7371664147f32ea12856ed452fc9aa1415842d5c607053b971d2504f8feace56",
         ),
         "osx-arm64-py312": (
-            "c4314c7fcaeddf274ce720b4678cabf45534d2e52e8cd7109471b3722f10f492",
+            "b0581325812a8d7915b55a4efd325199129cf0823b376ad6be5a23473e7cce93",
         ),
     },
     "receptor_circular_example.yaml": {
         "linux-64-py311": (
-            "9ad2f43d23ecc78e082fc2a5f39e1dfc8dd249267e676bb7ec5624da1a7e0461",
+            "4b412cba54f90429228abd276b0aef5a9307ba56ecb7cf54d283c65fbc43aa2c",
         ),
         "linux-64-py312": (
-            "63faec23dc4670394a210c039ec65e38dafdce57f8be237c976c27927e3c281e",
+            "0b0124da3f16b767786c42e052cec41e686984ef9c5172bfd420b84470610660",
         ),
         "osx-arm64-py311": (
-            "a9bf38c05b09355fc60e029afb0238a05fa5f34a2ce41faf24d8db9c35c75387",
+            "2707304e42fdadd618271e2d37c4246e71947c4bd0a7f5f5f70e3d2e60a90efc",
         ),
         "osx-arm64-py312": (
-            "8680535ed1b010dc8ea2f832dadbab11d7e02c26f22bf09b574a9da17f158040",
+            "5edea6f094181aac31605bba79e6b737d0c3374e0e946dce592c6921b37b64e9",
         ),
     },
 }
@@ -2327,30 +2390,30 @@ def _raw_cube_digest(cube: Any) -> str:
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
-            "d84d494660f556d564fbe7e194f579c4584c98049869909ce6ecc3aebd238f1c",
+            "2d2f7819c05b75574b62837b0ff3f2d48c4abc737eada92d5d26834d9eb8ec50",
         ),
         "linux-64-py312": (
-            "e15ff1fac53adced0e340b133a40443eaacff42d81f412bd6af487b1a206e20d",
+            "69fe54375784135c4289ff14b3fe03c07500eea6888af747d11b191e0bdfe915",
         ),
         "osx-arm64-py311": (
-            "9a9fc3816967cc4ff876a204130eacc3f82016e34d61ddfcb80385da4e9de84b",
+            "53e28b754fbace5c5bcb795786a4b673257ebc1d3d45c09a67656456bc394aa5",
         ),
         "osx-arm64-py312": (
-            "72e703564d65c07d6411a45ae8697c19cc1ff4478801cebe04f1ad58ce45c253",
+            "2c45fc60411023921d01c4333e63b2724a3e278326f4dccf342f6898e2a8888d",
         ),
     },
     "receptor_circular_example.yaml": {
         "linux-64-py311": (
-            "ba25d677b9488966aca48e3655d939b7c8f76d2db8297de8f92ec2c8a01f4fc1",
+            "7e1086a28fd8855af650bfbdea72dfe9a4a7bb5cd644a2aa863b4f017e57204a",
         ),
         "linux-64-py312": (
-            "a27dd6febbca4f06feb9e085e0f33140d4e897cc5b4b8c4cef53241045fadd06",
+            "0fe443f336e525b9d34519f0d7f7d10e7547e41a284cbf8cce5ab306d90a1479",
         ),
         "osx-arm64-py311": (
-            "d608d69ea568ca925b58dd3ed0c24da30d897f75c8325e05f8579d46cc65c001",
+            "00109ecec337d7db9431b7654737bc4f04352ec95e2c853851a6e1907eb289d2",
         ),
         "osx-arm64-py312": (
-            "5bf9a8db09070a84e952e18ae98c2b3880dea0087dfa672cb39146ba0edc7a41",
+            "9788779b094056e5951a3413603b6201d10045cd7889013a71fcd337aa0bb267",
         ),
     },
 }
@@ -2364,30 +2427,30 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
 _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
-            "69ee9d716e8e4790ffb6868fe4b388f1a9169d494a59d3babbc2cd65ebd92c39",
+            "b22afedbb2c288c4c11846df1d357c188adf5cd6d9592e5edbd059de960239a6",
         ),
         "linux-64-py312": (
-            "e0401eccc04bfaacf87f1e570a06621fa028e9dd094d99237cb791c44a170709",
+            "9e1363f7cf788ba653c314c98f4e1038d7c984398991b5560c2c33814a3fd98e",
         ),
         "osx-arm64-py311": (
-            "926694dbb9bc9302256b709e7b83b41f1ce98011c527c9141798f3dde909838a",
+            "1371a6de6db5f98300c6c4da555e9cbb09ecf3cd367dcc568fed2b0c8f47d384",
         ),
         "osx-arm64-py312": (
-            "da368ad19ab37600c93b0016649219943ccae8c86036bf3253056ae868daabe2",
+            "82c44ae8fc675016310f6d1bb1ea4e59babe1d0d5763bf9a14a2ccb39fe65410",
         ),
     },
     "receptor_circular_example.yaml": {
         "linux-64-py311": (
-            "30c470583587b25a2b77da0c89310aac5ade17573fcc1a9b3fd47285e3265c65",
+            "7bdc1242dc740887fd90f1a8ca5b5917fb8146e3ce36d26b8df4241880d3c5da",
         ),
         "linux-64-py312": (
-            "f949f5b3f50ec0c81c480324bc73872435f9cb7f8aafcf1a79a4d1955d638623",
+            "9dfe164a3d53d665f421e9aec9556c260561705104285948e2cd02ce14b2bb86",
         ),
         "osx-arm64-py311": (
-            "367ad6829ac0ed1fdca4b6c30ccdbc00e36089504bced6dd467431bc782d49d6",
+            "396460bac51db42c471664cbabf287120d3180e2f2c17cef8dcff0ccfd010b52",
         ),
         "osx-arm64-py312": (
-            "43ab654119dcb2519713388035e31b1548fd4819960d02528a2c26ec405f914c",
+            "d0b135110aefd17d94f4bcdf4fe594f888bad8ea27962872b88f6f81219335e1",
         ),
     },
 }
@@ -2740,58 +2803,65 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
 # on the linux-64 re-measurement near the top); the osx-64 cells were not, and
 # fail closed until measured there.
+# When the shared test site took the registry height of HERA, 1051.69 m instead
+# of 1073 m, every ``osx-arm64`` cell of the workload tables below was
+# re-measured in two fresh processes per Python environment (46 cells; the
+# cubes moved by 1.2e-10 to 2.0e-10 of their peak, and the parent revision
+# reproduced every earlier value in the same session).  The ``linux-64`` and
+# ``osx-64`` cells still hold the 1073 m values and fail on those platforms
+# until re-measured there.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
-            "40639073635d6c67171e8ef45978aa92b47f9d8303f7ef7df6020560e2b6a7b2",
+            "bc6092ebcec7318a6bf56adcbc294d3a3b3fb8e579de05c93217bcf955099f86",
         ),
         "linux-64-py312": (
-            "154734094b2a0b287ccced6d6889371906150685baea2b2cc771e935caea662a",
+            "876d615ef32b0be4cced03717c0a947f1908a71179f055ffd5451c6fbbced1a6",
         ),
         "osx-64-py311": (
             "e25b04df8050b94795f60e63caa16263e9d640c0a44e6bc76903fae2d34f0d2f",
             "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
         ),
         "osx-arm64-py311": (
-            "2785be1dc2f1debc46391157aa36776b43b28e616849a7a50fd6c0b6e2d863e8",
+            "fca3a8aad7b57feef6601f1072ae0f07cb0ebe3f56f41a40b390edd436741398",
         ),
         "osx-arm64-py312": (
-            "2c4c86a3ab08c62ffd9c8ef1ef8a5f4090e57691550471d34d7693ecf426e396",
+            "867c7b212970db7b8d5ef256c54da00a438b404a0bd3a953c8aed5163bc6584f",
         ),
     },
     "healpix_scalar": {
         "linux-64-py311": (
-            "ad881a4055de40e4a00214a79518dac71bbab54869fe6a7e1aeb1cb9e7773a91",
+            "e0189e644fcc76dbd01e6135fa1d4c65b2012ce631ee44817cc9b8d3b15e48e3",
         ),
         "linux-64-py312": (
-            "6b601d049f9766390bc124678ce07149df5cb13a83ceac57978939a59d8efb0e",
+            "dfe4bec821e043db3820a2bce0cd4e850fbfcc6e57890e657b1c3615051d1add",
         ),
         "osx-64-py311": (
             "faa5b00af524da277d3ba66147c48aaf725677242a61177edec2e491849d28f0",
         ),
         "osx-arm64-py311": (
-            "bfa36d1bb605705a6c2613193fe48e4a12365d39b76903981c0be562416931b1",
+            "3a441df48a14f2606cc2942e6dbe3032c47a224fcf689a594ef71852cbb1a624",
         ),
         "osx-arm64-py312": (
-            "43fefe66adf6ea2ffdcda4bbfb9328129b7f3149f1cd6bd812742c3221b3fee7",
+            "d65bed7824509eb6b7ff8ff061eb9b62d5c004bc5c8495d8c05458a6b731d9fe",
         ),
     },
     "heterogeneous_receptor_bases": {
         "linux-64-py311": (
-            "37fb6e26dd7dd133701b9502dfa62ba58aa980b06deebf60f335b89b27dd29dd",
+            "51d899b130da71d3cd592016fb0c71de3facc4e5be19ebfa436940485f39e409",
         ),
         "linux-64-py312": (
-            "37fb6e26dd7dd133701b9502dfa62ba58aa980b06deebf60f335b89b27dd29dd",
+            "51d899b130da71d3cd592016fb0c71de3facc4e5be19ebfa436940485f39e409",
         ),
         "osx-64-py311": (
             "019a863498cce18ed6ab8d2bb3cc0154645ad9a4a2e517252ec6c4f9b8ff5121",
             "834a972f3925e894b87a39f9df6dc21f76fd7faf7e81ef6ecbcc2d1ded58826d",
         ),
         "osx-arm64-py311": (
-            "367200dc6b9f3fee92fedddb0329cdfd37d8199d5f3d161ab91f570dcec0359d",
+            "c8febd26c0d810625ac0915c288557493d2c031bf34a7bacab5ea40b0ee6d905",
         ),
         "osx-arm64-py312": (
-            "367200dc6b9f3fee92fedddb0329cdfd37d8199d5f3d161ab91f570dcec0359d",
+            "c8febd26c0d810625ac0915c288557493d2c031bf34a7bacab5ea40b0ee6d905",
         ),
     },
     # Harvested only for the environment(s) in which it has been run; a later
@@ -2809,56 +2879,56 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     # byte-identically before recording.
     "point_full_efield_quadrupolar": {
         "linux-64-py311": (
-            "6c50eabf45ed99284c594780502a32697a16ffac9ad1ec6afbbd426ddf782389",
+            "3b3e32006950dcc66cbe054e5a96baea9225f0eaf69e2de31170e596879afd20",
         ),
         "linux-64-py312": (
-            "6c50eabf45ed99284c594780502a32697a16ffac9ad1ec6afbbd426ddf782389",
+            "3b3e32006950dcc66cbe054e5a96baea9225f0eaf69e2de31170e596879afd20",
         ),
         "osx-64-py311": (
             "229b7b7a9d92a1e0ce00f8810eb8057d152b7199004406b3cc3553525efdd393",
             "365e7d9220804f04938fd6ebfcb921cc3493f359ba9d3dcb7582b0db1e89e004",
         ),
         "osx-arm64-py311": (
-            "87ae1a927ffd6ae371979a9b2f11f5b6161acd3075f546e05c4c05f5a9a5e99d",
+            "b8c2eccd34bfd755c6e2ca6ea7bc0269f7117521ff642aa1d2c8200db95cf20d",
         ),
         "osx-arm64-py312": (
-            "87ae1a927ffd6ae371979a9b2f11f5b6161acd3075f546e05c4c05f5a9a5e99d",
+            "b8c2eccd34bfd755c6e2ca6ea7bc0269f7117521ff642aa1d2c8200db95cf20d",
         ),
     },
     "point_gaussian_morphology": {
         "linux-64-py311": (
-            "b11eb4602089c35acf98ec3d4334dcd65a6c85927adddfc221e4272d95010698",
+            "8cfbefc303af03c8f3813ede64d71ed6ff6450aa0e6f4f9a34c9fbc3c7ff8f1c",
         ),
         "linux-64-py312": (
-            "b11eb4602089c35acf98ec3d4334dcd65a6c85927adddfc221e4272d95010698",
+            "8cfbefc303af03c8f3813ede64d71ed6ff6450aa0e6f4f9a34c9fbc3c7ff8f1c",
         ),
         "osx-64-py311": (
             "c3b9acefe0bade36ec66cce5f3571243fc6dc6fcf6e15427fec09c7bb5ad2b3d",
             "2745a9228f95190821a26bc1fac16b04b90340b7310e3410d0a1aac055365db5",
         ),
         "osx-arm64-py311": (
-            "c84f046ffca9376a828d0094949f10e23efe0a7e448ff9d2380fce1b2a383ae0",
+            "84f15152b4e4a8f1fb97b1d9ede4990866579ef463f637f1d7a30d977735d78a",
         ),
         "osx-arm64-py312": (
-            "c84f046ffca9376a828d0094949f10e23efe0a7e448ff9d2380fce1b2a383ae0",
+            "84f15152b4e4a8f1fb97b1d9ede4990866579ef463f637f1d7a30d977735d78a",
         ),
     },
     "point_polarized_2times": {
         "linux-64-py311": (
-            "938621bcf4742b3854e23bdf1b698f5ec666ae8caef368ce0a2225556e2a9117",
+            "75619190081f728e473e222375b40681c274ccfdf7c5e751123461f9429564e1",
         ),
         "linux-64-py312": (
-            "938621bcf4742b3854e23bdf1b698f5ec666ae8caef368ce0a2225556e2a9117",
+            "75619190081f728e473e222375b40681c274ccfdf7c5e751123461f9429564e1",
         ),
         "osx-64-py311": (
             "f56eed5320c20dcd4ef8d891f40b7ffe428a4834b993cf410294a2517aca2f61",
             "064066471f97993f87e45042d3ea860e69e7ac1c714ecf75da0a62e6f28b678c",
         ),
         "osx-arm64-py311": (
-            "e726d5c2181dababd450375e45ded2a170d5ac76115b0ff307fa949567b5a476",
+            "ad51f6010635c4065213c741eb934fd3f888eb75b707da4c2d7ec0ef8a05d90a",
         ),
         "osx-arm64-py312": (
-            "e726d5c2181dababd450375e45ded2a170d5ac76115b0ff307fa949567b5a476",
+            "ad51f6010635c4065213c741eb934fd3f888eb75b707da4c2d7ec0ef8a05d90a",
         ),
     },
     # Harvested only for the environment(s) in which it has been run; a later
@@ -2869,37 +2939,37 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     # osx-arm64-py312 value was reproduced byte-identically before recording.
     "point_squint_rotated_linear_receptor": {
         "linux-64-py311": (
-            "1a9a3258acda1c513c8e8cfe42834388834b49265adb0b80b2543eca84cfff4e",
+            "32348f900cfafc6193502300049a907fd508d706658440f454357f0182b51800",
         ),
         "linux-64-py312": (
-            "1a9a3258acda1c513c8e8cfe42834388834b49265adb0b80b2543eca84cfff4e",
+            "32348f900cfafc6193502300049a907fd508d706658440f454357f0182b51800",
         ),
         "osx-64-py311": (
             "e80349aa1443464674151713900bd49a91a9388879ba645d1370d3edda3ce416",
             "a329944d0a5873c07787e7e73bf10374d3e6c1f1aefad7ea5ee4dbbc9451e98c",
         ),
         "osx-arm64-py311": (
-            "0d8cb15a8ee47daa0488e71a5eb0ca3c5153875cc74ae0e13199ca4e827e491f",
+            "3ccee16a040b15b15f3d6ad692dff630f832a45e30e15d2023f75eb9a96e02aa",
         ),
         "osx-arm64-py312": (
-            "0d8cb15a8ee47daa0488e71a5eb0ca3c5153875cc74ae0e13199ca4e827e491f",
+            "3ccee16a040b15b15f3d6ad692dff630f832a45e30e15d2023f75eb9a96e02aa",
         ),
     },
     "point_unpolarized_1time_2freq": {
         "linux-64-py311": (
-            "3b4b340e461c1886e495e4592bb7bc299bd432b2e784a44378c263d9b5629311",
+            "b5f5ef7173276985ecf3cb4e9a0abadbce99be0f2b23f9e7c7aa6b8966d185d9",
         ),
         "linux-64-py312": (
-            "3b4b340e461c1886e495e4592bb7bc299bd432b2e784a44378c263d9b5629311",
+            "b5f5ef7173276985ecf3cb4e9a0abadbce99be0f2b23f9e7c7aa6b8966d185d9",
         ),
         "osx-64-py311": (
             "91b57e6405fff2c0b4206f0b976a2a91f5e67335e2c21118160c05692ee8c4f6",
         ),
         "osx-arm64-py311": (
-            "b4cc91e5852ef3ad5992c76a770950a68580da7ba73142b920cbcdc28d4f2510",
+            "183587f1a2cc2ad847aa28aadb8a7f5b0f69d15422a30e66a86638b9f33847fc",
         ),
         "osx-arm64-py312": (
-            "b4cc91e5852ef3ad5992c76a770950a68580da7ba73142b920cbcdc28d4f2510",
+            "183587f1a2cc2ad847aa28aadb8a7f5b0f69d15422a30e66a86638b9f33847fc",
         ),
     },
 }
@@ -2919,19 +2989,19 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 # fail closed until measured there.
 _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
     "linux-64-py311": (
-        "c21be5d911ca44bc408f1cd737eab937b3dfc2dc4ae1e9747c95bb787acbc655",
+        "7dd8139acf5be28632fd0fd324f8567022a4bb17e19996b0a512c23b718ae9dd",
     ),
     "linux-64-py312": (
-        "c21be5d911ca44bc408f1cd737eab937b3dfc2dc4ae1e9747c95bb787acbc655",
+        "7dd8139acf5be28632fd0fd324f8567022a4bb17e19996b0a512c23b718ae9dd",
     ),
     "osx-64-py311": (
         "ec3a3d75cc81dbf460be289481be633f290090cb77d6135f8ad8308b014491ec",
     ),
     "osx-arm64-py311": (
-        "cad1855e6b257e87347a5cc688dee3e686b169f9172dbf6993d55185f6a6ab01",
+        "7bdc452d587d387a176e46fd86024b1dd303d4cb3e33c6ca3128f5703d4a059e",
     ),
     "osx-arm64-py312": (
-        "cad1855e6b257e87347a5cc688dee3e686b169f9172dbf6993d55185f6a6ab01",
+        "7bdc452d587d387a176e46fd86024b1dd303d4cb3e33c6ca3128f5703d4a059e",
     ),
 }
 
@@ -2977,87 +3047,87 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
 _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
-            "d1827666a48d2ec346dbbc0656093d4c0ee522804804967ec4a74b5f4ebe2f3c",
+            "9b3ba3e7a42d364b042f12d0b13994000ca5ac21a96e8f75f1184ff4db2136e5",
         ),
         "linux-64-py312": (
-            "85c7b2fb047bcd1ca22c114ac5fdd19e95374f7de1e4d9013b5e1f0816866b41",
+            "2326189c16b0b79dedcbcd0badf68ac56d247b5ad36c1275d5e21c75914fc97a",
         ),
         "osx-64-py311": (
             "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
         ),
         "osx-arm64-py311": (
-            "12b6735fb6323b846ad8d72f755f5e0783cd9ea1fa6c342462a81b3e4eca71c2",
+            "9c77c880eeed70a52f65bac297703a6b4ab74091cd1b19d61e104595fdef65b4",
         ),
         "osx-arm64-py312": (
-            "43f4002577e2d9df92d7086b7e9e1c063cb070254e077092d3d8c16242cb0bd6",
+            "cac61c399b05f9e831855833f38d38945407b2351b15904acead88ff2fd2aaa6",
         ),
     },
     "heterogeneous_receptor_bases": {
         "linux-64-py311": (
-            "a0d1a597cff89f626441f3ad44dfbbde7d3241d7b8677cd847104eeed1d0595b",
+            "80360018e75a525f96e2aea18742536193481b9dc4f89bdd50dc97be0648bdfc",
         ),
         "linux-64-py312": (
-            "a0d1a597cff89f626441f3ad44dfbbde7d3241d7b8677cd847104eeed1d0595b",
+            "80360018e75a525f96e2aea18742536193481b9dc4f89bdd50dc97be0648bdfc",
         ),
         "osx-64-py311": (
             "e7c817a48b55b164b7adb8189a743537afdbd4af88ecc3c6431cdf398de3a0b6",
         ),
         "osx-arm64-py311": (
-            "052cd7ddfb1ca9bdb4104a48d0f00b050c7ed4ac2c5503aa38060b39288fa639",
+            "24b30bf85f720b352511befb64dcc74b84c12ef76153ceb5b95e5b76dfa12170",
         ),
         "osx-arm64-py312": (
-            "052cd7ddfb1ca9bdb4104a48d0f00b050c7ed4ac2c5503aa38060b39288fa639",
+            "24b30bf85f720b352511befb64dcc74b84c12ef76153ceb5b95e5b76dfa12170",
         ),
     },
     "point_gaussian_morphology": {
         "linux-64-py311": (
-            "5c7b5c97e59a16edbefed4d758950ff468900fc2955c6076e422722b0185ec43",
+            "c79ff040cfce717e8fc7be0034043baa0d48c51b156729fcda50c34fd321cb62",
         ),
         "linux-64-py312": (
-            "5c7b5c97e59a16edbefed4d758950ff468900fc2955c6076e422722b0185ec43",
+            "c79ff040cfce717e8fc7be0034043baa0d48c51b156729fcda50c34fd321cb62",
         ),
         "osx-64-py311": (
             "89a17588743c9fea17324bbfaf7f398812eed838adba47179c02b5688e749a7a",
         ),
         "osx-arm64-py311": (
-            "92fa6aa432fef89c6658020aca5089c5b37d495c394a9171888cc7020fb73018",
+            "072d502116ce46a7f6b14aaf7d5394e2ea304c4a4b31947b2061885f6c8a146c",
         ),
         "osx-arm64-py312": (
-            "92fa6aa432fef89c6658020aca5089c5b37d495c394a9171888cc7020fb73018",
+            "072d502116ce46a7f6b14aaf7d5394e2ea304c4a4b31947b2061885f6c8a146c",
         ),
     },
     "point_polarized_2times": {
         "linux-64-py311": (
-            "5195ac546d4f82309130bd49f50b2b0aa6edccba223ad8d2772de32a96c99fd2",
+            "0eaae2aee876befbd1f39f737a7924b6b2304483c830feafa025a8530ca523ab",
         ),
         "linux-64-py312": (
-            "5195ac546d4f82309130bd49f50b2b0aa6edccba223ad8d2772de32a96c99fd2",
+            "0eaae2aee876befbd1f39f737a7924b6b2304483c830feafa025a8530ca523ab",
         ),
         "osx-64-py311": (
             "afe5c529f51b1da3048c7f532debacce974ad46795042b1ba2de34a1070efb31",
         ),
         "osx-arm64-py311": (
-            "8f4e1489558ecf7f02d81b62080d2efd1d8b27017a50b6d79e3ed2de97e8f7b9",
+            "6a1e378c70b2a0ed35e323c6327ac744eb89c09dc28243e6e95681ac3061c86a",
         ),
         "osx-arm64-py312": (
-            "8f4e1489558ecf7f02d81b62080d2efd1d8b27017a50b6d79e3ed2de97e8f7b9",
+            "6a1e378c70b2a0ed35e323c6327ac744eb89c09dc28243e6e95681ac3061c86a",
         ),
     },
     "point_squint_rotated_linear_receptor": {
         "linux-64-py311": (
-            "6842649481bc645a582cdad8b58f556940e0ea209e4568138426db38f724b3ed",
+            "71c0ce69c72cd53c417bae688e63ece55393065691ef9cb2f02a92ced5f9a87b",
         ),
         "linux-64-py312": (
-            "6842649481bc645a582cdad8b58f556940e0ea209e4568138426db38f724b3ed",
+            "71c0ce69c72cd53c417bae688e63ece55393065691ef9cb2f02a92ced5f9a87b",
         ),
         "osx-64-py311": (
             "06c898df0c905b950f872ca45746736e7fa7d96c8061cabee0d3f24bbf482b45",
         ),
         "osx-arm64-py311": (
-            "875401259f3171bd7732b0e00068c26f641a0501aead33b53bb80e136da019a0",
+            "33da0da5970b4c26e3516c878ae1a1e7ab38e02cb5a46e576992cc8e3a4d24d8",
         ),
         "osx-arm64-py312": (
-            "875401259f3171bd7732b0e00068c26f641a0501aead33b53bb80e136da019a0",
+            "33da0da5970b4c26e3516c878ae1a1e7ab38e02cb5a46e576992cc8e3a4d24d8",
         ),
     },
 }
@@ -3076,19 +3146,19 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
 # astropy 8.0.1's ambient ``IERS_Auto`` table (see the module docstring).
 _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
     "linux-64-py311": (
-        "21d05e20cd6456eacdc90d642830d15beff161b2fd8f7ee4d2a30645204c2c4a",
+        "188855c2060e87a65eca1c5deba3831d159513db94eb605a0833a8417403f273",
     ),
     "linux-64-py312": (
-        "21d05e20cd6456eacdc90d642830d15beff161b2fd8f7ee4d2a30645204c2c4a",
+        "188855c2060e87a65eca1c5deba3831d159513db94eb605a0833a8417403f273",
     ),
     "osx-64-py311": (
         "80e9c6943f9dbc9a891bfad1076c716961b9e611915487b7d2e3dc039efd6cd6",
     ),
     "osx-arm64-py311": (
-        "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
+        "dbd11f7b50de4a8673f783f0af7876f8fd39dea9e57aa04b81fb36b3faa3ba66",
     ),
     "osx-arm64-py312": (
-        "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
+        "dbd11f7b50de4a8673f783f0af7876f8fd39dea9e57aa04b81fb36b3faa3ba66",
     ),
 }
 
@@ -3105,18 +3175,31 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # derivative became exact, and again on 2026-12-03 when the Q/U transport angle
 # became the rotation part of the tangent map (the cube moved by 2.7e-10 of its
 # peak).
+# Row 56 (2026-12-12): the osx-arm64 cells were re-measured (two fresh processes
+# each) when the pole of the sky's North/East pair became the Celestial
+# Intermediate Pole instead of geodetic latitude.  The beam's rotation is about the
+# same pole, so it cancels: the cube moved by 3.2e-16 of its peak.  The linux-64
+# cells were not re-measured and fail closed until they are.
+# Row 63 (2026-12-13): the osx-arm64 cells were re-measured (two fresh processes
+# each, py311 and py312) when full-efield files began to be interpolated in the
+# non-turning basis ``J R(az)^T``.  The fixture's grid has 45 by 22.5 degree
+# cells, so interpolating the turning components cost much: against the same
+# workload on a 0.5 by 0.25 degree grid the earlier cube was off by 12.5% of the
+# peak and this one is off by 0.32%.  The linux-64 cells held the earlier cube;
+# they were removed and fail closed until measured there.
 _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
+    # Measured on compute04 at checkpoint 2 (both Pythons give one value).
     "linux-64-py311": (
-        "87baa3633f9c66fdc784b942d2a5f4242b7f7a761c8f3041516a98835fd8f1db",
+        "ab08b916a3c4f37776fb974063f10aaa9393641f42ea8e7ec291fb230f7316b5",
     ),
     "linux-64-py312": (
-        "87baa3633f9c66fdc784b942d2a5f4242b7f7a761c8f3041516a98835fd8f1db",
+        "ab08b916a3c4f37776fb974063f10aaa9393641f42ea8e7ec291fb230f7316b5",
     ),
     "osx-arm64-py311": (
-        "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
+        "fc5bd600a0a4eb68b866d987d8e4cbb03494f7c6b654d07b4b55fc86ae05c795",
     ),
     "osx-arm64-py312": (
-        "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
+        "fc5bd600a0a4eb68b866d987d8e4cbb03494f7c6b654d07b4b55fc86ae05c795",
     ),
 }
 
@@ -3134,15 +3217,34 @@ def _zero_efield_sky_frame(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def _previous_turning_interpolation_basis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ablate the full-efield interpolation to the file's turning components.
+
+    Before the fix the spline ran through the stored (azimuth, zenith-angle)
+    components, which turn once per turn of azimuth, and nothing was turned
+    back.  The workload has no source at the exact zenith, the one direction
+    that was already de-spun.
+    """
+    from radiosim.core.beam import fits, runtime
+
+    monkeypatch.setattr(fits, "_despun_components", lambda data, azimuth: data)
+    monkeypatch.setattr(
+        runtime, "_respun_native_jones", lambda matrices, azimuth: matrices
+    )
+
+
 def test_full_efield_zero_sky_frame_ablation_fingerprint(tmp_path, monkeypatch) -> None:
     """The pre-rotation full-efield cube, reproduced under an explicit ablation.
 
-    The cells also predate the exact tangent derivative, which is ablated too.
-    The ablated cube must differ from the production one by far more than that
-    derivative moves it, so the difference states the rotation.
+    The cells also predate the exact tangent derivative and the non-turning
+    interpolation basis, which are ablated too.  The comparison cube keeps the
+    sky rotation and the exact tangent derivative and ablates only the
+    interpolation basis, so the difference does not state the basis, and it must
+    be far larger than that derivative moves the cube.
     """
     production_root = tmp_path / "production"
     production_root.mkdir()
+    _previous_turning_interpolation_basis(monkeypatch)
     production = np.asarray(_run_full_efield_workload(production_root))
     _zero_efield_sky_frame(monkeypatch)
     _previous_finite_difference_tangents(monkeypatch)
@@ -3277,103 +3379,110 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
 # on the linux-64 re-measurement near the top); the osx-64 cells were not, and
 # fail closed until measured there.
+# Row 56 (2026-12-12): the osx-arm64 cells of the polarized and the Gaussian
+# workloads were re-measured (two fresh processes each, py311 and py312) when
+# the pole of the sky's North/East pair became the Celestial Intermediate Pole
+# instead of geodetic latitude (polar motion, 1.6e-6 rad at this epoch): under
+# ``receptors.frame: celestial`` the cubes moved by 2.2e-7 to 2.5e-7 of their
+# peak.  The unpolarized cells did not move.  The linux-64 cells were not
+# re-measured and fail closed until they are.
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
-            "ccc336467b84c55d8ee4582f5f4758a360991742eec494c9839dc3baa7d59e01",
+            "8633497e3ed91882d490f364de012261e442ae2d44657224fd99d80458ef031a",
         ),
         "linux-64-py312": (
-            "6e12f0cff4414eaad0a42b5f31759fe4e4793a18aacaed994ac1b172af79a097",
+            "d7c52f44ed64989c3a36d781b7c2fa6bfe6ba6edf6074320b9478b32e6bc2511",
         ),
         "osx-arm64-py311": (
-            "34da8f03190cfb0f21b40844a4f9d28f07f9bcd435b2f83f25f2bf7988fe0c85",
+            "a76c8df8384c259142bad6d8d4f49ac3c65283baece1b84c5b7e69acbc9fcf0c",
         ),
         "osx-arm64-py312": (
-            "73ee6d4e973da28c8f78098461650e1678e2c06ee9ff31abb39c88bb255b12bf",
+            "a6becadb8698ed955ea97a26bb4751926a29f5108d7317e600c5bef9d8dd293a",
         ),
     },
     "healpix_scalar": {
         "linux-64-py311": (
-            "38ef88fd8464ca6942fc2f4fc326fd7bdc354b3fbaf12cda65274e796885720a",
+            "f53d48667432af29dcefaecfe209eba6ffc06919e1def6d8f91a1176b70ad66a",
         ),
         "linux-64-py312": (
-            "1dba19970741ade3b5a00d56cdbdcade99f632560e1be4d727ad9fbfad090f72",
+            "8ba00f1b0eeb39991abfa03d7100ca73573a774bc79d03cc9b19b52e0a0871f3",
         ),
         "osx-arm64-py311": (
-            "725be8bcf4c9f39af4ad501901a1396d587975fd3fe40bd599bde437474a6940",
+            "6337fefaaf0ec29a89f9b2243f9684c394161fddcb6c9a386c52717a4e6b5bea",
         ),
         "osx-arm64-py312": (
-            "a9897cd8fe9389226615e792644a4d92f3d67b503394958c10015687fedf32ec",
+            "fd0210499c8c149f668a02789336e8d0313da56a7d9067fc685d21598abf25ce",
         ),
     },
     "heterogeneous_receptor_bases": {
         "linux-64-py311": (
-            "c883aec6106cb5d35c90f62b5197849900e23b738bf57d9597b7e86051ed73c0",
+            "f84cd8c679e9cdae85cb263461d9659c724b5a86c4e39d4f155b20239b495b63",
         ),
         "linux-64-py312": (
-            "c883aec6106cb5d35c90f62b5197849900e23b738bf57d9597b7e86051ed73c0",
+            "f84cd8c679e9cdae85cb263461d9659c724b5a86c4e39d4f155b20239b495b63",
         ),
         "osx-arm64-py311": (
-            "00bc758c8f5f3a1c63a163127e4d29fb6ef61c6c94aa284995158823c5aa9697",
+            "b317248cada1e9f1baf4abd9d12f12b1c2c46792575f09a09a104cdc4dc03011",
         ),
         "osx-arm64-py312": (
-            "00bc758c8f5f3a1c63a163127e4d29fb6ef61c6c94aa284995158823c5aa9697",
+            "b317248cada1e9f1baf4abd9d12f12b1c2c46792575f09a09a104cdc4dc03011",
         ),
     },
     "point_gaussian_morphology": {
         "linux-64-py311": (
-            "9365c143d95647946b9c0232e11d3c1bd1b25b3a59fb962e8ab1a3ddd4daee4d",
+            "62e033b50abd3878b450d7baa41c907c9ed543aa145786cf3375e1eb4b59e40c",
         ),
         "linux-64-py312": (
-            "9365c143d95647946b9c0232e11d3c1bd1b25b3a59fb962e8ab1a3ddd4daee4d",
+            "62e033b50abd3878b450d7baa41c907c9ed543aa145786cf3375e1eb4b59e40c",
         ),
         "osx-arm64-py311": (
-            "e00aa01343e06ceaace1bc2c5fca312550277b5a5b3f4d45a58c6d4b111f9bac",
+            "1db90a92c051f4c0ff150cc36a6d094c289492069418d051518fff34d952398b",
         ),
         "osx-arm64-py312": (
-            "e00aa01343e06ceaace1bc2c5fca312550277b5a5b3f4d45a58c6d4b111f9bac",
+            "1db90a92c051f4c0ff150cc36a6d094c289492069418d051518fff34d952398b",
         ),
     },
     "point_polarized_2times": {
         "linux-64-py311": (
-            "f58b074b04a1aed9710802c7a9b34ae20cb37cb6ad50f6d564b19fd373abd1fe",
+            "e88b2e3ec943da2c6ca289db2f68e3f957dd049bd5b7430c361b1b3cd8a811f3",
         ),
         "linux-64-py312": (
-            "f58b074b04a1aed9710802c7a9b34ae20cb37cb6ad50f6d564b19fd373abd1fe",
+            "e88b2e3ec943da2c6ca289db2f68e3f957dd049bd5b7430c361b1b3cd8a811f3",
         ),
         "osx-arm64-py311": (
-            "33cd5f3a204598fac7968fded40e7d0f01497263824e77e2a49a56254b8deab8",
+            "5f7100f7c63c3ed9839e98d49d16a1e970d37e1e7c6d3fa3ddfecc5b72125337",
         ),
         "osx-arm64-py312": (
-            "33cd5f3a204598fac7968fded40e7d0f01497263824e77e2a49a56254b8deab8",
+            "5f7100f7c63c3ed9839e98d49d16a1e970d37e1e7c6d3fa3ddfecc5b72125337",
         ),
     },
     "point_squint_rotated_linear_receptor": {
         "linux-64-py311": (
-            "4249ee43f7fc28d3706bf1466bd9fc217c7fb6520aeb5641a7176d815c268ba0",
+            "a80e640e161ea27230907d62d06f2d0d9ad0cfa92884d812f02b1e3825b42821",
         ),
         "linux-64-py312": (
-            "4249ee43f7fc28d3706bf1466bd9fc217c7fb6520aeb5641a7176d815c268ba0",
+            "a80e640e161ea27230907d62d06f2d0d9ad0cfa92884d812f02b1e3825b42821",
         ),
         "osx-arm64-py311": (
-            "6913b9688691de7b0dac46f4de335df3d2a9bd05e11a0d65124e75f0e3af7dcc",
+            "09544998cb9415c29c26cb61c9c8fe9a42693b204fbc9012e1141f10a895bdc1",
         ),
         "osx-arm64-py312": (
-            "6913b9688691de7b0dac46f4de335df3d2a9bd05e11a0d65124e75f0e3af7dcc",
+            "09544998cb9415c29c26cb61c9c8fe9a42693b204fbc9012e1141f10a895bdc1",
         ),
     },
     "point_unpolarized_1time_2freq": {
         "linux-64-py311": (
-            "91c2e06b02dac94070fa3c8db8827a1beaa14fb92520989b69e64f7e6a7c2016",
+            "23064dd07fba964a88756715c09cea6af7e498c330d9622a8597cd4b8497c36b",
         ),
         "linux-64-py312": (
-            "91c2e06b02dac94070fa3c8db8827a1beaa14fb92520989b69e64f7e6a7c2016",
+            "23064dd07fba964a88756715c09cea6af7e498c330d9622a8597cd4b8497c36b",
         ),
         "osx-arm64-py311": (
-            "c91a02371d028b15bfd30ff51c89cb873c67178a040192ea5f4b7d32850b4cb2",
+            "b0d2fdf20b197c849ee0bec5d8682ef03445e768b99f48dba5638569d9bcdfec",
         ),
         "osx-arm64-py312": (
-            "c91a02371d028b15bfd30ff51c89cb873c67178a040192ea5f4b7d32850b4cb2",
+            "b0d2fdf20b197c849ee0bec5d8682ef03445e768b99f48dba5638569d9bcdfec",
         ),
     },
 }
@@ -3452,9 +3561,11 @@ def test_section_13_4_workload_fingerprints(
     # ablation is a no-op for the full-efield BeamFITS workload.
     _previous_circular_taper(monkeypatch)
     if workload == "point_full_efield_quadrupolar":
-        # This family also predates the full-efield sky-to-beam rotation.
-        # Preserve that historical composition explicitly as well.
+        # This family also predates the full-efield sky-to-beam rotation and
+        # the non-turning interpolation basis.  Preserve that historical
+        # composition explicitly as well.
         _zero_efield_sky_frame(monkeypatch)
+        _previous_turning_interpolation_basis(monkeypatch)
     expected_shape = _WORKLOAD_SHAPES[workload]
     cube = _WORKLOAD_RUNNERS[workload](tmp_path)
     if workload in changed:

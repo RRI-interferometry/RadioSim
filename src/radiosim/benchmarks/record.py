@@ -69,7 +69,7 @@ __all__ = [
 ]
 
 #: Identity of the benchmark record schema. Bump this, never widen it silently.
-BENCHMARK_SCHEMA_VERSION = "radiosim.benchmark.v1"
+BENCHMARK_SCHEMA_VERSION = "radiosim.benchmark.v2"
 
 #: Identity of the retracing-measurement schema.
 RETRACING_SCHEMA_VERSION = "radiosim.benchmark.retracing.v1"
@@ -173,6 +173,8 @@ class BenchmarkRecord:
     steady_state_min_seconds: float
     steady_state_max_seconds: float
     steady_state_iterations: int
+    first_call_kernel_traces: int
+    steady_state_kernel_traces: int
     host_transfer_seconds: float
     # memory
     peak_host_bytes: int

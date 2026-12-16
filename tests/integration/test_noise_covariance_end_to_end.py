@@ -8,9 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from radiosim.api.simulator import Simulator
 from radiosim.core.result import InvalidResultError, SimulationResult
-from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import backend_execution
 from tests.integration.test_noise_end_to_end import (
     _noise,
@@ -186,27 +184,50 @@ def test_correlated_noise_survives_an_hdf5_round_trip(
 
 
 @pytest.mark.parametrize(
-    ("model", "correlations", "code"),
+    ("model", "correlations", "internal"),
     [
-        ("baseline_covariance", "cross", "mmode_noise_internal_autocorrelations"),
-        ("array_covariance", "cross", "mmode_noise_internal_autocorrelations"),
-        ("array_covariance", "auto", "mmode_noise_internal_baselines"),
+        ("baseline_covariance", "cross", ((0, 0), (1, 1))),
+        ("array_covariance", "cross", ((0, 0), (1, 1))),
+        ("array_covariance", "auto", ((0, 1),)),
     ],
 )
-def test_mmode_refuses_correlated_noise_that_needs_an_internal_solve(
-    tmp_path: Path, model: str, correlations: str, code: str
+def test_mmode_solves_the_pairs_a_correlated_model_needs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    correlations: str,
+    internal: tuple[tuple[int, int], ...],
 ) -> None:
-    from tests.unit.test_simulator.test_mmode_point_shapes import (
-        _compact_mmode_mapping,
-    )
+    from tests.integration.test_noise_end_to_end import _witnessed_mmode_pairs
 
-    mapping = _compact_mmode_mapping(tmp_path)
-    mapping["baseline_selection"] = {"correlations": correlations}
     noise = _noise(model=model)
     if correlations == "cross":
         del noise["autocorrelations"]
-    mapping["noise"] = noise
-    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
-    with pytest.raises(UnsupportedConfigError) as error:
-        simulator.run(progress=False)
-    assert [issue.code for issue in error.value.issues] == [code]
+    solved = _witnessed_mmode_pairs(
+        tmp_path,
+        monkeypatch,
+        baseline_selection={"correlations": correlations},
+        noise=noise,
+    )
+    assert solved[1] == (internal, ())
+
+
+def test_mmode_solves_the_coherence_again_without_the_closure_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``M`` is a correlator error, so the voltages' coherence excludes it."""
+    from tests.integration.test_noise_end_to_end import _witnessed_mmode_pairs
+
+    solved = _witnessed_mmode_pairs(
+        tmp_path,
+        monkeypatch,
+        baseline_selection={"correlations": "all"},
+        noise=_noise(model="baseline_covariance"),
+        jones={
+            "M": {"per_baseline": [{"antennas": [0, 1], "matrix": [[1.1, 1], [1, 1]]}]}
+        },
+    )
+    assert solved == [
+        (((0, 0), (0, 1), (1, 1)), ("M",)),
+        (((0, 0), (0, 1), (1, 1)), ()),
+    ]

@@ -1,20 +1,19 @@
-"""Pin full-sky extragalactic draws (measured across the H44 region fix).
+"""Pin full-sky extragalactic draws.
 
-The H44 fix changed only region-limited draws: clustered point and streamed
-HEALPix draws with a ``region`` now populate every pixel that intersects it
-and reject dithered positions outside it. A draw without a region must stay
-bit-identical. The digests below were measured on HEAD ``a0859f1`` (before
-the fix) and re-measured after it, identically, on osx-arm64 under both
-locked Python environments (py311: python 3.11.13, numpy 2.3.2; py312:
-python 3.12.13, numpy 2.4.6).
+The digests were measured on osx-arm64 under both locked Python environments
+(py311: python 3.11.13, numpy 2.3.2; py312: python 3.12.13, numpy 2.4.6),
+identically, when two changes gave every seed a new sky: each loader, count
+model and flux band draws from its own ``SeedSequence`` child stream, and the
+``dN/dS`` integrals and the flux sampler became exact to rounding. The older
+digests (``a0859f1``, before) belong to the shared ``default_rng(seed)`` stream.
 
 The draws pass through vectorized ``exp``/``log``/``arcsin`` and healpy's
 ``alm2map``, whose last bits can differ between platforms, so a digest is
 only meaningful in the environment class it was measured in. The other
 platform cells have not been measured and fail closed; record a value for
-them only after confirming on that platform that the pre-fix code produces
-it too. The platform-independent replay of the documented draw order lives
-in ``tests/unit/test_core/test_sky_extragalactic_region_counts.py``.
+them only when the replay tests pass on that platform. The
+platform-independent replay of the documented draw order lives in
+``tests/unit/test_core/test_sky_extragalactic_region_counts.py``.
 """
 
 from __future__ import annotations
@@ -56,22 +55,30 @@ _ENVIRONMENT_KEY = _environment_key()
 #: They were re-measured again (osx-arm64 py311 and py312, identical, two runs
 #: each) when every Rayleigh-Jeans factor became correctly rounded: the float64
 #: maps moved by at most 2 ulp (3.9e-16 relative) and are unchanged in float32.
+#: The clustered draws were re-measured (osx-arm64 py311 and py312, identical)
+#: when the 2PACF transform began integrating its singular end exactly: the
+#: clustering power it had missed changes every overdensity map, and through it
+#: the counts. The isotropic draws did not move.
+#: Every draw moved when each synthetic population got its own random stream
+#: and the source counts were integrated to rounding (queue row 79); the
+#: clustered draws, which both changes move, were re-measured on the merged
+#: tree at checkpoint 2.
 _FULL_SKY = {
     "point_isotropic": (
-        286560,
-        "6ce052afa431dcd3e24cdbd747e878c3c2b840913dd53ae39e0399414a9c8f21",
+        287651,
+        "3605071777191f2dfc4ef357872bbd7d50bb08d81d936ce552a3074fbab35bc7",
     ),
     "point_clustered": (
-        286640,
-        "5e4d7bd0925a880ac708b71e55c0f7aa2e9a74eda0397322aa2c20cf35b8e8d1",
+        287724,
+        "8afd9e6a3c76d96c340a58b3d3b66709663f33cf26037456caae11a13f371b8c",
     ),
     "healpix_isotropic": (
         3072,
-        "b8b524a26bbdbf1c905b363bd9f1028c9fa11f16255c050d93d7cdaff62b01de",
+        "742014d15e48d720f06fafc12cdae639ee548dbcf8c4dbdecefe42613ff5d9b7",
     ),
     "healpix_clustered": (
         3072,
-        "639d72a17f05a8fdd7de3986648c3dc7c690f25e70c33a1d27e078f4b99dd591",
+        "9aad1007edc354ba7878aeef3e7bf3a29471565d16cfba806c211e7522a171ac",
     ),
 }
 #: The linux-64 cells, measured on 2026-12-11 on ``compute04`` (AMD Ryzen 9
@@ -88,22 +95,27 @@ _FULL_SKY = {
 #: (``GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX``) moved 16 of the 20
 #: draws, so they also depend on the host's glibc, which the session requires
 #: at its default selection.
-_FULL_SKY_LINUX_64 = {
+#: At checkpoint 2 (2026-12-16) every linux-64 cell was re-measured on
+#: ``compute04`` (four processes, py311 and py312 alike, all equal): queue row 79
+#: gave each synthetic population its own random stream and integrated the
+#: source counts to rounding, which moves every draw, and the 2PACF fix moves
+#: the clustered ones.  No merge after both rows (``a4a0afe5``) moved a draw.
+_FULL_SKY_LINUX_64: dict[str, tuple[int, str] | None] = {
     "point_isotropic": (
-        286560,
-        "1b6d893333bab31f3231b91afe2e3ff2e0ad82d8e295320402702c56e73fa03d",
+        287651,
+        "7e17df0eabd428d255909a62197f4faac49ce0a271a74bddcc069a543d99dd8f",
     ),
     "point_clustered": (
-        286640,
-        "884f4a3b4e7358329c7a36d6c7790efef05847d6bbfb337d95b22396f218caf4",
+        287724,
+        "c67a6c4fbeb932d5c8e9444747a703541aceda4306592be6b09486179b8e22ec",
     ),
     "healpix_isotropic": (
         3072,
-        "09467f8ed3f039380250a31e8fe8446a1ef2b9e2465d1253b92095f5f1ad12c9",
+        "3b912ec8b83b1a502ae4ba8ced28f15c4cf3aa1e5fcb9708e05c1f52bd46aa67",
     ),
     "healpix_clustered": (
         3072,
-        "128e87889f0e2077d4f6b3fc06efedca01cc44b044c91eb904ffca1e7456191f",
+        "aaf77a3be22aa89ce4946d1ef277ce9ff7322867e0018b9607206fe286910d95",
     ),
 }
 _PINS = {
@@ -154,7 +166,12 @@ def test_full_sky_draw_matches_its_pin(name):
         pytest.fail(
             f"No full-sky extragalactic pin has been measured for "
             f"{_ENVIRONMENT_KEY!r} (measured {measured!r}). Confirm on this "
-            "platform that the pre-fix code (a0859f1) yields the same value "
-            "before recording it; never reuse another environment's digest."
+            "platform that the replay tests (test_sky_extragalactic_region_counts) "
+            "pass before recording it; never reuse another environment's digest."
+        )
+    if pins[name] is None:
+        pytest.fail(
+            f"The {name!r} pin of {_ENVIRONMENT_KEY!r} has not been measured since "
+            f"the 2PACF transform changed (measured {measured!r})."
         )
     assert measured == pins[name]

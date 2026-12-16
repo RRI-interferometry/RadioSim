@@ -35,6 +35,7 @@ from tests.fixtures.beamfits import (
 from tests.fixtures.configs import (
     backend_execution,
     valid_config_mapping,
+    visibility_section,
     with_receptor_frame,
 )
 
@@ -158,9 +159,7 @@ def _beam_mapping(
             "channel_widths_hz": [1e6],
         },
         sky_model={"sources": [sky_source]},
-        visibility={
-            "sky_representation": "healpix_map" if healpix else "point_sources"
-        },
+        visibility=visibility_section("healpix_map" if healpix else "point_sources"),
     )
     # A rime run whose result the receptor frame can change names it; ``celestial``
     # is the frame these values were pinned under.
@@ -344,11 +343,19 @@ def test_point_and_healpix_preserve_differential_complex_fits_phase(
         "assignments": [
             {
                 "antenna": {"kind": "number", "number": 0},
-                "beam": {"kind": "fits", "path": canonical.path.name},
+                "beam": {
+                    "kind": "fits",
+                    "path": canonical.path.name,
+                    "time_convention": "exp_plus_i_omega_t",
+                },
             },
             {
                 "antenna": {"kind": "number", "number": 1},
-                "beam": {"kind": "fits", "path": distinct.path.name},
+                "beam": {
+                    "kind": "fits",
+                    "path": distinct.path.name,
+                    "time_convention": "exp_plus_i_omega_t",
+                },
             },
         ],
     }
@@ -472,7 +479,11 @@ def test_point_healpix_full_matrix_parity_for_canonical_families(
         if family == "shared_fits":
             beams = {
                 "mode": "shared_fits",
-                "beam": {"kind": "fits", "path": fits.path.name},
+                "beam": {
+                    "kind": "fits",
+                    "path": fits.path.name,
+                    "time_convention": "exp_plus_i_omega_t",
+                },
             }
         else:
             beams = {
@@ -484,7 +495,11 @@ def test_point_healpix_full_matrix_parity_for_canonical_families(
                     },
                     {
                         "antenna": {"kind": "number", "number": 1},
-                        "beam": {"kind": "fits", "path": fits.path.name},
+                        "beam": {
+                            "kind": "fits",
+                            "path": fits.path.name,
+                            "time_convention": "exp_plus_i_omega_t",
+                        },
                     },
                 ],
             }
@@ -668,7 +683,11 @@ def test_empty_point_source_batch_skips_fits_evaluation(
         tmp_path,
         {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": fits.path.name},
+            "beam": {
+                "kind": "fits",
+                "path": fits.path.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         },
     )
     source_arrays = _source_arrays(stokes_i=1.0)
@@ -705,11 +724,19 @@ def test_healpix_evaluates_once_per_handler_id_not_numeric_equality(
         "assignments": [
             {
                 "antenna": {"kind": "number", "number": 0},
-                "beam": {"kind": "fits", "path": first.path.name},
+                "beam": {
+                    "kind": "fits",
+                    "path": first.path.name,
+                    "time_convention": "exp_plus_i_omega_t",
+                },
             },
             {
                 "antenna": {"kind": "number", "number": 1},
-                "beam": {"kind": "fits", "path": second.path.name},
+                "beam": {
+                    "kind": "fits",
+                    "path": second.path.name,
+                    "time_convention": "exp_plus_i_omega_t",
+                },
             },
         ],
     }
@@ -750,7 +777,11 @@ def test_healpix_shared_handler_is_evaluated_once_per_batch(
         tmp_path,
         {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": shared.path.name},
+            "beam": {
+                "kind": "fits",
+                "path": shared.path.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         },
     )
     calls = 0
@@ -806,7 +837,11 @@ def test_high_level_point_run_activates_every_accepted_beam_family(
     if beams["mode"] == "shared_fits":
         beams = {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": beam_path.name},
+            "beam": {
+                "kind": "fits",
+                "path": beam_path.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         }
     elif beams["mode"] == "mixed":
         beams = {
@@ -818,7 +853,11 @@ def test_high_level_point_run_activates_every_accepted_beam_family(
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": beam_path.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": beam_path.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
             ],
         }
@@ -868,7 +907,11 @@ def test_high_level_healpix_run_activates_every_accepted_beam_family(
         if family == "shared_fits":
             beams = {
                 "mode": "shared_fits",
-                "beam": {"kind": "fits", "path": fits.path.name},
+                "beam": {
+                    "kind": "fits",
+                    "path": fits.path.name,
+                    "time_convention": "exp_plus_i_omega_t",
+                },
             }
         else:
             beams = {
@@ -880,7 +923,11 @@ def test_high_level_healpix_run_activates_every_accepted_beam_family(
                     },
                     {
                         "antenna": {"kind": "number", "number": 1},
-                        "beam": {"kind": "fits", "path": fits.path.name},
+                        "beam": {
+                            "kind": "fits",
+                            "path": fits.path.name,
+                            "time_convention": "exp_plus_i_omega_t",
+                        },
                     },
                 ],
             }
@@ -929,7 +976,11 @@ def test_observability_modes_use_canonical_beam_without_renderer_work(
     if beams["mode"] == "shared_fits":
         beams = {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": beam_path.name},
+            "beam": {
+                "kind": "fits",
+                "path": beam_path.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         }
     elif beams["mode"] == "mixed":
         beams = {
@@ -941,7 +992,11 @@ def test_observability_modes_use_canonical_beam_without_renderer_work(
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": beam_path.name},
+                    "beam": {
+                        "kind": "fits",
+                        "path": beam_path.name,
+                        "time_convention": "exp_plus_i_omega_t",
+                    },
                 },
             ],
         }
@@ -1268,6 +1323,7 @@ def test_point_and_healpix_consume_the_same_full_efield_jones_batch(
             "kind": "fits",
             "path": written.path.name,
             "normalization": "uvbeam_peak_common_v1",
+            "time_convention": "exp_plus_i_omega_t",
         },
     }
     simulator, original_view, beam_system = _solver_components(tmp_path, beams)
@@ -1345,6 +1401,7 @@ def test_the_healpix_cache_never_reuses_one_matrix_across_two_efield_files(
                     "kind": "fits",
                     "path": first.path.name,
                     "normalization": "uvbeam_peak_common_v1",
+                    "time_convention": "exp_plus_i_omega_t",
                 },
             },
             {
@@ -1353,6 +1410,7 @@ def test_the_healpix_cache_never_reuses_one_matrix_across_two_efield_files(
                     "kind": "fits",
                     "path": second.path.name,
                     "normalization": "uvbeam_peak_common_v1",
+                    "time_convention": "exp_plus_i_omega_t",
                 },
             },
         ],

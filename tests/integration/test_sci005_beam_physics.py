@@ -529,6 +529,8 @@ def _fits_beams_block(path: Path, normalization: str) -> dict[str, Any]:
             "kind": "fits",
             "path": str(path),
             "normalization": normalization,
+            # Both transports above hold complex samples.
+            "time_convention": "exp_plus_i_omega_t",
         },
     }
 

@@ -33,8 +33,8 @@ def _load(
     )
 
 
-def _point(tmp_path: Path, text: str):
-    point = _load(tmp_path, text).point
+def _point(tmp_path: Path, text: str, **conventions: str):
+    point = _load(tmp_path, text, **conventions).point
     assert point is not None
     return point
 
@@ -58,6 +58,7 @@ def test_bbs_loader_parses_wsclean_format_with_metadata(tmp_path):
         str(model_file),
         flux_limit=1.0,
         precision=PrecisionConfig.double(),
+        gaussian_shape_frame="source",
     )
 
     assert sky.n_point_sources == 1
@@ -160,6 +161,7 @@ def test_fixed_values_apply_to_every_row_and_set_the_header_frequency(tmp_path):
         "a, 10deg, 20deg, 2.0, 30, 15\n"
         "b, 11deg, 21deg, 3.0, 40, 25\n",
         empty_field_convention="dp3",
+        gaussian_shape_frame="source",
     )
     point = sky.point
     assert sky.reference_frequency == 74e6
@@ -428,7 +430,11 @@ def test_gaussian_with_an_empty_shape_field_needs_empty_field_convention(
         match=rf"line 3: BBS source 'b': GAUSSIAN with empty or missing {missing}\. "
         r".*state empty_field_convention",
     ):
-        _load(tmp_path, GAUSSIAN_HEADER + f"b, gaussian, 11deg, 21deg, 2.0, {axes}\n")
+        _load(
+            tmp_path,
+            GAUSSIAN_HEADER + f"b, gaussian, 11deg, 21deg, 2.0, {axes}\n",
+            gaussian_shape_frame="source",
+        )
 
 
 def test_gaussian_shapes_that_no_reader_disputes_are_kept(tmp_path):
@@ -439,6 +445,7 @@ def test_gaussian_shapes_that_no_reader_disputes_are_kept(tmp_path):
         + "b, GAUSSIAN, 11deg, 21deg, 2.0, 25, 25,\n"
         + "c, GAUSSIAN, 12deg, 22deg, 2.0, 0, 0, 0\n"
         + "d, POINT, 13deg, 23deg, 2.0, , ,\n",
+        gaussian_shape_frame="source",
     )
     np.testing.assert_array_equal(point.morphology.major_arcsec, [30, 25, 0, 0])
     np.testing.assert_array_equal(point.morphology.minor_arcsec, [20, 25, 0, 0])
@@ -458,6 +465,7 @@ def test_file_without_format_line_is_dp3_default_layout(tmp_path):
         "a,POINT,08:13:36.06,+48.13.02.25,1.5,0.1,0.2,0.3\n"
         "b,GAUSSIAN,123.5deg,-30.5deg,2,,,,30,20,45\n"
         "7,,1.25rad,-0.25rad,3\n",
+        gaussian_shape_frame="source",
     )
     np.testing.assert_allclose(
         np.rad2deg(point.ra_rad),
@@ -825,9 +833,8 @@ def _with_spectrum(sky):
 def _hybrid(sky):
     from radiosim.core.sky.operations.operations import materialize_healpix_model
 
-    return materialize_healpix_model(
-        sky, nside=2, frequencies=np.array([1e8]), clear_other=False
-    )
+    maps = materialize_healpix_model(sky, nside=2, frequencies=np.array([1e8]))
+    return sky.replace(healpix=maps.healpix)
 
 
 @pytest.mark.parametrize(

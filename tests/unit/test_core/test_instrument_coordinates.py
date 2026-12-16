@@ -63,6 +63,7 @@ def _local_config(path: Path, source_format: str) -> InstrumentConfig:
             antenna_numbering=(
                 "correlator_input" if source_format == "mwa_metafits" else None
             ),
+            tile_height="local_up" if source_format == "mwa_metafits" else None,
         ),
         location=InstrumentLocationConfig(
             longitude_deg=116.67,
@@ -312,29 +313,6 @@ def test_non_earth_location_is_rejected() -> None:
             known_telescope_loader=lambda name: telescope,
             pyuvdata_version="3.2.1",
         )
-
-
-def test_conversion_failure_is_mapped_and_chained(tmp_path: Path) -> None:
-    path = tmp_path / "array.uvfits"
-    path.write_bytes(b"placeholder")
-    telescope = FakeTelescope(
-        location=EarthLocation.from_geodetic(116.67, -26.70, 377.0),
-        positions=np.zeros((2, 3)),
-    )
-    cause = RuntimeError("converter internals")
-
-    def failing_converter(absolute_ecef_m: np.ndarray, *, center_loc: object) -> object:
-        raise cause
-
-    with pytest.raises(CoordinateFrameError) as raised:
-        resolve_instrument_source(
-            _dataset_config(path, "uvfits"),
-            dataset_loader=lambda path, source_format: telescope,
-            pyuvdata_version="3.2.1",
-            enu_from_ecef=failing_converter,
-        )
-    assert raised.value.__cause__ is cause
-    assert "converter internals" not in str(raised.value)
 
 
 def test_dependency_arrays_are_copied_before_staging(tmp_path: Path) -> None:

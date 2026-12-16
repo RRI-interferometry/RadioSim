@@ -9,7 +9,9 @@ new name for the existing direct sum.
 
 ``supports_polarization`` is explicitly overridden, because a new simulator
 registry entry may not inherit the base class's permissive default; it is
-``True`` because the point, HEALPix and hybrid full-Stokes direct oracles pass.
+``True`` because the full-Stokes harmonic cubes of point, Gaussian, HEALPix and
+hybrid skies agree with independent horizon-free direct sums
+(``tests/unit/test_core/test_mmode_*.py``).
 ``supports_gpu`` stays ``False`` because no end-to-end accelerator run of this
 solver has been measured; NumPy is the scientific reference and the recorded
 execution policy is ``host_harmonics_backend_native_dense_v1``, which is
@@ -25,11 +27,11 @@ override is declared rather than inherited.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
 
+from radiosim.core.iers import runs_under_pinned_earth_orientation
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 from radiosim.core.mmode.types import MMODE_EXECUTION_POLICY
 from radiosim.simulator.base import (
@@ -51,8 +53,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "MMODE_GAUSSIAN_EXTENT_CODE",
     "MMODE_GAUSSIAN_EXTENT_MESSAGE",
-    "MMODE_M1_SCALAR_ONLY_CODE",
-    "MMODE_M1_SCALAR_ONLY_MESSAGE",
+    "MMODE_OFFSET_DUAL_REFLECTOR_CODE",
+    "MMODE_OFFSET_DUAL_REFLECTOR_MESSAGE",
     "MMODE_OFFSET_REFLECTOR_CODE",
     "MMODE_OFFSET_REFLECTOR_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_MALFORMED_CODE",
@@ -61,13 +63,6 @@ __all__ = [
     "point_morphology_issues",
     "static_public_capability_issues",
 ]
-
-#: The exact ``mmode_m1_scalar_only`` code and message.
-MMODE_M1_SCALAR_ONLY_CODE: Final = "mmode_m1_scalar_only"
-MMODE_M1_SCALAR_ONLY_MESSAGE: Final = (
-    "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
-    "requires full-Stokes support."
-)
 
 #: The exact ``mmode_point_morphology_malformed`` code and message.
 MMODE_POINT_MORPHOLOGY_MALFORMED_CODE: Final = "mmode_point_morphology_malformed"
@@ -90,16 +85,21 @@ MMODE_GAUSSIAN_EXTENT_MESSAGE: Final = (
 MMODE_OFFSET_REFLECTOR_CODE: Final = "mmode_offset_reflector"
 MMODE_OFFSET_REFLECTOR_MESSAGE: Final = (
     "execution.simulator='mmode' does not support beams.model.offset_reflector: "
-    "its two circular hands sample the scalar pattern at displaced directions, "
-    "the same structure as beams.squint, which the m-mode solver refuses; use "
-    "rime or remove the block."
+    "its two displaced circular hands have not been checked against the direct "
+    "solver under m-mode; use rime or remove the block."
+)
+
+#: The exact ``mmode_offset_dual_reflector`` code and message (row 30).
+MMODE_OFFSET_DUAL_REFLECTOR_CODE: Final = "mmode_offset_dual_reflector"
+MMODE_OFFSET_DUAL_REFLECTOR_MESSAGE: Final = (
+    "execution.simulator='mmode' does not support beams.model.kind="
+    "'offset_dual_reflector': its response is a full matrix outside the scalar and "
+    "full-efield beams the m-mode solver was verified with; use rime."
 )
 
 
 #: How many offending rows a morphology hint names before it only counts.
 _NAMED_ROWS: Final = 5
-
-_POLARIZED_STOKES: Final[tuple[str, ...]] = ("Q", "U", "V")
 
 
 class MModeSimulator(VisibilitySimulator):
@@ -113,10 +113,11 @@ class MModeSimulator(VisibilitySimulator):
     mmode True False
     """
 
-    #: Explicitly overridden, never inherited from the permissive
-    #: base default.  It is ``True`` because the point, HEALPix and hybrid full-Stokes direct
-    #: oracles passed; a polarized capability is a statement about which sky the solver integrates and is
-    #: never a speed or device claim.
+    #: Explicitly overridden, never inherited from the permissive base default.
+    #: It is ``True`` because the full-Stokes harmonic cubes of point, Gaussian,
+    #: HEALPix and hybrid skies agree with independent horizon-free direct sums;
+    #: a polarized capability is a statement about which sky the solver
+    #: integrates and is never a speed or device claim.
     supports_polarization = True
 
     #: No end-to-end accelerator run of this solver has been measured, so the
@@ -156,43 +157,6 @@ class MModeSimulator(VisibilitySimulator):
         return MMODE_EXECUTION_POLICY
 
     # -- typed payload rejections --------------------------------
-
-    def validate_scalar_sky_payload(self, stokes: Mapping[str, float] | Any) -> None:
-        """Reject any sky carrying non-zero ``Q``, ``U`` or ``V``.
-
-        Parameters
-        ----------
-        stokes : mapping
-            Resolved Stokes values keyed by ``"I"``, ``"Q"``, ``"U"`` and
-            ``"V"``.  Each value may be a scalar or an array; a payload is
-            polarized when any finite element compares unequal to zero, and
-            both signed zeros are inactive.
-
-        Raises
-        ------
-        radiosim.io.config_resolution.UnsupportedConfigError
-            With issue ``mmode_m1_scalar_only`` and the exact message.
-        """
-        from radiosim.io.config import ConfigIssue
-        from radiosim.io.config_resolution import UnsupportedConfigError
-
-        offenders = [
-            field
-            for field in _POLARIZED_STOKES
-            if _has_nonzero(stokes.get(field) if isinstance(stokes, Mapping) else None)
-        ]
-        if not offenders:
-            return
-        raise UnsupportedConfigError(
-            [
-                ConfigIssue(
-                    "sky_model",
-                    MMODE_M1_SCALAR_ONLY_CODE,
-                    MMODE_M1_SCALAR_ONLY_MESSAGE,
-                    stage="unsupported",
-                )
-            ]
-        )
 
     def validate_point_morphology(
         self,
@@ -338,17 +302,21 @@ class MModeSimulator(VisibilitySimulator):
         the solver's quadrature cloud (``mmode_gaussian_extent``) are refused,
         together with every
         public-scope issue ``solve_mmode`` would itself raise, so all refusals
-        are reported at once.  The check lives in this strategy, not in the
-        governed solver, so it guards ``Simulator.run()`` only: a direct call
-        to ``solve_mmode`` bypasses it.
+        are reported at once.  An ``array_reference`` receptor geometry whose
+        largest feed-angle error at the sources exceeds its stated tolerance is
+        refused next (:func:`_refuse_shared_geometry`).  These checks live in this
+        strategy, not in the governed solver, so they guard ``Simulator.run()``
+        only: a direct call to ``solve_mmode`` bypasses them.
 
         Raises
         ------
         radiosim.io.config_resolution.UnsupportedConfigError
             If a point source has a malformed shape
             (``mmode_point_morphology_malformed``), a Gaussian is too extended
-            (``mmode_gaussian_extent``), or for any
-            ``mmode_public_*`` issue.
+            (``mmode_gaussian_extent``), or a Jones term is not stationary in
+            the frozen frame.
+        radiosim.core.receptor.InvalidReceptorConfigError
+            If ``receptors.array_reference_tolerance`` does not cover the run.
         radiosim.core.mmode.frame.MModeHorizonUnresolved
             If either horizon census cannot be certified.
         radiosim.core.mmode.solver.MModeTruncationGateFailed
@@ -359,6 +327,7 @@ class MModeSimulator(VisibilitySimulator):
         from radiosim.core.mmode import solver
         from radiosim.io.config_resolution import UnsupportedConfigError
 
+        _refuse_tabulated_receptors(request.receptors)
         _refuse_single_feeds(request.receptors)
         _refuse_general_feed_pairs(request.receptors)
         shapes = _request_morphology_issues(request)
@@ -368,23 +337,13 @@ class MModeSimulator(VisibilitySimulator):
             *shapes,
             *_offset_reflector_issues(request.beam_system.state.resolved),
         )
-        if shapes:
-            public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
-                request
-            )
+        public = solver._rejects_public_capability(  # pyright: ignore[reportPrivateUsage]
+            request
+        )
+        if public or shapes:
             raise UnsupportedConfigError([*cast("list[ConfigIssue]", public), *shapes])
+        _refuse_shared_geometry(request)
         return solver.solve_mmode(request)
-
-
-def _has_nonzero(value: Any) -> bool:
-    """Return whether a resolved Stokes payload has any non-zero element."""
-    if value is None:
-        return False
-    array = np.atleast_1d(np.asarray(value, dtype=np.float64))
-    if array.size == 0:
-        return False
-    finite = array[np.isfinite(array)]
-    return bool(np.any(finite != 0.0))
 
 
 def _axis(value: Any, n: int) -> np.ndarray:
@@ -576,6 +535,47 @@ MMODE_SINGLE_FEED_MESSAGE = (
 )
 
 
+#: The refusal code of a receptor tabulated against frequency.
+MMODE_RECEPTOR_TABLE_CODE = "mmode_receptor_frequency_table"
+MMODE_RECEPTOR_TABLE_MESSAGE = (
+    "execution.simulator 'mmode' cannot carry a receptor tabulated against "
+    "frequency (receptors.*.feeds.frequency_table or "
+    "receptors.*.single_feed.frequency_table): its receptor cells build one C per "
+    "antenna for the whole band. Use execution.simulator 'rime'."
+)
+
+
+def _refuse_tabulated_receptors(receptors: ResolvedReceptorSet) -> None:
+    """Refuse a frequency-tabulated receptor before any m-mode work.
+
+    The governed receptor cells (``core/mmode/transfer.py``) build each
+    antenna's ``C`` once, from a basis and one feed rotation, and apply it to
+    every channel.
+
+    Raises
+    ------
+    radiosim.io.config_resolution.UnsupportedConfigError
+        Code :data:`MMODE_RECEPTOR_TABLE_CODE`.
+    """
+    from radiosim.io.config import ConfigIssue
+    from radiosim.io.config_resolution import UnsupportedConfigError
+
+    if any(
+        receptor.feed_table is not None
+        for receptor in receptors.receptor_by_antenna.values()
+    ):
+        raise UnsupportedConfigError(
+            [
+                ConfigIssue(
+                    "receptors",
+                    MMODE_RECEPTOR_TABLE_CODE,
+                    MMODE_RECEPTOR_TABLE_MESSAGE,
+                    stage="unsupported",
+                )
+            ]
+        )
+
+
 def _refuse_single_feeds(receptors: ResolvedReceptorSet) -> None:
     """Refuse any single-feed antenna before the m-mode solver does any work.
 
@@ -633,6 +633,75 @@ def _refuse_general_feed_pairs(receptors: ResolvedReceptorSet) -> None:
         )
 
 
+@runs_under_pinned_earth_orientation
+def _refuse_shared_geometry(request: SkySolveRequest) -> None:
+    """Apply ``receptors.array_reference_tolerance`` to the run's point sources.
+
+    The harmonic solver evaluates the receptor frame over the whole sphere, where
+    the ``az_za`` bound has no limit, while the error in the result is the one at
+    the sources.  The bound is therefore taken as the direct solver takes it: at
+    each source above the horizon, at each time sample, in Astropy's ``AltAz``.  A
+    Gaussian counts at its centre.
+
+    Raises
+    ------
+    radiosim.core.receptor.InvalidReceptorConfigError
+        The largest possible feed-angle error exceeds the stated one.
+    """
+    arrays = request.source_arrays
+    if arrays is None or request.receptors.array_reference_tolerance_rad is None:
+        return
+    from importlib import import_module
+
+    from radiosim.core.jones.directions import DirectionBatch
+    from radiosim.core.visibility import (
+        _host_direction_cosines,  # pyright: ignore[reportPrivateUsage]
+        _host_preprocess_time_step,  # pyright: ignore[reportPrivateUsage]
+        build_receptor_frame_term,
+    )
+
+    term = build_receptor_frame_term(
+        instrument=request.instrument,
+        receptors=request.receptors,
+        beam_system=request.beam_system,
+        location=request.location,
+    )
+    if term is None:
+        return
+    # An untyped library, held as ``Any`` (the repository's pattern for them).
+    coordinates: Any = import_module("astropy.coordinates")
+    sources: Any = coordinates.SkyCoord(
+        ra=np.asarray(arrays["ra_rad"], dtype=np.float64),
+        dec=np.asarray(arrays["dec_rad"], dtype=np.float64),
+        unit="rad",
+        frame="icrs",
+    )
+    selected = sorted(
+        {
+            request.instrument.row_for_number(number)
+            for pair in request.instrument.selected_pairs
+            for number in pair
+        }
+    )
+    times: Any = request.time_grid.as_astropy()
+    for time_idx, time in enumerate(times):
+        _, altitude, azimuth = _host_preprocess_time_step(
+            sources, time, request.location
+        )
+        east, north, up = _host_direction_cosines(altitude, azimuth)
+        directions = DirectionBatch.from_horizontal(
+            alt_rad=altitude,
+            az_rad=azimuth,
+            dir_l=east,
+            dir_m=north,
+            dir_n=up,
+            latitude_rad=float(request.location.lat.rad),
+            local_sidereal_time_rad=0.0,
+        )
+        for row in selected:
+            term.reject_shared_geometry(row, directions, time_idx)
+
+
 def static_public_capability_issues(
     *,
     sky_representation: str,
@@ -647,11 +716,10 @@ def static_public_capability_issues(
     known before any data is read: the requested sky representation, the
     resolved Jones inventory, and the resolved beam assignments.
 
-    The view holds no sky payload and no source arrays.  The components rule
-    therefore decides on the requested representation alone, which is
-    complete: under ``point_sources`` setup refuses any sky that would still
-    carry a HEALPix payload.  The spectrum rule reads the loaded point-source
-    columns, so it cannot fire here and is applied at ``run()``.
+    The view holds no sky payload and no source arrays; the rules need
+    neither: they read the resolved Jones inventory and the beam assignments.
+    The elevation conditions of ``T`` and ``Z`` need the sky and are applied by
+    the solver.
 
     Parameters
     ----------
@@ -668,7 +736,7 @@ def static_public_capability_issues(
     Returns
     -------
     tuple of ConfigIssue
-        The ``mmode_public_*`` issues, empty when none applies.
+        The stationarity and beam issues, empty when none applies.
     """
     from types import SimpleNamespace
 
@@ -696,7 +764,7 @@ def static_public_capability_issues(
 
 
 def _offset_reflector_issues(resolved_beams: object) -> tuple[ConfigIssue, ...]:
-    """Return the ``mmode_offset_reflector`` issue when any antenna carries one.
+    """Return the offset-optics issue of the first antenna that carries one.
 
     The refusal lives in this strategy because the governed solver's public
     rule set cannot change here; it joins that rule set's issues in both the
@@ -712,6 +780,15 @@ def _offset_reflector_issues(resolved_beams: object) -> tuple[ConfigIssue, ...]:
                     "beams",
                     MMODE_OFFSET_REFLECTOR_CODE,
                     MMODE_OFFSET_REFLECTOR_MESSAGE,
+                    stage="unsupported",
+                ),
+            )
+        if getattr(model, "kind", None) == "offset_dual_reflector":
+            return (
+                ConfigIssue(
+                    "beams",
+                    MMODE_OFFSET_DUAL_REFLECTOR_CODE,
+                    MMODE_OFFSET_DUAL_REFLECTOR_MESSAGE,
                     stage="unsupported",
                 ),
             )

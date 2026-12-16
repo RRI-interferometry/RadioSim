@@ -13,9 +13,13 @@ defined in the equatorial frame, so ``ra_rad``, ``dec_rad`` and
 re-derives, differently, from whatever it happens to have.
 
 They are the **apparent** equatorial description of the very same directions,
-derived here from the horizontal one with the site latitude and the local
-apparent sidereal time, via the exact inverse of the transform that produced
-``(alt, az)``.  Three consequences, all deliberate:
+derived here from the horizontal one with the direction of the celestial pole
+and the local apparent sidereal time, via the exact inverse of the transform that
+produced ``(alt, az)``.  The direct solvers pass the Celestial Intermediate Pole
+that astropy's own ``AltAz`` transform turns about
+(:func:`~radiosim.core.jones.antenna_geometry.apparent_celestial_pole`); the
+``mmode`` solver passes the site's geodetic latitude, the pole its operational
+tangent pair is built on.  Three consequences, all deliberate:
 
 * The two halves cannot disagree.  Pairing a catalogue ICRS position with an
   apparent sidereal time would be inconsistent at the equinox-of-date level --
@@ -217,6 +221,11 @@ class DirectionBatch:
         The number of directions.  Passed explicitly and checked against every
         array, so a batch assembled from mismatched masks fails at construction
         rather than inside a term.
+    pole_altitude_rad, pole_azimuth_rad : float, optional
+        The topocentric direction of the (north) celestial pole the equatorial
+        half is referred to.  ``P`` measures its angles about this pole, the
+        one the sky's ``(North, East)`` basis is built on.  ``None`` for a batch
+        assembled by hand without one, which ``P`` refuses.
 
     Notes
     -----
@@ -236,6 +245,8 @@ class DirectionBatch:
     dec_rad: npt.NDArray[np.float64]
     hour_angle_rad: npt.NDArray[np.float64]
     n_dir: int
+    pole_altitude_rad: float | None = None
+    pole_azimuth_rad: float | None = None
 
     def __post_init__(self) -> None:
         if type(self.n_dir) is not int:
@@ -251,6 +262,16 @@ class DirectionBatch:
                     "entries"
                 )
             object.__setattr__(self, name, array)
+        if (self.pole_altitude_rad is None) != (self.pole_azimuth_rad is None):
+            raise DirectionBatchError(
+                "DirectionBatch needs both pole angles or neither of them"
+            )
+        for name in ("pole_altitude_rad", "pole_azimuth_rad"):
+            value = getattr(self, name)
+            if value is not None:
+                if not math.isfinite(float(value)):
+                    raise DirectionBatchError(f"DirectionBatch.{name} must be finite")
+                object.__setattr__(self, name, float(value))
 
     @classmethod
     def from_horizontal(
@@ -263,6 +284,7 @@ class DirectionBatch:
         dir_n: Any,
         latitude_rad: float,
         local_sidereal_time_rad: float,
+        pole_azimuth_rad: float = 0.0,
     ) -> DirectionBatch:
         """Build a batch from a solver's host-preprocessing outputs.
 
@@ -271,14 +293,19 @@ class DirectionBatch:
         constructor must not become a second, silently divergent copy of that
         trigonometry.
 
-        The equatorial half *is* computed here, from ``(alt, az)`` with the site
-        latitude and the local apparent sidereal time, because there must be
-        exactly one definition of it and neither solver had one before.
+        The equatorial half *is* computed here, from ``(alt, az)`` with the
+        celestial pole and the local apparent sidereal time, because there must
+        be exactly one definition of it and neither solver had one before.
+
+        ``latitude_rad`` is the altitude of the celestial pole and
+        ``pole_azimuth_rad`` its azimuth: the CIP's, with the sidereal time of
+        the meridian through it, or the site's geodetic latitude and zero for a
+        pole taken along the Earth-fixed axis.
         """
         altitude = np.asarray(alt_rad, dtype=np.float64)
         hour_angle, declination = equatorial_from_horizontal(
             alt_rad=altitude,
-            az_rad=az_rad,
+            az_rad=np.asarray(az_rad, dtype=np.float64) - float(pole_azimuth_rad),
             latitude_rad=latitude_rad,
         )
         return cls(
@@ -291,10 +318,33 @@ class DirectionBatch:
             dec_rad=declination,
             hour_angle_rad=hour_angle,
             n_dir=int(altitude.size),
+            pole_altitude_rad=float(latitude_rad),
+            pole_azimuth_rad=float(pole_azimuth_rad),
         )
 
     def __len__(self) -> int:
         return self.n_dir
+
+    @property
+    def celestial_pole_enu(self) -> tuple[float, float, float]:
+        """The unit ``(East, North, Up)`` vector of the celestial pole.
+
+        Raises
+        ------
+        DirectionBatchError
+            The batch was built without a pole.
+        """
+        if self.pole_altitude_rad is None or self.pole_azimuth_rad is None:
+            raise DirectionBatchError(
+                "this DirectionBatch carries no celestial pole; build it with "
+                "DirectionBatch.from_horizontal"
+            )
+        horizontal = math.cos(self.pole_altitude_rad)
+        return (
+            horizontal * math.sin(self.pole_azimuth_rad),
+            horizontal * math.cos(self.pole_azimuth_rad),
+            math.sin(self.pole_altitude_rad),
+        )
 
     def __repr__(self) -> str:
         return f"DirectionBatch(n_dir={self.n_dir})"

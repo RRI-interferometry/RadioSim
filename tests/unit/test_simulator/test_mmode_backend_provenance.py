@@ -15,7 +15,7 @@ from tests.unit.test_simulator.test_mmode_public_memory import _mapping
 
 @pytest.mark.parametrize("backend", ["numpy", "auto", "jax"])
 @pytest.mark.parametrize("precision", ["double", "mixed"])
-def test_public_mmode_reports_numpy_cpu_without_jit(
+def test_public_mmode_reports_the_selected_backend_without_jit(
     tmp_path, monkeypatch, backend, precision
 ):
     from radiosim.core.mmode import solver
@@ -66,7 +66,7 @@ def test_public_mmode_reports_numpy_cpu_without_jit(
     assert calls[0].backend.name == get_backend(backend, **jax_options).name
     assert result is simulator.result
     assert result.backend.requested_backend == backend
-    assert result.backend.actual_backend == get_backend("numpy").name
+    assert result.backend.actual_backend == get_backend(backend).name
     assert result.backend.device_kind == "cpu"
     assert result.backend.compilation_used is False
     # The m-mode pipeline computes in float64 whatever was requested; only the

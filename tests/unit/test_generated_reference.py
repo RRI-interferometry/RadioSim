@@ -199,12 +199,13 @@ def _config_codes(tmp_path: Path, **overrides: Any) -> set[str]:
 
 _MMODE_BLOCK = {
     "convention": "radiosim.mmode-forward.v1",
-    "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+    "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
     "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
     "lmax": 8,
     "mmax": 8,
     "quadrature_nside": 8,
     "working_memory_bytes": 1 << 26,
+    "deficit_tolerance": "recorded_only",
 }
 
 

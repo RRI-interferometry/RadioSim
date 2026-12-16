@@ -11,11 +11,16 @@ from radiosim.core.polarization_transport import (
     tangent_basis_angle,
     transport_linear_stokes,
 )
+from tests.support.celestial_pole import celestial_pole_enu
 
 
-def _operational(coords, frame, latitude):
+def _operational(coords, frame):
+    # Hour angle and declination about the pole of date, the altitude and
+    # azimuth of which take the place of the latitude and due North.
+    east, north, up = celestial_pole_enu(frame.obstime, frame.location)
+    latitude = np.arctan2(up, np.hypot(east, north))
     horizontal = coords.transform_to(frame)
-    a, z = horizontal.alt.rad, horizontal.az.rad
+    a, z = horizontal.alt.rad, horizontal.az.rad - np.arctan2(east, north)
     dec = np.arcsin(
         np.sin(latitude) * np.sin(a) + np.cos(latitude) * np.cos(a) * np.cos(z)
     )
@@ -33,7 +38,7 @@ def _unit(coords):
     )
 
 
-def _rotation_oracle(coords, frame, latitude, step=1e-5):
+def _rotation_oracle(coords, frame, step=1e-5):
     """The rotation part of the catalogue-to-operational tangent map.
 
     Central differences of the operational positions of offsets along
@@ -42,7 +47,7 @@ def _rotation_oracle(coords, frame, latitude, step=1e-5):
     operational North/East pair (owner decision R2: the physical rotation of
     the basis, not the image of North alone).
     """
-    center = _operational(coords, frame, latitude)
+    center = _operational(coords, frame)
     ra, dec = center.ra.rad, center.dec.rad
     north = np.stack(
         (-np.sin(dec) * np.cos(ra), -np.sin(dec) * np.sin(ra), np.cos(dec)), -1
@@ -51,10 +56,10 @@ def _rotation_oracle(coords, frame, latitude, step=1e-5):
     images = []
     for angle in (0.0, np.pi / 2):
         plus = _operational(
-            coords.directional_offset_by(angle * u.rad, step * u.rad), frame, latitude
+            coords.directional_offset_by(angle * u.rad, step * u.rad), frame
         )
         minus = _operational(
-            coords.directional_offset_by(angle * u.rad, -step * u.rad), frame, latitude
+            coords.directional_offset_by(angle * u.rad, -step * u.rad), frame
         )
         images.append((_unit(plus) - _unit(minus)) / (2 * step))
     north_image, east_image = images
@@ -74,11 +79,11 @@ def test_transport_matches_independent_spherical_oracle(latitude, time):
         ra=[20, 25, 15, 120, 280] * u.deg, dec=[-30.72, -26, -35, 60, -70] * u.deg
     )
     location = EarthLocation.from_geodetic(
-        21.4283 * u.deg, latitude * u.deg, 1073 * u.m
+        21.4283 * u.deg, latitude * u.deg, 1051.69 * u.m
     )
     frame = AltAz(obstime=Time(time), location=location, pressure=0 * u.hPa)
     with iers.conf.set_temp("auto_download", False):
-        expected = _rotation_oracle(coordinates, frame, location.lat.rad)
+        expected = _rotation_oracle(coordinates, frame)
         actual = tangent_basis_angle(coordinates, Time(time), location)
     np.testing.assert_allclose(actual, expected, atol=3e-10, rtol=0)
     q, uu = np.array([1, 0.2, -0.3, 0.5, 0.7]), np.array([0.4, -0.1, 0.2, -0.2, 0.3])
@@ -102,7 +107,11 @@ def test_public_direct_solver_transports_each_source_before_summing(
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.sky import HealpixData, SkyModel, create_from_arrays
     from radiosim.core.sky.operations import parallel
-    from tests.fixtures.configs import backend_execution, valid_config_mapping
+    from tests.fixtures.configs import (
+        backend_execution,
+        valid_config_mapping,
+        visibility_section,
+    )
 
     if representation.startswith("point"):
         sky = create_from_arrays(
@@ -223,11 +232,9 @@ def test_public_direct_solver_transports_each_source_before_summing(
             "time_step_seconds": 2400.0,
             "exposure_rule": "full_cadence",
         },
-        visibility={
-            "sky_representation": "point_sources"
-            if representation.startswith("point")
-            else "healpix_map"
-        },
+        visibility=visibility_section(
+            "point_sources" if representation.startswith("point") else "healpix_map"
+        ),
         baseline_selection={"correlations": "auto"},
     )
     if not representation.startswith("point"):
@@ -246,7 +253,7 @@ def test_public_direct_solver_transports_each_source_before_summing(
             )
             visible = coordinates.transform_to(frame).alt.rad > 0
             current = coordinates[visible]
-            angle = _rotation_oracle(current, frame, simulator._location.lat.rad)
+            angle = _rotation_oracle(current, frame)
             intensity, qv, uv, vv = values[:, visible]
             linear = (qv + 1j * uv) * np.exp(2j * angle)
             ii, qq, uu, vv = map(np.sum, (intensity, linear.real, linear.imag, vv))

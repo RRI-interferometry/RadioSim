@@ -31,23 +31,32 @@ import numpy as np
 __all__ = ["geometric_phase", "uvw_in_wavelengths"]
 
 
-def uvw_in_wavelengths(*, baseline_vectors_m: Any, wavelength_m: float) -> Any:
+def uvw_in_wavelengths(
+    *, baseline_vectors_m: Any, wavelength_m: float, backend: Any
+) -> Any:
     """Return the selected baseline vectors in wavelengths.
+
+    The division runs on the host and the backend receives its result, so every
+    backend starts the phase from the same bits. XLA compiles a division by
+    one scalar as a multiplication by its reciprocal, which rounds twice; the
+    phase argument then carries that rounding times its number of turns.
 
     Parameters
     ----------
     baseline_vectors_m : array
-        ``(n_baselines, 3)`` local ENU baseline vectors in metres, already in
-        the backend's array domain.
+        ``(n_baselines, 3)`` local ENU baseline vectors in metres, on the host.
     wavelength_m : float
         The observing wavelength, ``c / nu``.
+    backend : ArrayBackend
+        The backend that receives the quotient.
 
     Returns
     -------
     array
-        ``(n_baselines, 3)``, same array domain and dtype rules as the input.
+        ``(n_baselines, 3)`` in the backend's array domain, in the dtype of the
+        input.
     """
-    return baseline_vectors_m / wavelength_m
+    return backend.asarray(np.asarray(baseline_vectors_m) / wavelength_m)
 
 
 def geometric_phase(

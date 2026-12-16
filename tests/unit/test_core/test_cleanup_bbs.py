@@ -22,8 +22,14 @@ from radiosim.core.sky.loaders.bbs import (
 
 
 def _follows_stokes_i() -> _BbsConventions:
-    """srcA has Q, U, V and a spectral slope, so it needs polarization_spectrum."""
-    return _BbsConventions({"polarization_spectrum": "follows_stokes_i"})
+    """srcA has Q, U, V and a spectral slope, so it needs polarization_spectrum;
+    srcB is a Gaussian, so it needs gaussian_shape_frame."""
+    return _BbsConventions(
+        {
+            "polarization_spectrum": "follows_stokes_i",
+            "gaussian_shape_frame": "source",
+        }
+    )
 
 
 # A representative WSClean-style header + mixed body:

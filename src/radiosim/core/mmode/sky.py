@@ -5,9 +5,17 @@ This module implements three rules and nothing else.
 Point components are **not silently rasterized**.  A delta-function point sky
 uses analytic scalar harmonics evaluated at the exact transported source
 direction, so ``a_lm = sum_s S_s conj(Y_lm(theta_s, phi_s))`` exactly rather
-than through a pixel grid.  The first production scope rejects Gaussian
-morphology because its baseline-dependent envelope is not one common sky field;
-adding analytic extended-source harmonics is future work.
+than through a pixel grid.  A Gaussian source reaches these coefficients as
+the weighted point cloud of :func:`radiosim.core.mmode.solver.gaussian_cloud`,
+each node one such delta function.
+
+Every function here expands the sky in the frame its directions are given in.
+``Q`` and ``U`` must already be stated in that frame's North/East basis --
+:data:`~radiosim.core.mmode.types.MMODE_EXPANSION_TANGENT_FRAME`, the frozen
+``CIRS(t0)`` of a production solve -- and a payload declared in any other basis
+is refused: expanding catalogue ``icrs`` or ``galactic`` ``Q``/``U`` at
+transported directions would mix two bases.  The production solver transports
+first (:func:`radiosim.core.polarization_transport.icrs_to_cirs_tangent_angle`).
 
 HEALPix maps are integrated with the pixel solid angle.  RING and NEST inputs
 must yield identical coefficients after canonical ordering, which is what the
@@ -23,7 +31,8 @@ run two independent m-mode solvers and add rounded outputs.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import cast
 
 import numpy as np
 
@@ -35,6 +44,7 @@ from radiosim.core.mmode.harmonics import (
     scalar_packed_block_table,
 )
 from radiosim.core.mmode.types import (
+    MMODE_EXPANSION_TANGENT_FRAME,
     PolarizedHarmonicCoefficients,
     PolarizedPackedTable,
     ScalarHarmonicCoefficients,
@@ -49,6 +59,7 @@ __all__ = [
     "point_polarized_coefficients",
     "point_polarized_coefficients_per_frequency",
     "point_scalar_coefficients",
+    "require_expansion_frame",
     "resolve_stokes_fields",
     "ring_directions",
 ]
@@ -238,6 +249,60 @@ def resolve_stokes_fields(
     }
 
 
+def require_expansion_frame(
+    *, stokes_q: object, stokes_u: object, tangent_frame: object
+) -> None:
+    """Refuse linear polarization not stated in the expansion frame's basis.
+
+    A payload with no non-zero ``Q`` or ``U`` needs no declaration (``V`` is
+    spin 0).  Otherwise ``tangent_frame`` must be
+    :data:`~radiosim.core.mmode.types.MMODE_EXPANSION_TANGENT_FRAME`, as a
+    mapping or as an object with ``as_mapping()``; a canonical ``icrs`` or
+    ``galactic`` block is a catalogue basis and is refused.
+
+    Examples
+    --------
+    >>> require_expansion_frame(stokes_q=[0.0], stokes_u=[0.0], tangent_frame=None)
+    >>> require_expansion_frame(
+    ...     stokes_q=[0.1], stokes_u=[0.0], tangent_frame=MMODE_EXPANSION_TANGENT_FRAME
+    ... )
+    """
+
+    def linear(value: object) -> bool:
+        array = np.atleast_1d(np.asarray(value, dtype=np.float64))
+        finite = array[np.isfinite(array)]
+        return bool(np.any(finite != 0.0))
+
+    if not (linear(stokes_q) or linear(stokes_u)):
+        return
+    if tangent_frame is None:
+        raise ValueError(
+            "a polarized sky payload with non-zero Q or U requires an explicit "
+            "tangent-polarization frame: the expansion frame's own "
+            "(MMODE_EXPANSION_TANGENT_FRAME)"
+        )
+    as_mapping = getattr(tangent_frame, "as_mapping", None)
+    candidate: object = as_mapping() if callable(as_mapping) else tangent_frame
+    declared: dict[str, object] = (
+        {
+            str(key): value
+            for key, value in cast("Mapping[object, object]", candidate).items()
+        }
+        if isinstance(candidate, Mapping)
+        else {}
+    )
+    if declared != dict(MMODE_EXPANSION_TANGENT_FRAME):
+        frame_name = declared.get("coordinate_frame", tangent_frame)
+        raise ValueError(
+            f"Q and U declared in the {frame_name!r} tangent basis cannot be "
+            "expanded here: the coefficient functions expand the sky in the "
+            "frame its directions are given in, so Q and U must be stated in "
+            "that frame's North/East basis (MMODE_EXPANSION_TANGENT_FRAME); "
+            "transport them first, as the production solver does with "
+            "icrs_to_cirs_tangent_angle"
+        )
+
+
 def _contract_fields(
     table: PolarizedPackedTable,
     harmonics: np.ndarray,
@@ -284,14 +349,13 @@ def point_polarized_coefficients(
         Resolved ``(I, Q, U, V)`` per source at the frequency being transformed.
     lmax, mmax : int
         The retained truncation dimensions.
-    tangent_frame : mapping or TangentPolarizationFrame, optional
-        The declared source convention.  A polarized payload
-        that does not declare one is rejected; an ``I``/``V``-only payload may omit it.
+    tangent_frame : mapping, optional
+        The basis ``Q`` and ``U`` are stated in, which must be
+        :data:`~radiosim.core.mmode.types.MMODE_EXPANSION_TANGENT_FRAME`
+        (:func:`require_expansion_frame`); an ``I``/``V``-only payload may omit it.
     table : PolarizedPackedTable, optional
         Reuse an already built block table instead of rebuilding it.
     """
-    from radiosim.core.sky.containers import TangentPolarizationFrame
-
     right_ascension = np.atleast_1d(np.asarray(ra_rad, dtype=np.float64))
     declination = np.atleast_1d(np.asarray(dec_rad, dtype=np.float64))
     payload = np.atleast_2d(np.asarray(stokes, dtype=np.float64))
@@ -300,11 +364,8 @@ def point_polarized_coefficients(
     if payload.shape != (right_ascension.shape[0], 4):
         raise ValueError("the point Stokes payload must be (n_sources, 4)")
 
-    TangentPolarizationFrame.require_for(
-        stokes_q=payload[:, 1],
-        stokes_u=payload[:, 2],
-        stokes_v=payload[:, 3],
-        frame=tangent_frame,
+    require_expansion_frame(
+        stokes_q=payload[:, 1], stokes_u=payload[:, 2], tangent_frame=tangent_frame
     )
 
     resolved = (
@@ -355,12 +416,11 @@ def point_polarized_coefficients_per_frequency(
         The transported source angles in radians, one entry per source.
     stokes : array-like, shape ``(n_sources, n_frequencies, 4)``
         Resolved ``(I, Q, U, V)`` per source and frequency.
-    tangent_frame : mapping or TangentPolarizationFrame, optional
-        The declared source convention; a polarized payload
-        that does not declare one is rejected; an ``I``/``V``-only payload may omit it.
+    tangent_frame : mapping, optional
+        The basis ``Q`` and ``U`` are stated in, which must be
+        :data:`~radiosim.core.mmode.types.MMODE_EXPANSION_TANGENT_FRAME`
+        (:func:`require_expansion_frame`); an ``I``/``V``-only payload may omit it.
     """
-    from radiosim.core.sky.containers import TangentPolarizationFrame
-
     theta = np.atleast_1d(np.asarray(colatitude, dtype=np.float64))
     phi = np.atleast_1d(np.asarray(longitude, dtype=np.float64))
     payload = np.asarray(stokes, dtype=np.float64)
@@ -371,11 +431,10 @@ def point_polarized_coefficients_per_frequency(
             "the point Stokes payload must be (n_sources, n_frequencies, 4)"
         )
 
-    TangentPolarizationFrame.require_for(
+    require_expansion_frame(
         stokes_q=payload[:, :, 1],
         stokes_u=payload[:, :, 2],
-        stokes_v=payload[:, :, 3],
-        frame=tangent_frame,
+        tangent_frame=tangent_frame,
     )
 
     harmonics = packed_polarized_conjugate_harmonics(table, theta, phi)
@@ -444,18 +503,14 @@ def healpix_polarized_coefficients(
     directly.  A NEST payload is permuted into canonical RING order first, so
     the two orderings produce **bit-identical** coefficients.
     """
-    from radiosim.core.sky.containers import TangentPolarizationFrame
     from radiosim.core.sky.support.healpy import lazy_healpy
 
     resolution = int(nside)
     npix = 12 * resolution * resolution
     columns = _resolve_maps(maps, npix=npix, order=order, module=lazy_healpy)
 
-    TangentPolarizationFrame.require_for(
-        stokes_q=columns["Q"],
-        stokes_u=columns["U"],
-        stokes_v=columns["V"],
-        frame=tangent_frame,
+    require_expansion_frame(
+        stokes_q=columns["Q"], stokes_u=columns["U"], tangent_frame=tangent_frame
     )
 
     resolved = (

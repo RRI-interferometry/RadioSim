@@ -58,6 +58,7 @@ from ..support.point_frames import IcrsPointFrame, frame_label, point_frame_to_i
 from ..support.precision import get_sky_storage_dtype
 from ._healpix_builder import build_healpix_from_stokes_cube, extract_stokes_component
 from ._skyh5 import (
+    fallback_spectral_index,
     open_skyh5,
     point_stokes_to_jansky,
     read_frequency_hz,
@@ -914,13 +915,13 @@ def _read_point_channel_cubes(
         if pc_v is not None:
             pc_v[fi] = stokes_arr[3, 0, :].astype(flux_dt)
 
-    pc_flux = finalize_cube(pc_flux, scratch, "pc_flux")
+    pc_flux = finalize_cube(pc_flux)
     if pc_q is not None:
-        pc_q = finalize_cube(pc_q, scratch, "pc_q")
+        pc_q = finalize_cube(pc_q)
     if pc_u is not None:
-        pc_u = finalize_cube(pc_u, scratch, "pc_u")
+        pc_u = finalize_cube(pc_u)
     if pc_v is not None:
-        pc_v = finalize_cube(pc_v, scratch, "pc_v")
+        pc_v = finalize_cube(pc_v)
 
     return _PointChannelCubes(
         ra_rad=icrs_frame.ra_rad,
@@ -1020,11 +1021,13 @@ def _assemble_point_sky(
                 "ra_rad": ra_rad,
                 "dec_rad": dec_rad,
                 "flux": flux_ref[mask],
-                "spectral_index": np.zeros(n_kept, dtype=si_dt),
+                "spectral_index": fallback_spectral_index(cubes.flux, sorted_freqs)[
+                    mask
+                ].astype(si_dt),
                 "stokes_q": q_ref[mask],
                 "stokes_u": u_ref[mask],
                 "stokes_v": v_ref[mask],
-                "ref_freq": np.full(n_kept, ref_freq_hz, dtype=flux_dt),
+                "ref_freq": np.full(n_kept, ref_freq_hz, dtype=np.float64),
                 "source_name": source_name,
                 "spectrum": PointSpectrum(
                     flux=_masked_cube(cubes.flux),

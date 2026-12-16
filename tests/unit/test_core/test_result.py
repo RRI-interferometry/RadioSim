@@ -751,7 +751,11 @@ def test_scientific_fingerprint_is_checkout_independent_for_a_fits_beam(tmp_path
         mapping = _mapping(root)
         mapping["beams"] = {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": str(beam_path)},
+            "beam": {
+                "kind": "fits",
+                "path": str(beam_path),
+                "time_convention": "exp_plus_i_omega_t",
+            },
         }
         simulator = Simulator.from_mapping(mapping, base_dir=root)
         simulator._ensure_instrument_state()
@@ -940,6 +944,29 @@ def test_loaded_result_rejects_nonboolean_flags_instead_of_coercing(tmp_path):
             expected_scientific_sha256=result.scientific_sha256,
             expected_provenance_sha256=result.provenance_sha256,
         )
+
+
+@pytest.mark.parametrize("value", [complex(np.nan, np.nan), complex(0.0, np.inf)])
+def test_a_nonfinite_value_is_refused_in_an_unflagged_sample_only(tmp_path, value):
+    """A flag is what says a product was not formed; a bare NaN says nothing.
+
+    The flagged half of the test stops at the fingerprint check, which runs
+    after the value check, so it shows that the flag alone lifts the refusal.
+    """
+    result, _ = _build(tmp_path)
+    arguments = _loaded_result_arguments(result)
+    visibilities = np.array(result.visibilities)
+    visibilities[0, 0, 0, 1] = value
+    arguments["visibilities"] = visibilities
+
+    with pytest.raises(InvalidResultError, match="contain only finite values"):
+        build_loaded_simulation_result(**arguments)
+
+    flags = np.array(result.flags)
+    flags[0, 0, 0, 1] = True
+    arguments["flags"] = flags
+    with pytest.raises(InvalidResultError, match="fingerprint"):
+        build_loaded_simulation_result(**arguments)
 
 
 def test_loaded_result_rejects_self_consistent_invalid_identity_snapshots(tmp_path):

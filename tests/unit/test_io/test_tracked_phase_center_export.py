@@ -5,16 +5,11 @@ written here: the declared catalogue entry, the phase of a source that sits at
 the centre, and the projected ``uvw`` frame (``w`` toward the apparent centre,
 ``v`` toward the declared frame's north) measured from Astropy.
 
-The phasing inside a standard file is pyuvdata's: the export undoes RadioSim's
-tracked phase with the solver's own ``s0(t)`` and calls ``UVData.phase``, which
-recomputes the apparent centre with erfa at the times in its ``time_array``.
-That array is a single float64 Julian date, which rounds a sample time by up to
-about 1e-5 s on an ordinary grid; the centre then moves by about 7e-10 rad and
-the file phase by ``2 pi |b|/lambda`` times that.  The grid here (start at JD
-2460676.5, step 675 s = 2**-7 day) is one float64 holds exactly, and on it the
-file equals the solver cube to rounding: erfa's apparent place and Astropy's
-agree to about 1e-12 rad (measured 8.8e-13 rad against pyuvsim 1.4.2 and
-pyuvdata 3.2.4).
+The file's phase centre is the solver's own ``s0(t)``, evaluated at the same
+two-part sample times, so the file holds the conjugated solver cube.  The grid
+here (start at JD 2460676.5, step 675 s = 2**-7 day) is one float64 holds
+exactly, so pyuvdata's one-part ``time_array`` carries the sample times too;
+``test_export_geometry.py`` covers a grid it does not hold.
 """
 
 from __future__ import annotations
@@ -198,14 +193,15 @@ def test_standard_files_declare_and_hold_the_tracked_centre(
         )
     # w: the projection of x2 - x1 on the apparent centre (pyuvdata's sign).
     expected_w = np.einsum("bi,ti->tb", vectors, w_hat)
-    np.testing.assert_allclose(file_uvw[..., 2], expected_w, rtol=0.0, atol=1e-6)
-    # v: along the declared frame's north; pyuvdata takes its position angle
-    # from a 1-degree chord, which turns u, v by about 9e-6 rad about w.
+    np.testing.assert_allclose(file_uvw[..., 2], expected_w, rtol=0.0, atol=1e-9)
+    # v: along the declared frame's north.  The difference above (step 1e-7
+    # rad) is good to about 2e-9 rad; pyuvdata's own position angle, from a
+    # 1-degree chord, would be off by about 9e-6 rad.
     north -= w_hat * np.einsum("ti,ti->t", north, w_hat)[:, None]
     north /= np.linalg.norm(north, axis=1)[:, None]
     expected_v = np.einsum("bi,ti->tb", vectors, north)
     lengths = np.linalg.norm(vectors, axis=1)[None, :]
-    assert np.max(np.abs(file_uvw[..., 1] - expected_v)) <= 2e-5 * np.max(lengths)
+    assert np.max(np.abs(file_uvw[..., 1] - expected_v)) <= 1e-8 * np.max(lengths)
     np.testing.assert_allclose(
         np.linalg.norm(file_uvw, axis=-1),
         np.broadcast_to(lengths, file_uvw.shape[:2]),
@@ -220,11 +216,17 @@ def test_standard_files_declare_and_hold_the_tracked_centre(
     solver_xx = np.asarray(result.visibilities)[..., 0]
     scale = float(np.max(np.abs(solver_xx)))
     cycles = np.max(lengths) * max(FREQUENCIES_HZ) / SPEED_OF_LIGHT_M_PER_S
-    # UVFITS stores float64: the residual is a pointing difference of at most
-    # 1e-12 rad between erfa and Astropy (1.7e-13 rad measured here).  The
-    # Measurement Set stores complex64.
-    tolerance = 2.0 * np.pi * cycles * 1e-12 if file_format == "uvfits" else 2e-7
+    # UVFITS stores float64, so the two are equal; the Measurement Set stores
+    # complex64.
+    tolerance = 0.0 if file_format == "uvfits" else 2e-7
     assert np.max(np.abs(xx - np.conj(solver_xx))) <= tolerance * scale
+    # ... and its HISTORY states the formula with that conjugate.  A UVFITS header
+    # wraps the line over several cards, so the lines are joined.
+    assert (
+        "visibility_convention=pyuvdata-phased:"
+        "V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
+        "from_radiosim=conj(V_radiosim)"
+    ) in "".join(reread.history)
 
     # A source at the centre is real in the file.  Under fk5 the source is the
     # ICRS (30, -35) and the centre the FK5 one: the frame bias (~20 mas) is a

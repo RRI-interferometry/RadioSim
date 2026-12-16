@@ -41,6 +41,23 @@ def _deep_merge(
     return merged
 
 
+def frame_section(frame: str | None) -> dict[str, Any]:
+    """Return the ``receptors`` keys that name ``frame``.
+
+    The compact test arrays use one set of angles at the array reference, which
+    ``az_za`` and ``ludwig3`` must state.
+    """
+    if frame is None:
+        return {}
+    if frame in ("az_za", "ludwig3"):
+        return {
+            "frame": frame,
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        }
+    return {"frame": frame}
+
+
 def with_receptor_frame(
     mapping: Mapping[str, Any], frame: str = "celestial"
 ) -> dict[str, Any]:
@@ -53,20 +70,25 @@ def with_receptor_frame(
     """
     copied = deepcopy(dict(mapping))
     receptors = dict(copied.get("receptors") or {})
-    receptors["frame"] = frame
+    receptors.update(frame_section(frame))
     copied["receptors"] = receptors
     return copied
 
 
-def visibility_section(sky_representation: str) -> dict[str, Any]:
+def visibility_section(
+    sky_representation: str, *, pixel_sum_accuracy: float = 0.01, **fields: object
+) -> dict[str, Any]:
     """Return a ``visibility`` section a ``rime`` document may carry as is.
 
-    A HEALPix component makes ``healpix_pixel_measure`` required;
-    ``catalogue_flux`` is the reading results were computed in before it existed.
+    A HEALPix component (``healpix_map`` or ``hybrid``) makes two fields
+    required: ``healpix_pixel_measure``, where ``catalogue_flux`` is the reading
+    results were computed in before it existed, and ``pixel_sum_accuracy``, the
+    accuracy a HEALPix sum must state (refused with ``point_sources``).
     """
-    section: dict[str, Any] = {"sky_representation": sky_representation}
+    section: dict[str, Any] = {"sky_representation": sky_representation, **fields}
     if sky_representation in ("healpix_map", "hybrid"):
         section["healpix_pixel_measure"] = "catalogue_flux"
+        section["pixel_sum_accuracy"] = pixel_sum_accuracy
     return section
 
 
@@ -90,7 +112,7 @@ def valid_config_mapping(
             "location": {
                 "longitude_deg": 21.4283,
                 "latitude_deg": -30.72152,
-                "height_m": 1073.0,
+                "height_m": 1051.69,
             },
             "default_diameter_m": 14.0,
         },
@@ -258,9 +280,7 @@ def hybrid_config_mapping(
             "mixed_model_policy": "allow",
             "sources": sources,
         },
-        visibility={
-            "sky_representation": representation,
-        },
+        visibility=visibility_section(representation),
         **section_overrides,
     )
 
@@ -306,7 +326,7 @@ def legacy_runtime_config_mapping(
                 "taper": {"kind": "gaussian", "edge_taper_db": 10.0},
             },
         },
-        "location": {"lat": -30.72152, "lon": 21.4283, "height": 1073.0},
+        "location": {"lat": -30.72152, "lon": 21.4283, "height": 1051.69},
         "obs_time": {
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,

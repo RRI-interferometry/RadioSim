@@ -9,6 +9,7 @@ claim complete accelerator coverage for the full simulation workflow.
 
 import enum
 import logging
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ from radiosim.core.contraction import (
     block_phase,
     channel_blocks,
     contract_channel_block,
+    feed_smearing_at,
     time_blocks,
 )
 from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu, source_tangent_uv
@@ -52,9 +54,11 @@ from radiosim.core.jones import (
     JonesChain,
     JonesTerm,
 )
+from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.baseline_errors import (
     BaselineFactors,
     evaluate_baseline_factors,
+    smears_feed_products,
 )
 from radiosim.core.jones.directions import (
     DirectionBatch,
@@ -91,6 +95,8 @@ from radiosim.core.receptor import (
     ReceptorFrameAntenna,
     ResolvedReceptorSet,
     receptor_frame_plan,
+    receptor_local_frames,
+    receptor_shared_geometry,
 )
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.sky.containers.constants import C_LIGHT
@@ -213,19 +219,6 @@ def _host_preprocess_time_step(
     alt_rad = altaz.alt.rad
     above_horizon = alt_rad > 0
     return above_horizon, alt_rad[above_horizon], az_rad[above_horizon]
-
-
-def _host_local_sidereal_time_rad(obstime: Any, location: Any) -> float:
-    """Local apparent sidereal time, in radians, for one time step.
-
-    The third piece of the host-preprocessing stage, added with the
-    direction-batched contract: the equatorial half of
-    :class:`~radiosim.core.jones.directions.DirectionBatch` needs an hour angle,
-    and an hour angle needs a sidereal time.  One astropy call per time step,
-    beside the ``ICRS -> AltAz`` transform of every direction that already
-    happens there.
-    """
-    return float(obstime.sidereal_time("apparent", longitude=location.lon).rad)
 
 
 def _host_direction_cosines(
@@ -417,6 +410,7 @@ class _ResolvedBeamJones(JonesTerm):
                 frequency_hz=self._frequency_hz,
                 time_mjd=self._time_mjd,
                 backend=backend,
+                celestial_pole_enu=directions.celestial_pole_enu,
             )
         return backend.asarray(self._handler_cache[response_key], dtype=dtype)
 
@@ -460,6 +454,15 @@ def build_receptor_frame_term(
         latitude_rad=float(location.lat.rad),
         frame=frame,
         antennas=rows,
+        local_frames=receptor_local_frames(
+            receptors, positions_enu_m=instrument.positions_enu_m, location=location
+        ),
+        shared_geometry=receptor_shared_geometry(
+            receptors,
+            positions_enu_m=instrument.positions_enu_m,
+            antenna_names=instrument.antenna_names,
+            location=location,
+        ),
     )
     return None if term.is_identity() else term
 
@@ -486,6 +489,32 @@ def _resolved_receptor_terms(
         BasisTransformJones(receptors=receptors, instrument=instrument),
         ReceptorConfigJones(receptors=receptors, instrument=instrument),
     )
+
+
+def reporting_basis_transform(
+    basis_transform_term: BasisTransformJones,
+    row_pairs: Sequence[tuple[int, int]],
+    *,
+    backend: ArrayBackend,
+    dtype: Any,
+) -> Callable[[Any], Any] | None:
+    """Return ``V -> H_p V H_q^H`` on a ``(B, 2, 2)`` block of native products.
+
+    ``H`` does not depend on direction, so it leaves the sum over sources
+    exactly. ``None`` when every antenna reports in its own basis.
+    """
+    matrices = np.stack(basis_transform_term.matrices)
+    if bool(np.all(matrices == np.eye(2))):
+        return None
+    left = backend.asarray(matrices[[p for p, _ in row_pairs]], dtype=dtype)
+    right = backend.asarray(
+        np.conj(np.swapaxes(matrices[[q for _, q in row_pairs]], -1, -2)), dtype=dtype
+    )
+
+    def transform(block: Any) -> Any:
+        return backend.matmul(backend.matmul(left, block), right)
+
+    return transform
 
 
 @runs_under_pinned_earth_orientation
@@ -670,11 +699,12 @@ def _calculate_visibility(
     n_freq = len(frequencies)
     sample_times = time_grid.as_astropy()
 
-    # The one compiled kernel, built once per call rather than per step: a fresh
-    # closure on every step would defeat the compilation cache entirely
+    # The one compiled kernel. Solver calls share its leaf, so a compiling
+    # backend reuses the executables of shapes it has already seen.
     contraction = baseline_contraction_for(backend)
-    # The phase path is float64 under every precision configuration.
-    baseline_vectors = backend.asarray(
+    # The phase path is float64 under every precision configuration. Kept on the
+    # host: ``uvw_in_wavelengths`` divides there and places the quotient.
+    baseline_vectors = np.asarray(
         instrument.baseline_vectors_enu_m,
         dtype=PHASE_PATH_REAL_DTYPE,
     )
@@ -818,6 +848,20 @@ def _calculate_visibility(
     # for ``workers=1`` and on a thread pool otherwise, with ordered reassembly.
     # ===========================================================================
     has_envelope = bool(has_gaussians or baseline_terms)
+    # ``Q`` may smear the products of two native feeds differently. Its factor
+    # then goes inside the sum over sources, so the chains stop short of ``H``
+    # and the contracted block is taken to the reporting basis afterwards.
+    has_feed_smearing = smears_feed_products(baseline_terms)
+    reporting_basis = (
+        reporting_basis_transform(
+            receptor_terms[0],
+            selected_row_pairs,
+            backend=backend,
+            dtype=jones_complex_dtype,
+        )
+        if has_feed_smearing
+        else None
+    )
 
     def _time_step(time_idx: int) -> TimeStep | None:
         """Prepare one time index on the host; ``None`` if nothing is visible."""
@@ -994,17 +1038,16 @@ def _calculate_visibility(
         # The one direction batch every Jones term sees at this time step,
         # carrying both the horizontal and the equatorial description of the
         # same directions.
+        pole = apparent_celestial_pole(current_obstime, location)
         directions = DirectionBatch.from_horizontal(
             alt_rad=alt_rad_t,
             az_rad=az_rad_t,
             dir_l=l_np,
             dir_m=m_np,
             dir_n=n_np,
-            latitude_rad=float(location.lat.rad),
-            local_sidereal_time_rad=_host_local_sidereal_time_rad(
-                current_obstime,
-                location,
-            ),
+            latitude_rad=pole.altitude_rad,
+            pole_azimuth_rad=pole.azimuth_rad,
+            local_sidereal_time_rad=pole.local_sidereal_time_rad,
         )
         l_dir = backend.asarray(l_np, dtype=PHASE_PATH_REAL_DTYPE)
         m_dir = backend.asarray(m_np, dtype=PHASE_PATH_REAL_DTYPE)
@@ -1129,6 +1172,7 @@ def _calculate_visibility(
                 receptor_terms=receptor_terms,
                 jones_terms=jones_terms,
                 frame_term=frame_term,
+                native_feeds=has_feed_smearing,
             )
 
             # One chain evaluation per selected antenna, through the one
@@ -1148,6 +1192,7 @@ def _calculate_visibility(
             uvw_wavelengths = uvw_in_wavelengths(
                 baseline_vectors_m=baseline_vectors,
                 wavelength_m=float(C_LIGHT) / float(freq),
+                backend=backend,
             )
 
             # Gaussian envelope: scalar attenuation per (baseline, source)
@@ -1210,6 +1255,12 @@ def _calculate_visibility(
                     else None,
                     uvw_wavelengths=uvw_wavelengths,
                     envelope=envelope,
+                    feed_smearing=feed_smearing_at(
+                        baseline_factors.feed_smearing,
+                        backend=backend,
+                        real_dtype=accumulation_real_dtype,
+                        complex_dtype=jones_complex_dtype,
+                    ),
                 ),
                 baseline_factors.correlation,
             )
@@ -1236,6 +1287,7 @@ def _calculate_visibility(
             n_baselines=n_baselines,
             n_sources=steps[0].n_sources,
             has_envelope=has_envelope,
+            has_feed_smearing=has_feed_smearing,
             backend=backend,
         ):
             operands, correlations = zip(
@@ -1263,6 +1315,8 @@ def _calculate_visibility(
             for cell, (block, correlation) in enumerate(
                 zip(blocks, correlations, strict=True)
             ):
+                if reporting_basis is not None:
+                    block = reporting_basis(block)
                 accumulated = block
                 if correlation is not None:
                     # ``M``, elementwise on the kernel's own output shape and
@@ -1287,6 +1341,7 @@ def _calculate_visibility(
             n_antennas=len(selected_rows),
             n_baselines=n_baselines,
             has_envelope=has_envelope,
+            has_feed_smearing=has_feed_smearing,
             backend=backend,
         ):
             if steps is not None:
@@ -1370,6 +1425,7 @@ def _build_jones_chain(
     receptor_terms: tuple[BasisTransformJones, ReceptorConfigJones] | None = None,
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
     frame_term: ParallacticAngleJones | _BuildFrameTerm | None = _BUILD_FRAME_TERM,
+    native_feeds: bool = False,
 ) -> JonesChain:
     """Build a JonesChain in the canonical order (K excluded).
 
@@ -1433,6 +1489,9 @@ def _build_jones_chain(
         The receptor-frame term already built by :func:`build_receptor_frame_term`
         for this call, or ``None`` for no frame rotation.  Omitted, it is built
         here.
+    native_feeds : bool, optional
+        Stop at the native feeds and leave out ``H``, for a caller that applies
+        it to the contracted visibility (:func:`reporting_basis_transform`).
 
     Returns
     -------
@@ -1476,10 +1535,11 @@ def _build_jones_chain(
             location=location,
         )
     solver_owned: dict[str, JonesTerm] = {
-        "H": basis_transform_term,
         "C": receptor_config_term,
         "E": e_jones,
     }
+    if not native_feeds:
+        solver_owned["H"] = basis_transform_term
     if frame_term is not None:
         solver_owned["P"] = frame_term
     configured = {term.name: term for term in jones_terms.chain_terms}

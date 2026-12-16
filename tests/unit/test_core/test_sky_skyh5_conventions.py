@@ -262,7 +262,7 @@ def test_pyradiosky_coherency_reads_native_u_as_iau(tmp_path: Path) -> None:
         assert NATIVE in handle.attrs
 
     location = EarthLocation.from_geodetic(
-        21.4283 * u.deg, -30.7215 * u.deg, 1073 * u.m
+        21.4283 * u.deg, -30.7215 * u.deg, 1051.69 * u.m
     )
     ra, dec = hpy.pix2ang(nside, np.arange(npix), lonlat=True)
     pix = int(

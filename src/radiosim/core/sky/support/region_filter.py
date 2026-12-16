@@ -76,28 +76,27 @@ def deduplicate_union_point_sources(
 ) -> dict[str, np.ndarray | None]:
     """Deduplicate sources that appear in multiple union sub-regions.
 
-    Prefer ``source_id``, then ``source_name``, then rounded ``(ra, dec)``
-    coordinate pairs as the uniqueness key. Returns arrays indexed by the
-    first occurrence of each key.
+    Two rows are the same source when their ``source_id``, their
+    ``source_name`` (each where the column is present) and their position,
+    rounded to ``coord_decimals`` in radians (2 mas), all agree: a row two
+    sub-region answers both hold is the same in each of them. A name alone is not
+    enough, because a catalogue can list several components of one source under
+    its name. Returns arrays indexed by the first occurrence of each source.
     """
     result = dict(arrays)
     ra = result.get(ra_key)
-    if ra is None or len(ra) == 0:
+    dec = result.get(dec_key)
+    if ra is None or dec is None or len(ra) == 0:
         return result
 
-    source_id = result.get(source_id_key)
-    source_name = result.get(source_name_key)
-    dec = result.get(dec_key)
-    unique_idx = None
-    if source_id is not None and np.all(source_id != ""):
-        _, unique_idx = np.unique(source_id, return_index=True)
-    elif source_name is not None and np.all(source_name != ""):
-        _, unique_idx = np.unique(source_name, return_index=True)
-    elif dec is not None:
-        coords_key = np.round(np.column_stack([ra, dec]), decimals=coord_decimals)
-        _, unique_idx = np.unique(coords_key, axis=0, return_index=True)
-    if unique_idx is None:
-        return result
+    position = np.round(np.column_stack([ra, dec]), decimals=coord_decimals)
+    # One integer code per distinct value, so text and numbers sort together.
+    codes = [np.unique(position, axis=0, return_inverse=True)[1].reshape(-1)]
+    for key in (source_id_key, source_name_key):
+        values = result.get(key)
+        if values is not None:
+            codes.append(np.unique(values, return_inverse=True)[1].reshape(-1))
+    _, unique_idx = np.unique(np.column_stack(codes), axis=0, return_index=True)
 
     unique_idx = np.sort(unique_idx)
     for key, values in result.items():

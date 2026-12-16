@@ -19,7 +19,7 @@ instrument:
   location:
     longitude_deg: 21.4283
     latitude_deg: -30.72152
-    height_m: 1073.0
+    height_m: 1051.69
   default_diameter_m: 14.0
   diameter_overrides: []
 
@@ -95,6 +95,12 @@ visibility:
   # What a pixel keeps when aberration moves it: its flux (catalogue_flux) or
   # its brightness (apparent_brightness). Required for a HEALPix component.
   healpix_pixel_measure: catalogue_flux
+  # Required here, no default: the largest acceptable error of the sum over the
+  # map's pixels, as a fraction of the autocorrelation (0.001 to 0.1). RadioSim
+  # warns when the map is coarser than this needs and changes nothing.
+  # At this file's NSIDE 16, 0.01 warns and advises NSIDE 64 (0.1: 32,
+  # 0.001: 512); the map is kept small so the example runs quickly.
+  pixel_sum_accuracy: 0.01
 
 execution:
   backend: numpy

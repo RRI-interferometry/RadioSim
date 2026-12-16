@@ -106,7 +106,7 @@ def test_north_baseline_with_tiny_negative_east_folds_to_zero(tmp_path: Path):
                 path=layout, format="radiosim", telescope_name="Pair"
             ),
             location=InstrumentLocationConfig(
-                longitude_deg=21.4283, latitude_deg=-30.72152, height_m=1073.0
+                longitude_deg=21.4283, latitude_deg=-30.72152, height_m=1051.69
             ),
         )
     )
@@ -154,7 +154,7 @@ def test_full_hera_331_hexagon_resolves_every_baseline(tmp_path: Path) -> None:
                 path=layout, format="radiosim", telescope_name="Hex331"
             ),
             location=InstrumentLocationConfig(
-                longitude_deg=21.4283, latitude_deg=-30.72152, height_m=1073.0
+                longitude_deg=21.4283, latitude_deg=-30.72152, height_m=1051.69
             ),
         )
     )

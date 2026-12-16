@@ -49,13 +49,14 @@ from radiosim.io.standard_visibility import (
 )
 from radiosim.io.uvfits import read_uvfits
 from tests.fixtures.configs import valid_config_mapping, write_config_yaml
+from tests.support.celestial_pole import celestial_pole_enu
 
 pyuvdata = pytest.importorskip("pyuvdata")
 casacore_tables = pytest.importorskip("casacore.tables")
 
 LONGITUDE_DEG = 21.4283
 LATITUDE_DEG = -30.72152
-HEIGHT_M = 1073.0
+HEIGHT_M = 1051.69
 START_ISO = "2025-01-01T00:00:00"
 STOKES_IQUV = (2.0, 0.6, 0.4, -0.2)
 LOCATION = EarthLocation.from_geodetic(
@@ -126,7 +127,13 @@ def _expected_sum_products(source: SkyCoord) -> dict[int, complex]:
     here, there = _enu(source), _enu(north)
     delta = there - here
     delta -= here * float(np.dot(delta, here))
-    angle = math.atan2(float(delta[0]), float(delta[1]))
+    # North and East of the run's basis point to and across from the pole of date.
+    pole = celestial_pole_enu(START, LOCATION)
+    local_north = pole - here * float(np.dot(pole, here))
+    local_east = np.cross(local_north, here)
+    angle = math.atan2(
+        float(np.dot(delta, local_east)), float(np.dot(delta, local_north))
+    )
     stokes_i, stokes_q, stokes_u, stokes_v = STOKES_IQUV
     rotated = (stokes_q + 1j * stokes_u) * np.exp(2j * angle)
     q_local, u_local = float(rotated.real), float(rotated.imag)
@@ -246,8 +253,11 @@ def test_the_file_stores_the_stokes_products_of_its_declared_convention(
     data = np.asarray(uvdata.data_array)[first]
     for slot, code in enumerate(codes):
         expected = FACTOR[convention] * run.expected[code]
-        # The MS stores complex64; 5e-8 Jy is a few single-precision steps.
-        np.testing.assert_allclose(data[:, :, slot], expected, rtol=0.0, atol=5e-8)
+        # The MS stores complex64, each part rounded to half a step (1.2e-7 at 2.6).
+        half_step = 0.5 * float(np.spacing(np.float32(abs(expected))))
+        np.testing.assert_allclose(
+            data[:, :, slot], expected, rtol=0.0, atol=half_step + 1e-8
+        )
     # Stokes I as each convention defines it gives the source's I = 2 Jy.
     parallel = data[:, :, codes.index(-5)] + data[:, :, codes.index(-6)]
     stokes_i = parallel if convention == "sum" else parallel / 2.0
@@ -529,7 +539,7 @@ def test_simulate_refuses_the_missing_choice_before_the_run(tmp_path: Path) -> N
         "--longitude",
         "21.4",
         "--height",
-        "1073",
+        "1051.69",
         "--start-time",
         START_ISO,
         "--exposure-rule",

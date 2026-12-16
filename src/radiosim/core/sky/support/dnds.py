@@ -7,12 +7,15 @@ Unsupported extrapolation is rejected rather than guessed.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
 
-_N_NUMERIC_TAB = 4096
+# Cells of the count tables, equal in ln S, and Gauss-Legendre nodes per cell.
+_N_CELLS = 16384
+_N_NODES = 8
 
 
 @dataclass(frozen=True)
@@ -43,13 +46,40 @@ class DNDSModel:
             )
 
 
-def _logspace_grid(
-    s_min: float, s_max: float, *, n: int = _N_NUMERIC_TAB
-) -> np.ndarray:
-    return np.asarray(
-        np.logspace(np.log10(s_min), np.log10(s_max), n),
-        dtype=np.float64,
+@dataclass(frozen=True)
+class _CountTable:
+    """Exact counts of ``dN/dS`` over cells of equal width in ``x = ln S``.
+
+    ``edges`` are the cell edges in ``x``, ``density`` is ``S dN/dS`` (counts
+    per unit ``x``) at them, ``counts`` the integral over each cell and
+    ``cumulative`` the running total, starting at 0.
+    """
+
+    edges: np.ndarray
+    density: np.ndarray
+    counts: np.ndarray
+    cumulative: np.ndarray
+
+
+def _count_table(
+    fn: Callable[[np.ndarray], np.ndarray], s_min: float, s_max: float
+) -> _CountTable:
+    """Integrate ``fn`` over ``_N_CELLS`` cells, each by Gauss-Legendre in ln S."""
+    edges = np.asarray(
+        np.linspace(np.log(s_min), np.log(s_max), _N_CELLS + 1), dtype=np.float64
     )
+    half = np.diff(edges) / 2.0
+    middle = (edges[:-1] + edges[1:]) / 2.0
+    nodes, weights = np.polynomial.legendre.leggauss(_N_NODES)
+    s_nodes = np.exp(middle[:, np.newaxis] + half[:, np.newaxis] * nodes)
+    s_edges = np.exp(edges)
+    values = np.asarray(fn(s_nodes), dtype=np.float64) * s_nodes
+    density = np.asarray(fn(s_edges), dtype=np.float64) * s_edges
+    if not (np.all(values > 0.0) and np.all(density > 0.0)):
+        raise ValueError("Validated dN/dS models must stay positive.")
+    counts = (values @ weights) * half
+    cumulative = np.concatenate(([0.0], np.cumsum(counts)))
+    return _CountTable(edges, density, counts, cumulative)
 
 
 def _numeric_integral(
@@ -57,9 +87,8 @@ def _numeric_integral(
     s_min: float,
     s_max: float,
 ) -> float:
-    grid = _logspace_grid(s_min, s_max)
-    vals = np.asarray(fn(grid), dtype=np.float64)
-    return float(np.trapezoid(vals, grid))
+    """``int dN/dS dS`` over ``[s_min, s_max]``, to the float64 rounding level."""
+    return math.fsum(_count_table(fn, s_min, s_max).counts)
 
 
 def _numeric_sampler(
@@ -70,20 +99,30 @@ def _numeric_sampler(
     s_min: float,
     s_max: float,
 ) -> np.ndarray:
+    """Draw ``n`` fluxes by inverting the cumulative counts, one uniform each.
+
+    Inside a cell ``ln S`` is the cubic in the count fraction that matches the
+    cumulative counts and their slope at both edges.
+    """
     if n <= 0:
         return np.zeros(0, dtype=np.float64)
-    grid = _logspace_grid(s_min, s_max)
-    pdf = np.asarray(fn(grid), dtype=np.float64)
-    if np.any(pdf < 0.0):
-        raise ValueError("Validated dN/dS models must stay non-negative.")
-    d_s = np.diff(grid)
-    masses = 0.5 * (pdf[:-1] + pdf[1:]) * d_s
-    cdf = np.concatenate(([0.0], np.cumsum(masses)))
-    if cdf[-1] <= 0.0:
-        raise ValueError("dN/dS integrates to zero on the requested range.")
-    cdf /= cdf[-1]
-    u = rng.uniform(0.0, 1.0, size=n)
-    return np.interp(u, cdf, grid)
+    table = _count_table(fn, s_min, s_max)
+    target = rng.uniform(0.0, 1.0, size=n) * table.cumulative[-1]
+    cell = np.asarray(
+        np.searchsorted(table.cumulative, target, side="right"), dtype=np.int64
+    )
+    cell = np.clip(cell - 1, 0, _N_CELLS - 1)
+    counts = table.counts[cell]
+    f = (target - table.cumulative[cell]) / counts
+    g = 1.0 - f
+    low = table.edges[cell]
+    width = table.edges[cell + 1] - low
+    ln_s = (
+        low
+        + width * f * f * (3.0 - 2.0 * f)
+        + f * g * counts * (g / table.density[cell] - f / table.density[cell + 1])
+    )
+    return np.clip(np.exp(ln_s), s_min, s_max)
 
 
 def _make_numeric_model(

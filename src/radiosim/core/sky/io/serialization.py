@@ -936,7 +936,7 @@ def _attach_native_point_spectrum(
             stokes_v=np.asarray(payload["table_stokes_v"], dtype=flux_dtype),
             faraday_rotation=payload["table_faraday_rotation"],
         )
-    rotation = np.asarray(payload["rotation_measure"], dtype=point.flux.dtype)
+    rotation = np.asarray(payload["rotation_measure"], dtype=np.float64)
     return point._rebuilt(  # pyright: ignore[reportPrivateUsage]
         piecewise=piecewise,
         polarization_table=table,

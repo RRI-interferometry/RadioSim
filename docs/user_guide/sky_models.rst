@@ -86,7 +86,7 @@ on an axis, a limit ``rime`` does not have; see :doc:`configuration`.
 Point-to-HEALPix materialization and HEALPix-targeted combination reject
 components with either Gaussian width nonzero. They currently bin delta
 sources and cannot render an extended brightness distribution. This rejection
-also applies below the pixel scale, with ``clear_other=False``, and with
+also applies below the pixel scale and with
 ``visibility.allow_lossy_point_rasterization=true``: that opt-in permits
 point-position quantization, not loss of Gaussian morphology. Exactly
 zero-width components may still be binned as delta sources.
@@ -95,6 +95,45 @@ Keep extended sources in the point payload and use ``rime`` with
 ``visibility.sky_representation: point_sources`` or ``hybrid``. Default mixed
 point/map preparation preserves the Gaussian point components separately from
 the HEALPix maps.
+
+Horizon and refraction
+----------------------
+
+``rime`` keeps a point source or a HEALPix pixel at a time sample when the
+altitude of its position, for a pixel its centre, is above zero, and drops it
+otherwise. A pixel therefore counts with its whole flux or not at all: it is not
+divided where the horizon crosses it, and it enters or leaves in one step. The
+summed area of the pixels kept therefore differs from 2 pi sr, in steps of
+``1 / (6 NSIDE**2)`` of 2 pi. For ICRS maps at the HERA site (latitude -30.7215 deg,
+longitude 21.428 deg, 1073 m), sampled every 10 s for 24 hours from
+2025-01-01T00:00:00 UTC, the difference as a fraction of 2 pi was:
+
+===== ======= =======
+NSIDE Largest RMS
+===== ======= =======
+16    1.30e-3 1.85e-4
+32    4.88e-4 1.14e-4
+64    3.66e-4 7.60e-5
+===== ======= =======
+
+The largest values held for one or two samples (10 to 20 s), so what a coarser time
+grid meets depends on its start time, and a finer one may find larger values.
+
+Neither solver models atmospheric refraction. The altitude and azimuth are those
+of the pressure-zero transform, so neither the horizon test, the beam nor the
+parallactic angle uses the higher, refracted direction in which the source
+appears. The size of the omitted shift, from
+astropy's own refraction model at a wavelength of 2 m, 900 hPa and 15 deg C (dry
+air, then 50 % relative humidity):
+
+================== ========== ==============
+Altitude (deg)     Dry        50 % humidity
+================== ========== ==============
+5                  476 arcsec 559 arcsec
+15                 183 arcsec 212 arcsec
+30                 86 arcsec  100 arcsec
+60                 29 arcsec  34 arcsec
+================== ========== ==============
 
 HEALPix-to-point polarization bases
 -----------------------------------
@@ -107,9 +146,10 @@ With ``p`` the ICRS position angle of Galactic North, the convention is
 of linear polarization are invariant. An omitted Q or U map supplies zero
 before rotation; the other component can generate both ICRS outputs.
 
-This is a tangent-basis change at retained pixel centres, without map
-interpolation. The conversion still requires ``lossy=True`` for position
-quantization and spectral fitting, and keeps the existing restrictions on
+This is a tangent-basis change at the pixel centres, without map
+interpolation. The conversion still requires ``lossy=True``, because the
+sources sit at pixel centres and have values only at the map's channels, and
+keeps the existing restrictions on
 dropping attached native materialization evidence. HEALPix/COSMO input must
 already have been normalized to RadioSim's IAU convention; this frame rotation
 does not apply an additional U-sign flip.
@@ -126,10 +166,18 @@ sampled-channel selection or spectral scaling and Faraday rotation, and
 precedes brightness conversion and storage casts. Reference Q/U can be zero
 while sampled channels carry the polarization to rotate.
 
+A map's Q/U are written in the North/East basis of each pixel's *centre*, and
+the HEALPix solver reads them there. In ICRS and Galactic maps alike, every
+source's Q/U is therefore also parallel-transported along the great circle
+from the source to the centre of its pixel: ``(Q + i U)`` gains
+``exp(2 i a)``, with ``a`` the position angle, in the centre's basis, of the
+source's own North carried there. The angle is zero for a source at a pixel
+centre, small near the equator, and large near a pole, where North turns
+quickly with right ascension.
+
 I and V are unchanged by this basis change. Linear-polarization amplitude is
 preserved per source; sources sharing a pixel may cancel after their rotated
-components are summed. The change adds no HEALPix/COSMO U-sign flip and does
-not transport polarization from the source position to the pixel centre.
+components are summed. The change adds no HEALPix/COSMO U-sign flip.
 Position quantization remains lossy; use pixel-centred sources when checking
 an exact frame-conversion round-trip.
 
@@ -520,7 +568,10 @@ model's ``provenance.notes`` with a report of the rows it decided.
   axis flagged ``<`` loads: as 0, half the limit, or the limit; a row whose
   axes are both limits, which NVSS lists without a position angle, is a point
   under ``zero`` and under ``half`` or ``limit`` a circle whose diameter is
-  half, or all, of its minor-axis limit) and TGSS states ``resolved_test``
+  half, or all, of its minor-axis limit). ``half`` and ``limit`` also need
+  ``limit_sizes_with_angle``, for a row with two limits that does have a
+  position angle: ``point`` (two limits measure no size) or ``ellipse`` (the
+  scaled limits at that angle). TGSS states ``resolved_test``
   (``size_errors`` with ``resolved_error_multiple``, or ``flux_ratio``,
   Intema et al. 2017 Eq. 3), loading the deconvolved axes of resolved rows
   and points for the rest. TGSS sizes are deconvolved only north of the GMRT
@@ -626,7 +677,8 @@ numbers of its 179 rows, which hold 2.6 to 9.2 mJy (the cone's brightest row
 holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre.
 A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
 number or ``True`` raises before any request, also inside
-``realistic_foreground``.
+``realistic_foreground``. ``load_racs`` warns and notes a CASDA query that
+returns ``max_rows`` rows in the same way; there the limit is per table.
 
 **Which rows a region loads.** A load with a ``region`` asks the server for an
 area that contains the region, and RadioSim's own trim (the region's
@@ -1607,8 +1659,10 @@ components in float32) and for none of ``c1``'s values, although the returned
 array is float64 in every case. PySM3's changelog lists "Make sure models are
 evaluated in double precision" (galsci/pysm pull request 196) under 3.4.1; the
 pull request changes the CMB, CO line, dust, interpolating, power-law,
-spinning-dust and WebSky models. That release is not installed in RadioSim's
-environment and has not been measured here. None of the
+spinning-dust and WebSky models. RadioSim therefore requires PySM3 3.4.1 or
+later: on 3.4.6 no value of ``s1`` at 30 GHz is an exact float32 number, in I, Q
+or U (NSIDE 32), where on 3.4.0 all are. The template maps themselves remain
+float32 files. None of the
 PySM3 presets carries the 2.725 K CMB monopole: ``c1`` to ``c4`` are
 zero-mean anisotropy maps, so a load of CMB presets alone is
 ``mean_subtracted`` and any other load ``absolute_no_cmb``, with a note.
@@ -1750,6 +1804,14 @@ brightness temperatures:
 The conversion is linear and sign-preserving, so zero and negative pixels are
 valid and are converted, never zeroed or clipped.
 
+``k``, ``c`` and ``h`` are the exact SI values (``k = 1.380649e-23`` J/K,
+``c = 299792458`` m/s). Other codes use older or rounded ones, so a comparison
+in Jy of the same kelvin map has a floor that is not rounding error: healvis
+(commit ``9c17ef4``) has ``k = 1.380658e-23`` and gives 6.5e-6 more flux
+density, and pygdsm 1.6.4, in its GSM2016 module, has ``k = 1.38065e-23`` and
+``c = 2.99792e8`` and gives 3.8e-6 more. Both offsets are the same at every
+frequency.
+
 ``"planck"`` is an explicit opt-in for maps that really are *thermodynamic*
 temperatures. It applies ``B_nu(T) = 2 h nu^3 / c^2 / (e^{h nu / k T} - 1)``,
 which is defined only for finite ``T > 0``, so under Planck every Stokes-I
@@ -1779,6 +1841,17 @@ and Q/U/V alike, whatever its two labels say, by the conversions and by the
 HEALPix solver. The solver's ``output_units="K.sr"`` exists only on the
 Stokes-I path; asking for it with polarized maps and ``include_polarization``
 raises ``ValueError``.
+
+**Maps in Jy/sr.** ``HealpixData`` also takes a map whose unit is ``"Jy/sr"``
+(``i_unit``, ``q_unit``, ``u_unit``, ``v_unit``) and stores kelvin. Such a map is
+an intensity, so no law changes the sky it describes: the model holds each
+Stokes map as the temperature of the given intensity under the law it declares
+(or Rayleigh-Jeans under ``coherent_brightness_conversion``), and re-declaring
+the law with ``sky.replace(brightness_conversion=...)`` converts the stored
+kelvin with it. ``HealpixData.intensity_maps`` names the maps given this way. A
+map given in kelvin is different: its numbers are read with whatever law the
+model declares. Planck has no temperature for an intensity that is not strictly
+positive, so a ``planck`` model refuses a ``Jy/sr`` map with such a pixel.
 
 **skyh5 files.** pyradiosky defines a skyh5 file's kelvin as Rayleigh-Jeans,
 and ``pyradiosky_file``, ``skyh5_multifile`` and ``load_skyh5`` always read
@@ -2047,10 +2120,10 @@ Realistic Foreground Recipe
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ``realistic_foreground_sky`` (``kind: realistic_foreground``) composes a
-source-subtracted diffuse template with one bright point catalogue above a
-flux floor, tagged so ``prepare_sky_model`` can check they are disjoint. Its
-defaults build the whole sky: the ``haslam`` template, every ``gleam`` (GLEAM
-EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
+source-subtracted diffuse template with one bright point catalogue, cut where
+the template's own source subtraction starts, so ``prepare_sky_model`` can
+check they are disjoint. Its defaults build the whole sky from the ``haslam``
+template and ``gleam`` (GLEAM EGC), at NSIDE 128.
 
 .. code-block:: python
 
@@ -2061,8 +2134,20 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
    sky = realistic_foreground_sky(
        frequencies=np.array([150e6]),
        precision=PrecisionConfig.double(),
-       diffuse_kwargs={"output_frame": "icrs"},
-       bright_catalog_kwargs={"vizier_host": "vizier.cfa.harvard.edu"},
+       diffuse_kwargs={
+           "output_frame": "icrs",
+           "haslam_spectral_index": -2.6,
+           "cmb_brightness": "rayleigh_jeans",
+       },
+       bright_catalog_kwargs={
+           "vizier_host": "vizier.cfa.harvard.edu",
+           "flux_quantity": "peak",
+           "position_frame": "icrs",
+           "spectral_index": "catalogue",
+           "missing_spectral_index": -0.8,
+       },
+       bright_catalog_flux_min_jy=1.0,
+       bright_catalog_spectral_index_range=(-2.5, 0.9),
    )
 
 .. code-block:: yaml
@@ -2072,8 +2157,16 @@ EGC) row at or above 3.3 Jy at 200 MHz, at NSIDE 128.
        - kind: realistic_foreground
          diffuse_kwargs:
            output_frame: icrs
+           haslam_spectral_index: -2.6
+           cmb_brightness: rayleigh_jeans
          bright_catalog_kwargs:
            vizier_host: vizier.cfa.harvard.edu
+           flux_quantity: peak
+           position_frame: icrs
+           spectral_index: catalogue
+           missing_spectral_index: -0.8
+         bright_catalog_flux_min_jy: 1.0
+         bright_catalog_spectral_index_range: [-2.5, 0.9]
 
 The recipe does not choose the diffuse map's frame: ``diffuse_kwargs`` must
 name ``output_frame`` (see "Output frame" above), and the bright catalogue
@@ -2086,8 +2179,8 @@ server answers" above); a missing host is refused before any request.
 The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
 ``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
 accident. Without a ``region`` the recipe passes ``allow_full_catalog=True``
-itself, because its flux floor bounds the download (1,745 GLEAM EGC rows at
-3.3 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
+itself, because its flux floor bounds the download (13,283 GLEAM EGC rows at
+1 Jy, 2,080 at 3 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
 ``bright_catalog_kwargs`` replaces that choice:
 ``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
 and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
@@ -2112,32 +2205,75 @@ grid (``SkyRegion.coordinate_range(0, 360, -90, 90)``, a circle of radius 180
 deg) gives ``FULL_SKY`` coverage. RACS, which is fetched through CASDA TAP with its own
 ``max_rows`` default, has no such guard and is called as before.
 
-``bright_catalog_flux_min_jy`` is not free. For a template subtracted with
-``gate_mode="reference"`` it must equal the diffuse template's subtraction
-threshold scaled with the power law (alpha = -0.7) to the catalogue's
-frequency, to a relative 1e-12: a lower floor counts the sources between the
-two twice, a higher one leaves them in neither layer, and both raise
-``ValueError`` naming the scaled threshold. For a template subtracted with
-``gate_mode="per_channel"`` the combine cuts the catalogue to the map's
-channels, so a lower floor counts nothing twice, and the floor must be at most
-the lowest of the per-channel thresholds scaled from the recipe's channels to
-the catalogue's frequency, or a source removed from the map in some channel
-may be in neither layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the
-floor is ``2 * (200/408)**-0.7`` = 3.2943604304344283 Jy for ``gleam`` at
-200 MHz and 4.029 Jy at 150 MHz (``tgss``). The former 3.3 Jy floor beside
-``gleam`` lost 4 GLEAM EGC sources whole-sky, with ``Fpwide`` from 3.2947
-to 3.2997 Jy and 13.19 Jy in total (the CfA mirror's answer of 2026-11-26 to
-the whole table down to 3.0 Jy, kept in ``tests/fixtures``). With a
-VizieR or RACS catalogue and a pygdsm template a floor is refused before
-anything is downloaded when it fits no frequency the catalogue's flux limit
-can be at. That is one frequency for every catalogue but WENSS, whose loaded
-rows decide between its parts' 325 and 352 MHz: with ``haslam`` a WENSS floor
-must be 2.2177 Jy (352 MHz) or 2.3452 Jy (325 MHz), and one that is the
-first is refused after the download if the loaded rows are at 325 MHz. A confusion band that does not end at the
-floor and a dN/dS preset of another frequency are refused before any download
-too. Another floor needs a template subtracted at that floor, declared
-through
-``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` (or ``flux_min``) in
+**Where the layers meet.** ``haslam`` lacks every source of 2 Jy or more at
+408 MHz. The recipe evaluates each catalogue source at 408 MHz with its own
+spectrum and keeps it if it reaches 2 Jy there; the map still holds the others.
+A source loaded from the catalogue is therefore in one layer only. The same
+holds for any template subtracted with ``gate_mode="reference"``, at its own
+threshold and frequency. The cut is as good as the catalogue's spectra at that
+frequency: GLEAM's ``alpha`` is fitted inside its own 72 to 231 MHz band and
+extrapolated to 408 MHz. For one subtracted with ``gate_mode="per_channel"``
+the combine makes the cut in each channel instead. A catalogue whose spectra
+are sampled and lack the template's threshold frequency cannot be cut and is
+refused.
+
+``bright_catalog_flux_min_jy`` is how deep the catalogue is loaded, at its own
+frequency. It has to reach every source the map lacks, and how faint such a
+source can be depends on its spectral index: 2 Jy at 408 MHz is 3.29 Jy at
+GLEAM's 200 MHz for an index of -0.7, 2 Jy for 0 and 1.05 Jy for +0.9. State
+the lowest and the highest index to allow for in
+``bright_catalog_spectral_index_range``; it is required beside a template
+subtracted above a threshold, has no default, and is refused beside one with
+``source_subtraction: all``. A floor too high for that range raises
+``ValueError`` naming the highest floor that works; a lower floor only loads
+more rows. For a catalogue below the template's frequency the highest index
+decides, for one above it (``nvss``, ``racs``) the lowest. The range sets the
+floor and nothing else: it changes no spectrum and drops no source.
+
+No finite floor holds every spectrum. A source the map lacks whose index is
+outside the range can be fainter than the floor, and is then in neither layer.
+When sources that were loaded have such spectra, a ``UserWarning`` gives their
+number and the floor that would hold the most extreme of them. Counted on the
+13,283 GLEAM EGC rows at or above 1 Jy (``Fpwide``, with ``alpha`` or -0.8
+where blank), of which 1,724 reach 2 Jy at 408 MHz:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 22 18 18 20
+
+   * - Floor at 200 MHz (Jy)
+     - Highest index held
+     - In both layers
+     - In neither layer
+     - Rows loaded
+   * - 1.0
+     - +0.97
+     - 0
+     - 0
+     - 13,283
+   * - 2.0
+     - 0.00
+     - 0
+     - 44
+     - 4,354
+   * - 3.2944
+     - -0.70
+     - 0
+     - 200
+     - 1,749
+
+Rows fainter than 1 Jy were not in that sample, so it cannot show what a 1 Jy
+floor leaves out; the highest index in it is +2.01, which needs a floor of
+0.478 Jy. Before this rule the catalogue started at 3.2944 Jy and was not cut,
+which left the same 200 sources in neither layer and put 225 in both.
+
+With a VizieR or RACS catalogue and a pygdsm template a floor is refused before
+anything is downloaded when it is too high at every frequency the catalogue's
+flux limit can be at. That is one frequency for every catalogue but WENSS,
+whose loaded rows decide between its parts' 325 and 352 MHz, so a floor that
+fits only one of them can be refused after the download. A confusion band that
+does not end at the floor and a dN/dS preset of another frequency are refused
+before any download too. A ``flux_limit`` (or ``flux_min``) in
 ``bright_catalog_kwargs`` overrides the floor sent to the catalogue, and that
 floor is checked too, before any download, in two ways:
 
@@ -2199,6 +2335,10 @@ ever used in its place. The point and HEALPix representations have the same
 spectrum; a point sky has it under either simulator (``mmode`` takes no HEALPix
 sky). In a configuration the field is
 ``reference_frequency_hz``.
+
+``polarization_fraction`` (linear, 0 to 1) and ``stokes_v_fraction`` (-1 to 1,
+signed as Stokes V is) apply to every source. The sum of their squares cannot
+exceed 1.
 
 The default ``distribution="uniform"`` is deterministic: a ring of
 ``num_sources`` sources at ``dec_deg``, right ascensions ``360 i / n`` deg,
@@ -2312,13 +2452,27 @@ Configuration (aliases ``eps`` and ``mittal2024`` also work):
            seed: 42
 
 The realization is reproducible from the seed recorded in the model's
-provenance. Note one deliberate difference from the ``epspy`` reference
+provenance. ``extragalactic_point_sources`` and ``poisson_confusion`` draw each
+population from its own stream, set by the seed, the loader, ``dn_ds`` and
+``flux_range_jy``. Several bands or loaders can therefore share one seed and
+stay independent, and adding one leaves the others as they were. The region is
+not part of the stream: give the same band in two regions two seeds.
+
+``poisson_confusion`` draws its spectral indices from a normal distribution
+held to [-2.5, 0.5]. When a drawn index falls outside, the load needs
+``spectral_index_bounds``: ``clip`` moves it to the nearer bound, which piles
+sources up there, and ``truncate`` draws it again, which gives a truncated
+normal. With the default (-0.8, 0.2) none is expected to fall outside.
+
+Note one deliberate difference from the ``epspy`` reference
 implementation: fluxes are sampled from the stated ``dN/dS`` with the
 correct integration measure, whereas ``epspy``'s log-grid draw omits the
 ``dS`` cell widths and therefore realizes a fainter ``dN/dS · S⁻¹``
-distribution (its documented ~1.3 K mean sky temperature at 150 MHz for
-the deep fiducial range corresponds to ~17 K under the stated counts).
-Expect this loader to produce the brighter, count-consistent sky; see
+distribution. The paper's fiducial range is 1 µJy to 100 Jy, for which its
+Table 3 gives a mean sky temperature of 1.234 K at 150 MHz; the stated counts
+integrate to 37.6 K over that range, and to 1.27 K with the ``S⁻¹`` weighting.
+The ``maps`` example above stops at 0.1 Jy, where the counts integrate to
+17.0 K. Expect this loader to produce the brighter, count-consistent sky; see
 ``radiosim/core/sky/loaders/extragalactic.py`` for the full deviation
 list.
 
@@ -2375,6 +2529,24 @@ Define custom point sources programmatically using ``create_from_arrays()``:
 
 RadioSim keeps custom catalogs in columnar arrays rather than per-source
 dictionaries, so ``create_from_arrays()`` is the direct construction API.
+
+``compute_linear_polarization(sky, frequency=...)`` evaluates point sources at
+that frequency, spectrum and Faraday rotation included; without a frequency it
+returns their reference columns. A model that holds sources and a map needs
+``payload="point"`` or ``payload="healpix"``.
+
+``sky.check()`` looks for values that no simulation can use and lists every
+problem in one ``ValueError``: positions that are not directions in radians (a
+declination beyond a pole, a right ascension outside ``[-2 pi, 2 pi]``),
+non-finite fluxes, Stokes Q/U/V, spectral terms or rotation measures, and map
+pixels that are not finite or hold ``healpy.UNSEEN``. A source whose polarized
+flux exceeds ``|I|`` gives a ``UserWarning`` and passes. ``check()`` is a call
+you make; ``Simulator`` does not make it for you.
+
+Reference frequencies and rotation measures are stored as float64 under every
+precision preset. The ``single`` and ``mixed`` presets shorten fluxes, spectral
+indices and maps only; the direct-sum solver still evaluates a closed-form
+spectrum in the preset's ``default`` precision.
 
 An omitted ``spectral_index`` is 0 (flat). Every source with a nonzero
 spectral index or spectral coefficient, or with a nonzero rotation measure and
@@ -2639,7 +2811,8 @@ loaders still differ is listed at the end of this section.
   order, as ``load_skyh5`` does. A file written with the retired ``-U``
   profile ``pyradiosky_1_1_0_theta_phi_v1`` is refused with
   ``RetiredNativeProfileError``. A ``skyh5_multifile`` set may not mix native
-  and other files.
+  and other files. What the route can write is limited; see
+  :ref:`native-skyh5-limits`.
 - **Temperature laws.** Stored kelvin are Rayleigh-Jeans unless
   ``file_temperature_law`` says otherwise; see the brightness convention
   section above.
@@ -2648,6 +2821,19 @@ loaders still differ is listed at the end of this section.
   0.2 milliarcsecond) on the sky between files, at any position.
 - **Channels** at most 1 Hz apart are the same channel, and a file or set that
   holds two such channels is rejected.
+- **Negative sources.** ``pyradiosky_file`` cuts on flux only when
+  ``flux_limit`` is stated, and ``skyh5_multifile`` has no flux cut, so a model
+  with negative sources (CLEAN components, the pixels of a zero-mean map) reads
+  back whole. ``flux_limit: 0.0`` removes the negative ones.
+- **One channel.** A ``full`` point file with one channel is one exact sample,
+  valid at that frequency. A one-channel ``subband`` file holds a band average:
+  ``pyradiosky_file`` loads it flat with a warning, or refuses it under
+  ``spectral_loss_policy: error``; ``skyh5_multifile`` reads it as that
+  channel's value.
+- **Fallback index.** Beside a sampled spectrum both loaders store the log-log
+  slope between its lowest and highest channel, or 0 where the fluxes differ in
+  sign or one is zero, or there is one channel. Only code that drops the sampled
+  spectrum reads it.
 - **Reference frequency.** A point file without ``reference_frequency_hz`` is
   referenced to its lowest channel, whatever the order the channels are stored in.
 - **Units.** Point files hold flux densities (``Jy`` with any prefix); ``K sr`` is
@@ -2685,6 +2871,39 @@ The two loaders differ for these files:
 - A NESTED HEALPix file comes back NESTED from ``pyradiosky_file`` and RING from
   ``skyh5_multifile``. For the full-sky and partial NSIDE-4 files tested, the
   maps and pixel numbers are identical after reordering to RING.
+
+.. _native-skyh5-limits:
+
+Limits of the native HEALPix export
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``save_skyh5`` and ``to_pyradiosky`` write a HEALPix map through the native route
+when the map carries ``polarization_materialization``: after a
+``tangent_polarization_frame`` declaration on a linearly polarized map, for
+example, or from a polarized ``pysm3`` or ``fits_image`` load or a native file
+read back. The route accepts less than ``HealpixData`` does, and raises
+``ValueError`` otherwise:
+
+==================================== ==========================================
+The map must have                    Message otherwise
+==================================== ==========================================
+explicit pixel IDs (``hpx_inds``)    ``sorted child requires explicit pixel IDs``
+at most 65536 stored pixels          ``endpoint dimension limit``
+at most 1024 channels                ``endpoint dimension limit``
+the ICRS frame                       ``expected icrs owner``
+RING ordering                        ``expected ring owner``
+all four Stokes maps                 ``sorted child requires all Stokes components``
+==================================== ==========================================
+
+A full-sky map without ``hpx_inds`` is refused at any NSIDE, and with them the
+largest full-sky map is NSIDE 64 (49152 pixels). The route never overwrites: an
+existing file is refused (``destination exists``) even with ``clobber=True``.
+
+A map without the attachment goes through the plain route, which has none of
+these limits. To save a larger, dense or Galactic polarized map, build a new
+``HealpixData`` from its arrays without ``tangent_polarization_frame`` and
+``polarization_materialization``. The file holds the same Stokes values in the
+same IAU convention; only the identity record is missing from it.
 
 .. _bbs-files:
 
@@ -2765,6 +2984,20 @@ OSKAR refuses it:
   a row with a spectral slope and no ``RotationMeasure`` field. ``fixed`` keeps
   them at their values in the file at every frequency, as DP3 does;
   ``follows_stokes_i`` scales them by ``I(nu) / I(nu0)``, as OSKAR does.
+- ``gaussian_shape_frame`` (``source`` or ``phase_center``): where the axes and
+  orientation of a Gaussian are measured, on a row that does not state
+  ``OrientationIsAbsolute`` true. ``source`` measures them at the source, as
+  OSKAR does, which does not read the column. ``phase_center`` measures them in
+  the (l, m) plane of the observation's phase centre, as DP3 reads a false or
+  missing value. The file does not hold that phase centre, so it also needs
+  ``gaussian_phase_center_deg: [ra, dec]``. The ellipse is converted to the
+  source's own plane at load; a source 90 deg or more from the phase centre is
+  refused. DP3 evaluates the Gaussian factor at the phase centre's (u, v)
+  without the w term, so its prediction agrees with the converted shape for
+  w = 0 and departs from it as w grows: by up to 0.006, 0.025 and 0.064 of the
+  flux for a 100 x 40 arcsec source about 0.5, 2 and 5 deg away (20000 random
+  baselines, each of u, v and w within 1500 wavelengths, DP3's formula evaluated
+  in Python).
 
 .. code-block:: yaml
 
@@ -2774,6 +3007,8 @@ OSKAR refuses it:
          filename: sky.txt
          plain_angle_unit: deg
          polarization_spectrum: fixed
+         gaussian_shape_frame: phase_center
+         gaussian_phase_center_deg: [123.4, 48.2]
 
 Two rows refused only after every row is read are checked per row: an
 ordinary-polynomial row with Stokes I = 0 (in the model's flux precision) that
@@ -2886,10 +3121,12 @@ The six keys are exhaustive and each carries a fixed meaning:
    ``iau_incoming_r_minus_l``.
 
 Point ``Q``/``U`` are defined in the local tangent plane of each catalog
-direction and HEALPix ``Q``/``U`` in the local tangent plane of each pixel. A
-payload with non-zero ``Q`` or ``U`` must carry the frame; an ``I``/``V``-only
-payload may omit it, because ``V`` is a scalar with no tangent-basis dependence.
-Constructing a polarized payload without one is rejected rather than defaulted.
+direction and HEALPix ``Q``/``U`` in the local tangent plane of each pixel.
+``V`` is a scalar and has no tangent basis. A point payload has no field for the
+frame: its ``Q``/``U`` are canonical in the ICRS basis by definition. A
+``HealpixData`` may carry one, and may also hold non-zero ``Q``/``U`` without
+one, which RadioSim then reads as canonical in the map's own
+``coordinate_frame``.
 
 A **source** may use the HEALPix/CMB sense, in which the position angle runs
 North through *West*. That reverses the sign of ``U`` alone. Declare the source
@@ -2924,10 +3161,12 @@ In a YAML document the block sits on a sky source, with the same six keys:
            linear_complex: q_plus_i_u
            stokes_v: iau_incoming_r_minus_l
 
-A source that declares linear polarization without the block is rejected during
-config validation with the ``mmode_polarization_frame`` issue code, before any
-backend allocation or output path is created. ``position_angle`` is the one key
-whose document value may differ from the stored one: a document may declare
+The block is optional except in one case: under ``execution.simulator: mmode``, a
+source whose ``polarization_fraction`` option is non-zero and that has no block
+is rejected during config validation with the ``mmode_polarization_frame`` issue
+code. No other polarized source is checked; a polarized ``bbs`` file without the
+block, for example, is accepted by ``mmode`` too and is read as described at the
+end of this section. ``position_angle`` is the one key whose document value may differ from the stored one: a document may declare
 ``north_through_west`` to describe its own source, and the conversion above is
 applied before storage.
 
@@ -2976,8 +3215,9 @@ combined or either solver (``rime`` or ``mmode``) reads the sky:
   canonical frame.
 
 A source without a ``tangent_polarization_frame`` block is read as canonical
-IAU ``icrs`` (point) or canonical in the map's own frame (HEALPix), exactly as
-before; only the polarized ``mmode`` gate requires the block.
+IAU ``icrs`` (point) or canonical in the map's own frame (HEALPix). Nothing
+warns when its file used the other sense of ``U``, so declare
+``north_through_west`` whenever it did.
 
 FITS Images
 -----------
@@ -3282,7 +3522,29 @@ Convert a HEALPix-only model back to a point-source view explicitly:
        lossy=True,
    )
 
-``frequency`` is the channel whose map becomes the point fluxes and their
+Every pixel with emission becomes one source at the pixel centre, whatever
+the sign of its Stokes I, and keeps its Q/U/V: a mean-subtracted or
+interferometric map stays zero-mean. Only a pixel that is exactly zero in
+every map and channel is left out. A non-finite or ``healpy.UNSEEN`` pixel
+raises ``ValueError``; leave unobserved pixels out of the map with
+``hpx_inds``. A positive ``flux_limit`` keeps only the sources at or above it
+in Stokes I at the reference channel, so it also removes zero and negative
+ones.
+
+The sources carry the map's own Stokes values at every channel, as sampled
+tables; no spectral law is fitted. They have no value between or outside the
+map's channels, and asking for one raises. When the conversion is part of a
+combination (``prepare_sky_model`` with ``allow_lossy=True``), a catalogue with
+a power-law or other closed-form spectrum is evaluated at the map's channels
+and joins them there. The ``mmode`` solver refuses sampled spectra
+(``mmode_public_spectrum``), so it refuses a converted map; use ``rime``.
+
+Both conversions return a model with the new payload alone. A model holding a
+sky and its own conversion would count the emission twice, because a hybrid sky
+is the sum of its payloads; the input model is not changed and still holds the
+original.
+
+``frequency`` is the channel whose map becomes the reference fluxes and their
 reference frequency. Without it the model's ``reference_frequency`` is used,
 and without that the map's only channel; a map of several channels with
 neither is refused, so no channel is chosen for you. Under

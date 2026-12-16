@@ -94,9 +94,11 @@ Pick a solver
   unless you need ``mmode``.
 * ``mmode`` is the m-mode full-sidereal harmonic forward model. It needs an
   ``execution.mmode`` block and ``obs_time.mode: full_sidereal``, and takes a
-  much narrower scope: among other limits, no HEALPix or hybrid sky
-  (``mmode_public_components``) and no optional Jones term
-  (``mmode_public_jones``). The full list of what it refuses is generated
+  narrower scope: among other limits, no Jones term that changes with time
+  (:ref:`which ones <mmode-jones-scope>`). Sources that rise and set are accurate to
+  several per cent at a small ``lmax``, one whose track runs beside the horizon
+  is refused by the truncation gate (:ref:`measured <mmode-horizon-sources>`), and
+  ``execution.mmode.deficit_tolerance`` must say how much is acceptable. The full list of what it refuses is generated
   (see above); the
   config-time rules fail in ``validate``, and the payload rules raise
   ``UnsupportedConfigError`` at ``run()``, after setup and before the solve.

@@ -790,7 +790,7 @@ def test_sources_in_two_frames_are_refused_before_loading(
     mapping = valid_config_mapping(
         tmp_path,
         sky_sources=sources,
-        visibility={"sky_representation": "healpix_map"},
+        visibility={"sky_representation": "healpix_map", "pixel_sum_accuracy": 0.01},
     )
     if conflict:
         with pytest.raises(ValidationError, match="different coordinate frames"):
@@ -803,7 +803,7 @@ def test_polarized_points_into_a_polarized_galactic_map_are_reported(
     tmp_path: Path,
 ) -> None:
     from radiosim.io.config import RadioSimConfig, collect_config_issues
-    from tests.fixtures.configs import valid_config_mapping
+    from tests.fixtures.configs import valid_config_mapping, visibility_section
 
     def issues(representation: str, frame: str) -> list[str]:
         mapping = valid_config_mapping(
@@ -820,7 +820,7 @@ def test_polarized_points_into_a_polarized_galactic_map_are_reported(
                     "polarization_fraction": 0.2,
                 },
             ],
-            visibility={"sky_representation": representation},
+            visibility=visibility_section(representation),
         )
         config = RadioSimConfig.model_validate(mapping)
         return [issue.code for issue in collect_config_issues(config)]
@@ -847,13 +847,14 @@ def test_the_recipe_bins_its_catalog_into_a_galactic_map() -> None:
             "reference_frequency_hz": 200e6,
         },
         "bright_catalog_flux_min_jy": 50.0,
+        "bright_catalog_spectral_index_range": (0.0, 0.0),
         "frequencies": FREQ,
         "nside": OUT_NSIDE,
         "precision": EXTENDED,
     }
-    # The floor must equal the template's scaled cut (row 49), so the haslam
-    # template is declared cut at the source's 50 Jy at 200 MHz; the map's
-    # values do not depend on that declaration.
+    # The floor must reach down to the template's cut (row 49), so the haslam
+    # template is declared cut at the source's 50 Jy at 200 MHz, where the flat
+    # source is kept; the map's values do not depend on that declaration.
     from radiosim.core.sky.loaders.diffuse import declared_diffuse_provenance
 
     declared = declared_diffuse_provenance("haslam")

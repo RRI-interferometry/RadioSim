@@ -82,7 +82,7 @@ def _run(root: Path, sky, backend, monkeypatch):
 
 def _center(elevation, azimuth):
     location = EarthLocation.from_geodetic(
-        21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
     )
     with iers.conf.set_temp("auto_download", False):
         return SkyCoord(

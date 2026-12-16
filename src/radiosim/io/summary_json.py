@@ -71,6 +71,7 @@ def _receptor_summary(result: SimulationResult) -> dict[str, object]:
         {
             round(math.degrees(receptor.feed_rotation_rad), _FEED_ROTATION_DECIMALS)
             for receptor in receptors.receptor_by_antenna.values()
+            if receptor.feed_table is None
         }
     )
     block: dict[str, object] = {
@@ -79,6 +80,14 @@ def _receptor_summary(result: SimulationResult) -> dict[str, object]:
         "native_basis_counts": receptors.native_basis_counts,
         "distinct_feed_rotations_deg": rotations,
     }
+    # Present only when some receptor varies with frequency: it has no one
+    # rotation, so it is counted here instead of in the list above.
+    tabulated = sum(
+        receptor.feed_table is not None
+        for receptor in receptors.receptor_by_antenna.values()
+    )
+    if tabulated:
+        block["frequency_tabulated_antenna_count"] = tabulated
     # Present only when some antenna has one receptor, so every other summary
     # is unchanged: how many such antennas, and which correlation labels any
     # baseline forms (the rest are absent: flagged, zero weight, NaN).
@@ -113,6 +122,10 @@ def _jones_summary(result: SimulationResult) -> dict[str, object]:
     no such value was configured.  The per-term parameters are the values as
     written, before any conversion to the internal convention.
 
+    ``smearing`` is present when ``Q`` is enabled: the correlator-delay
+    convention of
+    :func:`~radiosim.io.standard_visibility.smearing_convention`, the record the
+    UVFITS and Measurement Set exports carry.
     """
     snapshot = dict(result.jones)
     if not snapshot:
@@ -123,14 +136,20 @@ def _jones_summary(result: SimulationResult) -> dict[str, object]:
             "value_convention": None,
             "terms": {},
         }
+    from radiosim.io.standard_visibility import smearing_convention
+
     terms = dict(snapshot["term_snapshots"])
-    return {
+    block: dict[str, object] = {
         "enabled_terms": list(snapshot["enabled_terms"]),
         "chain_order": list(snapshot["chain_order"]),
         "jones_sha256": snapshot["jones_sha256"],
         "value_convention": _recorded_value_convention(terms),
         "terms": terms,
     }
+    smearing = smearing_convention(result)
+    if smearing is not None:
+        block["smearing"] = smearing
+    return block
 
 
 def _recorded_value_convention(terms: Mapping[str, object]) -> object:

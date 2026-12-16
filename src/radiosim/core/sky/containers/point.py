@@ -16,7 +16,7 @@ local.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import field
 from typing import TypedDict, TypeVar, cast
 
@@ -31,6 +31,7 @@ from ._shared import (
     _freeze,
     _require_floating_array,
     _validate_mask,
+    as_float64_column,
     validate_frequency_axis,
 )
 from .constants import SpectralType
@@ -996,14 +997,14 @@ class PointPolarization:
     :class:`PointSourceData`.
     """
 
-    rotation_measure: np.ndarray  # shape (N,), rad/m^2
+    rotation_measure: np.ndarray  # shape (N,), rad/m^2, always float64
 
     @model_validator(mode="after")
     def _freeze_arrays(self) -> PointPolarization:
-        _require_floating_array(
+        rotation_measure = as_float64_column(
             self.rotation_measure, label="PointPolarization.rotation_measure"
         )
-        _freeze(self.rotation_measure)
+        object.__setattr__(self, "rotation_measure", _freeze(rotation_measure))
         return self
 
     @property
@@ -1229,7 +1230,8 @@ class PointSourceData:
     whose Q and U are 0 at every frequency rotates nothing; such a row needs
     no reference frequency and keeps its rotation measure as stored. A row
     with none of these is flat and may carry ``0.0`` for "no reference
-    frequency".
+    frequency". It is always stored as float64, whatever the flux precision,
+    like the rotation measure and the frequency axes.
 
     Fixed polarization
     ------------------
@@ -1413,6 +1415,11 @@ class PointSourceData:
                     "when I == 0."
                 )
 
+        object.__setattr__(
+            self,
+            "ref_freq",
+            as_float64_column(self.ref_freq, label="PointSourceData.ref_freq"),
+        )
         self._require_reference_frequencies()
         self._validate_sampled_polarization()
         self._validate_piecewise()
@@ -1796,6 +1803,21 @@ class PointSourceData:
         """
         if not self.requires_frequency_evaluation():
             return self.with_explicit_polarization()
+        return self.tabulated_at(frequencies)
+
+    def tabulated_at(self, frequencies: np.ndarray) -> PointSourceData:
+        """Return the payload as Stokes tables at ``frequencies``, any spectrum.
+
+        :meth:`sampled_at` without its shortcut for payloads that need no
+        table: a power law or polynomial is tabulated too. A payload that
+        already carries a ``spectrum`` is refused, since its values exist only
+        at its own channels.
+        """
+        if self.spectrum is not None:
+            raise ValueError(
+                "PointSourceData.tabulated_at: the payload already carries a "
+                "per-channel spectrum, which has values only at its own channels."
+            )
         from .spectral import evaluate_point_flux_at_freq
 
         grid = np.unique(np.asarray(frequencies, dtype=np.float64))
@@ -1849,6 +1871,37 @@ class PointSourceData:
             polarization=None,
             piecewise=None,
             polarization_table=None,
+        )
+
+    def with_stokes_tables(self, names: Sequence[str]) -> PointSourceData:
+        """Return the payload with every named Stokes table present.
+
+        A sampled spectrum without a table for a Stokes parameter, and without
+        a statement that it follows Stokes I, has none of it at any channel;
+        each such table in ``names`` (``"stokes_q"``, ``"stokes_u"``,
+        ``"stokes_v"``) is written out as zeros. A ``fractional`` statement is
+        made explicit first. A payload without a spectrum is refused.
+        """
+        explicit = self.with_explicit_polarization()
+        spectrum = explicit.spectrum
+        if spectrum is None:
+            raise ValueError(
+                "PointSourceData.with_stokes_tables: the payload carries no "
+                "per-channel spectrum."
+            )
+        tables = {
+            name: getattr(spectrum, name)
+            for name in ("stokes_q", "stokes_u", "stokes_v")
+        }
+        missing = [name for name in names if tables[name] is None]
+        if not missing:
+            return explicit
+        for name in missing:
+            tables[name] = np.zeros_like(spectrum.flux)
+        return explicit._rebuilt(
+            spectrum=PointSpectrum(
+                flux=spectrum.flux, frequencies=spectrum.frequencies, **tables
+            )
         )
 
     def _rebuilt(self, **changes: object) -> PointSourceData:

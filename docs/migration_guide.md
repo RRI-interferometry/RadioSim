@@ -3,6 +3,175 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## m-mode: `Q` with delays that differ between feeds
+
+An `execution.simulator: mmode` run whose `jones.Q.bandwidth_delay_terms`
+lists `Kd` with unequal feeds, `Rc` or `X` used to drop `Q`'s bandwidth
+smearing entirely. Its cube now carries it and agrees with `rime`; re-run any
+such result. Every m-mode `scientific_sha256` moves once because the governed
+m-mode sources changed; the cube of any other m-mode run is unchanged.
+
+## What the fingerprints cover
+
+- Every `scientific_sha256` changes once: `receptor_sha256` leaves out each
+  receptor's `source` and `feed_array`, and an m-mode result's gate record (with
+  `deficit_tolerance`) moved to `provenance_sha256`. Re-record any stored digest.
+- `scientifically_equal` now holds between backends whose cubes agree.
+
+## Per-antenna geometry and the pole of date
+
+- `receptors.frame: az_za` and `ludwig3` need `receptors.antenna_geometry`, and
+  `jones.T` and `jones.Z` each need `antenna_geometry`. Write `array_reference`
+  to keep the earlier numbers (one parallactic angle, elevation and slant factor
+  for the whole array) or `per_antenna` to take them at each antenna. A document
+  without the field is refused with both readings named. With `frame: celestial`
+  or no frame, `receptors.antenna_geometry` is refused.
+- `array_reference` also needs `array_reference_tolerance`, the largest error of
+  one antenna you accept from it: `{frame_angle_rad: ...}` on `receptors`,
+  `{slant_delay_m: ...}` on `jones.T` (with `slant_opacity` when the block has an
+  `opacity`) and `{slant_tec_tecu: ...}` on `jones.Z`. No value reproduces an
+  earlier behaviour, because earlier releases did not check. The run is refused,
+  while it computes, when the largest possible error exceeds the value; the
+  message gives the number. `per_antenna` takes no tolerance.
+- `per_antenna` enters `receptor_sha256`. `array_reference` is the geometry there
+  was before and leaves that digest as it was; the receptor snapshot names either,
+  and the tolerance.
+  `jones_sha256` covers the `T` and `Z` blocks as written, so it changes with the
+  new field, and `scientific_sha256` with it, even where the visibilities do not.
+- Every polarized result under `receptors.frame: celestial` moves at the 1e-7 to
+  1e-6 level: North is now the direction of the Celestial Intermediate Pole, as
+  in Astropy's `TETE`, not the Earth-fixed axis. Under `az_za`, `ludwig3` and
+  full-efield beams the pole cancels.
+- IONEX runs with more than one antenna position change; see the changelog.
+- In code: `DirectionBatch` has `pole_altitude_rad` and `pole_azimuth_rad`, and
+  `P` refuses a batch built without them. `ResolvedIonexTecModel` needs
+  `reference_latitude_rad` and `reference_longitude_rad`, and its
+  `slant_tec_tecu` needs `own_elevation`. `TroposphereJones`, `IonosphereJones`
+  and `ParallacticAngleJones` take `local_frames`
+  (`radiosim.core.jones.antenna_geometry.AntennaLocalFrames`); `None` is the
+  array reference geometry. They also take `shared_geometry`
+  (`SharedArrayGeometry`), which holds the tolerance; a term built with neither
+  checks nothing.
+
+## Full-efield BeamFITS files are interpolated in another basis
+
+With `normalization: uvbeam_peak_common_v1` the response between the file's
+samples changes. No document needs an edit. The stored azimuth and zenith-angle
+components turn with azimuth; RadioSim now removes that turn before it
+interpolates and puts it back afterwards. At the samples nothing changes beyond
+rounding. Between them the change is of the size of the interpolation error and
+largest on coarse azimuth grids: about 1.5e-4 of the peak response for crossed
+dipoles near the zenith on a 2 degree azimuth grid, and 12% of the peak visibility
+for a test file with 45 degree azimuth cells, whose error fell from 12.5% to 0.32%. `scientific_sha256` changes for every run with such a file. Scalar
+(`normalization: peak`) files keep theirs.
+
+`angular_interpolation: bicubic` is new for both kinds of file and opt-in;
+`bilinear` stays the default. See "Interpolation between the samples of a BeamFITS
+file" in `docs/user_guide/beam_models.rst`.
+
+## BeamFITS files with complex samples need `time_convention`
+
+A `kind: fits` beam block whose file has any complex sample must state the sign
+of the time dependence its phases follow, under `normalization: peak` as well as
+`uvbeam_peak_common_v1`:
+
+```yaml
+beams:
+  mode: shared_fits
+  beam:
+    kind: fits
+    path: beams/shared.beamfits
+    time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
+```
+
+- `exp_plus_i_omega_t` is what RadioSim used to assume without saying so: the
+  samples are used as stored, and the visibilities do not change.
+- `exp_minus_i_omega_t` conjugates the samples on load. If that is what your file
+  holds, earlier results used the conjugate of its phases.
+
+Without it such a file is refused with the new `BeamTimeConventionError`. A file
+whose samples are all real needs nothing, and is refused if you state one. See
+"Time convention of complex BeamFITS samples" in
+`docs/user_guide/beam_models.rst`.
+
+The value is recorded in the beam definition and the file record, so the
+`scientific_sha256` and `provenance_sha256` of every run with a complex BeamFITS
+file change, also where the visibilities do not. Documents with real files or
+analytic beams keep theirs. Changes for code: `ResolvedFITSBeamDefinition` and
+`BeamFileProvenance` have a last field `time_convention` (`None` when unstated),
+and beam snapshots carry it when it is stated.
+
+## More full-efield BeamFITS files
+
+Under `normalization: uvbeam_peak_common_v1`, `file_normalization` also accepts
+`solid_angle`; a file may hold its feeds in either order or hold one feed; and a
+`single_feed` antenna may be assigned a full-efield file (it was refused). See
+`docs/user_guide/configuration.rst`. These additions leave the fingerprints of
+documents that loaded before alone (`time_convention` above does not). Changes
+for code: `BeamFileProvenance.feed_array`,
+`resolved_feed_array` and `data_shape[1]` have one entry for a one-feed file. The
+feeds are recorded in the order `x, y` or `r, l` whatever order the file stores.
+
+## Receptors that vary with frequency
+
+`feeds` and `single_feed` accept lists for `orientation_deg` and
+`ellipticity_deg` together with a `frequency_table` (`frequencies_hz`, a required
+`interpolation`, an optional `outside_table`); see
+`docs/user_guide/configuration.rst`. Documents without it keep all fingerprints.
+Changes for code: `ResolvedFeedPair` and `ResolvedSingleFeed` have a `table`
+field, and their `matrix()`, `row()` and `determinant_magnitude()` take
+`frequency_hz`, required when the table is set (`determinant_magnitude()` without
+it gives the smallest value over the table); `ResolvedReceptor.feed_table` names
+it. A tabulated antenna's `feed_rotation_rad` and `feed_angle_rad` are NaN in
+memory and in HDF5 and `None` in snapshots, so code that reads one orientation
+per antenna must check `feed_table` first. New error
+`ReceptorFrequencyTableError`; `mmode` refuses with code
+`mmode_receptor_frequency_table`. `BeamSystem.response_key()` now differs between
+squinted antennas whose general pairs or single feeds differ; the keys of ideal
+pairs are unchanged.
+
+## Synthetic sources
+
+- **The same seed gives a different sky** in `poisson_confusion`,
+  `extragalactic_point_sources` and the confusion layer of
+  `realistic_foreground`. Nothing restores the old draws; re-run and replace
+  stored results that depend on one. `test_sources` is unchanged.
+- One seed is now enough for several bands or loaders. Seeds that differed only
+  to avoid correlated draws can stay. Two regions of the same band still need
+  two seeds.
+- `poisson_confusion` with a wide `spectral_index_dist` needs
+  `spectral_index_bounds: clip` (the old draw) or `truncate`, and
+  `realistic_foreground` needs `confusion_spectral_index_bounds`.
+- `test_sources` with a total polarized fraction above 1 is refused: lower
+  `polarization_fraction` or `stokes_v_fraction`.
+
+## Realistic foreground: the catalogue is cut at the map's frequency
+
+- `realistic_foreground` beside `haslam`, or any template subtracted above a
+  threshold, needs `bright_catalog_spectral_index_range: [lowest, highest]`,
+  the source spectral indices the flux floor has to allow for. There is no
+  default. It is refused beside a template with `source_subtraction: all`.
+- `bright_catalog_flux_min_jy` is now how deep the catalogue is loaded and no
+  longer where the layers meet. It must be at most the value the error message
+  names for your range: 0.98 Jy for `gleam` beside `haslam` with a highest index
+  of 1. The former 3.2943604304344283 Jy passes only for a range that ends at
+  -0.7. A lower floor, refused before, is accepted.
+- Every `realistic_foreground` map with a thresholded template changes.
+
+## Point loaders
+
+| Source | Before | Now |
+| --- | --- | --- |
+| `pyradiosky_file` without `flux_limit` | negative sources dropped | all kept; write `flux_limit: 0.0` to drop them |
+| `pyradiosky_file`, one-channel `full` file | flat spectrum, or refused under `spectral_loss_policy: error` | its one sample, valid at that frequency only |
+| `skyh5_multifile` fallback `spectral_index` | 0 | slope between the lowest and highest channel |
+| `bbs` Gaussian whose row does not state `OrientationIsAbsolute` true | read at the source | needs `gaussian_shape_frame`: `source` (the old reading) or `phase_center` with `gaussian_phase_center_deg: [ra, dec]` |
+| `nvss` under `size_upper_limits: half` or `limit` | two limits with an angle loaded as an ellipse | needs `limit_sizes_with_angle`: `ellipse` (the old reading) or `point` |
+| `racs` cut by `max_rows` | silent, with a completeness band | a warning, a provenance note and no band |
+
+A one-channel `full` file that a run observed at other frequencies was read as
+flat. Save it with a `flat` or `spectral_index` spectral type to keep that.
+
 ## Gaussian source model
 
 A `rime` run whose sky has a Gaussian source (a positive `major_arcsec`, for
@@ -24,9 +193,11 @@ row and no `gaussian_source_model`.
 
 ## HEALPix pixel measure
 
-Every `rime` document with `visibility.sky_representation: healpix_map` or
-`hybrid` needs one new line, and is refused without it
-(`healpix_pixel_measure_required`):
+Every document with `visibility.sky_representation: healpix_map` or `hybrid`
+needs one new line, and is refused without it
+(`healpix_pixel_measure_required`). This holds for `execution.simulator: mmode`
+too, which accepts only `catalogue_flux`; it used to take an omitted field as
+`catalogue_flux` without saying so:
 
 ```yaml
 visibility:
@@ -42,6 +213,26 @@ not set it and keeps both fingerprints. In code,
 `calculate_visibility_healpix(...)` requires the keyword `pixel_measure`, and
 `SkySolveRequest` and `core.hybrid.solve_sky` carry `healpix_pixel_measure`.
 `radiosim simulate --sky-model gsm` requires `--healpix-pixel-measure`.
+
+## m-mode: frame model v2, a required deficit tolerance, stored gate record
+
+- `execution.mmode.frame_model` must be `radiosim.frozen-cirs-rigid-era.v2`.
+  `v1` is refused.
+- `execution.mmode.deficit_tolerance` is required: the largest difference from the
+  direct sum the truncation gate may accept, as a fraction of the largest direct
+  visibility (for example `0.01`), or `recorded_only` to accept any converging
+  difference, which is what earlier versions did. A sky with rising and setting
+  sources needs several per cent at a small `lmax`.
+- Every m-mode cube and `scientific_sha256` changes. Circumpolar skies move by what
+  used to be the unresolved horizon step, one to ten per cent on the test fixture.
+- The gate record (`sci004_two_tier_direct.v5`) is the last key, `direct_gate`, of the
+  m-mode solver snapshot and is written to result files. It gains
+  `quadrature_shell_max_limit_jy`, `reference_max_jy`, `deficit_resolved_limit_jy` and
+  `deficit_tolerance`. HDF5 files of earlier m-mode runs are refused; re-run them.
+- `result.backend.actual_backend` of an m-mode run names the selected backend, which
+  now runs the dense stages.
+- `execution.mmode.working_memory_bytes` below one transfer block is refused at
+  `run()`.
 
 ## Time grid: exact start time and a required exposure rule
 
@@ -71,6 +262,77 @@ not set it and keeps both fingerprints. In code,
 - The JSON summary's `observation.first_center_iso_utc` and
   `last_center_iso_utc` have nine fractional digits instead of three, and the
   new `observation.start_time_iso_utc` is the exact start.
+
+## Export geometry: files from earlier builds are refused
+
+The projection of a UVFITS or Measurement Set export now computes its own `uvw`,
+sidereal times and phasing at the two-part UTC sample times. The `transformation`
+in the `RADIOSIM_PROJECTION_JSON=` record names it:
+
+- zenith drift:
+  `radiosim-conj-times-exp-plus-2pi-i-b_up-minus-w+astropy-zenith-icrs+exact-frame-north-uvw+two-part-utc.v3`
+- tracked:
+  `radiosim-conj+radiosim-tracked-centre+exact-frame-north-uvw+two-part-utc.v2`
+
+RadioSim's readers refuse the earlier identities, so write the export again.
+The `visibility_convention=` HISTORY line ends in
+`from_radiosim=conj(V_radiosim)*exp(+2j*pi*(w_up-w)*nu/c)` for a zenith-drift file
+and `from_radiosim=conj(V_radiosim)` for a tracked one. The convention of the
+stored data has not changed.
+
+## Measurement Set antenna rows
+
+`ANTENNA1`, `ANTENNA2` and the `ANTENNA` and `FEED` rows of an exported
+Measurement Set now count 0 to N-1 in order of antenna number. A script that
+used them as the layout's numbers needs the `ANTENNA` table keyword
+`radiosim_antenna_numbers` (present when the numbers are not 0 to N-1), the
+antenna `NAME`, or `read_measurement_set`, which returns the layout's numbers.
+
+## HEALPix runs state their pixel-sum accuracy
+
+Add `pixel_sum_accuracy` to every document with `sky_representation: healpix_map` or
+`hybrid`:
+
+```yaml
+visibility:
+  sky_representation: healpix_map
+  pixel_sum_accuracy: 0.01
+```
+
+- `0.01` keeps the advice of the previous version. It is a fraction of the
+  autocorrelation, from 0.001 to 0.1. A smaller value asks for a finer map in the
+  warning; it does not change the map or the visibilities.
+- Leave it out with `point_sources`, where it is refused.
+- `radiosim simulate --sky-model gsm` needs `--pixel-sum-accuracy`.
+- `provenance_sha256` of these runs changes. `scientific_sha256` does not.
+
+## Sky containers: units, checks and float64 columns
+
+- A `HealpixData` map given with `i_unit="Jy/sr"` keeps its intensity under a
+  `brightness_conversion="planck"` model. Regenerate results made from such a
+  map under `planck`: they were too faint. A `planck` model now refuses a
+  `Jy/sr` map with a zero or negative pixel when it is built, not in the solver.
+- `ref_freq` and `rotation_measure` are float64 in every sky container.
+  Code that compared their dtype with the flux dtype must change, and `single`
+  and `mixed` results change slightly for tabulated, re-anchored or rasterized
+  catalogues.
+- Densify a model with `sky.to_dense()`. `sky.replace(healpix=sky.healpix.to_dense())`
+  still works, except for a map with native polarization evidence.
+- `materialize_healpix_model()` refuses a model that already holds a HEALPix
+  map. Use `prepare_sky_model([sky], representation="healpix_map", ...)` to add
+  the sources to that map, or `sky.replace(healpix=None)` to convert the sources
+  alone.
+- `compute_linear_polarization(sky, frequency=...)` evaluates point sources at
+  that frequency. For the old reference values, omit `frequency`. Pass
+  `payload="healpix"` or `payload="point"` for a model that holds both.
+- `derive_beam_sampling_requirement(...)` needs `accuracy=` (1e-3 to 1e-1; a run uses
+  `visibility.pixel_sum_accuracy`). `BeamSamplingRequirement.safety_factor` is gone:
+  `pixel_limit_rad` is the smallest of three limits and `limiting_condition` names
+  it. `product_feature_scale_rad` is twice its old value for analytic beams.
+- A `memmap_path` directory keeps the maps of every model written to it, so
+  delete files you no longer need.
+- `healpix_map_to_point_arrays()` needs `freq_index` or
+  `observation_frequencies` when Q, U or V maps are given.
 
 ## Removed dead modules and members
 
@@ -144,6 +406,22 @@ beams, `mmode`, pyuvdata exports with a general pair) and has a new sibling
 `DegenerateFeedPairError`; `ReceptorConfigJones.is_unitary()` can return
 `False`. An empty override's error message now also names `feeds`.
 
+## Offset dual reflectors (row 30)
+
+Nothing breaks: `beams.model.kind: offset_dual_reflector` is new and existing
+documents are unchanged. Two earlier workarounds have a direct form now:
+
+- A compensated (Mizuguchi-Dragone) pair, which `offset_reflector` rejects as the
+  identity, is an `offset_dual_reflector` with
+  `compensation: {kind: mizuguchi_dragone, ...}`.
+- A shaped dish approximated by a `circular_aperture` taper can state its optics
+  and the same distribution under `shaping`. `edge_taper_db` there is the power
+  at the rim, the same number as a `gaussian` taper's `edge_taper_db` when
+  `uniform_radius_fraction` is 0.
+
+Beams computed by a physical-optics or full-wave solver still come in as BeamFITS
+files; the beam guide says when that is needed.
+
 ## Analytic beam numerics (row 62)
 
 - `open_waveguide` and `dipole_ground_plane` illuminations need `form`, with no
@@ -214,6 +492,23 @@ inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
 `radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`. Cubes with
 `jones.Q.time_smearing: true` change (see the changelog).
 
+## Q bandwidth smearing and delay terms
+
+A document with `jones.Q.bandwidth_smearing: true` and a delay in `Kd`, `X`,
+`Rc`, `T` or `Z` must now set `jones.Q.bandwidth_delay_terms`. Write `[]` for the
+earlier behaviour, where only the geometric delay smears the channel, or list
+those of `Rc`, `Kd`, `X`, `T` and `Z` whose delay acts before the signal is
+channelized.
+`SmearingFactorJones(...)` requires `non_geometric_delays`; pass `None` for the
+earlier behaviour.
+
+With `Rc`, `X` or a `Kd` whose two feeds differ in the list, `Q` has one factor
+per product of two native feeds and no single envelope. Code that calls the term
+itself then uses `compute_feed_smearing` and `compute_time_envelope`;
+`compute_baseline_factor` raises. `baseline_contraction` and the kernel take the
+result as an optional seventh argument, `feed_smearing`, and expect antenna
+chains without `H`.
+
 ## FITS image axes and coverage
 
 - A `fits_image` cube with a velocity or wavelength axis has real channel
@@ -262,6 +557,39 @@ read as a boolean, in any configuration field (`radiosim.io.model_base`).
 - Numeric strings keep their meaning: a field that accepted `"1e8"` (a YAML
   float without a decimal point is a string) still does.
 
+## Instrument resolution: tile heights, mounts and exact sites
+
+- An `mwa_metafits` source requires `tile_height`, with no default. Write
+  `tile_height: local_up` to keep the earlier positions, which took the
+  `Height` column as the Up offset. Write `tile_height: height_code` for a file
+  from the MWA archive: `Height` includes the 377.8269 m altitude of the array
+  centre, or is an ellipsoidal height for the long-baseline tiles. Baselines
+  between tiles with `Height_Code` 1 are the same under both, to rounding.
+- A resolved explicit location now equals the configured one. It used to come
+  back from geocentric coordinates with the height changed by up to about
+  2e-9 m, so `instrument_sha256` and `scientific_sha256` can differ from
+  earlier results where the visibilities do not.
+- Antenna positions from Measurement Sets, UVFITS files and known telescopes
+  change by up to about 1e-9 m, towards the exact value.
+- `resolve_instrument(...)` and `resolve_instrument_source(...)` no longer take
+  `enu_from_ecef`, and `radiosim.core.instrument_resolution.EcefToEnu` is gone:
+  RadioSim rotates the relative vectors itself.
+- `get_location_and_time()` without arguments returns the site pyuvdata's
+  registry holds for HERA (-30.72152612068925, 21.42830382686301, 1051.69 m);
+  it returned a site 21.3 m higher. Pass the three values to keep another site.
+  `radiosim init` writes the same height, 1051.69 m, into its template.
+- A local layout can state its mounts with `instrument.mount_type` and
+  `instrument.mount_overrides`.
+
+## Azimuth at a pole and near the zenith
+
+`radiosim.utils.coordinates.radec_to_za_az` returns a defined azimuth at a site
+on a pole (`ra - zenith_ra` at the south pole, `180 deg - (ra - zenith_ra)` at
+the north pole) and the true azimuth for directions within 1e-6 rad of the
+zenith, where it returned 0; only the exact zenith still has azimuth 0.
+`radiosim.core.jones.beam.compute_beam_power_on_radec_grid` passes the same
+azimuths to its beam function. No call changes.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see
@@ -291,8 +619,67 @@ keeps both fingerprints. With it:
   key, which earlier readers refuse. In Python, `resolve_receiver` takes
   `output_transforms` and `build_noise_plan` takes `internal_coherences`; both
   are for the new models only.
+- `noise.generator` takes `oskar.philox4x32-10.box-muller.v1` next to
+  `radiosim.philox4x32-10.box-muller.v1`, with `noise.autocorrelations` values
+  `oskar_noise_and_bias` and `oskar_noise_only`. A document that names RadioSim's
+  generator is unchanged. In Python, `build_noise_plan` takes `frequencies_hz`,
+  which the OSKAR generator requires.
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
+
+## m-mode: HEALPix and hybrid skies, every point spectrum, `mmax` below `2 * quadrature_nside`
+
+- `mmode_public_components` and `mmode_public_spectrum` are removed. An
+  `execution.simulator: mmode` run now integrates `healpix_map` and `hybrid`
+  skies and sampled, log-polynomial and ordinary-polynomial point spectra. A
+  run the frame certificate or the truncation gate cannot certify still fails
+  with `MModeFrameCertificateFailed` or `MModeTruncationGateFailed`; a sky that
+  reaches the horizon usually does (see `docs/user_guide/configuration.rst`).
+- New config rule `mmode_quadrature_azimuth`: `execution.mmode.mmax` must be
+  less than `2 * execution.mmode.quadrature_nside`. A document with
+  `lmax = mmax = 2 * quadrature_nside` (for example 16, 16 and 8) is refused;
+  lower `mmax` by one or double `quadrature_nside`. The derived `qcheck` is now
+  `next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))`.
+- `mmode_m1_scalar_only` and `MModeSimulator.validate_scalar_sky_payload` are
+  removed; nothing called them.
+- The public coefficient functions of `radiosim.core.mmode.sky` take
+  `tangent_frame=MMODE_EXPANSION_TANGENT_FRAME` for a payload with `Q` or `U`,
+  and refuse a canonical `icrs` or `galactic` block: `Q` and `U` must already be
+  stated in the expansion frame's basis.
+- `build_direction_ledger` no longer takes `native_solid_angle`: a pixel row
+  carries its flux density in Jy with weight one.
+- Every m-mode `scientific_sha256` changes (the governed sources changed);
+  regenerate persisted m-mode fingerprints.
+
+## m-mode: Jones terms, squint, pointing and internal noise solves
+
+- An `execution.simulator: mmode` run takes every Jones term that is fixed to the
+  antennas or to the ground, `beams.squint` and `beams.pointing`. The codes
+  `mmode_public_beam`, `mmode_noise_internal_autocorrelations` and
+  `mmode_noise_internal_baselines` are removed, and `mmode_phase_center` is
+  raised for a tracked phase centre only.
+- `mmode_public_jones` no longer covers the whole `jones:` section. A term that
+  moves is refused by its own code: `mmode_static_gain` (now also for a
+  per-antenna time model and a fluctuation at config time, and for a gain table
+  with a time axis at setup), `mmode_time_smearing`, `mmode_ionosphere_drift`,
+  `mmode_ionosphere_ionex`, `mmode_ionosphere_field_epoch`. New refusal:
+  `mmode_troposphere_horizon`.
+- A static `turbulent` screen runs; only a drifting one is refused. Its
+  fluctuation is integrated along each source's track, which is slow: set
+  `execution.solver.workers`, and keep the sky to a few sources. The frame
+  certificate refuses a screen too strong for the frozen frame.
+- Runs with `T`, `Z`, squint or a pointing offset need a finer transfer grid than
+  a plain run (`quadrature_nside: 16` where 8 was enough on the test fixture).
+- `section6_kernel` takes `term_time_mjd`, and `KernelContext` has the fields
+  `chain_matrices`, `sky_terms`, `baseline_terms`, `baseline_numbers`,
+  `displaced_beams` and `elevation_floor_sine`.
+- `T` is continued below the lowest source by its mapping function
+  (`continued_mapping_sine`), not by the fold of the direction, and
+  `KernelContext` has the field `mapping_order`. Skies down to about 20 degrees
+  pass the gate with `lmax` 24 and `quadrature_nside` 32 on the test fixture.
+- Every m-mode `scientific_sha256` changes (the governed sources changed);
+  a run without any of these inputs keeps its cube byte for byte on the four
+  characterized families.
 
 ## Catalogue positions, LoTSS sizes and NVSS polarization
 
@@ -607,6 +994,7 @@ instrument:
     format: mwa_metafits
     telescope_name: MWA
     antenna_numbering: correlator_input   # the numbers you had before
+    tile_height: local_up                 # the positions you had before
 ```
 
 `tile` numbers by the `Tile` column (as pyuvdata does) and `tile_rank` numbers
@@ -1206,7 +1594,7 @@ to the documented scalar subset and never fall back to analytic evaluation.
 | `antenna_beam_map` / `beam_assignment` | ordered tagged `beams.assignments[]` entries |
 | `beam_files` / `beams_per_antenna` | ordered FITS assignment entries |
 | `beam_peak_normalize` | `normalization: peak` on each FITS source |
-| `beam_interp_function` / `beam_freq_interp` | `angular_interpolation: bilinear` and `frequency_interpolation: cubic` or `linear` |
+| `beam_interp_function` / `beam_freq_interp` | `angular_interpolation: bilinear` or `bicubic` and `frequency_interpolation: cubic` or `linear` |
 | `beam_za_max_deg` / `beam_za_buffer_deg` | no replacement; the full visible hemisphere |
 | `beam_freq_buffer_hz` / `beam_freq_buffer_mhz` | no replacement; the full declared frequency axis |
 | `aperture_shape` | tagged `beams.model.kind` |
@@ -3207,6 +3595,33 @@ Corrected-production native Intel macOS measurements remain pending. The recorde
 `osx-64` production observations still describe Rosetta, and must not be presented
 as native Intel CPU measurements.
 
+## Point and HEALPix conversion keep polarization, sign and spectrum
+
+Measured sizes are in the changelog.
+
+- `materialize_healpix_model()`, `point_sources_to_healpix_maps()` and
+  `prepare_sky_model(representation="healpix_map")` carry each point source's
+  Q/U to the centre of its pixel by parallel transport. Regenerate polarized
+  maps made from point sources, and remove any correction you applied yourself.
+- `materialize_point_sources_model(lossy=True)`, and
+  `visibility.allow_lossy_point_materialization`, keep zero and negative
+  Stokes-I pixels with their Q/U/V. For the old selection of positive pixels,
+  mask the result: `sky.replace(point=sky.point.masked(sky.point.flux > 0))`.
+  A map with NaN, infinite or `healpy.UNSEEN` pixels is refused: leave
+  unobserved pixels out with `HealpixData.hpx_inds`, or set them to 0.
+- The converted sources carry `point.spectrum`, the map's values at its own
+  channels, and no fitted `spectral_index`. Code that evaluated them at other
+  frequencies must put the map on those channels first
+  (`resample_sky_frequencies`). `execution.simulator: mmode` refuses them
+  (`mmode_public_spectrum`); use `rime`.
+- In the mapping `healpix_map_to_point_arrays()` returns, `per_channel_flux`,
+  `per_channel_stokes_*` and `channel_frequencies` are filled when
+  `healpix_maps` is given, which now requires `observation_frequencies`.
+- `clear_other` is gone from both `materialize_*` functions. Drop
+  `clear_other=True`. Where `clear_other=False` was used to look at both forms,
+  keep the input model beside the returned one. Do not put both in one model
+  to simulate: a hybrid sky is their sum.
+
 ## Planck HEALPix regridding preserves physical intensity
 
 `regrid_healpix_model()` now changes NSIDE for Planck-labelled Stokes I in
@@ -3258,8 +3673,9 @@ external compensation for the previously missing rotation. Inputs remain
 IAU North-through-East; no additional HEALPix/COSMO U-sign flip is applied.
 Brightness-domain checks continue to apply to the rotated, binned fluxes.
 
-This correction does not add spatial transport from a source direction to
-its assigned pixel centre. Pixel-position quantization remains lossy, so an
+The transport from a source direction to its assigned pixel centre came later;
+see "Point and HEALPix conversion keep polarization, sign and spectrum".
+Pixel-position quantization remains lossy, so an
 exact polarization round-trip requires pixel-centred sources. The public
 preparation guard still rejects linearly polarized ICRS points binned into
 Galactic maps carrying attached native evidence; this change does not drop
@@ -3295,9 +3711,8 @@ single pixel and silently dropped its widths and position angle. The rejection
 also covers one-axis and subpixel Gaussians. Both widths must be exactly zero
 for a morphology-bearing component to be treated as a delta source.
 
-Keeping the point payload with `clear_other=False` or enabling
-`visibility.allow_lossy_point_rasterization` does not authorize this unsupported
-conversion. The latter opt-in applies only to point-position quantization.
+Enabling `visibility.allow_lossy_point_rasterization` does not authorize this unsupported
+conversion. That opt-in applies only to point-position quantization.
 
 Use the direct RIME solver with `visibility.sky_representation: point_sources`,
 or use `hybrid` to sum Gaussian point components and diffuse HEALPix emission
@@ -3342,18 +3757,32 @@ V_pq = sum_s J_p B_s J_q^H exp(-2*pi*i*(u*l + v*m + w*(n - 1)))
 That is a fixed-zenith reference with an `exp(+i*omega*t)` time convention and
 the coherency `B = (1/2)[[I+Q, U+iV], [U-iV, I-Q]]`.
 
-UVFITS and Measurement Set files follow pyuvdata's convention instead (the one
-pyuvsim, matvis, and CASA-through-pyuvdata use). Unprojected pyuvdata data are
-`V_12 = sum_s J_1 B_s J_2^H exp(+2*pi*i*(u*l + v*m + w*n))` with
-`uvw = x_2 - x_1`, so the writer stores, per baseline and channel centre
-frequency, for all four correlations:
+UVFITS and Measurement Set files follow pyuvdata's convention instead. pyuvdata
+defines `V_12 = <V_1^* V_2>` with `uvw = x_2 - x_1`, where RadioSim's cube is
+`<V_1 V_2^*>`. In RadioSim's own `J` and `B`, unprojected data are therefore
+
+```text
+V_12 = sum_s conj(J_1 B_s J_2^H) exp(+2*pi*i*(u*l + v*m + w*n))
+```
+
+with the Jones matrices and the coherency conjugated. Earlier versions of this
+section, and the `visibility_convention=` `HISTORY` line of files written before
+this change, left the conjugate out. `J_1 B J_2^H exp(+2*pi*i*...)` is right only
+if its `J` and `B` already mean the conjugates of RadioSim's. matvis sums the conjugated form,
+`conj(A_1) A_2^T` for an unpolarized sky with the stored beam samples `A`.
+pyuvsim has the same fringe but sums `A_1 conj(B) A_2^H`, so it agrees only where
+the beam phases cancel or the file holds `exp(-i*omega*t)` phasors (see "Time
+convention of complex BeamFITS samples" in `docs/user_guide/beam_models.rst`).
+The stored visibilities were right and have not changed: the writer stores, per
+baseline and channel centre frequency, for all four correlations:
 
 ```text
 V_file = conj(V_radiosim) * exp(+2*pi*i * b_up * nu / c)
 ```
 
 and pyuvdata then phases those data to the ICRS zenith of the first time
-sample. Flipping the time convention conjugates every field phasor, so the
+sample. Moving the conjugate from one antenna's voltage to the other's
+conjugates each correlation in place, so the
 correlation labels are not swapped and the physical sign of Stokes V is
 preserved: the conjugate of RadioSim's coherency is pyradiosky's
 `(1/2)[[I+Q, U-iV], [U+iV, I-Q]]`. Autocorrelations have `b_up = 0`, so they
@@ -3373,7 +3802,7 @@ record moves from `astropy-zenith-icrs+pyuvdata-phase_to_time.v1` to
 and RadioSim's readers reject the `.v1` identity. `HISTORY` gains one line:
 
 ```text
-visibility_convention=pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time
+visibility_convention=pyuvdata-phased:V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time
 ```
 
 To compare a file with an in-memory result, read the file with pyuvdata, call

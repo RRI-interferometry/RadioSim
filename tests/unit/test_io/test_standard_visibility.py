@@ -588,10 +588,12 @@ def test_the_projection_stores_pyuvdata_convention_data_for_every_solver(
     for index, baseline in enumerate(result.selection.baselines):
         if baseline.ant1 == baseline.ant2:
             assert np.all(np.imag(phased[:, index][..., parallel]) == 0.0)
-    assert any(
-        line.startswith("visibility_convention=pyuvdata-phased:")
-        for line in projected.data.history
-    )
+    # The formula the assertion above checks, as the file states it.
+    assert (
+        "visibility_convention=pyuvdata-phased:"
+        "V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
+        "from_radiosim=conj(V_radiosim)*exp(+2j*pi*(w_up-w)*nu/c)"
+    ) in projected.data.history
 
 
 def test_shared_projection_rejects_large_parallel_auto_imaginary_part(
@@ -958,7 +960,7 @@ def test_projection_history_rejects_a_pre_conversion_v1_identity() -> None:
     projected = dict(_as_dict(record["projected_phase"]))
     projected["transformation"] = "astropy-zenith-icrs+pyuvdata-phase_to_time.v1"
     record["projected_phase"] = projected
-    assert PROJECTION_TRANSFORMATION.endswith(".v2")
+    assert PROJECTION_TRANSFORMATION.endswith(".v3")
     with pytest.raises(UnsafeResultInputError, match="projected phase"):
         projection_record_from_history(_projection_history(record))
 
@@ -1221,10 +1223,11 @@ from radiosim.core.result import (  # noqa: E402
 #: The shared m-mode fixture's exact m-mode dimensions.  ``sidereal_samples``
 #: is the smallest value the mandatory m-tail diagnostic admits for
 #: ``mmax = 4``: ``mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8))) = 12``
-#: and the Nyquist rule needs ``2 * mcheck + 1``.
+#: and the Nyquist rule needs ``2 * mcheck + 1``.  ``quadrature_nside`` is the
+#: smallest power of two with ``mmax < 2 * quadrature_nside``.
 MMODE_FIXTURE_LMAX = 4
 MMODE_FIXTURE_MMAX = 4
-MMODE_FIXTURE_QUADRATURE_NSIDE = 2
+MMODE_FIXTURE_QUADRATURE_NSIDE = 4
 MMODE_FIXTURE_SIDEREAL_SAMPLES = 25
 MMODE_FIXTURE_WORKING_MEMORY_BYTES = 1 << 26
 
@@ -1245,6 +1248,7 @@ execution:
     mmax: {MMODE_FIXTURE_MMAX}
     quadrature_nside: {MMODE_FIXTURE_QUADRATURE_NSIDE}
     working_memory_bytes: {MMODE_FIXTURE_WORKING_MEMORY_BYTES}
+    deficit_tolerance: recorded_only
 """.encode()
 
 
@@ -1276,7 +1280,7 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
     """
     zero = "0" * 64
     return DirectGateRecord(
-        predicate_id="sci004_two_tier_direct.v4",
+        predicate_id="sci004_two_tier_direct.v5",
         reference_cube_sha256=zero,
         candidate_cube_sha256=zero,
         reference_error_cube_sha256=zero,
@@ -1293,6 +1297,7 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
         horizon_free_shell_l2_limit=1e-8,
         quadrature_shell_max_jy=0.0,
         quadrature_shell_l2=0.0,
+        quadrature_shell_max_limit_jy=1e-8,
         horizon_free_direct_cube_sha256=zero,
         truncation_lmax=16,
         truncation_lcheck=24,
@@ -1310,6 +1315,9 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
         deficit_max_quarter_jy=0.0,
         deficit_max_half_jy=0.0,
         convergence_factor=2.0,
+        reference_max_jy=1.0,
+        deficit_resolved_limit_jy=1e-8,
+        deficit_tolerance=None,
         pass_=True,
     )
 
@@ -1340,7 +1348,7 @@ def build_mmode_result(
         channel_widths_hz=channel_widths_hz,
         receptors=receptors,
     )
-    mapping["visibility"] = {"sky_representation": sky_representation}
+    mapping["visibility"] = visibility_section(sky_representation)
     mapping["obs_time"] = {
         "mode": "full_sidereal",
         "start_time": "2025-01-01T00:00:00",
@@ -1359,6 +1367,7 @@ def build_mmode_result(
             "mmax": MMODE_FIXTURE_MMAX,
             "quadrature_nside": MMODE_FIXTURE_QUADRATURE_NSIDE,
             "working_memory_bytes": MMODE_FIXTURE_WORKING_MEMORY_BYTES,
+            "deficit_tolerance": "recorded_only",
         },
     }
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)

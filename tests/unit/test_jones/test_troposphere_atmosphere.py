@@ -232,6 +232,8 @@ def test_an_antenna_above_the_reference_has_a_shorter_dry_delay(tmp_path) -> Non
                 "surface_meteorology": _WEATHER,
                 "geoid_undulation_m": 0.0,
                 "mapping_function": "simple",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_delay_m": 1e-3},
                 "minimum_elevation_deg": 0.0,
             }
         },
@@ -296,6 +298,8 @@ def test_the_wet_delay_is_resolved_from_the_humidity(tmp_path) -> None:
                     },
                     "geoid_undulation_m": 0.0,
                     "mapping_function": "simple",
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_delay_m": 1e-3},
                     "minimum_elevation_deg": 0.0,
                 }
             },
@@ -338,6 +342,7 @@ def test_each_antenna_reads_its_own_ellipsoidal_height(tmp_path) -> None:
                 "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
                 "geoid_undulation_m": geoid,
                 "mapping_function": "niell",
+                "antenna_geometry": "per_antenna",
                 "minimum_elevation_deg": 0.0,
             }
         },
@@ -383,6 +388,8 @@ def test_the_geoid_undulation_shifts_every_height_above_sea_level(tmp_path) -> N
                     "surface_meteorology": _WEATHER,
                     "geoid_undulation_m": geoid,
                     "mapping_function": "niell",
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_delay_m": 1e-3},
                     "minimum_elevation_deg": 0.0,
                 }
             },
@@ -420,7 +427,7 @@ def test_the_opacity_airmass_is_the_configured_mapping_function() -> None:
     function said: 3.7 % more airmass than Niell's hydrostatic function at
     10 degrees.  ``m_h`` and ``m_w`` are the 40-digit reference values.
     """
-    latitude, height, tau_h, tau_w = -30.72152, 1073.0, 0.2, 0.1
+    latitude, height, tau_h, tau_w = -30.72152, 1051.69, 0.2, 0.1
     frequency = 1.4e9
     term = TroposphereJones(
         zenith_hydrostatic_delay_m=np.zeros(1),
@@ -466,6 +473,11 @@ def test_under_the_cosecant_law_the_slant_attenuation_is_p676_eq_40(tmp_path) ->
                 "surface_meteorology": _WEATHER,
                 "geoid_undulation_m": 0.0,
                 "mapping_function": "simple",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {
+                    "slant_delay_m": 1e-3,
+                    "slant_opacity": 1e-3,
+                },
                 "minimum_elevation_deg": 5.0,
                 "opacity": {
                     "model": "itu_r_p676_12_annex2",
@@ -523,6 +535,11 @@ def test_the_opacity_depends_on_frequency(tmp_path) -> None:
                 "surface_meteorology": _WEATHER,
                 "geoid_undulation_m": 0.0,
                 "mapping_function": "niell",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {
+                    "slant_delay_m": 1e-3,
+                    "slant_opacity": 1e-3,
+                },
                 "minimum_elevation_deg": 5.0,
                 "opacity": {
                     "model": "itu_r_p676_12_annex2",
@@ -556,6 +573,8 @@ def test_p676_opacity_changes_the_visibilities_channel_by_channel(tmp_path) -> N
             "surface_meteorology": _WEATHER,
             "geoid_undulation_m": 0.0,
             "mapping_function": "simple",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
             "minimum_elevation_deg": 5.0,
             "opacity": {
                 "model": "itu_r_p676_12_annex2",
@@ -595,6 +614,11 @@ def test_p676_refuses_the_low_frequency_band(tmp_path) -> None:
                     "surface_meteorology": _WEATHER,
                     "geoid_undulation_m": 0.0,
                     "mapping_function": "simple",
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {
+                        "slant_delay_m": 1e-3,
+                        "slant_opacity": 1e-3,
+                    },
                     "minimum_elevation_deg": 5.0,
                     "opacity": {
                         "model": "itu_r_p676_12_annex2",
@@ -613,6 +637,11 @@ def test_a_per_channel_table_must_cover_every_channel(tmp_path) -> None:
                 "T": {
                     "zenith_delay": {"kind": "explicit"},
                     "mapping_function": "simple",
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {
+                        "slant_delay_m": 1e-3,
+                        "slant_opacity": 1e-3,
+                    },
                     "minimum_elevation_deg": 0.0,
                     "opacity": {
                         "model": "per_channel",
@@ -642,6 +671,8 @@ def test_weather_outside_the_saturation_formula_is_refused(tmp_path) -> None:
                     },
                     "geoid_undulation_m": 0.0,
                     "mapping_function": "simple",
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_delay_m": 1e-3},
                     "minimum_elevation_deg": 0.0,
                 }
             },

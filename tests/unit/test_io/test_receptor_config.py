@@ -285,6 +285,8 @@ def test_override_with_only_a_parked_feed_angle_is_accepted():
     config = ReceptorsConfig.model_validate(
         {
             "frame": "ludwig3",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
             "overrides": [
                 {
                     "antenna": {"kind": "number", "number": 3},

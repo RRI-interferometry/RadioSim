@@ -27,7 +27,7 @@ import numpy as np
 #: The site every comparison uses (the existing pyuvsim module's site).
 LATITUDE_DEG = -30.72152
 LONGITUDE_DEG = 21.42830
-HEIGHT_M = 1073.0
+HEIGHT_M = 1051.69
 TELESCOPE_NAME = "CROSSVAL"
 
 #: Unit roundoff of IEEE float64.
@@ -412,6 +412,48 @@ def carry_about_centre(
     )
 
 
+def celestial_pole_enu(time, location) -> np.ndarray:
+    """The celestial pole of date in the site's East-North-Up axes.
+
+    The third axis of CIRS through Astropy's CIRS-to-ITRS rotation and the
+    site's geodetic axes.  No RadioSim code is called.
+    """
+    from astropy.coordinates.builtin_frames.intermediate_rotation_transforms import (
+        cirs_to_itrs_mat,
+    )
+
+    x, y, z = np.asarray(cirs_to_itrs_mat(time))[..., :, 2].reshape(3)
+    sin_lat, cos_lat = np.sin(location.lat.rad), np.cos(location.lat.rad)
+    sin_lon, cos_lon = np.sin(location.lon.rad), np.cos(location.lon.rad)
+    outward = cos_lon * x + sin_lon * y
+    return np.array(
+        [
+            cos_lon * y - sin_lon * x,
+            cos_lat * z - sin_lat * outward,
+            cos_lat * outward + sin_lat * z,
+        ]
+    )
+
+
+def hour_angle_and_dec_of_date(alt, az, time, location):
+    """Hour angle and declination about the pole of date, and its altitude."""
+    east, north, up = celestial_pole_enu(time, location)
+    pole_altitude = np.arctan2(up, np.hypot(east, north))
+    turned = az - np.arctan2(east, north)
+    meridian = np.cos(pole_altitude) * np.sin(alt) - np.sin(pole_altitude) * np.cos(
+        alt
+    ) * np.cos(turned)
+    side = -np.cos(alt) * np.sin(turned)
+    polar = np.sin(pole_altitude) * np.sin(alt) + np.cos(pole_altitude) * np.cos(
+        alt
+    ) * np.cos(turned)
+    return (
+        np.arctan2(side, meridian),
+        np.arctan2(polar, np.hypot(side, meridian)),
+        float(pole_altitude),
+    )
+
+
 def closed_form_transport(ra_rad, dec_rad, time, location) -> np.ndarray:
     """The rotation part of the catalogue-to-operational tangent map, in closed form.
 
@@ -423,8 +465,8 @@ def closed_form_transport(ra_rad, dec_rad, time, location) -> np.ndarray:
     (its diurnal-aberration term is switched off and the refraction constants
     are zero at zero pressure).  Catalogue North and East are carried through
     the two radial steps by :func:`carry_about_centre`, rotated with the
-    points, and read in the operational pair about the site pole
-    ``(0, cos(lat), sin(lat))`` in East-North-Up.  The angle is
+    points, and read in the operational pair about the celestial pole of date,
+    the image of the CIRS third axis in East-North-Up.  The angle is
     ``atan2(c - b, a + d)`` of that 2x2 map: the rotation part, whose
     composition over the steps is additive up to the product of two shears
     (light deflection's is about 1e-8, so the product is below 1e-16).
@@ -478,8 +520,7 @@ def closed_form_transport(ra_rad, dec_rad, time, location) -> np.ndarray:
     rotation = cirs_to_enu @ np.asarray(astrom["bpn"])
     point, north, east = (vector @ rotation.T for vector in (aberrated, north, east))
 
-    latitude = location.lat.rad
-    pole = np.array([0.0, np.cos(latitude), np.sin(latitude)])
+    pole = cirs_to_enu[:, 2]
     operational_north = pole - (point @ pole)[:, None] * point
     operational_north /= np.linalg.norm(operational_north, axis=-1, keepdims=True)
     operational_east = np.cross(operational_north, point)

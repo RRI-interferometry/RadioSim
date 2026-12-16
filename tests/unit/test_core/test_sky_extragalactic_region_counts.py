@@ -41,6 +41,7 @@ from radiosim.core.sky.support.clustering import (
 )
 from radiosim.core.sky.support.dnds import DNDS_MODELS
 from radiosim.core.sky.support.healpy import lazy_healpy as hp
+from tests.support.population_streams import population_stream
 
 DNDS = DNDS_MODELS["gervasi2008_150mhz"]
 REFERENCE_HZ = 150e6
@@ -300,7 +301,7 @@ def test_clustered_point_count_matches_conditional_expectation(precision):
     region = SkyRegion.sky_circle(150.0, -25.0, 0.6)
     density = DNDS.integrated_counts(*DEEP)
 
-    rng = np.random.default_rng(seed)
+    rng = population_stream(seed, "extragalactic_point_sources", DNDS.name, DEEP)
     cl = power_law_acf_to_cl(
         DEFAULT_CLUSTERING_AMP, DEFAULT_CLUSTERING_GAMMA, 3 * nside - 1
     )
@@ -418,17 +419,17 @@ def test_healpix_subpixel_cone_keeps_its_flux(precision):
 
 
 # ---------------------------------------------------------------------------
-# (d): full-sky draws are untouched (replay of the documented draw order)
+# (d): full-sky draws (replay of the documented draw order)
 # ---------------------------------------------------------------------------
 
 
 def test_full_sky_isotropic_point_draw_replays_documented_order(precision):
-    """``region=None``: count, fluxes, positions, spectral indices — unchanged."""
+    """``region=None``: count, fluxes, positions, spectral indices."""
     band, seed = (5e-2, 1e-1), 12345
     sky = load_extragalactic_point_sources(
         flux_range_jy=band, clustering_amp=0.0, seed=seed, precision=precision
     )
-    rng = np.random.default_rng(seed)
+    rng = population_stream(seed, "extragalactic_point_sources", DNDS.name, band)
     n = int(rng.poisson(DNDS.integrated_counts(*band) * 4.0 * np.pi))
     flux = DNDS.sample_flux(n, rng, *band)
     ra, dec = _sample_points_on_region(n, None, rng)
@@ -447,12 +448,12 @@ def test_full_sky_isotropic_point_draw_replays_documented_order(precision):
 
 
 def test_full_sky_clustered_point_draw_replays_documented_order(precision):
-    """``region=None``: alms, counts, dithers, fluxes, indices — unchanged."""
+    """``region=None``: alms, counts, dithers, fluxes, indices."""
     band, seed, nside = (5e-2, 1e-1), 12345, 16
     sky = load_extragalactic_point_sources(
         flux_range_jy=band, nside=nside, seed=seed, precision=precision
     )
-    rng = np.random.default_rng(seed)
+    rng = population_stream(seed, "extragalactic_point_sources", DNDS.name, band)
     cl = power_law_acf_to_cl(
         DEFAULT_CLUSTERING_AMP, DEFAULT_CLUSTERING_GAMMA, 3 * nside - 1
     )

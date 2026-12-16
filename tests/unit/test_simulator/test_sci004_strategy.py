@@ -22,15 +22,9 @@ and that set is ``{"rime", "mmode"}``.
 
 Capability truth is a property of the solver: ``MModeSimulator``
 ``supports_gpu`` is ``False`` without an independently accepted exact-solver
-accelerator record, and its request validator rejects any sky with non-zero
-Q, U or V using ``mmode_m1_scalar_only``.
-
-The three Stokes rejection cases are
-``test_mmode_m1_rejects_nonzero_stokes[Q]``, ``[U]`` and ``[V]``; each sets one
-named Stokes value to binary64 one and requires
-``radiosim.io.config_resolution.UnsupportedConfigError``, issue
-``mmode_m1_scalar_only``, and the exact message. Imports are function-local so
-each node reports its own outcome.
+accelerator record.  The solver is full Stokes, so the scalar-only refusal
+``mmode_m1_scalar_only`` is gone (``test_the_scalar_only_rejection_is_gone``).
+Imports are function-local so each node reports its own outcome.
 """
 
 from __future__ import annotations
@@ -39,13 +33,6 @@ import pytest
 
 #: The registry, which is also the accepted config value set.
 EXPECTED_REGISTRY_KEYS: frozenset[str] = frozenset({"mmode", "rime"})
-
-#: Exact ``mmode_m1_scalar_only`` message.
-MMODE_M1_SCALAR_ONLY_MESSAGE = (
-    "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
-    "requires full-Stokes support."
-)
-MMODE_M1_SCALAR_ONLY_CODE = "mmode_m1_scalar_only"
 
 #: Exact ``mmode_point_morphology_malformed`` message.
 MMODE_POINT_MORPHOLOGY_MALFORMED_MESSAGE = (
@@ -160,31 +147,17 @@ def test_mmode_simulator_does_not_claim_gpu_support() -> None:
     )
 
 
-@pytest.mark.parametrize("stokes_field", ["Q", "U", "V"])
-def test_mmode_m1_rejects_nonzero_stokes(stokes_field: str) -> None:
-    """One binary64 one in Q, U or V is ``mmode_m1_scalar_only``.
+def test_the_scalar_only_rejection_is_gone() -> None:
+    """The solver is full Stokes, so the unused scalar-only refusal was removed.
 
-    The exception class, the issue code, and the exact message are fixed, so an
-    inherited-base answer here fails rather than quietly widening the accepted
-    payload.
+    ``mmode_m1_scalar_only`` had no caller in the package: neither the method
+    nor the issue code may come back as dead surface.
     """
-    from radiosim.io.config_resolution import UnsupportedConfigError
+    from radiosim.io.config import MMODE_ISSUE_MESSAGES
     from radiosim.simulator import MModeSimulator
 
-    simulator = MModeSimulator()
-    stokes = {"I": 1.0, "Q": 0.0, "U": 0.0, "V": 0.0}
-    stokes[stokes_field] = 1.0
-
-    with pytest.raises(UnsupportedConfigError) as excinfo:
-        simulator.validate_scalar_sky_payload(stokes)
-
-    issues = [
-        issue
-        for issue in excinfo.value.issues
-        if issue.code == MMODE_M1_SCALAR_ONLY_CODE
-    ]
-    assert issues
-    assert issues[0].message == MMODE_M1_SCALAR_ONLY_MESSAGE
+    assert not hasattr(MModeSimulator, "validate_scalar_sky_payload")
+    assert "mmode_m1_scalar_only" not in MMODE_ISSUE_MESSAGES
 
 
 def test_mmode_accepts_gaussian_and_rejects_malformed_point_morphology() -> None:

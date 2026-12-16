@@ -106,6 +106,16 @@ class BeamNormalizationError(BeamLoadError):
     """Beam normalization does not satisfy the accepted contract."""
 
 
+class BeamTimeConventionError(BeamLoadError):
+    """A BeamFITS file's samples and the stated ``time_convention`` do not fit.
+
+    Raised when a file has complex samples and its block states no
+    ``time_convention``, because the file does not say whether its phases are
+    ``exp(+i omega t)`` or ``exp(-i omega t)`` phasors, and when the samples are
+    all real and the block states one, because it would never be read.
+    """
+
+
 class UnsupportedBeamPrecisionError(BeamLoadError):
     """The requested precision exceeds accepted beam information width."""
 
@@ -142,6 +152,18 @@ class OffsetReflectorError(BeamLoadError):
     leaves ``[-1, 1]`` at an observation frequency, or when the antenna also
     carries ``beams.squint`` (the same mechanism authored twice).  Each needs
     resolved per-antenna state, so none is a document-level check.
+    """
+
+
+class DualReflectorError(BeamLoadError):
+    """An ``offset_dual_reflector`` beam cannot be honoured on an antenna.
+
+    Raised at beam-system load when the document claims the Mizuguchi-Dragone
+    condition and the angles do not meet it, when the subreflector or the feed
+    stands in front of the main aperture, when a ray of the feed cone misses the
+    optics, when a shaping prescription has no surface pair within tolerance, or
+    when the antenna also carries ``beams.squint``.  Each needs the resolved
+    antenna diameter, so none is a document-level check.
     """
 
 
@@ -186,10 +208,12 @@ __all__ = [
     "UnsupportedBeamBasisError",
     "UnsupportedBeamCoordinateError",
     "BeamNormalizationError",
+    "BeamTimeConventionError",
     "UnsupportedBeamPrecisionError",
     "BeamSamplingDerivationError",
     "SquintFrequencyDomainError",
     "SquintReceptorBasisError",
+    "DualReflectorError",
     "OffsetReflectorError",
     "BeamEvaluationError",
     "BeamFrequencyDomainError",

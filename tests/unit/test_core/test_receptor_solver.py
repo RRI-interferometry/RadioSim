@@ -352,8 +352,9 @@ def test_east_x_production_paths_match_the_sci006_closed_form(
         frequency_hz: float,
         time_mjd: float,
         backend=None,
+        celestial_pole_enu=None,
     ):
-        del azimuth_rad, frequency_hz, time_mjd
+        del azimuth_rad, frequency_hz, time_mjd, celestial_pole_enu
         result = np.broadcast_to(
             np.eye(2, dtype=np.complex128),
             (len(altitude_rad), 2, 2),

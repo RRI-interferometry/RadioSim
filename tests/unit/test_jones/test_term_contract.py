@@ -58,6 +58,8 @@ def _directions(n_dir: int = N_DIR) -> DirectionBatch:
         dec_rad=-values,
         hour_angle_rad=values / 3.0,
         n_dir=n_dir,
+        pole_altitude_rad=-0.5,
+        pole_azimuth_rad=0.0,
     )
 
 
@@ -385,7 +387,8 @@ def _baseline_terms() -> list[JonesBaselineTerm]:
             sample_times_mjd=np.array([60_000.0]),
             longitude_rad=0.374,
             latitude_rad=-0.5362,
-            height_m=1073.0,
+            height_m=1051.69,
+            non_geometric_delays=None,
         ),
     ]
 

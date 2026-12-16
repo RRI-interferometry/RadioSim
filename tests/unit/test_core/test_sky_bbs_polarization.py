@@ -32,6 +32,7 @@ import pytest
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.containers.spectral import evaluate_point_flux_at_freq
 from radiosim.core.sky.loaders.bbs import load_bbs
+from tests.support.great_circle import at_pixel_centre
 
 C_LIGHT = 299792458.0  # casacore::C::c, as DP3 uses it
 NU0_HZ = 150e6
@@ -765,9 +766,16 @@ def test_healpix_route_follows_dp3(tmp_path):
     boltzmann = 1.380649e-23
     for channel, nu in enumerate(FREQUENCIES_HZ):
         jansky_per_kelvin = 2.0 * boltzmann * nu**2 / C_LIGHT**2 * omega / 1e-26
-        for pixel, (stokes_i, q, u), rm in zip(
-            pixels, _mixed_expected(nu), (-4.0, 5.5, -3.0), strict=True
+        for pixel, (lon, lat), (stokes_i, q, u), rm in zip(
+            pixels,
+            np.radians(MIXED_POSITIONS_DEG),
+            _mixed_expected(nu),
+            (-4.0, 5.5, -3.0),
+            strict=True,
         ):
+            # A map's Q/U are written in the basis of the pixel centre.
+            centred = at_pixel_centre(np.array(q + 1j * u), lon, lat, nside)
+            q, u = float(centred.real), float(centred.imag)
             bound = _rounding_bound(rm, 2.5) * math.hypot(q, u)
             assert maps.maps[channel, pixel] * jansky_per_kelvin == pytest.approx(
                 stokes_i, rel=1e-12
@@ -1114,7 +1122,7 @@ def test_simulator_visibilities_match_explicit_reference_stokes(tmp_path, monkey
     monkeypatch.setattr(iers.conf, "auto_download", False)
     start = "2025-01-01T00:00:00"
     location = EarthLocation.from_geodetic(
-        21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m
+        21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
     )
     zenith = SkyCoord(
         alt=90.0 * u.deg,

@@ -65,6 +65,7 @@ from radiosim.core.contraction import (
     block_phase,
     channel_blocks,
     contract_channel_block,
+    feed_smearing_at,
     time_blocks,
 )
 from radiosim.core.iers import (
@@ -73,9 +74,11 @@ from radiosim.core.iers import (
 )
 from radiosim.core.instrument import AntennaId
 from radiosim.core.instrument_adapters import InstrumentAdapterInvariantError
+from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.baseline_errors import (
     BaselineFactors,
     evaluate_baseline_factors,
+    smears_feed_products,
 )
 from radiosim.core.jones.directions import DirectionBatch
 from radiosim.core.jones.evaluate import evaluate_antenna_jones
@@ -126,10 +129,10 @@ from radiosim.core.source_bucketing import (
 # what makes it impossible for the two solvers to disagree about the chain.
 from radiosim.core.visibility import (  # noqa: E402
     _build_jones_chain,
-    _host_local_sidereal_time_rad,
     _require_jones_terms,
     _resolved_receptor_terms,
     build_receptor_frame_term,
+    reporting_basis_transform,
 )
 
 logger = logging.getLogger(__name__)
@@ -570,9 +573,10 @@ def _calculate_visibility_healpix(
     n_baselines = len(selected_pairs)
     n_freqs = len(frequencies)
 
-    # Pre-compute baseline vectors in local ENU.  The phase path is float64
-    # under every precision configuration.
-    baseline_vectors = backend.asarray(
+    # Baseline vectors in local ENU, kept on the host: ``uvw_in_wavelengths``
+    # divides there and places the quotient.  The phase path is float64 under
+    # every precision configuration.
+    baseline_vectors = np.asarray(
         instrument.baseline_vectors_enu_m,
         dtype=PHASE_PATH_REAL_DTYPE,
     )
@@ -645,8 +649,8 @@ def _calculate_visibility_healpix(
         tuple(_position[row_q] for _, row_q in selected_row_pairs),
     )
 
-    # The one compiled kernel, built once per call rather than per step: a fresh
-    # closure on every step would defeat the compilation cache entirely
+    # The one compiled kernel. Solver calls share its leaf, so a compiling
+    # backend reuses the executables of shapes it has already seen.
     contraction = baseline_contraction_for(backend)
     baseline_terms = jones_terms.baseline_terms
 
@@ -665,6 +669,20 @@ def _calculate_visibility_healpix(
     # are exactly the unit of solver worker parallelism.
     # ==========================================================================
     has_envelope = bool(baseline_terms)
+    # ``Q`` may smear the products of two native feeds differently. Its factor
+    # then goes inside the sum over sources, so the chains stop short of ``H``
+    # and the contracted block is taken to the reporting basis afterwards.
+    has_feed_smearing = smears_feed_products(baseline_terms)
+    reporting_basis = (
+        reporting_basis_transform(
+            receptor_terms[0],
+            selected_row_pairs,
+            backend=backend,
+            dtype=jones_complex_dtype,
+        )
+        if has_feed_smearing
+        else None
+    )
 
     def _time_step(time_idx: int) -> TimeStep | None:
         """Prepare one time index on the host; ``None`` if nothing is visible."""
@@ -723,17 +741,16 @@ def _calculate_visibility_healpix(
 
         # The one direction batch every Jones term sees at this time step -- the
         # visible pixels, in both the horizontal and the equatorial frame.
+        pole = apparent_celestial_pole(current_obstime, location)
         directions = DirectionBatch.from_horizontal(
             alt_rad=alt_vis,
             az_rad=az_vis,
             dir_l=dir_l,
             dir_m=dir_m,
             dir_n=dir_n,
-            latitude_rad=float(location.lat.rad),
-            local_sidereal_time_rad=_host_local_sidereal_time_rad(
-                current_obstime,
-                location,
-            ),
+            latitude_rad=pole.altitude_rad,
+            pole_azimuth_rad=pole.azimuth_rad,
+            local_sidereal_time_rad=pole.local_sidereal_time_rad,
         )
 
         angle_xp = (
@@ -938,6 +955,7 @@ def _calculate_visibility_healpix(
                 receptor_terms=receptor_terms,
                 jones_terms=jones_terms,
                 frame_term=frame_term,
+                native_feeds=has_feed_smearing,
             )
             jones_by_row = evaluate_antenna_jones(
                 chain=chain,
@@ -954,6 +972,7 @@ def _calculate_visibility_healpix(
             uvw_wavelengths = uvw_in_wavelengths(
                 baseline_vectors_m=baseline_vectors,
                 wavelength_m=wavelength_m,
+                backend=backend,
             )
 
             # The baseline-dependent Hadamard terms, through the
@@ -997,6 +1016,12 @@ def _calculate_visibility_healpix(
                     stokes_i=None,
                     uvw_wavelengths=uvw_wavelengths,
                     envelope=envelope,
+                    feed_smearing=feed_smearing_at(
+                        baseline_factors.feed_smearing,
+                        backend=backend,
+                        real_dtype=accumulation_real_dtype,
+                        complex_dtype=jones_complex_dtype,
+                    ),
                 ),
                 baseline_factors.correlation,
             )
@@ -1032,6 +1057,7 @@ def _calculate_visibility_healpix(
             n_baselines=n_baselines,
             n_sources=steps[0].n_sources,
             has_envelope=has_envelope,
+            has_feed_smearing=has_feed_smearing,
             backend=backend,
         ):
             operands, correlations = zip(
@@ -1059,6 +1085,8 @@ def _calculate_visibility_healpix(
             for cell, (block, correlation) in enumerate(
                 zip(blocks, correlations, strict=True)
             ):
+                if reporting_basis is not None:
+                    block = reporting_basis(block)
                 accumulated = block
                 if correlation is not None:
                     # ``M``, before the output cast, exactly as on the point path.
@@ -1081,6 +1109,7 @@ def _calculate_visibility_healpix(
             n_antennas=len(selected_rows),
             n_baselines=n_baselines,
             has_envelope=has_envelope,
+            has_feed_smearing=has_feed_smearing,
             backend=backend,
         ):
             if steps is not None:

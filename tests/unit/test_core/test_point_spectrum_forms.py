@@ -658,13 +658,14 @@ class TestStorageAndExports:
         """m-mode's public rule set no longer refuses them (queue row 103,
         stage B); it evaluates them with the same evaluator, checked in
         ``test_mmode_point_spectra.py``."""
+        from radiosim.core.jones_terms import EMPTY_JONES_TERMS
         from radiosim.core.mmode import solver
 
         request = SimpleNamespace(
             sky_model=None,
             sky_representation="point_sources",
             source_arrays=_full_point().as_source_arrays(),
-            jones=SimpleNamespace(is_empty=True),
+            jones=EMPTY_JONES_TERMS,
             beam_system=SimpleNamespace(
                 state=SimpleNamespace(resolved=SimpleNamespace(assignments=()))
             ),
@@ -688,7 +689,7 @@ class TestDirectSumSolver:
         from tests.fixtures.configs import valid_config_mapping
 
         location = EarthLocation.from_geodetic(
-            21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m
+            21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
         )
         obstime = Time("2025-01-01T00:00:00")
         grid = build_observation_time_grid(

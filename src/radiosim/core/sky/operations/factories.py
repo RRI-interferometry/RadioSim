@@ -6,6 +6,7 @@ Extracted from model.py to keep SkyModel focused on data access and conversion.
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -138,7 +139,7 @@ def create_from_arrays(
     if stokes_v is None:
         stokes_v = np.zeros(n, dtype=flux_dt)
     if ref_freq is None:
-        ref_freq = np.full(n, reference_frequency or 0.0, dtype=flux_dt)
+        ref_freq = np.full(n, reference_frequency or 0.0, dtype=np.float64)
 
     point = point_source_data_from_mapping(
         {
@@ -338,6 +339,30 @@ def _checked_flux_range(flux_range: object) -> tuple[float, float]:
     return low, high
 
 
+def polarization_fraction_message(linear: float, circular: float) -> str | None:
+    """Why ``linear`` and ``circular`` are not a source's polarized fractions.
+
+    ``None`` when ``linear >= 0`` and ``linear**2 + circular**2 <= 1``: no wave
+    has ``Q**2 + U**2 + V**2 > I**2``. A pair that is 1 in exact arithmetic,
+    such as 0.6 and 0.8, may round two units in the last place above it.
+    """
+    if not (math.isfinite(linear) and linear >= 0.0):
+        return (
+            "polarization_fraction must be a finite number of at least 0, got "
+            f"{linear!r}."
+        )
+    if not math.isfinite(circular):
+        return f"stokes_v_fraction must be finite, got {circular!r}."
+    total = math.hypot(linear, circular)
+    if total > 1.0 + 2.0 * math.ulp(1.0):
+        return (
+            f"polarization_fraction={linear!r} and stokes_v_fraction={circular!r} "
+            f"give a total polarized fraction of {total:.6g}, above 1: no source "
+            "has Q^2 + U^2 + V^2 > I^2."
+        )
+    return None
+
+
 def create_test_sources(
     num_sources: int = 100,
     flux_range: tuple[float, float] = (1.0, 10.0),
@@ -396,8 +421,9 @@ def create_test_sources(
     precision : PrecisionConfig
         Precision configuration.
     polarization_fraction, polarization_angle_deg, stokes_v_fraction : float
-        Linear polarization fraction and angle, and circular fraction, shared
-        by every source.
+        Linear polarization fraction ``p`` (at least 0) and angle, and
+        circular fraction ``v`` (signed as Stokes V is), shared by every
+        source. ``p**2 + v**2`` must not exceed 1.
     reference_frequency : float, optional
         Frequency (Hz) at which the fluxes are defined; required when
         ``spectral_index`` is nonzero.
@@ -411,7 +437,8 @@ def create_test_sources(
     ------
     ValueError
         If ``distribution`` is unknown; if ``num_sources`` is not an integer
-        of at least 1, or ``flux_range`` is not two finite, non-negative bounds
+        of at least 1; if ``p`` is negative, or ``p`` or ``v`` is not finite, or
+        ``p**2 + v**2`` exceeds 1; if ``flux_range`` is not two finite, non-negative bounds
         in order; if ``reference_frequency`` is given
         and not positive and finite, or is missing with a nonzero
         ``spectral_index``; if ``dec_deg`` is not finite, or lies
@@ -429,6 +456,9 @@ def create_test_sources(
 
     n = _checked_source_count(num_sources)
     flux_range = _checked_flux_range(flux_range)
+    message = polarization_fraction_message(polarization_fraction, stokes_v_fraction)
+    if message is not None:
+        raise ValueError(message)
 
     if not np.isfinite(dec_deg):
         raise ValueError(f"dec_deg must be a finite declination, got {dec_deg!r}.")
@@ -499,10 +529,11 @@ def create_test_sources(
         stokes_q_arr = np.zeros(n, dtype=np.float64)
         stokes_u_arr = np.zeros(n, dtype=np.float64)
 
-    if stokes_v_fraction > 0:
-        stokes_v_arr = flux_arr * stokes_v_fraction
-    else:
-        stokes_v_arr = np.zeros(n, dtype=np.float64)
+    stokes_v_arr = (
+        flux_arr * stokes_v_fraction
+        if stokes_v_fraction != 0
+        else np.zeros(n, dtype=np.float64)
+    )
 
     if provenance is None:
         provenance = SkyProvenance(

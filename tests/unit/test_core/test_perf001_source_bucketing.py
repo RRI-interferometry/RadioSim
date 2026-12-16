@@ -310,7 +310,11 @@ def test_padded_complete_solvers_keep_dummy_signal_neutral_for_beams(
         ).path
         beams = {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": beam_path.name},
+            "beam": {
+                "kind": "fits",
+                "path": beam_path.name,
+                "time_convention": "exp_plus_i_omega_t",
+            },
         }
 
     simulator, instrument, beam_system = _solver_components(tmp_path, beams)
@@ -389,7 +393,11 @@ def test_padded_solver_with_direction_and_baseline_terms_matches_identity_contro
             tmp_path,
             {"Q": {"bandwidth_smearing": True, "time_smearing": True}},
             mount_types="alt-az",
-            receptors={"frame": "az_za"},
+            receptors={
+                "frame": "az_za",
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+            },
         )
     )
     backend = get_backend("jax", device="cpu")

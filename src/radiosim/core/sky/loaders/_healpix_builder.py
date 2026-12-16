@@ -244,13 +244,13 @@ def build_healpix_from_stokes_cube(
                 f"({rows_seen} != {n_freq})."
             )
 
-        i_arr = _allocation.finalize_cube(i_arr, scratch, "i_maps")
+        i_arr = _allocation.finalize_cube(i_arr)
         if q_arr is not None:
-            q_arr = _allocation.finalize_cube(q_arr, scratch, "q_maps")
+            q_arr = _allocation.finalize_cube(q_arr)
         if u_arr is not None:
-            u_arr = _allocation.finalize_cube(u_arr, scratch, "u_maps")
+            u_arr = _allocation.finalize_cube(u_arr)
         if v_arr is not None:
-            v_arr = _allocation.finalize_cube(v_arr, scratch, "v_maps")
+            v_arr = _allocation.finalize_cube(v_arr)
     except Exception:
         for arr in (i_arr, q_arr, u_arr, v_arr):
             close_memmap(arr)

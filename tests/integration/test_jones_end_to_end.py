@@ -91,6 +91,8 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
             },
             "geoid_undulation_m": 0.0,
             "mapping_function": "niell",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
             "minimum_elevation_deg": 1.0,
             "opacity": {
                 "model": "per_channel",
@@ -108,6 +110,8 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
                 "evaluated_at": "pierce_point_shell",
             },
             "shell_height_km": 300.0,
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 1.0,
             "faraday": {
                 "rotation_measure_rad_m2": 1.2,
@@ -155,6 +159,8 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
             "mapping_function": "niell",
             "geoid_undulation_m": 0.0,
             "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
             "minimum_elevation_deg": 1.0,
             "opacity": {
                 "model": "per_channel",
@@ -164,11 +170,17 @@ _TERM_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         },
         "Z": {
             "tec": {"kind": "constant", "vertical_tec_tecu": 15.0},
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 1.0,
             "faraday": {"rotation_measure_rad_m2": 0.8},
         },
         "M": {"matrix": [[[1.03, 0.0], [0.97, 0.0]], [[0.97, 0.0], [0.95, 0.0]]]},
-        "Q": {"bandwidth_smearing": True, "time_smearing": True},
+        "Q": {
+            "bandwidth_smearing": True,
+            "time_smearing": True,
+            "bandwidth_delay_terms": ["Kd", "T", "Z"],
+        },
     },
 }
 

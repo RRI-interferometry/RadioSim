@@ -324,7 +324,7 @@ class AntennaProvenance:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedAntenna:
-    """Canonical antenna position, diameter, inert metadata, and provenance."""
+    """Canonical antenna position, diameter, mount, beam label, and provenance."""
 
     id: AntennaId
     position_enu_m: tuple[float, float, float]
@@ -376,6 +376,7 @@ class ResolvedAntenna:
 
 
 _MWA_ANTENNA_NUMBERINGS = frozenset({None, "tile", "correlator_input", "tile_rank"})
+_MWA_TILE_HEIGHTS = frozenset({None, "height_code", "local_up"})
 
 
 def _normalize_sha256(value: object, *, field_name: str) -> str:
@@ -405,6 +406,8 @@ class InstrumentProvenance:
     instrument_sha256: str
     #: The TILEDATA numbering of an ``mwa_metafits`` source; None for any other.
     antenna_numbering: str | None = None
+    #: The reading of the TILEDATA Height column; None for any other source.
+    tile_height: str | None = None
 
     def __post_init__(self) -> None:
         if self.antenna_numbering not in _MWA_ANTENNA_NUMBERINGS:
@@ -416,6 +419,13 @@ class InstrumentProvenance:
             raise ValueError(
                 "antenna_numbering is given exactly for an mwa_metafits source"
             )
+        if self.tile_height not in _MWA_TILE_HEIGHTS:
+            raise ValueError(
+                "tile_height must be None or one of "
+                f"{sorted(h for h in _MWA_TILE_HEIGHTS if h is not None)}"
+            )
+        if (self.tile_height is None) == (self.source_format == "mwa_metafits"):
+            raise ValueError("tile_height is given exactly for an mwa_metafits source")
         schema_version = _normalize_nonblank_string(
             self.schema_version,
             field_name="schema_version",
@@ -719,11 +729,16 @@ class ResolvedInstrument:
                 "source_sha256": provenance.source_sha256,
                 "pyuvdata_version": provenance.pyuvdata_version,
                 "telescope_name_source": provenance.telescope_name_source.value,
-                # Only an mwa_metafits source records it, so the snapshot of
+                # Only an mwa_metafits source records them, so the snapshot of
                 # every other source keeps its keys.
                 **(
                     {"antenna_numbering": provenance.antenna_numbering}
                     if provenance.antenna_numbering is not None
+                    else {}
+                ),
+                **(
+                    {"tile_height": provenance.tile_height}
+                    if provenance.tile_height is not None
                     else {}
                 ),
             },
@@ -1364,6 +1379,7 @@ def _create_resolved_instrument(  # pyright: ignore[reportUnusedFunction]
     pyuvdata_version: str | None,
     source_sha256: str | None,
     antenna_numbering: str | None = None,
+    tile_height: str | None = None,
 ) -> ResolvedInstrument:
     """Create a canonical instrument through the existing fingerprint seam."""
     canonical_antennas = _canonicalize_antennas(antennas)
@@ -1388,6 +1404,7 @@ def _create_resolved_instrument(  # pyright: ignore[reportUnusedFunction]
         source_sha256=source_sha256,
         instrument_sha256=instrument_sha256,
         antenna_numbering=antenna_numbering,
+        tile_height=tile_height,
     )
     return ResolvedInstrument(
         name=name,

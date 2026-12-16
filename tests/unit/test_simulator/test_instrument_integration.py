@@ -53,7 +53,7 @@ def _instrument_mapping(tmp_path, *, include_diameters: bool = True):
             "location": {
                 "longitude_deg": 21.4283,
                 "latitude_deg": -30.72152,
-                "height_m": 1073.0,
+                "height_m": 1051.69,
             },
         },
         "baseline_selection": {"correlations": "cross"},
@@ -332,6 +332,7 @@ def test_point_and_healpix_keep_canonical_negative_phase_sign(tmp_path, monkeypa
         frequency_hz,
         time_mjd,
         backend=None,
+        celestial_pole_enu=None,
     ):
         result = np.broadcast_to(
             np.eye(2, dtype=np.complex128),
@@ -551,7 +552,11 @@ def test_beamfits_failure_retains_instrument_and_retry_activates_runtime(
     source = write_scalar_efield_beamfits(tmp_path).path
     mapping["beams"] = {
         "mode": "shared_fits",
-        "beam": {"kind": "fits", "path": str(source)},
+        "beam": {
+            "kind": "fits",
+            "path": str(source),
+            "time_convention": "exp_plus_i_omega_t",
+        },
     }
     real_read = _ProductionUVBeamLoader.read
     reads = 0

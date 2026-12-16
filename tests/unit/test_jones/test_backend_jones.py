@@ -176,6 +176,9 @@ def test_resolved_beam_jones_chain_matches_canonical_system(
         dec_rad=np.zeros(5),
         hour_angle_rad=np.zeros(5),
         n_dir=5,
+        # The pole the beam system was loaded with.
+        pole_altitude_rad=np.deg2rad(simulator.instrument.location.latitude_deg),
+        pole_azimuth_rad=0.0,
     )
     actual = backend.to_numpy(
         chain.compute_antenna_jones_batch(
@@ -230,6 +233,8 @@ def test_resolved_beam_jones_evaluates_each_handler_once_per_batch(tmp_path):
         dec_rad=np.zeros(4),
         hour_angle_rad=np.zeros(4),
         n_dir=4,
+        pole_altitude_rad=np.deg2rad(simulator.instrument.location.latitude_deg),
+        pole_azimuth_rad=0.0,
     )
 
     calls = 0

@@ -63,6 +63,8 @@ _RECEPTOR_GEOMETRY_KEYS = ("feed_pair", "single_feed")
 _FEED_ELLIPSE_KEYS = ("orientation_rad", "ellipticity_rad")
 _HANDEDNESS_VALUES = ("ieee", "iau", "optics")
 _SINGLE_FEED_LABELS = ("x", "y", "r", "l")
+_FEED_TABLE_INTERPOLATIONS = ("exact", "linear_angles", "linear_response")
+_FEED_TABLE_OUTSIDE_RULES = ("refuse", "hold_edge_value")
 
 
 def _ellipse_payload(value: object, *, where: str) -> dict[str, float]:
@@ -78,6 +80,76 @@ def _ellipse_payload(value: object, *, where: str) -> dict[str, float]:
     return payload
 
 
+def _is_tabulated_receptor(row: Mapping[str, object]) -> bool:
+    """Return whether one receptor row's geometry carries a frequency table."""
+    for key in _RECEPTOR_GEOMETRY_KEYS:
+        geometry = row.get(key)
+        if isinstance(geometry, Mapping) and "frequency_table" in geometry:
+            return True
+    return False
+
+
+def _float_list(value: object, *, where: str, count: int | None = None) -> list[float]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise InvalidResultError(f"{where} must be a sequence")
+    items = list(cast(Sequence[object], value))
+    numbers = [item for item in items if type(item) is float and math.isfinite(item)]
+    if not numbers or len(numbers) != len(items) or count not in (None, len(numbers)):
+        raise InvalidResultError(f"{where} must hold one finite float per frequency")
+    return numbers
+
+
+def _tabulated_geometry_payload(
+    typed: Mapping[str, object], *, key: str, where: str, handedness: object
+) -> dict[str, object]:
+    """Validate and copy a tabulated geometry: its axis, its rule, its angles."""
+    table = typed.get("frequency_table")
+    if not isinstance(table, Mapping):
+        raise InvalidResultError(f"{where}.frequency_table must be a mapping")
+    axis = cast(Mapping[str, object], table)
+    nodes = _float_list(axis.get("frequencies_hz"), where=f"{where}.frequencies_hz")
+    if nodes[0] <= 0.0 or any(
+        later <= earlier for earlier, later in zip(nodes, nodes[1:], strict=False)
+    ):
+        raise InvalidResultError(f"{where}.frequencies_hz must increase from above 0")
+    if axis.get("interpolation") not in _FEED_TABLE_INTERPOLATIONS:
+        raise InvalidResultError(f"{where}.interpolation is invalid")
+    if axis.get("outside_table") not in _FEED_TABLE_OUTSIDE_RULES:
+        raise InvalidResultError(f"{where}.outside_table is invalid")
+
+    def track(value: object, *, at: str) -> dict[str, object]:
+        if not isinstance(value, Mapping):
+            raise InvalidResultError(f"{at} must be a mapping")
+        feed = cast(Mapping[str, object], value)
+        return {
+            name: _float_list(feed.get(name), where=f"{at}.{name}", count=len(nodes))
+            for name in ("orientation_deg", "ellipticity_deg")
+        }
+
+    payload: dict[str, object] = {
+        "handedness": handedness,
+        "frequency_table": {
+            "frequencies_hz": nodes,
+            "interpolation": axis["interpolation"],
+            "outside_table": axis["outside_table"],
+        },
+    }
+    if key == "single_feed":
+        label = typed.get("label")
+        if label not in _SINGLE_FEED_LABELS:
+            raise InvalidResultError(f"{where}.label is invalid")
+        return {**payload, "label": label, **track(typed, at=where)}
+    labels = typed.get("labels")
+    if labels not in _RECEPTOR_BASES:
+        raise InvalidResultError(f"{where}.labels is invalid")
+    return {
+        **payload,
+        "labels": labels,
+        "first": track(typed.get("first"), at=f"{where}.first"),
+        "second": track(typed.get("second"), at=f"{where}.second"),
+    }
+
+
 def _receptor_geometry_payload(value: object, *, key: str, index: int) -> object:
     """Validate and copy one row's ``feed_pair`` or ``single_feed`` payload."""
     where = f"receptor snapshot receptors[{index}].{key}"
@@ -87,6 +159,10 @@ def _receptor_geometry_payload(value: object, *, key: str, index: int) -> object
     handedness = typed.get("handedness")
     if handedness not in _HANDEDNESS_VALUES:
         raise InvalidResultError(f"{where}.handedness is invalid")
+    if "frequency_table" in typed:
+        return _tabulated_geometry_payload(
+            typed, key=key, where=where, handedness=handedness
+        )
     if key == "single_feed":
         label = typed.get("label")
         if label not in _SINGLE_FEED_LABELS:
@@ -491,8 +567,8 @@ class LoadedMModeSolverSnapshot:
     Reconstruction needs an
     object with the snapshot's own surface, and the *solver's*
     ``MModeSolverSnapshot`` is not it: that class also carries the
-    gate record and the frozen certificate cubes, which are deliberately kept
-    out of the serialized twenty-key set.  This is the reader's arm --
+    identities of the frozen certificate cubes, which are deliberately kept
+    out of the serialized key set.  This is the reader's arm --
     exactly the stored keys, in the stored order, and an explicit refusal for
     the run-time-only fields rather than a plausible-looking zero.
     """
@@ -537,11 +613,14 @@ class LoadedMModeSolverSnapshot:
 
     @property
     def direct_gate(self) -> Any:
-        """Refuse: the gate record is not part of the stored snapshot."""
-        raise InvalidResultError(
-            "a deserialized m-mode snapshot carries no gate record; "
-            "read it from the run that produced the file"
-        )
+        """Return the stored every-run gate record."""
+        from radiosim.core.mmode.solver import DirectGateRecord
+
+        stored = cast(Mapping[str, Any], _json_shaped(self.stored["direct_gate"]))
+        try:
+            return DirectGateRecord.from_stored_mapping(stored)
+        except (TypeError, ValueError) as exc:
+            raise InvalidResultError("the stored m-mode gate is invalid") from exc
 
     def as_mapping(self) -> dict[str, Any]:
         """Return the stored snapshot, in its stored key order.
@@ -759,27 +838,23 @@ def _require_characterization_digest(
 #: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
 #: afterwards.
 #:
-#: These four ``scientific_sha256`` values were measured on 2026-12-04 from the
-#: live family fixtures on ``osx-arm64-py311``, after the governed m-mode change
-#: of queue row 103 (receptor frames and full 2x2 beams, the ICRS-to-CIRS
-#: transport of Q and U by the physical rotation of the basis, Gaussian
-#: sources, the expansion of ``Q_H + i U_H`` in the package's spin -2
-#: harmonics, the direct solver's point-spectrum evaluator, and the truncation
-#: gate's tier 1c with its residual bound, predicate
-#: ``sci004_two_tier_direct.v4``), with the two
-#: polarized families naming ``receptors.frame: ludwig3``, at the gate
-#: dimensions -- ``49`` sidereal samples, ``lmax = mmax = 16``,
-#: ``quadrature_nside = 8``, one 50 MHz channel, the qualified two-antenna
-#: compact geometry -- and each family passed the every-run gate on real
-#: numbers rather than through its exact-zero corner:
+#: The ``scientific_sha256`` values below were measured on 2026-12-13 from the
+#: live family fixtures, two polarized ones naming ``receptors.frame: ludwig3``,
+#: at the gate dimensions -- ``49`` sidereal samples, ``lmax = 16``,
+#: ``mmax = 15``, ``quadrature_nside = 8``, one 50 MHz channel, the qualified
+#: two-antenna compact geometry.  The characterization test compares every family
+#: run with them.  The cubes of the two cells are identical byte for byte; the
+#: digests differ through the Earth-orientation table they record (the two
+#: environments bundle different ones).  Each family passed the
+#: every-run gate on real numbers rather than through its exact-zero corner:
 #:
 #: ===========================  ===================  ===================  ====================  ======
 #: family                       tier-1a max / limit  tier-1c resid / tail  deficit q>h>f         factor
 #: ===========================  ===================  ===================  ====================  ======
-#: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  1.028e-08 / 1.39e5    0.7367>0.1959>0.1240  5.943
-#: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  2.121e-08 / 8.07e4    1.6323>0.5060>0.3165  5.157
-#: ``mmode_point_full_stokes``   6.614e-09/7.175e-08  5.090e-05 / 492.9     1.9582>0.6022>0.3623  5.405
-#: ``mmode_circular_receptor``   7.136e-09/7.289e-08  5.089e-05 / 455.3     1.7956>0.5566>0.3482  5.157
+#: ``mmode_single_scalar_mode``  1.212e-13/2.327e-08  1.028e-08 / 1.41e5    0.577>6.9e-3>1.0e-8  5.6e7
+#: ``mmode_point_stokes_i``      3.437e-13/6.627e-08  2.121e-08 / 8.12e4    1.112>1.5e-2>2.1e-8  5.2e7
+#: ``mmode_point_full_stokes``   6.614e-09/7.175e-08  5.090e-05 / 492.9     1.347>6.7e-2>5.1e-5  2.6e4
+#: ``mmode_circular_receptor``   7.136e-09/7.289e-08  5.089e-05 / 455.3     1.207>4.2e-2>5.1e-5  2.4e4
 #: ===========================  ===================  ===================  ====================  ======
 #:
 #: The tier-1c floor at these dimensions is ``(24/16)**6 = 11.39``.  The two
@@ -803,9 +878,41 @@ def _require_characterization_digest(
 #: the tail-residual limit of ``1e-3`` of its largest visibility.  Making both
 #: tier-1c limits relative (round 5) moved them through the source bytes
 #: alone again: every cube is bit-identical to round 4's, and every family's
-#: largest visibility is above 1 Jy, so no limit it is judged by changed.
+#: largest visibility is above 1 Jy, so no limit it is judged by changed; that
+#: gave ``307c24d4...``, ``ce7a1339...``, ``93899bad...`` and ``211373de...``,
+#: the values stored here until 2026-12-12.  Nothing compared a run with them, and
+#: they went stale as queue rows 31 and 64 (``mmax`` 16 to 15 and the governed
+#: sources), 62 (the analytic beam's ``sin(theta)``) and 27 and 69 (the receptor
+#: record) were merged.  The merge of those rows gave ``993413a8...``,
+#: ``c6ee34d6...``, ``e0bc75dc...`` and ``e76e6bef...``; queue rows 32 to 34
+#: (Jones terms, squint, pointing) moved them to ``57bb7cc6...``,
+#: ``171690a6...``, ``7157fdff...`` and ``e001fea2...`` through the governed
+#: source bytes alone.  Rows 35 to 37 and 65 moved them again, and
+#: the cubes with them: every family's sources stay above the horizon all day, so
+#: their cubes no longer carry its unresolved step (the deficits were 0.124,
+#: 0.317, 0.362 and 0.348 Jy), the frame is frozen at mid-cycle with diurnal
+#: aberration, and the snapshot holds the gate record.  They were
+#: ``c0427b1d...``, ``939c9433...``, ``431f0567...`` and ``c6071098...`` (Python
+#: 3.11) until a static turbulent screen and a continued troposphere entered the
+#: solver (owner rows A5 and A6): the governed source bytes alone, every cube
+#: byte-identical.
+#: At checkpoint 2 (2026-12-16) they moved once more, measured on the merged
+#: tree: row 69 and owner item A7 took each receptor's rule out of
+#: ``receptor_sha256`` and the gate record out of the digest, and the governed
+#: sources changed (a docstring and the low-elevation advice).  The osx-arm64
+#: cells (Python 3.11) were ``8cb4d1c2...`` (point Stokes I), ``93bb92f5...`` (point full Stokes), ``adf185f7...`` (circular receptor) and
+#: ``4277f7f4...`` (single scalar mode) before.  The linux-64 cells were measured then
+#: for the first time, on ``compute04`` under the test session's CPU pin.
+#: The checkpoint 2 repair (``Q``'s per-feed smearing in the m-mode kernel, its
+#: ``T`` and ``Z`` delays continued) changed the governed ``solver.py`` and
+#: ``transfer.py``, which the frame certificate hashes, and moved every cell
+#: through those bytes alone: each family cube is bit-identical to the
+#: checkpoint's on osx-arm64 and linux-64, Python 3.11 and 3.12.  The osx-arm64
+#: Python 3.11 cells were ``92286dd6...``, ``7ec4cb21...``, ``d0c39bb6...`` and
+#: ``fc09aaf0...`` before (same order as above).
 #:
-#: No other environment cell is claimed.  A further cell is admitted only after
+#: No other environment cell is claimed; a run in one fails the characterization
+#: test rather than skipping it.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
 _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
     Mapping[str, Mapping[str, tuple[str, ...]]]
@@ -813,30 +920,66 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
     {
         "mmode_single_scalar_mode": MappingProxyType(
             {
+                "linux-64-py311": (
+                    "d2374b4d91472ac655e29093fa6244612f4d703bb77ad10d389a3f400d50e524",
+                ),
+                "linux-64-py312": (
+                    "4c88e0e59d10e97fac4fd01925def5ab022e8aab282306b1fc1b0abf8db251b7",
+                ),
                 "osx-arm64-py311": (
-                    "307c24d4ca1bca029f897f6c60b5eb0bacd6d5f9185c18d502ebcbe83f312eb6",
-                )
+                    "baceb85ca0d457397f06db4db39e0bfdd169987d5facd53023c0a8a6b4290b77",
+                ),
+                "osx-arm64-py312": (
+                    "758f65e4506d1b465c8f86cabb47cd947277f35d232050f7522ed7d3608698bc",
+                ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
+                "linux-64-py311": (
+                    "5ed125f3d522b7f4016b8c3655e74ab2e894969036119f621f529edb0fc10882",
+                ),
+                "linux-64-py312": (
+                    "e76fe5c7b77622df8169c2f9d0fd95ca481fa7ecff3d5bd3ac87e5a825f945f5",
+                ),
                 "osx-arm64-py311": (
-                    "ce7a1339233c1a47df7462134b709e3ec6c07a459730e7d86603b3a0b513d084",
-                )
+                    "16a23d8cd1e078c79cd8de1d49ffceaacd4edc4df88a9609042493fd55c58b22",
+                ),
+                "osx-arm64-py312": (
+                    "7f9fb700496f3647d8c52140ece1ae5e96d1292f1a316d740f5bfddbd21297ea",
+                ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
+                "linux-64-py311": (
+                    "8a0cc9554aebe47603152b316922fad97603a3739a8e6e123e51aed46d8d93a3",
+                ),
+                "linux-64-py312": (
+                    "911ab4560aff923558050cb33ca140d0759563c05e00595941ded7e8634fba6b",
+                ),
                 "osx-arm64-py311": (
-                    "93899bad8ae84b0ab4e8050b37ee7b211fb8f216d5e204f4c8636b3a196077ea",
-                )
+                    "f8e1f424e6209b98c7fc3d5751a5e8a5e75d5fd495d4d2533d2162afbc9a92d4",
+                ),
+                "osx-arm64-py312": (
+                    "942f5462f03717f484cadc07f1c7aab9110780923d18f6d08883d37d8561514a",
+                ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
+                "linux-64-py311": (
+                    "d96083fa0ff75fb2b90731dab09c8ad0602b1b0b0a317a727cc850c81f52a58c",
+                ),
+                "linux-64-py312": (
+                    "c432eb14b1820efceff7fe5b46e08fefc55c8b4b18f5d74e3da11a41921d6d5e",
+                ),
                 "osx-arm64-py311": (
-                    "211373de410def7d9f48d8b3151fcf4894a33a0eef834321e880cc61ee58ad8b",
-                )
+                    "0acb07bce643796915f86b5136dff105f06eaf92f7bbacbc082a63a9a1f95b37",
+                ),
+                "osx-arm64-py312": (
+                    "5ffb865f4c0e666baea1d6686fc315fc987008069188a263cd71a5d8066fe78d",
+                ),
             }
         ),
     }
@@ -1077,10 +1220,11 @@ def _characterization_temporal(
         )
         for scale in ("utc", "ut1"):
             for name in ("center", "lower", "upper"):
-                # UT1-v1 intentionally retains UTC exposure edges.
+                # The UT1 manifest states the exact-turn UT1 exposure edges,
+                # never the UTC edges under a UT1 label.
                 pair = (
                     ut1_pairs[name]
-                    if scale == "ut1" and name == "center"
+                    if scale == "ut1"
                     else (utc_values[name].jd1, utc_values[name].jd2)
                 )
                 for part in (1, 2):
@@ -1505,12 +1649,12 @@ def _characterization_dimensions(
     )
     _characterization_equal(
         snapshot["quadrature_policy"],
-        "iso-gauss-ring-production-plus-qcheck.v1",
+        "iso-gauss-ring-and-horizon-hemisphere-plus-qcheck.v2",
         "quadrature policy",
     )
     _characterization_equal(
         snapshot["truncation_policy"],
-        "complete-frozen-direct-plus-local-shells.v1",
+        "complete-frozen-direct-plus-local-shells.v2",
         "truncation policy",
     )
     _characterization_equal(phase["precision"], "standard", "phase precision")
@@ -1931,6 +2075,7 @@ MMODE_SOLVER_SNAPSHOT_KEYS: tuple[str, ...] = (
     "iers_table_sha256",
     "frame_certificate_sha256",
     "transform_execution_policy",
+    "direct_gate",
 )
 
 
@@ -2235,7 +2380,14 @@ def _receptor_result_snapshot(snapshot: object) -> dict[str, object]:
                 f"receptor snapshot receptors[{index}] basis must be "
                 f"one of {_RECEPTOR_BASES!r}"
             )
-        if type(rotation) is not float or not math.isfinite(rotation):
+        # A receptor tabulated against frequency has no one orientation: its
+        # rotation and angles are ``None``, and its table carries the values.
+        tabulated = _is_tabulated_receptor(typed_row)
+        if (
+            rotation is not None
+            if tabulated
+            else type(rotation) is not float or not math.isfinite(rotation)
+        ):
             raise InvalidResultError(
                 f"receptor snapshot receptors[{index}] feed_rotation_rad is invalid"
             )
@@ -2243,10 +2395,14 @@ def _receptor_result_snapshot(snapshot: object) -> dict[str, object]:
             raise InvalidResultError(
                 f"receptor snapshot receptors[{index}] feed_angle_rad is invalid"
             )
-        angle_values = [
-            float(value)
-            for value in cast(Sequence[object], angles)
-            if type(value) is float and math.isfinite(value)
+        angle_values: list[float | None] = [
+            value
+            for value in cast(Sequence[float | None], angles)
+            if (
+                value is None
+                if tabulated
+                else type(value) is float and math.isfinite(value)
+            )
         ]
         # A single feed has one angle; every pair has two.
         angle_count = 1 if "single_feed" in typed_row else 2
@@ -2578,7 +2734,12 @@ def noise_summary_block(
 #: ``astropy-iers-data`` version is a library version, while the table bytes it
 #: shipped (``iers_table_sha256``) are what change the numbers.
 _SOLVER_PROVENANCE_ONLY_KEYS: Final[frozenset[str]] = frozenset(
-    {"iers_package_version"}
+    # ``direct_gate`` is the m-mode run's gate record: the document's
+    # ``deficit_tolerance`` and the measured residuals that decided whether the
+    # cube was published.  It says how the cube was checked, not what it is, so
+    # equal cubes under two tolerances share one ``scientific_sha256`` (owner
+    # decision of 2026-12-14); the provenance fingerprint binds the record.
+    {"iers_package_version", "direct_gate"}
 )
 
 
@@ -2697,9 +2858,8 @@ def _provenance_hash(
     _hash_json(digest, "package_version", radiosim_version)
     _hash_json(digest, "history", history)
     # The solver record's provenance-only keys (the ``rime`` arm's
-    # ``iers_package_version``) are projected out of ``scientific_sha256`` and
-    # bound here instead.  A record without such keys -- the m-mode arm --
-    # contributes nothing, so its provenance digest is unchanged.
+    # ``iers_package_version``, the m-mode arm's ``direct_gate``) are projected
+    # out of ``scientific_sha256`` and bound here instead.
     solver_provenance = _solver_provenance_projection(solver_snapshot)
     if solver_provenance:
         _hash_json(digest, "solver_provenance", solver_provenance)
@@ -3020,27 +3180,26 @@ def _identity_snapshots(
 
     The instrument and beam snapshots pass through the same transport-free
     scientific projections as ``scientific_sha256``, so equal science compares
-    equal regardless of which checkout resolved the source files.
+    equal regardless of which checkout resolved the source files.  The backend
+    is left out, as it is of ``scientific_sha256``: bit-identical cubes from two
+    backends are scientifically equal.
     """
     receptor_snapshot = _result_receptor_snapshot(result)
     if isinstance(result, SimulationResult):
         instrument_snapshot: Mapping[str, object] = result.instrument.to_snapshot()
         selection_snapshot: Mapping[str, object] = result.selection.to_snapshot()
         beam_snapshot: Mapping[str, object] = result.beam_state.to_snapshot()
-        backend_snapshot: Mapping[str, object] = result.backend.to_snapshot()
         solver_snapshot: Mapping[str, object] = result.solver.to_snapshot()
     else:
         instrument_snapshot = result.instrument_snapshot
         selection_snapshot = result.selection_snapshot
         beam_snapshot = result.beam_snapshot
-        backend_snapshot = result.backend_snapshot
         solver_snapshot = result.solver_snapshot
     return (
         _scientific_instrument_projection(instrument_snapshot),
         selection_snapshot,
         _scientific_beam_projection(beam_snapshot),
         receptor_snapshot,
-        backend_snapshot,
         _scientific_solver_projection(solver_snapshot),
         dict(result.jones),
         dict(result.noise),

@@ -47,6 +47,7 @@ function-local so each node reports its own outcome.
 
 from __future__ import annotations
 
+import json
 import math
 from typing import Any
 
@@ -64,7 +65,7 @@ HORIZON_FREE_TAIL_RESIDUAL_FRACTION = 1e-3
 CONVERGENCE_FACTOR_FLOOR = 2.0
 
 #: Predicate literal for the two-tier gate record.
-TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v4"
+TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v5"
 
 #: Analytic complex128 residual limit and non-vacuity margin.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
@@ -73,7 +74,7 @@ NON_VACUITY_FACTOR = 10.0
 #: The convergent-regime fixture.  ``lmax`` is pinned, not chosen: the
 #: quarter-to-full factor collapses once ``L1`` itself resolves the smooth kernel.
 LMAX = 16
-MMAX = 16
+MMAX = 15
 QUADRATURE_NSIDE = 8
 SIDEREAL_SAMPLES = 49
 
@@ -101,8 +102,7 @@ def _synthetic_cubes(
     """A deterministic, self-consistent set of ``[N,B,F,4]`` gate operands.
 
     The two horizon-free cubes differ by a deliberately tiny, spectrally exact
-    amount so tier 1a passes; the with-horizon shell differs macroscopically, as
-    the strict horizon step really does make it.  The horizon-free direct sum is
+    amount so tiers 1a and 1b pass.  The horizon-free direct sum is
     the ``qcheck`` cube moved by ``truncation`` and the ``lcheck`` cube by
     ``truncation_check``, at ``lmax = 16`` and ``lcheck = 24``.
     """
@@ -116,7 +116,7 @@ def _synthetic_cubes(
         "mmode_cube": reference + 0.05,
         "horizon_free_cube": horizon_free,
         "horizon_free_qcheck_cube": reference,
-        "quadrature_shell_cube": reference + 0.06,
+        "quadrature_shell_cube": reference + 0.05 + 1e-13,
         "frozen_gauss128": reference,
         "frozen_enclosure_error": np.zeros(shape, dtype=np.float64),
         "horizon_free_check_cube": reference + truncation - truncation_check,
@@ -124,6 +124,7 @@ def _synthetic_cubes(
         "horizon_free_direct_quadrature_jy": 0.0,
         "truncation_lmax": 16,
         "truncation_lcheck": 24,
+        "deficit_tolerance": None,
     }
 
 
@@ -131,7 +132,7 @@ def _synthetic_cubes(
 
 
 def test_the_two_tier_gate_evaluator_and_its_v4_surface_hold_today() -> None:
-    """The ``sci004_two_tier_direct.v4`` gate is sound.
+    """The ``sci004_two_tier_direct.v5`` gate is sound.
 
     Every polarized node below reuses this evaluator on full-Stokes cubes; that
     it recomputes the tier-1a limits from their formulas, and refuses a cube
@@ -254,8 +255,113 @@ def test_tier_one_c_refuses_a_fast_tail_that_carries_a_large_residual() -> None:
     assert passing.pass_ is True
 
 
+def test_tier_one_b_holds_the_production_shell_to_the_tier_one_a_limits() -> None:
+    from radiosim.core.mmode.solver import evaluate_two_tier_gate
+
+    operands = _synthetic_cubes()
+    levels = {"deficit_max_quarter_jy": 0.4, "deficit_max_half_jy": 0.2}
+    limit = evaluate_two_tier_gate(**operands, **levels).quadrature_shell_max_limit_jy
+    largest = float(np.max(np.abs(operands["quadrature_shell_cube"])))
+    assert limit == HORIZON_FREE_RELATIVE_LIMIT * max(1.0, largest) + (
+        HORIZON_FREE_ABSOLUTE_FLOOR_JY
+    )
+    for factor, passes in ((0.5, True), (2.0, False)):
+        shell = operands["mmode_cube"].copy()
+        shell[0, 0, 0, 0] += factor * limit
+        record = evaluate_two_tier_gate(
+            **{**operands, "quadrature_shell_cube": shell}, **levels
+        )
+        assert record.pass_ is passes
+
+
+def test_the_deficit_tolerance_is_a_fraction_of_the_largest_visibility() -> None:
+    from radiosim.core.mmode.solver import (
+        MModeTruncationGateFailed,
+        evaluate_two_tier_gate,
+    )
+
+    operands = _synthetic_cubes()
+    levels = {"deficit_max_quarter_jy": 0.4, "deficit_max_half_jy": 0.2}
+    largest = float(np.max(np.abs(operands["frozen_gauss128"])))
+    fraction = 0.05 / largest
+    for tolerance, passes in ((1.01 * fraction, True), (0.99 * fraction, False)):
+        record = evaluate_two_tier_gate(
+            **{**operands, "deficit_tolerance": tolerance}, **levels
+        )
+        assert record.reference_max_jy == largest
+        assert record.pass_ is passes
+        assert "deficit_tolerance=" in str(MModeTruncationGateFailed(record))
+    for invalid in (0.0, -1.0, math.inf, math.nan):
+        with pytest.raises(ValueError, match="tolerance"):
+            evaluate_two_tier_gate(
+                **{**operands, "deficit_tolerance": invalid}, **levels
+            )
+
+
+def test_a_resolved_deficit_needs_no_further_fall() -> None:
+    """Two levels at rounding noise have no ratio; the limit scales with the sky."""
+    from radiosim.core.mmode.solver import evaluate_two_tier_gate
+
+    for scale in (1e-3, 1.0, 1e3):
+        operands = _synthetic_cubes()
+        reference = operands["frozen_gauss128"] * scale
+        largest = float(np.max(np.abs(reference)))
+        cubes = dict.fromkeys(
+            (
+                "horizon_free_cube",
+                "horizon_free_qcheck_cube",
+                "horizon_free_check_cube",
+                "horizon_free_direct",
+                "frozen_gauss128",
+            ),
+            reference,
+        )
+        for fraction, passes in ((0.9e-8, True), (1.1e-8, False)):
+            candidate = reference.copy()
+            candidate[0, 0, 0, 0] += fraction * largest
+            record = evaluate_two_tier_gate(
+                **{
+                    **operands,
+                    **cubes,
+                    "mmode_cube": candidate,
+                    "quadrature_shell_cube": candidate,
+                },
+                deficit_max_quarter_jy=fraction * largest,
+                deficit_max_half_jy=fraction * largest,
+            )
+            assert record.pass_ is passes, (scale, fraction)
+
+
+def test_the_stored_gate_record_round_trips_and_refuses_a_forged_one() -> None:
+    from radiosim.core.mmode.solver import DirectGateRecord, evaluate_two_tier_gate
+
+    operands = _synthetic_cubes()
+    exact = operands["horizon_free_direct"]
+    record = evaluate_two_tier_gate(
+        **{
+            **operands,
+            "horizon_free_check_cube": exact,
+            "horizon_free_qcheck_cube": exact,
+        },
+        deficit_max_quarter_jy=0.4,
+        deficit_max_half_jy=0.2,
+    )
+    assert math.isinf(record.horizon_free_tail_factor)
+    stored = json.loads(json.dumps(record.stored_mapping(), allow_nan=False))
+    assert DirectGateRecord.from_stored_mapping(stored) == record
+    for forged in (
+        {**stored, "extra": 1},
+        {name: value for name, value in stored.items() if name != "pass"},
+        {**stored, "deficit_max_jy": "0.05"},
+        {**stored, "deficit_max_jy": None},
+        {**stored, "pass": 1},
+    ):
+        with pytest.raises(ValueError, match="stored gate record"):
+            DirectGateRecord.from_stored_mapping(forged)
+
+
 def test_a_slow_tail_message_names_the_frames_and_rime() -> None:
-    """A slowly falling residual is not advised to raise ``lmax`` (R3-3)."""
+    """A slowly falling residual names its cause and every remedy (R3-3)."""
     from radiosim.core.mmode.solver import (
         MModeTruncationGateFailed,
         evaluate_two_tier_gate,
@@ -268,7 +374,7 @@ def test_a_slow_tail_message_names_the_frames_and_rime() -> None:
     )
     message = str(MModeTruncationGateFailed(record))
     assert "it falls slowly" in message
-    assert "raise execution.mmode.lmax" not in message
+    assert "a point where the receptor basis is singular" in message
     assert "receptors.frame 'ludwig3'" in message
     assert "execution.simulator='rime'" in message
 

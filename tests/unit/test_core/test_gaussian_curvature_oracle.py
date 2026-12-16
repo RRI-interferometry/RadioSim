@@ -25,6 +25,12 @@ Two oracles are formed from the same samples:
 matches ``linear`` to round-off, and differs from ``exact`` by the curvature
 phase, about 1e-4 per unit ``V_XX`` here.  ``sphere_exact`` matches ``exact``.
 
+The oracle's frames use the solver's own Earth-orientation table
+(``pinned_earth_orientation``).  Astropy's default replaces the measured rows of
+that table by IERS-B; with ``astropy-iers-data`` 0.2026.7.13 the two differ by
+19 microarcseconds of polar motion at this epoch, which is 5e-7 rad of fringe
+phase on the 8 km baseline and not what these tests measure.
+
 The beam is replaced by the identity so the comparison isolates the source
 morphology from the (centre-evaluated) Jones response, as in
 ``test_gaussian_morphology.py``.
@@ -43,13 +49,16 @@ from astropy.utils import iers
 
 from radiosim import Simulator
 from radiosim.core.beam import BeamSystem
+from radiosim.core.iers import pinned_earth_orientation
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import create_from_arrays
 from radiosim.core.sky.operations import parallel
 from tests.fixtures.configs import valid_config_mapping
 
 SPEED_OF_LIGHT_M_S = 299792458.0
-LOCATION = EarthLocation.from_geodetic(21.4283 * u.deg, -30.72152 * u.deg, 1073 * u.m)
+LOCATION = EarthLocation.from_geodetic(
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
+)
 #: ENU antenna positions in metres; 8 km east and a baseline with a large
 #: vertical component make ``w_s`` large, which is what curvature scales with.
 ANTENNAS_ENU_M = np.array([[0.0, 0.0, 0.0], [8000.0, 0.0, 0.0], [0.0, 3000.0, 2500.0]])
@@ -140,7 +149,7 @@ def _run(root: Path, sky, monkeypatch: pytest.MonkeyPatch, model: str | None = N
 
 
 def _centre(elevation: float, azimuth: float) -> SkyCoord:
-    with iers.conf.set_temp("auto_download", False):
+    with pinned_earth_orientation():
         return SkyCoord(
             alt=elevation * u.deg,
             az=azimuth * u.deg,
@@ -188,7 +197,7 @@ def _oracle(
     pairs = [(p, q) for p in range(3) for q in range(p, 3)]
     out = np.zeros((len(times), len(pairs), len(FREQUENCIES_HZ)), dtype=complex)
     for t_index, when in enumerate(times):
-        with iers.conf.set_temp("auto_download", False):
+        with pinned_earth_orientation():
             frame = AltAz(obstime=when, location=LOCATION, pressure=0 * u.hPa)
             s0 = _enu_unit_vectors(centre.transform_to(frame))
             if model == "exact":

@@ -28,7 +28,7 @@ Local formats also require explicit identity and geodetic location:
      location:
        longitude_deg: 21.4283
        latitude_deg: -30.72152
-       height_m: 1073.0
+       height_m: 1051.69
      default_diameter_m: 14.0
      diameter_overrides: []
 
@@ -117,10 +117,11 @@ line, which admits ground, airborne and stratospheric-balloon sites. NaN and
 infinities are rejected. The same rule, from
 :mod:`radiosim.utils.geodesy`, applies to the CLI's ``--height``, to heights
 embedded in dataset and known-telescope sources, and to
-``get_location_and_time``; resolved heights, which pass through a float64
-geodetic round trip, are checked with a 1 micrometre allowance so that
-``height_m: 0.0`` (which comes back as about ``-3e-10`` m at many sites) is
-never rejected.
+``get_location_and_time``. The resolved location keeps the configured
+longitude, latitude and height exactly (a longitude from 180 up is lowered by
+360). A height read back from the geocentric coordinates of a dataset or a
+registry entry is checked with a 1 micrometre allowance, because ``0.0`` comes
+back from them as about ``-3e-10`` m at many sites.
 
 ``instrument.location.latitude_deg`` is a geodetic latitude in **decimal
 degrees** in ``[-90, 90]``, and ``instrument.location.longitude_deg`` an
@@ -201,12 +202,13 @@ with ``simulator: rime``. An absent block never changes a direct run.
      simulator: mmode
      mmode:
        convention: radiosim.mmode-forward.v1
-       frame_model: radiosim.frozen-cirs-rigid-era.v1
+       frame_model: radiosim.frozen-cirs-rigid-era.v2
        harmonic_convention: radiosim.shaw-polarized-harmonics.v2
        lmax: 64
        mmax: 64
        quadrature_nside: 64
        working_memory_bytes: 1073741824
+       deficit_tolerance: 0.01          # or recorded_only
 
 The three convention fields are required exact literals, so a document cannot
 select an unreviewed forward model, frame or harmonic convention by spelling a
@@ -215,34 +217,51 @@ different string. Integers are strict and booleans are not integers.
 harmonics the package labels spin ``-2``; the package's ``spin_ylm(s)`` is the
 Goldberg et al. (1967) harmonic of spin ``-s``, so in the usual CMB labelling
 this is the spin ``+2`` expansion, where ``Q + i U`` has spin ``+2``.
+``radiosim.frozen-cirs-rigid-era.v2`` freezes the celestial frame at the middle
+of the sidereal cycle and applies the site's diurnal aberration as a fixed map of
+ground directions; the retired ``v1``, frozen at the first sample and without
+diurnal aberration, is refused with that guidance.
 ``working_memory_bytes`` is a strict positive integer used only for
-deterministic scheduling; it does not enter the scientific fingerprint, while
-the resolved chunk schedule and the measured peak do enter provenance.
+deterministic scheduling; it does not enter the scientific fingerprint. It sets
+the largest block of channels and baselines the per-``m`` products are taken
+over, and a budget below one block is refused at ``run()`` before any solver
+work.
+
+``deficit_tolerance`` is required. It is the largest difference from the direct
+sum the truncation gate accepts, as a fraction of the largest direct visibility
+(a number above 0 and at most 1), or ``recorded_only`` to accept any difference
+that is still converging. There is no default because the honest answer depends on
+the sky: a sky that never sets is usually good to ``1e-3`` or better at
+``lmax = 16``, and one with rising and setting sources to several per cent (the
+measurements are :ref:`below <mmode-horizon-sources>`). Either way
+``result.solver.direct_gate`` records the difference, in the result files too.
 
 Validation requires ``4 <= lmax <= 4088``, ``0 <= mmax <= lmax``,
-``lmax <= 2 * quadrature_nside``, and a ``quadrature_nside`` that is a power of
-two, at least 2. The ``4`` floor is the smallest ``lmax`` for which the
+``lmax <= 2 * quadrature_nside``, ``mmax < 2 * quadrature_nside``
+(``mmode_quadrature_azimuth``), and a ``quadrature_nside`` that is a power of
+two, at least 2. The transfer grid has ``4 * quadrature_nside`` equally spaced
+azimuths, on which ``exp(+2i nside phi)`` and ``exp(-2i nside phi)`` are the
+same function, so ``m = 2 * quadrature_nside`` cannot be told from its
+negative; ``lmax = mmax = 16`` with ``quadrature_nside: 8`` is therefore
+refused (use ``mmax: 15``, or ``quadrature_nside: 16``). The ``4`` floor is the smallest ``lmax`` for which the
 truncation gate's tier-2 convergence levels are well posed; an ``lmax`` outside
 the range is rejected with ``mmode_truncation_check`` when the document is
 validated.
 
-``quadrature_nside`` names the resolution of the **iso-Gauss** transfer grid:
-``3 * nside`` Gauss-Legendre colatitude rings, each carrying ``4 * nside``
-uniform azimuths from ``phi = 0``, for exactly ``12 * nside**2`` nodes, with
-each node weighted by its Gauss-Legendre weight times ``2 * pi / (4 * nside)``.
-``3 * nside`` is even for every accepted ``nside``, so no node lands on the
-equator, the strictly visible hemisphere carries exactly half the total weight
-under the hard ``alt > 0`` horizon, and the uniform azimuths annihilate every
-``m != 0`` mode of an azimuthally constant integrand exactly. An equal-area
-HEALPix pixel-centre grid is not usable here: its equatorial ring sits *on* the
-horizon, and half-weighting it is exactly what the strict horizon factor
-forbids, so its visible-area error is ``1/(3 * nside)``.
+``quadrature_nside`` names the resolution of both transfer grids, each of
+``12 * nside**2`` nodes on ``3 * nside`` Gauss-Legendre rings with ``4 * nside``
+uniform azimuths. The **iso-Gauss** grid covers the sphere, with its rings about
+the celestial pole; it integrates the kernel without the horizon, which is
+smooth. The **horizon grid** covers the half sphere above the horizon, with its
+rings about the zenith; it integrates the kernel of sources that rise or set,
+whose step to zero then lies at the edge of the grid rather than across its
+rings.
 
 Every run then derives its own validation grid without configuration knobs::
 
    lcheck = min(lmax + max(8, lmax // 8), 4096)
    mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8)))
-   qcheck = next_power_of_two(max(2 * quadrature_nside, ceil(lcheck / 2)))
+   qcheck = next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))
 
 ``lmax: 4096``, and every value above ``4088``, is a typed rejection rather than
 a claim of convergence: the ceiling reserves at least eight further multipoles
@@ -305,9 +324,14 @@ rounded once to the nearest two-part Julian date, an integer ``jd1`` and a
 result keeps that pair and the exact ``start_time`` spelling. The JSON summary's
 ``observation`` block has the exact start as ``start_time_iso_utc`` and the
 first and last sample centres rounded to the nanosecond. UVFITS and Measurement
-Set exports pass through pyuvdata, whose ``time_array`` is a one-part float64
-Julian date, so the times in both files are good only to about 2e-5 s. Use the
-HDF5 result where a finer time matters.
+Set exports store the same instants as finely as the format allows. UVFITS holds
+days since the first sample's UTC midnight, which resolves about 1e-11 s in a
+``float64`` file and 2e-10 s in a ``float32`` one during the first day. A
+Measurement Set's ``TIME`` is one float64 count of seconds and resolves 1e-6 s,
+so a stored time is within 4.8e-7 s. ``read_uvfits`` and
+``read_measurement_set`` return two-part Julian dates read from the file;
+pyuvdata's own ``UVData.time_array`` is a one-part Julian date and rounds the
+same file's times by up to 2.0e-5 s.
 
 Every sample centre must lie inside the pinned offline IERS Earth-orientation
 table; one outside it is rejected during resolution with issue code
@@ -360,36 +384,345 @@ the exact text of the rejection:
 Every rule in the table fails during config validation, before backend
 allocation, output-path creation, or any harmonic work.
 
-The public m-mode scope is point and Gaussian sources with power-law or
-piecewise power-law spectra, with optional validity bounds and a rotation
-measure (Q, U and V scaled with Stokes I, held fixed in Jy on rows marked
-``fixed_polarization_mask``, or read from an independent polarization table;
-every form is evaluated by the evaluator the ``rime`` solver uses), scalar beams (aperture-physics blockages, support
-legs and Zernike surfaces included) and full-efield beams (the analytic
-``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``), every
-``receptors.frame``, and no optional Jones terms. The following payload checks
-raise ``UnsupportedConfigError`` at ``run()`` rather than at config time:
+The public m-mode scope is point, Gaussian, HEALPix and hybrid skies; every
+point spectrum the ``rime`` solver evaluates (power law, piecewise power law,
+sampled per-channel Stokes tables, log-polynomial and ordinary-polynomial
+``spectral_coeffs``, with optional validity bounds and a rotation measure, Q, U
+and V scaled with Stokes I, held fixed in Jy on rows marked
+``fixed_polarization_mask``, or read from an independent polarization table),
+through the ``rime`` point solver's own steps; scalar beams (aperture-physics
+blockages, support legs and Zernike surfaces included) and full-efield beams
+(the analytic ``short_dipole`` and BeamFITS under ``uvbeam_peak_common_v1``),
+each with ``beams.pointing`` offsets and, for scalar beams, ``beams.squint``;
+every ``receptors.frame``; and every Jones term that is fixed to the antennas or
+to the ground over the run (:ref:`the table below <mmode-jones-scope>`).
+
+A HEALPix map enters as the pixel-measure sky the ``rime`` HEALPix solver
+integrates: each stored pixel is a delta function at its centre carrying its
+flux density, converted per channel from kelvin with the pixel solid angle
+(the model's ``brightness_conversion`` for Stokes I, Rayleigh-Jeans for Q, U
+and V; under ``planck`` every Stokes-I pixel of every channel must be finite
+and above zero kelvin). RING, NEST and sparse maps give the same ledger,
+ordered by RING index; a pixel whose Stokes values are zero at every channel
+contributes nothing and is left out of the ledger, though it still counts in
+``component_element_counts``. Q and U are carried from the map's ``icrs`` or
+``galactic`` basis into the frozen ``CIRS(t0)`` basis, as for point sources.
+A hybrid sky adds the point and pixel coefficients before the transfer
+product. For a map, the frame certificate and the truncation gate treat the
+pixels as they treat point sources: tier 1c compares the horizon-free
+harmonic cube with the horizon-free direct sum over the same pixel centres,
+so it measures how well ``lmax`` resolves the kernel (beam times fringe) at
+those centres, not how smooth the map is, and the map's own ``nside`` is not
+bound by ``lmax``; ``mmode_quadrature`` (``lmax <= 2 * quadrature_nside``)
+concerns the transfer grids only. On the three-antenna fixture (baselines of 3.4
+to 4 m, 2.5 m dishes, 50 and 60 MHz, ``ludwig3``) at ``lmax = 16``,
+``mmax = 15``, ``quadrature_nside = 8``, maps that are zero north of declination
+-62 deg (scalar, and polarized in Galactic coordinates) passed and differed from
+``rime``, averaged over each exposure, by 1.8e-4 of the run's largest visibility
+at map ``nside = 4`` and by 3.4e-5 and 7.3e-5 at map ``nside = 8``.
+A full-sky map (scalar, map ``nside = 4``, 192 pixels, ``quadrature_nside`` equal
+to ``lmax``) passes the frame certificate. Its pixels that rise and set carry the
+horizon's step: at ``lmax = 16`` the gate refused it with a difference of 0.114
+from the direct cube, and at ``lmax = 32`` with 81 samples it passed with 0.068.
+
+The following payload checks raise ``UnsupportedConfigError`` at ``run()``
+rather than at config time:
 
 .. include:: ../generated/mmode_run_rules.rst.inc
 
-``mmode_public_components`` covers a ``hybrid`` sky as well as a
-``healpix_map`` one, and ``mmode_public_jones`` the baseline terms ``M`` and
-``Q`` as well as the chain terms. A Gaussian is too extended when its
+A Gaussian is too extended when its
 quadrature cloud would reach beyond the tangent plane's hemisphere or would
 need more than ``GAUSSIAN_CLOUD_MAX_ORDER`` (64) nodes per axis.
 
 At ``run()`` these checks run after setup has resolved the instrument, loaded
 the beams and the sky, and allocated the backend, but before the frame
 certificate or any harmonic work. ``radiosim validate`` (through
-``Simulator.preflight()``) applies the same rule set to what the document
-decides on its own -- a ``healpix_map`` or ``hybrid`` representation, a
-nonempty ``jones:`` inventory, or ``beams.squint`` -- and reports those before
-any data is read. The spectrum and source-shape rules need the loaded source
-columns, so ``validate`` lists them as not checked and only a run decides
-them. Use ``rime`` for the unsupported inputs other than a malformed shape,
+``Simulator.preflight()``) applies the same rule set to what the document and
+the files its ``jones:`` section names decide -- a Jones term that moves, or
+``beams.model.offset_reflector`` --
+and reports those before any sky is read. The source-shape rules and the
+elevation conditions of ``T`` and ``Z`` need the loaded sky, so only a run decides them. Use ``rime`` for the unsupported inputs other than a malformed shape,
 which needs correcting. The two source-shape rules are checked by
 ``MModeSimulator.solve()``, not by the solver itself, so they guard
 ``Simulator.run()`` only.
+
+.. _mmode-frozen-frame:
+
+**The frozen frame.** The harmonic solution needs a sky that turns rigidly about
+one axis, so ``radiosim.frozen-cirs-rigid-era.v1`` transforms every source once,
+to the geocentric CIRS frame of ``start_time``, and from there moves it only by
+the Earth Rotation Angle. Annual aberration, precession-nutation, light
+deflection by the Sun and polar motion keep their ``start_time`` values for the
+whole cycle, and diurnal aberration (at most 0.32 arcsec, at the equator) is left
+out. ``rime`` evaluates all of them at every sample. The m-mode source directions
+are therefore off by a fraction of an arcsecond. Over 576 frames the largest error
+in one cycle was between 0.37 and 0.78 arcsec (1.8e-6 to 3.8e-6 rad), depending on
+the site, the date and the start hour. The frames start at 00:00, 06:00, 12:00 and
+18:00 UTC on the 15th of each month of 2022 to 2025, at three sites (latitude,
+longitude, height: -30.72 deg, 21.43 deg, 1073 m; 0 deg, 0 deg, 0 m; 52.9 deg,
+6.87 deg, 20 m). Each error is the largest over 20000 directions, uniform on the
+sphere, at 13 phases a twelfth of a cycle apart, above the horizon and more than
+5 deg from the Sun.
+
+Within about 1 deg of the Sun the error is larger, because the Sun moves about 1 deg
+a day and the light deflection it causes moves with it. In the same frames, with 20000
+directions within 10 deg of the Sun's mid-cycle position, the largest errors by the
+smallest distance from the Sun's centre at the 13 phases were:
+
+=================== ==============
+Distance from Sun   Largest error
+=================== ==============
+0.27 to 0.5 deg     1.9 arcsec
+0.5 to 1 deg        1.0 arcsec
+1 to 2 deg          0.62 arcsec
+2 to 5 deg          0.47 arcsec
+=================== ==============
+
+A source nearer than 0.27 deg is behind the solar disk, where the deflection
+formula no longer describes anything that can be seen.
+
+The frame certificate measures what this does to each run, before any harmonic
+work, and refuses the run (``MModeFrameCertificateFailed``) past fixed limits.
+There is no setting that relaxes them. Two of the limits bound the size of the
+error:
+
+* the fringe phase may differ between the frozen and the astropy directions by at
+  most 5e-3 rad, over every baseline, channel, source and quadrature direction;
+* the two direct-sum cubes, with their horizon error bounds added, may differ by
+  at most ``5e-5 * max(1 Jy, V) + 1e-10 Jy``, ``V`` being the largest visibility
+  of the astropy one (its own error bound included), and by at most 5e-5 in the
+  L2 norm relative to the larger of the astropy cube's norm and 1 Jy per cell.
+
+The cube limit is the one that restricts the array. The error grows with the
+baseline in wavelengths, and in one example it crossed the limit between 3.3 and 5
+wavelengths. The example is one East-West baseline at latitude -30.7 deg, longitude
+21.4 deg and 1000 m, at 50 MHz, with a start at 2025-01-01T00:00:00 and 49 samples,
+2.5 m dishes, two unpolarized circumpolar sources (2 Jy at RA 60, Dec -75 deg; 1 Jy
+at RA 200, Dec -62 deg) and the cross-correlation only:
+
+======== =========== =============== ============== =================
+Baseline Wavelengths Cube difference Limit          Frame certificate
+======== =========== =============== ============== =================
+4 m      0.67        8.6e-6 Jy       5.9e-5 Jy      passes
+14.6 m   2.4         2.9e-5 Jy       5.9e-5 Jy      passes
+20 m     3.3         4.2e-5 Jy       5.8e-5 Jy      passes
+30 m     5.0         5.9e-5 Jy       5.7e-5 Jy      refused
+60 m     10          9.9e-5 Jy       5.4e-5 Jy      refused
+======== =========== =============== ============== =================
+
+The last column is the frame certificate's decision alone. A run that passes it can
+still be refused by the truncation gate described below.
+
+Because of the 1 Jy floor the limit is not relative for a faint sky: the 60 m case
+with every flux times 0.01 passes the certificate, with a difference of 9.2e-5 of
+its largest visibility. Use ``rime`` for longer baselines, or where an error of this size
+matters.
+
+.. _mmode-jones-scope:
+
+**Jones terms, squint and pointing offsets.** The transfer function of a baseline
+is its response at one instant; turning the sky by an angle ``a`` multiplies the
+order-``m`` part by ``exp(i m a)`` only if nothing but the sky moves. So each
+kind of ``jones:`` block is taken or refused by whether it stays fixed to the
+antennas or to the ground over the sidereal day:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 14 52
+
+   * - Block
+     - m-mode
+     - Why
+   * - ``G``: errors, elevation curve, ``scatter``, a ``table`` without a time axis
+     - taken
+     - Constant. The boresight does not track, so the elevation curve is a number.
+   * - ``G``: a ``linear_drift`` or ``sinusoidal`` ``time_model`` (array-wide or
+       per antenna), ``fluctuation``, a ``table`` with a time axis
+     - refused
+     - ``mmode_static_gain``; the first two at config time, the table at setup.
+   * - ``B``, ``Rc``, ``Kd``, ``X``, ``D``: every kind, with their ``scatter``
+     - taken
+     - Constant in time; evaluated per channel.
+   * - ``M``: every kind
+     - taken
+     - One factor per baseline and product.
+   * - ``Q``: ``bandwidth_smearing``
+     - taken
+     - A function of direction and channel.
+   * - ``Q``: ``time_smearing``
+     - refused
+     - ``mmode_time_smearing``: the exposure average is already exact.
+   * - ``T``: every delay, opacity and mapping function
+     - taken
+     - Fixed to the ground. Refused with ``mmode_troposphere_horizon`` when a
+       source reaches the horizon, where the mapping diverges, and by the gate on a
+       sky too low for the run's ``lmax`` (:ref:`measured <mmode-low-troposphere>`). Niell's
+       hydrostatic function has an annual term: the kernel takes it at the first
+       sample, and the frame certificate compares that with each exposure's date.
+   * - ``Z``: ``constant`` and ``gradient`` ``tec``, ``faraday``, and
+       ``faraday_from_tec`` with a ``fixed`` ``field_epoch``
+     - taken
+     - Fixed to the ground.
+   * - ``Z``: any ``drift``
+     - refused
+     - ``mmode_ionosphere_drift``.
+   * - ``Z``: ``faraday_from_tec`` with ``field_epoch`` ``observation_time``
+     - refused
+     - ``mmode_ionosphere_field_epoch``: the field is read at each sample's date.
+   * - ``Z``: ``ionex``
+     - taken only if constant
+     - ``mmode_ionosphere_ionex`` unless every map of the file is the same and
+       ``time_interpolation`` is ``nearest`` or ``linear``.
+   * - ``Z``: ``turbulent`` without a drift
+     - taken
+     - Its uniform background takes the harmonic path and its fluctuation is
+       integrated along each source's track; see below.
+
+``T``, ``Z``, squint and pointing offsets are defined above the horizon, and the
+harmonic expansion needs them over the whole sphere. The cube reads the kernel
+only where a source is, so below the lowest elevation any visible source reaches
+the solver continues the kernel smoothly, and leaves it exactly unchanged above.
+For ``Z`` and a displaced beam it folds the direction back up. ``T`` depends on the
+elevation alone, so there it continues the mapping ``1 / sin(el)`` itself, with a
+join whose order grows with ``lmax``. The consequences:
+
+* These runs need more room than plain ones. On the three-antenna fixture
+  (baselines of 3.4 to 4 m, 2.5 m dishes, 50 and 60 MHz, two polarized sources
+  that stay above 35 degrees, ``ludwig3``, ``lmax = 16``, ``mmax = 15``, 49
+  samples) the gate refused ``T`` (both mapping functions), ``Z`` (a gradient with
+  a rotation measure; a field-derived one at 0.3 TECU), a 3 degree squint, a 4
+  degree tilt, both together and a tilted short dipole at
+  ``quadrature_nside = 8``, on tier 1a. At ``quadrature_nside = 16`` it passed all
+  of them, and at 50 MHz all ten terms with squint and tilt in one run. ``G``, ``B``, ``Rc``, ``Kd``, ``X``, ``D``, ``M`` and
+  ``Q`` alone add nothing to expand and passed at 8.
+* The lower the sky, the larger the ``lmax`` and ``quadrature_nside`` that ``T``
+  needs; the table below has the measured limits.
+* A tilted beam must stay above its own horizon down to the fold's lowest
+  elevation, ``asin(0.21 sin(el))`` for a lowest source elevation ``el``: 6.9
+  degrees for 35. A 10 degree tilt on the same sky was refused by tier 1a, although
+  ``rime`` is right there.
+
+.. _mmode-low-troposphere:
+
+**How low a sky** ``T`` **takes.** A common delay cancels between two antennas, so
+what the harmonic sum has to expand is mostly the opacity, ``exp(-tau / sin(el))``.
+The gate's answers for two polarized sources at latitude -50, the second one's
+lowest elevation above the first's, on the same antennas at 50 MHz with 0.05 neper
+of zenith opacity and ``quadrature_nside = 32``. The percentages of the largest
+visibility are the recorded deficit of complete runs, which was the difference from
+``rime`` to 3e-6; an answer without one is tiers 1a and 1c alone:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 19 19 19 19
+
+   * - Lowest source
+     - ``lmax = 16``
+     - ``lmax = 24``
+     - ``lmax = 32``
+     - ``lmax = 40`` / ``48``
+   * - 22.5 deg, ``simple`` / ``niell``
+     - passed, 0.065 / 0.070 %
+     - passed (``nside`` 16 too)
+     - passed
+     - not run
+   * - 20 deg, ``simple`` / ``niell``
+     - refused by tier 1c
+     - passed, 0.010 / 0.009 %
+     - passed, 0.001 / 0.003 %
+     - not run
+   * - 17.5 deg, ``simple`` / ``niell``
+     - refused by tier 1c
+     - passed, 0.015 % / refused by tier 1c
+     - passed / refused by tier 1c
+     - not run
+   * - 15 deg, ``simple``
+     - not run
+     - refused by tier 1c, 0.047 %
+     - not run
+     - passed at 40, 0.004 %
+   * - 12.5 deg, ``simple``
+     - not run
+     - not run
+     - refused by tiers 1a and 1c, 0.027 %
+     - refused at 48 by tier 1c, 0.004 %
+
+Below 20 degrees a larger ``lmax`` is needed, and the gate decides each run;
+``T`` stays a harmonic term there. At 12.5 degrees (``simple``, 145 samples,
+``quadrature_nside = 32``) ``lmax`` 56 and 63 passed, with 3.59e-5 and 1.66e-5
+of the largest visibility from ``rime``. More modes are not always better:
+``lmax`` 64 at ``quadrature_nside = 64`` was refused by the frame certificate
+(a horizon root off by 2.004e-5 rad against its 2e-5 limit), and ``lmax`` 96, the
+closest to ``rime`` of these, fails tier 1c's tail factor (2.42 against 5).
+Only ``simple`` and one layout were run at 12.5 degrees; ``niell`` and lower
+elevations were not.
+
+With ``quadrature_nside = 16`` tier 1a refuses 20 degrees at ``lmax`` 24. The
+refusals at 15 and 12.5 degrees are of runs that were close to ``rime``: the gate
+also asks the residual to fall by a factor of 5 or more to ``lcheck``, and there it
+fell by 2.9 to 5.5. An opacity of 0.2 neper passed at 20 degrees and ``lmax`` 24
+(0.036 %). A refusal of a run with ``T`` names its lowest elevation. ``rime`` has no
+such limit.
+
+The passing runs above 35 degrees, and the run without any of these, differed from
+``rime``, averaged over each exposure, by 4.9e-4 to 9.0e-4 of the run's largest
+visibility, which is the recorded deficit to 1e-6. It is mostly the ``ludwig3``
+window described below. At ``lmax = 32`` with the horizon left out, where that has
+converged, those terms were within 2.4e-6 to 2.8e-6 of ``rime``, and the tilted dipole within 2.7e-6 at
+``lmax = 48``, against 2.5e-6, the frozen-frame error, for the same fixture without
+them. Constant IONEX maps converge more
+slowly because their interpolation has kinks at the map's grid lines. An ITU-R
+P.676 opacity was not measured.
+
+.. _mmode-turbulent-screen:
+
+**A static turbulent screen.** A ``turbulent`` ``tec`` has structure down to 1 m on
+the shell, about 1e-6 rad seen from the ground, so no transfer grid samples it and
+no ``lmax`` expands it. Nor can its phase be moved onto the sky: the screen is fixed
+to the ground and a source moves through it, so each source sees a different phase
+at every instant. The solver splits the kernel exactly into that of the screen's
+uniform background column, which takes the harmonic path like a ``constant``
+``tec``, and the rest. The rest is needed only along each source's own track, where
+it is a function of one variable whose fastest wavelength is the screen's 1 m, and
+the solver integrates it there over every exposure with Gauss-Legendre panels
+short enough to follow that wavelength. Nothing is band-limited and nothing is
+left out. This part is a direct sum, not a harmonic one: for it, ``mmode`` does what
+``rime`` would do with some 1e5 samples per exposure.
+
+* **What checks it.** The frame certificate integrates the same tracks, frozen and
+  operational, with 64- and 128-node rules on different panels and refuses a run
+  in which they differ by more than its 1e-11 limit. Tier 2 compares the complete
+  published cube with the 128-node frozen sum; tiers 1a and 1c judge the harmonic
+  path, so they see the background column. No limit changed.
+* **What limits it.** The frozen frame is off by up to 1.1e-6 rad over the day,
+  some tenths of a metre to a metre on the shell, as large as the screen's
+  smallest structure. The certificate bounds the result and refuses a screen that
+  is too strong. On the fixture above at 50 MHz (``lmax = 16``, 49 samples) 0.1
+  TECU rms at 10 km passed with 7.8e-5 Jy of a limit of 7.9e-5, and 0.2 TECU, with one
+  source 10 degrees from the pole, was refused with 1.7e-4 of 5.4e-5. The error
+  grows with the screen's strength and falls with frequency: at 150 MHz 0.1 TECU
+  took 1.4e-5 of 5.0e-5.
+* **What it costs.** The nodes are proportional to the distance the pierce point
+  covers: 7.6e4 for each exposure and rule on average, for two sources 8 and 15
+  degrees from the pole, each node evaluated over every Fourier mode of the
+  screen. There are two rules and two frames. The integral took 10 minutes on an
+  M1 Max with ``execution.solver.workers: 6``, where the whole solve of a
+  ``constant`` column takes 20 seconds besides its certificate's horizon scan. A
+  source that rises and sets costs more, because its pierce point moves fastest at
+  the horizon: one at Dec 0, with 0.02 TECU rms, took 33 minutes, and passed with
+  the deficit of the same run without the fluctuation (0.18).
+  The workers share this integral and change no bit of it. Use few sources.
+
+On that run the fluctuation moved the cube by 7.7e-3 of the largest visibility, and
+the recorded deficit was 3.257e-4, against 3.255e-4 with the uniform column alone.
+One exposure of a source 1.5 degrees from the pole agreed with ``rime``, averaged
+with 160 panels of 48 nodes, to 6e-6 of the fluctuation on ``rime``'s own
+directions. An average of ``rime`` over a few samples per exposure does not resolve
+the screen and is not a reference for it.
+
+A source that goes below a term's own ``minimum_elevation_deg`` is refused with
+the message ``rime`` gives. ``rime`` looks at its sample instants; m-mode
+integrates each exposure, so it judges the source's lowest elevation in the day.
 
 **Receptor frames and full-efield beams.** As under ``rime``, a polarized run
 (or one whose antennas the frame would not rotate alike) must name
@@ -402,146 +735,147 @@ own frame term), or a full-efield beam -- are carried into it by the angle
 between the frozen CIRS pole and the site's geodetic pole at each direction.
 On the frame floor that leaves, see the measurements below.
 
+.. _mmode-horizon-sources:
+
+**Sources near and across the horizon.** The sky of a solve is a sum of delta
+functions (points, Gaussian quadrature nodes, pixels), so the cube reads the
+kernel only where a source goes, and each source falls into one of three kinds:
+
+* One that stays above the horizon all day never meets the horizon factor. It
+  takes the transfer without the horizon's step, which is smooth, so its harmonic
+  sum converges fast however close it comes to the horizon. A beam is continued
+  below the horizon by ``abs(alt)``, where no such source sees it.
+* One that rises and sets takes the transfer with the step. A step is not
+  band-limited, so its harmonic sum converges slowly, and the cube differs from
+  the direct sum mostly in the exposures near its rising and setting.
+* One that never rises contributes exactly zero and is left out of the sum.
+
+Measured with one unpolarized 1.1 Jy source under the short dipole (the fixture
+above at latitude -30.7 deg, 50 MHz, ``quadrature_nside`` 16 and 32 for ``lmax``
+16 and 32; the circumpolar limit is Dec -59.3 deg), the difference from the
+certificate's direct cube as a fraction of the largest visibility, and the gate's
+answer:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 30 30
+
+   * - Declination (deg)
+     - ``lmax = 16``, 49 samples
+     - ``lmax = 32``, 81 samples
+   * - -61, -60, -59.5 (never set; lowest 1.7, 0.7 and 0.2 deg up)
+     - 1.5e-8, passed
+     - 1e-14 (-60), passed
+   * - -59.2, -59, -58, -56
+     - 0.40 to 0.48, refused by tier 2
+     - 0.47 (-59), 0.34 (-56), refused
+   * - -50
+     - 0.24, refused by tier 2
+     - 0.17, passed
+   * - -40 to 40
+     - 0.13 to 0.23, passed
+     - 0.05 to 0.11 (-30, 0, 20, 40), passed
+   * - 50
+     - 0.26, passed
+     - not run
+   * - 55 to 59
+     - 0.37 to 0.48, refused by tier 2
+     - 0.34 (56), refused
+
+So a source that crosses the horizon is supported, with the accuracy the table
+shows, and one whose track runs beside the horizon for hours is refused:
+its difference falls by less than tier 2's factor of two from ``lmax/4`` to
+``lmax``. Set ``deficit_tolerance`` to what your use allows; a run that needs a
+rising sky to better than a few per cent needs ``rime``. The frame certificate
+passed in all 30 of these runs and in the 21 made with the scalar beam under
+``ludwig3``. Its root error was at most 6.9e-6 rad (limit 2e-5) and its cube
+difference at most 3.0e-5 Jy (limit 5e-5 Jy), both at the most grazing track.
+
+The frozen frame itself leaves the aberration, precession and nutation of half a
+day: at most 1.1e-6 rad in direction over the day (3.0e-6 rad before ``v2``), and
+2e-6 to 3e-6 of the largest visibility on these 4 m baselines at 50 MHz. It grows
+with baseline length in wavelengths.
+
+.. _mmode-singular-bases:
+
 **What converges.** No unit receptor frame is regular on the whole sphere, and
-the harmonic sum converges only as fast as the kernel is smooth. ``celestial`` is
-singular at the celestial poles and ``az_za`` at the zenith, the beam's peak;
-``ludwig3`` about the zenith is regular over the visible sky, and so are the
-short dipole and a smooth full-efield beam. The horizon-free tier of the
-truncation gate samples a beam at ``abs(alt)``; for a ``ludwig3`` antenna it
-also multiplies the response by a window that is exactly 1 on the visible sky
-and vanishes at the antipode of the boresight, where Ludwig's frame is
-singular; it joins 1 at the horizon with seven continuous derivatives. On the three-antenna test fixture
-(baselines 4.0, 3.4 and 3.9 m, 2.5 m dishes, 50 MHz, two circumpolar polarized
-sources, ``lmax = 16``, ``quadrature_nside = 8``, 49 samples) the gate passes
-``ludwig3`` and the short dipole; its horizon-free shell was ``1.22e-8`` (limit
-``1.40e-8``) and ``7.8e-13`` Jy. It refuses ``az_za`` and a polarized
-``celestial`` run, as the next paragraph describes. A run the gate refuses
-publishes nothing.
+the harmonic sum converges only as fast as the kernel is smooth. ``ludwig3`` about
+the zenith is regular over the visible sky, and so are the short dipole and a
+smooth full-efield beam. ``celestial`` is singular at the celestial poles and
+``az_za`` at the zenith, the beam's peak; a polarized kernel with such a point in
+it converges about as ``l**-2`` at every source, however far away. The solver
+therefore multiplies the response by a window that falls to zero at the singular
+point and is exactly 1 from the closest distance any visible source comes to it.
+The cube is unchanged, and the kernel is smooth. Stokes I and V of two antennas
+with the same kind of frame are regular without a window and take none.
 
-**The gate refuses a horizon-free sum that has not converged in** ``l``
-**(in every case measured; see the scope below).** The
-horizon-free shell (tier 1a) compares two quadratures of the same truncated
-harmonic sum, so a kernel that converges slowly passes it. Tier 1c measures
-the convergence itself: the horizon-free cube on the ``qcheck`` quadrature, at
-``lmax`` and at the reserved ``lcheck``, against the exact horizon-free direct
-sum over the same directions and exposures (Gauss-Legendre in time, 128 nodes
-per exposure, with the 64-node difference added as its own bound). A run
-passes it when the residual at ``lmax`` is at most ``1e-8`` of the largest
-horizon-free direct visibility ``V``, or when it is at most ``1e-3 * V`` *and*
-falls from ``lmax`` to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``.
-Both limits are fractions of ``V`` with no absolute floor, so a sky scaled by
-any factor gets the same decision: the forward model is linear in flux and its
-rounding noise is relative too (converged residuals of 1.9e-14 to 1.6e-13 of
-``V`` were measured, five orders below the first limit). An earlier form
-floored ``V`` at 1 Jy, which let the R3-1 run below pass with every flux
-times 1e-3 (review finding R4-1). Rerun with both skies of the scan below
-scaled by 1e-3 and with a one-source sky at Dec -88 deg (largest visibilities
-1.16 mJy to 0.61 Jy, 1320 cells), every faint cell got the same decision as its
-bright twin, and no passing cell carried more than 9.9e-4 of its largest
-visibility.
-The residual bound matters where the fringe and the beam are not yet resolved
-at ``lmax``: there the smooth part of the kernel falls fast whatever its size
-and would carry the factor over the floor on its own, hiding a singular basis
-underneath (review finding R3-1 measured such a run passing with 43% of its
-largest visibility unconverged before the bound).
-A kernel that is smooth on the sphere converges faster than any power of
-``l``. The ``ludwig3`` window above joins 1 with seven continuous derivatives,
-which costs a residual of a few ``1e-4`` Jy at ``lmax = 16`` that falls about
-7000 times by ``lmax = 24``; it is an artefact of the ablation below the
-horizon, and the production cube does not contain it. A receptor basis
-singular inside the beam converges about as ``l**-2``: ``celestial`` when the
-celestial pole is above the horizon (at this site it is 30.7 deg up, inside the
-beam), and ``az_za`` at the zenith. In every case measured such a run failed
-the tier, on the tail factor or, where the smooth part was still unresolved, on
-the residual bound. The refusal is ``MModeTruncationGateFailed``; its message
-names ``lmax``, the residual, both limits and the tail factor, and how tier 1c
-decided. Where the residual falls fast it advises a larger ``lmax`` or
-``rime``; where it falls slowly it names ``ludwig3``, a full-efield beam or
-``rime``, since no ``lmax`` measured cured a singular basis. Measured in 36
-cases on the fixture above and the two-antenna characterization fixture
-(``lmax`` 16 to 48; at ``lmax`` 24 and 32 with quadrature ``nside`` 16 and at
-48 with ``nside`` 32, so that ``lmax <= 2 nside``):
+How large an ``lmax`` this needs depends on that closest distance. On the fixture
+above with two polarized sources (4 m baselines, 50 MHz, scalar beam,
+``quadrature_nside`` 32, or 16 for ``az_za`` up to ``lmax`` 32), tier 1c's residual
+as a fraction of the largest visibility and the gate's answer were:
 
-* refused, 16 cases: polarized ``celestial`` on the fixture above,
-  residual 2.27e-2, 5.91e-3, 7.36e-3 and 1.46e-3 Jy at ``lmax`` 16, 24, 32
-  and 48 (largest visibility 1.29 Jy), tail factors 3.85, 0.80, 1.76 and
-  0.52 against floors 11.4, 5.62, 5.0 and 5.0; polarized ``az_za`` 8.45e-3,
-  5.00e-3 and 3.16e-3 Jy at 16, 24 and 32, factors 1.63, 1.58 and 1.49 (at
-  ``lmax = 24`` with quadrature ``nside`` 8, an invalid document since
-  ``lmax > 2 nside``, the review measured 5.17e-3 Jy and 1.36); on
-  the characterization fixture (sources 15 deg from the pole, largest
-  visibility 7.3 to 7.9 Jy) ``celestial`` 0.167, 0.047 and 0.081 Jy with the
-  linear basis and 0.181, 0.065 and 0.085 Jy with the circular one, and
-  ``az_za`` 0.033, 0.021 and 0.016 Jy, at ``lmax`` 16, 24 and 32, factors at
-  most 3.56. The residual is real: an independent direct sum, built from 3D
-  vectors, gives 1.77e-2 of the largest visibility for the first case, the
-  same as 2.27e-2 Jy over 1.29 Jy.
-* passed, 20 cases: ``ludwig3`` polarized and unpolarized (residual 3.97e-4
-  and 3.21e-4 Jy at ``lmax = 16``, factors 7240 and 7320; within the limit
-  from ``lmax = 32``), the unpolarized ``celestial`` sky (1.17e-8 Jy, limit
-  1.20e-8), the polarized short dipole (2.52e-8 Jy, factor 3.8e5), the two
-  scalar characterization families (1.03e-8 and 2.12e-8 Jy at 16, factors
-  above 8e4) and the two polarized ones under ``ludwig3`` (5.09e-5 Jy at 16,
-  factors 493 and 455; 1.03e-7 and 1.12e-7 Jy at 24, factors 11.9 and 12.9).
-  The smallest factor of a passing case whose residual was above the limit
-  was 11.9, the largest of a refused case 3.85. All 20 also meet the residual
-  bound: the largest residual at ``lmax`` among them is 2.9e-4 of the largest
-  visibility (``ludwig3`` at ``lmax = 16``).
+.. list-table::
+   :header-rows: 1
+   :widths: 34 16 17 17 16
 
-A second scan, made for the residual bound, covers 880 cells: two antennas
-6 to 24 m apart at 45 deg, 2.5 m dishes, 50 MHz, two circumpolar skies (Dec -65,
--75 and -82 deg; Dec -75 and -62 deg), 49 samples, ``lmax`` 8 to 16 with
-quadrature ``nside`` 8 and 8 to 32 with ``nside`` 16, ``celestial``, ``az_za`` and
-``ludwig3`` with the scalar beam and the short dipole, polarized and not. All
-220 singular-basis cells (polarized ``celestial`` and ``az_za``, scalar beam)
-are refused; their residuals were 2.2e-3 to 1.1 of the largest visibility.
-Without the residual bound 36 of them passed, with residuals of 4.1e-2 to 0.80.
-Of the 660 other cells 173 pass, with residuals up to 9.9e-4 of the largest
-visibility, and 487 are refused, with residuals of 1.2e-3 or more: smooth
-kernels not yet resolved at that ``lmax``, which the tail factor alone had
-passed at up to 0.96.
+   * - Frame, closest source
+     - ``lmax = 24``
+     - ``lmax = 32``
+     - ``lmax = 40``
+     - ``lmax = 48``
+   * - ``az_za``, 31 deg from the zenith
+     - 3.7e-4, passed
+     - 5.8e-6, passed
+     - 6.7e-7, passed
+     - 8.6e-8, passed
+   * - ``celestial``, 22 deg from the pole
+     - 1.6e-3, refused
+     - 3.7e-4, passed
+     - 1.6e-5, refused
+     - 4.1e-6, passed
+   * - ``celestial``, 15 deg from the pole
+     - 6.1e-3, refused
+     - 3.3e-3, refused
+     - 7.8e-4, refused
+     - 2.9e-4, passed
 
-Against ``rime`` at the same exposure-averaged times (public runs, ``lmax =
-16``): the passing ``ludwig3``, short-dipole and unpolarized ``celestial`` runs
-differ from it by 0.12021, 0.16710 and 0.11579 Jy, which equal their disclosed
-tier-2 deficits to 4.1e-9, 1.4e-8 and 4.1e-8 Jy (largest visibilities 1.39,
-1.58 and 1.19 Jy). The refused polarized ``celestial`` run would have differed
-by 0.12924 Jy, its deficit to 1.4e-6 Jy; tier 1c attributes 0.0227 Jy of that
-to the horizon-free part, which unlike the horizon's own truncation is not
-converging.
+At ``lmax = 16`` all three were refused, with residuals of 4.4e-3 to 8.0e-3. The
+residual of a windowed kernel falls unevenly, so a run can be refused on its tail
+factor alone, as the second row's was at ``lmax = 40`` (3.8 against a floor of 5);
+a different ``lmax`` then helps. ``celestial`` needs the larger quadrature: with
+its closest source at 22 degrees it failed tier 1a at ``lmax`` 32 with
+``quadrature_nside`` 16. A source within about 0.1 degrees of the singular point
+leaves no window, and the run keeps the ``l**-2`` convergence and is refused.
+``ludwig3`` or a full-efield beam has no such limit and is the better choice where
+the frame is free.
 
-The minimum floor of 5 matters at a large ``lmax``, where ``lcheck / lmax``
-tends to 1.125 and the order-6 floor to 2.03, while the residual of a singular
-basis rises and falls by factors of two to four between neighbouring degrees.
-The residual compares the harmonic sum with an exact sum of the same kernel, so
-a refused run is off by that much in its horizon-free part; a run the gate
-passes agrees with ``rime`` to its disclosed truncation deficit plus the
-frozen-frame floor, as before, and its horizon-free part is within ``1e-3``
-of the largest visibility, at any sky brightness. Use ``ludwig3`` or a full-efield beam for polarized
-m-mode work; in the 236 polarized ``celestial`` and ``az_za`` cases measured
-with the singular point in the beam (16 above and 220 in the scan), none
-passed, at any ``lmax`` measured, so such a run needs ``rime``.
+For ``ludwig3`` the horizon-free transfer carries a window of its own, which is 1
+on the visible sky and vanishes at the antipode of the boresight, where Ludwig's
+frame is singular; it joins 1 at the horizon with seven continuous derivatives.
+It costs a residual of 2.2e-4 to 2.9e-4 of the largest visibility on this fixture
+at ``lmax = 16``, which falls about 7000 times by ``lmax = 24``.
 
-**Sources near or across the horizon are refused, full-efield or scalar
-beam.** Every passing check of the full-efield beams so far used circumpolar
-sources. On the fixture above (``lmax = 16``, one unpolarized 1.1 Jy source at
-RA 120 deg) under the short dipole, a source that crosses the horizon (Dec -30
-and +20 deg) is refused by the **frame certificate** on its cube term:
-``cube_max`` 0.626 and 0.697 Jy against a 5.0e-5 Jy limit, with every horizon
-count, the root error (7.3e-6 rad) and the mismatch measure (4.6e-3 against
-0.102 rad) passing. That term is the difference of the frozen and operational
-direct cubes plus, for each exposure piece that contains a horizon crossing, an
-error disk scaled by the beam's certified peak response rather than its value at
-the horizon, so a crossing source fails it whatever the beam does there. A
-source that comes within a degree of the horizon without crossing (Dec -60 deg,
-lowest altitude 0.7 deg) passes the certificate and is refused by the
-**truncation gate's tier 2**: its deficit falls only 1.37 times from ``lmax/4``
-to ``lmax`` against the floor of 2, because the horizon's Gibbs error does not
-converge. Dec -64 deg passes both (factor 5.30). The scalar aperture beam fails
-the same checks for the same sources (``cube_max`` 0.630 Jy at Dec -30 deg,
-factor 1.19 at -60 deg), so the limit is the horizon, not the beam type. The
-BeamFITS full-efield beam was not measured. Keep m-mode sources circumpolar, or
-use ``rime``.
+**What the gate refuses.** Tier 1a compares two quadratures of the same truncated
+harmonic sum without the horizon, and tier 1b two quadratures of the production
+cube, so a kernel that converges slowly in ``l`` passes both. Tier 1c measures the
+convergence itself: the horizon-free cube on the ``qcheck`` quadrature, at
+``lmax`` and at the reserved ``lcheck``, against the exact horizon-free direct sum
+over the same directions and exposures (Gauss-Legendre in time, 128 nodes per
+exposure, with the 64-node difference added as its own bound). A run passes it
+when the residual at ``lmax`` is at most ``1e-8`` of the largest horizon-free
+direct visibility ``V``, or when it is at most ``1e-3 * V`` *and* falls from
+``lmax`` to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``. Both limits are
+fractions of ``V`` with no absolute floor, so a sky scaled by any factor gets the
+same decision. The residual bound matters where the fringe and the beam are not
+yet resolved at ``lmax``: there the smooth part of the kernel falls fast whatever
+its size and would carry the factor over the floor on its own.
+
+Tier 2 compares the production cube with the certificate's direct cube. The
+difference must fall from ``lmax/4`` to ``lmax/2`` to ``lmax``, by at least a
+factor of two in all, or already be within ``1e-8`` of the largest direct
+visibility, and it must be within ``deficit_tolerance``. The refusal is
+``MModeTruncationGateFailed``; its message names ``lmax``, every residual and
+limit, and how tier 1c decided. A run the gate refuses publishes nothing.
 
 **Gaussian sources.** A Gaussian is the ``rime`` solver's elliptical Gaussian
 written on the sphere through the orthographic coordinates ``(l, m)`` of its
@@ -556,11 +890,6 @@ the sphere-exact integral of the model. ``rime`` integrates the same model under
 applies the flat Fourier envelope at the source centre, and the two solvers then
 differ for an extended source by the variation of the beam and the ``w`` term
 across it.
-
-``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
-(``validate_scalar_sky_payload``), but the public run path does not call it.
-The full-Stokes m-mode path admits non-zero Stokes ``Q``, ``U`` and ``V``, so
-``mmode_m1_scalar_only`` is no longer raised.
 
 Worker policy
 -------------
@@ -630,6 +959,7 @@ conversion — neither payload is materialized into the other.
    visibility:
      sky_representation: hybrid
      healpix_pixel_measure: catalogue_flux
+     pixel_sum_accuracy: 0.01
 
 The ``sky_model`` section must then contribute both kinds of payload — at least
 one source that resolves to point sources and at least one that resolves to a
@@ -637,6 +967,45 @@ HEALPix map. ``configs/hybrid_sky_example.yaml`` is a complete, offline,
 runnable document that does exactly that. The result records which components it
 solved, their element counts, and a separate timing for each, in
 ``result.solver`` and ``result.performance``.
+
+``pixel_sum_accuracy`` is required with ``healpix_map`` and ``hybrid`` and has no
+default. It is the largest error of the sum over the map's pixels you accept, as a
+fraction of the autocorrelation, from 0.001 to 0.1. RadioSim works out the NSIDE
+that target needs and warns when the map is coarser. It changes neither the NSIDE
+nor a visibility. The advice for equal circular dishes:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``pixel_sum_accuracy``
+     - Any array, at least
+     - Autocorrelation, 14 wavelength dishes
+     - 80 wavelength baseline, same dishes
+   * - 0.1
+     - NSIDE 4
+     - 64
+     - 256
+   * - 0.01
+     - 64
+     - 128
+     - 256
+   * - 0.001
+     - 512
+     - 512
+     - 512
+
+:doc:`beam_models` ("HEALPix sampling advice") gives the rule and what it leaves
+out. A document without the field is refused:
+
+.. code-block:: text
+
+   visibility.pixel_sum_accuracy: is required (no default) with
+   visibility.sky_representation='healpix_map'. It is the largest acceptable error
+   of the sum over HEALPix pixels, as a fraction of the autocorrelation, from 0.001
+   to 0.1. ...
+
+``point_sources`` sums no pixels, so the field is refused there. It is required
+under ``mmode`` as under ``rime``.
 
 ``allow_lossy_point_rasterization`` (default ``false``) gates the one remaining
 lossy path: rasterizing point sources into a HEALPix grid, which quantizes
@@ -713,8 +1082,9 @@ through the year.
 Neither reading changes the brightness itself: the Doppler shift of the sky's
 spectrum, also of order ``beta``, is not modelled.
 
-``execution.simulator: mmode`` keeps the catalogue pixel area. It accepts an
-omitted field or ``catalogue_flux`` and refuses ``apparent_brightness``
+``execution.simulator: mmode`` keeps the catalogue pixel area. It requires the
+field as ``rime`` does (``healpix_pixel_measure_required``), accepts
+``catalogue_flux`` and refuses ``apparent_brightness``
 (``healpix_pixel_measure_mmode``). A ``point_sources`` document must leave the
 field out (``healpix_pixel_measure_unused``). The stated value is written to the
 result's resolved configuration.
@@ -788,7 +1158,9 @@ What it means, exactly:
   declare one sidereal catalogue entry in the stated frame, with ``cat_epoch``
   2000.0 for ``icrs`` and the equinox's Julian epoch for ``fk5`` (1950.0 for
   ``J1950.0``), and their ``uvw`` follow pyuvdata's projected frame: ``w``
-  toward the apparent centre, ``v`` toward the declared frame's north. A
+  toward the apparent centre, ``v`` toward the declared frame's north. The
+  file's centre is the solver's own ``s0(t)``, so the stored visibilities are
+  the conjugated solver cube with no further phase. A
   Measurement Set can state ``fk5`` only at ``J2000.0`` (casacore's ``J2000``
   reference; its ``B1950`` is FK4), so its export refuses an ``fk5`` centre at
   any other equinox before writing anything; UVFITS writes it.
@@ -848,9 +1220,11 @@ not look at the output directory. UVFITS needs:
   numbers as single-precision values, exact up to ``2**24``), with names of at
   most 8 ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader
   deletes both);
-- antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
-  is not), because the antenna table stores them so;
 - an ASCII telescope name.
+
+The antenna table stores a dish diameter in single precision, so a diameter that
+is not exact there is rounded: 14.6 m is written, and read back, as
+14.600000381469727 m. A Measurement Set keeps it in double precision.
 
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
 instead.
@@ -970,7 +1344,7 @@ simulated, so it follows ``receptors.frame`` as well as the antenna's mount:
    * - Antenna
      - Written ``mount_type``
      - pyuvdata's reading of the feed angle
-   * - unspecified mount (every layout file)
+   * - unspecified mount (a local layout that states none)
      - ``other``
      - none: pyuvdata's value for unknown optics; it holds feed angles, which
        an empty mount field cannot (pyuvdata keeps both or neither)
@@ -1019,11 +1393,13 @@ assignments alone, so they are decided before the run (by
 ``Simulator.check_result_format``, which ``simulate`` and config mode call)
 as well as by ``save``. ``radiosim validate`` applies them to an instrument it
 resolves, but it reads no data: for a dataset layout (``uvfits`` or
-``measurement_set``), the one layout file that carries mounts, it lists them
+``measurement_set``), whose mounts are in the file, it lists them
 under "Not checked" as read at setup (as it does for a ``known_telescope``
 with ``registry_policy: allow_network``), and they run only when the run
-starts. Other layout files give every antenna an unspecified mount, which
-neither rule concerns; a ``known_telescope`` entry may carry mounts
+starts. The other layout files record no mount: an antenna there has the mount
+``instrument.mount_type`` or ``instrument.mount_overrides`` states, and
+``validate`` applies both rules to it, or an unspecified one, which neither rule
+concerns; a ``known_telescope`` entry may carry mounts
 (pyuvdata's offline HERA entry gives ``fixed``), and ``validate`` resolves it
 and applies both.
 
@@ -1127,16 +1503,22 @@ did exactly that with RadioSim's ``float32`` files (6 antennas named
 export keeps them in ``NAME``, since CASA reads it directly.
 
 A Measurement Set identifies an antenna by its row in the ``ANTENNA`` table
-(``ANTENNA1`` and ``ANTENNA2`` hold row numbers), so pyuvdata writes one row
-for every number from 0 to the largest antenna number and fills the rows of
-the numbers the instrument does not use with an empty name, position
-``(0, 0, 0)`` and ``FLAG_ROW`` false. This is intended: renumbering the antennas
-would change the numbers the instrument states. Measured with antenna numbers
-0 and 255: 256 ``ANTENNA`` and ``FEED`` rows, 254 of them padding; pyuvdata
-3.2.1 drops the padding rows on reading (it keeps rows with a nonzero
-position), so RadioSim's reader returns the two antennas; CASA 6.7.6
-``msmetadata`` reports 256 antennas, with data on the 3 baselines of antennas 0
-and 255 only (0-0, 0-255 and 255-255).
+(``ANTENNA1`` and ``ANTENNA2`` hold row numbers). RadioSim writes one row per
+antenna, in order of antenna number, with the antenna's name in ``NAME``. When
+the numbers are not 0, 1, 2, ... it keeps them in the ``ANTENNA`` table keyword
+``radiosim_antenna_numbers``, one per row, and ``read_measurement_set`` returns
+them; CASA and pyuvdata see the rows, 0 to N-1. (pyuvdata's own writer adds a
+nameless antenna at the Earth's centre for every unused number, which CASA
+counts.) Measured with antennas numbered 1 to 3 and 5, 9 and 30: CASA 6.7.6
+``msmetadata`` reports 3 antennas for both files. Reading such a file back as an
+instrument (``format: measurement_set``) gives the row numbers.
+
+The same export fills two fields pyuvdata leaves empty.
+``OBSERVATION.TIME_RANGE`` runs from the start of the first exposure to the end
+of the last. ``FEED.POL_RESPONSE`` is the identity, what CASA's
+``importuvfits`` writes for linear and for circular feeds: the receptors named
+by ``POLARIZATION_TYPE`` and ``RECEPTOR_ANGLE``, without leakage. A leakage
+simulated with ``jones.D`` is in the visibilities and is not described there.
 
 A UVFITS file holding an antenna number above 254 is written with a caution,
 ``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such
@@ -1478,6 +1860,14 @@ through the one field ``beams.beam.normalization``, and through nothing else:
        kind: fits
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1   # or the default: peak
+       time_convention: exp_plus_i_omega_t    # or exp_minus_i_omega_t
+
+``time_convention`` states the sign of the time dependence of the file's complex
+samples. It is required of a file with any complex sample, under either
+``normalization``, and refused for a file whose samples are all real; both raise
+``BeamTimeConventionError`` when the file is loaded. BeamFITS does not record it
+and the two readings give different visibilities, so there is no default. See
+:ref:`beamfits-time-convention`.
 
 ``peak`` is the accepted scalar subset that has always been there: the file's
 response is read as one complex voltage on the diagonal of ``E``.
@@ -1491,7 +1881,7 @@ the factorization, and the cross-polar diagnostic.
 
 The literal names an accepted *interpretation* of the committed bytes, not a
 normalizing operation. RadioSim renormalizes nothing under either value
-(unless ``file_normalization: physical`` below is authored), and
+(unless ``file_normalization`` below is authored), and
 the two are different readings of the same ``beam_type: efield`` file rather
 than a strict widening of one another: a file the scalar subset accepts is
 generally **rejected** by the full-efield subset, and the reverse.
@@ -1504,10 +1894,9 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
 ``BeamNormalizationError`` family:
 
 - ``beam_type: efield`` on a ``simple`` antenna in ``az_za`` pixel
-  coordinates, on a fixed mount — power beams, phased-array antennas and
-  HEALPix-pixel files are rejected — assigned only to instrument antennas
-  that resolve to the ``fixed`` mount or to no mount (a layout file or known
-  telescope); a rotating or ``equatorial`` antenna mount is rejected during
+  coordinates, on a fixed mount (see :ref:`beamfits-refused-variants` for the
+  files this leaves out and why) — assigned only to instrument antennas
+  that resolve to the ``fixed`` mount or to no mount; a rotating or ``equatorial`` antenna mount is rejected during
   setup with ``FullEfieldMountError``, because the composed ``E`` already
   carries the full sky-to-beam-frame rotation;
 - a two-element vector axis whose stored ``basis_vector_array`` is **exactly**
@@ -1516,11 +1905,17 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
   everywhere; a ``float128`` beam precision (``default: float128``, as in the
   ``extended`` preset) keeps its existing
   ``UnsupportedBeamPrecisionError``;
-- a feed pair of exactly ``("x", "y")`` or ``("r", "l")`` whose feed angles,
-  derived x-orientation and basis agree with **every** antenna the file is
-  assigned to, as resolved by the ``receptors`` section — a file whose
-  metadata matches one antenna and not another is rejected, not silently
-  reused;
+- the feed pair ``x``, ``y`` or ``r``, ``l``, stored in either order, or one
+  feed of it, whose feed angles, derived x-orientation and basis agree with
+  **every** antenna the file is assigned to, as resolved by the ``receptors``
+  section — a file whose metadata matches one antenna and not another is
+  rejected, not silently reused. Rows are matched by label. An antenna with a
+  feed pair needs both rows. A ``single_feed`` antenna needs, and reads, the row
+  of its own label, from a one-feed or a two-feed file: its ``orientation_deg``
+  must be that row's feed angle, and its ellipse the ideal one of the label
+  (``ellipticity_deg`` ``0`` for ``x`` and ``y``, right- and left-handed ``45``
+  for ``r`` and ``l``). Any other ellipse, or a tabulated one, would never be read
+  and is rejected with ``UnsupportedFeedGeometryError``;
 - unit bandpass, ``data_normalization: peak``, and a full-visible-hemisphere
   grid whose zenith row satisfies the de-spin predicate
   ``J(az_uv) = J(az_ref) R(az_uv - az_ref)`` and whose azimuth seam satisfies
@@ -1544,11 +1939,17 @@ file:
        normalization: uvbeam_peak_common_v1
        file_normalization: physical
        zenith_row_tolerance: 0.001
+       time_convention: exp_plus_i_omega_t   # state the exporter's own
 
 - ``file_normalization: physical`` (default ``peak``) requires
   ``data_normalization: physical`` and a positive bandpass, divides every
   intrinsic channel by its full-stored-grid maximum, and resets the bandpass to
   one.
+- ``file_normalization: solid_angle`` does the same for
+  ``data_normalization: solid_angle``. pyuvdata defines that label as the peak
+  beam divided by its integral over the sphere: one positive constant per
+  channel, so dividing by the channel maximum gives back the peak beam whatever
+  the integral was.
 - ``zenith_row_tolerance`` (unset by default, ``0 < t <= 0.1``) bounds the
   spread of the de-spun zenith row to ``atol + t * scale`` instead of the
   strict ``atol + rtol * scale`` (``1e-12 + 1e-10 * scale`` for
@@ -1560,6 +1961,40 @@ file:
 
 Without them such a file is refused, and the message names the field to set.
 
+.. _beamfits-refused-variants:
+
+**Files that stay refused.** pyuvdata's ``UVBeam`` can hold more than RadioSim
+reads. Each of these is refused by name, and the message gives the reason:
+
+.. list-table::
+   :header-rows: 1
+
+   * - File
+     - Why
+   * - ``beam_type: power``, with or without cross products
+     - It stores :math:`J J^\dagger`, which fixes the voltage response
+       :math:`J` only up to a unitary matrix in each direction. Two dipole-like
+       responses with one power beam, 40 degrees from the zenith, differ by
+       0.11 on a 1 Jy source that is 30 % polarized, and by 0.20 on an
+       unpolarized one between antennas with different responses.
+   * - ``pixel_coordinate_system: healpix``
+     - pyuvdata averages the azimuth and zenith-angle components of neighbouring
+       pixels, but that basis turns about the zenith. For a short dipole of unit
+       peak the interpolated field is wrong by up to 0.99 within one pixel of
+       the zenith, at ``nside`` 32 and at 128. Regridding the file with pyuvdata
+       goes through the same interpolation; export an az/ZA grid from the source
+       of the beam.
+   * - ``pixel_coordinate_system: orthoslant_zenith``
+     - pyuvdata defines no interpolation for it and no basis for its vectors.
+   * - ``antenna_type: phased_array``
+     - Element locations, delays and a coupling matrix describe a station and
+       need beamforming weights; RadioSim reads one antenna's response.
+   * - three-component vectors
+     - A far field has no radial component; write the two tangential ones.
+   * - a ``mount_type`` other than ``fixed``
+     - The pattern would not be fixed to the ground frame the composed ``E``
+       rotates the sky into.
+
 ``beams.squint`` and ``beams.aperture_physics`` are both accepted only on the
 ``analytic`` beams mode, so neither can be combined with either BeamFITS
 subset; a document that authors one alongside a FITS source is rejected with
@@ -1569,10 +2004,8 @@ block — writing it on an analytic model, on ``beams.aperture_physics``, or on
 ``beams.squint`` is Pydantic's own ``extra_forbidden``, and an unrecognized
 value is Pydantic's own ``literal_error``.
 
-Nothing else in the document changes, and the accepted ``peak`` path is
-untouched: a run that does not author ``uvbeam_peak_common_v1`` has the same
-resolved configuration, the same beam fingerprints, the same
-``scientific_sha256``, and the same result bytes as before.
+Nothing else in the document changes, and the literal does not touch the
+accepted ``peak`` path.
 
 .. _thermal-noise-declarations:
 
@@ -1588,7 +2021,7 @@ not settle is required and has no default:
 
    noise:
      seed: 20261208                       # integer in [0, 2**63)
-     generator: radiosim.philox4x32-10.box-muller.v1
+     generator: radiosim.philox4x32-10.box-muller.v1  # or oskar.philox4x32-10.box-muller.v1
      model: independent                   # or baseline_covariance, array_covariance
      receiver:
        sefd_per_receptor_jy: 400.0        # or t_rx_k with effective_area_m2
@@ -1622,6 +2055,12 @@ Rules checked before the run:
   :doc:`thermal_noise` for the receptor and beam-area rules.
 - ``autocorrelations`` is required unless ``baseline_selection.correlations``
   is ``cross``, and refused when it is.
+- ``generator: oskar.philox4x32-10.box-muller.v1`` draws the noise of an OSKAR run
+  with the same seed. It needs ``model: independent``, ``sky_temperature:
+  excluded``, a seed below ``2**32``, and ``autocorrelations``
+  ``oskar_noise_and_bias`` or ``oskar_noise_only``, two values that RadioSim's own
+  generator refuses. ``setup()`` also refuses receptors, channels or times that
+  one OSKAR run cannot hold.
 - ``weights_export: inverse_variance`` with ``receiver_bias_only`` is refused
   when autocorrelations can be published.
 - ``setup()`` refuses a table that misses an antenna or a channel, names an
@@ -1707,6 +2146,7 @@ its integration time come from the observation, not from the term.
          temperature_lapse_rate_k_per_km: 6.5
        geoid_undulation_m: 20.0  # N at the site; height above sea level = h - N
        mapping_function: niell   # simple | niell; required, no default
+       antenna_geometry: per_antenna  # | array_reference; required, no default
        minimum_elevation_deg: 5.0
        opacity:                  # optional; absent means transparent
          model: per_channel      # | itu_r_p676_12_annex2 (1-350 GHz only)
@@ -1716,6 +2156,7 @@ its integration time come from the observation, not from the term.
        tec:
          kind: constant          # constant | gradient
          vertical_tec_tecu: 10.0
+       antenna_geometry: per_antenna  # | array_reference; required, no default
        shell_height_km: 350.0
        minimum_elevation_deg: 5.0
        faraday:                  # optional; absent means phase only
@@ -1728,6 +2169,7 @@ its integration time come from the observation, not from the term.
      Q:
        bandwidth_smearing: true  # both switches required; no default
        time_smearing: true
+       bandwidth_delay_terms: [Rc, Kd, X, T, Z]  # which delays smear the channel; or []
 
 ``Kd`` and ``X`` each require ``reference_frequency_hz``, with no default: the
 frequency at which their delays add no phase, as CASA's ``K`` and ``KCROSS``
@@ -1881,6 +2323,7 @@ not orthogonal, or both. Every field is required.
          first:  {orientation_deg: 88.0, ellipticity_deg: 2.5}   # the x feed
          second: {orientation_deg: -1.0, ellipticity_deg: -1.5}  # the y feed
      frame: az_za
+     antenna_geometry: per_antenna
 
 ``orientation_deg`` is the position angle of the feed's polarization ellipse,
 North through East, in the same frame and sense as ``feed_rotation_deg``.
@@ -1925,6 +2368,7 @@ override). Every field is required.
            orientation_deg: 90.0 # an ideal x feed: X is East
            ellipticity_deg: 0.0
      frame: az_za
+     antenna_geometry: per_antenna
 
 ``label`` is the correlation slot the feed reports under (``x`` and ``r`` are
 slot 0, ``y`` and ``l`` slot 1); the ellipse fields are those of one feed of a
@@ -1938,10 +2382,63 @@ resolve to the label's basis, because a lone feed measures one component of
 the field and no basis change exists for it. ``D`` and ``X`` are refused in a
 run with a single-feed antenna, as is a ``per_antenna`` entry of ``G``, ``B``,
 ``Rc`` or ``Kd`` that names the absent feed, or an ``M`` entry other than ``1``
-on a product a baseline does not form (``SingleFeedTermError``). Full-efield
-beams, the ``mmode`` solver and the UVData, UVFITS and Measurement Set exports
-refuse a single feed; HDF5 keeps the absent products flagged. See
+on a product a baseline does not form (``SingleFeedTermError``). The analytic
+``short_dipole`` beam, the ``mmode`` solver and the UVData, UVFITS and
+Measurement Set exports refuse a single feed; a full-efield BeamFITS file is read
+by its own row (:ref:`beamfits-refused-variants` and the file contract above
+it); HDF5 keeps the absent products flagged. See
 :doc:`jones_matrices`.
+
+.. _receptor-frequency-tables:
+
+**Feeds that vary with frequency.** In a ``feeds`` pair or a ``single_feed``,
+any ``orientation_deg`` or ``ellipticity_deg`` may be a list, one value per
+frequency of the block's ``frequency_table``. A single number beside a list
+holds at every frequency, and both feeds of a pair share the one table.
+
+.. code-block:: yaml
+
+   receptors:
+     default:
+       feeds:
+         labels: linear
+         handedness: iau
+         frequency_table:
+           frequencies_hz: [100.0e6, 150.0e6, 200.0e6]
+           interpolation: linear_angles   # exact | linear_angles | linear_response
+           # outside_table: hold_edge_value
+         first:  {orientation_deg: [88.0, 90.0, 93.0], ellipticity_deg: [1.0, 2.5, 5.0]}
+         second: {orientation_deg: 0.0, ellipticity_deg: [-1.0, -1.5, -2.0]}
+     frame: az_za
+
+``interpolation`` is required and has no default. The two linear rules give the
+same feed on a table frequency and a different one between:
+
+* ``exact``: nothing is interpolated; every channel must be a table frequency
+  (to ``1e-12`` relative).
+* ``linear_angles``: each angle is linear in frequency. The orientation follows
+  the path as written, so a feed turning through 180 degrees is written ``179``
+  then ``181``; a step above 180 degrees is refused as a wrapped value.
+* ``linear_response``: the feed's complex response row is linear in frequency
+  and rescaled to unit norm, as a tabulated Jones matrix is usually read. Two
+  neighbouring rows more than 90 degrees apart (a feed written at ``t`` and then
+  ``t + 180``, whose voltage changes sign) are refused.
+
+A channel outside the table is refused with ``ReceptorFrequencyTableError``
+unless the table states ``outside_table: hold_edge_value``, which uses the edge
+frequency's feed there. No table is continued along a slope. A pair whose feeds
+meet at a channel between two sound frequencies is refused with
+``DegenerateFeedPairError``.
+
+A list whose values are all equal gives the same visibilities as the single
+number, bit for bit; the fingerprints differ, because the table is part of
+``receptor_sha256``. The labels do not vary with frequency, so ``output_basis``
+must resolve to them as for any pair or single feed. A squinted beam uses the
+feeds of its own channel. Full-efield beams, the UVData, UVFITS and Measurement
+Set exports and the ``mmode`` solver (code ``mmode_receptor_frequency_table``)
+refuse a tabulated receptor. Such an antenna has no one orientation, so its
+``feed_rotation_rad`` and ``feed_angle_rad`` are NaN in the resolved receptor
+and in HDF5; ``receptors/feed_geometry_json`` holds the table.
 
 .. _receptor-frame-config:
 
@@ -1961,10 +2458,21 @@ it for every ``alt-az`` or Nasmyth antenna whose boresight is exactly the
 zenith and rejects it everywhere else. See :doc:`jones_terms` (``P``) for the
 formulas and messages.
 
+``antenna_geometry`` is required with ``az_za`` and ``ludwig3``, has no default
+and is rejected with any other frame: ``per_antenna`` takes the angles at each
+antenna's own latitude, longitude and vertical, and ``array_reference`` takes
+them at the array reference position for every antenna. ``array_reference`` needs
+``array_reference_tolerance: {frame_angle_rad: ...}``, the largest error of one
+antenna's feed angle you accept; a run whose largest possible error exceeds it is
+refused. ``jones.T`` and ``jones.Z`` carry the same two fields for their
+elevations, with ``slant_delay_m`` (and ``slant_opacity`` beside an ``opacity``)
+and ``slant_tec_tecu``. See :ref:`antenna-geometry` for the bounds.
+
 .. code-block:: yaml
 
    receptors:
      frame: ludwig3
+     antenna_geometry: per_antenna
      default:
        parked_feed_angle_deg: 30.0
 

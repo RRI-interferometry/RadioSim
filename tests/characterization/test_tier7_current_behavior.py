@@ -1436,6 +1436,7 @@ def test_shipped_hybrid_config_is_exactly_the_sum_of_its_components(
         if representation == "point_sources":
             # No HEALPix pixel is solved, so the document may not state this.
             del data["visibility"]["healpix_pixel_measure"]
+            del data["visibility"]["pixel_sum_accuracy"]
         simulator = Simulator.from_mapping(data, base_dir=REPO_ROOT / "configs")
         simulator.setup()
         return simulator.run(progress=False)
