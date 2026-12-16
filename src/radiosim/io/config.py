@@ -4582,6 +4582,20 @@ def _healpix_pixel_measure_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             )
         ]
     if config.execution.simulator == "mmode":
+        if measure is None:
+            return [
+                ConfigIssue(
+                    path,
+                    "healpix_pixel_measure_required",
+                    "is required when visibility.sky_representation has a "
+                    "HEALPix component: 'catalogue_flux' keeps each pixel's "
+                    "flux (brightness times the catalogue pixel area) when "
+                    "aberration moves it, 'apparent_brightness' keeps its "
+                    "brightness and uses the pixel's area in the apparent "
+                    "frame; execution.simulator='mmode' supports only "
+                    "'catalogue_flux'",
+                )
+            ]
         if measure != "apparent_brightness":
             return []
         return [

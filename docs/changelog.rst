@@ -6,6 +6,30 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **m-mode applies ``Q``'s bandwidth smearing of each product of two feeds
+  (checkpoint 2 repair).** With a delay in ``jones.Q.bandwidth_delay_terms`` that
+  differs between an antenna's feeds (``Kd`` with unequal feeds, ``Rc``, ``X``),
+  ``Q``'s channel average is one factor per native-feed product, and the m-mode
+  kernel dropped it, geometric part included: a run returned a cube 22 % of the
+  largest visibility away from ``rime`` with the truncation gate passing. The
+  kernel now multiplies each native product by the direct solver's own factor,
+  then applies ``H``, then ``M``, as ``rime`` does; the constant matrices stop
+  at the native feeds in such a run, and the certificate's magnitude ceiling
+  takes the factor's bound. Against ``rime`` on the m-mode test fixture the
+  horizon-free cube now agrees to 2.4e-6 to 2.5e-6 of the largest visibility
+  (unequal ``Kd`` 2.2e-1 before, ``Rc`` 9.4e-2, ``X`` 2.3e-2, a circular
+  ``output_basis`` 1.4e-1). ``Q``'s ``T`` and ``Z`` delays are now read at the
+  directions the kernel continues those terms to below the elevation floor, so
+  ``bandwidth_delay_terms: [T]`` no longer raises ``ValueError`` at a
+  quadrature node below the horizon. Every m-mode ``scientific_sha256`` moves
+  (governed sources); cubes of runs without such a ``Q`` are bit-identical.
+
+- **Breaking:** an ``execution.simulator: mmode`` document with a HEALPix
+  component must state ``visibility.healpix_pixel_measure`` too
+  (``healpix_pixel_measure_required``); it used to take an omitted field as
+  ``catalogue_flux``. m-mode accepts only ``catalogue_flux`` and still refuses
+  ``apparent_brightness``.
+
 - **What the two fingerprints cover (queue row 69, owner item A7).**
 
   - ``receptor_sha256`` no longer hashes each antenna's ``source`` (the rule that

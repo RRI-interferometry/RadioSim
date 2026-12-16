@@ -3,6 +3,14 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## m-mode: `Q` with delays that differ between feeds
+
+An `execution.simulator: mmode` run whose `jones.Q.bandwidth_delay_terms`
+lists `Kd` with unequal feeds, `Rc` or `X` used to drop `Q`'s bandwidth
+smearing entirely. Its cube now carries it and agrees with `rime`; re-run any
+such result. Every m-mode `scientific_sha256` moves once because the governed
+m-mode sources changed; the cube of any other m-mode run is unchanged.
+
 ## What the fingerprints cover
 
 - Every `scientific_sha256` changes once: `receptor_sha256` leaves out each
@@ -185,9 +193,11 @@ row and no `gaussian_source_model`.
 
 ## HEALPix pixel measure
 
-Every `rime` document with `visibility.sky_representation: healpix_map` or
-`hybrid` needs one new line, and is refused without it
-(`healpix_pixel_measure_required`):
+Every document with `visibility.sky_representation: healpix_map` or `hybrid`
+needs one new line, and is refused without it
+(`healpix_pixel_measure_required`). This holds for `execution.simulator: mmode`
+too, which accepts only `catalogue_flux`; it used to take an omitted field as
+`catalogue_flux` without saying so:
 
 ```yaml
 visibility:

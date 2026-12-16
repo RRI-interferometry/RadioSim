@@ -1077,8 +1077,9 @@ through the year.
 Neither reading changes the brightness itself: the Doppler shift of the sky's
 spectrum, also of order ``beta``, is not modelled.
 
-``execution.simulator: mmode`` keeps the catalogue pixel area. It accepts an
-omitted field or ``catalogue_flux`` and refuses ``apparent_brightness``
+``execution.simulator: mmode`` keeps the catalogue pixel area. It requires the
+field as ``rime`` does (``healpix_pixel_measure_required``), accepts
+``catalogue_flux`` and refuses ``apparent_brightness``
 (``healpix_pixel_measure_mmode``). A ``point_sources`` document must leave the
 field out (``healpix_pixel_measure_unused``). The stated value is written to the
 result's resolved configuration.

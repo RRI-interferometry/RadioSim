@@ -424,6 +424,25 @@ def test_the_measure_is_refused_where_no_pixel_is_solved(tmp_path) -> None:
     assert _issue_codes(mapping, tmp_path) == {"healpix_pixel_measure_unused"}
 
 
+@pytest.mark.parametrize("representation", ["healpix_map", "hybrid"])
+def test_an_mmode_document_must_state_the_measure_too(tmp_path, representation) -> None:
+    """No silent ``catalogue_flux``: the message names both readings and says
+    which one m-mode computes."""
+    mapping = _mapping(tmp_path, None, representation)
+    mapping["execution"]["simulator"] = "mmode"
+    with pytest.raises(ConfigSemanticError) as caught:
+        Simulator.from_mapping(mapping, base_dir=tmp_path)
+    (issue,) = [
+        issue
+        for issue in caught.value.issues
+        if issue.path == "visibility.healpix_pixel_measure"
+    ]
+    assert issue.code == "healpix_pixel_measure_required"
+    assert "'catalogue_flux'" in issue.message
+    assert "'apparent_brightness'" in issue.message
+    assert "supports only 'catalogue_flux'" in issue.message
+
+
 def test_mmode_refuses_the_reading_it_does_not_compute(tmp_path) -> None:
     mapping = _mapping(tmp_path, "apparent_brightness")
     mapping["execution"]["simulator"] = "mmode"
