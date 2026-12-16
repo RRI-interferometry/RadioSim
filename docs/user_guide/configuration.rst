@@ -392,6 +392,78 @@ which needs correcting. The two source-shape rules are checked by
 ``MModeSimulator.solve()``, not by the solver itself, so they guard
 ``Simulator.run()`` only.
 
+.. _mmode-frozen-frame:
+
+**The frozen frame.** The harmonic solution needs a sky that turns rigidly about
+one axis, so ``radiosim.frozen-cirs-rigid-era.v1`` transforms every source once,
+to the geocentric CIRS frame of ``start_time``, and from there moves it only by
+the Earth Rotation Angle. Annual aberration, precession-nutation, light
+deflection by the Sun and polar motion keep their ``start_time`` values for the
+whole cycle, and diurnal aberration (at most 0.32 arcsec, at the equator) is left
+out. ``rime`` evaluates all of them at every sample. The m-mode source directions
+are therefore off by a fraction of an arcsecond. Over 576 frames the largest error
+in one cycle was between 0.37 and 0.78 arcsec (1.8e-6 to 3.8e-6 rad), depending on
+the site, the date and the start hour. The frames start at 00:00, 06:00, 12:00 and
+18:00 UTC on the 15th of each month of 2022 to 2025, at three sites (latitude,
+longitude, height: -30.72 deg, 21.43 deg, 1073 m; 0 deg, 0 deg, 0 m; 52.9 deg,
+6.87 deg, 20 m). Each error is the largest over 20000 directions, uniform on the
+sphere, at 13 phases a twelfth of a cycle apart, above the horizon and more than
+5 deg from the Sun.
+
+Within about 1 deg of the Sun the error is larger, because the Sun moves about 1 deg
+a day and the light deflection it causes moves with it. In the same frames, with 20000
+directions within 10 deg of the Sun's mid-cycle position, the largest errors by the
+smallest distance from the Sun's centre at the 13 phases were:
+
+=================== ==============
+Distance from Sun   Largest error
+=================== ==============
+0.27 to 0.5 deg     1.9 arcsec
+0.5 to 1 deg        1.0 arcsec
+1 to 2 deg          0.62 arcsec
+2 to 5 deg          0.47 arcsec
+=================== ==============
+
+A source nearer than 0.27 deg is behind the solar disk, where the deflection
+formula no longer describes anything that can be seen.
+
+The frame certificate measures what this does to each run, before any harmonic
+work, and refuses the run (``MModeFrameCertificateFailed``) past fixed limits.
+There is no setting that relaxes them. Two of the limits bound the size of the
+error:
+
+* the fringe phase may differ between the frozen and the astropy directions by at
+  most 5e-3 rad, over every baseline, channel, source and quadrature direction;
+* the two direct-sum cubes, with their horizon error bounds added, may differ by
+  at most ``5e-5 * max(1 Jy, V) + 1e-10 Jy``, ``V`` being the largest visibility
+  of the astropy one (its own error bound included), and by at most 5e-5 in the
+  L2 norm relative to the larger of the astropy cube's norm and 1 Jy per cell.
+
+The cube limit is the one that restricts the array. The error grows with the
+baseline in wavelengths, and in one example it crossed the limit between 3.3 and 5
+wavelengths. The example is one East-West baseline at latitude -30.7 deg, longitude
+21.4 deg and 1000 m, at 50 MHz, with a start at 2025-01-01T00:00:00 and 49 samples,
+2.5 m dishes, two unpolarized circumpolar sources (2 Jy at RA 60, Dec -75 deg; 1 Jy
+at RA 200, Dec -62 deg) and the cross-correlation only:
+
+======== =========== =============== ============== =================
+Baseline Wavelengths Cube difference Limit          Frame certificate
+======== =========== =============== ============== =================
+4 m      0.67        8.6e-6 Jy       5.9e-5 Jy      passes
+14.6 m   2.4         2.9e-5 Jy       5.9e-5 Jy      passes
+20 m     3.3         4.2e-5 Jy       5.8e-5 Jy      passes
+30 m     5.0         5.9e-5 Jy       5.7e-5 Jy      refused
+60 m     10          9.9e-5 Jy       5.4e-5 Jy      refused
+======== =========== =============== ============== =================
+
+The last column is the frame certificate's decision alone. A run that passes it can
+still be refused by the truncation gate described below.
+
+Because of the 1 Jy floor the limit is not relative for a faint sky: the 60 m case
+with every flux times 0.01 passes the certificate, with a difference of 9.2e-5 of
+its largest visibility. Use ``rime`` for longer baselines, or where an error of this size
+matters.
+
 **Receptor frames and full-efield beams.** As under ``rime``, a polarized run
 (or one whose antennas the frame would not rotate alike) must name
 ``receptors.frame``; an omitted frame is rejected after the sky loads

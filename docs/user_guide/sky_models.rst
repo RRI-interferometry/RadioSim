@@ -41,6 +41,45 @@ Keep extended sources in the point payload and use ``rime`` with
 point/map preparation preserves the Gaussian point components separately from
 the HEALPix maps.
 
+Horizon and refraction
+----------------------
+
+``rime`` keeps a point source or a HEALPix pixel at a time sample when the
+altitude of its position, for a pixel its centre, is above zero, and drops it
+otherwise. A pixel therefore counts with its whole flux or not at all: it is not
+divided where the horizon crosses it, and it enters or leaves in one step. The
+summed area of the pixels kept therefore differs from 2 pi sr, in steps of
+``1 / (6 NSIDE**2)`` of 2 pi. For ICRS maps at the HERA site (latitude -30.7215 deg,
+longitude 21.428 deg, 1073 m), sampled every 10 s for 24 hours from
+2025-01-01T00:00:00 UTC, the difference as a fraction of 2 pi was:
+
+===== ======= =======
+NSIDE Largest RMS
+===== ======= =======
+16    1.30e-3 1.85e-4
+32    4.88e-4 1.14e-4
+64    3.66e-4 7.60e-5
+===== ======= =======
+
+The largest values held for one or two samples (10 to 20 s), so what a coarser time
+grid meets depends on its start time, and a finer one may find larger values.
+
+Neither solver models atmospheric refraction. The altitude and azimuth are those
+of the pressure-zero transform, so neither the horizon test, the beam nor the
+parallactic angle uses the higher, refracted direction in which the source
+appears. The size of the omitted shift, from
+astropy's own refraction model at a wavelength of 2 m, 900 hPa and 15 deg C (dry
+air, then 50 % relative humidity):
+
+================== ========== ==============
+Altitude (deg)     Dry        50 % humidity
+================== ========== ==============
+5                  476 arcsec 559 arcsec
+15                 183 arcsec 212 arcsec
+30                 86 arcsec  100 arcsec
+60                 29 arcsec  34 arcsec
+================== ========== ==============
+
 HEALPix-to-point polarization bases
 -----------------------------------
 
@@ -1710,6 +1749,14 @@ brightness temperatures:
 The conversion is linear and sign-preserving, so zero and negative pixels are
 valid and are converted, never zeroed or clipped.
 
+``k``, ``c`` and ``h`` are the exact SI values (``k = 1.380649e-23`` J/K,
+``c = 299792458`` m/s). Other codes use older or rounded ones, so a comparison
+in Jy of the same kelvin map has a floor that is not rounding error: healvis
+(commit ``9c17ef4``) has ``k = 1.380658e-23`` and gives 6.5e-6 more flux
+density, and pygdsm 1.6.4, in its GSM2016 module, has ``k = 1.38065e-23`` and
+``c = 2.99792e8`` and gives 3.8e-6 more. Both offsets are the same at every
+frequency.
+
 ``"planck"`` is an explicit opt-in for maps that really are *thermodynamic*
 temperatures. It applies ``B_nu(T) = 2 h nu^3 / c^2 / (e^{h nu / k T} - 1)``,
 which is defined only for finite ``T > 0``, so under Planck every Stokes-I
@@ -2366,9 +2413,11 @@ Note one deliberate difference from the ``epspy`` reference
 implementation: fluxes are sampled from the stated ``dN/dS`` with the
 correct integration measure, whereas ``epspy``'s log-grid draw omits the
 ``dS`` cell widths and therefore realizes a fainter ``dN/dS · S⁻¹``
-distribution (its documented ~1.3 K mean sky temperature at 150 MHz for
-the deep fiducial range corresponds to ~17 K under the stated counts).
-Expect this loader to produce the brighter, count-consistent sky; see
+distribution. The paper's fiducial range is 1 µJy to 100 Jy, for which its
+Table 3 gives a mean sky temperature of 1.234 K at 150 MHz; the stated counts
+integrate to 37.6 K over that range, and to 1.27 K with the ``S⁻¹`` weighting.
+The ``maps`` example above stops at 0.1 Jy, where the counts integrate to
+17.0 K. Expect this loader to produce the brighter, count-consistent sky; see
 ``radiosim/core/sky/loaders/extragalactic.py`` for the full deviation
 list.
 
@@ -2707,7 +2756,8 @@ loaders still differ is listed at the end of this section.
   order, as ``load_skyh5`` does. A file written with the retired ``-U``
   profile ``pyradiosky_1_1_0_theta_phi_v1`` is refused with
   ``RetiredNativeProfileError``. A ``skyh5_multifile`` set may not mix native
-  and other files.
+  and other files. What the route can write is limited; see
+  :ref:`native-skyh5-limits`.
 - **Temperature laws.** Stored kelvin are Rayleigh-Jeans unless
   ``file_temperature_law`` says otherwise; see the brightness convention
   section above.
@@ -2766,6 +2816,39 @@ The two loaders differ for these files:
 - A NESTED HEALPix file comes back NESTED from ``pyradiosky_file`` and RING from
   ``skyh5_multifile``. For the full-sky and partial NSIDE-4 files tested, the
   maps and pixel numbers are identical after reordering to RING.
+
+.. _native-skyh5-limits:
+
+Limits of the native HEALPix export
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``save_skyh5`` and ``to_pyradiosky`` write a HEALPix map through the native route
+when the map carries ``polarization_materialization``: after a
+``tangent_polarization_frame`` declaration on a linearly polarized map, for
+example, or from a polarized ``pysm3`` or ``fits_image`` load or a native file
+read back. The route accepts less than ``HealpixData`` does, and raises
+``ValueError`` otherwise:
+
+==================================== ==========================================
+The map must have                    Message otherwise
+==================================== ==========================================
+explicit pixel IDs (``hpx_inds``)    ``sorted child requires explicit pixel IDs``
+at most 65536 stored pixels          ``endpoint dimension limit``
+at most 1024 channels                ``endpoint dimension limit``
+the ICRS frame                       ``expected icrs owner``
+RING ordering                        ``expected ring owner``
+all four Stokes maps                 ``sorted child requires all Stokes components``
+==================================== ==========================================
+
+A full-sky map without ``hpx_inds`` is refused at any NSIDE, and with them the
+largest full-sky map is NSIDE 64 (49152 pixels). The route never overwrites: an
+existing file is refused (``destination exists``) even with ``clobber=True``.
+
+A map without the attachment goes through the plain route, which has none of
+these limits. To save a larger, dense or Galactic polarized map, build a new
+``HealpixData`` from its arrays without ``tangent_polarization_frame`` and
+``polarization_materialization``. The file holds the same Stokes values in the
+same IAU convention; only the identity record is missing from it.
 
 .. _bbs-files:
 
@@ -2983,10 +3066,12 @@ The six keys are exhaustive and each carries a fixed meaning:
    ``iau_incoming_r_minus_l``.
 
 Point ``Q``/``U`` are defined in the local tangent plane of each catalog
-direction and HEALPix ``Q``/``U`` in the local tangent plane of each pixel. A
-payload with non-zero ``Q`` or ``U`` must carry the frame; an ``I``/``V``-only
-payload may omit it, because ``V`` is a scalar with no tangent-basis dependence.
-Constructing a polarized payload without one is rejected rather than defaulted.
+direction and HEALPix ``Q``/``U`` in the local tangent plane of each pixel.
+``V`` is a scalar and has no tangent basis. A point payload has no field for the
+frame: its ``Q``/``U`` are canonical in the ICRS basis by definition. A
+``HealpixData`` may carry one, and may also hold non-zero ``Q``/``U`` without
+one, which RadioSim then reads as canonical in the map's own
+``coordinate_frame``.
 
 A **source** may use the HEALPix/CMB sense, in which the position angle runs
 North through *West*. That reverses the sign of ``U`` alone. Declare the source
@@ -3021,10 +3106,12 @@ In a YAML document the block sits on a sky source, with the same six keys:
            linear_complex: q_plus_i_u
            stokes_v: iau_incoming_r_minus_l
 
-A source that declares linear polarization without the block is rejected during
-config validation with the ``mmode_polarization_frame`` issue code, before any
-backend allocation or output path is created. ``position_angle`` is the one key
-whose document value may differ from the stored one: a document may declare
+The block is optional except in one case: under ``execution.simulator: mmode``, a
+source whose ``polarization_fraction`` option is non-zero and that has no block
+is rejected during config validation with the ``mmode_polarization_frame`` issue
+code. No other polarized source is checked; a polarized ``bbs`` file without the
+block, for example, is accepted by ``mmode`` too and is read as described at the
+end of this section. ``position_angle`` is the one key whose document value may differ from the stored one: a document may declare
 ``north_through_west`` to describe its own source, and the conversion above is
 applied before storage.
 
@@ -3073,8 +3160,9 @@ combined or either solver (``rime`` or ``mmode``) reads the sky:
   canonical frame.
 
 A source without a ``tangent_polarization_frame`` block is read as canonical
-IAU ``icrs`` (point) or canonical in the map's own frame (HEALPix), exactly as
-before; only the polarized ``mmode`` gate requires the block.
+IAU ``icrs`` (point) or canonical in the map's own frame (HEALPix). Nothing
+warns when its file used the other sense of ``U``, so declare
+``north_through_west`` whenever it did.
 
 FITS Images
 -----------
