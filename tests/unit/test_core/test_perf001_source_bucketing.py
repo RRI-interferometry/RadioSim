@@ -332,11 +332,13 @@ def test_padded_complete_solvers_keep_dummy_signal_neutral_for_beams(
 
     point_identity = _calculate_visibility(
         source_arrays=_three_source_arrays(),
+        gaussian_source_model="flat_envelope",
         **private_common,
         _source_bucket_policy=IDENTITY_SOURCE_BUCKET_POLICY,
     )
     point_bucketed = _calculate_visibility(
         source_arrays=_three_source_arrays(),
+        gaussian_source_model="flat_envelope",
         **private_common,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
     )
@@ -354,12 +356,14 @@ def test_padded_complete_solvers_keep_dummy_signal_neutral_for_beams(
         include_polarization=True,
         **private_common,
         _source_bucket_policy=IDENTITY_SOURCE_BUCKET_POLICY,
+        pixel_measure="catalogue_flux",
     )
     healpix_bucketed = _calculate_visibility_healpix(
         sky_model=healpix_sky,
         include_polarization=True,
         **private_common,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        pixel_measure="catalogue_flux",
     )
 
     _assert_jax_bucket_tolerance(point_identity, point_bucketed)
@@ -419,11 +423,13 @@ def test_padded_solver_with_direction_and_baseline_terms_matches_identity_contro
         sources["dec_rad"][-1] += 0.01
         identity = _calculate_visibility(
             source_arrays=sources,
+            gaussian_source_model="flat_envelope",
             **common,
             _source_bucket_policy=IDENTITY_SOURCE_BUCKET_POLICY,
         )
         bucketed = _calculate_visibility(
             source_arrays=sources,
+            gaussian_source_model="flat_envelope",
             **common,
             _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
         )
@@ -434,12 +440,14 @@ def test_padded_solver_with_direction_and_baseline_terms_matches_identity_contro
             include_polarization=True,
             **common,
             _source_bucket_policy=IDENTITY_SOURCE_BUCKET_POLICY,
+            pixel_measure="catalogue_flux",
         )
         bucketed = _calculate_visibility_healpix(
             sky_model=sky_model,
             include_polarization=True,
             **common,
             _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+            pixel_measure="catalogue_flux",
         )
 
     _assert_jax_bucket_tolerance(identity, bucketed)
@@ -489,6 +497,7 @@ def test_zero_visible_short_circuit_precedes_bucket_resolution(
 
     point = _calculate_visibility(
         source_arrays=_three_source_arrays(),
+        gaussian_source_model="flat_envelope",
         **common,
     )
     healpix = _calculate_visibility_healpix(
@@ -501,6 +510,7 @@ def test_zero_visible_short_circuit_precedes_bucket_resolution(
             model_name="perf001-non-visible",
         ),
         **common,
+        pixel_measure="catalogue_flux",
     )
 
     np.testing.assert_array_equal(backend.to_numpy(point), 0.0)
@@ -604,6 +614,7 @@ def test_fast_healpix_preserves_pre_p_b_cast_before_scale_bytes(
         output_units=output_units,
         include_polarization=include_polarization,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        pixel_measure="catalogue_flux",
     )
 
     assert np.all(np.isfinite(backend.to_numpy(result)))
@@ -714,6 +725,7 @@ def test_healpix_planck_converts_logical_temperatures_before_zero_flux_padding(
         receptors=simulator.receptors,
         include_polarization=True,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        pixel_measure="catalogue_flux",
     )
 
     assert np.all(np.isfinite(backend.to_numpy(result)))

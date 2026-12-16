@@ -51,6 +51,7 @@ import numpy as np
 from typing_extensions import override
 
 from radiosim.backends.base import ArrayBackend, BackendNotAvailableError
+from radiosim.backends.numpy_backend import folded_sum
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -470,6 +471,23 @@ class DaskBackend(ArrayBackend):
         tree order, which is the documented cost of that choice.
         """
         return da.sum(self._operand(x), axis=axis)
+
+    @override
+    def stable_sum(self, x: Any, axis: int) -> Any:
+        """Sum along one axis with :func:`folded_sum`, lazy.
+
+        Under ``"whole_array"`` the array is one chunk and the additions are
+        the NumPy backend's. With a byte limit each chunk is folded and the
+        partial sums are folded again, in an order the chunk boundaries set.
+        """
+        operand = self._operand(x)
+        return da.reduction(
+            operand,
+            chunk=folded_sum,
+            aggregate=folded_sum,
+            axis=axis,
+            dtype=operand.dtype,
+        )
 
     @override
     def conjugate_transpose(self, a: Any) -> Any:

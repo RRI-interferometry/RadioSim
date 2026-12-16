@@ -448,6 +448,7 @@ def _zenith_solve(
             output_units="Jy",
             include_polarization=True,
             receptors=receptors,
+            pixel_measure="catalogue_flux",
         )
     return np.asarray(backend.to_numpy(cube))
 

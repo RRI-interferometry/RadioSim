@@ -288,6 +288,165 @@ All notable changes to RadioSim are documented here.
     neither ``freq_index`` nor ``observation_frequencies`` says which channel
     the plane is; it returned unpolarized sources.
 
+- **The sum over sources is pairwise, JAX starts from NumPy's bits, and the
+  compiled kernel is reused.** Results of the ``rime`` solver move at rounding
+  level, and so does ``scientific_sha256`` of every run whose cube moves.
+
+  - NumPy and Dask add the sources in a fixed pairwise order
+    (``radiosim.backends.numpy_backend.folded_sum``, reached through the new
+    ``ArrayBackend.stable_sum``) instead of one after another. With 1048576
+    random-phase sources the error against an exactly rounded sum falls from
+    9.8e-14 to 5.4e-16 of the visibility. Over 41 documents (Apple M1 Max) the
+    cubes moved by at most 5.1e-15 of the largest visibility at ``double`` and
+    4.4e-7 at ``single``. Dask ``whole_array`` stays bit-identical to NumPy.
+  - A ``jones.Q`` that smears the products of two feeds differently gave last
+    bits that depended on how many baselines and time steps shared one kernel
+    call. It no longer does.
+  - The baselines are divided by the wavelength on the host for every backend.
+    ``uvw_in_wavelengths`` takes the ``backend`` that receives the result. The
+    largest difference between JAX-CPU and NumPy over 37 ``double`` documents
+    falls from 9.1e-13 to 7.1e-16 of the largest visibility.
+  - JAX compiled the kernel again on every solve; it now compiles each operand
+    shape once per process. Repeated solves of four small problems take 0.38 to
+    0.88 of the time (M1 Max).
+  - Benchmark records are schema ``radiosim.benchmark.v2``: the new
+    ``first_call_kernel_traces`` and ``steady_state_kernel_traces`` say which
+    timed calls contain a compilation.
+
+- **Q can smear the products of two feeds differently.**
+  ``jones.Q.bandwidth_delay_terms`` now accepts ``X``, ``Rc`` and a ``Kd`` whose
+  two feeds differ, which were refused because ``Q`` was one real factor shared by
+  the four correlations. With one of them listed, the channel average is one
+  complex factor per product of two native feeds: a finite sum of sincs over the
+  signal paths, exact for delays that do not depend on frequency, the cable
+  reflection included. It is applied to each source inside the compiled kernel,
+  and the reporting-basis transform ``H`` is applied after the sum.
+
+  - Against the same run averaged over 64 frequencies of the channel (one
+    polarized source, three antennas, 1 and 4 MHz channels at 150 MHz), the
+    largest error is 1.3e-14 of the largest averaged visibility for each term
+    alone and for all three with ``T``, ``G``, ``D`` and linear receptors reported
+    as circular. Leaving them out misses by 0.07 to 1.23.
+  - Autocorrelations change when one of them is listed, and with ``Rc`` the factor
+    can exceed 1, because it is relative to the ripple at the channel centre.
+  - Runs that list none of them do not move: 41 documents are byte-identical
+    before and after on NumPy, JAX-CPU and Dask ``whole_array`` (Apple M1 Max), and
+    keep their fingerprints. With them, seven documents are bit-identical between
+    NumPy and Dask ``whole_array``, and JAX-CPU is within 5.7e-14 of the largest
+    visibility.
+  - ``baseline_contraction`` takes an optional ``feed_smearing``;
+    ``CrosshandJones`` has ``delays_s``, ``CableReflectionJones`` has
+    ``cable_delays_s``, and ``C`` and ``H`` have ``matrices``.
+
+- **Several time steps share one call of the compiled contraction kernel.** Both
+  direct-sum solvers prepare each time step on the host as before, then contract
+  consecutive steps with the same number of visible sources in one call when all
+  their baselines and channels fit in it. Runs whose single step already fills a
+  call are scheduled as before. JAX takes at most four steps, and a number that
+  divides the run; Dask takes one.
+
+  - No result moves: 41 documents (sky types, every optional Jones term,
+    receptors, Gaussian sources, a tracked phase centre, three workers, three
+    precisions) are byte-identical on NumPy and on Dask ``whole_array`` before
+    and after, also with five steps forced into every block, and on Dask with
+    4096-byte chunks; JAX-CPU stays within 1e-12 of the largest visibility at
+    ``double``. Both fingerprints are kept.
+  - **Batching the time axis gains little.** On the runs it affects, a repeated
+    JAX-CPU solve on one core of a Ryzen 9 5900X took 0.91 to 1.01 of the time;
+    with all cores a two-step run is slower, 1.19, and the first call is 8 to
+    15 % slower. On an Apple M1 Max a four-step run with 4096 sources is about
+    11 % slower. NumPy gains 6 % on a two-antenna run and is unchanged on the
+    other ten problems.
+  - JAX now joins its input arrays sixteen at a time, because XLA compiles one
+    program per argument count. That helps larger JAX-CPU runs on the Ryzen:
+    0.73 to 0.92 of the time on one core for five of the six problems with 14 or
+    more antennas or 1000 sources, and 1.00 for 91 antennas, whose first call
+    takes 7.3 instead of 10.4 s. On the M1 Max those problems did not change. A
+    repeated JAX-CPU solve is still slower than a NumPy one on every problem
+    timed. Every number is in ``docs/user_guide/backends.rst``.
+  - ``RIMESimulator.get_memory_estimate`` counts every step of a block, and its
+    ``details`` gain ``time_block``.
+
+- **The frequency axis is inside the compiled contraction kernel.** Both
+  direct-sum solvers used to call the kernel once per time and channel. They now
+  hand it a block of channels at once, ``(B, F, S, 2, 2)``, and the antenna Jones
+  matrices and the geometric phase of a call are formed for its own baseline
+  chunk instead of for every baseline first. The host-side stages (Astropy
+  transforms, horizon mask, Planck conversion, beam evaluation) and the one
+  compilation boundary are unchanged.
+
+  - No result moves: 41 documents (point, HEALPix and hybrid skies, every
+    optional Jones term, ``M`` and ``Q``, general and single feeds, Gaussian
+    sources, a tracked phase centre, three workers, three precisions, 1 to 33
+    channels) are byte-identical on NumPy and on Dask ``whole_array`` before and
+    after (arm64 and x86-64), and JAX-CPU stays within 1e-12 of the largest
+    visibility at ``double``. Both fingerprints are kept.
+  - The batch is sized for the backend. JAX takes up to 131072
+    baseline-channel-source triples per call, NumPy up to 4096 (larger
+    temporaries cost more time to allocate than the batching saves), and Dask one
+    channel at a time, since a larger batch only adds tasks to its graph.
+  - Speed depends on the backend, the machine and the number of cores, and
+    **JAX-CPU and Dask are slower on some x86-64 problems**. Ryzen 9 5900X on a
+    reserved node, time after over time before, three alternating pairs of runs;
+    the table of every problem is in ``docs/user_guide/backends.rst``:
+
+    - JAX-CPU held to one core, a repeated solve: slower on seven of fourteen
+      problems, 1.04 to 1.26, worst for 7 antennas with 1000 sources and 17 %
+      to 19 % for 37 antennas with 100 or 200 sources and few channels. Within
+      2 % on three, and 0.74 to 0.94 on four, the most for 19 antennas and 1000
+      sources.
+      Two of the seven, 37 antennas with 200 sources, depend on what the process
+      ran before: 1.17 and 1.08 there, 0.83 and 0.72 in a second job.
+    - JAX-CPU with XLA's own threads on 20 hardware threads, seven of those
+      problems: 0.71 to 0.85 on four and 0.98 to 1.02 on three.
+    - The first JAX-CPU call, which also compiles, is what a single run pays. On
+      one core it takes 2.7 s instead of 11.1 s for 91 antennas, but 2.9 s
+      instead of 1.6 s and 10.8 s instead of 6.9 s for the two 65-channel
+      problems; the other four moved by -5 to +13 %.
+    - Dask ``whole_array`` is slower on all three problems timed: 1.12, 1.18 and
+      1.26.
+    - NumPy on one core takes 0.85 to 0.99 on eleven of fifteen problems and
+      1.02 to 1.06 on four.
+
+  - Apple M1 Max, the 128-tile MWA workload of ``pixi run bench`` (8128
+    baselines, 100 sources, 12 channels, 4 times), two runs of each commit: the
+    first JAX-CPU call takes 13.7 s instead of 42.5 s and a later one 11.4 and
+    11.7 s instead of 15.9 and 16.0 s; NumPy takes 4.7 s instead of 4.8 and 4.9 s
+    with a quarter of the traced peak memory (51 against 197 MB). The two-antenna
+    workloads gain nothing: the NumPy and JAX-CPU medians moved by -5 to +12 %
+    (one NumPy median doubled in one run and rose 2 % in the other), and Dask is
+    5 to 13 % slower on the polarized, HEALPix and hybrid ones.
+  - A repeated JAX-CPU solve is still slower than a NumPy one on every problem
+    timed on either machine.
+  - ``RIMESimulator.get_memory_estimate`` counts the new working set, and its
+    ``details`` gain ``channel_block``. The PERF-001 retracing records accept
+    leaf shapes with a channel axis.
+
+- **Q can include the non-geometric delays in its bandwidth factor.** It used the
+  geometric residual delay alone and did not say so. On one source, baselines of
+  104 m, 1.04 km and 1.08 km, a 1 MHz channel at 150 MHz and ``Kd`` delays of 0,
+  300 and -200 ns, it returned more than 0.9997 on every baseline, where the same
+  run averaged over the channel (48 Gauss-Legendre frequencies) keeps as little
+  as 0.651 of the amplitude.
+
+  - ``jones.Q.bandwidth_delay_terms`` lists which of ``Kd``, ``T`` and ``Z``
+    delay the signal before it is channelized; ``[]`` keeps the geometric delay
+    alone. It is **required** when ``bandwidth_smearing`` is on and ``Kd``,
+    ``X``, ``Rc``, ``T`` or ``Z`` carries a delay, and refused when nothing reads
+    it. With ``Kd`` listed, the case above agrees with the channel average to
+    2.2e-14. ``Z`` enters by its group delay at the channel centre, which is
+    first-order (largest error 1.5e-4 at 1 TECU/km, against 1.3e-3 without).
+  - ``X``, ``Rc`` and a ``Kd`` whose two feeds differ can be listed too; see the
+    entry above.
+  - ``SmearingFactorJones`` takes a required ``non_geometric_delays``
+    (``NonGeometricDelays`` or ``None``), and ``DelayJones`` has a ``delays_s``
+    property.
+  - A run without a delay term keeps its visibilities and its Jones fingerprint:
+    the absent field is left out of the record.
+  - The documentation now says that the time factor is first-order (the fringe
+    rate is held at its value at the sample centre), that the factor can be
+    negative, and that the latitude in the fringe rate is geodetic.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
@@ -645,6 +804,50 @@ Added
   ``receptors/feed_geometry_json``. Full-efield beams, the pyuvdata exports
   (``UnsupportedFeedGeometryError``) and ``mmode`` (code
   ``mmode_receptor_frequency_table``) refuse it.
+- **Breaking:** a ``rime`` run whose point catalogue has a Gaussian source must
+  state ``visibility.gaussian_source_model``; setup refuses it otherwise
+  (``gaussian_source_model_required``). ``flat_envelope`` is the former
+  behaviour, with the same digests: the point visibility times the Fourier
+  transform of the Gaussian on its tangent plane. ``sphere_exact`` is new: it
+  integrates the Gaussian over the sphere, with the fringe and its ``w`` term,
+  the Jones chain and the horizon evaluated at every node of a quadrature. Its
+  sky is the one ``mmode`` integrates, so both solvers can run the same model.
+  Against a sum of 14641 delta sources drawn on the sphere and moved by Astropy
+  (1 Jy, unit beam, baselines up to 8.9 km, 100 and 160 MHz, two samples) it
+  agrees to 1.1e-12 in ``V_XX`` for sources of 150" x 60", 75" x 30" and
+  60" x 0"; the flat envelope is off by 1.02e-4 and 3.8e-5 for the first two.
+  Under a test beam that falls to ``1/e`` at 0.4 rad from the zenith, a 2 x 1
+  degree source on baselines up to 24 m agrees to 2.1e-16 where the flat
+  envelope is off by 3.9e-3 of 5.1e-2. The per-axis quadrature error on a
+  fringe is bounded by 2**-60 of the flux; a source cut by the horizon is the
+  exception (see the sky-model guide). A ``healpix_map`` document must leave the
+  field out, and ``mmode`` refuses ``flat_envelope``. ``calculate_visibility``,
+  ``RIMESimulator.calculate_visibilities`` and ``core.hybrid.solve_sky`` take
+  ``gaussian_source_model`` and need it when a source is Gaussian.
+
+- **Breaking:** a ``rime`` document whose ``visibility.sky_representation`` is
+  ``healpix_map`` or ``hybrid`` must state ``visibility.healpix_pixel_measure``.
+  The direct sum moves each pixel centre to its apparent direction, and the
+  solver used to keep the catalogue pixel area without saying so.
+  ``catalogue_flux`` keeps that behaviour, bit for bit: the map is a set of
+  fluxes attached to moving points. ``apparent_brightness`` treats the map as a
+  brightness field and multiplies each pixel's flux (all four Stokes
+  parameters, Rayleigh-Jeans or Planck, Jy or K.sr) by the ratio ``J`` of its
+  apparent to its catalogue solid angle at that sample, ``J = (1 - k) /
+  (gamma^2 (1 + n.beta)^2)`` to first order in the solar deflection ``k``
+  (2e-8). At HERA on 2025-01-01 and 2025-07-01 ``|J - 1|`` reaches 2.04e-4 and
+  1.95e-4 over 2000 random directions, and ``J`` agrees with a finite
+  difference of the Astropy transform to 2.3e-10. The field is refused with
+  ``point_sources``, where no pixel is solved; ``mmode`` keeps the catalogue
+  area and refuses ``apparent_brightness``. ``calculate_visibility_healpix``
+  takes a required ``pixel_measure``, ``core.hybrid.solve_sky`` a
+  ``healpix_pixel_measure``, and ``radiosim simulate`` a
+  ``--healpix-pixel-measure`` for a HEALPix sky model. Neither reading applies
+  the Doppler change of the brightness itself, which is of the same order. On
+  one four-antenna layout (six cross baselines up to 923 m, six samples 600 s
+  apart, 120 and 150 MHz, 200 random sources binned at nside 16) the two
+  cubes differ by 9.0e-5 of the largest visibility.
+
 - **Exact UTC time grid, full-precision ``start_time`` and a required
   exposure rule (breaking).** ``obs_time.start_time`` is read digit for digit:
   it used to be rounded to the millisecond before the grid was built

@@ -10,10 +10,13 @@ Timing discipline, implemented literally:
 - the **first** call of any backend is reported as ``setup_seconds`` and never
   enters the steady-state statistics, because JAX compiles on first call;
 - ``compile_seconds`` is ``max(0, setup - steady-state median)``, reported as its
-  own field. For a backend whose ``compilation_used`` is ``False`` this is
-  first-call excess (import, cache warm-up, first-touch page faults), not
-  compilation -- the field is only readable next to ``compilation_used``, which
-  is why both are mandatory;
+  own field. It is first-call excess: import, cache warm-up, first-touch page
+  faults, and compilation where there was any. ``first_call_kernel_traces`` says
+  how often the kernel was traced for the compiler in that call. It is 0 for a
+  backend that compiles nothing, and for a compiling one whose shapes an earlier
+  call in the same process already compiled;
+- ``steady_state_kernel_traces`` is the same count over the steady-state calls.
+  Anything above 0 means their median contains compilation;
 - steady state is the median of at least five iterations, with the min and max
   recorded, because one sample is not a measurement;
 - every timed call ends with ``result = backend.synchronize(result)`` before
@@ -960,6 +963,8 @@ class TimingMeasurement:
     peak_host_bytes: int
     host_result: np.ndarray
     compiled_calls: int
+    first_call_kernel_traces: int
+    steady_state_kernel_traces: int
 
 
 def _compiled_call_count(backend: ArrayBackend) -> int:
@@ -998,8 +1003,11 @@ def time_backend_call(
         the host-side result so the caller can compare it against the reference,
         and ``compiled_calls``: how many calls into backend-compiled functions
         the ``iterations + 2`` calls made, which is what a record's
-        ``compilation_used`` reports.
+        ``compilation_used`` reports. The two trace counts say in which of the
+        timed calls the kernel was compiled.
     """
+    from radiosim.core.contraction import kernel_traces
+
     if iterations < DEFAULT_STEADY_STATE_ITERATIONS:
         raise ValueError(
             "the timing discipline requires at least "
@@ -1008,15 +1016,18 @@ def time_backend_call(
         )
 
     compiled_calls_before = _compiled_call_count(backend)
+    traces_before = kernel_traces()
     start = time.perf_counter()
     result = backend.synchronize(call())
     setup_seconds = time.perf_counter() - start
+    traces_after_first = kernel_traces()
 
     samples: list[float] = []
     for _ in range(iterations):
         start = time.perf_counter()
         result = backend.synchronize(call())
         samples.append(time.perf_counter() - start)
+    steady_state_traces = kernel_traces() - traces_after_first
 
     median = statistics.median(samples)
 
@@ -1045,6 +1056,8 @@ def time_backend_call(
         peak_host_bytes=int(peak_host_bytes),
         host_result=host_result,
         compiled_calls=compiled_calls,
+        first_call_kernel_traces=traces_after_first - traces_before,
+        steady_state_kernel_traces=steady_state_traces,
     )
 
 
@@ -1160,6 +1173,8 @@ def build_record(
         steady_state_min_seconds=timing.steady_state_min_seconds,
         steady_state_max_seconds=timing.steady_state_max_seconds,
         steady_state_iterations=timing.steady_state_iterations,
+        first_call_kernel_traces=timing.first_call_kernel_traces,
+        steady_state_kernel_traces=timing.steady_state_kernel_traces,
         host_transfer_seconds=timing.host_transfer_seconds,
         peak_host_bytes=timing.peak_host_bytes,
         backend_memory_info=backend_facts.memory_info,
@@ -2510,7 +2525,7 @@ def _require_observed_source_counts(
     scope: str,
 ) -> None:
     observed = {
-        int(observation.jones_p_shape[1])
+        int(observation.jones_p_shape[-3])
         for observation in observations
         if observation.jones_p_shape is not None
     }
@@ -2859,10 +2874,10 @@ def measure_retracing(
     observation walks a time axis whose visible-source count rises and falls --
     and counts how many times the kernel body was actually entered.
 
-    What is measured is *cost*, not an internal trace counter: the kernel used is
-    the production one from :func:`radiosim.core.contraction.baseline_contraction_for`
-    -- there is exactly one compiled kernel and this harness does not create a
-    second one -- and retracing shows up as the excess of the first
+    What is measured is *cost*, not an internal trace counter: the kernel is the
+    production scheduler around a leaf of its own, because the solvers' shared
+    leaf may already hold executables for these shapes. Retracing shows up as the
+    excess of the first
     call at a given source count over a later call at that same source count.
     On a compiling backend that excess is a recompilation; on a non-compiling one
     it is ordinary cache warming, and the ratio between the two backends is the
@@ -2888,9 +2903,13 @@ def measure_retracing(
         worst first-to-repeat ratio, and the total time attributable to
         retracing.
     """
-    from radiosim.core.contraction import baseline_contraction_for
+    from radiosim.core.contraction import (
+        _baseline_contraction_for_policy,  # pyright: ignore[reportPrivateUsage]
+    )
 
-    compiled = baseline_contraction_for(backend)
+    compiled = _baseline_contraction_for_policy(
+        backend, target_kernel_pairs=PERF001_TARGET_KERNEL_PAIRS
+    )
     compiled_calls_before = _compiled_call_count(backend)
 
     def inputs(n_sources: int) -> tuple[Any, ...]:

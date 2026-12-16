@@ -283,6 +283,17 @@ def cli(
     ),
 )
 @click.option(
+    "--healpix-pixel-measure",
+    type=click.Choice(["catalogue_flux", "apparent_brightness"]),
+    default=None,
+    help=(
+        "What a HEALPix sky model keeps when aberration moves a pixel: its flux, "
+        "with the catalogue pixel area (catalogue_flux), or its brightness, with "
+        "the pixel area in the apparent frame (apparent_brightness). Required "
+        "with a sky model solved as a HEALPix map (gsm); no default."
+    ),
+)
+@click.option(
     "--output",
     default=None,
     help=(
@@ -427,6 +438,7 @@ def simulate(
     sky_model: str,
     vizier_host: str | None,
     output_frame: Literal["icrs", "galactic"] | None,
+    healpix_pixel_measure: Literal["catalogue_flux", "apparent_brightness"] | None,
     output: str | None,
     output_format: str,
     backend: BackendStrategy,
@@ -466,6 +478,7 @@ def simulate(
             sky_model=sky_model,
             vizier_host=vizier_host,
             output_frame=output_frame,
+            healpix_pixel_measure=healpix_pixel_measure,
             output=output,
             output_format=output_format,
             backend=backend,
@@ -722,6 +735,9 @@ def run_simulate_mode(
     uvfits_precision: Literal["float32", "float64"] | None = None,
     vizier_host: str | None = None,
     output_frame: Literal["icrs", "galactic"] | None = None,
+    healpix_pixel_measure: (
+        Literal["catalogue_flux", "apparent_brightness"] | None
+    ) = None,
 ) -> int:
     """Resolve typed scientific parameters, run, and save explicitly.
 
@@ -729,6 +745,8 @@ def run_simulate_mode(
     required for one (there is no default) and refused for any other.
     ``output_frame`` is the map frame of a diffuse sky model, required for one
     (there is no default) and refused for any other.
+    ``healpix_pixel_measure`` is ``visibility.healpix_pixel_measure``, required
+    for a sky model solved as a HEALPix map and refused for any other.
     """
     from radiosim.utils.logging import get_logger, setup_logging
 
@@ -844,6 +862,21 @@ def run_simulate_mode(
                 f"--output-frame applies only to a diffuse sky model, not {sky_model!r}"
             )
             return 1
+        is_healpix = meta["representations"][0] == "healpix_map"
+        if is_healpix and healpix_pixel_measure is None:
+            logger.error(
+                f"--healpix-pixel-measure is required with --sky-model {sky_model}: "
+                "catalogue_flux (a pixel keeps its flux when aberration moves it) or "
+                "apparent_brightness (a pixel keeps its brightness and covers its "
+                "apparent solid angle). There is no default."
+            )
+            return 1
+        if not is_healpix and healpix_pixel_measure is not None:
+            logger.error(
+                "--healpix-pixel-measure applies only to a sky model solved as a "
+                f"HEALPix map, not {sky_model!r}"
+            )
+            return 1
         try:
             instrument = InstrumentConfig(
                 source=LayoutFileSourceConfig(
@@ -868,10 +901,9 @@ def run_simulate_mode(
             visibility = VisibilityConfig(
                 sky_representation=cast(
                     Literal["point_sources", "healpix_map"],
-                    "healpix_map"
-                    if meta["representations"][0] == "healpix_map"
-                    else "point_sources",
-                )
+                    "healpix_map" if is_healpix else "point_sources",
+                ),
+                healpix_pixel_measure=healpix_pixel_measure,
             )
             execution = ExecutionConfig(
                 backend=backend,

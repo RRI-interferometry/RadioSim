@@ -386,6 +386,7 @@ def test_point_and_healpix_keep_canonical_negative_phase_sign(tmp_path, monkeypa
         output_units="K.sr",
         backend=get_backend("numpy"),
         receptors=receptors,
+        pixel_measure="catalogue_flux",
     )
 
     assert point_matrix[0, 0] == pytest.approx(-1j)

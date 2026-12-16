@@ -20,9 +20,11 @@ requesting float128 will automatically fall back to float64 with a warning.
 
 import functools
 import importlib.util
+from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any, Union
 
 import numpy as np
+from typing_extensions import override
 
 from radiosim.backends.base import ArrayBackend, BackendNotAvailableError
 
@@ -222,8 +224,12 @@ class JAXBackend(ArrayBackend):
         """Return an XLA-compiled form of ``func`` via :func:`jax.jit`.
 
         This is the *only* compilation entry point in RadioSim, and the solvers
-        apply it to exactly one function: the per-(time, frequency)
-        baseline-batched contraction. The uncompiled function remains the reference.
+        apply it to exactly one function: the contraction, batched over baselines
+        and over blocks of channels and time steps. The uncompiled function remains the reference.
+
+        JAX keys its executables on the identity of ``func`` and on the operand
+        shapes, dtypes and devices, so compiling one function object again costs
+        nothing for a signature already seen.
 
         The returned function counts its calls in :attr:`compiled_calls`, so a
         run can record whether the compiled kernel actually ran rather than
@@ -237,6 +243,16 @@ class JAXBackend(ArrayBackend):
             return compiled(*args, **kwargs)
 
         return counted
+
+    @property
+    @override
+    def compile_scope(self) -> Hashable:
+        """The class: every instance traces a kernel to the same operations.
+
+        Device and dtypes reach a kernel through its operands, and JAX keys its
+        own cache on both.
+        """
+        return type(self)
 
     @property
     def compiled_calls(self) -> int:

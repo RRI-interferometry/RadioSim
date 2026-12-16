@@ -30,6 +30,7 @@ from radiosim.core.sky.containers.model import SkyFormat, SkyModel
 from radiosim.core.sky.support.healpix_geometry import scale_flux_power_law
 from radiosim.io.config import RealisticForegroundSourceConfig
 from tests.fixtures import realistic_foreground_answers as gleam_answers
+from tests.fixtures.configs import visibility_section
 from tests.support.catalogue_conventions import former_selection, stated
 
 
@@ -940,7 +941,7 @@ class TestWholeSkyBrightCatalog:
                     }
                 ]
             },
-            "visibility": {"sky_representation": "healpix_map"},
+            "visibility": visibility_section("healpix_map"),
             "execution": {"sky_loading": {"executor": "thread", "max_workers": 1}},
             "workflow": {"output_dir": str(tmp_path), "save_results": False},
         }

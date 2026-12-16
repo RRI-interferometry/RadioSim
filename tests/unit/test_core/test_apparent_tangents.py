@@ -509,6 +509,7 @@ def test_rime_gaussian_at_a_pole_has_its_shape(
         directory.mkdir()
         mapping = valid_config_mapping(
             directory,
+            visibility={"gaussian_source_model": "flat_envelope"},
             execution={
                 "backend": "numpy",
                 "sky_loading": {"executor": "thread", "max_workers": 1},

@@ -31,23 +31,32 @@ import numpy as np
 __all__ = ["geometric_phase", "uvw_in_wavelengths"]
 
 
-def uvw_in_wavelengths(*, baseline_vectors_m: Any, wavelength_m: float) -> Any:
+def uvw_in_wavelengths(
+    *, baseline_vectors_m: Any, wavelength_m: float, backend: Any
+) -> Any:
     """Return the selected baseline vectors in wavelengths.
+
+    The division runs on the host and the backend receives its result, so every
+    backend starts the phase from the same bits. XLA compiles a division by
+    one scalar as a multiplication by its reciprocal, which rounds twice; the
+    phase argument then carries that rounding times its number of turns.
 
     Parameters
     ----------
     baseline_vectors_m : array
-        ``(n_baselines, 3)`` local ENU baseline vectors in metres, already in
-        the backend's array domain.
+        ``(n_baselines, 3)`` local ENU baseline vectors in metres, on the host.
     wavelength_m : float
         The observing wavelength, ``c / nu``.
+    backend : ArrayBackend
+        The backend that receives the quotient.
 
     Returns
     -------
     array
-        ``(n_baselines, 3)``, same array domain and dtype rules as the input.
+        ``(n_baselines, 3)`` in the backend's array domain, in the dtype of the
+        input.
     """
-    return baseline_vectors_m / wavelength_m
+    return backend.asarray(np.asarray(baseline_vectors_m) / wavelength_m)
 
 
 def geometric_phase(
@@ -72,19 +81,22 @@ def geometric_phase(
     ----------
     uvw_wavelengths : array
         ``(n_baselines, 3)`` baseline vectors in wavelengths, from
-        :func:`uvw_in_wavelengths`.
+        :func:`uvw_in_wavelengths`, or ``(n_baselines, n_cells, 3)`` for a batch
+        of cells (one channel of one time step each).
     dir_l, dir_m, dir_n : array
-        ``(n_dir,)`` direction cosines in the backend's array domain.
+        ``(n_dir,)`` direction cosines in the backend's array domain, or
+        ``(n_cells, n_dir)`` when the cells of a batch have their own.
     backend : ArrayBackend
         The backend whose ``exp`` evaluates the phase.
     phase_center_enu : sequence of three floats, optional
-        The tracked phase centre's ENU unit vector at this time step, or
-        ``None`` for zenith drift.
+        The tracked phase centre's ENU unit vector at this time step, an
+        ``(n_cells, 3)`` array of one per cell, or ``None`` for zenith drift.
 
     Returns
     -------
     array
-        ``(n_baselines, n_dir)`` ``complex128`` phase factors.
+        ``(n_baselines, n_dir)`` or ``(n_baselines, n_cells, n_dir)``
+        ``complex128`` phase factors.
 
     Notes
     -----
@@ -96,15 +108,19 @@ def geometric_phase(
     """
     real = np.float64
     uvw = backend.asarray(uvw_wavelengths, dtype=real)
-    bl_u = uvw[:, 0:1]
-    bl_v = uvw[:, 1:2]
-    bl_w = uvw[:, 2:3]
+    bl_u = uvw[..., 0:1]
+    bl_v = uvw[..., 1:2]
+    bl_w = uvw[..., 2:3]
     dir_l = backend.asarray(dir_l, dtype=real)
     dir_m = backend.asarray(dir_m, dtype=real)
     dir_n = backend.asarray(dir_n, dtype=real)
     if phase_center_enu is None:
         b_dot_s = bl_u * dir_l + bl_v * dir_m + bl_w * (dir_n - 1.0)
     else:
-        l0, m0, n0 = (float(value) for value in phase_center_enu)
+        if np.ndim(phase_center_enu) == 1:
+            l0, m0, n0 = (float(value) for value in phase_center_enu)
+        else:
+            centre = backend.asarray(phase_center_enu, dtype=real)
+            l0, m0, n0 = centre[..., 0:1], centre[..., 1:2], centre[..., 2:3]
         b_dot_s = bl_u * (dir_l - l0) + bl_v * (dir_m - m0) + bl_w * (dir_n - n0)
     return backend.exp(-2j * np.pi * b_dot_s)

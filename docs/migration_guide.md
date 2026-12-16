@@ -157,6 +157,46 @@ pairs are unchanged.
 A one-channel `full` file that a run observed at other frequencies was read as
 flat. Save it with a `flat` or `spectral_index` spectral type to keep that.
 
+## Gaussian source model
+
+A `rime` run whose sky has a Gaussian source (a positive `major_arcsec`, for
+example a catalogue loaded with `source_sizes: intrinsic` or a BBS file with
+`GAUSSIAN` rows) is refused at setup until the document says how to evaluate it:
+
+```yaml
+visibility:
+  gaussian_source_model: flat_envelope   # what every earlier release computed
+```
+
+`sphere_exact` is the other reading; see "Gaussian source morphology" in
+`docs/user_guide/sky_models.rst`. With `flat_envelope` the cube and
+`scientific_sha256` are unchanged, and `provenance_sha256` moves because the
+resolved configuration now carries the field. A document whose sky has no
+Gaussian source need not set it and keeps both fingerprints. In code,
+`calculate_visibility(...)` raises `ValueError` for a catalogue with a Gaussian
+row and no `gaussian_source_model`.
+
+## HEALPix pixel measure
+
+Every `rime` document with `visibility.sky_representation: healpix_map` or
+`hybrid` needs one new line, and is refused without it
+(`healpix_pixel_measure_required`):
+
+```yaml
+visibility:
+  sky_representation: healpix_map
+  healpix_pixel_measure: catalogue_flux   # what every earlier release computed
+```
+
+`apparent_brightness` is the other reading; see "What a pixel keeps when it
+moves" in `docs/user_guide/configuration.rst`. With `catalogue_flux` the cube
+and `scientific_sha256` are unchanged, and `provenance_sha256` moves because the
+resolved configuration now carries the field. A `point_sources` document must
+not set it and keeps both fingerprints. In code,
+`calculate_visibility_healpix(...)` requires the keyword `pixel_measure`, and
+`SkySolveRequest` and `core.hybrid.solve_sky` carry `healpix_pixel_measure`.
+`radiosim simulate --sky-model gsm` requires `--healpix-pixel-measure`.
+
 ## Time grid: exact start time and a required exposure rule
 
 - Every UTC-interval `obs_time` needs `exposure_rule: full_cadence` (the
@@ -394,6 +434,23 @@ sample at construction, under the pinned IERS table, so its sample times must li
 inside that table. `EARTH_ROTATION_RAD_PER_S` is gone; the motion comes from
 `radiosim.core.jones.baseline_errors.apparent_sky_motion_enu`. Cubes with
 `jones.Q.time_smearing: true` change (see the changelog).
+
+## Q bandwidth smearing and delay terms
+
+A document with `jones.Q.bandwidth_smearing: true` and a delay in `Kd`, `X`,
+`Rc`, `T` or `Z` must now set `jones.Q.bandwidth_delay_terms`. Write `[]` for the
+earlier behaviour, where only the geometric delay smears the channel, or list
+those of `Rc`, `Kd`, `X`, `T` and `Z` whose delay acts before the signal is
+channelized.
+`SmearingFactorJones(...)` requires `non_geometric_delays`; pass `None` for the
+earlier behaviour.
+
+With `Rc`, `X` or a `Kd` whose two feeds differ in the list, `Q` has one factor
+per product of two native feeds and no single envelope. Code that calls the term
+itself then uses `compute_feed_smearing` and `compute_time_envelope`;
+`compute_baseline_factor` raises. `baseline_contraction` and the kernel take the
+result as an optional seventh argument, `feed_smearing`, and expect antenna
+chains without `H`.
 
 ## FITS image axes and coverage
 

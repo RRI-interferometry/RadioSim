@@ -255,6 +255,7 @@ def test_healpix_solver_assembles_one_cube_from_per_time_blocks(
         backend=backend,
         receptors=receptors,
         include_polarization=polarized,
+        pixel_measure="catalogue_flux",
     )
 
     assert float(np.max(np.abs(np.asarray(cube)))) > 0.0

@@ -191,6 +191,7 @@ def test_low_level_solvers_require_explicit_backend_and_canonical_frequencies(
     healpix = {
         **common,
         "sky_model": _healpix_model(),
+        "pixel_measure": "catalogue_flux",
     }
 
     for function, arguments in (
@@ -412,6 +413,7 @@ def test_polarized_healpix_fast_precision_casts_explicitly_at_output_boundary(
         include_polarization=True,
         backend=backend,
         receptors=receptors,
+        pixel_measure="catalogue_flux",
     )
 
     assert actual.dtype == np.dtype(np.complex64)
@@ -435,6 +437,7 @@ def test_healpix_visibility_numba_matches_numpy(tmp_path, polarized: bool):
         include_polarization=polarized,
         backend=numpy_backend,
         receptors=receptors,
+        pixel_measure="catalogue_flux",
     )
     actual = calculate_visibility_healpix(
         sky_model,
@@ -446,6 +449,7 @@ def test_healpix_visibility_numba_matches_numpy(tmp_path, polarized: bool):
         include_polarization=polarized,
         backend=dask_backend,
         receptors=receptors,
+        pixel_measure="catalogue_flux",
     )
 
     np.testing.assert_allclose(
@@ -473,6 +477,7 @@ def test_polarized_healpix_visibility_jax_matches_numpy(tmp_path) -> None:
         include_polarization=True,
         backend=numpy_backend,
         receptors=receptors,
+        pixel_measure="catalogue_flux",
     )
     actual = calculate_visibility_healpix(
         sky_model,
@@ -484,6 +489,7 @@ def test_polarized_healpix_visibility_jax_matches_numpy(tmp_path) -> None:
         include_polarization=True,
         backend=jax_backend,
         receptors=receptors,
+        pixel_measure="catalogue_flux",
     )
 
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-7)
@@ -537,6 +543,7 @@ def test_point_and_healpix_paths_preserve_heterogeneous_instrument_values(
         frequencies=FREQS,
         backend=backend,
         receptors=receptors,
+        pixel_measure="catalogue_flux",
     )
 
     assert healpix_result.shape == (1, 1, 1, 2, 2)

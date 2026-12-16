@@ -38,18 +38,25 @@ def test_rime_estimate_names_full_matrix_inputs_bounded_leaf_and_assembly(
     assert details["logical_n_sources"] == 100
     assert details["kernel_n_sources"] == 128
     assert details["target_kernel_pairs"] == 131_072
+    # All four channels and all three time steps of this small run are one
+    # block, so a leaf holds 10 baselines x 12 cells x 128 sources.
+    assert details["channel_block"] == 4
+    assert details["time_block"] == 3
     assert details["max_kernel_baselines"] == 10
-    assert details["max_kernel_pair_count"] == 1_280
+    assert details["max_kernel_pair_count"] == 15_360
 
     breakdown = estimate["breakdown_bytes"]
-    assert breakdown["caller_jones_inputs"] == 2 * 10 * 128 * 4 * 16
-    assert breakdown["caller_phase_input"] == 10 * 128 * 16
-    assert breakdown["caller_array_envelope"] == 10 * 128 * 16
-    assert breakdown["contraction_leaf_working"] == 1_280 * 208
-    assert breakdown["contraction_output_assembly"] == 2 * 10 * 4 * 16
+    assert breakdown["caller_jones_inputs"] == 2 * 15_360 * 4 * 16
+    assert breakdown["caller_phase_input"] == 15_360 * 16
+    # A real envelope per cell, and their stack.
+    assert breakdown["caller_array_envelope"] == 2 * 12 * 10 * 128 * 8
+    assert breakdown["contraction_leaf_working"] == 15_360 * 208
+    assert breakdown["contraction_output_assembly"] == 2 * 12 * 10 * 4 * 16
     assert estimate["output_bytes"] == 10 * 4 * 3 * 4 * 16
-    assert breakdown["beam_patterns"] == 5 * 128 * 4 * 16
-    assert breakdown["source_only_coherency_or_stokes"] == 128 * 4 * 16
+    assert breakdown["beam_patterns"] == 2 * 12 * 5 * 128 * 4 * 16
+    assert breakdown["source_only_coherency_or_stokes"] == 2 * 12 * 128 * 4 * 16
+    # Direction arrays are kept for every time step of the block.
+    assert breakdown["padded_host_directions"] == 5 * 3 * 128 * 8
     assert estimate["working_bytes"] == sum(breakdown.values())
     assert estimate["total_bytes"] == (
         estimate["output_bytes"] + estimate["working_bytes"]
@@ -95,7 +102,7 @@ def test_bucket_expansion_changes_full_inputs_but_not_the_logical_catalog() -> N
     )
 
 
-def test_leaf_bound_does_not_claim_to_bound_full_inputs_or_output_assembly() -> None:
+def test_leaf_bound_covers_the_gathers_but_not_the_envelope_or_output() -> None:
     simulator = RIMESimulator()
     small = simulator.get_memory_estimate(16, 2_000, 1_024, 1)
     large = simulator.get_memory_estimate(16, 4_000, 1_024, 1)
@@ -106,9 +113,12 @@ def test_leaf_bound_does_not_claim_to_bound_full_inputs_or_output_assembly() -> 
         small["breakdown_bytes"]["contraction_leaf_working"]
         == large["breakdown_bytes"]["contraction_leaf_working"]
     )
+    # The solver gathers antenna Jones matrices and phases one leaf at a time.
+    for name in ("caller_jones_inputs", "caller_phase_input"):
+        assert small["breakdown_bytes"][name] == large["breakdown_bytes"][name]
     assert (
-        large["breakdown_bytes"]["caller_jones_inputs"]
-        == 2 * small["breakdown_bytes"]["caller_jones_inputs"]
+        large["breakdown_bytes"]["caller_array_envelope"]
+        == 2 * small["breakdown_bytes"]["caller_array_envelope"]
     )
     assert (
         large["breakdown_bytes"]["contraction_output_assembly"]
@@ -141,3 +151,11 @@ def test_kernel_source_count_rejects_invalid_or_contracting_values(
             1,
             kernel_n_sources=kernel_n_sources,  # type: ignore[arg-type]
         )
+
+
+def test_steps_that_fill_a_leaf_alone_are_not_held_together() -> None:
+    simulator = RIMESimulator()
+    one = simulator.get_memory_estimate(37, 703, 1_024, 16, 1)
+    many = simulator.get_memory_estimate(37, 703, 1_024, 16, 1_000)
+    assert many["details"]["time_block"] == 1
+    assert many["working_bytes"] == one["working_bytes"]

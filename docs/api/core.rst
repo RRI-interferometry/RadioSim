@@ -41,7 +41,7 @@ Visibility solvers
 array operation through the selected backend. ``radiosim.core.hybrid`` decides
 which components a run solves and sums their cubes while they are still backend
 arrays. ``radiosim.core.contraction`` holds the one compiled kernel in the
-package -- the baseline-batched per-``(time, frequency)`` contraction -- and
+package -- the contraction, batched over baselines, channels and time steps -- and
 ``radiosim.core.solver_partition`` splits a run into the blocks the solvers
 iterate.
 

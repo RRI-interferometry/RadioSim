@@ -7,8 +7,19 @@ Gaussian source morphology
 --------------------------
 
 Point components may carry ``major_arcsec`` and ``minor_arcsec`` FWHMs and a
-``pa_deg`` major-axis position angle measured east of catalogue north. The
-direct RIME solver pushes the catalogue East/North angular tangents through
+``pa_deg`` major-axis position angle measured east of catalogue north. A
+``rime`` run with such a source must state how it is evaluated, since both
+readings are in use:
+
+.. code-block:: yaml
+
+   visibility:
+     gaussian_source_model: sphere_exact   # or flat_envelope
+
+Setup refuses a Gaussian sky without it (``gaussian_source_model_required``); a
+sky of points is not asked.
+
+**Flat envelope** (``flat_envelope``). The direct RIME solver pushes the catalogue East/North angular tangents through
 the pressure-zero ICRS-to-AltAz transform independently per source and time.
 The full ENU baseline, including its vertical component, is projected onto
 those tangents before the Gaussian Fourier envelope is evaluated. Applying
@@ -22,11 +33,55 @@ the envelope amplitude with converged resolved-brightness quadrature for narrow
 circular and elliptical sources. Zero-size components follow the point-source
 path, and zero baselines retain the component's integrated flux.
 
-Both solvers support this morphology. ``mmode`` integrates the same Gaussian on
-the sphere (beam, fringe and ``w`` term at every point of a quadrature cloud)
-where ``rime`` applies its flat Fourier envelope at the centre, and it refuses a
-shape that is neither a point nor a Gaussian
-(``mmode_point_morphology_malformed``); see :doc:`configuration`.
+**Sphere-exact** (``sphere_exact``). The source is a flux density on the sphere,
+written in the orthographic coordinates ``(l, m)`` of the centre's ICRS tangent
+plane (``l`` East, ``m`` North):
+
+.. math::
+
+   \hat n(l, m) = \sqrt{1 - l^2 - m^2}\,\hat s_0 + l\,\hat E_0 + m\,\hat N_0,
+   \qquad dS = S\,G(l, m)\,dl\,dm,
+
+with ``G`` the unit-integral Gaussian of the catalogue widths and position angle.
+Linear polarization is the centre's, carried along the great circle to each
+point. This is the definition ``mmode`` uses. With a beam, a horizon and the
+exact square root the integral has no closed form, so each source becomes the
+nodes of a quadrature before the solve, and the solver treats each node as a
+point source: its own apparent direction, fringe, ``w`` term, Jones chain,
+smearing and horizon test.
+
+* *Error.* Each principal axis uses the smaller of a Gauss-Hermite and a
+  trapezoidal rule, sized so that the error on a fringe of the run's largest
+  wavenumber ``k = 2 pi (max |b| + max D) / lambda_min`` is at most ``2**-60`` of
+  the flux. For FWHM from 0.5 arcsec to 12 degrees and ``k`` from 1 to 2e5 the
+  error measured on one axis, ``w`` term included, was at most 6.4e-15. The
+  bound assumes the beam is smooth on the scale ``lambda / D``; a beam with
+  kinks, such as a bilinearly interpolated BeamFITS grid, converges more slowly.
+* *Cost.* The run is as expensive as one with a point source per node. A
+  circular source at 160 MHz needs 36 nodes for 5 arcsec and 689 for 5 arcmin
+  on baselines up to 1.2 km, and 100 and 5102 on baselines up to 8.9 km. The
+  count grows with the square of (longest baseline x source size) once the
+  source is resolved. The solver logs it.
+* *Size.* The nodes of a source wider than about 14 degrees FWHM leave the
+  hemisphere of its tangent plane, and the run is refused
+  (``GaussianSourceExtentError``).
+* *Horizon.* A source that straddles the horizon is cut node by node, not at its
+  centre. The cut is a step, which no smooth quadrature resolves, so that sample
+  is only as good as the node spacing: for 1 Jy sources of 1 arcmin and 30
+  arcmin under a unit beam the error in ``V_XX`` (0.5 Jy when fully up) reached
+  0.06 Jy on baselines up to 24 m and 0.008 Jy on 8.9 km. A source wholly above
+  the horizon is not affected, at any distance from the phase centre.
+
+The two models differ by the curvature phase ``-pi w |delta|^2`` and by the
+variation of the Jones response across the source. Under a unit beam, for a 1 Jy
+circular source at 60 degrees elevation, ``V_XX`` changes by up to 8.7e-8 (5
+arcsec), 1.1e-5 (1 arcmin) and 3.9e-5 (5 arcmin) on baselines up to 1.2 km.
+
+``mmode`` has the sphere-exact model only: it accepts an omitted field or
+``sphere_exact`` and refuses ``flat_envelope`` (``gaussian_source_model_mmode``).
+It also refuses a shape that is neither a point nor a Gaussian
+(``mmode_point_morphology_malformed``) and a source that needs more than 64 nodes
+on an axis, a limit ``rime`` does not have; see :doc:`configuration`.
 
 Point-to-HEALPix materialization and HEALPix-targeted combination reject
 components with either Gaussian width nonzero. They currently bin delta

@@ -395,6 +395,10 @@ def test_calculation_type_is_absent_from_the_schema_and_the_package() -> None:
         "allow_lossy_point_rasterization",
         # The tracked phase centre; unrelated to the removed field.
         "phase_center",
+        # What a HEALPix pixel keeps when aberration moves it; unrelated too.
+        "healpix_pixel_measure",
+        # How a Gaussian source is evaluated; unrelated too.
+        "gaussian_source_model",
     }
     assert set(
         RadioSimConfig.model_fields["visibility"].annotation.model_fields
@@ -560,6 +564,7 @@ def test_the_two_sky_paths_agree_with_six_direction_independent_terms_enabled(
                 receptors=receptors,
                 jones_terms=terms,
                 include_polarization=True,
+                pixel_measure="catalogue_flux",
             )
         )
         return point, diffuse, np.asarray(frequencies, dtype=np.float64)
@@ -687,6 +692,7 @@ def test_both_sky_paths_carry_the_direction_dependent_term(tmp_path) -> None:
                 receptors=receptors,
                 jones_terms=terms,
                 include_polarization=polarized,
+                pixel_measure="catalogue_flux",
             )
         )
         return point, diffuse
@@ -798,6 +804,7 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
                 receptors=receptors,
                 jones_terms=terms,
                 include_polarization=polarized,
+                pixel_measure="catalogue_flux",
             )
         )
         return point, diffuse
@@ -1021,6 +1028,7 @@ def _baseline_path_cubes(tmp_path, configuration):
             receptors=receptors,
             jones_terms=terms,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
     )
     return point, diffuse, list(instrument.selected_pairs)
@@ -1128,13 +1136,15 @@ def test_both_sky_paths_carry_the_smearing_envelope(tmp_path) -> None:
 
 
 def test_the_compiled_kernel_is_untouched_by_the_hadamard_path() -> None:
-    """The compiled kernel boundary is unchanged.
+    """One compiled kernel, with six operands and one optional seventh.
 
-    The whole structural claim is that ``M`` and ``Q`` attach to a
-    signature that already existed: ``Q`` to the ``envelope`` argument and ``M``
-    to the ``(B, 2, 2)`` return.  So the kernel must be *byte for byte* the same
-    boundary it was before they were added: one ``backend.compile`` call site in ``src/``,
-    the same six positional parameters in the same order, and no ``vmap``.
+    ``Q`` attaches to the ``envelope`` argument and ``M`` to the ``(B, 2, 2)``
+    return, neither of which needed a new operand.  ``feed_smearing`` (queue row
+    58b) is the exception: a channel average that differs between the products
+    of two feeds is not one number per baseline and source, so it cannot travel
+    in ``envelope``.  It defaults to ``None``, which leaves the arithmetic of
+    every other run alone.  There is still one ``backend.compile`` call site in
+    ``src/`` and no ``vmap``.
     """
     import inspect as _inspect
 
@@ -1155,8 +1165,10 @@ def test_the_compiled_kernel_is_untouched_by_the_hadamard_path() -> None:
         "phase",
         "envelope",
         "stokes_i",
+        "feed_smearing",
         "backend",
     ]
+    assert signature.parameters["feed_smearing"].default is None
     inner = _inspect.signature(baseline_contraction_for)
     assert list(inner.parameters) == ["backend"]
 
@@ -1180,9 +1192,9 @@ def test_the_closure_error_does_not_move_the_accumulation(tmp_path) -> None:
         source = _source(f"src/radiosim/core/{name}")
         assert source.count("backend.stack(") == 2, name
 
-        multiply = source.index("block = block * baseline_factors.correlation")
-        kernel = source.index("block = contraction(")
-        cast = source.index("freq_blocks.append(backend.asarray(block")
+        multiply = source.index("accumulated = block * correlation")
+        kernel = source.index("blocks = contract_channel_block(")
+        cast = source.index("backend.asarray(accumulated, dtype=output_complex_dtype)")
         assert kernel < multiply < cast, name
 
     # And numerically: with ``M`` enabled the cube is still assembled once per

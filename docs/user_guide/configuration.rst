@@ -624,12 +624,11 @@ solver integrates it as a product Gauss-Hermite cloud whose order per axis
 bounds the relative error of ``exp(i k x)`` by ``2**-60``, with ``k`` the larger
 of ``lmax + 1`` and ``2 pi (max |b| + max D) / lambda_min``. Beam, fringe,
 ``w`` term and receptor frame are evaluated at every cloud point, so this is
-the sphere-exact integral of the model, where ``rime`` applies the flat
-Fourier envelope of the same model at the source centre.
-
-``rime`` and ``mmode`` therefore differ for an extended source by the
-variation of the beam and the ``w`` term across it; see the measurements in
-the changelog.
+the sphere-exact integral of the model. ``rime`` integrates the same model under
+``visibility.gaussian_source_model: sphere_exact``; under ``flat_envelope`` it
+applies the flat Fourier envelope at the source centre, and the two solvers then
+differ for an extended source by the variation of the beam and the ``w`` term
+across it.
 
 ``mmode_m1_scalar_only`` keeps its exact message on ``MModeSimulator``
 (``validate_scalar_sky_payload``), but the public run path does not call it.
@@ -703,6 +702,7 @@ conversion — neither payload is materialized into the other.
 
    visibility:
      sky_representation: hybrid
+     healpix_pixel_measure: catalogue_flux
 
 The ``sky_model`` section must then contribute both kinds of payload — at least
 one source that resolves to point sources and at least one that resolves to a
@@ -741,6 +741,76 @@ is selected by ``execution.simulator``, whose accepted values are exactly the
 keys of the simulator registry — ``rime`` and ``mmode``. A document
 that still sets ``visibility.calculation_type`` is rejected with removed-field
 guidance; see :doc:`../migration_guide`.
+
+What a pixel keeps when it moves (``visibility.healpix_pixel_measure``)
+-----------------------------------------------------------------------
+
+The direct-sum solver evaluates every HEALPix pixel at the apparent direction of
+its centre, which aberration and light deflection displace from the catalogue
+direction by up to about 20 arcseconds. Aberration also changes solid angle: it
+crowds the sky towards the direction the observer moves in. What the map means
+then has two legitimate readings, so a ``rime`` document with a HEALPix component
+(``healpix_map`` or ``hybrid``) must name one. There is no default.
+
+``catalogue_flux``
+   The map is a set of fluxes attached to the pixel centres. A pixel of
+   brightness ``T`` has the flux of ``T Omega_pix``, with the catalogue pixel area
+   ``Omega_pix = 4 pi / N_pix`` at every time, and only its direction moves.
+
+``apparent_brightness``
+   The map is a brightness field. A pixel keeps ``T`` and covers the area
+   ``J Omega_pix`` in the apparent frame, so its flux is that of
+   ``T J Omega_pix``. ``J`` is the Jacobian determinant of the same
+   pressure-zero transform that moves the centre, taken at the centre at each
+   sample and applied to Stokes I, Q, U and V alike.
+
+For an observer moving at ``beta`` (in units of the speed of light) and a
+catalogue direction ``n``,
+
+.. math::
+
+   J = \frac{1 - k}{\gamma^2 (1 + \hat n \cdot \vec\beta)^2},
+
+where ``k = 2 G M_sun / (c^2 r)``, about 2e-8, is the first-order effect of light
+deflection. The solver differentiates the transform exactly rather than using
+this formula; the two differ by second-order deflection close to the Sun. ``J``
+departs from one by up to ``2 |beta|``, about 2.1e-4, and the aberration factor
+averages to one over the sphere, so the choice moves flux across the sky at the
+1e-4 level and creates none.
+
+An isotropic map shows the difference. Under ``apparent_brightness`` it stays
+isotropic at every epoch. Under ``catalogue_flux`` it is brighter by
+``2 n.beta`` towards the direction of motion, which follows the Earth's orbit
+through the year.
+
+Neither reading changes the brightness itself: the Doppler shift of the sky's
+spectrum, also of order ``beta``, is not modelled.
+
+``execution.simulator: mmode`` keeps the catalogue pixel area. It accepts an
+omitted field or ``catalogue_flux`` and refuses ``apparent_brightness``
+(``healpix_pixel_measure_mmode``). A ``point_sources`` document must leave the
+field out (``healpix_pixel_measure_unused``). The stated value is written to the
+result's resolved configuration.
+
+Gaussian sources (``visibility.gaussian_source_model``)
+-------------------------------------------------------
+
+Required at setup when the point catalogue of a ``rime`` run has a Gaussian
+source, with no default:
+
+``flat_envelope``
+   The point visibility times the Fourier transform of the Gaussian on its
+   tangent plane, with the Jones response of the centre.
+
+``sphere_exact``
+   The integral over the sphere, with the fringe and its ``w`` term, the Jones
+   chain and the horizon evaluated at every node of a quadrature.
+
+:doc:`sky_models` gives the definition, the error bound, the cost and the limits.
+A catalogue without Gaussian sources does not need the field, a
+``healpix_map`` document must leave it out (``gaussian_source_model_unused``),
+and ``mmode`` refuses ``flat_envelope`` (``gaussian_source_model_mmode``). The
+stated value is written to the result's resolved configuration.
 
 Phase centre (``visibility.phase_center``)
 ------------------------------------------
@@ -1802,6 +1872,7 @@ its integration time come from the observation, not from the term.
      Q:
        bandwidth_smearing: true  # both switches required; no default
        time_smearing: true
+       bandwidth_delay_terms: [Rc, Kd, X, T, Z]  # which delays smear the channel; or []
 
 ``Kd`` and ``X`` each require ``reference_frequency_hz``, with no default: the
 frequency at which their delays add no phase, as CASA's ``K`` and ``KCROSS``

@@ -196,6 +196,7 @@ def _run_point(
         frequencies=FREQUENCIES,
         backend=backend,
         receptors=receptors,
+        gaussian_source_model="flat_envelope",
         **kwargs,
     )
     return np.asarray(backend.to_numpy(cube))
@@ -228,6 +229,7 @@ def _run_healpix(
         backend=backend,
         receptors=receptors,
         include_polarization=polarized,
+        pixel_measure="catalogue_flux",
         **kwargs,
     )
     return np.asarray(backend.to_numpy(cube))

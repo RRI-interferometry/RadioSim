@@ -31,6 +31,7 @@ from astropy.coordinates import (
 
 __all__ = [
     "apparent_enu_tangents",
+    "apparent_solid_angle_ratio",
     "cirs_tangent_images",
     "icrs_unit_vectors",
     "single_time",
@@ -171,6 +172,51 @@ def apparent_enu_tangents(
     astrom: Any = np.asarray(astrometry.erfa_astrom.get().apco(frame)).reshape(-1)[0]
     rotation = _cirs_to_enu(astrom) @ np.asarray(astrom["bpn"], dtype=np.float64)
     return _push_tangents(position_icrs, tangents_icrs, astrom, rotation)
+
+
+def apparent_solid_angle_ratio(
+    coordinates: SkyCoord, obstime: Any, location: Any
+) -> FloatArray:
+    r"""Return ``dOmega_apparent / dOmega_catalogue`` at each direction.
+
+    The Jacobian determinant of the pressure-zero ICRS to AltAz map: the area
+    of the parallelogram spanned by the images of catalogue East and North
+    (:func:`apparent_enu_tangents`).  Rotations leave it alone, so only
+    aberration and light deflection enter.  For an observer moving with
+    velocity ``beta`` (in units of ``c``) and a Schwarzschild parameter
+    ``k = 2 G M_sun / (c^2 r)`` it is
+
+    .. math::
+
+        \frac{1 - k}{\gamma^2 (1 + \hat n \cdot \vec\beta)^2}
+
+    up to terms of second order in the deflection, which matter only within a
+    few degrees of the Sun.  The aberration factor averages to exactly one over
+    the sphere; annual aberration makes it depart from one by at most
+    ``2 |beta|``, about 2.1e-4.
+
+    Parameters
+    ----------
+    coordinates : SkyCoord
+        Catalogue directions in a frame whose map to ICRS is a rotation.
+    obstime : Time
+        One time, scalar or an array of length one.
+    location : EarthLocation
+        The observer.
+
+    Returns
+    -------
+    ndarray
+        Host ``float64``, one value per direction.
+    """
+    units: Any = u
+    frame = AltAz(
+        obstime=single_time(obstime), location=location, pressure=0 * units.hPa
+    )
+    position, east, north = icrs_unit_vectors(coordinates)
+    east_image, north_image = apparent_enu_tangents(position, (east, north), frame)
+    normal = np.cross(east_image, north_image)
+    return np.asarray(np.sqrt(np.sum(normal**2, axis=-1)), dtype=np.float64)
 
 
 def cirs_tangent_images(

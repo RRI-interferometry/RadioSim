@@ -397,6 +397,7 @@ def test_point_and_healpix_preserve_differential_complex_fits_phase(
         include_polarization=True,
         backend=backend,
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )[0, 0, 0]
     expected = _expected_matrix(
         beam_system,
@@ -434,6 +435,7 @@ def test_i_only_healpix_returns_full_receptor_matrix(
         output_units="K.sr",
         backend=get_backend("numpy"),
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )
     expected = _expected_matrix(
         beam_system,
@@ -538,6 +540,7 @@ def test_point_healpix_full_matrix_parity_for_canonical_families(
         include_polarization=True,
         backend=get_backend("numpy"),
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )[0, 0, 0]
 
     np.testing.assert_allclose(point, healpix, rtol=1e-12, atol=1e-12)
@@ -596,6 +599,7 @@ def test_point_healpix_auto_and_cross_matrix_parity(
         include_polarization=True,
         backend=get_backend("numpy"),
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )
 
     for index, _pair in enumerate(pairs):
@@ -664,6 +668,7 @@ def test_horizon_and_below_horizon_batches_skip_beam_evaluation(
         include_polarization=True,
         backend=get_backend("numpy"),
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )
 
     np.testing.assert_array_equal(point, 0.0)
@@ -756,6 +761,7 @@ def test_healpix_evaluates_once_per_handler_id_not_numeric_equality(
         output_units="K.sr",
         backend=get_backend("numpy"),
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )
 
     assert len(beam_system.state.handlers) == 2
@@ -799,6 +805,7 @@ def test_healpix_shared_handler_is_evaluated_once_per_batch(
         include_polarization=True,
         backend=get_backend("numpy"),
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )
 
     assert len(beam_system.state.handlers) == 1
@@ -1094,6 +1101,7 @@ def test_removed_solver_beam_keywords_raise_ordinary_type_errors(
             beam_config={},
             **common,
             receptors=simulator.receptors,
+            pixel_measure="catalogue_flux",
         )
     with pytest.raises(TypeError, match="beam_manager"):
         RIMESimulator().calculate_visibilities(
@@ -1365,6 +1373,7 @@ def test_point_and_healpix_consume_the_same_full_efield_jones_batch(
         include_polarization=True,
         backend=get_backend("numpy"),
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )[0, 0, 0]
 
     np.testing.assert_allclose(point, healpix, rtol=1e-12, atol=1e-12)
@@ -1427,6 +1436,7 @@ def test_the_healpix_cache_never_reuses_one_matrix_across_two_efield_files(
         include_polarization=True,
         backend=get_backend("numpy"),
         receptors=simulator.receptors,
+        pixel_measure="catalogue_flux",
     )
 
     assert len(beam_system.state.handlers) == 2

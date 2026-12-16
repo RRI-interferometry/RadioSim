@@ -89,7 +89,16 @@ def test_simulate_resolves_registered_sky_alias_to_typed_inputs(
     antenna_path = write_minimal_antenna_file(tmp_path)
 
     host = ["--vizier-host", "vizier.example.invalid"] if sky_alias == "gleam" else []
-    frame = ["--output-frame", "galactic"] if sky_alias == "gsm" else []
+    frame = (
+        [
+            "--output-frame",
+            "galactic",
+            "--healpix-pixel-measure",
+            "apparent_brightness",
+        ]
+        if sky_alias == "gsm"
+        else []
+    )
     result = CliRunner().invoke(
         cli, _simulate_args(antenna_path, "--sky-model", sky_alias, *host, *frame)
     )
@@ -101,6 +110,10 @@ def test_simulate_resolves_registered_sky_alias_to_typed_inputs(
     if sky_alias == "gsm":
         assert (
             simulator.config.sky_model.sources[0].options["output_frame"] == "galactic"
+        )
+        assert (
+            simulator.config.visibility["healpix_pixel_measure"]
+            == "apparent_brightness"
         )
 
 

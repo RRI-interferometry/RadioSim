@@ -2768,16 +2768,38 @@ class VisibilityConfig(StrictFrozenModel):
     #: dropped from every dump, so the document keeps its
     #: ``provenance_sha256``.
     phase_center: PhaseCenterConfig | None = None
+    #: What stays fixed when the direct-sum solver moves a HEALPix pixel to its
+    #: apparent direction: ``catalogue_flux`` (the pixel's flux, with the
+    #: catalogue pixel area) or ``apparent_brightness`` (its brightness, with
+    #: the pixel area in the apparent frame).  Required for a ``rime`` run whose
+    #: ``sky_representation`` has a HEALPix component, refused where no pixel
+    #: is solved, and left out of every dump when absent.
+    healpix_pixel_measure: Literal["catalogue_flux", "apparent_brightness"] | None = (
+        None
+    )
+    #: How the direct-sum solver evaluates a Gaussian point component:
+    #: ``flat_envelope`` (the Fourier transform of the Gaussian on its tangent
+    #: plane, Jones response at the centre) or ``sphere_exact`` (the integral
+    #: over the sphere the m-mode solver uses).  Required at setup when a
+    #: ``rime`` sky has a Gaussian source, and left out of every dump when
+    #: absent.
+    gaussian_source_model: Literal["flat_envelope", "sphere_exact"] | None = None
 
     @model_serializer(mode="wrap")
     def omit_default_phase_center(self, handler: SerializerFunctionWrapHandler) -> Any:
-        """Leave an absent or zenith-drift ``phase_center`` out of every dump."""
+        """Leave an absent or zenith-drift ``phase_center``, and an absent
+        ``healpix_pixel_measure`` or ``gaussian_source_model``, out of every
+        dump."""
         data: Any = handler(self)
         is_default = self.phase_center is None or isinstance(
             self.phase_center, ZenithDriftPhaseCenterConfig
         )
         if is_default and isinstance(data, dict):
             cast(dict[str, Any], data).pop("phase_center", None)
+        if self.healpix_pixel_measure is None and isinstance(data, dict):
+            cast(dict[str, Any], data).pop("healpix_pixel_measure", None)
+        if self.gaussian_source_model is None and isinstance(data, dict):
+            cast(dict[str, Any], data).pop("gaussian_source_model", None)
         return cast(Any, data)
 
 
@@ -4482,6 +4504,80 @@ def _noise_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return issues
 
 
+def _healpix_pixel_measure_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """Return the cross-section rules of ``visibility.healpix_pixel_measure``."""
+    path = "visibility.healpix_pixel_measure"
+    measure = config.visibility.healpix_pixel_measure
+    if config.visibility.sky_representation == "point_sources":
+        if measure is None:
+            return []
+        return [
+            ConfigIssue(
+                path,
+                "healpix_pixel_measure_unused",
+                "must be absent when visibility.sky_representation is "
+                "'point_sources'; no HEALPix pixel is solved",
+            )
+        ]
+    if config.execution.simulator == "mmode":
+        if measure != "apparent_brightness":
+            return []
+        return [
+            ConfigIssue(
+                path,
+                "healpix_pixel_measure_mmode",
+                "'apparent_brightness' is not available under "
+                "execution.simulator='mmode', which keeps the catalogue pixel "
+                "area; use 'catalogue_flux' or execution.simulator='rime'",
+            )
+        ]
+    if measure is not None:
+        return []
+    return [
+        ConfigIssue(
+            path,
+            "healpix_pixel_measure_required",
+            "is required when visibility.sky_representation has a HEALPix "
+            "component: 'catalogue_flux' keeps each pixel's flux (brightness "
+            "times the catalogue pixel area) when aberration moves it, "
+            "'apparent_brightness' keeps its brightness and uses the pixel's "
+            "area in the apparent frame",
+        )
+    ]
+
+
+def _gaussian_source_model_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """Return the rules of ``visibility.gaussian_source_model`` a document decides.
+
+    Whether the field is required depends on the loaded catalogue and is
+    checked at setup.
+    """
+    path = "visibility.gaussian_source_model"
+    model = config.visibility.gaussian_source_model
+    if model is None:
+        return []
+    if config.visibility.sky_representation == "healpix_map":
+        return [
+            ConfigIssue(
+                path,
+                "gaussian_source_model_unused",
+                "must be absent when visibility.sky_representation is "
+                "'healpix_map'; no point component is solved",
+            )
+        ]
+    if config.execution.simulator == "mmode" and model != "sphere_exact":
+        return [
+            ConfigIssue(
+                path,
+                "gaussian_source_model_mmode",
+                "'flat_envelope' is not available under "
+                "execution.simulator='mmode', which integrates a Gaussian source "
+                "over the sphere; use 'sphere_exact' or execution.simulator='rime'",
+            )
+        ]
+    return []
+
+
 def _dask_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     """``execution.dask`` is required with ``backend: dask``, refused otherwise."""
     execution = config.execution
@@ -4518,6 +4614,8 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     # decide which time variant belongs to which simulator.
     issues.extend(_mmode_semantic_issues(config))
     issues.extend(_noise_semantic_issues(config))
+    issues.extend(_healpix_pixel_measure_issues(config))
+    issues.extend(_gaussian_source_model_issues(config))
     issues.extend(_dask_semantic_issues(config))
     issues.extend(_diffuse_frequency_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (

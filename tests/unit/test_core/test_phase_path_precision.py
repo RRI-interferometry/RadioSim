@@ -30,6 +30,7 @@ from radiosim.core.sky.containers import PointSourceData
 from tests.fixtures.configs import (
     backend_execution,
     valid_config_mapping,
+    visibility_section,
     with_receptor_frame,
 )
 
@@ -272,7 +273,7 @@ def _healpix_mapping(
             }
         ],
     }
-    mapping["visibility"] = {"sky_representation": "healpix_map"}
+    mapping["visibility"] = visibility_section("healpix_map")
     return mapping
 
 

@@ -164,6 +164,7 @@ def test_healpix_path_jones_evaluation_parity(
             backend=backend,
             receptors=receptors,
             include_polarization=polarized,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -230,6 +231,7 @@ def test_healpix_path_parity_with_a_circular_receptor(
             backend=backend,
             receptors=receptors,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -406,6 +408,7 @@ def test_healpix_path_parity_with_a_full_efield_beam(
             backend=backend,
             receptors=receptors,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -592,6 +595,7 @@ def test_healpix_path_parity_with_a_configured_term(
             receptors=receptors,
             jones_terms=jones_terms,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -749,6 +753,7 @@ def test_healpix_path_parity_with_the_receptor_frame(
             backend=backend,
             receptors=resolved_receptors,
             jones_terms=jones_terms,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(
@@ -945,13 +950,47 @@ _PARITY_EVERY_TERM = {
     **_PARITY_TROPOSPHERE,
     **_PARITY_IONOSPHERE,
     **_PARITY_CLOSURE_ERROR,
-    **_PARITY_SMEARING,
+    # The feeds of ``Kd`` differ and ``X`` and ``Rc`` are there, so ``Q`` is one
+    # complex factor per product of two feeds.
+    "Q": {
+        **_PARITY_SMEARING["Q"],
+        "bandwidth_delay_terms": ["Rc", "Kd", "X", "T", "Z"],
+    },
 }
 
 _PARITY_7H_CASES = [
     ("M", _PARITY_CLOSURE_ERROR),
     ("Q", _PARITY_SMEARING),
     ("M+Q", {**_PARITY_CLOSURE_ERROR, **_PARITY_SMEARING}),
+    (
+        "Q-delays",
+        {
+            "Kd": {
+                "reference_frequency_hz": 0.0,
+                "per_antenna": [
+                    {"antenna": 1, "feed": 0, "delay_s": 3.0e-7},
+                    {"antenna": 1, "feed": 1, "delay_s": 3.0e-7},
+                ],
+            },
+            **_PARITY_IONOSPHERE_GRADIENT,
+            "Q": {**_PARITY_SMEARING["Q"], "bandwidth_delay_terms": ["Kd", "Z"]},
+        },
+    ),
+    (
+        "Q-feed-delays",
+        {
+            "Rc": {"amplitude": 0.4, "cable_delay_s": 7.0e-7},
+            "Kd": {
+                "reference_frequency_hz": 0.0,
+                "per_antenna": [{"antenna": 1, "feed": 0, "delay_s": 3.0e-7}],
+            },
+            "X": {"reference_frequency_hz": 0.0, "delay_s": 2.0e-7},
+            "Q": {
+                **_PARITY_SMEARING["Q"],
+                "bandwidth_delay_terms": ["Rc", "Kd", "X"],
+            },
+        },
+    ),
 ]
 
 _PARITY_7G_CASES = [
@@ -1034,6 +1073,7 @@ def test_healpix_path_parity_with_a_propagation_term(
             receptors=receptors,
             jones_terms=jones_terms,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)
@@ -1214,6 +1254,7 @@ def test_healpix_path_parity_with_a_baseline_term(
             receptors=receptors,
             jones_terms=jones_terms,
             include_polarization=True,
+            pixel_measure="catalogue_flux",
         )
 
     assert_backend_parity(build, backend_name=backend_name)

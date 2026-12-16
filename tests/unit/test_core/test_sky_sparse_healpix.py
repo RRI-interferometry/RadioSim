@@ -289,6 +289,7 @@ class TestSparseVisibility:
             frequencies=freqs,
             backend=get_backend("numpy"),
             receptors=simulator.receptors,
+            pixel_measure="catalogue_flux",
         )
         dense_vis = calculate_visibility_healpix(
             dense,
@@ -299,6 +300,7 @@ class TestSparseVisibility:
             frequencies=freqs,
             backend=get_backend("numpy"),
             receptors=simulator.receptors,
+            pixel_measure="catalogue_flux",
         )
 
         np.testing.assert_allclose(

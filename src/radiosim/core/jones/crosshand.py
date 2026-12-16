@@ -128,6 +128,14 @@ class CrosshandJones(JonesTerm):
         )
 
     @property
+    def delays_s(self) -> npt.NDArray[np.float64]:
+        """The resolved ``(n_antenna_rows,)`` cross-hand delays, read-only.
+
+        The phase of feed 1 rises with them, so feed 1 is *early* by this much.
+        """
+        return self._delays_s
+
+    @property
     def reference_frequency_hz(self) -> float:
         """``nu_ref``, the frequency at which the delay adds no phase."""
         return self._reference_frequency_hz

@@ -1366,6 +1366,35 @@ class Simulator:
             self._receptor_set, self._beam_assignments, self._sky_model
         )
 
+    def _check_gaussian_source_model_named(self) -> None:
+        """Require ``visibility.gaussian_source_model`` once the sky has Gaussians.
+
+        Only the loaded catalogue says whether a source is extended, so this
+        runs at setup.  ``mmode`` has one model and asks for none.
+        """
+        from radiosim.core.gaussian_sphere import carries_gaussians
+        from radiosim.io.config import ConfigIssue
+        from radiosim.io.config_resolution import ConfigSemanticError
+
+        if (
+            self._resolved.execution.simulator != "rime"
+            or self._resolved.visibility.get("gaussian_source_model") is not None
+            or not carries_gaussians(self._source_arrays)
+        ):
+            return
+        raise ConfigSemanticError(
+            [
+                ConfigIssue(
+                    "visibility.gaussian_source_model",
+                    "gaussian_source_model_required",
+                    "is required because the sky has Gaussian sources: "
+                    "'flat_envelope' multiplies the point visibility by the "
+                    "source's tangent-plane Fourier transform, 'sphere_exact' "
+                    "integrates the source over the sphere, the model 'mmode' uses",
+                )
+            ]
+        )
+
     def _check_beam_plans(self) -> None:
         """Run the beam-loading rules that precede any handler load."""
         from radiosim.core.beam.runtime import check_beam_plans
@@ -1878,6 +1907,7 @@ class Simulator:
             self._source_arrays = None
         else:
             self._source_arrays = self._sky_model.as_point_source_arrays()
+            self._check_gaussian_source_model_named()
 
         self._is_setup = True
         print_success(
@@ -1984,6 +2014,12 @@ class Simulator:
             mmode=self._resolved.execution.mmode,
             era_grid=self._resolve_era_grid(),
             phase_center=self._tracked_phase_center(),
+            healpix_pixel_measure=self._resolved.visibility.get(
+                "healpix_pixel_measure"
+            ),
+            gaussian_source_model=self._resolved.visibility.get(
+                "gaussian_source_model"
+            ),
         )
 
     @property

@@ -9,6 +9,7 @@ claim complete accelerator coverage for the full simulation workflow.
 
 import enum
 import logging
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
@@ -24,8 +25,23 @@ from typing_extensions import override
 # Import backend abstraction
 from radiosim.backends import ArrayBackend
 from radiosim.core.beam import BeamSystem
-from radiosim.core.contraction import baseline_contraction_for
+from radiosim.core.contraction import (
+    ChannelOperands,
+    TimeStep,
+    baseline_contraction_for,
+    block_phase,
+    channel_blocks,
+    contract_channel_block,
+    feed_smearing_at,
+    time_blocks,
+)
 from radiosim.core.gaussian_morphology import icrs_tangent_axes_enu, source_tangent_uv
+from radiosim.core.gaussian_sphere import (
+    GAUSSIAN_SOURCE_MODELS,
+    carries_gaussians,
+    expand_gaussian_sources,
+    run_wavenumber,
+)
 from radiosim.core.iers import (
     require_iers_coverage,
     runs_under_pinned_earth_orientation,
@@ -42,12 +58,13 @@ from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.baseline_errors import (
     BaselineFactors,
     evaluate_baseline_factors,
+    smears_feed_products,
 )
 from radiosim.core.jones.directions import (
     DirectionBatch,
 )
 from radiosim.core.jones.evaluate import evaluate_antenna_jones
-from radiosim.core.jones.geometric import geometric_phase, uvw_in_wavelengths
+from radiosim.core.jones.geometric import uvw_in_wavelengths
 from radiosim.core.jones.parallactic import (
     ParallacticAngleJones,
 )
@@ -131,6 +148,29 @@ def _require_jones_terms(jones_terms: object) -> ResolvedJonesTerms:
             "jones_terms must be an exact ResolvedJonesTerms from resolve_jones_terms()"
         )
     return jones_terms
+
+
+def _require_gaussian_source_model(value: object, source_arrays: Any) -> bool:
+    """Whether this run integrates its Gaussian sources on the sphere.
+
+    The model has two legitimate readings, so a catalogue with a Gaussian row
+    and no stated model raises; without one the model changes nothing.
+    """
+    if value is not None and (
+        type(value) is not str or value not in GAUSSIAN_SOURCE_MODELS
+    ):
+        raise ValueError(
+            "gaussian_source_model must be one of "
+            f"{', '.join(repr(name) for name in GAUSSIAN_SOURCE_MODELS)}"
+        )
+    if not carries_gaussians(source_arrays):
+        return False
+    if value is None:
+        raise ValueError(
+            "gaussian_source_model is required when the sky has Gaussian sources: "
+            "'flat_envelope' or 'sphere_exact'"
+        )
+    return value == "sphere_exact"
 
 
 def _require_frequencies(frequencies: object) -> np.ndarray:
@@ -440,7 +480,7 @@ def _resolved_receptor_terms(
     every ``(time, frequency)`` chain.  That preserves the property for
     the HEALPix path (the constant receptor factor is not rebuilt per time
     sample) and extends it to the point path, which used to reconstruct both
-    terms inside the frequency loop.
+    terms for every channel.
 
     The terms are immutable after construction and their evaluation is pure, so
     sharing them across solver worker threads is safe.
@@ -449,6 +489,32 @@ def _resolved_receptor_terms(
         BasisTransformJones(receptors=receptors, instrument=instrument),
         ReceptorConfigJones(receptors=receptors, instrument=instrument),
     )
+
+
+def reporting_basis_transform(
+    basis_transform_term: BasisTransformJones,
+    row_pairs: Sequence[tuple[int, int]],
+    *,
+    backend: ArrayBackend,
+    dtype: Any,
+) -> Callable[[Any], Any] | None:
+    """Return ``V -> H_p V H_q^H`` on a ``(B, 2, 2)`` block of native products.
+
+    ``H`` does not depend on direction, so it leaves the sum over sources
+    exactly. ``None`` when every antenna reports in its own basis.
+    """
+    matrices = np.stack(basis_transform_term.matrices)
+    if bool(np.all(matrices == np.eye(2))):
+        return None
+    left = backend.asarray(matrices[[p for p, _ in row_pairs]], dtype=dtype)
+    right = backend.asarray(
+        np.conj(np.swapaxes(matrices[[q for _, q in row_pairs]], -1, -2)), dtype=dtype
+    )
+
+    def transform(block: Any) -> Any:
+        return backend.matmul(backend.matmul(left, block), right)
+
+    return transform
 
 
 @runs_under_pinned_earth_orientation
@@ -465,6 +531,7 @@ def _calculate_visibility(
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     *,
     phase_center: TrackedPhaseCenter | None = None,
+    gaussian_source_model: str | None = None,
     _source_bucket_policy: str = PRODUCTION_SOURCE_BUCKET_POLICY,
 ) -> Any:
     """
@@ -522,6 +589,15 @@ def _calculate_visibility(
         same transform as the sources; ``K`` becomes
         ``exp(-2 pi i b.(s - s0(t))/lambda)`` and ``Q`` smears about it.  No
         other term changes: the beam and every DDE see the same ENU directions.
+    gaussian_source_model : {"flat_envelope", "sphere_exact"}, optional
+        How a row with a positive major axis is evaluated; required when the
+        catalogue has one, since both readings are legitimate.
+        ``"flat_envelope"`` multiplies the point visibility by the Fourier
+        transform of the Gaussian on the tangent plane, with the Jones response
+        of the centre and no sky curvature.  ``"sphere_exact"`` integrates the
+        Gaussian over the sphere (:mod:`radiosim.core.gaussian_sphere`), the
+        model the ``mmode`` solver uses, at the cost of one point source per
+        quadrature node.
 
     Returns
     -------
@@ -593,6 +669,26 @@ def _calculate_visibility(
     jones_complex_dtype = backend.get_complex_dtype("accumulation")
     accumulation_real_dtype = backend.get_real_dtype("accumulation")
 
+    # ``sphere_exact`` turns each Gaussian row into the quadrature nodes of its
+    # integral over the sphere, once per run; everything below then sees point
+    # sources only.
+    if _require_gaussian_source_model(gaussian_source_model, source_arrays):
+        catalogue_rows = len(source_arrays["ra_rad"])
+        source_arrays = expand_gaussian_sources(
+            source_arrays,
+            frequencies,
+            run_wavenumber(
+                baseline_vectors_m=instrument.baseline_vectors_enu_m,
+                diameters_m=instrument.diameters_m,
+                frequencies_hz=frequencies,
+            ),
+        )
+        logger.info(
+            "Sphere-exact Gaussian sources: %d catalogue rows became %d nodes",
+            catalogue_rows,
+            len(source_arrays["ra_rad"]),
+        )
+
     # Extract arrays from source_arrays dict
     _ra_rad = source_arrays["ra_rad"]
     _dec_rad = source_arrays["dec_rad"]
@@ -603,11 +699,12 @@ def _calculate_visibility(
     n_freq = len(frequencies)
     sample_times = time_grid.as_astropy()
 
-    # The one compiled kernel, built once per call rather than per step: a fresh
-    # closure on every step would defeat the compilation cache entirely
+    # The one compiled kernel. Solver calls share its leaf, so a compiling
+    # backend reuses the executables of shapes it has already seen.
     contraction = baseline_contraction_for(backend)
-    # The phase path is float64 under every precision configuration.
-    baseline_vectors = backend.asarray(
+    # The phase path is float64 under every precision configuration. Kept on the
+    # host: ``uvw_in_wavelengths`` divides there and places the quotient.
+    baseline_vectors = np.asarray(
         instrument.baseline_vectors_enu_m,
         dtype=PHASE_PATH_REAL_DTYPE,
     )
@@ -636,6 +733,12 @@ def _calculate_visibility(
     _selected_rows = {row for pair in selected_row_pairs for row in pair}
     selected_rows = tuple(
         row for row in range(len(instrument.antenna_numbers)) if row in _selected_rows
+    )
+    # Where each baseline's two antennas sit in the evaluated batch.
+    _position = {row: index for index, row in enumerate(selected_rows)}
+    antenna_pairs = (
+        tuple(_position[row_p] for row_p, _ in selected_row_pairs),
+        tuple(_position[row_q] for _, row_q in selected_row_pairs),
     )
 
     def _zero_cube() -> Any:
@@ -730,19 +833,38 @@ def _calculate_visibility(
     # ===========================================================================
     # TIME LOOP: Iterate over time steps, updating source positions each step
     #
-    # Output accumulation: one (B, 2, 2) block per (time, frequency), one (B, F, 2, 2) block per
-    # time, and exactly one (T, B, F, 2, 2) assembly per call. Nothing is
-    # written into a pre-allocated cube, so an immutable-array backend performs
-    # one assembly instead of T*B*F whole-cube functional copies.
+    # Each time step is prepared on the host on its own (``_time_step``). Steps
+    # that fit one call of the kernel together are then contracted as one block
+    # (``_time_block``).
     #
-    # Because every time step reads only run-constant inputs and produces its
-    # own independent block, contiguous ranges of time indices are exactly the
-    # unit of solver worker parallelism. ``_time_block``
-    # below is that unit; ``execute_time_blocks`` runs it inline for
-    # ``workers=1`` and on a thread pool otherwise, with ordered reassembly.
+    # Output accumulation: one (B, 2, 2) block per time and channel, one
+    # (B, F, 2, 2) block per time, and exactly one (T, B, F, 2, 2) assembly per
+    # call. Nothing is written into a pre-allocated cube, so an immutable-array
+    # backend performs one assembly instead of T*B*F whole-cube functional copies.
+    #
+    # Because every time step reads only run-constant inputs, contiguous ranges
+    # of time indices are exactly the unit of solver worker parallelism.
+    # ``_time_range`` below is that unit; ``execute_time_blocks`` runs it inline
+    # for ``workers=1`` and on a thread pool otherwise, with ordered reassembly.
     # ===========================================================================
-    def _time_block(time_idx: int, empty_block: list[Any]) -> Any:
-        """Compute the ``(B, F, 2, 2)`` output block for one time index."""
+    has_envelope = bool(has_gaussians or baseline_terms)
+    # ``Q`` may smear the products of two native feeds differently. Its factor
+    # then goes inside the sum over sources, so the chains stop short of ``H``
+    # and the contracted block is taken to the reporting basis afterwards.
+    has_feed_smearing = smears_feed_products(baseline_terms)
+    reporting_basis = (
+        reporting_basis_transform(
+            receptor_terms[0],
+            selected_row_pairs,
+            backend=backend,
+            dtype=jones_complex_dtype,
+        )
+        if has_feed_smearing
+        else None
+    )
+
+    def _time_step(time_idx: int) -> TimeStep | None:
+        """Prepare one time index on the host; ``None`` if nothing is visible."""
         current_obstime = sample_times[time_idx]
 
         # ---- host preprocessing (named stage; see _host_preprocess_time_step)
@@ -752,16 +874,7 @@ def _calculate_visibility(
             location,
         )
         if not np.any(above_horizon):
-            # No sources visible at this time - contribute an exactly zero block
-            # so the time axis keeps its slot in the single final assembly.
-            if not empty_block:
-                empty_block.append(
-                    backend.zeros_complex(
-                        (n_baselines, n_freq, 2, 2),
-                        dtype=output_complex_dtype,
-                    )
-                )
-            return empty_block[0]
+            return None
 
         # The tracked centre's ENU direction at this sample, through the same
         # transform as the sources (``None`` keeps the zenith-drift phase).
@@ -999,8 +1112,10 @@ def _calculate_visibility(
             if transport_angle is not None
             else None
         )
-        freq_blocks: list[Any] = []
-        for freq_idx, freq in enumerate(frequencies):
+
+        def _channel_operands(freq_idx: int) -> tuple[ChannelOperands, Any]:
+            """Build one channel's kernel operands, and its ``M`` factor."""
+            freq = frequencies[freq_idx]
             # Resolve Stokes at this observation frequency. Reads the matching
             # channel when per_channel_flux is populated;
             # otherwise applies spectral-index extrapolation + Faraday rotation.
@@ -1033,9 +1148,12 @@ def _calculate_visibility(
                     Q_scaled, U_scaled, angle_xp, xp=xp
                 )
 
-            # Coherency matrices: (n_sources, 2, 2)
-            coherency_matrices = stokes_to_coherency(
-                I_scaled, Q_scaled, U_scaled, V_scaled, xp=xp
+            # Coherency matrices: (n_sources, 2, 2); the unpolarized kernel
+            # specialization reads Stokes I instead.
+            coherency_matrices = (
+                None
+                if is_unpolarized
+                else stokes_to_coherency(I_scaled, Q_scaled, U_scaled, V_scaled, xp=xp)
             )
 
             # Build JonesChain (without K — K is applied separately)
@@ -1054,6 +1172,7 @@ def _calculate_visibility(
                 receptor_terms=receptor_terms,
                 jones_terms=jones_terms,
                 frame_term=frame_term,
+                native_feeds=has_feed_smearing,
             )
 
             # One chain evaluation per selected antenna, through the one
@@ -1070,40 +1189,11 @@ def _calculate_visibility(
                 dtype=jones_complex_dtype,
             )
 
-            # Per-baseline antenna Jones batches: (B, n_sources, 2, 2). These
-            # go through the backend's array namespace rather than through
-            # ``ArrayBackend.stack``, deliberately: ``stack`` is documented as
-            # the solvers' one *accumulation* primitive, and this
-            # is input batching for the kernel, not output accumulation. Keeping
-            # the two apart is what lets the accumulation invariants stay
-            # countable.
-            J_p = xp.stack(
-                [jones_by_row[row_p] for row_p, _ in selected_row_pairs],
-                axis=0,
-            )
-            J_q = xp.stack(
-                [jones_by_row[row_q] for _, row_q in selected_row_pairs],
-                axis=0,
-            )
-
-            # Geometric phase (K), applied separately from the chain because it
-            # is per-baseline, and batched over baselines: (B, n_sources).
             uvw_wavelengths = uvw_in_wavelengths(
                 baseline_vectors_m=baseline_vectors,
                 wavelength_m=float(C_LIGHT) / float(freq),
-            )
-            phase = geometric_phase(
-                uvw_wavelengths=uvw_wavelengths,
-                dir_l=l_dir,
-                dir_m=m_dir,
-                dir_n=n_dir,
                 backend=backend,
-                phase_center_enu=phase_center_enu_t,
             )
-            # The phase argument and its exponential are float64; the phasor
-            # then enters the sum over sources at the accumulation precision,
-            # so a complex128 phasor cannot promote a ``single`` sum.
-            phase = backend.asarray(phase, dtype=jones_complex_dtype)
 
             # Gaussian envelope: scalar attenuation per (baseline, source)
             if has_gaussians:
@@ -1154,38 +1244,120 @@ def _calculate_visibility(
             if not isinstance(envelope, float):
                 envelope = backend.asarray(envelope, dtype=accumulation_real_dtype)
 
-            # The one compiled kernel: one (B, 2, 2) block for
-            # all baselines at this (time, frequency).
-            block = contraction(
-                J_p,
-                J_q,
-                None
-                if is_unpolarized
-                else backend.asarray(coherency_matrices, dtype=jones_complex_dtype),
-                phase,
-                envelope,
-                backend.asarray(I_scaled, dtype=accumulation_real_dtype)
-                if is_unpolarized
-                else None,
+            return (
+                ChannelOperands(
+                    jones=tuple(jones_by_row[row] for row in selected_rows),
+                    coherency=None
+                    if coherency_matrices is None
+                    else backend.asarray(coherency_matrices, dtype=jones_complex_dtype),
+                    stokes_i=backend.asarray(I_scaled, dtype=accumulation_real_dtype)
+                    if is_unpolarized
+                    else None,
+                    uvw_wavelengths=uvw_wavelengths,
+                    envelope=envelope,
+                    feed_smearing=feed_smearing_at(
+                        baseline_factors.feed_smearing,
+                        backend=backend,
+                        real_dtype=accumulation_real_dtype,
+                        complex_dtype=jones_complex_dtype,
+                    ),
+                ),
+                baseline_factors.correlation,
             )
-            if baseline_factors.correlation is not None:
-                # ``M``, elementwise on the kernel's own output shape and
-                # *before* the output cast, so closure errors participate at
-                # accumulation precision.  Nothing
-                # downstream of this line changes: the per-frequency list, the
-                # per-time assembly, and the final cube assembly are unchanged.
-                block = block * baseline_factors.correlation
-            freq_blocks.append(backend.asarray(block, dtype=output_complex_dtype))
 
-        # One (B, F, 2, 2) block for this time step.
-        return backend.stack(freq_blocks, axis=1)
+        return TimeStep(
+            n_sources=n_sources,
+            dir_l=l_dir,
+            dir_m=m_dir,
+            dir_n=n_dir,
+            phase_center_enu=phase_center_enu_t,
+            channel_operands=_channel_operands,
+        )
+
+    def _time_block(steps: list[TimeStep]) -> list[Any]:
+        """Contract one block of time steps: one ``(B, F, 2, 2)`` array a step.
+
+        A block of several steps holds all of their channels and is one call of
+        the kernel. Only a step that is alone can need several channel blocks.
+        """
+        freq_blocks: list[list[Any]] = [[] for _ in steps]
+        for block_channels in channel_blocks(
+            n_freq,
+            n_antennas=len(selected_rows),
+            n_baselines=n_baselines,
+            n_sources=steps[0].n_sources,
+            has_envelope=has_envelope,
+            has_feed_smearing=has_feed_smearing,
+            backend=backend,
+        ):
+            operands, correlations = zip(
+                *(
+                    step.channel_operands(freq_idx)
+                    for step in steps
+                    for freq_idx in block_channels
+                ),
+                strict=True,
+            )
+            # The one compiled kernel, batched over all baselines and every
+            # cell of the block: one (B, 2, 2) block per time step and channel.
+            blocks = contract_channel_block(
+                contraction,
+                operands,
+                antenna_pairs=antenna_pairs,
+                phase=block_phase(
+                    steps,
+                    len(block_channels),
+                    backend=backend,
+                    dtype=jones_complex_dtype,
+                ),
+                backend=backend,
+            )
+            for cell, (block, correlation) in enumerate(
+                zip(blocks, correlations, strict=True)
+            ):
+                if reporting_basis is not None:
+                    block = reporting_basis(block)
+                accumulated = block
+                if correlation is not None:
+                    # ``M``, elementwise on the kernel's own output shape and
+                    # *before* the output cast, so closure errors participate
+                    # at accumulation precision.
+                    accumulated = block * correlation
+                freq_blocks[cell // len(block_channels)].append(
+                    backend.asarray(accumulated, dtype=output_complex_dtype)
+                )
+
+        # One (B, F, 2, 2) block per time step.
+        return [backend.stack(step_blocks, axis=1) for step_blocks in freq_blocks]
 
     def _time_range(start: int, stop: int) -> list[Any]:
         """Compute one contiguous worker share of the time axis, in order."""
-        empty_block: list[Any] = []
-        return [_time_block(time_idx, empty_block) for time_idx in range(start, stop)]
+        outputs: list[Any] = []
+        empty_block: Any = None
+        for steps in time_blocks(
+            (_time_step(time_idx) for time_idx in range(start, stop)),
+            n_times=stop - start,
+            n_channels=n_freq,
+            n_antennas=len(selected_rows),
+            n_baselines=n_baselines,
+            has_envelope=has_envelope,
+            has_feed_smearing=has_feed_smearing,
+            backend=backend,
+        ):
+            if steps is not None:
+                outputs.extend(_time_block(steps))
+                continue
+            # Nothing visible at this time: an exactly zero block keeps the
+            # time axis' slot in the single final assembly.
+            if empty_block is None:
+                empty_block = backend.zeros_complex(
+                    (n_baselines, n_freq, 2, 2),
+                    dtype=output_complex_dtype,
+                )
+            outputs.append(empty_block)
+        return outputs
 
-    time_blocks = execute_time_blocks(
+    cube_blocks = execute_time_blocks(
         _time_range,
         n_times=n_times,
         solver_execution=solver_execution,
@@ -1193,7 +1365,7 @@ def _calculate_visibility(
     )
 
     # One (T, B, F, 2, 2) cube, assembled in a single operation.
-    return backend.stack(time_blocks, axis=0)
+    return backend.stack(cube_blocks, axis=0)
 
 
 def calculate_visibility(
@@ -1208,6 +1380,7 @@ def calculate_visibility(
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
     solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     phase_center: TrackedPhaseCenter | None = None,
+    gaussian_source_model: str | None = None,
 ) -> Any:
     """Calculate point-source visibility with production source scheduling.
 
@@ -1227,6 +1400,7 @@ def calculate_visibility(
         jones_terms=jones_terms,
         solver_execution=solver_execution,
         phase_center=phase_center,
+        gaussian_source_model=gaussian_source_model,
         _source_bucket_policy=PRODUCTION_SOURCE_BUCKET_POLICY,
     )
 
@@ -1251,6 +1425,7 @@ def _build_jones_chain(
     receptor_terms: tuple[BasisTransformJones, ReceptorConfigJones] | None = None,
     jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
     frame_term: ParallacticAngleJones | _BuildFrameTerm | None = _BUILD_FRAME_TERM,
+    native_feeds: bool = False,
 ) -> JonesChain:
     """Build a JonesChain in the canonical order (K excluded).
 
@@ -1314,6 +1489,9 @@ def _build_jones_chain(
         The receptor-frame term already built by :func:`build_receptor_frame_term`
         for this call, or ``None`` for no frame rotation.  Omitted, it is built
         here.
+    native_feeds : bool, optional
+        Stop at the native feeds and leave out ``H``, for a caller that applies
+        it to the contracted visibility (:func:`reporting_basis_transform`).
 
     Returns
     -------
@@ -1357,10 +1535,11 @@ def _build_jones_chain(
             location=location,
         )
     solver_owned: dict[str, JonesTerm] = {
-        "H": basis_transform_term,
         "C": receptor_config_term,
         "E": e_jones,
     }
+    if not native_feeds:
+        solver_owned["H"] = basis_transform_term
     if frame_term is not None:
         solver_owned["P"] = frame_term
     configured = {term.name: term for term in jones_terms.chain_terms}

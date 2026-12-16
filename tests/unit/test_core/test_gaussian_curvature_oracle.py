@@ -21,12 +21,9 @@ Two oracles are formed from the same samples:
   ``docs/user_guide/sky_models.rst`` ("local small-source approximation"),
   evaluated by quadrature instead of by a closed-form envelope.
 
-The solver matches ``linear`` to round-off, which shows the oracle's geometry,
-sign and normalization are right; ``exact`` differs from both by the
-curvature phase, about 1e-4 per unit ``V_XX`` here, so the comparison with
-``exact`` is sensitive to it.  The rime solver does not yet carry that phase
-(cmp-design-1, queue row 88), so the ``exact`` comparison is a strict xfail
-until a sphere-exact Gaussian exists.
+``visibility.gaussian_source_model`` has one value for each.  ``flat_envelope``
+matches ``linear`` to round-off, and differs from ``exact`` by the curvature
+phase, about 1e-4 per unit ``V_XX`` here.  ``sphere_exact`` matches ``exact``.
 
 The oracle's frames use the solver's own Earth-orientation table
 (``pinned_earth_orientation``).  Astropy's default replaces the measured rows of
@@ -76,24 +73,18 @@ ORDER = 48
 LINEAR_ATOL = 1e-9
 #: The exact comparison is limited by how a "Gaussian on the sphere" is
 #: parametrized, not by quadrature: great-circle offsets and gnomonic offsets
-#: give sums that differ by at most 5.8e-9 here (measured).  The tolerance is
-#: about 17 times that.
+#: give sums that differ by at most 5.8e-9 here (measured), and the solver's
+#: orthographic ones sit 1.84e-8 (150x60) and 5.4e-9 (75x30) from
+#: this oracle.
 EXACT_ATOL = 1e-7
-#: The curvature effect |exact - linear| measured on the large case: 1.02e-4
-#: (150" x 60" at 25 deg elevation) and 3.78e-5 on the smaller one.  The
-#: sensitivity check requires it to exceed the exact tolerance a hundredfold.
 CASES = [
     # elevation, azimuth, major ", minor ", pa deg
     (25.0, 80.0, 150.0, 60.0, 30.0),
     (25.0, 80.0, 75.0, 30.0, 30.0),
 ]
-#: Measured max |rime - exact| per (major, minor); the xfail below accepts only
-#: a residual within 2 per cent of it.
+#: Measured max |flat_envelope - exact| per (major, minor): the curvature phase
+#: that model leaves out, a thousand and 380 times ``EXACT_ATOL``.
 CURVATURE_GAP = {(150.0, 60.0): 1.0178e-4, (75.0, 30.0): 3.7835e-5}
-
-
-class CurvaturePhaseGap(Exception):
-    """rime's residual against the sphere is the known missing curvature phase."""
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +111,7 @@ def _sky(centre: SkyCoord, **kwargs: np.ndarray):
     )
 
 
-def _run(root: Path, sky, monkeypatch: pytest.MonkeyPatch):
+def _run(root: Path, sky, monkeypatch: pytest.MonkeyPatch, model: str | None = None):
     root.mkdir()
     mapping = valid_config_mapping(
         root,
@@ -141,6 +132,8 @@ def _run(root: Path, sky, monkeypatch: pytest.MonkeyPatch):
         },
     )
     mapping.setdefault("receptors", {})["frame"] = "celestial"
+    if model is not None:
+        mapping["visibility"]["gaussian_source_model"] = model
     Path(mapping["instrument"]["source"]["path"]).write_text(
         "Name Number BeamID E N U Diameter\n"
         + "".join(
@@ -231,7 +224,7 @@ def _oracle(
     return out
 
 
-def _solve(tmp_path, monkeypatch, case):
+def _solve(tmp_path, monkeypatch, case, model):
     elevation, azimuth, major, minor, pa = case
     centre = _centre(elevation, azimuth)
     result = _run(
@@ -243,6 +236,7 @@ def _solve(tmp_path, monkeypatch, case):
             pa_deg=np.array([pa]),
         ),
         monkeypatch,
+        model,
     )
     times = result.time_grid.as_astropy()
     return centre, times, np.asarray(result.visibilities)[..., 0]
@@ -261,47 +255,26 @@ def test_point_source_matches_the_direct_sum_oracle(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case", CASES, ids=["150x60", "75x30"])
-def test_gaussian_matches_the_linearized_sky_sum(tmp_path, monkeypatch, case):
-    """rime's envelope is the documented first-order model, to round-off."""
-    centre, times, solved = _solve(tmp_path, monkeypatch, case)
+def test_flat_envelope_matches_the_linearized_sky_sum(tmp_path, monkeypatch, case):
+    """``flat_envelope`` is the documented first-order model, to round-off."""
+    centre, times, solved = _solve(tmp_path, monkeypatch, case, "flat_envelope")
     _, _, major, minor, pa = case
     linear = _oracle(centre, major, minor, pa, times, model="linear")
     exact = _oracle(centre, major, minor, pa, times, model="exact")
     np.testing.assert_allclose(solved, linear, rtol=0, atol=LINEAR_ATOL)
-    # Sensitivity: the curvature phase the linear model drops is resolved
-    # by the exact comparison below.
-    assert np.max(np.abs(exact - linear)) > 100 * EXACT_ATOL
+    # It leaves out the curvature phase and nothing else, so its distance from
+    # the curved sky is known; the exact comparison below resolves it.
+    gap = CURVATURE_GAP[(major, minor)]
+    assert np.max(np.abs(solved - exact)) == pytest.approx(gap, rel=0.02)
+    assert gap > 100 * EXACT_ATOL
     # The source is resolved (not a trivially flat envelope).
     assert np.min(np.abs(solved[:, [1, 2, 4]])) < 0.9 * 0.5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=CurvaturePhaseGap,
-    reason=(
-        "cmp-design-1 / queue row 88: rime applies a flat tangent-plane "
-        "Gaussian envelope with no sky-curvature phase "
-        "(src/radiosim/core/visibility.py:1084-1093); measured "
-        "max |rime - exact sphere sum| = 1.018e-4 (150x60 arcsec) and "
-        "3.78e-5 (75x30 arcsec) in V_XX of a 1 Jy source, against a "
-        "tolerance of 1e-7.  When row 88 lands, "
-        "test_gaussian_matches_the_linearized_sky_sum retires: it pins the "
-        "first-order model the fix replaces"
-    ),
-)
 @pytest.mark.parametrize("case", CASES, ids=["150x60", "75x30"])
-def test_gaussian_matches_the_exact_sky_sum(tmp_path, monkeypatch, case):
-    """The curved-sky integral, including ``w (n - 1)`` at every sample.
-
-    Passes inside ``EXACT_ATOL``, raises ``CurvaturePhaseGap`` at the measured
-    gap, and fails outright on any other residual.
-    """
-    centre, times, solved = _solve(tmp_path, monkeypatch, case)
+def test_sphere_exact_matches_the_exact_sky_sum(tmp_path, monkeypatch, case):
+    """The curved-sky integral, including ``w (n - 1)`` at every sample."""
+    centre, times, solved = _solve(tmp_path, monkeypatch, case, "sphere_exact")
     _, _, major, minor, pa = case
     exact = _oracle(centre, major, minor, pa, times, model="exact")
-    residual = float(np.max(np.abs(solved - exact)))
-    if residual <= EXACT_ATOL:
-        return
-    gap = CURVATURE_GAP[(major, minor)]
-    assert abs(residual - gap) <= 0.02 * gap, residual
-    raise CurvaturePhaseGap(f"max |rime - exact| = {residual:.4e}")
+    np.testing.assert_allclose(solved, exact, rtol=0, atol=EXACT_ATOL)

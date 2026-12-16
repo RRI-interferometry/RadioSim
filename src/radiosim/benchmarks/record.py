@@ -69,7 +69,7 @@ __all__ = [
 ]
 
 #: Identity of the benchmark record schema. Bump this, never widen it silently.
-BENCHMARK_SCHEMA_VERSION = "radiosim.benchmark.v1"
+BENCHMARK_SCHEMA_VERSION = "radiosim.benchmark.v2"
 
 #: Identity of the retracing-measurement schema.
 RETRACING_SCHEMA_VERSION = "radiosim.benchmark.retracing.v1"
@@ -173,6 +173,8 @@ class BenchmarkRecord:
     steady_state_min_seconds: float
     steady_state_max_seconds: float
     steady_state_iterations: int
+    first_call_kernel_traces: int
+    steady_state_kernel_traces: int
     host_transfer_seconds: float
     # memory
     peak_host_bytes: int
@@ -1113,27 +1115,32 @@ class ContractionSignatureObservation(_Perf001Record):
         jones_p_shape = cast(tuple[int, ...], self.jones_p_shape)
         jones_q_shape = cast(tuple[int, ...], self.jones_q_shape)
         phase_shape = cast(tuple[int, ...], self.phase_shape)
-        if len(jones_p_shape) != 4 or jones_p_shape[-2:] != (2, 2):
+        # ``F`` is the channel axis the solvers batch over; the synthetic
+        # fixtures leave it out.
+        if len(jones_p_shape) not in (4, 5) or jones_p_shape[-2:] != (2, 2):
             raise _perf001_error(
-                "jones_p_shape", "must have complete leaf shape (B, S, 2, 2)"
+                "jones_p_shape",
+                "must have complete leaf shape (B, S, 2, 2) or (B, F, S, 2, 2)",
             )
         if jones_q_shape != jones_p_shape:
             raise _perf001_error("jones_q_shape", "must equal jones_p_shape")
-        baseline_source_shape = jones_p_shape[:2]
+        baseline_source_shape = jones_p_shape[:-2]
+        signal_shape = jones_p_shape[1:-2]
         if phase_shape != baseline_source_shape:
-            raise _perf001_error("phase_shape", "must equal the Jones (B, S) prefix")
-        source_count = jones_p_shape[1]
+            raise _perf001_error(
+                "phase_shape", "must equal the Jones (B, [F,] S) prefix"
+            )
         if self.coherency_shape is not None and self.coherency_shape != (
-            source_count,
+            *signal_shape,
             2,
             2,
         ):
-            raise _perf001_error("coherency_shape", "must equal (S, 2, 2)")
-        if self.stokes_i_shape is not None and self.stokes_i_shape != (source_count,):
-            raise _perf001_error("stokes_i_shape", "must equal (S,)")
+            raise _perf001_error("coherency_shape", "must equal ([F,] S, 2, 2)")
+        if self.stokes_i_shape is not None and self.stokes_i_shape != signal_shape:
+            raise _perf001_error("stokes_i_shape", "must equal ([F,] S)")
         if self.envelope_shape not in (None, (), baseline_source_shape):
             raise _perf001_error(
-                "envelope_shape", "must be absent, scalar, or have shape (B, S)"
+                "envelope_shape", "must be absent, scalar, or have shape (B, [F,] S)"
             )
         _require_positive_int(self.call_count, field_name="call_count")
         if self.call_count < 2:
@@ -1314,7 +1321,7 @@ class RetracingRecordV2(_Perf001Record):
             )
         positive_kernel_counts = tuple(count for count in kernel_counts if count > 0)
         signature_source_counts = {
-            cast(tuple[int, ...], observation.jones_p_shape)[1]
+            cast(tuple[int, ...], observation.jones_p_shape)[-3]
             for observation in self.observed_signatures
         }
         if signature_source_counts != set(positive_kernel_counts):
@@ -1327,7 +1334,7 @@ class RetracingRecordV2(_Perf001Record):
             observed_calls = sum(
                 observation.call_count
                 for observation in self.observed_signatures
-                if cast(tuple[int, ...], observation.jones_p_shape)[1] == source_count
+                if cast(tuple[int, ...], observation.jones_p_shape)[-3] == source_count
             )
             required_calls = positive_kernel_counts.count(source_count)
             if observed_calls < required_calls:
