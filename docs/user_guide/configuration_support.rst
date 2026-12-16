@@ -98,7 +98,10 @@ Instrument source support
 
 ``layout_file`` supports ``radiosim``, ``casa_loc``, ``measurement_set``,
 ``uvfits``, and ``mwa_metafits``; ``mwa_metafits`` requires
-``antenna_numbering`` (``tile``, ``correlator_input`` or ``tile_rank``).
+``antenna_numbering`` (``tile``, ``correlator_input`` or ``tile_rank``) and
+``tile_height`` (``height_code`` or ``local_up``). The formats that record no
+mount (``radiosim``, ``casa_loc``, ``mwa_metafits``) accept ``mount_type`` and
+``mount_overrides``.
 ``known_telescope`` uses a named registry source with an explicit
 offline/network policy. It is a source kind, not a file format. See
 :doc:`instrument_resolution`.

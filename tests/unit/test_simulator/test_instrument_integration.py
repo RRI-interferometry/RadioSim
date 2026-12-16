@@ -53,7 +53,7 @@ def _instrument_mapping(tmp_path, *, include_diameters: bool = True):
             "location": {
                 "longitude_deg": 21.4283,
                 "latitude_deg": -30.72152,
-                "height_m": 1073.0,
+                "height_m": 1051.69,
             },
         },
         "baseline_selection": {"correlations": "cross"},

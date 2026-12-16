@@ -688,7 +688,7 @@ class TestDirectSumSolver:
         from tests.fixtures.configs import valid_config_mapping
 
         location = EarthLocation.from_geodetic(
-            21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m
+            21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
         )
         obstime = Time("2025-01-01T00:00:00")
         grid = build_observation_time_grid(

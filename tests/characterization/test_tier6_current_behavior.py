@@ -943,7 +943,7 @@ _WORKLOAD_FREQS = np.array([100e6, 101e6], dtype=np.float64)
 # low-level workloads run on the same instrument and time grid the
 # fixture would have produced through ``Simulator.setup()``.
 WORKLOAD_LOCATION = EarthLocation.from_geodetic(
-    21.4283 * u.deg, -30.72152 * u.deg, 1073.0 * u.m
+    21.4283 * u.deg, -30.72152 * u.deg, 1051.69 * u.m
 )
 WORKLOAD_OBSTIME = Time("2025-01-01T00:00:00")
 WORKLOAD_TIME_GRID = build_observation_time_grid(
@@ -2205,6 +2205,22 @@ def test_recommend_executor_is_registry_driven() -> None:
 # fresh processes per Python environment).  Every raw cube is bit-identical to
 # row 62's, so its cube cells stand; row 70's time coordinates enter the digest
 # on top.  A tree holding only those two changes gives the same eight values.
+#
+# When the resolved site became the configured one (queue row 71) the same
+# eight cells moved again and were re-measured in two fresh processes per Python
+# environment: the latitude went from -30.721519999999995 to -30.72152 and the
+# height from 1073.0000000011523 to 1073.0 m, the geocentric position is
+# unchanged, and every raw cube stayed bit-identical.
+#
+# When the shipped configurations took the registry height of HERA, 1051.69 m
+# instead of 1073 m, all sixteen ``osx-arm64`` cells of the four tables moved
+# and were re-measured in two fresh processes per Python environment; with
+# 1073 m put back in the document every earlier value reproduces.  No
+# visibility moved by more than 8.8e-11 (``config.yaml``) or 1.4e-10
+# (``receptor_circular_example.yaml``) of the largest one.
+#
+# The row 71 and HERA-height values were measured on a branch without row 62;
+# at checkpoint 2 the osx-arm64 cells were re-measured on the merged tree.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
@@ -2735,6 +2751,13 @@ _WORKLOAD_SHAPES: dict[str, tuple[int, ...]] = {
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
 # on the linux-64 re-measurement near the top); the osx-64 cells were not, and
 # fail closed until measured there.
+# When the shared test site took the registry height of HERA, 1051.69 m instead
+# of 1073 m, every ``osx-arm64`` cell of the workload tables below was
+# re-measured in two fresh processes per Python environment (46 cells; the
+# cubes moved by 1.2e-10 to 2.0e-10 of their peak, and the parent revision
+# reproduced every earlier value in the same session).  The ``linux-64`` and
+# ``osx-64`` cells still hold the 1073 m values and fail on those platforms
+# until re-measured there.
 _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -2814,10 +2837,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "365e7d9220804f04938fd6ebfcb921cc3493f359ba9d3dcb7582b0db1e89e004",
         ),
         "osx-arm64-py311": (
-            "87ae1a927ffd6ae371979a9b2f11f5b6161acd3075f546e05c4c05f5a9a5e99d",
+            "b8c2eccd34bfd755c6e2ca6ea7bc0269f7117521ff642aa1d2c8200db95cf20d",
         ),
         "osx-arm64-py312": (
-            "87ae1a927ffd6ae371979a9b2f11f5b6161acd3075f546e05c4c05f5a9a5e99d",
+            "b8c2eccd34bfd755c6e2ca6ea7bc0269f7117521ff642aa1d2c8200db95cf20d",
         ),
     },
     "point_gaussian_morphology": {
@@ -2891,10 +2914,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "91b57e6405fff2c0b4206f0b976a2a91f5e67335e2c21118160c05692ee8c4f6",
         ),
         "osx-arm64-py311": (
-            "b4cc91e5852ef3ad5992c76a770950a68580da7ba73142b920cbcdc28d4f2510",
+            "2fba00ae14fad3c780f0b128797767baf2a1d05312c420b9f0dbd913e999f9d0",
         ),
         "osx-arm64-py312": (
-            "b4cc91e5852ef3ad5992c76a770950a68580da7ba73142b920cbcdc28d4f2510",
+            "2fba00ae14fad3c780f0b128797767baf2a1d05312c420b9f0dbd913e999f9d0",
         ),
     },
 }
@@ -3080,10 +3103,10 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
         "80e9c6943f9dbc9a891bfad1076c716961b9e611915487b7d2e3dc039efd6cd6",
     ),
     "osx-arm64-py311": (
-        "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
+        "dbd11f7b50de4a8673f783f0af7876f8fd39dea9e57aa04b81fb36b3faa3ba66",
     ),
     "osx-arm64-py312": (
-        "184bf75e24ce1cb5e20533afb9361d6dfc2b30d3e8d345c4821c63f9b1fc9527",
+        "dbd11f7b50de4a8673f783f0af7876f8fd39dea9e57aa04b81fb36b3faa3ba66",
     ),
 }
 

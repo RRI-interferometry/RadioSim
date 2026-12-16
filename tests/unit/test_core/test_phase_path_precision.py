@@ -36,7 +36,7 @@ from tests.fixtures.configs import (
 _EAST_M = (0.0, 10_000.0, 100_000.0)
 _FREQ_HZ = 150e6
 _C = 299792458.0
-_LON, _LAT, _HEIGHT = 21.4283, -30.72152, 1073.0
+_LON, _LAT, _HEIGHT = 21.4283, -30.72152, 1051.69
 _DEC_DEG = -5.0
 
 #: Measured after the change: at most 2.7e-8 rad on these baselines under

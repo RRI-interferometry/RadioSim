@@ -221,6 +221,47 @@
         "title": "AntennaDiameterOverrideConfig",
         "type": "object"
       },
+      "AntennaMountOverrideConfig": {
+        "additionalProperties": false,
+        "description": "The mount of one antenna named by a tagged reference.",
+        "properties": {
+          "antenna": {
+            "discriminator": {
+              "mapping": {
+                "name": "#/$defs/AntennaNameReference",
+                "number": "#/$defs/AntennaNumberReference"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/AntennaNumberReference"
+              },
+              {
+                "$ref": "#/$defs/AntennaNameReference"
+              }
+            ],
+            "title": "Antenna"
+          },
+          "mount_type": {
+            "enum": [
+              "alt-az",
+              "equatorial",
+              "fixed",
+              "alt-az+nasmyth-l",
+              "alt-az+nasmyth-r"
+            ],
+            "title": "Mount Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "antenna",
+          "mount_type"
+        ],
+        "title": "AntennaMountOverrideConfig",
+        "type": "object"
+      },
       "AntennaNameReference": {
         "additionalProperties": false,
         "description": "Tagged reference to an antenna by its normalized case-sensitive name.",
@@ -3368,7 +3409,7 @@
       },
       "InstrumentConfig": {
         "additionalProperties": false,
-        "description": "Frozen instrument input before any source resolution.\n\nParameters\n----------\nsource\n    Exactly one discriminated source of positions and identities.\nlocation\n    Optional explicit location, required for local-layout formats.\ndefault_diameter_m\n    Optional strict positive fallback diameter.\ndiameter_overrides\n    Ordered, immutable tagged per-antenna diameter overrides.",
+        "description": "Frozen instrument input before any source resolution.\n\nParameters\n----------\nsource\n    Exactly one discriminated source of positions and identities.\nlocation\n    Optional explicit location, required for local-layout formats.\ndefault_diameter_m\n    Optional strict positive fallback diameter.\ndiameter_overrides\n    Ordered, immutable tagged per-antenna diameter overrides.\nmount_type\n    Optional mount of every antenna of a local layout (``radiosim``,\n    ``casa_loc`` or ``mwa_metafits``), formats that record none.  Unset, the\n    mount is unspecified, which the solvers treat as ``fixed``.  Rejected\n    for datasets and known telescopes, whose metadata carry the mount.\nmount_overrides\n    Ordered, immutable tagged per-antenna mounts for an array of mixed\n    mounts; each takes precedence over ``mount_type``.  Local layouts only.",
         "properties": {
           "default_diameter_m": {
             "anyOf": [
@@ -3401,6 +3442,33 @@
               }
             ],
             "default": null
+          },
+          "mount_overrides": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/AntennaMountOverrideConfig"
+            },
+            "title": "Mount Overrides",
+            "type": "array"
+          },
+          "mount_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "alt-az",
+                  "equatorial",
+                  "fixed",
+                  "alt-az+nasmyth-l",
+                  "alt-az+nasmyth-r"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mount Type"
           },
           "source": {
             "discriminator": {
@@ -3888,7 +3956,7 @@
       },
       "LayoutFileSourceConfig": {
         "additionalProperties": false,
-        "description": "One retained local file or dataset instrument source.\n\nParameters\n----------\nkind\n    Discriminator for a layout-file source.\npath\n    Unresolved user-authored path. No filesystem access occurs here.\nformat\n    Exact retained source-format contract.\ntelescope_name\n    Explicit normalized instrument identity where required by the format.\nantenna_numbering\n    Required for ``mwa_metafits`` and rejected for every other format: the\n    TILEDATA column that numbers the antennas.  ``tile`` is the ``Tile``\n    column (the tile ID, as pyuvdata numbers MWA antennas),\n    ``correlator_input`` the ``Antenna`` column (the 0-based correlator\n    slot), and ``tile_rank`` numbers the tiles 1 to N in increasing ``Tile``\n    order (as WODEN does).  The antenna name is ``TileName`` in every case.",
+        "description": "One retained local file or dataset instrument source.\n\nParameters\n----------\nkind\n    Discriminator for a layout-file source.\npath\n    Unresolved user-authored path. No filesystem access occurs here.\nformat\n    Exact retained source-format contract.\ntelescope_name\n    Explicit normalized instrument identity where required by the format.\nantenna_numbering\n    Required for ``mwa_metafits`` and rejected for every other format: the\n    TILEDATA column that numbers the antennas.  ``tile`` is the ``Tile``\n    column (the tile ID, as pyuvdata numbers MWA antennas),\n    ``correlator_input`` the ``Antenna`` column (the 0-based correlator\n    slot), and ``tile_rank`` numbers the tiles 1 to N in increasing ``Tile``\n    order (as WODEN does).  The antenna name is ``TileName`` in every case.\ntile_height\n    Required for ``mwa_metafits`` and rejected for every other format: what\n    the TILEDATA ``Height`` column holds.  ``height_code`` is the MWA\n    definition, under which Height includes the altitude of the array\n    centre: local Up plus 377.8269 m, or the height above the ellipsoid for\n    the long-baseline tiles, as the ``Height_Code`` column says (without\n    that column, the tiles named ``LB...``).  ``local_up`` takes Height as\n    the Up offset from the array centre, unchanged, as pyuvdata does.",
         "properties": {
           "antenna_numbering": {
             "anyOf": [
@@ -3940,6 +4008,22 @@
             ],
             "default": null,
             "title": "Telescope Name"
+          },
+          "tile_height": {
+            "anyOf": [
+              {
+                "enum": [
+                  "height_code",
+                  "local_up"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tile Height"
           }
         },
         "required": [

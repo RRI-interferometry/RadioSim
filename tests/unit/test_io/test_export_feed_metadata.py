@@ -57,7 +57,7 @@ casacore_tables = pytest.importorskip("casacore.tables")
 
 LONGITUDE_DEG = 21.4283
 LATITUDE_DEG = -30.72152
-HEIGHT_M = 1073.0
+HEIGHT_M = 1051.69
 START_ISO = "2025-01-01T00:00:00"
 LOCATION = EarthLocation.from_geodetic(
     LONGITUDE_DEG * u.deg, LATITUDE_DEG * u.deg, HEIGHT_M * u.m
@@ -901,7 +901,7 @@ def test_simulate_refuses_the_missing_order_before_the_run(tmp_path: Path) -> No
         "--longitude",
         "21.4",
         "--height",
-        "1073",
+        "1051.69",
         "--start-time",
         START_ISO,
         "--exposure-rule",

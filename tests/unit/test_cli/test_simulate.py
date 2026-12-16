@@ -28,7 +28,7 @@ def _simulate_args(antenna_path, *extra: str) -> list[str]:
         "--longitude",
         "21.4283",
         "--height",
-        "1073",
+        "1051.69",
         "--start-time",
         "2025-01-01T00:00:00",
         "--exposure-rule",

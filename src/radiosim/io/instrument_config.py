@@ -94,6 +94,14 @@ class LayoutFileSourceConfig(StrictFrozenModel):
         ``correlator_input`` the ``Antenna`` column (the 0-based correlator
         slot), and ``tile_rank`` numbers the tiles 1 to N in increasing ``Tile``
         order (as WODEN does).  The antenna name is ``TileName`` in every case.
+    tile_height
+        Required for ``mwa_metafits`` and rejected for every other format: what
+        the TILEDATA ``Height`` column holds.  ``height_code`` is the MWA
+        definition, under which Height includes the altitude of the array
+        centre: local Up plus 377.8269 m, or the height above the ellipsoid for
+        the long-baseline tiles, as the ``Height_Code`` column says (without
+        that column, the tiles named ``LB...``).  ``local_up`` takes Height as
+        the Up offset from the array centre, unchanged, as pyuvdata does.
     """
 
     kind: Literal["layout_file"] = "layout_file"
@@ -107,6 +115,7 @@ class LayoutFileSourceConfig(StrictFrozenModel):
     ]
     telescope_name: str | None = None
     antenna_numbering: Literal["tile", "correlator_input", "tile_rank"] | None = None
+    tile_height: Literal["height_code", "local_up"] | None = None
 
     @field_validator("path", mode="before")
     @classmethod
@@ -145,15 +154,34 @@ class LayoutFileSourceConfig(StrictFrozenModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def require_mwa_tile_height(self) -> Self:
+        if self.format == "mwa_metafits" and self.tile_height is None:
+            raise ValueError(
+                "tile_height is required for layout format 'mwa_metafits': "
+                "'height_code' (the MWA definition: Height is local Up plus the "
+                "array centre's 377.8269 m, or the height above the ellipsoid for "
+                "the long-baseline tiles) or 'local_up' (Height is already the Up "
+                "offset from the array centre, as pyuvdata reads it)"
+            )
+        if self.format != "mwa_metafits" and self.tile_height is not None:
+            raise ValueError(
+                "tile_height applies only to layout format 'mwa_metafits', "
+                f"not {self.format!r}"
+            )
+        return self
+
     @model_serializer(mode="wrap")
-    def omit_unused_antenna_numbering(
+    def omit_unused_mwa_fields(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
-        # Only an mwa_metafits source has the field, so the configuration
+        # Only an mwa_metafits source has these fields, so the configuration
         # snapshot of every other source keeps its keys and its digest.
         dumped = cast(dict[str, Any], handler(self))
         if self.antenna_numbering is None:
             dumped.pop("antenna_numbering", None)
+        if self.tile_height is None:
+            dumped.pop("tile_height", None)
         return dumped
 
 
@@ -274,6 +302,23 @@ class AntennaDiameterOverrideConfig(StrictFrozenModel):
     diameter_m: _StrictPositiveFiniteFloat
 
 
+#: The mounts the receptor and beam models implement.
+MountType = Literal[
+    "alt-az",
+    "equatorial",
+    "fixed",
+    "alt-az+nasmyth-l",
+    "alt-az+nasmyth-r",
+]
+
+
+class AntennaMountOverrideConfig(StrictFrozenModel):
+    """The mount of one antenna named by a tagged reference."""
+
+    antenna: AntennaReference
+    mount_type: MountType
+
+
 class InstrumentConfig(StrictFrozenModel):
     """Frozen instrument input before any source resolution.
 
@@ -287,12 +332,22 @@ class InstrumentConfig(StrictFrozenModel):
         Optional strict positive fallback diameter.
     diameter_overrides
         Ordered, immutable tagged per-antenna diameter overrides.
+    mount_type
+        Optional mount of every antenna of a local layout (``radiosim``,
+        ``casa_loc`` or ``mwa_metafits``), formats that record none.  Unset, the
+        mount is unspecified, which the solvers treat as ``fixed``.  Rejected
+        for datasets and known telescopes, whose metadata carry the mount.
+    mount_overrides
+        Ordered, immutable tagged per-antenna mounts for an array of mixed
+        mounts; each takes precedence over ``mount_type``.  Local layouts only.
     """
 
     source: InstrumentSourceConfig
     location: InstrumentLocationConfig | None = None
     default_diameter_m: _StrictPositiveFiniteFloat | None = None
     diameter_overrides: tuple[AntennaDiameterOverrideConfig, ...] = ()
+    mount_type: MountType | None = None
+    mount_overrides: tuple[AntennaMountOverrideConfig, ...] = ()
 
     @model_validator(mode="after")
     def require_local_layout_location(self) -> Self:
@@ -305,6 +360,38 @@ class InstrumentConfig(StrictFrozenModel):
                 f"location is required for layout format {self.source.format!r}"
             )
         return self
+
+    @model_validator(mode="after")
+    def reject_mounts_for_sources_that_carry_them(self) -> Self:
+        if self.mount_type is None and not self.mount_overrides:
+            return self
+        if (
+            isinstance(self.source, LayoutFileSourceConfig)
+            and self.source.format in _LOCAL_LAYOUT_FORMATS
+        ):
+            return self
+        shown = (
+            f"layout format {self.source.format!r}"
+            if isinstance(self.source, LayoutFileSourceConfig)
+            else "a known_telescope source"
+        )
+        raise ValueError(
+            "mount_type and mount_overrides apply only to the layout formats that "
+            f"record no mount (radiosim, casa_loc, mwa_metafits), not to {shown}, "
+            "whose own metadata carry it"
+        )
+
+    @model_serializer(mode="wrap")
+    def omit_unused_mounts(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        # A document that names no mount keeps its snapshot keys and digest.
+        dumped = cast(dict[str, Any], handler(self))
+        if self.mount_type is None:
+            dumped.pop("mount_type", None)
+        if not self.mount_overrides:
+            dumped.pop("mount_overrides", None)
+        return dumped
 
 
 class LengthTargetsConfig(StrictFrozenModel):
@@ -396,6 +483,7 @@ class BaselineSelectionConfig(StrictFrozenModel):
 
 __all__ = [
     "AntennaDiameterOverrideConfig",
+    "AntennaMountOverrideConfig",
     "AntennaNameReference",
     "AntennaNumberReference",
     "AntennaReference",
@@ -410,4 +498,5 @@ __all__ = [
     "LengthRangeConfig",
     "LengthRangesConfig",
     "LengthTargetsConfig",
+    "MountType",
 ]

@@ -50,7 +50,7 @@ pixi run doctest                                     # Docstring doctests, scope
 pixi run radiosim --config config.yaml                 # Run simulation from YAML
 pixi run radiosim validate config.yaml                 # Validate config
 pixi run radiosim init                                 # Generate config template
-pixi run radiosim simulate --antenna-layout antenna_layout_examples/hera_5.txt --frequencies 100,150,200 --telescope-name HERA --default-diameter-m 14 --latitude -30.7 --longitude 21.4 --height 1073 --start-time 2025-01-01T00:00:00 --channel-widths-mhz 1,1,1
+pixi run radiosim simulate --antenna-layout antenna_layout_examples/hera_5.txt --frequencies 100,150,200 --telescope-name HERA --default-diameter-m 14 --latitude -30.7 --longitude 21.4 --height 1051.69 --start-time 2025-01-01T00:00:00 --channel-widths-mhz 1,1,1
 ```
 
 Shorthand pixi tasks: `pixi run test`, `pixi run lint`, `pixi run fix`, `pixi run format`, `pixi run typecheck`, `pixi run doctest`.

@@ -87,7 +87,7 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
         "antenna_layout_examples/hera_5.txt --frequencies 100,150,200 "
         "--channel-widths-mhz 1,1,1 "
         "--telescope-name HERA --default-diameter-m 14 "
-        "--latitude -30.7 --longitude 21.4 --height 1073 "
+        "--latitude -30.7 --longitude 21.4 --height 1051.69 "
         "--start-time 2025-01-01T00:00:00\n\n"
         "  # Show version\n"
         "  radiosim --version\n\n"

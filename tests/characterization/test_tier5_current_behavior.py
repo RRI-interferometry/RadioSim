@@ -60,7 +60,7 @@ FREQUENCIES_HZ = np.array([100_000_000.0], dtype=np.float64)
 LOCATION = EarthLocation.from_geodetic(
     21.4283 * u.deg,
     -30.72152 * u.deg,
-    1073.0 * u.m,
+    1051.69 * u.m,
 )
 
 # The linear-to-circular basis matrix, rows ordered (R, L) and columns

@@ -327,6 +327,11 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: packaged IERS table, which the two locked Python environments carry in
 #: different ``astropy-iers-data`` releases, and the cube's platform round-off.
 #: No osx-64 value is recorded yet.
+#: It moved when the resolved site became the configured one (queue row 71:
+#: the latitude and height are hashed, the cube stayed bit-identical) and when
+#: the test site went from 1073 m to HERA's registry height, 1051.69 m (row A3).
+#: Those rows were measured without rows 47 and 62; every cell was re-measured
+#: on the merged tree at checkpoint 2.
 POINT_ONLY_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
         "b16d878a499dcb297ffe2c5124f460bf9f84f9dad5d6e8d659fc09cf4b6161a9"

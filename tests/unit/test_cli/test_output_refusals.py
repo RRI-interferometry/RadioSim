@@ -109,7 +109,7 @@ def _simulate(
             "--longitude",
             "21.4",
             "--height",
-            "1073",
+            "1051.69",
             "--start-time",
             "2025-01-01T00:00:00",
             "--exposure-rule",

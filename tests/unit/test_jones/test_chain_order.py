@@ -45,7 +45,7 @@ TIME_MJD = 60_676.0
 LOCATION = EarthLocation.from_geodetic(
     21.4283 * u.deg,
     -30.72152 * u.deg,
-    1073.0 * u.m,
+    1051.69 * u.m,
 )
 #: The celestial pole the beam systems here are loaded with.
 _POLE_ALTITUDE_RAD = float(LOCATION.lat.rad)

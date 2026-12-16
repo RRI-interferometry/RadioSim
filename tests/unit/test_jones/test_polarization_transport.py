@@ -79,7 +79,7 @@ def test_transport_matches_independent_spherical_oracle(latitude, time):
         ra=[20, 25, 15, 120, 280] * u.deg, dec=[-30.72, -26, -35, 60, -70] * u.deg
     )
     location = EarthLocation.from_geodetic(
-        21.4283 * u.deg, latitude * u.deg, 1073 * u.m
+        21.4283 * u.deg, latitude * u.deg, 1051.69 * u.m
     )
     frame = AltAz(obstime=Time(time), location=location, pressure=0 * u.hPa)
     with iers.conf.set_temp("auto_download", False):

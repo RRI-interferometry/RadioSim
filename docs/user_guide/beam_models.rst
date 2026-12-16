@@ -1230,8 +1230,7 @@ dipole along :math:`\mathbf d_f` then delivers exactly
 \sum_k (J_{\rm native} R(\psi))_{fk}\, e_k`, which is the first-principles
 oracle the gating tests hold the whole public path to. The rotation belongs to
 ``E``, not to ``P``: ``P`` is the identity for the ``fixed`` and unspecified
-mounts every layout-file and known-telescope instrument resolves to, and a
-full-efield beam on any other mount is rejected (see
+mounts, and a full-efield beam on any other mount is rejected (see
 :ref:`Full-efield beams and mounts <full-efield-beams-and-mounts>` below).
 
 Ludwig's third definition (A. C. Ludwig, *The definition of cross

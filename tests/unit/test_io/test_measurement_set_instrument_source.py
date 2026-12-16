@@ -37,7 +37,7 @@ from tests.fixtures.configs import valid_config_mapping  # noqa: E402
 
 _LON_DEG = 21.4283
 _LAT_DEG = -30.72152
-_HEIGHT_M = 1073.0
+_HEIGHT_M = 1051.69
 _ENU_M = np.array(
     [
         [0.0, 0.0, 0.0],

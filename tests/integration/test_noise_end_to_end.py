@@ -121,6 +121,11 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: and their noiseless cubes differ by round-off: at most 4.1e-15 of the peak
 #: between the two Pythons of one platform, 4.9e-13 between osx-arm64 and
 #: linux-64.  No osx-64 value is recorded yet.
+#: They moved again, the cubes still bit-identical, when the resolved site
+#: became the configured one (queue row 71), and again, the cubes too, when
+#: the test site went from 1073 m to HERA's registry height, 1051.69 m (row A3).
+#: The two rows were measured on a branch without rows 47 and 62; every cell
+#: was re-measured on the merged tree at checkpoint 2.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
         "237c3e0ea87c54d9fd80b2f17d13565cea2cb2920200843fca47c7224192a343"

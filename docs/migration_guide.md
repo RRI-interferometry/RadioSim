@@ -257,6 +257,39 @@ read as a boolean, in any configuration field (`radiosim.io.model_base`).
 - Numeric strings keep their meaning: a field that accepted `"1e8"` (a YAML
   float without a decimal point is a string) still does.
 
+## Instrument resolution: tile heights, mounts and exact sites
+
+- An `mwa_metafits` source requires `tile_height`, with no default. Write
+  `tile_height: local_up` to keep the earlier positions, which took the
+  `Height` column as the Up offset. Write `tile_height: height_code` for a file
+  from the MWA archive: `Height` includes the 377.8269 m altitude of the array
+  centre, or is an ellipsoidal height for the long-baseline tiles. Baselines
+  between tiles with `Height_Code` 1 are the same under both, to rounding.
+- A resolved explicit location now equals the configured one. It used to come
+  back from geocentric coordinates with the height changed by up to about
+  2e-9 m, so `instrument_sha256` and `scientific_sha256` can differ from
+  earlier results where the visibilities do not.
+- Antenna positions from Measurement Sets, UVFITS files and known telescopes
+  change by up to about 1e-9 m, towards the exact value.
+- `resolve_instrument(...)` and `resolve_instrument_source(...)` no longer take
+  `enu_from_ecef`, and `radiosim.core.instrument_resolution.EcefToEnu` is gone:
+  RadioSim rotates the relative vectors itself.
+- `get_location_and_time()` without arguments returns the site pyuvdata's
+  registry holds for HERA (-30.72152612068925, 21.42830382686301, 1051.69 m);
+  it returned a site 21.3 m higher. Pass the three values to keep another site.
+  `radiosim init` writes the same height, 1051.69 m, into its template.
+- A local layout can state its mounts with `instrument.mount_type` and
+  `instrument.mount_overrides`.
+
+## Azimuth at a pole and near the zenith
+
+`radiosim.utils.coordinates.radec_to_za_az` returns a defined azimuth at a site
+on a pole (`ra - zenith_ra` at the south pole, `180 deg - (ra - zenith_ra)` at
+the north pole) and the true azimuth for directions within 1e-6 rad of the
+zenith, where it returned 0; only the exact zenith still has azimuth 0.
+`radiosim.core.jones.beam.compute_beam_power_on_radec_grid` passes the same
+azimuths to its beam function. No call changes.
+
 ## Thermal noise
 
 A document can now carry a `noise:` section; see
@@ -602,6 +635,7 @@ instrument:
     format: mwa_metafits
     telescope_name: MWA
     antenna_numbering: correlator_input   # the numbers you had before
+    tile_height: local_up                 # the positions you had before
 ```
 
 `tile` numbers by the `Tile` column (as pyuvdata does) and `tile_rank` numbers

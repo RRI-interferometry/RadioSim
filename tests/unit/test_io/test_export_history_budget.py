@@ -82,7 +82,7 @@ def _simulate(layout: Path, output: Path, output_format: str, channels: int) -> 
             "--longitude",
             "21.4",
             "--height",
-            "1073",
+            "1051.69",
             "--start-time",
             "2025-01-01T00:00:00",
             "--exposure-rule",

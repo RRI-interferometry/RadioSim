@@ -199,7 +199,7 @@ def test_direct_simulate_uses_exact_final_target_and_never_prompts(
             "--longitude",
             "21.4283",
             "--height",
-            "1073",
+            "1051.69",
             "--start-time",
             "2025-01-01T00:00:00",
             "--exposure-rule",

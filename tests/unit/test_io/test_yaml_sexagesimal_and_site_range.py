@@ -245,14 +245,17 @@ def test_ordinary_config_document_loads_unchanged(tmp_path: Path) -> None:
             "channel_widths_hz": [1e6],
         },
     )
+    # A whole number of metres, so that it has an integer spelling.
+    mapping["instrument"]["location"]["height_m"] = 1050.0
     text = yaml.safe_dump(mapping, sort_keys=False)
     # Hand-written spellings a user might choose for the same values.
-    text = text.replace("height_m: 1073.0", "height_m: 1073")
+    text = text.replace("height_m: 1050.0", "height_m: 1050")
     text = text.replace("- 100000000.0", "- 1.0e+8")
     text = text.replace("offline: true", "offline: yes")
     text = text.replace("save_results: false", "save_results: no")
     text = text.replace("num_sources: 2", "num_sources: 010")
     assert "num_sources: 010" in text and "- 1.0e+8" in text
+    assert "height_m: 1050\n" in text
     path = tmp_path / "config.yaml"
     path.write_text(text, encoding="utf-8")
 
@@ -263,7 +266,7 @@ def test_ordinary_config_document_loads_unchanged(tmp_path: Path) -> None:
     assert location is not None
     assert location.longitude_deg == 21.4283
     assert location.latitude_deg == -30.72152
-    assert location.height_m == 1073.0
+    assert location.height_m == 1050.0
     assert runtime.frequency.channel_frequencies_hz == (100e6,)
     assert runtime.execution.offline is True
     assert resolved.workflow.save_results is False
@@ -360,7 +363,7 @@ def _cli_args(antenna_path: Path, lon: str, lat: str, output: Path) -> list[str]
         "--longitude",
         lon,
         "--height",
-        "1073",
+        "1051.69",
         "--start-time",
         "2025-01-01T00:00:00",
         "--exposure-rule",

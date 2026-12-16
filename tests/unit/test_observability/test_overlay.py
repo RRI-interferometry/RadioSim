@@ -79,7 +79,7 @@ def _hera_simulator(tmp_path: Path, *, beam_fits_path: str | None = None):
                 "location": {
                     "longitude_deg": 21.43,
                     "latitude_deg": -30.72,
-                    "height_m": 1073.0,
+                    "height_m": 1051.69,
                 },
             },
             "baseline_selection": {"correlations": "cross"},

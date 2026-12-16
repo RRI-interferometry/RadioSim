@@ -51,7 +51,7 @@ SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 #: The fixture site of ``valid_config_mapping``.
 SITE_LONGITUDE_DEG = 21.4283
 SITE_LATITUDE_DEG = -30.72152
-SITE_HEIGHT_M = 1073.0
+SITE_HEIGHT_M = 1051.69
 
 
 def _packaged_path() -> str:

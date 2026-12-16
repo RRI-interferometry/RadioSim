@@ -256,6 +256,18 @@ Changed (diffuse loaders)
 Added
 ^^^^^
 
+- **The shipped configurations put HERA at 1051.69 m.** The four files in
+  ``configs/`` gave the site a height of 1073 m and now give 1051.69 m, the
+  value in pyuvdata's registry. Longitude and latitude are unchanged. The
+  largest visibility change, relative to the largest visibility of the run,
+  is 8.4e-11 for ``config.yaml``, 1.4e-10 for
+  ``receptor_circular_example.yaml`` and 2.6e-10 for
+  ``hybrid_sky_example.yaml``; ``realistic_foreground_example.yaml`` needs a
+  download and was not compared. ``scientific_sha256`` of every run changes,
+  because it hashes the site. The tests that used 1073 m as the height of
+  HERA use 1051.69 m too. The pins that moved were re-measured on osx-arm64
+  only; with 1073 m the earlier values reproduce there.
+
 - **Exact UTC time grid, full-precision ``start_time`` and a required
   exposure rule (breaking).** ``obs_time.start_time`` is read digit for digit:
   it used to be rounded to the millisecond before the grid was built
@@ -878,6 +890,39 @@ Added
   dispatch level of its CPU, and its cube can differ from the pinned digests at
   round-off. ``pyproject.toml`` disables zarr's pytest plugin (``-p no:zarr``),
   which imported NumPy before ``tests/conftest.py``.
+
+- **Instrument resolution: exact sites and positions, MWA tile heights, mounts
+  on local layouts (breaking).** A dataset's or known telescope's relative ECEF
+  antenna vectors are rotated into ENU directly. They used to be added to the
+  geocentric site position first, where float64 values are 9.3e-10 m apart:
+  for 200 random positions within 3 km per axis at each of three sites the
+  largest error of an ENU component against a 50-digit rotation was 1.3e-9 m
+  and is now 9.3e-13 m. An explicit location within 1 m of the embedded one is
+  still the origin and the vertical of the ENU frame, and the antennas stay in
+  place: with a 0.5 m offset the baselines' ECEF vectors used to change by up
+  to 8.4e-10 m and now change by up to 1.2e-12 m. The configured longitude,
+  latitude and height are the resolved ones; read back from geocentric
+  coordinates they differed by up to 2.3e-9 m in height and 8.5e-14 deg in
+  longitude over 302 configured sites. An ``mwa_metafits`` source requires the
+  new ``tile_height``:
+  ``height_code`` reads ``Height`` as the MWA defines it (local Up plus the
+  array centre's 377.8269 m, or the height above the ellipsoid where
+  ``Height_Code`` is 0 or, without that column, the tile is named ``LB...``),
+  and ``local_up`` takes it as the Up offset, as pyuvdata does and as RadioSim
+  always did, which puts the tiles of a real file about 370 m above the array
+  centre. ``instrument.mount_type`` and ``instrument.mount_overrides`` state
+  the mounts of a ``radiosim``, ``casa_loc`` or ``mwa_metafits`` layout, which
+  before only a dataset or known telescope could have.
+  ``get_location_and_time`` without arguments returns the HERA site of
+  pyuvdata's registry, 1051.69 m high instead of 1073 m. The HERA examples in
+  the README, the documentation, the command-line help, ``examples/`` and the
+  ``radiosim init`` template use that height too. The shipped example
+  ``1101503312_metafits.fits`` has the columns and the ``INSTRUME`` card of a
+  real metafits, so pyuvdata reads it; its tile positions are still made up.
+  ``scientific_sha256`` hashes the resolved site, so it can move, under
+  ``mmode`` too, without the visibilities: those of the two shipped
+  configurations, the pinned noise run and the pinned point-source ``mmode``
+  run did, and all their cubes are bit-identical.
 
 - **Thermal noise.** A new optional ``noise:`` section adds thermal noise to
   the finished cube as a post-solve stage in ``Simulator.run()``, on the host in
@@ -3428,6 +3473,24 @@ Fixed
   nothing called, which fixed the HERA declination and a 5-degree field
   whatever the arguments, and whose job ``plot_observability`` with
   ``background_layer="diffuse"`` does.
+
+- **Azimuth at a polar site and small angular separations.**
+  ``utils.coordinates.radec_to_za_az`` divided by the cosine of the site
+  latitude, so at exactly +90 or -90 degrees it returned 90 or 270 degrees for
+  each of six test sources spread over right ascension; it returned azimuth 0
+  for every direction within 1e-6 rad of the zenith at any site. It now takes
+  the arctangent of the direction's east and north components: at a pole
+  azimuth is the limit along the site's own meridian, continuous with sites
+  next to it, and 300 random directions 1e-9 rad from the zenith have it right
+  to 8.2e-16 rad. ``angular_separation_deg`` took an arccosine, which cannot
+  resolve a few milliarcseconds near 0 and 180 degrees: over 200 random pairs
+  its largest error was 2.1 mas at a 1 mas separation and 3.4 mas at 1 mas
+  short of 180 degrees, and is now 8.9e-16 mas and 1.3e-7 mas (180 degrees
+  itself is stored to 5e-8 mas). The observability planner uses both, so at a
+  polar site it evaluated the reference beam at those azimuths.
+  ``core.jones.beam.compute_beam_power_on_radec_grid`` had its own copy of the
+  azimuth formula, with the same 90 or 270 degrees at a pole and the same
+  azimuth 0 near the zenith; it now calls ``radec_to_za_az``.
 
 - ``plot_frequency_waterfall`` draws its left panel on a log colour scale when
   every value is positive (Stokes I). The linear scale ran from the faintest to

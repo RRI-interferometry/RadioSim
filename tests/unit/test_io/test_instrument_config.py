@@ -67,6 +67,7 @@ def _local_source(
     }
     if format == "mwa_metafits":
         source["antenna_numbering"] = "tile"
+        source["tile_height"] = "height_code"
     return source
 
 

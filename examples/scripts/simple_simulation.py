@@ -91,7 +91,7 @@ def _built_in_simulator(backend: str | None, dask_chunks: str | int | None):
         location=InstrumentLocationConfig(
             longitude_deg=21.4283,
             latitude_deg=-30.72152,
-            height_m=1073.0,
+            height_m=1051.69,
         ),
         default_diameter_m=14.0,
     )

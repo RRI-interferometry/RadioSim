@@ -84,6 +84,7 @@ EXPECTED_FIELDS = {
         "source_sha256",
         "instrument_sha256",
         "antenna_numbering",
+        "tile_height",
     ),
     ResolvedInstrument: ("name", "location", "antennas", "provenance"),
 }
@@ -1366,9 +1367,37 @@ def test_instrument_provenance_holds_a_numbering_exactly_for_mwa_metafits(
     values = {item.name: getattr(reference, item.name) for item in fields(reference)}
     values["source_format"] = source_format
     values["antenna_numbering"] = numbering
+    values["tile_height"] = "height_code" if source_format == "mwa_metafits" else None
 
     if accepted:
         assert InstrumentProvenance(**values).antenna_numbering == numbering
     else:
         with pytest.raises(ValueError, match="antenna_numbering"):
+            InstrumentProvenance(**values)
+
+
+@pytest.mark.parametrize(
+    ("source_format", "tile_height", "accepted"),
+    [
+        ("mwa_metafits", "height_code", True),
+        ("mwa_metafits", "local_up", True),
+        ("mwa_metafits", None, False),
+        ("mwa_metafits", "absolute", False),
+        ("radiosim", None, True),
+        ("radiosim", "local_up", False),
+    ],
+)
+def test_instrument_provenance_holds_a_tile_height_exactly_for_mwa_metafits(
+    source_format, tile_height, accepted
+):
+    reference = _instrument_provenance("b" * 64)
+    values = {item.name: getattr(reference, item.name) for item in fields(reference)}
+    values["source_format"] = source_format
+    values["antenna_numbering"] = "tile" if source_format == "mwa_metafits" else None
+    values["tile_height"] = tile_height
+
+    if accepted:
+        assert InstrumentProvenance(**values).tile_height == tile_height
+    else:
+        with pytest.raises(ValueError, match="tile_height"):
             InstrumentProvenance(**values)

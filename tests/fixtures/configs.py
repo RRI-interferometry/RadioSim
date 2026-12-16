@@ -95,7 +95,7 @@ def valid_config_mapping(
             "location": {
                 "longitude_deg": 21.4283,
                 "latitude_deg": -30.72152,
-                "height_m": 1073.0,
+                "height_m": 1051.69,
             },
             "default_diameter_m": 14.0,
         },
@@ -298,7 +298,7 @@ def legacy_runtime_config_mapping(
                 "taper": {"kind": "gaussian", "edge_taper_db": 10.0},
             },
         },
-        "location": {"lat": -30.72152, "lon": 21.4283, "height": 1073.0},
+        "location": {"lat": -30.72152, "lon": 21.4283, "height": 1051.69},
         "obs_time": {
             "start_time": "2025-01-01T00:00:00",
             "duration_seconds": 2.0,

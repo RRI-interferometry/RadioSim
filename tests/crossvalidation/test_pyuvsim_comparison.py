@@ -108,7 +108,7 @@ REFERENCE_ASTROPY_VERSION = "7.1.0"
 
 LATITUDE_DEG = -30.72152
 LONGITUDE_DEG = 21.42830
-HEIGHT_M = 1073.0
+HEIGHT_M = 1051.69
 TELESCOPE_NAME = "CROSSVAL"
 
 # Coplanar in Up, so the `w` component of every baseline is exactly zero and

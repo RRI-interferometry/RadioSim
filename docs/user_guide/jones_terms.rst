@@ -1295,7 +1295,9 @@ Mounts
      - ``-1``
      - Nasmyth left: ``- el``
 
-An **unspecified** mount is the ``fixed`` case. Under ``az_za`` the elevation
+An **unspecified** mount is the ``fixed`` case. A dataset or known telescope
+carries its mounts; a local layout takes them from ``instrument.mount_type``
+and ``instrument.mount_overrides`` (see :doc:`instrument_resolution`). Under ``az_za`` the elevation
 is the direction's own, as ``jones.P`` applied it; under ``ludwig3`` it is the
 boresight's, a constant turn of the feeds relative to the dish. The sign of the
 Nasmyth term is the one the receptor rotation has always used; its

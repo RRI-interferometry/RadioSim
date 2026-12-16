@@ -72,23 +72,59 @@ def grid_extent(axis_values: np.ndarray) -> tuple[float, float]:
     return start, width
 
 
+def _local_components(
+    ra_deg: np.ndarray | float,
+    dec_deg: np.ndarray | float,
+    origin_ra_deg: np.ndarray | float,
+    origin_dec_deg: np.ndarray | float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return a direction's unit vector along the origin's east, north and up.
+
+    The differences are taken in degrees, where they are exact for nearby
+    directions, and north is written without subtracting two nearly equal
+    products, so all three components keep their relative precision as the
+    direction approaches the origin, its antipode, or a pole.
+    """
+    delta_ra = np.asarray(ra_deg, dtype=float) - np.asarray(origin_ra_deg, dtype=float)
+    delta_ra = np.deg2rad(delta_ra - 360.0 * np.round(delta_ra / 360.0))
+    delta_dec = np.deg2rad(
+        np.asarray(dec_deg, dtype=float) - np.asarray(origin_dec_deg, dtype=float)
+    )
+    sum_dec = np.deg2rad(
+        np.asarray(dec_deg, dtype=float) + np.asarray(origin_dec_deg, dtype=float)
+    )
+    dec = np.deg2rad(dec_deg)
+    origin_dec = np.deg2rad(origin_dec_deg)
+    east = np.cos(dec) * np.sin(delta_ra)
+    near = np.cos(dec) * np.sin(origin_dec)
+    # Measure the turn in right ascension from the closer of the origin's two
+    # meridians: sin(dec -+ dec0) is then the whole of north on it.
+    half = np.abs(delta_ra) / 2.0
+    north = np.where(
+        half <= np.pi / 4.0,
+        np.sin(delta_dec) + 2.0 * near * np.sin(half) ** 2,
+        np.sin(sum_dec) - 2.0 * near * np.cos(half) ** 2,
+    )
+    up = np.sin(dec) * np.sin(origin_dec) + np.cos(dec) * np.cos(origin_dec) * np.cos(
+        delta_ra
+    )
+    return east, north, up
+
+
 def angular_separation_deg(
     ra1_deg: np.ndarray | float,
     dec1_deg: np.ndarray | float,
     ra2_deg: np.ndarray | float,
     dec2_deg: np.ndarray | float,
 ) -> np.ndarray:
-    """Great-circle separation in degrees."""
-    ra1 = np.deg2rad(ra1_deg)
-    dec1 = np.deg2rad(dec1_deg)
-    ra2 = np.deg2rad(ra2_deg)
-    dec2 = np.deg2rad(dec2_deg)
-    delta_ra = np.angle(np.exp(1j * (ra1 - ra2)))
-    cos_sep = np.sin(dec1) * np.sin(dec2) + np.cos(dec1) * np.cos(dec2) * np.cos(
-        delta_ra
-    )
-    cos_sep = np.clip(cos_sep, -1.0, 1.0)
-    return np.rad2deg(np.arccos(cos_sep))
+    """Great-circle separation in degrees, in ``[0, 180]``.
+
+    The angle is an ``atan2`` of the sine and the cosine of the separation, so
+    it stays accurate near 0 and near 180 degrees, where the cosine alone
+    cannot resolve less than a few milliarcseconds.
+    """
+    east, north, up = _local_components(ra2_deg, dec2_deg, ra1_deg, dec1_deg)
+    return np.rad2deg(np.arctan2(np.hypot(east, north), up))
 
 
 def radec_to_za_az(
@@ -97,30 +133,19 @@ def radec_to_za_az(
     zenith_ra_deg: float,
     zenith_dec_deg: float,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Convert RA/Dec coordinates to zenith angle and azimuth."""
-    dec_z = np.deg2rad(zenith_dec_deg)
-    dec = np.deg2rad(dec_deg)
-    # Wrap (ra - zenith_ra) into (-π, π] radians via angle(exp(i·φ)).
-    # The previous implementation applied an extra np.deg2rad to the output,
-    # which shrank the delta to (delta_deg · π/180)·π/180 radians and
-    # collapsed the projected beam into a declination-only stripe.
-    delta_ra = np.angle(np.exp(1j * np.deg2rad(ra_deg - zenith_ra_deg)))
+    """Convert RA/Dec coordinates to zenith angle and azimuth.
 
-    cos_za = np.sin(dec_z) * np.sin(dec) + np.cos(dec_z) * np.cos(dec) * np.cos(
-        delta_ra
-    )
-    cos_za = np.clip(cos_za, -1.0, 1.0)
-    za_rad = np.arccos(cos_za)
-
-    sin_za = np.sin(za_rad)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        sin_az = np.cos(dec) * np.sin(delta_ra) / sin_za
-        cos_az = (np.sin(dec) - np.sin(dec_z) * cos_za) / (np.cos(dec_z) * sin_za)
-
-    sin_az = np.clip(sin_az, -1.0, 1.0)
-    cos_az = np.clip(cos_az, -1.0, 1.0)
-    az_rad = np.arctan2(sin_az, cos_az) % (2.0 * np.pi)
-    az_rad[za_rad < 1e-6] = 0.0
+    Both are in radians; azimuth runs from north through east in ``[0, 2 pi)``
+    and is 0 at the exact zenith.  At a site on a pole, where every direction is
+    south or north, azimuth is the limit of a site approaching the pole along
+    the meridian ``zenith_ra_deg``, the local sidereal time: at the south pole
+    ``ra - zenith_ra``, at the north pole ``180 deg - (ra - zenith_ra)``.
+    """
+    east, north, up = _local_components(ra_deg, dec_deg, zenith_ra_deg, zenith_dec_deg)
+    za_rad = np.arctan2(np.hypot(east, north), up)
+    az_rad = np.arctan2(east, north) % (2.0 * np.pi)
+    # A tiny negative azimuth rounds to 2 pi in the modulo.
+    az_rad = np.where(az_rad >= 2.0 * np.pi, 0.0, az_rad)
     return za_rad, az_rad
 
 
