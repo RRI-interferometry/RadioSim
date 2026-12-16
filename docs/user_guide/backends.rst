@@ -990,7 +990,8 @@ ratio of three alternating pairs, every sample in a fresh process. "One core" an
 
 **Batching the time axis itself gains little.** It only acts where a block holds
 more than one step. There a repeated JAX-CPU solve took 0.91 to 1.00 of the time
-on one core and 0.91 to 1.02 with all cores, except 1.19 on the two-step run; the first call is
+on one core and 0.91 to 1.02 with all cores, except the two-step run (1.19 in the first
+measurement; a second on the same node gave 1.00 to 1.06, and 0.95 for the first call); the first call is
 8 to 11 % slower, because larger shapes are compiled. Evaluating each antenna's
 Jones chain, one array operation after another, dominates such runs: in a profile
 of the 7-antenna, 5-channel, 60-step problem on an Apple M1 Max it took 1.5 of
@@ -1011,7 +1012,9 @@ count: joining the arrays of a 60-step block, up to 2100 in one operation, took
   for 37 antennas with 1000 sources and 16 channels, and from 0.79 to 1.14 for 19
   antennas.
 - Three more four-step problems there, JAX-CPU on one core: 0.95 for 4 antennas,
-  500 sources and 60 times, 0.98 for 2 antennas, 4096 sources and 4 times, and
+  500 sources and 60 times, 0.98 for 2 antennas, 4096 sources and 4 times (a
+  second measurement on the same node gave 1.00 to 1.04, about 1.02, and with
+  all cores 1.08 to 1.17), and
   1.01 for 2 antennas, 4000 sources and 60 times. Their first calls are 15, 9 and
   11 % slower.
 - Apple M1 Max shared with other jobs, the problems of the table, XLA on one
@@ -1037,8 +1040,10 @@ count: joining the arrays of a 60-step block, up to 2100 in one operation, took
 
 The sizes were chosen by sweeps on both machines. *Steps in a JAX call*, 1 to 60
 on five problems: 3 or 4 were fastest, or within 1 % of it, on the 60-step runs
-other than the two-antenna one. There all 60 at once were 2 % faster on the Ryzen
-and 5 % on the M1 Max, with a first call 19 to 20 % slower. A number that leaves
+other than the two-antenna one. There the sweep found all 60 at once 2 % faster on
+the Ryzen and 5 % on the M1 Max, with a first call 19 to 20 % slower; a second
+measurement on the Ryzen found 60 steps 16 % slower than four (0.466 against
+0.400 s, repeated solve), so the cap of four does not rest on that sweep alone. A number that leaves
 a shorter last block costs a second compilation, 0.04 to 0.07 s on the 17-step
 run, as much as the batching saves or more. When these sweeps were made every
 solve paid it; now only the first solve of a process does, and the rule has not
@@ -1199,10 +1204,10 @@ different project of the same name.
 
 The standard pixi gates declare a **CPU-only** ``jax``/``jaxlib`` so the
 NumPy/JAX parity tests actually run rather than being skipped. The
-isolated Linux ``gpu`` environment is readiness infrastructure with a strict
-preflight; it is not an accelerator measurement. The device-named PyPI extras
-``gpu``, ``gpu-cuda``, ``gpu-rocm`` and ``tpu`` were removed before ``0.3.0``:
-RadioSim has measured no accelerator, so an installable extra
-named for one advertised a capability this page explicitly does not claim. A
+isolated Linux ``gpu`` environment has a strict preflight and is the one in
+which the RTX 3090 measurement on this page was made. The device-named PyPI
+extras ``gpu``, ``gpu-cuda``, ``gpu-rocm`` and ``tpu`` were removed before
+``0.3.0``, when RadioSim had measured no accelerator; one GPU measured does not
+make an installable extra for every vendor true, so they stay removed. A
 user with their own accelerator hardware installs the vendor's JAX wheel
 directly, and nothing on this page changes when they do.

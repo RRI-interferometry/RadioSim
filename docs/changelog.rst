@@ -429,7 +429,8 @@ All notable changes to RadioSim are documented here.
     ``double``. Both fingerprints are kept.
   - **Batching the time axis gains little.** On the runs it affects, a repeated
     JAX-CPU solve on one core of a Ryzen 9 5900X took 0.91 to 1.01 of the time;
-    with all cores a two-step run is slower, 1.19, and the first call is 8 to
+    with all cores a two-step run is slower (1.19 in one measurement, 1.00 to
+    1.06 in a second on the same node), and the first call is 8 to
     15 % slower. On an Apple M1 Max a four-step run with 4096 sources is about
     11 % slower. NumPy gains 6 % on a two-antenna run and is unchanged on the
     other ten problems.
