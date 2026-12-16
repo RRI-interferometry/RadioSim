@@ -311,9 +311,10 @@ _IERS_UNMEASURED_ENVIRONMENTS = frozenset({"osx-64-py312"})
 # * Row 54 (pairwise source sums): the HEALPix workloads and the four
 #   configuration cubes, at ``9b781766``.  Its note names the ``config.yaml``
 #   and HEALPix ones; the ``receptor_circular_example.yaml`` cubes also moved
-#   there on linux-64, and of that batch only row 54 changes a point-source sum
-#   (rows 14 and 15 measured no NumPy bit moved), so they are put to it by
-#   elimination, not by a control tree.
+#   there on linux-64 (not on osx-arm64).  The checkpoint verifier's control on
+#   linux-64 py311 confirms it: reverting the one ``backend.stable_sum`` line of
+#   ``core/contraction.py`` to ``backend.sum`` restores both cubes bit for bit,
+#   at that merge and at the checkpoint tip.
 # * Row 69 (``receptor_sha256`` without the receptor's rule): every
 #   ``scientific_sha256`` cell, at the tip, and no raw cube.
 #
