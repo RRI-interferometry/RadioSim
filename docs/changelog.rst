@@ -73,6 +73,32 @@ All notable changes to RadioSim are documented here.
   - The horizon mask and the primary beam ``E`` are still evaluated at the array
     reference position under both choices.
 
+- **The beam ceiling of the m-mode frame certificate is an upper bound.**
+  ``BeamSystem.voltage_operator_ceiling`` could return less than the largest
+  response. It now bounds the response, up to floating-point rounding of the
+  evaluated matrix, for every beam the runtime loads. Sampled maximum, old value
+  and new value in the cases the tests build:
+
+  - a scalar BeamFITS file between two channels, where cubic frequency
+    interpolation exceeds the stored unit peak: 1.25, 1.0, 1.25;
+  - a BeamFITS grid with the horizon halfway between two rows, where bilinear
+    interpolation takes a share of the row below: 3.0, 1.0, 3.0 for a scalar file
+    and 1.273, 1.131, 1.273 for a full-efield one;
+  - ``beams.squint`` on a general feed pair 20 degrees apart, where
+    ``C^-1 D_b C`` is not a unitary change of basis: 3.05, 1.0, 5.67;
+  - a ``numerical_illumination`` whose ``te10_ground_plane_bor1_v1`` waveguide
+    is wide enough for the dish field to change sign, so that it radiates more
+    off axis than on axis (walls of 4 and 2 wavelengths, effective ``f/D`` 0.5):
+    5.34, 1.0, 9.70.
+
+  Visibilities do not change. ``mmode`` refuses squint, so the first, second and
+  fourth cases are the ones its frame certificate could meet. Its error bound for
+  a source that crosses the horizon scales with the square of the ceiling, so
+  such a run gets a wider bound and a new certificate digest. In eight m-mode runs
+  compared with the previous code, the digest moved in two: scalar files read
+  with ``bilinear`` between channels, with a horizon-crossing source. The
+  certificate refused both before and after, and no run changed its outcome.
+
 - **BeamFITS responses between the stored samples.**
 
   - Full-efield files (``normalization: uvbeam_peak_common_v1``) are interpolated
