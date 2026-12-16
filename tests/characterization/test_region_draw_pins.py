@@ -87,6 +87,10 @@ def _regions() -> dict[str, SkyRegion | None]:
 #: They were re-measured again (osx-arm64 py311 and py312, identical, two runs
 #: each) when every Rayleigh-Jeans factor became correctly rounded: the float64
 #: maps moved by at most 2 ulp (3.9e-16 relative) and are unchanged in float32.
+#: The clustered draws were re-measured (osx-arm64 py311 and py312, identical)
+#: when the 2PACF transform began integrating its singular end exactly: the
+#: clustering power it had missed changes every overdensity map, and through it
+#: the counts. The isotropic draws did not move.
 _MEASURED = {
     "sky/poisson_point": (
         71509,
@@ -101,8 +105,8 @@ _MEASURED = {
         "2280af9abbb1766bbd38ada833cfc5ed6b3ae1a2fee01f2a6f99417a9e7b265d",
     ),
     "cone/extragalactic_point_clustered": (
-        7407,
-        "5fba1d28ddd746b2d21f4819482f8ed1eb286e0ce59c0063550d3a5a7a87aac0",
+        7409,
+        "3a8c3efd64372ba63888b9fafe6ce718903d249e823c74a2d03ed63db123548a",
     ),
     "cone/extragalactic_healpix_isotropic": (
         22,
@@ -110,7 +114,7 @@ _MEASURED = {
     ),
     "cone/extragalactic_healpix_clustered": (
         22,
-        "95304c847da15d381d393a60cd568e30a4be8c03f0fc85f16b3a3b0f1545f828",
+        "00905c440b217fb8e44f981a345884f85234d4bdd0ec255c2b5eb9b32573e1bd",
     ),
     "box/poisson_point": (
         6272,
@@ -121,8 +125,8 @@ _MEASURED = {
         "96b028fc42a33f38951663cfab8cec9cf22146f11e7b6878d795bf2b17153694",
     ),
     "box/extragalactic_point_clustered": (
-        5111,
-        "2298ae30c91b950035184336a05a373a9ffca52f2f04fa17767e886d4698be27",
+        5112,
+        "bdb085e99bf980fbe275da48ff54dc97342315fd7f336cb150938699d65ac61f",
     ),
     "box/extragalactic_healpix_isotropic": (
         20,
@@ -130,7 +134,7 @@ _MEASURED = {
     ),
     "box/extragalactic_healpix_clustered": (
         20,
-        "d5bfe3b517aa925c613e3d42fc4d51a7b16a8cccebf46d38c393949e78dae7b1",
+        "2c2484b186cb890da228a6c0a01d5faec97edb9d1ea51a8fe5e0f58cdc64b447",
     ),
     "union/poisson_point": (
         4236,
@@ -141,8 +145,8 @@ _MEASURED = {
         "f877edb659b08b33d9a9396dd69672e19966e863f078bf7a923a811513016627",
     ),
     "union/extragalactic_point_clustered": (
-        3248,
-        "14ca003a43d1d512027da19c8a42031304f7edae0108f5656778bd1ed9df9120",
+        3249,
+        "36ffa15ed4e05ac7236f32d6c0d09957098aa063b832fa9a0c67afb81980039a",
     ),
     "union/extragalactic_healpix_isotropic": (
         14,
@@ -150,7 +154,7 @@ _MEASURED = {
     ),
     "union/extragalactic_healpix_clustered": (
         14,
-        "fdd2c65b56de3435982249a0aa4f9fb6c8a51e291b6815fce0c09579f1c20f0b",
+        "f630f88e7632944d812aceae3699b144a896a38b271b327e10b62021063c6d51",
     ),
 }
 #: The linux-64 cells, measured on 2026-12-11 on ``compute04`` (AMD Ryzen 9
@@ -168,7 +172,10 @@ _MEASURED = {
 #: (``GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-AVX``) moved 16 of the 20
 #: draws, so they also depend on the host's glibc, which the session requires
 #: at its default selection.
-_MEASURED_LINUX_64 = {
+#: The clustered cells are ``None`` since the 2PACF transform changed: their
+#: earlier values describe the old transform and no new ones were measured on
+#: linux-64, so they fail until somebody records them there.
+_MEASURED_LINUX_64: dict[str, tuple[int, str] | None] = {
     "sky/poisson_point": (
         71509,
         "57f80c05708637ff39929d990a38b23d681e5fe8d3e71296e5e36ebe6ae227a3",
@@ -181,18 +188,12 @@ _MEASURED_LINUX_64 = {
         7635,
         "28d88f585911ccc717722a9ceab2775c63528cb4d65fcf342c4fb014b1d9e9d5",
     ),
-    "cone/extragalactic_point_clustered": (
-        7407,
-        "b19fb5e7dd9722da561135c3c2f8cc663d8c47750cd628ad57c1f6198c05aec7",
-    ),
+    "cone/extragalactic_point_clustered": None,
     "cone/extragalactic_healpix_isotropic": (
         22,
         "a9384e9f45f44790fbef07a125468914615196c634b5c50f176341311541d201",
     ),
-    "cone/extragalactic_healpix_clustered": (
-        22,
-        "95304c847da15d381d393a60cd568e30a4be8c03f0fc85f16b3a3b0f1545f828",
-    ),
+    "cone/extragalactic_healpix_clustered": None,
     "box/poisson_point": (
         6272,
         "c53337df7af4ea3b38b7dd988b25ae127bdfce75a239e639f33876ae8e6b47dc",
@@ -201,18 +202,12 @@ _MEASURED_LINUX_64 = {
         4959,
         "b9e6d488d7bf0330d9e5e7a3edc4a72485f3acc4d24dfba75243fd7dfa292dd9",
     ),
-    "box/extragalactic_point_clustered": (
-        5111,
-        "2193fab63befcc394044542de172375c2a7baefe59f7da6f5ea76ac7aabe6ea9",
-    ),
+    "box/extragalactic_point_clustered": None,
     "box/extragalactic_healpix_isotropic": (
         20,
         "f30b24afd316b59f020b49b7ec35542d6698fa08b9c73d63ebda07618af98cb7",
     ),
-    "box/extragalactic_healpix_clustered": (
-        20,
-        "d5bfe3b517aa925c613e3d42fc4d51a7b16a8cccebf46d38c393949e78dae7b1",
-    ),
+    "box/extragalactic_healpix_clustered": None,
     "union/poisson_point": (
         4236,
         "3f7b58e2f5cc0962d21568ec6712b9def54b366660ae51cac12bb03321d2aec9",
@@ -221,18 +216,12 @@ _MEASURED_LINUX_64 = {
         3326,
         "e2601fe693c0a9937188634d8293e469a20b29b293c64b81e5d7dc8d338a6790",
     ),
-    "union/extragalactic_point_clustered": (
-        3248,
-        "b13cebcf62fa7460db8b5e90e0df440bdf9a6d28bd0ebd023f7e71a39a5bea30",
-    ),
+    "union/extragalactic_point_clustered": None,
     "union/extragalactic_healpix_isotropic": (
         14,
         "518ff4800c7f7e6754d4745469d1eb292b2bf512b6858b8439b2dd1dbfcb9af6",
     ),
-    "union/extragalactic_healpix_clustered": (
-        14,
-        "fdd2c65b56de3435982249a0aa4f9fb6c8a51e291b6815fce0c09579f1c20f0b",
-    ),
+    "union/extragalactic_healpix_clustered": None,
 }
 _PINS = {
     "linux-64-py311": _MEASURED_LINUX_64,
@@ -307,5 +296,10 @@ def test_region_draw_matches_its_pin(name):
             "platform that the pre-fix code (22c0764) yields the same cone and "
             "box values before recording it; never reuse another environment's "
             "digest."
+        )
+    if pins[name] is None:
+        pytest.fail(
+            f"The {name!r} pin of {_ENVIRONMENT_KEY!r} has not been measured since "
+            f"the 2PACF transform changed (measured {measured!r})."
         )
     assert measured == pins[name]

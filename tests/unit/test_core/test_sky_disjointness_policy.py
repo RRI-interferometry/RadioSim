@@ -263,6 +263,38 @@ class TestRulesThatPass:
         outcome = _gate([m, p])
         assert (outcome == "pass") if expected == "pass" else expected in outcome
 
+    @pytest.mark.parametrize(
+        ("relative_offset", "expected"),
+        [
+            (0.0, "pass"),
+            (1e-13, "pass"),
+            (-1e-13, "pass"),
+            (1e-11, "coverage gap"),
+            (-1e-11, "double-counted"),
+        ],
+    )
+    def test_rule_2_2_tolerance_is_1e_12(self, relative_offset, expected):
+        """The gate forgives rounding of the scaled cut and nothing larger."""
+        scaled_cut = 2.0 * (200e6 / 408e6) ** -0.7
+        m = _model(
+            "map",
+            "overlapping",
+            "a",
+            source_subtraction=SourceSubtractionStatus.ABOVE_THRESHOLD,
+            source_subtraction_threshold_jy=2.0,
+            source_subtraction_freq_hz=408e6,
+            source_subtraction_gate_mode="reference",
+        )
+        p = _model(
+            "point",
+            "overlapping",
+            "b",
+            flux_completeness_jy=(scaled_cut * (1.0 + relative_offset), 50.0),
+            flux_completeness_freq_hz=200e6,
+        )
+        outcome = _gate([m, p])
+        assert (outcome == "pass") if expected == "pass" else expected in outcome
+
 
 class TestProvenanceRanges:
     @pytest.mark.parametrize(

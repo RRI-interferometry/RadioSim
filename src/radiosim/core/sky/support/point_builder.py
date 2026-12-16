@@ -4,8 +4,8 @@ Consolidates the ``PointSourceData(...)``-from-column-dict construction
 that appears in ``operations/factories.py::create_from_arrays`` and three
 times in ``combine/engine.py`` (spec item B9). The shared builder applies
 the same precision dtypes as ``create_from_arrays`` (RA/Dec in float64,
-the fixed phase-path dtype, flux/Stokes/ref_freq at ``flux`` precision,
-spectral index at ``spectral_index`` precision) and forwards the optional
+the fixed phase-path dtype, flux/Stokes at ``flux`` precision, ref_freq in
+float64, spectral index at ``spectral_index`` precision) and forwards the optional
 morphology / polarization / metadata / spectral / per-channel sub-blocks
 untouched.
 """
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 #: Core columns and the precision sub-component whose dtype they take.
 _POSITION_KEYS = ("ra_rad", "dec_rad")
-_FLUX_KEYS = ("flux", "stokes_q", "stokes_u", "stokes_v", "ref_freq")
+_FLUX_KEYS = ("flux", "stokes_q", "stokes_u", "stokes_v")
 _SPECTRAL_INDEX_KEYS = ("spectral_index",)
 
 #: Flat per-source column keys that pack into the nested sub-dataclasses.
@@ -142,8 +142,10 @@ def point_source_data_from_mapping(
     ``create_from_arrays``:
 
     * ``ra_rad`` / ``dec_rad`` → float64 (the phase path; no precision key)
-    * ``flux`` / ``stokes_q`` / ``stokes_u`` / ``stokes_v`` / ``ref_freq``
+    * ``flux`` / ``stokes_q`` / ``stokes_u`` / ``stokes_v``
       → ``sky_model.flux``
+    * ``ref_freq`` → float64 under every preset (and so is
+      ``rotation_measure``, in :class:`PointPolarization`)
     * ``spectral_index`` → ``sky_model.spectral_index``
 
     Flat optional columns (``rotation_measure``, ``major_arcsec``,
@@ -179,6 +181,7 @@ def point_source_data_from_mapping(
         kwargs[key] = np.asarray(packed[key], dtype=src_dt)
     for key in _FLUX_KEYS:
         kwargs[key] = np.asarray(packed[key], dtype=flux_dt)
+    kwargs["ref_freq"] = np.asarray(packed["ref_freq"], dtype=np.float64)
     for key in _SPECTRAL_INDEX_KEYS:
         kwargs[key] = np.asarray(packed[key], dtype=si_dt)
 

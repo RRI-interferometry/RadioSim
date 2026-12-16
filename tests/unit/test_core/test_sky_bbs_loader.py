@@ -825,9 +825,8 @@ def _with_spectrum(sky):
 def _hybrid(sky):
     from radiosim.core.sky.operations.operations import materialize_healpix_model
 
-    return materialize_healpix_model(
-        sky, nside=2, frequencies=np.array([1e8]), clear_other=False
-    )
+    maps = materialize_healpix_model(sky, nside=2, frequencies=np.array([1e8]))
+    return sky.replace(healpix=maps.healpix)
 
 
 @pytest.mark.parametrize(

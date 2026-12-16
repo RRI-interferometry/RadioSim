@@ -13,8 +13,9 @@ from typing import Any
 import numpy as np
 from pydantic import field_validator, model_validator
 from pydantic.dataclasses import dataclass
+from pydantic_core import ArgsKwargs
 
-from ._shared import _FROZEN_NDARRAY_CONFIG
+from ._shared import _FROZEN_NDARRAY_CONFIG, named_arguments
 from .footprint import (
     DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME,
     CmbBrightness,
@@ -253,12 +254,8 @@ class SkyProvenance:
         3. When ``sky_coverage=FULL_SKY`` is supplied without an explicit
            ``coverage_fraction``, the fraction is filled to 1.0.
         """
-        kwargs: dict[str, Any]
-        if isinstance(values, dict):
-            kwargs = values
-        elif hasattr(values, "kwargs") and isinstance(values.kwargs, dict):
-            kwargs = values.kwargs
-        else:
+        kwargs = named_arguments(cls, values)
+        if kwargs is None:
             return values
         footprint = kwargs.get("coverage_footprint")
         if isinstance(footprint, dict):
@@ -304,7 +301,7 @@ class SkyProvenance:
             if sky_coverage == SkyCoverage.FULL_SKY:
                 kwargs["coverage_fraction"] = 1.0
 
-        return values
+        return kwargs if isinstance(values, dict) else ArgsKwargs((), kwargs)
 
     @model_validator(mode="after")
     def _validate_consistency(self) -> SkyProvenance:

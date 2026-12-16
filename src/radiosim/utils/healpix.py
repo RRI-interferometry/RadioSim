@@ -2,8 +2,9 @@
 
 The pure recommendation helper converts an angular pixel limit into the
 smallest retained power-of-two NSIDE. The derivation uses immutable
-loaded handler feature scales for every selected baseline and exact observation
-frequency. It does not evaluate beams, reload files, or mutate sky state.
+loaded handler feature scales and the length of every selected baseline at each
+exact observation frequency. It does not evaluate beams, reload files, or mutate
+sky state.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from radiosim.core.instrument import AntennaId, ResolvedBaseline
 _MAX_NSIDE = 65536
 _MAX_VALID_NSIDE = 1 << 29
 _SAFETY_FACTOR = 5
+_SPEED_OF_LIGHT_M_PER_S = 299_792_458.0
 _SamplingMetric = Literal[
     "analytic_aperture_support",
     "native_grid_representation_bound",
@@ -103,6 +105,17 @@ def recommend_nside_for_angular_scale(target_angular_scale_rad: object) -> int:
     return int(nside)
 
 
+def _integrand_scale_rad(product_scale: float, fringe_scale: float | None) -> float:
+    """Feature scale of the beam product times the fringe.
+
+    A product of band-limited functions holds the sum of their highest angular
+    frequencies, so the reciprocal scales add, as they do for the two voltages.
+    """
+    if fringe_scale is None:
+        return product_scale
+    return 1.0 / (1.0 / product_scale + 1.0 / fringe_scale)
+
+
 def _clamped_recommendation(limit_rad: float) -> tuple[int, bool]:
     """Return the advisory NSIDE for ``limit_rad`` and whether it was clamped.
 
@@ -120,10 +133,15 @@ def _clamped_recommendation(limit_rad: float) -> tuple[int, bool]:
 class BeamSamplingRequirement:
     """Detached immutable provenance for one HEALPix sampling decision.
 
-    ``product_feature_scale_rad`` is the smallest selected baseline-product
-    voltage feature scale. ``pixel_limit_rad`` applies the exact
-    engineering safety factor of five. A FITS-involving limiting product uses
-    ``native_grid_representation_bound``; this describes the loaded grid
+    The pixel sum of one baseline integrates the product of two antenna
+    voltages and the fringe. ``product_feature_scale_rad`` is the voltage
+    product's feature scale, ``fringe_scale_rad`` the fringe's, wavelength over
+    baseline length (``None`` for an autocorrelation), and
+    ``integrand_feature_scale_rad`` that of the whole product, whose angular
+    frequencies add. The record describes the selected baseline and frequency
+    with the smallest of the last. ``pixel_limit_rad`` applies the exact
+    engineering safety factor of five to it. A FITS-involving limiting product
+    uses ``native_grid_representation_bound``; this describes the loaded grid
     representation and is not a physical beam bandwidth or measured FWHM.
 
     The advice is logging-only and must never fail a run. When
@@ -137,6 +155,8 @@ class BeamSamplingRequirement:
     recommended_nside: int
     actual_pixel_scale_rad: float
     product_feature_scale_rad: float
+    fringe_scale_rad: float | None
+    integrand_feature_scale_rad: float
     pixel_limit_rad: float
     baseline_ant1: AntennaId
     baseline_ant2: AntennaId
@@ -165,6 +185,15 @@ class BeamSamplingRequirement:
             self.product_feature_scale_rad,
             "product_feature_scale_rad",
         )
+        fringe = (
+            None
+            if self.fringe_scale_rad is None
+            else _positive_finite_float(self.fringe_scale_rad, "fringe_scale_rad")
+        )
+        integrand = _positive_finite_float(
+            self.integrand_feature_scale_rad,
+            "integrand_feature_scale_rad",
+        )
         limit = _positive_finite_float(self.pixel_limit_rad, "pixel_limit_rad")
         frequency = _positive_finite_float(self.frequency_hz, "frequency_hz")
         expected_pixel = _pixel_scale_rad(self.actual_nside)
@@ -172,8 +201,15 @@ class BeamSamplingRequirement:
             raise ValueError(
                 "actual_pixel_scale_rad must equal healpy.nside2resol(actual_nside)"
             )
-        if limit != feature / float(_SAFETY_FACTOR):
-            raise ValueError("pixel_limit_rad must equal product_feature_scale_rad / 5")
+        if integrand != _integrand_scale_rad(feature, fringe):
+            raise ValueError(
+                "integrand_feature_scale_rad must combine product_feature_scale_rad "
+                "and fringe_scale_rad"
+            )
+        if limit != integrand / float(_SAFETY_FACTOR):
+            raise ValueError(
+                "pixel_limit_rad must equal integrand_feature_scale_rad / 5"
+            )
         if type(self.recommended_nside_clamped) is not bool:
             raise TypeError("recommended_nside_clamped must be an exact bool")
         if (self.recommended_nside, self.recommended_nside_clamped) != (
@@ -193,6 +229,11 @@ class BeamSamplingRequirement:
         ant2 = AntennaId(self.baseline_ant2.number, self.baseline_ant2.name)
         if ant1.number > ant2.number:
             raise ValueError("baseline endpoint ordering must be canonical")
+        if (fringe is None) != (ant1 == ant2):
+            raise ValueError(
+                "fringe_scale_rad must be None for an autocorrelation and a scale "
+                "for a cross-correlation"
+            )
 
         for field_name in ("handler_id_p", "handler_id_q"):
             handler_id = getattr(self, field_name)
@@ -239,6 +280,8 @@ class BeamSamplingRequirement:
             "recommended_nside": self.recommended_nside,
             "actual_pixel_scale_rad": self.actual_pixel_scale_rad,
             "product_feature_scale_rad": self.product_feature_scale_rad,
+            "fringe_scale_rad": self.fringe_scale_rad,
+            "integrand_feature_scale_rad": self.integrand_feature_scale_rad,
             "pixel_limit_rad": self.pixel_limit_rad,
             "baseline_ant1": {
                 "number": self.baseline_ant1.number,
@@ -340,8 +383,10 @@ def derive_beam_sampling_requirement(
     """Derive canonical advice from loaded handlers and selected baselines.
 
     Ties retain stable selected-baseline order followed by exact observation
-    frequency order. Any invalid, incomplete, ambiguous, non-finite, or
-    unmatched canonical state raises :class:`BeamSamplingDerivationError`.
+    frequency order. The limit resolves the beam product and the fringe of each
+    baseline; the sky's own structure is not part of it. Any invalid, incomplete,
+    ambiguous, non-finite, or unmatched canonical state raises
+    :class:`BeamSamplingDerivationError`.
     """
     if type(selected_baselines) is not tuple or not selected_baselines:
         raise BeamSamplingDerivationError(
@@ -445,6 +490,8 @@ def derive_beam_sampling_requirement(
     limiting: (
         tuple[
             float,
+            float,
+            float | None,
             ResolvedBaseline,
             float,
             str,
@@ -494,9 +541,17 @@ def derive_beam_sampling_requirement(
                     f"baseline {baseline.ant1.number}-{baseline.ant2.number} at "
                     f"{frequency_hz!r} Hz."
                 )
-            if limiting is None or product_scale < limiting[0]:
+            fringe_scale = (
+                None
+                if baseline.is_autocorrelation
+                else _SPEED_OF_LIGHT_M_PER_S / frequency_hz / baseline.length_m
+            )
+            integrand_scale = _integrand_scale_rad(product_scale, fringe_scale)
+            if limiting is None or integrand_scale < limiting[0]:
                 limiting = (
+                    integrand_scale,
                     product_scale,
+                    fringe_scale,
                     baseline,
                     frequency_hz,
                     handler_id_p,
@@ -508,14 +563,18 @@ def derive_beam_sampling_requirement(
         raise BeamSamplingDerivationError(
             "selected baseline and observation frequency domain is empty."
         )
-    feature, baseline, frequency, handler_p, handler_q, metric = limiting
-    limit = feature / float(_SAFETY_FACTOR)
+    integrand, feature, fringe, baseline, frequency, handler_p, handler_q, metric = (
+        limiting
+    )
+    limit = integrand / float(_SAFETY_FACTOR)
     recommended, clamped = _clamped_recommendation(limit)
     return BeamSamplingRequirement(
         actual_nside=actual_nside_value,
         recommended_nside=recommended,
         actual_pixel_scale_rad=_pixel_scale_rad(actual_nside_value),
         product_feature_scale_rad=float(feature),
+        fringe_scale_rad=fringe,
+        integrand_feature_scale_rad=float(integrand),
         pixel_limit_rad=float(limit),
         baseline_ant1=baseline.ant1,
         baseline_ant2=baseline.ant2,

@@ -163,7 +163,6 @@ def load_test_sources(
             nside=nside,
             frequencies=frequencies,
             memmap_path=memmap_path,
-            clear_other=True,
         )
 
     return sky
@@ -449,7 +448,6 @@ def load_poisson_confusion(
             nside=nside,
             frequencies=np.asarray(frequencies, dtype=np.float64),
             memmap_path=memmap_path,
-            clear_other=True,
         )
 
     return sky

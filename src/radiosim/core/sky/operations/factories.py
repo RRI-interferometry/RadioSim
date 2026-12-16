@@ -138,7 +138,7 @@ def create_from_arrays(
     if stokes_v is None:
         stokes_v = np.zeros(n, dtype=flux_dt)
     if ref_freq is None:
-        ref_freq = np.full(n, reference_frequency or 0.0, dtype=flux_dt)
+        ref_freq = np.full(n, reference_frequency or 0.0, dtype=np.float64)
 
     point = point_source_data_from_mapping(
         {

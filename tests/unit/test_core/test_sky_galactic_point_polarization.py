@@ -176,12 +176,28 @@ def test_galactic_linear_polarization_follows_transformed_direction(
         np.testing.assert_allclose(
             arrays[key], expected, rtol=5e-7 if dtype == "float32" else 2e-14
         )
-    np.testing.assert_allclose(
-        arrays["spectral_index"],
-        2.0,
-        rtol=0,
-        atol=1e-6 if dtype == "float32" else 1e-12,
+    # Every channel is carried, Q/U by the rotation of the reference channel.
+    scale = (
+        np.array([0.25, -0.5, 1.0])[:, None]
+        * ((FREQUENCIES_HZ / FREQUENCIES_HZ[CHANNEL]) ** 2)[:, None]
     )
+    i_scale = ((FREQUENCIES_HZ / FREQUENCIES_HZ[CHANNEL]) ** 2)[:, None]
+    np.testing.assert_array_equal(arrays["channel_frequencies"], FREQUENCIES_HZ)
+    np.testing.assert_allclose(
+        arrays["per_channel_flux"],
+        i_scale * owner.maps[CHANNEL, pixels] * _physical_flux_factor(),
+        rtol=5e-7 if dtype == "float32" else 2e-14,
+    )
+    for key, expected in (
+        ("per_channel_stokes_q", expected_q),
+        ("per_channel_stokes_u", expected_u),
+    ):
+        np.testing.assert_allclose(
+            arrays[key],
+            scale * expected,
+            rtol=tolerance,
+            atol=tolerance * amplitude.max(),
+        )
     np.testing.assert_array_equal(
         arrays["ref_freq"], np.full(len(pixels), FREQUENCIES_HZ[CHANNEL], dtype=dtype)
     )

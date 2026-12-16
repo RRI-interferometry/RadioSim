@@ -6,10 +6,41 @@ import the dataclasses from :mod:`radiosim.core.sky.containers` instead.
 
 from __future__ import annotations
 
+from dataclasses import fields
+from typing import Any, cast
+
 import numpy as np
 from pydantic import ConfigDict
+from pydantic_core import ArgsKwargs
 
 _FROZEN_NDARRAY_CONFIG = ConfigDict(arbitrary_types_allowed=True)
+
+
+def named_arguments(cls: type, values: object) -> dict[str, Any] | None:
+    """Constructor arguments of a container by field name, as a new dict.
+
+    A ``mode="before"`` model validator receives a mapping, or an
+    ``ArgsKwargs`` holding positional and keyword arguments apart. Reading
+    the keywords alone would make a validator depend on the call style, so
+    positional arguments are named here in field order. The caller's own
+    mapping is never changed.
+
+    Returns ``None`` for an input the validator cannot name: another type, too
+    many positional arguments, or one argument given twice. The constructor
+    then reports the call itself.
+    """
+    if isinstance(values, dict):
+        return dict(cast("dict[str, Any]", values))
+    if not isinstance(values, ArgsKwargs):
+        return None
+    names = [item.name for item in fields(cls) if item.init]
+    keywords: dict[str, Any] = dict(values.kwargs or {})
+    if len(values.args) > len(names):
+        return None
+    positional = dict(zip(names, values.args, strict=False))
+    if positional.keys() & keywords.keys():
+        return None
+    return {**positional, **keywords}
 
 
 def _freeze(arr: np.ndarray | None) -> np.ndarray | None:
@@ -64,6 +95,17 @@ def _require_floating_array(arr: np.ndarray | None, *, label: str) -> None:
             "Integer, complex, and object arrays are rejected by the raw "
             "sky container."
         )
+
+
+def as_float64_column(arr: np.ndarray, *, label: str) -> np.ndarray:
+    """Return a floating column as float64, the same object when it already is.
+
+    Used for the per-source columns that no precision preset may shorten: a
+    reference frequency and a rotation measure enter the spectral ratio and the
+    Faraday angle, where a float32 value is off by up to half its spacing.
+    """
+    _require_floating_array(arr, label=label)
+    return arr.astype(np.float64, copy=False)
 
 
 def validate_frequency_axis(

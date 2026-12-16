@@ -1823,7 +1823,23 @@ formula and naturally yields :math:`s_p/2`; an auto-only selection evaluates
 every selected auto. Stable selected-baseline order followed by exact frequency
 order breaks equal-scale ties.
 
-The allowed HEALPix pixel scale is the minimum product scale divided by the
+The pixel sum of a baseline also has to resolve its fringe, whose scale is the
+wavelength over the baseline length, :math:`f_{pq}(\nu) = \lambda / |b_{pq}|`.
+The integrand is the voltage product times the fringe, so their angular
+frequencies add as well:
+
+.. math::
+
+   t_{pq}(\nu) =
+   \left(s_{pq}(\nu)^{-1} + |b_{pq}| / \lambda\right)^{-1},
+
+with no fringe term on an autocorrelation. A pixel coarser than the fringe
+aliases it: for a fringe alone over the whole sphere (no beam, no horizon, 40
+random directions, NSIDE 32 and 64), the pixel sum was off by 1.1e-2 to 3.2e-2 of
+the autocorrelation at 0.5 and 1 pixel per :math:`\lambda / |b|`, and by at most
+1.3e-4 from 2 pixels up. The sky's own structure is not part of the advice.
+
+The allowed HEALPix pixel scale is the minimum :math:`t_{pq}` divided by the
 fixed engineering safety factor five. The recommendation is the smallest
 power-of-two NSIDE, no larger than 65536, that satisfies that limit. Advice is
 logging-only: neither the requested NSIDE nor an already loaded payload is
@@ -1832,7 +1848,8 @@ resampled, mutated, or changed automatically. A coarse grid produces:
 .. code-block:: text
 
    HEALPix nside={actual} has pixel scale {pixel_rad:.6g} rad, above the
-   beam-product limit {limit_rad:.6g} rad (smallest feature {feature_rad:.6g} rad,
+   sampling limit {limit_rad:.6g} rad (smallest feature {feature_rad:.6g} rad from
+   the beam product, {product_rad:.6g} rad, and the fringe, {fringe_rad:.6g} rad;
    safety factor 5, baseline {p}-{q}, frequency {frequency_hz:.6g} Hz). Use at least
    nside={recommended}; the run's NSIDE is unchanged.
 
@@ -1844,7 +1861,7 @@ smallest native-grid step sits on the first zenith-angle ring, at roughly
 :math:`\sin(\Delta\theta)\,\Delta\phi`, so a 0.5° × 0.5° grid already asks for
 a pixel finer than NSIDE 65536. Point-source runs log no NSIDE advice at all.
 
-The baseline, frequency, handler identities, metric kind, feature scale, pixel
+The baseline, frequency, handler identities, metric kind, feature scales, pixel
 limit, and recommendation identify the exact limiting canonical product.
 Missing, ambiguous, non-finite, non-positive, or unmatched state raises
 ``BeamSamplingDerivationError`` rather than disabling advice.

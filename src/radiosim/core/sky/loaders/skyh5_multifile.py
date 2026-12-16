@@ -914,13 +914,13 @@ def _read_point_channel_cubes(
         if pc_v is not None:
             pc_v[fi] = stokes_arr[3, 0, :].astype(flux_dt)
 
-    pc_flux = finalize_cube(pc_flux, scratch, "pc_flux")
+    pc_flux = finalize_cube(pc_flux)
     if pc_q is not None:
-        pc_q = finalize_cube(pc_q, scratch, "pc_q")
+        pc_q = finalize_cube(pc_q)
     if pc_u is not None:
-        pc_u = finalize_cube(pc_u, scratch, "pc_u")
+        pc_u = finalize_cube(pc_u)
     if pc_v is not None:
-        pc_v = finalize_cube(pc_v, scratch, "pc_v")
+        pc_v = finalize_cube(pc_v)
 
     return _PointChannelCubes(
         ra_rad=icrs_frame.ra_rad,
@@ -1024,7 +1024,7 @@ def _assemble_point_sky(
                 "stokes_q": q_ref[mask],
                 "stokes_u": u_ref[mask],
                 "stokes_v": v_ref[mask],
-                "ref_freq": np.full(n_kept, ref_freq_hz, dtype=flux_dt),
+                "ref_freq": np.full(n_kept, ref_freq_hz, dtype=np.float64),
                 "source_name": source_name,
                 "spectrum": PointSpectrum(
                     flux=_masked_cube(cubes.flux),

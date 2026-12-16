@@ -7,9 +7,9 @@ Mittal et al. 2024 (MNRAS 534, 1317, their eqs. 7-9): a power-law 2PACF
 
 (default parameters from Rana & Bagla 2019, MNRAS 485, 5891, fitted to
 TGSS ADR1 at 150 MHz) is converted to an angular power spectrum ``C_ell``
-by Gauss-Legendre quadrature of
+by quadrature of
 
-    C_ell = 2 pi * integral_{-1}^{1} C(arccos x) P_ell(x) dx,
+    C_ell = 2 pi * integral_0^pi C(chi) P_ell(cos chi) sin(chi) d chi,
 
 realized as a Gaussian overdensity map ``delta`` from explicitly seeded
 spherical-harmonic coefficients, and turned into per-pixel Poisson rates
@@ -17,7 +17,9 @@ spherical-harmonic coefficients, and turned into per-pixel Poisson rates
 
 Deviations from the ``epspy`` reference implementation, by design:
 
-* ``C_ell`` is computed by direct quadrature up to a caller-chosen
+* ``C_ell`` is computed by quadrature in the separation, with the
+  ``chi**-gamma`` singularity at zero separation integrated exactly, up to a
+  caller-chosen
   ``lmax`` (typically ``3 * nside - 1``) instead of ``transformcl`` with a
   fixed 200-point grid, so the clustering realization is not silently
   band-limited to ``ell <= 199`` at high resolution.
@@ -28,15 +30,20 @@ Deviations from the ``epspy`` reference implementation, by design:
 * Spherical-harmonic coefficients are drawn from the caller's
   :class:`numpy.random.Generator` (``epspy`` uses healpy's global RNG).
 * Pixels with ``1 + delta < 0`` are clipped to zero rate with a logged
-  warning (``epspy`` terminates the process); an error is raised only when
-  the clipped fraction is large enough to invalidate the Gaussian model.
+  warning (``epspy`` terminates the process), and the remaining rates are
+  scaled down so that the total expected count is the one before clipping; an
+  error is raised only when the clipped fraction is large enough to invalidate
+  the Gaussian model.
 """
 
 from __future__ import annotations
 
+import importlib
 import logging
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from .healpy import lazy_healpy as hp
 
@@ -53,12 +60,54 @@ DEFAULT_CLIP_ERROR_FRACTION = 0.25
 _NEGATIVE_CL_RTOL = 1e-4
 
 
+#: Largest phase ``lmax * chi`` (rad) one quadrature panel spans. Both rules
+#: below integrate a polynomial times a cosine of this range to rounding.
+_PANEL_PHASE_RAD = 16.0
+_SINGULAR_PANEL_NODES = 48
+_PANEL_NODES = 32
+
+
+def _separation_quadrature(
+    gamma: float, lmax: int
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Nodes ``chi`` (rad) and weights for ``chi**-gamma sin(chi) f(chi)``.
+
+    ``f`` may oscillate as fast as ``cos(lmax * chi)`` over ``[0, pi]``. The
+    first panel, which touches zero separation, uses the Gauss-Jacobi rule of
+    the weight ``chi**(1 - gamma)``, so the singularity is part of the rule and
+    the rest of the integrand is smooth. The others are Gauss-Legendre panels
+    that double in length away from it until one spans the phase limit.
+    """
+    special: Any = importlib.import_module("scipy.special")
+
+    step = _PANEL_PHASE_RAD / lmax
+    first = min(np.pi, step)
+    t, w = special.roots_jacobi(_SINGULAR_PANEL_NODES, 0.0, 1.0 - gamma)
+    chi = 0.5 * first * (1.0 + t)
+    # sin(chi) = chi * sinc, and chi**(1 - gamma) is the rule's own weight.
+    nodes: list[npt.NDArray[np.float64]] = [chi]
+    weights: list[npt.NDArray[np.float64]] = [
+        (0.5 * first) ** (2.0 - gamma) * w * np.sinc(chi / np.pi)
+    ]
+
+    edges = [first]
+    while edges[-1] < np.pi:
+        edges.append(min(np.pi, edges[-1] + min(step, edges[-1])))
+    if len(edges) > 1:
+        t, w = np.polynomial.legendre.leggauss(_PANEL_NODES)
+        starts = np.asarray(edges[:-1])[:, None]
+        half = 0.5 * np.diff(edges)[:, None]
+        chi = (starts + half * (1.0 + t)).ravel()
+        nodes.append(chi)
+        weights.append((half * w).ravel() * chi**-gamma * np.sin(chi))
+    return np.concatenate(nodes), np.concatenate(weights)
+
+
 def power_law_acf_to_cl(
     amplitude: float,
     gamma: float,
     lmax: int,
     *,
-    n_quad: int | None = None,
     zero_monopole: bool = True,
 ) -> np.ndarray:
     """Transform the power-law 2PACF into an angular power spectrum.
@@ -72,9 +121,6 @@ def power_law_acf_to_cl(
         integrand stays integrable at zero separation.
     lmax
         Highest multipole to compute (inclusive).
-    n_quad
-        Gauss-Legendre node count. Defaults to ``max(4096, 2 * (lmax + 1))``
-        so the highest requested multipole stays resolved.
     zero_monopole
         Zero out ``C_0`` (default). See the module docstring.
 
@@ -92,10 +138,10 @@ def power_law_acf_to_cl(
     if lmax < 1:
         raise ValueError(f"lmax must be at least 1, got {lmax!r}.")
 
-    nodes = n_quad if n_quad is not None else max(4096, 2 * (lmax + 1))
-    x, w = np.polynomial.legendre.leggauss(int(nodes))
-    chi_deg = np.degrees(np.arccos(np.clip(x, -1.0, 1.0)))
-    weighted_acf = w * amplitude * chi_deg**-gamma
+    chi, weights = _separation_quadrature(float(gamma), int(lmax))
+    x = np.cos(chi)
+    # The amplitude is quoted at 1 degree of separation.
+    weighted_acf = weights * amplitude * np.degrees(1.0) ** -gamma
 
     cl = np.empty(lmax + 1, dtype=np.float64)
     p_prev = np.ones_like(x)
@@ -173,7 +219,12 @@ def clustered_pixel_rates(
     """Per-pixel Poisson rates ``nbar * (1 + delta)`` with clip handling.
 
     Pixels where ``1 + delta < 0`` are clipped to zero rate with a logged
-    warning. When the clipped fraction exceeds ``clip_error_fraction`` the
+    warning. Clipping alone would raise the expected total count (by
+    ``sigma phi(1/sigma) + Phi(1/sigma) - 1`` for a Gaussian ``delta`` of
+    standard deviation ``sigma``, 8 % at ``sigma = 1``), so the rates that remain are
+    scaled by one factor that restores the total ``nbar * sum(1 + delta)``. The
+    source density is then the source counts' own; the contrast of the clipped
+    field is not that of ``delta``. When the clipped fraction exceeds ``clip_error_fraction`` the
     Gaussian overdensity model itself is invalid for the requested 2PACF
     parameters and a ``ValueError`` is raised instead.
     """
@@ -200,7 +251,16 @@ def clustered_pixel_rates(
             rates.size,
             100.0 * fraction,
         )
+        total = float(np.sum(rates))
         rates[negative] = 0.0
+        kept = float(np.sum(rates))
+        if total <= 0.0:
+            raise ValueError(
+                "The clustered source rates sum to no sources over the map; the "
+                "Gaussian overdensity model is not valid for the requested 2PACF "
+                "parameters. Reduce the 2PACF amplitude."
+            )
+        rates *= total / kept
     return rates
 
 

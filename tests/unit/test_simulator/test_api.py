@@ -1141,6 +1141,8 @@ def test_sampling_derivation_precedes_device_backend_network_and_sky(
             recommended_nside=nside,
             actual_pixel_scale_rad=pixel,
             product_feature_scale_rad=pixel * 10.0,
+            fringe_scale_rad=None,
+            integrand_feature_scale_rad=pixel * 10.0,
             pixel_limit_rad=pixel * 2.0,
             baseline_ant1=simulator.baselines[0].ant1,
             baseline_ant2=simulator.baselines[0].ant2,
@@ -1308,8 +1310,10 @@ def test_coarse_pre_sky_warning_is_exact_ordered_and_never_mutates_nside(
     expected = (
         f"HEALPix nside=64 has pixel scale "
         f"{requirement.actual_pixel_scale_rad:.6g} rad, above the "
-        f"beam-product limit {requirement.pixel_limit_rad:.6g} rad "
-        f"(smallest feature {requirement.product_feature_scale_rad:.6g} rad, "
+        f"sampling limit {requirement.pixel_limit_rad:.6g} rad "
+        f"(smallest feature {requirement.integrand_feature_scale_rad:.6g} rad "
+        f"from the beam product, {requirement.product_feature_scale_rad:.6g} rad, "
+        f"and the fringe, {requirement.fringe_scale_rad:.6g} rad; "
         f"safety factor 5, baseline "
         f"{requirement.baseline_ant1.number}:{requirement.baseline_ant1.name}-"
         f"{requirement.baseline_ant2.number}:{requirement.baseline_ant2.name}, "
@@ -1364,9 +1368,12 @@ def test_post_sky_warning_uses_actual_loaded_nside_without_mutation(
     ]
     assert requested_nsides == [64]
     assert simulator._sky_model.healpix.nside == 32
-    assert len(messages) == 1
-    assert messages[0].startswith("HEALPix nside=32 has pixel scale ")
-    assert messages[0].endswith("the run's NSIDE is unchanged.")
+    # NSIDE 64 is too coarse for this baseline's fringe, so the requested grid is
+    # reported before the sky load and the loaded one after it.
+    assert len(messages) == 2
+    assert messages[0].startswith("HEALPix nside=64 has pixel scale ")
+    assert messages[1].startswith("HEALPix nside=32 has pixel scale ")
+    assert messages[1].endswith("the run's NSIDE is unchanged.")
 
 
 def test_point_only_setup_derives_once_and_emits_no_nside_warning(

@@ -94,7 +94,7 @@ class TestAllocationHelpers:
         scratch = ensure_scratch_dir(str(tmp_path))
         arr = allocate_cube((2, 24), np.float32, scratch, "i_maps")
         arr[0] = 1.0
-        ro = finalize_cube(arr, scratch, "i_maps")
+        ro = finalize_cube(arr)
         assert isinstance(ro, np.memmap)
         with pytest.raises(ValueError):
             ro[0] = 2.0

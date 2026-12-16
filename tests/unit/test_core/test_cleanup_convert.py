@@ -35,6 +35,7 @@ from radiosim.core.sky.support.healpix_geometry import (
     gnomonic_rotate,
     pixel_solid_angle,
 )
+from tests.support.great_circle import at_pixel_centre
 
 # ---------------------------------------------------------------------------
 # point_sources_to_healpix_maps
@@ -197,11 +198,19 @@ def test_iquv_allocates_when_polarized():
     for m in (q_maps, u_maps, v_maps):
         assert m is not None
         assert m.shape == (1, npix)
-    # Q flux conserved through K round-trip.
+    # Q and U come back through K, in the basis of the pixel centre.
     omega = pixel_solid_angle(nside)
     occ = np.flatnonzero(i_maps[0] > 0)[0]
-    q_jy = float(q_maps[0, occ]) * rayleigh_jeans_factor(150e6, omega)
-    assert q_jy == pytest.approx(2.0, rel=1e-6)
+    jy_per_kelvin = rayleigh_jeans_factor(150e6, omega)
+    expected = at_pixel_centre(
+        np.array([2.0 + 1.0j]), kw["ra_rad"], kw["dec_rad"], nside
+    )[0]
+    assert float(q_maps[0, occ]) * jy_per_kelvin == pytest.approx(
+        expected.real, rel=1e-6
+    )
+    assert float(u_maps[0, occ]) * jy_per_kelvin == pytest.approx(
+        expected.imag, rel=1e-6
+    )
 
 
 def test_multi_freq_flat_spectrum_constant_in_jy():
@@ -333,7 +342,8 @@ def test_healpix_to_point_precision_fast_float32():
     assert arrays["flux"].dtype == flux_dt
     assert arrays["stokes_q"].dtype == flux_dt
     assert arrays["ra_rad"].dtype == pos_dt
-    assert arrays["ref_freq"].dtype == flux_dt
+    # A frequency is float64 under every preset.
+    assert arrays["ref_freq"].dtype == np.float64
 
 
 def test_healpix_to_point_peak_pixel_location():

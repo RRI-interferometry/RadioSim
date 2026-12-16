@@ -151,21 +151,15 @@ def _tangent_north_east(vectors: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def _transport_angle(source: np.ndarray, target: np.ndarray) -> np.ndarray:
     """Position angle of ``source``'s North, carried to ``target``.
 
-    The source North vector is parallel-transported along the great circle
-    from each source direction to its target direction (``(3, n)`` unit
-    vectors, never antipodal here) and its position angle is measured North
-    through East in the target basis. This is the ``angle`` of
-    :func:`~radiosim.core.polarization_transport.transport_linear_stokes`.
+    Both are ``(3, n)`` unit vectors, never antipodal here. See
+    :func:`~radiosim.core.polarization_transport.great_circle_transport_angle`.
     """
+    from radiosim.core.polarization_transport import great_circle_transport_angle
+
     source_north, _ = _tangent_north_east(source)
     target_north, target_east = _tangent_north_east(target)
-    cosine = np.sum(source * target, axis=0)
-    carried = source_north - (
-        np.sum(source_north * target, axis=0) / (1.0 + cosine)
-    ) * (source + target)
-    return np.arctan2(
-        np.sum(carried * target_east, axis=0),
-        np.sum(carried * target_north, axis=0),
+    return great_circle_transport_angle(
+        source.T, source_north.T, target.T, target_north.T, target_east.T
     )
 
 

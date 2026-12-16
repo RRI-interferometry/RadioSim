@@ -24,6 +24,19 @@ from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.directions import equatorial_from_horizontal
 
 
+def icrs_to_galactic_coordinates(
+    ra_rad: npt.NDArray[np.float64], dec_rad: npt.NDArray[np.float64]
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Return the Galactic longitude and latitude (radians) of ICRS positions."""
+    galactic = cast(
+        Any, SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs")
+    ).galactic
+    return (
+        np.asarray(galactic.l.rad, dtype=np.float64),
+        np.asarray(galactic.b.rad, dtype=np.float64),
+    )
+
+
 def icrs_to_galactic_tangent_angle(
     ra_rad: npt.NDArray[np.float64], dec_rad: npt.NDArray[np.float64]
 ) -> npt.NDArray[np.float64]:
@@ -183,6 +196,34 @@ def tangent_rotation_angle(
     b = np.sum(east_image * target_north, axis=-1)
     d = np.sum(east_image * target_east, axis=-1)
     return np.asarray(np.arctan2(c - b, a + d), dtype=np.float64)
+
+
+def great_circle_transport_angle(
+    source: npt.NDArray[np.float64],
+    source_north: npt.NDArray[np.float64],
+    target: npt.NDArray[np.float64],
+    target_north: npt.NDArray[np.float64],
+    target_east: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """Return the position angle of each source's North, carried to a target.
+
+    The North vector at ``source`` is parallel-transported along the great
+    circle to ``target`` and its position angle is measured North through East
+    in the target basis: the ``angle`` of :func:`transport_linear_stokes`. All
+    arguments are unit vectors in one Cartesian frame, shape ``(..., 3)``; the
+    two directions must not be antipodal.
+    """
+    cosine = np.sum(source * target, axis=-1)
+    carried = source_north - (np.sum(source_north * target, axis=-1) / (1.0 + cosine))[
+        ..., None
+    ] * (source + target)
+    return np.asarray(
+        np.arctan2(
+            np.sum(carried * target_east, axis=-1),
+            np.sum(carried * target_north, axis=-1),
+        ),
+        dtype=np.float64,
+    )
 
 
 def transport_linear_stokes(

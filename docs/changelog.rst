@@ -207,6 +207,87 @@ All notable changes to RadioSim are documented here.
     new identities, and RadioSim's readers refuse files written under the old
     ones; see the migration guide.
 
+- **Sky support code: clustering, memmap files, union deduplication, linear
+  polarization and the HEALPix sampling advice.**
+
+  - The angular power spectrum of clustered extragalactic sources is no longer
+    short at high multipoles. The quadrature missed the singular end of the
+    ``chi**-gamma`` correlation. With ``gamma = 0.8`` it was 0.97 % low at
+    multipole 100, 4.8 % at 383 and 26 % at 1535; against a 40-digit closed form
+    (``gamma`` 0.05, 0.821, 1.5 and 1.95, multipoles 0 to 383) the new one is
+    within 1e-10. Every clustered draw of ``extragalactic_point_sources``
+    changes; isotropic draws do not. ``power_law_acf_to_cl`` loses its
+    ``n_quad`` argument.
+  - Clustered source rates that fall below zero are still clipped, and the
+    others are now scaled so that the expected number of sources stays that of
+    the source counts. Clipping raised it: by 8.3 % for a Gaussian overdensity
+    of standard deviation 1 and by 19 % at 1.4. A draw with nothing clipped is
+    not touched by this.
+  - Sky maps written under a ``memmap_path`` that already holds maps go to new
+    files (``i_maps-2.dat`` and so on). They overwrote the files earlier models
+    still read: a 1 Jy map became a 50 Jy one, ``with_memmap_backing`` into a
+    model's own directory zeroed it, and combining in an input's directory lost
+    that input. ``finalize_cube`` takes the array alone.
+  - A catalogue query over a union of regions drops a row only when its
+    position agrees too, not on the name or identifier alone, which dropped
+    distinct components listed under one name.
+  - **Breaking:** ``compute_linear_polarization`` evaluates point sources at
+    ``frequency`` with their spectrum and rotation measure; it returned the
+    reference values whatever the frequency. A model holding both points and a
+    map needs the new ``payload`` argument; its points were ignored.
+  - The HEALPix sampling advice counts the fringe of each selected baseline. It
+    looked at the beams alone and called a grid fine that aliases long
+    baselines. ``BeamSamplingRequirement`` gains ``fringe_scale_rad`` and
+    ``integrand_feature_scale_rad``, and the warning names both scales. It is
+    still a log message: no NSIDE changes. Runs with long baselines get larger
+    recommendations than before.
+
+- **Sky containers: units, checks, dense copies and float64 columns.** Old
+  values were measured on ``af63110``.
+
+  - A HEALPix map given in ``Jy/sr`` is held in the kelvin of the law the model
+    declares. It was always converted with Rayleigh-Jeans, and a
+    ``brightness_conversion="planck"`` model then read that kelvin with the
+    Planck law. Uniform NSIDE 4 maps at 120 and 150 MHz: a 1000 Jy/sr map came
+    back 1.3e-3 and 2.5e-3 low and a 1 Jy/sr map 0.78 and 0.97 low; both now
+    return the given intensity within 4e-16. The same holds for Q, U and V
+    under ``polarization_brightness_conversion``, and for
+    ``coherent_brightness_conversion``. ``HealpixData.intensity_maps`` is new
+    and names the maps given in ``Jy/sr``. Maps given in kelvin are unchanged.
+  - A ``Jy/sr`` map passed to ``HealpixData`` with positional arguments is
+    converted. It was stored unconverted, so a 1000 Jy/sr map at 150 MHz became
+    1000 K instead of 1.4466 K. ``SkyModel`` likewise applies its precision to a
+    positional payload, and ``SkyProvenance`` derives its coverage fields from
+    positional arguments; both read keyword arguments alone.
+  - ``SkyModel.check()`` reports positions that are not directions in radians,
+    non-finite Stokes Q/U/V, rotation measures, spectral coefficients and
+    sampled spectra, and map pixels that are not finite or are
+    ``healpy.UNSEEN``; it passed all of them. It warns about a source whose
+    polarized flux exceeds ``|I|``.
+  - ``HealpixData.to_dense()`` works on a sparse map with attached native
+    polarization evidence, such as one reloaded with ``load_skyh5``; it raised
+    ``native identity materialization mismatch``. The new
+    ``SkyModel.to_dense()`` densifies a model and issues the evidence again for
+    the dense map.
+  - ``ref_freq`` and the rotation measure are float64 in every container, under
+    every precision preset. ``single`` and ``mixed`` rounded them to float32:
+    151234567 Hz was stored 7 Hz low. ``with_reference_frequency`` re-anchors at
+    the requested frequency, not at its float32 neighbour. Results under those
+    two presets change where the package evaluates the catalogue on the host.
+    Sample: 200 polarized power-law sources with rotation measures within 100
+    rad/m^2, two antennas, two time samples. Metric: largest difference from the
+    ``double`` cube over its largest visibility. A catalogue tabulated at the
+    run's channels went from 1.1e-5 to 6e-7, a re-anchored one from 8.8e-6 to
+    4.8e-6, a rasterized one from 4.2e-6 to 3.6e-6. A plain catalogue keeps its
+    bits (8.8e-6), because the direct-sum solver itself evaluates a closed-form
+    spectrum in float32 there. ``double`` cubes are bit-identical in all four.
+  - **Breaking:** ``materialize_healpix_model`` refuses a model that also holds
+    a HEALPix map; it returned the rasterized sources and discarded that map.
+    ``prepare_sky_model`` adds the sources to the map.
+  - **Breaking:** ``healpix_map_to_point_arrays`` refuses Q/U/V maps when
+    neither ``freq_index`` nor ``observation_frequencies`` says which channel
+    the plane is; it returned unpolarized sources.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
@@ -3395,6 +3476,58 @@ Fixed
   degree offset per feed, ``max|E_0 - E_1|`` over three directions was ``0.15``
   for one such couple of pairs and ``0.36`` for the single feeds). The key now
   carries the whole geometry. Ideal pairs were not affected and keep their keys.
+- **Point and HEALPix conversion** (``materialize_healpix_model``,
+  ``materialize_point_sources_model``, the functions beneath them, and the
+  point contributions of a ``healpix_map`` combination). Old values below were
+  measured on ``730a354``.
+
+  - Point-source Q/U are parallel-transported to the pixel centre when they are
+    binned, in ICRS and Galactic maps. A map's Q/U are written, and read by the
+    HEALPix solver, in the North/East basis of the pixel centre, but each
+    source's values were binned as they stood at its own position. Sample:
+    20,000 directions uniform on the sphere (NumPy ``default_rng(50)``) and
+    four near the poles and the RA wrap, one source kept per pixel. Metric: the
+    largest error of the pixel's polarization angle against a Rodrigues
+    rotation of the polarization direction. It was 0.43 degrees at 20 to 40
+    degrees of declination and 2.9 at 60 to 80 (NSIDE 64), and 45 and 28 at 85
+    to 90 (NSIDE 16 and 64); it is now at most 2e-14 degrees at NSIDE 16, 64
+    and 256 over the same declination bands. Polarized maps made from sources
+    away from pixel centres change; I and V do not. The transport is the one
+    ``regrid_healpix_model`` already used, now shared
+    (``polarization_transport.great_circle_transport_angle``).
+  - **Breaking:** HEALPix-to-point conversion keeps zero and negative Stokes-I
+    pixels with their Q/U/V. It kept positive pixels alone, so a zero-mean
+    Rayleigh-Jeans map became a positive sky and lost the polarization of the
+    rest. Sample: NSIDE 8, 100 MHz, I drawn with a 100 K standard deviation and
+    its mean removed, Q and U with 30 K. 383 of 768 pixels were kept, the total
+    I went from 0 (8.6e-12 Jy of rounding) to 156,279 Jy and the sum of ``|Q|``
+    from 94,517 to 45,828 Jy; all 768 pixels and both sums are now kept. Only a
+    pixel that is exactly zero in every map and channel is left out. A
+    non-finite or ``healpy.UNSEEN`` pixel raises ``ValueError``; NaN and
+    ``UNSEEN`` pixels were skipped silently. The test
+    ``test_negative_temperatures_ignored`` had fixed the old count and is
+    replaced.
+  - **Breaking:** the converted sources carry the map's values at every channel
+    in a ``PointSpectrum`` instead of a least-squares power law per pixel, and
+    their ``spectral_index`` is 0 and unused. Q, U and V also keep each
+    channel's own value instead of following Stokes I. Sample: 768 pixels at
+    100, 150 and 200 MHz with log-slopes from -3 to -2 and log-curvatures
+    within 0.5. The largest relative Stokes-I error was 5.6e-2 at 150 MHz and
+    6.5e-3 at 200 MHz and is now 0. Such sources have no value between or
+    outside the map's channels: a request there raises, where the fit
+    answered. A closed-form catalogue combined with a converted map is
+    evaluated at the map's channels. The ``mmode`` solver refuses a converted
+    map with ``mmode_public_spectrum``; it took the fitted one.
+  - For a zero-mean, fully polarized NSIDE 4 sky with two independent channels,
+    the HEALPix solver on the map and the point solver on the converted sources
+    now agree to 3.1e-16 of the largest visibility (ICRS and Galactic maps, two
+    antennas, ``celestial`` receptors).
+  - **Breaking:** ``clear_other`` is removed from ``materialize_healpix_model``
+    and ``materialize_point_sources_model``. ``clear_other=False`` returned a
+    model holding the same emission as points and as a map, and a hybrid sky is
+    the sum of the two, so it was simulated twice. The input model is never
+    changed, so it still holds the original payload.
+  - ``SkyModel.check()`` accepts a negative flux on a sampled spectrum.
 - The benchmark harness computed a Dask graph twice per timed call, once in
   ``synchronize`` and again in ``to_numpy``, because it dropped the
   synchronized result. Measured on the 2-antenna point workload, 7 harness calls

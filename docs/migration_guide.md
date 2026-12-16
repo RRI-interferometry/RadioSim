@@ -169,6 +169,32 @@ used them as the layout's numbers needs the `ANTENNA` table keyword
 `radiosim_antenna_numbers` (present when the numbers are not 0 to N-1), the
 antenna `NAME`, or `read_measurement_set`, which returns the layout's numbers.
 
+## Sky containers: units, checks and float64 columns
+
+- A `HealpixData` map given with `i_unit="Jy/sr"` keeps its intensity under a
+  `brightness_conversion="planck"` model. Regenerate results made from such a
+  map under `planck`: they were too faint. A `planck` model now refuses a
+  `Jy/sr` map with a zero or negative pixel when it is built, not in the solver.
+- `ref_freq` and `rotation_measure` are float64 in every sky container.
+  Code that compared their dtype with the flux dtype must change, and `single`
+  and `mixed` results change slightly for tabulated, re-anchored or rasterized
+  catalogues.
+- Densify a model with `sky.to_dense()`. `sky.replace(healpix=sky.healpix.to_dense())`
+  still works, except for a map with native polarization evidence.
+- `materialize_healpix_model()` refuses a model that already holds a HEALPix
+  map. Use `prepare_sky_model([sky], representation="healpix_map", ...)` to add
+  the sources to that map, or `sky.replace(healpix=None)` to convert the sources
+  alone.
+- `compute_linear_polarization(sky, frequency=...)` evaluates point sources at
+  that frequency. For the old reference values, omit `frequency`. Pass
+  `payload="healpix"` or `payload="point"` for a model that holds both.
+- `BeamSamplingRequirement.pixel_limit_rad` is `integrand_feature_scale_rad / 5`,
+  not `product_feature_scale_rad / 5`.
+- A `memmap_path` directory keeps the maps of every model written to it, so
+  delete files you no longer need.
+- `healpix_map_to_point_arrays()` needs `freq_index` or
+  `observation_frequencies` when Q, U or V maps are given.
+
 ## Removed dead modules and members
 
 - `radiosim.io.readers` (`read_hdf5_file`, `print_attributes`,
@@ -3330,6 +3356,33 @@ Corrected-production native Intel macOS measurements remain pending. The recorde
 `osx-64` production observations still describe Rosetta, and must not be presented
 as native Intel CPU measurements.
 
+## Point and HEALPix conversion keep polarization, sign and spectrum
+
+Measured sizes are in the changelog.
+
+- `materialize_healpix_model()`, `point_sources_to_healpix_maps()` and
+  `prepare_sky_model(representation="healpix_map")` carry each point source's
+  Q/U to the centre of its pixel by parallel transport. Regenerate polarized
+  maps made from point sources, and remove any correction you applied yourself.
+- `materialize_point_sources_model(lossy=True)`, and
+  `visibility.allow_lossy_point_materialization`, keep zero and negative
+  Stokes-I pixels with their Q/U/V. For the old selection of positive pixels,
+  mask the result: `sky.replace(point=sky.point.masked(sky.point.flux > 0))`.
+  A map with NaN, infinite or `healpy.UNSEEN` pixels is refused: leave
+  unobserved pixels out with `HealpixData.hpx_inds`, or set them to 0.
+- The converted sources carry `point.spectrum`, the map's values at its own
+  channels, and no fitted `spectral_index`. Code that evaluated them at other
+  frequencies must put the map on those channels first
+  (`resample_sky_frequencies`). `execution.simulator: mmode` refuses them
+  (`mmode_public_spectrum`); use `rime`.
+- In the mapping `healpix_map_to_point_arrays()` returns, `per_channel_flux`,
+  `per_channel_stokes_*` and `channel_frequencies` are filled when
+  `healpix_maps` is given, which now requires `observation_frequencies`.
+- `clear_other` is gone from both `materialize_*` functions. Drop
+  `clear_other=True`. Where `clear_other=False` was used to look at both forms,
+  keep the input model beside the returned one. Do not put both in one model
+  to simulate: a hybrid sky is their sum.
+
 ## Planck HEALPix regridding preserves physical intensity
 
 `regrid_healpix_model()` now changes NSIDE for Planck-labelled Stokes I in
@@ -3381,8 +3434,9 @@ external compensation for the previously missing rotation. Inputs remain
 IAU North-through-East; no additional HEALPix/COSMO U-sign flip is applied.
 Brightness-domain checks continue to apply to the rotated, binned fluxes.
 
-This correction does not add spatial transport from a source direction to
-its assigned pixel centre. Pixel-position quantization remains lossy, so an
+The transport from a source direction to its assigned pixel centre came later;
+see "Point and HEALPix conversion keep polarization, sign and spectrum".
+Pixel-position quantization remains lossy, so an
 exact polarization round-trip requires pixel-centred sources. The public
 preparation guard still rejects linearly polarized ICRS points binned into
 Galactic maps carrying attached native evidence; this change does not drop
@@ -3418,9 +3472,8 @@ single pixel and silently dropped its widths and position angle. The rejection
 also covers one-axis and subpixel Gaussians. Both widths must be exactly zero
 for a morphology-bearing component to be treated as a delta source.
 
-Keeping the point payload with `clear_other=False` or enabling
-`visibility.allow_lossy_point_rasterization` does not authorize this unsupported
-conversion. The latter opt-in applies only to point-position quantization.
+Enabling `visibility.allow_lossy_point_rasterization` does not authorize this unsupported
+conversion. That opt-in applies only to point-position quantization.
 
 Use the direct RIME solver with `visibility.sky_representation: point_sources`,
 or use `hybrid` to sum Gaussian point components and diffuse HEALPix emission

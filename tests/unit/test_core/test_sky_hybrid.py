@@ -4,8 +4,7 @@ Covers:
 - Hybrid construction (both payloads populated).
 - ``SkyModel.formats`` returns both members.
 - ``replace`` round-trips a hybrid.
-- ``materialize_*`` produces a hybrid by default and a single-format model
-  with ``clear_other=True``.
+- ``materialize_*`` produces a single-format model and leaves its input alone.
 - ``_combine_models`` preserves both payloads when inputs span types.
 - ``to_pyradiosky`` rejects a hybrid without an explicit representation.
 """
@@ -82,10 +81,8 @@ class TestHybridConstruction:
         assert replaced.healpix is not None
 
 
-class TestMaterializeClearOther:
-    def test_materialize_healpix_default_drops_point(
-        self, precision: PrecisionConfig
-    ) -> None:
+class TestMaterializeReplacesThePayload:
+    def test_materialize_healpix_drops_point(self, precision: PrecisionConfig) -> None:
         sky = create_from_arrays(
             ra_rad=np.asarray([0.1, 0.2]),
             dec_rad=np.asarray([0.0, 0.0]),
@@ -97,37 +94,36 @@ class TestMaterializeClearOther:
         assert out.formats == {SkyFormat.HEALPIX}
         assert out.point is None
 
-    def test_materialize_healpix_keep_other_keeps_point(
-        self, precision: PrecisionConfig
-    ) -> None:
-        sky = create_from_arrays(
-            ra_rad=np.asarray([0.1, 0.2]),
-            dec_rad=np.asarray([0.0, 0.0]),
-            flux=np.asarray([1.0, 2.0]),
-            reference_frequency=150e6,
-            precision=precision,
-        )
-        out = materialize_healpix_model(
-            sky, nside=8, frequencies=np.asarray([150e6]), clear_other=False
-        )
-        assert out.formats == {SkyFormat.POINT_SOURCES, SkyFormat.HEALPIX}
-
-    def test_materialize_point_default_drops_healpix(
-        self, hybrid_sky: SkyModel
-    ) -> None:
+    def test_materialize_point_drops_healpix(self, hybrid_sky: SkyModel) -> None:
         healpix_only = hybrid_sky.replace(point=None)
         out = materialize_point_sources_model(healpix_only, frequency=100e6, lossy=True)
         assert out.formats == {SkyFormat.POINT_SOURCES}
         assert out.healpix is None
 
-    def test_materialize_point_keep_other_keeps_healpix(
-        self, hybrid_sky: SkyModel
-    ) -> None:
+    def test_the_input_keeps_its_payload(self, hybrid_sky: SkyModel) -> None:
+        point_only = hybrid_sky.replace(healpix=None)
         healpix_only = hybrid_sky.replace(point=None)
-        out = materialize_point_sources_model(
-            healpix_only, frequency=100e6, lossy=True, clear_other=False
-        )
-        assert out.formats == {SkyFormat.POINT_SOURCES, SkyFormat.HEALPIX}
+        materialize_healpix_model(point_only, nside=8, frequencies=np.asarray([150e6]))
+        materialize_point_sources_model(healpix_only, frequency=100e6, lossy=True)
+        assert point_only.formats == {SkyFormat.POINT_SOURCES}
+        assert healpix_only.formats == {SkyFormat.HEALPIX}
+
+    def test_one_emission_cannot_be_held_twice(self, hybrid_sky: SkyModel) -> None:
+        """A hybrid is a sum, so keeping both forms would double the sky."""
+        with pytest.raises(TypeError, match="clear_other"):
+            materialize_healpix_model(
+                hybrid_sky.replace(healpix=None),
+                nside=8,
+                frequencies=np.asarray([150e6]),
+                clear_other=False,  # pyright: ignore[reportCallIssue]
+            )
+        with pytest.raises(TypeError, match="clear_other"):
+            materialize_point_sources_model(
+                hybrid_sky.replace(point=None),
+                frequency=100e6,
+                lossy=True,
+                clear_other=False,  # pyright: ignore[reportCallIssue]
+            )
 
 
 class TestCombineModelsHybridAuto:
