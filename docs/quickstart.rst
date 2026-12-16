@@ -223,7 +223,8 @@ Configuration file
      offline: true
 
 NumPy is the deterministic default. ``jax``, ``dask``, and ``auto`` are the
-other selectable values; ``numba`` is removed. ``auto`` deterministically
+other selectable values (``jax`` also needs ``execution.jax.device``, and
+``dask`` ``execution.dask.chunks``); ``numba`` is removed. ``auto`` deterministically
 resolves to NumPy without importing or probing JAX. Selecting a backend proves
 nothing about speed: one GPU has been measured, and it was faster than NumPy on
 larger problems and slower on small ones. The standard gates use CPU-only JAX;
