@@ -203,6 +203,55 @@ class TestHybridPointsEnterTheMap:
         np.testing.assert_allclose(excess_jy, expected, rtol=1e-12, atol=1e-10)
 
 
+@pytest.mark.parametrize("backend_name", [None, "numpy"])
+def test_extended_point_sources_combine_into_the_float64_map(backend_name):
+    """Sources of the ``extended`` preset are binned as their float64 values are.
+
+    That preset holds the Stokes columns in ``float128``, and ``np.bincount``
+    refuses weights wider than float64. Only x86-64 has a wider ``long double``,
+    so the combination raised ``TypeError`` there and only there; on arm64 the
+    two presets hold the same type and this test cannot fail for that reason.
+    NumPy is the only backend to check: Dask and JAX refuse the preset. Integral
+    fluxes at the reference frequency keep every sum exact in both widths, so
+    the maps are compared bit for bit.
+    """
+    from radiosim.backends import get_backend
+    from radiosim.core.sky import create_from_arrays
+    from radiosim.core.sky.combine.healpix import combine_healpix
+
+    backend = None if backend_name is None else get_backend(backend_name)
+    freq = np.array([150e6])
+
+    def combined(precision):
+        # The first two sources share a pixel.
+        points = create_from_arrays(
+            ra_rad=np.array([0.5, 0.5, 2.5]),
+            dec_rad=np.array([0.3, 0.3, -0.4]),
+            flux=np.array([2.0, 3.0, 5.0]),
+            spectral_index=np.zeros(3),
+            stokes_q=np.array([1.0, 0.5, -1.0]),
+            stokes_u=np.array([0.25, 0.0, 2.0]),
+            stokes_v=np.array([0.0, 1.0, 0.5]),
+            reference_frequency=150e6,
+            precision=precision,
+        )
+        diffuse = _uniform_map(
+            1.0, nside=16, freqs=freq, precision=precision, name="diffuse"
+        )
+        maps = combine_healpix(
+            [diffuse, points], 16, freq, precision=precision, backend=backend
+        )
+        return points.point.flux.dtype, maps
+
+    wide_dtype, wide = combined(PrecisionConfig.extended())
+    narrow_dtype, narrow = combined(PrecisionConfig.double())
+
+    assert wide_dtype == np.longdouble and narrow_dtype == np.float64
+    for key in ("healpix_maps", "healpix_q_maps", "healpix_u_maps", "healpix_v_maps"):
+        assert np.count_nonzero(narrow[key] != narrow[key][0, 0]) == 2, key
+        np.testing.assert_array_equal(wide[key], narrow[key], err_msg=key)
+
+
 class TestTwoCmbInputsRefused:
     """(b) cmp-code-11: 3 K + 4 K absolute-with-CMB maps combined to 7 K."""
 

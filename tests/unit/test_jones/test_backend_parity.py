@@ -47,6 +47,13 @@ PARITY_TOLERANCE: dict[str, dict[str, float]] = {
     "jax": {"rtol": 1e-12, "atol": 0.0},
 }
 
+#: Absolute floor for the JAX cases that need one, as a fraction of the cube's
+#: largest element: one float64 epsilon.  The cross-hands of the ``az_za`` and
+#: ``ludwig3`` HEALPix cases cancel to order 1e-16 beside parallel hands of 4.69, so they
+#: are round-off of that sum with no digit of their own to compare.  The two
+#: backends differ there by 1.8e-16 on linux-64; on osx-arm64 both cancel alike.
+CANCELLED_CROSS_HAND_FLOOR = float(np.finfo(np.float64).eps)
+
 
 def _optional_backend(name: str):
     if name == "jax":
@@ -66,6 +73,7 @@ def assert_backend_parity(
     build_cube: Callable[[Any], Any],
     *,
     backend_name: str,
+    jax_peak_floor: float = 0.0,
 ) -> None:
     """Assert the parity rule for one cube builder on one backend.
 
@@ -78,6 +86,10 @@ def assert_backend_parity(
         rather than the noise floor.
     backend_name
         ``"dask"`` or ``"jax"``.  NumPy is the reference and is always run.
+    jax_peak_floor
+        Absolute floor for JAX, as a fraction of the reference cube's largest
+        element.  Zero unless the case has correlations that cancel to round-off;
+        Dask stays bit-identical whatever is passed.
     """
     reference_backend = get_backend("numpy")
     reference = np.asarray(reference_backend.to_numpy(build_cube(reference_backend)))
@@ -90,7 +102,13 @@ def assert_backend_parity(
     if tolerance["rtol"] == 0.0 and tolerance["atol"] == 0.0:
         np.testing.assert_array_equal(actual, reference)
     else:
-        np.testing.assert_allclose(actual, reference, **tolerance)
+        floor = jax_peak_floor * float(np.max(np.abs(reference)))
+        np.testing.assert_allclose(
+            actual,
+            reference,
+            rtol=tolerance["rtol"],
+            atol=tolerance["atol"] + floor,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -687,7 +705,13 @@ def test_healpix_path_parity_with_the_receptor_frame(
             jones_terms=jones_terms,
         )
 
-    assert_backend_parity(build, backend_name=backend_name)
+    assert_backend_parity(
+        build,
+        backend_name=backend_name,
+        jax_peak_floor=(
+            CANCELLED_CROSS_HAND_FLOOR if label in {"az_za", "ludwig3"} else 0.0
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

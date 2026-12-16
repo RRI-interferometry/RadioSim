@@ -28,6 +28,12 @@ curvature phase, about 1e-4 per unit ``V_XX`` here, so the comparison with
 (cmp-design-1, queue row 88), so the ``exact`` comparison is a strict xfail
 until a sphere-exact Gaussian exists.
 
+The oracle's frames use the solver's own Earth-orientation table
+(``pinned_earth_orientation``).  Astropy's default replaces the measured rows of
+that table by IERS-B; with ``astropy-iers-data`` 0.2026.7.13 the two differ by
+19 microarcseconds of polar motion at this epoch, which is 5e-7 rad of fringe
+phase on the 8 km baseline and not what these tests measure.
+
 The beam is replaced by the identity so the comparison isolates the source
 morphology from the (centre-evaluated) Jones response, as in
 ``test_gaussian_morphology.py``.
@@ -46,6 +52,7 @@ from astropy.utils import iers
 
 from radiosim import Simulator
 from radiosim.core.beam import BeamSystem
+from radiosim.core.iers import pinned_earth_orientation
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky import create_from_arrays
 from radiosim.core.sky.operations import parallel
@@ -147,7 +154,7 @@ def _run(root: Path, sky, monkeypatch: pytest.MonkeyPatch):
 
 
 def _centre(elevation: float, azimuth: float) -> SkyCoord:
-    with iers.conf.set_temp("auto_download", False):
+    with pinned_earth_orientation():
         return SkyCoord(
             alt=elevation * u.deg,
             az=azimuth * u.deg,
@@ -195,7 +202,7 @@ def _oracle(
     pairs = [(p, q) for p in range(3) for q in range(p, 3)]
     out = np.zeros((len(times), len(pairs), len(FREQUENCIES_HZ)), dtype=complex)
     for t_index, when in enumerate(times):
-        with iers.conf.set_temp("auto_download", False):
+        with pinned_earth_orientation():
             frame = AltAz(obstime=when, location=LOCATION, pressure=0 * u.hPa)
             s0 = _enu_unit_vectors(centre.transform_to(frame))
             if model == "exact":

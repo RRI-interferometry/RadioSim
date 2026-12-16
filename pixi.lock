@@ -2,18 +2,18 @@ version: 7
 platforms:
 - name: linux-64
   virtual-packages:
-  - __unix=0=0
+  - __unix=0
   - __linux=4.18
   - __glibc=2.28
   - __archspec=0=x86_64
 - name: osx-64
   virtual-packages:
-  - __unix=0=0
+  - __unix=0
   - __osx=13.0
   - __archspec=0=x86_64
 - name: osx-arm64
   virtual-packages:
-  - __unix=0=0
+  - __unix=0
   - __osx=13.0
   - __archspec=0=m1
 environments:
@@ -488,13 +488,13 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/zict-3.0.0-pyhd8ed1ab_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-3.23.0-pyhd8ed1ab_0.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/97/72/63643987b3aeb1f6f2df813fcb53b03360f2c66f030aac8966997fc12125/ephem-4.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
       - pypi: https://files.pythonhosted.org/packages/c3/e1/32629d16e507ce66286a2d4e47800186c974e0e3e661be5fcc14f12951b7/pyuvsim-1.4.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       osx-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiohappyeyeballs-2.6.1-pyhd8ed1ab_0.conda
@@ -886,12 +886,12 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstandard-0.23.0-py311h13e5629_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h8210216_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
       - pypi: https://files.pythonhosted.org/packages/c3/e1/32629d16e507ce66286a2d4e47800186c974e0e3e661be5fcc14f12951b7/pyuvsim-1.4.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e4/35/9634b1cd4be08c922fa24b416520f7dd48c6b4a50c4e470cd939abf3be2c/ephem-4.2-cp311-cp311-macosx_10_9_x86_64.whl
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
@@ -1288,12 +1288,12 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstandard-0.23.0-py311h3696347_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-h6491c7d_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
       - pypi: https://files.pythonhosted.org/packages/c3/e1/32629d16e507ce66286a2d4e47800186c974e0e3e661be5fcc14f12951b7/pyuvsim-1.4.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/b0/9125690139d1af9dbb67fc520dfe887212499d36f153c79bf4f839245269/ephem-4.2-cp311-cp311-macosx_11_0_arm64.whl
   crossval-africanus:
     channels:
@@ -1766,6 +1766,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/zict-3.0.0-pyhd8ed1ab_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-3.23.0-pyhd8ed1ab_0.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/3b/00/2344469e2084fb287c2e0b57b72910309874c3245463acd6cf5e3db69324/appdirs-1.4.4-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
@@ -1773,7 +1774,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/97/72/63643987b3aeb1f6f2df813fcb53b03360f2c66f030aac8966997fc12125/ephem-4.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/98/f9/4d7eefaa2b735456027c801aaa3d3adb332a3204138a693f1eff8720e1b1/codex_africanus-0.4.5-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       osx-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiohappyeyeballs-2.6.1-pyhd8ed1ab_0.conda
@@ -2165,13 +2165,13 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstandard-0.23.0-py311h13e5629_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h8210216_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/3b/00/2344469e2084fb287c2e0b57b72910309874c3245463acd6cf5e3db69324/appdirs-1.4.4-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/98/f9/4d7eefaa2b735456027c801aaa3d3adb332a3204138a693f1eff8720e1b1/codex_africanus-0.4.5-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e4/35/9634b1cd4be08c922fa24b416520f7dd48c6b4a50c4e470cd939abf3be2c/ephem-4.2-cp311-cp311-macosx_10_9_x86_64.whl
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
@@ -2568,13 +2568,13 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstandard-0.23.0-py311h3696347_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-h6491c7d_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/3b/00/2344469e2084fb287c2e0b57b72910309874c3245463acd6cf5e3db69324/appdirs-1.4.4-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/98/f9/4d7eefaa2b735456027c801aaa3d3adb332a3204138a693f1eff8720e1b1/codex_africanus-0.4.5-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/b0/9125690139d1af9dbb67fc520dfe887212499d36f153c79bf4f839245269/ephem-4.2-cp311-cp311-macosx_11_0_arm64.whl
   crossval-casa:
     channels:
@@ -2781,7 +2781,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pthread-stubs-0.4-h7cc23a3_1004.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-26.0.1-py311h38be061_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-core-26.0.1-py311h1358635_0_cpu.conda
-      - conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.50.5-py311ha6e1976_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.41.5-py311h902ca64_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyerfa-2.0.1.5-py311h09e2849_3.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyright-1.1.408-py311haee01d2_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyside6-6.12.1-py311h242c0d0_0.conda
@@ -2995,7 +2995,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/py2vega-0.7.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pyavm-0.9.10-pyhc455866_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pycparser-3.12-pyh5ded981_1.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.14.4-pyh5ded981_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.16.4-pyh5ded981_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pygments-2.21.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pympler-1.1-pyhd8ed1ab_2.conda
@@ -3233,7 +3233,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/py2vega-0.7.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pyavm-0.9.10-pyhc455866_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pycparser-3.12-pyh5ded981_1.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.14.4-pyh5ded981_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.16.4-pyh5ded981_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pygments-2.21.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pympler-1.1-pyhd8ed1ab_2.conda
@@ -3471,7 +3471,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pthread-stubs-0.4-hb001647_1004.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyarrow-26.0.1-py311ha1ab1f8_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyarrow-core-26.0.1-py311h6894905_0_cpu.conda
-      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.50.5-py311h4d15b91_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.41.5-py311h71babbd_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyerfa-2.0.1.5-py311he3614dd_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyobjc-core-13.1-py311h335ec86_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyobjc-framework-cocoa-13.1-py311hc6a468c_0.conda
@@ -3991,6 +3991,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/zict-3.0.0-pyhd8ed1ab_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-3.23.0-pyhd8ed1ab_0.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8d/5a/c4cc09d4421de255ca0504485efceb3646a4e5381bfb665647e39bea5cb1/skyfield-1.55-py3-none-any.whl
@@ -4002,7 +4003,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
       - pypi: https://files.pythonhosted.org/packages/b8/ed/eb3e7788be58dc779cbf691e0438474d6c5425d89b57085afdaa6e7586ec/paramsurvey-0.4.21.tar.gz
       - pypi: https://files.pythonhosted.org/packages/bb/a2/79a926b7ab54b247c3419bfa00cfbeb78ad495d21c6d787c978c6261623d/pbr-7.1.3-py2.py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/d6/75/633ad7874db149df164168090951e676cdc3541a12d43b2cbb9d20ecb721/sgp4-2.27-cp311-abi3-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/da/71/ae30dadffc90b9006d77af76b393cb9dfbfc9629f339fc1574a1c52e6806/future-1.0.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/f1/89/d4b7b30ee76c86e24a62f3379a3f9f8a7210831ab1047515898b6afa2591/ehtim-1.3.2-py3-none-any.whl
@@ -4397,6 +4397,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstandard-0.23.0-py311h13e5629_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h8210216_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/79/ba/0f5b04dd55da744e1f8ed251f12286fb21e488f6c9671323016e4e56a106/hdrhistogram-0.10.7.tar.gz
@@ -4408,7 +4409,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/b8/ed/eb3e7788be58dc779cbf691e0438474d6c5425d89b57085afdaa6e7586ec/paramsurvey-0.4.21.tar.gz
       - pypi: https://files.pythonhosted.org/packages/bb/a2/79a926b7ab54b247c3419bfa00cfbeb78ad495d21c6d787c978c6261623d/pbr-7.1.3-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/c1/06/01c556ab39ef9c161b44d171fbb0990f59d5079d77959409c1f97685d269/sgp4-2.27-cp311-abi3-macosx_10_9_x86_64.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/71/ae30dadffc90b9006d77af76b393cb9dfbfc9629f339fc1574a1c52e6806/future-1.0.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e4/35/9634b1cd4be08c922fa24b416520f7dd48c6b4a50c4e470cd939abf3be2c/ephem-4.2-cp311-cp311-macosx_10_9_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/f1/89/d4b7b30ee76c86e24a62f3379a3f9f8a7210831ab1047515898b6afa2591/ehtim-1.3.2-py3-none-any.whl
@@ -4807,6 +4807,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstandard-0.23.0-py311h3696347_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-h6491c7d_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/36/d9/05fd166d8f74b326590e78bb13148d6b359ae32be5cd39082fd8a292bf50/sgp4-2.27-cp311-abi3-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
@@ -4818,7 +4819,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/b8/ed/eb3e7788be58dc779cbf691e0438474d6c5425d89b57085afdaa6e7586ec/paramsurvey-0.4.21.tar.gz
       - pypi: https://files.pythonhosted.org/packages/bb/a2/79a926b7ab54b247c3419bfa00cfbeb78ad495d21c6d787c978c6261623d/pbr-7.1.3-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/d0/2f/a9be90415cae58052c04d754c27466a01234f26297415bcc0ea7d006d826/hdrhistogram-0.10.7-cp311-cp311-macosx_11_0_arm64.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/71/ae30dadffc90b9006d77af76b393cb9dfbfc9629f339fc1574a1c52e6806/future-1.0.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/b0/9125690139d1af9dbb67fc520dfe887212499d36f153c79bf4f839245269/ephem-4.2-cp311-cp311-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/f1/89/d4b7b30ee76c86e24a62f3379a3f9f8a7210831ab1047515898b6afa2591/ehtim-1.3.2-py3-none-any.whl
@@ -5295,6 +5295,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/zict-3.0.0-pyhd8ed1ab_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-3.23.0-pyhd8ed1ab_0.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/54/1b/831f2de4840a25db1dd7b1afea433ccafe6bb10aca07e13264f2079462d0/threadpoolctl-3.8.0-py3-none-any.whl
@@ -5306,7 +5307,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/99/03/356ce0b4c3ee783e9a74501eda5d189d67382426fc5b13875d986680980f/fftvis-1.1.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/ab/dd/0bc7e56284e996545738a7b59fd96c41ace162f6f542aa6a9ddf6e55f670/protobuf-7.37.0-cp310-abi3-manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/d9/43/a3e7ce867dc4fa852f4223ada99d29bc9ba5faf32496b63ec587cd10a0d7/typer-0.29.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e0/f9/0595336914c5619e5f28a1fb793285925a8cd4b432c9da0a987836c7f822/shellingham-1.5.4-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e4/e9/f7a8426a3980a172f376b5bc4db3d9c00f7db5ba3c1cd303f03c37b2e96e/matvis-1.3.3-py2.py3-none-any.whl
@@ -5710,6 +5710,7 @@ environments:
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/15/c7/15c6b77bc17ab021a9a9895ddd12a18879aedae8b9931bbd04e1410e1b10/line_profiler-5.1.0-cp311-cp311-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/1d/22/72a6d38982912806a5e51998cb6b90725d693fcdc08237f2c65ad95bc90d/memray-1.21.0-cp311-cp311-macosx_11_0_arm64.whl
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/53/e5/f82eb3a0ea14f7894eaa586320f3b62765365c2b49de1669836f2bc1f697/protobuf-7.37.0-cp310-abi3-macosx_10_9_universal2.whl
@@ -5719,7 +5720,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/99/03/356ce0b4c3ee783e9a74501eda5d189d67382426fc5b13875d986680980f/fftvis-1.1.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
       - pypi: https://files.pythonhosted.org/packages/c6/35/35d0a89fd7c6e59c2b89608e67ac066d601588924052ccd0b7fa98cfb63c/ray-2.61.0-cp311-cp311-macosx_12_0_arm64.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/d9/43/a3e7ce867dc4fa852f4223ada99d29bc9ba5faf32496b63ec587cd10a0d7/typer-0.29.3-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/b0/9125690139d1af9dbb67fc520dfe887212499d36f153c79bf4f839245269/ephem-4.2-cp311-cp311-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/e0/f9/0595336914c5619e5f28a1fb793285925a8cd4b432c9da0a987836c7f822/shellingham-1.5.4-py2.py3-none-any.whl
@@ -6197,6 +6197,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-3.23.0-pyhd8ed1ab_0.conda
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/02/c3/253a89ee03fc9b9682f1541728eb66db7db22148cd94f89ab22528cd1e1b/deprecation-2.1.0-py2.py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
@@ -6206,7 +6207,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
       - pypi: https://files.pythonhosted.org/packages/c3/e1/32629d16e507ce66286a2d4e47800186c974e0e3e661be5fcc14f12951b7/pyuvsim-1.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/c5/e2/57e6aa00e4adba801798a64971c0fcf821b9e1dddfae841210d94ad069f8/hera_sim-4.3.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       osx-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiohappyeyeballs-2.6.1-pyhd8ed1ab_0.conda
@@ -6599,6 +6599,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h8210216_2.conda
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/02/c3/253a89ee03fc9b9682f1541728eb66db7db22148cd94f89ab22528cd1e1b/deprecation-2.1.0-py2.py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
@@ -6607,7 +6608,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
       - pypi: https://files.pythonhosted.org/packages/c3/e1/32629d16e507ce66286a2d4e47800186c974e0e3e661be5fcc14f12951b7/pyuvsim-1.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/c5/e2/57e6aa00e4adba801798a64971c0fcf821b9e1dddfae841210d94ad069f8/hera_sim-4.3.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e4/35/9634b1cd4be08c922fa24b416520f7dd48c6b4a50c4e470cd939abf3be2c/ephem-4.2-cp311-cp311-macosx_10_9_x86_64.whl
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
@@ -7006,6 +7006,7 @@ environments:
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/02/c3/253a89ee03fc9b9682f1541728eb66db7db22148cd94f89ab22528cd1e1b/deprecation-2.1.0-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/15/c7/15c6b77bc17ab021a9a9895ddd12a18879aedae8b9931bbd04e1410e1b10/line_profiler-5.1.0-cp311-cp311-macosx_11_0_arm64.whl
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
@@ -7013,7 +7014,6 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
       - pypi: https://files.pythonhosted.org/packages/c3/e1/32629d16e507ce66286a2d4e47800186c974e0e3e661be5fcc14f12951b7/pyuvsim-1.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/c5/e2/57e6aa00e4adba801798a64971c0fcf821b9e1dddfae841210d94ad069f8/hera_sim-4.3.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/b0/9125690139d1af9dbb67fc520dfe887212499d36f153c79bf4f839245269/ephem-4.2-cp311-cp311-macosx_11_0_arm64.whl
   crossval-matvis:
     channels:
@@ -7486,13 +7486,13 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/zict-3.0.0-pyhd8ed1ab_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-3.23.0-pyhd8ed1ab_0.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/91/de/6a11eae21e40fa71890b57f49e1a890a8da4903fc4de37240e705ce239fd/line_profiler-5.1.0-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/97/72/63643987b3aeb1f6f2df813fcb53b03360f2c66f030aac8966997fc12125/ephem-4.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e4/e9/f7a8426a3980a172f376b5bc4db3d9c00f7db5ba3c1cd303f03c37b2e96e/matvis-1.3.3-py2.py3-none-any.whl
       osx-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
@@ -7885,12 +7885,12 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstandard-0.23.0-py311h13e5629_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h8210216_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/a9/db/131231d91f2e90be01042e886a6ef81f573f925a2bdc628f4b5b6cc9021c/line_profiler-5.1.0-cp311-cp311-macosx_10_9_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e4/35/9634b1cd4be08c922fa24b416520f7dd48c6b4a50c4e470cd939abf3be2c/ephem-4.2-cp311-cp311-macosx_10_9_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/e4/e9/f7a8426a3980a172f376b5bc4db3d9c00f7db5ba3c1cd303f03c37b2e96e/matvis-1.3.3-py2.py3-none-any.whl
       osx-arm64:
@@ -8289,11 +8289,11 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-h6491c7d_2.conda
       - pypi: ./
       - pypi: https://files.pythonhosted.org/packages/15/c7/15c6b77bc17ab021a9a9895ddd12a18879aedae8b9931bbd04e1410e1b10/line_profiler-5.1.0-cp311-cp311-macosx_11_0_arm64.whl
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/b0/9125690139d1af9dbb67fc520dfe887212499d36f153c79bf4f839245269/ephem-4.2-cp311-cp311-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/e4/e9/f7a8426a3980a172f376b5bc4db3d9c00f7db5ba3c1cd303f03c37b2e96e/matvis-1.3.3-py2.py3-none-any.whl
   crossval-oskar:
@@ -8499,7 +8499,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pthread-stubs-0.4-h7cc23a3_1004.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-24.0.0-py311h38be061_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-core-24.0.0-py311h66caee6_0_cpu.conda
-      - conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.50.5-py311ha6e1976_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.41.5-py311h902ca64_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyerfa-2.0.1.5-py311h09e2849_3.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyright-1.1.408-py311haee01d2_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyside6-6.12.1-py311h242c0d0_0.conda
@@ -8711,7 +8711,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/py2vega-0.7.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pyavm-0.9.10-pyhc455866_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pycparser-3.12-pyh5ded981_1.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.14.4-pyh5ded981_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.16.4-pyh5ded981_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pygments-2.21.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pympler-1.1-pyhd8ed1ab_2.conda
@@ -8949,7 +8949,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/py2vega-0.7.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pyavm-0.9.10-pyhc455866_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pycparser-3.12-pyh5ded981_1.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.14.4-pyh5ded981_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.16.4-pyh5ded981_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pygments-2.21.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pympler-1.1-pyhd8ed1ab_2.conda
@@ -9192,7 +9192,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pthread-stubs-0.4-hb001647_1004.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyarrow-24.0.0-py311ha1ab1f8_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyarrow-core-24.0.0-py311h6915ae7_0_cpu.conda
-      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.50.5-py311h4d15b91_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.41.5-py311h71babbd_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyerfa-2.0.1.5-py311he3614dd_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyobjc-core-13.1-py311h335ec86_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyobjc-framework-cocoa-13.1-py311hc6a468c_0.conda
@@ -9711,12 +9711,12 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/zict-3.0.0-pyhd8ed1ab_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/zipp-3.23.0-pyhd8ed1ab_0.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/97/72/63643987b3aeb1f6f2df813fcb53b03360f2c66f030aac8966997fc12125/ephem-4.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       osx-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiohappyeyeballs-2.6.1-pyhd8ed1ab_0.conda
@@ -10108,11 +10108,11 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstandard-0.23.0-py311h13e5629_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/zstd-1.5.7-h8210216_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/e4/35/9634b1cd4be08c922fa24b416520f7dd48c6b4a50c4e470cd939abf3be2c/ephem-4.2-cp311-cp311-macosx_10_9_x86_64.whl
       osx-arm64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/aiobotocore-2.24.1-pyhe01879c_0.conda
@@ -10509,11 +10509,11 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstandard-0.23.0-py311h3696347_3.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.5.7-h6491c7d_2.conda
       - pypi: ./
+      - pypi: https://files.pythonhosted.org/packages/24/2f/e8ea08536efc62ba7347c8ca7a1ec3f32846bfe71dd55061faa4db7fb313/pysm3-3.4.6-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/44/6f/7120676b6d73228c96e17f1f794d8ab046fc910d781c8d151120c3f1569e/toml-0.10.2-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/6b/172507c551b194c8d31ac733b322842b8cf782cc3f8cdcecd7be9319b4a7/pyradiosky-1.1.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8e/02/1eade827452880961bc4657df24f72e7a76d764abff3e666433e1c8d1980/pyephem-9.99.tar.gz
       - pypi: https://files.pythonhosted.org/packages/b4/0c/ee81c6f2acd0a720d54c089de487bcfffb59c7c4adf4598c01f980f57f6e/pygdsm-1.6.4.tar.gz
-      - pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/da/b0/9125690139d1af9dbb67fc520dfe887212499d36f153c79bf4f839245269/ephem-4.2-cp311-cp311-macosx_11_0_arm64.whl
   gpu:
     channels:
@@ -10718,7 +10718,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pthread-stubs-0.4-hb03c661_1003.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-25.0.0-py311h38be061_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-core-25.0.0-py311h66caee6_0_cpu.conda
-      - conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.46.4-py311h902ca64_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.41.5-py311h902ca64_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyerfa-2.0.1.5-py310h32771cd_2.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyright-1.1.408-py311haee01d2_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyside6-6.11.1-py311hf27b23e_1.conda
@@ -10926,7 +10926,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/py2vega-0.7.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pyavm-0.9.9-pyhc455866_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pycparser-3.0-pyhcf101f3_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.13.4-pyhcf101f3_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.15.0-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pygments-2.20.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pympler-1.1-pyhd8ed1ab_2.conda
@@ -11240,7 +11240,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pthread-stubs-0.4-hb9d3cd8_1002.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-24.0.0-py312h7900ff3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-core-24.0.0-py312h2054cf2_0_cpu.conda
-      - conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.46.4-py312h868fb18_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.41.5-py312h868fb18_1.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyerfa-2.0.1.5-py310h32771cd_2.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyright-1.1.408-py312h5253ce2_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyside6-6.11.1-py312h50ac2ff_1.conda
@@ -11453,7 +11453,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/py2vega-0.7.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pyavm-0.9.9-pyhc455866_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pycparser-3.0-pyhcf101f3_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.13.4-pyhcf101f3_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.14.2-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pygments-2.20.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pympler-1.1-pyhd8ed1ab_1.conda
@@ -11692,7 +11692,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/py2vega-0.7.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pyavm-0.9.9-pyhc455866_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pycparser-3.0-pyhcf101f3_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.13.4-pyhcf101f3_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.14.2-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pygments-2.20.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pympler-1.1-pyhd8ed1ab_1.conda
@@ -11936,7 +11936,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-64/pthread-stubs-0.4-h00291cd_1002.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/pyarrow-24.0.0-py312hb401068_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/pyarrow-core-24.0.0-py312h3987635_0_cpu.conda
-      - conda: https://conda.anaconda.org/conda-forge/osx-64/pydantic-core-2.46.4-py312hc1db7ba_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-64/pydantic-core-2.41.5-py312h8a6388b_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/pyerfa-2.0.1.5-py310hcbffc5d_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/pyobjc-core-12.2.1-py312h9fd379b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-64/pyobjc-framework-cocoa-12.2.1-py312h78829b9_0.conda
@@ -12134,7 +12134,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/py2vega-0.7.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pyavm-0.9.9-pyhc455866_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pycparser-3.0-pyhcf101f3_0.conda
-      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.13.4-pyhcf101f3_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.14.2-pyhcf101f3_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pygments-2.20.0-pyhd8ed1ab_0.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/pympler-1.1-pyhd8ed1ab_1.conda
@@ -12377,7 +12377,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pthread-stubs-0.4-hd74edd7_1002.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyarrow-24.0.0-py312h1f38498_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyarrow-core-24.0.0-py312h21b41d0_0_cpu.conda
-      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.46.4-py312hb9d4441_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.41.5-py312h6ef9ec0_1.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyerfa-2.0.1.5-py310hbb12772_2.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyobjc-core-12.2.1-py312h55b240b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyobjc-framework-cocoa-12.2.1-py312h22cf174_0.conda
@@ -14978,7 +14978,7 @@ packages:
   - python_abi 3.11.* *_cp311
   license: Apache-2.0
   purls:
-  - pkg:pypi/coverage?source=compressed-mapping
+  - pkg:pypi/coverage?source=hash-mapping
   run_exports: {}
   size: 426282
   timestamp: 1786292729866
@@ -22053,7 +22053,7 @@ packages:
   license: PSF-2.0
   license_family: PSF
   purls:
-  - pkg:pypi/matplotlib?source=compressed-mapping
+  - pkg:pypi/matplotlib?source=hash-mapping
   run_exports: {}
   size: 8877024
   timestamp: 1782829532714
@@ -23911,29 +23911,12 @@ packages:
   license_family: MIT
   purls:
   - pkg:pypi/pydantic-core?source=hash-mapping
+  run_exports: {}
   size: 1938184
   timestamp: 1762988992467
-- conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.46.4-py311h902ca64_0.conda
-  sha256: ac3faa31154a85f4b1a4618957b4a06623ff2c6a85f8eac20efe9dbac5757d91
-  md5: b6cfa054aec29586d383f9e666bd0e9a
-  depends:
-  - python
-  - typing-extensions >=4.6.0,!=4.7.0
-  - __glibc >=2.17,<3.0.a0
-  - libgcc >=14
-  - python_abi 3.11.* *_cp311
-  constrains:
-  - __glibc >=2.17
-  license: MIT
-  license_family: MIT
-  purls:
-  - pkg:pypi/pydantic-core?source=hash-mapping
-  run_exports: {}
-  size: 1884122
-  timestamp: 1778084220486
-- conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.46.4-py312h868fb18_0.conda
-  sha256: b8260660d064fb947f4b573ec4a782696bc8b19042452eaa4e9bb1152b540555
-  md5: dfb9a57535eb8c35c6744da7043063f0
+- conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.41.5-py312h868fb18_1.conda
+  sha256: 07f899d035e06598682d3904d55f1529fac71b15e12b61d44d6a5fbf8521b0fe
+  md5: 56a776330a7d21db63a7c9d6c3711a04
   depends:
   - python
   - typing-extensions >=4.6.0,!=4.7.0
@@ -23947,26 +23930,8 @@ packages:
   purls:
   - pkg:pypi/pydantic-core?source=hash-mapping
   run_exports: {}
-  size: 1895409
-  timestamp: 1778084226169
-- conda: https://conda.anaconda.org/conda-forge/linux-64/pydantic-core-2.50.5-py311ha6e1976_0.conda
-  sha256: 6aab7e84612c7fc80b016eb99e1219516c2b77615b55e81b73c019220442c8b8
-  md5: aff2d526d4aabf6480c924e5d3558980
-  depends:
-  - python
-  - typing-extensions >=4.16.0
-  - libgcc >=15
-  - __glibc >=2.17,<3.0.a0
-  - python_abi 3.11.* *_cp311
-  constrains:
-  - __glibc >=2.17
-  license: MIT
-  license_family: MIT
-  purls:
-  - pkg:pypi/pydantic-core?source=hash-mapping
-  run_exports: {}
-  size: 2004426
-  timestamp: 1795117581208
+  size: 1935221
+  timestamp: 1762989004359
 - conda: https://conda.anaconda.org/conda-forge/linux-64/pyerfa-2.0.1.5-py310h32771cd_2.conda
   noarch: python
   sha256: a3f25f921be09e15ed6ff46a1ec99ce9cca6affa4a086f6f39ad630e21e48fb7
@@ -28238,7 +28203,7 @@ packages:
   - python >=3.10
   license: ISC
   purls:
-  - pkg:pypi/certifi?source=compressed-mapping
+  - pkg:pypi/certifi?source=hash-mapping
   run_exports: {}
   size: 133877
   timestamp: 1781719949728
@@ -28284,7 +28249,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/charset-normalizer?source=compressed-mapping
+  - pkg:pypi/charset-normalizer?source=hash-mapping
   run_exports: {}
   size: 61418
   timestamp: 1783505332569
@@ -28514,8 +28479,7 @@ packages:
   - openssl !=1.1.1e
   license: BSD-3-Clause
   license_family: BSD
-  purls:
-  - pkg:pypi/dask?source=compressed-mapping
+  purls: []
   run_exports: {}
   size: 10392
   timestamp: 1783521976911
@@ -28732,7 +28696,7 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   purls:
-  - pkg:pypi/distlib?source=compressed-mapping
+  - pkg:pypi/distlib?source=hash-mapping
   run_exports: {}
   size: 303705
   timestamp: 1781320269259
@@ -29414,7 +29378,7 @@ packages:
   license: BSD-3-Clause
   license_family: BSD
   purls:
-  - pkg:pypi/idna?source=compressed-mapping
+  - pkg:pypi/idna?source=hash-mapping
   run_exports: {}
   size: 163869
   timestamp: 1781620148226
@@ -29531,7 +29495,7 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   purls:
-  - pkg:pypi/importlib-metadata?source=compressed-mapping
+  - pkg:pypi/importlib-metadata?source=hash-mapping
   run_exports: {}
   size: 34766
   timestamp: 1779714582554
@@ -30405,7 +30369,7 @@ packages:
   - nodejs >=22
   license: BSD-3-Clause AND MIT AND ISC
   purls:
-  - pkg:pypi/jupyter-builder?source=compressed-mapping
+  - pkg:pypi/jupyter-builder?source=hash-mapping
   run_exports: {}
   size: 862197
   timestamp: 1786385602872
@@ -30777,7 +30741,7 @@ packages:
   license: BSD-3-Clause
   license_family: BSD
   purls:
-  - pkg:pypi/jupyterlab?source=compressed-mapping
+  - pkg:pypi/jupyterlab?source=hash-mapping
   run_exports: {}
   size: 13793940
   timestamp: 1782739437310
@@ -30804,7 +30768,7 @@ packages:
   license: BSD-3-Clause
   license_family: BSD
   purls:
-  - pkg:pypi/jupyterlab?source=compressed-mapping
+  - pkg:pypi/jupyterlab?source=hash-mapping
   run_exports: {}
   size: 13178193
   timestamp: 1786398793317
@@ -31593,7 +31557,7 @@ packages:
   - python
   license: BSD-3-Clause
   purls:
-  - pkg:pypi/nbformat?source=compressed-mapping
+  - pkg:pypi/nbformat?source=hash-mapping
   run_exports: {}
   size: 107583
   timestamp: 1786372859684
@@ -32066,7 +32030,7 @@ packages:
   - python
   license: MIT
   purls:
-  - pkg:pypi/platformdirs?source=compressed-mapping
+  - pkg:pypi/platformdirs?source=hash-mapping
   run_exports: {}
   size: 26869
   timestamp: 1786390868223
@@ -32214,7 +32178,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/pre-commit?source=compressed-mapping
+  - pkg:pypi/pre-commit?source=hash-mapping
   run_exports: {}
   size: 201879
   timestamp: 1786408353117
@@ -32444,6 +32408,24 @@ packages:
   run_exports: {}
   size: 68212
   timestamp: 1792687210543
+- conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhcf101f3_1.conda
+  sha256: 868569d9505b7fe246c880c11e2c44924d7613a8cdcc1f6ef85d5375e892f13d
+  md5: c3946ed24acdb28db1b5d63321dbca7d
+  depends:
+  - typing-inspection >=0.4.2
+  - typing_extensions >=4.14.1
+  - python >=3.10
+  - typing-extensions >=4.6.1
+  - annotated-types >=0.6.0
+  - pydantic-core ==2.41.5
+  - python
+  license: MIT
+  license_family: MIT
+  purls:
+  - pkg:pypi/pydantic?source=hash-mapping
+  run_exports: {}
+  size: 340482
+  timestamp: 1764434463101
 - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.12.5-pyhd8ed1ab_0.conda
   sha256: 88c3c993b76b7b393a587d6f04a81f35e445ae6a8cc214feee1638996d6ebab6
   md5: 00d0d57b14dfec360fd6dd0734cf77cb
@@ -32460,40 +32442,6 @@ packages:
   - pkg:pypi/pydantic?source=hash-mapping
   size: 320080
   timestamp: 1764230398760
-- conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.13.4-pyhcf101f3_0.conda
-  sha256: 69700e31165df070e9716315e042196aa92525dae5deb5107785847ab9f4189f
-  md5: 729843edafc0899b3348bd3f19525b9d
-  depends:
-  - typing-inspection >=0.4.2
-  - typing_extensions >=4.14.1
-  - python >=3.10
-  - annotated-types >=0.6.0
-  - pydantic-core ==2.46.4
-  - python
-  license: MIT
-  license_family: MIT
-  purls:
-  - pkg:pypi/pydantic?source=hash-mapping
-  run_exports: {}
-  size: 346511
-  timestamp: 1778103405862
-- conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-2.14.4-pyh5ded981_0.conda
-  sha256: d010123c72bc95bd3e101b9f1a0ba345e82237f743fa8cb010931781867c4b44
-  md5: 7d1c1c1a2f13cdd32eb4fafbef4d2ce7
-  depends:
-  - typing-inspection >=0.4.4
-  - typing_extensions >=4.16.0
-  - python >=3.11
-  - annotated-types >=0.6.0
-  - pydantic-core ==2.50.5
-  - python
-  license: MIT
-  license_family: MIT
-  purls:
-  - pkg:pypi/pydantic?source=compressed-mapping
-  run_exports: {}
-  size: 363491
-  timestamp: 1795122247924
 - conda: https://conda.anaconda.org/conda-forge/noarch/pydantic-settings-2.12.0-pyh3cfb1c2_0.conda
   sha256: 17d552dd19501909d626ff50cd23753d56e03ab670ce9096f1c4068e1eb90f2a
   md5: 0a3042ce18b785982c64a8567cc3e512
@@ -32536,7 +32484,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/pydantic-settings?source=compressed-mapping
+  - pkg:pypi/pydantic-settings?source=hash-mapping
   run_exports: {}
   size: 60984
   timestamp: 1786146776076
@@ -32708,7 +32656,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/pytest?source=compressed-mapping
+  - pkg:pypi/pytest?source=hash-mapping
   run_exports: {}
   size: 306724
   timestamp: 1782127176429
@@ -33227,7 +33175,7 @@ packages:
   license: Apache-2.0
   license_family: APACHE
   purls:
-  - pkg:pypi/requests?source=compressed-mapping
+  - pkg:pypi/requests?source=hash-mapping
   run_exports: {}
   size: 68709
   timestamp: 1778851103479
@@ -33484,7 +33432,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/setuptools?source=compressed-mapping
+  - pkg:pypi/setuptools?source=hash-mapping
   run_exports: {}
   size: 642081
   timestamp: 1783619174976
@@ -33496,7 +33444,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/setuptools?source=compressed-mapping
+  - pkg:pypi/setuptools?source=hash-mapping
   run_exports: {}
   size: 524488
   timestamp: 1786282924579
@@ -33740,7 +33688,7 @@ packages:
   - python >=3.10
   license: MIT
   purls:
-  - pkg:pypi/soupsieve?source=compressed-mapping
+  - pkg:pypi/soupsieve?source=hash-mapping
   run_exports: {}
   size: 39439
   timestamp: 1786202135509
@@ -34376,7 +34324,7 @@ packages:
   - python
   license: MIT
   purls:
-  - pkg:pypi/typing-inspection?source=compressed-mapping
+  - pkg:pypi/typing-inspection?source=hash-mapping
   run_exports: {}
   size: 20940
   timestamp: 1786372593154
@@ -34655,7 +34603,7 @@ packages:
   - python
   license: MIT
   purls:
-  - pkg:pypi/virtualenv?source=compressed-mapping
+  - pkg:pypi/virtualenv?source=hash-mapping
   run_exports: {}
   size: 3894937
   timestamp: 1786427893830
@@ -34948,7 +34896,7 @@ packages:
   license: MIT
   license_family: MIT
   purls:
-  - pkg:pypi/zipp?source=compressed-mapping
+  - pkg:pypi/zipp?source=hash-mapping
   run_exports: {}
   size: 24190
   timestamp: 1779159948016
@@ -39340,13 +39288,13 @@ packages:
   - pkg:pypi/pydantic-core?source=hash-mapping
   size: 1938285
   timestamp: 1762989053028
-- conda: https://conda.anaconda.org/conda-forge/osx-64/pydantic-core-2.46.4-py312hc1db7ba_0.conda
-  sha256: 53db428865b6bed2227f404a02220e25ce20d68a890c44362389ebca4a3aa5bd
-  md5: ad574fdb71b3cb208141d2149fe9015f
+- conda: https://conda.anaconda.org/conda-forge/osx-64/pydantic-core-2.41.5-py312h8a6388b_1.conda
+  sha256: af6a81fdc058bcd22c87948df34744b33d622fbc12333cd4d2312b941b3205ec
+  md5: 8ab9943e70b341775f266f8fd1e2911b
   depends:
   - python
   - typing-extensions >=4.6.0,!=4.7.0
-  - __osx >=11.0
+  - __osx >=10.13
   - python_abi 3.12.* *_cp312
   constrains:
   - __osx >=10.13
@@ -39355,8 +39303,8 @@ packages:
   purls:
   - pkg:pypi/pydantic-core?source=hash-mapping
   run_exports: {}
-  size: 1880004
-  timestamp: 1778084386862
+  size: 1939222
+  timestamp: 1762989023771
 - conda: https://conda.anaconda.org/conda-forge/osx-64/pyerfa-2.0.1.5-py310hcbffc5d_2.conda
   noarch: python
   sha256: 06beb9ed2f6df706b5bd050e42819e49606d6256fe66dc7255c577a0140a2379
@@ -48343,11 +48291,12 @@ packages:
   license_family: MIT
   purls:
   - pkg:pypi/pydantic-core?source=hash-mapping
+  run_exports: {}
   size: 1786673
   timestamp: 1762989051883
-- conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.46.4-py312hb9d4441_0.conda
-  sha256: 480b10f3197270a98c2b564670ca6e201bc57b5005e9d58fd0d232338fd33ad7
-  md5: e38d54c5e4318faa79f71b713b059566
+- conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.41.5-py312h6ef9ec0_1.conda
+  sha256: 048da0a49d644dba126905a1abcea0aee75efe88b5d621b9007b569dd753cfbc
+  md5: 88a76b4c912b6127d64298e3d8db980c
   depends:
   - python
   - typing-extensions >=4.6.0,!=4.7.0
@@ -48361,25 +48310,8 @@ packages:
   purls:
   - pkg:pypi/pydantic-core?source=hash-mapping
   run_exports: {}
-  size: 1720774
-  timestamp: 1778084314791
-- conda: https://conda.anaconda.org/conda-forge/osx-arm64/pydantic-core-2.50.5-py311h4d15b91_0.conda
-  sha256: 88526eb1c57e410bf1fdf454c3ae1c711f2bca42109b71713c0a2c68e31bf02d
-  md5: d4a41b4b5eaf81159ee75ad8ce69be8f
-  depends:
-  - python
-  - typing-extensions >=4.16.0
-  - __osx >=11.0
-  - python_abi 3.11.* *_cp311
-  constrains:
-  - __osx >=11.0
-  license: MIT
-  license_family: MIT
-  purls:
-  - pkg:pypi/pydantic-core?source=hash-mapping
-  run_exports: {}
-  size: 1853470
-  timestamp: 1795117623350
+  size: 1769018
+  timestamp: 1762989029329
 - conda: https://conda.anaconda.org/conda-forge/osx-arm64/pyerfa-2.0.1.5-py310hbb12772_2.conda
   noarch: python
   sha256: ec2a947d95ffb46ca3a818272c8594f195b1e74369164c46f4512b2d66f7f4c4
@@ -50074,13 +50006,13 @@ packages:
   - healpy>=1.16
   - h5py>=3.8
   - pyyaml>=6.0
-  - pydantic>=2.0
+  - pydantic>=2.12.5,<2.13
   - pydantic-settings>=2.0
   - typing-extensions>=4.9
   - astroquery>=0.4
   - pygdsm>=1.5
   - pyradiosky>=1.0
-  - pysm3>=3.3
+  - pysm3>=3.4.1
   - pyuvdata>=2.4
   - bokeh>=3.0
   - matplotlib>=3.7
@@ -51189,28 +51121,6 @@ packages:
   version: 13.3.75
   sha256: a969cc446c44db612e417bd0af722cfad9009c027dabd4ed255262c0e9a9a3d2
   requires_python: '>=3'
-- pypi: https://files.pythonhosted.org/packages/d4/ae/d143d05238378965d7e18fc72a09cddd6b7f038fd8f6c37ade0401e22090/pysm3-3.4.0-py3-none-any.whl
-  name: pysm3
-  version: 3.4.0
-  sha256: fd21a94ad106d2972e1bd21481b89d5f64d51f354c1219cd6cc411c012628d8c
-  requires_dist:
-  - healpy>=1.16.0
-  - numba
-  - toml
-  - astropy
-  - importlib-metadata ; python_full_version < '3.8'
-  - sphinx-astropy ; extra == 'docs'
-  - nbsphinx ; extra == 'docs'
-  - sphinx-math-dollar ; extra == 'docs'
-  - pandoc ; extra == 'docs'
-  - ipykernel ; extra == 'docs'
-  - mpi4py ; extra == 'mpi'
-  - pytest-astropy ; extra == 'test'
-  - pytest ; extra == 'test'
-  - psutil ; extra == 'test'
-  - tox ; extra == 'test'
-  - pixell==0.17.3 ; extra == 'test'
-  requires_python: '>=3.7'
 - pypi: https://files.pythonhosted.org/packages/d6/75/633ad7874db149df164168090951e676cdc3541a12d43b2cbb9d20ecb721/sgp4-2.27-cp311-abi3-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl
   name: sgp4
   version: '2.27'

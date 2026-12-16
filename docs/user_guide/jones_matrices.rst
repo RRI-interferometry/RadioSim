@@ -224,7 +224,7 @@ General feed pairs
 ~~~~~~~~~~~~~~~~~~
 
 An antenna with a general pair (``receptors.*.feeds``, see
-:ref:`receptor-feed-pairs`) has one response row per feed,
+:ref:`General feed pairs <receptor-feed-pairs>`) has one response row per feed,
 
 .. math::
 
@@ -259,7 +259,7 @@ Single feeds
 ~~~~~~~~~~~~
 
 An antenna with one receptor (``receptors.*.single_feed``, see
-:ref:`receptor-single-feeds`) has the one response row :math:`c = r(t,
+:ref:`Single feeds <receptor-single-feeds>`) has the one response row :math:`c = r(t,
 \epsilon)` in its label's slot :math:`a` and an exact zero row in the other:
 :math:`C_p = [c; 0]` or :math:`[0; c]`. The 2x2 chain runs unchanged; every
 product that would read the zero row is absent from the result (flagged, zero

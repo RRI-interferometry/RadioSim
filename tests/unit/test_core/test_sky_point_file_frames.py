@@ -517,10 +517,13 @@ def test_icrs_file_loads_exactly_as_stored(tmp_path, loader):
     stored_dec = np.array(stored.dec.to_value(u.rad), dtype=np.float64)
     assert sky.point.ra_rad.tobytes() == stored_ra.tobytes()
     assert sky.point.dec_rad.tobytes() == stored_dec.tobytes()
-    assert sky.point.stokes_q.tobytes() == STOKES_Q.tobytes()
-    assert sky.point.stokes_u.tobytes() == STOKES_U.tobytes()
-    assert sky.point.flux.tobytes() == STOKES_I.tobytes()
-    assert sky.point.stokes_v.tobytes() == STOKES_V.tobytes()
+    # ``PRECISE`` stores the Stokes columns as ``float128``, which on x86-64 is an
+    # 80-bit number in 16 bytes: the stored float64 converts to it exactly, so the
+    # values are compared, not the bytes (six of the sixteen are padding).
+    np.testing.assert_array_equal(sky.point.stokes_q, STOKES_Q)
+    np.testing.assert_array_equal(sky.point.stokes_u, STOKES_U)
+    np.testing.assert_array_equal(sky.point.flux, STOKES_I)
+    np.testing.assert_array_equal(sky.point.stokes_v, STOKES_V)
 
 
 # --------------------------------------------------------------------------- #
@@ -594,7 +597,7 @@ def test_load_skyh5_routes_a_non_icrs_point_file_through_the_conversion(tmp_path
     sky = load_skyh5(str(path), precision=PRECISE)
     direct = load_pyradiosky_file(str(path), precision=PRECISE)
     assert sky.point.ra_rad.tobytes() == direct.point.ra_rad.tobytes()
-    assert sky.point.stokes_u.tobytes() == direct.point.stokes_u.tobytes()
+    np.testing.assert_array_equal(sky.point.stokes_u, direct.point.stokes_u)
     expected = coords.transform_to(ICRS())
     got = _unit_vectors(sky.point.ra_rad, sky.point.dec_rad)
     want = _unit_vectors(expected.ra.rad, expected.dec.rad)

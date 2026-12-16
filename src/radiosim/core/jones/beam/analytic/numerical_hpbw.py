@@ -88,8 +88,8 @@ def compute_hpbw_numerical(
     1. Create theta grid from 0 to search_range_rad
     2. For each frequency, compute u_beam = D * sin(theta) * nu / c
     3. Evaluate beam_func(u_beam, **beam_kwargs) to get voltage pattern
-    4. Find theta where |E(theta)| = |E|_max/sqrt(2) by linear interpolation on
-       the bracketing segment, or raise if there is none
+    4. Find theta where ``|E(theta)| = |E|_max / sqrt(2)`` by linear
+       interpolation on the bracketing segment, or raise if there is none
     5. HPBW = 2 * that theta
     """
     freqs = np.atleast_1d(np.asarray(freq_hz, dtype=np.float64))

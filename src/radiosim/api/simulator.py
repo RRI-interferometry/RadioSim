@@ -2795,6 +2795,7 @@ class Simulator:
         -------
         dict
             Memory estimates with human-readable sizes, including:
+
             - total_bytes: Total estimated bytes
             - total_human: Human-readable size
             - precision_factor: Always 1.0; the strategy sizes each array

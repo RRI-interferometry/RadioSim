@@ -62,7 +62,11 @@ tqdm = "*"
 h5py = "*"
 healpy = "*"
 pympler = "*"
-pydantic = ">=2.0"
+# One minor, as a precaution and not for a measured failure: `io/model_base.py`
+# rewrites Pydantic's core schemas, which are not a public interface.
+# `tests/unit/test_io` passes whole on 2.13.4 too. Raise the bound one minor at a
+# time, with those tests passing on the new one.
+pydantic = ">=2.12.5,<2.13"
 pydantic-settings = ">=2.0"
 scipy = "*"
 ruff = "*"
@@ -85,7 +89,8 @@ reproject = ">=0.18.0,<0.20"
 [pypi-dependencies]
 pygdsm = "*"
 pyradiosky = "*"
-pysm3 = "*"
+# 3.4.1 is the first release that evaluates its models in float64.
+pysm3 = ">=3.4.1"
 radiosim = { path = ".", editable = true }
 
 [feature.py311.dependencies]

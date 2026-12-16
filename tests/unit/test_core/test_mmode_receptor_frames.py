@@ -315,7 +315,16 @@ def test_the_short_dipole_kernel_is_the_projected_dipole_field(
         ),
         -2,
     )
-    assert np.max(np.abs(jones - dipole)) < 1e-14
+    # North is the pole's projection, normalized: its rounding error grows as
+    # 1 / sin(distance to the pole axis), so the bound is on the error times that
+    # sine.  Over 37 direction sets the largest was 7.2e-15 on osx-arm64 and
+    # 6.0e-15 on osx-64 under Rosetta 2, while the unscaled error reached 4.7e-14
+    # at a direction 0.28 degree from the axis.
+    pole_sine = np.linalg.norm(
+        np.cross(directions, np.asarray(context.frozen_pole_enu, dtype=float)), axis=1
+    )
+    error = np.max(np.abs(jones - dipole), axis=(1, 2))
+    assert np.max(error * pole_sine) < 2e-14
 
 
 # --- the harmonic path against an independent direct sum ---------------------------

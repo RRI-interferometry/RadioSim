@@ -16,7 +16,11 @@ jobs:
   compatibility:
     name: ${{ matrix.platform }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # The non-slow suite took 101 and 93 minutes on the two cells that finished
+    # on 2026-12-12 (linux-64 and osx-arm64, Python 3.12); the other three that
+    # ran were cancelled at 120 with 98 to 99 % of the tests reported. Nearly
+    # three quarters of the linux-64 time is full m-mode solves.
+    timeout-minutes: 240
     # `actions: read` is what `gh run list`/`gh run download` need to restore
     # the previous successful run's characterization record.
     permissions:
