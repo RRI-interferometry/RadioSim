@@ -174,6 +174,11 @@ the measured comparison between them.
 ``backend: dask`` also requires ``execution.dask.chunks`` (``whole_array`` or the
 largest chunk in bytes), and ``execution.dask`` is refused with any other
 backend; :doc:`backends` says why the choice has no default.
+``backend: jax`` likewise requires ``execution.jax.device``: ``cpu``, ``gpu`` or
+``tpu`` (strict; an absent device is refused at setup, never replaced) or
+``runtime_default`` (the JAX runtime's own default device). ``execution.jax`` is
+refused with any other backend, and with ``simulator: mmode`` only ``cpu`` is
+accepted; see "The jax backend and its device" in :doc:`backends`.
 
 Simulator selection
 -------------------

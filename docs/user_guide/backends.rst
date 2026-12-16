@@ -24,11 +24,11 @@ Available backends
      - Always available; the reference every other backend is compared against.
    * - ``jax``
      - JAX/XLA
-     - runtime default,
-       or a strict request
+     - named in
+       ``execution.jax.device``
      - one kernel
-     - Generic JAX follows its runtime; named ``cpu``, ``gpu``, and ``tpu``
-       devices never fall back.
+     - Requires ``execution.jax.device``; ``cpu``, ``gpu`` and ``tpu`` never
+       fall back, ``runtime_default`` follows the JAX runtime.
    * - ``dask``
      - NumPy kernels on
        Dask arrays
@@ -99,6 +99,65 @@ calling the same NumPy function on the same values in the same order; a chunk
 layout that splits a reduction breaks that, and only ``whole_array`` excludes it
 by construction.
 
+The ``jax`` backend and its device
+-----------------------------------
+
+A document that selects JAX names the device it computes on, with no default,
+because the same document would otherwise run on the CPU on one machine and on a
+GPU on another, and the two differ in the last bits (`First GPU run`_ measured
+up to 1.8e-14 of the largest visibility at ``double``):
+
+.. code-block:: yaml
+
+   execution:
+     backend: jax
+     jax:
+       device: gpu  # cpu | gpu | tpu | runtime_default
+
+- ``cpu``, ``gpu``, ``tpu``: a strict requirement. When the process has no such
+  device, ``Simulator.setup()`` raises ``BackendNotAvailableError`` before the
+  sky is loaded or the solver runs; the run is never moved to another device.
+- ``runtime_default``: the device the JAX runtime itself defaults to -- the GPU
+  in a CUDA build such as the Linux ``gpu`` environment, the CPU otherwise. This
+  is what ``backend: jax`` meant before the block existed.
+
+The same choice is ``SimulationOverrides(jax_device=...)``,
+``--jax-device cpu|gpu|tpu|runtime_default`` on the command line (config mode
+and ``radiosim simulate``), and ``get_backend("jax", device=...)``, where
+``device=None`` is the runtime default. ``execution.jax`` is refused with any
+other backend rather than ignored, including ``auto``, and a ``--backend``
+override other than ``jax`` drops the document's block.
+
+Where the refusal happens: validation (``radiosim validate``, ``load_config``)
+checks the name only and never imports or probes JAX, so a ``gpu`` document
+validates on a laptop. Whether the device exists is decided once, by the JAX
+backend at setup, which is also where ``auto`` resolves to NumPy without
+importing JAX. ``validate`` lists the device among the checks it leaves to
+setup.
+
+``result.backend.actual_backend`` names the device the run used, read from the
+live JAX device rather than from the request:
+``jax-cpu-cpu:0`` or ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]`` (platform,
+device, and the hardware kind where it says more than the platform), and
+``device_kind`` is its platform. The device does not enter
+``scientific_sha256``; the resolved ``execution.jax`` block and
+``actual_backend`` enter the provenance digest only. A document that does not
+select JAX has no ``jax`` key in its echo, so its digests are unchanged.
+
+With ``execution.simulator: mmode`` the device may only be ``cpu``. The m-mode
+solver computes on NumPy on the host whatever backend is selected and the JAX
+backend only receives the finished cube (see `The m-mode execution split`_), so
+a ``gpu``, ``tpu`` or ``runtime_default`` setting would name a device the work
+never ran on; it is refused as ``mmode_jax_device``. Use ``rime`` to compute on
+an accelerator.
+
+``configs/gpu_example.yaml`` is a complete document that selects the GPU (5
+antennas, HEALPix ``nside: 64``, 17 channels, 10 times). On the RTX 3090 of
+`First GPU run`_ (2026-12-16, one Slurm allocation of 20 CPUs with BLAS pinned to
+one thread, median of three fresh processes) the whole CLI run, start-up, sky
+load and HDF5 write included, took 8.0 s, and 17.2 s with ``--backend numpy``;
+the cubes differed by at most 2.3e-15 of the largest visibility.
+
 ``auto`` selection
 ------------------
 
@@ -125,6 +184,8 @@ Configuration
        preset: double
      # dask:          # required with backend: dask, refused otherwise
      #   chunks: whole_array
+     # jax:           # required with backend: jax, refused otherwise
+     #   device: cpu  # cpu | gpu | tpu | runtime_default
 
 For a YAML document, a call-site override is explicit:
 
@@ -158,9 +219,9 @@ NumPy. ``list_backends()`` and ``get_backend_info()`` are explicit discovery
 operations and may import and probe JAX; GPU and TPU plugin failures are
 isolated so one does not erase the other's truthful availability.
 
-``get_backend("jax")`` delegates device choice to the JAX runtime. Passing
-``device="cpu"``, ``"gpu"``, or ``"tpu"`` makes that device a strict
-requirement. The direct ``get_backend("gpu")`` and ``get_backend("tpu")``
+``get_backend("jax")`` delegates device choice to the JAX runtime (the
+``runtime_default`` of a document). Passing ``device="cpu"``, ``"gpu"``, or
+``"tpu"`` makes that device a strict requirement. The direct ``get_backend("gpu")`` and ``get_backend("tpu")``
 aliases are strict too. An unavailable or broken runtime raises
 ``BackendNotAvailableError`` with the runtime failure retained as its cause;
 there is no CPU fallback.
@@ -415,8 +476,10 @@ First GPU run
 The whole ``rime`` solver, host stages included, through JAX 0.10.2 on an NVIDIA
 RTX 3090 (24 GB, driver 580.196.07), against NumPy and JAX-CPU on the same
 machine, an AMD Ryzen 9 5900X. All three ran on 2026-12-14 in the same Slurm
-allocation, the whole node (20 hardware threads, one GPU) and nothing else
-running, each in a fresh process from the locked Pixi ``gpu`` environment. Times
+allocation shape: all 20 CPUs Slurm manages on the node (the records count 24
+logical CPUs) and one GPU, each in a fresh process from the locked Pixi ``gpu``
+environment. The allocation was not exclusive: the node's desktop session runs
+outside Slurm, and the load average before the jobs was 0.0 to 1.6. Times
 are medians of five repeated solves in seconds, up to the finished cube on the
 device. "First call" includes compilation. Every problem has 16 channels, 10
 times, all correlations with autocorrelations and an analytic beam, at
@@ -549,7 +612,7 @@ the largest NumPy visibility.
 
 JAX-CPU was not run on the 100 000-source problem: at its pace on 10 000
 sources (308 s against NumPy's 140) the seven solves of a record would have taken
-about seven hours. That NumPy record took 1462 s per solve.
+about six and a quarter hours. That NumPy record took 1462 s per solve.
 
 - **Small problems lose.** With 7 antennas the GPU takes 1.9 to 10 times as long
   as NumPy, and with 37 antennas and 100 sources 3.9 times. All nine workloads
@@ -561,7 +624,10 @@ about seven hours. That NumPy record took 1462 s per solve.
   That costs about the same whatever the number of sources: with 37 antennas the
   GPU takes 6.8 s for 100 sources and 8.0 s for 1000. The HEALPix problems gain most:
   they have many pixels and only 19 antennas.
-- **Compilation** adds 1.2 to 2.8 s to the first solve in a process. Copying the cube to
+- **Compilation** adds 1.2 to 2.8 s to the first solve in a process on every
+  problem but the 100 000-source one, whose first solve was shorter than the
+  median of the five that followed (208 against 210 s), so no compilation cost
+  can be read from it. Copying the cube to
   the host took at most 0.09 s and is not in the table.
 - **Device memory is not the limit.** The solver contracts a bounded number of
   baseline-channel-source triples per call. The largest problem with a NumPy
@@ -573,10 +639,14 @@ about seven hours. That NumPy record took 1462 s per solve.
 - **NumPy ran with one solver worker**, which is its fastest setting here: with
   ``execution.solver.workers`` at 5 and 10 the 1000-source problem with 37
   antennas took 24 and 51 s instead of 15.1. The GPU took 6.5 and 6.9 s instead of 8.0.
-- **Call size matters little.** With 32768, 131072 (the default), 524288 and
-  2097152 triples in a call, the same problem took 12.6, 8.1, 7.3 and 7.2 s, and
-  the first call 14.5, 9.9, 9.8 and 11.7 s. One or ten time steps in a block
-  instead of four changed nothing beyond the spread. The CPU values were kept.
+- **Call size matters little.** On the 1000-source problem with 37 antennas,
+  32768, 524288 and 2097152 triples in a call took 12.6, 7.3 and 7.2 s, and the
+  first call 14.5, 9.8 and 11.7 s; the default 131072 took 8.04 s and 9.98 s (the
+  table). The three other sizes, and one or ten time steps in a block instead of
+  four, which changed nothing beyond the spread, were measured one commit
+  earlier (``36599b5e``), before ``matmul`` was set to full float32 precision;
+  that change does not touch ``complex128`` arithmetic, and ``double`` results
+  were byte-identical at both commits on JAX-CPU. The CPU values were kept.
 
 *Precision.* ``double`` is native ``complex128`` on the GPU. Every result was
 within the tolerance JAX-CPU is held to (``rtol = 1e-12``, ``atol = 1e-12 *
@@ -595,10 +665,11 @@ value. ``mixed`` (two documents) agreed to 5.9e-17. ``single`` differs from NumP
 NVIDIA GPU, one process, the ``rime`` solver with analytic beams. BeamFITS beams
 are interpolated on the host and were not run on the GPU.
 
-In the ``gpu`` environment ``execution.backend: jax`` uses the GPU, because it is
-JAX's default device there. ``get_backend("jax", device="cpu")`` computes on the
-CPU even so. Until this measurement it stored its inputs on the CPU and computed on
-the GPU while reporting ``cpu``.
+These runs selected JAX's default device, which in the ``gpu`` environment is
+the GPU; a document now says so with ``execution.jax.device: runtime_default``
+or names ``gpu`` (see `The jax backend and its device`_). A ``cpu`` request
+computes on the CPU even there. Until this measurement it stored its inputs on
+the CPU and computed on the GPU while reporting ``cpu``.
 
 To repeat the correctness checks on a machine with a GPU:
 
@@ -1102,10 +1173,11 @@ different project of the same name.
 
 The standard pixi gates declare a **CPU-only** ``jax``/``jaxlib`` so the
 NumPy/JAX parity tests actually run rather than being skipped. The
-isolated Linux ``gpu`` environment is readiness infrastructure with a strict
-preflight; it is not an accelerator measurement. The device-named PyPI extras
-``gpu``, ``gpu-cuda``, ``gpu-rocm`` and ``tpu`` were removed before ``0.3.0``:
-RadioSim has measured no accelerator, so an installable extra
-named for one advertised a capability this page explicitly does not claim. A
-user with their own accelerator hardware installs the vendor's JAX wheel
-directly, and nothing on this page changes when they do.
+isolated Linux ``gpu`` environment carries the CUDA 13 JAX stack; it is the
+environment in which one NVIDIA RTX 3090 was measured (`First GPU run`_), and it
+gates nothing. The device-named PyPI extras ``gpu``, ``gpu-cuda``, ``gpu-rocm``
+and ``tpu`` were removed before ``0.3.0``, when RadioSim had measured no
+accelerator, so an installable extra named for one advertised a capability
+nothing had shown; one GPU measured since does not make a vendor build
+RadioSim's to ship. A user with their own accelerator hardware installs the
+vendor's JAX wheel directly and names the device in ``execution.jax.device``.

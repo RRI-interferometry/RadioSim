@@ -6,6 +6,41 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Breaking: a JAX document names its device.** ``execution.backend: jax`` now
+  requires ``execution.jax.device``: ``cpu``, ``gpu``, ``tpu`` or
+  ``runtime_default``. The same document used to compute on the CPU on one
+  machine and on the GPU on another, whatever the device JAX defaulted to;
+  ``runtime_default`` keeps that reading, the other three are strict.
+
+  - Other spellings: ``SimulationOverrides(jax_device=...)`` and
+    ``--jax-device`` (config mode and ``radiosim simulate``). ``execution.jax``
+    is refused with any other backend, ``auto`` included, rather than ignored.
+  - Validation reads the name only and imports no JAX. An absent device is
+    refused at ``Simulator.setup()`` with ``BackendNotAvailableError``, before
+    the sky is loaded; the run is never moved to another device.
+  - ``simulator: mmode`` accepts only ``cpu``: it computes on NumPy on the host
+    whatever backend is selected, so another device would name hardware the
+    work never ran on.
+  - ``JAXBackend.name``, which results record as ``actual_backend``, names the
+    live device: ``jax-cpu-cpu:0`` or ``jax-gpu-cuda:0[NVIDIA GeForce RTX
+    3090]``. It used to end in the process default backend, which in a CUDA
+    build said ``gpu`` for a ``cpu`` backend. JAX runs' ``provenance_sha256``
+    moves; no ``scientific_sha256`` and no pin moved, and documents without
+    ``backend: jax`` keep both digests.
+  - Measured on the RTX 3090 (``compute04``, 2026-12-16), whole CLI process
+    including start-up, sky load and the HDF5 write, median of three:
+    ``configs/gpu_example.yaml`` (5 antennas, HEALPix ``nside: 64``, 17
+    channels, 10 times) took 8.0 s with ``device: gpu`` and 17.2 s with
+    ``--backend numpy`` (BLAS pinned to one thread), and the two cubes differ
+    by at most 2.3e-15 of the largest visibility. Tests marked ``gpu`` observe
+    where the work ran (the devices of the solver's arrays, the CUDA
+    allocator's ``num_allocs``) for document, override and CLI selection.
+  - ``configs/gpu_example.yaml`` is new.
+
+- Fixed a ``gpu`` test that read the shared GPU memory counter before and after
+  an allocation and failed when an earlier test's arrays were freed in between;
+  it now measures the release of its own array.
+
 - **First measured GPU run, and** ``RIMESimulator.supports_gpu`` **is** ``True``.
   The ``rime`` solver was run end to end through JAX on one NVIDIA RTX 3090 and
   compared with NumPy and JAX-CPU on the same Ryzen 9 5900X machine.

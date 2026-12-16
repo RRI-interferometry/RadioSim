@@ -941,6 +941,33 @@ no acceleration. The `numba` install extra is now `dask` (an extra of this
 repository's package; RadioSim is not on PyPI, and `pip install radiosim`
 installs a different project of the same name).
 
+### `backend: jax` names its device
+
+Since queue row 17 (2026-12-16) a document with `execution.backend: jax` is
+refused (`jax_block_required`) until it names the device:
+
+```yaml
+execution:
+  backend: jax
+  jax:
+    device: runtime_default   # what backend: jax computed on before
+```
+
+`runtime_default` keeps the earlier behaviour: whatever device the JAX runtime
+defaults to, the GPU in a CUDA build and the CPU otherwise. `cpu`, `gpu` and
+`tpu` are strict: setup refuses the run with `BackendNotAvailableError` when the
+process has no such device. `execution.jax` is refused with any other backend
+(`jax_block_forbidden`), and under `simulator: mmode` only `cpu` is accepted
+(`mmode_jax_device`), since m-mode computes on NumPy on the host. In code:
+`SimulationOverrides(backend="jax", jax_device="cpu")`; on the command line:
+`--backend jax --jax-device cpu`. `get_backend("jax")` is unchanged.
+
+`JAXBackend.name`, recorded as `actual_backend`, now names the device instead
+of the process default backend: `jax-cpu-cpu:0` (was `jax-cpu-cpu`),
+`jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]` (was `jax-gpu-gpu`). A JAX run's
+`provenance_sha256` moves with it; `scientific_sha256` does not include the
+backend, and a document without `backend: jax` keeps both digests.
+
 ### `auto` precedence and `supports_gpu`
 
 `get_backend("auto")` no longer returns the NumPy-delegating backend. It

@@ -3,9 +3,11 @@ Backends Module
 
 The ``radiosim.backends`` package provides a common array/backend abstraction.
 Availability and selection do not by themselves prove end-to-end GPU execution
-of a high-level simulation, and no accelerator run has been measured; see
-:doc:`../user_guide/backends` for the execution boundary, the one compiled
-kernel, and the measured NumPy/JAX-CPU/Dask comparison.
+of a high-level simulation. One accelerator run has been measured, the ``rime``
+solver on one NVIDIA RTX 3090; see :doc:`../user_guide/backends` for that run,
+the execution boundary, the one compiled kernel, the measured
+NumPy/JAX-CPU/Dask comparison, and how a document names its JAX device
+(``execution.jax.device``).
 
 Backend Selection
 -----------------
