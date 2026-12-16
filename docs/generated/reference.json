@@ -4595,6 +4595,28 @@
         "title": "MixedBeamsConfig",
         "type": "object"
       },
+      "MizuguchiDragoneClaimConfig": {
+        "additionalProperties": false,
+        "description": "The pair is meant to be compensated; a feed axis off by more is refused.\n\n``max_equivalent_tilt_deg`` bounds the angle between the feed axis and the\naxis of the equivalent paraboloid.",
+        "properties": {
+          "kind": {
+            "const": "mizuguchi_dragone",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_equivalent_tilt_deg": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max Equivalent Tilt Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "max_equivalent_tilt_deg"
+        ],
+        "title": "MizuguchiDragoneClaimConfig",
+        "type": "object"
+      },
       "ModifiedSingleLayerSlantMapping": {
         "additionalProperties": false,
         "description": "The modified single-layer mapping (MSLM) of Schaer and CODE.\n\n``F(z) = 1 / cos z'`` with ``sin z' = R sin(alpha z) / (R + H)``, ``R`` the\nfile's base radius.  CODE's global maps are estimated with\n``H = 506.7 km`` and ``alpha = 0.9782``, the fit to JPL's extended slab\nmodel; both are written here rather than assumed.  ``alpha = 1`` with ``H``\nthe file's height is the thin shell.  The pierce point stays on the file's\nown layer: only the slant factor uses ``H`` and ``alpha``.",
@@ -4622,28 +4644,6 @@
           "alpha"
         ],
         "title": "ModifiedSingleLayerSlantMapping",
-        "type": "object"
-      },
-      "MizuguchiDragoneClaimConfig": {
-        "additionalProperties": false,
-        "description": "The pair is meant to be compensated; a feed axis off by more is refused.\n\n``max_equivalent_tilt_deg`` bounds the angle between the feed axis and the\naxis of the equivalent paraboloid.",
-        "properties": {
-          "kind": {
-            "const": "mizuguchi_dragone",
-            "title": "Kind",
-            "type": "string"
-          },
-          "max_equivalent_tilt_deg": {
-            "exclusiveMinimum": 0.0,
-            "title": "Max Equivalent Tilt Deg",
-            "type": "number"
-          }
-        },
-        "required": [
-          "kind",
-          "max_equivalent_tilt_deg"
-        ],
-        "title": "MizuguchiDragoneClaimConfig",
         "type": "object"
       },
       "MonopoleConvention": {
