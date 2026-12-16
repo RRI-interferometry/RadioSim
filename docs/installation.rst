@@ -57,11 +57,12 @@ in ``configs/`` and ``antenna_layout_examples/`` are not installed by pip.
 Backends
 --------
 
-NumPy is always available. The JAX backend runs on CPU; the device-named
-extras ``gpu``, ``gpu-cuda``, ``gpu-rocm`` and ``tpu`` were removed before
-``0.3.0`` because RadioSim has measured no accelerator. See
+NumPy is always available. The JAX backend runs on CPU in the standard
+environments and on an NVIDIA GPU in the Linux-only Pixi environment ``gpu``
+(``pixi install -e gpu``). The device-named extras ``gpu``, ``gpu-cuda``,
+``gpu-rocm`` and ``tpu`` were removed before ``0.3.0``. See
 :doc:`user_guide/backends` for the execution boundary, the compilation
-boundary, and the measured NumPy/JAX-CPU/Dask comparison.
+boundary, and the measured NumPy, JAX-CPU, GPU and Dask times.
 
 Verify installation
 -------------------

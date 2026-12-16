@@ -10,9 +10,9 @@ Current Implementations
     - O(N_src × N_bl × N_freq) complexity
     - Full polarization support
     - Array work routed through the selected NumPy/JAX/Dask backend, one
-      compiled kernel under JAX, and no measured accelerator run:
-      ``RIMESimulator.supports_gpu`` is ``False`` and JAX on CPU has not been
-      measured to be faster than NumPy
+      compiled kernel under JAX. ``RIMESimulator.supports_gpu`` is ``True``:
+      one NVIDIA GPU was measured, slower than NumPy on small problems. JAX on
+      CPU has not been measured to be faster than NumPy
 - **mmode**: m-mode full-sidereal harmonic forward model
     - A second *complete* forward model, not an optimization of the direct sum
     - Full Stokes: ``supports_polarization`` is ``True``, and a payload with
@@ -157,7 +157,7 @@ def get_simulator(name: str = "rime") -> VisibilitySimulator:
     >>> print(sim.complexity)
     O(N_src × N_bl × N_freq)
     >>> print(sim.supports_gpu)
-    False
+    True
 
     See Also
     --------

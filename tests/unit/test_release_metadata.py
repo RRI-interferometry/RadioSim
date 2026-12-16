@@ -141,9 +141,9 @@ def test_no_accelerator_named_extra_is_published() -> None:
     )
     assert not device_named, (
         f"pyproject.toml publishes the extras {device_named}, which name "
-        f"hardware RadioSim has never executed on. Offer the "
-        f"library under the `jax` extra instead, and restore a device-named "
-        f"extra only together with a measured accelerator run."
+        f"hardware. Offer the library under the `jax` extra instead: one NVIDIA "
+        f"GPU has been measured, through the locked Pixi `gpu` environment and "
+        f"not through an extra."
     )
 
     keywords = project["keywords"]
@@ -155,7 +155,8 @@ def test_no_accelerator_named_extra_is_published() -> None:
     )
     assert not device_keywords, (
         f"pyproject.toml lists the keywords {device_keywords}. Package metadata "
-        f"is a claim like any other, and no accelerator run has been measured."
+        f"is a claim like any other, and one measured GPU that loses to NumPy on "
+        f"small problems does not support an unqualified one."
     )
 
     assert "jax" in extras, (

@@ -59,8 +59,8 @@ def test_b5_registry_truthfulness() -> None:
     # The Dask backend reports a ``dask-*`` name.
     assert get_backend("dask", chunks="whole_array").name.startswith("dask-")
 
-    # No measured accelerator run exists, so no GPU claim is made.
-    assert RIMESimulator().supports_gpu is False
+    # One NVIDIA GPU has been measured end to end; m-mode has not.
+    assert RIMESimulator().supports_gpu is True
 
 
 def test_the_jax_backend_name_keeps_its_pre_existing_doubled_suffix() -> None:

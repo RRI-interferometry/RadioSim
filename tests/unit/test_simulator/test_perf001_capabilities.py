@@ -26,14 +26,14 @@ def test_abstract_simulator_capability_defaults_to_false() -> None:
     assert _UnmeasuredSimulator().supports_gpu is False
 
 
-def test_every_registered_simulator_has_an_explicit_unbacked_false() -> None:
+def test_only_the_measured_simulator_claims_a_gpu() -> None:
     assert RIMESimulator.__dict__["supports_gpu"].fget is not None
-    # The m-mode simulator is registered too, and its ``supports_gpu`` is
-    # explicitly ``False`` -- no independently accepted end-to-end accelerator
-    # record names it either.
+    # ``rime`` was measured end to end on one NVIDIA GPU (the ``gpu``-marked
+    # tests of ``test_jax_device_placement.py`` repeat the correctness half).
+    # The m-mode solver computes on NumPy whatever backend is selected.
     assert {name: cls().supports_gpu for name, cls in _SIMULATORS.items()} == {
         "mmode": False,
-        "rime": False,
+        "rime": True,
     }
 
 

@@ -1250,7 +1250,8 @@ intended.
 Third-party `VisibilitySimulator` subclasses now inherit
 `supports_gpu = False` rather than `True`. Returning `True` requires an
 an end-to-end measured accelerator run of that exact
-implementation. The shipped `RIMESimulator` remains explicitly false.
+implementation. The shipped `RIMESimulator` was explicitly false at that point;
+it is `True` since one NVIDIA GPU was measured.
 
 ### `ArrayBackend` additions
 
@@ -1280,8 +1281,8 @@ environment and fails loudly.
 Later readiness work leaves the `default`, `py312`, and `crossval`
 environments CPU-only and adds a separate Linux `gpu` environment with a strict
 CUDA preflight. That isolated environment is readiness infrastructure, not an
-accelerator measurement or capability claim. No accelerator has been measured;
-see [the backend guide](user_guide/backends.rst).
+accelerator measurement or capability claim. The first accelerator measurement
+came later; see [the backend guide](user_guide/backends.rst).
 
 ## Hybrid results and serialization
 
@@ -3221,8 +3222,9 @@ assertion: `MModeSimulator.supports_polarization is False` beside the unchanged
 `RIMESimulator.supports_polarization is True`. Reading both from the classes
 themselves is what makes the pair checkable, so the flag is now a plain class
 attribute on both. Instance access is unaffected.
-`RIMESimulator.supports_gpu` remains a property and remains `False`; no
-end-to-end accelerator run of any RadioSim solver has been measured.
+`RIMESimulator.supports_gpu` remains a property. It was `False` at that point and
+is `True` since one NVIDIA GPU was measured; `MModeSimulator.supports_gpu` is
+`False`.
 
 ### `SimulationResult.solver` is a tagged union
 

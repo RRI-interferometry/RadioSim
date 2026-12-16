@@ -250,11 +250,9 @@ class VisibilitySimulator(ABC):
         measured.
 
         This is a claim about evidence, not about whether an accelerator
-        library can be imported. RadioSim has measured none: the shipped
-        ``RIMESimulator`` overrides this property to return ``False``, the
-        standard gates use CPU-only JAX, and the isolated GPU environment is
-        readiness infrastructure rather than accepted evidence. JAX on CPU has
-        not been measured to be faster than NumPy.
+        library can be imported, and not about speed. ``RIMESimulator`` returns
+        ``True`` for one measured NVIDIA GPU; ``MModeSimulator`` returns
+        ``False``. The standard gates use CPU-only JAX.
 
         The conservative inherited value is ``False``. A subclass may return
         ``True`` only when an independently accepted end-to-end accelerator

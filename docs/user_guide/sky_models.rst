@@ -3740,8 +3740,7 @@ Performance Considerations
 - **HEALPix resolution**: Higher nside = more pixels = slower
 - **Flux limit**: Higher limit = fewer sources = faster
 
-Backend selection is resolved consistently, but it does not establish
-end-to-end GPU acceleration for either high-level sky representation. Benchmark
-point-source and HEALPix workloads separately, report the actual backend and
-device, and compare numerical results with NumPy before making a performance
-claim.
+Whether a GPU helps depends on the size of the problem, for point sources and
+HEALPix maps alike; :doc:`backends` has the one measured case. Benchmark your own
+workload, report the actual backend and device, and compare numerical results
+with NumPy.
