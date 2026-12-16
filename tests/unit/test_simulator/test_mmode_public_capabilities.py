@@ -276,6 +276,8 @@ _STATIC_VARIANTS: dict[str, dict[str, Any]] = {
     "D-ixr": {"D": {"d_terms": {"kind": "ixr", "ixr_db": 25.0, "phase_rad": 0.4}}},
     "T-simple-opacity": {
         "T": {
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
             "zenith_delay": {
                 "kind": "explicit",
                 "zenith_hydrostatic_delay_m": 2.3,
@@ -292,6 +294,8 @@ _STATIC_VARIANTS: dict[str, dict[str, Any]] = {
     },
     "Z-gradient-and-rm": {
         "Z": {
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "tec": {
                 "kind": "gradient",
                 "vertical_tec_tecu": 12.0,
@@ -301,9 +305,17 @@ _STATIC_VARIANTS: dict[str, dict[str, Any]] = {
             "faraday": {"rotation_measure_rad_m2": 0.5},
         }
     },
-    "Z-turbulent": {"Z": {"tec": _TURBULENT}},
+    "Z-turbulent": {
+        "Z": {
+            "tec": _TURBULENT,
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
+        }
+    },
     "Z-field-fixed-epoch": {
         "Z": {
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "tec": {"kind": "constant", "vertical_tec_tecu": 12.0},
             "faraday_from_tec": {
                 **_FIELD,
@@ -328,13 +340,21 @@ _DRIFT = {
 #: Every kind of the surface that moves in the frozen frame: section, code, path.
 _VARYING_CASES: dict[str, tuple[dict[str, Any], str, str]] = {
     "Z-turbulent-drift": (
-        {"Z": {"tec": {**_TURBULENT, "drift": _DRIFT}}},
+        {
+            "Z": {
+                "tec": {**_TURBULENT, "drift": _DRIFT},
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
+            }
+        },
         "mmode_ionosphere_drift",
         "jones.Z.tec.drift",
     ),
     "Z-gradient-drift": (
         {
             "Z": {
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "tec": {
                     "kind": "gradient",
                     "vertical_tec_tecu": 12.0,
@@ -354,6 +374,8 @@ _VARYING_CASES: dict[str, tuple[dict[str, Any], str, str]] = {
     "Z-field-observation-epoch": (
         {
             "Z": {
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "tec": {"kind": "constant", "vertical_tec_tecu": 12.0},
                 "faraday_from_tec": {
                     **_FIELD,
@@ -486,13 +508,15 @@ def test_ionex_maps_are_accepted_only_where_they_do_not_change(
     )
     jones = {
         "Z": {
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "tec": {
                 "kind": "ionex",
                 "file": str(path),
                 "time_interpolation": interpolation,
                 "spatial_interpolation": "bilinear",
                 "slant_mapping": {"kind": "thin_shell"},
-            }
+            },
         }
     }
     simulator = Simulator.from_mapping(
@@ -676,6 +700,8 @@ def test_mmode_aggregates_unsupported_inputs_before_computation(
     mapping = _mapping(tmp_path)
     mapping["jones"] = {
         "Z": {
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "tec": {**_TURBULENT, "drift": _DRIFT},
             "faraday_from_tec": {**_FIELD, "field_epoch": {"kind": "observation_time"}},
             "minimum_elevation_deg": 1.0,

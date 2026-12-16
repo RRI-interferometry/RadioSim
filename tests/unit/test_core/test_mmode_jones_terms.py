@@ -70,6 +70,8 @@ BASELINE: dict[str, Any] = {
 }
 TROPOSPHERE_SIMPLE: dict[str, Any] = {
     "T": {
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
         "zenith_delay": {
             "kind": "explicit",
             "zenith_hydrostatic_delay_m": 2.3,
@@ -86,6 +88,8 @@ TROPOSPHERE_SIMPLE: dict[str, Any] = {
 }
 TROPOSPHERE_NIELL: dict[str, Any] = {
     "T": {
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
         "zenith_delay": {"kind": "saastamoinen", "wet_model": "saastamoinen"},
         "surface_meteorology": {
             "pressure_hpa": 1013.25,
@@ -106,6 +110,8 @@ TROPOSPHERE_NIELL: dict[str, Any] = {
 }
 IONOSPHERE_GRADIENT: dict[str, Any] = {
     "Z": {
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "tec": {
             "kind": "gradient",
             "vertical_tec_tecu": 12.0,
@@ -122,6 +128,8 @@ IONOSPHERE_GRADIENT: dict[str, Any] = {
 }
 IONOSPHERE_FIELD: dict[str, Any] = {
     "Z": {
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "tec": {"kind": "constant", "vertical_tec_tecu": 0.3},
         "faraday_from_tec": {
             "field_model": "igrf14",

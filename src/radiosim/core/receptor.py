@@ -908,11 +908,22 @@ def _compute_receptor_sha256(
     frame: str | None = None,
     antenna_geometry: str | None = None,
 ) -> str:
-    """Compute SHA-256 over the canonical UTF-8 JSON receptor payload."""
+    """Compute SHA-256 over the canonical UTF-8 JSON receptor payload.
+
+    Each row's ``source`` (which rule chose the receptor) and ``feed_array``
+    (the labels its basis implies) are left out: they say how the set was
+    resolved, not what it is, so an override that only restates the default
+    keeps the fingerprint.  The resolved configuration, which the provenance
+    fingerprint binds, still records how each receptor was chosen.
+    """
+    payload = _canonical_receptor_fingerprint_payload(
+        output_basis, receptor_by_antenna, frame, antenna_geometry
+    )
+    for row in payload["receptors"]:
+        del row["source"]
+        del row["feed_array"]
     encoded = json.dumps(
-        _canonical_receptor_fingerprint_payload(
-            output_basis, receptor_by_antenna, frame, antenna_geometry
-        ),
+        payload,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,

@@ -55,7 +55,14 @@ def _screen(
             },
             "outer_scale": {"kind": "von_karman", "outer_scale_m": 100000.0},
         }
-    return {"Z": {"tec": tec, "minimum_elevation_deg": 5.0}}
+    return {
+        "Z": {
+            "tec": tec,
+            "minimum_elevation_deg": 5.0,
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
+        }
+    }
 
 
 def _solver_inputs(request: Any) -> tuple[Any, Any, np.ndarray, np.ndarray]:

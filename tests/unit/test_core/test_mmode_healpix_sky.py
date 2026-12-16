@@ -131,6 +131,11 @@ def _request(tmp_path: Path, sky: SkyModel, representation: str, **kwargs: Any) 
         simulator.build_solve_request(),
         sky_model=sky,
         sky_representation=representation,
+        # The reading the m-mode solver computes; ``rime`` (the reference
+        # below) requires it to be stated for a HEALPix component (row 55).
+        healpix_pixel_measure=(
+            None if representation == "point_sources" else "catalogue_flux"
+        ),
         source_arrays=(sky.as_point_source_arrays() if sky.point is not None else None),
     )
 

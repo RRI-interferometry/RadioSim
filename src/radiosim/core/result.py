@@ -2696,7 +2696,12 @@ def noise_summary_block(
 #: ``astropy-iers-data`` version is a library version, while the table bytes it
 #: shipped (``iers_table_sha256``) are what change the numbers.
 _SOLVER_PROVENANCE_ONLY_KEYS: Final[frozenset[str]] = frozenset(
-    {"iers_package_version"}
+    # ``direct_gate`` is the m-mode run's gate record: the document's
+    # ``deficit_tolerance`` and the measured residuals that decided whether the
+    # cube was published.  It says how the cube was checked, not what it is, so
+    # equal cubes under two tolerances share one ``scientific_sha256`` (owner
+    # decision of 2026-12-14); the provenance fingerprint binds the record.
+    {"iers_package_version", "direct_gate"}
 )
 
 
@@ -2815,9 +2820,8 @@ def _provenance_hash(
     _hash_json(digest, "package_version", radiosim_version)
     _hash_json(digest, "history", history)
     # The solver record's provenance-only keys (the ``rime`` arm's
-    # ``iers_package_version``) are projected out of ``scientific_sha256`` and
-    # bound here instead.  A record without such keys -- the m-mode arm --
-    # contributes nothing, so its provenance digest is unchanged.
+    # ``iers_package_version``, the m-mode arm's ``direct_gate``) are projected
+    # out of ``scientific_sha256`` and bound here instead.
     solver_provenance = _solver_provenance_projection(solver_snapshot)
     if solver_provenance:
         _hash_json(digest, "solver_provenance", solver_provenance)
@@ -3138,27 +3142,26 @@ def _identity_snapshots(
 
     The instrument and beam snapshots pass through the same transport-free
     scientific projections as ``scientific_sha256``, so equal science compares
-    equal regardless of which checkout resolved the source files.
+    equal regardless of which checkout resolved the source files.  The backend
+    is left out, as it is of ``scientific_sha256``: bit-identical cubes from two
+    backends are scientifically equal.
     """
     receptor_snapshot = _result_receptor_snapshot(result)
     if isinstance(result, SimulationResult):
         instrument_snapshot: Mapping[str, object] = result.instrument.to_snapshot()
         selection_snapshot: Mapping[str, object] = result.selection.to_snapshot()
         beam_snapshot: Mapping[str, object] = result.beam_state.to_snapshot()
-        backend_snapshot: Mapping[str, object] = result.backend.to_snapshot()
         solver_snapshot: Mapping[str, object] = result.solver.to_snapshot()
     else:
         instrument_snapshot = result.instrument_snapshot
         selection_snapshot = result.selection_snapshot
         beam_snapshot = result.beam_snapshot
-        backend_snapshot = result.backend_snapshot
         solver_snapshot = result.solver_snapshot
     return (
         _scientific_instrument_projection(instrument_snapshot),
         selection_snapshot,
         _scientific_beam_projection(beam_snapshot),
         receptor_snapshot,
-        backend_snapshot,
         _scientific_solver_projection(solver_snapshot),
         dict(result.jones),
         dict(result.noise),

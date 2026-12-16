@@ -6,6 +6,30 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **What the two fingerprints cover (queue row 69, owner item A7).**
+
+  - ``receptor_sha256`` no longer hashes each antenna's ``source`` (the rule that
+    chose its receptor) or ``feed_array`` (the labels its basis implies), as the
+    result's docstring already said. An override that restates the default now
+    keeps ``receptor_sha256`` and ``scientific_sha256``; the resolved
+    configuration, which ``provenance_sha256`` binds, still records it. Every
+    ``scientific_sha256`` moves once.
+  - ``scientifically_equal`` no longer compares the backend, which
+    ``scientific_sha256`` never covered: bit-identical NumPy and Dask results are
+    now scientifically equal.
+  - An m-mode result's gate record (``direct_gate``, with the document's
+    ``deficit_tolerance`` and the residuals that decided the run) moved from
+    ``scientific_sha256`` to ``provenance_sha256``. Two tolerances that both pass
+    give one scientific digest. The governed m-mode sources changed (a docstring
+    and the low-elevation advice), so every m-mode digest moves through the
+    frame certificate too.
+  - A run with ``jones.T`` that the gate refuses at a low elevation is no longer
+    told to try ``receptors.frame: ludwig3``; the advice now says that 12.5
+    degrees passed at ``lmax`` 56 and 63 and that more modes are not always
+    better.
+  - Not done: a flag in the result for runs in the predicted part of the IERS
+    table (audit item time-coords-F07).
+
 - **Linux and Intel macOS defects found by the hosted CI run of 2026-12-12.**
 
   - Combining point sources of the ``extended`` precision preset into a HEALPix

@@ -3,6 +3,13 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## What the fingerprints cover
+
+- Every `scientific_sha256` changes once: `receptor_sha256` leaves out each
+  receptor's `source` and `feed_array`, and an m-mode result's gate record (with
+  `deficit_tolerance`) moved to `provenance_sha256`. Re-record any stored digest.
+- `scientifically_equal` now holds between backends whose cubes agree.
+
 ## Per-antenna geometry and the pole of date
 
 - `receptors.frame: az_za` and `ludwig3` need `receptors.antenna_geometry`, and

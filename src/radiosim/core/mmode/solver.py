@@ -5586,10 +5586,11 @@ class MModeTruncationGateFailed(RuntimeError):
         troposphere_elevation_deg: float | None = None,
     ) -> None:
         self.gate = gate
-        message = render_truncation_gate_failure(gate)
-        if troposphere_elevation_deg is not None and not (
+        low_troposphere = troposphere_elevation_deg is not None and not (
             tier_one_a_passed(gate) and tier_one_c_passed(gate)
-        ):
+        )
+        message = render_truncation_gate_failure(gate, low_troposphere=low_troposphere)
+        if low_troposphere:
             message += " " + TROPOSPHERE_LOW_SKY_ADVICE.format(
                 elevation=troposphere_elevation_deg
             )
@@ -5598,14 +5599,17 @@ class MModeTruncationGateFailed(RuntimeError):
 
 #: What a run with ``T`` that failed tier 1a or 1c is told.  The numbers are one
 #: fixture's: two polarized points at latitude -50, 3.4 to 4 m baselines, 2.5 m
-#: dishes, 50 MHz, the ``simple`` mapping and 0.05 neper of zenith opacity.
+#: dishes, 50 MHz, the ``simple`` mapping and 0.05 neper of zenith opacity.  The
+#: 12.5 degree runs are those of queue row A6 (``gate125-runs.txt``, 145 samples).
 TROPOSPHERE_LOW_SKY_ADVICE: Final = (
     "jones.T varies as 1/sin(elevation), and the lowest source of this run "
     "reaches {elevation:.1f} degrees: the lower it is, the larger the lmax and "
     "quadrature_nside its harmonic sum needs. For 4 m baselines at 50 MHz the gate "
     "passed from 22.5 degrees at lmax=16, from 20 degrees at lmax=24 and at 15 "
-    "degrees at lmax=40, with quadrature_nside=32, and refused 12.5 degrees at "
-    "lmax=32 and 48. "
+    "degrees at lmax=40, with quadrature_nside=32; at 12.5 degrees it refused "
+    "lmax=32 and 48 and passed 56 and 63. More modes are not always better: "
+    "lmax=64 at quadrature_nside=64 was refused by the frame certificate and "
+    "lmax=96 by tier 1c's tail factor. "
     "execution.simulator='rime' has no such limit."
 )
 
@@ -5633,13 +5637,18 @@ def _tier_one_c_outcome(gate: DirectGateRecord) -> str:
     return "tail" if tier_one_c_passed(gate) else "failed"
 
 
-def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
+def render_truncation_gate_failure(
+    gate: DirectGateRecord, *, low_troposphere: bool = False
+) -> str:
     """Return the one-line rejection of a failed gate record.
 
     A tier-1c failure leads.  A residual that falls fast but is still above
     the residual bound can be cured by a larger ``lmax``; one that falls
     slowly is what a source close to a singular point of its receptor basis
-    produces, so the advice names the frames and ``rime`` too.
+    produces, so the advice names the frames and ``rime`` too.  With
+    ``low_troposphere`` (a run with ``T`` whose lowest source is low) a slow
+    fall is that term's ``1/sin(elevation)``, which no receptor frame changes,
+    so the frame advice is left to the troposphere advice that follows.
     """
     lead = ""
     if not tier_one_c_passed(gate):
@@ -5648,6 +5657,8 @@ def render_truncation_gate_failure(gate: DirectGateRecord) -> str:
             "it falls fast, so raise execution.mmode.lmax, or use "
             "execution.simulator='rime'. "
             if falling
+            else "it falls slowly; see the jones.T advice below. "
+            if low_troposphere
             else "it falls slowly, as it does for a source close to a point "
             "where the receptor basis is singular (a celestial pole for "
             "polarized celestial, the zenith for polarized az_za): raise "
@@ -6098,9 +6109,14 @@ def _beam_operator_ceiling(context: KernelContext) -> float:
 
     The frame maps ``B`` are orthogonal, ``Z`` is unitary and ``T`` attenuates,
     so the bound is the largest product over the run's antennas and channels of
-    :meth:`BeamSystem.voltage_operator_ceiling` (``1`` for scalar beams, squint
-    and the short dipole, the native-grid bound of a full-efield BeamFITS
-    response) and the spectral norm of the antenna's constant factor ``M``.
+    :meth:`BeamSystem.voltage_operator_ceiling` and the spectral norm of the
+    antenna's constant factor ``M``.  That ceiling is the beam evaluator's own,
+    never below ``1``: a BeamFITS file's bound from its nodes (or its bicubic
+    spline coefficients), scalar files included; an analytic aperture's
+    integral of the field's magnitude over the unblocked field, ``1`` unless
+    the illumination changes sign; ``1`` for the short dipole; and, for squint
+    on a general feed pair, that bound times ``cond(C)``.  It bounds the
+    response in exact arithmetic; an evaluated matrix may exceed it by rounding.
     ``H C`` alone is unitary and counts as ``1``; with direction-independent
     Jones terms the norm of ``M`` is computed and rounded up.
     """

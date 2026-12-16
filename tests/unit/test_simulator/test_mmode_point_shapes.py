@@ -233,6 +233,8 @@ def test_the_malformed_refusal_joins_the_other_public_refusals(
     mapping = _mapping(tmp_path)
     mapping["jones"] = {
         "Z": {
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "tec": {"kind": "constant", "vertical_tec_tecu": 5.0},
             "faraday_from_tec": {
                 "field_model": "igrf14",

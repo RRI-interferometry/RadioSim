@@ -642,6 +642,16 @@ visibility are the recorded deficit of complete runs, which was the difference f
      - refused by tiers 1a and 1c, 0.027 %
      - refused at 48 by tier 1c, 0.004 %
 
+Below 20 degrees a larger ``lmax`` is needed, and the gate decides each run;
+``T`` stays a harmonic term there. At 12.5 degrees (``simple``, 145 samples,
+``quadrature_nside = 32``) ``lmax`` 56 and 63 passed, with 3.59e-5 and 1.66e-5
+of the largest visibility from ``rime``. More modes are not always better:
+``lmax`` 64 at ``quadrature_nside = 64`` was refused by the frame certificate
+(a horizon root off by 2.004e-5 rad against its 2e-5 limit), and ``lmax`` 96, the
+closest to ``rime`` of these, fails tier 1c's tail factor (2.42 against 5).
+Only ``simple`` and one layout were run at 12.5 degrees; ``niell`` and lower
+elevations were not.
+
 With ``quadrature_nside = 16`` tier 1a refuses 20 degrees at ``lmax`` 24. The
 refusals at 15 and 12.5 degrees are of runs that were close to ``rime``: the gate
 also asks the residual to fall by a factor of 5 or more to ``lcheck``, and there it
