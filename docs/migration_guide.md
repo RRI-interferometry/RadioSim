@@ -115,6 +115,48 @@ per antenna must check `feed_table` first. New error
 squinted antennas whose general pairs or single feeds differ; the keys of ideal
 pairs are unchanged.
 
+## Synthetic sources
+
+- **The same seed gives a different sky** in `poisson_confusion`,
+  `extragalactic_point_sources` and the confusion layer of
+  `realistic_foreground`. Nothing restores the old draws; re-run and replace
+  stored results that depend on one. `test_sources` is unchanged.
+- One seed is now enough for several bands or loaders. Seeds that differed only
+  to avoid correlated draws can stay. Two regions of the same band still need
+  two seeds.
+- `poisson_confusion` with a wide `spectral_index_dist` needs
+  `spectral_index_bounds: clip` (the old draw) or `truncate`, and
+  `realistic_foreground` needs `confusion_spectral_index_bounds`.
+- `test_sources` with a total polarized fraction above 1 is refused: lower
+  `polarization_fraction` or `stokes_v_fraction`.
+
+## Realistic foreground: the catalogue is cut at the map's frequency
+
+- `realistic_foreground` beside `haslam`, or any template subtracted above a
+  threshold, needs `bright_catalog_spectral_index_range: [lowest, highest]`,
+  the source spectral indices the flux floor has to allow for. There is no
+  default. It is refused beside a template with `source_subtraction: all`.
+- `bright_catalog_flux_min_jy` is now how deep the catalogue is loaded and no
+  longer where the layers meet. It must be at most the value the error message
+  names for your range: 0.98 Jy for `gleam` beside `haslam` with a highest index
+  of 1. The former 3.2943604304344283 Jy passes only for a range that ends at
+  -0.7. A lower floor, refused before, is accepted.
+- Every `realistic_foreground` map with a thresholded template changes.
+
+## Point loaders
+
+| Source | Before | Now |
+| --- | --- | --- |
+| `pyradiosky_file` without `flux_limit` | negative sources dropped | all kept; write `flux_limit: 0.0` to drop them |
+| `pyradiosky_file`, one-channel `full` file | flat spectrum, or refused under `spectral_loss_policy: error` | its one sample, valid at that frequency only |
+| `skyh5_multifile` fallback `spectral_index` | 0 | slope between the lowest and highest channel |
+| `bbs` Gaussian whose row does not state `OrientationIsAbsolute` true | read at the source | needs `gaussian_shape_frame`: `source` (the old reading) or `phase_center` with `gaussian_phase_center_deg: [ra, dec]` |
+| `nvss` under `size_upper_limits: half` or `limit` | two limits with an angle loaded as an ellipse | needs `limit_sizes_with_angle`: `ellipse` (the old reading) or `point` |
+| `racs` cut by `max_rows` | silent, with a completeness band | a warning, a provenance note and no band |
+
+A one-channel `full` file that a run observed at other frequencies was read as
+flat. Save it with a `flat` or `spectral_index` spectral type to keep that.
+
 ## Time grid: exact start time and a required exposure rule
 
 - Every UTC-interval `obs_time` needs `exposure_rule: full_cadence` (the

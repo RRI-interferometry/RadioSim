@@ -53,6 +53,7 @@ FOREGROUND: dict[str, Any] = {
         **stated("gleam_egc"),
     },
     "bright_catalog_flux_min_jy": 3.3,
+    "bright_catalog_spectral_index_range": [-2.5, -0.71],
     "confusion_flux_range_jy": [0.1, 3.3],
 }
 
@@ -154,6 +155,7 @@ def test_flux_unit_scales_nested_catalogue_flux_options(tmp_path: Path) -> None:
             "flux_limit": 500.0,
         },
         "bright_catalog_flux_min_jy": 3.3,
+        "bright_catalog_spectral_index_range": [-2.5, -0.71],
     }
     _, kwargs = parse_sky_source_config(document).to_loader_request(
         flux_multiplier=1e-3

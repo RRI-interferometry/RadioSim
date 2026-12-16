@@ -1,29 +1,23 @@
-"""Pin seeded region-limited synthetic draws across the exact union-area fix.
+"""Pin seeded region-limited synthetic draws, one region-free draw included.
 
-``UnionRegion.area_sr()`` used to count centre-inside HEALPix pixels at
-``nside=512``; it now returns the exact union solid angle. The area feeds the
-Poisson mean ``λ`` of ``poisson_confusion`` and of the isotropic
-``extragalactic_point_sources`` draw, the acceptance fraction of the
-region-limited position sampler, and the ``λ`` recorded in provenance notes.
+A region's area feeds the Poisson mean ``λ`` of ``poisson_confusion`` and of
+the isotropic ``extragalactic_point_sources`` draw, the acceptance fraction of
+the region-limited position sampler, and the ``λ`` recorded in provenance
+notes, which the digest covers.
 
-* **Cone, box and region-free draws** must stay bit-identical: their ``area_sr`` is the
-  unchanged closed form, and a region-free draw uses ``4π``. Their digests were measured on HEAD ``22c0764``
-  (before the fix) and re-measured after it, identically.
-* **Union draws** change by design: the isotropic point draws get the new
-  ``λ`` (so a different count and stream), and every union draw records the
-  new ``λ`` in its notes (the clustered and HEALPix arrays themselves are
-  unchanged; their per-pixel rates never used ``λ``). Their digests were
-  measured after the fix only.
+The digests were measured when two changes gave every seed a new sky: each
+loader, count model and flux band draws from its own ``SeedSequence`` child
+stream, and the ``dN/dS`` integrals and the flux sampler became exact to
+rounding. The older digests belong to the shared ``default_rng(seed)`` stream.
 
-Both were measured on osx-arm64 under the locked Python environments
-(py311: python 3.11.13, numpy 2.3.2, and python 3.11.15, numpy 2.4.6;
-py312: python 3.12.13, numpy 2.4.6), which agree. The draws pass through
-vectorized ``exp``/``log``/``arcsin`` and healpy's ``alm2map``, whose last
-bits can differ between platforms, so a digest is only meaningful in the
-environment class it was measured in. The other platform cells have not been
-measured and fail closed; record a value for them only after confirming on
-that platform that the pre-fix code (``22c0764``) yields the same cone and
-box values. The platform-independent physics of these draws is covered in
+They were measured on osx-arm64 under the locked Python environments
+(py311: python 3.11.13, numpy 2.3.2; py312: python 3.12.13, numpy 2.4.6),
+which agree. The draws pass through vectorized ``exp``/``log``/``arcsin`` and
+healpy's ``alm2map``, whose last bits can differ between platforms, so a digest
+is only meaningful in the environment class it was measured in. The other
+platform cells have not been measured and fail closed; record a value for them
+only when the replay tests named below pass on that platform. The
+platform-independent physics of these draws is covered in
 ``tests/unit/test_core/test_sky_union_area.py`` and
 ``tests/unit/test_core/test_sky_extragalactic_region_counts.py``.
 """
@@ -91,70 +85,74 @@ def _regions() -> dict[str, SkyRegion | None]:
 #: when the 2PACF transform began integrating its singular end exactly: the
 #: clustering power it had missed changes every overdensity map, and through it
 #: the counts. The isotropic draws did not move.
+#: Every draw moved when each synthetic population got its own random stream
+#: and the source counts were integrated to rounding (queue row 79); the
+#: clustered draws, which both changes move, were re-measured on the merged
+#: tree at checkpoint 2.
 _MEASURED = {
     "sky/poisson_point": (
-        71509,
-        "a1dc6ce6cb9e0db93af6562e26a0bd5b0b884c4624470b5aac126c2d2dbcc388",
+        70560,
+        "f7267a5b3d642e7d74ed14ac2529ea69294c25116298a136e191498341361b64",
     ),
     "cone/poisson_point": (
-        9596,
-        "ef076dd0dd06a77ef73bc14d816014bc9134e81f38fe5535fcf8034744a2e700",
+        9378,
+        "1e9513092109cd8f6887bdd5110f359fe8bd470f1031564abc50652539250706",
     ),
     "cone/extragalactic_point_isotropic": (
-        7635,
-        "2280af9abbb1766bbd38ada833cfc5ed6b3ae1a2fee01f2a6f99417a9e7b265d",
+        7809,
+        "26856f11d907d9f38cad12861f8090453f4954bb4b41de2742288fc91556a116",
     ),
     "cone/extragalactic_point_clustered": (
-        7409,
-        "3a8c3efd64372ba63888b9fafe6ce718903d249e823c74a2d03ed63db123548a",
+        8263,
+        "69fd6a2d0e4a3fd90c3c0d96e7100b781b1af6d66d2dc77caecfa58164d36158",
     ),
     "cone/extragalactic_healpix_isotropic": (
         22,
-        "a9384e9f45f44790fbef07a125468914615196c634b5c50f176341311541d201",
+        "3b83266a81704ac7a5bda02caff0e8452a626b5096dd0b43c34133dadb4d12bf",
     ),
     "cone/extragalactic_healpix_clustered": (
         22,
-        "00905c440b217fb8e44f981a345884f85234d4bdd0ec255c2b5eb9b32573e1bd",
+        "a56bed588320c2a386efcc1cfe6cf859b9459063da1038f6b47af3aee81026c2",
     ),
     "box/poisson_point": (
-        6272,
-        "28f270f130622f81633ae07b853d486c21d7b2de9404d21e772fdcdefaf0dcc1",
+        6096,
+        "ad22d5fbd959b1a68146c14d23a5f5f6373c679814d6e76c8eb5478ca8e3c179",
     ),
     "box/extragalactic_point_isotropic": (
-        4959,
-        "96b028fc42a33f38951663cfab8cec9cf22146f11e7b6878d795bf2b17153694",
+        5099,
+        "92d0dea581fba0586a4c668591dac31757eaa00b95c6f86ed44ac6e1dc6eb482",
     ),
     "box/extragalactic_point_clustered": (
-        5112,
-        "bdb085e99bf980fbe275da48ff54dc97342315fd7f336cb150938699d65ac61f",
+        5508,
+        "f158e9473a0f83d9739cdef583ad60916620b445d4dc27f72cbf8fde8d05e901",
     ),
     "box/extragalactic_healpix_isotropic": (
         20,
-        "f30b24afd316b59f020b49b7ec35542d6698fa08b9c73d63ebda07618af98cb7",
+        "32b5ff81b86f841bd8df885ea783333182622ba6f4cc04820bc5635af0897ab9",
     ),
     "box/extragalactic_healpix_clustered": (
         20,
-        "2c2484b186cb890da228a6c0a01d5faec97edb9d1ea51a8fe5e0f58cdc64b447",
+        "8c68843362e7e94e32b86930ed2789a54a962fa41409b17001e1a488d1f371e1",
     ),
     "union/poisson_point": (
-        4236,
-        "709e65658cb7a477548de89b929ce14d8c8c3412da6de2a894d0f7fc87396025",
+        4092,
+        "f3a615b31f2ef81e5585f15deb04b9112c6a45f4da7f881fad1685d748c7a9f6",
     ),
     "union/extragalactic_point_isotropic": (
-        3326,
-        "f877edb659b08b33d9a9396dd69672e19966e863f078bf7a923a811513016627",
+        3440,
+        "c1d1b9fa19f3faab98a939ae379a3f461f7758b288c978e8974d3fc36d34dbd5",
     ),
     "union/extragalactic_point_clustered": (
-        3249,
-        "36ffa15ed4e05ac7236f32d6c0d09957098aa063b832fa9a0c67afb81980039a",
+        3646,
+        "355ef3c745b9d6979545ebc05965786f51c428c030ff4cf2a7f3dd3f3fc8bbe1",
     ),
     "union/extragalactic_healpix_isotropic": (
         14,
-        "518ff4800c7f7e6754d4745469d1eb292b2bf512b6858b8439b2dd1dbfcb9af6",
+        "5cbc54658366a312c37d7b651e4ca75e102d4b31bd16bd597c9f6fad500251fc",
     ),
     "union/extragalactic_healpix_clustered": (
         14,
-        "f630f88e7632944d812aceae3699b144a896a38b271b327e10b62021063c6d51",
+        "2982e5c53bdac6417fa56a5d2b5537d824c5b1df8d02f0f5f5fa85865558131a",
     ),
 }
 #: The linux-64 cells, measured on 2026-12-11 on ``compute04`` (AMD Ryzen 9
@@ -293,9 +291,8 @@ def test_region_draw_matches_its_pin(name):
         pytest.fail(
             f"No region-limited draw pin has been measured for "
             f"{_ENVIRONMENT_KEY!r} (measured {measured!r}). Confirm on this "
-            "platform that the pre-fix code (22c0764) yields the same cone and "
-            "box values before recording it; never reuse another environment's "
-            "digest."
+            "platform that the replay tests (test_sky_extragalactic_region_counts) "
+            "pass before recording it; never reuse another environment's digest."
         )
     if pins[name] is None:
         pytest.fail(

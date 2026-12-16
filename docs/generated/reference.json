@@ -7815,6 +7815,16 @@
           "argument": "polarization_spectrum",
           "config_key": "polarization_spectrum",
           "required": "unknown"
+        },
+        {
+          "argument": "gaussian_shape_frame",
+          "config_key": "gaussian_shape_frame",
+          "required": "unknown"
+        },
+        {
+          "argument": "gaussian_phase_center_deg",
+          "config_key": "gaussian_phase_center_deg",
+          "required": "unknown"
         }
       ],
       "output_mode": "point_only",
@@ -8463,6 +8473,11 @@
           "required": "unknown"
         },
         {
+          "argument": "limit_sizes_with_angle",
+          "config_key": "limit_sizes_with_angle",
+          "required": "unknown"
+        },
+        {
           "argument": "spectral_index",
           "config_key": "spectral_index",
           "required": true,
@@ -8553,6 +8568,11 @@
             0.2
           ],
           "required": false
+        },
+        {
+          "argument": "spectral_index_bounds",
+          "config_key": "spectral_index_bounds",
+          "required": "unknown"
         }
       ],
       "output_mode": "polymorphic",
@@ -8590,8 +8610,7 @@
         {
           "argument": "flux_limit",
           "config_key": "flux_limit",
-          "loader_default": 0.0,
-          "required": false
+          "required": "unknown"
         },
         {
           "argument": "reference_frequency_hz",
@@ -8807,6 +8826,11 @@
           "required_by": "loader signature"
         },
         {
+          "argument": "bright_catalog_spectral_index_range",
+          "config_key": "bright_catalog_spectral_index_range",
+          "required": "unknown"
+        },
+        {
           "argument": "confusion_flux_range_jy",
           "config_key": "confusion_flux_range_jy",
           "required": "unknown"
@@ -8830,6 +8854,11 @@
             0.2
           ],
           "required": false
+        },
+        {
+          "argument": "confusion_spectral_index_bounds",
+          "config_key": "confusion_spectral_index_bounds",
+          "required": "unknown"
         },
         {
           "argument": "nside",

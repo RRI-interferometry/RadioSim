@@ -14,6 +14,7 @@ from radiosim.core.sky import (
 )
 from radiosim.core.sky.loaders.synthetic import load_poisson_confusion
 from radiosim.core.sky.support.dnds import DNDS_MODELS, DNDSModel, resolve_dn_ds
+from tests.support.population_streams import population_stream
 
 
 @pytest.fixture
@@ -127,7 +128,11 @@ class TestPoissonLoader:
         flux_range = (0.5, 2.0)
         expected_n = model.integrated_counts(*flux_range) * (4.0 * np.pi)
         seed = 7
-        expected_count = int(np.random.default_rng(seed).poisson(expected_n))
+        expected_count = int(
+            population_stream(
+                seed, "poisson_confusion", model.name, flux_range
+            ).poisson(expected_n)
+        )
 
         sky = load_poisson_confusion(
             flux_range_jy=flux_range,
@@ -190,7 +195,11 @@ class TestPoissonLoader:
         flux_range = (74.0, 75.0)
         expected_n = model.integrated_counts(*flux_range) * cone.area_sr()
         seed = 9
-        expected_count = int(np.random.default_rng(seed).poisson(expected_n))
+        expected_count = int(
+            population_stream(
+                seed, "poisson_confusion", model.name, flux_range
+            ).poisson(expected_n)
+        )
         assert expected_count == 0
 
         sky = load_poisson_confusion(

@@ -8,7 +8,8 @@ style):
 - a source-subtracted diffuse template (of the registered diffuse models only
   Haslam declares its source subtraction; any other template needs an explicit
   ``provenance`` override through ``diffuse_kwargs``);
-- one bright point-source catalog above a chosen flux threshold;
+- one bright point-source catalog, cut at the diffuse map's own subtraction
+  threshold and frequency with each source's own spectrum;
 - a Poisson realisation of the sub-threshold confusion background filling
   the gap between the catalog's completeness limit and the diffuse-map
   subtraction threshold.
@@ -24,9 +25,9 @@ import inspect
 import logging
 import math
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from numbers import Real
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
@@ -43,11 +44,9 @@ from ..containers import (
     SourceSubtractionStatus,
     SubtractionGateMode,
 )
-from ..containers.constants import (
-    DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
-    SYNCHROTRON_SPECTRAL_INDEX,
-)
+from ..containers.constants import DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
 from ..containers.model import SkyFormat, SkyModel
+from ..containers.spectral import per_source_reference_frequencies
 from ..loaders.diffuse import declared_diffuse_provenance
 from ..loaders.synthetic import load_poisson_confusion
 from ..loaders.vizier.point_catalogs import gleam_catalog_key, release_catalog_key
@@ -68,12 +67,17 @@ from ..registry import (
 )
 from ..support.dnds import DNDSModel, resolve_dn_ds
 from ..support.healpix_geometry import scale_flux_power_law
+from ..support.point_flux import point_stokes_at_frequency
 from ..support.provenance_coverage import footprint_coverage
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
 logger = logging.getLogger(__name__)
+
+#: Relative tolerance for a floor that equals the highest one that tiles: the
+#: scaling is one multiplication and one ``**``, a few units in the last place.
+_FLOOR_RTOL = 1e-12
 
 # The recipe's output is a HEALPix map, and a point source with a Gaussian shape
 # cannot be binned into one. Flux (Jy) of the brightest row with a nonzero
@@ -434,6 +438,7 @@ def _check_layer_monopoles(
 
 def _check_local_catalog_disjoint(
     cat_sky: SkyModel,
+    loaded_band_jy: tuple[float, float] | None,
     *,
     catalog_name: str,
     bright_catalog_flux_min_jy: float,
@@ -443,19 +448,22 @@ def _check_local_catalog_disjoint(
     precision: PrecisionConfig,
 ) -> None:
     """Run the combination's own disjointness check before the diffuse map is
-    loaded, on an NSIDE 1 stand-in that carries the declared subtraction."""
+    loaded, on an NSIDE 1 stand-in that carries the declared subtraction.
+
+    ``cat_sky`` is the catalogue after :func:`_cut_at_diffuse_threshold`;
+    ``loaded_band_jy`` is the flux band its loader declared."""
     stand_in = _diffuse_stand_in(
         diffuse_name, diffuse_provenance, frequencies, precision
     )
     try:
         check_physical_disjointness([stand_in, cat_sky], "error")
     except ValueError as exc:
-        band = cat_sky.provenance.flux_completeness_jy
+        band = loaded_band_jy
         unmet = (
             f" (it declares the flux band {band[0]:g} to {band[1]:g} Jy, so its "
             f"loader did not apply the recipe's {bright_catalog_flux_min_jy:g} Jy "
             "floor)"
-            if band is not None and band[0] < bright_catalog_flux_min_jy
+            if band is not None and band[0] != bright_catalog_flux_min_jy
             else ""
         )
         raise ValueError(
@@ -738,6 +746,204 @@ def _check_sent_floor_confusion_band(
     warnings.warn(violation, UserWarning, stacklevel=3)
 
 
+def _is_subtracted_above_threshold(provenance: SkyProvenance) -> bool:
+    return provenance.source_subtraction is SourceSubtractionStatus.ABOVE_THRESHOLD
+
+
+def _check_spectral_index_range(
+    spectral_index_range: object, diffuse_provenance: SkyProvenance | None
+) -> None:
+    """Refuse a ``bright_catalog_spectral_index_range`` that is malformed,
+    missing beside a map subtracted above a threshold, or given beside a fully
+    subtracted one, which nothing in the catalog has to be matched to."""
+    name = "bright_catalog_spectral_index_range"
+    if spectral_index_range is not None:
+        ends = (
+            list(cast("Sequence[object]", spectral_index_range))
+            if isinstance(spectral_index_range, Sequence)
+            and not isinstance(spectral_index_range, str)
+            else []
+        )
+        if (
+            len(ends) != 2
+            or not all(_is_finite_number(end) for end in ends)
+            or cast(float, ends[0]) > cast(float, ends[1])
+        ):
+            raise ValueError(
+                f"{name} must be two finite numbers (lowest, highest), got "
+                f"{spectral_index_range!r}."
+            )
+    if diffuse_provenance is None:
+        return
+    if _is_subtracted_above_threshold(diffuse_provenance):
+        if spectral_index_range is None:
+            raise ValueError(
+                f"{name} is required beside a diffuse map subtracted above a "
+                "flux threshold. The map lacks every source that reaches the "
+                "threshold at the map's frequency, and a catalog loaded down to a "
+                "flux floor at its own frequency holds all of those only up to "
+                "some spectral index. State the lowest and highest index "
+                "(S ~ nu^alpha) the floor must allow for, such as (-2.5, 1.0). "
+                "There is no default; a wider range needs a lower floor."
+            )
+    elif (
+        diffuse_provenance.source_subtraction is SourceSubtractionStatus.ALL
+        and spectral_index_range is not None
+    ):
+        raise ValueError(
+            f"{name} has no use beside a diffuse map with source_subtraction=ALL: "
+            "no source threshold has to be carried to the catalog's frequency. "
+            "Remove it."
+        )
+
+
+def check_document_spectral_index_range(
+    diffuse: str,
+    diffuse_kwargs: Mapping[str, Any] | None,
+    spectral_index_range: tuple[float, float] | None,
+) -> None:
+    """The index-range rule on a configuration document, before any load.
+
+    Applies what the document settles: whether the range is well formed, and
+    whether the diffuse map's declared subtraction needs one. An unknown
+    ``diffuse`` name is left to the checks that name it.
+    """
+    try:
+        declared = _declared_diffuse_provenance(diffuse, dict(diffuse_kwargs or {}))
+    except (KeyError, ValueError):
+        declared = None
+    _check_spectral_index_range(spectral_index_range, declared)
+
+
+def _highest_complete_floor_jy(
+    threshold_jy: float,
+    map_freqs_hz: tuple[float, ...],
+    catalog_freq_hz: float,
+    spectral_index_range: tuple[float, float],
+) -> float:
+    """The faintest a source can be at ``catalog_freq_hz`` while reaching
+    ``threshold_jy`` at one of ``map_freqs_hz``, over the index range: the
+    highest floor that still loads every source the map lacks. A power law is
+    monotonic in its index, so the ends of the range decide."""
+    return min(
+        scale_flux_power_law(threshold_jy, map_hz, catalog_freq_hz, alpha=alpha)
+        for map_hz in map_freqs_hz
+        for alpha in spectral_index_range
+    )
+
+
+def _cut_at_diffuse_threshold(
+    cat_sky: SkyModel,
+    diffuse_provenance: SkyProvenance,
+    *,
+    catalog_name: str,
+    catalog_freq_hz: float,
+    spectral_index_range: tuple[float, float] | None,
+    report: bool,
+) -> SkyModel:
+    """The catalogue's sources that a reference-subtracted map lacks.
+
+    Keeps each source whose Stokes I at the map's threshold frequency,
+    evaluated from its own spectrum, reaches the map's threshold; the map still
+    holds the others. The flux-completeness band is restated at the threshold
+    frequency: from the threshold when the loaded band reaches low enough for
+    every index of ``spectral_index_range``, else from the lowest flux that it
+    does cover, which the combination then reports as a gap. A catalogue that
+    declares no band still declares none.
+
+    A map subtracted with ``gate_mode="per_channel"`` is left to the
+    combination, which cuts the catalogue in each channel.
+
+    With ``report``, warns when kept sources have spectra that show the floor
+    to be too high: one of the same shape that only just reaches the threshold
+    would not have been loaded.
+    """
+    threshold_jy = diffuse_provenance.source_subtraction_threshold_jy
+    point = cat_sky.point
+    if (
+        not _is_subtracted_above_threshold(diffuse_provenance)
+        or diffuse_provenance.source_subtraction_gate_mode
+        is not SubtractionGateMode.REFERENCE
+        or point is None
+        or point.is_empty
+    ):
+        return cat_sky
+    assert threshold_jy is not None and spectral_index_range is not None
+    cut_freq_hz = diffuse_provenance.source_subtraction_freq_hz or catalog_freq_hz
+    ref_freq = per_source_reference_frequencies(point)
+
+    def stokes_i(freq_hz: float) -> np.ndarray:
+        values = point_stokes_at_frequency(
+            point,
+            freq_hz,
+            ref_freq,
+            label=f"realistic_foreground_sky cut of bright catalog {catalog_name!r}",
+        )
+        return np.asarray(values[0], dtype=np.float64)
+
+    at_cut = stokes_i(cut_freq_hz)
+    keep = at_cut >= threshold_jy
+    n_kept = int(np.count_nonzero(keep))
+    note = (
+        f"cut at >= {threshold_jy:g} Jy at {cut_freq_hz / 1e6:g} MHz with each "
+        f"source's own spectrum to match the diffuse map ({n_kept} of "
+        f"{point.n_sources} sources kept)"
+    )
+
+    provenance = cat_sky.provenance
+    band = provenance.flux_completeness_jy
+    cut_band: tuple[float, float] | None = None
+    if band is not None:
+        # Complete at the cut frequency from the highest flux a source on the
+        # loaded floor can have there, up to the lowest one on the upper edge.
+        low, high = (
+            [
+                scale_flux_power_law(edge, catalog_freq_hz, cut_freq_hz, alpha=alpha)
+                for alpha in spectral_index_range
+            ]
+            for edge in band
+        )
+        lowest = max(low)
+        if lowest <= threshold_jy * (1.0 + _FLOOR_RTOL):
+            lowest = threshold_jy
+        if lowest <= min(high):
+            cut_band = (lowest, min(high))
+        note += (
+            f"; loaded down to {band[0]:g} Jy at {catalog_freq_hz / 1e6:g} MHz, "
+            f"stated spectral index range {spectral_index_range[0]:g} to "
+            f"{spectral_index_range[1]:g}"
+        )
+        if report and n_kept:
+            # What each kept source would have at the catalogue's frequency if
+            # it only just reached the threshold.
+            just_kept = threshold_jy * stokes_i(catalog_freq_hz)[keep] / at_cut[keep]
+            beyond = just_kept < band[0] * (1.0 - _FLOOR_RTOL)
+            if np.any(beyond):
+                warnings.warn(
+                    f"realistic_foreground_sky: {int(np.count_nonzero(beyond))} of "
+                    f"the {n_kept} '{catalog_name}' sources kept have a spectrum "
+                    f"that puts a source of {threshold_jy:g} Jy at "
+                    f"{cut_freq_hz / 1e6:g} MHz below the catalog's {band[0]:g} Jy "
+                    f"floor at {catalog_freq_hz / 1e6:g} MHz. Fainter sources with "
+                    "such spectra are removed from the diffuse map and were not "
+                    "loaded. A floor of "
+                    f"{float(just_kept.min()):.4g} Jy would hold the most extreme "
+                    "one; widen bright_catalog_spectral_index_range to have the "
+                    "floor checked for them.",
+                    UserWarning,
+                    stacklevel=3,
+                )
+
+    return cat_sky.replace(
+        point=point.masked(keep),
+        provenance=provenance.replace(
+            flux_completeness_jy=cut_band,
+            flux_completeness_freq_hz=None if cut_band is None else cut_freq_hz,
+            notes=note if not provenance.notes else f"{provenance.notes} + {note}",
+        ),
+    )
+
+
 def _check_threshold_chain(
     *,
     bright_catalog_flux_min_jy: float,
@@ -746,9 +952,10 @@ def _check_threshold_chain(
     confusion_flux_range_jy: tuple[float, float] | None,
     diffuse_provenance: SkyProvenance | None,
     diffuse_frequencies_hz: tuple[float, ...],
+    spectral_index_range: tuple[float, float] | None,
 ) -> None:
     """Validate that bright catalog / confusion / diffuse subtraction tile the
-    flux axis without overlap.
+    flux axis.
 
     ``floor_name`` names the floor in the messages: the recipe's
     ``bright_catalog_flux_min_jy``, or the floor ``bright_catalog_kwargs``
@@ -761,22 +968,20 @@ def _check_threshold_chain(
     when there is none. ``diffuse_provenance`` is ``None`` while the diffuse
     subtraction is unknown.
 
-    A diffuse map subtracted with ``gate_mode="reference"`` lacks a source in
-    every channel once it reaches the threshold at the threshold frequency, so
-    the catalog must not reach below that threshold scaled to its own frequency
-    (those sources would be counted twice). A map subtracted with
-    ``gate_mode="per_channel"`` lacks a source in each channel
-    (``diffuse_frequencies_hz``) where the source reaches the threshold there;
-    the combine cuts the catalog to the same channels, so a fainter catalog
-    floor counts nothing twice, but the catalog must reach down to the lowest
-    of the per-channel thresholds scaled to its frequency, or a source removed
-    from the map in some channel may be in neither layer.
+    The loaded catalog is cut at the map's own threshold and frequency with
+    each source's own spectrum (:func:`_cut_at_diffuse_threshold` for a map
+    subtracted with ``gate_mode="reference"``, the combination's channel cut
+    for ``"per_channel"``), so a floor is never too low. It is too high when a
+    source at the threshold, with a spectral index inside
+    ``spectral_index_range``, lies below it at the catalog's frequency: that
+    source is removed from the map and not loaded
+    (:func:`_highest_complete_floor_jy`).
 
     Raises
     ------
     ValueError
-        If any adjacent layers overlap in flux at the catalog's reference
-        frequency.
+        If the confusion band does not end at the floor, or if the floor
+        leaves out sources the map lacks.
     """
     # First, the confusion band itself must be sane.
     if confusion_flux_range_jy is not None:
@@ -797,82 +1002,52 @@ def _check_threshold_chain(
 
     if (
         diffuse_provenance is None
-        or diffuse_provenance.source_subtraction
-        is not SourceSubtractionStatus.ABOVE_THRESHOLD
-        or diffuse_provenance.source_subtraction_threshold_jy is None
+        or not _is_subtracted_above_threshold(diffuse_provenance)
+        or spectral_index_range is None
         or not bright_catalog_freqs_hz
     ):
         return
     threshold_jy = diffuse_provenance.source_subtraction_threshold_jy
-    if (
+    assert threshold_jy is not None  # SkyProvenance requires it for this status
+    per_channel = (
         diffuse_provenance.source_subtraction_gate_mode
         is SubtractionGateMode.PER_CHANNEL
-    ):
-        lowest, freq_hz = max(
-            (
-                min(
-                    scale_flux_power_law(threshold_jy, channel_hz, cat_hz)
-                    for channel_hz in diffuse_frequencies_hz
-                ),
-                cat_hz,
-            )
-            for cat_hz in bright_catalog_freqs_hz
-        )
-        if bright_catalog_flux_min_jy > lowest + 1e-12:
-            raise ValueError(
-                f"Threshold-chain violation: {floor_name}="
-                f"{bright_catalog_flux_min_jy:g} Jy is above the diffuse map's "
-                f"per-channel subtraction threshold of {threshold_jy:g} Jy, which "
-                "scaled from its channels to the catalog's "
-                f"{freq_hz / 1e6:.1f} MHz reference reaches down to "
-                f"~{lowest:g} Jy: a source removed from the map in some channel "
-                f"may be in neither layer. Lower {floor_name} to at "
-                "most the lowest scaled threshold (the combine cuts the catalog "
-                "to the map's channels, so a fainter floor counts nothing twice)."
-            )
-        return
-    threshold_freq_hz = diffuse_provenance.source_subtraction_freq_hz
-    scaled = [
-        (
-            scale_flux_power_law(
-                threshold_jy,
-                threshold_freq_hz if threshold_freq_hz is not None else freq_hz,
-                freq_hz,
-            ),
-            freq_hz,
-        )
-        for freq_hz in bright_catalog_freqs_hz
-    ]
-    # The map lacks every source at or above the scaled threshold and keeps
-    # every one below it, so the floor must sit exactly there (to the
-    # combination's relative 1e-12): lower counts sources twice, higher loses
-    # them. Raise only when no candidate frequency fits.
-    if any(
-        np.isclose(bright_catalog_flux_min_jy, thresh, rtol=1e-12, atol=0.0)
-        for thresh, _ in scaled
-    ):
-        return
-    thresh_at_cat, freq_hz = min(scaled)
-    if bright_catalog_flux_min_jy < thresh_at_cat:
-        raise ValueError(
-            f"Threshold-chain violation: {floor_name}="
-            f"{bright_catalog_flux_min_jy:g} Jy is below the diffuse "
-            f"subtraction threshold scaled to the catalog's "
-            f"{freq_hz / 1e6:.1f} MHz reference "
-            f"({thresh_at_cat!r} Jy).  Set {floor_name} "
-            "to the scaled threshold, or lower "
-            "diffuse_subtraction_threshold_jy."
-        )
-    shown = " or ".join(
-        f"{thresh!r} Jy at {freq / 1e6:.1f} MHz" for thresh, freq in scaled
     )
+    threshold_freq_hz = diffuse_provenance.source_subtraction_freq_hz
+
+    def highest_floor(catalog_freq_hz: float) -> float:
+        if per_channel:
+            map_freqs_hz = diffuse_frequencies_hz
+        elif threshold_freq_hz is not None:
+            map_freqs_hz = (threshold_freq_hz,)
+        else:
+            map_freqs_hz = (catalog_freq_hz,)
+        return _highest_complete_floor_jy(
+            threshold_jy, map_freqs_hz, catalog_freq_hz, spectral_index_range
+        )
+
+    # Raise only when no candidate frequency fits.
+    highest, freq_hz = max((highest_floor(f), f) for f in bright_catalog_freqs_hz)
+    if bright_catalog_flux_min_jy <= highest * (1.0 + _FLOOR_RTOL):
+        return
+    if per_channel:
+        where = " in some channel"
+    elif threshold_freq_hz is not None:
+        where = f" at {threshold_freq_hz / 1e6:.1f} MHz"
+    else:
+        where = ""
     raise ValueError(
         f"Threshold-chain violation: {floor_name}="
-        f"{bright_catalog_flux_min_jy!r} Jy is above the diffuse subtraction "
-        f"threshold of {threshold_jy:g} Jy scaled to the catalog's reference "
-        f"({shown}, power law alpha={SYNCHROTRON_SPECTRAL_INDEX:+.2f}): sources "
-        "between the two are removed from the map and missing from the "
-        f"catalog. Set {floor_name} to the scaled threshold."
+        f"{bright_catalog_flux_min_jy!r} Jy at the catalog's "
+        f"{freq_hz / 1e6:.1f} MHz reference is too high for the diffuse map, "
+        f"which lacks every source of {threshold_jy:g} Jy or more{where}: such a "
+        "source with a spectral index in bright_catalog_spectral_index_range="
+        f"[{spectral_index_range[0]:g}, {spectral_index_range[1]:g}] can be as "
+        f"faint as {highest!r} Jy at the catalog's frequency, so it would be "
+        "removed from the map and missing from the catalog. Lower "
+        f"{floor_name} to at most that value (a lower floor counts nothing "
+        "twice: the catalog is cut at the map's threshold with each source's "
+        "own spectrum), or narrow the range."
     )
 
 
@@ -918,9 +1093,11 @@ def _check_confusion_frequency(
         "bright_catalogs",
         "bright_catalog_kwargs",
         "bright_catalog_flux_min_jy",
+        "bright_catalog_spectral_index_range",
         "confusion_flux_range_jy",
         "confusion_dn_ds",
         "confusion_spectral_index_dist",
+        "confusion_spectral_index_bounds",
         "nside",
         "include_cmb",
         "seed",
@@ -934,11 +1111,13 @@ def realistic_foreground_sky(
     bright_catalogs: str = "gleam",
     bright_catalog_kwargs: dict[str, Any] | None = None,
     bright_catalog_flux_min_jy: float,
+    bright_catalog_spectral_index_range: tuple[float, float] | None = None,
     confusion_flux_range_jy: tuple[float, float] | None = None,
     confusion_dn_ds: str = "franzen2019_gleam_154mhz",
     confusion_spectral_index_dist: tuple[
         float, float
     ] = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
+    confusion_spectral_index_bounds: Literal["clip", "truncate"] | None = None,
     frequencies: np.ndarray,
     nside: int = 128,
     region: SkyRegion | None = None,
@@ -987,9 +1166,8 @@ def realistic_foreground_sky(
         refused before any request. The other keyword arguments override what
         the recipe passes. Without ``region`` the recipe passes
         ``allow_full_catalog=True`` to a loader that has that guard (the VizieR
-        catalogs), so the whole sky is loaded down to the flux floor (1,749
-        GLEAM EGC rows at the 3.2944 Jy that tiles with ``haslam``, read from
-        a recorded 3.0 Jy answer with the server's cut). An explicit
+        catalogs), so the whole sky is loaded down to the flux floor (13,283
+        GLEAM EGC rows at 1 Jy, 2,080 at 3 Jy). An explicit
         ``allow_full_catalog``, ``max_rows`` or ``region`` here replaces that
         opt-in: ``{"allow_full_catalog": False}`` restores the loader's
         refusal, and ``{"max_rows": n}`` loads the first ``n`` rows the server
@@ -1005,17 +1183,23 @@ def realistic_foreground_sky(
         diffuse layer whole-sky, and the result's coverage is the union the
         combination reports (whole-sky beside a whole-sky diffuse map).
     bright_catalog_flux_min_jy
-        Flux floor (Jy) for the bright catalog at its native reference
-        frequency, sent to the catalogue as its ``flux_limit``; required, with
-        no default. For a template subtracted at one reference frequency it
-        must equal the diffuse subtraction threshold scaled to that frequency
-        with ``SYNCHROTRON_SPECTRAL_INDEX`` (to a relative 1e-12;
-        ``scale_flux_power_law(2.0, 408e6, 200e6)``, 3.2943604304344283 Jy, for
-        ``haslam``'s 2 Jy at 408 MHz and ``gleam``'s 200 MHz): a lower floor
-        counts sources twice and a higher one loses them, and either raises,
-        with the scaled threshold in the message, before any request when the
-        registry states both the diffuse subtraction and the catalog's
-        frequency. The floor also bounds
+        Flux floor (Jy) the bright catalog is loaded down to, at its native
+        reference frequency, sent to the catalogue as its ``flux_limit``;
+        required, with no default. It is not the flux cut between the layers:
+        beside a template subtracted above a threshold at one frequency
+        (``haslam``, 2 Jy at 408 MHz) the loaded sources are cut at that
+        threshold and frequency, each with its own spectrum, so a source is in
+        the catalogue layer exactly when the map lacks it. The floor has to be
+        low enough to load every such source with an index in
+        ``bright_catalog_spectral_index_range``: at most
+        ``min(scale_flux_power_law(2.0, 408e6, 200e6, alpha) for alpha in
+        range)`` for ``haslam`` and ``gleam``'s 200 MHz, 0.98 Jy for a highest
+        index of 1. A higher floor raises, naming that value, before any
+        request when the registry states both the diffuse subtraction and the
+        catalog's frequency. A lower one only loads more rows. A template
+        subtracted with ``gate_mode="per_channel"`` is checked the same way
+        over the recipe's channels; the combination then cuts the catalogue in
+        each channel. The floor also bounds
         the whole-sky download. A ``flux_limit`` (or ``flux_min``) in
         ``bright_catalog_kwargs`` replaces the floor sent to the loader, and
         that floor is held to the threshold chain too, before any request:
@@ -1033,6 +1217,18 @@ def realistic_foreground_sky(
           policy.
 
         A floor that is not a finite number raises before any request.
+    bright_catalog_spectral_index_range
+        ``(lowest, highest)`` spectral index (``S ~ nu**alpha``) of the sources
+        ``bright_catalog_flux_min_jy`` has to allow for. Required, with no
+        default, beside a template subtracted above a threshold, and refused
+        beside one with ``source_subtraction=ALL``. It sets how low the floor
+        must be; it changes no source's spectrum and selects none. No finite
+        floor holds every conceivable spectrum: a source the map lacks, with
+        an index outside the range, can be fainter than the floor and then is
+        in neither layer. A ``UserWarning`` counts the loaded sources whose
+        spectra show that such sources are likely. For a catalogue below the
+        map's frequency (``gleam`` beside ``haslam``) the highest index
+        decides, for one above it (``nvss``, ``racs``) the lowest.
     confusion_flux_range_jy
         Flux band (Jy) over which :func:`load_poisson_confusion` fills the
         sub-threshold population at the catalog's reference frequency.
@@ -1051,6 +1247,10 @@ def realistic_foreground_sky(
         cannot be paired with any shipped preset.
     confusion_spectral_index_dist
         ``(mean, σ)`` for per-source spectral-index draw in the Poisson layer.
+    confusion_spectral_index_bounds
+        ``"clip"`` or ``"truncate"``, the ``spectral_index_bounds`` of
+        :func:`load_poisson_confusion`: required when a drawn index falls
+        outside ``[-2.5, +0.5]``.
     frequencies
         Observation frequency grid (Hz).
     nside
@@ -1100,7 +1300,9 @@ def realistic_foreground_sky(
         declared diffuse monopole convention fails the combination's monopole
         rule (``MEAN_SUBTRACTED`` beside the catalogue's absolute convention
         under every policy, ``UNKNOWN`` under ``mixed_model_policy="error"``).
-        Also if the threshold chain is physically inconsistent, if the bright
+        Also if ``bright_catalog_spectral_index_range`` is missing where it is
+        required, if the catalogue's spectra cannot be evaluated at the map's
+        threshold frequency (a sampled spectrum without that channel), if the threshold chain is physically inconsistent, if the bright
         catalog states no frequency for its fluxes, if the diffuse template is
         not already scientifically prepared, or if confusion is requested with
         a non-smooth diffuse layer; also if the catalog would bring extended
@@ -1146,6 +1348,8 @@ def realistic_foreground_sky(
     catalog_needs_network = bool(resolved_catalog.definition.network_services)
     declared_freqs = _declared_catalog_freqs_hz(resolved_catalog, catalog_kwargs)
     declared_diffuse = _declared_diffuse_provenance(diffuse, diffuse_kwargs)
+    index_range = bright_catalog_spectral_index_range
+    _check_spectral_index_range(index_range, None)
     sent_floor = _sent_catalog_floor(bright_catalog_flux_min_jy, catalog_kwargs)
     # The diffuse rules of the chain at a sent floor: the combination refuses
     # such a network catalogue after the download only under "error", so it
@@ -1186,12 +1390,14 @@ def realistic_foreground_sky(
                 frequencies=freqs,
                 precision=precision,
             )
+            _check_spectral_index_range(index_range, diffuse_provenance)
         _check_threshold_chain(
             bright_catalog_flux_min_jy=bright_catalog_flux_min_jy,
             bright_catalog_freqs_hz=freqs_hz,
             confusion_flux_range_jy=confusion_flux_range_jy,
             diffuse_provenance=diffuse_provenance,
             diffuse_frequencies_hz=tuple(float(f) for f in freqs),
+            spectral_index_range=index_range,
         )
         if sent_diffuse_floor is not None:
             # The confusion rules at a sent floor follow the policy instead
@@ -1203,6 +1409,7 @@ def realistic_foreground_sky(
                 confusion_flux_range_jy=None,
                 diffuse_provenance=diffuse_provenance,
                 diffuse_frequencies_hz=tuple(float(f) for f in freqs),
+                spectral_index_range=index_range,
             )
         if confusion_model is not None:
             _check_confusion_frequency(freqs_hz, confusion_model)
@@ -1252,7 +1459,15 @@ def realistic_foreground_sky(
         )
         if declared_diffuse is not None and mixed_model_policy == "error":
             _check_local_catalog_disjoint(
-                catalog[0],
+                _cut_at_diffuse_threshold(
+                    catalog[0],
+                    declared_diffuse,
+                    catalog_name=bright_catalogs,
+                    catalog_freq_hz=catalog[1],
+                    spectral_index_range=index_range,
+                    report=False,
+                ),
+                catalog[0].provenance.flux_completeness_jy,
                 catalog_name=bright_catalogs,
                 bright_catalog_flux_min_jy=bright_catalog_flux_min_jy,
                 diffuse_name=diffuse,
@@ -1283,6 +1498,16 @@ def realistic_foreground_sky(
         diffuse_sky.provenance,
         cat_sky.provenance.monopole_convention,
     )
+    # The map lacks the sources at or above its threshold at its own frequency;
+    # the catalogue layer is exactly those.
+    cat_sky = _cut_at_diffuse_threshold(
+        cat_sky,
+        diffuse_sky.provenance,
+        catalog_name=bright_catalogs,
+        catalog_freq_hz=catalog_freq_hz,
+        spectral_index_range=index_range,
+        report=True,
+    )
 
     # --- 4) Poisson confusion layer ---
     confusion_skies: list[SkyModel] = []
@@ -1295,6 +1520,7 @@ def realistic_foreground_sky(
             representation="point_sources",
             seed=seed,
             spectral_index_dist=confusion_spectral_index_dist,
+            spectral_index_bounds=confusion_spectral_index_bounds,
             brightness_conversion=brightness_conversion,
             precision=precision,
         )

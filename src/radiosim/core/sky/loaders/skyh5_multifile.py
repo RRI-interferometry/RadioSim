@@ -58,6 +58,7 @@ from ..support.point_frames import IcrsPointFrame, frame_label, point_frame_to_i
 from ..support.precision import get_sky_storage_dtype
 from ._healpix_builder import build_healpix_from_stokes_cube, extract_stokes_component
 from ._skyh5 import (
+    fallback_spectral_index,
     open_skyh5,
     point_stokes_to_jansky,
     read_frequency_hz,
@@ -1020,7 +1021,9 @@ def _assemble_point_sky(
                 "ra_rad": ra_rad,
                 "dec_rad": dec_rad,
                 "flux": flux_ref[mask],
-                "spectral_index": np.zeros(n_kept, dtype=si_dt),
+                "spectral_index": fallback_spectral_index(cubes.flux, sorted_freqs)[
+                    mask
+                ].astype(si_dt),
                 "stokes_q": q_ref[mask],
                 "stokes_u": u_ref[mask],
                 "stokes_v": v_ref[mask],

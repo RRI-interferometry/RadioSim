@@ -23,6 +23,7 @@ from ...registry import (
 from .conventions import (
     FlaggedPointings,
     FluxQuantity,
+    LimitSizesWithAngle,
     LinearPolarization,
     PositionFrame,
     ResolvedTest,
@@ -322,6 +323,9 @@ def _size_doc(catalog_key: str) -> str:
         lines.append(
             "size_upper_limits : {'zero', 'half', 'limit'}\n"
             "    Required under 'intrinsic': how an upper-limit axis loads.\n"
+            "limit_sizes_with_angle : {'point', 'ellipse'}\n"
+            "    Required under 'half' or 'limit': how a row loads whose axes\n"
+            "    are both upper limits but which has a position angle.\n"
         )
     if sizes.beam_convolved is not None:
         lines.append(
@@ -410,6 +414,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
         load_duplicate_partners: bool = False,
         source_sizes: SourceSizes | None = None,
         size_upper_limits: SizeUpperLimits | None = None,
+        limit_sizes_with_angle: LimitSizesWithAngle | None = None,
         resolved_test: ResolvedTest | None = None,
         resolved_error_multiple: float | None = None,
         spectral_index: SpectralIndexPolicy | None = None,
@@ -435,6 +440,7 @@ def _make_selecting_vizier_loader(catalog_key: str):
             load_duplicate_partners=load_duplicate_partners,
             source_sizes=source_sizes,
             size_upper_limits=size_upper_limits,
+            limit_sizes_with_angle=limit_sizes_with_angle,
             resolved_test=resolved_test,
             resolved_error_multiple=resolved_error_multiple,
             spectral_index=spectral_index,
@@ -483,6 +489,7 @@ def _make_simple_vizier_loader(catalog_key: str):
         linear_polarization: LinearPolarization | None = None,
         source_sizes: SourceSizes | None = None,
         size_upper_limits: SizeUpperLimits | None = None,
+        limit_sizes_with_angle: LimitSizesWithAngle | None = None,
         resolved_test: ResolvedTest | None = None,
         resolved_error_multiple: float | None = None,
         spectral_index: SpectralIndexPolicy | None = None,
@@ -507,6 +514,7 @@ def _make_simple_vizier_loader(catalog_key: str):
             linear_polarization=linear_polarization,
             source_sizes=source_sizes,
             size_upper_limits=size_upper_limits,
+            limit_sizes_with_angle=limit_sizes_with_angle,
             resolved_test=resolved_test,
             resolved_error_multiple=resolved_error_multiple,
             spectral_index=spectral_index,

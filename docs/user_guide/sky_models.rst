@@ -474,7 +474,10 @@ model's ``provenance.notes`` with a report of the rows it decided.
   axis flagged ``<`` loads: as 0, half the limit, or the limit; a row whose
   axes are both limits, which NVSS lists without a position angle, is a point
   under ``zero`` and under ``half`` or ``limit`` a circle whose diameter is
-  half, or all, of its minor-axis limit) and TGSS states ``resolved_test``
+  half, or all, of its minor-axis limit). ``half`` and ``limit`` also need
+  ``limit_sizes_with_angle``, for a row with two limits that does have a
+  position angle: ``point`` (two limits measure no size) or ``ellipse`` (the
+  scaled limits at that angle). TGSS states ``resolved_test``
   (``size_errors`` with ``resolved_error_multiple``, or ``flux_ratio``,
   Intema et al. 2017 Eq. 3), loading the deconvolved axes of resolved rows
   and points for the rest. TGSS sizes are deconvolved only north of the GMRT
@@ -580,7 +583,8 @@ numbers of its 179 rows, which hold 2.6 to 9.2 mJy (the cone's brightest row
 holds 488.2 mJy) and lie 0.94 to 0.98 deg from the centre.
 A ``max_rows`` of 0 (which astroquery would read as no limit), a negative
 number or ``True`` raises before any request, also inside
-``realistic_foreground``.
+``realistic_foreground``. ``load_racs`` warns and notes a CASDA query that
+returns ``max_rows`` rows in the same way; there the limit is per table.
 
 **Which rows a region loads.** A load with a ``region`` asks the server for an
 area that contains the region, and RadioSim's own trim (the region's
@@ -2014,12 +2018,10 @@ Realistic Foreground Recipe
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ``realistic_foreground_sky`` (``kind: realistic_foreground``) composes a
-source-subtracted diffuse template with one bright point catalogue above a
-flux floor, tagged so ``prepare_sky_model`` can check they are disjoint. The
-floor, ``bright_catalog_flux_min_jy``, is required. The other defaults build
-the whole sky at NSIDE 128 from the ``haslam`` template and the ``gleam``
-(GLEAM EGC) catalogue; the floor that tiles with them is
-3.2943604304344283 Jy at 200 MHz (derived below).
+source-subtracted diffuse template with one bright point catalogue, cut where
+the template's own source subtraction starts, so ``prepare_sky_model`` can
+check they are disjoint. Its defaults build the whole sky from the ``haslam``
+template and ``gleam`` (GLEAM EGC), at NSIDE 128.
 
 .. code-block:: python
 
@@ -2030,9 +2032,20 @@ the whole sky at NSIDE 128 from the ``haslam`` template and the ``gleam``
    sky = realistic_foreground_sky(
        frequencies=np.array([150e6]),
        precision=PrecisionConfig.double(),
-       diffuse_kwargs={"output_frame": "icrs"},
-       bright_catalog_kwargs={"vizier_host": "vizier.cfa.harvard.edu"},
-       bright_catalog_flux_min_jy=3.2943604304344283,
+       diffuse_kwargs={
+           "output_frame": "icrs",
+           "haslam_spectral_index": -2.6,
+           "cmb_brightness": "rayleigh_jeans",
+       },
+       bright_catalog_kwargs={
+           "vizier_host": "vizier.cfa.harvard.edu",
+           "flux_quantity": "peak",
+           "position_frame": "icrs",
+           "spectral_index": "catalogue",
+           "missing_spectral_index": -0.8,
+       },
+       bright_catalog_flux_min_jy=1.0,
+       bright_catalog_spectral_index_range=(-2.5, 0.9),
    )
 
 .. code-block:: yaml
@@ -2040,11 +2053,18 @@ the whole sky at NSIDE 128 from the ``haslam`` template and the ``gleam``
    sky_model:
      sources:
        - kind: realistic_foreground
-         bright_catalog_flux_min_jy: 3.2943604304344283
          diffuse_kwargs:
            output_frame: icrs
+           haslam_spectral_index: -2.6
+           cmb_brightness: rayleigh_jeans
          bright_catalog_kwargs:
            vizier_host: vizier.cfa.harvard.edu
+           flux_quantity: peak
+           position_frame: icrs
+           spectral_index: catalogue
+           missing_spectral_index: -0.8
+         bright_catalog_flux_min_jy: 1.0
+         bright_catalog_spectral_index_range: [-2.5, 0.9]
 
 The recipe does not choose the diffuse map's frame: ``diffuse_kwargs`` must
 name ``output_frame`` (see "Output frame" above), and the bright catalogue
@@ -2057,8 +2077,8 @@ server answers" above); a missing host is refused before any request.
 The VizieR loaders refuse a load with no ``region``, no ``max_rows`` and no
 ``allow_full_catalog: true``, so that a whole catalogue is never downloaded by
 accident. Without a ``region`` the recipe passes ``allow_full_catalog=True``
-itself, because its flux floor bounds the download (1,749 GLEAM EGC rows at
-3.2944 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
+itself, because its flux floor bounds the download (13,283 GLEAM EGC rows at
+1 Jy, 2,080 at 3 Jy) and logs it at ``INFO``. An ``allow_full_catalog``, ``max_rows`` or ``region`` in
 ``bright_catalog_kwargs`` replaces that choice:
 ``bright_catalog_kwargs: {allow_full_catalog: false}`` restores the refusal,
 and ``{max_rows: N}`` loads the first ``N`` rows VizieR serves (table order,
@@ -2083,32 +2103,75 @@ grid (``SkyRegion.coordinate_range(0, 360, -90, 90)``, a circle of radius 180
 deg) gives ``FULL_SKY`` coverage. RACS, which is fetched through CASDA TAP with its own
 ``max_rows`` default, has no such guard and is called as before.
 
-``bright_catalog_flux_min_jy`` is not free. For a template subtracted with
-``gate_mode="reference"`` it must equal the diffuse template's subtraction
-threshold scaled with the power law (alpha = -0.7) to the catalogue's
-frequency, to a relative 1e-12: a lower floor counts the sources between the
-two twice, a higher one leaves them in neither layer, and both raise
-``ValueError`` naming the scaled threshold. For a template subtracted with
-``gate_mode="per_channel"`` the combine cuts the catalogue to the map's
-channels, so a lower floor counts nothing twice, and the floor must be at most
-the lowest of the per-channel thresholds scaled from the recipe's channels to
-the catalogue's frequency, or a source removed from the map in some channel
-may be in neither layer. For ``haslam`` (2 Jy at 408 MHz, ``reference``) the
-floor is ``2 * (200/408)**-0.7`` = 3.2943604304344283 Jy for ``gleam`` at
-200 MHz and 4.029 Jy at 150 MHz (``tgss``). The former 3.3 Jy floor beside
-``gleam`` lost 4 GLEAM EGC sources whole-sky, with ``Fpwide`` from 3.2947
-to 3.2997 Jy and 13.19 Jy in total (the CfA mirror's answer of 2026-11-26 to
-the whole table down to 3.0 Jy, kept in ``tests/fixtures``). With a
-VizieR or RACS catalogue and a pygdsm template a floor is refused before
-anything is downloaded when it fits no frequency the catalogue's flux limit
-can be at. That is one frequency for every catalogue but WENSS, whose loaded
-rows decide between its parts' 325 and 352 MHz: with ``haslam`` a WENSS floor
-must be 2.2177 Jy (352 MHz) or 2.3452 Jy (325 MHz), and one that is the
-first is refused after the download if the loaded rows are at 325 MHz. A confusion band that does not end at the
-floor and a dN/dS preset of another frequency are refused before any download
-too. Another floor needs a template subtracted at that floor, declared
-through
-``diffuse_kwargs={"provenance": ...}``. A ``flux_limit`` (or ``flux_min``) in
+**Where the layers meet.** ``haslam`` lacks every source of 2 Jy or more at
+408 MHz. The recipe evaluates each catalogue source at 408 MHz with its own
+spectrum and keeps it if it reaches 2 Jy there; the map still holds the others.
+A source loaded from the catalogue is therefore in one layer only. The same
+holds for any template subtracted with ``gate_mode="reference"``, at its own
+threshold and frequency. The cut is as good as the catalogue's spectra at that
+frequency: GLEAM's ``alpha`` is fitted inside its own 72 to 231 MHz band and
+extrapolated to 408 MHz. For one subtracted with ``gate_mode="per_channel"``
+the combine makes the cut in each channel instead. A catalogue whose spectra
+are sampled and lack the template's threshold frequency cannot be cut and is
+refused.
+
+``bright_catalog_flux_min_jy`` is how deep the catalogue is loaded, at its own
+frequency. It has to reach every source the map lacks, and how faint such a
+source can be depends on its spectral index: 2 Jy at 408 MHz is 3.29 Jy at
+GLEAM's 200 MHz for an index of -0.7, 2 Jy for 0 and 1.05 Jy for +0.9. State
+the lowest and the highest index to allow for in
+``bright_catalog_spectral_index_range``; it is required beside a template
+subtracted above a threshold, has no default, and is refused beside one with
+``source_subtraction: all``. A floor too high for that range raises
+``ValueError`` naming the highest floor that works; a lower floor only loads
+more rows. For a catalogue below the template's frequency the highest index
+decides, for one above it (``nvss``, ``racs``) the lowest. The range sets the
+floor and nothing else: it changes no spectrum and drops no source.
+
+No finite floor holds every spectrum. A source the map lacks whose index is
+outside the range can be fainter than the floor, and is then in neither layer.
+When sources that were loaded have such spectra, a ``UserWarning`` gives their
+number and the floor that would hold the most extreme of them. Counted on the
+13,283 GLEAM EGC rows at or above 1 Jy (``Fpwide``, with ``alpha`` or -0.8
+where blank), of which 1,724 reach 2 Jy at 408 MHz:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 22 18 18 20
+
+   * - Floor at 200 MHz (Jy)
+     - Highest index held
+     - In both layers
+     - In neither layer
+     - Rows loaded
+   * - 1.0
+     - +0.97
+     - 0
+     - 0
+     - 13,283
+   * - 2.0
+     - 0.00
+     - 0
+     - 44
+     - 4,354
+   * - 3.2944
+     - -0.70
+     - 0
+     - 200
+     - 1,749
+
+Rows fainter than 1 Jy were not in that sample, so it cannot show what a 1 Jy
+floor leaves out; the highest index in it is +2.01, which needs a floor of
+0.478 Jy. Before this rule the catalogue started at 3.2944 Jy and was not cut,
+which left the same 200 sources in neither layer and put 225 in both.
+
+With a VizieR or RACS catalogue and a pygdsm template a floor is refused before
+anything is downloaded when it is too high at every frequency the catalogue's
+flux limit can be at. That is one frequency for every catalogue but WENSS,
+whose loaded rows decide between its parts' 325 and 352 MHz, so a floor that
+fits only one of them can be refused after the download. A confusion band that
+does not end at the floor and a dN/dS preset of another frequency are refused
+before any download too. A ``flux_limit`` (or ``flux_min``) in
 ``bright_catalog_kwargs`` overrides the floor sent to the catalogue, and that
 floor is checked too, before any download, in two ways:
 
@@ -2170,6 +2233,10 @@ ever used in its place. The point and HEALPix representations have the same
 spectrum; a point sky has it under either simulator (``mmode`` takes no HEALPix
 sky). In a configuration the field is
 ``reference_frequency_hz``.
+
+``polarization_fraction`` (linear, 0 to 1) and ``stokes_v_fraction`` (-1 to 1,
+signed as Stokes V is) apply to every source. The sum of their squares cannot
+exceed 1.
 
 The default ``distribution="uniform"`` is deterministic: a ring of
 ``num_sources`` sources at ``dec_deg``, right ascensions ``360 i / n`` deg,
@@ -2283,7 +2350,19 @@ Configuration (aliases ``eps`` and ``mittal2024`` also work):
            seed: 42
 
 The realization is reproducible from the seed recorded in the model's
-provenance. Note one deliberate difference from the ``epspy`` reference
+provenance. ``extragalactic_point_sources`` and ``poisson_confusion`` draw each
+population from its own stream, set by the seed, the loader, ``dn_ds`` and
+``flux_range_jy``. Several bands or loaders can therefore share one seed and
+stay independent, and adding one leaves the others as they were. The region is
+not part of the stream: give the same band in two regions two seeds.
+
+``poisson_confusion`` draws its spectral indices from a normal distribution
+held to [-2.5, 0.5]. When a drawn index falls outside, the load needs
+``spectral_index_bounds``: ``clip`` moves it to the nearer bound, which piles
+sources up there, and ``truncate`` draws it again, which gives a truncated
+normal. With the default (-0.8, 0.2) none is expected to fall outside.
+
+Note one deliberate difference from the ``epspy`` reference
 implementation: fluxes are sampled from the stated ``dN/dS`` with the
 correct integration measure, whereas ``epspy``'s log-grid draw omits the
 ``dS`` cell widths and therefore realizes a fainter ``dN/dS · S⁻¹``
@@ -2637,6 +2716,19 @@ loaders still differ is listed at the end of this section.
   0.2 milliarcsecond) on the sky between files, at any position.
 - **Channels** at most 1 Hz apart are the same channel, and a file or set that
   holds two such channels is rejected.
+- **Negative sources.** ``pyradiosky_file`` cuts on flux only when
+  ``flux_limit`` is stated, and ``skyh5_multifile`` has no flux cut, so a model
+  with negative sources (CLEAN components, the pixels of a zero-mean map) reads
+  back whole. ``flux_limit: 0.0`` removes the negative ones.
+- **One channel.** A ``full`` point file with one channel is one exact sample,
+  valid at that frequency. A one-channel ``subband`` file holds a band average:
+  ``pyradiosky_file`` loads it flat with a warning, or refuses it under
+  ``spectral_loss_policy: error``; ``skyh5_multifile`` reads it as that
+  channel's value.
+- **Fallback index.** Beside a sampled spectrum both loaders store the log-log
+  slope between its lowest and highest channel, or 0 where the fluxes differ in
+  sign or one is zero, or there is one channel. Only code that drops the sampled
+  spectrum reads it.
 - **Reference frequency.** A point file without ``reference_frequency_hz`` is
   referenced to its lowest channel, whatever the order the channels are stored in.
 - **Units.** Point files hold flux densities (``Jy`` with any prefix); ``K sr`` is
@@ -2754,6 +2846,20 @@ OSKAR refuses it:
   a row with a spectral slope and no ``RotationMeasure`` field. ``fixed`` keeps
   them at their values in the file at every frequency, as DP3 does;
   ``follows_stokes_i`` scales them by ``I(nu) / I(nu0)``, as OSKAR does.
+- ``gaussian_shape_frame`` (``source`` or ``phase_center``): where the axes and
+  orientation of a Gaussian are measured, on a row that does not state
+  ``OrientationIsAbsolute`` true. ``source`` measures them at the source, as
+  OSKAR does, which does not read the column. ``phase_center`` measures them in
+  the (l, m) plane of the observation's phase centre, as DP3 reads a false or
+  missing value. The file does not hold that phase centre, so it also needs
+  ``gaussian_phase_center_deg: [ra, dec]``. The ellipse is converted to the
+  source's own plane at load; a source 90 deg or more from the phase centre is
+  refused. DP3 evaluates the Gaussian factor at the phase centre's (u, v)
+  without the w term, so its prediction agrees with the converted shape for
+  w = 0 and departs from it as w grows: by up to 0.006, 0.025 and 0.064 of the
+  flux for a 100 x 40 arcsec source about 0.5, 2 and 5 deg away (20000 random
+  baselines, each of u, v and w within 1500 wavelengths, DP3's formula evaluated
+  in Python).
 
 .. code-block:: yaml
 
@@ -2763,6 +2869,8 @@ OSKAR refuses it:
          filename: sky.txt
          plain_angle_unit: deg
          polarization_spectrum: fixed
+         gaussian_shape_frame: phase_center
+         gaussian_phase_center_deg: [123.4, 48.2]
 
 Two rows refused only after every row is read are checked per row: an
 ordinary-polynomial row with Stokes I = 0 (in the model's flux precision) that

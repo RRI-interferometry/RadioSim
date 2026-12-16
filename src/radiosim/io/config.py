@@ -1089,8 +1089,11 @@ class BbsSourceConfig(SkySourceConfig):
     an empty or missing Stokes I or Gaussian shape field, and
     ``polarization_spectrum`` whether Q, U and V that no rotation measure sets
     stay fixed in Jy (DP3) or follow Stokes I (OSKAR) on a row with a spectral
-    slope. None has a default: each is required when the file has what it
-    concerns and refused when it has none, which only the loader can tell.
+    slope. ``gaussian_shape_frame`` is where a Gaussian's shape is measured on
+    a row that does not state ``OrientationIsAbsolute`` true: at the source
+    (OSKAR) or in the (l, m) plane of ``gaussian_phase_center_deg`` (DP3). None
+    has a default: each is required when the file has what it concerns and
+    refused when it has none, which only the loader can tell.
     """
 
     kind: Literal["bbs"] = "bbs"
@@ -1099,6 +1102,30 @@ class BbsSourceConfig(SkySourceConfig):
     plain_angle_unit: Literal["rad", "deg"] | None = None
     empty_field_convention: Literal["dp3", "oskar"] | None = None
     polarization_spectrum: Literal["fixed", "follows_stokes_i"] | None = None
+    gaussian_shape_frame: Literal["source", "phase_center"] | None = None
+    #: ``[ra, dec]`` in degrees; required with ``phase_center`` and only there.
+    gaussian_phase_center_deg: (
+        tuple[
+            FiniteFloat, Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+        ]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def validate_gaussian_phase_center(self) -> Self:
+        needed = self.gaussian_shape_frame == "phase_center"
+        if needed and self.gaussian_phase_center_deg is None:
+            raise ValueError(
+                "gaussian_shape_frame: phase_center requires "
+                "gaussian_phase_center_deg, the [ra, dec] in degrees the file's "
+                "Gaussian shapes are measured from; there is no default"
+            )
+        if not needed and self.gaussian_phase_center_deg is not None:
+            raise ValueError(
+                "gaussian_phase_center_deg applies only to "
+                "gaussian_shape_frame: phase_center"
+            )
+        return self
 
     @field_validator("filename", mode="before")
     @classmethod
@@ -1119,6 +1146,10 @@ class BbsSourceConfig(SkySourceConfig):
             kwargs["empty_field_convention"] = self.empty_field_convention
         if self.polarization_spectrum is not None:
             kwargs["polarization_spectrum"] = self.polarization_spectrum
+        if self.gaussian_shape_frame is not None:
+            kwargs["gaussian_shape_frame"] = self.gaussian_shape_frame
+        if self.gaussian_phase_center_deg is not None:
+            kwargs["gaussian_phase_center_deg"] = self.gaussian_phase_center_deg
         return self.kind, kwargs
 
 
@@ -1350,7 +1381,8 @@ class TestSourcesConfig(SkySourceConfig):
         float, Field(ge=0.0, le=1.0, allow_inf_nan=False)
     ] = 0.0
     polarization_angle_deg: FiniteFloat = 0.0
-    stokes_v_fraction: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] = (
+    #: Signed, as Stokes V is.
+    stokes_v_fraction: Annotated[float, Field(ge=-1.0, le=1.0, allow_inf_nan=False)] = (
         0.0
     )
     nside: int | None = None
@@ -1359,6 +1391,20 @@ class TestSourcesConfig(SkySourceConfig):
     @classmethod
     def validate_nside(cls, value: int | None) -> int | None:
         return None if value is None else _validate_nside(value)
+
+    @model_validator(mode="after")
+    def validate_polarized_fraction(self) -> Self:
+        """Linear and circular polarization together cannot exceed Stokes I."""
+        from radiosim.core.sky.operations.factories import (
+            polarization_fraction_message,
+        )
+
+        message = polarization_fraction_message(
+            self.polarization_fraction, self.stokes_v_fraction
+        )
+        if message is not None:
+            raise ValueError(message)
+        return self
 
     @override
     def declared_healpix_frame(self) -> str | None:
@@ -1448,6 +1494,10 @@ def _validate_poisson_option(name: str, value: Any) -> Any:
     if name == "representation":
         if value not in {"point_sources", "healpix_map"}:
             raise ValueError("representation must be point_sources or healpix_map")
+        return value
+    if name == "spectral_index_bounds":
+        if value not in (None, "clip", "truncate"):
+            raise ValueError("spectral_index_bounds must be clip or truncate")
         return value
     if name == "dn_ds":
         if not isinstance(value, str) or not value.strip():
@@ -1725,9 +1775,14 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
     #: The bright catalogue's flux floor in Jy, sent to it as ``flux_limit``;
     #: required, with no default.
     bright_catalog_flux_min_jy: NonNegativeFiniteFloat
+    #: Lowest and highest source spectral index the floor has to allow for;
+    #: required beside a diffuse map subtracted above a flux threshold.
+    bright_catalog_spectral_index_range: FinitePair | None = None
     confusion_flux_range_jy: FinitePair | None = None
     confusion_dn_ds: str = "franzen2019_gleam_154mhz"
     confusion_spectral_index_dist: FinitePair = DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST
+    #: Required when a drawn index falls outside [-2.5, 0.5].
+    confusion_spectral_index_bounds: Literal["clip", "truncate"] | None = None
     nside: int = 128
     include_cmb: bool = False
     seed: int | None = None
@@ -1801,6 +1856,23 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         )
         return self
 
+    @model_validator(mode="after")
+    def check_bright_catalog_spectral_index_range(
+        self,
+    ) -> RealisticForegroundSourceConfig:
+        """The recipe's own rule for the index range, where the document alone
+        states the diffuse map's source subtraction."""
+        from radiosim.core.sky.recipes.realistic_foreground import (
+            check_document_spectral_index_range,
+        )
+
+        check_document_spectral_index_range(
+            self.diffuse,
+            self.diffuse_kwargs,
+            self.bright_catalog_spectral_index_range,
+        )
+        return self
+
     @override
     def declared_healpix_frame(self) -> str | None:
         frame = (self.diffuse_kwargs or {}).get("output_frame")
@@ -1818,9 +1890,13 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
                 "diffuse": self.diffuse,
                 "bright_catalogs": self.bright_catalogs,
                 "bright_catalog_flux_min_jy": self.bright_catalog_flux_min_jy,
+                "bright_catalog_spectral_index_range": (
+                    self.bright_catalog_spectral_index_range
+                ),
                 "confusion_flux_range_jy": self.confusion_flux_range_jy,
                 "confusion_dn_ds": self.confusion_dn_ds,
                 "confusion_spectral_index_dist": self.confusion_spectral_index_dist,
+                "confusion_spectral_index_bounds": self.confusion_spectral_index_bounds,
                 "nside": self.nside,
                 "include_cmb": self.include_cmb,
                 "seed": self.seed,

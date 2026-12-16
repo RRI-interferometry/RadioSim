@@ -110,9 +110,16 @@ def test_empty_gaussian_shape_is_read_as_the_stated_reader_does(
     expected = dp3 if convention == "dp3" else oskar
     if expected is None:
         with pytest.raises(ValueError, match=r"line 3: the row has 7 fields"):
-            _load(tmp_path, text, empty_field_convention=convention)
+            _load(
+                tmp_path,
+                text,
+                empty_field_convention=convention,
+                gaussian_shape_frame="source",
+            )
         return
-    sky = _load(tmp_path, text, empty_field_convention=convention)
+    sky = _load(
+        tmp_path, text, empty_field_convention=convention, gaussian_shape_frame="source"
+    )
     morphology = sky.point.morphology
     np.testing.assert_array_equal(morphology.major_arcsec, [40.0, expected[0]])
     np.testing.assert_array_equal(morphology.minor_arcsec, [30.0, expected[1]])
@@ -123,7 +130,9 @@ def test_missing_shape_columns_are_read_as_the_stated_reader_does(tmp_path):
     text = (
         "Format = Name, Type, Ra, Dec, I, MajorAxis\na, GAUSSIAN, 10deg, 20deg, 1, 30\n"
     )
-    morphology = _load(tmp_path, text, empty_field_convention="dp3").point.morphology
+    morphology = _load(
+        tmp_path, text, empty_field_convention="dp3", gaussian_shape_frame="source"
+    ).point.morphology
     np.testing.assert_array_equal(
         [morphology.major_arcsec[0], morphology.minor_arcsec[0], morphology.pa_deg[0]],
         [30.0, 1.0, 1.0],
@@ -147,7 +156,12 @@ def test_empty_field_convention_is_refused_when_no_field_needs_it(tmp_path, text
         match=r"sky\.skymodel: empty_field_convention='oskar' was given, but the "
         r"file has no empty or missing Stokes I",
     ):
-        _load(tmp_path, text, empty_field_convention="oskar")
+        _load(
+            tmp_path,
+            text,
+            empty_field_convention="oskar",
+            gaussian_shape_frame="source",
+        )
 
 
 def test_config_carries_empty_field_convention():

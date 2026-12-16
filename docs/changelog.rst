@@ -345,6 +345,106 @@ All notable changes to RadioSim are documented here.
     ``"scalar"`` and ``"polarized"``, so correcting it moves scientific pins and
     needs a result-model change; it is left for a separate decision.
 
+Changed (realistic foreground)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **The bright catalogue is cut at the diffuse map's threshold with each
+  source's own spectrum (breaking).** ``realistic_foreground`` carried
+  ``haslam``'s 2 Jy at 408 MHz to the catalogue's frequency with one index,
+  -0.7, for every source. On the 13,283 GLEAM EGC rows at or above 1 Jy at
+  200 MHz that put 225 sources in both layers (7.27 per cent of the catalogue
+  layer's flux at 150 MHz) and 200 in neither (3.58 per cent). Each source is
+  now evaluated at 408 MHz with its own spectrum and kept if it reaches 2 Jy;
+  with a 1 Jy floor the same rows give 0 and 0. The catalogue layer declares its
+  completeness from 2 Jy at 408 MHz, so the disjointness check passes without
+  ``assume_disjoint``.
+- **bright_catalog_spectral_index_range is required beside a thresholded
+  template (breaking).** ``bright_catalog_flux_min_jy`` is now only how deep the
+  catalogue is loaded, and it must reach every source the map lacks with an
+  index in the range. A floor too high for it is refused with the highest one
+  that works; a lower floor, refused before, is accepted. This replaces the rule
+  further down that the floor must equal the scaled cut. Sources outside the
+  range can still be in neither layer, and a ``UserWarning`` counts the loaded
+  ones that show it.
+- ``configs/realistic_foreground_example.yaml`` states a range of -2.5 to 2.1
+  and a 0.44 Jy floor (it was 3.2943604304344283 Jy).
+
+Changed (synthetic sources)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **A given seed now draws a different sky (breaking).** This holds for every
+  ``poisson_confusion`` and ``extragalactic_point_sources`` draw, and for a
+  ``realistic_foreground`` with a confusion band. ``test_sources`` draws the
+  same sky as before.
+- **One independent stream per loader, count model and band.** All draws came
+  from ``default_rng(seed)`` with the source count first, so two bands or two
+  loaders under one seed got the same count deviation: over 60 seeds the counts
+  of two ``poisson_confusion`` bands and an isotropic extragalactic draw had
+  correlation 1.0000. Each population now has its own
+  ``numpy.random.SeedSequence`` child stream. Over 40000 seeds the three
+  correlations are -0.011, -0.001 and 0.004, with a standard error of 0.005.
+  Adding a population does not change the draws of the others. The region is
+  not part of the stream, so give one population in two regions two seeds.
+- **Source counts are integrated to rounding.** The integral of ``dN/dS`` used
+  a 4096-point trapezoid rule and was high by 1.2e-7 to 7.4e-6 (7 bands of the
+  4 presets, against 30-digit mpmath integrals). It is now Gauss-Legendre in
+  ``ln S`` and within 9e-16. The flux sampler had the same error in its law: for
+  Gervasi et al. 2008 over 1 uJy to 100 Jy its mean flux was high by 6.1e-6 and
+  is now within 1e-12.
+- **poisson_confusion asks what an index outside [-2.5, 0.5] becomes.** Its
+  documentation promised a truncated normal and the code clipped. When a drawn
+  index falls outside, ``spectral_index_bounds`` is now required: ``clip`` (the
+  old behaviour) or ``truncate``. In ``realistic_foreground`` it is
+  ``confusion_spectral_index_bounds``. At the default (-0.8, 0.2) an index falls
+  outside with probability 4e-11, so a default load is not asked.
+- **test_sources polarization is physical and signed.** A source with
+  ``polarization_fraction**2 + stokes_v_fraction**2`` above 1 is refused, in
+  YAML and in ``create_test_sources``, and so is a negative
+  ``polarization_fraction``. A negative ``stokes_v_fraction`` gives negative
+  Stokes V; it was dropped in Python and refused in YAML.
+
+Changed (point loaders)
+^^^^^^^^^^^^^^^^^^^^^^^
+
+- **pyradiosky_file cuts on flux only when asked.** Its ``flux_limit`` default
+  of 0 removed every source with a negative Stokes I. Without ``flux_limit``
+  every source with a finite Stokes I now loads; ``flux_limit: 0.0`` still
+  removes the negative ones. A zero-mean model of 48 random fluxes reloaded 22
+  sources after ``save_skyh5`` and now reloads 48, with the same fluxes bit for
+  bit (power law, one channel and three channels). A source dropped because its
+  Stokes I is not finite is counted in a warning.
+- **A one-channel full skyh5 file keeps its sample.** It loaded as a flat
+  spectrum with a ``LossyConversionWarning``, or was refused under
+  ``spectral_loss_policy: error``. It now loads as a one-channel sampled
+  spectrum under both policies, so like any ``full`` file it is refused at
+  another frequency (``OffGridFrequencyError``). A one-channel ``subband`` file
+  is a band average and still follows ``spectral_loss_policy``.
+- **Both skyh5 loaders store one fallback index.** ``skyh5_multifile`` stored a
+  ``spectral_index`` of 0 beside the sampled spectrum and ``pyradiosky_file`` a
+  two-point slope. Both now store the slope between the lowest and the highest
+  channel, or 0 where the two fluxes differ in sign or one is zero. Only code
+  that drops the sampled spectrum reads it.
+- **BBS Gaussian shapes need their frame (breaking).** ``OrientationIsAbsolute``
+  was ignored and every shape read at the source. A Gaussian whose row does not
+  state it true now needs ``gaussian_shape_frame``: ``source`` (the old
+  reading, and OSKAR's) or ``phase_center`` with ``gaussian_phase_center_deg``
+  (DP3's reading of a false or missing value). ``phase_center`` converts the
+  ellipse to the source's own plane at load; the file's 100 x 40 arcsec shape
+  at 30 deg becomes 102.3 x 41.6 arcsec at 45.5 deg for a source at (48.85, 33)
+  deg and a phase centre at (25, 33) deg. It gives DP3's
+  Gaussian factor to 1e-14 on baselines with w = 0 (DP3's formula evaluated in
+  Python, 200 baselines for each of 4 shapes). DP3 leaves the w term out of
+  that factor, so other baselines differ. ``write_bbs`` files state the column
+  and load as before.
+- **NVSS rows with two upper limits and a position angle need a choice
+  (breaking).** Under ``size_upper_limits: half`` or ``limit``,
+  ``limit_sizes_with_angle`` is required: ``ellipse`` (the old reading, the
+  scaled limits at that angle) or ``point``. Rows without an angle keep their
+  circle.
+- **RACS says when max_rows cut the result.** A CASDA query that returns
+  ``max_rows`` rows now warns, is noted in provenance and declares no
+  flux-completeness band, as the VizieR loaders do.
+
 Changed (FITS images)
 ^^^^^^^^^^^^^^^^^^^^^
 

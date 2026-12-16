@@ -116,7 +116,27 @@ it is not kept, so it does not shape the model.
   fewer fields than its format line, as OSKAR does;
 * ``polarization_spectrum`` (``fixed`` or ``follows_stokes_i``): Q, U and V on
   a row with a spectral slope and no ``RotationMeasure`` field, fixed in Jy in
-  DP3 and scaled with Stokes I in OSKAR.
+  DP3 and scaled with Stokes I in OSKAR;
+* ``gaussian_shape_frame`` (``source`` or ``phase_center``): the tangent plane
+  of a Gaussian's axes and orientation on a row that does not state
+  ``OrientationIsAbsolute`` true. OSKAR does not read the column and measures
+  them at the source; DP3 reads a missing or empty value as false and measures
+  them in the (l, m) plane of the observation's phase centre
+  (``SkymodelToSourceDB.cc:816``, ``Simulator.cc:312-326``). The file does not
+  hold that phase centre, so ``phase_center`` also needs
+  ``gaussian_phase_center_deg``. A row that states true is at the source in
+  both readers and needs neither.
+
+Under ``phase_center`` the ellipse is converted to the source's own tangent
+plane, which is how a point source's shape is stored. With ``M`` the 2 x 2
+matrix of dot products between the phase centre's and the source's (east,
+north) vectors, an offset ``x`` at the source is ``M x`` in (l, m), so the
+ellipse with axis vectors ``A`` becomes ``M^-1 A``, whose singular values and
+first left singular vector are the stored axes and position angle. This is the
+sky brightness that is that Gaussian in (l, m), to first order in the source
+size. DP3's prediction evaluates the Gaussian factor at the phase centre's
+(u, v) and leaves out the change of n across the source, so it is the factor of
+this sky for a baseline with w = 0 and departs from it as w grows.
 
 An ordinary-polynomial row with Stokes I = 0 in the flux precision that
 carries Q, U or V that follow Stokes I, and a position the ``region`` filter
@@ -131,7 +151,7 @@ import logging
 import math
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
 
@@ -572,6 +592,7 @@ _CONVENTION_CHOICES: dict[str, tuple[str, ...]] = {
     "plain_angle_unit": ("rad", "deg"),
     "empty_field_convention": ("dp3", "oskar"),
     "polarization_spectrum": ("fixed", "follows_stokes_i"),
+    "gaussian_shape_frame": ("source", "phase_center"),
 }
 # What a file holds when it needs each convention, for the refusal of an unused one.
 _CONVENTION_NEED: dict[str, str] = {
@@ -583,13 +604,21 @@ _CONVENTION_NEED: dict[str, str] = {
     "polarization_spectrum": (
         "row with a spectral slope and a Q, U or V that no rotation measure sets"
     ),
+    "gaussian_shape_frame": (
+        "Gaussian whose row does not state OrientationIsAbsolute true"
+    ),
 }
 
 
 class _BbsConventions:
     """The conventions the caller stated, and which of them the file needed."""
 
-    def __init__(self, stated: Mapping[str, str | None]) -> None:
+    def __init__(
+        self,
+        stated: Mapping[str, str | None],
+        *,
+        gaussian_phase_center_deg: Sequence[float] | None = None,
+    ) -> None:
         for name, value in stated.items():
             choices = _CONVENTION_CHOICES[name]
             if value is not None and value not in choices:
@@ -597,6 +626,9 @@ class _BbsConventions:
                     f"{name} must be one of {', '.join(repr(c) for c in choices)}"
                     f" or None, got {value!r}."
                 )
+        self.phase_center_deg = _checked_phase_center(
+            stated.get("gaussian_shape_frame"), gaussian_phase_center_deg
+        )
         self._stated = dict(stated)
         self._used: set[str] = set()
         # Conventions that only rows the flux limit removes would need.
@@ -643,11 +675,99 @@ class _BbsConventions:
 
     def recorded(self, source: str) -> tuple[tuple[str, str, str], ...]:
         """The stated conventions the file needed, as provenance triples."""
-        return tuple(
+        used = tuple(
             (source, name, value)
             for name, value in self._stated.items()
             if value is not None and name in self._used
         )
+        if self.phase_center_deg is None:
+            return used
+        ra_deg, dec_deg = self.phase_center_deg
+        return (
+            *used,
+            (source, "gaussian_phase_center_deg", f"{ra_deg!r}, {dec_deg!r}"),
+        )
+
+
+def _checked_phase_center(
+    shape_frame: str | None, center_deg: Sequence[float] | None
+) -> tuple[float, float] | None:
+    """The phase centre ``gaussian_shape_frame='phase_center'`` measures from."""
+    if shape_frame != "phase_center":
+        if center_deg is not None:
+            raise ValueError(
+                "gaussian_phase_center_deg applies only to "
+                "gaussian_shape_frame='phase_center'."
+            )
+        return None
+    if center_deg is None:
+        raise ValueError(
+            "gaussian_shape_frame='phase_center' needs gaussian_phase_center_deg, "
+            "the (Ra, Dec) in degrees of the phase centre the Gaussian shapes are "
+            "measured from. The file does not hold it and there is no default."
+        )
+    values = tuple(float(value) for value in center_deg)
+    if (
+        len(values) != 2
+        or not all(math.isfinite(value) for value in values)
+        or abs(values[1]) > 90.0
+    ):
+        raise ValueError(
+            "gaussian_phase_center_deg must be two finite numbers (Ra, Dec) in "
+            f"degrees with Dec in [-90, 90], got {center_deg!r}."
+        )
+    return values[0], values[1]
+
+
+def _tangent_basis(ra_deg: float, dec_deg: float) -> np.ndarray:
+    """Rows: the unit vectors to the east, to the north and to the point."""
+    ra, dec = math.radians(ra_deg), math.radians(dec_deg)
+    sin_ra, cos_ra = math.sin(ra), math.cos(ra)
+    sin_dec, cos_dec = math.sin(dec), math.cos(dec)
+    return np.array(
+        [
+            [-sin_ra, cos_ra, 0.0],
+            [-sin_dec * cos_ra, -sin_dec * sin_ra, cos_dec],
+            [cos_dec * cos_ra, cos_dec * sin_ra, sin_dec],
+        ]
+    )
+
+
+def _shape_at_source(
+    major: float,
+    minor: float,
+    pa_deg: float,
+    *,
+    source_deg: tuple[float, float],
+    phase_center_deg: tuple[float, float],
+) -> tuple[float, float, float]:
+    """The source-plane ellipse of one given in the phase centre's (l, m) plane.
+
+    See the module docstring. A source at the phase centre keeps its numbers.
+    """
+    center = _tangent_basis(*phase_center_deg)
+    source = _tangent_basis(*source_deg)
+    if np.array_equal(center, source):
+        return major, minor, pa_deg
+    n = float(center[2] @ source[2])
+    # sqrt(eps): nearer the edge the projection loses half of its digits.
+    if n <= math.sqrt(np.finfo(np.float64).eps):
+        raise ValueError(
+            f"the source is {math.degrees(math.acos(max(n, -1.0))):.6g} deg from "
+            f"gaussian_phase_center_deg {phase_center_deg}; a shape in that phase "
+            "centre's (l, m) plane needs a source less than 90 deg away."
+        )
+    pa = math.radians(pa_deg)
+    sin_pa, cos_pa = math.sin(pa), math.cos(pa)
+    axes = np.array(
+        [[major * sin_pa, -minor * cos_pa], [major * cos_pa, minor * sin_pa]]
+    )
+    projection = center[:2] @ source[:2].T
+    left, lengths, _ = np.linalg.svd(np.linalg.solve(projection, axes))
+    # A line (one axis 0) stays a line: its second singular value is rounding.
+    shorter = float(lengths[1]) if major != 0.0 and minor != 0.0 else 0.0
+    angle = math.degrees(math.atan2(left[0, 0], left[1, 0])) % 180.0
+    return float(lengths[0]), shorter, angle
 
 
 def _is_bare_number(text: str) -> bool:
@@ -897,6 +1017,22 @@ _SKIP_SHAPELET = "shapelet"
 _SKIP_NONPOSITIVE = "nonpositive"
 _SKIP_NONFINITE = "nonfinite"
 _SKIP_BELOW_FLUX_LIMIT = "below_flux_limit"
+
+
+def _parse_orientation_is_absolute(value: str) -> bool:
+    """Parse one ``OrientationIsAbsolute`` value as DP3's ``strToBool`` does.
+
+    OSKAR does not read the column. Any first character DP3 refuses is refused.
+    """
+    first = value[:1].lower()
+    if first in ("t", "y", "1"):
+        return True
+    if first in ("f", "n", "0"):
+        return False
+    raise ValueError(
+        f"OrientationIsAbsolute={value!r} starts with neither a true letter (t, y, "
+        "1) nor a false one (f, n, 0), in either case. DP3 refuses such a value."
+    )
 
 
 def _parse_logarithmic_si(value: str) -> bool:
@@ -1540,6 +1676,31 @@ def _parse_bbs_row(
                 minor = 1.0 if "MinorAxis" in missing else minor
                 orientation = 1.0 if "Orientation" in missing else orientation
 
+    orientation_is_absolute = has_format_line and _parse_orientation_is_absolute(
+        get("orientationisabsolute", "false", strip=False)
+    )
+    if has_format_line and not orientation_is_absolute and (major != 0 or minor != 0):
+        shape_frame = conventions.require(
+            "gaussian_shape_frame",
+            f"BBS source {source_name!r}: a Gaussian shape without "
+            "OrientationIsAbsolute true. DP3 measures it in the (l, m) plane of "
+            "the phase centre (Simulator.cc:312-326); OSKAR does not read the "
+            "column and measures it at the source.",
+            row_removed=row_removed,
+        )
+        if shape_frame == "phase_center" and not row_removed:
+            assert conventions.phase_center_deg is not None
+            try:
+                major, minor, orientation = _shape_at_source(
+                    major,
+                    minor,
+                    orientation,
+                    source_deg=(ra_deg, dec_deg),
+                    phase_center_deg=conventions.phase_center_deg,
+                )
+            except ValueError as error:
+                raise ValueError(f"BBS source {source_name!r}: {error}") from error
+
     if row_removed:
         return None, _SKIP_BELOW_FLUX_LIMIT
     row = _BbsRow(
@@ -2010,6 +2171,8 @@ def _build_bbs_sky(
         "plain_angle_unit",
         "empty_field_convention",
         "polarization_spectrum",
+        "gaussian_shape_frame",
+        "gaussian_phase_center_deg",
     ],
 )
 def load_bbs(
@@ -2023,6 +2186,8 @@ def load_bbs(
     plain_angle_unit: Literal["rad", "deg"] | None = None,
     empty_field_convention: Literal["dp3", "oskar"] | None = None,
     polarization_spectrum: Literal["fixed", "follows_stokes_i"] | None = None,
+    gaussian_shape_frame: Literal["source", "phase_center"] | None = None,
+    gaussian_phase_center_deg: tuple[float, float] | None = None,
 ) -> SkyModel:
     """Load a sky model from BBS/DP3/WSClean format.
 
@@ -2074,6 +2239,18 @@ def load_bbs(
         RadioSim before this option). Required when a row needs it, refused
         when none does, and recorded in ``provenance.reader_conventions``.
         OSKAR's numeric layout follows Stokes I and does not use it.
+    gaussian_shape_frame : {"source", "phase_center"}, optional
+        Where the axes and orientation of a Gaussian are measured on a row
+        that does not state ``OrientationIsAbsolute`` true, in a file read
+        with DP3's rules. ``"source"``: in the tangent plane at the source
+        (OSKAR, and RadioSim before this option). ``"phase_center"``: in the
+        (l, m) plane of ``gaussian_phase_center_deg`` (DP3), converted to the
+        source's plane at load. Required when a row needs it, refused when
+        none does, and recorded in ``provenance.reader_conventions``.
+    gaussian_phase_center_deg : (float, float), optional
+        Right ascension and declination in degrees of the phase centre, in the
+        frame of the file's positions. Required with
+        ``gaussian_shape_frame="phase_center"`` and refused without it.
     """
     filename = os.fspath(filename)
     conventions = _BbsConventions(
@@ -2081,7 +2258,9 @@ def load_bbs(
             "plain_angle_unit": plain_angle_unit,
             "empty_field_convention": empty_field_convention,
             "polarization_spectrum": polarization_spectrum,
-        }
+            "gaussian_shape_frame": gaussian_shape_frame,
+        },
+        gaussian_phase_center_deg=gaussian_phase_center_deg,
     )
     try:
         source_file = open(filename)

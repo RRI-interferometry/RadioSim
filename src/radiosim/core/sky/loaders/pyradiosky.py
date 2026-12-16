@@ -54,6 +54,7 @@ from ..support.quantities import to_value
 from ..support.region_filter import apply_point_region_filter
 from ._healpix_builder import build_healpix_from_stokes_cube, extract_stokes_component
 from ._skyh5 import (
+    fallback_spectral_index,
     h5py_module,
     healpix_coordinate_frame,
     open_skyh5,
@@ -147,7 +148,7 @@ class LossyConversionWarning(UserWarning):
 def load_pyradiosky_file(
     filename: str,
     filetype: str | None = None,
-    flux_limit: float = 0.0,
+    flux_limit: float | None = None,
     reference_frequency_hz: float | None = None,
     spectral_loss_policy: Literal["warn", "error"] = "warn",
     brightness_conversion: str = "rayleigh-jeans",
@@ -197,9 +198,11 @@ def load_pyradiosky_file(
     filetype : str, optional
         File format: "skyh5", "votable", "text", "fhd", etc.
         If None, pyradiosky infers from the file extension.
-    flux_limit : float, default=0.0
-        Minimum Stokes I flux in Jy at the reference frequency.
-        Only used for point-source files.
+    flux_limit : float, optional
+        Keep the sources whose Stokes I at the reference frequency is at least
+        this many Jy; ``0.0`` removes the negative ones. Without it every
+        source with a finite Stokes I is kept, negative ones (CLEAN components,
+        a zero-mean map's pixels) included. Only used for point-source files.
     reference_frequency_hz : float, optional
         Reference frequency for Stokes I extraction (Hz).
         If None, uses the lowest frequency channel in the file, whatever
@@ -209,6 +212,12 @@ def load_pyradiosky_file(
         :class:`~radiosim.core.sky.support.frequencies.OffGridFrequencyError`
         is raised.
         Only used for point-source files.
+    spectral_loss_policy : {"warn", "error"}, default="warn"
+        What to do with a point file whose sampled spectrum cannot be kept: a
+        one-channel ``subband`` file, whose single value is a band average.
+        ``"warn"`` loads it flat with a :class:`LossyConversionWarning`,
+        ``"error"`` refuses it. A ``full`` file keeps its samples, however
+        many channels it has, so neither applies.
     brightness_conversion : str, default="rayleigh-jeans"
         The Stokes-I label a HEALPix map is held under. The file's kelvin
         are always read by ``file_temperature_law`` first; ``"planck"`` then
@@ -431,9 +440,13 @@ def load_pyradiosky_file(
     else:
         # "full" / "subband": preserve the per-channel spectrum losslessly in a
         # PointSpectrum (put on the observation grid below, by the D10 rule)
-        # rather than collapsing it to a single fitted index. A fitted index is
-        # still stored as a fallback for code paths that ignore the spectrum.
-        if freq_vals is not None and freq_vals.size >= 2:
+        # rather than collapsing it to a single fitted index. The fallback index
+        # is still stored for code paths that ignore the spectrum. One "full"
+        # channel is a spectrum of one exact sample; one "subband" channel is
+        # a band average, which no single frequency holds.
+        if freq_vals is not None and (
+            freq_vals.size >= 2 or sky.spectral_type == "full"
+        ):
             order = np.argsort(freq_vals)  # PointSpectrum requires ascending
             sorted_freqs = freq_vals[order]
             spec_i = np.asarray(stokes[0], dtype=np.float64)[order]
@@ -456,15 +469,7 @@ def load_pyradiosky_file(
                 stokes_u=spec_u,
                 stokes_v=spec_v,
             )
-
-            s_first = spec_i[0]
-            s_last = spec_i[-1]
-            spectral_indices = np.zeros(sky.Ncomponents, dtype=np.float64)
-            si_valid = (s_first > 0) & (s_last > 0)
-            if np.any(si_valid):
-                spectral_indices[si_valid] = np.log(
-                    s_first[si_valid] / s_last[si_valid]
-                ) / np.log(sorted_freqs[0] / sorted_freqs[-1])
+            spectral_indices = fallback_spectral_index(spec_i, sorted_freqs)
         else:
             spectral_indices = np.zeros(sky.Ncomponents, dtype=np.float64)
 
@@ -504,7 +509,17 @@ def load_pyradiosky_file(
             else:
                 extra_columns[name] = values
 
-    flux_valid = np.isfinite(stokes_i_ref) & (stokes_i_ref >= flux_limit)
+    flux_valid = np.isfinite(stokes_i_ref)
+    n_not_finite = int(flux_valid.size - np.count_nonzero(flux_valid))
+    if n_not_finite:
+        logger.warning(
+            "%s: dropped %d source(s) whose Stokes I at the reference frequency "
+            "is not finite.",
+            source,
+            n_not_finite,
+        )
+    if flux_limit is not None:
+        flux_valid &= stokes_i_ref >= flux_limit
     cols = apply_point_region_filter(
         {
             "ra_rad": ra_arr[flux_valid],
@@ -676,7 +691,8 @@ def _point_model_on_grid(
             raise ValueError(
                 f"{source} has spectral_type {spectral_type!r} and no sampled "
                 "spectrum: frequency_resampling applies only to a 'full' or "
-                "'subband' file with at least two channels."
+                "'subband' file that keeps its samples (a one-channel 'subband' "
+                "file does not)."
             )
         return sky_model
     if (
