@@ -144,6 +144,31 @@ pairs are unchanged.
   `last_center_iso_utc` have nine fractional digits instead of three, and the
   new `observation.start_time_iso_utc` is the exact start.
 
+## Export geometry: files from earlier builds are refused
+
+The projection of a UVFITS or Measurement Set export now computes its own `uvw`,
+sidereal times and phasing at the two-part UTC sample times. The `transformation`
+in the `RADIOSIM_PROJECTION_JSON=` record names it:
+
+- zenith drift:
+  `radiosim-conj-times-exp-plus-2pi-i-b_up-minus-w+astropy-zenith-icrs+exact-frame-north-uvw+two-part-utc.v3`
+- tracked:
+  `radiosim-conj+radiosim-tracked-centre+exact-frame-north-uvw+two-part-utc.v2`
+
+RadioSim's readers refuse the earlier identities, so write the export again.
+The `visibility_convention=` HISTORY line ends in
+`from_radiosim=conj(V_radiosim)*exp(+2j*pi*(w_up-w)*nu/c)` for a zenith-drift file
+and `from_radiosim=conj(V_radiosim)` for a tracked one. The convention of the
+stored data has not changed.
+
+## Measurement Set antenna rows
+
+`ANTENNA1`, `ANTENNA2` and the `ANTENNA` and `FEED` rows of an exported
+Measurement Set now count 0 to N-1 in order of antenna number. A script that
+used them as the layout's numbers needs the `ANTENNA` table keyword
+`radiosim_antenna_numbers` (present when the numbers are not 0 to N-1), the
+antenna `NAME`, or `read_measurement_set`, which returns the layout's numbers.
+
 ## Removed dead modules and members
 
 - `radiosim.io.readers` (`read_hdf5_file`, `print_attributes`,

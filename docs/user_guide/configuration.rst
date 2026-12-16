@@ -301,9 +301,14 @@ rounded once to the nearest two-part Julian date, an integer ``jd1`` and a
 result keeps that pair and the exact ``start_time`` spelling. The JSON summary's
 ``observation`` block has the exact start as ``start_time_iso_utc`` and the
 first and last sample centres rounded to the nanosecond. UVFITS and Measurement
-Set exports pass through pyuvdata, whose ``time_array`` is a one-part float64
-Julian date, so the times in both files are good only to about 2e-5 s. Use the
-HDF5 result where a finer time matters.
+Set exports store the same instants as finely as the format allows. UVFITS holds
+days since the first sample's UTC midnight, which resolves about 1e-11 s in a
+``float64`` file and 2e-10 s in a ``float32`` one during the first day. A
+Measurement Set's ``TIME`` is one float64 count of seconds and resolves 1e-6 s,
+so a stored time is within 4.8e-7 s. ``read_uvfits`` and
+``read_measurement_set`` return two-part Julian dates read from the file;
+pyuvdata's own ``UVData.time_array`` is a one-part Julian date and rounds the
+same file's times by up to 2.0e-5 s.
 
 Every sample centre must lie inside the pinned offline IERS Earth-orientation
 table; one outside it is rejected during resolution with issue code
@@ -714,7 +719,9 @@ What it means, exactly:
   declare one sidereal catalogue entry in the stated frame, with ``cat_epoch``
   2000.0 for ``icrs`` and the equinox's Julian epoch for ``fk5`` (1950.0 for
   ``J1950.0``), and their ``uvw`` follow pyuvdata's projected frame: ``w``
-  toward the apparent centre, ``v`` toward the declared frame's north. A
+  toward the apparent centre, ``v`` toward the declared frame's north. The
+  file's centre is the solver's own ``s0(t)``, so the stored visibilities are
+  the conjugated solver cube with no further phase. A
   Measurement Set can state ``fk5`` only at ``J2000.0`` (casacore's ``J2000``
   reference; its ``B1950`` is FK4), so its export refuses an ``fk5`` centre at
   any other equinox before writing anything; UVFITS writes it.
@@ -774,9 +781,11 @@ not look at the output directory. UVFITS needs:
   numbers as single-precision values, exact up to ``2**24``), with names of at
   most 8 ASCII characters that hold no ``!`` or BEL (pyuvdata's UVFITS reader
   deletes both);
-- antenna diameters that are exact in single precision (14.0 and 13.5 are, 14.6
-  is not), because the antenna table stores them so;
 - an ASCII telescope name.
+
+The antenna table stores a dish diameter in single precision, so a diameter that
+is not exact there is rounded: 14.6 m is written, and read back, as
+14.600000381469727 m. A Measurement Set keeps it in double precision.
 
 A run that breaks one of these rules can be saved as HDF5 or a Measurement Set
 instead.
@@ -1055,16 +1064,22 @@ did exactly that with RadioSim's ``float32`` files (6 antennas named
 export keeps them in ``NAME``, since CASA reads it directly.
 
 A Measurement Set identifies an antenna by its row in the ``ANTENNA`` table
-(``ANTENNA1`` and ``ANTENNA2`` hold row numbers), so pyuvdata writes one row
-for every number from 0 to the largest antenna number and fills the rows of
-the numbers the instrument does not use with an empty name, position
-``(0, 0, 0)`` and ``FLAG_ROW`` false. This is intended: renumbering the antennas
-would change the numbers the instrument states. Measured with antenna numbers
-0 and 255: 256 ``ANTENNA`` and ``FEED`` rows, 254 of them padding; pyuvdata
-3.2.1 drops the padding rows on reading (it keeps rows with a nonzero
-position), so RadioSim's reader returns the two antennas; CASA 6.7.6
-``msmetadata`` reports 256 antennas, with data on the 3 baselines of antennas 0
-and 255 only (0-0, 0-255 and 255-255).
+(``ANTENNA1`` and ``ANTENNA2`` hold row numbers). RadioSim writes one row per
+antenna, in order of antenna number, with the antenna's name in ``NAME``. When
+the numbers are not 0, 1, 2, ... it keeps them in the ``ANTENNA`` table keyword
+``radiosim_antenna_numbers``, one per row, and ``read_measurement_set`` returns
+them; CASA and pyuvdata see the rows, 0 to N-1. (pyuvdata's own writer adds a
+nameless antenna at the Earth's centre for every unused number, which CASA
+counts.) Measured with antennas numbered 1 to 3 and 5, 9 and 30: CASA 6.7.6
+``msmetadata`` reports 3 antennas for both files. Reading such a file back as an
+instrument (``format: measurement_set``) gives the row numbers.
+
+The same export fills two fields pyuvdata leaves empty.
+``OBSERVATION.TIME_RANGE`` runs from the start of the first exposure to the end
+of the last. ``FEED.POL_RESPONSE`` is the identity, what CASA's
+``importuvfits`` writes for linear and for circular feeds: the receptors named
+by ``POLARIZATION_TYPE`` and ``RECEPTOR_ANGLE``, without leakage. A leakage
+simulated with ``jones.D`` is in the visibilities and is not described there.
 
 A UVFITS file holding an antenna number above 254 is written with a caution,
 ``UvfitsAntennaNumberWarning``, given once per run: RadioSim refused such

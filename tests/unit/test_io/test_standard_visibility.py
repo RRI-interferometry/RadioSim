@@ -591,7 +591,7 @@ def test_the_projection_stores_pyuvdata_convention_data_for_every_solver(
     assert (
         "visibility_convention=pyuvdata-phased:"
         "V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
-        "from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time"
+        "from_radiosim=conj(V_radiosim)*exp(+2j*pi*(w_up-w)*nu/c)"
     ) in projected.data.history
 
 
@@ -959,7 +959,7 @@ def test_projection_history_rejects_a_pre_conversion_v1_identity() -> None:
     projected = dict(_as_dict(record["projected_phase"]))
     projected["transformation"] = "astropy-zenith-icrs+pyuvdata-phase_to_time.v1"
     record["projected_phase"] = projected
-    assert PROJECTION_TRANSFORMATION.endswith(".v2")
+    assert PROJECTION_TRANSFORMATION.endswith(".v3")
     with pytest.raises(UnsafeResultInputError, match="projected phase"):
         projection_record_from_history(_projection_history(record))
 

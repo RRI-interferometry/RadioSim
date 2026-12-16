@@ -3,7 +3,7 @@
 The reference does its arithmetic and its rounding with 200-bit ``mpmath``
 and its own binary32 rounder, not the exporter's.  It takes one input from the
 code under test: the phased ``w`` of each baseline and time, read from
-``project_simulation_result(...).uvdata`` (pyuvdata and Astropy compute it;
+``project_simulation_result(...).uvdata`` (Astropy computes it;
 both formats use the same ``w``).  For every stored value it computes
 ``conj(V) * exp(2 pi i (b_up - w) nu / c)`` from the solver's cube, the ENU
 baseline vectors, the channel frequencies and that ``w``, and rounds each
@@ -35,7 +35,6 @@ from pyuvdata import UVData
 from radiosim.api.simulator import Simulator
 from radiosim.core.result import SimulationResult
 from radiosim.io.measurement_set import write_measurement_set
-from radiosim.io.result_errors import FormatRepresentationError
 from radiosim.io.standard_visibility import project_simulation_result
 from radiosim.io.uvfits import write_uvfits
 from tests.fixtures.configs import with_receptor_frame
@@ -421,27 +420,30 @@ def test_complex64_exports_round_subnormal_components_once(tmp_path: Path) -> No
     _check_both_exports(result, tmp_path / "subnormal", max_undecided_fraction=1e-3)
 
 
-def test_projection_refuses_a_phasing_that_rounds_inside_pyuvdata(
+def test_pyuvdata_phases_metadata_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A demoted cube would hide a second rounding, so neither format accepts it."""
+    """pyuvdata never multiplies the cube, so it cannot round it a first time.
+
+    Its ``phase_to_time`` sets the phase-centre catalogue of an object without
+    data; the projection then phases in ``complex128`` and rounds once.
+    """
     result = _simulate(tmp_path / "work")
     original = UVData.phase_to_time
+    seen: list[object] = []
 
-    def demoting_phase_to_time(self: Any, *args: Any, **kwargs: Any) -> None:
+    def recording_phase_to_time(self: Any, *args: Any, **kwargs: Any) -> None:
+        seen.append(self.data_array)
         original(self, *args, **kwargs)
-        self.data_array = self.data_array.astype(np.complex64)
 
-    monkeypatch.setattr(UVData, "phase_to_time", demoting_phase_to_time)
+    monkeypatch.setattr(UVData, "phase_to_time", recording_phase_to_time)
     for export_format in ("ms", "uvfits"):
-        with pytest.raises(
-            FormatRepresentationError,
-            match="phasing changed the visibility dtype",
-        ):
-            _ = project_simulation_result(
-                result,
-                format=export_format,
-                export_pol_convention="sum",
-                **label_order_for(result),
-            )
+        projected = project_simulation_result(
+            result,
+            format=export_format,
+            export_pol_convention="sum",
+            **label_order_for(result),
+        )
+        assert projected.uvdata.data_array.dtype == np.complex64
+    assert seen == [None, None]

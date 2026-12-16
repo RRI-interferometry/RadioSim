@@ -122,6 +122,10 @@ def _jones_summary(result: SimulationResult) -> dict[str, object]:
     no such value was configured.  The per-term parameters are the values as
     written, before any conversion to the internal convention.
 
+    ``smearing`` is present when ``Q`` is enabled: the correlator-delay
+    convention of
+    :func:`~radiosim.io.standard_visibility.smearing_convention`, the record the
+    UVFITS and Measurement Set exports carry.
     """
     snapshot = dict(result.jones)
     if not snapshot:
@@ -132,14 +136,20 @@ def _jones_summary(result: SimulationResult) -> dict[str, object]:
             "value_convention": None,
             "terms": {},
         }
+    from radiosim.io.standard_visibility import smearing_convention
+
     terms = dict(snapshot["term_snapshots"])
-    return {
+    block: dict[str, object] = {
         "enabled_terms": list(snapshot["enabled_terms"]),
         "chain_order": list(snapshot["chain_order"]),
         "jones_sha256": snapshot["jones_sha256"],
         "value_convention": _recorded_value_convention(terms),
         "terms": terms,
     }
+    smearing = smearing_convention(result)
+    if smearing is not None:
+        block["smearing"] = smearing
+    return block
 
 
 def _recorded_value_convention(terms: Mapping[str, object]) -> object:
