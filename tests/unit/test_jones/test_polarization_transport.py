@@ -102,7 +102,7 @@ def test_public_direct_solver_transports_each_source_before_summing(
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.sky import HealpixData, SkyModel, create_from_arrays
     from radiosim.core.sky.operations import parallel
-    from tests.fixtures.configs import valid_config_mapping
+    from tests.fixtures.configs import backend_execution, valid_config_mapping
 
     if representation.startswith("point"):
         sky = create_from_arrays(
@@ -209,7 +209,7 @@ def test_public_direct_solver_transports_each_source_before_summing(
     mapping = valid_config_mapping(
         tmp_path,
         execution={
-            "backend": backend,
+            **backend_execution(backend),
             "sky_loading": {"executor": "thread", "max_workers": 1},
         },
         frequency={

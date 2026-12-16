@@ -2046,6 +2046,17 @@
             ],
             "default": null
           },
+          "jax": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/JaxExecutionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "mmode": {
             "anyOf": [
               {
@@ -3662,6 +3673,27 @@
           "water_vapour"
         ],
         "title": "ItuRP676OpacityConfig",
+        "type": "object"
+      },
+      "JaxExecutionConfig": {
+        "additionalProperties": false,
+        "description": "The strict ``execution.jax`` block, required with ``backend: jax``.\n\nA document that selects JAX names the device it computes on, because the\nsame document otherwise runs on the CPU on one machine and on a GPU on\nanother, and the two differ in the last bits.  Validation only reads the\nvalue: it does not import or probe JAX.  Whether the device exists is\ndecided when ``Simulator.setup()`` builds the backend, which raises\n:class:`~radiosim.backends.BackendNotAvailableError` for an absent device.\nThe block is echoed into the resolved configuration, and the device the run\nused is named in the result's backend provenance (``actual_backend``, for\nexample ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]``); it does not enter\n``scientific_sha256``.",
+        "properties": {
+          "device": {
+            "enum": [
+              "cpu",
+              "gpu",
+              "tpu",
+              "runtime_default"
+            ],
+            "title": "Device",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "title": "JaxExecutionConfig",
         "type": "object"
       },
       "JonesConfig": {

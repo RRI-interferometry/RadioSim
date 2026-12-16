@@ -82,6 +82,8 @@ def test_explicit_cli_backend_is_a_frozen_override(
     )
 
     chunks = ("--dask-chunks", "whole_array") if override == "dask" else ()
+    if override == "jax":
+        chunks = ("--jax-device", "cpu")
     result = _invoke_config(CliRunner(), config_path, "--backend", override, *chunks)
 
     assert result.exit_code == 0, result.output

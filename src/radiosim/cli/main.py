@@ -22,6 +22,8 @@ _LEGACY_JSON_GUIDANCE = (
 
 
 DaskChunks = Literal["whole_array"] | int
+JaxDeviceChoice = Literal["cpu", "gpu", "tpu", "runtime_default"]
+_JAX_DEVICE_CHOICES = click.Choice(["cpu", "gpu", "tpu", "runtime_default"])
 
 
 class _DaskChunksParam(click.ParamType):
@@ -54,6 +56,14 @@ _DASK_CHUNKS_HELP = (
     "'whole_array' makes each array one chunk; a number is the largest chunk in "
     "bytes, and a sum spanning several chunks can then differ from NumPy in the "
     "last bits. Recorded in the result's backend provenance"
+)
+
+_JAX_DEVICE_HELP = (
+    "JAX backend only, required with it: the device it computes on. 'cpu', "
+    "'gpu' and 'tpu' are strict: the run is refused at setup when no such "
+    "device is present, never moved to another. 'runtime_default' is the "
+    "device the JAX runtime defaults to (the GPU in a CUDA build, the CPU "
+    "otherwise). The device used is named in the result's backend provenance"
 )
 
 
@@ -124,6 +134,12 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
     help=_DASK_CHUNKS_HELP + " (overrides execution.dask.chunks)",
 )
 @click.option(
+    "--jax-device",
+    type=_JAX_DEVICE_CHOICES,
+    default=None,
+    help=_JAX_DEVICE_HELP + " (overrides execution.jax.device)",
+)
+@click.option(
     "-v", "--verbose", count=True, help="Increase verbosity (use -vv for debug)"
 )
 @click.option("-q", "--quiet", is_flag=True, help="Suppress non-error output")
@@ -184,6 +200,7 @@ def cli(
     sim_data_dir: Path | None,
     backend: BackendStrategy | None,
     dask_chunks: DaskChunks | None,
+    jax_device: JaxDeviceChoice | None,
     verbose: int,
     quiet: bool,
     export_pol_convention: Literal["sum", "avg"] | None,
@@ -198,6 +215,7 @@ def cli(
     ctx.obj["quiet"] = quiet
     ctx.obj["backend"] = backend
     ctx.obj["dask_chunks"] = dask_chunks
+    ctx.obj["jax_device"] = jax_device
     ctx.obj["antenna_file"] = antenna_file
     ctx.obj["sim_data_dir"] = sim_data_dir
     ctx.obj["offline"] = offline
@@ -211,6 +229,7 @@ def cli(
                     sim_data_dir=sim_data_dir,
                     backend=backend,
                     dask_chunks=dask_chunks,
+                    jax_device=jax_device,
                     verbose=verbose,
                     quiet=quiet,
                     offline=offline,
@@ -328,6 +347,12 @@ def cli(
     help=_DASK_CHUNKS_HELP,
 )
 @click.option(
+    "--jax-device",
+    type=_JAX_DEVICE_CHOICES,
+    default=None,
+    help=_JAX_DEVICE_HELP,
+)
+@click.option(
     "--latitude",
     required=True,
     type=float,
@@ -443,6 +468,7 @@ def simulate(
     output_format: str,
     backend: BackendStrategy,
     dask_chunks: DaskChunks | None,
+    jax_device: JaxDeviceChoice | None,
     latitude: float,
     longitude: float,
     height: float,
@@ -483,6 +509,7 @@ def simulate(
             output_format=output_format,
             backend=backend,
             dask_chunks=dask_chunks,
+            jax_device=jax_device,
             latitude=latitude,
             longitude=longitude,
             height=height,
@@ -560,6 +587,7 @@ def run_config_mode(
     quiet: bool,
     offline: bool | None = None,
     dask_chunks: DaskChunks | None = None,
+    jax_device: JaxDeviceChoice | None = None,
     export_pol_convention: Literal["sum", "avg"] | None = None,
     export_feed_label_order: Literal["x_east", "x_north"] | None = None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
@@ -608,6 +636,7 @@ def run_config_mode(
             overrides=SimulationOverrides(
                 backend=backend,
                 dask_chunks=dask_chunks,
+                jax_device=jax_device,
                 offline=offline,
                 instrument_source=antenna_override,
             ),
@@ -728,6 +757,7 @@ def run_simulate_mode(
     exposure_rule: Literal["full_cadence", "clip_last"],
     duration_seconds: float = 1.0,
     dask_chunks: DaskChunks | None = None,
+    jax_device: JaxDeviceChoice | None = None,
     time_step_seconds: float = 1.0,
     export_pol_convention: Literal["sum", "avg"] | None = None,
     export_feed_label_order: Literal["x_east", "x_north"] | None = None,
@@ -787,6 +817,7 @@ def run_simulate_mode(
         from radiosim.io.config import (
             DaskExecutionConfig,
             ExecutionConfig,
+            JaxExecutionConfig,
             PrecisionInput,
             SkyModelConfig,
             VisibilityConfig,
@@ -912,6 +943,11 @@ def run_simulate_mode(
                     None
                     if dask_chunks is None
                     else DaskExecutionConfig(chunks=dask_chunks)
+                ),
+                jax=(
+                    None
+                    if jax_device is None
+                    else JaxExecutionConfig(device=jax_device)
                 ),
             )
         except ValidationError as error:

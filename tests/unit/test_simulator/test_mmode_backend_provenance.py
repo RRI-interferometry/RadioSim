@@ -8,7 +8,7 @@ import pytest
 from radiosim import Simulator
 from radiosim.backends import get_backend
 from radiosim.io.result_format import ResultFormat
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 from tests.unit.test_io.test_standard_visibility import _mmode_direct_gate
 from tests.unit.test_simulator.test_mmode_public_memory import _mapping
 
@@ -54,11 +54,16 @@ def test_public_mmode_reports_numpy_cpu_without_jit(
     monkeypatch.setattr(solver, "_mmode_pipeline", numpy_pipeline)
     mapping = _mapping(tmp_path)
     mapping["execution"]["backend"] = backend
+    # A JAX document names its device; m-mode accepts only ``cpu``, since it
+    # computes on NumPy on the host whatever backend is selected.
+    jax_options = {"device": "cpu"} if backend == "jax" else {}
+    if jax_options:
+        mapping["execution"]["jax"] = jax_options
     mapping["execution"]["precision"] = {"preset": precision}
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     result = simulator.run(progress=False)
     assert len(calls) == 1
-    assert calls[0].backend.name == get_backend(backend).name
+    assert calls[0].backend.name == get_backend(backend, **jax_options).name
     assert result is simulator.result
     assert result.backend.requested_backend == backend
     assert result.backend.actual_backend == get_backend("numpy").name
@@ -84,9 +89,10 @@ def test_public_mmode_reports_numpy_cpu_without_jit(
 
 @pytest.mark.parametrize("backend", ["numpy", "jax"])
 def test_public_rime_keeps_actual_backend_compilation_provenance(tmp_path, backend):
-    mapping = valid_config_mapping(tmp_path, execution={"backend": backend})
+    mapping = valid_config_mapping(tmp_path, execution=backend_execution(backend))
     result = Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
+    options = {"device": "cpu"} if backend == "jax" else {}
     assert result.backend.requested_backend == backend
-    assert result.backend.actual_backend == get_backend(backend).name
+    assert result.backend.actual_backend == get_backend(backend, **options).name
     assert result.backend.device_kind == "cpu"
     assert result.backend.compilation_used is (backend == "jax")

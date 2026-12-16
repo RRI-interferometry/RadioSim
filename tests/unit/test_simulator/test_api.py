@@ -252,7 +252,11 @@ def test_from_parameters_honors_explicit_base_dir(tmp_path, monkeypatch):
 def test_backend_and_precision_are_identical_across_python_entry_points(tmp_path):
     data = _explicit_data(
         tmp_path,
-        execution={"backend": "jax", "precision": {"preset": "double"}},
+        execution={
+            "backend": "jax",
+            "jax": {"device": "cpu"},
+            "precision": {"preset": "double"},
+        },
     )
     model = RadioSimConfig.model_validate(data)
     path = write_config_yaml(tmp_path, data)

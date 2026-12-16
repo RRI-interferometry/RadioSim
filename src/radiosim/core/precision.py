@@ -40,7 +40,9 @@ disk):
 
     sim = Simulator.from_yaml(
         "config.yaml",
-        overrides=SimulationOverrides(backend="jax", precision="mixed"),
+        overrides=SimulationOverrides(
+            backend="jax", jax_device="cpu", precision="mixed"
+        ),
     )
     sim = Simulator.from_yaml(
         "config.yaml",

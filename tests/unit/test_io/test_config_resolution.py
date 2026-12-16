@@ -124,7 +124,7 @@ def test_equivalent_yaml_mapping_and_model_resolve_identically(tmp_path):
             "channel_frequencies_hz": [100e6, 101.25e6, 109e6],
             "channel_widths_hz": [1e6, 1e6, 1e6],
         },
-        execution={"backend": "jax", "offline": True},
+        execution={"backend": "jax", "jax": {"device": "cpu"}, "offline": True},
         workflow={"output_dir": "document-output"},
     )
     data["instrument"]["source"]["path"] = "antennas.txt"
@@ -580,7 +580,7 @@ def test_public_path_override_names_the_instrument_source_not_legacy_layout():
 def test_complete_override_matrix_replaces_only_named_logical_values(tmp_path):
     data = valid_config_mapping(
         tmp_path,
-        execution={"backend": "jax", "offline": True},
+        execution={"backend": "jax", "jax": {"device": "cpu"}, "offline": True},
     )
     original = RadioSimConfig.model_validate(data)
     overrides = SimulationOverrides(
@@ -627,7 +627,9 @@ def test_complete_override_matrix_replaces_only_named_logical_values(tmp_path):
 
 
 def test_none_means_no_override_and_runtime_precision_is_accepted(tmp_path):
-    data = valid_config_mapping(tmp_path, execution={"backend": "jax"})
+    data = valid_config_mapping(
+        tmp_path, execution={"backend": "jax", "jax": {"device": "cpu"}}
+    )
 
     bundle = resolve_config(
         data,

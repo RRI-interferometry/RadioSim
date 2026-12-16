@@ -57,6 +57,8 @@ from radiosim.io.config import (
     CustomRegisteredSourceConfig,
     DaskExecutionConfig,
     ExplicitFrequencyConfig,
+    JaxDevice,
+    JaxExecutionConfig,
     ObsFrequencyConfig,
     PrecisionInput,
     RadioSimConfig,
@@ -420,6 +422,10 @@ class SimulationOverrides(StrictFrozenModel):
     dask_chunks: (
         Literal["whole_array"] | Annotated[int, Field(strict=True, ge=1)] | None
     ) = None
+    #: ``execution.jax.device`` replacement: ``cpu``, ``gpu``, ``tpu`` or
+    #: ``runtime_default``.  A ``backend`` override other than ``jax`` drops the
+    #: document's ``execution.jax`` block, which belongs to that backend.
+    jax_device: JaxDevice | None = None
 
     @field_validator("precision", mode="before")
     @classmethod
@@ -849,6 +855,19 @@ def _apply_overrides(
     if simulation.dask_chunks is not None:
         execution_updates["dask"] = DaskExecutionConfig(chunks=simulation.dask_chunks)
         origins["execution.dask"] = "override"
+    # ``execution.jax`` follows the same rule as ``execution.dask``.
+    if config.execution.jax is not None:
+        origins["execution.jax"] = "document"
+    if (
+        simulation.backend is not None
+        and simulation.backend != "jax"
+        and config.execution.jax is not None
+    ):
+        execution_updates["jax"] = None
+        origins["execution.jax"] = "override"
+    if simulation.jax_device is not None:
+        execution_updates["jax"] = JaxExecutionConfig(device=simulation.jax_device)
+        origins["execution.jax"] = "override"
     execution = config.execution.model_copy(update=execution_updates)
 
     instrument = config.instrument
@@ -2106,6 +2125,7 @@ def resolve_config(
                 ),
                 mmode=candidate.execution.mmode,
                 dask=candidate.execution.dask,
+                jax=candidate.execution.jax,
             ),
         )
         return ResolvedConfiguration(

@@ -53,6 +53,7 @@ def _mapping(tmp_path: Path, *, dec_deg: float) -> dict[str, object]:
     execution = mapping["execution"]
     assert isinstance(execution, dict)
     execution["backend"] = "jax"
+    execution["jax"] = {"device": "cpu"}
     return mapping
 
 

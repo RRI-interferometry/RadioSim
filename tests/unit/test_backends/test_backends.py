@@ -63,18 +63,24 @@ def test_b5_registry_truthfulness() -> None:
     assert RIMESimulator().supports_gpu is True
 
 
-def test_the_jax_backend_name_keeps_its_pre_existing_doubled_suffix() -> None:
-    """``jax-cpu-cpu`` is truthful, only repetitive.
+def test_the_jax_backend_name_names_the_device_it_computes_on() -> None:
+    """``jax-<platform>-<device>``, read from the accepted live device.
 
-    ``JAXBackend.name`` is ``f"jax-{device.platform}-{jax.default_backend()}"``
-    and both are ``"cpu"`` on a CPU host. This
-    exact string is asserted rather than quietly replaced with a cleaner name;
-    changing the format would be its own decision.
+    The name used to end in ``jax.default_backend()``, the process default,
+    which in a CUDA build is ``gpu`` even for a ``cpu`` backend. Queue row 17
+    replaced it with the device itself (``cpu:0``, ``cuda:0``), because the
+    result's backend provenance records this string as ``actual_backend``.
+    A device whose hardware kind says more than its platform adds it in
+    brackets (``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]``); a CPU's kind is
+    ``cpu`` and adds nothing.
     """
+    import jax
+
     backend = get_backend("jax", device="cpu")
 
     assert isinstance(backend, JAXBackend)
-    assert backend.name == "jax-cpu-cpu"
+    assert str(jax.devices("cpu")[0]) == "cpu:0"
+    assert backend.name == "jax-cpu-cpu:0"
     assert backend.backend_type == "jax"
     assert backend.device_kind == "cpu"
 

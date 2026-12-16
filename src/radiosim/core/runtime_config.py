@@ -372,11 +372,19 @@ class ResolvedExecutionConfig:
     #: ``backend_strategy='dask'`` and ``None`` otherwise.  ``None`` stays out
     #: of the JSON echo, so a run on another backend keeps its digest.
     dask: Any = None
+    #: The resolved ``execution.jax`` block: required with
+    #: ``backend_strategy='jax'`` and ``None`` otherwise.  ``None`` stays out
+    #: of the JSON echo, so a run on another backend keeps its digest.
+    jax: Any = None
 
-    _JSON_OMIT_WHEN_NONE = ("dask",)
+    _JSON_OMIT_WHEN_NONE = ("dask", "jax")
 
     def __post_init__(self) -> None:
-        from radiosim.io.config import DaskExecutionConfig, MModeExecutionConfig
+        from radiosim.io.config import (
+            DaskExecutionConfig,
+            JaxExecutionConfig,
+            MModeExecutionConfig,
+        )
 
         if self.backend_strategy not in {"auto", "numpy", "jax", "dask"}:
             raise ValueError("backend_strategy is not supported")
@@ -397,6 +405,12 @@ class ResolvedExecutionConfig:
             raise ValueError(
                 "execution.dask is required with backend='dask' and forbidden otherwise"
             )
+        if self.jax is not None and type(self.jax) is not JaxExecutionConfig:
+            raise TypeError("jax must be a JaxExecutionConfig or None")
+        if (self.jax is None) != (self.backend_strategy != "jax"):
+            raise ValueError(
+                "execution.jax is required with backend='jax' and forbidden otherwise"
+            )
         if type(self.offline) is not bool:
             raise TypeError("offline must be a boolean")
         if type(self.sky_loading) is not ResolvedSkyLoadingConfig:
@@ -411,11 +425,17 @@ class ResolvedExecutionConfig:
     def backend_options(self) -> dict[str, Any]:
         """Keyword arguments for ``get_backend(backend_strategy, ...)``.
 
-        Empty except for ``dask``, whose chunking choice is required.
+        Empty except for ``dask``, whose chunking choice is required, and
+        ``jax``, whose device is required.  ``runtime_default`` maps to
+        ``device=None``, which :class:`~radiosim.backends.JAXBackend` reads as
+        the JAX runtime's own default device.
         """
-        if self.dask is None:
-            return {}
-        return {"chunks": self.dask.chunks}
+        if self.dask is not None:
+            return {"chunks": self.dask.chunks}
+        if self.jax is not None:
+            device = self.jax.device
+            return {"device": None if device == "runtime_default" else device}
+        return {}
 
 
 @dataclass(frozen=True, slots=True)

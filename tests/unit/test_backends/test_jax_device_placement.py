@@ -251,14 +251,26 @@ def test_a_complex64_product_keeps_float32_precision(
 
 @pytest.mark.gpu
 def test_gpu_memory_info_counts_the_backends_own_arrays(gpu_device) -> None:
+    """Measured by releasing the array, not by allocating it.
+
+    ``device_bytes_in_use`` is shared by every array in the process. Reading
+    it before and after an allocation fails whenever an earlier test's arrays
+    are collected between the two readings (seen once on the RTX 3090:
+    ``8388608 - 63488 >= 8388608``). Deleting the held array instead can only
+    be joined by other releases, which make the drop larger, never smaller.
+    """
     backend = get_backend("gpu")
-    before = backend.memory_info()["device_bytes_in_use"]
     held = backend.synchronize(backend.zeros((1024, 1024)))
+    nbytes = held.nbytes
     info = backend.memory_info()
 
-    assert info["device_bytes_in_use"] - before >= held.nbytes
+    assert info["device_bytes_in_use"] >= nbytes
     assert info["device_peak_bytes_in_use"] >= info["device_bytes_in_use"]
     assert info["device_bytes_limit"] > info["device_peak_bytes_in_use"]
+
+    held.delete()
+    released = backend.memory_info()["device_bytes_in_use"]
+    assert info["device_bytes_in_use"] - released >= nbytes
 
 
 @pytest.mark.gpu
@@ -266,7 +278,7 @@ def test_gpu_memory_info_counts_the_backends_own_arrays(gpu_device) -> None:
 def test_the_public_path_runs_on_the_gpu_and_says_so(
     gpu_device, tmp_path, sky: str
 ) -> None:
-    """``backend: jax`` follows JAX's default device, here the GPU.
+    """A document naming ``execution.jax.device: gpu`` computes there.
 
     A polarized sky with an optional Jones chain, through ``Simulator.run()``.
     """
@@ -290,7 +302,11 @@ def test_the_public_path_runs_on_the_gpu_and_says_so(
                 root,
                 sky_sources=[source],
                 visibility=visibility_section(sky),
-                execution={"backend": backend, "precision": {"preset": "double"}},
+                execution={
+                    "backend": backend,
+                    **({"jax": {"device": "gpu"}} if backend == "jax" else {}),
+                    "precision": {"preset": "double"},
+                },
                 jones={
                     "value_convention": "casa_disk",
                     "G": {"amplitude_error": 0.02},
