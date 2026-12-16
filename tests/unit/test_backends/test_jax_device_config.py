@@ -392,6 +392,7 @@ def test_the_cli_runs_on_the_gpu_and_the_file_names_it(
     assert gpu_device.memory_stats()["num_allocs"] > before
     assert seen and all(devices == {str(gpu_device)} for devices in seen)
     (written,) = sorted((tmp_path / "output").rglob("*.h5"))
-    result = load_result_hdf5(written)
-    assert result.backend.actual_backend == _gpu_name(gpu_device)
-    assert result.backend.device_kind == "gpu"
+    backend = load_result_hdf5(written).backend_snapshot
+    assert backend["requested_backend"] == "jax"
+    assert backend["actual_backend"] == _gpu_name(gpu_device)
+    assert backend["device_kind"] == "gpu"
