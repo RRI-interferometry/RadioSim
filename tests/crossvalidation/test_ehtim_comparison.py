@@ -295,6 +295,8 @@ def _run(tmp_path: Path, *, corrupted: bool, gains, ra, dec):
     }
     if corrupted:
         receptors["frame"] = "az_za"
+        receptors["antenna_geometry"] = "array_reference"
+        receptors["array_reference_tolerance"] = {"frame_angle_rad": 1e-3}
         receptors["overrides"] = [
             {"antenna": {"kind": "number", "number": index}, "feed_rotation_deg": angle}
             for index, angle in enumerate(FEED_ROTATION_DEG)
@@ -337,7 +339,6 @@ def _hour_angle_and_dec(geometry, ra, dec):
     from astropy.coordinates import AltAz, SkyCoord
     from astropy.time import Time
 
-    latitude = math.radians(shared.LATITUDE_DEG)
     coords = SkyCoord(ra=ra * units.rad, dec=dec * units.rad, frame="icrs")
     out = []
     for jd1, jd2 in zip(geometry.jd1, geometry.jd2, strict=True):
@@ -348,26 +349,28 @@ def _hour_angle_and_dec(geometry, ra, dec):
         )
         horizontal = coords.transform_to(frame)
         alt, az = float(horizontal.alt.rad[0]), float(horizontal.az.rad[0])
-        east, north, up = (
-            math.cos(alt) * math.sin(az),
-            math.cos(alt) * math.cos(az),
-            math.sin(alt),
+        hour_angle, apparent_dec, _ = shared.hour_angle_and_dec_of_date(
+            alt, az, frame.obstime, shared.earth_location()
         )
-        x = up * math.cos(latitude) - north * math.sin(latitude)
-        hour_angle = math.atan2(-east, x)
-        apparent_dec = math.atan2(
-            north * math.cos(latitude) + up * math.sin(latitude), math.hypot(east, x)
-        )
-        out.append((hour_angle, apparent_dec))
+        out.append((float(hour_angle), float(apparent_dec)))
     return out
 
 
 def _ehtim_corrupt(uncorrupted, geometry, angles, *, control: str = "none"):
     import ehtim.const_def as ehc
+
+    # The altitude of the pole the hour angles are about, at the first sample:
+    # polar motion moves it by under 1e-11 rad over the run.
+    from astropy.time import Time
     from ehtim.obsdata import Obsdata
     from ehtim.observing.obs_simulate import add_jones_and_noise
 
-    latitude = math.radians(shared.LATITUDE_DEG)
+    *_, latitude = shared.hour_angle_and_dec_of_date(
+        0.0,
+        0.0,
+        Time(geometry.jd1[0], geometry.jd2[0], format="jd", scale="utc"),
+        shared.earth_location(),
+    )
     rows = []
     for index, site in enumerate(SITES):
         fr_par, fr_elev = FR_PAR_FR_ELEV[index]

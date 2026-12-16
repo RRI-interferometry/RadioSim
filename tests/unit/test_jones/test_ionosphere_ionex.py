@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -486,10 +487,12 @@ def test_the_slant_column_is_the_interpolated_vertical_times_the_slant_factor(
         spatial_interpolation="bilinear",
         antenna_latitudes_rad=np.array([lat_a]),
         antenna_longitudes_rad=np.array([lon_a]),
+        reference_latitude_rad=lat_a,
+        reference_longitude_rad=lon_a,
     )
     alts = np.radians([85.0, 50.0, 20.0])
     azs = np.radians([0.0, 120.0, 250.0])
-    got = model.slant_tec_tecu(0, alts, azs, _MJD0 + 0.5 / 24)
+    got = model.slant_tec_tecu(0, alts, azs, _MJD0 + 0.5 / 24, own_elevation=True)
     for k in range(3):
         p_lat, p_lon, slant = _ray_sphere(
             lat_a, lon_a, alts[k], azs[k], 6_371_000.0, 450_000.0
@@ -498,6 +501,177 @@ def test_the_slant_column_is_the_interpolated_vertical_times_the_slant_factor(
             _A[1] + _B * p_lat + _C * p_lon
         )
         assert float(got[k]) == pytest.approx(vertical * slant, rel=1e-11)
+
+
+@pytest.mark.parametrize("mslm", [False, True])
+def test_a_second_antenna_looks_along_a_parallel_ray(
+    linear_file: Path, mslm: bool
+) -> None:
+    """A station 2 deg away, looking along the reference's own direction vector.
+
+    The column is taken where that ray crosses the layer.  Only the slant factor
+    depends on whose elevation it uses.
+    """
+    radius, height = 6_371_000.0, 450_000.0
+    reference = (math.radians(-30.0), math.radians(21.0))
+    station = (math.radians(-28.6), math.radians(22.5))
+
+    def axes(lat: float, lon: float) -> np.ndarray:
+        up = np.array(
+            [
+                math.cos(lat) * math.cos(lon),
+                math.cos(lat) * math.sin(lon),
+                math.sin(lat),
+            ]
+        )
+        east = np.array([-math.sin(lon), math.cos(lon), 0.0])
+        return np.array([east, np.cross(up, east), up])
+
+    model = ResolvedIonexTecModel(
+        ionex=read_ionex(linear_file),
+        time_interpolation="linear",
+        spatial_interpolation="bilinear",
+        antenna_latitudes_rad=np.array([reference[0], station[0]]),
+        antenna_longitudes_rad=np.array([reference[1], station[1]]),
+        reference_latitude_rad=reference[0],
+        reference_longitude_rad=reference[1],
+        mslm_height_m=506_700.0 if mslm else None,
+        mslm_alpha=0.9782 if mslm else None,
+    )
+
+    def factor(zenith: float) -> float:
+        top, alpha = (506_700.0, 0.9782) if mslm else (height, 1.0)
+        return 1.0 / math.sqrt(
+            1.0 - (radius * math.sin(alpha * zenith) / (radius + top)) ** 2
+        )
+
+    alts, azs = np.radians([80.0, 50.0, 20.0]), np.radians([10.0, 120.0, 250.0])
+    columns = {
+        own: model.slant_tec_tecu(1, alts, azs, _MJD0, own_elevation=own)
+        for own in (True, False)
+    }
+    for k in range(3):
+        enu = np.array(
+            [
+                math.cos(alts[k]) * math.sin(azs[k]),
+                math.cos(alts[k]) * math.cos(azs[k]),
+                math.sin(alts[k]),
+            ]
+        )
+        ray = enu @ axes(*reference)
+        local = axes(*station) @ ray
+        own_alt = math.atan2(local[2], math.hypot(local[0], local[1]))
+        p_lat, p_lon, _ = _ray_sphere(
+            *station, own_alt, math.atan2(local[0], local[1]), radius, height
+        )
+        vertical = _A[0] + _B * p_lat + _C * p_lon
+        assert abs(own_alt - alts[k]) > 5e-3
+        for own, zenith in ((True, own_alt), (False, alts[k])):
+            assert float(columns[own][k]) == pytest.approx(
+                vertical * factor(0.5 * math.pi - zenith), rel=1e-11
+            )
+
+
+@pytest.mark.parametrize("mapping", ["thin_shell", "modified_single_layer"])
+def test_the_shared_geometry_bound_is_the_largest_slant_error(
+    tmp_path: Path, mapping: str
+) -> None:
+    """Over azimuth, for a station 110 km to the North, with either slant factor.
+
+    The vertical column is uniform, so the slant factors alone differ.
+    """
+    from radiosim.core.jones.antenna_geometry import (
+        AntennaLocalFrames,
+        SharedArrayGeometry,
+    )
+    from radiosim.core.jones.directions import DirectionBatch
+    from radiosim.core.jones.ionosphere import IonosphereJones
+
+    path = write_ionex(
+        tmp_path / "uniform.25i", maps=[np.full_like(_linear_map(0), 10.0)] * 3
+    )
+    latitudes = np.radians([0.0, 1.0])
+    single = mapping == "modified_single_layer"
+    model = ResolvedIonexTecModel(
+        ionex=read_ionex(path),
+        time_interpolation="linear",
+        spatial_interpolation="bilinear",
+        antenna_latitudes_rad=latitudes,
+        antenna_longitudes_rad=np.zeros(2),
+        reference_latitude_rad=0.0,
+        reference_longitude_rad=0.0,
+        mslm_height_m=506_700.0 if single else None,
+        mslm_alpha=0.9782 if single else None,
+    )
+    positions = np.array([[0.0, 0.0, 0.0], [0.0, 1.11e5, 0.0]])
+    site = {
+        "latitude_deg": 0.0,
+        "longitude_deg": 0.0,
+        "height_m": 0.0,
+        "positions_enu_m": positions,
+    }
+    common = {
+        "tec_model": model,
+        "antenna_positions_enu_m": positions,
+        "shell_height_m": model.shell_height_m,
+        "rotation_measures_rad_m2": np.zeros(2),
+        "minimum_elevation_deg": 0.0,
+    }
+    own = IonosphereJones(**common, local_frames=AntennaLocalFrames.from_site(**site))
+    shared = IonosphereJones(
+        **common,
+        shared_geometry=SharedArrayGeometry.from_site(
+            document_path="jones.Z",
+            antenna_names=["A", "B"],
+            tolerances={"slant_tec_tecu": 1.0},
+            **site,
+        ),
+    )
+    azimuth = np.radians(np.arange(0.0, 360.0, 0.5))
+    time = _MJD0 + 0.01
+    for elevation_deg in (85.0, 45.0, 15.0):
+        altitude = np.full(azimuth.shape, math.radians(elevation_deg))
+        batch = DirectionBatch.from_horizontal(
+            alt_rad=altitude,
+            az_rad=azimuth,
+            dir_l=np.cos(altitude) * np.sin(azimuth),
+            dir_m=np.cos(altitude) * np.cos(azimuth),
+            dir_n=np.sin(altitude),
+            latitude_rad=0.0,
+            local_sidereal_time_rad=0.0,
+        )
+        assert shared.shared_slant_error_bound_tecu(0, batch, time_mjd=time) == 0.0
+        exact = np.abs(
+            own.slant_tec_tecu(1, batch, time_mjd=time)
+            - shared.slant_tec_tecu(1, batch, time_mjd=time)
+        )
+        bound = shared.shared_slant_error_bound_tecu(1, batch, time_mjd=time)
+        assert 0.9999 * bound < float(exact.max()) <= bound * (1.0 + 1e-9)
+        if single:
+            # A rotation measure on the thin shell reads that factor too.
+            derived = IonosphereJones(
+                **common,
+                shared_geometry=shared._shared_geometry,
+                geomagnetic_faraday=SimpleNamespace(
+                    n_antenna_rows=2, slant_tec="thin_shell"
+                ),
+            )
+            both = derived.shared_slant_error_bound_tecu(1, batch, time_mjd=time)
+            zenith = math.radians(90.0 - elevation_deg)
+            tilt = model.antenna_tilt_rad(1)
+            column = float(np.max(model.ionex.tec_tecu))
+            ratio = model.ionex.base_radius_m / (
+                model.ionex.base_radius_m + model.shell_height_m
+            )
+
+            def thin(
+                angle: float, ratio: float = ratio, column: float = column
+            ) -> float:
+                return column / math.sqrt(1.0 - (ratio * math.sin(angle)) ** 2)
+
+            expected = thin(zenith + tilt) - thin(zenith)
+            assert both == pytest.approx(max(bound, expected), rel=1e-9)
+            assert expected > bound
 
 
 # ---------------------------------------------------------------------------
@@ -517,6 +691,8 @@ def _ionex_block(
                 "spatial_interpolation": "bilinear",
                 "slant_mapping": slant_mapping or {"kind": "thin_shell"},
             },
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
             **extra,
         }
@@ -667,6 +843,8 @@ def test_a_uniform_map_is_the_constant_model_on_the_same_shell(tmp_path) -> None
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 25.0},
                 "shell_height_km": 450.0,
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 0.0,
             }
         },

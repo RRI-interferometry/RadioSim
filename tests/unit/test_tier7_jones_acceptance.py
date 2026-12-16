@@ -30,6 +30,7 @@ import pytest
 
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones.baseline_errors import JonesBaselineTerm
+from tests.fixtures.configs import frame_section
 from tests.support.repo_scan import PYTHON_SUFFIXES, iter_tracked_files
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -655,7 +656,7 @@ def test_both_sky_paths_carry_the_direction_dependent_term(tmp_path) -> None:
 
     def cubes(frame, mount_types, *, polarized):
         # ``P`` is the solver-owned receptor frame; ``None`` leaves it out.
-        receptors_section = {} if frame is None else {"receptors": {"frame": frame}}
+        receptors_section = {} if frame is None else {"receptors": frame_section(frame)}
         instrument, beams, receptors, terms, frequencies = solver_components_with_jones(
             tmp_path, None, mount_types=mount_types, **receptors_section
         )
@@ -804,6 +805,8 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
     faraday = {
         "Z": {
             "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
             "faraday": {"rotation_measure_rad_m2": 1.5},
         }
@@ -811,6 +814,8 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
     uniform = {
         "Z": {
             "tec": {"kind": "constant", "vertical_tec_tecu": 40.0},
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }
@@ -822,6 +827,8 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
                 "gradient_east_tecu_per_km": 0.6,
                 "evaluated_at": "pierce_point_shell",
             },
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }
@@ -829,6 +836,8 @@ def test_both_sky_paths_carry_the_two_propagation_terms(tmp_path) -> None:
         "T": {
             "zenith_delay": {"kind": "explicit"},
             "mapping_function": "simple",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_delay_m": 1e-3, "slant_opacity": 1e-3},
             "minimum_elevation_deg": 0.0,
             "opacity": {
                 "model": "per_channel",

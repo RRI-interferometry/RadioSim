@@ -159,6 +159,14 @@ def _run_case(tmp_path: Path, basis: str, frame: str, stokes: np.ndarray, ra, de
         "default": {"basis": basis, "feed_rotation_deg": 0.0},
         "output_basis": "auto",
         "frame": frame,
+        **(
+            {
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+            }
+            if frame == "az_za"
+            else {}
+        ),
     }
     result = shared.run_radiosim(mapping)
     return result, shared.resolved_geometry(result)
@@ -168,8 +176,7 @@ def _directions_and_angles(geometry, ra, dec):
     """Apparent ENU direction cosines ``(t, s, 3)`` and two angles ``(t, s)``.
 
     ``chi`` is the rotation of each source's ICRS (North, East) pair into the
-    apparent equatorial pair about the site's pole ``P = (0, cos lat, sin lat)``
-    in ENU: the rotation part ``atan2(c - b, a + d)`` of the 2x2 tangent map
+    apparent equatorial pair about the celestial pole of date in ENU: the rotation part ``atan2(c - b, a + d)`` of the 2x2 tangent map
     ``[[a, b], [c, d]]`` whose columns are the images of ICRS North and East,
     in closed form (``crossval_shared.closed_form_transport``: the ERFA steps of
     astropy's pressure-zero ``AltAz`` path, with the tangents carried through
@@ -182,8 +189,6 @@ def _directions_and_angles(geometry, ra, dec):
     from astropy.time import Time
 
     coords = SkyCoord(ra=ra * units.rad, dec=dec * units.rad, frame="icrs")
-    latitude = np.deg2rad(shared.LATITUDE_DEG)
-    pole = np.array([0.0, np.cos(latitude), np.sin(latitude)])
     times = geometry.jd1.size
     lmn = np.zeros((times, ra.size, 3))
     chi = np.zeros((times, ra.size))
@@ -203,6 +208,7 @@ def _directions_and_angles(geometry, ra, dec):
             pressure=0.0 * units.hPa,
         )
         direction = enu(frame, coords)
+        pole = shared.celestial_pole_enu(frame.obstime, shared.earth_location())
         lmn[index] = direction
         local_north = pole[None, :] - (direction @ pole)[:, None] * direction
         local_north /= np.linalg.norm(local_north, axis=1)[:, None]

@@ -915,7 +915,12 @@ def _ludwig3_pointing_mapping(
     mapping["instrument"]["source"] = source
     if source["kind"] == "known_telescope":
         mapping["instrument"].pop("location", None)
-    mapping["receptors"] = {"frame": "ludwig3", "default": {"basis": "linear"}}
+    mapping["receptors"] = {
+        "frame": "ludwig3",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        "default": {"basis": "linear"},
+    }
     mapping["beams"] = {
         "mode": "analytic",
         "pointing": {"default": {"form": "azimuth_tilt", "elevation_offset_deg": 5.0}},

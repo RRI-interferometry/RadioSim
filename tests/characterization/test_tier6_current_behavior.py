@@ -3100,6 +3100,11 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # derivative became exact, and again on 2026-12-03 when the Q/U transport angle
 # became the rotation part of the tangent map (the cube moved by 2.7e-10 of its
 # peak).
+# Row 56 (2026-12-12): the osx-arm64 cells were re-measured (two fresh processes
+# each) when the pole of the sky's North/East pair became the Celestial
+# Intermediate Pole instead of geodetic latitude.  The beam's rotation is about the
+# same pole, so it cancels: the cube moved by 3.2e-16 of its peak.  The linux-64
+# cells were not re-measured and fail closed until they are.
 _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
     "linux-64-py311": (
         "87baa3633f9c66fdc784b942d2a5f4242b7f7a761c8f3041516a98835fd8f1db",
@@ -3108,10 +3113,10 @@ _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
         "87baa3633f9c66fdc784b942d2a5f4242b7f7a761c8f3041516a98835fd8f1db",
     ),
     "osx-arm64-py311": (
-        "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
+        "637a0580070dfdd29d566d0458b8a9142307616abcf24ba77f1cab895f75e436",
     ),
     "osx-arm64-py312": (
-        "c645c31640c8c3428020263ba9e655cdce0b0ec27db53ded04eaf8acdcde8be2",
+        "637a0580070dfdd29d566d0458b8a9142307616abcf24ba77f1cab895f75e436",
     ),
 }
 
@@ -3272,6 +3277,13 @@ def test_corrected_polarized_transport_pre_exact_taper_fingerprints(
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
 # on the linux-64 re-measurement near the top); the osx-64 cells were not, and
 # fail closed until measured there.
+# Row 56 (2026-12-12): the osx-arm64 cells of the polarized and the Gaussian
+# workloads were re-measured (two fresh processes each, py311 and py312) when
+# the pole of the sky's North/East pair became the Celestial Intermediate Pole
+# instead of geodetic latitude (polar motion, 1.6e-6 rad at this epoch): under
+# ``receptors.frame: celestial`` the cubes moved by 2.2e-7 to 2.5e-7 of their
+# peak.  The unpolarized cells did not move.  The linux-64 cells were not
+# re-measured and fail closed until they are.
 _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
     "healpix_polarized": {
         "linux-64-py311": (
@@ -3281,10 +3293,10 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "6e12f0cff4414eaad0a42b5f31759fe4e4793a18aacaed994ac1b172af79a097",
         ),
         "osx-arm64-py311": (
-            "34da8f03190cfb0f21b40844a4f9d28f07f9bcd435b2f83f25f2bf7988fe0c85",
+            "73835e6f5284da55851840508b635274193a9105ff76f4393acca3f77d2af14a",
         ),
         "osx-arm64-py312": (
-            "73ee6d4e973da28c8f78098461650e1678e2c06ee9ff31abb39c88bb255b12bf",
+            "195b960c9acdb39e8476568cebd702020e4755926bc61331cc1114e860df5898",
         ),
     },
     "healpix_scalar": {
@@ -3309,10 +3321,10 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "c883aec6106cb5d35c90f62b5197849900e23b738bf57d9597b7e86051ed73c0",
         ),
         "osx-arm64-py311": (
-            "00bc758c8f5f3a1c63a163127e4d29fb6ef61c6c94aa284995158823c5aa9697",
+            "743f062f50bca456532279b8230cf0fa3775c3ba180832afc4eb8871e1211a06",
         ),
         "osx-arm64-py312": (
-            "00bc758c8f5f3a1c63a163127e4d29fb6ef61c6c94aa284995158823c5aa9697",
+            "743f062f50bca456532279b8230cf0fa3775c3ba180832afc4eb8871e1211a06",
         ),
     },
     "point_gaussian_morphology": {
@@ -3323,10 +3335,10 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "9365c143d95647946b9c0232e11d3c1bd1b25b3a59fb962e8ab1a3ddd4daee4d",
         ),
         "osx-arm64-py311": (
-            "e00aa01343e06ceaace1bc2c5fca312550277b5a5b3f4d45a58c6d4b111f9bac",
+            "3cc965b018a07cdfc437d029c73796df520039850848a75765e84a96584f5612",
         ),
         "osx-arm64-py312": (
-            "e00aa01343e06ceaace1bc2c5fca312550277b5a5b3f4d45a58c6d4b111f9bac",
+            "3cc965b018a07cdfc437d029c73796df520039850848a75765e84a96584f5612",
         ),
     },
     "point_polarized_2times": {
@@ -3337,10 +3349,10 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "f58b074b04a1aed9710802c7a9b34ae20cb37cb6ad50f6d564b19fd373abd1fe",
         ),
         "osx-arm64-py311": (
-            "33cd5f3a204598fac7968fded40e7d0f01497263824e77e2a49a56254b8deab8",
+            "445aeb7122b579aa5525b8d9f70f577fc91e0487ea6e14d78318e3e562f13eab",
         ),
         "osx-arm64-py312": (
-            "33cd5f3a204598fac7968fded40e7d0f01497263824e77e2a49a56254b8deab8",
+            "445aeb7122b579aa5525b8d9f70f577fc91e0487ea6e14d78318e3e562f13eab",
         ),
     },
     "point_squint_rotated_linear_receptor": {
@@ -3351,10 +3363,10 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "4249ee43f7fc28d3706bf1466bd9fc217c7fb6520aeb5641a7176d815c268ba0",
         ),
         "osx-arm64-py311": (
-            "6913b9688691de7b0dac46f4de335df3d2a9bd05e11a0d65124e75f0e3af7dcc",
+            "1007a4a281386dd83e8f42da227db8607cab280ea6354418b92587bf20c794af",
         ),
         "osx-arm64-py312": (
-            "6913b9688691de7b0dac46f4de335df3d2a9bd05e11a0d65124e75f0e3af7dcc",
+            "1007a4a281386dd83e8f42da227db8607cab280ea6354418b92587bf20c794af",
         ),
     },
     "point_unpolarized_1time_2freq": {

@@ -33,6 +33,9 @@ OutputBasisRequest = Literal["auto", "linear", "circular"]
 #: own (a scalar beam, or a squinted one built from it).  There is no default;
 #: see :class:`ReceptorsConfig`.
 ReceptorFrameName = Literal["celestial", "az_za", "ludwig3"]
+#: Where the angles of a term that reads an antenna's horizon are taken.  There
+#: is no default.
+AntennaGeometryName = Literal["per_antenna", "array_reference"]
 #: Which reading of "right-handed" a feed's ellipticity sign follows.  ``ieee``
 #: and ``iau`` are the same reading (the IAU adopted the IEEE definition in
 #: 1973): positive ellipticity is right-handed, the feed whose parallel-hand
@@ -280,6 +283,19 @@ class ReceptorOverrideConfig(StrictFrozenModel):
         return _omit_absent_feeds(self, handler(self))
 
 
+class ReceptorSharedGeometryTolerance(StrictFrozenModel):
+    """The error ``receptors`` accepts from ``antenna_geometry: array_reference``.
+
+    Parameters
+    ----------
+    frame_angle_rad
+        The largest error of one antenna's feed angle in a direction, in radians.
+        Turning both ends of a baseline by ``x`` turns ``Q + iU`` by ``2 x``.
+    """
+
+    frame_angle_rad: Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0)]
+
+
 class ReceptorsConfig(StrictFrozenModel):
     """Frozen receptor input before any instrument resolution.
 
@@ -315,8 +331,20 @@ class ReceptorsConfig(StrictFrozenModel):
         not all be rotated alike.  A run that needs it and omits it is
         rejected before the solver runs.  ``equatorial`` antennas (feeds that
         track the sky) and full-efield beams (which carry their own feed
-        frame) are never rotated by it.  The ``mmode`` solver accepts only
-        ``celestial`` in this release.
+        frame) are never rotated by it.
+    antenna_geometry
+        Where the angles of an ``az_za`` or ``ludwig3`` frame are taken.
+        Required with either of them, with no default, and refused with
+        ``celestial`` or no frame, which read no antenna's horizon:
+
+        * ``per_antenna`` -- each antenna's own latitude, longitude and
+          vertical, so every feed follows its own ground.
+        * ``array_reference`` -- every antenna uses the angles at the array
+          reference position.
+    array_reference_tolerance
+        The largest feed-angle error accepted from ``array_reference``, and
+        required with it.  The run is refused when the largest error possible
+        for one of the antennas the frame rotates, at its directions, exceeds it.
 
     Notes
     -----
@@ -330,6 +358,52 @@ class ReceptorsConfig(StrictFrozenModel):
     overrides: tuple[ReceptorOverrideConfig, ...] = ()
     output_basis: OutputBasisRequest = "auto"
     frame: ReceptorFrameName | None = None
+    antenna_geometry: AntennaGeometryName | None = None
+    array_reference_tolerance: ReceptorSharedGeometryTolerance | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_geometry(self, handler: SerializerFunctionWrapHandler) -> object:
+        """Leave an absent geometry and tolerance out of the document dump."""
+        data: object = handler(self)
+        if isinstance(data, dict):
+            mapping = cast("dict[str, object]", data)
+            if self.antenna_geometry is None:
+                _ = mapping.pop("antenna_geometry", None)
+            if self.array_reference_tolerance is None:
+                _ = mapping.pop("array_reference_tolerance", None)
+        return cast(object, data)
+
+    @model_validator(mode="after")
+    def require_geometry_exactly_when_read(self) -> Self:
+        reads_horizon = self.frame in ("az_za", "ludwig3")
+        if reads_horizon and self.antenna_geometry is None:
+            raise ValueError(
+                f"receptors.antenna_geometry is required with frame {self.frame!r}: "
+                "choose 'per_antenna' (the angles at each antenna's own latitude, "
+                "longitude and vertical) or 'array_reference' (one set of angles at "
+                "the array reference position for every antenna, within a stated "
+                "array_reference_tolerance)"
+            )
+        if not reads_horizon and self.antenna_geometry is not None:
+            raise ValueError(
+                "receptors.antenna_geometry is read only with frame 'az_za' or "
+                f"'ludwig3'; receptors.frame is {self.frame!r}, so delete it"
+            )
+        shared = self.antenna_geometry == "array_reference"
+        if shared and self.array_reference_tolerance is None:
+            raise ValueError(
+                "receptors.array_reference_tolerance is required with "
+                "antenna_geometry 'array_reference': give frame_angle_rad, the "
+                "largest feed-angle error you accept from using the array reference "
+                "position's angles for every antenna, or use 'per_antenna', which "
+                "has no such error"
+            )
+        if not shared and self.array_reference_tolerance is not None:
+            raise ValueError(
+                "receptors.array_reference_tolerance is read only with "
+                "antenna_geometry 'array_reference'; delete it"
+            )
+        return self
 
     @model_validator(mode="after")
     def require_override_content(self) -> Self:
@@ -383,6 +457,7 @@ class ReceptorsConfig(StrictFrozenModel):
 
 
 __all__ = [
+    "AntennaGeometryName",
     "FeedEllipseConfig",
     "FeedPairConfig",
     "HandednessConvention",

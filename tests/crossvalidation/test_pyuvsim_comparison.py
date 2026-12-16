@@ -132,7 +132,11 @@ POLARIZED_DEC_DEG = (-30.72, -26.0, -35.0)
 
 #: pyuvsim rotates every source's coherency into its local az/za basis
 #: whatever the mount; RadioSim's receptor frame that does the same.
-AZ_ZA_RECEPTORS = {"frame": "az_za"}
+AZ_ZA_RECEPTORS = {
+    "frame": "az_za",
+    "antenna_geometry": "array_reference",
+    "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+}
 
 
 @dataclass(frozen=True)
@@ -609,6 +613,7 @@ def _sci007_frame_angles(
     from astropy.coordinates import AltAz, SkyCoord
     from astropy.time import Time
 
+    from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
     from radiosim.core.jones.directions import DirectionBatch
     from radiosim.core.jones.parallactic import parallactic_angle
 
@@ -629,21 +634,21 @@ def _sci007_frame_angles(
         horizontal = sky.skycoord.transform_to(altaz_frame)
         altitude = np.asarray(horizontal.alt.rad, dtype=np.float64)
         azimuth = np.asarray(horizontal.az.rad, dtype=np.float64)
+        pole = apparent_celestial_pole(time, location)
         directions = DirectionBatch.from_horizontal(
             alt_rad=altitude,
             az_rad=azimuth,
             dir_l=np.cos(altitude) * np.sin(azimuth),
             dir_m=np.cos(altitude) * np.cos(azimuth),
             dir_n=np.sin(altitude),
-            latitude_rad=location.lat.rad,
-            local_sidereal_time_rad=time.sidereal_time(
-                "apparent", longitude=location.lon
-            ).rad,
+            latitude_rad=pole.altitude_rad,
+            pole_azimuth_rad=pole.azimuth_rad,
+            local_sidereal_time_rad=pole.local_sidereal_time_rad,
         )
         psi_rs = parallactic_angle(
             hour_angle_rad=directions.hour_angle_rad,
             dec_rad=directions.dec_rad,
-            latitude_rad=location.lat.rad,
+            latitude_rad=pole.altitude_rad,
         )
 
         zenith_icrs = SkyCoord(
@@ -703,13 +708,12 @@ def _numerical_north_image_transport(sky, time) -> np.ndarray:
     from tests.unit.test_jones.test_polarization_transport import _operational
 
     frame = AltAz(obstime=time, location=_earth_location(), pressure=0 * u.hPa)
-    latitude = _earth_location().lat.rad
-    center = _operational(sky.skycoord, frame, latitude)
+    center = _operational(sky.skycoord, frame)
     plus = _operational(
-        sky.skycoord.directional_offset_by(0 * u.rad, 1e-5 * u.rad), frame, latitude
+        sky.skycoord.directional_offset_by(0 * u.rad, 1e-5 * u.rad), frame
     )
     minus = _operational(
-        sky.skycoord.directional_offset_by(0 * u.rad, -1e-5 * u.rad), frame, latitude
+        sky.skycoord.directional_offset_by(0 * u.rad, -1e-5 * u.rad), frame
     )
     return np.angle(
         np.exp(1j * center.position_angle(plus).rad)
@@ -1195,11 +1199,14 @@ def test_polarized_sources_with_jones_p_match_pyuvsim_in_common_east_x_frame(
         atol=two_runs,
     )
 
+    # Measured with RadioSim's pole at the Celestial Intermediate Pole.  About the
+    # Earth-fixed axis, as before, the same angles were up to 4.3e-5 deg larger
+    # and drifted 4 to 11 times faster over the three samples.
     expected_exact_degrees = np.array(
         [
-            [0.054345212925136, 0.064500055921101, 0.042970437265188],
-            [0.054345990627089, 0.064500756258174, 0.042971289516061],
-            [0.054346765297796, 0.064501454583101, 0.042972137541478],
+            [0.05431539923982403, 0.06448037250910961, 0.04292970563445364],
+            [0.054315262255598455, 0.0644801789657417, 0.04292962608310695],
+            [0.054315124595288734, 0.06447998498869878, 0.0429295454980291],
         ]
     )
     np.testing.assert_allclose(

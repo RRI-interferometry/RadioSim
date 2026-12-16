@@ -569,7 +569,8 @@ class _EfieldPlan:
 
     ``celestial_pole_beam_frame`` is the apparent celestial pole of the site,
     ``(0, cos lat, sin lat)`` in topocentric ``(East, North, Up)``, expressed in
-    this antenna's own beam frame -- the identity mapping without a pointing
+    this antenna's own beam frame (used unless the caller passes the pole its
+    sky basis is built on) -- the identity mapping without a pointing
     offset, and ``R^T p`` with one -- so that the per-direction rotation from
     the sky's ``(North, East)`` tangent basis into the beam-frame tangent pair
     is a closed form in the beam-frame direction alone.
@@ -1671,6 +1672,7 @@ class BeamSystem:
         frequency_hz: float,
         time_mjd: float,
         backend: ArrayBackend | None = None,
+        celestial_pole_enu: tuple[float, float, float] | None = None,
     ) -> np.ndarray | ArrayLike:
         """Evaluate one antenna's canonical Jones response.
 
@@ -1690,8 +1692,12 @@ class BeamSystem:
         basis the coherency is stated in into that beam-frame pair at each
         direction; ``psi`` is measured to the beam frame's own pole, so a
         pointing offset rotates the beam's polarization basis rigidly with its
-        pattern.  The site latitude that fixes the celestial pole is bound at
-        load.  A full-efield antenna carries no squint.
+        pattern.  ``celestial_pole_enu`` is the topocentric pole of the basis the
+        caller states the sky's polarization in; the direct solvers pass the
+        Celestial Intermediate Pole.  ``None`` takes the pole bound at load,
+        along the Earth-fixed axis (the site's geodetic latitude), which is the
+        ``mmode`` solver's operational pole.  A full-efield antenna carries no
+        squint.
         """
         antenna_id = _require_lookup_antenna_id(antenna_id)
         try:
@@ -1786,11 +1792,17 @@ class BeamSystem:
             # them is ``R(psi(s))`` and belongs to this ground-fixed antenna,
             # not to ``P``, which resolution keeps out of every full-efield
             # antenna's chain.
+            if celestial_pole_enu is None:
+                beam_pole = efield_plan.celestial_pole_beam_frame
+            elif offset is None:
+                beam_pole = celestial_pole_enu
+            else:
+                beam_pole = offset.vector_in_body(celestial_pole_enu)
             sky_to_beam = _tangent_rotation(
                 _celestial_to_beam_tangent_angle(
                     np.asarray(evaluated_altitude, dtype=np.float64),
                     np.asarray(evaluated_azimuth, dtype=np.float64),
-                    efield_plan.celestial_pole_beam_frame,
+                    beam_pole,
                 )
             ).astype(host_result.dtype)
             native = host_result

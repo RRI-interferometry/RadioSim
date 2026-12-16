@@ -1317,6 +1317,8 @@ NONTRIVIAL_TROPOSPHERE: dict[str, Any] = {
     },
     "geoid_undulation_m": 0.0,
     "mapping_function": "niell",
+    "antenna_geometry": "array_reference",
+    "array_reference_tolerance": {"slant_delay_m": 1e-3},
     "minimum_elevation_deg": 1.0,
 }
 
@@ -1332,6 +1334,8 @@ def _per_channel_opacity(value: float) -> dict[str, Any]:
 
 NONTRIVIAL_IONOSPHERE: dict[str, Any] = {
     "tec": {"kind": "constant", "vertical_tec_tecu": 12.0},
+    "antenna_geometry": "array_reference",
+    "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
     "minimum_elevation_deg": 1.0,
 }
 
@@ -1479,6 +1483,8 @@ def test_an_explicit_zenith_delay_is_used_as_written(tmp_path) -> None:
                     "zenith_hydrostatic_delay_m": 2.15,
                     "zenith_wet_delay_m": 0.35,
                 },
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_delay_m": 1e-3},
                 "minimum_elevation_deg": 2.0,
             }
         },
@@ -1501,6 +1507,8 @@ def test_a_per_antenna_rotation_measure_beats_the_array_wide_default(
         {
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 8.0},
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 1.0,
                 "faraday": {
                     "rotation_measure_rad_m2": 0.4,
@@ -1528,6 +1536,8 @@ def test_the_gradient_screen_reads_the_instruments_own_positions(tmp_path) -> No
                     "gradient_east_tecu_per_km": 0.2,
                     "evaluated_at": "pierce_point_shell",
                 },
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 1.0,
             }
         },
@@ -1548,6 +1558,8 @@ def test_an_unknown_antenna_number_is_rejected_for_the_ionosphere(tmp_path) -> N
             {
                 "Z": {
                     "tec": {"kind": "constant", "vertical_tec_tecu": 8.0},
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                     "minimum_elevation_deg": 1.0,
                     "faraday": {
                         "per_antenna": [{"antenna": 91, "rotation_measure_rad_m2": 0.5}]
@@ -1570,6 +1582,8 @@ def test_a_duplicate_antenna_is_rejected_for_the_ionosphere(tmp_path) -> None:
             {
                 "Z": {
                     "tec": {"kind": "constant", "vertical_tec_tecu": 8.0},
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                     "minimum_elevation_deg": 1.0,
                     "faraday": {
                         "per_antenna": [
@@ -1595,6 +1609,8 @@ def test_a_negative_vertical_tec_gets_the_r9_message(tmp_path) -> None:
             {
                 "Z": {
                     "tec": {"kind": "constant", "vertical_tec_tecu": -3.0},
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                     "minimum_elevation_deg": 1.0,
                 }
             },
@@ -1613,6 +1629,10 @@ def test_a_negative_zenith_opacity_gets_the_r10_message(tmp_path) -> None:
             {
                 "T": {
                     **NONTRIVIAL_TROPOSPHERE,
+                    "array_reference_tolerance": {
+                        "slant_delay_m": 1e-3,
+                        "slant_opacity": 1e-3,
+                    },
                     "opacity": {
                         "model": "per_channel",
                         "zenith_opacity": [0.01, -0.02, 0.01],
@@ -1637,7 +1657,16 @@ def test_a_zero_opacity_is_accepted_and_a_zero_screen_is_not(tmp_path) -> None:
     """
     resolved = resolve_for(
         tmp_path,
-        {"T": {**NONTRIVIAL_TROPOSPHERE, "opacity": _per_channel_opacity(0.0)}},
+        {
+            "T": {
+                **NONTRIVIAL_TROPOSPHERE,
+                "array_reference_tolerance": {
+                    "slant_delay_m": 1e-3,
+                    "slant_opacity": 1e-3,
+                },
+                "opacity": _per_channel_opacity(0.0),
+            }
+        },
     )
     term = resolved.term("T")
     assert term is not None
@@ -1650,6 +1679,11 @@ def test_a_zero_opacity_is_accepted_and_a_zero_screen_is_not(tmp_path) -> None:
                 "T": {
                     "mapping_function": "simple",
                     "zenith_delay": {"kind": "explicit"},
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {
+                        "slant_delay_m": 1e-3,
+                        "slant_opacity": 1e-3,
+                    },
                     "minimum_elevation_deg": 1.0,
                     "opacity": _per_channel_opacity(0.0),
                 }
@@ -1670,6 +1704,8 @@ def test_an_empty_ionosphere_gets_the_r7_message(tmp_path) -> None:
             {
                 "Z": {
                     "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                     "minimum_elevation_deg": 1.0,
                 }
             },
@@ -1689,6 +1725,8 @@ def test_a_faraday_only_ionosphere_is_not_the_identity(tmp_path) -> None:
         {
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": 0.0},
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 1.0,
                 "faraday": {"rotation_measure_rad_m2": 0.75},
             }
@@ -1713,6 +1751,8 @@ def test_the_range_rejections_precede_the_identity_check(tmp_path) -> None:
             {
                 "Z": {
                     "tec": {"kind": "constant", "vertical_tec_tecu": -1.0},
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                     "minimum_elevation_deg": 1.0,
                 }
             },
@@ -1727,6 +1767,11 @@ def test_the_range_rejections_precede_the_identity_check(tmp_path) -> None:
                 "T": {
                     "mapping_function": "simple",
                     "zenith_delay": {"kind": "explicit"},
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {
+                        "slant_delay_m": 1e-3,
+                        "slant_opacity": 1e-3,
+                    },
                     "minimum_elevation_deg": 1.0,
                     "opacity": _per_channel_opacity(-1.0),
                 }
@@ -1744,6 +1789,8 @@ def test_the_structural_check_precedes_the_ionospheric_range_check(tmp_path) -> 
             {
                 "Z": {
                     "tec": {"kind": "constant", "vertical_tec_tecu": -5.0},
+                    "antenna_geometry": "array_reference",
+                    "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                     "minimum_elevation_deg": 1.0,
                     "faraday": {
                         "per_antenna": [
@@ -1761,6 +1808,8 @@ def test_every_7g_rejection_precedes_the_first_side_effect(tmp_path) -> None:
         {
             "Z": {
                 "tec": {"kind": "constant", "vertical_tec_tecu": -1.0},
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
                 "minimum_elevation_deg": 1.0,
             }
         },
@@ -1768,6 +1817,11 @@ def test_every_7g_rejection_precedes_the_first_side_effect(tmp_path) -> None:
             "T": {
                 "mapping_function": "simple",
                 "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {
+                    "slant_delay_m": 1e-3,
+                    "slant_opacity": 1e-3,
+                },
                 "minimum_elevation_deg": 1.0,
                 "opacity": _per_channel_opacity(-0.5),
             }

@@ -20,6 +20,8 @@ from tests.fixtures.configs import valid_config_mapping
 def _troposphere(**extra: Any) -> dict[str, Any]:
     return {
         "zenith_delay": {"kind": "explicit", "zenith_hydrostatic_delay_m": 2.3},
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_delay_m": 1e-3},
         "minimum_elevation_deg": 1.0,
         **extra,
     }

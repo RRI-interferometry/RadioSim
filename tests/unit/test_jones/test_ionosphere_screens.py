@@ -613,7 +613,14 @@ def test_a_uniform_screen_takes_no_drift() -> None:
     """A gradient takes one only with a derived rotation measure, tested there."""
     tec = {"kind": "constant", "vertical_tec_tecu": 5.0, "drift": _DRIFT}
     with pytest.raises(ValidationError, match="Extra inputs"):
-        IonosphereTermConfig.model_validate({"tec": tec, "minimum_elevation_deg": 0.0})
+        IonosphereTermConfig.model_validate(
+            {
+                "tec": tec,
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
+                "minimum_elevation_deg": 0.0,
+            }
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -627,11 +634,18 @@ _SOLVER_TURBULENT = {
             "strength": {"kind": "r0", "r0_m": 800.0, "reference_frequency_hz": 1.5e8},
             "drift": _DRIFT,
         },
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
         "minimum_elevation_deg": 0.0,
     }
 }
 _SOLVER_STATIC = {
-    "Z": {"tec": {**_SOLVER_TURBULENT["Z"]["tec"]}, "minimum_elevation_deg": 0.0}
+    "Z": {
+        "tec": {**_SOLVER_TURBULENT["Z"]["tec"]},
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
+        "minimum_elevation_deg": 0.0,
+    }
 }
 _SOLVER_STATIC["Z"]["tec"].pop("drift")
 
@@ -670,6 +684,8 @@ def test_a_negative_background_column_is_refused_with_r9(tmp_path) -> None:
     block = {
         "Z": {
             "tec": {**_TURBULENT, "vertical_tec_tecu": -1.0},
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }
@@ -687,6 +703,8 @@ def test_an_outer_scale_below_the_smallest_modelled_scale_is_refused(tmp_path) -
                 **_TURBULENT,
                 "outer_scale": {"kind": "kolmogorov", "largest_scale_m": 0.5},
             },
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"slant_tec_tecu": 1e-2},
             "minimum_elevation_deg": 0.0,
         }
     }

@@ -380,6 +380,14 @@ def _write_ms(
         "default": {"basis": basis, "feed_rotation_deg": 0.0},
         "output_basis": "auto",
         "frame": frame,
+        **(
+            {
+                "antenna_geometry": "array_reference",
+                "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+            }
+            if frame == "az_za"
+            else {}
+        ),
     }
     if jones is not None:
         mapping["jones"] = jones
@@ -488,15 +496,15 @@ def _site_parallactic_angle(ra, dec, times_s: np.ndarray) -> np.ndarray:
     """Astropy's apparent parallactic angle at the array's site, one per time.
 
     From the pressure-zero ``AltAz`` direction, the hour angle and declination
-    about the site pole, then ``atan2(sin H, tan(lat) cos(dec) - sin(dec) cos H)``
-    with the geodetic latitude.  No RadioSim code.
+    about the celestial pole of date, then
+    ``atan2(sin H, tan(a) cos(dec) - sin(dec) cos H)`` with ``a`` that pole's
+    altitude.  No RadioSim code.
     """
     from astropy import units
     from astropy.coordinates import AltAz, SkyCoord
     from astropy.time import Time
 
     location = shared.earth_location()
-    latitude = location.lat.rad
     source = SkyCoord(ra=ra * units.rad, dec=dec * units.rad, frame="icrs")
     angles = np.zeros(times_s.size)
     for index, time in enumerate(times_s):
@@ -507,14 +515,8 @@ def _site_parallactic_angle(ra, dec, times_s: np.ndarray) -> np.ndarray:
         )
         horizontal = source.transform_to(frame)
         alt, az = float(horizontal.alt.rad[0]), float(horizontal.az.rad[0])
-        sin_dec = np.sin(latitude) * np.sin(alt) + np.cos(latitude) * np.cos(
-            alt
-        ) * np.cos(az)
-        dec_app = np.arcsin(sin_dec)
-        hour = np.arctan2(
-            -np.cos(alt) * np.sin(az),
-            np.cos(latitude) * np.sin(alt)
-            - np.sin(latitude) * np.cos(alt) * np.cos(az),
+        hour, dec_app, latitude = shared.hour_angle_and_dec_of_date(
+            alt, az, frame.obstime, location
         )
         angles[index] = np.arctan2(
             np.sin(hour),

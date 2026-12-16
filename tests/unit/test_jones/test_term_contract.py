@@ -58,6 +58,8 @@ def _directions(n_dir: int = N_DIR) -> DirectionBatch:
         dec_rad=-values,
         hour_angle_rad=values / 3.0,
         n_dir=n_dir,
+        pole_altitude_rad=-0.5,
+        pole_azimuth_rad=0.0,
     )
 
 

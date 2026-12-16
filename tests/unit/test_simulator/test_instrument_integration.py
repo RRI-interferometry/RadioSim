@@ -332,6 +332,7 @@ def test_point_and_healpix_keep_canonical_negative_phase_sign(tmp_path, monkeypa
         frequency_hz,
         time_mjd,
         backend=None,
+        celestial_pole_enu=None,
     ):
         result = np.broadcast_to(
             np.eye(2, dtype=np.complex128),

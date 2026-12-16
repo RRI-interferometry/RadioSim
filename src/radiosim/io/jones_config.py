@@ -126,6 +126,7 @@ __all__ = [
     "IXRLeakageModel",
     "IonexTecModel",
     "FaradayFromTecConfig",
+    "IonosphereSharedGeometryTolerance",
     "IonosphereTermConfig",
     "IonosphericFaradayConfig",
     "IonosphericFaradayOverrideConfig",
@@ -150,6 +151,7 @@ __all__ = [
     "StaticTimeModel",
     "SurfaceMeteorologyConfig",
     "ThinShellSlantMapping",
+    "TroposphereSharedGeometryTolerance",
     "TroposphereTermConfig",
     "TroposphericOpacityConfig",
     "TurbulenceStrengthConfig",
@@ -1366,6 +1368,54 @@ TroposphericOpacityConfig = Annotated[
 ]
 
 
+#: The choices a missing ``antenna_geometry`` is refused with.
+_GEOMETRY_CHOICES = (
+    "'per_antenna' (each antenna's own horizon) or 'array_reference' (the array "
+    "reference position's for every antenna, within a stated "
+    "array_reference_tolerance)"
+)
+
+
+def _require_tolerance_exactly_when_shared(
+    geometry: str, tolerance: object, fields: str
+) -> None:
+    """Refuse ``array_reference`` without its tolerance, and one nothing reads."""
+    if geometry == "array_reference" and tolerance is None:
+        raise ValueError(
+            "array_reference_tolerance is required with antenna_geometry "
+            f"'array_reference': give {fields}, the largest error you accept from "
+            "using the array reference position's angles for every antenna, or "
+            "use 'per_antenna', which has no such error"
+        )
+    if geometry != "array_reference" and tolerance is not None:
+        raise ValueError(
+            "array_reference_tolerance is read only with antenna_geometry "
+            "'array_reference'; delete it"
+        )
+
+
+class TroposphereSharedGeometryTolerance(StrictFrozenModel):
+    """The error ``jones.T`` accepts from ``antenna_geometry: array_reference``.
+
+    Each value is for one antenna; a baseline can have twice it.
+
+    Parameters
+    ----------
+    slant_delay_m
+        The largest error of an antenna's slant delay, in metres of path.
+    slant_opacity
+        The largest error of an antenna's slant power opacity, in nepers.  Required
+        exactly when the block has an ``opacity``.
+    """
+
+    slant_delay_m: _StrictPositiveFloat
+    slant_opacity: _StrictPositiveFloat | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_opacity(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("slant_opacity",))
+
+
 class TroposphereTermConfig(StrictFrozenModel):
     """The ``T`` term: tropospheric delay and opacity.
 
@@ -1380,6 +1430,15 @@ class TroposphereTermConfig(StrictFrozenModel):
         Niell (1996) three-term continued fraction with its published
         latitude-, season- and height-dependent coefficients.  It carries both
         the delay and the opacity.  Required, with no default.
+    antenna_geometry
+        Whose elevation the mapping functions read, and whose latitude the
+        Niell and Saastamoinen formulae do.  Required, with no default.
+        ``per_antenna`` is each antenna's own; ``array_reference`` is the array
+        reference position's for every antenna.
+    array_reference_tolerance
+        The largest error accepted from ``array_reference``, and required with it.
+        The run is refused when the largest error possible for one of its
+        antennas and directions exceeds it.
     minimum_elevation_deg
         The elevation below which this run declines to evaluate the mapping
         function, which diverges at the horizon.  Required.  ``0`` accepts
@@ -1403,12 +1462,45 @@ class TroposphereTermConfig(StrictFrozenModel):
 
     zenith_delay: ZenithDelayConfig
     mapping_function: Literal["simple", "niell"]
+    antenna_geometry: Literal["per_antenna", "array_reference"]
+    array_reference_tolerance: TroposphereSharedGeometryTolerance | None = None
     minimum_elevation_deg: Annotated[
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
     ]
     surface_meteorology: SurfaceMeteorologyConfig | None = None
     geoid_undulation_m: _StrictFiniteFloat | None = None
     opacity: TroposphericOpacityConfig | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_antenna_geometry(cls, data: object) -> object:
+        return _require_choice(cls, data, "antenna_geometry", _GEOMETRY_CHOICES)
+
+    @model_serializer(mode="wrap")
+    def omit_absent_tolerance(self, handler: SerializerFunctionWrapHandler) -> object:
+        return _omit_absent_fields(self, handler, ("array_reference_tolerance",))
+
+    @model_validator(mode="after")
+    def require_tolerance_exactly_when_shared(self) -> Self:
+        tolerance = self.array_reference_tolerance
+        _require_tolerance_exactly_when_shared(
+            self.antenna_geometry,
+            tolerance,
+            "slant_delay_m" + ("" if self.opacity is None else " and slant_opacity"),
+        )
+        if tolerance is None:
+            return self
+        if self.opacity is not None and tolerance.slant_opacity is None:
+            raise ValueError(
+                "array_reference_tolerance.slant_opacity is required with an "
+                "opacity: the largest error accepted in an antenna's slant opacity"
+            )
+        if self.opacity is None and tolerance.slant_opacity is not None:
+            raise ValueError(
+                "array_reference_tolerance.slant_opacity is read only with an "
+                "opacity; delete it"
+            )
+        return self
 
     @model_validator(mode="after")
     def require_inputs_exactly_when_read(self) -> Self:
@@ -2019,6 +2111,21 @@ class FaradayFromTecConfig(StrictFrozenModel):
         return _omit_absent_fields(self, handler, ("slant_tec",))
 
 
+class IonosphereSharedGeometryTolerance(StrictFrozenModel):
+    """The error ``jones.Z`` accepts from ``antenna_geometry: array_reference``.
+
+    Parameters
+    ----------
+    slant_tec_tecu
+        The largest error of an antenna's slant column, in TECU; a baseline can
+        have twice it.  One TECU is ``8.45e9 / nu[Hz]`` radians of phase, and at
+        most 0.18 rad m^-2 of a rotation measure derived from the column, for a
+        70 microtesla field.
+    """
+
+    slant_tec_tecu: _StrictPositiveFloat
+
+
 class IonosphereTermConfig(StrictFrozenModel):
     """The ``Z`` term: ionospheric dispersive phase and Faraday rotation.
 
@@ -2031,6 +2138,15 @@ class IonosphereTermConfig(StrictFrozenModel):
     tec
         The vertical-TEC model: ``constant``, ``gradient``, ``turbulent`` (a
         seeded screen, optionally drifting) or ``ionex`` (IONEX 1.x maps).
+    antenna_geometry
+        Whose slant factor and elevation floor each antenna gets.  Required,
+        with no default.  ``per_antenna`` is the antenna's own;
+        ``array_reference`` is the array reference position's for every antenna.
+        Pierce points are each antenna's own under both.
+    array_reference_tolerance
+        The largest error accepted from ``array_reference``, and required with it.
+        The run is refused when the largest error possible for one of its
+        antennas and directions exceeds it.
     shell_height_km
         The thin shell's height above the surface, in kilometres.  350 km is the
         conventional value and the default.  Not written with ``ionex``, whose
@@ -2051,6 +2167,8 @@ class IonosphereTermConfig(StrictFrozenModel):
     """
 
     tec: TecModelConfig
+    antenna_geometry: Literal["per_antenna", "array_reference"]
+    array_reference_tolerance: IonosphereSharedGeometryTolerance | None = None
     shell_height_km: _StrictPositiveFloat = 350.0
     minimum_elevation_deg: Annotated[
         float, Field(strict=True, allow_inf_nan=False, ge=0.0, lt=90.0)
@@ -2058,9 +2176,23 @@ class IonosphereTermConfig(StrictFrozenModel):
     faraday: IonosphericFaradayConfig | None = None
     faraday_from_tec: FaradayFromTecConfig | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def name_the_antenna_geometry(cls, data: object) -> object:
+        return _require_choice(cls, data, "antenna_geometry", _GEOMETRY_CHOICES)
+
     @model_serializer(mode="wrap")
     def omit_absent_derivation(self, handler: SerializerFunctionWrapHandler) -> object:
-        return _omit_absent_fields(self, handler, ("faraday_from_tec",))
+        return _omit_absent_fields(
+            self, handler, ("faraday_from_tec", "array_reference_tolerance")
+        )
+
+    @model_validator(mode="after")
+    def require_tolerance_exactly_when_shared(self) -> Self:
+        _require_tolerance_exactly_when_shared(
+            self.antenna_geometry, self.array_reference_tolerance, "slant_tec_tecu"
+        )
+        return self
 
     @model_validator(mode="after")
     def require_one_reading_of_the_rotation(self) -> Self:

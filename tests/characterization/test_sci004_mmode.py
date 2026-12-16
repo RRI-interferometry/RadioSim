@@ -199,9 +199,15 @@ _FAMILY_SKY: dict[str, dict[str, Any]] = {
 #: 455 times. The scalar families take the shipped default, which is already
 #: east-X, and need no frame.
 _FAMILY_RECEPTORS: dict[str, dict[str, Any]] = {
-    "mmode_point_full_stokes": {"frame": "ludwig3"},
+    "mmode_point_full_stokes": {
+        "frame": "ludwig3",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+    },
     "mmode_circular_receptor": {
         "frame": "ludwig3",
+        "antenna_geometry": "array_reference",
+        "array_reference_tolerance": {"frame_angle_rad": 1e-3},
         "default": {"basis": "circular"},
     },
 }

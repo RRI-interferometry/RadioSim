@@ -82,10 +82,19 @@ to the ``(R, L)`` output pair.  The sky-side placement produces ``C P``; since
 ``S R(beta_p) = diag(e^{-i beta_p}, e^{+i beta_p}) S``, its circular effect is
 a pair of opposite phases.
 
-One latitude, not one per antenna
----------------------------------
-Angles are evaluated at the array's own geodetic latitude, which is the same
-latitude ``DirectionBatch`` inverted the horizontal transform with.
+Whose horizon, and which pole
+-----------------------------
+``psi``, ``el``, ``A_b`` and the boresight belong to the antenna.  Under
+``receptors.antenna_geometry: per_antenna`` they are taken in each antenna's own
+East-North-Up frame (:mod:`radiosim.core.jones.antenna_geometry`), so a feed's
+vertical is its own; under ``array_reference`` every antenna uses the array
+reference position's, and the term refuses directions for which that can turn an
+antenna's feeds by more than ``receptors.array_reference_tolerance``.
+
+The celestial pole the angles are measured about is the one the direction batch
+carries, because ``P`` acts on components in the sky's ``(North, East)`` pair
+and that pair is built on the same pole.  The result does not depend on which
+pole both use.
 
 Statelessness
 -------------
@@ -115,10 +124,20 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 import numpy.typing as npt
 
+from radiosim.core.jones.antenna_geometry import (
+    az_za_angle_bound_rad,
+    ludwig3_angle_bound_rad,
+    turn_about_axis_rad,
+)
 from radiosim.core.jones.base import JonesTerm
+from radiosim.core.jones.directions import equatorial_from_horizontal
 from radiosim.core.jones_errors import require_finite_jones_block
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from radiosim.core.jones.antenna_geometry import (
+        AntennaLocalFrames,
+        SharedArrayGeometry,
+    )
     from radiosim.core.jones.directions import DirectionBatch
 
 __all__ = [
@@ -223,7 +242,8 @@ def parallactic_angle(
         are derived together from the same horizontal pair and therefore cannot
         disagree.
     latitude_rad : float
-        The site's geodetic latitude, the same one the batch was built with.
+        The altitude of the celestial pole, the same one the pair was derived
+        with: the site's geodetic latitude when the pole is the Earth-fixed axis.
 
     Returns
     -------
@@ -269,6 +289,13 @@ class ParallacticAngleJones(JonesTerm):
     antennas : sequence of ReceptorFrameAntenna
         One entry per solver antenna row, in row order
         (:func:`radiosim.core.receptor.receptor_frame_plan`).
+    local_frames : AntennaLocalFrames, optional
+        Each antenna row's own horizon frame (``per_antenna`` geometry).
+        ``None`` evaluates every row at the array reference position
+        (``array_reference``).
+    shared_geometry : SharedArrayGeometry, optional
+        The error an ``array_reference`` document accepts; excludes
+        ``local_frames``.  ``None`` with no ``local_frames`` checks nothing.
 
     Raises
     ------
@@ -284,6 +311,8 @@ class ParallacticAngleJones(JonesTerm):
         latitude_rad: float,
         frame: str,
         antennas: Sequence[Any],
+        local_frames: AntennaLocalFrames | None = None,
+        shared_geometry: SharedArrayGeometry | None = None,
     ) -> None:
         latitude = float(latitude_rad)
         if not math.isfinite(latitude):
@@ -294,6 +323,18 @@ class ParallacticAngleJones(JonesTerm):
         if not entries:
             raise ValueError(
                 "ParallacticAngleJones antennas must have one entry per antenna row"
+            )
+        if local_frames is not None and local_frames.n_antenna_rows != len(entries):
+            raise ValueError(
+                "ParallacticAngleJones local_frames must have one row per antenna row"
+            )
+        if shared_geometry is not None and (
+            local_frames is not None
+            or shared_geometry.frames.n_antenna_rows != len(entries)
+        ):
+            raise ValueError(
+                "ParallacticAngleJones shared_geometry needs one row per antenna row "
+                "and no local_frames"
             )
         from radiosim.core.beam.body_frame import (
             boresight_altitude_rad,
@@ -326,6 +367,8 @@ class ParallacticAngleJones(JonesTerm):
                 )
             )
         self._latitude_rad = latitude
+        self._local_frames = local_frames
+        self._shared_geometry = shared_geometry
         self._frame = frame
         self._rows = tuple(rows)
         self._mount_types = tuple(entry.mount_type for entry in entries)
@@ -341,13 +384,18 @@ class ParallacticAngleJones(JonesTerm):
 
     @property
     def latitude_rad(self) -> float:
-        """The geodetic latitude the angles are evaluated at."""
+        """The array reference position's geodetic latitude."""
         return self._latitude_rad
 
     @property
     def frame(self) -> str:
         """The receptor frame this term applies."""
         return self._frame
+
+    @property
+    def antenna_geometry(self) -> str:
+        """``per_antenna`` or ``array_reference``."""
+        return "array_reference" if self._local_frames is None else "per_antenna"
 
     @property
     def mount_types(self) -> tuple[str | None, ...]:
@@ -394,16 +442,23 @@ class ParallacticAngleJones(JonesTerm):
         return self._rows[int(antenna_idx)].rule
 
     def boresight_enu(self, antenna_idx: int) -> npt.NDArray[np.float64]:
-        """Return the unit ``(E, N, U)`` boresight of row ``antenna_idx``'s body frame.
+        """Return row ``antenna_idx``'s unit boresight, in reference ``(E, N, U)``.
 
         The body frame is the antenna's mount's own construction
         (:mod:`radiosim.core.beam.body_frame`); without an offset the
-        boresight is the zenith.
+        boresight is the zenith: the antenna's own with ``per_antenna``
+        geometry.
         """
-        body_frame = self._rows[int(antenna_idx)].body_frame
-        if body_frame is None:
-            return np.array([0.0, 0.0, 1.0])
-        return np.asarray(body_frame.boresight_enu, dtype=np.float64)
+        row = int(antenna_idx)
+        body_frame = self._rows[row].body_frame
+        boresight = (
+            np.array([0.0, 0.0, 1.0])
+            if body_frame is None
+            else np.asarray(body_frame.boresight_enu, dtype=np.float64)
+        )
+        if self._local_frames is None:
+            return boresight
+        return self._local_frames.to_reference(row, boresight)
 
     def field_angles(
         self,
@@ -428,9 +483,9 @@ class ParallacticAngleJones(JonesTerm):
                 f"antenna rows; row {row_index} is out of range."
             )
         row = self._rows[row_index]
-        altitude = np.asarray(directions.alt_rad, dtype=np.float64)
         if row.rule == "identity":
             return np.zeros(directions.n_dir, dtype=np.float64)
+        altitude, azimuth, pole = self._antenna_view(row_index, directions)
         if row.rule == "az_za":
             if bool(np.any(altitude >= _ZENITH_ALTITUDE_RAD)):
                 from radiosim.core.receptor import ReceptorFrameDomainError
@@ -442,20 +497,120 @@ class ParallacticAngleJones(JonesTerm):
                     "the feed orientation. Use 'ludwig3' or 'celestial', or move "
                     "the source."
                 )
+            if self._local_frames is None:
+                assert directions.pole_altitude_rad is not None
+                pole_altitude = directions.pole_altitude_rad
+                hour_angle, dec = directions.hour_angle_rad, directions.dec_rad
+            else:
+                pole_altitude = math.atan2(pole[2], math.hypot(pole[0], pole[1]))
+                hour_angle, dec = equatorial_from_horizontal(
+                    alt_rad=altitude,
+                    az_rad=azimuth - math.atan2(pole[0], pole[1]),
+                    latitude_rad=pole_altitude,
+                )
             angles = parallactic_angle(
-                hour_angle_rad=directions.hour_angle_rad,
-                dec_rad=directions.dec_rad,
-                latitude_rad=self._latitude_rad,
+                hour_angle_rad=hour_angle, dec_rad=dec, latitude_rad=pole_altitude
             )
             if row.nasmyth != 0.0:
                 angles = angles + row.nasmyth * altitude
             return angles
-        return self._ludwig3_angles(row, directions)
+        return self._ludwig3_angles(row, altitude, azimuth, pole)
+
+    def shared_angle_error_bound_rad(
+        self, antenna_idx: int, directions: DirectionBatch
+    ) -> float:
+        """Return the largest frame-angle error ``array_reference`` can make.
+
+        Over the batch, for one antenna, whatever the azimuths
+        (:mod:`radiosim.core.jones.antenna_geometry`).  Zero for a row the frame
+        does not rotate.  A Nasmyth ``az_za`` row adds its elevation term's own
+        largest error, the tilt; the sum is then up to ``sqrt(2)`` above the
+        largest error there is.
+        """
+        shared = self._shared_geometry
+        if shared is None:
+            raise ValueError("only a term with shared_geometry has this bound")
+        row_index = int(antenna_idx)
+        row = self._rows[row_index]
+        if row.rule == "identity" or directions.n_dir == 0:
+            return 0.0
+        if row.rule == "az_za":
+            tilt = shared.frames.tilt_rad(row_index)
+            nearest = float(np.min(np.hypot(directions.dir_l, directions.dir_m)))
+            return az_za_angle_bound_rad(tilt, nearest) + abs(row.nasmyth) * tilt
+        boresight = self.boresight_enu(row_index)
+        own = shared.frames.to_reference(row_index, boresight)
+        tilt = math.atan2(
+            float(np.linalg.norm(np.cross(boresight, own))), float(boresight @ own)
+        )
+        along = (
+            boresight[0] * directions.dir_l
+            + boresight[1] * directions.dir_m
+            + boresight[2] * directions.dir_n
+        )
+        return ludwig3_angle_bound_rad(
+            turn_about_axis_rad(shared.frames.rotations[row_index].T, boresight),
+            tilt,
+            # ``np.clip`` keeps a ``nan``; ``min(1.0, nan)`` is 1.0, the boresight.
+            math.acos(float(np.clip(np.min(along), -1.0, 1.0))),
+        )
+
+    def reject_shared_geometry(
+        self, antenna_idx: int, directions: DirectionBatch, time_idx: int
+    ) -> None:
+        """Refuse directions the stated ``array_reference`` tolerance does not cover.
+
+        Raised at evaluation, like the elevation floors of ``T`` and ``Z``,
+        because the bound belongs to directions.
+
+        Raises
+        ------
+        InvalidReceptorConfigError
+            The bound of this antenna row exceeds the tolerance.
+        """
+        shared = self._shared_geometry
+        if shared is None:
+            return
+        reason = shared.violation(
+            int(antenna_idx),
+            lambda row: self.shared_angle_error_bound_rad(row, directions),
+            tolerance="frame_angle_rad",
+            quantity="feed angle",
+            unit=" rad",
+            unbounded_where=(
+                "a direction is closer to the zenith than that antenna's own "
+                "vertical is"
+                if self._frame == "az_za"
+                else "a direction is opposite that antenna's boresight"
+            ),
+            time_idx=time_idx,
+        )
+        if reason is not None:
+            from radiosim.core.receptor import InvalidReceptorConfigError
+
+            raise InvalidReceptorConfigError(reason)
+
+    def _antenna_view(
+        self, row_index: int, directions: DirectionBatch
+    ) -> tuple[
+        npt.NDArray[np.float64],
+        npt.NDArray[np.float64],
+        tuple[float, float, float],
+    ]:
+        """Return ``(alt, az, celestial pole)`` in the frame this row reads."""
+        pole = directions.celestial_pole_enu
+        if self._local_frames is None:
+            return directions.alt_rad, directions.az_rad, pole
+        altitude, azimuth = self._local_frames.horizontal(row_index, directions)
+        east, north, up = self._local_frames.to_antenna(row_index, pole)
+        return altitude, azimuth, (float(east), float(north), float(up))
 
     def _ludwig3_angles(
         self,
         row: _FrameRow,
-        directions: DirectionBatch,
+        altitude: npt.NDArray[np.float64],
+        azimuth: npt.NDArray[np.float64],
+        pole: tuple[float, float, float],
     ) -> npt.NDArray[np.float64]:
         """``psi_b + pi - A_b + gamma + nasmyth el_b`` in the antenna's beam frame.
 
@@ -468,18 +623,15 @@ class ParallacticAngleJones(JonesTerm):
         not.
         """
         from radiosim.core.beam.runtime import (
-            _celestial_pole_in_beam_frame,  # pyright: ignore[reportPrivateUsage]
             _celestial_to_beam_tangent_angle,  # pyright: ignore[reportPrivateUsage]
             _rotate_into_beam_frame,  # pyright: ignore[reportPrivateUsage]
         )
 
-        altitude = np.asarray(directions.alt_rad, dtype=np.float64)
-        azimuth = np.asarray(directions.az_rad, dtype=np.float64)
         if row.body_frame is not None:
             altitude, azimuth = _rotate_into_beam_frame(
                 altitude, azimuth, row.body_frame
             )
-        pole = _celestial_pole_in_beam_frame(self._latitude_rad, row.body_frame)
+            pole = row.body_frame.vector_in_body(pole)
         psi_b = _celestial_to_beam_tangent_angle(altitude, azimuth, pole)
         angles = psi_b + (math.pi - azimuth)
         constant = row.parked_feed_angle_rad + row.nasmyth * row.boresight_altitude_rad
@@ -505,6 +657,7 @@ class ParallacticAngleJones(JonesTerm):
         trigonometry runs on the host over the batch's own ``float64`` arrays.
         """
         angles = self.field_angles(antenna_idx, directions)
+        self.reject_shared_geometry(antenna_idx, directions, time_idx)
         cosine = np.cos(angles)
         sine = np.sin(angles)
         block = np.empty((angles.size, 2, 2), dtype=np.complex128)
@@ -516,9 +669,12 @@ class ParallacticAngleJones(JonesTerm):
         return backend.xp.array(block, dtype=dtype)
 
     def get_config(self) -> dict[str, Any]:
-        """Include the frame, latitude and mounts in the term's record."""
+        """Include the frame, geometry, latitude and mounts in the term's record."""
         config = super().get_config()
         config["frame"] = self._frame
+        config["antenna_geometry"] = self.antenna_geometry
+        if self._shared_geometry is not None:
+            config["array_reference_tolerance"] = dict(self._shared_geometry.tolerances)
         config["latitude_rad"] = self._latitude_rad
         config["mount_types"] = list(self._mount_types)
         return config

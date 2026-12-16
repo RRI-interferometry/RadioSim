@@ -41,6 +41,23 @@ def _deep_merge(
     return merged
 
 
+def frame_section(frame: str | None) -> dict[str, Any]:
+    """Return the ``receptors`` keys that name ``frame``.
+
+    The compact test arrays use one set of angles at the array reference, which
+    ``az_za`` and ``ludwig3`` must state.
+    """
+    if frame is None:
+        return {}
+    if frame in ("az_za", "ludwig3"):
+        return {
+            "frame": frame,
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        }
+    return {"frame": frame}
+
+
 def with_receptor_frame(
     mapping: Mapping[str, Any], frame: str = "celestial"
 ) -> dict[str, Any]:
@@ -53,7 +70,7 @@ def with_receptor_frame(
     """
     copied = deepcopy(dict(mapping))
     receptors = dict(copied.get("receptors") or {})
-    receptors["frame"] = frame
+    receptors.update(frame_section(frame))
     copied["receptors"] = receptors
     return copied
 

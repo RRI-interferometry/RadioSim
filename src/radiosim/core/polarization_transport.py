@@ -20,6 +20,7 @@ from radiosim.core.apparent_tangents import (
     single_time,
     spherical_tangent_basis,
 )
+from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.directions import equatorial_from_horizontal
 
 
@@ -106,6 +107,11 @@ def tangent_basis_angle(
 
     Notes
     -----
+    The operational North points to the Celestial Intermediate Pole that the
+    Astropy transform turns about
+    (:func:`~radiosim.core.jones.antenna_geometry.apparent_celestial_pole`), so
+    the operational pair is the one of apparent coordinates of date.
+
     The angle is the physical rotation of the catalogue basis: the rotation
     part of the map's polar decomposition (:func:`tangent_rotation_angle`),
     from the images of both catalogue North and East.  Light deflection by the
@@ -120,23 +126,37 @@ def tangent_basis_angle(
     north, east = apparent_enu_tangents(
         position, (catalogue_north, catalogue_east), frame
     )
+    pole = apparent_celestial_pole(single_time(obstime), location)
+    lat = pole.altitude_rad
     hour, dec = equatorial_from_horizontal(
         alt_rad=horizontal.alt.rad,
-        az_rad=horizontal.az.rad,
-        latitude_rad=location.lat.rad,
+        az_rad=np.asarray(horizontal.az.rad) - pole.azimuth_rad,
+        latitude_rad=lat,
     )
-    lat = location.lat.rad
+    # Axes turned about the vertical so that the second one lies under the pole.
+    north_side = np.sin(dec) * np.sin(hour)
+    north_under_pole = np.cos(lat) * np.cos(dec) + np.sin(lat) * np.sin(dec) * np.cos(
+        hour
+    )
+    east_side = np.cos(hour)
+    east_under_pole = -np.sin(lat) * np.sin(hour)
+    cos_turn, sin_turn = np.cos(pole.azimuth_rad), np.sin(pole.azimuth_rad)
     # Both in East, North, Up axes.
     operational_north = np.stack(
         (
-            np.sin(dec) * np.sin(hour),
-            np.cos(lat) * np.cos(dec) + np.sin(lat) * np.sin(dec) * np.cos(hour),
+            north_side * cos_turn + north_under_pole * sin_turn,
+            north_under_pole * cos_turn - north_side * sin_turn,
             np.sin(lat) * np.cos(dec) - np.cos(lat) * np.sin(dec) * np.cos(hour),
         ),
         axis=-1,
     )
     operational_east = np.stack(
-        (np.cos(hour), -np.sin(lat) * np.sin(hour), np.cos(lat) * np.sin(hour)), axis=-1
+        (
+            east_side * cos_turn + east_under_pole * sin_turn,
+            east_under_pole * cos_turn - east_side * sin_turn,
+            np.cos(lat) * np.sin(hour),
+        ),
+        axis=-1,
     )
     return tangent_rotation_angle(north, east, operational_north, operational_east)
 

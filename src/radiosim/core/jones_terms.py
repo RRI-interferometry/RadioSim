@@ -68,6 +68,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
+from radiosim.core.jones.antenna_geometry import (
+    AntennaLocalFrames,
+    SharedArrayGeometry,
+)
 from radiosim.core.jones.bandpass import (
     BandpassJones,
     BandpassResponse,
@@ -1352,6 +1356,34 @@ def _antenna_ellipsoidal_heights_m(instrument: ResolvedInstrument) -> np.ndarray
     return wgs84_ellipsoidal_height_m(geocentric)
 
 
+def _resolve_antenna_geometry(
+    letter: str,
+    config: TroposphereTermConfig | IonosphereTermConfig,
+    instrument: ResolvedInstrument,
+) -> tuple[AntennaLocalFrames | None, SharedArrayGeometry | None]:
+    """Return ``(local_frames, shared_geometry)`` of a propagation block.
+
+    One of the two is set: the antennas' own frames for ``per_antenna``, or the
+    shared geometry with the error the document accepts for ``array_reference``.
+    """
+    location = instrument.location
+    site: dict[str, Any] = {
+        "latitude_deg": float(location.latitude_deg),
+        "longitude_deg": float(location.longitude_deg),
+        "height_m": float(location.height_m),
+        "positions_enu_m": [antenna.position_enu_m for antenna in instrument.antennas],
+    }
+    if config.antenna_geometry == "per_antenna":
+        return AntennaLocalFrames.from_site(**site), None
+    assert config.array_reference_tolerance is not None
+    return None, SharedArrayGeometry.from_site(
+        document_path=f"jones.{letter}",
+        antenna_names=[str(antenna.id.name) for antenna in instrument.antennas],
+        tolerances=config.array_reference_tolerance.model_dump(exclude_none=True),
+        **site,
+    )
+
+
 def _resolve_troposphere_term(
     config: TroposphereTermConfig,
     *,
@@ -1369,6 +1401,14 @@ def _resolve_troposphere_term(
     hydrostatic delay about 27 mm shorter.
     """
     latitude_deg = float(instrument.location.latitude_deg)
+    local_frames, shared_geometry = _resolve_antenna_geometry("T", config, instrument)
+    own_frames = local_frames
+    if shared_geometry is not None:
+        own_frames = shared_geometry.frames
+    assert own_frames is not None
+    own_latitudes_deg = [
+        math.degrees(float(value)) for value in own_frames.latitudes_rad
+    ]
     ellipsoidal_m = _antenna_ellipsoidal_heights_m(instrument)
     rises_m = ellipsoidal_m - float(instrument.location.height_m)
     orthometric_m = (
@@ -1401,6 +1441,7 @@ def _resolve_troposphere_term(
             float(delay_config.zenith_hydrostatic_delay_m),
             dtype=np.float64,
         )
+        own_hydrostatic = hydrostatic
         wet = np.full(
             ellipsoidal_m.shape,
             float(delay_config.zenith_wet_delay_m),
@@ -1408,18 +1449,30 @@ def _resolve_troposphere_term(
         )
     else:
         assert meteorology is not None and orthometric_m is not None
-        hydrostatic = np.array(
-            [
-                saastamoinen_zenith_hydrostatic_delay_m(
-                    surface_pressure_hpa=float(pressure),
-                    latitude_deg=latitude_deg,
-                    height_m=float(height),
-                )
-                for pressure, height in zip(
-                    meteorology.total_pressure_hpa, orthometric_m, strict=True
-                )
-            ],
-            dtype=np.float64,
+
+        def saastamoinen(latitudes_deg: Sequence[float]) -> np.ndarray:
+            return np.array(
+                [
+                    saastamoinen_zenith_hydrostatic_delay_m(
+                        surface_pressure_hpa=float(pressure),
+                        latitude_deg=antenna_latitude,
+                        height_m=float(height),
+                    )
+                    for pressure, height, antenna_latitude in zip(
+                        meteorology.total_pressure_hpa,
+                        orthometric_m,
+                        latitudes_deg,
+                        strict=True,
+                    )
+                ],
+                dtype=np.float64,
+            )
+
+        own_hydrostatic = saastamoinen(own_latitudes_deg)
+        hydrostatic = (
+            own_hydrostatic
+            if shared_geometry is None
+            else saastamoinen([latitude_deg] * len(instrument.antennas))
         )
         if delay_config.wet_model == "explicit":
             assert delay_config.zenith_wet_delay_m is not None
@@ -1483,6 +1536,9 @@ def _resolve_troposphere_term(
         orthometric_heights_m=orthometric_m,
         opacity=opacity,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        local_frames=local_frames,
+        shared_geometry=shared_geometry,
+        own_zenith_hydrostatic_delay_m=own_hydrostatic,
     )
 
 
@@ -1583,18 +1639,24 @@ def _resolve_ionex_tec_model(
             f"{first} to {last}; the maps are not extrapolated."
         )
     location = instrument.location
+    # Row 0 is the reference position itself, then the antennas.
     latitudes, longitudes = geocentric_antenna_coordinates(
         latitude_deg=float(location.latitude_deg),
         longitude_deg=float(location.longitude_deg),
         height_m=float(location.height_m),
-        positions_enu_m=[antenna.position_enu_m for antenna in instrument.antennas],
+        positions_enu_m=[
+            (0.0, 0.0, 0.0),
+            *(antenna.position_enu_m for antenna in instrument.antennas),
+        ],
     )
     return ResolvedIonexTecModel(
         ionex=ionex,
         time_interpolation=config.time_interpolation,
         spatial_interpolation=config.spatial_interpolation,
-        antenna_latitudes_rad=latitudes,
-        antenna_longitudes_rad=longitudes,
+        antenna_latitudes_rad=latitudes[1:],
+        antenna_longitudes_rad=longitudes[1:],
+        reference_latitude_rad=float(latitudes[0]),
+        reference_longitude_rad=float(longitudes[0]),
         mslm_height_m=(
             None
             if config.slant_mapping.kind == "thin_shell"
@@ -1712,12 +1774,15 @@ def _resolve_ionosphere_term(
     positions = np.array(
         [antenna.position_enu_m for antenna in instrument.antennas], dtype=np.float64
     )
+    local_frames, shared_geometry = _resolve_antenna_geometry("Z", config, instrument)
     return IonosphereJones(
         tec_model=tec_model,
         antenna_positions_enu_m=positions,
         shell_height_m=shell_height_m,
         rotation_measures_rad_m2=rotation_measures,
         minimum_elevation_deg=float(config.minimum_elevation_deg),
+        local_frames=local_frames,
+        shared_geometry=shared_geometry,
         geomagnetic_faraday=_resolve_geomagnetic_faraday(
             config.faraday_from_tec,
             tec_model=tec_model,

@@ -306,7 +306,7 @@ def rotation_measure_rad_m2(
     return measure
 
 
-def _ellipsoid_height_and_normal(
+def ellipsoid_height_and_normal(
     position: npt.NDArray[np.float64],
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
     """Return the WGS84 height and the outward unit normal at ECEF positions.
@@ -447,7 +447,7 @@ class ResolvedGeomagneticFaraday:
         point = origin + distance[..., None] * ray
         if self._pierce_coordinates == "geodetic":
             for _ in range(8):
-                height, normal = _ellipsoid_height_and_normal(point)
+                height, normal = ellipsoid_height_and_normal(point)
                 rate = np.sum(normal * ray, axis=-1)
                 distance = distance + (self._field_height_m - height) / rate
                 point = origin + distance[..., None] * ray

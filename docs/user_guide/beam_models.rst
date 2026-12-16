@@ -1192,9 +1192,11 @@ unchanged and still fixes only *where* the pattern is sampled.
 **The sky frame.** The coherency every source carries is stated in the
 **celestial** tangent pair :math:`(\hat{\mathbf N}, \hat{\mathbf E})` at
 its direction — the operational apparent North/East basis that catalogue
-``Q``/``U`` are transported into, whose pole is
-:math:`\mathbf p = (0, \cos\phi, \sin\phi)` in topocentric
-(East, North, Up) at site latitude :math:`\phi`. The full-efield ``E``
+``Q``/``U`` are transported into. Its pole :math:`\mathbf p` is the Celestial
+Intermediate Pole in topocentric (East, North, Up) for the ``rime`` solver, and
+:math:`(0, \cos\phi, \sin\phi)` at geodetic latitude :math:`\phi` for the
+``mmode`` solver, which states its sky against that pole; the result does not
+depend on which, because both sides use the same one. The full-efield ``E``
 therefore carries the per-direction frame change from that pair into the
 beam-frame pair:
 
