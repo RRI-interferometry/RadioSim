@@ -315,7 +315,8 @@ beam-assignment resolution with ``InvalidBeamGeometryError``. With
 ``aperture_physics.blockage`` the two central disks combine by set union (the
 larger one is the shadow and the support legs run from its edge). The mode
 leaves out diffraction at the second mirror, shaped mirrors, off-axis layouts
-and the wave calculation of the pair; for those dishes use a BeamFITS file.
+and the wave calculation of the pair. Unblocked offset pairs, shaped ones
+included, are :ref:`offset-dual-reflector`; for the rest use a BeamFITS file.
 
 The elliptical aperture is a uniformly illuminated elliptical pupil with
 diameter :math:`D_N` along North and :math:`D_E` along East. Mapping the pupil
@@ -1038,7 +1039,8 @@ Every field is required.
   (they describe the equivalent paraboloid of an offset dual-reflector system,
   W. V. T. Rusch et al., IEEE Trans. Antennas Propag. 38, 1141, 1990). Both
   use the same formula. A Mizuguchi-compensated pair has zero equivalent tilt,
-  so its block would be the identity and is rejected.
+  so its block would be the identity and is rejected; write such a pair as an
+  ``offset_dual_reflector`` beam instead.
 - ``feed_tilt_deg``: the angle between the feed axis and the parent axis,
   positive toward the aperture centre, nonzero and inside (-90, 90). A feed
   aimed at the rim bisector has
@@ -1114,13 +1116,228 @@ at F/D 1 with a clearance of 0.1 D the peak cross-polar level is -28.25 dB
 (PO) against -28.23 dB (closed form), and at F/D 0.6 with no clearance
 -22.38 dB against -22.31 dB. The co-polar pattern is the authored symmetric
 beam: the offset dish's asymmetric illumination is not modelled, and the
-illumination models do not take the block.
+illumination models do not take the block. For two-mirror dishes
+:ref:`offset-dual-reflector` traces the whole aperture field.
 
 **Exclusions.** An antenna may not carry both the block and ``beams.squint``
 (the same mechanism twice; ``OffsetReflectorError``), and
 ``execution.simulator: mmode`` refuses the block
 (``mmode_offset_reflector``). A document without the block keeps its
 handlers, cube and fingerprints.
+
+.. _offset-dual-reflector:
+
+Offset dual reflectors, conic and shaped
+----------------------------------------
+
+``beams.model.kind: offset_dual_reflector`` is an unblocked offset Gregorian
+or Cassegrain pair, as on MeerKAT (unshaped), SKA-Mid and the ngVLA (shaped).
+RadioSim traces the feed's rays over both mirrors in geometrical optics and
+transforms the field they leave on the aperture.
+
+.. code-block:: yaml
+
+   beams:
+     mode: analytic
+     model:
+       kind: offset_dual_reflector
+       convention: geometrical_optics_aperture_field_v1
+       system: gregorian                    # or cassegrain
+       main_focal_length_m: 7.2
+       aperture_centre_offset_m: 9.1
+       offset_direction_position_angle_deg: 180.0
+       subreflector_eccentricity: 0.28959   # < 1 gregorian, > 1 cassegrain
+       interfocal_distance_m: 1.25
+       subreflector_axis_angle_deg: 56.365  # beta
+       feed_axis_angle_deg: 88.410          # alpha
+       subreflector_half_angle_deg: 55.0
+       feed: {kind: gaussian, edge_taper_db: 16.0}
+       compensation: {kind: mizuguchi_dragone, max_equivalent_tilt_deg: 0.01}
+       shaping: {kind: uniform_gaussian, edge_taper_db: 12.0, uniform_radius_fraction: 0.5}
+
+The example is an 18 m dish (``instrument.default_diameter_m: 18.0``) with the
+7.2 m focal length, 9.1 m offset and 55 degree cone of ngVLA Antenna Memo 4
+(S. Srikanth, 2019); the eccentricity and angles were solved here for a
+compensated pair whose cone fills the rim. Every field is required.
+
+**Geometry.** All in the plane of symmetry; the antenna diameter ``D`` is the
+diameter of the projected aperture.
+
+- ``aperture_centre_offset_m``: from the main axis to the aperture centre.
+  ``offset_direction_position_angle_deg`` is that direction, North through East
+  in the dish body frame, looking out along the boresight.
+- ``interfocal_distance_m``: from the main focus to the feed (the conic's
+  ``2c``). ``subreflector_axis_angle_deg`` (``beta``) tilts that line from the
+  main axis, positive when the feed lies on the far side of the main axis from
+  the aperture centre.
+- ``feed_axis_angle_deg`` (``alpha``): from that line to the feed axis, signed so
+  that a compensated pair obeys the condition below.
+- ``subreflector_half_angle_deg``: the half angle of the feed cone the
+  subreflector fills. This states its size. For conic surfaces light reaches
+  the aperture inside this cone and inside the main rim, whichever is smaller;
+  for shaped ones the cone is mapped onto the rim.
+
+**Feed.** A balanced (Huygens) feed: ``gaussian`` with ``edge_taper_db`` of power
+at the cone edge, or ``cosine_power`` with the voltage ``cos(psi)^exponent``. The
+feed's own cross-polarization is ``jones.D``.
+
+**Compensation.** The pair acts as one paraboloid of focal length
+:math:`F\,|1-e^2|/|1+e^2-2e\cos\beta|`. Its axis is the feed axis, and the
+geometric cross-polarization of the offset is zero, when
+
+.. math::
+
+   \tan\frac{\alpha}{2} = \frac{1+e}{1-e}\,\tan\frac{\beta}{2}
+
+(Mizuguchi et al. 1976; Dragone 1978; printed in arXiv:1311.1879, Eq. 2.1, whose
+design, ``e = 0.2714``, ``beta = 35.4``, ``alpha = 58.2`` degrees, meets it to the
+printed digit). ``compensation`` says what the document means:
+``mizuguchi_dragone`` refuses a feed axis more than ``max_equivalent_tilt_deg``
+from the compensated one and names the angle needed; ``not_claimed`` uses the
+authored angle. Either way the response is traced, never assumed to be zero.
+
+**Shaping.** ``conic`` keeps the mirrors as authored. ``uniform`` and
+``uniform_gaussian`` reshape both so that the aperture *power* density is 1, or 1
+inside ``uniform_radius_fraction`` :math:`r_q` of the radius and
+:math:`10^{-(T/10)\,[(q-r_q)/(1-r_q)]^2}` outside it, with ``T = edge_taper_db``.
+This is the hybrid distribution of D. I. L. de Villiers and R. Lehmensiek (URSI
+Radio Sci. Lett. 3, 2021, Eq. 2) with :math:`b_q = T\ln 10/10`. RadioSim solves
+the two surfaces: equal paths make the aperture phase uniform, and conservation
+of power in each ray tube fixes the rest (the Monge-Ampere problem of A. R. Assis
+et al., J. Microw. Optoelectron. Electromagn. Appl. 19, 177, 2020). The usual
+shortcut maps feed cones to concentric aperture circles; on an offset pair that
+relaxes a condition real surfaces must obey (V. Galindo-Israel et al., TDA
+Progress Report 42-100, 1990), so it is not used. The solved pair must meet the
+prescribed density to 1e-3 (power-weighted RMS) and the rim to 1e-4 of the
+radius, or the load stops with ``DualReflectorError``. On two wide-angle designs
+(18 m and 15 m, cones 55 and 58 degrees, feed edge 12 and 16 dB) the ``uniform`` and
+``r_q = 0`` cases reached 3e-8 or better and ``r_q = 0.5`` 5e-4.
+
+Shaping gives part of the cross-polarization back. The compensation belongs to
+the conics, and the shaped surfaces are not conics. On the 18 m example with a
+16 dB feed the aperture field turns by up to 2.2 degrees for the prescription
+above and 4.5 degrees for ``uniform``; the peak cross-polar response of
+``uniform`` is -29.5 dB.
+
+**Response.** A balanced feed's aperture field is its polarization turned by an
+angle :math:`t`, the same for both ports, so
+
+.. math::
+
+   E = a\,I_2 - c \begin{pmatrix}0 & 1\\ -1 & 0\end{pmatrix},\quad
+   (a, c) = \frac{\int A\,(\cos t, \sin t)\,e^{+ik\,\mathbf s\cdot\mathbf u}\,dA}
+                {\int A\,dA},
+
+the form of the offset-reflector block: it commutes with every rotation of the
+tangent pair and works on every mount and in every receptor frame. The
+normalization is the in-phase aperture sum, so a turned field shows a boresight
+response just below 1 and spilled power is not in ``E``. Where the offset block
+keeps only the linear part of :math:`t` around an authored symmetric beam, this
+model traces the whole field, its asymmetric illumination included.
+``radiosim.core.beam.dual_reflector.describe_offset_dual_reflector`` returns the
+equivalent focal length and tilt, the largest turn, the subreflector width and
+the shaping errors.
+
+**Checks.** Against a separate ray trace in plain vectors the aperture points
+agree to 2e-14 m and the polarization to 1e-15; the response of a tilted pair
+agrees with a brute-force integration of that trace to 2e-13; a compensated pair
+whose cone fills the rim equals ``numerical_illumination`` at the equivalent
+focal ratio to 6e-12.
+
+.. _where-geometrical-optics-stops:
+
+Where geometrical optics stops
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Rays know nothing of the wavelength. What they leave out is diffraction at the
+subreflector, and it is not small. A two-stage physical-optics integration (feed
+to subreflector currents to main-reflector currents to far field) of the 18 m
+geometry was compared with this model:
+
+.. list-table:: Physical optics (PO) against this model (GO)
+   :header-rows: 1
+
+   * - Pair
+     - Subreflector width
+     - Boresight power, PO/GO
+     - Largest \|co\| difference
+     - Peak cross-polar, GO / PO
+   * - Compensated conic, 12 dB feed
+     - 5 wavelengths
+     - 0.870
+     - 0.095
+     - none / -29.7 dB
+   * -
+     - 10
+     - 0.902
+     - 0.065
+     - none / -35.3 dB
+   * -
+     - 20
+     - 0.928
+     - 0.042
+     - none / -41.2 dB
+   * -
+     - 40
+     - 0.948
+     - 0.028
+     - none / -47.2 dB
+   * - Conic, feed 8 degrees off, 45 degree cone
+     - 5
+     - 0.860
+     - 0.099
+     - -35.4 / -29.8 dB
+   * -
+     - 40
+     - 0.944
+     - 0.029
+     - -35.4 / -35.4 dB
+   * - Shaped ``uniform``, 16 dB feed
+     - 5
+     - 0.823
+     - 0.113
+     - -29.5 / -28.1 dB
+   * -
+     - 40
+     - 0.955
+     - 0.023
+     - -29.5 / -29.4 dB
+
+The differences are of boresight-normalized voltages within 4 ``lambda/D`` of
+boresight on the two principal planes. Published work finds the same order: for
+a 15 m shaped SKA design with a 4 m subreflector, geometrical optics missed the
+PO + PTD aperture efficiency by 3 to 9 % and the first sidelobe by 2 to 7 dB on
+average between 0.35 and 1.05 GHz (D. I. L. de Villiers et al., EuCAP 2015,
+table I).
+
+What this model covers, and what must come in as a file:
+
+- **Here:** the aperture amplitude, its asymmetry, the uniform phase, and the
+  geometric cross-polarization, for conic and shaped unblocked pairs. The model
+  is good to a few per cent of the beam peak once the subreflector is some tens of
+  wavelengths across.
+- **A** :ref:`full-efield BeamFITS file <stage3-full-efield>` **from a physical-optics or
+  full-wave solver:** subreflector and rim diffraction, so any cross-polarization
+  below the PO column above and any sidelobe better than a few dB; spillover past
+  the subreflector and the main reflector, and subreflector extensions; struts
+  and partly blocked apertures; feed and subreflector interaction (the frequency
+  ripple); a feed that is not balanced beyond ``jones.D``, or off the focus.
+
+RadioSim contains no such solver. It does not refuse an electrically small dish:
+the table is the guide.
+
+**Refusals.** ``DualReflectorError`` at load (and in ``radiosim validate``): a
+false compensation claim; a feed or subreflector in front of the aperture (for
+an on-axis pair use ``numerical_illumination`` with ``cassegrain``); rays that
+miss; a prescription no surface pair meets; ``beams.squint`` on the same antenna.
+``aperture_physics`` and the Ruze power diagnostic are refused as for any beam
+without a circular pupil profile, and ``execution.simulator: mmode`` refuses the
+model (``mmode_offset_dual_reflector``).
+
+**Cost.** A shaped pair takes a few seconds to solve, once per antenna diameter.
+The transform integrates the aperture for every direction: cost grows as
+``(D sin(theta)/lambda)^2``, so near-boresight sources are cheap and an all-sky map
+at large ``D/lambda`` is slow.
 
 .. _stage3-full-efield:
 

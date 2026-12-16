@@ -145,6 +145,18 @@ class OffsetReflectorError(BeamLoadError):
     """
 
 
+class DualReflectorError(BeamLoadError):
+    """An ``offset_dual_reflector`` beam cannot be honoured on an antenna.
+
+    Raised at beam-system load when the document claims the Mizuguchi-Dragone
+    condition and the angles do not meet it, when the subreflector or the feed
+    stands in front of the main aperture, when a ray of the feed cone misses the
+    optics, when a shaping prescription has no surface pair within tolerance, or
+    when the antenna also carries ``beams.squint``.  Each needs the resolved
+    antenna diameter, so none is a document-level check.
+    """
+
+
 class BeamEvaluationError(BeamError):
     """Base class for beam evaluation failures."""
 
@@ -190,6 +202,7 @@ __all__ = [
     "BeamSamplingDerivationError",
     "SquintFrequencyDomainError",
     "SquintReceptorBasisError",
+    "DualReflectorError",
     "OffsetReflectorError",
     "BeamEvaluationError",
     "BeamFrequencyDomainError",

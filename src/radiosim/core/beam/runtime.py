@@ -34,6 +34,7 @@ from radiosim.core.beam.errors import (
     BeamEvaluationError,
     BeamFileReadError,
     BeamFrequencyDomainError,
+    DualReflectorError,
     InconsistentBeamAssignmentError,
     NonFiniteBeamResponseError,
     OffsetReflectorError,
@@ -49,6 +50,7 @@ from radiosim.core.beam.models import (
     ResolvedBeamAssignment,
     ResolvedBeamState,
     ResolvedFITSBeamDefinition,
+    ResolvedOffsetDualReflectorBeamModel,
     ResolvedShortDipoleBeamModel,
     ResolvedSquint,
     ResolvedSurfaceError,
@@ -1981,6 +1983,16 @@ def _squint_plans(
                 "reflector already displaces the two circular hands, so the "
                 "squint would count the effect twice. Remove one of them."
             )
+        if type(model) is ResolvedOffsetDualReflectorBeamModel:
+            antenna_id = assignment.antenna_id
+            raise DualReflectorError(
+                "beams: canonical antenna "
+                f"number={antenna_id.number}, name={antenna_id.name!r} carries "
+                "both beams.squint and an offset_dual_reflector beam. The traced "
+                "pair already separates the two circular hands by its own "
+                "polarization rotation, and the squint composition reads only a "
+                "scalar beam. Remove the squint."
+            )
     if receptors is None:
         raise TypeError(
             "load_beam_system requires the resolved receptor set whenever any "
@@ -2235,6 +2247,21 @@ def _preload_plans(
                 offset,
                 diameter_m=assignment.antenna_diameter_m,
                 observation_frequencies_hz=frequencies,
+                identity=(
+                    f"beams: canonical antenna number={antenna_id.number}, "
+                    f"name={antenna_id.name!r}"
+                ),
+            )
+        model = getattr(assignment.definition, "model", None)
+        if type(model) is ResolvedOffsetDualReflectorBeamModel:
+            # Row 30: compensation, clearance and the shaping solve need the
+            # resolved diameter, and no handler; the traced pair is cached.
+            from radiosim.core.beam.dual_reflector import dual_reflector_optics
+
+            antenna_id = assignment.antenna_id
+            _ = dual_reflector_optics(
+                model,
+                diameter_m=assignment.antenna_diameter_m,
                 identity=(
                     f"beams: canonical antenna number={antenna_id.number}, "
                     f"name={antenna_id.name!r}"

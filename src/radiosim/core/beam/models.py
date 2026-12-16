@@ -604,6 +604,166 @@ class ResolvedNumericalIlluminationBeamModel(_ResolvedValue):
 
 
 @dataclass(frozen=True, slots=True)
+class ResolvedGaussianFeed(_ResolvedValue):
+    """A balanced feed, voltage ``10^(-T/20 (psi/psi_e)^2)`` at cone edge ``psi_e``."""
+
+    kind: Literal["gaussian"]
+    edge_taper_db: float
+
+    def __post_init__(self) -> None:
+        _require_literal(self.kind, "gaussian", "kind")
+        _require_float(self.edge_taper_db, "edge_taper_db")
+        if self.edge_taper_db < 0.0:
+            raise ValueError("edge_taper_db must be non-negative")
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedCosinePowerFeed(_ResolvedValue):
+    """A balanced feed with voltage pattern ``cos(psi)^exponent``."""
+
+    kind: Literal["cosine_power"]
+    exponent: float
+
+    def __post_init__(self) -> None:
+        _require_literal(self.kind, "cosine_power", "kind")
+        _require_float(self.exponent, "exponent", positive=True)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedConicSurfaces(_ResolvedValue):
+    """No shaping: the authored conic and paraboloid themselves."""
+
+    kind: Literal["conic"]
+
+    def __post_init__(self) -> None:
+        _require_literal(self.kind, "conic", "kind")
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedUniformAperture(_ResolvedValue):
+    """Surfaces shaped for a uniform aperture power density."""
+
+    kind: Literal["uniform"]
+
+    def __post_init__(self) -> None:
+        _require_literal(self.kind, "uniform", "kind")
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedUniformGaussianAperture(_ResolvedValue):
+    """Surfaces shaped for a uniform centre with a Gaussian roll-off.
+
+    The power density is 1 inside ``uniform_radius_fraction`` ``r`` of the
+    aperture radius and ``10^(-T/10 ((q - r)/(1 - r))^2)`` outside it.
+    """
+
+    kind: Literal["uniform_gaussian"]
+    edge_taper_db: float
+    uniform_radius_fraction: float
+
+    def __post_init__(self) -> None:
+        _require_literal(self.kind, "uniform_gaussian", "kind")
+        _require_float(self.edge_taper_db, "edge_taper_db", positive=True)
+        _require_float(self.uniform_radius_fraction, "uniform_radius_fraction")
+        if not 0.0 <= self.uniform_radius_fraction < 1.0:
+            raise ValueError("uniform_radius_fraction must lie in [0, 1)")
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedOpticsCompensation(_ResolvedValue):
+    """Whether the document claims the Mizuguchi-Dragone condition."""
+
+    kind: Literal["mizuguchi_dragone", "not_claimed"]
+    max_equivalent_tilt_deg: float | None
+
+    def __post_init__(self) -> None:
+        if self.kind == "mizuguchi_dragone":
+            _require_float(
+                self.max_equivalent_tilt_deg, "max_equivalent_tilt_deg", positive=True
+            )
+        elif self.kind != "not_claimed":
+            raise ValueError("kind must be 'mizuguchi_dragone' or 'not_claimed'")
+        elif self.max_equivalent_tilt_deg is not None:
+            raise ValueError("max_equivalent_tilt_deg belongs to mizuguchi_dragone")
+
+
+_OPTICS_FEED_TYPES = (ResolvedGaussianFeed, ResolvedCosinePowerFeed)
+_OPTICS_SHAPING_TYPES = (
+    ResolvedConicSurfaces,
+    ResolvedUniformAperture,
+    ResolvedUniformGaussianAperture,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedOffsetDualReflectorBeamModel(_ResolvedValue):
+    """An offset Gregorian or Cassegrain pair, conic or shaped (D17, row 30).
+
+    Lengths are metres and angles degrees, as authored; the ray trace in
+    :mod:`radiosim.core.beam.dual_reflector` states the frame.
+    """
+
+    kind: Literal["offset_dual_reflector"]
+    convention: Literal["geometrical_optics_aperture_field_v1"]
+    system: Literal["gregorian", "cassegrain"]
+    main_focal_length_m: float
+    aperture_centre_offset_m: float
+    offset_direction_position_angle_deg: float
+    subreflector_eccentricity: float
+    interfocal_distance_m: float
+    subreflector_axis_angle_deg: float
+    feed_axis_angle_deg: float
+    subreflector_half_angle_deg: float
+    feed: ResolvedGaussianFeed | ResolvedCosinePowerFeed
+    compensation: ResolvedOpticsCompensation
+    shaping: (
+        ResolvedConicSurfaces
+        | ResolvedUniformAperture
+        | ResolvedUniformGaussianAperture
+    )
+
+    def __post_init__(self) -> None:
+        _require_literal(self.kind, "offset_dual_reflector", "kind")
+        _require_literal(
+            self.convention, "geometrical_optics_aperture_field_v1", "convention"
+        )
+        for name in (
+            "main_focal_length_m",
+            "aperture_centre_offset_m",
+            "subreflector_eccentricity",
+            "interfocal_distance_m",
+            "subreflector_half_angle_deg",
+        ):
+            _require_float(getattr(self, name), name, positive=True)
+        for name in (
+            "offset_direction_position_angle_deg",
+            "subreflector_axis_angle_deg",
+            "feed_axis_angle_deg",
+        ):
+            _require_float(getattr(self, name), name)
+        eccentricity = self.subreflector_eccentricity
+        if self.system not in ("gregorian", "cassegrain"):
+            raise ValueError("system must be 'gregorian' or 'cassegrain'")
+        if eccentricity == 1.0 or (eccentricity < 1.0) != (self.system == "gregorian"):
+            raise ValueError(
+                "subreflector_eccentricity must be below 1 for a gregorian system "
+                "and above 1 for a cassegrain one"
+            )
+        if self.subreflector_half_angle_deg >= 90.0:
+            raise ValueError("subreflector_half_angle_deg must be below 90")
+        if not -360.0 <= self.offset_direction_position_angle_deg <= 360.0:
+            raise ValueError(
+                "offset_direction_position_angle_deg must lie in [-360, 360]"
+            )
+        for name in ("subreflector_axis_angle_deg", "feed_axis_angle_deg"):
+            if not -180.0 < getattr(self, name) < 180.0:
+                raise ValueError(f"{name} must lie strictly between -180 and 180")
+        _require_exact(self.feed, _OPTICS_FEED_TYPES, "feed")
+        _require_exact(self.compensation, (ResolvedOpticsCompensation,), "compensation")
+        _require_exact(self.shaping, _OPTICS_SHAPING_TYPES, "shaping")
+
+
+@dataclass(frozen=True, slots=True)
 class ResolvedShortDipoleBeamModel(_ResolvedValue):
     """The analytic full-efield crossed short (Hertzian) dipole pair.
 
@@ -628,6 +788,7 @@ ResolvedAnalyticBeamModel = (
     | ResolvedAnalyticalIlluminationBeamModel
     | ResolvedNumericalIlluminationBeamModel
     | ResolvedShortDipoleBeamModel
+    | ResolvedOffsetDualReflectorBeamModel
 )
 _ANALYTIC_MODEL_TYPES = (
     ResolvedCircularApertureBeamModel,
@@ -636,6 +797,7 @@ _ANALYTIC_MODEL_TYPES = (
     ResolvedAnalyticalIlluminationBeamModel,
     ResolvedNumericalIlluminationBeamModel,
     ResolvedShortDipoleBeamModel,
+    ResolvedOffsetDualReflectorBeamModel,
 )
 
 
@@ -2069,6 +2231,7 @@ def _effective_assignment_dimensions(
     if type(model) in {
         ResolvedAnalyticalIlluminationBeamModel,
         ResolvedNumericalIlluminationBeamModel,
+        ResolvedOffsetDualReflectorBeamModel,
     }:
         return {"kind": "circular", "diameter_m": antenna_diameter_m}
     if type(model) is ResolvedShortDipoleBeamModel:
@@ -2782,6 +2945,13 @@ __all__ = [
     "ResolvedMixedBeamsInput",
     "ResolvedNumericalIlluminationBeamModel",
     "ResolvedOffsetReflector",
+    "ResolvedConicSurfaces",
+    "ResolvedCosinePowerFeed",
+    "ResolvedGaussianFeed",
+    "ResolvedOffsetDualReflectorBeamModel",
+    "ResolvedOpticsCompensation",
+    "ResolvedUniformAperture",
+    "ResolvedUniformGaussianAperture",
     "ResolvedShortDipoleBeamModel",
     "LoadedBeamState",
     "ResolvedOpenWaveguideIllumination",

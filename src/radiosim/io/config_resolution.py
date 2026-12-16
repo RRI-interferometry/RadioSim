@@ -1211,11 +1211,51 @@ def _resolve_reflector(
     raise TypeError(f"unsupported reflector type {type(reflector).__name__}")
 
 
+def _resolve_offset_dual_reflector(
+    model: beam_input.OffsetDualReflectorBeamModelConfig,
+) -> resolved_beams.ResolvedOffsetDualReflectorBeamModel:
+    feed = model.feed
+    compensation = model.compensation
+    shaping = model.shaping
+    return resolved_beams.ResolvedOffsetDualReflectorBeamModel(
+        "offset_dual_reflector",
+        model.convention,
+        model.system,
+        model.main_focal_length_m,
+        model.aperture_centre_offset_m,
+        model.offset_direction_position_angle_deg,
+        model.subreflector_eccentricity,
+        model.interfocal_distance_m,
+        model.subreflector_axis_angle_deg,
+        model.feed_axis_angle_deg,
+        model.subreflector_half_angle_deg,
+        resolved_beams.ResolvedGaussianFeed("gaussian", feed.edge_taper_db)
+        if isinstance(feed, beam_input.GaussianFeedConfig)
+        else resolved_beams.ResolvedCosinePowerFeed("cosine_power", feed.exponent),
+        resolved_beams.ResolvedOpticsCompensation(
+            "mizuguchi_dragone", compensation.max_equivalent_tilt_deg
+        )
+        if isinstance(compensation, beam_input.MizuguchiDragoneClaimConfig)
+        else resolved_beams.ResolvedOpticsCompensation("not_claimed", None),
+        resolved_beams.ResolvedConicSurfaces("conic")
+        if isinstance(shaping, beam_input.ConicSurfacesConfig)
+        else resolved_beams.ResolvedUniformAperture("uniform")
+        if isinstance(shaping, beam_input.UniformApertureConfig)
+        else resolved_beams.ResolvedUniformGaussianAperture(
+            "uniform_gaussian",
+            shaping.edge_taper_db,
+            shaping.uniform_radius_fraction,
+        ),
+    )
+
+
 def _resolve_analytic_model(
     model: beam_input.AnalyticBeamModelConfig,
 ) -> resolved_beams.ResolvedAnalyticBeamModel:
     if isinstance(model, beam_input.ShortDipoleBeamModelConfig):
         return resolved_beams.ResolvedShortDipoleBeamModel("short_dipole")
+    if isinstance(model, beam_input.OffsetDualReflectorBeamModelConfig):
+        return _resolve_offset_dual_reflector(model)
     if isinstance(model, beam_input.CircularApertureBeamModelConfig):
         offset = model.offset_reflector
         return resolved_beams.ResolvedCircularApertureBeamModel(

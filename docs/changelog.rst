@@ -783,6 +783,28 @@ Added
   and the UVData, UVFITS and Measurement Set exports (whose feed metadata can
   record only an ideal feed). ``ReceptorConfigJones.is_unitary()`` is now
   computed from the matrices instead of returning ``True``.
+- **Offset dual reflectors, conic and shaped (D17, row 30).** A new analytic
+  beam, ``beams.model.kind: offset_dual_reflector``, traces an unblocked offset
+  Gregorian or Cassegrain pair in geometrical optics and transforms its aperture
+  field (amplitude, uniform phase, polarization turn). Every field is required,
+  including ``compensation`` (``mizuguchi_dragone`` with a tilt tolerance, or
+  ``not_claimed``) and ``shaping`` (``conic``, ``uniform``, ``uniform_gaussian``). A
+  claimed but unmet Mizuguchi-Dragone condition is refused with the angle that
+  meets it. Shaped surfaces are solved from the equal-path and ray-tube power
+  conditions, not from a concentric mapping, so the cross-polarization shaping
+  brings back is in the beam: up to 4.5 degrees of aperture rotation and a
+  -29.5 dB peak for a uniform aperture on an 18 m design with a 55 degree cone and
+  a 16 dB feed, where the generating conics have none. ``E = a I + b J`` as for
+  ``offset_reflector``, so it works on every mount and receptor frame. The traced
+  rays agree with an independent vector trace to 2e-14 m, and a tilted pair's
+  response with a brute-force integration to 2e-13. Diffraction, spillover,
+  struts and feed interaction are not modelled: against a physical-optics
+  integration of the same geometry the boresight-normalized beam differed by 0.095
+  to 0.028 of the peak for a compensated pair's subreflector 5 to 40 wavelengths
+  across, and the diffraction cross-polarization it misses is -30 to -47 dB; those
+  beams enter as BeamFITS files. Blocked pairs, ``beams.squint``,
+  ``aperture_physics`` and ``mmode`` are refused. Six existing analytic-beam
+  documents keep their cube, ``scientific_sha256`` and ``provenance_sha256``.
 - **Analytic beam numerics (row 62).** ``numerical_illumination`` now
   integrates its Hankel transform with converged composite Gauss-Legendre
   panels (two successive panel doublings agree within 256 eps of the

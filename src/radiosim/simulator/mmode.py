@@ -54,6 +54,8 @@ __all__ = [
     "MMODE_GAUSSIAN_EXTENT_MESSAGE",
     "MMODE_M1_SCALAR_ONLY_CODE",
     "MMODE_M1_SCALAR_ONLY_MESSAGE",
+    "MMODE_OFFSET_DUAL_REFLECTOR_CODE",
+    "MMODE_OFFSET_DUAL_REFLECTOR_MESSAGE",
     "MMODE_OFFSET_REFLECTOR_CODE",
     "MMODE_OFFSET_REFLECTOR_MESSAGE",
     "MMODE_POINT_MORPHOLOGY_MALFORMED_CODE",
@@ -94,6 +96,14 @@ MMODE_OFFSET_REFLECTOR_MESSAGE: Final = (
     "its two circular hands sample the scalar pattern at displaced directions, "
     "the same structure as beams.squint, which the m-mode solver refuses; use "
     "rime or remove the block."
+)
+
+#: The exact ``mmode_offset_dual_reflector`` code and message (row 30).
+MMODE_OFFSET_DUAL_REFLECTOR_CODE: Final = "mmode_offset_dual_reflector"
+MMODE_OFFSET_DUAL_REFLECTOR_MESSAGE: Final = (
+    "execution.simulator='mmode' does not support beams.model.kind="
+    "'offset_dual_reflector': its response is a full matrix outside the scalar and "
+    "full-efield beams the m-mode solver was verified with; use rime."
 )
 
 
@@ -771,7 +781,7 @@ def static_public_capability_issues(
 
 
 def _offset_reflector_issues(resolved_beams: object) -> tuple[ConfigIssue, ...]:
-    """Return the ``mmode_offset_reflector`` issue when any antenna carries one.
+    """Return the offset-optics issue of the first antenna that carries one.
 
     The refusal lives in this strategy because the governed solver's public
     rule set cannot change here; it joins that rule set's issues in both the
@@ -787,6 +797,15 @@ def _offset_reflector_issues(resolved_beams: object) -> tuple[ConfigIssue, ...]:
                     "beams",
                     MMODE_OFFSET_REFLECTOR_CODE,
                     MMODE_OFFSET_REFLECTOR_MESSAGE,
+                    stage="unsupported",
+                ),
+            )
+        if getattr(model, "kind", None) == "offset_dual_reflector":
+            return (
+                ConfigIssue(
+                    "beams",
+                    MMODE_OFFSET_DUAL_REFLECTOR_CODE,
+                    MMODE_OFFSET_DUAL_REFLECTOR_MESSAGE,
                     stage="unsupported",
                 ),
             )
