@@ -319,6 +319,11 @@ keeps both fingerprints. With it:
   key, which earlier readers refuse. In Python, `resolve_receiver` takes
   `output_transforms` and `build_noise_plan` takes `internal_coherences`; both
   are for the new models only.
+- `noise.generator` takes `oskar.philox4x32-10.box-muller.v1` next to
+  `radiosim.philox4x32-10.box-muller.v1`, with `noise.autocorrelations` values
+  `oskar_noise_and_bias` and `oskar_noise_only`. A document that names RadioSim's
+  generator is unchanged. In Python, `build_noise_plan` takes `frequencies_hz`,
+  which the OSKAR generator requires.
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
 

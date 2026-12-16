@@ -4470,7 +4470,9 @@
               {
                 "enum": [
                   "noise_and_receiver_bias",
-                  "receiver_bias_only"
+                  "receiver_bias_only",
+                  "oskar_noise_and_bias",
+                  "oskar_noise_only"
                 ],
                 "type": "string"
               },
@@ -4495,7 +4497,10 @@
             "title": "Bandwidth Factor"
           },
           "generator": {
-            "const": "radiosim.philox4x32-10.box-muller.v1",
+            "enum": [
+              "radiosim.philox4x32-10.box-muller.v1",
+              "oskar.philox4x32-10.box-muller.v1"
+            ],
             "title": "Generator",
             "type": "string"
           },
