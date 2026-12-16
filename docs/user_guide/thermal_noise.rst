@@ -645,13 +645,16 @@ the covariance between products.
 m-mode
 ------
 
-``mmode`` runs the same post-solve stage. It is refused with
-``mmode_noise_internal_autocorrelations`` when the sky is included and the
-selection does not publish every autocorrelation the noise needs, because the
-m-mode solver cannot solve those autocorrelations separately. Select
-``correlations: all``, use ``sky_temperature: excluded``, or use ``rime``.
-``array_covariance`` needs every pair of the instrument's antennas and is refused
-with ``mmode_noise_internal_baselines`` when the selection drops one.
+``mmode`` runs the same post-solve stage, and solves the pairs the noise needs but
+the selection drops, as ``rime`` does: the autocorrelations, every pair of the
+instrument under ``array_covariance``, and under a correlated model with ``jones.M``
+the same pairs again without the closure error. That is a second complete m-mode
+solve, with its own frame certificate and truncation gate, so it roughly doubles
+the run time of a cross-only selection and can be refused where the published
+pairs passed; the error then carries a note naming the internal pairs. The
+published noiseless cube and its digest are those of the same run without
+``noise:``. The internal powers carry the m-mode truncation deficit, like every
+m-mode visibility.
 
 A complete section
 ------------------

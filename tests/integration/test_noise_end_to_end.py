@@ -20,7 +20,6 @@ from radiosim.core.noise import (
     NoiseUnsupportedError,
 )
 from radiosim.core.result import SimulationResult
-from radiosim.io.config_resolution import UnsupportedConfigError
 from tests.fixtures.configs import backend_execution, hybrid_config_mapping
 from tests.support.digest_cells import assert_digest_in_cell
 
@@ -449,21 +448,114 @@ def test_uvfits_and_ms_write_the_chosen_weight_meaning(
         assert np.all(weight_column == 1.0)
 
 
-def test_mmode_refuses_noise_that_needs_internal_autos(tmp_path: Path) -> None:
+def _witnessed_mmode_pairs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **sections: Any
+) -> list[tuple[tuple[tuple[int, int], ...], tuple[str, ...]]]:
+    """Run an m-mode document with a stand-in solver that returns flat spectra.
+
+    Returns the baseline pairs and the baseline terms of every solve the run
+    asked for: the published one, then any internal one.
+    """
+    from radiosim.simulator.base import SkySolveOutcome
+    from radiosim.simulator.mmode import MModeSimulator
     from tests.unit.test_simulator.test_mmode_point_shapes import (
         _compact_mmode_mapping,
     )
 
+    solved: list[tuple[tuple[tuple[int, int], ...], tuple[str, ...]]] = []
+
+    class Stop(Exception):
+        pass
+
+    def solve(self: Any, request: Any) -> Any:
+        pairs = tuple(request.instrument.selected_pairs)
+        solved.append((pairs, request.jones.baseline_letters))
+        if len(solved) == 2:
+            raise Stop
+        shape = (len(request.time_grid), len(pairs), len(request.frequencies), 2, 2)
+        return SkySolveOutcome(
+            receptor_visibilities=request.backend.asarray(np.zeros(shape, complex)),
+            components=("point",),
+            component_element_counts=(1,),
+            execution_path="scalar",
+            component_seconds=(0.0,),
+            solver_record=None,
+        )
+
+    monkeypatch.setattr(MModeSimulator, "solve", solve)
     mapping = _compact_mmode_mapping(tmp_path)
-    mapping["baseline_selection"] = {"correlations": "cross"}
-    mapping["noise"] = _noise(autocorrelations=None)
-    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
-    with pytest.raises(UnsupportedConfigError) as error:
-        simulator.run(progress=False)
-    assert [issue.code for issue in error.value.issues] == [
-        "mmode_noise_internal_autocorrelations"
+    mapping.update(sections)
+    with pytest.raises(Stop):
+        Simulator.from_mapping(mapping, base_dir=tmp_path).run(progress=False)
+    return solved
+
+
+def test_mmode_solves_the_autocorrelations_the_noise_needs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cross-only selection asks the same strategy for the missing autos."""
+    solved = _witnessed_mmode_pairs(
+        tmp_path,
+        monkeypatch,
+        baseline_selection={"correlations": "cross"},
+        noise=_noise(autocorrelations=None),
+    )
+    assert solved == [(((0, 1),), ()), (((0, 0), (1, 1)), ())]
+
+
+@pytest.mark.slow
+def test_a_cross_only_mmode_run_draws_the_noise_of_a_full_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The internally solved autos are the published ones of a full selection.
+
+    The noise of a baseline is a function of its antennas, its sample and the
+    system powers, so the cross of both runs carries the same sigma and the same
+    draw exactly when the internal autocorrelations are right; the bound is
+    rounding, because the two solves sum their baselines in different batches.
+    """
+    from tests.unit.test_simulator.test_mmode_point_shapes import (
+        _compact_mmode_mapping,
+        _load_sky,
+        _sky,
+    )
+
+    _load_sky(monkeypatch, _sky(None))
+    results: dict[str, Any] = {}
+    for correlations in ("cross", "all"):
+        mapping = _compact_mmode_mapping(tmp_path)
+        mapping["baseline_selection"] = {"correlations": correlations}
+        # Receivers weak enough that the sky is a large part of the power.
+        mapping["noise"] = _noise(
+            receiver={"sefd_per_receptor_jy": 2.0},
+            **({"autocorrelations": None} if correlations == "cross" else {}),
+        )
+        results[correlations] = Simulator.from_mapping(mapping, base_dir=tmp_path).run(
+            progress=False
+        )
+    cross, full = results["cross"], results["all"]
+    assert [(b.ant1.number, b.ant2.number) for b in cross.selection.baselines] == [
+        (0, 1)
     ]
-    assert simulator.result is None
+    (index,) = [
+        position
+        for position, b in enumerate(full.selection.baselines)
+        if b.ant1.number != b.ant2.number
+    ]
+    np.testing.assert_allclose(
+        cross.noise_sigma[:, 0], full.noise_sigma[:, index], rtol=1e-13
+    )
+    np.testing.assert_allclose(
+        np.asarray(cross.visibilities)[:, 0],
+        np.asarray(full.visibilities)[:, index],
+        rtol=0.0,
+        atol=1e-13 * float(np.max(np.abs(full.visibilities))),
+    )
+    # The sky matters: without it the sigma is the receiver's alone.
+    receiver = 1.0 / np.sqrt(
+        np.asarray(cross.time_grid.integration_time_seconds)[0] * 1e6
+    )
+    assert float(np.max(cross.noise_sigma)) > 1.2 * receiver
 
 
 @pytest.mark.slow

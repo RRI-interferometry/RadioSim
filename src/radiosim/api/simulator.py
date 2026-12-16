@@ -680,12 +680,7 @@ class Simulator:
             [a.id.number for a in self._instrument_state.instrument.antennas],
         )
         jones = self._resolved.jones
-        if (
-            noise.model != "independent"
-            and jones is not None
-            and jones.M is not None
-            and self._resolved.execution.simulator == "rime"  # mmode refuses M
-        ):
+        if noise.model != "independent" and jones is not None and jones.M is not None:
             return needed
         return tuple(sorted(set(needed) - set(pairs)))
 
@@ -695,7 +690,6 @@ class Simulator:
         Every receiver table is checked against the instrument's antennas and
         the run's channels here, so a missing antenna, an unknown antenna, or a
         channel outside a table is refused before beams, skies or solvers run.
-        An m-mode run that would need an internal solve is refused here too.
         """
         noise = self._resolved.noise
         if noise is None or self._noise_receiver is not None:
@@ -709,41 +703,6 @@ class Simulator:
             resolve_receiver,
         )
 
-        internal_pairs = self._internal_noise_pairs()
-        if self._resolved.execution.simulator == "mmode" and internal_pairs:
-            from radiosim.io.config import ConfigIssue
-            from radiosim.io.config_resolution import UnsupportedConfigError
-
-            if all(p != q for p, q in internal_pairs):
-                raise UnsupportedConfigError(
-                    [
-                        ConfigIssue(
-                            "noise.model",
-                            "mmode_noise_internal_baselines",
-                            "execution.simulator='mmode' cannot compute the "
-                            "internal baselines that model 'array_covariance' "
-                            "needs when the selection does not publish every pair "
-                            "of the instrument's antennas; select them all, use "
-                            "another model, or use rime",
-                            stage="unsupported",
-                        )
-                    ]
-                )
-            raise UnsupportedConfigError(
-                [
-                    ConfigIssue(
-                        "noise.sky_temperature",
-                        "mmode_noise_internal_autocorrelations",
-                        "execution.simulator='mmode' cannot compute the internal "
-                        "autocorrelations that sky_temperature "
-                        "'run_autocorrelations' needs when the selection does not "
-                        "publish every used antenna's autocorrelation; select "
-                        "correlations 'all', use sky_temperature 'excluded', or "
-                        "use rime",
-                        stage="unsupported",
-                    )
-                ]
-            )
         receptors = self.receptors
         native_output = {"linear": "linear_xy", "circular": "circular_rl"}
         antennas = self._instrument_state.instrument.antennas
@@ -912,9 +871,17 @@ class Simulator:
             request = dataclasses.replace(
                 base_request, instrument=internal_view, jones=internal_jones
             )
-            solved = np.asarray(
-                backend.to_numpy(solver.solve(request).receptor_visibilities)
-            )
+            try:
+                outcome = solver.solve(request)
+            except Exception as error:
+                # An m-mode solve certifies its own pairs, so the internal one
+                # can be refused after the published one passed.
+                error.add_note(
+                    "raised while solving the pairs the noise needs but the "
+                    f"selection does not publish: {missing}"
+                )
+                raise
+            solved = np.asarray(backend.to_numpy(outcome.receptor_visibilities))
             internal = {pair: solved[:, index] for index, pair in enumerate(missing)}
         correlated = noise.model != "independent"
         time_grid = self._resolved.observation.time_grid
@@ -1492,7 +1459,7 @@ class Simulator:
                     SERVICE_DISPLAY_NAMES.get(service, service)
                 )
         payload_rules = "its payload decides the sky-representation checks" + (
-            ", the m-mode spectrum check (sampled, log-polynomial, ordinary-polynomial)"
+            ", the m-mode elevation checks of jones.T and jones.Z"
             " and the m-mode source-shape check (malformed axes, Gaussian extent)"
             if is_mmode
             else ""
@@ -1552,8 +1519,7 @@ class Simulator:
 
         visibility_config = self._resolved.visibility
         sky_representation = visibility_config["sky_representation"]
-        # Absent for point sources, which sum no pixels, and for an m-mode
-        # document, whose HEALPix sky is refused at run(): no advice for either.
+        # Absent for point sources, which sum no pixels: no advice for them.
         pixel_sum_accuracy = visibility_config.get("pixel_sum_accuracy")
         allow_lossy_point_materialization = visibility_config.get(
             "allow_lossy_point_materialization", False
@@ -2183,15 +2149,12 @@ class Simulator:
             build_simulation_result,
         )
 
-        # The selected backend owns output wrapping/transfer. M-mode's
-        # numerical pipeline executes in NumPy regardless of that selection.
-        computation_backend = backend
+        # M-mode runs its per-m products and time synthesis on the selected
+        # backend, always in double precision; the execution policy of its solver
+        # record says which stages stay on the host.
+        actual_precision = backend.precision or PrecisionConfig.double()
         if self._resolved.execution.simulator == "mmode":
-            from radiosim.backends import get_backend
-
-            computation_backend = get_backend("numpy")
-
-        actual_precision = computation_backend.precision or PrecisionConfig.double()
+            actual_precision = PrecisionConfig.double()
         result_dtype = np.dtype(backend.get_complex_dtype("output")).name
         elapsed_before_result = time.perf_counter() - t_start
         performance = ResultPerformance(
@@ -2217,18 +2180,18 @@ class Simulator:
             phase_center=self.phase_center,
             backend_provenance=BackendResultProvenance(
                 requested_backend=self._resolved.execution.backend_strategy,
-                actual_backend=computation_backend.name,
+                actual_backend=backend.name,
                 requested_precision=self._resolved.execution.precision.model_dump(
                     mode="json"
                 ),
                 actual_precision=actual_precision.model_dump(mode="json"),
                 result_dtype=result_dtype,
-                device_kind=computation_backend.device_kind,
+                device_kind=backend.device_kind,
                 # Whether the compiled kernel ran in this solve, not whether
-                # the backend could compile: an m-mode run computes on NumPy,
+                # the backend could compile: an m-mode run compiles nothing,
                 # and a direct run whose sources never rise calls no kernel.
-                compilation_used=computation_backend is backend
-                and getattr(backend, "compiled_calls", 0) > compiled_calls_before,
+                compilation_used=getattr(backend, "compiled_calls", 0)
+                > compiled_calls_before,
             ),
             solver_provenance=(
                 # The solver record is a strict tagged union.  A direct run keeps

@@ -658,13 +658,14 @@ class TestStorageAndExports:
         """m-mode's public rule set no longer refuses them (queue row 103,
         stage B); it evaluates them with the same evaluator, checked in
         ``test_mmode_point_spectra.py``."""
+        from radiosim.core.jones_terms import EMPTY_JONES_TERMS
         from radiosim.core.mmode import solver
 
         request = SimpleNamespace(
             sky_model=None,
             sky_representation="point_sources",
             source_arrays=_full_point().as_source_arrays(),
-            jones=SimpleNamespace(is_empty=True),
+            jones=EMPTY_JONES_TERMS,
             beam_system=SimpleNamespace(
                 state=SimpleNamespace(resolved=SimpleNamespace(assignments=()))
             ),

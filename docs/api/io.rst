@@ -204,15 +204,17 @@ which names
 the time-grid, frame and harmonic conventions, the sidereal sample count and
 the ``lmax``/``mmax``/``quadrature_nside`` truncation, the quadrature and
 truncation policies, the tangent polarization frame, the Stokes ``V`` basis
-bridge, the bundled IERS table digest, the frame-certificate digest and the
-transform execution policy.  That arm's key set is ordered, so it is the one
+bridge, the bundled IERS table digest, the frame-certificate digest, the
+transform execution policy and the complete truncation-gate record
+(``direct_gate``).  That arm's key set is ordered, so it is the one
 provenance payload written in its declared order rather than alphabetically,
 and a reader that cannot reproduce the order refuses the file rather than
 accepting a re-sorted subset.  ``LoadedSimulationResult.solver`` returns the
 reconstructed arm — ``MModeSolverResultProvenance`` for an m-mode file — so a
-deserialized result is never silently relabelled ``rime``.  The gate record and
-frozen certificate cubes an m-mode *run* carries are deliberately outside the
-stored snapshot; the deserialized arm refuses them rather than returning a
+deserialized result is never silently relabelled ``rime``.  Its
+``direct_gate`` is the record of the run that wrote the file.  The identities of
+the frozen certificate cubes an m-mode *run* carries are outside the stored
+snapshot; the deserialized arm refuses them rather than returning a
 plausible-looking zero.
 
 An m-mode run's UTC sample centres and integration widths are mapped from its

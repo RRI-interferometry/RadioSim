@@ -523,6 +523,130 @@ All notable changes to RadioSim are documented here.
     rate is held at its value at the sample centre), that the factor can be
     negative, and that the latitude in the fringe rate is geodetic.
 
+- **m-mode: the troposphere on a lower sky (every m-mode** ``scientific_sha256``
+  **moves; cubes of runs with** ``T`` **change within their recorded deficit).**
+  ``jones.T`` passed the truncation gate with the lowest source at 35 deg and failed
+  at 20. The slow factor was the opacity, not the delay or the horizon: the delay
+  common to two antennas cancels (a 20 deg sky passed with the delay alone and the
+  ``simple`` mapping), and no source of such a sky meets the horizon. Below the
+  lowest source the kernel is free, and the solver folded the direction there down
+  to 0.27 of the lowest ``sin(el)``, where ``1 / sin(el)`` is 3.7 times its value at
+  that source. It now continues ``1 / sin(el)`` itself, as a Taylor polynomial about a
+  mirror plane just below the horizon, with an order that grows with ``lmax``; at
+  and above the lowest source nothing changes, bit for bit. No gate limit changed.
+  Two polarized sources at latitude -50, 3.4 to 4 m baselines, 50 MHz, 0.05 neper of
+  zenith opacity, ``quadrature_nside`` 32: the gate passes at 22.5 deg from ``lmax``
+  16 and at 20 deg from 24, with ``simple`` and ``niell``, and at 17.5 deg (``lmax`` 24)
+  and 15 deg (40) with ``simple``. At 20 deg and ``lmax`` 24 tier 1c's residual fell
+  from 1.2e-3 to 1.1e-4 of the largest visibility. Each of these runs differs from
+  ``rime`` by its recorded deficit to 3e-6. 12.5 deg is still refused at ``lmax`` 32
+  and 48. At 35 deg the converged cube is within 2.4e-6 of ``rime`` (7.7e-6 before, 50
+  and 60 MHz), and the ``simple`` mapping now passes at 60 MHz too. The refusal of a
+  run with ``T`` names its lowest elevation and
+  these limits.
+
+- **m-mode: a static turbulent ionosphere (every m-mode** ``scientific_sha256``
+  **moves).** ``jones.Z.tec.kind: turbulent`` without a ``drift`` runs under
+  ``execution.simulator: mmode``; the refusal ``mmode_ionosphere_turbulent`` is gone.
+  The screen's uniform background takes the harmonic path. What its fluctuation
+  adds is integrated exactly along each source's own track, over every exposure,
+  with panels that follow the screen's 1 m wavelength, so the screen is nowhere
+  band-limited. The certificate integrates the same tracks with a 64- and a
+  128-node rule on different panels and in both frames. No gate or certificate
+  limit changed, and a screen too strong for the frozen frame is refused by the
+  certificate. Fixture: three antennas with 3.4 to 4 m baselines, 50 MHz, 0.1 TECU
+  rms at 10 km, two polarized sources 8 and 15 deg from the pole, ``lmax`` 16, 49
+  samples. The fluctuation moves the cube by 7.7e-3 of the largest visibility, the
+  run passes with a deficit of 3.257e-4 (3.255e-4 with the uniform column alone),
+  and the certificate's frame error is 7.8e-5 Jy of its 7.9e-5 limit. For one
+  exposure of a source 1.5 deg from the pole, the fluctuation agrees with ``rime``
+  to 6e-6 of itself on ``rime``'s own directions. Each rule takes 7.6e4 nodes
+  per source and exposure there, and the integral 10 minutes with 6 workers on an
+  M1 Max;
+  ``execution.solver.workers`` now sets the threads of this integral.
+  The refusal's stated evidence was itself wrong: it compared the harmonic sum
+  with a ``rime`` average of eight samples per exposure, which does not resolve the
+  screen. On the first exposure of the 15 deg source the resolved fluctuation is
+  3.9e-3 Jy, and the eight-sample average misses it by 8.4e-3 Jy.
+
+- **m-mode: sources near and across the horizon, polarized** ``celestial`` **and**
+  ``az_za`` **frames, a better frozen frame and a stated accuracy (breaking; every
+  m-mode** ``scientific_sha256`` **moves).** Fractions below are of the run's
+  largest visibility; the fixture has three antennas with 3.4 to 4 m baselines and
+  2.5 m dishes at 50 MHz, ``lmax`` 16 unless stated, and ``rime`` is averaged over
+  each exposure.
+
+  - **The frame certificate no longer refuses a source that rises or sets.** It
+    took the sign of the elevation over an exposure piece beside a horizon root
+    from an interval bound that treats the three terms of ``A cos + B sin + C`` as
+    independent, so the bound straddled zero and the whole exposure went under the
+    error disk: 0.63 and 0.70 Jy against a 5e-5 Jy limit for a 1.1 Jy source at
+    Dec -30 and +20 deg under the short dipole. A piece outside every root
+    enclosure has one sign, and its midpoint gives it. The same two runs now have
+    1.4e-6 and 8.7e-7 Jy. No limit of the certificate changed.
+  - **Each source takes the transfer its horizon behaviour needs.** One that stays
+    up all day takes the transfer without the horizon's step, which is smooth and
+    equals the kernel wherever the source goes; one that rises or sets takes the
+    transfer with the step; one that never rises is left out. Circumpolar skies
+    used to carry the unresolved step of a horizon they never meet: a source at
+    Dec -60 deg, 0.7 deg above the horizon at its lowest, missed ``rime`` by 0.44
+    and now by 2.7e-6; two polarized sources under ``ludwig3`` by 8.65e-2 and now
+    by 2.9e-4; a map zero north of Dec -62 deg (``nside`` 4) by 1.5e-2 and now by
+    1.8e-4; the runs with ``T``, ``Z``, squint, tilts or all ten Jones terms by
+    2.2e-2 to 2.7e-2 and now by 6e-4 to 9e-4.
+  - **The horizon's step is integrated on the half sphere above it.** On the
+    iso-Gauss grid the horizon crosses the rings, and ``quadrature_nside`` 8 and 16
+    gave cubes 0.05 to 0.08 Jy apart for those two crossing sources; the new grid
+    gives 3.6e-8 Jy.
+  - **What crossing sources cost.** Their harmonic sum still converges slowly: at
+    Dec -40 to 40 deg the difference from the direct sum is 0.13 to 0.23 at
+    ``lmax`` 16 and 0.05 to 0.11 at 32. The gate refuses a source whose track runs
+    beside the horizon (within about 10 deg of the circumpolar limits here). A
+    full-sky ``nside`` 4 map passes the certificate; the gate refused it at ``lmax``
+    16 (0.114) and passed it at 32 (0.068). The table is in :doc:`user_guide/configuration`.
+  - **Polarized** ``celestial`` **and** ``az_za`` **runs converge where no source is
+    near the singular point.** The receptor basis winds about the celestial poles
+    or the zenith, and the kernel's jump there made every source converge as
+    ``l**-2``. The response is now multiplied by a window that is 1 wherever a
+    visible source goes and 0 at that point. ``az_za`` passes the gate with the
+    closest source 31 deg from the zenith at ``lmax`` 24 (residual 3.7e-4), and
+    ``celestial`` with one 22 deg from the pole at 32 (3.7e-4); 15 deg from the pole
+    needed 48. Closer sources are still refused, as are all three at ``lmax`` 16.
+  - **Frame model** ``radiosim.frozen-cirs-rigid-era.v2``. The celestial frame is
+    frozen at the middle of the cycle instead of its start, and the site's diurnal
+    aberration is applied as a fixed map of ground directions. Over a day the
+    largest direction error against Astropy fell from 3.0e-6 to 1.1e-6 rad (400
+    directions, 9 times), and at the anchor it is 9e-11 rad. ``v1`` is refused with
+    guidance.
+  - **Gate** ``sci004_two_tier_direct.v5``. Tier 1b, which was recorded only, now
+    holds the production cube's quadrature shell to tier 1a's ``1e-8`` limits. Tier
+    2 also accepts a deficit within ``1e-8`` of the largest visibility, where two
+    levels at rounding noise have no ratio. No other limit changed.
+  - **New required field** ``execution.mmode.deficit_tolerance``: the largest
+    tier-2 deficit accepted, as a fraction of the largest direct visibility, or
+    ``recorded_only``. The gate used to pass deficits of several per cent without
+    being asked.
+  - **The gate record is stored.** ``result.solver.direct_gate`` is part of the
+    solver snapshot, so it enters ``scientific_sha256`` and every result file, and a
+    loaded HDF5 result returns it instead of refusing. HDF5 files of m-mode results
+    written before this are refused for the missing key.
+  - **The dense stages run on the selected backend.** The per-``m`` products and the
+    time synthesis of every cube go through ``contract_per_m_block`` and
+    ``synthesize_time_series`` on ``execution.backend``, in blocks from
+    ``schedule_mmode_blocks``; they used to run in NumPy whatever was selected, and
+    ``actual_backend`` now names the selected backend. A ``working_memory_bytes``
+    below one block is refused at ``run()``. JAX-CPU agrees with NumPy to 1.4e-15 and
+    Dask with whole-array chunks bit for bit. NumPy stays the fastest: see :doc:`user_guide/backends`.
+  - **The horizon scan is smaller and faster.** Each direction is cut at its own
+    frozen roots instead of at every direction's, so its matrix no longer grows with
+    the square of the direction count. A complete run at ``lmax`` 16 and
+    ``quadrature_nside`` 8 took 98 s against 162 s on an M1 Max. The
+    scan evaluates 4253 boundaries per direction at ``lmax`` 32 with 79 samples
+    instead of 24821, and at ``lmax`` 64 with 143 samples its matrix is 2.0 GiB
+    instead of 39.2 GiB. A complete unpolarized run at ``lmax`` 64 (two sources,
+    145 samples, ``quadrature_nside`` 32) now finishes: 37 minutes on one core and
+    17.8 GiB on an x86-64 machine with 92 GiB.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
@@ -923,6 +1047,100 @@ Added
   one four-antenna layout (six cross baselines up to 923 m, six samples 600 s
   apart, 120 and 150 MHz, 200 random sources binned at nside 16) the two
   cubes differ by 9.0e-5 of the largest visibility.
+
+- **m-mode: stationary Jones terms, squint, pointing offsets and internal noise
+  solves (breaking; every m-mode** ``scientific_sha256`` **moves).**
+  ``execution.simulator: mmode`` takes ``G``, ``B``, ``Rc``, ``Kd``, ``X``, ``D``,
+  ``T``, ``Z``, ``M`` and the bandwidth half of ``Q`` wherever they are fixed to the
+  antennas or to the ground over the run, through the direct solver's own term
+  objects and chain order, plus ``beams.squint`` and ``beams.pointing`` (full-efield
+  beams included). Kinds that change with time are refused by their own codes
+  (``mmode_static_gain``, ``mmode_time_smearing``, ``mmode_ionosphere_drift``,
+  ``mmode_ionosphere_ionex``, ``mmode_ionosphere_field_epoch``); the config-time
+  gain rule, which read only the array-wide ``time_model``, now also reads the
+  per-antenna ones and ``fluctuation``. ``T`` is
+  refused for a sky that reaches the horizon (``mmode_troposphere_horizon``). Below
+  the lowest elevation a visible source reaches, the kernel of ``T``, ``Z`` and a
+  displaced beam is continued by a smooth fold of the direction; at and above it
+  the direction is unchanged bit for bit. Measured on three antennas
+  (baselines of 3.4 to 4 m, 2.5 m dishes) and two polarized circumpolar sources
+  above 35 degrees: with the horizon left out, at 50 and 60 MHz, the terms measured were within
+  8.9e-6 of ``rime`` (averaged over each exposure; fraction of the largest
+  visibility), against 6.2e-6 for the same fixture without them, except constant IONEX
+  maps at 1.2e-4. Through the certificate and
+  the gate at 50 MHz, ``lmax = 16``, ``quadrature_nside = 16``, ten runs passed and differed
+  from ``rime`` by 2.2 to 2.7 per cent, equal to the recorded tier-2 deficit to 3.0e-6;
+  at ``quadrature_nside = 8`` tier 1a refused each run with ``T``, ``Z``, squint or a tilt.
+  No gate limit changed. A cross-only selection with
+  ``sky_temperature: run_autocorrelations``, and the correlated noise models, now
+  run under ``mmode``: the missing pairs are solved in a second m-mode solve and not
+  published. The input identity of a run with Jones terms names each term's
+  recorded configuration (it named the class only, which no run could reach).
+  ``beams.model.offset_reflector``, general feed pairs, single feeds and tracked phase
+  centres stay refused. The stored m-mode characterization observations, stale
+  since four earlier merges, are re-measured, and each family run is now compared
+  with them.
+
+- **m-mode: HEALPix and hybrid skies, every point spectrum, and four harmonic
+  fixes (breaking; every m-mode** ``scientific_sha256`` **moves).**
+  ``execution.simulator: mmode`` now integrates ``healpix_map`` and ``hybrid``
+  skies: every stored pixel with a non-zero Stokes value is a delta function at
+  its centre carrying its flux density, converted per channel as the ``rime``
+  HEALPix solver converts it (the model's ``brightness_conversion`` for Stokes
+  I, Rayleigh-Jeans for Q, U and V, the whole-map ``T > 0`` rule under
+  ``planck``), in canonical RING order for RING, NEST and sparse maps alike,
+  with Q and U carried from the map's ``icrs`` or ``galactic`` basis into the
+  frozen ``CIRS(t0)`` one; point and pixel coefficients are added before the
+  transfer product. Sampled, log-polynomial and ordinary-polynomial point
+  spectra are evaluated by the ``rime`` point solver's own steps
+  (``tabulate_source_arrays``, then ``evaluate_point_flux_at_freq``).
+  ``mmode_public_components`` and ``mmode_public_spectrum`` are removed; the
+  frame certificate and the truncation gate decide such runs as they decide
+  point ones. A run that passes may still differ from ``rime`` by per cents,
+  because tier 2 has no absolute bound. Measured as the largest
+  ``|V_mmode - V_rime|`` over the largest ``|V_rime|`` of the run, with ``rime``
+  averaged over each exposure (three antennas, baselines of 3.4 to 4 m, 50 and
+  60 MHz, a full sidereal day, ``lmax = 16``, ``mmax = 15``,
+  ``quadrature_nside = 8``): maps that are zero north of declination -62 deg
+  passed the gate and differed by 1.51 to 2.06 per cent at map ``nside = 4``
+  (11 or 12 non-zero pixels; scalar RING and ``planck`` sparse 1.52, polarized
+  sparse 1.51, polarized Galactic NEST 2.06, hybrid with two point sources
+  1.52 scalar and 1.51 polarized) and by 0.71 to 0.74 per cent at map
+  ``nside = 8`` (40 or 46 non-zero pixels). Two point sources alone differed by
+  9.7 per cent unpolarized, which passed, and by 8.6 to 8.7 per cent polarized
+  (``ludwig3``; power-law, sampled and polynomial spectra), which the gate
+  refused at tier 1a. In every case the difference equals the gate's recorded
+  tier-2 deficit to within 2e-6 of the largest visibility. The one
+  full-sky map measured (``nside = 4``) was refused by
+  the frame certificate (``cube_max`` 1.1e3 Jy against a 7.5e-2 Jy limit).
+  New config rule ``mmode_quadrature_azimuth``: ``mmax`` must be below
+  ``2 * quadrature_nside``. On the ``nside = 8`` transfer grid the overlap of
+  ``Y_{16,16}`` and ``Y_{16,-16}`` was ``1.0000000000000029`` (exactly ``0`` on
+  the sphere), so ``lmax = mmax = 16`` there projected two modes onto one; the
+  characterization families moved to ``mmax = 15``, and ``qcheck`` is now
+  ``next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))``, which states
+  ``lcheck < 2 * qcheck`` directly; it changes one accepted pair,
+  ``quadrature_nside = 4`` with ``lmax = 8`` (``qcheck`` 8 to 16).
+  The harmonic seeds are carried as a mantissa
+  and a binary exponent: the spin-2 Wigner seed was exactly ``0`` at
+  ``|m| = 1000``, 1023 and 1024 (``theta = 0.7``) and raised ``OverflowError``
+  at ``|m| = 1031`` and 1100, and the scalar column for ``m = 1000`` at ``theta = 0.3`` was
+  zero at every ``l <= 4000``. Against Wigner's explicit sum in 1600 digits, for
+  ``m`` of 1000 to 1100, ``theta`` of 0.4, 0.7 and 1.2 and ``l <= 2700``, the
+  scalar and spin-2 columns now agree to 1.6e-13 of the column's largest value;
+  relative to a single value the error reaches 3.7e-12 where that value is near
+  a zero of the oscillation. Very small finite values move too: ``d^485_{2,200}``
+  at ``theta = 3.09``, about 2e-161, was wrong by 4e-4 of itself and is now
+  within 1e-13. The ``ut1_manifest`` states
+  UT1 exposure edges (it carried the UTC ones under the UT1 label). The public
+  coefficient functions of ``radiosim.core.mmode.sky`` refuse ``Q``/``U``
+  declared in a catalogue basis (``icrs``, ``galactic``), which they expanded
+  untransported, and take ``MMODE_EXPANSION_TANGENT_FRAME`` instead. The
+  module and ``DirectGateRecord`` docstrings no longer claim a ``1e-8`` bound of
+  the cube against the direct oracle or a tier-1a check of the shared
+  pipeline. ``mmode_m1_scalar_only`` and
+  ``MModeSimulator.validate_scalar_sky_payload``, which nothing called, are
+  removed. See ``docs/migration_guide.md``.
 
 - **Exact UTC time grid, full-precision ``start_time`` and a required
   exposure rule (breaking).** ``obs_time.start_time`` is read digit for digit:

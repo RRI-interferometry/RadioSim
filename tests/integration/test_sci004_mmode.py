@@ -71,13 +71,13 @@ import pytest
 pytestmark = pytest.mark.integration
 
 MMODE_CONVENTION = "radiosim.mmode-forward.v1"
-MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v1"
+MMODE_FRAME_MODEL = "radiosim.frozen-cirs-rigid-era.v2"
 MMODE_HARMONIC_CONVENTION = "radiosim.shaw-polarized-harmonics.v2"
 MMODE_TIME_GRID_CONVENTION = "radiosim.mmode-era-turn-grid.v1"
 MMODE_TANGENT_FRAME_M1 = "not_applicable_scalar_m1"
 MMODE_STOKES_BRIDGE = "radiosim.stokes-ne-theta-phi.v1"
-MMODE_QUADRATURE_POLICY = "iso-gauss-ring-production-plus-qcheck.v1"
-MMODE_TRUNCATION_POLICY = "complete-frozen-direct-plus-local-shells.v1"
+MMODE_QUADRATURE_POLICY = "iso-gauss-ring-and-horizon-hemisphere-plus-qcheck.v2"
+MMODE_TRUNCATION_POLICY = "complete-frozen-direct-plus-local-shells.v2"
 MMODE_EXECUTION_POLICY = "host_harmonics_backend_native_dense_v1"
 
 #: The exact m-mode solver snapshot key set. The two-tier gate does not widen
@@ -103,9 +103,10 @@ MMODE_SNAPSHOT_KEYS: tuple[str, ...] = (
     "iers_table_sha256",
     "frame_certificate_sha256",
     "transform_execution_policy",
+    "direct_gate",
 )
 
-#: The exact ``sci004_two_tier_direct.v4`` field surface, in order.
+#: The exact ``sci004_two_tier_direct.v5`` field surface, in order.
 TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "predicate_id",
     "reference_cube_sha256",
@@ -124,6 +125,7 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "horizon_free_shell_l2_limit",
     "quadrature_shell_max_jy",
     "quadrature_shell_l2",
+    "quadrature_shell_max_limit_jy",
     "horizon_free_direct_cube_sha256",
     "truncation_lmax",
     "truncation_lcheck",
@@ -141,10 +143,13 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "deficit_max_quarter_jy",
     "deficit_max_half_jy",
     "convergence_factor",
+    "reference_max_jy",
+    "deficit_resolved_limit_jy",
+    "deficit_tolerance",
     "pass",
 )
 
-TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v4"
+TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v5"
 
 #: The fixed horizon-free limits and the convergence floor.
 HORIZON_FREE_RELATIVE_LIMIT = 1e-8
@@ -157,7 +162,7 @@ CONVERGENCE_FACTOR_FLOOR = 2.0
 #: kernel, which the measured ``lmax = 20`` and ``24`` variants confirm.
 SIDEREAL_SAMPLES = 49
 LMAX = 16
-MMAX = 16
+MMAX = 15
 QUADRATURE_NSIDE = 8
 
 #: The derived convergence levels for this ``lmax``.
@@ -191,6 +196,7 @@ execution:
     mmax: {MMAX}
     quadrature_nside: {QUADRATURE_NSIDE}
     working_memory_bytes: 1073741824
+    deficit_tolerance: recorded_only
 obs_frequency:
   mode: grid
   starting_frequency: {STARTING_FREQUENCY_MHZ}
@@ -413,9 +419,7 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
 def test_the_mmode_solver_snapshot_carries_its_exact_tagged_fields(tmp_path) -> None:
     """The exact tagged snapshot key set, with no nullable field.
 
-    The measured deficit enters the result's *provenance record* and not this
-    key set, so the twenty keys below are
-    unchanged by the two-tier gate and the deficit is asserted absent from them.
+    The complete gate record, the measured deficit among it, is its last key.
     """
     result = _run(tmp_path)
     snapshot = result.solver.as_mapping()
@@ -435,8 +439,8 @@ def test_the_mmode_solver_snapshot_carries_its_exact_tagged_fields(tmp_path) -> 
     assert (snapshot["lmax"], snapshot["mmax"]) == (LMAX, MMAX)
     assert snapshot["quadrature_nside"] == QUADRATURE_NSIDE
     assert all(value is not None for value in snapshot.values())
-    for absent in ("deficit_max_jy", "deficit_l2", "direct_gate"):
-        assert absent not in snapshot
+    assert tuple(snapshot["direct_gate"]) == TWO_TIER_GATE_KEYS
+    assert snapshot["direct_gate"]["deficit_tolerance"] is None
 
 
 # =============================================================================
@@ -452,7 +456,7 @@ def test_the_mmode_solver_snapshot_carries_its_exact_tagged_fields(tmp_path) -> 
 #
 # is raised for the input that omits it.  The solver snapshot then carries that
 # frame as the exact six-key object in place of the scalar
-# ``not_applicable_scalar_m1`` literal, while the twenty-key snapshot set itself
+# ``not_applicable_scalar_m1`` literal, while the snapshot's key set itself
 # is unchanged.
 
 #: The exact tangent-frame literal and its six-key surface.

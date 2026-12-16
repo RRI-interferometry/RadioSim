@@ -1376,6 +1376,32 @@ def test_a_healpix_run_must_state_its_pixel_sum_accuracy(
         )
 
 
+@pytest.mark.parametrize("representation", ["healpix_map", "hybrid"])
+def test_an_mmode_map_must_state_its_pixel_sum_accuracy_too(
+    tmp_path: Path, representation: str
+) -> None:
+    """The m-mode solver sums HEALPix pixels as well, so it is not exempt."""
+    config = RadioSimConfig.model_validate(
+        valid_config_mapping(
+            tmp_path,
+            visibility={"sky_representation": representation},
+            execution={
+                "backend": "numpy",
+                "offline": True,
+                "precision": {"preset": "double"},
+                "simulator": "mmode",
+            },
+        )
+    )
+    codes = [
+        issue.code
+        for issue in collect_config_issues(config)
+        if issue.path == "visibility.pixel_sum_accuracy"
+    ]
+
+    assert codes == ["pixel_sum_accuracy_required"]
+
+
 def test_a_stated_pixel_sum_accuracy_is_accepted_only_for_a_map(
     tmp_path: Path,
 ) -> None:

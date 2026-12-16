@@ -1,17 +1,16 @@
 """m-mode ``integration_fraction`` 0.25 and 0.5 against independent oracles (w3-weak-4).
 
 Geometry: the qualified compact m-mode fixture (two 2.5 m dishes 4 m apart,
-50-52 MHz, ``lmax = mmax = 16``, ``quadrature_nside = 8``) with one circumpolar
-point source, ``sidereal_samples = 49`` (the smallest the m-tail diagnostic
-accepts at ``mmax = 16``: ``2 * mcheck + 1``).  Every m-mode run here returns a
+50-52 MHz, ``lmax = 16``, ``mmax = 15``, ``quadrature_nside = 8``) with one
+circumpolar point source and ``sidereal_samples = 49``.  Every m-mode run here returns a
 result, so its truncation gate passed (it raises ``MModeTruncationGateFailed``
-otherwise).  Each solve takes about five minutes on one core.
+otherwise).  Each solve takes about two minutes on one core.
 
 Two oracles:
 
 1. **The top-hat average, from the solver's own band-limited series.**  An
    m-mode cube is a trigonometric polynomial in the turn coordinate ``u`` with
-   ``|m| <= mmax < N / 2`` (measured: coefficients beyond ``|m| = 16`` are
+   ``|m| <= mmax < N / 2`` (measured: coefficients beyond ``|m| = 15`` are
    7e-12 of the largest), so ``N`` samples determine it.  A run at
    ``integration_fraction = 1e-4`` gives the near-instantaneous series; this
    test interpolates it with its own DFT and averages it over each exposure
@@ -22,18 +21,12 @@ Two oracles:
    effect being checked is 6.4e-5 (``f = 0.25``) and 2.6e-4 (``f = 0.5``).
 
 2. **rime averaged by this test.**  ``rime`` samples instants; this test runs it
-   at the eight Gauss-Legendre nodes of every exposure and averages.  At these
-   dimensions the m-mode cube differs from ``rime`` by the gate's tier-2
-   deficit, the unresolved horizon cut at ``lmax = 16`` (measured 5.4e-2 of the
-   largest rime visibility at ``f = 0.25`` on the cross baseline and 5.0e-2 on
-   the autocorrelations; triage item medium 6, queue rows 65 and 87).  That error has
-   high-``m`` content, so it does not cancel in the difference between two
-   fractions either (54 per cent of the difference).  The comparison is kept at
-   the frozen-frame floor (2e-5 to 6e-5 relative, triage low 1), as a strict
-   xfail that accepts only that deficit: the test raises ``HorizonDeficit``
-   when the residual lies in the measured band, passes when it is inside the
-   floor, and fails outright (``AssertionError``) on anything else, including
-   its own timing checks.
+   at the eight Gauss-Legendre nodes of every exposure and averages.  The source
+   never sets, so the m-mode cube holds no horizon step and the two agree to the
+   frozen-frame error: 1.8e-6 of the largest visibility measured, against a
+   tolerance of 1e-5.  (Until the solver split the sky by what the horizon does to
+   each source, the unresolved step left 5.4e-2, and this test was a strict xfail
+   for it.)
 
    Timing: both grids are uniform in UTC (deviation from a straight line
    1.5e-11 s for m-mode and rime, measured), so the only misalignment is
@@ -42,7 +35,7 @@ Two oracles:
    rounds the start itself, so every sample is at most 0.5 ms from its node,
    and it measures what that does to the visibilities with one extra rime run
    shifted by exactly 1 s: at most 1.0e-7 Jy (measured), against a comparison
-   tolerance of 3.4e-4 Jy.
+   tolerance of 3.4e-5 Jy.
 """
 
 from __future__ import annotations
@@ -67,17 +60,10 @@ SAMPLES = 49
 START = "2025-01-01T00:00:00"
 #: See the module docstring for the floors these come from.
 INTERPOLATION_RTOL = 5e-9
-FRAME_FLOOR_RTOL = 1e-4
+FRAME_FLOOR_RTOL = 1e-5
 #: rime's start is rounded to the millisecond, half a millisecond at most;
 #: 1 ns covers the two-part Julian-date arithmetic.
 START_ROUNDING_S = 0.5e-3 + 1e-9
-#: Residual of the rime comparison at f = 0.25, as a fraction of the largest
-#: averaged rime visibility: 5.384e-2 (measured).  The band is +-5 per cent.
-DEFICIT_BAND = (0.95 * 5.384e-2, 1.05 * 5.384e-2)
-
-
-class HorizonDeficit(Exception):
-    """The m-mode residual against rime is the known tier-2 horizon deficit."""
 
 
 def _sky():
@@ -129,12 +115,13 @@ def _mmode(root: Path, fraction: float, monkeypatch: pytest.MonkeyPatch):
         "simulator": "mmode",
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
-            "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+            "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
-            "mmax": 16,
+            "mmax": 15,
             "quadrature_nside": 8,
             "working_memory_bytes": 1073741824,
+            "deficit_tolerance": "recorded_only",
         },
     }
     monkeypatch.setattr(parallel, "_run_one_loader", lambda *args: _sky())
@@ -160,8 +147,8 @@ def test_mmode_exposure_average_matches_an_independent_top_hat(tmp_path, monkeyp
     coefficients = np.fft.fft(instant, axis=0) / SAMPLES
     modes = np.fft.fftfreq(SAMPLES, 1.0 / SAMPLES)
     scale = np.max(np.abs(instant))
-    # The series is band-limited to mmax = 16, so N = 49 samples determine it.
-    assert np.max(np.abs(coefficients[np.abs(modes) > 16])) < 1e-10 * scale
+    # The series is band-limited to mmax = 15, so N = 49 samples determine it.
+    assert np.max(np.abs(coefficients[np.abs(modes) > 15])) < 1e-10 * scale
     for fraction in (0.25, 0.5):
         solved = np.asarray(
             _mmode(tmp_path / f"f{fraction}", fraction, monkeypatch).visibilities
@@ -220,17 +207,6 @@ def _rime_exposure_average(root: Path, result, monkeypatch) -> tuple[np.ndarray,
     return total, worst_offset * worst_rate
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=HorizonDeficit,
-    reason=(
-        "medium 6 / queue rows 65 and 87: at lmax = 16 the m-mode cube differs "
-        "from rime by the gate's tier-2 horizon deficit; measured max "
-        "|mmode - rime averaged by GL8| = 5.384e-2 of the largest "
-        "visibility at integration_fraction 0.25, against a frame-floor "
-        "tolerance of 1e-4"
-    ),
-)
 def test_mmode_quarter_exposure_matches_rime_averaged_here(tmp_path, monkeypatch):
     result = _mmode(tmp_path / "mmode", 0.25, monkeypatch)
     solved = np.asarray(result.visibilities)
@@ -239,7 +215,4 @@ def test_mmode_quarter_exposure_matches_rime_averaged_here(tmp_path, monkeypatch
     # The start rounding is invisible at the comparison's tolerance.
     assert timing_error < 0.01 * FRAME_FLOOR_RTOL * scale
     residual = float(np.max(np.abs(solved - reference))) / scale
-    if residual <= FRAME_FLOOR_RTOL:
-        return
-    assert DEFICIT_BAND[0] <= residual <= DEFICIT_BAND[1], residual
-    raise HorizonDeficit(f"max |mmode - rime| = {residual:.4e} of the largest |V|")
+    assert residual < FRAME_FLOOR_RTOL

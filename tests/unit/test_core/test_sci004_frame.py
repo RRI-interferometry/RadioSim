@@ -1,6 +1,6 @@
 r"""Tests for the frozen CIRS / rigid-ERA frame of the m-mode solver.
 
-The m-mode frame literal ``radiosim.frozen-cirs-rigid-era.v1`` is a *site-specific
+The m-mode frame literal ``radiosim.frozen-cirs-rigid-era.v2`` is a *site-specific
 and executable* construction, not a shorthand for an unspecified Astropy
 transform:
 
@@ -45,7 +45,7 @@ from typing import Any
 
 import pytest
 
-FRAME_LITERAL = "radiosim.frozen-cirs-rigid-era.v1"
+FRAME_LITERAL = "radiosim.frozen-cirs-rigid-era.v2"
 
 #: Two exact unit literals.
 PM_SOURCE_UNIT = "arcsec"
@@ -222,16 +222,104 @@ def test_the_anchor_polar_motion_matrix_is_recomputed_from_radians() -> None:
     expected = erfa.pom00(frame.xp0_rad, frame.yp0_rad, frame.sp0_rad)
 
     assert np.array_equal(np.asarray(frame.rpom0), np.asarray(expected))
-    assert frame.sp0_rad == float(erfa.sp00(*frame.tt_two_part))
+    assert frame.sp0_rad == float(erfa.sp00(*frame.anchor_tt_two_part))
 
 
 def test_the_anchor_uses_the_geocentric_cirs_frame_without_a_site_location() -> None:
-    """``CIRS(obstime=t0)`` with no ``location``, deliberately."""
+    """``CIRS(obstime=t0)`` at mid-cycle, with no ``location``, deliberately.
+
+    Half a turn of the Earth rotation angle is 0.5 / 1.00273781191135448 UT1
+    days, 43082.05 s; the phase origin stays the first sample.
+    """
     frame = _frozen_frame()
 
     assert frame.cirs_frame_is_geocentric is True
     assert frame.cirs_frame.location is None
-    assert str(frame.cirs_frame.obstime.isot).startswith("2025-01-01T00:00:00")
+    assert str(frame.cirs_frame.obstime.isot).startswith("2025-01-01T11:58:02.0")
+    assert frame.start_time_iso.startswith("2025-01-01T00:00:00")
+
+
+def test_diurnal_aberration_is_the_sites_own_speed_and_keeps_the_horizon() -> None:
+    """Against ``erfa``: the speed from ``pvtob``, the map from ``ab``."""
+    import erfa
+    import numpy as np
+
+    frame = _frozen_frame()
+    position_velocity = erfa.pvtob(
+        math.radians(SITE_LONGITUDE_DEG),
+        math.radians(SITE_LATITUDE_DEG),
+        SITE_HEIGHT_M,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
+    speed = float(np.linalg.norm(position_velocity["v"])) / 299792458.0
+    assert frame.diurnal_aberration_beta == pytest.approx(speed, rel=1e-9)
+
+    rng = np.random.default_rng(4)
+    directions = rng.normal(size=(500, 3))
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    directions[0] = [0.6, 0.8, 0.0]
+    moved = frame.apparent_enu(directions)
+    velocity = np.array([speed, 0.0, 0.0])
+    # ``ab`` adds the Sun's potential at the given distance; 1e30 au leaves none.
+    expected = erfa.ab(directions, velocity, 1e30, math.sqrt(1.0 - speed**2))
+    assert float(np.max(np.abs(moved - expected))) < 1e-15
+    assert float(np.max(np.abs(moved - directions))) > 0.9 * speed
+    assert np.array_equal(np.sign(moved[:, 2]), np.sign(directions[:, 2]))
+    assert float(np.max(np.abs(frame.geometric_enu(moved) - directions))) < 1e-15
+
+
+def test_the_frozen_directions_stay_within_a_day_of_aberration_of_astropy() -> None:
+    """The frozen frame against ``AltAz`` over the cycle.
+
+    Frozen at the start and without diurnal aberration the largest separation
+    was 3.0e-6 rad on this sample; the change of the annual aberration over half a day,
+    20.5 arcsec times half a day's motion, is 8.6e-7 rad of the 1.05e-6 left.
+    """
+    import numpy as np
+    from astropy import units as u
+    from astropy.coordinates import AltAz, EarthLocation, SkyCoord
+    from astropy.time import Time
+
+    from radiosim.core.mmode.solver import frozen_enu_at_phase
+    from radiosim.core.mmode.time import installed_iers_context
+
+    frame = _frozen_frame()
+    rng = np.random.default_rng(11)
+    ra = rng.uniform(0.0, 2.0 * math.pi, 400)
+    dec = np.arcsin(rng.uniform(-1.0, 1.0, 400))
+    cirs = frame.cirs_directions(ra, dec)
+    site = EarthLocation.from_geodetic(
+        SITE_LONGITUDE_DEG * u.deg, SITE_LATITUDE_DEG * u.deg, SITE_HEIGHT_M * u.m
+    )
+    separations: list[float] = []
+    for turn in np.linspace(0.0, 1.0, 9):
+        with installed_iers_context():
+            when = Time(
+                frame.ut1_two_part[0],
+                frame.ut1_two_part[1] + turn / 1.00273781191135448,
+                format="jd",
+                scale="ut1",
+            )
+            observed = SkyCoord(ra * u.rad, dec * u.rad, frame="icrs").transform_to(
+                AltAz(obstime=when, location=site, pressure=0)
+            )
+            altitude, azimuth = observed.alt.rad, observed.az.rad
+        expected = np.stack(
+            (
+                np.cos(altitude) * np.sin(azimuth),
+                np.cos(altitude) * np.cos(azimuth),
+                np.sin(altitude),
+            ),
+            axis=-1,
+        )
+        model = frozen_enu_at_phase(frame, cirs, turn * 2.0 * math.pi)
+        separations.append(float(np.max(np.linalg.norm(model - expected, axis=1))))
+    assert 8e-7 < max(separations) < 1.2e-6
+    # At the anchor itself only what both frames model is left.
+    assert separations[4] < 2e-10
 
 
 def test_the_terrestrial_attitude_is_rpom0_times_the_passive_r3_of_era() -> None:
@@ -342,10 +430,11 @@ def test_outside_slab_signs_use_the_scans_iers_table(
 ) -> None:
     """A controlled ambient table must not change the certified horizon census.
 
-    This is production quadrature node 142 and an exact complement interval
-    from the Python-3.12 public integration failure. Its frozen sign is positive;
-    an alternate polar-motion table puts the operational midpoint below zero.
-    The scan and its later sign census must both use the installed IERS_A table.
+    A quadrature node and an interval whose midpoint lies 1e-9 above the
+    operational horizon, on the side where the frozen sign is positive too; an
+    alternate polar-motion table puts the operational midpoint below zero.  (The
+    original case, node 142 of the Python-3.12 public integration failure, was
+    an interval between the roots of the retired ``v1`` frame.)  The scan and its later sign census must both use the installed IERS_A table.
     """
     from fractions import Fraction
     from types import SimpleNamespace
@@ -363,17 +452,49 @@ def test_outside_slab_signs_use_the_scans_iers_table(
 
     frame = _frozen_frame()
     nodes, _ = quadrature_grid(8)
-    cirs = nodes[142:143]
-    icrs = _cirs_to_icrs(frame, cirs)
-    lo = Fraction("576883631421/53876069761024")
-    hi = Fraction("9230138102883/862017116176384")
-    midpoint = (lo + hi) / 2
+    half = Fraction(1, 98)
+    cycle = (-half, 1 - half)
+
+    def above_the_operational_horizon(node: int) -> tuple[Any, Any, Fraction]:
+        cirs = nodes[node : node + 1]
+        icrs = _cirs_to_icrs(frame, cirs)
+        frozen = frozen_horizon_trajectory(
+            frame, cirs[0], horizon_lo=cycle[0], horizon_hi=cycle[1]
+        )
+        evaluator = _OperationalTrajectory(
+            frame, SimpleNamespace(horizon_domain=cycle), icrs[:, 0], icrs[:, 1]
+        )
+        turn = frozen.roots[0].turn_lo
+        for _ in range(4):  # Newton steps to an operational value of 1e-9
+            excess = float(evaluator.at_pairs([0], [turn])[0]) - 1e-9
+            step = excess / frozen.derivative(float(turn))
+            turn -= Fraction(step).limit_denominator(1 << 60)
+        return frozen, evaluator, turn
+
+    for node in range(140, 240):
+        rings = frozen_horizon_trajectory(
+            frame, nodes[node], horizon_lo=cycle[0], horizon_hi=cycle[1]
+        )
+        if not rings.roots:
+            continue
+        frozen, evaluator, midpoint = above_the_operational_horizon(node)
+        alternate_value = None
+        if frozen.value(float(midpoint)) > 0.0:
+            trial = installed_iers().table.copy(copy_data=True)
+            trial["PM_x"] += shift_x * u.arcsec
+            trial["PM_y"] += shift_y * u.arcsec
+            with earth_orientation_table.set(trial):
+                alternate_value = float(evaluator.at_pairs([0], [midpoint])[0])
+        if alternate_value is not None and alternate_value < 0.0:
+            break
+    else:  # pragma: no cover - the fixture no longer tells the tables apart
+        raise AssertionError("no node distinguishes the two tables")
+    lo, hi = midpoint - Fraction(1, 1 << 50), midpoint + Fraction(1, 1 << 50)
     grid = SimpleNamespace(horizon_domain=(lo, hi))
-    frozen = frozen_horizon_trajectory(frame, cirs[0], horizon_lo=lo, horizon_hi=hi)
-    assert frozen.value(float(midpoint)) > 0.0
-    evaluator = _OperationalTrajectory(frame, grid, icrs[:, 0], icrs[:, 1])
+    frozen = SimpleNamespace(roots=(), value=frozen.value)
+    midpoint = (lo + hi) / 2
     arguments = (
-        [SimpleNamespace(direction_id="transfer_quadrature:production:8:142")],
+        [SimpleNamespace(direction_id=f"transfer_quadrature:production:8:{node}")],
         [frozen],
         [()],
         {},
@@ -413,7 +534,11 @@ def test_outside_slab_signs_use_the_scans_iers_table(
 def test_scan_initial_partition_includes_owned_frozen_bounds(
     monkeypatch: pytest.MonkeyPatch, containers: str
 ) -> None:
-    """Observe the real initial loop without running refinement or a solve."""
+    """Observe the real initial loop without running refinement or a solve.
+
+    The shared grid is evaluated for every direction; a frozen root bound is
+    evaluated for the direction that owns it and for no other.
+    """
     from contextlib import nullcontext
     from fractions import Fraction
 
@@ -442,6 +567,7 @@ def test_scan_initial_partition_includes_owned_frozen_bounds(
         pass
 
     observed: list[Fraction] = []
+    owned_pairs: list[tuple[str, Fraction]] = []
     allocation_shapes: list[tuple[int, int]] = []
 
     class AllocationObserver:
@@ -461,10 +587,15 @@ def test_scan_initial_partition_includes_owned_frozen_bounds(
         def at_common_turn(self, turn: Fraction) -> Any:
             assert type(turn) is Fraction
             observed.append(turn)
-            values = np.ones(3, dtype=np.float64)
-            if turn == upper:
-                raise InitialPartitionCaptured
-            return values
+            return np.ones(3, dtype=np.float64)
+
+        def at_pairs(self, indices: Any, turns: Any) -> Any:
+            assert all(type(turn) is Fraction for turn in turns)
+            owned_pairs.extend(
+                (direction_ids[index], turn)
+                for index, turn in zip(indices, turns, strict=True)
+            )
+            raise InitialPartitionCaptured
 
     owned: Any = [
         [a, b, lower, upper],
@@ -491,7 +622,7 @@ def test_scan_initial_partition_includes_owned_frozen_bounds(
     original = [(id(row), [(id(bound), bound) for bound in row]) for row in owned]
     # Literal grid inventory is independent of production spacing/helpers.
     expected = sorted(
-        [Fraction(n, 16384) for n in (-2, -1, 0, 1, 2, 3, 4, 5, 6, 10, 14)] + [a, b, c]
+        [Fraction(n, 16384) for n in (-2, -1, 0, 1, 2, 3, 4, 5, 6, 10, 14)]
     )
     monkeypatch.setattr(frame_module, "_OperationalTrajectory", RecordingTrajectory)
     monkeypatch.setattr(frame_module, "np", AllocationObserver())
@@ -507,10 +638,16 @@ def test_scan_initial_partition_includes_owned_frozen_bounds(
             direction_ids=direction_ids,
         )
     # The final callback is recorded before stopping; no terminal scan is claimed.
-    assert observed == expected, "initial partition omitted frozen bounds"
-    # No unvisited upper-exterior boundary may hide behind the final sentinel.
-    assert allocation_shapes == [(14, 3)]
-    assert len(observed) == len(set(observed)) == 14
+    assert observed == expected, "the shared partition is the common grid alone"
+    assert allocation_shapes == [(11, 3)]
+    # Each interior bound, for its owner alone; a bound on a shared boundary
+    # (1/8192, the domain's ends) or outside the domain needs no evaluation.
+    assert sorted(owned_pairs) == [
+        ("first", a),
+        ("first", b),
+        ("third", a),
+        ("third", c),
+    ]
     assert [
         (id(row), [(id(bound), bound) for bound in row]) for row in owned
     ] == original

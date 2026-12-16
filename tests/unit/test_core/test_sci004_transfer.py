@@ -333,7 +333,9 @@ def _phase2_spin_two(
 ) -> complex:
     """Return ``_{s}Y_{2m}`` for ``s = +-2`` from the published closed forms.
 
-    Goldberg et al. (1967) for the ``+2`` table; the ``-2`` values follow from
+    The package's ``+2`` table, which is Goldberg et al. (1967)'s spin ``-2``
+    one (``(1 + cos(theta))**2`` at ``m = 2``; the package's spin labels are
+    opposite to Goldberg's); the ``-2`` values follow from
     ``_{-s}Y_lm = (-1)**(s+m) conj(_{s}Y_{l,-m})``.  Writing them out is what
     makes this an independent oracle rather than a second call into the code
     under test.

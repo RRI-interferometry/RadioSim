@@ -231,11 +231,25 @@ def test_the_malformed_refusal_joins_the_other_public_refusals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipeline_sentinel: list[Any]
 ) -> None:
     mapping = _mapping(tmp_path)
-    mapping["jones"] = {"G": {"amplitude_error": 0.02}}
+    mapping["jones"] = {
+        "Z": {
+            "tec": {"kind": "constant", "vertical_tec_tecu": 5.0},
+            "faraday_from_tec": {
+                "field_model": "igrf14",
+                "field_epoch": {"kind": "observation_time"},
+                "field_height": {"kind": "screen_height"},
+                "pierce_point_coordinates": "geocentric",
+            },
+            "minimum_elevation_deg": 1.0,
+        }
+    }
     error = _refused(
         tmp_path, monkeypatch, pipeline_sentinel, _sky([0.0], [30.0]), mapping=mapping
     )
-    assert [i.code for i in error.issues] == ["mmode_public_jones", MALFORMED_CODE]
+    assert [i.code for i in error.issues] == [
+        "mmode_ionosphere_field_epoch",
+        MALFORMED_CODE,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -324,10 +338,20 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: the parent ``1bd0ae4``, ``d7617fc6...`` after the change's stage A and
 #: ``8b448309...`` after stage B and ``87801519...`` after the truncation
 #: gate's tier 1c, before its residual bound, and ``d96dda52...`` before both
-#: tier-1c limits became relative.  Re-measured again on 2026-12-11 (queue row
-#: 62, item b): the analytic beam now takes ``sin(theta)`` from ``cos(alt)``
-#: instead of ``sin(fl(pi/2) - alt)``, which moves the cube by at most 5.4e-16
-#: of its peak; it was ``f15675a7...`` before, on the parent ``b55f779``.  A
+#: tier-1c limits became relative, and ``f15675a7...`` before two changes made
+#: on separate branches: the analytic beam taking ``sin(theta)`` from
+#: ``cos(alt)`` (queue row 62, item b; ``b16d878a...`` with that alone) and
+#: queue rows 31 and 64 (HEALPix and hybrid skies, every point spectrum, the
+#: harmonic fixes; ``062c0879...`` with those alone); with both merged it was
+#: ``c2f8129e...``.  Queue rows 32 to 34 (Jones terms, squint and pointing in
+#: the kernel) moved it to ``a971cc68...`` through the governed source bytes
+#: alone.  Queue rows 35 to 37 and 65 moved it on 2026-12-13,
+#: and the cube with it: the sources stay up, so the unresolved horizon step is
+#: gone, the frozen frame changed, and the snapshot holds the gate record
+#: (``1634860c...``).  A static turbulent screen and a continued troposphere moved
+#: it to the value below through the governed source bytes alone.  On the lane the
+#: osx-arm64 Python 3.11 value was ``76450ea7...`` and Python 3.12 gave
+#: ``a6abe988...``.  A
 #: morphology block of zero axes gives the same cube.
 #: One value per cell (queue row 47): the digest hashes the SHA-256 of the
 #: packaged IERS table, which the two locked Python environments carry in
@@ -383,12 +407,13 @@ def _compact_mmode_mapping(tmp_path: Path) -> dict[str, Any]:
         "sky_loading": {"executor": "thread", "max_workers": 1},
         "mmode": {
             "convention": "radiosim.mmode-forward.v1",
-            "frame_model": "radiosim.frozen-cirs-rigid-era.v1",
+            "frame_model": "radiosim.frozen-cirs-rigid-era.v2",
             "harmonic_convention": "radiosim.shaw-polarized-harmonics.v2",
             "lmax": 16,
-            "mmax": 16,
+            "mmax": 15,
             "quadrature_nside": 8,
             "working_memory_bytes": 1073741824,
+            "deficit_tolerance": "recorded_only",
         },
     }
     return mapping

@@ -197,6 +197,26 @@ not set it and keeps both fingerprints. In code,
 `SkySolveRequest` and `core.hybrid.solve_sky` carry `healpix_pixel_measure`.
 `radiosim simulate --sky-model gsm` requires `--healpix-pixel-measure`.
 
+## m-mode: frame model v2, a required deficit tolerance, stored gate record
+
+- `execution.mmode.frame_model` must be `radiosim.frozen-cirs-rigid-era.v2`.
+  `v1` is refused.
+- `execution.mmode.deficit_tolerance` is required: the largest difference from the
+  direct sum the truncation gate may accept, as a fraction of the largest direct
+  visibility (for example `0.01`), or `recorded_only` to accept any converging
+  difference, which is what earlier versions did. A sky with rising and setting
+  sources needs several per cent at a small `lmax`.
+- Every m-mode cube and `scientific_sha256` changes. Circumpolar skies move by what
+  used to be the unresolved horizon step, one to ten per cent on the test fixture.
+- The gate record (`sci004_two_tier_direct.v5`) is the last key, `direct_gate`, of the
+  m-mode solver snapshot and is written to result files. It gains
+  `quadrature_shell_max_limit_jy`, `reference_max_jy`, `deficit_resolved_limit_jy` and
+  `deficit_tolerance`. HDF5 files of earlier m-mode runs are refused; re-run them.
+- `result.backend.actual_backend` of an m-mode run names the selected backend, which
+  now runs the dense stages.
+- `execution.mmode.working_memory_bytes` below one transfer block is refused at
+  `run()`.
+
 ## Time grid: exact start time and a required exposure rule
 
 - Every UTC-interval `obs_time` needs `exposure_rule: full_cadence` (the
@@ -589,6 +609,60 @@ keeps both fingerprints. With it:
   which the OSKAR generator requires.
 - A noisy HDF5 file has a `noise/` group. Older readers reject it as an
   allowlist mismatch.
+
+## m-mode: HEALPix and hybrid skies, every point spectrum, `mmax` below `2 * quadrature_nside`
+
+- `mmode_public_components` and `mmode_public_spectrum` are removed. An
+  `execution.simulator: mmode` run now integrates `healpix_map` and `hybrid`
+  skies and sampled, log-polynomial and ordinary-polynomial point spectra. A
+  run the frame certificate or the truncation gate cannot certify still fails
+  with `MModeFrameCertificateFailed` or `MModeTruncationGateFailed`; a sky that
+  reaches the horizon usually does (see `docs/user_guide/configuration.rst`).
+- New config rule `mmode_quadrature_azimuth`: `execution.mmode.mmax` must be
+  less than `2 * execution.mmode.quadrature_nside`. A document with
+  `lmax = mmax = 2 * quadrature_nside` (for example 16, 16 and 8) is refused;
+  lower `mmax` by one or double `quadrature_nside`. The derived `qcheck` is now
+  `next_power_of_two(max(2 * quadrature_nside, lcheck // 2 + 1))`.
+- `mmode_m1_scalar_only` and `MModeSimulator.validate_scalar_sky_payload` are
+  removed; nothing called them.
+- The public coefficient functions of `radiosim.core.mmode.sky` take
+  `tangent_frame=MMODE_EXPANSION_TANGENT_FRAME` for a payload with `Q` or `U`,
+  and refuse a canonical `icrs` or `galactic` block: `Q` and `U` must already be
+  stated in the expansion frame's basis.
+- `build_direction_ledger` no longer takes `native_solid_angle`: a pixel row
+  carries its flux density in Jy with weight one.
+- Every m-mode `scientific_sha256` changes (the governed sources changed);
+  regenerate persisted m-mode fingerprints.
+
+## m-mode: Jones terms, squint, pointing and internal noise solves
+
+- An `execution.simulator: mmode` run takes every Jones term that is fixed to the
+  antennas or to the ground, `beams.squint` and `beams.pointing`. The codes
+  `mmode_public_beam`, `mmode_noise_internal_autocorrelations` and
+  `mmode_noise_internal_baselines` are removed, and `mmode_phase_center` is
+  raised for a tracked phase centre only.
+- `mmode_public_jones` no longer covers the whole `jones:` section. A term that
+  moves is refused by its own code: `mmode_static_gain` (now also for a
+  per-antenna time model and a fluctuation at config time, and for a gain table
+  with a time axis at setup), `mmode_time_smearing`, `mmode_ionosphere_drift`,
+  `mmode_ionosphere_ionex`, `mmode_ionosphere_field_epoch`. New refusal:
+  `mmode_troposphere_horizon`.
+- A static `turbulent` screen runs; only a drifting one is refused. Its
+  fluctuation is integrated along each source's track, which is slow: set
+  `execution.solver.workers`, and keep the sky to a few sources. The frame
+  certificate refuses a screen too strong for the frozen frame.
+- Runs with `T`, `Z`, squint or a pointing offset need a finer transfer grid than
+  a plain run (`quadrature_nside: 16` where 8 was enough on the test fixture).
+- `section6_kernel` takes `term_time_mjd`, and `KernelContext` has the fields
+  `chain_matrices`, `sky_terms`, `baseline_terms`, `baseline_numbers`,
+  `displaced_beams` and `elevation_floor_sine`.
+- `T` is continued below the lowest source by its mapping function
+  (`continued_mapping_sine`), not by the fold of the direction, and
+  `KernelContext` has the field `mapping_order`. Skies down to about 20 degrees
+  pass the gate with `lmax` 24 and `quadrature_nside` 32 on the test fixture.
+- Every m-mode `scientific_sha256` changes (the governed sources changed);
+  a run without any of these inputs keeps its cube byte for byte on the four
+  characterized families.
 
 ## Catalogue positions, LoTSS sizes and NVSS polarization
 

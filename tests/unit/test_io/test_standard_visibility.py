@@ -1223,10 +1223,11 @@ from radiosim.core.result import (  # noqa: E402
 #: The shared m-mode fixture's exact m-mode dimensions.  ``sidereal_samples``
 #: is the smallest value the mandatory m-tail diagnostic admits for
 #: ``mmax = 4``: ``mcheck = min(lcheck, mmax + max(8, max(1, mmax // 8))) = 12``
-#: and the Nyquist rule needs ``2 * mcheck + 1``.
+#: and the Nyquist rule needs ``2 * mcheck + 1``.  ``quadrature_nside`` is the
+#: smallest power of two with ``mmax < 2 * quadrature_nside``.
 MMODE_FIXTURE_LMAX = 4
 MMODE_FIXTURE_MMAX = 4
-MMODE_FIXTURE_QUADRATURE_NSIDE = 2
+MMODE_FIXTURE_QUADRATURE_NSIDE = 4
 MMODE_FIXTURE_SIDEREAL_SAMPLES = 25
 MMODE_FIXTURE_WORKING_MEMORY_BYTES = 1 << 26
 
@@ -1247,6 +1248,7 @@ execution:
     mmax: {MMODE_FIXTURE_MMAX}
     quadrature_nside: {MMODE_FIXTURE_QUADRATURE_NSIDE}
     working_memory_bytes: {MMODE_FIXTURE_WORKING_MEMORY_BYTES}
+    deficit_tolerance: recorded_only
 """.encode()
 
 
@@ -1278,7 +1280,7 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
     """
     zero = "0" * 64
     return DirectGateRecord(
-        predicate_id="sci004_two_tier_direct.v4",
+        predicate_id="sci004_two_tier_direct.v5",
         reference_cube_sha256=zero,
         candidate_cube_sha256=zero,
         reference_error_cube_sha256=zero,
@@ -1295,6 +1297,7 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
         horizon_free_shell_l2_limit=1e-8,
         quadrature_shell_max_jy=0.0,
         quadrature_shell_l2=0.0,
+        quadrature_shell_max_limit_jy=1e-8,
         horizon_free_direct_cube_sha256=zero,
         truncation_lmax=16,
         truncation_lcheck=24,
@@ -1312,6 +1315,9 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
         deficit_max_quarter_jy=0.0,
         deficit_max_half_jy=0.0,
         convergence_factor=2.0,
+        reference_max_jy=1.0,
+        deficit_resolved_limit_jy=1e-8,
+        deficit_tolerance=None,
         pass_=True,
     )
 
@@ -1361,6 +1367,7 @@ def build_mmode_result(
             "mmax": MMODE_FIXTURE_MMAX,
             "quadrature_nside": MMODE_FIXTURE_QUADRATURE_NSIDE,
             "working_memory_bytes": MMODE_FIXTURE_WORKING_MEMORY_BYTES,
+            "deficit_tolerance": "recorded_only",
         },
     }
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)

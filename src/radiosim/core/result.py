@@ -567,8 +567,8 @@ class LoadedMModeSolverSnapshot:
     Reconstruction needs an
     object with the snapshot's own surface, and the *solver's*
     ``MModeSolverSnapshot`` is not it: that class also carries the
-    gate record and the frozen certificate cubes, which are deliberately kept
-    out of the serialized twenty-key set.  This is the reader's arm --
+    identities of the frozen certificate cubes, which are deliberately kept
+    out of the serialized key set.  This is the reader's arm --
     exactly the stored keys, in the stored order, and an explicit refusal for
     the run-time-only fields rather than a plausible-looking zero.
     """
@@ -613,11 +613,14 @@ class LoadedMModeSolverSnapshot:
 
     @property
     def direct_gate(self) -> Any:
-        """Refuse: the gate record is not part of the stored snapshot."""
-        raise InvalidResultError(
-            "a deserialized m-mode snapshot carries no gate record; "
-            "read it from the run that produced the file"
-        )
+        """Return the stored every-run gate record."""
+        from radiosim.core.mmode.solver import DirectGateRecord
+
+        stored = cast(Mapping[str, Any], _json_shaped(self.stored["direct_gate"]))
+        try:
+            return DirectGateRecord.from_stored_mapping(stored)
+        except (TypeError, ValueError) as exc:
+            raise InvalidResultError("the stored m-mode gate is invalid") from exc
 
     def as_mapping(self) -> dict[str, Any]:
         """Return the stored snapshot, in its stored key order.
@@ -835,27 +838,23 @@ def _require_characterization_digest(
 #: other cell and every newly observed NumPy/OpenBLAS dispatch class is admitted
 #: afterwards.
 #:
-#: These four ``scientific_sha256`` values were measured on 2026-12-04 from the
-#: live family fixtures on ``osx-arm64-py311``, after the governed m-mode change
-#: of queue row 103 (receptor frames and full 2x2 beams, the ICRS-to-CIRS
-#: transport of Q and U by the physical rotation of the basis, Gaussian
-#: sources, the expansion of ``Q_H + i U_H`` in the package's spin -2
-#: harmonics, the direct solver's point-spectrum evaluator, and the truncation
-#: gate's tier 1c with its residual bound, predicate
-#: ``sci004_two_tier_direct.v4``), with the two
-#: polarized families naming ``receptors.frame: ludwig3``, at the gate
-#: dimensions -- ``49`` sidereal samples, ``lmax = mmax = 16``,
-#: ``quadrature_nside = 8``, one 50 MHz channel, the qualified two-antenna
-#: compact geometry -- and each family passed the every-run gate on real
-#: numbers rather than through its exact-zero corner:
+#: The ``scientific_sha256`` values below were measured on 2026-12-13 from the
+#: live family fixtures, two polarized ones naming ``receptors.frame: ludwig3``,
+#: at the gate dimensions -- ``49`` sidereal samples, ``lmax = 16``,
+#: ``mmax = 15``, ``quadrature_nside = 8``, one 50 MHz channel, the qualified
+#: two-antenna compact geometry.  The characterization test compares every family
+#: run with them.  The cubes of the two cells are identical byte for byte; the
+#: digests differ through the Earth-orientation table they record (the two
+#: environments bundle different ones).  Each family passed the
+#: every-run gate on real numbers rather than through its exact-zero corner:
 #:
 #: ===========================  ===================  ===================  ====================  ======
 #: family                       tier-1a max / limit  tier-1c resid / tail  deficit q>h>f         factor
 #: ===========================  ===================  ===================  ====================  ======
-#: ``mmode_single_scalar_mode``  1.281e-13/2.327e-08  1.028e-08 / 1.39e5    0.7367>0.1959>0.1240  5.943
-#: ``mmode_point_stokes_i``      3.624e-13/6.627e-08  2.121e-08 / 8.07e4    1.6323>0.5060>0.3165  5.157
-#: ``mmode_point_full_stokes``   6.614e-09/7.175e-08  5.090e-05 / 492.9     1.9582>0.6022>0.3623  5.405
-#: ``mmode_circular_receptor``   7.136e-09/7.289e-08  5.089e-05 / 455.3     1.7956>0.5566>0.3482  5.157
+#: ``mmode_single_scalar_mode``  1.212e-13/2.327e-08  1.028e-08 / 1.41e5    0.577>6.9e-3>1.0e-8  5.6e7
+#: ``mmode_point_stokes_i``      3.437e-13/6.627e-08  2.121e-08 / 8.12e4    1.112>1.5e-2>2.1e-8  5.2e7
+#: ``mmode_point_full_stokes``   6.614e-09/7.175e-08  5.090e-05 / 492.9     1.347>6.7e-2>5.1e-5  2.6e4
+#: ``mmode_circular_receptor``   7.136e-09/7.289e-08  5.089e-05 / 455.3     1.207>4.2e-2>5.1e-5  2.4e4
 #: ===========================  ===================  ===================  ====================  ======
 #:
 #: The tier-1c floor at these dimensions is ``(24/16)**6 = 11.39``.  The two
@@ -879,9 +878,27 @@ def _require_characterization_digest(
 #: the tail-residual limit of ``1e-3`` of its largest visibility.  Making both
 #: tier-1c limits relative (round 5) moved them through the source bytes
 #: alone again: every cube is bit-identical to round 4's, and every family's
-#: largest visibility is above 1 Jy, so no limit it is judged by changed.
+#: largest visibility is above 1 Jy, so no limit it is judged by changed; that
+#: gave ``307c24d4...``, ``ce7a1339...``, ``93899bad...`` and ``211373de...``,
+#: the values stored here until 2026-12-12.  Nothing compared a run with them, and
+#: they went stale as queue rows 31 and 64 (``mmax`` 16 to 15 and the governed
+#: sources), 62 (the analytic beam's ``sin(theta)``) and 27 and 69 (the receptor
+#: record) were merged.  The merge of those rows gave ``993413a8...``,
+#: ``c6ee34d6...``, ``e0bc75dc...`` and ``e76e6bef...``; queue rows 32 to 34
+#: (Jones terms, squint, pointing) moved them to ``57bb7cc6...``,
+#: ``171690a6...``, ``7157fdff...`` and ``e001fea2...`` through the governed
+#: source bytes alone.  Rows 35 to 37 and 65 moved them again, and
+#: the cubes with them: every family's sources stay above the horizon all day, so
+#: their cubes no longer carry its unresolved step (the deficits were 0.124,
+#: 0.317, 0.362 and 0.348 Jy), the frame is frozen at mid-cycle with diurnal
+#: aberration, and the snapshot holds the gate record.  They were
+#: ``c0427b1d...``, ``939c9433...``, ``431f0567...`` and ``c6071098...`` (Python
+#: 3.11) until a static turbulent screen and a continued troposphere entered the
+#: solver (owner rows A5 and A6): the governed source bytes alone, every cube
+#: byte-identical.
 #:
-#: No other environment cell is claimed.  A further cell is admitted only after
+#: No other environment cell is claimed; a run in one fails the characterization
+#: test rather than skipping it.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
 _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
     Mapping[str, Mapping[str, tuple[str, ...]]]
@@ -890,29 +907,41 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "307c24d4ca1bca029f897f6c60b5eb0bacd6d5f9185c18d502ebcbe83f312eb6",
-                )
+                    "4277f7f404c7109442f9b0713390ef361c7820e1f5b055b0f3455a514770809a",
+                ),
+                "osx-arm64-py312": (
+                    "16acb30158e69cb550dfe24b9584ca286b590eafd121a9677c5691b64f65eaed",
+                ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "ce7a1339233c1a47df7462134b709e3ec6c07a459730e7d86603b3a0b513d084",
-                )
+                    "8cb4d1c29075e6e36bee20254d81c575f9b1df7486e92612ce635dfe3936d6a5",
+                ),
+                "osx-arm64-py312": (
+                    "87237c05dafd13466de41341e4b93011dea63749a3cc5b32ad7c38d403256c29",
+                ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "93899bad8ae84b0ab4e8050b37ee7b211fb8f216d5e204f4c8636b3a196077ea",
-                )
+                    "93bb92f58120d6026d67f2bbf2aefb8167c9add004f9f64110164359b50f3936",
+                ),
+                "osx-arm64-py312": (
+                    "c561cee619921510656a4736d169e9ccc75e50f457c658ede0ae10de6d9a57a3",
+                ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "osx-arm64-py311": (
-                    "211373de410def7d9f48d8b3151fcf4894a33a0eef834321e880cc61ee58ad8b",
-                )
+                    "adf185f7a386a8d2032517b7fde03aad9d91b9cb5908167d68b673b11de8cc2c",
+                ),
+                "osx-arm64-py312": (
+                    "cbabb5c9c26471c09e3069fb0afd88dbbc117a3d7a7c90eb0548903e2505d4f3",
+                ),
             }
         ),
     }
@@ -1153,10 +1182,11 @@ def _characterization_temporal(
         )
         for scale in ("utc", "ut1"):
             for name in ("center", "lower", "upper"):
-                # UT1-v1 intentionally retains UTC exposure edges.
+                # The UT1 manifest states the exact-turn UT1 exposure edges,
+                # never the UTC edges under a UT1 label.
                 pair = (
                     ut1_pairs[name]
-                    if scale == "ut1" and name == "center"
+                    if scale == "ut1"
                     else (utc_values[name].jd1, utc_values[name].jd2)
                 )
                 for part in (1, 2):
@@ -1581,12 +1611,12 @@ def _characterization_dimensions(
     )
     _characterization_equal(
         snapshot["quadrature_policy"],
-        "iso-gauss-ring-production-plus-qcheck.v1",
+        "iso-gauss-ring-and-horizon-hemisphere-plus-qcheck.v2",
         "quadrature policy",
     )
     _characterization_equal(
         snapshot["truncation_policy"],
-        "complete-frozen-direct-plus-local-shells.v1",
+        "complete-frozen-direct-plus-local-shells.v2",
         "truncation policy",
     )
     _characterization_equal(phase["precision"], "standard", "phase precision")
@@ -2007,6 +2037,7 @@ MMODE_SOLVER_SNAPSHOT_KEYS: tuple[str, ...] = (
     "iers_table_sha256",
     "frame_certificate_sha256",
     "transform_execution_policy",
+    "direct_gate",
 )
 
 

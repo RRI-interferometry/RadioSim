@@ -2786,8 +2786,8 @@ class VisibilityConfig(StrictFrozenModel):
     gaussian_source_model: Literal["flat_envelope", "sphere_exact"] | None = None
     #: The pixel-sum error, as a fraction of the autocorrelation of a uniform
     #: sky as bright as the brightest direction, that the HEALPix sampling
-    #: advice aims at.  Required with ``healpix_map`` and ``hybrid`` under the
-    #: ``rime`` solver and refused with ``point_sources``, which sums no pixels
+    #: advice aims at.  Required with ``healpix_map`` and ``hybrid`` under
+    #: either solver and refused with ``point_sources``, which sums no pixels
     #: (:func:`_pixel_sum_accuracy_semantic_issues`).  The bounds are the range
     #: the error model was measured in
     #: (:func:`radiosim.utils.healpix.derive_beam_sampling_requirement`).  It
@@ -2987,6 +2987,16 @@ RETIRED_MMODE_HARMONIC_CONVENTION_MESSAGE: Final = (
 )
 
 
+#: The retired m-mode frame model and the guidance its use gets.
+RETIRED_MMODE_FRAME_MODEL: Final = "radiosim.frozen-cirs-rigid-era.v1"
+RETIRED_MMODE_FRAME_MODEL_MESSAGE: Final = (
+    "execution.mmode.frame_model 'radiosim.frozen-cirs-rigid-era.v1' is retired: "
+    "it froze the celestial frame at the first sample and left out diurnal "
+    "aberration. Write 'radiosim.frozen-cirs-rigid-era.v2', which freezes it at "
+    "the middle of the cycle and applies diurnal aberration in the ground frame."
+)
+
+
 class MModeExecutionConfig(StrictFrozenModel):
     """The strict ``execution.mmode`` block.
 
@@ -2996,15 +3006,38 @@ class MModeExecutionConfig(StrictFrozenModel):
     integers.  ``working_memory_bytes`` is used only for deterministic
     scheduling and does not enter ``scientific_sha256``; the resolved chunk
     schedule and the measured peak do enter provenance.
+
+    ``deficit_tolerance`` is the largest difference from the frozen direct sum
+    the truncation gate accepts, as a fraction of the largest direct visibility,
+    or ``"recorded_only"`` to accept any converging difference and record it.
+    It has no default: a source that rises or sets leaves a difference of
+    several per cent at a small ``lmax``, and whether that is acceptable is the
+    user's decision.
     """
 
     convention: Literal["radiosim.mmode-forward.v1"]
-    frame_model: Literal["radiosim.frozen-cirs-rigid-era.v1"]
+    frame_model: Literal["radiosim.frozen-cirs-rigid-era.v2"]
     harmonic_convention: Literal["radiosim.shaw-polarized-harmonics.v2"]
     lmax: Annotated[int, Field(strict=True, ge=0)]
     mmax: Annotated[int, Field(strict=True, ge=0)]
     quadrature_nside: Annotated[int, Field(strict=True, ge=2)]
     working_memory_bytes: Annotated[int, Field(strict=True, ge=1)]
+    deficit_tolerance: (
+        Literal["recorded_only"]
+        | Annotated[float, Field(strict=True, gt=0.0, le=1.0, allow_inf_nan=False)]
+    )
+
+    @field_validator("frame_model", mode="before")
+    @classmethod
+    def reject_retired_frame_model(cls, value: Any) -> Any:
+        """Name ``v2`` when a document still writes the retired ``v1``."""
+        if value == RETIRED_MMODE_FRAME_MODEL:
+            raise PydanticCustomError(
+                "retired_frame_model",
+                "{message}",
+                {"message": RETIRED_MMODE_FRAME_MODEL_MESSAGE},
+            )
+        return value
 
     @field_validator("harmonic_convention", mode="before")
     @classmethod
@@ -4199,12 +4232,20 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
     "mmode_quadrature": (
         "execution.mmode.lmax must be at most 2 * execution.mmode.quadrature_nside."
     ),
+    "mmode_quadrature_azimuth": (
+        "execution.mmode.mmax must be less than 2 * "
+        "execution.mmode.quadrature_nside: the transfer quadrature's "
+        "4 * quadrature_nside equally spaced azimuths cannot tell m = "
+        "2 * quadrature_nside from m = -2 * quadrature_nside."
+    ),
     "mmode_time_smearing": (
         "execution.simulator='mmode' owns ERA top-hat integration; "
         "jones.Q.time_smearing must be false."
     ),
     "mmode_static_gain": (
-        "execution.simulator='mmode' requires jones.G.time_model.kind='constant'."
+        "execution.simulator='mmode' requires a gain that is constant in time: "
+        "jones.G.time_model.kind='constant' (array-wide and per antenna) and no "
+        "jones.G.fluctuation."
     ),
     "mmode_phase_center": (
         "execution.simulator='mmode' requires the canonical fixed zenith-drift "
@@ -4240,10 +4281,6 @@ MMODE_ISSUE_MESSAGES: dict[str, str] = {
         "execution.simulator='mmode' could not certify complete horizon-root "
         "isolation; tangent, identically-zero, and unresolved intervals are "
         "rejected."
-    ),
-    "mmode_m1_scalar_only": (
-        "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V "
-        "requires full-Stokes support."
     ),
 }
 
@@ -4320,6 +4357,9 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         issues.append(_mmode_issue("execution.mmode.lmax", "mmode_truncation_check"))
     if block.lmax > 2 * block.quadrature_nside:
         issues.append(_mmode_issue("execution.mmode.lmax", "mmode_quadrature"))
+    aliased = block.mmax >= 2 * block.quadrature_nside
+    if aliased:
+        issues.append(_mmode_issue("execution.mmode.mmax", "mmode_quadrature_azimuth"))
 
     if full_sidereal:
         # The frame is anchored at the millisecond label of the ERA grid, which
@@ -4331,15 +4371,17 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
         samples = cast(FullSiderealObsTimeConfig, time_input).sidereal_samples
         if samples < 2 * block.mmax + 1:
             issues.append(_mmode_issue("obs_time.sidereal_samples", "mmode_nyquist"))
-        dimensions = derive_mmode_dimensions(
-            lmax=block.lmax,
-            mmax=block.mmax,
-            quadrature_nside=block.quadrature_nside,
-        )
-        if samples < 2 * dimensions.mcheck + 1:
-            issues.append(
-                _mmode_issue("obs_time.sidereal_samples", "mmode_tail_nyquist")
+        # An aliased mmax has no derived check levels; it is already refused.
+        if not aliased:
+            dimensions = derive_mmode_dimensions(
+                lmax=block.lmax,
+                mmax=block.mmax,
+                quadrature_nside=block.quadrature_nside,
             )
+            if samples < 2 * dimensions.mcheck + 1:
+                issues.append(
+                    _mmode_issue("obs_time.sidereal_samples", "mmode_tail_nyquist")
+                )
 
     # Every accepted Jones term must be stationary in the ground
     # frame, and the exact ERA top hat already owns exposure averaging.
@@ -4350,11 +4392,20 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             issues.append(_mmode_issue("jones.Q.time_smearing", "mmode_time_smearing"))
         gain = getattr(jones, "G", None)
         if gain is not None:
-            model = getattr(gain, "time_model", None)
-            if model is not None and getattr(model, "kind", "constant") != "constant":
+            if gain.time_model.kind != "constant":
                 issues.append(
                     _mmode_issue("jones.G.time_model.kind", "mmode_static_gain")
                 )
+            for index, entry in enumerate(gain.per_antenna):
+                if entry.time_model is not None and entry.time_model.kind != "constant":
+                    issues.append(
+                        _mmode_issue(
+                            f"jones.G.per_antenna[{index}].time_model.kind",
+                            "mmode_static_gain",
+                        )
+                    )
+            if gain.fluctuation is not None:
+                issues.append(_mmode_issue("jones.G.fluctuation", "mmode_static_gain"))
 
     # A programmatic polarized input without a declared source
     # convention is rejected.  A document that *declares* linear polarization
@@ -4378,12 +4429,8 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             )
         )
 
-    # The phase centre and boresight are the existing fixed zenith.
-    # A ``beams.pointing`` block only validates when at least one authored
-    # offset is non-zero, so its presence is the displacement.
-    if getattr(config.beams, "pointing", None) is not None:
-        issues.append(_mmode_issue("beams.pointing", "mmode_phase_center"))
-    # A tracked phase centre moves s0(t) through the sky, so the phase is not
+    # The phase centre is the existing fixed zenith.  A tracked phase centre
+    # moves s0(t) through the sky, so the phase is not
     # stationary in the m-mode solver's frozen frame.
     if isinstance(config.visibility.phase_center, TrackedPhaseCenterConfig):
         issues.append(
@@ -4634,8 +4681,8 @@ PIXEL_SUM_ACCURACY_GUIDANCE: Final = (
 def _pixel_sum_accuracy_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     """``visibility.pixel_sum_accuracy`` is stated exactly where it is used.
 
-    The m-mode solver refuses every HEALPix-bearing sky, so such a document is
-    left to that refusal and is not asked for an accuracy first.
+    Both solvers sum HEALPix pixels, so the field is required with
+    ``healpix_map`` and ``hybrid`` under ``rime`` and ``mmode`` alike.
     """
     visibility = config.visibility
     representation = visibility.sky_representation
@@ -4651,7 +4698,7 @@ def _pixel_sum_accuracy_semantic_issues(config: RadioSimConfig) -> list[ConfigIs
                 "a point-source run sums no pixels",
             )
         ]
-    if visibility.pixel_sum_accuracy is None and config.execution.simulator != "mmode":
+    if visibility.pixel_sum_accuracy is None:
         return [
             ConfigIssue(
                 path,

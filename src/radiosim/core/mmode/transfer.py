@@ -34,18 +34,28 @@ gives ``B_lm(alpha) = B_lm(0) exp(+i m alpha)``.
 
 Quadrature note
 ---------------
-The integral is evaluated on the **iso-Gauss** grid: ``3 * nside``
-Gauss-Legendre colatitude rings, each carrying ``4 * nside`` uniform azimuths
-from ``phi = 0``, for exactly the ``12 * nside**2`` nodes the declared
-``quadrature_nside`` names.  Two properties of the hard horizon force that
-choice.  A uniform-azimuth ring kills every ``m != 0`` response exactly, which
-an irregular grid does not.  And ``3 * nside`` is even for every supported
-``nside``, so no node lands on the equator, the strictly visible half of the
-sphere carries exactly half of the total quadrature weight, and the hemisphere
-area integrates exactly.  An equal-area HEALPix pixel-centre sum cannot: its
-visible-area error is exactly ``1/(3 * nside)`` -- ``2.08e-2`` at
-``nside = 16`` -- because the equatorial ring lies on the horizon and giving it
-half weight is exactly what must not be done.
+A kernel without the horizon is integrated on the **iso-Gauss** grid
+(:func:`quadrature_grid`): ``3 * nside`` Gauss-Legendre colatitude rings about
+the celestial pole, each carrying ``4 * nside`` uniform azimuths from
+``phi = 0``, for exactly the ``12 * nside**2`` nodes the declared
+``quadrature_nside`` names.  A uniform-azimuth ring kills every ``m != 0``
+response exactly, which an irregular grid does not, and a smooth kernel
+converges faster than any power of ``nside``.
+
+A kernel with the strict horizon is integrated on the half sphere above it
+(:func:`horizon_quadrature_grid`), with as many nodes.  On the iso-Gauss grid
+the horizon would be a great circle tilted by the site's colatitude, crossing
+every ring between two latitudes, and the rule would converge only as the nodes
+on either side of the step balance: one unpolarized source under a short dipole
+at ``lmax`` 16 moved by 0.05 to 0.08 Jy of 0.55 between ``nside`` 8 and 16 there,
+and by less than 4e-8 Jy on the half sphere.
+
+:func:`build_scalar_baseline_transfer` builds single transfers about a zenith
+pole for tests, where the horizon is the equator of the iso-Gauss grid.  There
+``3 * nside`` is even for every supported ``nside``, so no node lands on the
+equator and the visible hemisphere carries exactly half the weight.  An
+equal-area HEALPix pixel-centre sum cannot do that: its visible-area error is
+exactly ``1/(3 * nside)``, because its equatorial ring lies on the horizon.
 """
 
 from __future__ import annotations
@@ -79,9 +89,11 @@ __all__ = [
     "bridged_stokes_matrices",
     "build_polarized_baseline_transfer",
     "build_scalar_baseline_transfer",
+    "horizon_quadrature_grid",
     "quadrature_grid",
     "receptor_component_matrices",
     "receptor_row_indices",
+    "resolved_chain_matrices",
     "resolved_receptor_matrices",
 ]
 
@@ -95,6 +107,13 @@ N_CORRELATIONS: Final = 4
 _SPEED_OF_LIGHT_M_PER_S: Final[float] = 299792458.0
 
 
+def _require_quadrature_nside(nside: int) -> int:
+    resolution = int(nside)
+    if resolution < 2 or resolution & (resolution - 1):
+        raise ValueError("quadrature_nside must be a power of two, at least 2")
+    return resolution
+
+
 def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
     """Return the **iso-Gauss** grid directions and weights.
 
@@ -106,9 +125,8 @@ def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
     ``2 * pi / (4 * nside)``.
 
     ``3 * nside`` is even for every accepted ``nside``, so no node lies on the
-    horizon-critical equator, the visible hemisphere carries exactly half the
-    total weight under any strict horizon through the equator, and the uniform
-    azimuths annihilate every ``m != 0`` mode of an azimuthally constant
+    equator, a horizon that coincides with the equator leaves exactly half the
+    total weight above it, and the uniform azimuths annihilate every ``m != 0`` mode of an azimuthally constant
     integrand exactly.  Equal-area HEALPix pixel-centre quadrature is rejected
     as a transfer quadrature: its equatorial ring sits *on* the horizon, and its
     visible-area error under the strict ``alt > 0`` factor is exactly
@@ -119,9 +137,7 @@ def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
     are the direction cosines ``(l, m, n)`` the existing geometric phase
     consumes.
     """
-    resolution = int(nside)
-    if resolution < 2 or resolution & (resolution - 1):
-        raise ValueError("quadrature_nside must be a power of two, at least 2")
+    resolution = _require_quadrature_nside(nside)
     ring_count = 3 * resolution
     azimuth_count = 4 * resolution
     nodes, node_weights = np.polynomial.legendre.leggauss(ring_count)
@@ -141,6 +157,37 @@ def quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
     directions = np.stack((radial * np.cos(phi), radial * np.sin(phi), up), axis=-1)
     weights = np.repeat(node_weights, azimuth_count) * (2.0 * math.pi / azimuth_count)
     return directions, weights
+
+
+def horizon_quadrature_grid(nside: int) -> tuple[np.ndarray, np.ndarray]:
+    """Return the directions and weights of the sky above the horizon.
+
+    ``3 * nside`` Gauss-Legendre rings in the elevation sine on ``[0, 1]``, each
+    with ``4 * nside`` uniform azimuths: as many nodes as
+    :func:`quadrature_grid`, all strictly above the horizon, as terrestrial
+    ``(East, North, Up)`` components.
+
+    The strict horizon factor is a step at an edge of this domain, not inside
+    it.  The kernel above the horizon is smooth up to that edge, so the rule
+    converges faster than any power of the ring count.  On
+    :func:`quadrature_grid`, whose rings are circles about the celestial pole,
+    the horizon is a tilted great circle that crosses the rings, and the rule
+    converges only as fast as the nodes on either side of a step balance.
+    """
+    resolution = _require_quadrature_nside(nside)
+    ring_count = 3 * resolution
+    azimuth_count = 4 * resolution
+    nodes, node_weights = np.polynomial.legendre.leggauss(ring_count)
+    up = np.repeat(0.5 * (nodes + 1.0), azimuth_count)
+    radial = np.sqrt((1.0 - up) * (1.0 + up))
+    phi = np.tile(
+        2.0 * math.pi * np.arange(azimuth_count, dtype=np.float64) / azimuth_count,
+        ring_count,
+    )
+    weights = np.repeat(0.5 * node_weights, azimuth_count) * (
+        2.0 * math.pi / azimuth_count
+    )
+    return np.stack((radial * np.cos(phi), radial * np.sin(phi), up), axis=-1), weights
 
 
 def _scalar_beam_response(
@@ -461,6 +508,96 @@ def resolved_receptor_matrices(*, receptors: Any, instrument: Any) -> tuple[Any,
         transform = basis_transform_matrix(resolved.basis, receptors.output_basis)
         matrices.append(np.asarray(transform @ config, dtype=np.complex128))
     return tuple(matrices)
+
+
+def resolved_chain_matrices(
+    *,
+    receptors: Any,
+    instrument: Any,
+    terms: Sequence[Any],
+    frequencies_hz: np.ndarray,
+    time_mjd: float,
+) -> tuple[np.ndarray, ...]:
+    r"""Return each antenna row's ``H_p (...) C_p`` product at every channel.
+
+    The configured direction-independent chain terms (``G B Rc Kd X D``) sit
+    between the basis transform ``H`` and the receptor matrix ``C``, so with any
+    of them the constant factor of an antenna depends on the channel:
+
+    .. math:: M_p(\nu) = H_p\,(G B R_c K_d X D)_p(\nu)\,C_p .
+
+    The product is the direct solver's own chain,
+    :func:`~radiosim.core.jones.evaluate.evaluate_antenna_jones` over a
+    :class:`~radiosim.core.jones.chain.JonesChain` in ``CANONICAL_CHAIN_ORDER``,
+    evaluated at the run's first sample.  The caller has refused every term that
+    varies with time.
+
+    Parameters
+    ----------
+    receptors : ResolvedReceptorSet
+        The resolved array-wide receptor inventory and its one ``output_basis``.
+    instrument : SolverInstrumentView
+        The solver view whose antenna row order indexes the returned tuple.
+    terms : sequence of JonesTerm
+        The configured direction-independent chain terms.
+    frequencies_hz : ndarray
+        The run's channel centres.
+    time_mjd : float
+        The run's first sample, UTC Modified Julian Date.
+
+    Returns
+    -------
+    tuple of ndarray
+        One ``(F, 2, 2)`` ``complex128`` array per antenna row.
+    """
+    from radiosim.backends.numpy_backend import NumPyBackend
+    from radiosim.core.jones.chain import JonesChain
+    from radiosim.core.jones.directions import DirectionBatch
+    from radiosim.core.jones.evaluate import evaluate_antenna_jones
+    from radiosim.core.jones.receptor import BasisTransformJones, ReceptorConfigJones
+    from radiosim.core.jones_terms import CANONICAL_CHAIN_ORDER
+
+    by_letter: dict[str, Any] = {
+        "H": BasisTransformJones(receptors=receptors, instrument=instrument),
+        "C": ReceptorConfigJones(receptors=receptors, instrument=instrument),
+        **{str(term.name): term for term in terms},
+    }
+    if any(by_letter[letter].is_direction_dependent for letter in by_letter):
+        raise ValueError("a direction-dependent term has no constant chain matrix")
+    backend = NumPyBackend()
+    chain = JonesChain(backend)
+    for letter in CANONICAL_CHAIN_ORDER:
+        if letter in by_letter:
+            chain.add_term(by_letter[letter])
+    # No term of this chain reads the direction; the evaluator needs a batch.
+    zenith = DirectionBatch.from_horizontal(
+        alt_rad=np.array([math.pi / 2.0]),
+        az_rad=np.zeros(1),
+        dir_l=np.zeros(1),
+        dir_m=np.zeros(1),
+        dir_n=np.ones(1),
+        latitude_rad=0.0,
+        local_sidereal_time_rad=0.0,
+    )
+    rows = range(len(instrument.antenna_numbers))
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    matrices = np.empty((len(rows), frequencies.size, 2, 2), dtype=np.complex128)
+    for index in range(frequencies.size):
+        evaluated = evaluate_antenna_jones(
+            chain=chain,
+            antenna_rows=tuple(rows),
+            directions=zenith,
+            frequency_hz=float(frequencies[index]),
+            freq_idx=index,
+            time_mjd=float(time_mjd),
+            time_idx=0,
+            backend=backend,
+            dtype=np.complex128,
+        )
+        for row in rows:
+            matrices[row, index] = np.asarray(evaluated[row], dtype=np.complex128)[0]
+    matrices.setflags(write=False)
+    return tuple(matrices[row] for row in rows)
 
 
 def receptor_component_matrices(

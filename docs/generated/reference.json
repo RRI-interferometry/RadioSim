@@ -4375,15 +4375,29 @@
       },
       "MModeExecutionConfig": {
         "additionalProperties": false,
-        "description": "The strict ``execution.mmode`` block.\n\nThe three convention fields are required exact literals, so a document\ncannot select an unreviewed forward model, frame or harmonic convention by\nspelling a different string.  Integers are strict and booleans are not\nintegers.  ``working_memory_bytes`` is used only for deterministic\nscheduling and does not enter ``scientific_sha256``; the resolved chunk\nschedule and the measured peak do enter provenance.",
+        "description": "The strict ``execution.mmode`` block.\n\nThe three convention fields are required exact literals, so a document\ncannot select an unreviewed forward model, frame or harmonic convention by\nspelling a different string.  Integers are strict and booleans are not\nintegers.  ``working_memory_bytes`` is used only for deterministic\nscheduling and does not enter ``scientific_sha256``; the resolved chunk\nschedule and the measured peak do enter provenance.\n\n``deficit_tolerance`` is the largest difference from the frozen direct sum\nthe truncation gate accepts, as a fraction of the largest direct visibility,\nor ``\"recorded_only\"`` to accept any converging difference and record it.\nIt has no default: a source that rises or sets leaves a difference of\nseveral per cent at a small ``lmax``, and whether that is acceptable is the\nuser's decision.",
         "properties": {
           "convention": {
             "const": "radiosim.mmode-forward.v1",
             "title": "Convention",
             "type": "string"
           },
+          "deficit_tolerance": {
+            "anyOf": [
+              {
+                "const": "recorded_only",
+                "type": "string"
+              },
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              }
+            ],
+            "title": "Deficit Tolerance"
+          },
           "frame_model": {
-            "const": "radiosim.frozen-cirs-rigid-era.v1",
+            "const": "radiosim.frozen-cirs-rigid-era.v2",
             "title": "Frame Model",
             "type": "string"
           },
@@ -4420,7 +4434,8 @@
           "lmax",
           "mmax",
           "quadrature_nside",
-          "working_memory_bytes"
+          "working_memory_bytes",
+          "deficit_tolerance"
         ],
         "title": "MModeExecutionConfig",
         "type": "object"
@@ -9542,6 +9557,14 @@
           "stage": "config validation"
         },
         {
+          "code": "mmode_quadrature_azimuth",
+          "error": "ConfigSemanticError",
+          "field": "execution.mmode.mmax",
+          "message": "execution.mmode.mmax must be less than 2 * execution.mmode.quadrature_nside: the transfer quadrature's 4 * quadrature_nside equally spaced azimuths cannot tell m = 2 * quadrature_nside from m = -2 * quadrature_nside.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
           "code": "mmode_start_time_resolution",
           "error": "ConfigSemanticError",
           "field": "obs_time.start_time",
@@ -9577,7 +9600,23 @@
           "code": "mmode_static_gain",
           "error": "ConfigSemanticError",
           "field": "jones.G.time_model.kind",
-          "message": "execution.simulator='mmode' requires jones.G.time_model.kind='constant'.",
+          "message": "execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
+          "code": "mmode_static_gain",
+          "error": "ConfigSemanticError",
+          "field": "jones.G.per_antenna[<index>].time_model.kind",
+          "message": "execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.",
+          "solver": "mmode",
+          "stage": "config validation"
+        },
+        {
+          "code": "mmode_static_gain",
+          "error": "ConfigSemanticError",
+          "field": "jones.G.fluctuation",
+          "message": "execution.simulator='mmode' requires a gain that is constant in time: jones.G.time_model.kind='constant' (array-wide and per antenna) and no jones.G.fluctuation.",
           "solver": "mmode",
           "stage": "config validation"
         },
@@ -9586,14 +9625,6 @@
           "error": "ConfigSemanticError",
           "field": "sky_model.sources[<index>].tangent_polarization_frame",
           "message": "polarized m-mode input requires an explicit canonical tangent-polarization frame.",
-          "solver": "mmode",
-          "stage": "config validation"
-        },
-        {
-          "code": "mmode_phase_center",
-          "error": "ConfigSemanticError",
-          "field": "beams.pointing",
-          "message": "execution.simulator='mmode' requires the canonical fixed zenith-drift phase centre.",
           "solver": "mmode",
           "stage": "config validation"
         },
@@ -9663,11 +9694,31 @@
       "run_rules": [
         {
           "called_in_package": true,
-          "code": "mmode_public_components",
+          "code": "mmode_troposphere_horizon",
           "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "execution.simulator='mmode' supports point-source components only in this phase; a HEALPix-bearing sky requires a future accepted phase.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
+          "field": "jones.T",
+          "message": "execution.simulator='mmode' supports jones.T only for a sky that stays above the horizon: a source here sets or comes within about 0.1 degrees of the horizon, where the mapping function diverges and its harmonic expansion does not converge; use execution.simulator='rime' or a circumpolar sky.",
+          "raised_in": "radiosim.core.mmode.solver._require_term_elevations",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_static_gain",
+          "error": "UnsupportedConfigError",
+          "field": "jones.G.<field>",
+          "message": "execution.simulator='mmode' requires a gain that is constant in time: a time-varying gain multiplies the visibilities of one sample only and has no transfer function; use execution.simulator='rime'.",
+          "raised_in": "radiosim.core.mmode.solver._jones_stationarity_issues",
+          "solver": "mmode",
+          "stage": "run"
+        },
+        {
+          "called_in_package": true,
+          "code": "mmode_time_smearing",
+          "error": "UnsupportedConfigError",
+          "field": "jones.Q.time_smearing",
+          "message": "execution.simulator='mmode' integrates each exposure exactly; jones.Q.time_smearing must be false, and bandwidth_smearing may stay true.",
+          "raised_in": "radiosim.core.mmode.solver._jones_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
@@ -9675,39 +9726,39 @@
           "called_in_package": true,
           "code": "mmode_public_jones",
           "error": "UnsupportedConfigError",
-          "field": "jones",
-          "message": "execution.simulator='mmode' does not yet support optional Jones terms; use rime or remove the jones configuration.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
+          "field": "jones.<term.name>",
+          "message": "execution.simulator='mmode' has no stationarity rule for this Jones term; use execution.simulator='rime' or remove the term.",
+          "raised_in": "radiosim.core.mmode.solver._jones_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
         {
           "called_in_package": true,
-          "code": "mmode_public_spectrum",
+          "code": "mmode_ionosphere_ionex",
           "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "execution.simulator='mmode' supports power-law and piecewise power-law point-source spectra, with a rotation measure and polarization tables; sampled, log-polynomial and ordinary-polynomial spectra require rime.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
+          "field": "jones.Z.tec",
+          "message": "execution.simulator='mmode' requires an ionosphere that is constant in time; these IONEX maps differ between epochs or are rotated with the Sun. Use execution.simulator='rime'.",
+          "raised_in": "radiosim.core.mmode.solver._ionosphere_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
         {
           "called_in_package": true,
-          "code": "mmode_public_beam",
+          "code": "mmode_ionosphere_drift",
           "error": "UnsupportedConfigError",
-          "field": "beams",
-          "message": "execution.simulator='mmode' does not support beams.squint; use rime or remove the squint. Scalar beams, full-efield FITS beams and the analytic short_dipole are supported.",
-          "raised_in": "radiosim.core.mmode.solver._rejects_public_capability",
+          "field": "jones.Z.tec.drift",
+          "message": "execution.simulator='mmode' requires an ionospheric screen fixed to the ground; a screen that drifts over the array has no transfer function. Remove jones.Z.tec.drift or use execution.simulator='rime'.",
+          "raised_in": "radiosim.core.mmode.solver._ionosphere_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
         {
-          "called_in_package": false,
-          "code": "mmode_m1_scalar_only",
+          "called_in_package": true,
+          "code": "mmode_ionosphere_field_epoch",
           "error": "UnsupportedConfigError",
-          "field": "sky_model",
-          "message": "The m-mode scalar solver accepts Stokes I only; non-zero Q, U, or V requires full-Stokes support.",
-          "raised_in": "radiosim.simulator.mmode.MModeSimulator.validate_scalar_sky_payload",
+          "field": "jones.Z.faraday_from_tec.field_epoch",
+          "message": "execution.simulator='mmode' requires a geomagnetic field that is constant in time; jones.Z.faraday_from_tec.field_epoch kind 'observation_time' reads the field at each sample's date. Use kind 'fixed' with a decimal_year, or execution.simulator='rime'.",
+          "raised_in": "radiosim.core.mmode.solver._ionosphere_stationarity_issues",
           "solver": "mmode",
           "stage": "run"
         },
@@ -9756,7 +9807,7 @@
           "code": "mmode_offset_reflector",
           "error": "UnsupportedConfigError",
           "field": "beams",
-          "message": "execution.simulator='mmode' does not support beams.model.offset_reflector: its two circular hands sample the scalar pattern at displaced directions, the same structure as beams.squint, which the m-mode solver refuses; use rime or remove the block.",
+          "message": "execution.simulator='mmode' does not support beams.model.offset_reflector: its two displaced circular hands have not been checked against the direct solver under m-mode; use rime or remove the block.",
           "raised_in": "radiosim.simulator.mmode._offset_reflector_issues",
           "solver": "mmode",
           "stage": "run"
