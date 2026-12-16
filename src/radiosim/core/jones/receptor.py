@@ -1,7 +1,8 @@
 """Receptor configuration (``C``) and basis transform (``H``) Jones terms.
 
-Both terms are direction-, time-, and frequency-independent factors in the
-sky-linear basis; for an ideal pair both are unitary.  Row index is
+Both terms are direction- and time-independent factors in the sky-linear basis,
+and frequency-independent unless a receptor is tabulated against frequency (see
+below); for an ideal pair both are unitary.  Row index is
 the receptor feed, column index the sky component (``jones[feed, sky_basis]``).
 
 Building blocks
@@ -58,6 +59,13 @@ response row ``c`` in its label's slot and an exact zero row in the other:
 ``C_p = [c; 0]`` or ``[0; c]``.  Every product that would read the zero row is
 absent from the result (flagged, zero weight, NaN), and ``H_p = I2``: a basis
 change needs both components of the field, which one feed does not measure.
+
+Tabulated feeds
+---------------
+A general pair or a single feed may carry a frequency table
+(``ResolvedReceptor.feed_table``): its ``C_p`` is then evaluated at each channel
+under the table's named interpolation.  ``H_p`` stays ``I2`` at every channel,
+because the products keep the labels the receptor declares across the band.
 
 ``H_p @ C_p`` collapses to ``S R(chi)`` for a circular output basis regardless
 of the native basis.  The two terms are nonetheless kept separate because they
@@ -174,19 +182,22 @@ def receptor_matrix(basis: str, chi_rad: float) -> npt.NDArray[np.complex128]:
     return np.asarray(leading @ basis_rotation_matrix(chi_rad), dtype=np.complex128)
 
 
-def resolved_receptor_matrix(receptor: ResolvedReceptor) -> npt.NDArray[np.complex128]:
+def resolved_receptor_matrix(
+    receptor: ResolvedReceptor, *, frequency_hz: float | None = None
+) -> npt.NDArray[np.complex128]:
     """Return one resolved antenna's ``C`` at ``complex128``.
 
     The ideal pair's ``M(basis) R(chi)`` exactly as before, a general pair's
     own response rows, or a single feed's row in its label's slot with an
-    exact zero row in the other.
+    exact zero row in the other.  ``frequency_hz`` is read only, and required,
+    for a tabulated receptor.
     """
-    if receptor.single_feed is not None:
+    geometry = receptor.single_feed or receptor.feed_pair
+    if geometry is not None:
         return np.asarray(
-            receptor.single_feed.matrix(np.complex128), dtype=np.complex128
+            geometry.matrix(np.complex128, frequency_hz=frequency_hz),
+            dtype=np.complex128,
         )
-    if receptor.feed_pair is not None:
-        return np.asarray(receptor.feed_pair.matrix(np.complex128), dtype=np.complex128)
     return receptor_matrix(receptor.basis, receptor.feed_rotation_rad)
 
 
@@ -315,7 +326,7 @@ class _ReceptorTermBase(JonesTerm):
         self._resolved: tuple[ResolvedReceptor, ...] = (
             self._receptors_in_instrument_order()
         )
-        self._matrices: tuple[npt.NDArray[np.complex128], ...] = tuple(
+        self._matrices: tuple[npt.NDArray[np.complex128] | None, ...] = tuple(
             self._matrix_for(receptor) for receptor in self._resolved
         )
 
@@ -342,8 +353,20 @@ class _ReceptorTermBase(JonesTerm):
     def _matrix_for(
         self,
         receptor: ResolvedReceptor,
-    ) -> npt.NDArray[np.complex128]:  # pragma: no cover - abstract hook
+    ) -> npt.NDArray[np.complex128] | None:  # pragma: no cover - abstract hook
+        """Return the antenna's one matrix, or ``None`` when it has no single one."""
         raise NotImplementedError
+
+    def _matrix_at(
+        self, antenna_idx: int, frequency_hz: float
+    ) -> npt.NDArray[np.complex128]:
+        """Return the antenna's matrix at one channel."""
+        matrix = self._matrices[antenna_idx]
+        if matrix is None:
+            matrix = resolved_receptor_matrix(
+                self._resolved[antenna_idx], frequency_hz=float(frequency_hz)
+            )
+        return matrix
 
     @property
     def term_status(self) -> str:
@@ -364,7 +387,7 @@ class _ReceptorTermBase(JonesTerm):
 
     @property
     def is_frequency_dependent(self) -> bool:
-        return False
+        return any(matrix is None for matrix in self._matrices)
 
     def is_unitary(self) -> bool:
         """Whether every antenna's matrix is unitary.
@@ -372,6 +395,8 @@ class _ReceptorTermBase(JonesTerm):
         ``True`` without arithmetic when no antenna has a general pair (every
         ideal matrix is a product of unitaries); otherwise each general
         antenna's ``M M^H`` is compared with ``I2`` to ``1e-12`` absolute.
+        ``False`` when an antenna's matrix varies with frequency: the term is
+        not evaluated at any one channel here, so nothing is claimed for it.
         """
         if all(
             receptor.feed_pair is None and receptor.single_feed is None
@@ -379,7 +404,8 @@ class _ReceptorTermBase(JonesTerm):
         ):
             return True
         return all(
-            bool(
+            matrix is not None
+            and bool(
                 np.allclose(matrix @ matrix.conj().T, _IDENTITY_2, rtol=0.0, atol=1e-12)
             )
             for matrix in self._matrices
@@ -415,9 +441,9 @@ class _ReceptorTermBase(JonesTerm):
     ) -> Any:
         """Return this antenna's ``(1, 2, 2)`` matrix on the backend device.
 
-        The term is direction, time, and frequency independent, so ``directions``
-        and the frequency and time arguments are accepted and ignored, and the
-        return is the mandated ``(1, 2, 2)`` direction-independent form: one
+        The term is direction and time independent, so ``directions`` and the time
+        arguments are accepted and ignored (``frequency_hz`` is read only for a
+        receptor tabulated against frequency), and the return is the mandated ``(1, 2, 2)`` direction-independent form: one
         matrix that broadcasts against the direction batch, never ``n_dir``
         copies of a constant.
 
@@ -429,7 +455,8 @@ class _ReceptorTermBase(JonesTerm):
         it is ``complex64`` and under ``extended`` ``complex256``.
         """
         self._antenna_id(antenna_idx)
-        return backend.xp.array(self._matrices[antenna_idx][None, :, :], dtype=dtype)
+        matrix = self._matrix_at(antenna_idx, frequency_hz)
+        return backend.xp.array(matrix[None, :, :], dtype=dtype)
 
 
 class ReceptorConfigJones(_ReceptorTermBase):
@@ -460,20 +487,27 @@ class ReceptorConfigJones(_ReceptorTermBase):
     def name(self) -> str:
         return "C"
 
-    def _matrix_for(self, receptor: ResolvedReceptor) -> npt.NDArray[np.complex128]:
+    def _matrix_for(
+        self, receptor: ResolvedReceptor
+    ) -> npt.NDArray[np.complex128] | None:
+        if receptor.feed_table is not None:
+            return None
         return resolved_receptor_matrix(receptor)
 
     def is_diagonal(self) -> bool:
-        """Whether every resolved ``C`` matrix is exactly diagonal."""
+        """Whether every resolved ``C`` matrix is exactly diagonal.
+
+        ``False`` when one varies with frequency, as for :meth:`is_unitary`.
+        """
         return all(
-            np.array_equal(matrix, np.diag(np.diag(matrix)))
+            matrix is not None and np.array_equal(matrix, np.diag(np.diag(matrix)))
             for matrix in self._matrices
         )
 
     def is_scalar(self) -> bool:
         """Whether every resolved ``C`` is exactly a scalar multiple of ``I2``."""
         return all(
-            np.array_equal(matrix, matrix[0, 0] * _IDENTITY_2)
+            matrix is not None and np.array_equal(matrix, matrix[0, 0] * _IDENTITY_2)
             for matrix in self._matrices
         )
 

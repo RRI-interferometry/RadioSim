@@ -699,7 +699,11 @@ def test_tier6e_q2_shared_fits_and_analytic_beams_are_thread_safe(tmp_path, work
             {"antenna": {"kind": "number", "number": 0}, "beam": {"kind": "analytic"}},
             {
                 "antenna": {"kind": "number", "number": 1},
-                "beam": {"kind": "fits", "path": beam_path.name},
+                "beam": {
+                    "kind": "fits",
+                    "path": beam_path.name,
+                    "time_convention": "exp_plus_i_omega_t",
+                },
             },
         ],
     }

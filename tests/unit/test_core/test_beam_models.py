@@ -162,6 +162,7 @@ def test_resolved_leaf_field_order_is_exact():
             "definition_fingerprint",
             "file_normalization",
             "zenith_row_tolerance",
+            "time_convention",
         ),
         "ResolvedMixedBeamsInput": (
             "mode",

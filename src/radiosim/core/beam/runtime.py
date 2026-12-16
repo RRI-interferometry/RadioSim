@@ -191,7 +191,9 @@ class _SquintPlan:
 
 
 def _check_squint_inverse_precision(
-    plans: Mapping[AntennaId, _SquintPlan], precision: PrecisionConfig
+    plans: Mapping[AntennaId, _SquintPlan],
+    precision: PrecisionConfig,
+    frequencies_hz: tuple[float, ...],
 ) -> None:
     """Refuse a general pair whose squint inverse loses too much at this dtype.
 
@@ -201,7 +203,8 @@ def _check_squint_inverse_precision(
     ``complex128``; the squinted beam is composed at the beam's evaluation dtype
     (the ``default`` precision), so the same relative bound scales the
     determinant limit by ``eps(dtype) / eps64``.  At ``complex128`` the limit is
-    the resolution bound itself; at ``complex64`` it is about ``0.54``.
+    the resolution bound itself; at ``complex64`` it is about ``0.54``.  A
+    tabulated pair is judged at every observation channel.
     """
     from radiosim.core.receptor import (
         MIN_FEED_PAIR_DETERMINANT,
@@ -215,7 +218,10 @@ def _check_squint_inverse_precision(
     for antenna_id, plan in plans.items():
         if plan.feed_pair is None:
             continue
-        determinant = plan.feed_pair.determinant_magnitude()
+        determinant = min(
+            plan.feed_pair.determinant_magnitude(frequency)
+            for frequency in frequencies_hz
+        )
         if determinant < limit:
             raise DegenerateFeedPairError(
                 "beams.squint: canonical antenna "
@@ -436,7 +442,9 @@ def _chain_conversion() -> NDArray[np.float64]:
     return _CHAIN_CONVERSION
 
 
-def _zenith_spin_rotation(angle_rad: np.ndarray) -> np.ndarray:
+def _zenith_spin_rotation(  # pyright: ignore[reportUnusedFunction]
+    angle_rad: np.ndarray,
+) -> np.ndarray:
     """Return the zenith rotation ``R(x)``.
 
     ``R(x) = [[cos x, sin x], [-sin x, cos x]]``.  The frozen zenith predicate
@@ -550,6 +558,105 @@ def _converted_native_jones(components: np.ndarray) -> np.ndarray:
     )
 
 
+def _despun_components(  # pyright: ignore[reportUnusedFunction]
+    components: np.ndarray, azimuth_rad: np.ndarray
+) -> np.ndarray:
+    """Return native components in the basis that does not turn with azimuth.
+
+    The ``(azimuth, zenith-angle)`` pair turns once per turn of the azimuth
+    coordinate, so near the zenith even a uniform field varies as ``cos`` and
+    ``sin`` of it, and an interpolator errs in proportion to the field itself.
+    ``K = J R(az_uv)^T`` removes that turn: it is the quantity the load-time
+    zenith predicate requires to be constant over the ``za = 0`` row, and it is
+    what the evaluator interpolates.  ``M`` is itself the rotation
+    ``R(pi/2)``, so it commutes with ``R`` and the de-spin acts on the stored
+    components directly.
+
+    ``components`` is indexed ``[vector_axis, feed, ..., azimuth]``.
+    """
+    azimuth = np.asarray(azimuth_rad, dtype=np.float64)
+    cosine = np.cos(azimuth)
+    sine = np.sin(azimuth)
+    return np.stack(
+        [
+            cosine * components[0] + sine * components[1],
+            cosine * components[1] - sine * components[0],
+        ]
+    )
+
+
+def _respun_native_jones(matrices: np.ndarray, azimuth_rad: np.ndarray) -> np.ndarray:
+    """Return ``J = K R(az_uv)``, the inverse of :func:`_despun_components`."""
+    cosine = np.cos(azimuth_rad)[:, None]
+    sine = np.sin(azimuth_rad)[:, None]
+    return np.stack(
+        [
+            cosine * matrices[..., 0] - sine * matrices[..., 1],
+            sine * matrices[..., 0] + cosine * matrices[..., 1],
+        ],
+        axis=-1,
+    )
+
+
+#: Spline degree of each angular interpolation, the same along both axes.
+_ANGULAR_SPLINE_DEGREE: Mapping[str, int] = MappingProxyType(
+    {"bilinear": 1, "bicubic": 3}
+)
+
+
+def _angular_spline_options(angular_interpolation: str) -> dict[str, int]:
+    """Return the ``RectBivariateSpline`` options of one angular interpolation.
+
+    ``s = 0`` makes either spline pass through every stored sample.
+    """
+    degree = _ANGULAR_SPLINE_DEGREE[angular_interpolation]
+    return {"kx": degree, "ky": degree, "s": 0}
+
+
+def _bicubic_operator_ceiling(
+    matrices: np.ndarray,
+    *,
+    azimuth_rad: np.ndarray,
+    zenith_angle_rad: np.ndarray,
+) -> float:
+    """Return a bound on the operator norm of a bicubic spline of matrices.
+
+    A cubic spline can exceed its nodes between them, so the node maximum is
+    not a bound.  Its B-spline basis is nonnegative and sums to one, so every
+    value is a convex combination of the spline's *coefficient* matrices, and
+    the operator norm is convex.  The spline is the one pyuvdata evaluates: the
+    azimuth axis is continued by three samples on each side.  Only coefficients
+    whose support reaches the visible hemisphere are counted.
+
+    ``matrices`` is indexed ``[zenith angle, azimuth, row, column]``.
+    """
+    spline_type: Any = importlib.import_module("scipy.interpolate").RectBivariateSpline
+    options = _angular_spline_options("bicubic")
+    rows = zenith_angle_rad.size
+    step = float(azimuth_rad[1] - azimuth_rad[0])
+    steps = step * np.arange(1, 4)
+    azimuth = np.concatenate(
+        [azimuth_rad[0] - steps[::-1], azimuth_rad, azimuth_rad[-1] + steps]
+    )
+    extended = np.asarray(
+        np.concatenate([matrices[:, -3:], matrices, matrices[:, :3]], axis=1),
+        dtype=np.complex128,
+    )
+    coefficients = np.empty(extended.shape, dtype=np.complex128)
+    reaches_visible = np.ones(rows, dtype=np.bool_)
+    for index in np.ndindex(extended.shape[2:]):
+        samples = extended[(..., *index)]
+        real: Any = spline_type(zenith_angle_rad, azimuth, np.real(samples), **options)
+        imag: Any = spline_type(zenith_angle_rad, azimuth, np.imag(samples), **options)
+        coefficients[(..., *index)] = (
+            real.get_coeffs() + 1j * imag.get_coeffs()
+        ).reshape(samples.shape)
+        # Coefficient ``i`` acts from knot ``i`` on.
+        reaches_visible = np.asarray(real.get_knots()[0])[:rows] <= np.pi / 2.0
+    visible = coefficients[reaches_visible]
+    return float(np.max(np.linalg.norm(visible, ord=2, axis=(-2, -1))))
+
+
 @dataclass(frozen=True, slots=True)
 class _EfieldReceptorExpectation:
     """One assigned antenna's resolved receptor, as items 5-7 compare it."""
@@ -557,8 +664,9 @@ class _EfieldReceptorExpectation:
     antenna_id: AntennaId
     basis: str
     feed_rotation_rad: float
-    feed_array: tuple[str, str]
-    feed_angle_rad: tuple[float, float]
+    feed_array: tuple[str, ...]
+    feed_angle_rad: tuple[float, ...]
+    single_feed: ResolvedSingleFeed | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -583,6 +691,7 @@ class _EfieldPlan:
     receptor_basis: str
     feed_rotation_rad: float
     celestial_pole_beam_frame: tuple[float, float, float]
+    single_feed: ResolvedSingleFeed | None = None
 
 
 class _UVBeamLike(Protocol):
@@ -696,7 +805,7 @@ def _response_key(
     }
     if squint_plan is not None:
         squint = squint_plan.squint
-        payload["squint"] = {
+        squint_payload: dict[str, Any] = {
             "reference_frequency_hz": squint.reference_frequency_hz,
             "per_feed_offset_deg_at_reference": (
                 squint.per_feed_offset_deg_at_reference
@@ -707,15 +816,33 @@ def _response_key(
             "positive_native_feed": squint.positive_native_feed,
             "mount_type": squint.mount_type,
             "receptor_basis": squint_plan.receptor_basis,
-            "feed_rotation_rad": squint_plan.feed_rotation_rad,
+            # NaN for a receptor tabulated against frequency, whose angles are
+            # in the geometry payload below.
+            "feed_rotation_rad": (
+                None
+                if math.isnan(squint_plan.feed_rotation_rad)
+                else squint_plan.feed_rotation_rad
+            ),
         }
+        # The composed response reads the whole receptor, not only the two
+        # fields an ideal pair is described by, so a general pair's ellipses
+        # and a single feed's label and ellipse are part of the identity.
+        # Present only when set: an ideal pair keeps its key.
+        if squint_plan.feed_pair is not None:
+            squint_payload["feed_pair"] = squint_plan.feed_pair.to_payload()
+        if squint_plan.single_feed is not None:
+            squint_payload["single_feed"] = squint_plan.single_feed.to_payload()
+        payload["squint"] = squint_payload
     if efield_plan is not None:
-        payload["efield"] = {
+        efield_payload: dict[str, Any] = {
             "normalization": efield_plan.normalization,
             "accepted_subset_version": efield_plan.accepted_subset_version,
             "receptor_basis": efield_plan.receptor_basis,
             "feed_rotation_rad": efield_plan.feed_rotation_rad,
         }
+        if efield_plan.single_feed is not None:
+            efield_payload["single_feed"] = efield_plan.single_feed.to_payload()
+        payload["efield"] = efield_payload
     digest = _canonical_digest(payload)
     return f"{handler_id}+{digest[:16]}"
 
@@ -913,10 +1040,11 @@ def _validated_direction_arrays(
     return altitude_values, azimuth_values
 
 
-class _UVBeamScalarEvaluator:  # pyright: ignore[reportUnusedClass]
+class _UVBeamScalarEvaluator:
     """Private owned, locked evaluator for the accepted scalar ``e I2`` subset."""
 
     __slots__ = (
+        "_angular_interpolation",
         "_beam",
         "_feature_scale_rad",
         "_frequency_interpolation",
@@ -933,6 +1061,7 @@ class _UVBeamScalarEvaluator:  # pyright: ignore[reportUnusedClass]
         *,
         beam: _UVBeamLike,
         identity: str,
+        angular_interpolation: str,
         frequency_interpolation: str,
         frequencies_hz: np.ndarray,
         scalar_absolute_tolerance: float,
@@ -942,6 +1071,7 @@ class _UVBeamScalarEvaluator:  # pyright: ignore[reportUnusedClass]
     ) -> None:
         self._beam = beam
         self._identity = identity
+        self._angular_interpolation = angular_interpolation
         self._frequency_interpolation = frequency_interpolation
         self._frequencies_hz = np.array(
             frequencies_hz,
@@ -1008,7 +1138,9 @@ class _UVBeamScalarEvaluator:  # pyright: ignore[reportUnusedClass]
                         freq_interp_kind=self._frequency_interpolation,
                         freq_interp_tol=_FREQUENCY_MATCH_TOLERANCE_HZ,
                         return_basis_vector=False,
-                        spline_opts={"kx": 1, "ky": 1, "s": 0},
+                        spline_opts=_angular_spline_options(
+                            self._angular_interpolation
+                        ),
                     )
             except ValueError as exc:
                 message = str(exc).lower()
@@ -1094,17 +1226,48 @@ class _UVBeamScalarEvaluator:  # pyright: ignore[reportUnusedClass]
         result.setflags(write=False)
         return result
 
+    def native_operator_ceiling(self, frequency_hz: float) -> float:
+        """Return a bound on ``|e|`` over the visible hemisphere.
 
-class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
+        ``1`` under ``bilinear``, the file's unit peak in every stored channel;
+        cubic *frequency* interpolation can exceed it between channels, which
+        this value does not count.  A ``bicubic`` spline can also exceed its
+        nodes and is bounded by its coefficients at the requested frequency
+        (:func:`_bicubic_operator_ceiling`), which counts both.
+        """
+        target = _require_exact_finite_float(frequency_hz, "frequency_hz")
+        if self._angular_interpolation != "bicubic":
+            return 1.0
+        with self._lock:
+            interpolated = self._beam.interp(
+                az_array=None,
+                za_array=None,
+                interpolation_function="az_za_simple",
+                freq_array=np.array([target], dtype=np.float64),
+                freq_interp_kind=self._frequency_interpolation,
+                freq_interp_tol=_FREQUENCY_MATCH_TOLERANCE_HZ,
+                return_basis_vector=False,
+            )
+        data = np.asarray(cast(tuple[Any, ...], interpolated)[0])
+        return _bicubic_operator_ceiling(
+            data[0, 0, 0][..., None, None],
+            azimuth_rad=np.asarray(self._beam.axis1_array, dtype=np.float64),
+            zenith_angle_rad=np.asarray(self._beam.axis2_array, dtype=np.float64),
+        )
+
+
+class _UVBeamEfieldEvaluator:
     """Private owned, locked evaluator for the full-efield subset.
 
-    The interpolated native ``az_za`` components are converted by the frozen
+    ``beam`` holds the file's components in the non-spinning basis of
+    :func:`_despun_components`, where the field next to the zenith is smooth in
+    azimuth.  The interpolated components are converted by the frozen
     constant real orthogonal ``M`` of :func:`_chain_conversion` into the
     beam-frame sky tangent pair -- the mixed-sign ``(-e_theta, +e_az_uv)`` --
+    and the turn ``R(az_uv)`` is then put back at the requested azimuth,
     giving the complete matrix ``J_native`` that maps the incident tangent field
-    into the file's native feed voltages.  The conversion carries no azimuth
-    dependence: the accepted ``az_uv = (pi/2 - az_radiosim) mod 2*pi`` mapping
-    fixes *where* the pattern is sampled and nothing else.  The sky-to-beam
+    into the file's native feed voltages.  At a stored node the two turns cancel
+    to rounding.  The sky-to-beam
     frame change ``R(psi(s))`` and the receptor factorization
     ``E = C^dagger J_native R(psi(s))`` are the beam runtime's, applied in
     :meth:`BeamSystem.evaluate_jones`, so this evaluator publishes
@@ -1119,6 +1282,7 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
     """
 
     __slots__ = (
+        "_angular_interpolation",
         "_beam",
         "_feature_scale_rad",
         "_frequency_interpolation",
@@ -1133,6 +1297,7 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
         *,
         beam: _UVBeamLike,
         identity: str,
+        angular_interpolation: str,
         frequency_interpolation: str,
         frequencies_hz: np.ndarray,
         feature_scale_rad: float,
@@ -1140,6 +1305,7 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
     ) -> None:
         self._beam = beam
         self._identity = identity
+        self._angular_interpolation = angular_interpolation
         self._frequency_interpolation = frequency_interpolation
         self._frequencies_hz = np.array(
             frequencies_hz,
@@ -1191,19 +1357,15 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
         visible = altitude_values >= 0.0
         if np.any(visible):
             zenith_angle = np.pi / 2.0 - altitude_values[visible]
-            # The accepted direction mapping fixes only *where* the pattern is
-            # sampled; the conversion itself is the constant ``M``.
             azimuth_uv = (np.pi / 2.0 - azimuth_values[visible]) % (2.0 * np.pi)
-            # At the pole the coordinate azimuth is singular and the stored row
-            # is degenerate: load has required it to satisfy
-            # ``J(az_uv) = J(az_ref) R(az_uv - az_ref)``, so the zenith is
-            # evaluated from the reference member ``az_uv = 0`` -- always a
-            # stored node, because item 9 requires a zero-origin azimuth axis --
-            # and spun to the requested coordinate by that same law.  Sampling
-            # the degenerate row instead would measure the interpolator across
-            # the azimuth step rather than the response, and it is the law that
-            # delivers the ``az_radiosim = 0`` member, whose chain
-            # pair is exactly ``-(N_hat, E_hat)``.
+            # The interpolated matrix is ``K = J R(az_uv)^T``, which load has
+            # required to be constant over the degenerate ``za = 0`` row, so the
+            # zenith is read from the stored node ``az_uv = 0`` (item 9 requires
+            # a zero-origin azimuth axis) and not across the row's rounding.
+            # The turn put back below is the zenith law
+            # ``J(az_uv) = J(az_ref) R(az_uv - az_ref)``, which delivers the
+            # ``az_radiosim = 0`` member, whose chain pair is exactly
+            # ``-(N_hat, E_hat)``.
             at_zenith = zenith_angle == 0.0
             sampled_azimuth_uv = np.where(at_zenith, 0.0, azimuth_uv)
             data_array, basis_array = self._interpolate(
@@ -1213,12 +1375,10 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
                 point_count=int(np.count_nonzero(visible)),
             )
             self._require_returned_identity(basis_array)
-            converted = _converted_native_jones(data_array[:, :, 0, :])
-            if bool(np.any(at_zenith)):
-                converted[at_zenith] = converted[at_zenith] @ _zenith_spin_rotation(
-                    azimuth_uv[at_zenith]
-                )
-            output[visible] = converted
+            output[visible] = _respun_native_jones(
+                _converted_native_jones(data_array[:, :, 0, :]),
+                azimuth_uv,
+            )
 
         result = np.array(output, dtype=self._result_dtype, copy=True, order="C")
         result.setflags(write=False)
@@ -1227,17 +1387,21 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
     def native_operator_ceiling(self, frequency_hz: float) -> float:
         """Return the largest ``J_native`` operator norm over the native grid.
 
-        The response at ``frequency_hz`` is bilinear in azimuth and zenith
-        angle between native nodes, and the frequency interpolation is linear
-        in the stored values too, so the two commute and every interpolated
-        ``J_native`` is a convex combination of the node matrices at that
+        The turn ``R(az_uv)`` is orthogonal, so ``K`` and ``J_native`` have the
+        same norm.  The frequency interpolation is linear in the stored values
+        and commutes with the angular one.  Under ``bilinear`` every
+        interpolated ``K`` is a convex combination of the node matrices at that
         frequency.  The operator norm is convex, so its value at the nodes
-        bounds it everywhere in the visible hemisphere.
+        bounds it everywhere in the visible hemisphere.  A ``bicubic`` spline
+        can exceed its nodes and is bounded by its coefficients instead
+        (:func:`_bicubic_operator_ceiling`).
         """
         target = _require_exact_finite_float(frequency_hz, "frequency_hz")
         azimuth = np.asarray(self._beam.axis1_array, dtype=np.float64)
         zenith = np.asarray(self._beam.axis2_array, dtype=np.float64)
-        zenith = zenith[zenith <= np.pi / 2.0]
+        bicubic = self._angular_interpolation == "bicubic"
+        if not bicubic:
+            zenith = zenith[zenith <= np.pi / 2.0]
         grid_azimuth, grid_zenith = np.meshgrid(azimuth, zenith, indexing="xy")
         data_array, basis_array = self._interpolate(
             azimuth_uv=grid_azimuth.ravel(),
@@ -1247,6 +1411,12 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
         )
         self._require_returned_identity(basis_array)
         converted = _converted_native_jones(data_array[:, :, 0, :])
+        if bicubic:
+            return _bicubic_operator_ceiling(
+                converted.reshape(zenith.size, azimuth.size, 2, 2),
+                azimuth_rad=azimuth,
+                zenith_angle_rad=zenith,
+            )
         return float(np.max(np.linalg.norm(converted, ord=2, axis=(-2, -1))))
 
     def _interpolate(
@@ -1274,7 +1444,7 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
                     freq_interp_kind=self._frequency_interpolation,
                     freq_interp_tol=_FREQUENCY_MATCH_TOLERANCE_HZ,
                     return_basis_vector=True,
-                    spline_opts={"kx": 1, "ky": 1, "s": 0},
+                    spline_opts=_angular_spline_options(self._angular_interpolation),
                 )
         except ValueError as exc:
             message = str(exc).lower()
@@ -1465,7 +1635,9 @@ def _evaluate_squinted_response(
     else:
         # A general pair: ``C E = D_b C`` needs ``E = C^-1 D_b C``, a change
         # of coordinates.  The explicit 2x2 inverse keeps any complex width.
-        receptor = squint_plan.feed_pair.matrix(result_dtype)
+        receptor = squint_plan.feed_pair.matrix(
+            result_dtype, frequency_hz=float(frequency_hz)
+        )
         determinant = receptor[0, 0] * receptor[1, 1] - receptor[0, 1] * receptor[1, 0]
         inverse = (
             np.array(
@@ -1783,10 +1955,17 @@ class BeamSystem:
 
         efield_plan = self.__runtime.efield_by_antenna.get(canonical)
         if efield_plan is not None:
-            receptor = _native_receptor_matrix(
-                efield_plan.receptor_basis,
-                efield_plan.feed_rotation_rad,
-                np.dtype(host_result.dtype),
+            # A single feed's ``C`` is its row ``c`` in its label's slot and a
+            # zero row, so ``C^dagger J_native`` is ``c^dagger j`` with ``j`` that
+            # label's row of the file, and ``C E = [j R; 0]`` because ``|c| = 1``.
+            receptor = (
+                _native_receptor_matrix(
+                    efield_plan.receptor_basis,
+                    efield_plan.feed_rotation_rad,
+                    np.dtype(host_result.dtype),
+                )
+                if efield_plan.single_feed is None
+                else efield_plan.single_feed.matrix(host_result.dtype)
             )
             # ``J_native`` acts on the beam-frame tangent pair at the very
             # direction the evaluator sampled; the sky coherency is stated in
@@ -1851,23 +2030,25 @@ class BeamSystem:
         the analytic short dipole: its two ground dipoles are an orthonormal
         pair, so ``J_native^T J_native`` is the tangent-plane restriction of a
         projector.  A full-efield BeamFITS response is bounded by its native
-        grid (``native_operator_ceiling``).  ``C``, ``R(psi)`` and pointing
+        grid, and a scalar one read with ``bicubic`` angular interpolation,
+        which can overshoot the unit peak, by its spline coefficients
+        (``native_operator_ceiling``).  ``C``, ``R(psi)`` and pointing
         offsets are unitary or only move directions, and a Ruze factor is at
         most ``1``, so none of them raises the bound.
         """
         antenna_id = _require_lookup_antenna_id(antenna_id)
         canonical = AntennaId(antenna_id.number, antenna_id.name)
-        efield_plan = self.__runtime.efield_by_antenna.get(canonical)
-        if (
-            efield_plan is None
-            or efield_plan.normalization == _SHORT_DIPOLE_NORMALIZATION
-        ):
-            return 1.0
-        runtime = self.__runtime
-        evaluator = cast(
-            Any,
-            runtime.evaluator_by_handler_id[runtime.handler_id_by_antenna[canonical]],
+        evaluator = self.__runtime.evaluator_by_handler_id.get(
+            self.__runtime.handler_id_by_antenna.get(canonical, "")
         )
+        if evaluator is None:
+            raise InconsistentBeamAssignmentError(
+                "BeamSystem has no evaluator for canonical antenna "
+                f"number={canonical.number}, name={canonical.name!r}; loaded "
+                "beam state is inconsistent."
+            )
+        if not isinstance(evaluator, (_UVBeamScalarEvaluator, _UVBeamEfieldEvaluator)):
+            return 1.0
         return max(1.0, float(evaluator.native_operator_ceiling(frequency_hz)))
 
     def evaluate_ruze_power_diagnostic(
@@ -2077,6 +2258,54 @@ def _is_short_dipole_definition(definition: object) -> bool:
     )
 
 
+#: The ellipticity, under the IAU sign, of the ideal feed each label names.
+_IDEAL_LABEL_ELLIPTICITY_RAD = {
+    "x": 0.0,
+    "y": 0.0,
+    "r": math.pi / 4.0,
+    "l": -math.pi / 4.0,
+}
+
+
+def _require_single_feed_the_file_can_describe(
+    antenna_id: AntennaId, single: ResolvedSingleFeed, *, short_dipole: bool
+) -> None:
+    """Refuse a single feed whose declared ellipse a full-efield beam ignores.
+
+    ``C`` cancels in ``C E = J_native R``: the response is the file's, whatever
+    ellipse the receptor declares.  The file can name its feed only by label and
+    angle, so the declared ellipse must be the ideal one of its label; the label
+    and angle are then compared with the file's at load.
+    """
+    where = (
+        "beams: canonical antenna "
+        f"number={antenna_id.number}, name={antenna_id.name!r} has a "
+        "single feed (receptors.*.single_feed) and a full-efield beam"
+    )
+    if short_dipole:
+        raise UnsupportedFeedGeometryError(
+            f"{where}, the analytic 'short_dipole'. That model is a pair of "
+            "dipoles; choosing one of them for a one-receptor antenna is not "
+            "implemented. Use a one-feed or two-feed BeamFITS file, or a scalar "
+            "or squinted beam."
+        )
+    from radiosim.core.receptor import ResolvedFeed
+
+    feed = single.feed
+    sign = -1.0 if single.handedness == "optics" else 1.0
+    if type(feed) is not ResolvedFeed or (
+        sign * feed.ellipticity_rad != _IDEAL_LABEL_ELLIPTICITY_RAD[single.label]
+    ):
+        raise UnsupportedFeedGeometryError(
+            f"{where}. The file already is the feed's polarization response, so a "
+            "declared ellipse other than the ideal one of the label "
+            f"{single.label!r} (ellipticity 0 for x and y, right-handed 45 for r, "
+            "left-handed 45 for l), or one tabulated against frequency, would "
+            "never be read. Declare the ideal ellipse, or use a scalar or "
+            "squinted beam."
+        )
+
+
 def _efield_receptor_expectations(
     resolved_state: ResolvedBeamState,
     *,
@@ -2117,14 +2346,10 @@ def _efield_receptor_expectations(
             )
         canonical = AntennaId(antenna_id.number, antenna_id.name)
         if receptor.single_feed is not None:
-            raise UnsupportedFeedGeometryError(
-                "beams: canonical antenna "
-                f"number={antenna_id.number}, name={antenna_id.name!r} has a "
-                "single feed (receptors.*.single_feed) and a full-efield beam. "
-                "The beam describes a native feed pair; choosing one of its feeds "
-                "for a one-receptor antenna is not implemented, and the single "
-                "feed's ellipse would be read a second time. Use a scalar or "
-                "squinted beam with a single feed."
+            _require_single_feed_the_file_can_describe(
+                antenna_id,
+                receptor.single_feed,
+                short_dipole=_is_short_dipole_definition(assignment.definition),
             )
         if receptor.feed_pair is not None:
             raise UnsupportedFeedGeometryError(
@@ -2152,6 +2377,7 @@ def _efield_receptor_expectations(
             feed_rotation_rad=receptor.feed_rotation_rad,
             feed_array=receptor.feed_array,
             feed_angle_rad=receptor.feed_angle_rad,
+            single_feed=receptor.single_feed,
         )
     return expectations
 
@@ -2325,7 +2551,7 @@ def _load_beam_system(
         observation_frequencies_hz=observation_frequencies_hz,
         receptors=receptors,
     )
-    _check_squint_inverse_precision(squint_by_antenna, precision)
+    _check_squint_inverse_precision(squint_by_antenna, precision, frequencies)
     efield_latitude_rad = _efield_site_latitude(
         site_latitude_rad,
         required=bool(efield_expectations),
@@ -2445,6 +2671,7 @@ def _load_beam_system(
                         efield_latitude_rad,
                     ),
                 ),
+                single_feed=expectation.single_feed,
             )
         # Pointing and surface errors are per-antenna and are applied around the
         # evaluator, never inside it, so they take no part in the preload

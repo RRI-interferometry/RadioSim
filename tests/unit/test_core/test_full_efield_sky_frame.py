@@ -443,6 +443,46 @@ def test_a_polarized_sky_matches_the_dipole_projection(
     assert_matches(measured, oracle(coordinates, frame, POLARIZED_STOKES, identity))
 
 
+#: Directions half a cell away from the nodes of both axes, ``(za, az)``.
+OFF_NODES: tuple[tuple[float, float], ...] = (
+    (0.5, 1.0),
+    (1.5, 39.0),
+    (2.5, 101.0),
+    (3.5, 213.0),
+    (4.5, 129.0),
+    (2.5, 305.0),
+)
+
+
+@pytest.mark.parametrize(
+    ("method", "bound"),
+    # Bilinear: the zenith-angle step alone, ``2 (1 deg)**2 / 8`` of a power.
+    # Interpolating the turning components would add ``2 (2 deg)**2 / 8``.
+    [("bilinear", 2.0 * math.radians(1.0) ** 2 / 8.0), ("bicubic", 1e-8)],
+)
+def test_sources_between_the_nodes_match_the_dipole_projection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    crossed_dipole_beam: Path,
+    method: str,
+    bound: float,
+) -> None:
+    """The public run within five degrees of the zenith, off every node."""
+    beams = efield_beams(crossed_dipole_beam)
+    beams["beam"]["angular_interpolation"] = method
+    simulator = Simulator.from_mapping(
+        autocorrelation_mapping(tmp_path, beams), base_dir=tmp_path
+    )
+    frame = observation_frame(simulator)
+    identity = np.eye(3)
+    coordinates = sources_at_beam_nodes(frame, OFF_NODES, identity)
+
+    measured = run_point_sky(simulator, monkeypatch, coordinates, POLARIZED_STOKES)
+    expected = oracle(coordinates, frame, POLARIZED_STOKES, identity)
+    error = float(np.max(np.abs(measured - expected)) / np.max(np.abs(expected)))
+    assert error <= 1.05 * bound
+
+
 # --- (b) a linearly polarized source east of the zenith ------------------------
 
 

@@ -111,7 +111,9 @@ def _fits_beams(tmp_path: Path, *, full_efield: bool) -> dict[str, Any]:
         written = write_efield_beamfits(tmp_path / "beam")
         return fits_beams_block(written.path, normalization=FULL_EFIELD_NORMALIZATION)
     written = write_scalar_efield_beamfits(tmp_path / "beam")
-    return fits_beams_block(written.path, normalization="peak")
+    return fits_beams_block(
+        written.path, normalization="peak", time_convention="exp_plus_i_omega_t"
+    )
 
 
 def _squint(

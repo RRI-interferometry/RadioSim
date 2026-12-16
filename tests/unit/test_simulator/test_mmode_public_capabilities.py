@@ -378,7 +378,12 @@ def test_mmode_keeps_scalar_fits_beams_on_the_public_path(
     written = write_scalar_efield_beamfits(tmp_path / "beam")
     mapping = _mapping(tmp_path)
     mapping["beams"] = _fits_assignments(
-        mode, fits_beams_block(written.path, normalization="peak")
+        mode,
+        fits_beams_block(
+            written.path,
+            normalization="peak",
+            time_convention="exp_plus_i_omega_t",
+        ),
     )
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     with pytest.raises(PipelineReached):

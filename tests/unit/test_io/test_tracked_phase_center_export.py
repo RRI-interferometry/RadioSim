@@ -225,6 +225,13 @@ def test_standard_files_declare_and_hold_the_tracked_centre(
     # Measurement Set stores complex64.
     tolerance = 2.0 * np.pi * cycles * 1e-12 if file_format == "uvfits" else 2e-7
     assert np.max(np.abs(xx - np.conj(solver_xx))) <= tolerance * scale
+    # ... and its HISTORY states the formula with that conjugate.  A UVFITS header
+    # wraps the line over several cards, so the lines are joined.
+    assert (
+        "visibility_convention=pyuvdata-phased:"
+        "V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
+        "from_radiosim=conj(V_radiosim)*exp(+2j*pi*(x2-x1).s0_radiosim*nu/c)-then-phase"
+    ) in "".join(reread.history)
 
     # A source at the centre is real in the file.  Under fk5 the source is the
     # ICRS (30, -35) and the centre the FK5 one: the frame bias (~20 mas) is a

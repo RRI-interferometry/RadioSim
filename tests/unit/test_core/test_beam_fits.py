@@ -50,6 +50,7 @@ def _definition(path: Path, *, frequency_interpolation: str = "linear"):
         "normalization": "peak",
         "angular_interpolation": "bilinear",
         "frequency_interpolation": frequency_interpolation,
+        "time_convention": "exp_plus_i_omega_t",
     }
     return ResolvedFITSBeamDefinition(
         "fits",
@@ -59,6 +60,7 @@ def _definition(path: Path, *, frequency_interpolation: str = "linear"):
         frequency_interpolation,
         "beams.beam.path",
         beam_models._definition_fingerprint("fits", payload),
+        time_convention="exp_plus_i_omega_t",
     )
 
 
@@ -183,7 +185,10 @@ def test_public_provenance_field_order_and_detached_snapshot(tmp_path: Path) -> 
         # The two authored file-preparation settings, ``None`` unless authored.
         "file_normalization",
         "zenith_row_tolerance",
+        # The stated convention of complex samples, on either subset.
+        "time_convention",
     )
+    assert loaded.state.file.time_convention == "exp_plus_i_omega_t"
     for name in (
         "accepted_subset_version",
         "radiosim_normalization",
@@ -1188,6 +1193,7 @@ def test_fixed_scientific_digest_matches_independent_canonical_json(
             "frequency_match_tolerance_hz": 1e-6,
             "azimuth_closure_tolerance_rad": 1e-10,
             "horizon_coverage_tolerance_rad": 1e-10,
+            "runtime_time_convention": "exp_plus_i_omega_t",
         },
         "load_options": {
             "normalization": "peak",
@@ -1195,6 +1201,7 @@ def test_fixed_scientific_digest_matches_independent_canonical_json(
             "frequency_interpolation": "linear",
             "interpolation_function": "az_za_simple",
             "spline_opts": {"kx": 1, "ky": 1, "s": 0},
+            "time_convention": "exp_plus_i_omega_t",
         },
         "observation_frequencies_hz": (100e6, 120e6),
         "native_grid_representation_scales": ((100e6, scale), (120e6, scale)),
@@ -1218,7 +1225,7 @@ def test_fixed_scientific_digest_matches_independent_canonical_json(
         ).encode()
     ).hexdigest()
     assert (
-        expected == "2123f69cfb6571328e681a8ccd9b3f465a5ab70d19552ba5109712dcc5996e4a"
+        expected == "62907dcf332e996e58093a6efacd3c095b9f8e5593e45320a03ce204cf98822e"
     )
     assert loaded.state.scientific_fingerprint == expected
 

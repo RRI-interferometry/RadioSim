@@ -171,6 +171,8 @@ def test_the_prepared_raw_file_evaluates_to_the_pre_converted_file(
         physical_export,
         file_normalization="physical",
         zenith_row_tolerance=1e-3,
+        # The export's zenith noise is complex; the rest of the beam is real.
+        time_convention="exp_plus_i_omega_t",
     )
     azimuth = np.asarray(build_efield_uvbeam().axis1_array)
     converted = write(
@@ -178,7 +180,9 @@ def test_the_prepared_raw_file_evaluates_to_the_pre_converted_file(
         "converted.beamfits",
         data_array=converted_by_oracle(physical_export_data(), azimuth),
     )
-    reference = load(tmp_path / "conv_load", converted)
+    reference = load(
+        tmp_path / "conv_load", converted, time_convention="exp_plus_i_omega_t"
+    )
 
     for frequency_hz in (100e6, 115e6, 130e6):
         for altitude, azimuth_probe in (
@@ -283,7 +287,8 @@ def test_an_unauthored_definition_keeps_its_three_key_fingerprint(
         {"normalization": FULL, "zenith_row_tolerance": 0.0},
         {"normalization": FULL, "zenith_row_tolerance": 0.5},
         {"normalization": FULL, "zenith_row_tolerance": float("nan")},
-        {"normalization": FULL, "file_normalization": "solid_angle"},
+        {"normalization": "peak", "file_normalization": "solid_angle"},
+        {"normalization": FULL, "file_normalization": "unit_peak"},
     ],
 )
 def test_the_config_rejects_preparation_outside_the_full_efield_subset(
@@ -326,14 +331,16 @@ def test_an_unauthored_fits_document_keeps_both_result_hashes(tmp_path: Path) ->
     """Neither echo of the configuration carries the two settings unless they
     are authored, so a document that authors neither has the same
     ``scientific_sha256`` and ``provenance_sha256`` as before they existed.
-    Measured against ``main`` when they were added: equal, for this document.
+    Measured against ``main`` when they were added: equal, for this document as
+    it was before ``time_convention`` was required of its complex file.
     Writing out the default ``file_normalization: peak`` changes nothing.
     """
     from tests.fixtures.beamfits import write_scalar_efield_beamfits
 
     path = write_scalar_efield_beamfits(tmp_path / "beam").path
-    plain = _run(tmp_path, {"path": str(path)})
-    explicit = _run(tmp_path, {"path": str(path), "file_normalization": "peak"})
+    beam = {"path": str(path), "time_convention": "exp_plus_i_omega_t"}
+    plain = _run(tmp_path, beam)
+    explicit = _run(tmp_path, {**beam, "file_normalization": "peak"})
 
     for result in (plain, explicit):
         assert not _mentions_preparation(result.resolved_config)

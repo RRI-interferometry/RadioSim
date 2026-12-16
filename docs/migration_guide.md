@@ -38,6 +38,83 @@ one typed source and does not preserve compatibility aliases.
   (`SharedArrayGeometry`), which holds the tolerance; a term built with neither
   checks nothing.
 
+## Full-efield BeamFITS files are interpolated in another basis
+
+With `normalization: uvbeam_peak_common_v1` the response between the file's
+samples changes. No document needs an edit. The stored azimuth and zenith-angle
+components turn with azimuth; RadioSim now removes that turn before it
+interpolates and puts it back afterwards. At the samples nothing changes beyond
+rounding. Between them the change is of the size of the interpolation error and
+largest on coarse azimuth grids: about 1.5e-4 of the peak response for crossed
+dipoles near the zenith on a 2 degree azimuth grid, and 12% of the peak visibility
+for a test file with 45 degree azimuth cells, whose error fell from 12.5% to 0.32%. `scientific_sha256` changes for every run with such a file. Scalar
+(`normalization: peak`) files keep theirs.
+
+`angular_interpolation: bicubic` is new for both kinds of file and opt-in;
+`bilinear` stays the default. See "Interpolation between the samples of a BeamFITS
+file" in `docs/user_guide/beam_models.rst`.
+
+## BeamFITS files with complex samples need `time_convention`
+
+A `kind: fits` beam block whose file has any complex sample must state the sign
+of the time dependence its phases follow, under `normalization: peak` as well as
+`uvbeam_peak_common_v1`:
+
+```yaml
+beams:
+  mode: shared_fits
+  beam:
+    kind: fits
+    path: beams/shared.beamfits
+    time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
+```
+
+- `exp_plus_i_omega_t` is what RadioSim used to assume without saying so: the
+  samples are used as stored, and the visibilities do not change.
+- `exp_minus_i_omega_t` conjugates the samples on load. If that is what your file
+  holds, earlier results used the conjugate of its phases.
+
+Without it such a file is refused with the new `BeamTimeConventionError`. A file
+whose samples are all real needs nothing, and is refused if you state one. See
+"Time convention of complex BeamFITS samples" in
+`docs/user_guide/beam_models.rst`.
+
+The value is recorded in the beam definition and the file record, so the
+`scientific_sha256` and `provenance_sha256` of every run with a complex BeamFITS
+file change, also where the visibilities do not. Documents with real files or
+analytic beams keep theirs. Changes for code: `ResolvedFITSBeamDefinition` and
+`BeamFileProvenance` have a last field `time_convention` (`None` when unstated),
+and beam snapshots carry it when it is stated.
+
+## More full-efield BeamFITS files
+
+Under `normalization: uvbeam_peak_common_v1`, `file_normalization` also accepts
+`solid_angle`; a file may hold its feeds in either order or hold one feed; and a
+`single_feed` antenna may be assigned a full-efield file (it was refused). See
+`docs/user_guide/configuration.rst`. These additions leave the fingerprints of
+documents that loaded before alone (`time_convention` above does not). Changes
+for code: `BeamFileProvenance.feed_array`,
+`resolved_feed_array` and `data_shape[1]` have one entry for a one-feed file. The
+feeds are recorded in the order `x, y` or `r, l` whatever order the file stores.
+
+## Receptors that vary with frequency
+
+`feeds` and `single_feed` accept lists for `orientation_deg` and
+`ellipticity_deg` together with a `frequency_table` (`frequencies_hz`, a required
+`interpolation`, an optional `outside_table`); see
+`docs/user_guide/configuration.rst`. Documents without it keep all fingerprints.
+Changes for code: `ResolvedFeedPair` and `ResolvedSingleFeed` have a `table`
+field, and their `matrix()`, `row()` and `determinant_magnitude()` take
+`frequency_hz`, required when the table is set (`determinant_magnitude()` without
+it gives the smallest value over the table); `ResolvedReceptor.feed_table` names
+it. A tabulated antenna's `feed_rotation_rad` and `feed_angle_rad` are NaN in
+memory and in HDF5 and `None` in snapshots, so code that reads one orientation
+per antenna must check `feed_table` first. New error
+`ReceptorFrequencyTableError`; `mmode` refuses with code
+`mmode_receptor_frequency_table`. `BeamSystem.response_key()` now differs between
+squinted antennas whose general pairs or single feeds differ; the keys of ideal
+pairs are unchanged.
+
 ## Time grid: exact start time and a required exposure rule
 
 - Every UTC-interval `obs_time` needs `exposure_rule: full_cadence` (the
@@ -1228,7 +1305,7 @@ to the documented scalar subset and never fall back to analytic evaluation.
 | `antenna_beam_map` / `beam_assignment` | ordered tagged `beams.assignments[]` entries |
 | `beam_files` / `beams_per_antenna` | ordered FITS assignment entries |
 | `beam_peak_normalize` | `normalization: peak` on each FITS source |
-| `beam_interp_function` / `beam_freq_interp` | `angular_interpolation: bilinear` and `frequency_interpolation: cubic` or `linear` |
+| `beam_interp_function` / `beam_freq_interp` | `angular_interpolation: bilinear` or `bicubic` and `frequency_interpolation: cubic` or `linear` |
 | `beam_za_max_deg` / `beam_za_buffer_deg` | no replacement; the full visible hemisphere |
 | `beam_freq_buffer_hz` / `beam_freq_buffer_mhz` | no replacement; the full declared frequency axis |
 | `aperture_shape` | tagged `beams.model.kind` |
@@ -3363,18 +3440,32 @@ V_pq = sum_s J_p B_s J_q^H exp(-2*pi*i*(u*l + v*m + w*(n - 1)))
 That is a fixed-zenith reference with an `exp(+i*omega*t)` time convention and
 the coherency `B = (1/2)[[I+Q, U+iV], [U-iV, I-Q]]`.
 
-UVFITS and Measurement Set files follow pyuvdata's convention instead (the one
-pyuvsim, matvis, and CASA-through-pyuvdata use). Unprojected pyuvdata data are
-`V_12 = sum_s J_1 B_s J_2^H exp(+2*pi*i*(u*l + v*m + w*n))` with
-`uvw = x_2 - x_1`, so the writer stores, per baseline and channel centre
-frequency, for all four correlations:
+UVFITS and Measurement Set files follow pyuvdata's convention instead. pyuvdata
+defines `V_12 = <V_1^* V_2>` with `uvw = x_2 - x_1`, where RadioSim's cube is
+`<V_1 V_2^*>`. In RadioSim's own `J` and `B`, unprojected data are therefore
+
+```text
+V_12 = sum_s conj(J_1 B_s J_2^H) exp(+2*pi*i*(u*l + v*m + w*n))
+```
+
+with the Jones matrices and the coherency conjugated. Earlier versions of this
+section, and the `visibility_convention=` `HISTORY` line of files written before
+this change, left the conjugate out. `J_1 B J_2^H exp(+2*pi*i*...)` is right only
+if its `J` and `B` already mean the conjugates of RadioSim's. matvis sums the conjugated form,
+`conj(A_1) A_2^T` for an unpolarized sky with the stored beam samples `A`.
+pyuvsim has the same fringe but sums `A_1 conj(B) A_2^H`, so it agrees only where
+the beam phases cancel or the file holds `exp(-i*omega*t)` phasors (see "Time
+convention of complex BeamFITS samples" in `docs/user_guide/beam_models.rst`).
+The stored visibilities were right and have not changed: the writer stores, per
+baseline and channel centre frequency, for all four correlations:
 
 ```text
 V_file = conj(V_radiosim) * exp(+2*pi*i * b_up * nu / c)
 ```
 
 and pyuvdata then phases those data to the ICRS zenith of the first time
-sample. Flipping the time convention conjugates every field phasor, so the
+sample. Moving the conjugate from one antenna's voltage to the other's
+conjugates each correlation in place, so the
 correlation labels are not swapped and the physical sign of Stokes V is
 preserved: the conjugate of RadioSim's coherency is pyradiosky's
 `(1/2)[[I+Q, U-iV], [U+iV, I-Q]]`. Autocorrelations have `b_up = 0`, so they
@@ -3394,7 +3485,7 @@ record moves from `astropy-zenith-icrs+pyuvdata-phase_to_time.v1` to
 and RadioSim's readers reject the `.v1` identity. `HISTORY` gains one line:
 
 ```text
-visibility_convention=pyuvdata-phased:V_12=sum_s(J_1 B J_2^H)*exp(+2j*pi*(x2-x1).(s-s0)/lambda);from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time
+visibility_convention=pyuvdata-phased:V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time
 ```
 
 To compare a file with an in-memory result, read the file with pyuvdata, call

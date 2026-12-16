@@ -389,6 +389,22 @@ class TestDetectFeatures:
             hpbw_in * np.sqrt(np.log(10.0) / np.log(2.0)) / 2.0, abs=0.25
         )
 
+    @pytest.mark.parametrize("peak", [1.0, 0.5])
+    def test_hpbw_level_is_exactly_half_the_peak(self, peak):
+        """Half power is ``-10 log10(2) = -3.0103`` dB, not ``-3`` dB.
+
+        A profile linear in dB is interpolated exactly, so the crossing is the
+        level itself: 10 dB per degree from a peak at zenith.  Reading the level
+        as -3 dB would give 0.6 degrees, and the half width half of either.
+        """
+        za = np.linspace(0.0, 4.0, 41)
+        profile = BeamRadialProfile(
+            za_deg=za, power_db=10.0 * np.log10(peak) - 10.0 * za
+        )
+        features = detect_beam_features(profile)
+        assert features.hpbw_deg == pytest.approx(2.0 * np.log10(2.0), rel=1e-12)
+        assert features.radius_minus10_deg == pytest.approx(1.0, rel=1e-12)
+
     def test_profile_reads_a_nest_map_in_its_own_order(self):
         nside = 32
         beam_map = _synthetic_beam_map(

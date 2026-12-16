@@ -588,12 +588,19 @@ class Simulator:
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
 
-        from radiosim.core.receptor import resolve_receptors
+        from radiosim.core.receptor import (
+            check_receptor_frequencies,
+            resolve_receptors,
+        )
 
-        self._receptor_set = resolve_receptors(
+        receptors = resolve_receptors(
             self._resolved.receptors,
             self._instrument_state.instrument,
         )
+        check_receptor_frequencies(
+            receptors, self._resolved.frequency.channel_frequencies_hz
+        )
+        self._receptor_set = receptors
 
     def _ensure_jones_terms(self) -> None:
         """Resolve and atomically retain the canonical Jones-term inventory.

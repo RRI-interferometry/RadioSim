@@ -43,6 +43,7 @@ from tests.unit.test_core.test_receptor_feed_pairs import (
     _zenith_beam_is_unit,
     _zenith_solve,
     oracle_row,
+    pair,
 )
 from tests.unit.test_core.test_receptor_resolution import _instrument
 from tests.unit.test_core.test_receptor_solver import (
@@ -778,6 +779,44 @@ def test_a_squinted_single_feed_sees_its_own_displaced_beam(
     # Off the boresight the x and y feeds see different displaced beams.
     other = native[:, 1 - _SLOT[label], 1 - _SLOT[label]]
     assert np.max(np.abs(d[1:] - other[1:])) > 1e-6
+
+
+@pytest.mark.parametrize(
+    "receptors",
+    [
+        {
+            "default": {"feeds": pair("linear", (80.0, 3.0), (-5.0, -2.0))},
+            "overrides": [
+                _override(1, feeds=pair("linear", (97.0, 20.0), (-5.0, -2.0)))
+            ],
+        },
+        {
+            "default": {"single_feed": single("x", 30.0, 0.0)},
+            "overrides": [_override(1, single_feed=single("y", 30.0, 0.0))],
+        },
+    ],
+    ids=["pairs-sharing-the-second-feed", "x-and-y-at-one-orientation"],
+)
+def test_squinted_antennas_with_different_receptors_have_different_response_keys(
+    tmp_path: Path, receptors: dict[str, object]
+) -> None:
+    """The solver caches ``E`` by this key, so equal keys must mean equal ``E``."""
+    beams = _beam_simulator(tmp_path, _SQUINT, receptors).beam_system
+    responses = [
+        np.asarray(
+            beams.evaluate_jones(
+                AntennaId(number, f"ANT{number}"),
+                altitude_rad=np.pi / 2.0 - np.array([0.0, 0.02, 0.05]),
+                azimuth_rad=np.array([0.0, 0.4, 2.1]),
+                frequency_hz=1.5e8,
+                time_mjd=60000.0,
+            )
+        )
+        for number in (0, 1)
+    ]
+    assert np.max(np.abs(responses[0] - responses[1])) > 0.1
+    keys = [beams.response_key(AntennaId(n, f"ANT{n}")) for n in (0, 1)]
+    assert keys[0] != keys[1]
 
 
 def test_a_full_efield_beam_refuses_a_single_feed(tmp_path: Path) -> None:

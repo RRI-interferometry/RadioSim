@@ -186,7 +186,9 @@ class OpenWaveguideIlluminationConfig(_BeamInputModel):
     the BOR1 co-polar mean ``(E + H)/2`` and needs ``narrow_wall_over_lambda``;
     ``geometric_mean_te10_v1`` is the earlier ``sqrt(|E| |H|)`` form with an
     E-plane ``cos psi`` and refuses ``narrow_wall_over_lambda``.
-    ``b_over_lambda`` is the broad wall, the H-plane dimension.
+    ``b_over_lambda`` is the broad wall, the H-plane dimension.  Both widths are
+    in wavelengths at every channel, so the feed is achromatic: its pattern does
+    not narrow with frequency as that of a waveguide of fixed size does.
     """
 
     kind: Literal["open_waveguide"] = "open_waveguide"
@@ -216,7 +218,8 @@ class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
     """Dipole-over-ground-plane illumination parameters.
 
     ``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the
-    pattern has a null on axis, so it has no on-axis normalization.
+    pattern has a null on axis, so it has no on-axis normalization.  The height
+    is in wavelengths at every channel, so the feed is achromatic.
     """
 
     kind: Literal["dipole_ground_plane"] = "dipole_ground_plane"
@@ -609,6 +612,9 @@ class FITSBeamSourceConfig(_BeamInputModel):
     divided by its own maximum over both vector axes, both feeds and the
     complete stored grid, and the bandpass is reset to one.  The default
     ``peak`` requires an already peak-normalized file with unit bandpass.
+    ``file_normalization: solid_angle`` does the same for a file labelled
+    ``'solid_angle'``: that label is the peak beam divided by its solid angle, one
+    positive constant per channel, so the same division recovers the peak beam.
 
     ``zenith_row_tolerance`` relaxes the zenith predicate to a relative spread
     of the de-spun ``za = 0`` row, and replaces that row by its de-spun
@@ -618,17 +624,34 @@ class FITSBeamSourceConfig(_BeamInputModel):
     ``complex128``) and no sample is changed.  Simulated beams
     hold the row only to about ``1e-4`` of its scale (``1e-3`` and above in
     extrapolated channels), so the bound is capped at ``0.1``.
+
+    ``angular_interpolation`` is the spline through the stored azimuth and
+    zenith-angle samples, under either ``normalization``: ``bilinear`` (error
+    second order in the grid step) or, opt-in, ``bicubic`` (fourth order for a
+    smooth beam; it needs at least four zenith-angle rows, may overshoot
+    between nodes, and spreads a sharp feature or noisy samples over
+    neighbouring cells).
+
+    ``time_convention`` states which phasors the file's complex samples are,
+    under either ``normalization``: ``exp_plus_i_omega_t`` (RadioSim's own
+    convention, samples used as stored) or ``exp_minus_i_omega_t`` (samples
+    conjugated on load).  BeamFITS has no field for it and the two readings
+    give different visibilities, so there is no default: a file with any
+    nonzero imaginary part is refused without it.  A file whose samples are
+    all real has no phase to read and is refused with it.  Both are decided
+    when the file is loaded, not when the document is validated.
     """
 
     kind: Literal["fits"] = "fits"
     path: Path
     normalization: Literal["peak", "uvbeam_peak_common_v1"] = "peak"
-    angular_interpolation: Literal["bilinear"] = "bilinear"
+    angular_interpolation: Literal["bilinear", "bicubic"] = "bilinear"
     frequency_interpolation: Literal["cubic", "linear"] = "cubic"
-    file_normalization: Literal["peak", "physical"] = "peak"
+    file_normalization: Literal["peak", "physical", "solid_angle"] = "peak"
     zenith_row_tolerance: (
         Annotated[float, Field(strict=True, gt=0.0, le=0.1, allow_inf_nan=False)] | None
     ) = None
+    time_convention: Literal["exp_plus_i_omega_t", "exp_minus_i_omega_t"] | None = None
 
     @field_validator("path", mode="before")
     @classmethod
@@ -639,13 +662,15 @@ class FITSBeamSourceConfig(_BeamInputModel):
     def _omit_unauthored_preparation(
         self, handler: SerializerFunctionWrapHandler
     ) -> dict[str, Any]:
-        # A document that authors neither keeps its configuration snapshot
-        # and its provenance digest.
+        # A document that authors none of these keeps its configuration
+        # snapshot and its provenance digest.
         dumped = cast(dict[str, Any], handler(self))
         if self.file_normalization == "peak":
             dumped.pop("file_normalization", None)
         if self.zenith_row_tolerance is None:
             dumped.pop("zenith_row_tolerance", None)
+        if self.time_convention is None:
+            dumped.pop("time_convention", None)
         return dumped
 
     @model_validator(mode="after")
@@ -654,7 +679,7 @@ class FITSBeamSourceConfig(_BeamInputModel):
             return self
         if self.file_normalization != "peak":
             raise ValueError(
-                "file_normalization: 'physical' is accepted only with "
+                f"file_normalization: {self.file_normalization!r} is accepted only with "
                 "normalization: 'uvbeam_peak_common_v1'; the scalar 'peak' "
                 "subset reads an already peak-normalized file unchanged."
             )

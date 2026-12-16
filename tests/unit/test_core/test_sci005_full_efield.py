@@ -489,11 +489,17 @@ def combined_bound(*matrices: np.ndarray) -> float:
 # --- document builders and the load seam --------------------------------------
 
 
+def _stated(time_convention: str | None) -> dict[str, str]:
+    """``time_convention`` for a complex file, nothing for a real one."""
+    return {} if time_convention is None else {"time_convention": time_convention}
+
+
 def fits_beams(
     path: Path,
     *,
     normalization: str = FULL_EFIELD_NORMALIZATION,
     frequency_interpolation: str = "cubic",
+    time_convention: str | None = None,
 ) -> dict[str, Any]:
     """One ``shared_fits`` beams block naming this transport and literal."""
     return {
@@ -503,6 +509,7 @@ def fits_beams(
             "path": str(path),
             "normalization": normalization,
             "frequency_interpolation": frequency_interpolation,
+            **_stated(time_convention),
         },
     }
 
@@ -512,6 +519,7 @@ def per_antenna_fits_beams(
     *,
     normalization: str = FULL_EFIELD_NORMALIZATION,
     frequency_interpolation: str = "cubic",
+    time_convention: str | None = None,
 ) -> dict[str, Any]:
     """One ``per_antenna_fits`` beams block, one authored transport per antenna.
 
@@ -529,6 +537,7 @@ def per_antenna_fits_beams(
                     "path": str(path),
                     "normalization": normalization,
                     "frequency_interpolation": frequency_interpolation,
+                    **_stated(time_convention),
                 },
             }
             for number, path in sorted(paths.items())
@@ -598,6 +607,7 @@ def load_efield_system(
     path: Path | None = None,
     beams: dict[str, Any] | None = None,
     normalization: str = FULL_EFIELD_NORMALIZATION,
+    time_convention: str | None = None,
     receptors: dict[str, Any] | None = None,
     beam_precision: str | None = None,
     pass_receptors: bool = True,
@@ -629,7 +639,9 @@ def load_efield_system(
             path = tmp_path / "efield.beamfits"
             if not path.exists():
                 path.write_bytes(b"injected dependency transport for a probe")
-        beams = fits_beams(path, normalization=normalization)
+        beams = fits_beams(
+            path, normalization=normalization, time_convention=time_convention
+        )
     bundle = resolve_document(
         tmp_path,
         beams,
@@ -1146,6 +1158,7 @@ def test_a_peak_document_keeps_todays_beam_provenance_snapshot_keys(
     system, _receptors, _state = load_efield_system(
         tmp_path,
         path=written.path,
+        time_convention="exp_plus_i_omega_t",
         normalization="peak",
         receptors=receptors_block(),
     )
@@ -1181,6 +1194,8 @@ def test_a_peak_document_keeps_todays_beam_provenance_snapshot_keys(
         "scalar_relative_tolerance",
         "sha256",
         "size_bytes",
+        # Present because this file's samples are complex; a real file has none.
+        "time_convention",
         "x_orientation",
         "zenith_angle_max_rad",
         "zenith_angle_step_rad",
@@ -1200,6 +1215,7 @@ def test_a_peak_document_still_evaluates_a_scalar_response_with_no_cross_hands(
     system, _receptors, _state = load_efield_system(
         tmp_path,
         path=written.path,
+        time_convention="exp_plus_i_omega_t",
         normalization="peak",
         receptors=receptors_block(),
     )
@@ -1220,6 +1236,7 @@ def test_a_peak_document_response_key_is_still_exactly_the_handler_id(
     system, _receptors, _state = load_efield_system(
         tmp_path,
         path=written.path,
+        time_convention="exp_plus_i_omega_t",
         normalization="peak",
         receptors=receptors_block(feed_rotation_deg=ROTATED_FEED_ROTATION_DEG),
     )
@@ -1318,6 +1335,7 @@ def test_a_full_efield_file_loads_and_records_the_accepted_subset_version(
     scalar_system, _r, _s = load_efield_system(
         tmp_path / "scalar",
         path=scalar_written.path,
+        time_convention="exp_plus_i_omega_t",
         normalization="peak",
         receptors=receptors_block(),
     )
@@ -1337,6 +1355,7 @@ def test_the_loaded_full_efield_response_is_a_generally_full_two_by_two(
     system, _receptors, _state = load_efield_system(
         tmp_path,
         path=written.path,
+        time_convention="exp_plus_i_omega_t",
         receptors=receptors_block(),
     )
 
@@ -1415,6 +1434,7 @@ def test_the_factorization_holds_for_a_rotated_linear_and_a_circular_receptor(
         system, receptor_set, _state = load_efield_system(
             root,
             path=written.path,
+            time_convention="exp_plus_i_omega_t",
             receptors=receptors_block(basis=basis, feed_rotation_deg=rotation_deg),
         )
 
@@ -1519,6 +1539,7 @@ def test_a_peak_document_neither_needs_nor_reads_the_site_latitude(
     system, _receptors, _state = load_efield_system(
         tmp_path,
         path=written.path,
+        time_convention="exp_plus_i_omega_t",
         normalization="peak",
         receptors=receptors_block(),
         pass_latitude=False,
@@ -1601,7 +1622,9 @@ def test_two_per_antenna_efield_definitions_receive_different_response_keys(
     )
     system, receptor_set, _state = load_efield_system(
         tmp_path,
-        beams=per_antenna_fits_beams({0: unrotated.path, 1: rotated.path}),
+        beams=per_antenna_fits_beams(
+            {0: unrotated.path, 1: rotated.path}, time_convention="exp_plus_i_omega_t"
+        ),
         receptors=receptors_block(
             overrides=[
                 {
@@ -1633,6 +1656,7 @@ def test_ixr_from_the_production_accepted_matrix_is_nonsingular_and_consistent(
     system, receptor_set, _state = load_efield_system(
         tmp_path,
         path=written.path,
+        time_convention="exp_plus_i_omega_t",
         receptors=receptors_block(),
     )
 
@@ -1846,10 +1870,11 @@ FROZEN_PROVENANCE_FIELD_ORDER: tuple[str, ...] = (
     "stored_grid_peak_by_frequency",
     "file_normalization",
     "zenith_row_tolerance",
+    "time_convention",
 )
 
-#: The nine appended names alone: the seven full-efield facts and the two
-#: authored file-preparation settings.
+#: The ten appended names alone: the seven full-efield facts, the two authored
+#: file-preparation settings and the time convention of complex samples.
 STAGE3_PROVENANCE_FIELDS: tuple[str, ...] = FROZEN_PROVENANCE_FIELD_ORDER[23:]
 
 #: A **stored-grid** direction at which ``T(phi)`` is both non-identity and
@@ -1987,6 +2012,7 @@ def test_the_production_conversion_is_the_frozen_chain_matrix(
     system, receptor_set, _state = load_efield_system(
         tmp_path,
         path=written.path,
+        time_convention="exp_plus_i_omega_t",
         receptors=receptors_block(),
     )
 
@@ -2136,6 +2162,7 @@ def test_a_returned_interpolation_basis_that_is_not_the_identity_is_an_internal_
     system, _receptors, _state = load_efield_system(
         tmp_path,
         beam=beam,
+        time_convention="exp_plus_i_omega_t",
         receptors=receptors_block(),
     )
 
@@ -2146,8 +2173,8 @@ def test_a_returned_interpolation_basis_that_is_not_the_identity_is_an_internal_
 
 
 def test_the_widened_provenance_field_order_is_exact(tmp_path: Path) -> None:
-    """The seven appended ``BeamFileProvenance`` fields are pinned by name,
-    order, and annotation.
+    """The appended ``BeamFileProvenance`` fields are pinned by name, order, and
+    annotation.
 
     ``tests/unit/test_core/test_beam_fits.py`` pins the accepted field order;
     this is the statement of the same tuple including the appended fields.
@@ -2175,20 +2202,24 @@ def test_a_peak_document_leaves_every_new_provenance_field_none(
     The companion green control
     :func:`test_a_peak_document_keeps_todays_beam_provenance_snapshot_keys`
     asserts the observable consequence -- that the scalar snapshot's key set
-    does not move -- and stays green.
+    does not move -- and stays green.  ``time_convention`` is the exception: it
+    belongs to both subsets, and this file's samples are complex.
     """
     written = write_scalar_efield_beamfits(tmp_path)
     system, _receptors, _state = load_efield_system(
         tmp_path,
         path=written.path,
+        time_convention="exp_plus_i_omega_t",
         normalization="peak",
         receptors=receptors_block(),
     )
 
     provenance = system.state.handlers[0].file
     assert provenance is not None
+    assert provenance.time_convention == "exp_plus_i_omega_t"
     for name in STAGE3_PROVENANCE_FIELDS:
-        assert getattr(provenance, name) is None
+        if name != "time_convention":
+            assert getattr(provenance, name) is None
 
 
 def test_the_full_efield_provenance_records_the_frozen_stage_three_facts(

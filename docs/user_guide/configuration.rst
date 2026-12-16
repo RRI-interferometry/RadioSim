@@ -1406,6 +1406,14 @@ through the one field ``beams.beam.normalization``, and through nothing else:
        kind: fits
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1   # or the default: peak
+       time_convention: exp_plus_i_omega_t    # or exp_minus_i_omega_t
+
+``time_convention`` states the sign of the time dependence of the file's complex
+samples. It is required of a file with any complex sample, under either
+``normalization``, and refused for a file whose samples are all real; both raise
+``BeamTimeConventionError`` when the file is loaded. BeamFITS does not record it
+and the two readings give different visibilities, so there is no default. See
+:ref:`beamfits-time-convention`.
 
 ``peak`` is the accepted scalar subset that has always been there: the file's
 response is read as one complex voltage on the diagonal of ``E``.
@@ -1419,7 +1427,7 @@ the factorization, and the cross-polar diagnostic.
 
 The literal names an accepted *interpretation* of the committed bytes, not a
 normalizing operation. RadioSim renormalizes nothing under either value
-(unless ``file_normalization: physical`` below is authored), and
+(unless ``file_normalization`` below is authored), and
 the two are different readings of the same ``beam_type: efield`` file rather
 than a strict widening of one another: a file the scalar subset accepts is
 generally **rejected** by the full-efield subset, and the reverse.
@@ -1432,8 +1440,8 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
 ``BeamNormalizationError`` family:
 
 - ``beam_type: efield`` on a ``simple`` antenna in ``az_za`` pixel
-  coordinates, on a fixed mount — power beams, phased-array antennas and
-  HEALPix-pixel files are rejected — assigned only to instrument antennas
+  coordinates, on a fixed mount (see :ref:`beamfits-refused-variants` for the
+  files this leaves out and why) — assigned only to instrument antennas
   that resolve to the ``fixed`` mount or to no mount; a rotating or ``equatorial`` antenna mount is rejected during
   setup with ``FullEfieldMountError``, because the composed ``E`` already
   carries the full sky-to-beam-frame rotation;
@@ -1443,11 +1451,17 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
   everywhere; a ``float128`` beam precision (``default: float128``, as in the
   ``extended`` preset) keeps its existing
   ``UnsupportedBeamPrecisionError``;
-- a feed pair of exactly ``("x", "y")`` or ``("r", "l")`` whose feed angles,
-  derived x-orientation and basis agree with **every** antenna the file is
-  assigned to, as resolved by the ``receptors`` section — a file whose
-  metadata matches one antenna and not another is rejected, not silently
-  reused;
+- the feed pair ``x``, ``y`` or ``r``, ``l``, stored in either order, or one
+  feed of it, whose feed angles, derived x-orientation and basis agree with
+  **every** antenna the file is assigned to, as resolved by the ``receptors``
+  section — a file whose metadata matches one antenna and not another is
+  rejected, not silently reused. Rows are matched by label. An antenna with a
+  feed pair needs both rows. A ``single_feed`` antenna needs, and reads, the row
+  of its own label, from a one-feed or a two-feed file: its ``orientation_deg``
+  must be that row's feed angle, and its ellipse the ideal one of the label
+  (``ellipticity_deg`` ``0`` for ``x`` and ``y``, right- and left-handed ``45``
+  for ``r`` and ``l``). Any other ellipse, or a tabulated one, would never be read
+  and is rejected with ``UnsupportedFeedGeometryError``;
 - unit bandpass, ``data_normalization: peak``, and a full-visible-hemisphere
   grid whose zenith row satisfies the de-spin predicate
   ``J(az_uv) = J(az_ref) R(az_uv - az_ref)`` and whose azimuth seam satisfies
@@ -1471,11 +1485,17 @@ file:
        normalization: uvbeam_peak_common_v1
        file_normalization: physical
        zenith_row_tolerance: 0.001
+       time_convention: exp_plus_i_omega_t   # state the exporter's own
 
 - ``file_normalization: physical`` (default ``peak``) requires
   ``data_normalization: physical`` and a positive bandpass, divides every
   intrinsic channel by its full-stored-grid maximum, and resets the bandpass to
   one.
+- ``file_normalization: solid_angle`` does the same for
+  ``data_normalization: solid_angle``. pyuvdata defines that label as the peak
+  beam divided by its integral over the sphere: one positive constant per
+  channel, so dividing by the channel maximum gives back the peak beam whatever
+  the integral was.
 - ``zenith_row_tolerance`` (unset by default, ``0 < t <= 0.1``) bounds the
   spread of the de-spun zenith row to ``atol + t * scale`` instead of the
   strict ``atol + rtol * scale`` (``1e-12 + 1e-10 * scale`` for
@@ -1487,6 +1507,40 @@ file:
 
 Without them such a file is refused, and the message names the field to set.
 
+.. _beamfits-refused-variants:
+
+**Files that stay refused.** pyuvdata's ``UVBeam`` can hold more than RadioSim
+reads. Each of these is refused by name, and the message gives the reason:
+
+.. list-table::
+   :header-rows: 1
+
+   * - File
+     - Why
+   * - ``beam_type: power``, with or without cross products
+     - It stores :math:`J J^\dagger`, which fixes the voltage response
+       :math:`J` only up to a unitary matrix in each direction. Two dipole-like
+       responses with one power beam, 40 degrees from the zenith, differ by
+       0.11 on a 1 Jy source that is 30 % polarized, and by 0.20 on an
+       unpolarized one between antennas with different responses.
+   * - ``pixel_coordinate_system: healpix``
+     - pyuvdata averages the azimuth and zenith-angle components of neighbouring
+       pixels, but that basis turns about the zenith. For a short dipole of unit
+       peak the interpolated field is wrong by up to 0.99 within one pixel of
+       the zenith, at ``nside`` 32 and at 128. Regridding the file with pyuvdata
+       goes through the same interpolation; export an az/ZA grid from the source
+       of the beam.
+   * - ``pixel_coordinate_system: orthoslant_zenith``
+     - pyuvdata defines no interpolation for it and no basis for its vectors.
+   * - ``antenna_type: phased_array``
+     - Element locations, delays and a coupling matrix describe a station and
+       need beamforming weights; RadioSim reads one antenna's response.
+   * - three-component vectors
+     - A far field has no radial component; write the two tangential ones.
+   * - a ``mount_type`` other than ``fixed``
+     - The pattern would not be fixed to the ground frame the composed ``E``
+       rotates the sky into.
+
 ``beams.squint`` and ``beams.aperture_physics`` are both accepted only on the
 ``analytic`` beams mode, so neither can be combined with either BeamFITS
 subset; a document that authors one alongside a FITS source is rejected with
@@ -1496,10 +1550,8 @@ block — writing it on an analytic model, on ``beams.aperture_physics``, or on
 ``beams.squint`` is Pydantic's own ``extra_forbidden``, and an unrecognized
 value is Pydantic's own ``literal_error``.
 
-Nothing else in the document changes, and the accepted ``peak`` path is
-untouched: a run that does not author ``uvbeam_peak_common_v1`` has the same
-resolved configuration, the same beam fingerprints, the same
-``scientific_sha256``, and the same result bytes as before.
+Nothing else in the document changes, and the literal does not touch the
+accepted ``peak`` path.
 
 .. _thermal-noise-declarations:
 
@@ -1875,10 +1927,63 @@ resolve to the label's basis, because a lone feed measures one component of
 the field and no basis change exists for it. ``D`` and ``X`` are refused in a
 run with a single-feed antenna, as is a ``per_antenna`` entry of ``G``, ``B``,
 ``Rc`` or ``Kd`` that names the absent feed, or an ``M`` entry other than ``1``
-on a product a baseline does not form (``SingleFeedTermError``). Full-efield
-beams, the ``mmode`` solver and the UVData, UVFITS and Measurement Set exports
-refuse a single feed; HDF5 keeps the absent products flagged. See
+on a product a baseline does not form (``SingleFeedTermError``). The analytic
+``short_dipole`` beam, the ``mmode`` solver and the UVData, UVFITS and
+Measurement Set exports refuse a single feed; a full-efield BeamFITS file is read
+by its own row (:ref:`beamfits-refused-variants` and the file contract above
+it); HDF5 keeps the absent products flagged. See
 :doc:`jones_matrices`.
+
+.. _receptor-frequency-tables:
+
+**Feeds that vary with frequency.** In a ``feeds`` pair or a ``single_feed``,
+any ``orientation_deg`` or ``ellipticity_deg`` may be a list, one value per
+frequency of the block's ``frequency_table``. A single number beside a list
+holds at every frequency, and both feeds of a pair share the one table.
+
+.. code-block:: yaml
+
+   receptors:
+     default:
+       feeds:
+         labels: linear
+         handedness: iau
+         frequency_table:
+           frequencies_hz: [100.0e6, 150.0e6, 200.0e6]
+           interpolation: linear_angles   # exact | linear_angles | linear_response
+           # outside_table: hold_edge_value
+         first:  {orientation_deg: [88.0, 90.0, 93.0], ellipticity_deg: [1.0, 2.5, 5.0]}
+         second: {orientation_deg: 0.0, ellipticity_deg: [-1.0, -1.5, -2.0]}
+     frame: az_za
+
+``interpolation`` is required and has no default. The two linear rules give the
+same feed on a table frequency and a different one between:
+
+* ``exact``: nothing is interpolated; every channel must be a table frequency
+  (to ``1e-12`` relative).
+* ``linear_angles``: each angle is linear in frequency. The orientation follows
+  the path as written, so a feed turning through 180 degrees is written ``179``
+  then ``181``; a step above 180 degrees is refused as a wrapped value.
+* ``linear_response``: the feed's complex response row is linear in frequency
+  and rescaled to unit norm, as a tabulated Jones matrix is usually read. Two
+  neighbouring rows more than 90 degrees apart (a feed written at ``t`` and then
+  ``t + 180``, whose voltage changes sign) are refused.
+
+A channel outside the table is refused with ``ReceptorFrequencyTableError``
+unless the table states ``outside_table: hold_edge_value``, which uses the edge
+frequency's feed there. No table is continued along a slope. A pair whose feeds
+meet at a channel between two sound frequencies is refused with
+``DegenerateFeedPairError``.
+
+A list whose values are all equal gives the same visibilities as the single
+number, bit for bit; the fingerprints differ, because the table is part of
+``receptor_sha256``. The labels do not vary with frequency, so ``output_basis``
+must resolve to them as for any pair or single feed. A squinted beam uses the
+feeds of its own channel. Full-efield beams, the UVData, UVFITS and Measurement
+Set exports and the ``mmode`` solver (code ``mmode_receptor_frequency_table``)
+refuse a tabulated receptor. Such an antenna has no one orientation, so its
+``feed_rotation_rad`` and ``feed_angle_rad`` are NaN in the resolved receptor
+and in HDF5; ``receptors/feed_geometry_json`` holds the table.
 
 .. _receptor-frame-config:
 

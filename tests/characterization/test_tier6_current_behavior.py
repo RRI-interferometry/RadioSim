@@ -15,8 +15,9 @@ reproducible to the bit *within* one ``(platform, python)`` environment and is
 not reproducible across either axis. Corrected polarized production pins cover
 the same six environment cells, including translated Nehalem runtime classes
 on the x86 platforms. The corrected full-efield sky-frame production pin has
-been measured on osx-arm64 and linux-64 in both Python environments; its
-osx-64 cells remain uncharacterized and fail closed, while that workload's
+been measured on osx-arm64 in both Python environments since full-efield files
+are interpolated in a non-turning basis; its linux-64 and osx-64 cells fail
+closed until measured, while that workload's
 six pre-rotation cells survive as an explicit zero-rotation ablation. Every
 workload and shipped configuration whose beam is a tapered circular aperture
 (the default 10 dB Gaussian among them) changed when the taper became the exact
@@ -1132,6 +1133,7 @@ def _run_full_efield_workload(tmp_path: Path):
                 "kind": "fits",
                 "path": str(written.path),
                 "normalization": "uvbeam_peak_common_v1",
+                "time_convention": "exp_plus_i_omega_t",
             },
         },
     )
@@ -3128,13 +3130,14 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
 # Intermediate Pole instead of geodetic latitude.  The beam's rotation is about the
 # same pole, so it cancels: the cube moved by 3.2e-16 of its peak.  The linux-64
 # cells were not re-measured and fail closed until they are.
+# Row 63 (2026-12-13): the osx-arm64 cells were re-measured (two fresh processes
+# each, py311 and py312) when full-efield files began to be interpolated in the
+# non-turning basis ``J R(az)^T``.  The fixture's grid has 45 by 22.5 degree
+# cells, so interpolating the turning components cost much: against the same
+# workload on a 0.5 by 0.25 degree grid the earlier cube was off by 12.5% of the
+# peak and this one is off by 0.32%.  The linux-64 cells held the earlier cube;
+# they were removed and fail closed until measured there.
 _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
-    "linux-64-py311": (
-        "87baa3633f9c66fdc784b942d2a5f4242b7f7a761c8f3041516a98835fd8f1db",
-    ),
-    "linux-64-py312": (
-        "87baa3633f9c66fdc784b942d2a5f4242b7f7a761c8f3041516a98835fd8f1db",
-    ),
     "osx-arm64-py311": (
         "637a0580070dfdd29d566d0458b8a9142307616abcf24ba77f1cab895f75e436",
     ),
@@ -3157,15 +3160,34 @@ def _zero_efield_sky_frame(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def _previous_turning_interpolation_basis(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ablate the full-efield interpolation to the file's turning components.
+
+    Before the fix the spline ran through the stored (azimuth, zenith-angle)
+    components, which turn once per turn of azimuth, and nothing was turned
+    back.  The workload has no source at the exact zenith, the one direction
+    that was already de-spun.
+    """
+    from radiosim.core.beam import fits, runtime
+
+    monkeypatch.setattr(fits, "_despun_components", lambda data, azimuth: data)
+    monkeypatch.setattr(
+        runtime, "_respun_native_jones", lambda matrices, azimuth: matrices
+    )
+
+
 def test_full_efield_zero_sky_frame_ablation_fingerprint(tmp_path, monkeypatch) -> None:
     """The pre-rotation full-efield cube, reproduced under an explicit ablation.
 
-    The cells also predate the exact tangent derivative, which is ablated too.
-    The ablated cube must differ from the production one by far more than that
-    derivative moves it, so the difference states the rotation.
+    The cells also predate the exact tangent derivative and the non-turning
+    interpolation basis, which are ablated too.  The comparison cube keeps the
+    sky rotation and the exact tangent derivative and ablates only the
+    interpolation basis, so the difference does not state the basis, and it must
+    be far larger than that derivative moves the cube.
     """
     production_root = tmp_path / "production"
     production_root.mkdir()
+    _previous_turning_interpolation_basis(monkeypatch)
     production = np.asarray(_run_full_efield_workload(production_root))
     _zero_efield_sky_frame(monkeypatch)
     _previous_finite_difference_tangents(monkeypatch)
@@ -3482,9 +3504,11 @@ def test_section_13_4_workload_fingerprints(
     # ablation is a no-op for the full-efield BeamFITS workload.
     _previous_circular_taper(monkeypatch)
     if workload == "point_full_efield_quadrupolar":
-        # This family also predates the full-efield sky-to-beam rotation.
-        # Preserve that historical composition explicitly as well.
+        # This family also predates the full-efield sky-to-beam rotation and
+        # the non-turning interpolation basis.  Preserve that historical
+        # composition explicitly as well.
         _zero_efield_sky_frame(monkeypatch)
+        _previous_turning_interpolation_basis(monkeypatch)
     expected_shape = _WORKLOAD_SHAPES[workload]
     cube = _WORKLOAD_RUNNERS[workload](tmp_path)
     if workload in changed:

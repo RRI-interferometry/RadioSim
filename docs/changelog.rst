@@ -73,6 +73,55 @@ All notable changes to RadioSim are documented here.
   - The horizon mask and the primary beam ``E`` are still evaluated at the array
     reference position under both choices.
 
+- **BeamFITS responses between the stored samples.**
+
+  - Full-efield files (``normalization: uvbeam_peak_common_v1``) are interpolated
+    in a basis that does not turn with azimuth (``J R(az)^T``) instead of in the
+    stored azimuth and zenith-angle components. Within 5 degrees of the zenith,
+    crossed dipoles on a 2 by 1 degree grid are now off by 3.8e-5 of the peak
+    response instead of 1.9e-4. Near the horizon the same bare dipoles are off by
+    3.0e-4 instead of 1.5e-4: the bilinear gain is at the zenith. Results and
+    ``scientific_sha256`` change for every run with such a file; the fingerprint
+    names the basis (``angular_interpolation_basis``). Scalar files are unchanged.
+  - ``angular_interpolation: bicubic`` is accepted beside ``bilinear``, which stays
+    the default, for scalar and full-efield files. On a 1 degree grid the largest
+    error over 60 000 directions falls from 7.6e-5 to 2.6e-9 for crossed dipoles
+    and from 3.5e-3 to 6.2e-5 for a 10 degree beam. A file with fewer than four
+    zenith-angle rows is refused under it. One smooth scalar file that
+    ``mmode`` refused under ``bilinear`` (frame certificate) runs under it. Because a cubic spline can exceed its
+    samples, ``BeamSystem.voltage_operator_ceiling`` bounds it by its spline
+    coefficients.
+  - The beam guide states that the illumination sizes ``b_over_lambda``,
+    ``narrow_wall_over_lambda`` and ``height_wavelengths`` are fixed in
+    wavelengths, so those illuminations do not change with frequency.
+
+- **Beam phase sign and the visibility formula of exported files, corrected in
+  the documentation and in the ``HISTORY`` of exported files.** No result and no
+  stored visibility changes.
+
+  - The beam guide says which ``time_convention`` reading reproduces which
+    simulator: ``exp_plus_i_omega_t`` has matvis's beam phase and
+    ``exp_minus_i_omega_t`` pyuvsim's. It also says which convention pyuvdata's
+    MWA beams, FEKO exports and ``HERA_NicCST.beamfits`` hold, as far as that is
+    known.
+  - The migration guide and the docstring of
+    ``to_pyuvdata_unprojected_convention`` gave the convention of pyuvdata, matvis
+    and pyuvsim as ``V_12 = sum J_1 B J_2^H exp(+2 pi i b.s / lambda)``. In
+    RadioSim's ``J`` and ``B`` pyuvdata's is
+    ``sum conj(J_1 B J_2^H) exp(+2 pi i b.s / lambda)``, which is what the writers
+    store and matvis computes; pyuvsim conjugates the other antenna's beam.
+  - The ``visibility_convention=`` ``HISTORY`` line of UVFITS and Measurement Set
+    files now has that conjugate, for zenith and tracked runs. The bytes of every
+    exported UVFITS and Measurement Set file therefore change, in that line alone;
+    HDF5 and summary JSON never held it, and ``scientific_sha256`` and
+    ``provenance_sha256`` do not change. RadioSim's readers do not interpret the
+    line, so files with the old one still load.
+  - The optional pyuvsim comparison has its first case with complex beam files:
+    two different displaced dipoles. Under ``exp_minus_i_omega_t`` the plainly
+    conjugated cube agrees with pyuvsim 1.4.0 to 7e-10 of the largest visibility
+    in all four correlations (one-degree grid, cubic interpolation in both codes);
+    under ``exp_plus_i_omega_t`` it differs by 1.7 times that visibility.
+
 - **Dead code and stale text removed.**
 
   - ``radiosim.io.readers`` (an h5py helper that printed a file's contents)
@@ -268,6 +317,68 @@ Added
   HERA use 1051.69 m too. The pins that moved were re-measured on osx-arm64
   only; with 1073 m the earlier values reproduce there.
 
+- **A required time convention for complex BeamFITS samples (breaking).** A
+  ``kind: fits`` beam block takes ``time_convention: exp_plus_i_omega_t`` or
+  ``exp_minus_i_omega_t``. BeamFITS has no field for the sign of the time
+  dependence its phases follow; RadioSim read every file as the first without
+  saying so. A file with any complex sample is now refused without the field,
+  under both normalizations, and the message names both readings
+  (``BeamTimeConventionError``). A file whose samples are all real is refused
+  with it, because the two readings give the same cube bytes there.
+  ``exp_minus_i_omega_t`` conjugates RadioSim's private copy as the last step of
+  loading, so the ``mmode`` solver gets the same beam. Checked against an oracle
+  built from real waveforms, dipoles and time delays and one Fourier transform:
+  for a partly polarized source and a shared full-efield file of two delayed,
+  leaky dipoles, at 100 to 130 MHz, files written in either convention give its
+  visibilities to ``6.6e-5`` of the largest one on a one-degree grid (``1.3e-5``
+  on a half-degree grid) and are off by 0.22 under the other reading. For scalar
+  ``peak`` files, with one antenna delayed by 1.7 ns, the figures are ``4.9e-16``
+  and 1.97. Cubes of complex files do not change under ``exp_plus_i_omega_t``;
+  their ``scientific_sha256`` and ``provenance_sha256`` do, because the value is
+  recorded. Three documents with real files kept cube bytes and both digests.
+- **More full-efield BeamFITS files.** ``file_normalization: solid_angle``
+  accepts a file normalized by its beam solid angle and divides each channel by
+  its full-grid maximum, as ``physical`` does; a quadrupolar test beam so labelled
+  gives the response of its ``peak`` form to ``2e-15`` absolute. Feed rows are
+  matched by label, so ``(y, x)`` and ``(l, r)`` files load, with a response
+  identical to the ``(x, y)`` and ``(r, l)`` ones. A ``single_feed`` antenna may
+  use a full-efield file with one feed or two and reads the row of its label:
+  for ``x``, ``y``, ``r`` and ``l`` feeds, rotated and not, ``c E`` equals the
+  analytic row of the beam to ``1e-14`` at the probe directions, and a run with
+  one ``x`` antenna gives the all-dual run's formed products to ``1e-14`` of the
+  largest visibility. The file and the receptor must agree on label and angle,
+  and an ellipse other than the label's ideal one is refused
+  (``UnsupportedFeedGeometryError``). Power beams, HEALPix and orthoslant grids,
+  phased arrays, three-component fields and mixed feed pairs stay refused, and
+  each message now says why. Four BeamFITS documents (linear, circular rotated 31
+  degrees, ``physical`` with a zenith tolerance, scalar ``peak``) and a
+  ``short_dipole`` one keep the cube bytes, both digests and the beam snapshot of
+  the parent commit.
+- **Receptors that vary with frequency.** In ``receptors.*.feeds`` and
+  ``receptors.*.single_feed``, ``orientation_deg`` and ``ellipticity_deg`` may be
+  lists over a ``frequency_table`` with ``frequencies_hz`` and a required
+  ``interpolation``: ``exact``, ``linear_angles`` or ``linear_response`` (the
+  complex response row, rescaled to unit norm). A channel outside the table is
+  refused (``ReceptorFrequencyTableError``) unless ``outside_table:
+  hold_edge_value`` is stated. ``C`` is evaluated per channel, ``H`` stays
+  ``I2``, and a squinted beam uses the feeds of its own channel. Measured at
+  five channels (two on table edges, one on an inner table frequency, two
+  between) with two different tabulated pairs on one baseline, a polarized
+  zenith source and a unit beam (Stokes ``2, 0.3, -0.25, 0.15``): both
+  direct-sum solvers agree with a hand-written ``V = C_p(nu) B C_q(nu)^H`` to
+  ``2e-15`` absolute under both linear rules; Dask is bit-identical to NumPy and
+  JAX-CPU within ``rtol=1e-12``. For those feeds the two rules' ``C`` differ by
+  up to ``0.012`` per element half way between table frequencies. A table of
+  equal values gives the cube bytes of the untabulated document (a ``feeds`` pair
+  and a single ``r`` feed, three channels, both linear rules). Eight documents
+  without a table (default linear, circular, mixed, squinted linear, general
+  pair, squinted general pair, single feed, pair with single feed), each with a
+  polarized sky, keep the cube bytes, ``scientific_sha256``,
+  ``provenance_sha256`` and ``receptor_sha256`` of the parent commit. The table
+  enters ``receptor_sha256``, the result's receptor projection and
+  ``receptors/feed_geometry_json``. Full-efield beams, the pyuvdata exports
+  (``UnsupportedFeedGeometryError``) and ``mmode`` (code
+  ``mmode_receptor_frequency_table``) refuse it.
 - **Exact UTC time grid, full-precision ``start_time`` and a required
   exposure rule (breaking).** ``obs_time.start_time`` is read digit for digit:
   it used to be rounded to the millisecond before the grid was built
@@ -736,7 +847,7 @@ Added
   a squinted single feed sees its own displaced beam (``E = d I2``). ``D`` and
   ``X``, a per-antenna override of the absent feed and an ``M`` entry other than
   ``1`` on an absent product are refused with the new ``SingleFeedTermError``;
-  full-efield beams, the UVData, UVFITS and Measurement Set exports
+  the ``short_dipole`` beam, the UVData, UVFITS and Measurement Set exports
   (``UnsupportedFeedGeometryError``) and the ``mmode`` solver (code
   ``mmode_single_feed``) refuse a single feed. HDF5 round-trips the cube,
   flags, weights and both digests; the summary JSON names the formed
@@ -3190,6 +3301,15 @@ Changed
 Fixed
 ^^^^^
 
+- **Squinted antennas with different feeds no longer share one beam.** The
+  solver caches each antenna's ``E`` by ``BeamSystem.response_key()``, which
+  named only the receptor basis and ``feed_rotation_rad``. Two squinted antennas
+  with general pairs that shared the second feed's orientation, or with an ``x``
+  and a ``y`` single feed at one orientation, had equal keys and different
+  ``E``, so the second was given the first one's beam (at 1.5e8 Hz with a 2
+  degree offset per feed, ``max|E_0 - E_1|`` over three directions was ``0.15``
+  for one such couple of pairs and ``0.36`` for the single feeds). The key now
+  carries the whole geometry. Ideal pairs were not affected and keep their keys.
 - The benchmark harness computed a Dask graph twice per timed call, once in
   ``synchronize`` and again in ``to_numpy``, because it dropped the
   synchronized result. Measured on the 2-antenna point workload, 7 harness calls

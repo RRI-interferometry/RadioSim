@@ -3211,7 +3211,7 @@ _REMOVED_BEAM_FIELD_GUIDANCE: dict[str, str] = {
         "normalization is not performed."
     ),
     "beam_interp_function": (
-        "Use beams.beam.angular_interpolation=bilinear and "
+        "Use beams.beam.angular_interpolation=bilinear or bicubic and "
         "beams.beam.frequency_interpolation=cubic or linear."
     ),
     "aperture_shape": (

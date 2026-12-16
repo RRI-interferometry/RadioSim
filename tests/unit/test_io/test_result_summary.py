@@ -846,12 +846,14 @@ def test_the_summary_beam_block_is_bounded_independently_of_direction_count(
         tmp_path,
         beam_path=written.path,
         beam_sha256=written.sha256,
+        time_convention=None,
         source_count=2,
     )
     many = run_full_efield_workload(
         tmp_path,
         beam_path=written.path,
         beam_sha256=written.sha256,
+        time_convention=None,
         source_count=5,
     )
 

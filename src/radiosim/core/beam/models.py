@@ -823,12 +823,13 @@ def fits_definition_payload(
     frequency_interpolation: str,
     file_normalization: str | None = None,
     zenith_row_tolerance: float | None = None,
+    time_convention: str | None = None,
 ) -> dict[str, Any]:
     """Return the load-settings payload a FITS definition fingerprint binds.
 
-    The two file-preparation settings enter only when authored away from their
-    defaults, so a definition that authors neither keeps its fingerprint byte
-    for byte.
+    The two file-preparation settings and ``time_convention`` enter only when
+    authored, so a definition that authors none keeps its fingerprint byte for
+    byte.
     """
     payload: dict[str, Any] = {
         "normalization": normalization,
@@ -839,7 +840,30 @@ def fits_definition_payload(
         payload["file_normalization"] = file_normalization
     if zenith_row_tolerance is not None:
         payload["zenith_row_tolerance"] = zenith_row_tolerance
+    if time_convention is not None:
+        payload["time_convention"] = time_convention
     return payload
+
+
+#: The two readings of a complex BeamFITS sample, as the sign of the time
+#: dependence of the phasors the file holds.  RadioSim works in the first, so a
+#: file in the second is conjugated when it is loaded.
+_TIME_CONVENTIONS = ("exp_plus_i_omega_t", "exp_minus_i_omega_t")
+
+
+#: The ``file_normalization`` settings that rescale a file to unit peak; each
+#: accepts the ``data_normalization`` of its own name.  Both labels differ from
+#: ``'peak'`` by one positive constant per channel (an antenna gain, or
+#: ``1/Omega`` of the beam solid angle), which the rescale removes.
+_RESCALED_FILE_NORMALIZATIONS = frozenset({"physical", "solid_angle"})
+
+
+def _require_time_convention(value: Any) -> None:
+    if value is not None and (type(value) is not str or value not in _TIME_CONVENTIONS):
+        raise ValueError(
+            "time_convention must be 'exp_plus_i_omega_t', 'exp_minus_i_omega_t' "
+            "or None"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -855,23 +879,29 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
     normalization.  ``_JSON_OMIT_WHEN_NONE`` keeps them out of the
     resolved-configuration echo too, so such a document also keeps its
     ``provenance_sha256``.
+
+    ``time_convention`` is ``None`` unless authored and is left out in the same
+    way.  Whether the file needs one is known only once its samples are read, so
+    the loader decides that, for both normalizations.
     """
 
     kind: Literal["fits"]
     path: Path
     normalization: Literal["peak", "uvbeam_peak_common_v1"]
-    angular_interpolation: Literal["bilinear"]
+    angular_interpolation: Literal["bilinear", "bicubic"]
     frequency_interpolation: Literal["cubic", "linear"]
     path_provenance_key: str
     definition_fingerprint: str
-    file_normalization: Literal["physical"] | None = None
+    file_normalization: Literal["physical", "solid_angle"] | None = None
     zenith_row_tolerance: float | None = None
+    time_convention: Literal["exp_plus_i_omega_t", "exp_minus_i_omega_t"] | None = None
 
     #: Left out of the resolved-configuration echo while ``None``, so a document
     #: that authors neither keeps its ``provenance_sha256``.
     _JSON_OMIT_WHEN_NONE: ClassVar[tuple[str, ...]] = (
         "file_normalization",
         "zenith_row_tolerance",
+        "time_convention",
     )
 
     def __post_init__(self) -> None:
@@ -884,9 +914,10 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
             "uvbeam_peak_common_v1",
         }:
             raise ValueError("normalization must be 'peak' or 'uvbeam_peak_common_v1'")
-        _require_literal(
-            self.angular_interpolation, "bilinear", "angular_interpolation"
-        )
+        if type(self.angular_interpolation) is not str or (
+            self.angular_interpolation not in {"bilinear", "bicubic"}
+        ):
+            raise ValueError("angular_interpolation must be 'bilinear' or 'bicubic'")
         if type(self.frequency_interpolation) is not str or (
             self.frequency_interpolation not in {"cubic", "linear"}
         ):
@@ -899,9 +930,11 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
         _require_fingerprint(self.definition_fingerprint, "definition_fingerprint")
         if self.file_normalization is not None and (
             type(self.file_normalization) is not str
-            or self.file_normalization != "physical"
+            or self.file_normalization not in _RESCALED_FILE_NORMALIZATIONS
         ):
-            raise ValueError("file_normalization must be 'physical' or None")
+            raise ValueError(
+                "file_normalization must be 'physical', 'solid_angle' or None"
+            )
         if self.zenith_row_tolerance is not None:
             _require_float(
                 self.zenith_row_tolerance, "zenith_row_tolerance", positive=True
@@ -912,9 +945,10 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
             self.file_normalization is not None or self.zenith_row_tolerance is not None
         ):
             raise ValueError(
-                "file_normalization 'physical' and zenith_row_tolerance require "
+                "file_normalization and zenith_row_tolerance require "
                 "normalization 'uvbeam_peak_common_v1'"
             )
+        _require_time_convention(self.time_convention)
         # The fingerprint binds only the load settings, never the path: the
         # path is filesystem transport, and hashing it would make every
         # downstream fingerprint differ between checkouts of the same science.
@@ -929,6 +963,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
                 frequency_interpolation=self.frequency_interpolation,
                 file_normalization=self.file_normalization,
                 zenith_row_tolerance=self.zenith_row_tolerance,
+                time_convention=self.time_convention,
             ),
         )
         if self.definition_fingerprint != expected:
@@ -1758,11 +1793,16 @@ def _copy_integer_tuple(value: Any, field_name: str) -> tuple[int, ...]:
     return copied
 
 
+#: The feeds a one-feed full-efield file may hold.
+_ONE_FEED_ARRAYS = frozenset({("x",), ("y",), ("r",), ("l",)})
+
+
 @dataclass(frozen=True, slots=True)
 class BeamFileProvenance(_ResolvedValue):
     """Detached immutable provenance for one validated BeamFITS transport.
 
-    The last seven fields are for the full-efield subset.  Every one is
+    The fields from ``accepted_subset_version`` to ``zenith_row_tolerance`` are for
+    the full-efield subset.  Every one is
     annotated ``<type> | None = None`` and left ``None`` on the accepted scalar
     ``peak`` path, which is what keeps :func:`_optional_block_fields` omitting
     them from both ``to_snapshot`` and the canonical fingerprint payload: a
@@ -1795,17 +1835,21 @@ class BeamFileProvenance(_ResolvedValue):
     normalization_absolute_tolerance: float
     accepted_subset_version: str | None = None
     radiosim_normalization: str | None = None
-    resolved_feed_array: tuple[str, str] | None = None
+    resolved_feed_array: tuple[str, ...] | None = None
     derived_x_orientation_verdict: str | None = None
     basis_vector_convention: str | None = None
     factorization_convention: str | None = None
     stored_grid_peak_by_frequency: tuple[tuple[float, float], ...] | None = None
     #: The two authored file-preparation settings of the full-efield subset,
     #: ``None`` unless authored: ``file_normalization`` is then ``'physical'``
-    #: (the file's own label, rescaled to the ``peak`` the record states), and
+    #: or ``'solid_angle'`` (the file's own label, rescaled to the ``peak`` the record states), and
     #: ``zenith_row_tolerance`` the relative zenith-row bound.
     file_normalization: str | None = None
     zenith_row_tolerance: float | None = None
+    #: The stated convention of the file's complex samples, on either subset;
+    #: ``None`` when the file's samples are all real.  The response RadioSim
+    #: evaluates is always an ``exp(+i omega t)`` phasor.
+    time_convention: str | None = None
 
     def __post_init__(self) -> None:
         _require_absolute_path(self.resolved_path, "resolved_path")
@@ -1844,11 +1888,18 @@ class BeamFileProvenance(_ResolvedValue):
                 raise ValueError(f"{field_name} must be {expected!r}")
 
         feed_array = _copy_string_tuple(self.feed_array, "feed_array")
-        if feed_array not in {("x", "y"), ("r", "l")}:
-            raise ValueError("feed_array must be exactly ('x', 'y') or ('r', 'l')")
+        # One feed of a pair belongs to the full-efield record alone.
+        one_feed = self.resolved_feed_array is not None and len(feed_array) == 1
+        if feed_array not in {("x", "y"), ("r", "l")} and not (
+            one_feed and feed_array in _ONE_FEED_ARRAYS
+        ):
+            raise ValueError(
+                "feed_array must be exactly ('x', 'y') or ('r', 'l'), or one feed "
+                "of a full-efield file"
+            )
         data_shape = _copy_integer_tuple(self.data_shape, "data_shape")
-        if len(data_shape) != 5 or data_shape[:2] != (2, 2):
-            raise ValueError("data_shape must be exactly (2, 2, Nfreq, Nza, Naz)")
+        if len(data_shape) != 5 or data_shape[:2] != (2, len(feed_array)):
+            raise ValueError("data_shape must be exactly (2, Nfeeds, Nfreq, Nza, Naz)")
         if self.native_dtype not in {"complex64", "complex128"}:
             raise ValueError("native_dtype must be 'complex64' or 'complex128'")
 
@@ -1888,15 +1939,18 @@ class BeamFileProvenance(_ResolvedValue):
                 "full-efield record"
             )
         if self.file_normalization is not None and (
-            self.file_normalization != "physical"
+            self.file_normalization not in _RESCALED_FILE_NORMALIZATIONS
         ):
-            raise ValueError("file_normalization must be 'physical' or None")
+            raise ValueError(
+                "file_normalization must be 'physical', 'solid_angle' or None"
+            )
         if self.zenith_row_tolerance is not None:
             _require_float(
                 self.zenith_row_tolerance, "zenith_row_tolerance", positive=True
             )
             if self.zenith_row_tolerance > 0.1:
                 raise ValueError("zenith_row_tolerance must be at most 0.1")
+        _require_time_convention(self.time_convention)
 
         object.__setattr__(self, "feed_array", feed_array)
         object.__setattr__(self, "data_shape", data_shape)
@@ -1935,9 +1989,9 @@ class BeamFileProvenance(_ResolvedValue):
             self.resolved_feed_array,
             "resolved_feed_array",
         )
-        if resolved_feeds not in {("x", "y"), ("r", "l")}:
+        if resolved_feeds not in {("x", "y"), ("r", "l"), *_ONE_FEED_ARRAYS}:
             raise ValueError(
-                "resolved_feed_array must be exactly ('x', 'y') or ('r', 'l')"
+                "resolved_feed_array must be ('x', 'y'), ('r', 'l') or one feed"
             )
         verdict = _require_normalized_string(
             self.derived_x_orientation_verdict,

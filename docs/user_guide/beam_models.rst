@@ -241,6 +241,21 @@ no default, and it enters the beam's scientific fingerprint.
   written as a function of :math:`\psi`; nothing is added, so
   :math:`A(\psi) = P(\psi)`.
 
+**Sizes are in wavelengths, so the illumination does not change with
+frequency.** ``b_over_lambda``, ``narrow_wall_over_lambda`` and
+``height_wavelengths`` are one number per run, applied at every channel. The
+horn, waveguide or dipole therefore keeps its electrical size: at 200 MHz it is
+physically half as large as at 100 MHz, the dish field :math:`A(\psi)` is the
+same at both, and the beam is a function of :math:`D\sin\theta/\lambda` alone
+(``q`` and ``focal_ratio`` are dimensionless too). For all three illuminations
+under both models, the response at 200 MHz and :math:`\sin\theta/2` equals the
+one at 100 MHz and :math:`\sin\theta` to 2e-15 of the peak (400 directions,
+prime focus). A real feed has a fixed
+size in metres: its pattern narrows and the edge of the dish darkens as the
+frequency rises, which these models leave out. Over a narrow band, give the size
+at the band centre, :math:`a\nu/c`. Over a wide band, run each sub-band with its
+own value, or use a BeamFITS file, which holds every channel's own beam.
+
 **Bounds.** Both models require the rim to lie below 90 degrees from the axis
 as seen from the focus, :math:`\psi_e < 90^\circ`, which is the effective focal
 ratio :math:`M f/D > 0.25` (a deep Cassegrain primary with a shallow
@@ -399,10 +414,13 @@ FITS and assignment modes
 
 A FITS source has ``kind: fits``, ``path``, ``normalization: peak`` or
 ``normalization: uvbeam_peak_common_v1``,
-``angular_interpolation: bilinear``, and ``frequency_interpolation: cubic`` or
-``linear``. The first three option values shown are defaults where applicable.
+``angular_interpolation: bilinear`` or ``bicubic``, and
+``frequency_interpolation: cubic`` or ``linear``. The first three option values
+shown are defaults where applicable.
 That one ``normalization`` field selects which of **two** accepted subsets of
-the same file RadioSim reads, and nothing else in the document does.
+the same file RadioSim reads, and nothing else in the document does. A file with
+complex samples also needs ``time_convention``, under either subset
+(:ref:`beamfits-time-convention`).
 
 The default ``peak`` subset is deliberately scalar. RadioSim accepts finite
 ``efield`` or ``simple`` data on a regular full-visible-hemisphere ``az_za``
@@ -411,9 +429,9 @@ basis transform, unit bandpass, peak normalization, and a strictly increasing
 frequency axis. The evaluated voltage is the scalar complex response on the
 diagonal of a 2x2 E-Jones matrix. Power beams, circular feeds in the *file*,
 non-identity bases, other coordinate systems or mounts, and arbitrary
-cross-polarization are rejected. Angular interpolation is bilinear; frequency
-interpolation is exactly linear or cubic with no extrapolation or method
-fallback.
+cross-polarization are rejected. Angular interpolation is bilinear or bicubic
+(:ref:`beamfits-angular-interpolation`); frequency interpolation is exactly
+linear or cubic. Neither extrapolates or falls back to another method.
 
 Rejecting circular feeds in a ``peak`` BeamFITS file does not restrict the
 receptor model. ``receptors`` supplies the receptor basis and any static feed
@@ -434,6 +452,7 @@ accepted subset below (:ref:`stage3-full-efield`).
        normalization: peak
        angular_interpolation: bilinear
        frequency_interpolation: cubic
+       # time_convention: required here if the file has complex samples
 
    # Ordered per-antenna FITS assignments
    beams:
@@ -459,6 +478,85 @@ Assignments are ordered and nonempty. Antenna references are tagged by
 references without reading FITS content. ``Simulator.setup`` resolves every
 reference against the canonical instrument, requires complete coverage, and
 loads the resulting handlers atomically.
+
+.. _beamfits-angular-interpolation:
+
+Interpolation between the samples of a BeamFITS file
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``angular_interpolation`` is the spline through the stored azimuth and
+zenith-angle samples, for both ``normalization`` values. Both splines pass
+through every sample.
+
+``bilinear`` (the default)
+   Error second order in the grid step, at most :math:`h^2|f''|/8` along each
+   axis. It never exceeds its neighbouring samples.
+``bicubic``
+   Error fourth order for a smooth beam: pyuvdata's ``az_za_simple`` with its
+   default cubic degrees. It needs at least four zenith-angle rows. It can
+   overshoot between samples, and it spreads a jump or noise in the samples over
+   the cells around it, so it is the better choice only for a beam that is
+   smooth on its grid. The choice is recorded in the beam definition and changes
+   ``scientific_sha256``.
+
+Largest error of the response over 60 000 random directions, against closed
+forms, for full-efield files of two crossed dipoles, alone and times a Gaussian
+power beam of that full width (grid steps are azimuth by zenith angle, peak
+response 1):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Beam
+     - Grid (deg)
+     - ``bilinear``
+     - ``bicubic``
+   * - dipoles
+     - 1 x 1
+     - 7.6e-5
+     - 2.6e-9
+   * - dipoles, 30 deg
+     - 1 x 1
+     - 4.2e-4
+     - 9.6e-7
+   * - dipoles, 10 deg
+     - 1 x 1
+     - 3.5e-3
+     - 6.2e-5
+   * - dipoles, 10 deg
+     - 5 x 5
+     - 6.5e-2
+     - 9.3e-3
+
+On a 1 degree grid one call with 100 000 directions took 341 ms bilinear and
+367 ms bicubic for a scalar file, and 276 ms and 388 ms for a full-efield one
+(medians of 5, M1 Max).
+
+The m-mode solver's frame certificate integrates each sample over time by
+Gauss-Legendre quadrature and refuses a run whose integral still changes when the
+rule is refined. The slope of a bilinear beam jumps at every node, which slows
+that convergence. One smooth scalar file
+(:math:`\cos^2` of the zenith angle, 1 by 5 degree grid, one channel, three
+antennas) was refused by ``execution.simulator: mmode`` under ``bilinear``
+(``MModeFrameCertificateFailed``) and ran to the end under ``bicubic``.
+
+A full-efield file is not interpolated in its stored components. The azimuth and
+zenith-angle directions turn once per turn of azimuth, so next to the zenith even
+a uniform field varies as :math:`\cos` and :math:`\sin` of the azimuth, and
+interpolating it linearly errs by :math:`\Delta az^2/8` of the field itself.
+RadioSim interpolates :math:`K = J_{\rm native} R(az_{uv})^{\mathsf T}`, which is
+single valued at the zenith, and turns the result back by :math:`R(az_{uv})`. A
+field uniform in that basis has no interpolation error. For the dipoles on a
+2 by 1 degree grid the bilinear error within 5 degrees of the zenith is 3.8e-5,
+where the stored components give 1.9e-4. The gain is near the zenith, where a
+dish beam has its peak. Toward the horizon a bare dipole varies *twice* per turn
+in the new basis, and there bilinear is up to twice as far off as it was (3.0e-4
+against 1.5e-4 on that grid); use ``bicubic`` or a finer grid if that matters.
+
+pyuvdata, and so pyuvsim, interpolates the stored components. A full-efield
+response between samples therefore differs from pyuvdata's by the two
+interpolation errors, and not at the samples. A scalar response is pyuvdata's own
+under either method.
 
 Path and provenance rules
 -------------------------
@@ -1339,6 +1437,108 @@ The transform integrates the aperture for every direction: cost grows as
 ``(D sin(theta)/lambda)^2``, so near-boresight sources are cheap and an all-sky map
 at large ``D/lambda`` is slow.
 
+.. _beamfits-time-convention:
+
+Time convention of complex BeamFITS samples
+-------------------------------------------
+
+A complex beam sample is a phasor, and its phase has a meaning only together
+with the sign of the time dependence it was computed for. BeamFITS has no field
+for that sign, so RadioSim asks for it:
+
+.. code-block:: yaml
+
+   beams:
+     mode: shared_fits
+     beam:
+       kind: fits
+       path: beams/shared.beamfits
+       time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``time_convention``
+     - A delay :math:`\tau` is stored as
+     - RadioSim
+   * - ``exp_plus_i_omega_t``
+     - :math:`\exp(-i\omega\tau)`
+     - uses the samples as stored (its own convention)
+   * - ``exp_minus_i_omega_t``
+     - :math:`\exp(+i\omega\tau)`
+     - conjugates the samples when it loads the file
+
+There is no default. Use what the program that computed the beam documents. If
+the file keeps a delay of the antenna, its phase falls with frequency under the
+first and rises under the second.
+
+A file with any nonzero imaginary part, in any stored channel, is refused
+without the field (``BeamTimeConventionError``). A file whose samples are all
+real is refused **with** it: both readings are the same beam, so the setting
+would never be read, and stating one suggests phases the file does not hold.
+Both are decided when the file is loaded, so ``radiosim validate``, which reads
+no beam file, cannot report them.
+
+**What known files hold.** The MWA beams pyuvdata builds and FEKO ``.ffe``
+exports are ``exp_plus_i_omega_t``. pyuvdata writes an MWA beamformer delay as
+:math:`\exp(-2\pi i\nu\tau)`, and FEKO leaves the factor
+:math:`e^{-j\beta R}/R` out of its far fields, which is an outgoing wave only
+under that convention; pyuvdata keeps the phases of a FEKO file as they are. The
+HERA file ``HERA_NicCST.beamfits`` probably holds the same one. That rests on a
+crude physical-optics fit out to 60 degrees from the zenith, which leaves 0.26
+of the power unexplained for the samples as stored and 0.37 for their
+conjugates; no statement by CST was found.
+
+**Which simulator each reading reproduces.** matvis and pyuvsim read the same
+file without asking, and they read it differently:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``time_convention``
+     - Same beam phase as
+     - Voltage of an antenna at :math:`x` with stored sample :math:`A`
+   * - ``exp_plus_i_omega_t``
+     - matvis
+     - :math:`A\,\exp(+i k\,x\cdot s)`
+   * - ``exp_minus_i_omega_t``
+     - pyuvsim
+     - :math:`A\,\exp(-i k\,x\cdot s)` in pyuvsim; RadioSim uses its conjugate
+
+A wave from direction :math:`s` reaches a receiver displaced by :math:`d` earlier
+by :math:`d\cdot s/c`, whether the displacement is written in the antenna layout
+or in the phase of the beam. The two phases must therefore carry the same sign,
+and the sign a simulator gives the antenna positions fixes the files it is right
+for: matvis for ``exp_plus_i_omega_t`` files, pyuvsim for ``exp_minus_i_omega_t``
+ones. Choose the reading from the file, not by matching a simulator: pyuvsim
+applies the conjugate beam phase to the MWA and FEKO files above.
+
+Measured with the dipoles of one antenna moved by 0.64 m, once in the layout and
+once in the beam file (unpolarized sky, 100 to 145 MHz, half-degree grid):
+matvis 1.3.3 and RadioSim's plus reading give the two descriptions the same
+visibilities to 1.9e-5 for the ``exp_plus_i_omega_t`` file and differ by 1.86
+times the largest one for the other file. pyuvsim 1.4.2 and the minus reading do the reverse.
+With two different complex beams on a one-degree grid and cubic interpolation in
+both codes, the minus reading agrees with pyuvsim 1.4.0 to 7e-10 in all four
+correlations, after the plain conjugation the file writers apply.
+
+The reading changes only the beam phase. With a full-efield file of real crossed
+dipoles, where no ``time_convention`` applies, pyuvsim 1.4.0 still gives Stokes V
+the opposite sign to RadioSim's cube after that plain conjugation (one source);
+the short-dipole comparison above uses the Hermitian conjugate, which hides it.
+
+The wrong reading is not a small error. With a scalar file that delays one
+antenna of a baseline by 1.7 ns, it changes the visibilities at 100 to 130 MHz by
+up to 1.97 times their largest value. With a full-efield file of two dipoles
+whose outputs have gains of magnitude 0.25 to 1 and delays of 0 to 1.7 ns, shared by both
+antennas, it changes them by 0.22 of the largest value for a partly polarized
+source. One scalar file shared by two antennas that point alike cancels its own
+phase, but the loader sees a file, not a baseline, and asks all the same.
+
+The conjugation is part of loading the beam, so both solvers get the same beam.
+It applies to BeamFITS samples alone: the analytic models, including their
+aperture phases, are defined in RadioSim's convention.
+
 .. _stage3-full-efield:
 
 Full-efield BeamFITS
@@ -1358,6 +1558,7 @@ physics.
        kind: fits
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1
+       time_convention: exp_plus_i_omega_t   # required of complex samples
 
 **Two subsets, not a widening.** The literal names an accepted *interpretation*
 of the committed bytes, not an operation applied to them: RadioSim renormalizes
@@ -1374,7 +1575,10 @@ peak and the de-spin predicate below. ``file_normalization: physical`` and
 ``zenith_row_tolerance`` accept it by preparing RadioSim's private copy: the
 ``za = 0`` row becomes :math:`\bar J R(az_{uv})`, with :math:`\bar J` the
 azimuth mean of the de-spun row, and each channel is then divided by its
-full-stored-grid maximum. :doc:`configuration` gives the fields.
+full-stored-grid maximum. ``file_normalization: solid_angle`` applies the same
+division to a file normalized by its beam solid angle. :doc:`configuration`
+gives the fields, and the files that stay refused
+(:ref:`beamfits-refused-variants`).
 
 **Basis conversion.** pyuvdata stores an ``az_za`` E-field beam as two vector
 components per feed, azimuth first and zenith angle second. RadioSim converts
@@ -1534,7 +1738,9 @@ receptor_conjugated_celestial_native_efield_v2``.
 That :math:`C` is read from the same resolved receptor set the chain's own
 ``C`` term is built from, so the two cannot disagree — which is why the file's
 feed pair, feed angles and derived x-orientation must match **every** antenna
-it is assigned to. ``E`` is generally full for both receptor bases and for a
+it is assigned to. A one-receptor antenna takes part with its one row
+:math:`c` in place of :math:`C` and reads the file's row of the same label
+(:doc:`jones_matrices`). ``E`` is generally full for both receptor bases and for a
 rotated linear receptor, so ``C E P`` and ``C P E`` genuinely differ.
 
 .. _full-efield-beams-and-mounts:

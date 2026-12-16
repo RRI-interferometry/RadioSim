@@ -26,6 +26,9 @@
    * - ``mmode_gaussian_extent``
      - ``sky_model``
      - execution.simulator='mmode' integrates a Gaussian source on its orthographic tangent plane, and this source is too extended for it: its quadrature reaches beyond the plane's hemisphere or needs more nodes than the solver allows; use rime or a smaller source.
+   * - ``mmode_receptor_frequency_table``
+     - ``receptors``
+     - execution.simulator 'mmode' cannot carry a receptor tabulated against frequency (receptors.\*.feeds.frequency_table or receptors.\*.single_feed.frequency_table): its receptor cells build one C per antenna for the whole band. Use execution.simulator 'rime'.
    * - ``mmode_single_feed``
      - ``receptors``
      - execution.simulator 'mmode' cannot carry a single-feed antenna (receptors.\*.single_feed): its receptor cells build a two-feed C and publish all four products. Use execution.simulator 'rime'.

@@ -224,6 +224,7 @@ def test_complete_public_error_hierarchy_and_exports_are_exact():
         "UnsupportedBeamBasisError": errors.UnsupportedBeamMetadataError,
         "UnsupportedBeamCoordinateError": errors.UnsupportedBeamMetadataError,
         "BeamNormalizationError": errors.BeamLoadError,
+        "BeamTimeConventionError": errors.BeamLoadError,
         "UnsupportedBeamPrecisionError": errors.BeamLoadError,
         "BeamSamplingDerivationError": errors.BeamLoadError,
         # Both squint rejections are owned by

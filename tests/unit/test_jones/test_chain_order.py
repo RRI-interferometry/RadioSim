@@ -1025,6 +1025,7 @@ def _efield_solver_components(
                 "kind": "fits",
                 "path": str(written.path),
                 "normalization": STAGE3_NORMALIZATION,
+                "time_convention": "exp_plus_i_omega_t",
             },
         },
     )

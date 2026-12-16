@@ -1336,6 +1336,7 @@ def _resolve_fits_definition(
         frequency_interpolation=source.frequency_interpolation,
         file_normalization=file_normalization,
         zenith_row_tolerance=source.zenith_row_tolerance,
+        time_convention=source.time_convention,
     )
     return resolved_beams.ResolvedFITSBeamDefinition(
         "fits",
@@ -1347,6 +1348,7 @@ def _resolve_fits_definition(
         resolved_beams._definition_fingerprint("fits", fingerprint_payload),
         file_normalization,
         source.zenith_row_tolerance,
+        source.time_convention,
     )
 
 

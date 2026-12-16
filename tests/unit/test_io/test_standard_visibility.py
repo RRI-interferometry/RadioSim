@@ -587,10 +587,12 @@ def test_the_projection_stores_pyuvdata_convention_data_for_every_solver(
     for index, baseline in enumerate(result.selection.baselines):
         if baseline.ant1 == baseline.ant2:
             assert np.all(np.imag(phased[:, index][..., parallel]) == 0.0)
-    assert any(
-        line.startswith("visibility_convention=pyuvdata-phased:")
-        for line in projected.data.history
-    )
+    # The formula the assertion above checks, as the file states it.
+    assert (
+        "visibility_convention=pyuvdata-phased:"
+        "V_12=sum_s(conj(J_1 B J_2^H))*exp(+2j*pi*(x2-x1).(s-s0)/lambda);"
+        "from_radiosim=conj(V_radiosim)*exp(+2j*pi*w_up*nu/c)-then-phase_to_time"
+    ) in projected.data.history
 
 
 def test_shared_projection_rejects_large_parallel_auto_imaginary_part(
