@@ -366,18 +366,21 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: on the merged tree at checkpoint 2, after row 69 and A7 (the receptor
 #: fingerprint without its rule, the gate record out of the digest, and the
 #: governed sources' docstring and advice, which the frame certificate hashes).
+#: The checkpoint 2 repair (``Q``'s per-feed smearing in the m-mode kernel)
+#: moved every cell through the governed source bytes alone, the cube
+#: bit-identical in all four cells; osx-arm64 Python 3.11 was ``ff1cf86b...``.
 POINT_ONLY_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "ff1cf86b5425ae15b6c578fb7d0044b36b7a0844924c710732576dbcc5b7a3d3"
+        "ddba9760c31b1ceb32baeaf7f89e2bb3126ce41a0453a065ca540ee8650cdbb4"
     ),
     "osx-arm64-py312": (
-        "9691264dc496ab2eb980fd4c9f0f01f3f631ea068241a3fc2cb797515ff8d33c"
+        "b348eede1c1f9823d6d794849c89e34e5dc6b630cad0535765c9d7b85dd38d4b"
     ),
     "linux-64-py311": (
-        "fc3ed6ee9263688cd2279795133737e16d271a8d21c44592220fdcd1a43dc8f7"
+        "79fa7564280b6245c73aba1a1d8528f2b0479fae4a584e58649fe48bcfb17c59"
     ),
     "linux-64-py312": (
-        "841999f21457aa4267b984516e1814113a50516f39e8abe45d0cfd8cf93a73dd"
+        "09744695524aa3b9a699d35e2b6167ffe1f21139ef798a7a875a231b23971c45"
     ),
 }
 
