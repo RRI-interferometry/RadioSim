@@ -11,15 +11,22 @@ All notable changes to RadioSim are documented here.
 
   - Every result carries an ``earth_orientation`` record: for UT1-UTC and for
     polar motion separately (the pinned IERS table flags them in separate
-    columns), whether any sample used a Bulletin A prediction, how many did, the
-    first that did, which kinds of row were read and the last row before the
-    predictions. ``rime`` counts each sample centre, m-mode each exposure from
-    edge to edge, the instants each reads the table at. In the installed table
-    (``astropy-iers-data`` 0.2025.8.25.0.36.58) both columns turn predicted after
-    the row of 2025-08-14. The record is a function of the table digest and the
-    sample instants, both already in ``scientific_sha256``, so it is bound by
+    columns), whether any read gave a Bulletin A prediction a nonzero weight,
+    which kinds of row were read, the first and last row read and the last row
+    before the predictions. The reads are observed on the table itself during
+    ``preflight()``, ``setup()``, ``build_solve_request()`` and ``run()``, from
+    every thread, so the record covers each path that reads it: the solvers'
+    sample centres, ``Q.time_smearing``'s apparent sky motion (2 s either side
+    of each centre) and the m-mode frame certificate (the whole sidereal cycle,
+    beyond the exposures when ``integration_fraction`` is below 1). Reads whose
+    values are discarded (pyuvdata's LSTs while a dataset's metadata is read)
+    are left out. In the installed table (``astropy-iers-data``
+    0.2025.8.25.0.36.58) both columns turn predicted after the row of
+    2025-08-14. The record follows from the table digest, the run's instants and
+    its enabled terms, all already in ``scientific_sha256``, so it is bound by
     ``provenance_sha256`` only: every ``provenance_sha256`` moves once, and no
-    ``scientific_sha256`` moves because of it.
+    ``scientific_sha256`` moves because of it. UVFITS and Measurement Set
+    exports do not carry it.
   - **Breaking:** HDF5 results move to schema ``7.0.0``, with the required
     dataset ``provenance/earth_orientation_json``; a ``6.0.0`` file is refused
     with the re-run guidance. The summary JSON moves to ``1.4.0`` and gains an

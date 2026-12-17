@@ -163,8 +163,10 @@ published.
 Schema ``7.0.0`` adds the required dataset
 ``provenance/earth_orientation_json``: the result's ``earth_orientation``
 record, which says for UT1-UTC and for polar motion separately whether any
-sample used a Bulletin A prediction of the pinned IERS table, how many did and
-the first that did (see :doc:`../user_guide/earth_orientation`).  The record
+read the run made of the pinned IERS table used a Bulletin A prediction, which
+kinds of row it read and the last row it read (see
+:doc:`../user_guide/earth_orientation`).  UVFITS and Measurement Set exports
+carry no such flag, only the table digest.  The record
 is bound by ``provenance_sha256`` and verified on read; it is not part of
 ``scientific_sha256``.  A ``6.0.0`` file is refused with
 :class:`~radiosim.io.result_errors.UnsupportedSchemaVersionError`.
@@ -263,9 +265,10 @@ a summed hybrid result cannot be told from a single-component one.  Schema
 visibilities with a configured gain or bandpass could not be told from a clean
 one.  Schema ``4.0.0`` files declare no Stokes convention (no
 ``pol_convention`` root attribute).  Schema ``5.0.0`` files repeat the
-per-sample time arrays inside ``provenance/resolved_config_json``.  All five
-are rejected with ``UnsupportedSchemaVersionError`` and none is upgraded in
-place.  Re-run the simulation to obtain a ``6.0.0`` file.
+per-sample time arrays inside ``provenance/resolved_config_json``.  Schema
+``6.0.0`` files carry no Earth-orientation record.  All six are rejected with
+``UnsupportedSchemaVersionError`` and none is upgraded in place.  Re-run the
+simulation to obtain a ``7.0.0`` file.
 
 The schema stores an **optional** ``jones`` group (added in ``4.0.0``): ``enabled_terms``,
 ``chain_order``, the per-term resolved configuration as ``term_snapshots_json``,

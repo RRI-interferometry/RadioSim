@@ -5,14 +5,15 @@ one typed source and does not preserve compatibility aliases.
 
 ## Earth-orientation record and HDF5 schema `7.0.0`
 
-- Results carry `earth_orientation`, which says whether any sample used a
-  predicted UT1-UTC or polar-motion value of the pinned IERS table. HDF5 files
+- Results carry `earth_orientation`, which says whether any read the run made
+  of the pinned IERS table used a predicted UT1-UTC or polar-motion value. HDF5 files
   move to schema `7.0.0` with the required dataset
   `provenance/earth_orientation_json`; `6.0.0` files are refused, so re-run the
   simulation to write a `7.0.0` file. The summary JSON moves to `1.4.0`.
 - Code that builds results by hand passes `earth_orientation=` to
-  `build_simulation_result` and `build_loaded_simulation_result`: the record of
-  `radiosim.core.iers.earth_orientation_use` for the result's time grid.
+  `build_simulation_result` and `build_loaded_simulation_result`: the record
+  of the reads, from `radiosim.core.iers.EarthOrientationReads.record()` filled
+  inside `recording_earth_orientation_reads`.
 - Every `provenance_sha256` changes once. `scientific_sha256` does not change
   because of the record.
 - m-mode: a turbulent `jones.Z` listed in `jones.Q.bandwidth_delay_terms` is
