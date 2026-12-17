@@ -223,7 +223,9 @@ def test_extended_point_sources_combine_into_the_float64_map(backend_name):
     ulp; ``extended`` is within half an ulp (correctly rounded, up to the 80-bit
     intermediate) where ``long double`` is wider than float64, and otherwise
     equals ``double``. NumPy is the only backend to check: Dask and JAX refuse
-    the preset.
+    the preset. The bounds hold for the rounding before this branch too, so
+    this test pins the result, not the widening; the widening itself is
+    tested in ``test_extended_precision_sky.py``.
     """
     from fractions import Fraction
 
@@ -281,9 +283,16 @@ def test_extended_point_sources_combine_into_the_float64_map(backend_name):
         # are not plain sums; the two widths agree to rounding.
         assert wide[key].dtype == narrow[key].dtype == np.float64, key
         assert np.count_nonzero(narrow[key]) == 2, key
-        np.testing.assert_allclose(
-            wide[key], narrow[key], rtol=4 * np.finfo(np.float64).eps, atol=0
-        )
+        if not wide_is_wider:
+            # extended is double here: the same arithmetic, the same bits.
+            np.testing.assert_array_equal(wide[key], narrow[key], err_msg=key)
+        else:
+            # The rotated sum is rounded once from float128 under extended
+            # and at every step under double; they differ in the last bits
+            # (1.1e-16 relative in one U pixel on x86-64).
+            np.testing.assert_allclose(
+                wide[key], narrow[key], rtol=4 * np.finfo(np.float64).eps, atol=0
+            )
     for key in ("healpix_maps", "healpix_v_maps"):
         flux = columns[key]
         background = Fraction(1) if key == "healpix_maps" else Fraction(0)
