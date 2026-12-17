@@ -314,6 +314,12 @@ class RIMESimulator(VisibilitySimulator):
         solved, and the table's SHA-256 and package version are returned for
         the result's solver record.
 
+        It also runs every ``array_reference`` tolerance check of the run over
+        all time samples before the first component
+        (:func:`radiosim.core.shared_geometry_preflight.refuse_shared_geometry_before_solve`),
+        so a sample late in the run cannot refuse it after the work before
+        that sample.  The same checks still run inside the solve.
+
         Parameters
         ----------
         request : SkySolveRequest
@@ -330,12 +336,28 @@ class RIMESimulator(VisibilitySimulator):
             pinned_earth_orientation,
             require_iers_coverage,
         )
+        from radiosim.core.shared_geometry_preflight import (
+            refuse_shared_geometry_before_solve,
+        )
 
         # Every component runs under the one pinned, offline IERS table, and
         # an observation outside that table fails here -- before the first
         # component, so a hybrid run never solves its point half first.
         with pinned_earth_orientation() as earth_orientation:
             require_iers_coverage(request.time_grid)
+            refuse_shared_geometry_before_solve(
+                sky_representation=request.sky_representation,
+                sky_model=request.sky_model,
+                source_arrays=request.source_arrays,
+                instrument=request.instrument,
+                beam_system=request.beam_system,
+                location=request.location,
+                time_grid=request.time_grid,
+                frequencies=request.frequencies,
+                receptors=request.receptors,
+                jones_terms=request.jones,
+                gaussian_source_model=request.gaussian_source_model,
+            )
             outcome = solve_sky(
                 sky_representation=request.sky_representation,
                 sky_model=request.sky_model,

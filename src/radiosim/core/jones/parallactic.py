@@ -398,6 +398,11 @@ class ParallacticAngleJones(JonesTerm):
         return "array_reference" if self._local_frames is None else "per_antenna"
 
     @property
+    def shared_geometry(self) -> SharedArrayGeometry | None:
+        """The error an ``array_reference`` document accepts, or ``None``."""
+        return self._shared_geometry
+
+    @property
     def mount_types(self) -> tuple[str | None, ...]:
         """One resolved mount type per antenna row, in row order."""
         return self._mount_types

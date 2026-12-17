@@ -1223,6 +1223,11 @@ class TroposphereJones(JonesTerm):
         return "array_reference" if self._local_frames is None else "per_antenna"
 
     @property
+    def shared_geometry(self) -> SharedArrayGeometry | None:
+        """The error an ``array_reference`` document accepts, or ``None``."""
+        return self._shared_geometry
+
+    @property
     def opacity(self) -> ZenithOpacityTable | None:
         """The resolved zenith opacity table, or ``None`` for no opacity."""
         return self._opacity
