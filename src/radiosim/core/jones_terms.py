@@ -1739,8 +1739,9 @@ def _refuse_antennas_on_or_above_shell(
 ) -> None:
     """Refuse a ``per_antenna`` ``Z`` with an antenna on or above the shell.
 
-    Such an antenna's rays to the sky leave the shell's sphere without crossing
-    it, so it has no slant column of its own.  An IONEX map puts every antenna on
+    The thin-shell column is the one crossing of a ray that starts below the
+    shell; a ray from such an antenna crosses it twice, not at all, or where it
+    starts, so the antenna has no column of its own.  An IONEX map puts every antenna on
     the file's sphere and never reaches this.
     """
     heights = antenna_sphere_height_m(positions_enu_m)
@@ -1748,13 +1749,14 @@ def _refuse_antennas_on_or_above_shell(
     if not above:
         return
     named = ", ".join(
-        f"{instrument.antennas[row].id.name!r} at {float(heights[row]):.6g} m"
+        f"{instrument.antennas[row].id.name!r} at {float(heights[row]):.10g} m"
         for row in above
     )
     raise InvalidJonesConfigError(
         "jones.Z.antenna_geometry: 'per_antenna' takes the slant column along each "
         "antenna's own ray, but antennas on or above the ionosphere's shell "
-        f"({shell_height_m:.6g} m) have no ray that crosses it: {named} above the "
+        f"({shell_height_m:.10g} m) have no ray that starts below it and crosses it "
+        f"once: {named} above the "
         f"sphere of radius {EARTH_RADIUS_M:.7g} m the shell is on (the height of "
         "the East, North, Up offset from the array reference, whose Up must follow "
         "the Earth's curvature for an antenna on the ground). Correct those "

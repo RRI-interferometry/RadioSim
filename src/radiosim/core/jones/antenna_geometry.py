@@ -340,7 +340,7 @@ class SharedArrayGeometry:
         unit: str,
         unbounded_where: str,
         time_idx: int,
-        remedy_of: Callable[[int, float], str | None] | None = None,
+        unbounded_remedy: str | None = None,
     ) -> str | None:
         """Return why this antenna row cannot use the reference angles, or ``None``.
 
@@ -351,8 +351,8 @@ class SharedArrayGeometry:
 
         ``inf`` means there is no bound, for the reason ``unbounded_where`` gives,
         and ``nan`` that the bound could not be computed.  Neither is within any
-        tolerance.  ``remedy_of(row, bound)`` may replace the advice for the
-        antenna named, where ``per_antenna`` would refuse that antenna.
+        tolerance.  ``unbounded_remedy`` replaces the advice to use
+        ``per_antenna`` where that choice has no value either.
         """
         accepted = self.tolerances[tolerance]
         if bound_of(row) <= accepted:
@@ -369,11 +369,6 @@ class SharedArrayGeometry:
                 bounds[worst]
             )
         )
-        own_remedy = (
-            None
-            if remedy_of is None or math.isnan(bounds[worst])
-            else remedy_of(worst, bounds[worst])
-        )
         if math.isnan(bounds[worst]):
             size = (
                 "has an error that cannot be computed, because a direction or a "
@@ -382,10 +377,10 @@ class SharedArrayGeometry:
             remedy = "Correct that input."
         elif math.isinf(bounds[worst]):
             size = f"has no bound, because {unbounded_where}"
-            remedy = own_remedy or f"{per_antenna}."
+            remedy = unbounded_remedy or f"{per_antenna}."
         else:
             size = f"can be off by {shown:.3g}{unit}"
-            remedy = own_remedy or f"{per_antenna}, or state a larger tolerance."
+            remedy = f"{per_antenna}, or state a larger tolerance."
         return (
             f"{self.document_path}.antenna_geometry: 'array_reference' gives every "
             "antenna the angles at the array reference position. Antenna "

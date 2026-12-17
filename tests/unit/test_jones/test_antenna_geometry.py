@@ -694,6 +694,7 @@ def _one_source_cube(
     *,
     source_deg: tuple[float, float] = _SOURCE_DEG,
     east_m: float = _EAST_M,
+    up_m: float = 0.0,
     **sections: Any,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return the 2x2 visibility of a polarized source on one East baseline."""
@@ -714,7 +715,7 @@ def _one_source_cube(
     layout.write_text(
         "Name Number BeamID E N U Diameter\n"
         "ANT0 0 0 0.0 0.0 0.0 1.0\n"
-        f"ANT1 1 0 {east_m} 0.0 0.0 1.0\n"
+        f"ANT1 1 0 {east_m} 0.0 {up_m} 1.0\n"
     )
     mapping = valid_config_mapping(
         work,
@@ -1302,64 +1303,88 @@ def _far_ionosphere(
     )
 
 
-def _line_factor(
+def _ray_crossings(
     origin: np.ndarray, direction: np.ndarray, shell_radius: float
-) -> float:
-    """The slant factor where the line along ``direction`` meets the shell's sphere.
+) -> list[float]:
+    """The secants of every crossing of the shell's sphere by the ray, in order.
 
-    From the definition, not from the code: ``|o + t s| = S`` gives
-    ``t^2 + 2 t (o.s) + |o|^2 - S^2 = 0``, the cosine of the angle between the
-    line and the sphere's normal at either crossing is ``sqrt(disc) / S``, and the
-    factor is its inverse.  ``inf`` where the line misses the sphere.
+    From the physical statement, not from the code: the antenna sees along the
+    half-line ``p(t) = o + t s``, ``t > 0``, toward the source.  It meets the
+    sphere ``|p| = S`` at the positive roots of
+    ``t^2 + 2 t (o.s) + |o|^2 - S^2 = 0``, and the column through the thin shell
+    at a crossing ``p`` is the vertical column times the secant of the angle
+    between the ray and the sphere's normal there, ``|p| / |p.s|``.
     """
     along = float(origin @ direction)
     disc = along * along - float(origin @ origin) + shell_radius * shell_radius
-    return math.inf if disc < 0.0 else shell_radius / math.sqrt(disc)
+    if disc <= 0.0:
+        return []
+    roots = (-along - math.sqrt(disc), -along + math.sqrt(disc))
+    secants = []
+    for t in roots:
+        if t > 0.0:
+            point = origin + t * direction
+            secants.append(float(np.linalg.norm(point) / abs(point @ direction)))
+    return secants
 
 
-def _line_error_tecu(
+def _ray_column_error_tecu(
     position_enu_m: tuple[float, float, float], shell_m: float, batch: DirectionBatch
 ) -> np.ndarray:
-    """``10 TECU |F_ref - F_own|`` per direction; ``inf`` where the own line misses."""
+    """``10 TECU |F_ref - F_own|`` per direction; ``inf`` unless one crossing each.
+
+    A thin-shell column exists only for a ray that starts below the shell and
+    crosses it once on the way out.
+    """
     shell = EARTH_RADIUS_M + shell_m
     own = np.array(
         [position_enu_m[0], position_enu_m[1], EARTH_RADIUS_M + position_enu_m[2]]
     )
     reference = np.array([0.0, 0.0, EARTH_RADIUS_M])
     rays = np.stack((batch.dir_l, batch.dir_m, batch.dir_n), axis=-1)
-    return np.array(
-        [
-            10.0
-            * abs(_line_factor(reference, ray, shell) - _line_factor(own, ray, shell))
-            for ray in rays
-        ]
-    )
+    errors = []
+    for ray in rays:
+        ours, theirs = (
+            _ray_crossings(reference, ray, shell),
+            _ray_crossings(own, ray, shell),
+        )
+        below = float(np.linalg.norm(own)) < shell
+        if len(ours) != 1 or len(theirs) != 1 or not below:
+            errors.append(math.inf)
+        else:
+            errors.append(10.0 * abs(ours[0] - theirs[0]))
+    return np.array(errors)
 
 
-_ABOVE_SHELL = [(1.3e6, 1.0e5), (1.45e6, 1.0e5), (3.0e6, 3.5e5)]
+# (position, shell height): on the shell, 1 km and 150 km above it straight up,
+# 131 km above it by an East offset, and a 350 km shell 3000 km away.
+_ON_OR_ABOVE = [
+    ((0.0, 0.0, 1.0e5), 1.0e5),
+    ((20.0, 0.0, 1.01e5), 1.0e5),
+    ((20.0, 0.0, 2.5e5), 1.0e5),
+    ((1.3e6, 0.0, 0.0), 1.0e5),
+    ((3.0e6, 0.0, 0.0), 3.5e5),
+]
 
 
-@pytest.mark.parametrize(("east_m", "shell_m"), _ABOVE_SHELL)
-@pytest.mark.parametrize("elevation_deg", [1.0, 89.0])
-def test_an_antenna_above_the_shell_keeps_a_bound_where_its_line_meets_the_shell(
-    east_m: float, shell_m: float, elevation_deg: float
+@pytest.mark.parametrize(("position_m", "shell_m"), _ON_OR_ABOVE)
+@pytest.mark.parametrize("elevation_deg", [89.99, 89.0, 45.0, 5.0])
+def test_an_antenna_on_or_above_the_shell_has_no_slant_column_bound(
+    position_m: tuple[float, float, float], shell_m: float, elevation_deg: float
 ) -> None:
-    """Finite high in the sky, where every own line meets the sphere; ``inf`` low."""
+    """No ray from it crosses the shell once, so no direction has a bound."""
     from radiosim.backends import get_backend
 
-    assert math.hypot(EARTH_RADIUS_M, east_m) > EARTH_RADIUS_M + shell_m
     batch = _circle(elevation_deg)
-    exact = _line_error_tecu((east_m, 0.0, 0.0), shell_m, batch)
-    term = _far_ionosphere((east_m, 0.0, 0.0), shell_m, "array_reference")
-    assert term.antennas_on_or_above_shell == (1,)
+    own = np.array([position_m[0], position_m[1], EARTH_RADIUS_M + position_m[2]])
+    rays = np.stack((batch.dir_l, batch.dir_m, batch.dir_n), axis=-1)
+    counts = {len(_ray_crossings(own, ray, EARTH_RADIUS_M + shell_m)) for ray in rays}
+    # Twice or never from outside; once only for a downward ray from on it.
+    assert counts <= ({0, 1, 2} if position_m[2] == shell_m else {0, 2})
+    assert np.isinf(_ray_column_error_tecu(position_m, shell_m, batch)).all()
+    term = _far_ionosphere(position_m, shell_m, "array_reference")
     assert term.shared_slant_error_bound_tecu(0, batch) == 0.0
-    bound = term.shared_slant_error_bound_tecu(1, batch)
-    if elevation_deg == 89.0:
-        assert np.isfinite(exact).all()
-        _assert_covers(exact, bound, 0.999)
-        return
-    assert np.isinf(exact).any()
-    assert bound == math.inf
+    assert term.shared_slant_error_bound_tecu(1, batch) == math.inf
     with pytest.raises(InvalidJonesConfigError) as raised:
         term.compute_jones_batch(
             antenna_idx=1,
@@ -1373,71 +1398,97 @@ def test_an_antenna_above_the_shell_keeps_a_bound_where_its_line_meets_the_shell
         )
     text = str(raised.value)
     assert f"stands on or above the ionosphere's shell ({shell_m / 1e3:.6g} km)" in text
-    assert "can miss the shell" in text
-    # ``per_antenna`` refuses this antenna, so it is not the advice.
-    assert "'per_antenna' refuses an antenna on or above the shell" in text
+    assert "needs a ray that starts below the shell and crosses it once" in text
+    assert "'per_antenna' refuses an antenna on or above the shell as well" in text
     assert "Use 'per_antenna'" not in text and "larger tolerance" not in text
 
 
-@pytest.mark.parametrize(("east_m", "shell_m"), _ABOVE_SHELL)
-def test_the_slant_column_bound_ends_where_the_own_line_can_miss(
-    east_m: float, shell_m: float
+@pytest.mark.parametrize("elevation_deg", [89.99, 45.0, 5.0, 0.5])
+@pytest.mark.parametrize(
+    "position_m", [(0.0, 0.0, 1.0e5 - 1.0), (20.0, 0.0, 99_000.0), (1.1e6, 0.0, 0.0)]
+)
+def test_an_antenna_just_below_the_shell_keeps_a_bound_that_covers_its_ray(
+    position_m: tuple[float, float, float], elevation_deg: float
 ) -> None:
-    """One direction each side of the zenith distance whose interval reaches a miss.
+    """One metre under the shell, 1 km under it, and 95 km up by an East offset."""
+    batch = _circle(elevation_deg)
+    exact = _ray_column_error_tecu(position_m, 1.0e5, batch)
+    assert np.isfinite(exact).all()
+    term = _far_ionosphere(position_m, 1.0e5, "array_reference")
+    bound = term.shared_slant_error_bound_tecu(1, batch)
+    assert math.isfinite(bound)
+    _assert_covers(exact, bound, 0.98)
 
-    The antenna's own zenith distance lies within the tilt ``theta`` of the
-    reference one; the line misses where ``r sin(z_own) >= S``.
+
+def test_the_shell_height_divides_bounded_from_unbounded() -> None:
+    """Straight up: a finite bound one metre under the shell, none at it."""
+    batch = _circle(60.0)
+    below = _far_ionosphere((0.0, 0.0, 1.0e5 - 1.0), 1.0e5, "array_reference")
+    at = _far_ionosphere((0.0, 0.0, 1.0e5), 1.0e5, "array_reference")
+    assert math.isfinite(below.shared_slant_error_bound_tecu(1, batch))
+    assert at.shared_slant_error_bound_tecu(1, batch) == math.inf
+
+
+def test_a_refusal_with_an_antenna_above_the_shell_names_it_not_per_antenna() -> None:
+    """Three antennas: one beyond the tolerance below the shell, one above it.
+
+    ``per_antenna`` refuses the antenna above the shell, so the refusal must not
+    advise it, whichever antenna's bound exceeded the tolerance first.
     """
-    radius = math.hypot(EARTH_RADIUS_M, east_m)
-    theta = math.atan2(east_m, EARTH_RADIUS_M)
-    edge = math.asin((EARTH_RADIUS_M + shell_m) / radius) - theta
-    term = _far_ionosphere((east_m, 0.0, 0.0), shell_m, "array_reference")
-    for side, zenith in (("inside", edge - 1e-7), ("outside", edge + 1e-7)):
-        # Every azimuth, so the worst one, which reaches ``zenith + theta``.
-        batch = _circle(90.0 - math.degrees(zenith))
-        bound = term.shared_slant_error_bound_tecu(1, batch)
-        exact = _line_error_tecu((east_m, 0.0, 0.0), shell_m, batch)
-        assert math.isinf(bound) is (side == "outside")
-        if side == "inside":
-            assert np.isfinite(exact).all()
-            _assert_covers(exact, bound, 0.98)
-
-
-def test_a_finite_bound_above_the_shell_does_not_advise_per_antenna() -> None:
-    term = _far_ionosphere((1.3e6, 0.0, 0.0), 1.0e5, "array_reference")
-    batch = _circle(89.0)
-    with pytest.raises(InvalidJonesConfigError) as raised:
-        term.reject_shared_geometry(
-            1,
-            batch,
-            time_mjd=60_676.0,
-            time_idx=3,
-            slant_tecu=term.slant_tec_tecu(1, batch),
-        )
-    text = str(raised.value)
-    assert "for the directions at time sample 3 its slant column can be off by" in text
-    assert "State a larger tolerance; 'per_antenna' refuses an antenna on or" in text
-    assert "Use 'per_antenna'" not in text
+    positions = np.array([(0.0, 0.0, 0.0), (6.0e5, 0.0, 0.0), (0.0, 0.0, 1.01e5)])
+    site = {
+        "latitude_deg": LATITUDE_DEG,
+        "longitude_deg": LONGITUDE_DEG,
+        "height_m": HEIGHT_M,
+        "positions_enu_m": positions,
+    }
+    term = IonosphereJones(
+        tec_model=ResolvedTecModel(10.0),
+        antenna_positions_enu_m=positions,
+        shell_height_m=1.0e5,
+        rotation_measures_rad_m2=np.zeros(3),
+        minimum_elevation_deg=0.0,
+        shared_geometry=SharedArrayGeometry.from_site(
+            document_path="jones.Z",
+            antenna_names=("ANT0", "ANT1", "ANT2"),
+            tolerances={"slant_tec_tecu": 0.3},
+            **site,
+        ),
+    )
+    batch = _circle(60.0)
+    assert 0.3 < term.shared_slant_error_bound_tecu(1, batch) < math.inf
+    for asked in (1, 2):
+        with pytest.raises(InvalidJonesConfigError) as raised:
+            term.reject_shared_geometry(
+                asked,
+                batch,
+                time_mjd=60_676.0,
+                time_idx=0,
+                slant_tecu=term.slant_tec_tecu(asked, batch),
+            )
+        text = str(raised.value)
+        assert "Antenna 'ANT2'" in text and "has no bound" in text
+        assert "Use 'per_antenna'" not in text and "larger tolerance" not in text
 
 
 @pytest.mark.parametrize(
-    ("position_m", "refused"),
+    ("east_m", "up_m", "refused"),
     [
-        ((0.0, 0.0, 1.0e5), True),
-        ((0.0, 0.0, 1.0e5 - 1.0), False),
-        ((1.3e6, 0.0, 0.0), True),
+        (1.13e6, 0.0, False),
+        (1.14e6, 0.0, True),
+        (0.0, 1.0e5, True),
+        (0.0, 99_999.0, False),
     ],
 )
 def test_per_antenna_refuses_an_antenna_on_or_above_the_shell(
-    position_m: tuple[float, float, float], refused: bool
+    east_m: float, up_m: float, refused: bool
 ) -> None:
-    """At the shell's height exactly, one metre below it, and 131 km above it."""
+    """A 100 km shell: East 1133.2 km with Up 0, or Up 100 km, is at its height."""
     if not refused:
-        term = _far_ionosphere(position_m, 1.0e5, "per_antenna")
-        assert term.antennas_on_or_above_shell == ()
+        _far_ionosphere((east_m, 0.0, up_m), 1.0e5, "per_antenna")
         return
-    with pytest.raises(ValueError, match=r"from antenna rows \[1\], which stand on"):
-        _far_ionosphere(position_m, 1.0e5, "per_antenna")
+    with pytest.raises(ValueError, match=r"antenna rows \[1\] stand on or above"):
+        _far_ionosphere((east_m, 0.0, up_m), 1.0e5, "per_antenna")
 
 
 @pytest.mark.parametrize(
@@ -1452,7 +1503,7 @@ def test_per_antenna_refuses_an_antenna_on_or_above_the_shell(
 def test_a_per_antenna_document_names_the_antenna_above_the_shell(
     tmp_path: Path, east_m: float, up_m: float, refused: bool
 ) -> None:
-    """A 100 km shell: East 1133.2 km with Up 0, or Up 100 km, is at its height."""
+    """The same four positions, through a document."""
     block = {**_Z, "shell_height_km": 100.0, "antenna_geometry": "per_antenna"}
     height = math.hypot(east_m, EARTH_RADIUS_M + up_m) - EARTH_RADIUS_M
     assert (height >= 1.0e5) is refused
@@ -1464,59 +1515,44 @@ def test_a_per_antenna_document_names_the_antenna_above_the_shell(
         simulator.setup()
     text = str(raised.value)
     assert text.startswith("jones.Z.antenna_geometry: 'per_antenna'")
-    assert f"'ANT1' at {height:.6g} m" in text
+    assert f"'ANT1' at {height:.10g} m" in text
     assert "ionosphere's shell (100000 m)" in text
 
 
-def test_a_run_with_an_antenna_above_the_shell_is_refused(tmp_path: Path) -> None:
-    """A source 5 degrees up, whose ray from that antenna misses the shell."""
-    block = _shared({**_Z, "shell_height_km": 100.0}, slant_tec_tecu=1e-3)
-    with pytest.raises(InvalidJonesConfigError) as raised:
-        _one_source_cube(
-            tmp_path, source_deg=(5.0, 90.0), east_m=1.3e6, jones={"Z": block}
-        )
-    text = str(raised.value)
-    assert "Antenna 'ANT1' is 1.3e+06 m from it" in text
-    assert "has no bound, because that antenna stands on or above" in text
+_CONSTANT_Z = {
+    "tec": {"kind": "constant", "vertical_tec_tecu": 10.0},
+    "shell_height_km": 100.0,
+    "minimum_elevation_deg": 0.0,
+}
 
 
-def test_a_run_whose_rays_meet_the_shell_is_bounded_from_above_it(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("east_m", "up_m", "source_deg"),
+    [
+        # The row A8 verifier's run: 101 km up, a source 1 degree off the zenith.
+        (20.0, 1.01e5, (89.0, 90.0)),
+        (20.0, 1.0e5, (89.99, 90.0)),
+        (1.3e6, 0.0, (80.0, 90.0)),
+        (1.3e6, 0.0, (5.0, 90.0)),
+    ],
+)
+def test_a_run_with_an_antenna_on_or_above_the_shell_is_refused(
+    tmp_path: Path, east_m: float, up_m: float, source_deg: tuple[float, float]
 ) -> None:
-    """A source 80 degrees up: every own line meets the shell; accepted, finite."""
-    block = _shared({**_Z, "shell_height_km": 100.0}, slant_tec_tecu=1e3)
-    cube, _ = _one_source_cube(
-        tmp_path / "shared", source_deg=(80.0, 90.0), east_m=1.3e6, jones={"Z": block}
-    )
-    assert np.isfinite(cube).all()
-    own = {**_Z, "shell_height_km": 100.0, "antenna_geometry": "per_antenna"}
-    with pytest.raises(InvalidJonesConfigError, match="'ANT1' at 131280"):
-        _one_source_cube(
-            tmp_path / "own", source_deg=(80.0, 90.0), east_m=1.3e6, jones={"Z": own}
-        )
-
-
-def test_mmode_still_refuses_a_shared_ionosphere_above_its_shell() -> None:
-    """The harmonic solver keeps the refusal it had before the per-direction bound."""
-    from radiosim.simulator.mmode import (
-        _refuse_antennas_above_shell,  # pyright: ignore[reportPrivateUsage]
-    )
-
-    def request(east_m: float) -> Any:
-        term = _far_ionosphere((east_m, 0.0, 0.0), 1.0e5, "array_reference")
-        return SimpleNamespace(
-            jones=SimpleNamespace(chain_terms=(term,)),
-            instrument=SimpleNamespace(
-                antenna_names=("ANT0", "ANT1"),
-                positions_enu_m=np.array([(0.0, 0.0, 0.0), (east_m, 0.0, 0.0)]),
-            ),
-        )
-
-    _refuse_antennas_above_shell(request(1.0e6))
+    """Its column along the ray to the source is not a thin-shell column at all."""
+    block = _shared(_CONSTANT_Z, slant_tec_tecu=0.01)
     with pytest.raises(InvalidJonesConfigError) as raised:
-        _refuse_antennas_above_shell(request(1.3e6))
+        _one_source_cube(
+            tmp_path,
+            source_deg=source_deg,
+            east_m=east_m,
+            up_m=up_m,
+            jones={"Z": block},
+        )
     text = str(raised.value)
-    assert "execution.simulator 'mmode' refuses" in text and "'ANT1' at 131280" in text
+    assert "Antenna 'ANT1'" in text
+    assert "has no bound, because that antenna stands on or above" in text
+    assert "Use 'per_antenna'" not in text
 
 
 def test_an_error_that_is_not_a_number_is_not_within_a_tolerance() -> None:
