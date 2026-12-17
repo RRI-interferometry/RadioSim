@@ -1420,6 +1420,52 @@ def test_an_antenna_just_below_the_shell_keeps_a_bound_that_covers_its_ray(
     _assert_covers(exact, bound, 0.98)
 
 
+@pytest.mark.parametrize(
+    ("position_m", "shell_m", "az_rad", "exact_tecu"),
+    [
+        # Found by the row A8 repair 1 stress run; exact from the forward-ray
+        # oracle in 50-digit arithmetic.
+        (
+            (-58.44106759714953, -21.563539033916925, 284585.3785450384),
+            3.5e5,
+            1.2170678296237445,
+            3.4264901099400597895e-8,
+        ),
+        (
+            (89.33856888198278, -5.7225707139793265, 42649.3753874572),
+            1.0e5,
+            4.7762447137321535,
+            3.0386136042339074967e-8,
+        ),
+    ],
+)
+def test_the_slant_column_bound_is_rounded_up_past_the_float_factors(
+    position_m: tuple[float, float, float],
+    shell_m: float,
+    az_rad: float,
+    exact_tecu: float,
+) -> None:
+    """Near the zenith the bound is a small difference of two factors.
+
+    Unrounded, it came out 3.8e-8 and 7.0e-9 below the exact error here.
+    """
+    alt = np.array([1.5706])
+    az = np.array([az_rad])
+    east, north, up = _vectors(alt, az).T
+    batch = DirectionBatch.from_horizontal(
+        alt_rad=alt,
+        az_rad=az,
+        dir_l=east,
+        dir_m=north,
+        dir_n=up,
+        latitude_rad=math.radians(LATITUDE_DEG),
+        local_sidereal_time_rad=0.0,
+    )
+    term = _far_ionosphere(position_m, shell_m, "array_reference")
+    bound = term.shared_slant_error_bound_tecu(1, batch)
+    assert exact_tecu <= bound <= exact_tecu * (1.0 + 1e-5)
+
+
 def test_the_shell_height_divides_bounded_from_unbounded() -> None:
     """Straight up: a finite bound one metre under the shell, none at it."""
     batch = _circle(60.0)
