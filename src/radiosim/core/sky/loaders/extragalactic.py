@@ -27,7 +27,8 @@ Deliberate deviations from the paper's reference implementation
   shot noise), negative rates are clipped with a warning instead of
   terminating the process, and the clustering realization resolves
   multipoles up to ``3 nside - 1`` by default (``epspy`` is silently
-  band-limited to ``ell <= 199``); see
+  band-limited to ``ell <= 199``, and its 200-point transform gives a
+  ``C_ell`` 14 % low at ``ell = 100`` and 21 % low at 127); see
   :mod:`radiosim.core.sky.support.clustering` for the monopole convention.
 
 The paper's temperature spectral index ``beta`` (``T ∝ nu^-beta``,

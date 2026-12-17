@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -26,7 +26,7 @@ from ..containers.spectral import (
 )
 from ..diagnostics.discovery import estimate_healpix_memory
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
-from ..support.backend_helpers import maybe_asarray, sum_per_pixel
+from ..support.backend_helpers import maybe_asarray, sum_per_pixel, working_float_dtype
 from ..support.frequencies import OffGridFrequencyError, match_channel_index
 from ..support.healpix_geometry import pixel_solid_angle, point_to_pixel_tangent_angle
 from ..support.healpy import lazy_healpy as hp
@@ -251,11 +251,15 @@ def healpix_map_to_point_arrays(
 
     # Rayleigh-Jeans is linear and sign-preserving; Planck rejects (never
     # zeroes) any pixel with T <= 0 or a non-finite value.
+    # float64, or the map's own dtype when it is wider (float128 maps).
+    temp_values = np.asarray(temp_map)
+    temp_values = temp_values.astype(working_float_dtype(temp_values), copy=False)
     flux_jy = brightness_temp_to_flux_density(
-        np.asarray(temp_map, dtype=np.float64),
+        temp_values,
         frequency,
         omega,
         method=brightness_conversion,
+        dtype=temp_values.dtype,
     )
 
     def _used_rows(maps: np.ndarray | None) -> np.ndarray | None:
@@ -351,7 +355,7 @@ def healpix_map_to_point_arrays(
                     "'rayleigh-jeans' for sign-preserving linear conversion."
                 )
             return brightness_temp_to_flux_density(
-                temp_slice, freq_hz, omega, method="planck"
+                temp_slice, freq_hz, omega, method="planck", dtype=temp_slice.dtype
             )
         return temp_slice * rayleigh_jeans_factor(freq_hz, omega)
 
@@ -367,7 +371,9 @@ def healpix_map_to_point_arrays(
                 np.zeros(n, dtype=np.float64)
                 if maps is None or channel is None
                 else _convert_pol_slice(
-                    maps[channel][valid_idx].astype(np.float64), name, freq_hz
+                    maps[channel][valid_idx].astype(working_float_dtype(maps)),
+                    name,
+                    freq_hz,
                 )
             )
         stokes_q, stokes_u, stokes_v = planes
@@ -407,10 +413,13 @@ def healpix_map_to_point_arrays(
         for row, channel in enumerate(order):
             freq_hz = float(channels[channel])
             flux_table[row] = brightness_temp_to_flux_density(
-                healpix_maps[channel][valid_idx].astype(np.float64),
+                healpix_maps[channel][valid_idx].astype(
+                    working_float_dtype(healpix_maps)
+                ),
                 freq_hz,
                 omega,
                 method=brightness_conversion,
+                dtype=working_float_dtype(healpix_maps),
             )
             if q_table is None and v_table is None:
                 continue
@@ -487,7 +496,9 @@ def bin_per_channel_flux(
     idx = match_channel_index(
         channel_frequencies, freq, label="per-channel flux binning"
     )
-    flux_f = xp.asarray(per_channel_flux[idx], dtype=np.float64)
+    flux_f = xp.asarray(
+        per_channel_flux[idx], dtype=working_float_dtype(per_channel_flux)
+    )
     return sum_per_pixel(ipix, flux_f, npix, backend)
 
 
@@ -539,7 +550,7 @@ def bin_scaled_flux(
         scale = compute_spectral_scale(
             spectral_index, spectral_coeffs, freq, ref_frequency, xp=xp
         )
-    flux_f = xp.asarray(flux, dtype=np.float64) * scale
+    flux_f = xp.asarray(flux, dtype=working_float_dtype(flux)) * scale
     return sum_per_pixel(ipix, flux_f, npix, backend)
 
 
@@ -587,7 +598,8 @@ class HealpixConversionConfig:
 class _SourceInputs:
     """Reference-frequency per-source arrays cast to the active backend.
 
-    All arrays are backend arrays (float64); the optional ones stay ``None``
+    All arrays are backend arrays (float64, or wider when the stored column
+    is wider: ``extended``); the optional ones stay ``None``
     when the caller supplied nothing. ``ipix`` is the HEALPix pixel index of
     each source. ``ref_frequency`` is scalar-or-per-source.
     """
@@ -663,24 +675,41 @@ def _cast_inputs_to_backend(
     through :func:`maybe_asarray` (spec item B1) and packs the result into the
     two grouped-input dataclasses consumed by the channel builders.
     """
+
+    def _wide(x: Any) -> Any:
+        # float64, or the column's own dtype when it is wider (``extended``).
+        return None if x is None else working_float_dtype(x)
+
     sources = _SourceInputs(
         ipix=ipix,
         polarization_angle=maybe_asarray(backend, polarization_angle, dtype=np.float64),
-        flux=maybe_asarray(backend, flux, dtype=np.float64),
-        spectral_index=maybe_asarray(backend, spectral_index, dtype=np.float64),
-        spectral_coeffs=maybe_asarray(backend, spectral_coeffs, dtype=np.float64),
+        flux=maybe_asarray(backend, flux, dtype=_wide(flux)),
+        spectral_index=maybe_asarray(
+            backend, spectral_index, dtype=_wide(spectral_index)
+        ),
+        spectral_coeffs=maybe_asarray(
+            backend, spectral_coeffs, dtype=_wide(spectral_coeffs)
+        ),
         ref_frequency=maybe_asarray(backend, ref_frequency, dtype=np.float64),
-        stokes_q=maybe_asarray(backend, stokes_q, dtype=np.float64),
-        stokes_u=maybe_asarray(backend, stokes_u, dtype=np.float64),
-        stokes_v=maybe_asarray(backend, stokes_v, dtype=np.float64),
-        rotation_measure=maybe_asarray(backend, rotation_measure, dtype=np.float64),
+        stokes_q=maybe_asarray(backend, stokes_q, dtype=_wide(stokes_q)),
+        stokes_u=maybe_asarray(backend, stokes_u, dtype=_wide(stokes_u)),
+        stokes_v=maybe_asarray(backend, stokes_v, dtype=_wide(stokes_v)),
+        rotation_measure=maybe_asarray(
+            backend, rotation_measure, dtype=_wide(rotation_measure)
+        ),
         n_sources=n_sources,
     )
     per_channel = _PerChannelInputs(
-        flux=maybe_asarray(backend, per_channel_flux, dtype=np.float64),
-        stokes_q=maybe_asarray(backend, per_channel_stokes_q, dtype=np.float64),
-        stokes_u=maybe_asarray(backend, per_channel_stokes_u, dtype=np.float64),
-        stokes_v=maybe_asarray(backend, per_channel_stokes_v, dtype=np.float64),
+        flux=maybe_asarray(backend, per_channel_flux, dtype=_wide(per_channel_flux)),
+        stokes_q=maybe_asarray(
+            backend, per_channel_stokes_q, dtype=_wide(per_channel_stokes_q)
+        ),
+        stokes_u=maybe_asarray(
+            backend, per_channel_stokes_u, dtype=_wide(per_channel_stokes_u)
+        ),
+        stokes_v=maybe_asarray(
+            backend, per_channel_stokes_v, dtype=_wide(per_channel_stokes_v)
+        ),
         channel_frequencies=channel_frequencies,
     )
     return sources, per_channel
@@ -742,6 +771,7 @@ def _compute_stokes_i_channel(
         float(freq),
         cfg.omega_pixel,
         method=cfg.brightness_conversion,
+        dtype=working_float_dtype(flux_map_np),
         zero_flux_is_empty=True,
     ).astype(cfg.output_dtype)
     return temp_out, scale
@@ -772,7 +802,11 @@ def _pol_flux_map_to_K(
                 "'rayleigh-jeans' for sign-preserving linear conversion."
             )
         return flux_density_to_brightness_temp(
-            flux_map_np, freq_hz, cfg.omega_pixel, method="planck"
+            flux_map_np,
+            freq_hz,
+            cfg.omega_pixel,
+            method="planck",
+            dtype=working_float_dtype(flux_map_np),
         )
     return flux_map_np * rj_inv
 
@@ -806,8 +840,14 @@ def _compute_stokes_pol_channel(
         # values may stand in only when they are zero (owner decision D24: a
         # 'fractional' statement is made explicit before reaching here).
         if per_channel.stokes_q is not None and per_channel.stokes_u is not None:
-            q_flux = xp.asarray(per_channel.stokes_q[ch_idx], dtype=np.float64)
-            u_flux = xp.asarray(per_channel.stokes_u[ch_idx], dtype=np.float64)
+            q_flux = xp.asarray(
+                per_channel.stokes_q[ch_idx],
+                dtype=working_float_dtype(per_channel.stokes_q),
+            )
+            u_flux = xp.asarray(
+                per_channel.stokes_u[ch_idx],
+                dtype=working_float_dtype(per_channel.stokes_u),
+            )
         else:
             for name, values in (("Q", sources.stokes_q), ("U", sources.stokes_u)):
                 if values is not None and bool(xp.any(values != 0)):
@@ -819,7 +859,10 @@ def _compute_stokes_pol_channel(
             q_flux = xp.zeros(sources.n_sources)
             u_flux = xp.zeros(sources.n_sources)
         if per_channel.stokes_v is not None:
-            v_flux = xp.asarray(per_channel.stokes_v[ch_idx], dtype=np.float64)
+            v_flux = xp.asarray(
+                per_channel.stokes_v[ch_idx],
+                dtype=working_float_dtype(per_channel.stokes_v),
+            )
         else:
             if sources.stokes_v is not None and bool(xp.any(sources.stokes_v != 0)):
                 raise ValueError(

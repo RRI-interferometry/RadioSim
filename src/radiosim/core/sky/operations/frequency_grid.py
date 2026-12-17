@@ -73,7 +73,7 @@ def _loglog(
     (``source_components_cpu.c``, ``calc_gradient_extrap_list_cpu``).
     """
     n = source_hz.size
-    out = np.empty((target_hz.size, *values.shape[1:]), dtype=np.float64)
+    out = np.empty((target_hz.size, *values.shape[1:]), dtype=values.dtype)
     for row, target in enumerate(target_hz):
         offsets = np.abs(source_hz - target)
         first = int(np.argmin(offsets))
@@ -137,7 +137,10 @@ def resample_frequency_planes(
     Returns
     -------
     np.ndarray
-        float64 array, first axis along ``target_hz``.
+        First axis along ``target_hz``. ``nearest`` and ``loglog`` return
+        float64, or the samples' own dtype when it is wider (``float128``);
+        ``cubic`` returns float64, because SciPy's spline solve refuses
+        ``float128``, so wider samples are read at float64 for it.
 
     Raises
     ------
@@ -149,7 +152,8 @@ def resample_frequency_planes(
     rule = _require_rule(rule, label=label)
     source = np.asarray(source_hz, dtype=np.float64)
     target = np.asarray(target_hz, dtype=np.float64)
-    data = np.asarray(values, dtype=np.float64)
+    data = np.asarray(values)
+    data = data.astype(np.result_type(np.float64, data.dtype), copy=False)
     if data.shape[0] != source.size:
         raise ValueError(
             f"{label}: {data.shape[0]} samples for {source.size} frequencies."
@@ -189,7 +193,7 @@ def resample_frequency_planes(
     interpolate: Any = importlib.import_module("scipy.interpolate")
     spline: Any = interpolate.interp1d(
         source,
-        data,
+        np.asarray(data, dtype=np.float64),
         axis=0,
         kind="cubic",
         bounds_error=False if extrapolate else None,

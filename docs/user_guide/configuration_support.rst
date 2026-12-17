@@ -118,7 +118,15 @@ Receptor and polarization-basis physics is implemented for ideal orthogonal
 two-feed receptors: the receptor-configuration term ``C`` and the
 basis-transform term ``H`` are substantive, both bases run end to end, and the
 resolved basis names the correlation labels in memory, in HDF5, in the summary
-JSON, in Measurement Set and UVFITS exports, and in every renderer. Polarization
+JSON, in Measurement Set and UVFITS exports, and in every renderer. An antenna
+may instead declare a general pair of feeds (two polarization ellipses, not
+necessarily orthogonal) or a single feed, and either may be tabulated against
+frequency (``frequency_table``); ``C`` is then the declared responses, not
+necessarily unitary, ``H`` is the identity, and the products keep the declared
+labels. Those three forms run under ``rime`` and are written to HDF5 and the
+summary JSON; the pyuvdata exports (``UVData``, UVFITS, Measurement Set) and
+``mmode`` refuse them, and ``D`` and ``X`` refuse a run with a single-feed
+antenna. Polarization
 leakage (``D``), gains (``G``) and bandpass (``B``) are implemented too,
 together with cable reflection (``Rc``), instrumental delay (``Kd``),
 cross-hand phase and delay (``X``), troposphere (``T``), ionosphere (``Z``),
@@ -128,11 +136,16 @@ configured under ``jones``, supported by ``rime``, and documented in
 ``az_za`` or ``ludwig3``) is set by ``receptors.frame``; both solvers support
 all three and reject an omitted frame where it changes the result (under
 ``mmode``, ``celestial`` and ``az_za`` need a larger ``lmax`` the closer a source
-comes to the pole or the zenith, see :ref:`what converges <mmode-singular-bases>`). Elliptical or non-orthogonal feed pairs,
-single-feed and multi-feed antennas, and a frequency- or time-dependent receptor
-basis are not implemented. Arbitrary BeamFITS variants and explicit Measurement
-Set phase centres are also not implemented; worker policy is configurable
-through ``execution.sky_loading`` and ``execution.solver``.
+comes to the pole or the zenith, see :ref:`what converges <mmode-singular-bases>`). Antennas with more than two feeds
+and a receptor response that changes with time (apart from the ``P`` rotation
+the frame and mount give) are not implemented. BeamFITS files holding power
+beams, HEALPix or orthoslant grids, phased-array beams or three vector
+components are refused, each with its reason.
+The phase centre is the zenith-drift default or a tracked RA/Dec
+(``visibility.phase_center``, ``rime`` only); every export writes the run's own
+centre, and a Measurement Set refuses an ``fk5`` centre at an equinox other
+than J2000.0. Worker policy is configurable through ``execution.sky_loading``
+and ``execution.solver``.
 
 The registered ``mmode`` forward model supports point, Gaussian, HEALPix and
 hybrid skies, every point spectrum the ``rime`` solver evaluates (power law,

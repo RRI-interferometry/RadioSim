@@ -20,6 +20,41 @@ if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
 
+def bincount_at_weight_width(indices: Any, weights: Any, minlength: int = 0) -> Any:
+    """``np.bincount`` for float weights wider than float64, at their width.
+
+    ``np.bincount`` sums in float64 and refuses wider weights (an x86-64
+    ``long double``). This sums them with ``np.add.at`` in the same index
+    order, and refuses what ``np.bincount`` refuses: indices that are not a
+    1-D integer array, negative indices, and weights of another length. The
+    result is as long as ``np.bincount``'s, ``max(minlength, max index + 1)``.
+    """
+    index_array = np.asarray(indices)
+    weight_array = np.asarray(weights)
+    if index_array.ndim != 1:
+        raise ValueError(
+            f"bincount: indices must be 1-D, got {index_array.ndim} dimensions."
+        )
+    if index_array.size and index_array.dtype.kind not in "iub":
+        raise TypeError(
+            f"bincount: indices must be integers, got dtype {index_array.dtype}."
+        )
+    if weight_array.shape != index_array.shape:
+        raise ValueError(
+            "bincount: the weights and the indices do not have the same length "
+            f"({weight_array.shape} and {index_array.shape})."
+        )
+    if index_array.size and int(index_array.min()) < 0:
+        raise ValueError(
+            "bincount: indices must have no negative elements (np.add.at would "
+            "wrap them to the end)."
+        )
+    length = max(minlength, int(index_array.max()) + 1 if index_array.size else 0)
+    sums = np.zeros(length, dtype=weight_array.dtype)
+    np.add.at(sums, index_array, weight_array)
+    return sums
+
+
 class BackendNotAvailableError(Exception):
     """Raised when a requested backend is not available on this system."""
 
@@ -409,10 +444,21 @@ class ArrayBackend(ABC):
         x_backend = self.asarray(x)
         weights_backend = None if weights is None else self.asarray(weights)
         if self.xp is np:
+            if weights_backend is not None:
+                weights_np = np.asarray(weights_backend)
+                if (
+                    weights_np.dtype.kind == "f"
+                    and np.finfo(weights_np.dtype).nmant > np.finfo(np.float64).nmant
+                ):
+                    # ``np.bincount`` sums in float64 and refuses wider weights
+                    # (an x86-64 ``long double``): sum those at their own width,
+                    # in the same index order, instead of rounding them away.
+                    return bincount_at_weight_width(
+                        np.asarray(x_backend), weights_np, minlength
+                    )
             return np.bincount(
                 np.asarray(x_backend),
                 weights=(
-                    # ``np.bincount`` sums in float64 and refuses wider weights.
                     None
                     if weights_backend is None
                     else np.asarray(weights_backend, dtype=np.float64)

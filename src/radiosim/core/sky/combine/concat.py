@@ -645,8 +645,13 @@ def _concat_polarization_tables(
             if table is None:
                 parts.append(np.full((n_m, width), np.nan))
             else:
+                column = np.asarray(getattr(table, name))
+                # float64, or the column's own dtype when it is wider.
                 parts.append(
-                    _padded(np.asarray(getattr(table, name), dtype=np.float64), width)
+                    _padded(
+                        column.astype(np.result_type(np.float64, column.dtype)),
+                        width,
+                    )
                 )
         declarations.append(
             np.full(n_m, "", dtype=str) if table is None else table.faraday_rotation

@@ -1189,6 +1189,71 @@ on 1, 10 and 100 km; ``mixed`` is off by at most ``2.7e-8`` rad on the same
 baselines (its ``complex64`` output rounding), and ``double`` by at most
 ``2.2e-12`` rad.
 
+``extended`` gives no more accurate visibilities than ``double`` while the
+``float64`` phase dominates the error, which it does at these baselines.
+Measured on x86-64 (80-bit ``long double``; 6 antennas to 2724 m, 50 sources,
+3 instants, 150 and 250 MHz, a 14 m uniform-aperture analytic beam), as
+``max|V - V_exact| / max|V_exact|`` against a 50-digit mpmath direct sum:
+``6.25e-14`` unpolarized and ``6.46e-14`` polarized under both presets. With
+RadioSim's own phasor taken as exact, which isolates the coherency, the Jones
+products and the source sum, ``double`` is ``3.13e-16`` and ``3.01e-16`` and
+``extended`` ``1.36e-19`` unpolarized; the polarized ``3.03e-17`` measured
+there came from a ``float64`` coherency that has since been widened, and a
+separate 40-source polarized sum reached ``1.72e-19`` with that cast removed.
+The preset therefore pays off only where the phase error is not the largest
+term.
+
+Sky operations on ``float128`` columns compute at ``float128`` and round a
+value only where its storage dtype is narrower, as the ``float64`` HEALPix
+maps of this preset are. That covers points binned into a HEALPix map and
+combined with one (Stokes I and V; Q and U take the basis rotation below),
+piecewise spectra and polarization tables evaluated for a map or for the
+direct solver, maps converted to point sources and back, a Rayleigh-Jeans map
+given in ``Jy/sr`` and converted to kelvin at construction, concatenated
+polarization tables, ``nearest`` and ``loglog`` frequency resampling, Q/U and
+Planck-intensity regridding, bright-source subtraction's map buffers and
+catalogue fluxes, and the coherency, in each case apart from the ``float64``
+factors and functions listed below. These are the steps known to still work
+in ``float64``; the list comes from reading and measuring the code, not from a
+proof that there is no other:
+
+- bright-source subtraction's Gaussian fits (SciPy), its candidate detection
+  and ranking (a ``float128`` map is searched as read at ``float64``, so
+  ripples below ``float64`` resolution are not candidates), and its inpainting
+  fills (only the filled pixels are written back);
+- ``cubic`` frequency resampling (SciPy's spline solve refuses ``float128``);
+- the frame conversion of a HEALPix map, through healpy's harmonic rotation
+  and interpolation;
+- the cosine and sine of a polarization rotation whose angle is ``float64``:
+  Faraday rotation by an ordinary rotation measure (no table), and the turn
+  of Q and U into a pixel's or another tangent basis, which points binned
+  into a HEALPix map take. The products are formed at ``float128``, but the
+  rounded cosine and sine leave Q and U up to about ``7e-17`` of the polarized
+  amplitude from the exact rotation of the same angle (20 000 random angles,
+  x86-64), and more relative to a Q or U that nearly cancels. At ``float128``
+  throughout the same rotations are typically about ``1e-20`` of the
+  amplitude;
+- the two Rayleigh-Jeans factors, kelvin per jansky and jansky per kelvin,
+  each computed exactly and rounded once to ``float64``: a scale error common
+  to every pixel of a channel, depending on the frequency and at most
+  ``2**-53`` (about ``1.11e-16``) relative;
+- the constant prefactors of the Planck law (``2 h nu^3``, ``h nu``, ``c^2``),
+  formed in ``float64``, in either direction between kelvin and ``Jy/sr`` or
+  jansky. The error depends on ``h nu / k T``: ``1.5e-16`` relative at 150 MHz
+  and 300 K, ``3.0e-16`` at 143 GHz and 2.725 K, and ``1.7e-15`` (kelvin to
+  jansky) at 857 GHz and 2.725 K;
+- the ratio of a channel frequency to a reference or break frequency in
+  power-law and piecewise spectra, divided in ``float64`` before a
+  ``float128`` spectral index is applied: up to ``8.5e-17`` relative for an
+  index of -0.8 between 101 and 199 MHz from 97 MHz, and more for a steeper
+  index;
+- the logarithms of the frequencies in ``loglog`` resampling: ``9.6e-17`` to
+  ``4.0e-16`` relative for an index of -0.8, over sample spacings from 0.1 per
+  cent to a factor of two;
+- source positions, frequencies, the rotation angle an intrinsic
+  polarization table is turned by, and the direct solver's phase path, which
+  are ``float64`` under every preset.
+
 A precision override replaces the complete precision tree; it is not deeply
 merged with the document. Presets and custom leaves are mutually exclusive in
 one value. Explicit JAX/Dask plus ``float128`` is rejected during configuration

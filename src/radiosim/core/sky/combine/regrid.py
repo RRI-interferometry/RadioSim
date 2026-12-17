@@ -184,8 +184,12 @@ def _regrid_linear_polarization(
     """
     from radiosim.core.polarization_transport import transport_linear_stokes
 
-    q_in = np.asarray(q_maps, dtype=np.float64)
-    u_in = np.asarray(u_maps, dtype=np.float64)
+    # float64, or the maps' own dtype when it is wider (float128 maps).
+    work = np.result_type(
+        np.float64, np.asarray(q_maps).dtype, np.asarray(u_maps).dtype
+    )
+    q_in = np.asarray(q_maps, dtype=work)
+    u_in = np.asarray(u_maps, dtype=work)
     npix_in = int(hp.nside2npix(nside_in))
     npix_out = int(hp.nside2npix(nside_out))
     if not nest:
@@ -314,10 +318,12 @@ def regrid_healpix_model(
                 with np.errstate(
                     over="raise", divide="raise", invalid="raise", under="ignore"
                 ):
-                    # Work in float64 Jy per input pixel. Check every child
-                    # before averaging can hide an unrepresentable intensity.
+                    # Work in Jy per input pixel, float64 or the map's own
+                    # dtype when it is wider. Check every child before
+                    # averaging can hide an unrepresentable intensity.
+                    work = np.result_type(np.float64, np.asarray(row).dtype)
                     flux = brightness_temp_to_flux_density(
-                        row, float(frequency), source_area, method="planck"
+                        row, float(frequency), source_area, method="planck", dtype=work
                     )
                     if not np.all(np.isfinite(flux) & (flux > 0)):
                         raise ValueError(
@@ -338,6 +344,7 @@ def regrid_healpix_model(
                         float(frequency),
                         pixel_solid_angle(target_nside),
                         method="planck",
+                        dtype=work,
                     )
                     if not np.all(np.isfinite(temperature) & (temperature > 0)):
                         raise ValueError(

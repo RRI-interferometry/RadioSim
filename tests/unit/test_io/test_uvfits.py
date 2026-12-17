@@ -245,7 +245,11 @@ def test_uvfits_aggregates_multiple_representability_failures(
     assert "evenly spaced" in message
     assert "equal channel widths" in message
     assert "spacing must equal channel width" in message
-    assert "HDF5 or Measurement Set" in message
+    # The advice names HDF5 and the complex256 exception, not formats that
+    # refuse what it describes.
+    assert "HDF5 holds results UVFITS cannot" in message
+    assert "only summary_json" in message
+    assert "HDF5 or Measurement Set for unsupported" not in message
 
 
 def test_uvfits_writer_passes_force_phase_false_and_no_clobber(

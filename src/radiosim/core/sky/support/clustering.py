@@ -22,7 +22,12 @@ Deviations from the ``epspy`` reference implementation, by design:
   caller-chosen
   ``lmax`` (typically ``3 * nside - 1``) instead of ``transformcl`` with a
   fixed 200-point grid, so the clustering realization is not silently
-  band-limited to ``ell <= 199`` at high resolution.
+  band-limited to ``ell <= 199`` at high resolution. The 200-point grid also
+  makes ``epspy``'s ``C_ell`` low well below that limit: its own transform
+  (``transformcl.corrtocl`` of the 2PACF on ``transformcl.theta(200)``, no
+  random draws) is 13.9 % below a 6000-node quadrature of Mittal et al.
+  eq. 8 at ``ell = 100`` and 21.3 % below at ``ell = 127`` (epspy 1.0.1,
+  its default 2PACF).
 * The monopole ``C_0`` is zeroed by default: the mean source density is
   fixed by the source-count normalization, and the power-law 2PACF is a
   fitted form whose extrapolation to all angles would otherwise inject a

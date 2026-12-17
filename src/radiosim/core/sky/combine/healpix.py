@@ -33,7 +33,7 @@ from ..containers.spectral import (
     per_source_reference_frequencies,
 )
 from ..support.allocation import allocate_cube, ensure_scratch_dir, finalize_cube
-from ..support.backend_helpers import maybe_asarray, sum_per_pixel
+from ..support.backend_helpers import maybe_asarray, sum_per_pixel, working_float_dtype
 from ..support.healpix_geometry import pixel_solid_angle, point_to_pixel_tangent_angle
 from ..support.healpy import lazy_healpy as hp
 from ..support.precision import get_sky_storage_dtype, resolve_combine_precision
@@ -195,7 +195,7 @@ class _BrightnessStrategy:
             ),
         )
         return brightness_temp_to_flux_density(
-            t_map, freq, omega, method=BrightnessConversion.PLANCK
+            t_map, freq, omega, method=BrightnessConversion.PLANCK, dtype=t_map.dtype
         )
 
     def point_i_scale(self, kelvin_per_jansky: float) -> float:
@@ -219,6 +219,7 @@ class _BrightnessStrategy:
                 omega,
                 method=BrightnessConversion.PLANCK,
                 zero_flux_is_empty=True,
+                dtype=accum.dtype,
             )
         except ValueError as exc:
             raise ValueError(
@@ -447,6 +448,13 @@ def combine_healpix(
 
     # Resolve output dtype from precision config (single source of truth).
     hp_dtype = get_sky_storage_dtype(precision, "healpix_maps")
+    # Accumulate in float64, or wider when the map storage or a point flux
+    # column is wider (the ``extended`` preset), so its precision is kept.
+    work_dtype = working_float_dtype(
+        np.empty(0, dtype=hp_dtype),
+        *(m.healpix.maps for m in healpix_models if m.healpix is not None),
+        *(point.flux for _, point, _, _, _ in ps_models_data),
+    )
 
     scratch = ensure_scratch_dir(memmap_path) if memmap_path is not None else None
     combined_I = allocate_cube((n_freq, npix), hp_dtype, scratch, "i_maps")
@@ -497,17 +505,17 @@ def combine_healpix(
 
         # The accumulators work in the strategy's units: Kelvin when every
         # input and the target are RJ (bit-exact, no round-trip), Jy otherwise.
-        accum_i = np.zeros(npix, dtype=np.float64)
-        accum_q = np.zeros(npix, dtype=np.float64) if any_pol else None
-        accum_u = np.zeros(npix, dtype=np.float64) if any_pol else None
-        accum_v = np.zeros(npix, dtype=np.float64) if any_pol else None
+        accum_i = np.zeros(npix, dtype=work_dtype)
+        accum_q = np.zeros(npix, dtype=work_dtype) if any_pol else None
+        accum_u = np.zeros(npix, dtype=work_dtype) if any_pol else None
+        accum_v = np.zeros(npix, dtype=work_dtype) if any_pol else None
 
         # --- Diffuse HEALPix maps ---
         for m, label in zip(healpix_models, input_labels, strict=True):
             if m.healpix is None:
                 continue
             pixel_indices = m.healpix.pixel_indices
-            t_map = m.healpix.maps[freq_idx].astype(np.float64)
+            t_map = m.healpix.maps[freq_idx].astype(work_dtype)
             accum_i[pixel_indices] += strategy.diffuse_i_to_accum(
                 t_map,
                 label,
@@ -522,17 +530,17 @@ def combine_healpix(
                 # working units (K in the Kelvin space, Jy otherwise).
                 if m.healpix.q_maps is not None:
                     accum_q[pixel_indices] += (
-                        m.healpix.q_maps[freq_idx].astype(np.float64)
+                        m.healpix.q_maps[freq_idx].astype(work_dtype)
                         * diffuse_pol_scale
                     )
                 if m.healpix.u_maps is not None:
                     accum_u[pixel_indices] += (
-                        m.healpix.u_maps[freq_idx].astype(np.float64)
+                        m.healpix.u_maps[freq_idx].astype(work_dtype)
                         * diffuse_pol_scale
                     )
                 if m.healpix.v_maps is not None:
                     accum_v[pixel_indices] += (
-                        m.healpix.v_maps[freq_idx].astype(np.float64)
+                        m.healpix.v_maps[freq_idx].astype(work_dtype)
                         * diffuse_pol_scale
                     )
 

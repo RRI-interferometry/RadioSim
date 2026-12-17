@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from radiosim.backends import get_backend
-from radiosim.backends.base import ArrayBackend
+from radiosim.backends.base import ArrayBackend, bincount_at_weight_width
 from radiosim.backends.numpy_backend import NumPyBackend
 from radiosim.core.precision import PrecisionConfig
 
@@ -111,17 +111,71 @@ def test_set_at_remains_on_the_surface_after_the_restructure() -> None:
     assert np.asarray(updated)[0, 1] == 3.0 + 1j
 
 
-def test_bincount_sums_long_double_weights_in_float64() -> None:
-    """``np.bincount`` refuses weights wider than float64, so they are rounded.
+def test_bincount_sums_float64_weights_with_numpy_bincount() -> None:
+    """Weights of float64 or narrower keep ``np.bincount``'s float64 sums."""
+    for dtype in (np.float32, np.float64):
+        weights = np.array([2.0, 3.0, 5.0], dtype=dtype)
 
-    Only x86-64 has a wider ``long double``; on arm64 it is float64 and this
-    test cannot fail for that reason. Dask and JAX refuse ``float128`` runs.
+        result = get_backend("numpy").bincount(
+            np.array([1, 1, 3]), weights=weights, minlength=5
+        )
+
+        assert result.dtype == np.float64
+        np.testing.assert_array_equal(result, [0.0, 5.0, 0.0, 5.0, 0.0])
+
+
+def test_bincount_at_weight_width_matches_bincount_on_valid_input() -> None:
+    """The wide-weight path gives ``np.bincount``'s length and sums."""
+    indices = np.array([4, 1, 1])
+    weights = np.array([2.0, 3.0, 5.0])
+
+    for minlength in (0, 3, 8):
+        np.testing.assert_array_equal(
+            bincount_at_weight_width(indices, weights, minlength),
+            np.bincount(indices, weights=weights, minlength=minlength),
+        )
+
+
+@pytest.mark.parametrize(
+    ("indices", "weights", "error"),
+    [
+        # np.add.at would wrap -1 into the last pixel.
+        (np.array([-1, 1]), np.array([1.0, 2.0]), ValueError),
+        (np.array([[0, 1]]), np.array([[1.0, 2.0]]), ValueError),
+        (np.array([0.0, 1.0]), np.array([1.0, 2.0]), TypeError),
+        (np.array([0, 1]), np.array([1.0]), ValueError),
+    ],
+)
+def test_bincount_at_weight_width_refuses_what_bincount_refuses(
+    indices: np.ndarray, weights: np.ndarray, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        np.bincount(indices, weights=weights)
+    with pytest.raises(error):
+        bincount_at_weight_width(indices, weights)
+
+
+@pytest.mark.skipif(
+    np.finfo(np.longdouble).nmant <= np.finfo(np.float64).nmant,
+    reason="np.longdouble is float64 on this platform",
+)
+def test_bincount_sums_long_double_weights_at_their_width() -> None:
+    """Weights wider than float64 are summed at their width, not rounded.
+
+    ``np.bincount`` refuses them. This replaces a test that pinned the earlier
+    workaround, which rounded every weight to float64 and so dropped the
+    ``extended`` preset's precision. Each weight ``1 + 0.4 ulp(1)`` rounds to
+    1.0 in float64; three of them sum to ``3 + 1.2 ulp(1)`` exactly, which an
+    80-bit sum keeps and a float64 one cannot.
     """
-    weights = np.array([2.0, 3.0, 5.0], dtype=np.longdouble)
+    one_ulp = np.longdouble(2) ** -52
+    weights = np.full(3, 1 + one_ulp * np.longdouble("0.4"), dtype=np.longdouble)
 
     result = get_backend("numpy").bincount(
-        np.array([1, 1, 3]), weights=weights, minlength=5
+        np.array([1, 1, 1]), weights=weights, minlength=3
     )
 
-    assert result.dtype == np.float64
-    np.testing.assert_array_equal(result, [0.0, 5.0, 0.0, 5.0, 0.0])
+    assert result.dtype == np.longdouble
+    assert result[1] == weights[0] + weights[1] + weights[2]
+    assert result[1] != np.longdouble(3.0)
+    np.testing.assert_array_equal(result[[0, 2]], [0.0, 0.0])

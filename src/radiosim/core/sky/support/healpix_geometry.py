@@ -319,11 +319,12 @@ def ring_ordered_row(
     Returns
     -------
     np.ndarray
-        Dense length-``npix`` row (float64) with ``values`` scattered at
-        ``hpx_inds`` and ``fill`` elsewhere.
+        Dense length-``npix`` row (float64, or the values' dtype when it is
+        wider) with ``values`` scattered at ``hpx_inds`` and ``fill`` elsewhere.
     """
-    row = np.asarray(values, dtype=np.float64)
-    full = np.full(int(npix), fill, dtype=np.float64)
+    row = np.asarray(values)
+    row = row.astype(np.result_type(np.float64, row.dtype), copy=False)
+    full = np.full(int(npix), fill, dtype=row.dtype)
     full[np.asarray(hpx_inds)] = row
     return full
 
@@ -371,9 +372,11 @@ def ordered_row(
     Returns
     -------
     np.ndarray
-        The row in the RING-ordered layout the cube builder consumes (float64).
+        The row in the RING-ordered layout the cube builder consumes (float64,
+        or the values' dtype when it is wider).
     """
-    row = np.asarray(values, dtype=np.float64)
+    row = np.asarray(values)
+    row = row.astype(np.result_type(np.float64, row.dtype), copy=False)
     if builder_handles_scatter:
         return row
     if pix is not None:

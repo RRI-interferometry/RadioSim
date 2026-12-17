@@ -6,6 +6,70 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **``float128`` sky arithmetic is no longer rounded to float64 (rows L1,
+  L2).** Under the ``extended`` preset, or any precision whose
+  ``sky_model.flux`` or ``sky_model.healpix_maps`` is ``float128``, five paths
+  rounded the user's ``float128`` values to float64 without saying so: the
+  per-pixel sum of point sources (``np.bincount``, which refuses wider weights;
+  the earlier ``TypeError`` fix rounded every weight), the point-to-HEALPix
+  conversion's source columns and Planck conversions, the combination's
+  accumulators, ``stokes_to_coherency`` (``float128`` in, ``complex128`` out),
+  and bright-source subtraction's map buffers and inpainting write-back (a
+  ``float128`` map came back with every pixel rounded, including those no fit
+  touched). Each now computes in float64 or the input's own wider dtype: sums
+  wider than float64 use ``np.add.at`` at their own width in the same index
+  order, and inpainting writes back only the pixels it fills. The same holds
+  for piecewise spectra and polarization tables evaluated for a map or for
+  the direct solver (``tabulated_at``, ``with_explicit_polarization``,
+  ``tabulate_source_arrays``, the table's interpolation weight included), maps
+  converted to point sources, a Rayleigh-Jeans map given in ``Jy/sr``
+  (converted to kelvin at construction: ``8.9e-17`` before, ``1.0e-20`` after,
+  with the ``float64`` factor taken as exact), concatenated polarization tables,
+  ``nearest`` and ``loglog`` frequency resampling, Q/U and Planck-intensity
+  regridding and the catalogue fluxes of catalogue-guided subtraction. In
+  each, the stored values are no longer rounded; some factors applied to them
+  are still ``float64`` (brightness conversion factors, frequency ratios and
+  the frequency logarithms of ``loglog``). Bright-source subtraction's Gaussian fits read the map at float64 (SciPy refuses
+  ``float128``; the joint fit of overlapping candidates had raised
+  ``TypeError`` on such a map), and so do its candidate detection and ranking,
+  so that a ``float128`` ripple below float64 resolution is not a candidate
+  (each one was fitted: over 17 minutes at nside 32). ``cubic`` resampling,
+  the frame conversion of a HEALPix map and the inpainting fills also stay
+  float64; :doc:`user_guide/backends` lists the steps known to still round.
+  The wide-weight sum refuses negative pixel indices, as ``np.bincount``
+  does, instead of wrapping them to the end. Measured on x86-64
+  (compute04, 80-bit ``long double``), three weights of ``1 + 0.4 ulp(1)`` in
+  one pixel, against an exact rational sum: relative error ``8.9e-17`` before
+  and ``3.6e-20`` after, per-pixel sum, point-to-HEALPix conversion and
+  combination alike, with ``healpix_maps: float128``. The coherency of such
+  values is now ``complex256``, ``3.6e-20`` from exact. Under the ``extended``
+  preset's own float64 maps the sum is now rounded once, not once per weight.
+  Results at ``single``, ``mixed`` and ``double`` are unchanged: 22 hashes of
+  combined, converted and subtracted maps, coherencies and per-pixel sums,
+  over all four presets, are equal to ``main`` (``f4e26a4f``) on macOS arm64
+  (where ``extended`` equals ``double``), and on x86-64 the only ones that
+  move are ``extended``'s combined and converted maps. The test that pinned
+  the float64 rounding of ``bincount`` was rewritten, and the test that
+  required ``extended``'s combined map to equal ``double``'s bit for bit now
+  checks both against an exact oracle, and still requires equal bits where
+  ``long double`` is float64. The three tests that compared the bytes
+  of 80-bit values check dtype, shape, values (NaN never equal) and the sign
+  of zero instead, everything the bytes checked except padding. The docs now
+  say that ``extended`` gives no better visibilities than ``double`` while the
+  float64 phase dominates, with row 87's measurement, and the UVFITS writer's
+  refusal advice no longer sends a ``complex256`` result to HDF5 or a
+  Measurement Set, which refuse it too. The ``epspy`` notes in the clustering
+  and extragalactic loader docstrings add that its 200-point transform makes
+  ``C_ell`` 13.9 % low at ``ell = 100`` and 21.3 % low at 127 (its own
+  transform against a 6000-node quadrature of Mittal et al. eq. 8). The
+  ``healpix_pixel_measure`` comment in ``io/config.py`` and ``CLAUDE.md`` now
+  say the field is required under both solvers, and the README's limits
+  describe the tracked phase centre, the correlated noise models, general and
+  single-feed receptors and tabulated feeds, and the BeamFITS files still
+  refused. ``configuration_support.rst`` no longer says general feed pairs,
+  single-feed antennas and tabulated receptors are missing; it names what
+  is: more than two feeds and a receptor response that changes with time.
+
 - **m-mode applies ``Q``'s bandwidth smearing of each product of two feeds
   (checkpoint 2 repair).** With a delay in ``jones.Q.bandwidth_delay_terms`` that
   differs between an antenna's feeds (``Kd`` with unequal feeds, ``Rc``, ``X``),

@@ -77,6 +77,16 @@ from typing import Any
 import numpy as np
 
 
+def _numpy_real_dtype(*values: Any) -> np.dtype[Any]:
+    """float64, or the widest real float input dtype when it is wider."""
+    float_dtypes = [
+        np.asarray(value).dtype
+        for value in values
+        if np.asarray(value).dtype.kind == "f"
+    ]
+    return np.dtype(np.result_type(np.float64, *float_dtypes))
+
+
 def stokes_to_coherency(stokes_I, stokes_Q=0, stokes_U=0, stokes_V=0, *, xp=np):
     """
     Convert Stokes parameters to 2×2 coherency matrix.
@@ -146,11 +156,16 @@ def stokes_to_coherency(stokes_I, stokes_Q=0, stokes_U=0, stokes_V=0, *, xp=np):
     >>> float(C[0, 1].imag)
     1.0
     """
-    # Convert to arrays for consistent handling.
-    stokes_I = xp.asarray(stokes_I, dtype=float)
-    stokes_Q = xp.asarray(stokes_Q, dtype=float)
-    stokes_U = xp.asarray(stokes_U, dtype=float)
-    stokes_V = xp.asarray(stokes_V, dtype=float)
+    # Convert to arrays for consistent handling: float64, or on NumPy the
+    # widest input dtype when it is wider (the ``extended`` preset's
+    # ``float128``), so the coherency keeps the precision it was given.
+    real_dtype: Any = float
+    if xp is np:
+        real_dtype = _numpy_real_dtype(stokes_I, stokes_Q, stokes_U, stokes_V)
+    stokes_I = xp.asarray(stokes_I, dtype=real_dtype)
+    stokes_Q = xp.asarray(stokes_Q, dtype=real_dtype)
+    stokes_U = xp.asarray(stokes_U, dtype=real_dtype)
+    stokes_V = xp.asarray(stokes_V, dtype=real_dtype)
 
     # Broadcast to one shared shape so scalar inputs (including the Q/U/V
     # defaults) combine with array inputs; genuinely incompatible shapes

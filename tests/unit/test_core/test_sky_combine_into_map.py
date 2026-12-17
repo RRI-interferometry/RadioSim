@@ -208,33 +208,56 @@ class TestHybridPointsEnterTheMap:
 
 @pytest.mark.parametrize("backend_name", [None, "numpy"])
 def test_extended_point_sources_combine_into_the_float64_map(backend_name):
-    """Sources of the ``extended`` preset are binned as their float64 values are.
+    """Sources of the ``extended`` preset are summed at their width, rounded once.
 
     That preset holds the Stokes columns in ``float128``, and ``np.bincount``
-    refuses weights wider than float64. Only x86-64 has a wider ``long double``,
-    so the combination raised ``TypeError`` there and only there; on arm64 the
-    two presets hold the same type and this test cannot fail for that reason.
-    NumPy is the only backend to check: Dask and JAX refuse the preset. Integral
-    fluxes at the reference frequency keep every sum exact in both widths, so
-    the maps are compared bit for bit.
+    refuses weights wider than float64: on x86-64 the combination first raised
+    ``TypeError``, then (row 47) rounded every weight to float64. The map is now
+    accumulated in ``float128`` and rounded once into the preset's float64 map.
+    This test first required the ``extended`` map to equal the ``double`` one
+    bit for bit, which held only while both rounded the same way; it now
+    compares both with an exact rational oracle (Stokes I and V; Q and U are
+    rotated into the pixel basis and are compared with each other). The oracle takes the code's
+    float64 Kelvin-per-Jansky factor as given and checks the sums, products and
+    roundings. ``double`` rounds twice (product, then sum) and is within one
+    ulp; ``extended`` is within half an ulp (correctly rounded, up to the 80-bit
+    intermediate) where ``long double`` is wider than float64, and otherwise
+    equals ``double``. NumPy is the only backend to check: Dask and JAX refuse
+    the preset. The bounds hold for the rounding before this branch too, so
+    this test pins the result, not the widening; the widening itself is
+    tested in ``test_extended_precision_sky.py``.
     """
+    from fractions import Fraction
+
     from radiosim.backends import get_backend
     from radiosim.core.sky import create_from_arrays
     from radiosim.core.sky.combine.healpix import combine_healpix
+    from radiosim.core.sky.containers.constants import (
+        rayleigh_jeans_kelvin_per_jansky,
+    )
+    from radiosim.core.sky.support.healpix_geometry import pixel_solid_angle
 
     backend = None if backend_name is None else get_backend(backend_name)
     freq = np.array([150e6])
+    ra = np.array([0.5, 0.5, 2.5])
+    dec = np.array([0.3, 0.3, -0.4])
+    columns = {
+        "healpix_maps": np.array([2.0, 3.0, 5.0]),
+        "healpix_q_maps": np.array([1.0, 0.5, -1.0]),
+        "healpix_u_maps": np.array([0.25, 0.0, 2.0]),
+        "healpix_v_maps": np.array([0.0, 1.0, 0.5]),
+    }
 
     def combined(precision):
         # The first two sources share a pixel.
         points = create_from_arrays(
-            ra_rad=np.array([0.5, 0.5, 2.5]),
-            dec_rad=np.array([0.3, 0.3, -0.4]),
-            flux=np.array([2.0, 3.0, 5.0]),
+            ra_rad=ra,
+            dec_rad=dec,
+            flux=columns["healpix_maps"],
             spectral_index=np.zeros(3),
-            stokes_q=np.array([1.0, 0.5, -1.0]),
-            stokes_u=np.array([0.25, 0.0, 2.0]),
-            stokes_v=np.array([0.0, 1.0, 0.5]),
+            stokes_q=columns["healpix_q_maps"],
+            stokes_u=columns["healpix_u_maps"],
+            stokes_v=columns["healpix_v_maps"],
             reference_frequency=150e6,
             precision=precision,
         )
@@ -250,9 +273,54 @@ def test_extended_point_sources_combine_into_the_float64_map(backend_name):
     narrow_dtype, narrow = combined(PrecisionConfig.double())
 
     assert wide_dtype == np.longdouble and narrow_dtype == np.float64
-    for key in ("healpix_maps", "healpix_q_maps", "healpix_u_maps", "healpix_v_maps"):
-        assert np.count_nonzero(narrow[key] != narrow[key][0, 0]) == 2, key
-        np.testing.assert_array_equal(wide[key], narrow[key], err_msg=key)
+    k_per_jy = Fraction(
+        float(rayleigh_jeans_kelvin_per_jansky(150e6, pixel_solid_angle(16)))
+    )
+    pixels = hp.ang2pix(16, np.pi / 2 - dec, ra)
+    wide_is_wider = np.finfo(np.longdouble).nmant > np.finfo(np.float64).nmant
+    for key in ("healpix_q_maps", "healpix_u_maps"):
+        # Q and U are rotated into each pixel centre's tangent basis, so they
+        # are not plain sums; the two widths agree to rounding.
+        assert wide[key].dtype == narrow[key].dtype == np.float64, key
+        assert np.count_nonzero(narrow[key]) == 2, key
+        if not wide_is_wider:
+            # extended is double here: the same arithmetic, the same bits.
+            np.testing.assert_array_equal(wide[key], narrow[key], err_msg=key)
+        else:
+            # The rotated sum is rounded once from float128 under extended
+            # and at every step under double; they differ in the last bits
+            # (1.1e-16 relative in one U pixel on x86-64).
+            np.testing.assert_allclose(
+                wide[key], narrow[key], rtol=4 * np.finfo(np.float64).eps, atol=0
+            )
+    for key in ("healpix_maps", "healpix_v_maps"):
+        flux = columns[key]
+        background = Fraction(1) if key == "healpix_maps" else Fraction(0)
+        expected = {
+            int(pixel): background
+            + sum(
+                Fraction(float(f))
+                for f, p in zip(flux, pixels, strict=False)
+                if p == pixel
+            )
+            * k_per_jy
+            for pixel in pixels
+        }
+        for maps, bound in ((narrow, 1.0), (wide, 0.5 if wide_is_wider else 1.0)):
+            assert maps[key].dtype == np.float64, key
+            changed = np.flatnonzero(maps[key][0] != float(background))
+            assert sorted(changed) == sorted(expected), key
+            for pixel, want in expected.items():
+                got = Fraction(float(maps[key][0, pixel]))
+                ulp = Fraction(float(np.spacing(float(want))))
+                assert abs(got - want) <= ulp * Fraction(bound) * (
+                    1 + Fraction(1, 1024)
+                ), (
+                    key,
+                    pixel,
+                )
+        if not wide_is_wider:
+            np.testing.assert_array_equal(wide[key], narrow[key], err_msg=key)
 
 
 class TestTwoCmbInputsRefused:

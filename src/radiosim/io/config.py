@@ -2771,9 +2771,10 @@ class VisibilityConfig(StrictFrozenModel):
     #: What stays fixed when the direct-sum solver moves a HEALPix pixel to its
     #: apparent direction: ``catalogue_flux`` (the pixel's flux, with the
     #: catalogue pixel area) or ``apparent_brightness`` (its brightness, with
-    #: the pixel area in the apparent frame).  Required for a ``rime`` run whose
-    #: ``sky_representation`` has a HEALPix component, refused where no pixel
-    #: is solved, and left out of every dump when absent.
+    #: the pixel area in the apparent frame).  Required whenever
+    #: ``sky_representation`` has a HEALPix component, under either solver
+    #: (``mmode`` accepts only ``catalogue_flux``), refused where no pixel is
+    #: solved, and left out of every dump when absent.
     healpix_pixel_measure: Literal["catalogue_flux", "apparent_brightness"] | None = (
         None
     )
