@@ -155,9 +155,13 @@ an accelerator.
 ``configs/gpu_example.yaml`` is a complete document that selects the GPU (5
 antennas, HEALPix ``nside: 64``, 17 channels, 10 times). On the RTX 3090 of
 `First GPU run`_ (2026-12-16, one Slurm allocation of 20 CPUs with BLAS pinned to
-one thread, median of three fresh processes) the whole CLI run, start-up, sky
-load and HDF5 write included, took 8.0 s, and 17.2 s with ``--backend numpy``;
-the cubes differed by at most 2.3e-15 of the largest visibility.
+one thread, three fresh processes per run) the whole CLI run, start-up, sky
+load and HDF5 write included, took a median of 8.0 s in the first job, and 9.7
+to 10.1 s (median 9.8 s) and 9.4 to 9.8 s in two later jobs on the same idle
+node; with ``--backend numpy`` it took 17.2 s in the first job and 16.9 s in the
+next one. The cause of the GPU difference between jobs was not found, so the GPU
+run was 1.7 to 2.2 times faster here. The cubes differed by at most 2.3e-15 of
+the largest visibility.
 
 ``auto`` selection
 ------------------
@@ -566,7 +570,7 @@ machine, an AMD Ryzen 9 5900X. All three ran on 2026-12-14 in the same Slurm
 allocation shape: all 20 CPUs Slurm manages on the node (the records count 24
 logical CPUs) and one GPU, each in a fresh process from the locked Pixi ``gpu``
 environment. The allocation was not exclusive: the node's desktop session runs
-outside Slurm, and the load average before the jobs was 0.0 to 1.6. Times
+outside Slurm, and the load average before the jobs was 0.2 to 1.6. Times
 are medians of five repeated solves in seconds, up to the finished cube on the
 device. "First call" includes compilation. Every problem has 16 channels, 10
 times, all correlations with autocorrelations and an analytic beam, at

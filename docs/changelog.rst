@@ -28,11 +28,13 @@ All notable changes to RadioSim are documented here.
     moves; no ``scientific_sha256`` and no pin moved, and documents without
     ``backend: jax`` keep both digests.
   - Measured on the RTX 3090 (``compute04``, 2026-12-16), whole CLI process
-    including start-up, sky load and the HDF5 write, median of three:
-    ``configs/gpu_example.yaml`` (5 antennas, HEALPix ``nside: 64``, 17
-    channels, 10 times) took 8.0 s with ``device: gpu`` and 17.2 s with
-    ``--backend numpy`` (BLAS pinned to one thread), and the two cubes differ
-    by at most 2.3e-15 of the largest visibility. Tests marked ``gpu`` observe
+    including start-up, sky load and the HDF5 write, three fresh processes per
+    run, BLAS pinned to one thread: ``configs/gpu_example.yaml`` (5 antennas,
+    HEALPix ``nside: 64``, 17 channels, 10 times) took a median of 8.0 s with
+    ``device: gpu`` in the first job and 9.4 to 10.1 s in two later jobs on the
+    same idle node (cause not found), against 17.2 s and 16.9 s with
+    ``--backend numpy``; the two cubes differ by at most 2.3e-15 of the largest
+    visibility. Tests marked ``gpu`` observe
     where the work ran (the devices of the solver's arrays, the CUDA
     allocator's ``num_allocs``) for document, override and CLI selection.
   - ``configs/gpu_example.yaml`` is new.
