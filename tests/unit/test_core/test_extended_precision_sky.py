@@ -431,3 +431,23 @@ def test_polarization_regrid_works_at_float128():
     )
     # The input's last bits reach the output only through float128 arithmetic.
     assert np.any(wide_q.astype(np.float64) != wide_q)
+
+
+def test_float128_map_in_jy_per_sr_is_converted_at_its_width():
+    from radiosim.core.sky.containers.constants import (
+        rayleigh_jeans_kelvin_per_jansky,
+    )
+
+    npix = hp.nside2npix(1)
+    value = _weights()[0]
+    maps = np.full((1, npix), value, dtype=LD)
+
+    data = HealpixData(maps=maps, nside=1, frequencies=FREQ, i_unit="Jy/sr")
+
+    assert data.maps.dtype == LD
+    # The float64 factor is taken as exact: the only rounding left is the
+    # product's, at float128. Before the fix the map was read at float64 and
+    # lost 0.4 ulp(1) of float64, a relative error of 8.9e-17.
+    factor = _exact(rayleigh_jeans_kelvin_per_jansky(float(FREQ[0]), 1.0))
+    want = _exact(value) * factor
+    assert _relative_error(data.maps[0, 0], want) <= Fraction(1, 2**64)

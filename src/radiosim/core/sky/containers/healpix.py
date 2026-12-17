@@ -17,6 +17,7 @@ from pydantic import field_validator, model_validator
 from pydantic.dataclasses import dataclass
 from pydantic_core import ArgsKwargs
 
+from ..support.backend_helpers import working_float_dtype
 from ..support.healpy import lazy_healpy as hp
 from ._shared import (
     _FROZEN_NDARRAY_CONFIG,
@@ -62,12 +63,17 @@ _STOKES_FIELDS: tuple[tuple[str, str, str], ...] = (
 def _intensity_to_kelvin(
     maps: np.ndarray, frequencies: np.ndarray, law: str
 ) -> np.ndarray:
-    """``(n_freq, n_pix)`` surface brightness (Jy/sr) to kelvin under ``law``."""
+    """``(n_freq, n_pix)`` surface brightness (Jy/sr) to kelvin under ``law``.
+
+    Computed at ``float64``, or at the maps' own dtype when that is wider, so a
+    ``float128`` map is not rounded to ``float64`` on the way in.
+    """
     out = np.empty(maps.shape, dtype=maps.dtype)
+    work = working_float_dtype(maps)
     for channel, freq_hz in enumerate(frequencies):
         # A solid angle of 1 sr turns the flux-density law into the Jy/sr one.
         out[channel] = flux_density_to_brightness_temp(
-            maps[channel].astype(np.float64), float(freq_hz), 1.0, method=law
+            maps[channel], float(freq_hz), 1.0, method=law, dtype=work
         )
     return out
 
