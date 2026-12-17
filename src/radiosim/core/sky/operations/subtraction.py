@@ -31,6 +31,7 @@ from ..containers.constants import (
     require_planck_temperatures,
 )
 from ..containers.spectral import per_source_reference_frequencies
+from ..support.backend_helpers import working_float_dtype
 from ..support.frequencies import FREQUENCY_MATCH_TOLERANCE_HZ, match_channel_index
 from ..support.healpix_geometry import gnomonic_rotate, pixel_solid_angle
 from ..support.healpy import lazy_healpy as hp
@@ -599,7 +600,10 @@ class _SubtractionCandidates:
 
 
 def _channel_flux_jy(sky: SkyModel, channel: int) -> np.ndarray:
-    """Return one channel's Stokes-I map in Jy per pixel, as float64.
+    """Return one channel's Stokes-I map in Jy per pixel.
+
+    float64, or the map's own dtype when it is wider (a ``float128``
+    ``healpix_maps`` precision), so the subtraction keeps the map's precision.
 
     Uses the model's own convention, never a silent per-map fallback: under an
     explicit Planck convention a map with any ``T <= 0`` or non-finite pixel
@@ -607,11 +611,13 @@ def _channel_flux_jy(sky: SkyModel, channel: int) -> np.ndarray:
     """
     healpix = sky.healpix
     assert healpix is not None  # checked by subtract_bright_sources
+    work_dtype = working_float_dtype(healpix.maps)
     return brightness_temp_to_flux_density(
-        np.array(healpix.maps[channel], dtype=np.float64, copy=True),
+        np.array(healpix.maps[channel], dtype=work_dtype, copy=True),
         frequency=float(healpix.frequencies[channel]),
         solid_angle=pixel_solid_angle(healpix.nside),
         method=sky.brightness_conversion.value,
+        dtype=work_dtype,
     )
 
 
@@ -1534,7 +1540,12 @@ def _fit_and_subtract_per_channel(
     assert healpix is not None  # checked by subtract_bright_sources
     nside = healpix.nside
     pixel_area_sr = pixel_solid_angle(nside)
-    new_maps = np.array(healpix.maps, dtype=np.float64, copy=True)
+    # float64, or the map's own dtype when it is wider: the Gaussian fits run
+    # in float64 (SciPy), but the buffers they are subtracted from keep the
+    # map's precision, and untouched pixels keep their input values.
+    new_maps = np.array(
+        healpix.maps, dtype=working_float_dtype(healpix.maps), copy=True
+    )
     n_freq = new_maps.shape[0]
     cube_freqs = healpix.frequencies
     inpaint_mask = np.zeros(new_maps.shape, dtype=bool)
@@ -1545,7 +1556,7 @@ def _fit_and_subtract_per_channel(
     # in intensity. Under an explicit Planck convention any T <= 0 or
     # non-finite input pixel raises here instead of switching convention.
     method = sky.brightness_conversion.value
-    flux_per_channel_jy = np.empty((n_freq, new_maps.shape[1]), dtype=np.float64)
+    flux_per_channel_jy = np.empty((n_freq, new_maps.shape[1]), dtype=new_maps.dtype)
     for fi in range(n_freq):
         flux_per_channel_jy[fi] = _channel_flux_jy(sky, fi)
     flux_before_jy = flux_per_channel_jy.copy()
@@ -1641,6 +1652,7 @@ def _fit_and_subtract_per_channel(
                 frequency=float(cube_freqs[fi]),
                 solid_angle=pixel_area_sr,
                 method=method,
+                dtype=flux_changed.dtype,
             )
         else:
             temp_changed = flux_density_to_brightness_temp(
@@ -1648,6 +1660,7 @@ def _fit_and_subtract_per_channel(
                 frequency=float(cube_freqs[fi]),
                 solid_angle=pixel_area_sr,
                 method=method,
+                dtype=flux_changed.dtype,
             )
         new_maps[fi, changed] = temp_changed
 
@@ -1889,10 +1902,14 @@ def _inpaint_subtracted(
             f"subtract_bright_sources ({method.value} fill at "
             f"{float(frequencies[channel]) / 1e6:.6g} MHz)"
         )
+        # Each fill changes only the masked pixels and returns the channel in
+        # float64; only those pixels are written back, so the others keep the
+        # map's own precision.
         if method is InpaintMethod.MINIMUM_CURVATURE:
-            new_maps[channel] = fill_minimum_curvature(
+            filled = fill_minimum_curvature(
                 new_maps[channel], nside, mask, context=context
             )
+            new_maps[channel, mask] = filled[mask]
         elif method is InpaintMethod.HARMONIC:
             assert settings.lmax is not None
             assert settings.rtol is not None
@@ -1906,13 +1923,14 @@ def _inpaint_subtracted(
                 max_iterations=settings.max_iterations,
                 context=context,
             )
-            new_maps[channel] = result.values
+            new_maps[channel, mask] = result.values[mask]
             iterations.append(result.iterations)
         else:
             assert background_k is not None
-            new_maps[channel] = fill_from_values(
+            filled = fill_from_values(
                 new_maps[channel], nside, mask, background_k[channel], context=context
             )
+            new_maps[channel, mask] = filled[mask]
         # Positive means positive at every finite (observed) pixel: a partial
         # map densified with NaN is judged on the pixels it holds.
         observed = input_maps[channel][np.isfinite(input_maps[channel])]

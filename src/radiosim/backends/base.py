@@ -409,10 +409,25 @@ class ArrayBackend(ABC):
         x_backend = self.asarray(x)
         weights_backend = None if weights is None else self.asarray(weights)
         if self.xp is np:
+            if weights_backend is not None:
+                weights_np = np.asarray(weights_backend)
+                if (
+                    weights_np.dtype.kind == "f"
+                    and np.finfo(weights_np.dtype).nmant > np.finfo(np.float64).nmant
+                ):
+                    # ``np.bincount`` sums in float64 and refuses wider weights
+                    # (an x86-64 ``long double``): sum those at their own width,
+                    # in the same index order, instead of rounding them away.
+                    indices = np.asarray(x_backend)
+                    length = max(
+                        minlength, int(indices.max()) + 1 if indices.size else 0
+                    )
+                    sums = np.zeros(length, dtype=weights_np.dtype)
+                    np.add.at(sums, indices, weights_np)
+                    return sums
             return np.bincount(
                 np.asarray(x_backend),
                 weights=(
-                    # ``np.bincount`` sums in float64 and refuses wider weights.
                     None
                     if weights_backend is None
                     else np.asarray(weights_backend, dtype=np.float64)

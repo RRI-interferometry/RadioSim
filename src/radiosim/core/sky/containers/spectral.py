@@ -313,7 +313,9 @@ def piecewise_power_law_scale(
         Reference frequency in Hz, positive on every piecewise row.
     """
     breaks = np.asarray(break_frequencies, dtype=np.float64)
-    indices = np.asarray(segment_indices, dtype=np.float64)
+    # float64, or the stored dtype when wider (the ``extended`` preset).
+    indices = np.asarray(segment_indices)
+    indices = indices.astype(np.result_type(np.float64, indices.dtype), copy=False)
     n = breaks.shape[0]
     filled = np.where(np.isnan(breaks), np.inf, breaks)
     lower = np.concatenate([np.zeros((n, 1)), filled], axis=1)
@@ -400,7 +402,9 @@ def interpolate_polarization_table(
         t = np.where(rows, (freq - f_k) / (f_k1 - f_k), 0.0)
 
     def _at(values: np.ndarray) -> np.ndarray:
-        table64 = np.asarray(values, dtype=np.float64)
+        table64 = np.asarray(values)
+        # float64, or the stored dtype when wider (the ``extended`` preset).
+        table64 = table64.astype(np.result_type(np.float64, table64.dtype), copy=False)
         x_k = np.take_along_axis(table64, k[:, None], axis=1)[:, 0]
         x_k1 = np.take_along_axis(table64, k1[:, None], axis=1)[:, 0]
         return np.where(rows, (1.0 - t) * x_k + t * x_k1, 0.0)

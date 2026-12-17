@@ -507,6 +507,20 @@ def test_source_exactly_at_the_file_pole_uses_the_limit_basis(tmp_path):
 # --------------------------------------------------------------------------- #
 
 
+def _assert_same_values(got: np.ndarray, want: np.ndarray, dtype: np.dtype) -> None:
+    """Everything a byte comparison checks except padding bytes.
+
+    The dtype, the shape, every value (a NaN never equals anything) and the sign
+    of every zero. An x86-64 ``float128`` holds an 80-bit number in 16 bytes, so
+    two equal values may differ in their six padding bytes.
+    """
+    got = np.asarray(got)
+    assert got.dtype == dtype
+    assert got.shape == np.shape(want)
+    assert np.array_equal(got, want, equal_nan=False)
+    assert np.array_equal(np.signbit(got), np.signbit(want))
+
+
 @pytest.mark.parametrize("loader", LOADERS)
 def test_icrs_file_loads_exactly_as_stored(tmp_path, loader):
     sky, stored = _load(loader, tmp_path, TRUTH, STOKES_Q, STOKES_U)
@@ -520,10 +534,11 @@ def test_icrs_file_loads_exactly_as_stored(tmp_path, loader):
     # ``PRECISE`` stores the Stokes columns as ``float128``, which on x86-64 is an
     # 80-bit number in 16 bytes: the stored float64 converts to it exactly, so the
     # values are compared, not the bytes (six of the sixteen are padding).
-    np.testing.assert_array_equal(sky.point.stokes_q, STOKES_Q)
-    np.testing.assert_array_equal(sky.point.stokes_u, STOKES_U)
-    np.testing.assert_array_equal(sky.point.flux, STOKES_I)
-    np.testing.assert_array_equal(sky.point.stokes_v, STOKES_V)
+    flux_dtype = np.dtype(PRECISE.sky_model.get_dtype("flux"))
+    _assert_same_values(sky.point.stokes_q, STOKES_Q, flux_dtype)
+    _assert_same_values(sky.point.stokes_u, STOKES_U, flux_dtype)
+    _assert_same_values(sky.point.flux, STOKES_I, flux_dtype)
+    _assert_same_values(sky.point.stokes_v, STOKES_V, flux_dtype)
 
 
 # --------------------------------------------------------------------------- #
@@ -597,7 +612,9 @@ def test_load_skyh5_routes_a_non_icrs_point_file_through_the_conversion(tmp_path
     sky = load_skyh5(str(path), precision=PRECISE)
     direct = load_pyradiosky_file(str(path), precision=PRECISE)
     assert sky.point.ra_rad.tobytes() == direct.point.ra_rad.tobytes()
-    np.testing.assert_array_equal(sky.point.stokes_u, direct.point.stokes_u)
+    _assert_same_values(
+        sky.point.stokes_u, direct.point.stokes_u, direct.point.stokes_u.dtype
+    )
     expected = coords.transform_to(ICRS())
     got = _unit_vectors(sky.point.ra_rad, sky.point.dec_rad)
     want = _unit_vectors(expected.ra.rad, expected.dec.rad)
