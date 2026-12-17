@@ -4162,7 +4162,7 @@ def background_screen_context(context: KernelContext) -> KernelContext:
         ):
             baseline_terms.append(term)
             continue
-        smoothed = copy.copy(term)
+        smoothed: Any = copy.copy(term)
         smoothed._non_geometric_delays = dataclasses.replace(
             delays, ionosphere=column(delays.ionosphere)
         )
