@@ -22,7 +22,7 @@ All notable changes to RadioSim are documented here.
   for piecewise spectra and polarization tables evaluated for a map or for
   the direct solver (``tabulated_at``, ``with_explicit_polarization``,
   ``tabulate_source_arrays``, the table's interpolation weight included), maps
-  converted to point sources, a map given in ``Jy/sr`` (converted to kelvin
+  converted to point sources, a Rayleigh-Jeans map given in ``Jy/sr`` (converted to kelvin
   at construction: ``8.9e-17`` before, ``1.0e-20`` after, with the
   ``float64`` factor taken as exact), concatenated polarization tables,
   ``nearest`` and ``loglog`` frequency resampling, Q/U and Planck-intensity

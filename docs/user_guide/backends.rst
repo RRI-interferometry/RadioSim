@@ -1208,11 +1208,12 @@ value only where its storage dtype is narrower, as the ``float64`` HEALPix
 maps of this preset are. That covers points binned into a HEALPix map and
 combined with one (Stokes I and V; Q and U take the basis rotation below),
 piecewise spectra and polarization tables evaluated for a map or for the
-direct solver, maps converted to point sources and back, a map given in
-``Jy/sr`` and converted to kelvin at construction, concatenated polarization
-tables, ``nearest`` and ``loglog`` frequency resampling, Q/U and
+direct solver, maps converted to point sources and back, a Rayleigh-Jeans map
+given in ``Jy/sr`` and converted to kelvin at construction, concatenated
+polarization tables, ``nearest`` and ``loglog`` frequency resampling, Q/U and
 Planck-intensity regridding, bright-source subtraction's map buffers and
-catalogue fluxes, and the coherency. These are the steps known to still work
+catalogue fluxes, and the coherency, in each case apart from the brightness
+conversion factors listed below. These are the steps known to still work
 in ``float64``; the list comes from reading and measuring the code, not from a
 proof that there is no other:
 
@@ -1233,8 +1234,12 @@ proof that there is no other:
   products nearly cancel). At ``float128`` throughout the same rotations are
   about ``1e-20``;
 - the Rayleigh-Jeans kelvin-per-jansky factor, computed exactly and rounded
-  once to ``float64``: a scale error common to every pixel of a channel, ``3e-17``
-  to ``7e-17`` relative between 50 MHz and 1.4 GHz;
+  once to ``float64``: a scale error common to every pixel of a channel,
+  depending on the frequency and at most ``1.1e-16`` relative;
+- the constant prefactors of the Planck law (``2 h nu^3``, ``h nu``, ``c^2``),
+  formed in ``float64``: a ``float128`` map converted between ``Jy/sr`` or
+  jansky and kelvin under ``planck``, in either direction, is about
+  ``1.5e-16`` relative from the exact law;
 - source positions, frequencies, the rotation angle an intrinsic
   polarization table is turned by, and the direct solver's phase path, which
   are ``float64`` under every preset.
