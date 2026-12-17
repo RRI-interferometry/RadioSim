@@ -63,6 +63,10 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          # The shipped MWA metafits example is a Git LFS file, and
+          # test_mwa_tile_height.py reads it.
+          lfs: true
 
       - name: Install locked Pixi environment
         uses: prefix-dev/setup-pixi@v0.9.3

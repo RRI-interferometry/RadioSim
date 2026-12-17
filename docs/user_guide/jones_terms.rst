@@ -1353,7 +1353,7 @@ is rejected with ``ReceptorFrameRequiredError``) and the same three frames,
 through the ``rime`` solver's own frame term, re-expressed in its frozen
 ``CIRS(t0)`` basis. ``az_za`` is singular at the zenith, the beam's peak, and
 ``celestial`` at the poles; under ``mmode`` the ``lmax`` a polarized run needs
-grows as a source comes closer to that point (:ref:`mmode-singular-bases`).
+grows as a source comes closer to that point (:ref:`what converges <mmode-singular-bases>`).
 
 Rejections
 ~~~~~~~~~~
