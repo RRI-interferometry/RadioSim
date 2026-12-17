@@ -1189,8 +1189,12 @@ One run (2026-12-17, Apple M1 Max, other jobs running, load average 7.5 to 9.7;
 at least five steady iterations each): **JAX-CPU was slower than NumPy on every
 row, 1.5 to 2.1 times the NumPy median**, and Dask 3.7 to 9.9 times. NumPy took
 0.018 to 0.026 s per solve for every row except the turbulent screen (0.064 s on
-the point sky, 0.047 s on HEALPix), which is evaluated on the host and costs the
-same under JAX, so there JAX's ratio is lowest (1.6 and 1.5). The kernel is
+the point sky, 0.047 s on HEALPix). The screen is evaluated on the host in NumPy
+under both backends, but it still added more time under JAX than under NumPy:
+1.41 times as much on the point sky and 1.24 times on HEALPix (medians of 41
+interleaved rounds in a review rerun). That is less than the factor of about 1.9
+by which the rest of the solve grows, so JAX's ratio is lowest on these two rows
+(1.6 and 1.5). The kernel is
 compiled once per shape and shared by every call in the process, so only the
 first row of each sky paid for a compilation (1.35 s point, 0.72 s HEALPix).
 The JAX rows differed from NumPy by at most 4.5e-16 of each row's largest
