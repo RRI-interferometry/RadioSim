@@ -8,7 +8,7 @@ Usage:
     >>> from radiosim.backends import get_backend
     >>> backend = get_backend("jax", device="cpu")
     >>> backend.name
-    'jax-cpu-cpu'
+    'jax-cpu-cpu:0'
 
 With precision control:
     >>> from radiosim.core.precision import PrecisionConfig
@@ -230,13 +230,25 @@ class JAXBackend(ArrayBackend):
 
     @property
     def name(self) -> str:
-        """Backend name including device info."""
-        platform = self.device.platform
+        """Backend name naming the device this backend computes on.
+
+        ``jax-<platform>-<device>``, then the device's hardware kind in brackets
+        when it says more than the platform: ``jax-cpu-cpu:0`` or
+        ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]``. Every part is read from the
+        accepted live device, never from the request or from the process default
+        backend, which in a CUDA build is the GPU even for a ``cpu`` backend.
+        The result's backend provenance records this string as
+        ``actual_backend``.
+        """
+        platform = str(self.device.platform)
+        name = f"jax-{platform}-{self.device}"
         try:
-            backend_name = jax.default_backend()
+            kind = str(self.device.device_kind)
         except Exception:
-            backend_name = "unknown"
-        return f"jax-{platform}-{backend_name}"
+            kind = ""
+        if kind and kind.lower() != platform:
+            name += f"[{kind}]"
+        return name
 
     @property
     def xp(self) -> Any:

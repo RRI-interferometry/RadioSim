@@ -110,7 +110,7 @@ class ArrayBackend(ABC):
     @property
     def backend_type(self) -> str:
         """Get the backend type name (numpy, jax, dask)."""
-        # Extract base type from full name like "numpy-cpu", "jax-gpu-cuda"
+        # Extract base type from full name like "numpy-cpu", "jax-gpu-cuda:0[...]"
         return self.name.split("-")[0]
 
     @property
@@ -227,7 +227,7 @@ class ArrayBackend(ABC):
         """Backend identifier string.
 
         Returns:
-            Human-readable name like 'numpy-cpu', 'dask-cpu', 'jax-gpu-cuda'
+            Human-readable name like 'numpy-cpu', 'dask-cpu[whole_array]', 'jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]'
         """
         pass
 

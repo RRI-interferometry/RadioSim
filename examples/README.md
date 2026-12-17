@@ -12,8 +12,8 @@ safe to run unconditionally. Saving and plotting are not part of it; those are
 demonstrated with their real signatures in
 [`docs/quickstart.rst`](../docs/quickstart.rst).
 
-The parser defines exactly three options — `--config`, `--backend` and
-`--progress` — plus argparse's own `--help`. From the repository root:
+The parser defines exactly five options — `--config`, `--backend`,
+`--dask-chunks`, `--jax-device` and `--progress` — plus argparse's own `--help`. From the repository root:
 
 ```bash
 pixi run python examples/scripts/simple_simulation.py --help
@@ -34,7 +34,13 @@ pixi run python examples/scripts/simple_simulation.py --config configs/config.ya
 ```
 
 `--backend` is an explicit override. Omitting it preserves a YAML document's
-backend; the built-in example uses NumPy.
+backend; the built-in example uses NumPy. `--backend dask` also needs
+`--dask-chunks`, and `--backend jax` needs `--jax-device` (`cpu`, `gpu`, `tpu`
+or `runtime_default`); each is refused with any other backend:
+
+```bash
+pixi run python examples/scripts/simple_simulation.py --backend jax --jax-device cpu
+```
 
 ## Notebook
 

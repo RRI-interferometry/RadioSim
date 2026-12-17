@@ -251,7 +251,9 @@ every section.
   [Jones guide](docs/user_guide/jones_matrices.rst).
 - **Backends** (`execution.backend`): `numpy` (default), `jax` and `dask`.
   Dask gives results identical to NumPy and JAX on CPU agrees with NumPy to a
-  relative 1e-12.
+  relative 1e-12. JAX needs `execution.jax.device` (`cpu`, `gpu`, `tpu` or
+  `runtime_default`; `--jax-device` on the command line), and the result names
+  the device it ran on.
 - **Output**: HDF5 (complete, can be read back), a summary JSON (metadata
   only), CASA Measurement Set (needs python-casacore) and UVFITS. Plots with
   `Simulator.plot()` and an observability planner with

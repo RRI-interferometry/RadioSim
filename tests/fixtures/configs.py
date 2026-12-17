@@ -196,10 +196,15 @@ def backend_execution(backend: str) -> dict[str, Any]:
 
     ``dask`` also needs its required ``execution.dask`` block; the tests use
     one chunk per array, the choice under which Dask runs the same NumPy call
-    on the same whole array as the NumPy backend.
+    on the same whole array as the NumPy backend.  ``jax`` needs its required
+    ``execution.jax`` block; the tests name the CPU, so the JAX parity gates
+    compute on JAX-CPU in every environment (the GPU tests name ``gpu``
+    themselves).
     """
     if backend == "dask":
         return {"backend": "dask", "dask": {"chunks": "whole_array"}}
+    if backend == "jax":
+        return {"backend": "jax", "jax": {"device": "cpu"}}
     return {"backend": backend}
 
 

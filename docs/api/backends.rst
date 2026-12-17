@@ -5,8 +5,8 @@ The ``radiosim.backends`` package provides a common array/backend abstraction.
 Availability and selection do not by themselves prove end-to-end GPU execution
 of a high-level simulation; one GPU (an RTX 3090) has been measured end to end
 for ``rime``.  See :doc:`../user_guide/backends` for the execution boundary, the
-one compiled kernel, the measured NumPy/JAX-CPU/Dask comparison and the GPU
-measurement.
+one compiled kernel, the measured NumPy/JAX-CPU/Dask comparison, the GPU
+measurement, and how a document names its JAX device (``execution.jax.device``).
 
 Backend Selection
 -----------------

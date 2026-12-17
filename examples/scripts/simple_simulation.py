@@ -53,6 +53,17 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--jax-device",
+        choices=("cpu", "gpu", "tpu", "runtime_default"),
+        default=None,
+        help=(
+            "Required with --backend jax, refused with any other backend: the "
+            "device JAX computes on. cpu, gpu and tpu are strict (an absent "
+            "device is refused at setup, never replaced); runtime_default is "
+            "the device the JAX runtime defaults to."
+        ),
+    )
+    parser.add_argument(
         "--progress",
         action="store_true",
         help="Show the simulation progress header and summary.",
@@ -60,11 +71,14 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _built_in_simulator(backend: str | None, dask_chunks: str | int | None):
+def _built_in_simulator(
+    backend: str | None, dask_chunks: str | int | None, jax_device: str | None
+):
     from radiosim import Simulator
     from radiosim.io.config import (
         DaskExecutionConfig,
         ExecutionConfig,
+        JaxExecutionConfig,
         PrecisionInput,
     )
     from radiosim.io.instrument_config import (
@@ -80,6 +94,7 @@ def _built_in_simulator(backend: str | None, dask_chunks: str | int | None):
         backend=backend or "numpy",
         precision=PrecisionInput(preset="double"),
         dask=None if dask_chunks is None else DaskExecutionConfig(chunks=dask_chunks),
+        jax=None if jax_device is None else JaxExecutionConfig(device=jax_device),
         offline=True,
     )
     instrument = InstrumentConfig(
@@ -126,11 +141,15 @@ def _simulator_from_args(args: argparse.Namespace):
     from radiosim.io.config_resolution import SimulationOverrides
 
     if args.config is None:
-        return _built_in_simulator(args.backend, args.dask_chunks)
+        return _built_in_simulator(args.backend, args.dask_chunks, args.jax_device)
     overrides = (
         None
-        if args.backend is None and args.dask_chunks is None
-        else SimulationOverrides(backend=args.backend, dask_chunks=args.dask_chunks)
+        if args.backend is None and args.dask_chunks is None and args.jax_device is None
+        else SimulationOverrides(
+            backend=args.backend,
+            dask_chunks=args.dask_chunks,
+            jax_device=args.jax_device,
+        )
     )
     return Simulator.from_yaml(args.config, overrides=overrides)
 

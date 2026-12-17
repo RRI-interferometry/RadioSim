@@ -263,7 +263,11 @@ def test_precision_validation_does_not_import_optional_backends(tmp_path, monkey
     config = RadioSimConfig.model_validate(
         valid_config_mapping(
             tmp_path,
-            execution={"backend": "jax", "precision": {"preset": "extended"}},
+            execution={
+                "backend": "jax",
+                "jax": {"device": "cpu"},
+                "precision": {"preset": "extended"},
+            },
         )
     )
 

@@ -112,6 +112,70 @@ All notable changes to RadioSim are documented here.
     the column, so relative to a small bound it can be large.
   - Cubes and ``scientific_sha256`` of accepted runs do not change.
 
+- **JAX against NumPy on the public path for the newer terms, and their
+  benchmark rows (queue row 18).**
+
+  - ``tests/unit/test_backends/test_public_path_parity.py`` runs whole
+    documents at ``double`` on NumPy and on JAX-CPU, on a point and a HEALPix
+    sky, at ``rtol = 1e-12``, ``atol = 0``: gain draws, slot-hold and exact
+    Ornstein-Uhlenbeck and squared-exponential fluctuations, a gain table, a
+    constant, a static and a drifting turbulent ionosphere, a drifting gradient
+    with ``faraday_from_tec``, IONEX, general feed pairs, linear and circular
+    single feeds (one beside a dual circular pair), tabulated feeds under all
+    three interpolation rules, and the tracked phase centre together with
+    draws, a drifting screen and feed pairs. Leaving out any one block of a
+    case (``jones``, ``receptors``, ``phase_center``) must move the cube, so a
+    block both backends ignore fails. On osx-arm64 the 34 cases differed by at
+    most 2.5e-15 elementwise (relative, over non-zero cells); nothing needed a
+    fix.
+  - ``tests/performance/test_newer_term_benchmarks.py`` adds 13 benchmark rows
+    (``pixi run bench``, never gating). One run on an M1 Max under load:
+    JAX-CPU was 1.5 to 2.1 times slower than NumPy on every row, Dask 3.7 to
+    9.9 times; see "Rows for the newer terms" in the backends guide.
+  - The MWA benchmark document now states ``tile_height: height_code``, which
+    the bundled ``1101503312_metafits.fits`` needs (``Height_Code`` 1 on every
+    row, ``Height`` 377.33 to 378.30 m); without it 11 tests of
+    ``test_backend_benchmarks.py`` failed at setup.
+  - ``--jax-device`` without ``--backend`` is still refused, and the message now
+    says to add ``--backend jax``.
+
+- **Breaking: a JAX document names its device.** ``execution.backend: jax`` now
+  requires ``execution.jax.device``: ``cpu``, ``gpu``, ``tpu`` or
+  ``runtime_default``. The same document used to compute on the CPU on one
+  machine and on the GPU on another, whatever the device JAX defaulted to;
+  ``runtime_default`` keeps that reading, the other three are strict.
+
+  - Other spellings: ``SimulationOverrides(jax_device=...)`` and
+    ``--jax-device`` (config mode and ``radiosim simulate``). ``execution.jax``
+    is refused with any other backend, ``auto`` included, rather than ignored.
+  - Validation reads the name only and imports no JAX. An absent device is
+    refused at ``Simulator.setup()`` with ``BackendNotAvailableError``, before
+    the sky is loaded; the run is never moved to another device.
+  - ``simulator: mmode`` accepts only ``cpu``: it computes on NumPy on the host
+    whatever backend is selected, so another device would name hardware the
+    work never ran on.
+  - ``JAXBackend.name``, which results record as ``actual_backend``, names the
+    live device: ``jax-cpu-cpu:0`` or ``jax-gpu-cuda:0[NVIDIA GeForce RTX
+    3090]``. It used to end in the process default backend, which in a CUDA
+    build said ``gpu`` for a ``cpu`` backend. JAX runs' ``provenance_sha256``
+    moves; no ``scientific_sha256`` and no pin moved, and documents without
+    ``backend: jax`` keep both digests.
+  - Measured on the RTX 3090 (``compute04``, 2026-12-16), whole CLI process
+    including start-up, sky load and the HDF5 write, three fresh processes per
+    run, BLAS pinned to one thread: ``configs/gpu_example.yaml`` (5 antennas,
+    HEALPix ``nside: 64``, 17 channels, 10 times) took a median of 8.0 s with
+    ``device: gpu`` in the first job and 9.4 to 10.1 s in two later jobs on the
+    same idle node (cause not found), against 17.2 s and 16.9 s with
+    ``--backend numpy``; the two cubes differ by at most 2.3e-15 of the largest
+    visibility. Tests marked ``gpu`` observe
+    where the work ran (the devices of the solver's arrays, the CUDA
+    allocator's ``num_allocs``) for document, override and CLI selection.
+  - ``configs/gpu_example.yaml`` is new.
+
+- Fixed a ``gpu`` test that read the shared GPU memory counter before and after
+  an allocation and failed when an earlier test's arrays were freed in between;
+  it now measures the release of its own array.
+
 - **m-mode applies ``Q``'s bandwidth smearing of each product of two feeds
   (checkpoint 2 repair).** With a delay in ``jones.Q.bandwidth_delay_terms`` that
   differs between an antenna's feeds (``Kd`` with unequal feeds, ``Rc``, ``X``),

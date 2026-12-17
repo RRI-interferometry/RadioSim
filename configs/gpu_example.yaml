@@ -1,0 +1,108 @@
+# GPU example: the same kind of document as config.yaml, computed by the JAX
+# backend on a GPU.
+#
+# `execution.backend: jax` needs an `execution.jax` block that names the device:
+#   cpu, gpu or tpu  -- a strict requirement. Setup refuses the run with
+#                       BackendNotAvailableError when the process has no such
+#                       device; it never moves the run to another device.
+#   runtime_default  -- whatever device the JAX runtime defaults to: the GPU in
+#                       a CUDA build, the CPU otherwise.
+# Validation (`radiosim validate`) only reads the name and imports no JAX, so
+# this document validates on any machine and runs only where a GPU exists, for
+# example in the Linux `gpu` Pixi environment (`pixi run -e gpu radiosim
+# --config configs/gpu_example.yaml`). The device the run used is named in the
+# result's backend provenance, e.g. `jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]`.
+# `--backend jax --jax-device gpu` on the command line does the same for any
+# other document.
+#
+# This configuration runs fully offline: the sky is synthetic.
+
+instrument:
+  source:
+    kind: layout_file
+    path: ../antenna_layout_examples/hera_5.txt
+    format: radiosim
+    telescope_name: HERA
+  location:
+    longitude_deg: 21.4283
+    latitude_deg: -30.72152
+    height_m: 1073.0
+  default_diameter_m: 14.0
+  diameter_overrides: []
+
+beams:
+  mode: analytic
+  model:
+    kind: circular_aperture
+    taper:
+      kind: gaussian
+      edge_taper_db: 10.0
+
+receptors:
+  default:
+    basis: linear
+    feed_rotation_deg: 0.0
+  overrides: []
+  output_basis: auto
+
+baseline_selection:
+  correlations: all
+  length_filter: null
+  azimuth_ranges_deg: []
+
+obs_time:
+  start_time: "2025-01-01T00:00:00"
+  duration_seconds: 600
+  time_step_seconds: 60
+  exposure_rule: full_cadence
+
+obs_frequency:
+  mode: grid
+  starting_frequency: 100
+  frequency_interval: 1.0
+  frequency_bandwidth: 16.0
+  channel_width: 1.0
+  frequency_unit: MHz
+
+sky_model:
+  flux_unit: Jy
+  sources:
+    - kind: test_sources
+      representation: healpix_map
+      nside: 64
+      num_sources: 2000
+      distribution: random  # uniform on the sphere within dec_deg +- dec_range_deg
+      seed: 42
+      flux_min: 0.5
+      flux_max: 5.0
+      dec_deg: -30.72
+      dec_range_deg: 30.0
+      spectral_index: 0
+
+visibility:
+  sky_representation: healpix_map
+  # What a pixel keeps when aberration moves it: its flux (catalogue_flux) or
+  # its brightness (apparent_brightness). Required for a HEALPix component.
+  healpix_pixel_measure: catalogue_flux
+
+execution:
+  backend: jax
+  jax:
+    device: gpu
+  precision:
+    preset: double
+  simulator: rime
+  offline: true
+
+workflow:
+  output_dir: ../output
+  run_subdir: null
+  result_filename: gpu_example
+  result_format: hdf5
+  save_results: true
+  collision_policy: error
+  plot_results: false
+  open_plots_in_browser: false
+  plotting_backend: bokeh
+  save_log: false
+  visibility_phase_unit: radians

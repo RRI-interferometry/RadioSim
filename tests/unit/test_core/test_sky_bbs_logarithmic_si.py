@@ -32,7 +32,7 @@ from radiosim import Simulator
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.sky.containers.spectral import evaluate_point_flux_at_freq
 from radiosim.core.sky.loaders.bbs import _tokenize_data_line, load_bbs, write_bbs
-from tests.fixtures.configs import valid_config_mapping
+from tests.fixtures.configs import backend_execution, valid_config_mapping
 
 # The WSClean documentation example component list, verbatim apart from the
 # elided "[..]" lines (doc/source/component_list.rst, "File format").
@@ -396,7 +396,7 @@ def test_simulator_visibilities_follow_the_ordinary_polynomial(tmp_path, backend
                 "polarization_spectrum": "follows_stokes_i",
             }
         ],
-        execution={"backend": backend},
+        execution=backend_execution(backend),
     )
     mapping["obs_time"] = {
         "start_time": START_ISO,

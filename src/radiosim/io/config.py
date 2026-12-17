@@ -3080,6 +3080,32 @@ class DaskExecutionConfig(StrictFrozenModel):
     chunks: Literal["whole_array"] | Annotated[int, Field(strict=True, ge=1)]
 
 
+#: The ``execution.jax.device`` values.  ``cpu``, ``gpu`` and ``tpu`` are strict
+#: requirements: the JAX backend refuses the run at ``Simulator.setup()`` when no
+#: device of that kind is present and never falls back to another one.
+#: ``runtime_default`` takes whatever device the JAX runtime itself defaults to
+#: (the GPU in a CUDA build, the CPU otherwise).
+JaxDevice = Literal["cpu", "gpu", "tpu", "runtime_default"]
+
+
+class JaxExecutionConfig(StrictFrozenModel):
+    """The strict ``execution.jax`` block, required with ``backend: jax``.
+
+    A document that selects JAX names the device it computes on, because the
+    same document otherwise runs on the CPU on one machine and on a GPU on
+    another, and the two differ in the last bits.  Validation only reads the
+    value: it does not import or probe JAX.  Whether the device exists is
+    decided when ``Simulator.setup()`` builds the backend, which raises
+    :class:`~radiosim.backends.BackendNotAvailableError` for an absent device.
+    The block is echoed into the resolved configuration, and the device the run
+    used is named in the result's backend provenance (``actual_backend``, for
+    example ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]``); it does not enter
+    ``scientific_sha256``.
+    """
+
+    device: JaxDevice
+
+
 class ExecutionConfig(StrictFrozenModel):
     """Declared execution strategy; no backend construction occurs here."""
 
@@ -3100,13 +3126,20 @@ class ExecutionConfig(StrictFrozenModel):
     #: ``None`` stays out of every dump, so a document without it keeps its
     #: provenance digest.
     dask: DaskExecutionConfig | None = None
+    #: Required with ``backend='jax'`` and forbidden with any other backend.
+    #: ``None`` stays out of every dump, so a document without it keeps its
+    #: provenance digest.
+    jax: JaxExecutionConfig | None = None
 
     @model_serializer(mode="wrap")
     def omit_absent_dask(self, handler: SerializerFunctionWrapHandler) -> Any:
-        """Leave an absent ``execution.dask`` block out of every dump."""
+        """Leave absent ``execution.dask`` and ``execution.jax`` blocks out of dumps."""
         data: Any = handler(self)
-        if isinstance(data, dict) and self.dask is None:
-            cast(dict[str, Any], data).pop("dask", None)
+        if isinstance(data, dict):
+            if self.dask is None:
+                cast(dict[str, Any], data).pop("dask", None)
+            if self.jax is None:
+                cast(dict[str, Any], data).pop("jax", None)
         return cast(Any, data)
 
     @model_validator(mode="before")
@@ -4681,6 +4714,61 @@ def _dask_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     return []
 
 
+def _jax_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
+    """``execution.jax`` is required with ``backend: jax``, refused otherwise.
+
+    Pure: the device is checked by value only.  Its presence is decided by the
+    JAX backend at ``Simulator.setup()``, so ``radiosim validate`` never imports
+    or probes JAX.
+    """
+    execution = config.execution
+    if execution.backend == "jax" and execution.jax is None:
+        return [
+            ConfigIssue(
+                "execution.jax",
+                "jax_block_required",
+                "execution.backend='jax' requires an explicit execution.jax "
+                "block naming its device.",
+                "Set execution.jax.device to 'cpu', 'gpu' or 'tpu' (a strict "
+                "requirement: the run is refused if no such device is present, "
+                "never moved to another) or to 'runtime_default' (the device "
+                "the JAX runtime defaults to: the GPU in a CUDA build, the CPU "
+                "otherwise). The two can differ in the last bits of a result, "
+                "so there is no default.",
+            )
+        ]
+    if execution.backend != "jax" and execution.jax is not None:
+        return [
+            ConfigIssue(
+                "execution.jax",
+                "jax_block_forbidden",
+                "execution.jax is only valid when execution.backend='jax'; "
+                f"execution.backend={execution.backend!r} never reads it.",
+                "Set execution.backend to 'jax' (on the command line, add "
+                "--backend jax beside --jax-device), or remove execution.jax "
+                "(--jax-device) to run on another backend.",
+            )
+        ]
+    if (
+        execution.jax is not None
+        and execution.simulator == "mmode"
+        and execution.jax.device != "cpu"
+    ):
+        return [
+            ConfigIssue(
+                "execution.jax.device",
+                "mmode_jax_device",
+                "execution.simulator='mmode' computes on NumPy on the host "
+                "whatever backend is selected; the JAX backend only receives "
+                "the finished cube, so execution.jax.device="
+                f"{execution.jax.device!r} would not be where the work ran.",
+                "Use execution.jax.device='cpu' with mmode, or "
+                "execution.simulator='rime' to compute on a GPU or TPU.",
+            )
+        ]
+    return []
+
+
 #: What the target means and buys, for the refusal and the CLI.  The NSIDE values
 #: are those of ``derive_beam_sampling_requirement``.
 PIXEL_SUM_ACCURACY_GUIDANCE: Final = (
@@ -4740,6 +4828,7 @@ def collect_semantic_issues(config: RadioSimConfig) -> tuple[ConfigIssue, ...]:
     issues.extend(_healpix_pixel_measure_issues(config))
     issues.extend(_gaussian_source_model_issues(config))
     issues.extend(_dask_semantic_issues(config))
+    issues.extend(_jax_semantic_issues(config))
     issues.extend(_pixel_sum_accuracy_semantic_issues(config))
     issues.extend(_diffuse_frequency_issues(config))
     if isinstance(config.obs_time, ObsTimeConfig) and (
@@ -5258,6 +5347,7 @@ _KNOWN_FIELDS_BY_PARENT: dict[str, tuple[str, ...]] = {
     "execution": tuple(ExecutionConfig.model_fields),
     "execution.mmode": tuple(MModeExecutionConfig.model_fields),
     "execution.dask": tuple(DaskExecutionConfig.model_fields),
+    "execution.jax": tuple(JaxExecutionConfig.model_fields),
     "execution.precision": tuple(PrecisionInput.model_fields),
     "visibility": tuple(VisibilityConfig.model_fields),
 }
@@ -5880,6 +5970,7 @@ __all__ = [
     "GleamSourceConfig",
     "InstrumentConfig",
     "InstrumentLocationConfig",
+    "JaxExecutionConfig",
     "LotssSourceConfig",
     "MalsSourceConfig",
     "ObsFrequencyConfig",

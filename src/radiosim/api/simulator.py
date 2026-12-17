@@ -1497,10 +1497,19 @@ class Simulator:
             "precision this platform supports, FITS interpolation)"
         )
 
-        items.append(
-            f"backend {self._resolved.execution.backend_strategy!r}: "
-            "initialized at setup"
-        )
+        jax_block = self._resolved.execution.jax
+        if jax_block is not None:
+            # Validation reads the device name only; whether such a device is
+            # present is decided by the JAX backend at setup.
+            items.append(
+                f"backend 'jax' on device {jax_block.device!r}: initialized at "
+                "setup, which refuses the run if that device is absent"
+            )
+        else:
+            items.append(
+                f"backend {self._resolved.execution.backend_strategy!r}: "
+                "initialized at setup"
+            )
         if is_mmode:
             items.append(
                 "m-mode frame certificate and truncation gate: evaluated during "

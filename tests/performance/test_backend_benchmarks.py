@@ -268,9 +268,14 @@ def _realistic_instrument_overrides() -> dict[str, Any]:
                 "path": str(layout),
                 "format": "mwa_metafits",
                 "telescope_name": "MWA",
-                # This metafits has no ``Tile`` column; the correlator input
-                # (``Antenna``) is the numbering it carries.
+                # The correlator input (``Antenna``, 0 to 127) numbers the
+                # antennas; the file also has a ``Tile`` column (IDs from 100).
                 "antenna_numbering": "correlator_input",
+                # Every TILEDATA row has ``Height_Code`` 1 and a ``Height`` of
+                # 377.33 to 378.30 m, the array centre's 377.8269 m plus a local
+                # Up within 0.5 m: the MWA definition.  ``local_up`` would put
+                # every tile about 378 m above the array centre.
+                "tile_height": "height_code",
             },
             "location": {
                 "longitude_deg": 116.67081524,
