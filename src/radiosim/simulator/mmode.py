@@ -304,9 +304,7 @@ class MModeSimulator(VisibilitySimulator):
         public-scope issue ``solve_mmode`` would itself raise, so all refusals
         are reported at once.  An ``array_reference`` receptor geometry whose
         largest feed-angle error at the sources exceeds its stated tolerance is
-        refused next (:func:`_refuse_shared_geometry`), and so is an
-        ``array_reference`` ``Z`` with an antenna on or above the ionosphere's
-        shell (:func:`_refuse_antennas_above_shell`).  These checks live in this
+        refused next (:func:`_refuse_shared_geometry`).  These checks live in this
         strategy, not in the governed solver, so they guard ``Simulator.run()``
         only: a direct call to ``solve_mmode`` bypasses them.
 
@@ -319,8 +317,6 @@ class MModeSimulator(VisibilitySimulator):
             the frozen frame.
         radiosim.core.receptor.InvalidReceptorConfigError
             If ``receptors.array_reference_tolerance`` does not cover the run.
-        radiosim.core.jones_errors.InvalidJonesConfigError
-            If an ``array_reference`` ``Z`` has an antenna on or above its shell.
         radiosim.core.mmode.frame.MModeHorizonUnresolved
             If either horizon census cannot be certified.
         radiosim.core.mmode.solver.MModeTruncationGateFailed
@@ -347,7 +343,6 @@ class MModeSimulator(VisibilitySimulator):
         if public or shapes:
             raise UnsupportedConfigError([*cast("list[ConfigIssue]", public), *shapes])
         _refuse_shared_geometry(request)
-        _refuse_antennas_above_shell(request)
         return solver.solve_mmode(request)
 
 
@@ -635,49 +630,6 @@ def _refuse_general_feed_pairs(receptors: ResolvedReceptorSet) -> None:
             f"{', '.join(repr(name) for name in general)}: its receptor cells "
             "rebuild an ideal C from the basis and feed rotation alone. Use "
             "execution.simulator 'rime', or the ideal basis/feed_rotation_deg form."
-        )
-
-
-def _refuse_antennas_above_shell(request: SkySolveRequest) -> None:
-    """Refuse an ``array_reference`` ``Z`` with an antenna on or above its shell.
-
-    Under ``rime`` such an antenna keeps a finite slant-column bound for the
-    directions whose ray from it meets the shell's sphere.  The harmonic solver
-    evaluates ``Z`` on its own quadrature directions, through the same bound, and
-    has not been cleared for that: it refused every such antenna before the bound
-    became one per direction, and still does, here rather than inside the solve.
-    (``per_antenna`` refuses such an antenna at setup, under either solver.)
-
-    Raises
-    ------
-    radiosim.core.jones_errors.InvalidJonesConfigError
-        An antenna row of an ``array_reference`` ``Z`` is on or above the shell.
-    """
-    from radiosim.core.jones.ionosphere import (
-        IonosphereJones,
-        antenna_sphere_height_m,
-    )
-    from radiosim.core.jones_errors import InvalidJonesConfigError
-
-    for term in request.jones.chain_terms:
-        if type(term) is not IonosphereJones or term.antenna_geometry != (
-            "array_reference"
-        ):
-            continue
-        above = term.antennas_on_or_above_shell
-        if not above:
-            continue
-        heights = antenna_sphere_height_m(request.instrument.positions_enu_m)
-        named = ", ".join(
-            f"{request.instrument.antenna_names[row]!r} at {float(heights[row]):.6g} m"
-            for row in above
-        )
-        raise InvalidJonesConfigError(
-            "jones.Z.antenna_geometry: execution.simulator 'mmode' refuses an "
-            "'array_reference' ionosphere with an antenna on or above its shell "
-            f"({term.shell_height_m:.6g} m): {named}. Use execution.simulator "
-            "'rime', which bounds the error per direction, or correct those "
-            "antennas' positions."
         )
 
 
