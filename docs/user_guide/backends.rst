@@ -1201,10 +1201,28 @@ products and the source sum, ``double`` is ``3.13e-16`` and ``3.01e-16`` and
 there came from a ``float64`` coherency that has since been widened, and a
 separate 40-source polarized sum reached ``1.72e-19`` with that cast removed.
 The preset therefore pays off only where the phase error is not the largest
-term. Wherever a sky operation sums or converts ``float128`` columns (points
-binned into a HEALPix map, catalogue subtraction, the coherency) it now
-computes at ``float128``; a value is rounded only where its storage dtype is
-narrower, as the ``float64`` HEALPix maps of this preset are.
+term.
+
+Sky operations on ``float128`` columns compute at ``float128`` and round a
+value only where its storage dtype is narrower, as the ``float64`` HEALPix
+maps of this preset are. That covers points binned into a HEALPix map and
+combined with one, piecewise spectra and polarization tables evaluated for a
+map or for the direct solver, maps converted to point sources and back,
+concatenated polarization tables, ``nearest`` and ``loglog`` frequency
+resampling, Q/U and Planck-intensity regridding, bright-source subtraction's
+map buffers and catalogue fluxes, and the coherency. Some steps still work in
+``float64`` and round wider values on the way in:
+
+- bright-source subtraction's Gaussian fits (SciPy), its candidate detection
+  and ranking (a ``float128`` map is searched as read at ``float64``, so
+  ripples below ``float64`` resolution are not candidates), and its inpainting
+  fills (only the filled pixels are written back);
+- ``cubic`` frequency resampling (SciPy's spline solve refuses ``float128``);
+- the frame conversion of a HEALPix map, through healpy's harmonic rotation
+  and interpolation;
+- source positions, frequencies, the rotation angle an intrinsic
+  polarization table is turned by, and the direct solver's phase path, which
+  are ``float64`` under every preset.
 
 A precision override replaces the complete precision tree; it is not deeply
 merged with the document. Presets and custom leaves are mutually exclusive in

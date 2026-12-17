@@ -18,9 +18,22 @@ All notable changes to RadioSim are documented here.
   ``float128`` map came back with every pixel rounded, including those no fit
   touched). Each now computes in float64 or the input's own wider dtype: sums
   wider than float64 use ``np.add.at`` at their own width in the same index
-  order, and inpainting writes back only the pixels it fills. Piecewise
-  spectral indices and polarization-table values are read the same way. The
-  subtraction's Gaussian fits stay float64 (SciPy). Measured on x86-64
+  order, and inpainting writes back only the pixels it fills. The same holds
+  for piecewise spectra and polarization tables evaluated for a map or for
+  the direct solver (``tabulated_at``, ``with_explicit_polarization``,
+  ``tabulate_source_arrays``, the table's interpolation weight included), maps
+  converted to point sources, concatenated polarization tables, ``nearest``
+  and ``loglog`` frequency resampling, Q/U and Planck-intensity regridding and
+  the catalogue fluxes of catalogue-guided subtraction. Bright-source
+  subtraction's Gaussian fits read the map at float64 (SciPy refuses
+  ``float128``; the joint fit of overlapping candidates had raised
+  ``TypeError`` on such a map), and so do its candidate detection and ranking,
+  so that a ``float128`` ripple below float64 resolution is not a candidate
+  (each one was fitted: over 17 minutes at nside 32). ``cubic`` resampling,
+  the frame conversion of a HEALPix map and the inpainting fills also stay
+  float64; :doc:`user_guide/backends` lists every step that still rounds.
+  The wide-weight sum refuses negative pixel indices, as ``np.bincount``
+  does, instead of wrapping them to the end. Measured on x86-64
   (compute04, 80-bit ``long double``), three weights of ``1 + 0.4 ulp(1)`` in
   one pixel, against an exact rational sum: relative error ``8.9e-17`` before
   and ``3.6e-20`` after, per-pixel sum, point-to-HEALPix conversion and
@@ -34,7 +47,8 @@ All notable changes to RadioSim are documented here.
   move are ``extended``'s combined and converted maps. The test that pinned
   the float64 rounding of ``bincount`` was rewritten, and the test that
   required ``extended``'s combined map to equal ``double``'s bit for bit now
-  checks both against an exact oracle. The three tests that compared the bytes
+  checks both against an exact oracle, and still requires equal bits where
+  ``long double`` is float64. The three tests that compared the bytes
   of 80-bit values check dtype, shape, values (NaN never equal) and the sign
   of zero instead, everything the bytes checked except padding. The docs now
   say that ``extended`` gives no better visibilities than ``double`` while the
@@ -48,7 +62,9 @@ All notable changes to RadioSim are documented here.
   say the field is required under both solvers, and the README's limits
   describe the tracked phase centre, the correlated noise models, general and
   single-feed receptors and tabulated feeds, and the BeamFITS files still
-  refused.
+  refused. ``configuration_support.rst`` no longer says general feed pairs,
+  single-feed antennas and tabulated receptors are missing; it names what
+  is: more than two feeds and a receptor response that changes with time.
 
 - **m-mode applies ``Q``'s bandwidth smearing of each product of two feeds
   (checkpoint 2 repair).** With a delay in ``jones.Q.bandwidth_delay_terms`` that
