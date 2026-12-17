@@ -1206,12 +1206,15 @@ term.
 Sky operations on ``float128`` columns compute at ``float128`` and round a
 value only where its storage dtype is narrower, as the ``float64`` HEALPix
 maps of this preset are. That covers points binned into a HEALPix map and
-combined with one, piecewise spectra and polarization tables evaluated for a
-map or for the direct solver, maps converted to point sources and back,
-concatenated polarization tables, ``nearest`` and ``loglog`` frequency
-resampling, Q/U and Planck-intensity regridding, bright-source subtraction's
-map buffers and catalogue fluxes, and the coherency. Some steps still work in
-``float64`` and round wider values on the way in:
+combined with one (Stokes I and V; Q and U take the basis rotation below),
+piecewise spectra and polarization tables evaluated for a map or for the
+direct solver, maps converted to point sources and back, a map given in
+``Jy/sr`` and converted to kelvin at construction, concatenated polarization
+tables, ``nearest`` and ``loglog`` frequency resampling, Q/U and
+Planck-intensity regridding, bright-source subtraction's map buffers and
+catalogue fluxes, and the coherency. These are the steps known to still work
+in ``float64``; the list comes from reading and measuring the code, not from a
+proof that there is no other:
 
 - bright-source subtraction's Gaussian fits (SciPy), its candidate detection
   and ranking (a ``float128`` map is searched as read at ``float64``, so
@@ -1220,6 +1223,18 @@ map buffers and catalogue fluxes, and the coherency. Some steps still work in
 - ``cubic`` frequency resampling (SciPy's spline solve refuses ``float128``);
 - the frame conversion of a HEALPix map, through healpy's harmonic rotation
   and interpolation;
+- the cosine and sine of a polarization rotation whose angle is ``float64``:
+  Faraday rotation by an ordinary rotation measure (no table), and the turn
+  of Q and U into a pixel's or another tangent basis, which points binned
+  into a HEALPix map take. The products are formed at ``float128``, but the
+  rounded cosine and sine leave Q and U ``6e-18`` to ``1.5e-16`` relative
+  from the exact rotation of the same angle (x86-64, an input of
+  ``1 + 0.4 ulp(1)`` with U a quarter of Q; the larger values where the two
+  products nearly cancel). At ``float128`` throughout the same rotations are
+  about ``1e-20``;
+- the Rayleigh-Jeans kelvin-per-jansky factor, computed exactly and rounded
+  once to ``float64``: a scale error common to every pixel of a channel, ``3e-17``
+  to ``7e-17`` relative between 50 MHz and 1.4 GHz;
 - source positions, frequencies, the rotation angle an intrinsic
   polarization table is turned by, and the direct solver's phase path, which
   are ``float64`` under every preset.

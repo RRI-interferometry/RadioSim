@@ -22,16 +22,18 @@ All notable changes to RadioSim are documented here.
   for piecewise spectra and polarization tables evaluated for a map or for
   the direct solver (``tabulated_at``, ``with_explicit_polarization``,
   ``tabulate_source_arrays``, the table's interpolation weight included), maps
-  converted to point sources, concatenated polarization tables, ``nearest``
-  and ``loglog`` frequency resampling, Q/U and Planck-intensity regridding and
-  the catalogue fluxes of catalogue-guided subtraction. Bright-source
+  converted to point sources, a map given in ``Jy/sr`` (converted to kelvin
+  at construction: ``8.9e-17`` before, ``1.0e-20`` after, with the
+  ``float64`` factor taken as exact), concatenated polarization tables,
+  ``nearest`` and ``loglog`` frequency resampling, Q/U and Planck-intensity
+  regridding and the catalogue fluxes of catalogue-guided subtraction. Bright-source
   subtraction's Gaussian fits read the map at float64 (SciPy refuses
   ``float128``; the joint fit of overlapping candidates had raised
   ``TypeError`` on such a map), and so do its candidate detection and ranking,
   so that a ``float128`` ripple below float64 resolution is not a candidate
   (each one was fitted: over 17 minutes at nside 32). ``cubic`` resampling,
   the frame conversion of a HEALPix map and the inpainting fills also stay
-  float64; :doc:`user_guide/backends` lists every step that still rounds.
+  float64; :doc:`user_guide/backends` lists the steps known to still round.
   The wide-weight sum refuses negative pixel indices, as ``np.bincount``
   does, instead of wrapping them to the end. Measured on x86-64
   (compute04, 80-bit ``long double``), three weights of ``1 + 0.4 ulp(1)`` in
