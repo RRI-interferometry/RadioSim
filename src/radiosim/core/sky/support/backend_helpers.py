@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from radiosim.backends.base import bincount_at_weight_width
+
 if TYPE_CHECKING:
     from radiosim.backends import ArrayBackend
 
@@ -86,15 +88,15 @@ def sum_per_pixel(
     Weights of float64 or narrower are summed by ``np.bincount`` in float64.
     ``np.bincount`` refuses wider weights (``casting='safe'``), so weights
     wider than float64 (the ``extended`` preset's ``float128`` on x86-64) are
-    summed at their own width by ``np.add.at``, in the same index order.
+    summed at their own width by ``np.add.at``, in the same index order
+    (:func:`~radiosim.backends.base.bincount_at_weight_width`, which refuses
+    the negative indices ``np.bincount`` refuses).
     """
     if backend is not None:
         return backend.bincount(ipix, weights=weights, minlength=npix)
     weights_np = np.asarray(weights)
     if widens_float64(weights_np.dtype):
-        sums = np.zeros(npix, dtype=weights_np.dtype)
-        np.add.at(sums, np.asarray(ipix), weights_np)
-        return sums
+        return bincount_at_weight_width(ipix, weights_np, npix)
     return np.bincount(
         ipix, weights=np.asarray(weights_np, dtype=np.float64), minlength=npix
     )

@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from radiosim.backends import get_backend
-from radiosim.backends.base import ArrayBackend
+from radiosim.backends.base import ArrayBackend, bincount_at_weight_width
 from radiosim.backends.numpy_backend import NumPyBackend
 from radiosim.core.precision import PrecisionConfig
 
@@ -122,6 +122,37 @@ def test_bincount_sums_float64_weights_with_numpy_bincount() -> None:
 
         assert result.dtype == np.float64
         np.testing.assert_array_equal(result, [0.0, 5.0, 0.0, 5.0, 0.0])
+
+
+def test_bincount_at_weight_width_matches_bincount_on_valid_input() -> None:
+    """The wide-weight path gives ``np.bincount``'s length and sums."""
+    indices = np.array([4, 1, 1])
+    weights = np.array([2.0, 3.0, 5.0])
+
+    for minlength in (0, 3, 8):
+        np.testing.assert_array_equal(
+            bincount_at_weight_width(indices, weights, minlength),
+            np.bincount(indices, weights=weights, minlength=minlength),
+        )
+
+
+@pytest.mark.parametrize(
+    ("indices", "weights", "error"),
+    [
+        # np.add.at would wrap -1 into the last pixel.
+        (np.array([-1, 1]), np.array([1.0, 2.0]), ValueError),
+        (np.array([[0, 1]]), np.array([[1.0, 2.0]]), ValueError),
+        (np.array([0.0, 1.0]), np.array([1.0, 2.0]), TypeError),
+        (np.array([0, 1]), np.array([1.0]), ValueError),
+    ],
+)
+def test_bincount_at_weight_width_refuses_what_bincount_refuses(
+    indices: np.ndarray, weights: np.ndarray, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        np.bincount(indices, weights=weights)
+    with pytest.raises(error):
+        bincount_at_weight_width(indices, weights)
 
 
 @pytest.mark.skipif(
