@@ -128,7 +128,7 @@ configured under ``jones``, supported by ``rime``, and documented in
 ``az_za`` or ``ludwig3``) is set by ``receptors.frame``; both solvers support
 all three and reject an omitted frame where it changes the result (under
 ``mmode``, ``celestial`` and ``az_za`` need a larger ``lmax`` the closer a source
-comes to the pole or the zenith, see :ref:`mmode-singular-bases`). Elliptical or non-orthogonal feed pairs,
+comes to the pole or the zenith, see :ref:`what converges <mmode-singular-bases>`). Elliptical or non-orthogonal feed pairs,
 single-feed and multi-feed antennas, and a frequency- or time-dependent receptor
 basis are not implemented. Arbitrary BeamFITS variants and explicit Measurement
 Set phase centres are also not implemented; worker policy is configurable
@@ -151,10 +151,10 @@ except a malformed source shape, which needs correcting. The truncation gate
 then refuses, with ``MModeTruncationGateFailed``, a run whose horizon-free
 harmonic sum has not converged in ``l``. Polarized ``celestial`` and ``az_za`` runs
 need a larger ``lmax`` the closer a source comes to the pole or the zenith
-(:ref:`mmode-singular-bases`); ``ludwig3`` and full-efield beams do not.
+(:ref:`what converges <mmode-singular-bases>`); ``ludwig3`` and full-efield beams do not.
 Sources that rise and set are supported with a difference of several per cent at
 a small ``lmax``, and one whose track runs beside the horizon is refused by the
-gate's tier 2 (:ref:`mmode-horizon-sources`). HEALPix maps follow the same rule
+gate's tier 2 (:ref:`sources near and across the horizon <mmode-horizon-sources>`). HEALPix maps follow the same rule
 pixel by pixel. The required ``execution.mmode.deficit_tolerance`` says how large
 a difference a run may have.
 

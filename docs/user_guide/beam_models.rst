@@ -1577,8 +1577,8 @@ peak and the de-spin predicate below. ``file_normalization: physical`` and
 azimuth mean of the de-spun row, and each channel is then divided by its
 full-stored-grid maximum. ``file_normalization: solid_angle`` applies the same
 division to a file normalized by its beam solid angle. :doc:`configuration`
-gives the fields, and the files that stay refused
-(:ref:`beamfits-refused-variants`).
+gives the fields, and the
+:ref:`files that stay refused <beamfits-refused-variants>`.
 
 **Basis conversion.** pyuvdata stores an ``az_za`` E-field beam as two vector
 components per feed, azimuth first and zenith angle second. RadioSim converts

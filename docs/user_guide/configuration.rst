@@ -1889,8 +1889,8 @@ anything else with the existing typed ``UnsupportedBeamTypeError``,
 ``BeamNormalizationError`` family:
 
 - ``beam_type: efield`` on a ``simple`` antenna in ``az_za`` pixel
-  coordinates, on a fixed mount (see :ref:`beamfits-refused-variants` for the
-  files this leaves out and why) — assigned only to instrument antennas
+  coordinates, on a fixed mount (the :ref:`files that stay refused <beamfits-refused-variants>` are
+  listed with the reason) — assigned only to instrument antennas
   that resolve to the ``fixed`` mount or to no mount; a rotating or ``equatorial`` antenna mount is rejected during
   setup with ``FullEfieldMountError``, because the composed ``E`` already
   carries the full sky-to-beam-frame rotation;
@@ -2380,7 +2380,7 @@ run with a single-feed antenna, as is a ``per_antenna`` entry of ``G``, ``B``,
 on a product a baseline does not form (``SingleFeedTermError``). The analytic
 ``short_dipole`` beam, the ``mmode`` solver and the UVData, UVFITS and
 Measurement Set exports refuse a single feed; a full-efield BeamFITS file is read
-by its own row (:ref:`beamfits-refused-variants` and the file contract above
+by its own row (:ref:`files that stay refused <beamfits-refused-variants>`, and the file contract above
 it); HDF5 keeps the absent products flagged. See
 :doc:`jones_matrices`.
 

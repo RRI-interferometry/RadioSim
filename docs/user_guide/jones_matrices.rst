@@ -258,7 +258,7 @@ non-orthogonal pair, nonzero even for an unpolarized sky.
 Feeds tabulated against frequency
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A general pair or a single feed may be tabulated (:ref:`receptor-frequency-tables`);
+A general pair or a single feed may be tabulated (:ref:`feeds that vary with frequency <receptor-frequency-tables>`);
 ``C`` is then :math:`C_p(\nu)`, one matrix per antenna and channel. Between
 the table frequencies :math:`\nu_i` and :math:`\nu_{i+1}`, with
 :math:`w = (\nu - \nu_i)/(\nu_{i+1} - \nu_i)`, a feed's row is
