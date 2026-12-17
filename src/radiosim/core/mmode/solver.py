@@ -4125,25 +4125,54 @@ def background_screen_context(context: KernelContext) -> KernelContext:
 
     The ``Z`` of the returned context carries the configured uniform vertical
     column, and everything else of the term: the slant factor and the Faraday
-    rotation, configured or derived from that column.  A context without a
-    turbulent screen is returned unchanged.
+    rotation, configured or derived from that column.  A ``Q`` that lists ``Z``
+    in ``bandwidth_delay_terms`` reads its group delay from the same background,
+    so the background kernel describes one column, chain and envelope alike: the
+    chain's ``Z`` is the solver's own copy (:func:`_without_elevation_floor`),
+    not the object ``Q`` holds, so ``Q`` is rewritten on its own.  A context
+    without a turbulent screen is returned unchanged.
     """
     import copy
+    import dataclasses
 
+    from radiosim.core.jones.baseline_errors import SmearingFactorJones
     from radiosim.core.jones.ionosphere import ResolvedTecModel
+    from radiosim.core.jones.ionosphere_screens import ResolvedTurbulentTecModel
+
+    def column(term: Any) -> Any:
+        background: Any = copy.copy(term)
+        background._tec_model = ResolvedTecModel(
+            vertical_tec_tecu=term.tec_model.vertical_tec_tecu
+        )
+        return background
 
     turbulent = _turbulent_screen_term(context)
     if turbulent is None:
         return context
-    background: Any = copy.copy(turbulent)
-    background._tec_model = ResolvedTecModel(
-        vertical_tec_tecu=turbulent.tec_model.vertical_tec_tecu
-    )
+    background = column(turbulent)
+    baseline_terms: list[Any] = []
+    for term in context.baseline_terms:
+        delays = (
+            term.non_geometric_delays if isinstance(term, SmearingFactorJones) else None
+        )
+        if (
+            delays is None
+            or delays.ionosphere is None
+            or type(delays.ionosphere.tec_model) is not ResolvedTurbulentTecModel
+        ):
+            baseline_terms.append(term)
+            continue
+        smoothed = copy.copy(term)
+        smoothed._non_geometric_delays = dataclasses.replace(
+            delays, ionosphere=column(delays.ionosphere)
+        )
+        baseline_terms.append(smoothed)
     return replace(
         context,
         sky_terms=tuple(
             background if term is turbulent else term for term in context.sky_terms
         ),
+        baseline_terms=tuple(baseline_terms),
     )
 
 
