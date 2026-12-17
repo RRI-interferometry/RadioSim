@@ -262,9 +262,23 @@ def test_joint_fit_of_a_float128_map_runs_in_float64():
     narrow_maps = np.asarray(narrow_out.healpix.maps)
     assert wide_maps.dtype == LD
     assert np.any(wide_maps != np.asarray(sky.healpix.maps))
-    # The fits start from inputs that differ in their last bits, so they end
-    # a few 1e-9 apart (5.3e-9 relative measured on x86-64).
-    np.testing.assert_allclose(wide_maps.astype(np.float64), narrow_maps, rtol=1e-7)
+    # The fits start from inputs that differ in their last bits (5.7e-14 in the
+    # first iterate), and the joint fit cannot hold them together: its twenty
+    # overlapping candidates sit on noise, so the cost has a flat valley (with
+    # every tolerance at 1e-12 SciPy had not stopped after 60000 evaluations)
+    # and where it stops depends on the path. By the third evaluation the
+    # iterates are 5e-4 to 2e-3 apart; one run stops on ``ftol``, the other on
+    # ``xtol``. Measured on linux-64 x86 (2026-12-18): this pair ends 2.6e-8 K
+    # apart under py311 (NumPy 2.3.2, SciPy 1.16.1) and 6.7e-7 K under py312
+    # (NumPy 2.4.6, SciPy 1.18.0); one-ulp random changes of the narrow map
+    # (12 draws each) moved the result by up to 1.1e-6 K (py311) and 7.1e-7 K
+    # (py312), 2.3e-7 relative. That spread is set by the solver's stopping
+    # rule, not by float64 rounding, so the bound is stated against the
+    # background noise (1e-4 K): 5 % of it, about four times the largest
+    # measured, and still 7e-6 of the 0.76 K subtracted at the source's pixel.
+    np.testing.assert_allclose(
+        wide_maps.astype(np.float64), narrow_maps, rtol=0.0, atol=0.05 * 1e-4
+    )
 
 
 def test_detection_ignores_structure_below_float64_resolution():
