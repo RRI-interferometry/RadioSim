@@ -1212,8 +1212,8 @@ direct solver, maps converted to point sources and back, a Rayleigh-Jeans map
 given in ``Jy/sr`` and converted to kelvin at construction, concatenated
 polarization tables, ``nearest`` and ``loglog`` frequency resampling, Q/U and
 Planck-intensity regridding, bright-source subtraction's map buffers and
-catalogue fluxes, and the coherency, in each case apart from the brightness
-conversion factors listed below. These are the steps known to still work
+catalogue fluxes, and the coherency, in each case apart from the ``float64``
+factors and functions listed below. These are the steps known to still work
 in ``float64``; the list comes from reading and measuring the code, not from a
 proof that there is no other:
 
@@ -1228,18 +1228,28 @@ proof that there is no other:
   Faraday rotation by an ordinary rotation measure (no table), and the turn
   of Q and U into a pixel's or another tangent basis, which points binned
   into a HEALPix map take. The products are formed at ``float128``, but the
-  rounded cosine and sine leave Q and U ``6e-18`` to ``1.5e-16`` relative
-  from the exact rotation of the same angle (x86-64, an input of
-  ``1 + 0.4 ulp(1)`` with U a quarter of Q; the larger values where the two
-  products nearly cancel). At ``float128`` throughout the same rotations are
-  about ``1e-20``;
-- the Rayleigh-Jeans kelvin-per-jansky factor, computed exactly and rounded
-  once to ``float64``: a scale error common to every pixel of a channel,
-  depending on the frequency and at most ``1.1e-16`` relative;
+  rounded cosine and sine leave Q and U up to about ``7e-17`` of the polarized
+  amplitude from the exact rotation of the same angle (20 000 random angles,
+  x86-64), and more relative to a Q or U that nearly cancels. At ``float128``
+  throughout the same rotations are typically about ``1e-20`` of the
+  amplitude;
+- the two Rayleigh-Jeans factors, kelvin per jansky and jansky per kelvin,
+  each computed exactly and rounded once to ``float64``: a scale error common
+  to every pixel of a channel, depending on the frequency and at most
+  ``2**-53`` (about ``1.11e-16``) relative;
 - the constant prefactors of the Planck law (``2 h nu^3``, ``h nu``, ``c^2``),
-  formed in ``float64``: a ``float128`` map converted between ``Jy/sr`` or
-  jansky and kelvin under ``planck``, in either direction, is about
-  ``1.5e-16`` relative from the exact law;
+  formed in ``float64``, in either direction between kelvin and ``Jy/sr`` or
+  jansky. The error depends on ``h nu / k T``: ``1.5e-16`` relative at 150 MHz
+  and 300 K, ``3.0e-16`` at 143 GHz and 2.725 K, and ``1.7e-15`` (kelvin to
+  jansky) at 857 GHz and 2.725 K;
+- the ratio of a channel frequency to a reference or break frequency in
+  power-law and piecewise spectra, divided in ``float64`` before a
+  ``float128`` spectral index is applied: up to ``8.5e-17`` relative for an
+  index of -0.8 between 101 and 199 MHz from 97 MHz, and more for a steeper
+  index;
+- the logarithms of the frequencies in ``loglog`` resampling: ``9.6e-17`` to
+  ``4.0e-16`` relative for an index of -0.8, over sample spacings from 0.1 per
+  cent to a factor of two;
 - source positions, frequencies, the rotation angle an intrinsic
   polarization table is turned by, and the direct solver's phase path, which
   are ``float64`` under every preset.

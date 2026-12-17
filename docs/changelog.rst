@@ -22,12 +22,14 @@ All notable changes to RadioSim are documented here.
   for piecewise spectra and polarization tables evaluated for a map or for
   the direct solver (``tabulated_at``, ``with_explicit_polarization``,
   ``tabulate_source_arrays``, the table's interpolation weight included), maps
-  converted to point sources, a Rayleigh-Jeans map given in ``Jy/sr`` (converted to kelvin
-  at construction: ``8.9e-17`` before, ``1.0e-20`` after, with the
-  ``float64`` factor taken as exact), concatenated polarization tables,
+  converted to point sources, a Rayleigh-Jeans map given in ``Jy/sr``
+  (converted to kelvin at construction: ``8.9e-17`` before, ``1.0e-20`` after,
+  with the ``float64`` factor taken as exact), concatenated polarization tables,
   ``nearest`` and ``loglog`` frequency resampling, Q/U and Planck-intensity
-  regridding and the catalogue fluxes of catalogue-guided subtraction. Bright-source
-  subtraction's Gaussian fits read the map at float64 (SciPy refuses
+  regridding and the catalogue fluxes of catalogue-guided subtraction. In
+  each, the stored values are no longer rounded; some factors applied to them
+  are still ``float64`` (brightness conversion factors, frequency ratios and
+  the frequency logarithms of ``loglog``). Bright-source subtraction's Gaussian fits read the map at float64 (SciPy refuses
   ``float128``; the joint fit of overlapping candidates had raised
   ``TypeError`` on such a map), and so do its candidate detection and ranking,
   so that a ``float128`` ripple below float64 resolution is not a candidate
