@@ -535,14 +535,19 @@ _Z = {
 
 
 def _document(
-    tmp_path: Path, east_m: float, *, north_m: float = 0.0, **sections: Any
+    tmp_path: Path,
+    east_m: float,
+    *,
+    north_m: float = 0.0,
+    up_m: float = 0.0,
+    **sections: Any,
 ) -> Simulator:
     tmp_path.mkdir(parents=True, exist_ok=True)
     layout = tmp_path / "pair.txt"
     layout.write_text(
         "Name Number BeamID E N U Diameter\n"
         "ANT0 0 0 0.0 0.0 0.0 14.0\n"
-        f"ANT1 1 0 {east_m} {north_m} 0.0 14.0\n"
+        f"ANT1 1 0 {east_m} {north_m} {up_m} 14.0\n"
     )
     mapping = valid_config_mapping(tmp_path, **sections)
     mapping["instrument"]["source"]["path"] = str(layout)
@@ -1435,15 +1440,23 @@ def test_per_antenna_refuses_an_antenna_on_or_above_the_shell(
         _far_ionosphere(position_m, 1.0e5, "per_antenna")
 
 
-@pytest.mark.parametrize(("east_m", "refused"), [(1.13e6, False), (1.14e6, True)])
+@pytest.mark.parametrize(
+    ("east_m", "up_m", "refused"),
+    [
+        (1.13e6, 0.0, False),
+        (1.14e6, 0.0, True),
+        (0.0, 1.0e5, True),
+        (0.0, 99_999.0, False),
+    ],
+)
 def test_a_per_antenna_document_names_the_antenna_above_the_shell(
-    tmp_path: Path, east_m: float, refused: bool
+    tmp_path: Path, east_m: float, up_m: float, refused: bool
 ) -> None:
-    """A 100 km shell; East 1133.2 km with Up 0 is at the shell's height."""
+    """A 100 km shell: East 1133.2 km with Up 0, or Up 100 km, is at its height."""
     block = {**_Z, "shell_height_km": 100.0, "antenna_geometry": "per_antenna"}
-    height = math.hypot(EARTH_RADIUS_M, east_m) - EARTH_RADIUS_M
+    height = math.hypot(east_m, EARTH_RADIUS_M + up_m) - EARTH_RADIUS_M
     assert (height >= 1.0e5) is refused
-    simulator = _document(tmp_path, east_m, jones={"Z": block})
+    simulator = _document(tmp_path, east_m, up_m=up_m, jones={"Z": block})
     if not refused:
         simulator.setup()
         return
