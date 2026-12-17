@@ -1487,10 +1487,25 @@ largest error over all azimuths is:
     change of the slant factor between :math:`z-\theta` and :math:`z+\theta`, with
     :math:`\theta` between the radii of the shell's sphere. For ``gradient``,
     ``turbulent`` and ``ionex`` screens the column is the one the run computes.
-    It has no bound for an antenna that stands on or above the shell, because its
-    rays to the sources do not cross it. An antenna at East 1300 km and Up 0 is
-    131 km above the Earth's sphere; one on the ground there has an Up of about
-    -134 km. ``per_antenna`` has no slant column there either.
+    An antenna's height above the shell's sphere is
+    :math:`\sqrt{E^2+N^2+(R_E+U)^2}-R_E`: one at East 1300 km and Up 0 is 131 km
+    up; one on the ground there has an Up of about -134 km. ``per_antenna``
+    refuses an antenna on or above the shell at setup, naming it, its height and
+    the shell's, because its rays to the sky leave the shell's sphere without
+    crossing it. ``array_reference`` keeps a bound for such an antenna, against
+    the crossing the line along the ray meets behind it, for each direction whose
+    zenith distance at the antenna, anywhere in :math:`[z-\theta, z+\theta]`,
+    keeps :math:`r\sin z<R_E+h`; the others have no bound. The slant factors
+    are rounded outward by :math:`4\epsilon(1+F^2)`, because next to a ray that
+    grazes the shell :math:`F=1/\sqrt{1-x^2}` loses about :math:`\epsilon F^2`
+    of its precision (measured against 60-digit arithmetic: at most
+    :math:`0.45\,\epsilon F^2`, for :math:`F` up to 22 500). Against a
+    line-sphere intersection evaluated independently (50 digits next to a
+    tangent), over 3 074 400 random directions, antennas 100 m to 4000 km away at
+    0.9 to 1.15 shell radii from the Earth's centre and elevations from
+    0.006 deg, no bound was exceeded, the largest ratio of error to bound was
+    :math:`1-3.3\times10^{-14}`, and every direction whose line misses the
+    sphere had no bound.
 
 None of these is an expansion in :math:`\theta`. Evaluated with Earth-fixed
 vectors (verticals from Astropy's ``EarthLocation``, 1440 azimuths, 72 antenna
@@ -1515,15 +1530,20 @@ Elevation  ``az_za`` angle  ``ludwig3`` angle  ``T``, 2.3 m zenith delay    ``Z`
 The bounds grow in proportion to the distance to within 10 % up to 100 km. At
 300 km the last row is 4.8e-2 rad, 6.7e-2 rad, 4.9 m and 1.7 TECU.
 
-**When it is checked.** The bounds need the run's directions, so a run is refused
-while it computes, when it meets a time sample that breaks the tolerance, like the
+**When it is checked.** The bounds need the run's directions. A ``rime`` run
+checks every time sample of every sky component before it solves, on the
+direction batches the solvers build (the nodes of a ``sphere_exact`` Gaussian
+included), and refuses with the message the solve would raise at the first sample
+that breaks the tolerance; the solve checks again as it computes, like the
 ``minimum_elevation_deg`` floors. ``radiosim validate`` cannot tell. Every
 direction above the horizon counts, however faint: a source that transits close to
-the zenith can stop an ``az_za`` run late. Antennas the frame does not rotate
+the zenith refuses an ``az_za`` run. Antennas the frame does not rotate
 (``equatorial`` mounts, full-efield beams) do not count for ``receptors``. The
 ``mmode`` solver checks the sources, a Gaussian at its centre, at every time
-sample before it starts. The refusal names the antenna with the largest error, its
-distance, the bound, and ``per_antenna``.
+sample before it starts, and refuses an ``array_reference`` ``Z`` with an antenna
+on or above the shell. The refusal names the antenna with the largest error, its
+distance, the bound, and ``per_antenna`` where that choice would take the
+antenna.
 
 End to end, the largest change of a visibility from one choice to the other,
 relative to the largest visibility, for five polarized sources (one about 1 deg
