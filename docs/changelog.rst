@@ -6,44 +6,44 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
-- **``array_reference`` geometry: a per-direction ionosphere bound, a refusal of
-  ``per_antenna`` above the shell, and the check before a ``rime`` solve (queue
+- **``array_reference`` geometry: the check before a ``rime`` solve, ``per_antenna``
+  above the ionosphere shell, and an outward-rounded slant-column bound (queue
   row A8).**
 
   - ``RIMESimulator.solve`` applies every ``array_reference_tolerance`` (``P``,
     ``T``, ``Z``) over all time samples of every sky component before the first
     component is solved, on the direction batches the two direct-sum solvers
-    build (``sphere_exact`` Gaussian nodes included). The refusal is word for
-    word the one the solve raises at that sample, as the tests compare for
-    point, Gaussian, HEALPix and hybrid skies. The checks inside the solve stay.
+    build (``sphere_exact`` Gaussian nodes included). It follows the run's order
+    (time samples, channels, antenna rows, then ``Z``, ``T``, ``P``) and applies
+    each ``T`` and ``Z`` elevation floor before the tolerances, as the run does,
+    so where only these refusals apply it raises the refusal a single-worker run
+    raises first; the tests compare the two texts for point, Gaussian, HEALPix
+    and hybrid skies, floors included. A refusal from another term, the beam for
+    instance, still comes from the run. The checks inside the solve stay.
   - ``jones.Z`` with ``per_antenna`` refuses at setup an antenna on or above the
     shell, naming it, its height above the shell's sphere and the shell's
     height. Such an antenna used to get a slant column for a crossing behind it
     near the zenith and ``nan`` near the horizon (East 1300 km, ``U = 0``, 100 km
-    shell: 566 of 1440 azimuths ``nan`` at 5 deg).
-  - The ``Z`` bound of ``array_reference`` is one per direction for such an
-    antenna too: ``inf`` only where the antenna's own zenith distance, anywhere
-    within the tilt of the reference one, can reach a line that misses the
-    shell's sphere, and finite elsewhere, against the crossing the line along
-    the ray meets. It used to be ``inf`` for every direction (East 1300 km under
-    a 100 km shell, 10 TECU column: refused at every elevation; now 0.25 TECU
-    over a ring of directions at 89 deg, 4.4 at 45 deg, 64 at 20 deg, and ``inf``
-    at 5 deg).
-    The slant factors are rounded outward by ``4 eps (1 + F^2)``: next to a
-    grazing ray a float64 factor fell short of the 60-digit one by up to
-    ``0.45 eps F^2`` (4.9e-8 relative at ``F`` = 22 500). Against an independent
-    line-sphere intersection (50 digits next to a tangent), over 3 074 400
-    random directions (shells of 100, 350 and 450 km, antennas 100 m to 4000 km
-    away at 0.9 to 1.15 shell radii from the Earth's centre, elevations from
-    0.006 deg), no bound was exceeded, the largest ratio of error to bound was
-    1 - 3.3e-14, and all 607 074 directions whose line misses the sphere had an
-    infinite bound.
-  - A refusal of an antenna on or above the shell no longer advises
-    ``per_antenna``; it names that choice's refusal instead.
-  - ``execution.simulator: mmode`` still refuses an ``array_reference`` ``Z``
-    with such an antenna, now before the solve: the harmonic solver evaluates
-    ``Z`` through the same bound on its own quadrature directions and has not
-    been cleared for the per-direction one.
+    shell: 566 of 1440 azimuths ``nan`` at 5 deg). The thin-shell column is the
+    one crossing of a ray that starts below the shell; a ray from on or above it
+    crosses it twice, not at all, or where it starts.
+  - For the same reason ``array_reference`` keeps no bound for any direction
+    from such an antenna, as before; the refusal now says why, and that
+    ``per_antenna`` refuses the antenna too, and no longer advises it.
+  - The ``Z`` bound rounds its slant factors outward by ``4 eps (1 + F^2)``. The
+    unrounded bound fell short of the exact error in 4 of 1 620 000 random
+    directions, by up to 3.8e-8 of the bound, all near the zenith, where the
+    bound is a small difference of two factors; next to a ray that grazes the
+    shell a ``float64`` factor can also fall short by up to ``0.66 eps F^2``
+    (the row A8 verifier's 60-digit comparison). Against the forward ray from
+    each antenna, in 50-digit arithmetic, over those 1 620 000 directions
+    (shells of 100, 350 and 450 km; antennas 1 um to 1 km under the shell, 0.1
+    to 1.5 % of its radius under it, on it, and up to 5 % above it; elevations
+    from 0.0006 deg), the rounded bound was never exceeded, the largest ratio of
+    error to bound was 1 - 5.7e-14, and every direction from an antenna on or above the shell, whose
+    forward ray crossed the shell twice, never, or only from its starting point,
+    had no bound. The rounding can refuse a run, under either solver, whose
+    tolerance lies within it of the unrounded bound.
   - Cubes and ``scientific_sha256`` of accepted runs do not change.
 
 - **m-mode applies ``Q``'s bandwidth smearing of each product of two feeds
@@ -131,8 +131,8 @@ All notable changes to RadioSim are documented here.
     antennas, over every azimuth, at the zenith distances it computes, exceeds the
     tolerance. The refusal names the antenna, its distance, the bound and
     ``per_antenna``.
-    An antenna on or above the shell of ``jones.Z`` was refused at any tolerance;
-    see the row A8 entry above for its per-direction bound.
+    An antenna on or above the shell of ``jones.Z`` has no bound, so it is refused
+    at any tolerance.
   - The bounds are closed forms, derived in :ref:`antenna-geometry`. For an
     antenna 1 km away (latitude -30.72 deg) they are 9.1e-4 rad in the ``az_za``
     angle at 80 deg of elevation, and at 10 deg 12 mm of delay for a 2.3 m zenith

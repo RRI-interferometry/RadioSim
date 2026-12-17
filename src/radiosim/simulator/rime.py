@@ -314,7 +314,8 @@ class RIMESimulator(VisibilitySimulator):
         solved, and the table's SHA-256 and package version are returned for
         the result's solver record.
 
-        It also runs every ``array_reference`` tolerance check of the run over
+        It also runs every ``array_reference`` tolerance check of the run, with
+        the ``T`` and ``Z`` elevation floors ahead of them as in the solve, over
         all time samples before the first component
         (:func:`radiosim.core.shared_geometry_preflight.refuse_shared_geometry_before_solve`),
         so a sample late in the run cannot refuse it after the work before

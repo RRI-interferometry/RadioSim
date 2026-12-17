@@ -10,14 +10,15 @@ one typed source and does not preserve compatibility aliases.
   `sqrt(E^2 + N^2 + (6371 km + U)^2) - 6371 km`, so a layout of horizontal
   offsets with `U = 0` raises far antennas into the air (131 km at East
   1300 km). Give such antennas the `U` that follows the Earth's curvature, or
-  raise `shell_height_km`. An IONEX map is not affected.
-- With `array_reference` such an antenna is no longer refused at any tolerance;
-  it is bounded per direction like any other, and refused only for directions
-  whose line from it can miss the shell. `execution.simulator: mmode` still
-  refuses it, now before the solve.
+  raise `shell_height_km`. An IONEX map is not affected. `array_reference`
+  refused such an antenna already, and still does.
 - A `rime` run with an `array_reference_tolerance` is refused before it solves
-  when any time sample breaks the tolerance, with the message the solve would
-  have raised at that sample. Nothing to change in a document.
+  when any time sample breaks the tolerance or an elevation floor. Nothing to
+  change in a document.
+- The `jones.Z` bound is rounded outward, by under 1e-6 of itself in the
+  measured cases, so a tolerance within that of the unrounded bound is now
+  refused. The bound a refusal prints is rounded up to three digits, which is
+  far more, so a tolerance copied from one is not affected.
 
 ## m-mode: `Q` with delays that differ between feeds
 
@@ -47,8 +48,8 @@ m-mode sources changed; the cube of any other m-mode run is unchanged.
   `{slant_delay_m: ...}` on `jones.T` (with `slant_opacity` when the block has an
   `opacity`) and `{slant_tec_tecu: ...}` on `jones.Z`. No value reproduces an
   earlier behaviour, because earlier releases did not check. The run is refused,
-  before a `rime` solve and while it computes, when the largest possible error exceeds the value; the
-  message gives the number. `per_antenna` takes no tolerance.
+  before a `rime` solve and while it computes, when the largest possible error
+  exceeds the value; the message gives the number. `per_antenna` takes no tolerance.
 - `per_antenna` enters `receptor_sha256`. `array_reference` is the geometry there
   was before and leaves that digest as it was; the receptor snapshot names either,
   and the tolerance.
