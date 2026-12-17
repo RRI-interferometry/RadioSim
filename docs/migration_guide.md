@@ -19,8 +19,8 @@ one typed source and does not preserve compatibility aliases.
   column (under 1e-13 TECU for a 10 TECU column in the documents measured), so
   a tolerance within that of the unrounded bound, including one copied from an
   earlier refusal, can now be refused. The shift is absolute, so relative to a
-  small bound it is not small: 8.3e-6 of the bound for a 14.6 m pair with a
-  source at 89.99 deg, where the old refusal printed `4.27e-09` and a
+  small bound it is not small: 8.3e-6 of the bound for a 14.6 m pair under a
+  10.0165 TECU column with a source at 89.99 deg, where the old refusal printed `4.27e-09` and a
   tolerance of `4.27e-09` is now refused.
 
 ## m-mode: `Q` with delays that differ between feeds
