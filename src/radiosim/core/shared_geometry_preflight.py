@@ -9,8 +9,13 @@ the work of every sample before it.  :func:`refuse_shared_geometry_before_solve`
 runs the same checks over every time sample first, on the direction batches the
 two direct-sum solvers build: the same horizon mask, direction cosines,
 celestial pole and ``sphere_exact`` Gaussian nodes, from the solvers' own host
-helpers.  The checks in the run stay; this pass only moves the first refusal
-ahead of the solve.
+helpers.  It visits them in the run's order (time samples, channels, antenna
+rows, then the chain from the sky inward: ``Z``, ``T``, ``P``) and applies each
+``T`` and ``Z`` elevation floor before the tolerances, as ``compute_jones_batch``
+does, so where only these refusals apply the first one raised is the one a
+single-worker run raises first.  A refusal from another term, the beam for
+instance, is not looked for here and still comes from the run.  The checks in
+the run stay; this pass only moves the first refusal ahead of the solve.
 
 It changes no number: it calls the terms' refusal methods and nothing else.  A
 direction batch padded for the compiled kernel repeats directions, which no
@@ -55,11 +60,11 @@ def refuse_shared_geometry_before_solve(
     """Raise the first ``array_reference`` refusal of a ``rime`` run, if any.
 
     Call it inside the pinned Earth-orientation context, like the solvers.  A
-    run without ``array_reference`` geometry returns at once.  The error is the
-    one the run itself would raise at that time sample:
+    run without ``array_reference`` geometry returns at once.  Otherwise the
+    error is the run's own (see the module docstring for the order):
     :class:`~radiosim.core.receptor.InvalidReceptorConfigError` for the receptor
-    frame, :class:`~radiosim.core.jones_errors.InvalidJonesConfigError` for
-    ``T`` and ``Z``.
+    frame, :class:`~radiosim.core.jones_errors.InvalidJonesConfigError` for a
+    ``T`` or ``Z`` tolerance, and the terms' own errors for an elevation floor.
     """
     from radiosim.core.visibility import build_receptor_frame_term
 
@@ -70,17 +75,17 @@ def refuse_shared_geometry_before_solve(
         location=location,
     )
     frame = frame if frame is not None and frame.shared_geometry else None
+    # Every T and Z: the run applies their elevation floors ahead of P, whether
+    # or not they share the reference geometry.
     troposphere = tuple(
-        term
-        for term in jones_terms.chain_terms
-        if type(term) is TroposphereJones and term.shared_geometry is not None
+        term for term in jones_terms.chain_terms if type(term) is TroposphereJones
     )
     ionosphere = tuple(
-        term
-        for term in jones_terms.chain_terms
-        if type(term) is IonosphereJones and term.shared_geometry is not None
+        term for term in jones_terms.chain_terms if type(term) is IonosphereJones
     )
-    if frame is None and not troposphere and not ionosphere:
+    if frame is None and all(
+        term.shared_geometry is None for term in (*troposphere, *ionosphere)
+    ):
         return
     pairs = tuple(instrument.selected_pairs)
     channels = np.asarray(frequencies, dtype=np.float64)
@@ -171,6 +176,8 @@ def _check_component(
         _host_preprocess_time_step,  # pyright: ignore[reportPrivateUsage]
     )
 
+    opacity = any(term.opacity is not None for term in troposphere)
+    channels = frequencies.size if opacity else 1
     for time_idx, obstime in enumerate(time_grid.as_astropy()):
         above, altitude, azimuth = _host_preprocess_time_step(
             coordinates, obstime, location
@@ -190,26 +197,36 @@ def _check_component(
             local_sidereal_time_rad=pole.local_sidereal_time_rad,
         )
         time_mjd = float(obstime.mjd)
-        for row in rows:
-            if frame is not None:
-                frame.reject_shared_geometry(row, directions, time_idx)
-            for term in troposphere:
-                # The delay bound reads no frequency; an opacity one does.
-                channels = range(frequencies.size if term.opacity is not None else 1)
-                for freq_idx in channels:
-                    term.reject_shared_geometry(
-                        row,
-                        directions,
-                        freq_idx=freq_idx,
-                        frequency_hz=float(frequencies[freq_idx]),
-                        time_mjd=time_mjd,
-                        time_idx=time_idx,
-                    )
-            for term in ionosphere:
-                term.reject_shared_geometry(
-                    row,
-                    directions,
-                    time_mjd=time_mjd,
-                    time_idx=time_idx,
-                    slant_tecu=term.slant_tec_tecu(row, directions, time_mjd=time_mjd),
-                )
+        # The solve's own order: channels, then antenna rows, then the chain from
+        # the sky inward (Z, T, P), each term's elevation floor before its
+        # tolerance.  Only an opacity bound reads the channel, so the later
+        # channels repeat only that term.
+        for freq_idx in range(channels):
+            for row in rows:
+                for term in ionosphere if freq_idx == 0 else ():
+                    term.reject_low_elevation(directions, row)
+                    if term.shared_geometry is not None:
+                        term.reject_shared_geometry(
+                            row,
+                            directions,
+                            time_mjd=time_mjd,
+                            time_idx=time_idx,
+                            slant_tecu=term.slant_tec_tecu(
+                                row, directions, time_mjd=time_mjd
+                            ),
+                        )
+                for term in troposphere:
+                    if freq_idx > 0 and term.opacity is None:
+                        continue
+                    term.reject_low_elevation(directions, row)
+                    if term.shared_geometry is not None:
+                        term.reject_shared_geometry(
+                            row,
+                            directions,
+                            freq_idx=freq_idx,
+                            frequency_hz=float(frequencies[freq_idx]),
+                            time_mjd=time_mjd,
+                            time_idx=time_idx,
+                        )
+                if freq_idx == 0 and frame is not None:
+                    frame.reject_shared_geometry(row, directions, time_idx)

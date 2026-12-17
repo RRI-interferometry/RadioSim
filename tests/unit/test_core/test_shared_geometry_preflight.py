@@ -3,8 +3,8 @@
 ``refuse_shared_geometry_before_solve`` runs the checks that ``P``, ``T`` and ``Z``
 make inside ``compute_jones_batch`` over every time sample first.  Each test that
 refuses compares the refusal made before the solve with the one the solve itself
-makes when that pass is switched off: the same text means the same directions,
-time sample, antenna and bound.
+makes when that pass is switched off: the same text means the same refusal, at
+the same directions, time sample, antenna and bound.
 """
 
 from __future__ import annotations
@@ -183,22 +183,80 @@ def _refusal_before_and_during(
     return str(before.value), str(during.value)
 
 
-_CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], type[Exception]]] = {
+_SHARED = "antenna_geometry: 'array_reference'"
+_FLOOR = "minimum_elevation_deg=10.0"
+_LOW = (3.0, 100.0)
+
+
+def _floored(block: dict[str, Any]) -> dict[str, Any]:
+    return {**block, "minimum_elevation_deg": 10.0}
+
+
+_CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], type[Exception], str]] = {
+    # The elevation floor comes before the tolerance, as in compute_jones_batch.
+    "T floor": (
+        lambda work: _point_document(
+            work,
+            source_deg=_LOW,
+            jones={"T": _shared(_floored(T_BLOCK), slant_delay_m=1e-9)},
+        ),
+        InvalidJonesConfigError,
+        _FLOOR,
+    ),
+    "Z floor": (
+        lambda work: _point_document(
+            work,
+            source_deg=_LOW,
+            jones={"Z": _shared(_floored(Z_BLOCK), slant_tec_tecu=1e-9)},
+        ),
+        InvalidJonesConfigError,
+        _FLOOR,
+    ),
+    # A per_antenna T's floor, at the reference antenna, before Z's tolerance
+    # at the other one.
+    "per_antenna T floor, shared Z": (
+        lambda work: _point_document(
+            work,
+            source_deg=_LOW,
+            jones={
+                "T": {**_floored(T_BLOCK), "antenna_geometry": "per_antenna"},
+                "Z": _shared(Z_BLOCK, slant_tec_tecu=1e-12),
+            },
+        ),
+        InvalidJonesConfigError,
+        _FLOOR,
+    ),
+    # The chain from the sky inward: Z before T before P.
+    "point Z, T and frame": (
+        lambda work: _point_document(
+            work,
+            receptors=_frame(1e-12),
+            jones={
+                "T": _shared(T_BLOCK, slant_delay_m=1e-12),
+                "Z": _shared(Z_BLOCK, slant_tec_tecu=1e-12),
+            },
+        ),
+        InvalidJonesConfigError,
+        "jones.Z.antenna_geometry",
+    ),
     "point T": (
         lambda work: _point_document(
             work, jones={"T": _shared(T_BLOCK, slant_delay_m=1e-12)}
         ),
         InvalidJonesConfigError,
+        _SHARED,
     ),
     "point Z": (
         lambda work: _point_document(
             work, jones={"Z": _shared(Z_BLOCK, slant_tec_tecu=1e-12)}
         ),
         InvalidJonesConfigError,
+        _SHARED,
     ),
     "point frame": (
         lambda work: _point_document(work, receptors=_frame(1e-12)),
         InvalidReceptorConfigError,
+        _SHARED,
     ),
     "sphere_exact Gaussian T": (
         lambda work: _point_document(
@@ -208,22 +266,26 @@ _CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], type[Exception]]] = {
             jones={"T": _shared(T_BLOCK, slant_delay_m=1e-12)},
         ),
         InvalidJonesConfigError,
+        _SHARED,
     ),
     "healpix T": (
         lambda work: _sky_document(
             work, "healpix", jones={"T": _shared(T_BLOCK, slant_delay_m=1e-12)}
         ),
         InvalidJonesConfigError,
+        _SHARED,
     ),
     "hybrid Z": (
         lambda work: _sky_document(
             work, "hybrid", jones={"Z": _shared(Z_BLOCK, slant_tec_tecu=1e-12)}
         ),
         InvalidJonesConfigError,
+        _SHARED,
     ),
     "hybrid frame": (
         lambda work: _sky_document(work, "hybrid", receptors=_frame(1e-12)),
         InvalidReceptorConfigError,
+        _SHARED,
     ),
 }
 
@@ -232,11 +294,11 @@ _CASES: dict[str, tuple[Callable[[Path], dict[str, Any]], type[Exception]]] = {
 def test_the_refusal_comes_before_the_solve_and_reads_as_the_solve_s(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    build, error = _CASES[case]
+    build, error, expected = _CASES[case]
     before, during = _refusal_before_and_during(
         monkeypatch, build(tmp_path), tmp_path, error
     )
-    assert "antenna_geometry: 'array_reference'" in before
+    assert expected in before
     assert before == during
 
 
