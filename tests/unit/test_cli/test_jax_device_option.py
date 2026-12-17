@@ -196,6 +196,25 @@ def test_simulate_refuses_jax_without_a_device(
     assert recording_simulator.instances == []
 
 
+@pytest.mark.parametrize("mode", ["config", "simulate"])
+def test_a_jax_device_without_a_backend_suggests_adding_backend_jax(
+    tmp_path: Path, recording_simulator, mode: str
+) -> None:
+    """The refusal tells a user who typed no backend which flag is missing."""
+    arguments = (
+        ["--config", str(_numpy_document(tmp_path)), "--jax-device", "cpu"]
+        if mode == "config"
+        else _simulate_args(tmp_path, "--jax-device", "cpu")
+    )
+
+    result = CliRunner().invoke(cli, arguments)
+
+    assert result.exit_code != 0
+    assert "only valid when execution.backend='jax'" in result.output
+    assert "add --backend jax beside --jax-device" in result.output
+    assert recording_simulator.instances == []
+
+
 def test_validate_names_the_device_it_leaves_to_setup(tmp_path: Path) -> None:
     """``validate`` reads the device name and says the device itself is checked later."""
     config_path = write_config_yaml(

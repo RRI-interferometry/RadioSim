@@ -4743,6 +4743,9 @@ def _jax_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                 "jax_block_forbidden",
                 "execution.jax is only valid when execution.backend='jax'; "
                 f"execution.backend={execution.backend!r} never reads it.",
+                "Set execution.backend to 'jax' (on the command line, add "
+                "--backend jax beside --jax-device), or remove execution.jax "
+                "(--jax-device) to run on another backend.",
             )
         ]
     if (
