@@ -40,8 +40,11 @@ The policy is:
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterator
+import math
+import threading
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Final, TypeVar, cast
 
@@ -60,6 +63,8 @@ __all__ = [
     "IERS_PACKAGE",
     "IERS_RANGE_CODE",
     "IERS_RESOURCE",
+    "EARTH_ORIENTATION_USE_SCHEMA",
+    "EarthOrientationReads",
     "IersCoverageError",
     "IersTableCoverage",
     "InstalledIers",
@@ -68,9 +73,12 @@ __all__ = [
     "installed_iers",
     "pinned_earth_orientation",
     "pinned_earth_orientation_for_discarded_values",
+    "recording_earth_orientation_reads",
     "require_iers_coverage",
     "runs_under_pinned_earth_orientation",
+    "unrecorded_earth_orientation_reads",
     "utc_times_in_iers_range",
+    "validate_earth_orientation_use",
 ]
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -260,6 +268,265 @@ def require_iers_coverage(time_grid: Any) -> None:
     )
 
 
+#: The literal naming the shape of an Earth-orientation use record.
+EARTH_ORIENTATION_USE_SCHEMA: Final = "radiosim.earth-orientation-use.v2"
+
+#: The table's flag column of each quantity.  IERS Bulletin A flags UT1-UTC and
+#: polar motion in separate columns, and they need not change on the same row.
+_FLAG_COLUMNS: Final[dict[str, str]] = {
+    "ut1_utc": "UT1Flag",
+    "polar_motion": "PolPMFlag",
+}
+
+#: The quantity each interpolated column belongs to.  Astropy reads UT1-UTC as
+#: ``UT1_UTC`` and polar motion as ``PM_x`` and ``PM_y``; the celestial-pole
+#: offsets ``dX_2000A`` / ``dY_2000A`` are neither, and no RadioSim path reads
+#: them.
+_QUANTITY_OF_COLUMN: Final[dict[str, str]] = {
+    "UT1_UTC": "ut1_utc",
+    "PM_x": "polar_motion",
+    "PM_y": "polar_motion",
+}
+
+#: A row's flag, in astropy's words (``FROM_IERS_B``, ``FROM_IERS_A``,
+#: ``FROM_IERS_A_PREDICTION``): a final Bulletin B value, a measured Bulletin A
+#: value, or a Bulletin A prediction.
+_ROW_KINDS: Final[dict[str, str]] = {
+    "B": "bulletin_b",
+    "I": "bulletin_a_measured",
+    "P": "bulletin_a_predicted",
+}
+
+#: The keys of one quantity's entry in a use record.
+_ENTRY_KEYS: Final[tuple[str, ...]] = (
+    "predicted",
+    "row_kinds",
+    "first_row_mjd",
+    "last_row_mjd",
+    "last_unpredicted_row_mjd",
+)
+
+
+class EarthOrientationReads:
+    """The rows of the pinned table that observed reads gave a nonzero weight.
+
+    Filled by :func:`recording_earth_orientation_reads` from every UT1-UTC and
+    polar-motion interpolation the table performs while recording, whichever
+    code path, thread or library made it.  Safe to fill from several threads.
+    """
+
+    __slots__ = ("_lock", "_rows")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._rows: dict[str, set[int]] = {
+            quantity: set() for quantity in _FLAG_COLUMNS
+        }
+
+    def add(self, quantity: str, rows: Iterable[int]) -> None:
+        """Note that a read of ``quantity`` gave each of ``rows`` a weight."""
+        with self._lock:
+            self._rows[quantity].update(int(row) for row in rows)
+
+    def rows(self, quantity: str) -> tuple[int, ...]:
+        """Return the sorted row indices ``quantity``'s reads used."""
+        with self._lock:
+            return tuple(sorted(self._rows[quantity]))
+
+    def record(self, table: Any = None) -> dict[str, object]:
+        """Return the use record of the reads observed so far.
+
+        Per quantity: whether any read gave a row flagged ``P`` (a Bulletin A
+        prediction) a nonzero weight, the kinds of row read, the dates of the
+        first and last row read, and the date of the table's last row before
+        its first prediction.  ``table`` defaults to the pinned table, the one
+        :func:`recording_earth_orientation_reads` watches by default.
+        """
+        resolved = installed_iers().table if table is None else table
+        row_mjd = np.asarray(resolved["MJD"].value, dtype=np.float64)
+        record: dict[str, object] = {"schema": EARTH_ORIENTATION_USE_SCHEMA}
+        for quantity, column in _FLAG_COLUMNS.items():
+            flags = np.asarray(resolved[column]).astype(str)
+            predicted_rows = np.flatnonzero(flags == "P")
+            used = np.asarray(self.rows(quantity), dtype=np.intp)
+            unknown = sorted(set(flags[used].tolist()) - set(_ROW_KINDS))
+            if unknown:
+                raise ValueError(
+                    f"{column} has flags RadioSim cannot classify: {unknown}"
+                )
+            kinds = sorted({_ROW_KINDS[str(flag)] for flag in flags[used]})
+            record[quantity] = {
+                "predicted": bool(np.any(flags[used] == "P")),
+                "row_kinds": kinds,
+                "first_row_mjd": float(row_mjd[used[0]]) if used.size else None,
+                "last_row_mjd": float(row_mjd[used[-1]]) if used.size else None,
+                "last_unpredicted_row_mjd": (
+                    float(row_mjd[int(predicted_rows[0]) - 1])
+                    if predicted_rows.size and int(predicted_rows[0]) > 0
+                    else None
+                ),
+            }
+        return record
+
+
+#: Set inside :func:`unrecorded_earth_orientation_reads`, per thread context.
+_UNRECORDED: ContextVar[bool] = ContextVar("radiosim_unrecorded_iers", default=False)
+
+#: The recordings now open on each watched table, by ``id(table)``.
+_RECORDINGS: dict[int, tuple[Any, list[EarthOrientationReads]]] = {}
+_RECORDINGS_LOCK = threading.Lock()
+
+
+def _rows_read(table: Any, jd1: Any, jd2: Any) -> np.ndarray:
+    """Return the rows astropy's ``IERS._interpolate`` weighs for these instants.
+
+    The same arithmetic as astropy's: the row at or below each instant's whole
+    MJD day and the row above, weighted linearly by the instant's offset from
+    the lower row; outside the table the end row's value is carried.  A row
+    whose weight is exactly zero is not read.
+    """
+    day, fraction = table.mjd_utc(jd1, jd2)
+    day = np.atleast_1d(np.asarray(day, dtype=np.float64)).ravel()
+    fraction = np.atleast_1d(np.asarray(fraction, dtype=np.float64)).ravel()
+    row_mjd = np.asarray(table["MJD"].value, dtype=np.float64)
+    upper = np.searchsorted(row_mjd, day, side="right")
+    above = np.clip(upper, 1, row_mjd.size - 1)
+    below = above - 1
+    weight = (day - row_mjd[below] + fraction) / (row_mjd[above] - row_mjd[below])
+    inside = (upper > 0) & (upper < row_mjd.size)
+    rows = np.concatenate(
+        [
+            below[inside & (weight != 1.0)],
+            above[inside & (weight != 0.0)],
+            np.zeros(int(np.count_nonzero(upper == 0)), dtype=np.intp),
+            np.full(
+                int(np.count_nonzero(upper == row_mjd.size)),
+                row_mjd.size - 1,
+                dtype=np.intp,
+            ),
+        ]
+    )
+    return np.unique(rows)
+
+
+def _recording_interpolate(table: Any) -> Callable[..., Any]:
+    """Return ``table``'s ``_interpolate``, noting each read before making it."""
+
+    def interpolate(
+        jd1: Any, jd2: Any, columns: Sequence[str], source: Any = None
+    ) -> Any:
+        quantities = {
+            _QUANTITY_OF_COLUMN[column]
+            for column in columns
+            if column in _QUANTITY_OF_COLUMN
+        }
+        if quantities and not _UNRECORDED.get():
+            with _RECORDINGS_LOCK:
+                entry = _RECORDINGS.get(id(table))
+                logs = tuple(entry[1]) if entry is not None else ()
+            if logs:
+                rows = _rows_read(table, jd1, jd2)
+                for log in logs:
+                    for quantity in quantities:
+                        log.add(quantity, rows.tolist())
+        # Looked up on each call, so a hook on the class still sees the read.
+        return type(table)._interpolate(table, jd1, jd2, columns, source)
+
+    return interpolate
+
+
+@contextmanager
+def recording_earth_orientation_reads(
+    reads: EarthOrientationReads, table: Any = None
+) -> Iterator[EarthOrientationReads]:
+    """Note in ``reads`` every UT1-UTC and polar-motion read ``table`` makes.
+
+    ``table`` defaults to the pinned table every solver reads.  Reads by any
+    thread are noted, because astropy and RadioSim's workers all interpolate
+    through that one table object; reads inside
+    :func:`unrecorded_earth_orientation_reads` are not.  Recordings may nest
+    and overlap: each notes the reads made while it is open.
+    """
+    watched = installed_iers().table if table is None else table
+    with _RECORDINGS_LOCK:
+        entry = _RECORDINGS.setdefault(id(watched), (watched, []))
+        if not entry[1]:
+            watched._interpolate = _recording_interpolate(watched)
+        entry[1].append(reads)
+    try:
+        yield reads
+    finally:
+        with _RECORDINGS_LOCK:
+            logs = _RECORDINGS[id(watched)][1]
+            del logs[next(i for i, log in enumerate(logs) if log is reads)]
+            if not logs:
+                del watched._interpolate
+                del _RECORDINGS[id(watched)]
+
+
+@contextmanager
+def unrecorded_earth_orientation_reads() -> Iterator[None]:
+    """Leave the reads of the enclosed block, in this thread, out of every record.
+
+    For a library call whose Earth-orientation values RadioSim discards (see
+    :func:`pinned_earth_orientation_for_discarded_values`).
+    """
+    token = _UNRECORDED.set(True)
+    try:
+        yield
+    finally:
+        _UNRECORDED.reset(token)
+
+
+def validate_earth_orientation_use(record: Any) -> None:
+    """Raise ``ValueError`` unless ``record`` has the shape of a use record."""
+    if not isinstance(record, Mapping):
+        raise ValueError("an Earth-orientation use record must be a mapping")
+    typed = cast(Mapping[str, Any], record)
+    if set(typed) != {"schema", *_FLAG_COLUMNS}:
+        raise ValueError("an Earth-orientation use record has unexpected keys")
+    if typed["schema"] != EARTH_ORIENTATION_USE_SCHEMA:
+        raise ValueError("an Earth-orientation use record has an unknown schema")
+    for quantity in _FLAG_COLUMNS:
+        raw: object = typed[quantity]
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"{quantity} must be a mapping")
+        entry = cast(Mapping[str, object], raw)
+        if set(entry) != set(_ENTRY_KEYS):
+            raise ValueError(f"{quantity} has unexpected keys")
+        listed = entry["row_kinds"]
+        if not isinstance(listed, (list, tuple)):
+            raise ValueError(f"{quantity}.row_kinds must be a list")
+        kinds = [str(kind) for kind in cast("Sequence[object]", listed)]
+        if not all(kind in _ROW_KINDS.values() for kind in kinds) or kinds != sorted(
+            set(kinds)
+        ):
+            raise ValueError(f"{quantity}.row_kinds is invalid")
+        predicted = entry["predicted"]
+        if type(predicted) is not bool or predicted != (
+            "bulletin_a_predicted" in kinds
+        ):
+            raise ValueError(f"{quantity}.predicted disagrees with its row kinds")
+        dates: dict[str, float | None] = {}
+        for key in ("first_row_mjd", "last_row_mjd", "last_unpredicted_row_mjd"):
+            value = entry[key]
+            if value is not None and (
+                type(value) is not float or not math.isfinite(value)
+            ):
+                raise ValueError(f"{quantity}.{key} is invalid")
+            dates[key] = cast("float | None", value)
+        first, last = dates["first_row_mjd"], dates["last_row_mjd"]
+        if (first is None) != (not kinds) or (last is None) != (not kinds):
+            raise ValueError(f"{quantity} row dates disagree with its row kinds")
+        if first is not None and last is not None and first > last:
+            raise ValueError(f"{quantity}.first_row_mjd is after its last_row_mjd")
+        boundary = dates["last_unpredicted_row_mjd"]
+        if predicted and boundary is not None and last is not None and last <= boundary:
+            raise ValueError(
+                f"{quantity} is predicted but read no row after the last measured one"
+            )
+
+
 def _complete_leap_second_check() -> None:
     """Run astropy's once-per-process leap-second check while downloads are off.
 
@@ -305,13 +572,15 @@ def pinned_earth_orientation_for_discarded_values() -> Iterator[InstalledIers]:
     pinned table with ``auto_download`` off, but a time outside that table is
     tolerated (``iers_degraded_accuracy="ignore"``) because the value it would
     affect is discarded.  Never use this around a value a solver or a result
-    consumes; use :func:`pinned_earth_orientation` there.
+    consumes; use :func:`pinned_earth_orientation` there.  Its reads are left
+    out of every use record (:func:`unrecorded_earth_orientation_reads`).
     """
     from astropy.utils.iers import conf as iers_conf
 
     with (
         pinned_earth_orientation() as resolved,
         iers_conf.set_temp("iers_degraded_accuracy", "ignore"),
+        unrecorded_earth_orientation_reads(),
     ):
         yield resolved
 

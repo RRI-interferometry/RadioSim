@@ -45,6 +45,7 @@ from radiosim.io.standard_visibility import (
     to_pyuvdata_unprojected_convention,
 )
 from tests.fixtures.configs import visibility_section
+from tests.support.earth_orientation import centre_record
 from tests.support.uvfits_choices import uvfits_choices_for, uvfits_choices_if
 
 
@@ -173,6 +174,7 @@ def build_standard_result(
         receptor_visibilities=receptor,
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
+        earth_orientation=centre_record(simulator.config.observation.time_grid),
         frequencies_hz=frequencies_hz,
         channel_widths_hz=channel_widths_hz,
         instrument=simulator.instrument,
@@ -1416,6 +1418,7 @@ def build_mmode_result(
         receptor_visibilities=receptor,
         backend=backend,
         time_grid=time_grid,
+        earth_orientation=centre_record(time_grid),
         frequencies_hz=frequencies_hz,
         channel_widths_hz=channel_widths_hz,
         instrument=simulator.instrument,

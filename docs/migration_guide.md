@@ -23,6 +23,22 @@ one typed source and does not preserve compatibility aliases.
   10.0165 TECU column with a source at 89.99 deg, where the old refusal printed `4.27e-09` and a
   tolerance of `4.27e-09` is now refused.
 
+## Earth-orientation record and HDF5 schema `7.0.0`
+
+- Results carry `earth_orientation`, which says whether any read the run made
+  of the pinned IERS table used a predicted UT1-UTC or polar-motion value. HDF5 files
+  move to schema `7.0.0` with the required dataset
+  `provenance/earth_orientation_json`; `6.0.0` files are refused, so re-run the
+  simulation to write a `7.0.0` file. The summary JSON moves to `1.4.0`.
+- Code that builds results by hand passes `earth_orientation=` to
+  `build_simulation_result` and `build_loaded_simulation_result`: the record
+  of the reads, from `radiosim.core.iers.EarthOrientationReads.record()` filled
+  inside `recording_earth_orientation_reads`.
+- Every `provenance_sha256` changes once. `scientific_sha256` does not change
+  because of the record.
+- m-mode: a turbulent `jones.Z` listed in `jones.Q.bandwidth_delay_terms` is
+  now accepted where the truncation gate used to refuse it.
+
 ## m-mode: `Q` with delays that differ between feeds
 
 An `execution.simulator: mmode` run whose `jones.Q.bandwidth_delay_terms`

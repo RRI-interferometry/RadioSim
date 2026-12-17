@@ -17,7 +17,9 @@ closed form and its own derivative.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
+import inspect
 import math
 from fractions import Fraction
 from pathlib import Path
@@ -358,6 +360,104 @@ def test_a_listed_troposphere_or_ionosphere_delay_is_continued_with_its_term(
     assert _relative(_harmonic_cube(request, lmax=32, nside=16), _rime(request)) < (
         FRAME_BOUND
     )
+
+
+def _kernel_context(request: Any) -> Any:
+    from radiosim.core.mmode.frame import build_frozen_frame
+
+    grid = request.era_grid
+    longitude, latitude, height = solver._site_geodetic(  # pyright: ignore[reportPrivateUsage]
+        request.location
+    )
+    frame = build_frozen_frame(
+        start_time=grid.start_time_iso,
+        longitude_deg=longitude,
+        latitude_deg=latitude,
+        height_m=height,
+    )
+    return solver._kernel_context(request, frame, grid)  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize("output_basis", [None, "circular"], ids=["linear", "circular"])
+def test_the_certified_ceiling_carries_the_share_sum_of_a_reflection(
+    tmp_path: Path, output_basis: str | None
+) -> None:
+    """The direct oracle's integrand ceiling bounds ``Q``'s per-product factor.
+
+    ``Rc`` gives each antenna a direct path and one delayed by the cable, ``1``
+    and ``a exp(-2 pi i nu tau)``, so a product of two antennas has four paths
+    whose shares of the unsmeared product sum in magnitude to
+    ``(1 + a)^2 / |1 + a exp(-2 pi i nu tau)|^2``: 361 at ``a = 0.9`` and a half
+    turn of phase (``tau = 30 ns`` at 50 MHz).  Each share is smeared by its own
+    ``sinc``, so the factor is bounded by that sum and not by one; a basis
+    transform after it adds ``sqrt(2)``.  No test failed when the factor was left
+    out of the ceiling (checkpoint-2 review, N2).
+    """
+    amplitude, cable_delay_s = 0.9, 3e-8
+    request = _request(
+        tmp_path,
+        jones={
+            "Rc": {"amplitude": amplitude, "cable_delay_s": cable_delay_s},
+            "Q": _smearing("Rc"),
+        },
+        output_basis=output_basis,
+    )
+    context = _kernel_context(request)
+    assert context.native_feeds
+    phases = 2.0 * math.pi * np.asarray(FREQUENCIES) * cable_delay_s
+    share_sum = float(
+        np.max(
+            (1.0 + amplitude) ** 2 / np.abs(1.0 + amplitude * np.exp(-1j * phases)) ** 2
+        )
+    )
+    assert share_sum > 360.0
+    mixing = math.sqrt(2.0) if output_basis == "circular" else 1.0
+    payload, beam = 2.5, 1.7
+    expected = (
+        payload
+        * 0.5
+        * beam**2
+        * solver._closure_entry_ceiling(context)  # pyright: ignore[reportPrivateUsage]
+        * share_sum
+        * mixing
+    )
+    ceiling = solver._direct_integrand_ceiling(  # pyright: ignore[reportPrivateUsage]
+        context, payload_magnitude=payload, beam_peak_ceiling=beam
+    )
+    assert expected * (1.0 - 1e-12) <= ceiling <= expected * (1.0 + 1e-12)
+
+
+def test_the_direct_cubes_take_their_ceiling_from_the_certified_helper() -> None:
+    """The test above pins :func:`_direct_integrand_ceiling`; this pins its use.
+
+    Running the certificate with ``Rc`` and ``Q`` is a slow test, and a ceiling
+    built inline without ``Q``'s factor would leave every fast test green
+    (verification of N2), so the call site is checked in the source: the one
+    ``ceiling`` the direct cubes compute comes from the helper, and they never
+    call ``magnitude_ceiling`` themselves.
+    """
+    tree = ast.parse(inspect.getsource(solver._direct_cubes))  # pyright: ignore[reportPrivateUsage]
+    calls = [
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    assert "magnitude_ceiling" not in calls
+    assignments = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "ceiling" for t in node.targets)
+    ]
+    assert len(assignments) == 1
+    value = assignments[0].value
+    assert isinstance(value, ast.Call)
+    assert isinstance(value.func, ast.Name)
+    assert value.func.id == "_direct_integrand_ceiling"
+    assert [keyword.arg for keyword in value.keywords] == [
+        "payload_magnitude",
+        "beam_peak_ceiling",
+    ]
 
 
 def _low_cube(request: Any, *, lmax: int, nside: int) -> np.ndarray:

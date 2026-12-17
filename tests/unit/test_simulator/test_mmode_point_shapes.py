@@ -369,18 +369,21 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: The checkpoint 2 repair (``Q``'s per-feed smearing in the m-mode kernel)
 #: moved every cell through the governed source bytes alone, the cube
 #: bit-identical in all four cells; osx-arm64 Python 3.11 was ``ff1cf86b...``.
+#: Queue rows F07, N1 and N2 changed the governed ``solver.py`` again and moved
+#: every cell the same way, the cube bit-identical in all four cells to
+#: ``f4e26a4f``'s; osx-arm64 Python 3.11 was ``ddba9760...``.
 POINT_ONLY_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "ddba9760c31b1ceb32baeaf7f89e2bb3126ce41a0453a065ca540ee8650cdbb4"
+        "32b3ab70a4d37a35fc74bf1a1e820cd9b776bc145685e19aa8ef57e3564fa339"
     ),
     "osx-arm64-py312": (
-        "b348eede1c1f9823d6d794849c89e34e5dc6b630cad0535765c9d7b85dd38d4b"
+        "bccb920ec00aa19e72b93b13aa41bdf28693a3ed722042520c5d8d7be038430d"
     ),
     "linux-64-py311": (
-        "79fa7564280b6245c73aba1a1d8528f2b0479fae4a584e58649fe48bcfb17c59"
+        "3522a577e32b2a7b01a509ffce2f66167521411f6770f86cce9c60795d45e045"
     ),
     "linux-64-py312": (
-        "09744695524aa3b9a699d35e2b6167ffe1f21139ef798a7a875a231b23971c45"
+        "8c8604923a6372e97d7ff20b21534c5d7caa315bc32fd483bd66f2208c2b8a37"
     ),
 }
 

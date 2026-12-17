@@ -339,7 +339,7 @@ def test_the_error_names_the_format_the_hdf5_reader_implements():
     assert UnsupportedSchemaVersionError.SUPPORTED_VERSION == SCHEMA_VERSION
 
 
-@pytest.mark.parametrize("future", ["6.0.1", "6.1.0", "7.0.0", "999.0.0"])
+@pytest.mark.parametrize("future", ["7.0.1", "7.1.0", "8.0.0", "999.0.0"])
 def test_an_unknown_future_format_is_rejected_with_an_upgrade_message(
     saved,
     tmp_path,
@@ -361,7 +361,7 @@ def test_an_unknown_future_format_is_rejected_with_an_upgrade_message(
 
 @pytest.mark.parametrize(
     "old",
-    ["5.0.0", "4.0.0", "3.0.0", "2.0.0", "1.0.0", "4", "banana", "6.0.\u00b2"],
+    ["6.0.0", "5.0.0", "4.0.0", "3.0.0", "2.0.0", "1.0.0", "4", "banana", "7.0.\u00b2"],
 )
 def test_an_older_or_unparseable_format_keeps_the_rerun_guidance(
     saved,
@@ -408,6 +408,7 @@ def _summary_provenance_digest(document: dict) -> str:
             "solver_provenance",
             {"iers_package_version": document["solver"]["iers_package_version"]},
         )
+    _oracle_json(digest, "earth_orientation", document["earth_orientation"])
     return digest.hexdigest()
 
 
@@ -417,7 +418,7 @@ def test_the_summary_provenance_digest_is_recomputable_from_the_document(saved):
 
     assert document["schema"] == {
         "name": "radiosim.result-summary",
-        "version": "1.3.0",
+        "version": "1.4.0",
     }
     assert (
         _summary_provenance_digest(document)

@@ -29,6 +29,7 @@ from tests.unit.test_core.test_mmode_jones_terms import (
     _harmonic_cube,  # pyright: ignore[reportPrivateUsage]
     _mapping,  # pyright: ignore[reportPrivateUsage]
     _request,  # pyright: ignore[reportPrivateUsage]
+    _smearing,  # pyright: ignore[reportPrivateUsage]
 )
 
 #: One source 1.5 degrees from the pole: its pierce point moves slowly, so an
@@ -317,6 +318,56 @@ def test_the_background_context_is_the_constant_column(tmp_path: Path) -> None:
     assert np.max(np.abs(full["I"] - expected["I"])) > 1e-3
 
 
+#: A wide channel, so that ``Q``'s bandwidth envelope reads the screen's delay
+#: strongly enough to matter.
+WIDE_CHANNEL_HZ = 2e7
+
+
+def _listed_request(root: Path, kind: str) -> Any:
+    """A run whose ``Q`` lists ``Z`` in its bandwidth delays, 20 MHz channel."""
+    mapping = _mapping(
+        root,
+        jones={**_screen(kind=kind), "Q": _smearing("Z")},
+        frequencies=(FREQUENCY_HZ,),
+        points=POLAR,
+    )
+    mapping["obs_frequency"]["channel_widths_hz"] = [WIDE_CHANNEL_HZ]
+    simulator = Simulator.from_mapping(mapping, base_dir=root)
+    simulator.setup()
+    return simulator.build_solve_request()
+
+
+def test_a_delay_listed_in_q_takes_the_background_column_too(tmp_path: Path) -> None:
+    """``Q``'s envelope reads ``Z``'s group delay from the background as well.
+
+    The chain's ``Z`` is the solver's own copy, so swapping it left ``Q`` with
+    the turbulent original and the background kernel carried the screen's
+    structure into the harmonic path (checkpoint-2 review, N1: a public run with
+    ``Q: [Z]`` was refused by the truncation gate).
+    """
+    from radiosim.core.jones.ionosphere import ResolvedTecModel
+
+    frame, context, cirs, _stokes = _solver_inputs(
+        _listed_request(tmp_path / "t", "turbulent")
+    )
+    _frame, plain, _cirs, _ = _solver_inputs(
+        _listed_request(tmp_path / "c", "constant")
+    )
+    background = solver.background_screen_context(context)
+    (smearing,) = background.baseline_terms
+    assert type(smearing.non_geometric_delays.ionosphere.tec_model) is (
+        ResolvedTecModel
+    )
+    enu = solver._frozen_track(frame, cirs[0], np.linspace(0.0, 1.0, 37))  # pyright: ignore[reportPrivateUsage]
+    fields = ("I", "Q", "U", "V")
+    actual = solver.section6_kernel(background, enu, stokes_fields=fields)
+    expected = solver.section6_kernel(plain, enu, stokes_fields=fields)
+    full = solver.section6_kernel(context, enu, stokes_fields=fields)
+    for name in fields:
+        assert np.array_equal(actual[name], expected[name])
+    assert np.max(np.abs(full["I"] - expected["I"])) > 1e-3
+
+
 def test_the_fluctuation_is_the_rime_difference(tmp_path: Path) -> None:
     """``rime`` with the screen less ``rime`` with its background column.
 
@@ -467,3 +518,38 @@ def test_a_turbulent_run_passes_the_certificate_and_the_gate(tmp_path: Path) -> 
     assert abs(gate.deficit_max_jy - other.deficit_max_jy) < 1e-5 * scale
     difference = np.abs(cube - np.asarray(smooth.receptor_visibilities))
     assert float(np.max(difference)) > 3e-4 * scale
+
+
+@pytest.mark.slow
+def test_a_screen_listed_in_q_passes_the_gate_and_matches_rime(
+    tmp_path: Path,
+) -> None:
+    """A public run with ``Q: [Z]``, 0.02 TECU rms, 20 MHz channel.
+
+    Before the fix the gate refused it (tier 1c: 3.9e-4 Jy against a limit of
+    1.0e-8 Jy).  Measured after it: deficit 2.6e-4 of the largest visibility,
+    and 2.6e-4 and 2.3e-4 from ``rime`` at samples 0 and 24.
+    """
+    root = tmp_path / "t"
+    mapping = _mapping(
+        root,
+        jones={**_screen(rms_tecu=0.02), "Q": _smearing("Z")},
+        frequencies=(FREQUENCY_HZ,),
+        points=POLAR,
+        samples=49,
+    )
+    mapping["obs_frequency"]["channel_widths_hz"] = [WIDE_CHANNEL_HZ]
+    mapping["execution"]["mmode"]["quadrature_nside"] = 16
+    mapping["execution"]["solver"] = {"workers": 3}
+    simulator = Simulator.from_mapping(mapping, base_dir=root)
+    simulator.setup()
+    request = simulator.build_solve_request()
+    outcome = solver.solve_mmode(request)
+    gate = outcome.solver_record.direct_gate
+    assert gate.pass_
+    cube = np.asarray(outcome.receptor_visibilities)
+    scale = gate.reference_max_jy
+    for sample in (0, 24):
+        expected = _rime_exposure(request, sample, panels=160)
+        gap = np.abs(cube[sample].reshape(expected.shape) - expected)
+        assert float(np.max(gap)) < gate.deficit_max_jy + 2e-5 * scale

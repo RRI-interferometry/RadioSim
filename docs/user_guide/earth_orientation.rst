@@ -83,7 +83,8 @@ Coverage: dates outside the table fail closed
 
 The table holds measured values up to its release date and IERS Bulletin A
 predictions for about a year after it. Predicted values are accepted, as
-m-mode always accepted them. An observation with any sample centre outside the
+m-mode always accepted them, and the result says whether it used any (see
+`Predicted values in a result`_ below). An observation with any sample centre outside the
 table -- after its last predicted day, or before 1973 -- is rejected before any
 sky loading or solver work, with issue code ``iers_range`` on
 ``obs_time.start_time``:
@@ -99,6 +100,59 @@ sky loading or solver work, with issue code ``iers_range`` on
    obs_time inside that span, or install a newer astropy-iers-data (in this
    repository `pixi update astropy-iers-data`; otherwise
    `pip install -U astropy-iers-data`) and run again.
+
+Predicted values in a result
+----------------------------
+
+Every result carries an ``earth_orientation`` record. The table flags UT1-UTC
+(``UT1Flag``) and polar motion (``PolPMFlag``) in separate columns, so the
+record has one entry for each, ``ut1_utc`` and ``polar_motion``, with:
+
+* ``predicted`` -- whether any read used a predicted row;
+* ``row_kinds`` -- which kinds of row were read: ``bulletin_b`` (final),
+  ``bulletin_a_measured``, ``bulletin_a_predicted``;
+* ``first_row_mjd`` and ``last_row_mjd`` -- the first and last row read;
+* ``last_unpredicted_row_mjd`` -- the last row before the predictions start.
+
+The record is built from the reads themselves, not from a list of the instants
+a solver is expected to read. While :meth:`~radiosim.Simulator.preflight`,
+:meth:`~radiosim.Simulator.setup`,
+:meth:`~radiosim.Simulator.build_solve_request` and
+:meth:`~radiosim.Simulator.run` work, every UT1-UTC and polar-motion
+interpolation of the pinned table is noted, from any thread
+(:class:`radiosim.core.iers.EarthOrientationReads`). The table is interpolated
+linearly between the row at or below an instant and the row above it, so a read
+uses a predicted value once its instant lies strictly after the last measured
+row. The reads include, for example:
+
+* the sample centres both solvers transform the sky at;
+* with ``jones.Q.time_smearing``, the apparent sky motion, read 1 s and 2 s
+  either side of each sample centre, so a centre on the last measured row or
+  one second before it already uses a predicted row;
+* under m-mode, the exposure edges mapped through UT1-UTC and the frame
+  certificate, which reads across the whole sidereal cycle, so with an
+  ``integration_fraction`` below 1 it reads past the last exposure.
+
+Reads whose values RadioSim discards (pyuvdata's LSTs while a dataset's
+metadata is read) are left out. The UVFITS and Measurement Set exports read the
+table again after the run; those reads are not in the record, and the exported
+files carry the table digest but no predicted flag.
+
+In the table installed today (``astropy-iers-data`` 0.2025.8.25.0.36.58) both
+columns turn predicted after the row of 2025-08-14.
+
+The record follows from the table, whose digest is in ``scientific_sha256``,
+and from the run's instants and enabled terms, which are in it too, so it is
+bound by ``provenance_sha256`` only. It changes no visibility. It is written to
+the HDF5 result (``provenance/earth_orientation_json``) and to the summary JSON
+(``earth_orientation``).
+
+.. code-block:: python
+
+   result = simulator.run()
+   if result.earth_orientation["ut1_utc"]["predicted"]:
+       print("UT1-UTC came from IERS predictions up to MJD",
+             result.earth_orientation["ut1_utc"]["last_row_mjd"])
 
 A programmatic call that bypasses configuration resolution (a hand-built
 ``SkySolveRequest``, ``calculate_visibility`` or

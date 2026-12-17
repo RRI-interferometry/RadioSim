@@ -24,6 +24,7 @@ builds a simulator with :meth:`Simulator.from_parameters` and runs offline.
 
 from __future__ import annotations
 
+import functools
 import logging
 import math
 import threading
@@ -39,6 +40,10 @@ import numpy as np
 from astropy.constants import c as speed_of_light
 
 from radiosim.__about__ import __version__
+from radiosim.core.iers import (
+    EarthOrientationReads,
+    recording_earth_orientation_reads,
+)
 from radiosim.io.result_format import ResultFormat
 from radiosim.io.standard_visibility import (
     ExportFeedLabelOrder,
@@ -56,6 +61,8 @@ from radiosim.utils.logging import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from bokeh.models import UIElement
 
     from radiosim.core.beam import BeamSystem, LoadedBeamState, ResolvedBeamState
@@ -178,6 +185,24 @@ def _format_memory_bytes(value: int) -> str:
     return f"{amount:.1f} PB"
 
 
+def _records_earth_orientation_reads(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Note every Earth-orientation read ``method`` makes in the simulator's log.
+
+    The result's ``earth_orientation`` record is built from these observed
+    reads, so it covers whatever path read the table during :meth:`preflight`,
+    :meth:`setup`, :meth:`build_solve_request` (which maps and caches the
+    m-mode exposure grid) and :meth:`run`: the solvers, ``Q``'s apparent sky
+    motion, the m-mode frame certificate, and any reader added later.
+    """
+
+    @functools.wraps(method)
+    def recorded(self: Simulator, *args: Any, **kwargs: Any) -> Any:
+        with recording_earth_orientation_reads(self._earth_orientation_reads):
+            return method(self, *args, **kwargs)
+
+    return recorded
+
+
 class Simulator:
     """
     High-level API for radio interferometry visibility simulation.
@@ -258,6 +283,10 @@ class Simulator:
         self._instrument_state = None
         self._receptor_set: ResolvedReceptorSet | None = None
         self._jones_terms: ResolvedJonesTerms | None = None
+        #: Every row of the pinned Earth-orientation table this simulator's
+        #: preflight, setup and runs have read; the result's
+        #: ``earth_orientation`` record is built from it.
+        self._earth_orientation_reads = EarthOrientationReads()
         #: The receiver of the ``noise:`` section, resolved against the
         #: instrument and channels before any side effect; ``None`` without
         #: noise.
@@ -1129,6 +1158,7 @@ class Simulator:
         )
         return True
 
+    @_records_earth_orientation_reads
     def setup(self) -> Simulator:
         """
         Set up simulation components (antennas, baselines, sources).
@@ -1176,6 +1206,7 @@ class Simulator:
         finally:
             network_module.set_offline_policy(previous_offline_policy)
 
+    @_records_earth_orientation_reads
     def preflight(self) -> PreflightReport:
         """Run the setup and pre-solve checks that need no data.
 
@@ -1967,6 +1998,7 @@ class Simulator:
             self._era_grid = resolve_canonical_era_grid(obs_time)
         return self._era_grid
 
+    @_records_earth_orientation_reads
     def build_solve_request(self) -> SkySolveRequest:
         """Return the immutable request ``run()`` hands the selected strategy.
 
@@ -2046,6 +2078,7 @@ class Simulator:
             equinox=block.get("equinox"),
         )
 
+    @_records_earth_orientation_reads
     def run(self, *, progress: bool = True) -> SimulationResult:
         """
         Run the visibility simulation.
@@ -2235,6 +2268,8 @@ class Simulator:
             performance=performance,
             history=self._result_history(),
             noise=noise_plan,
+            # The rows of the pinned table every read so far gave a weight.
+            earth_orientation=self._earth_orientation_reads.record(),
         )
 
         if progress:

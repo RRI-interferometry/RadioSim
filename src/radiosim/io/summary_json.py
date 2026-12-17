@@ -36,7 +36,7 @@ from radiosim.io.result_errors import (
 from radiosim.io.result_format import ResultFormat, normalize_result_path
 
 SUMMARY_SCHEMA_NAME = "radiosim.result-summary"
-SUMMARY_SCHEMA_VERSION = "1.3.0"
+SUMMARY_SCHEMA_VERSION = "1.4.0"
 _MAX_SUMMARY_BYTES = 16 * 1024 * 1024
 _MAX_SUMMARY_NESTING = 32
 _MAX_SUMMARY_NODES = 100_000
@@ -517,6 +517,9 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
             # including the frame-certificate and bundled-IERS digests, so a
             # reader can never mistake one arm for the other.
             "solver": result.solver.to_snapshot(),
+            # Whether any read of the pinned IERS table used a predicted UT1-UTC
+            # or polar-motion value (summary ``1.4.0``, additive).
+            "earth_orientation": dict(result.earth_orientation),
             "execution": _execution_summary(result),
             "resolved_config": result.resolved_config,
             "configuration_provenance": result.configuration_provenance,
