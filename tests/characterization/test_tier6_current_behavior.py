@@ -1601,6 +1601,9 @@ def test_execution_config_expresses_worker_policy_in_two_typed_blocks() -> None:
         # ``execution.dask`` is required with ``backend='dask'`` and forbidden
         # with any other backend (queue row 12).
         "dask",
+        # ``execution.jax`` names the JAX device; it is required with
+        # ``backend='jax'`` and refused with any other backend.
+        "jax",
     }
     execution = ExecutionConfig()
     assert execution.sky_loading.max_workers is None
@@ -2021,6 +2024,7 @@ def test_the_benchmark_harness_task_and_performance_test_now_exist() -> None:
     assert performance == [
         "__init__.py",
         "test_backend_benchmarks.py",
+        "test_newer_term_benchmarks.py",
         "test_sci004_mmode.py",
     ]
     assert integration == [

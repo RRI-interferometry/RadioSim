@@ -128,12 +128,12 @@ ROWS: tuple[TermRow, ...] = (
     TermRow(
         "point_single_feeds",
         "point_sources",
-        cases._receptors(cases._single_feeds, "celestial"),
+        cases._receptors(cases._single_feeds("x and y, general optics"), "celestial"),
     ),
     TermRow(
         "point_tabulated_feeds",
         "point_sources",
-        cases._receptors(cases._tabulated_feeds, "celestial"),
+        cases._receptors(cases._tabulated_feeds("linear_response"), "celestial"),
     ),
     TermRow(
         "point_tracked_phase_centre",
