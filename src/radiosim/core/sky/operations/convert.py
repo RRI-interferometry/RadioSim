@@ -251,11 +251,15 @@ def healpix_map_to_point_arrays(
 
     # Rayleigh-Jeans is linear and sign-preserving; Planck rejects (never
     # zeroes) any pixel with T <= 0 or a non-finite value.
+    # float64, or the map's own dtype when it is wider (float128 maps).
+    temp_values = np.asarray(temp_map)
+    temp_values = temp_values.astype(working_float_dtype(temp_values), copy=False)
     flux_jy = brightness_temp_to_flux_density(
-        np.asarray(temp_map, dtype=np.float64),
+        temp_values,
         frequency,
         omega,
         method=brightness_conversion,
+        dtype=temp_values.dtype,
     )
 
     def _used_rows(maps: np.ndarray | None) -> np.ndarray | None:
@@ -351,7 +355,7 @@ def healpix_map_to_point_arrays(
                     "'rayleigh-jeans' for sign-preserving linear conversion."
                 )
             return brightness_temp_to_flux_density(
-                temp_slice, freq_hz, omega, method="planck"
+                temp_slice, freq_hz, omega, method="planck", dtype=temp_slice.dtype
             )
         return temp_slice * rayleigh_jeans_factor(freq_hz, omega)
 
@@ -367,7 +371,9 @@ def healpix_map_to_point_arrays(
                 np.zeros(n, dtype=np.float64)
                 if maps is None or channel is None
                 else _convert_pol_slice(
-                    maps[channel][valid_idx].astype(np.float64), name, freq_hz
+                    maps[channel][valid_idx].astype(working_float_dtype(maps)),
+                    name,
+                    freq_hz,
                 )
             )
         stokes_q, stokes_u, stokes_v = planes
@@ -407,10 +413,13 @@ def healpix_map_to_point_arrays(
         for row, channel in enumerate(order):
             freq_hz = float(channels[channel])
             flux_table[row] = brightness_temp_to_flux_density(
-                healpix_maps[channel][valid_idx].astype(np.float64),
+                healpix_maps[channel][valid_idx].astype(
+                    working_float_dtype(healpix_maps)
+                ),
                 freq_hz,
                 omega,
                 method=brightness_conversion,
+                dtype=working_float_dtype(healpix_maps),
             )
             if q_table is None and v_table is None:
                 continue

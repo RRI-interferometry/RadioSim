@@ -1738,11 +1738,25 @@ class PointSourceData:
         channel = self._reference_channel_indices(needs)
         selected = np.flatnonzero(needs)
         dtype = spectrum.flux.dtype
-        shape = np.zeros(spectrum.flux.shape, dtype=np.float64)
-        reference_i = spectrum.flux[channel, selected].astype(np.float64)
-        shape[:, selected] = spectrum.flux[:, selected].astype(np.float64) / reference_i
+        # float64, or wider when a column is (a float128 sky precision).
+        work = np.result_type(
+            np.float64,
+            spectrum.flux.dtype,
+            self.stokes_q.dtype,
+            self.stokes_u.dtype,
+            self.stokes_v.dtype,
+            self.ref_freq.dtype,
+            *(
+                [self.polarization.rotation_measure.dtype]
+                if self.polarization is not None
+                else []
+            ),
+        )
+        shape = np.zeros(spectrum.flux.shape, dtype=work)
+        reference_i = spectrum.flux[channel, selected].astype(work)
+        shape[:, selected] = spectrum.flux[:, selected].astype(work) / reference_i
         rotation = (
-            self.polarization.rotation_measure.astype(np.float64)
+            self.polarization.rotation_measure.astype(work)
             if self.polarization is not None
             else None
         )
@@ -1753,21 +1767,21 @@ class PointSourceData:
             u_rows: list[np.ndarray] = []
             for c, frequency in enumerate(spectrum.frequencies):
                 q_c, u_c = apply_faraday_rotation(
-                    self.stokes_q.astype(np.float64),
-                    self.stokes_u.astype(np.float64),
+                    self.stokes_q.astype(work),
+                    self.stokes_u.astype(work),
                     rotation,
                     float(frequency),
-                    self.ref_freq.astype(np.float64),
+                    self.ref_freq.astype(work),
                     shape[c],
                 )
                 q_rows.append(q_c)
                 u_rows.append(u_c)
-            stokes_q = np.asarray(q_rows, dtype=np.float64).astype(dtype)
-            stokes_u = np.asarray(u_rows, dtype=np.float64).astype(dtype)
+            stokes_q = np.asarray(q_rows, dtype=work).astype(dtype)
+            stokes_u = np.asarray(u_rows, dtype=work).astype(dtype)
             rotation = None
         stokes_v = spectrum.stokes_v
         if stokes_v is None:
-            stokes_v = (self.stokes_v.astype(np.float64)[None, :] * shape).astype(dtype)
+            stokes_v = (self.stokes_v.astype(work)[None, :] * shape).astype(dtype)
         explicit = PointSpectrum(
             flux=spectrum.flux,
             frequencies=spectrum.frequencies,
@@ -1830,7 +1844,8 @@ class PointSourceData:
         for frequency in grid:
             planes.append(
                 tuple(
-                    np.asarray(values, dtype=np.float64)
+                    # float64, or the evaluator's own dtype when it is wider.
+                    np.asarray(values, dtype=np.result_type(np.float64, values))
                     for values in evaluate_point_flux_at_freq(
                         self.flux,
                         self.stokes_q,

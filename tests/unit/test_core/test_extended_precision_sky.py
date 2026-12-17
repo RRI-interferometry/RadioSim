@@ -28,6 +28,12 @@ from radiosim.core.sky import (
     prepare_sky_model,
     subtract_bright_sources,
 )
+from radiosim.core.sky.containers.point import (
+    PointPolarizationTable,
+    PointSourceData,
+)
+from radiosim.core.sky.containers.spectral import tabulate_source_arrays
+from radiosim.core.sky.operations.frequency_grid import resample_frequency_planes
 from radiosim.core.sky.support.backend_helpers import sum_per_pixel
 
 LD = np.longdouble
@@ -159,15 +165,26 @@ def test_coherency_of_long_double_stokes_is_long_double():
     assert _relative_error(coherency[0, 0, 1].imag, exact_v / 2) <= BOUND
 
 
-def test_subtraction_leaves_untouched_float128_pixels_exactly_as_given():
-    nside = 32
+def _diffuse_with_source(
+    nside: int,
+    background: np.ndarray,
+    *,
+    theta: float,
+    phi: float,
+    source_jy: float = 40.0,
+    precision: PrecisionConfig | None = None,
+) -> tuple[SkyModel, np.ndarray]:
+    """A three-channel map (float128 by default): ``background`` plus a Gaussian.
+
+    Returns the model and each pixel's angular distance from the source.
+    """
     npix = hp.nside2npix(nside)
     resol = hp.nside2resol(nside)
     frequencies = np.array([100e6, 150e6, 200e6])
     omega = 4.0 * np.pi / npix
-    # A background float64 cannot hold, plus one bright Gaussian.
-    maps = np.full((3, npix), LD(5) + LD(2) ** -58, dtype=LD)
-    centre = hp.ang2vec(np.pi / 2 - 0.17, 0.35)
+    precision = _maps128() if precision is None else precision
+    maps = np.repeat(np.asarray(background, dtype=LD)[None, :], 3, axis=0)
+    centre = hp.ang2vec(theta, phi)
     distance = np.arccos(
         np.clip(centre @ np.array(hp.pix2vec(nside, np.arange(npix))), -1, 1)
     )
@@ -175,7 +192,11 @@ def test_subtraction_leaves_untouched_float128_pixels_exactly_as_given():
     shape /= shape.sum()
     k_b, c = 1.380649e-23, 299792458.0
     for channel, freq in enumerate(frequencies):
-        maps[channel] += LD(shape * 40.0 / (2 * k_b * freq**2 / c**2 * omega / 1e-26))
+        maps[channel] += LD(
+            shape * source_jy / (2 * k_b * freq**2 / c**2 * omega / 1e-26)
+        )
+    if precision.sky_model.healpix_maps != "float128":
+        maps = maps.astype(np.float64)
     sky = SkyModel(
         healpix=HealpixData(maps=maps, nside=nside, frequencies=frequencies),
         model_name="diffuse",
@@ -185,11 +206,13 @@ def test_subtraction_leaves_untouched_float128_pixels_exactly_as_given():
             monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
             source_subtraction=SourceSubtractionStatus.NONE,
         ),
-        precision=_maps128(),
+        precision=precision,
     )
-    far = distance > np.radians(20.0)
+    return sky, distance
 
-    cleaned = subtract_bright_sources(
+
+def _subtract(sky: SkyModel) -> SkyModel:
+    return subtract_bright_sources(
         sky,
         gate_mode="reference",
         flux_limit_jy=10.0,
@@ -198,7 +221,213 @@ def test_subtraction_leaves_untouched_float128_pixels_exactly_as_given():
         inpaint_method="minimum_curvature",
     )
 
-    out = np.asarray(cleaned.healpix.maps)
+
+def test_subtraction_leaves_untouched_float128_pixels_exactly_as_given():
+    nside = 32
+    # A background float64 cannot hold, plus one bright Gaussian.
+    background = np.full(hp.nside2npix(nside), LD(5) + LD(2) ** -58, dtype=LD)
+    sky, distance = _diffuse_with_source(
+        nside, background, theta=np.pi / 2 - 0.17, phi=0.35
+    )
+    maps = np.asarray(sky.healpix.maps)
+    far = distance > np.radians(20.0)
+
+    out = np.asarray(_subtract(sky).healpix.maps)
+
     assert out.dtype == LD
     assert np.array_equal(out[:, far], maps[:, far])
     assert not np.array_equal(out, maps)  # the source was subtracted
+
+
+def test_joint_fit_of_a_float128_map_runs_in_float64():
+    """The joint fit reads the float128 buffer at float64 (SciPy refuses it).
+
+    On a noisy background the one source at nside 4 gives overlapping
+    candidates, so the joint fit runs and SciPy's bounded trust-region step
+    reaches ``np.roots``, which raised ``TypeError`` on a float128 residual.
+    """
+    nside = 4
+    npix = hp.nside2npix(nside)
+    background = 5.0 + 1e-4 * np.random.default_rng(3).standard_normal(npix)
+    sky, _ = _diffuse_with_source(nside, background, theta=1.4, phi=0.35)
+    narrow, _ = _diffuse_with_source(
+        nside, background, theta=1.4, phi=0.35, precision=PrecisionConfig.extended()
+    )
+    assert narrow.healpix.maps.dtype == np.float64
+
+    wide_out = _subtract(sky)
+    narrow_out = _subtract(narrow)
+
+    wide_maps = np.asarray(wide_out.healpix.maps)
+    narrow_maps = np.asarray(narrow_out.healpix.maps)
+    assert wide_maps.dtype == LD
+    assert np.any(wide_maps != np.asarray(sky.healpix.maps))
+    # The fits start from inputs that differ in their last bits, so they end
+    # a few 1e-9 apart (5.3e-9 relative measured on x86-64).
+    np.testing.assert_allclose(wide_maps.astype(np.float64), narrow_maps, rtol=1e-7)
+
+
+def test_detection_ignores_structure_below_float64_resolution():
+    """Candidates are found on the map read at float64, as before float128 was kept.
+
+    A ripple of up to ``3 * 2**-57`` K on 5 K gives a float128 map many local
+    maxima (each was fitted, which took over 17 minutes at nside 32); read at
+    float64 the map is uniform and has none.
+    """
+    from radiosim.core.sky.operations.subtraction import (
+        SubtractionGateMode,
+        _detect_candidates,
+    )
+
+    nside = 8
+    npix = hp.nside2npix(nside)
+    ripple = LD(2) ** -57 * np.random.default_rng(5).integers(0, 4, npix).astype(LD)
+    sky, _ = _diffuse_with_source(
+        nside, LD(5) + ripple, theta=1.4, phi=0.35, source_jy=0.0
+    )
+    assert np.unique(np.asarray(sky.healpix.maps[1])).size > 1
+
+    found = _detect_candidates(
+        sky,
+        reference_channel=1,
+        threshold_jy=0.0,
+        gate_mode=SubtractionGateMode.REFERENCE,
+        nest=False,
+    )
+
+    assert found.size == 0
+
+
+def test_long_double_weights_refuse_negative_pixel_indices():
+    with pytest.raises(ValueError, match="no negative elements"):
+        sum_per_pixel(np.array([-1, 1]), _weights()[:2], 4, None)
+
+
+def _wide_table_point() -> PointSourceData:
+    """One source whose V table holds ``w = 1 + 0.4 ulp(1)`` at both rows."""
+    w = _weights()[0]
+    zeros = np.zeros(1, dtype=LD)
+    table = PointPolarizationTable(
+        frequencies=np.array([[50e6, 200e6]]),
+        stokes_q=np.zeros((1, 2), dtype=LD),
+        stokes_u=np.zeros((1, 2), dtype=LD),
+        stokes_v=np.full((1, 2), w, dtype=LD),
+        faraday_rotation=np.array(["rotated"]),
+    )
+    return PointSourceData(
+        ra_rad=np.array([0.5]),
+        dec_rad=np.array([-0.5]),
+        flux=np.full(1, LD(3) * w, dtype=LD),
+        spectral_index=zeros,
+        stokes_q=zeros,
+        stokes_u=zeros,
+        stokes_v=zeros,
+        ref_freq=np.array([100e6]),
+        polarization_table=table,
+    )
+
+
+def test_polarization_tables_are_tabulated_at_their_width():
+    point = _wide_table_point()
+    w = _exact(_weights()[0])
+
+    spectrum = point.tabulated_at(np.array([100e6])).spectrum
+    arrays = tabulate_source_arrays(point.as_source_arrays(), np.array([100e6]))
+
+    for flux, v in (
+        (spectrum.flux, spectrum.stokes_v),
+        (arrays["per_channel_flux"], arrays["per_channel_stokes_v"]),
+    ):
+        assert flux.dtype == v.dtype == LD
+        assert _relative_error(flux[0, 0], 3 * w) <= BOUND
+        assert _relative_error(v[0, 0], w) <= BOUND
+
+
+def test_map_converted_to_points_keeps_float128_fluxes():
+    from radiosim.core.sky.operations.operations import (
+        materialize_point_sources_model,
+    )
+
+    nside = 2
+    npix = hp.nside2npix(nside)
+    maps = np.full((1, npix), LD(5), dtype=LD)
+    maps[0, 0] = LD(5) + LD(2) ** -56
+    sky = SkyModel(
+        healpix=HealpixData(maps=maps, nside=nside, frequencies=FREQ),
+        model_name="diffuse",
+        brightness_conversion="rayleigh-jeans",
+        provenance=SkyProvenance(
+            angular_resolution_rad=(hp.nside2resol(nside), np.pi),
+            monopole_convention=MonopoleConvention.ABSOLUTE_NO_CMB,
+            source_subtraction=SourceSubtractionStatus.NONE,
+        ),
+        precision=_maps128(),
+    )
+
+    point = materialize_point_sources_model(sky, lossy=True).point
+    pixel = hp.ang2pix(nside, np.pi / 2 - np.asarray(point.dec_rad), point.ra_rad)
+    first = int(np.flatnonzero(pixel == 0)[0])
+    other = int(np.flatnonzero(pixel != 0)[0])
+
+    assert point.flux.dtype == LD
+    ratio = LD(point.flux[first]) / LD(point.flux[other])
+    assert _relative_error(ratio, (5 + Fraction(1, 2**56)) / 5) <= BOUND
+
+
+def test_concatenated_polarization_tables_keep_their_width():
+    from types import SimpleNamespace
+
+    from radiosim.core.sky.combine.concat import _concat_polarization_tables
+
+    point = _wide_table_point()
+    model = SimpleNamespace(point=point)
+
+    table = _concat_polarization_tables([model, model], np.dtype(LD))
+
+    assert table is not None
+    assert table.stokes_v.dtype == LD
+    assert np.array_equal(table.stokes_v, np.full((2, 2), _weights()[0], dtype=LD))
+
+
+@pytest.mark.parametrize("rule", ["nearest", "loglog"])
+def test_frequency_resampling_keeps_float128_samples(rule):
+    w = _weights()[0]
+    values = np.array([[w], [w]], dtype=LD)
+
+    out = resample_frequency_planes(
+        values, np.array([100e6, 200e6]), np.array([100e6, 200e6]), rule=rule
+    )
+
+    assert out.dtype == LD
+    assert np.array_equal(out, values)
+
+
+def test_cubic_frequency_resampling_is_float64():
+    values = np.full((4, 1), _weights()[0], dtype=LD)
+    source = np.array([100e6, 150e6, 200e6, 250e6])
+
+    out = resample_frequency_planes(values, source, source, rule="cubic")
+
+    assert out.dtype == np.float64
+
+
+def test_polarization_regrid_works_at_float128():
+    from radiosim.core.sky.combine.regrid import _regrid_linear_polarization
+
+    npix = hp.nside2npix(2)
+    q = np.full((1, npix), LD(5) + LD(2) ** -56, dtype=LD)
+    u = np.full((1, npix), LD(1), dtype=LD)
+
+    wide_q, wide_u = _regrid_linear_polarization(
+        q, u, nside_in=2, nside_out=4, nest=False
+    )
+    narrow_q, narrow_u = _regrid_linear_polarization(
+        q.astype(np.float64), u.astype(np.float64), nside_in=2, nside_out=4, nest=False
+    )
+
+    assert wide_q.dtype == wide_u.dtype == LD
+    np.testing.assert_allclose(
+        wide_q.astype(np.float64), narrow_q, rtol=4 * np.finfo(np.float64).eps
+    )
+    # The input's last bits reach the output only through float128 arithmetic.
+    assert np.any(wide_q.astype(np.float64) != wide_q)

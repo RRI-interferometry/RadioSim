@@ -403,11 +403,21 @@ def interpolate_polarization_table(
 
     def _at(values: np.ndarray) -> np.ndarray:
         table64 = np.asarray(values)
-        # float64, or the stored dtype when wider (the ``extended`` preset).
-        table64 = table64.astype(np.result_type(np.float64, table64.dtype), copy=False)
+        # float64, or the stored dtype when wider (the ``extended`` preset);
+        # a wider table takes its interpolation weight at its own width too.
+        work = np.result_type(np.float64, table64.dtype)
+        table64 = table64.astype(work, copy=False)
+        weight = t
+        if work != np.float64:
+            with np.errstate(invalid="ignore", divide="ignore"):
+                weight = np.where(
+                    rows,
+                    (work.type(freq) - f_k.astype(work)) / (f_k1 - f_k).astype(work),
+                    0.0,
+                )
         x_k = np.take_along_axis(table64, k[:, None], axis=1)[:, 0]
         x_k1 = np.take_along_axis(table64, k1[:, None], axis=1)[:, 0]
-        return np.where(rows, (1.0 - t) * x_k + t * x_k1, 0.0)
+        return np.where(rows, (1.0 - weight) * x_k + weight * x_k1, 0.0)
 
     q = _at(table.stokes_q)
     u = _at(table.stokes_u)
@@ -674,7 +684,8 @@ def tabulate_source_arrays(
 
     A ``SourceArrays`` carrying a ``piecewise`` or ``polarization_table``
     block is evaluated with :func:`evaluate_point_flux_at_freq` at each
-    distinct frequency of ``frequencies`` (host numpy, float64), and the
+    distinct frequency of ``frequencies`` (host numpy, float64, or wider when
+    the columns are), and the
     values are returned as per-channel tables on that sorted grid, the
     rotation measure and the blocks removed because they are inside the
     tables. Any other ``SourceArrays`` is returned unchanged.
@@ -711,8 +722,15 @@ def tabulate_source_arrays(
         )
         for frequency in grid
     ]
+    # float64, or the evaluator's own dtype when it is wider (float128
+    # columns): the solver casts these to its own real dtype.
     stacked = [
-        np.stack([np.asarray(plane[k], dtype=np.float64) for plane in planes])
+        np.stack(
+            [
+                np.asarray(plane[k], dtype=np.result_type(np.float64, plane[k]))
+                for plane in planes
+            ]
+        )
         for k in range(4)
     ]
     tabulated = dict(source_arrays)
