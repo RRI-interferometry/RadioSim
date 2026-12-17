@@ -910,6 +910,13 @@ def _require_characterization_digest(
 #: checkpoint's on osx-arm64 and linux-64, Python 3.11 and 3.12.  The osx-arm64
 #: Python 3.11 cells were ``92286dd6...``, ``7ec4cb21...``, ``d0c39bb6...`` and
 #: ``fc09aaf0...`` before (same order as above).
+#: Queue rows F07, N1 and N2 changed ``solver.py`` again (``Q``'s listed
+#: ionosphere delay takes a turbulent screen's background column, and the
+#: direct oracle's integrand ceiling became a function) and moved every cell
+#: through those bytes alone: each family cube is bit-identical to ``f4e26a4f``'s
+#: on osx-arm64 and linux-64, Python 3.11 and 3.12.  The osx-arm64 Python 3.11
+#: cells were ``16a23d8c...``, ``f8e1f424...``, ``0acb07bc...`` and
+#: ``baceb85c...`` before (same order as above).
 #:
 #: No other environment cell is claimed; a run in one fails the characterization
 #: test rather than skipping it.  A further cell is admitted only after
@@ -921,64 +928,64 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "d2374b4d91472ac655e29093fa6244612f4d703bb77ad10d389a3f400d50e524",
+                    "d8be4c76a49dc4d6b0a8746be7ad43a13146d0d14b6d9b1de1bfc6b08aa30f4b",
                 ),
                 "linux-64-py312": (
-                    "4c88e0e59d10e97fac4fd01925def5ab022e8aab282306b1fc1b0abf8db251b7",
+                    "c5eb8047fec6b6587095be3ba37e3170ea53404551d1b688246eeb35599f3648",
                 ),
                 "osx-arm64-py311": (
-                    "baceb85ca0d457397f06db4db39e0bfdd169987d5facd53023c0a8a6b4290b77",
+                    "06afcfa94f8e57802499a7344910bf8c4e8ca7ef492d121f2bfd8670fbbc5bf9",
                 ),
                 "osx-arm64-py312": (
-                    "758f65e4506d1b465c8f86cabb47cd947277f35d232050f7522ed7d3608698bc",
+                    "978d02e6bcdfd3dd0085550e0e497a0269f6c201cb0bf13efefb1a05ab34d11c",
                 ),
             }
         ),
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "5ed125f3d522b7f4016b8c3655e74ab2e894969036119f621f529edb0fc10882",
+                    "51e177ee8d6e5f967f599b2a18ba62661da24d0f9e745513e4c66785266f066e",
                 ),
                 "linux-64-py312": (
-                    "e76fe5c7b77622df8169c2f9d0fd95ca481fa7ecff3d5bd3ac87e5a825f945f5",
+                    "6067783c4b63d5c211c84b3e635e80830cab2238c35c0197a8c6c755b20f10c1",
                 ),
                 "osx-arm64-py311": (
-                    "16a23d8cd1e078c79cd8de1d49ffceaacd4edc4df88a9609042493fd55c58b22",
+                    "77378e20f2daf9a7eabf6582c8d85a89c8d9679a5825c71d5f4899bbdfd8c033",
                 ),
                 "osx-arm64-py312": (
-                    "7f9fb700496f3647d8c52140ece1ae5e96d1292f1a316d740f5bfddbd21297ea",
+                    "3b30f3904ed78fed881342389868a5032e2e49786e4e99ebdd4f22816c02f158",
                 ),
             }
         ),
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "8a0cc9554aebe47603152b316922fad97603a3739a8e6e123e51aed46d8d93a3",
+                    "fcec753b2e026fc677ed3c60ca3bf111372d4319daf71db051c664cb888387da",
                 ),
                 "linux-64-py312": (
-                    "911ab4560aff923558050cb33ca140d0759563c05e00595941ded7e8634fba6b",
+                    "86aaa3a2f882a1151d4596f684a7ecbb583c838a8fbe530e2f84f5141d2762ed",
                 ),
                 "osx-arm64-py311": (
-                    "f8e1f424e6209b98c7fc3d5751a5e8a5e75d5fd495d4d2533d2162afbc9a92d4",
+                    "519ecfadf4bb71bff03dd4cb8a2c783d33f1d262cc81fcdb0ec1c6e42b4cd14d",
                 ),
                 "osx-arm64-py312": (
-                    "942f5462f03717f484cadc07f1c7aab9110780923d18f6d08883d37d8561514a",
+                    "4c191d172400c4ba4f2ff34e00fb9bbc101c42457001ceec022bb5691d465551",
                 ),
             }
         ),
         "mmode_circular_receptor": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "d96083fa0ff75fb2b90731dab09c8ad0602b1b0b0a317a727cc850c81f52a58c",
+                    "d57b19ba7ba4c906eeaef5a8ba5640f85db6e302fd363b7710df96e54fd5af01",
                 ),
                 "linux-64-py312": (
-                    "c432eb14b1820efceff7fe5b46e08fefc55c8b4b18f5d74e3da11a41921d6d5e",
+                    "4668610aa3fc20a19bc90f938c04633982bcb61c62c92bfc0f39d7f1af5bcc63",
                 ),
                 "osx-arm64-py311": (
-                    "0acb07bce643796915f86b5136dff105f06eaf92f7bbacbc082a63a9a1f95b37",
+                    "dc5441222b533cffec0fa92f7494bd4082dc8ef6ab1d377aa51e4d10ae3a225d",
                 ),
                 "osx-arm64-py312": (
-                    "5ffb865f4c0e666baea1d6686fc315fc987008069188a263cd71a5d8066fe78d",
+                    "206299307df24045b71d2c7d9fae94558a48c70a98aa42f9a338c8688ff8e0c9",
                 ),
             }
         ),
