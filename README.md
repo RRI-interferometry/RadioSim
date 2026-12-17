@@ -234,8 +234,12 @@ every section.
   illumination tapers), traced offset dual reflectors (conic or shaped), FITS
   beams through pyuvdata, per antenna or shared,
   and full-efield beams (`short_dipole` and FITS).
-- **Receptors**: linear or circular feed pairs with a static feed rotation;
-  results in one array-wide basis.
+- **Receptors**: linear or circular feed pairs with a static feed rotation,
+  general feed pairs (two ellipses, not necessarily orthogonal) and
+  single-feed antennas, either of the last two optionally tabulated against
+  frequency; results in one array-wide basis. UVData, UVFITS and Measurement
+  Set exports and `mmode` refuse general pairs, single feeds and tabulated
+  feeds.
 - **Jones terms**: the geometric phase (K), the primary beam (E) and the
   receptor terms (C, H) always apply. For scalar beams the receptor-frame
   rotation (P) comes from `receptors.frame` and the antenna mount type, not
@@ -260,11 +264,14 @@ every section.
 Read these before using RadioSim for science.
 
 - Beta software. Interfaces and results can still change between releases.
-- The phase centre is fixed at the zenith (drift scan). Tracking a phase
-  centre is not supported.
-- Thermal noise is added only when the config has a `noise:` section. The
-  noise model is independent per correlation: no correlated noise between the
-  products of one baseline and no strong-source correction.
+- The phase centre is the zenith (drift scan) unless
+  `visibility.phase_center` tracks a fixed RA/Dec (`icrs` or `fk5`), which
+  only `rime` supports. The beam still points where the mount points: a
+  tracked phase centre is not a tracking telescope.
+- Thermal noise is added only when the config has a `noise:` section, whose
+  `model` is required: `independent` per correlation, `baseline_covariance`
+  (the four products of one baseline correlated, strong-source term
+  included) or `array_covariance` (every two products of the array).
 - It is not fast. The time and frequency loops run in Python. JAX on CPU has
   been slower than NumPy in every benchmark run so far. On the one GPU measured
   (RTX 3090), larger problems ran faster than NumPy and small ones slower. Run `pixi run bench` to measure your own machine.
@@ -275,9 +282,9 @@ Read these before using RadioSim for science.
   runs beside the horizon, so a full-sky HEALPix map
   is better served by `rime`. A polarized `mmode` run must name `receptors.frame`. Use
   `rime` for these inputs.
-- Not supported: single-feed or multi-feed antennas, elliptical or
-  non-orthogonal feed pairs, a receptor basis that changes with frequency or
-  time, and arbitrary polarized BeamFITS files.
+- Not supported: antennas with more than two feeds, a feed rotation that
+  changes with time, and power, HEALPix, orthoslant, phased-array and
+  three-component BeamFITS files.
 
 The [configuration support page](docs/user_guide/configuration_support.rst)
 and the [backend guide](docs/user_guide/backends.rst) give the details.

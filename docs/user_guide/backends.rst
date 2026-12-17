@@ -1189,6 +1189,23 @@ on 1, 10 and 100 km; ``mixed`` is off by at most ``2.7e-8`` rad on the same
 baselines (its ``complex64`` output rounding), and ``double`` by at most
 ``2.2e-12`` rad.
 
+``extended`` gives no more accurate visibilities than ``double`` while the
+``float64`` phase dominates the error, which it does at these baselines.
+Measured on x86-64 (80-bit ``long double``; 6 antennas to 2724 m, 50 sources,
+3 instants, 150 and 250 MHz, a 14 m uniform-aperture analytic beam), as
+``max|V - V_exact| / max|V_exact|`` against a 50-digit mpmath direct sum:
+``6.25e-14`` unpolarized and ``6.46e-14`` polarized under both presets. With
+RadioSim's own phasor taken as exact, which isolates the coherency, the Jones
+products and the source sum, ``double`` is ``3.13e-16`` and ``3.01e-16`` and
+``extended`` ``1.36e-19`` unpolarized; the polarized ``3.03e-17`` measured
+there came from a ``float64`` coherency that has since been widened, and a
+separate 40-source polarized sum reached ``1.72e-19`` with that cast removed.
+The preset therefore pays off only where the phase error is not the largest
+term. Wherever a sky operation sums or converts ``float128`` columns (points
+binned into a HEALPix map, catalogue subtraction, the coherency) it now
+computes at ``float128``; a value is rounded only where its storage dtype is
+narrower, as the ``float64`` HEALPix maps of this preset are.
+
 A precision override replaces the complete precision tree; it is not deeply
 merged with the document. Presets and custom leaves are mutually exclusive in
 one value. Explicit JAX/Dask plus ``float128`` is rejected during configuration
