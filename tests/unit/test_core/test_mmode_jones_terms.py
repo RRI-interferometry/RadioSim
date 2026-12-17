@@ -17,7 +17,9 @@ closed form and its own derivative.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
+import inspect
 import math
 from fractions import Fraction
 from pathlib import Path
@@ -423,6 +425,39 @@ def test_the_certified_ceiling_carries_the_share_sum_of_a_reflection(
         context, payload_magnitude=payload, beam_peak_ceiling=beam
     )
     assert expected * (1.0 - 1e-12) <= ceiling <= expected * (1.0 + 1e-12)
+
+
+def test_the_direct_cubes_take_their_ceiling_from_the_certified_helper() -> None:
+    """The test above pins :func:`_direct_integrand_ceiling`; this pins its use.
+
+    Running the certificate with ``Rc`` and ``Q`` is a slow test, and a ceiling
+    built inline without ``Q``'s factor would leave every fast test green
+    (verification of N2), so the call site is checked in the source: the one
+    ``ceiling`` the direct cubes compute comes from the helper, and they never
+    call ``magnitude_ceiling`` themselves.
+    """
+    tree = ast.parse(inspect.getsource(solver._direct_cubes))  # pyright: ignore[reportPrivateUsage]
+    calls = [
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    assert "magnitude_ceiling" not in calls
+    assignments = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "ceiling" for t in node.targets)
+    ]
+    assert len(assignments) == 1
+    value = assignments[0].value
+    assert isinstance(value, ast.Call)
+    assert isinstance(value.func, ast.Name)
+    assert value.func.id == "_direct_integrand_ceiling"
+    assert [keyword.arg for keyword in value.keywords] == [
+        "payload_magnitude",
+        "beam_peak_ceiling",
+    ]
 
 
 def _low_cube(request: Any, *, lmax: int, nside: int) -> np.ndarray:
