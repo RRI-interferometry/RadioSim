@@ -11,7 +11,6 @@ algorithms based on problem characteristics (source count, array density, etc.).
 
 import operator
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -117,11 +116,6 @@ class SkySolveOutcome:
     #: ``solver_record`` instead.
     iers_table_sha256: str | None = None
     iers_package_version: str | None = None
-    #: Which kinds of Earth-orientation row the solve read, from
-    #: :func:`radiosim.core.iers.earth_orientation_use`: whether any sample used
-    #: a predicted UT1-UTC or polar-motion value.  Both strategies set it; the
-    #: API copies it into the result's ``earth_orientation`` record.
-    earth_orientation_use: Mapping[str, object] | None = None
     diagnostics: dict[str, Any] = field(default_factory=dict)
 
     def seconds_for(self, name: str) -> float:

@@ -327,7 +327,6 @@ class RIMESimulator(VisibilitySimulator):
         """
         from radiosim.core.hybrid import solve_sky
         from radiosim.core.iers import (
-            earth_orientation_use,
             pinned_earth_orientation,
             require_iers_coverage,
         )
@@ -335,7 +334,6 @@ class RIMESimulator(VisibilitySimulator):
         # Every component runs under the one pinned, offline IERS table, and
         # an observation outside that table fails here -- before the first
         # component, so a hybrid run never solves its point half first.
-        centres = (request.time_grid.utc_jd1, request.time_grid.utc_jd2)
         with pinned_earth_orientation() as earth_orientation:
             require_iers_coverage(request.time_grid)
             outcome = solve_sky(
@@ -366,13 +364,6 @@ class RIMESimulator(VisibilitySimulator):
             ),
             iers_table_sha256=earth_orientation.table_sha256,
             iers_package_version=earth_orientation.package_version,
-            # ``rime`` reads UT1-UTC and polar motion at each sample centre.
-            earth_orientation_use=earth_orientation_use(
-                centres,
-                centres,
-                instants="sample_centres",
-                table=earth_orientation.table,
-            ),
         )
 
     def get_memory_estimate(

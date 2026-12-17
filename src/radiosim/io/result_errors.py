@@ -117,8 +117,8 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
     GUIDANCE = (
         "Schema 7.0.0 replaced radiosim.visibility 6.0.0 and adds the required "
         "provenance/earth_orientation_json record, which says whether any "
-        "sample used a predicted UT1-UTC or polar-motion value of the pinned "
-        "IERS table; 6.0.0 stored the per-sample time arrays (utc_jd1, "
+        "read of the pinned IERS table used a predicted UT1-UTC or "
+        "polar-motion value; 6.0.0 stored the per-sample time arrays (utc_jd1, "
         "utc_jd2, integration_time_seconds) once, as the coordinates/time "
         "datasets, and 5.0.0 added the required pol_convention root attribute, "
         "'sum' (I = XX + YY). Schema 1.0.0 (no polarization basis, no receptor "

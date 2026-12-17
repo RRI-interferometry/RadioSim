@@ -236,7 +236,7 @@ _JSON_PATHS: Final = {
     "provenance/configuration_source_json": "configuration_source",
     "provenance/performance_json": "performance",
     "provenance/history_json": "history",
-    #: Which kinds of Earth-orientation row the solve read (schema ``7.0.0``).
+    #: Which kinds of Earth-orientation row the run read (schema ``7.0.0``).
     "provenance/earth_orientation_json": "earth_orientation",
 }
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)

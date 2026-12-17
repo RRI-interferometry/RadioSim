@@ -3,13 +3,15 @@
 The pinned IERS table (``finals2000A.all``) holds measured Bulletin A rows and,
 after them, Bulletin A predictions, flagged per quantity: ``UT1Flag`` for
 UT1-UTC and ``PolPMFlag`` for polar motion.  A run inside the predicted part is
-accepted, and its result says so (:func:`radiosim.core.iers.earth_orientation_use`).
+accepted, and its result says so: the record is built from the reads the run
+made, observed on the table (:class:`radiosim.core.iers.EarthOrientationReads`).
 
-The oracle is astropy's own status (``FROM_IERS_A_PREDICTION`` from
-``IERS.ut1_utc`` and ``IERS.pm_xy``), which reads each flag column through its
-own code.  It differs from the record at one instant only: exactly on the last
-measured row, where the row above takes zero weight and astropy still reports
-its flag.
+The public-path tests observe the reads independently, with a hook on astropy's
+``IERS._interpolate`` class method over ``setup()`` and ``run()``, and compare
+the result's flag with them: a quantity used a prediction exactly when some read
+of it lay strictly after the last measured row (the predicted rows follow the
+measured ones without a gap, which a test checks).  That oracle does not share
+the recorder's code or any list of instants a solver is assumed to read.
 
 Every date here is derived from the installed table's own boundary, so the tests
 follow a table update.
@@ -18,6 +20,8 @@ follow a table update.
 from __future__ import annotations
 
 import json
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,17 +31,23 @@ from astropy.time import Time
 from astropy.utils import iers as astropy_iers
 
 from radiosim import Simulator
-from radiosim.core.iers import earth_orientation_use, installed_iers
+from radiosim.core.iers import (
+    EarthOrientationReads,
+    installed_iers,
+    pinned_earth_orientation_for_discarded_values,
+    recording_earth_orientation_reads,
+    validate_earth_orientation_use,
+)
 from radiosim.io.hdf5 import load_result_hdf5, write_result_hdf5
 from radiosim.io.summary_json import write_result_summary_json
-from radiosim.simulator.mmode import exposure_earth_orientation
 from tests.unit.test_core import test_mmode_receptor_frames as frames
 from tests.unit.test_core.test_result import _mapping
 
-PREDICTION = int(astropy_iers.FROM_IERS_A_PREDICTION)
 QUANTITIES = ("ut1_utc", "polar_motion")
+_COLUMNS = {"UT1_UTC": "ut1_utc", "PM_x": "polar_motion", "PM_y": "polar_motion"}
 #: The smallest m-mode grid the fixture's ``mmax`` admits.
 SAMPLES = 49
+SECOND = 1.0 / 86400.0
 
 
 def _plain(record: Any) -> Any:
@@ -55,45 +65,112 @@ def _last_measured_mjd(table: Any, column: str) -> float:
     return float(np.asarray(table["MJD"].value)[first_predicted - 1])
 
 
-def _times(mjd: np.ndarray) -> Time:
-    return Time(np.asarray(mjd, dtype=np.float64), format="mjd", scale="utc")
+def _boundary() -> float:
+    return _last_measured_mjd(installed_iers().table, "UT1Flag")
 
 
-def _astropy_predicted(table: Any, times: Time) -> dict[str, np.ndarray]:
-    _, ut1_status = table.ut1_utc(times.jd1, times.jd2, return_status=True)
-    _, _, pm_status = table.pm_xy(times.jd1, times.jd2, return_status=True)
-    return {
-        "ut1_utc": np.atleast_1d(ut1_status) == PREDICTION,
-        "polar_motion": np.atleast_1d(pm_status) == PREDICTION,
-    }
+def _iso(mjd: float) -> str:
+    return str(Time(mjd, format="mjd", scale="utc").isot)
 
 
-def _record(table: Any, times: Time) -> dict[str, Any]:
-    pair = (times.jd1, times.jd2)
-    return earth_orientation_use(pair, pair, instants="sample_centres", table=table)
+# --- the independent observer --------------------------------------------------------
 
 
-def _check_against_oracle(record: Any, expected: dict[str, np.ndarray]) -> None:
-    for quantity in QUANTITIES:
-        flags = expected[quantity]
-        entry = record[quantity]
-        assert entry["predicted"] is bool(flags.any())
-        assert entry["predicted_sample_count"] == int(flags.sum())
-        assert entry["first_predicted_sample"] == (
-            int(np.flatnonzero(flags)[0]) if flags.any() else None
+class _Observed:
+    """Every instant each quantity was interpolated at, as (whole day, fraction)."""
+
+    def __init__(self) -> None:
+        self.reads: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {
+            quantity: [] for quantity in QUANTITIES
+        }
+        self._lock = threading.Lock()
+
+    def note(self, table: Any, jd1: Any, jd2: Any, columns: Any) -> None:
+        day, fraction = table.mjd_utc(jd1, jd2)
+        pair = (
+            np.atleast_1d(np.asarray(day, dtype=np.float64)).ravel(),
+            np.atleast_1d(np.asarray(fraction, dtype=np.float64)).ravel(),
+        )
+        with self._lock:
+            for quantity in {_COLUMNS[c] for c in columns if c in _COLUMNS}:
+                self.reads[quantity].append(pair)
+
+    def clear(self) -> None:
+        with self._lock:
+            for reads in self.reads.values():
+                reads.clear()
+
+    def count(self, quantity: str) -> int:
+        return sum(day.size for day, _ in self.reads[quantity])
+
+    def after(self, quantity: str, boundary: float) -> int:
+        """How many reads lay strictly after the row at ``boundary``."""
+        return sum(
+            int(np.count_nonzero((day > boundary) | ((day == boundary) & (fr > 0))))
+            for day, fr in self.reads[quantity]
         )
 
 
-# --- the classification --------------------------------------------------------------
+@pytest.fixture
+def observed(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Observed]:
+    log = _Observed()
+    original = astropy_iers.IERS._interpolate
+
+    def interpolate(self: Any, jd1: Any, jd2: Any, columns: Any, source: Any = None):
+        log.note(self, jd1, jd2, columns)
+        return original(self, jd1, jd2, columns, source)
+
+    monkeypatch.setattr(astropy_iers.IERS, "_interpolate", interpolate)
+    yield log
+
+
+def _check_against_observed(record: Any, observed: _Observed) -> dict[str, bool]:
+    """Assert the record's flags are the observed reads'; return the flags."""
+    validate_earth_orientation_use(_plain(record))
+    table = installed_iers().table
+    flags = {}
+    for quantity, column in (("ut1_utc", "UT1Flag"), ("polar_motion", "PolPMFlag")):
+        assert observed.count(quantity) > 0
+        boundary = _last_measured_mjd(table, column)
+        late = observed.after(quantity, boundary)
+        assert record[quantity]["predicted"] is (late > 0), (quantity, late)
+        assert record[quantity]["last_unpredicted_row_mjd"] == boundary
+        flags[quantity] = late > 0
+    return flags
+
+
+def test_the_predicted_rows_follow_the_measured_ones_without_a_gap() -> None:
+    """The oracle's premise: past the last measured row every row is predicted,
+    and in the pinned table both columns turn on the same row, so a public run
+    cannot tell them apart (the copy below does)."""
+    table = installed_iers().table
+    for column in ("UT1Flag", "PolPMFlag"):
+        flags = np.asarray(table[column]).astype(str)
+        first = int(np.flatnonzero(flags == "P")[0])
+        assert set(flags[:first].tolist()) <= {"B", "I"}
+        later = flags[first:]
+        assert (later == "P").all() or set(later.tolist()) <= {"P", ""}
+    assert _last_measured_mjd(table, "UT1Flag") == _last_measured_mjd(
+        table, "PolPMFlag"
+    )
+
+
+# --- the recorder --------------------------------------------------------------------
+
+
+def _read(table: Any, mjd: np.ndarray, *, quantities=QUANTITIES) -> dict[str, Any]:
+    reads = EarthOrientationReads()
+    times = Time(np.asarray(mjd, dtype=np.float64), format="mjd", scale="utc")
+    with recording_earth_orientation_reads(reads, table):
+        if "ut1_utc" in quantities:
+            table.ut1_utc(times.jd1, times.jd2)
+        if "polar_motion" in quantities:
+            table.pm_xy(times.jd1, times.jd2)
+    return reads.record(table)
 
 
 def test_each_flag_column_is_read_on_its_own() -> None:
-    """A table whose polar motion turns predicted 20 days before UT1-UTC.
-
-    The pinned table switches both columns on the same row, so this copy moves
-    the polar-motion boundary: a run between the two boundaries used predicted
-    polar motion and measured UT1-UTC.
-    """
+    """A table copy whose polar motion turns predicted 20 days before UT1-UTC."""
     table = installed_iers().table.copy()
     ut1_boundary = _last_measured_mjd(table, "UT1Flag")
     rows = np.asarray(table["MJD"].value)
@@ -107,92 +184,159 @@ def test_each_flag_column_is_read_on_its_own() -> None:
         "both": (ut1_boundary + 10.5, (True, True)),
     }
     for start, (ut1_expected, pm_expected) in cases.values():
-        times = _times(start + np.arange(4) / 24.0)
-        record = _record(table, times)
-        expected = _astropy_predicted(table, times)
-        assert bool(expected["ut1_utc"].any()) is ut1_expected
-        assert bool(expected["polar_motion"].any()) is pm_expected
-        _check_against_oracle(record, expected)
-    straddle = _times(ut1_boundary - 20.0 + (np.arange(6) - 2.5) / 24.0)
-    _check_against_oracle(_record(table, straddle), _astropy_predicted(table, straddle))
-    assert _record(table, straddle)["polar_motion"]["first_predicted_sample"] == 3
-    assert not _record(table, straddle)["ut1_utc"]["predicted"]
+        record = _read(table, start + np.arange(4) / 24.0)
+        validate_earth_orientation_use(record)
+        assert record["ut1_utc"]["predicted"] is ut1_expected
+        assert record["polar_motion"]["predicted"] is pm_expected
+    straddle = _read(table, ut1_boundary - 20.0 + (np.arange(6) - 2.5) / 24.0)
+    assert straddle["polar_motion"]["row_kinds"] == [
+        "bulletin_a_measured",
+        "bulletin_a_predicted",
+    ]
+    assert straddle["polar_motion"]["last_unpredicted_row_mjd"] == ut1_boundary - 20
+    assert not straddle["ut1_utc"]["predicted"]
+    # A read of one quantity says nothing about the other.
+    ut1_only = _read(table, np.array([ut1_boundary + 3.5]), quantities=("ut1_utc",))
+    assert ut1_only["ut1_utc"]["predicted"]
+    assert ut1_only["polar_motion"]["row_kinds"] == []
+    assert ut1_only["polar_motion"]["last_row_mjd"] is None
 
 
-def test_the_last_measured_row_is_the_one_instant_astropy_calls_predicted() -> None:
-    """Exactly on the last measured row the predicted row above weighs zero."""
+def test_a_row_of_zero_weight_is_not_read() -> None:
+    """Exactly on the last measured row the predicted row above weighs zero;
+    one second later it weighs a little, and the read is predicted."""
     table = installed_iers().table
-    boundary = _last_measured_mjd(table, "UT1Flag")
-    on_row = _times(np.array([boundary]))
-    after = _times(np.array([boundary + 1.0 / 86400.0]))
+    boundary = _boundary()
+    on_row = _read(table, np.array([boundary]))
+    after = _read(table, np.array([boundary + SECOND]))
+    before = _read(table, np.array([boundary - SECOND]))
     for quantity in QUANTITIES:
-        assert not _record(table, on_row)[quantity]["predicted"]
-        assert _astropy_predicted(table, on_row)[quantity][0]
-        assert _record(table, after)[quantity]["predicted"]
-        assert _astropy_predicted(table, after)[quantity][0]
-        assert _record(table, on_row)[quantity]["last_unpredicted_row_mjd"] == boundary
-
-
-def test_an_exposure_is_predicted_when_its_span_reaches_a_predicted_row() -> None:
-    table = installed_iers().table
-    boundary = _last_measured_mjd(table, "UT1Flag")
-    lower = _times(np.array([boundary - 2.0 / 24.0, boundary - 1.0 / 24.0]))
-    upper = _times(np.array([boundary, boundary + 1.0 / 24.0]))
-    record = earth_orientation_use(
-        (lower.jd1, lower.jd2),
-        (upper.jd1, upper.jd2),
-        instants="exposure_intervals",
-        table=table,
-    )
-    for quantity in QUANTITIES:
-        assert record[quantity]["predicted_sample_count"] == 1
-        assert record[quantity]["first_predicted_sample"] == 1
-        assert record[quantity]["row_kinds"] == [
+        assert not on_row[quantity]["predicted"]
+        assert on_row[quantity]["first_row_mjd"] == boundary
+        assert on_row[quantity]["last_row_mjd"] == boundary
+        assert not before[quantity]["predicted"]
+        assert before[quantity]["first_row_mjd"] == boundary - 1.0
+        assert after[quantity]["predicted"]
+        assert after[quantity]["last_row_mjd"] == boundary + 1.0
+        assert after[quantity]["row_kinds"] == [
             "bulletin_a_measured",
             "bulletin_a_predicted",
         ]
 
 
+def test_recordings_nest_unhook_and_skip_discarded_reads() -> None:
+    table = installed_iers().table
+    boundary = _boundary()
+    late = Time(boundary + 2.5, format="mjd", scale="utc")
+    early = Time(boundary - 2.5, format="mjd", scale="utc")
+    outer, inner = EarthOrientationReads(), EarthOrientationReads()
+    with recording_earth_orientation_reads(outer):
+        table.ut1_utc(early.jd1, early.jd2)
+        with recording_earth_orientation_reads(inner):
+            table.ut1_utc(late.jd1, late.jd2)
+        with pinned_earth_orientation_for_discarded_values():
+            table.pm_xy(late.jd1, late.jd2)
+    assert "_interpolate" not in vars(table)
+    table.ut1_utc(late.jd1, late.jd2)
+    assert outer.record()["ut1_utc"]["first_row_mjd"] == boundary - 3.0
+    assert outer.record()["ut1_utc"]["predicted"]
+    assert inner.record()["ut1_utc"]["first_row_mjd"] == boundary + 2.0
+    # The discarded-values read and the read after both recordings closed.
+    assert outer.record()["polar_motion"]["row_kinds"] == []
+    assert len(outer.rows("ut1_utc")) == 4
+    assert set(inner.rows("ut1_utc")) < set(outer.rows("ut1_utc"))
+
+
+def test_reads_in_worker_threads_are_recorded() -> None:
+    table = installed_iers().table
+    boundary = _boundary()
+    reads = EarthOrientationReads()
+
+    def work(offset: float) -> None:
+        times = Time(boundary + offset, format="mjd", scale="utc")
+        table.pm_xy(times.jd1, times.jd2)
+
+    with recording_earth_orientation_reads(reads):
+        workers = [
+            threading.Thread(target=work, args=(offset,)) for offset in (-4.5, 4.5)
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+    record = reads.record()
+    assert record["polar_motion"]["first_row_mjd"] == boundary - 5.0
+    assert record["polar_motion"]["last_row_mjd"] == boundary + 5.0
+    assert record["polar_motion"]["predicted"]
+
+
 # --- rime, through the public path ---------------------------------------------------
 
 
-def _iso(mjd: float) -> str:
-    return str(Time(mjd, format="mjd", scale="utc").isot)
-
-
-def _rime_cases() -> dict[str, float]:
-    boundary = _last_measured_mjd(installed_iers().table, "UT1Flag")
-    return {
-        "final": boundary - 30.0,
-        "predicted": boundary + 30.0,
-        # Four hourly samples: two before the boundary, two after it.
-        "straddle": boundary - 1.5 / 24.0,
-    }
-
-
-@pytest.mark.parametrize("case", ["final", "predicted", "straddle"])
-def test_a_rime_result_states_its_predicted_samples(tmp_path: Path, case: str) -> None:
+def _rime(tmp_path: Path, start_mjd: float, *, samples: int, **extra: Any) -> Any:
     mapping = _mapping(tmp_path)
     mapping["obs_time"] = {
-        "start_time": _iso(_rime_cases()[case]),
-        "duration_seconds": 4 * 3600.0,
-        "time_step_seconds": 3600.0,
+        "start_time": _iso(start_mjd),
+        "duration_seconds": samples * 600.0,
+        "time_step_seconds": 600.0,
         "exposure_rule": "full_cadence",
     }
+    mapping.update(extra)
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     simulator.setup()
-    result = simulator.run(progress=False)
-    grid = result.time_grid
-    centres = Time(grid.utc_jd1, grid.utc_jd2, format="jd", scale="utc")
-    expected = _astropy_predicted(installed_iers().table, centres)
-    record = result.earth_orientation
-    assert record["instants"] == "sample_centres"
-    assert record["sample_count"] == len(grid) == 4
-    _check_against_oracle(record, expected)
-    counts = {"final": 0, "predicted": 4, "straddle": 2}[case]
-    for quantity in QUANTITIES:
-        assert record[quantity]["predicted_sample_count"] == counts
+    return simulator.run(progress=False)
 
+
+@pytest.mark.parametrize(
+    ("case", "offset_s", "expected"),
+    [
+        ("on_the_last_measured_row", 0.0, False),
+        ("one_second_after", 1.0, True),
+        ("a_month_before", -30 * 86400.0, False),
+        ("a_month_after", 30 * 86400.0, True),
+    ],
+)
+def test_a_rime_result_states_the_reads_it_made(
+    tmp_path: Path, observed: _Observed, case: str, offset_s: float, expected: bool
+) -> None:
+    result = _rime(tmp_path, _boundary() + offset_s * SECOND, samples=1)
+    flags = _check_against_observed(result.earth_orientation, observed)
+    assert flags == dict.fromkeys(QUANTITIES, expected)
+
+
+@pytest.mark.parametrize(
+    ("offset_s", "expected"),
+    [(0.0, True), (-1.0, True), (-10.0, False)],
+)
+def test_time_smearing_reads_two_seconds_either_side(
+    tmp_path: Path, observed: _Observed, offset_s: float, expected: bool
+) -> None:
+    """``Q.time_smearing`` reads the table at the centre and 1 s and 2 s either
+    side, while ``setup()`` resolves the Jones terms, so a centre on the last
+    measured row or one second before it reads a predicted row."""
+    result = _rime(
+        tmp_path,
+        _boundary() + offset_s * SECOND,
+        samples=1,
+        jones={"Q": {"bandwidth_smearing": False, "time_smearing": True}},
+    )
+    flags = _check_against_observed(result.earth_orientation, observed)
+    assert flags == dict.fromkeys(QUANTITIES, expected)
+
+
+def test_a_straddling_rime_result_round_trips(
+    tmp_path: Path, observed: _Observed
+) -> None:
+    # Four samples, two before the boundary and two after it.
+    result = _rime(tmp_path, _boundary() - 1.5 * 600.0 * SECOND, samples=4)
+    flags = _check_against_observed(result.earth_orientation, observed)
+    assert flags == dict.fromkeys(QUANTITIES, True)
+    record = result.earth_orientation
+    for quantity in QUANTITIES:
+        assert _plain(record[quantity]["row_kinds"]) == [
+            "bulletin_a_measured",
+            "bulletin_a_predicted",
+        ]
     loaded = load_result_hdf5(write_result_hdf5(result, tmp_path / "result.h5"))
     assert loaded.earth_orientation == record
     assert loaded.provenance_sha256 == result.provenance_sha256
@@ -202,23 +346,19 @@ def test_a_rime_result_states_its_predicted_samples(tmp_path: Path, case: str) -
 
 
 def test_the_record_moves_only_the_provenance_fingerprint(tmp_path: Path) -> None:
-    """The record is derived from the table and the sample instants, both in
+    """The record follows from the table and the run's instants, both in
     ``scientific_sha256`` already; an edited record breaks only provenance."""
     from radiosim.core.result import InvalidResultError, build_loaded_simulation_result
     from tests.unit.test_core.test_result import _loaded_result_arguments
 
-    mapping = _mapping(tmp_path)
-    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
-    simulator.setup()
-    result = simulator.run(progress=False)
+    result = _rime(tmp_path, _boundary() - 30.0, samples=1)
     arguments = _loaded_result_arguments(result)
     forged = _plain(result.earth_orientation)
     forged["ut1_utc"]["predicted"] = True
-    forged["ut1_utc"]["predicted_sample_count"] = 1
-    forged["ut1_utc"]["first_predicted_sample"] = 0
     forged["ut1_utc"]["row_kinds"] = sorted(
         {*forged["ut1_utc"]["row_kinds"], "bulletin_a_predicted"}
     )
+    forged["ut1_utc"]["last_row_mjd"] = _boundary() + 1.0
     arguments["earth_orientation"] = forged
     with pytest.raises(InvalidResultError, match="provenance fingerprint"):
         build_loaded_simulation_result(**arguments)
@@ -227,60 +367,37 @@ def test_the_record_moves_only_the_provenance_fingerprint(tmp_path: Path) -> Non
 # --- m-mode --------------------------------------------------------------------------
 
 
-def _mmode_request(root: Path, start_mjd: float) -> Any:
+def _mmode_simulator(root: Path, start_mjd: float, fraction: float) -> Simulator:
     mapping = frames.mmode_mapping(root, polarized=False, samples=SAMPLES)
     mapping["obs_time"]["start_time"] = _iso(start_mjd)
-    simulator = Simulator.from_mapping(mapping, base_dir=root)
+    mapping["obs_time"]["integration_fraction"] = fraction
+    return Simulator.from_mapping(mapping, base_dir=root)
+
+
+def _last_upper_edge_mjd(simulator: Simulator) -> float:
     simulator.setup()
-    return simulator, simulator.build_solve_request()
-
-
-@pytest.mark.parametrize(
-    ("case", "offset_days"),
-    [("final", -30.0), ("predicted", 30.0), ("straddle", -0.5)],
-)
-def test_an_mmode_grid_states_its_predicted_exposures(
-    tmp_path: Path, case: str, offset_days: float
-) -> None:
-    """m-mode reads each exposure from edge to edge."""
-    boundary = _last_measured_mjd(installed_iers().table, "UT1Flag")
-    _simulator, request = _mmode_request(tmp_path, boundary + offset_days)
-    grid = request.era_grid
-    record = exposure_earth_orientation(grid)
-    assert record["instants"] == "exposure_intervals"
-    upper = Time(*grid.upper_utc_two_part, format="jd", scale="utc")
-    assert not np.any(upper.mjd == boundary)
-    # The flags turn predicted once and stay so, so an exposure used a
-    # predicted row exactly when its upper edge did.
-    _check_against_oracle(record, _astropy_predicted(installed_iers().table, upper))
-    hits = record["ut1_utc"]["predicted_sample_count"]
-    assert {
-        "final": hits == 0,
-        "predicted": hits == SAMPLES,
-        "straddle": 0 < hits < SAMPLES,
-    }[case]
+    upper = simulator.build_solve_request().era_grid.upper_utc_two_part
+    return float(Time(upper[0][-1], upper[1][-1], format="jd", scale="utc").mjd)
 
 
 @pytest.mark.slow
-def test_an_mmode_result_states_its_predicted_exposures(tmp_path: Path) -> None:
-    """One public m-mode run over a sidereal day that crosses the boundary."""
-    boundary = _last_measured_mjd(installed_iers().table, "UT1Flag")
-    simulator, request = _mmode_request(tmp_path, boundary - 0.5)
+def test_the_mmode_certificate_reads_past_the_last_exposure(
+    tmp_path: Path, observed: _Observed
+) -> None:
+    """Exposures a quarter of each sample long, the last ending 300 s before the
+    last measured row: the frame certificate reads the whole sidereal cycle,
+    which runs on past the boundary, so the result used predicted values."""
+    boundary = _boundary()
+    trial = _mmode_simulator(tmp_path / "trial", boundary - 1.0, 0.25)
+    shift = boundary - 300.0 * SECOND - _last_upper_edge_mjd(trial)
+    # Only the measured run's reads count.
+    observed.clear()
+    simulator = _mmode_simulator(tmp_path / "run", boundary - 1.0 + shift, 0.25)
+    edge = _last_upper_edge_mjd(simulator)
+    assert abs((boundary - edge) * 86400.0 - 300.0) < 1.0
     result = simulator.run(progress=False)
-    record = result.earth_orientation
-    assert _plain(record) == _plain(exposure_earth_orientation(request.era_grid))
-    for quantity in QUANTITIES:
-        assert 0 < record[quantity]["predicted_sample_count"] < SAMPLES
+    flags = _check_against_observed(result.earth_orientation, observed)
+    assert flags == dict.fromkeys(QUANTITIES, True)
     loaded = load_result_hdf5(write_result_hdf5(result, tmp_path / "result.h5"))
-    assert loaded.earth_orientation == record
-    assert loaded.provenance_sha256 == result.provenance_sha256
+    assert loaded.earth_orientation == result.earth_orientation
     assert loaded.scientific_sha256 == result.scientific_sha256
-
-
-def test_the_pinned_table_turns_both_columns_on_one_row() -> None:
-    """Why the separate columns are tested on a copy: in the pinned table both
-    turn predicted on the same row, so a public run cannot tell them apart."""
-    table = installed_iers().table
-    assert _last_measured_mjd(table, "UT1Flag") == _last_measured_mjd(
-        table, "PolPMFlag"
-    )

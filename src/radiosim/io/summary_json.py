@@ -517,8 +517,8 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
             # including the frame-certificate and bundled-IERS digests, so a
             # reader can never mistake one arm for the other.
             "solver": result.solver.to_snapshot(),
-            # Whether any sample used a predicted UT1-UTC or polar-motion value
-            # of the pinned IERS table (summary ``1.4.0``, additive).
+            # Whether any read of the pinned IERS table used a predicted UT1-UTC
+            # or polar-motion value (summary ``1.4.0``, additive).
             "earth_orientation": dict(result.earth_orientation),
             "execution": _execution_summary(result),
             "resolved_config": result.resolved_config,
