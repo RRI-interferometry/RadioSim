@@ -115,6 +115,7 @@ from radiosim.core.jones.ionosphere import (
     EARTH_RADIUS_M,
     IonosphereJones,
     ResolvedTecModel,
+    antenna_sphere_height_m,
 )
 from radiosim.core.jones.ionosphere_screens import (
     ResolvedFrozenFlow,
@@ -1731,6 +1732,38 @@ def _resolve_geomagnetic_faraday(
     )
 
 
+def _refuse_antennas_on_or_above_shell(
+    instrument: ResolvedInstrument,
+    positions_enu_m: np.ndarray,
+    shell_height_m: float,
+) -> None:
+    """Refuse a ``per_antenna`` ``Z`` with an antenna on or above the shell.
+
+    The thin-shell column is the one crossing of a ray that starts below the
+    shell; a ray from such an antenna crosses it twice, not at all, or where it
+    starts, so the antenna has no column of its own.  An IONEX map puts every antenna on
+    the file's sphere and never reaches this.
+    """
+    heights = antenna_sphere_height_m(positions_enu_m)
+    above = [row for row, height in enumerate(heights) if height >= shell_height_m]
+    if not above:
+        return
+    named = ", ".join(
+        f"{instrument.antennas[row].id.name!r} at {float(heights[row]):.10g} m"
+        for row in above
+    )
+    raise InvalidJonesConfigError(
+        "jones.Z.antenna_geometry: 'per_antenna' takes the slant column along each "
+        "antenna's own ray, but antennas on or above the ionosphere's shell "
+        f"({shell_height_m:.10g} m) have no ray that starts below it and crosses it "
+        f"once: {named} above the "
+        f"sphere of radius {EARTH_RADIUS_M:.7g} m the shell is on (the height of "
+        "the East, North, Up offset from the array reference, whose Up must follow "
+        "the Earth's curvature for an antenna on the ground). Correct those "
+        "antennas' positions, or raise the shell above them."
+    )
+
+
 def _resolve_ionosphere_term(
     config: IonosphereTermConfig,
     *,
@@ -1777,6 +1810,8 @@ def _resolve_ionosphere_term(
         [antenna.position_enu_m for antenna in instrument.antennas], dtype=np.float64
     )
     local_frames, shared_geometry = _resolve_antenna_geometry("Z", config, instrument)
+    if local_frames is not None and tec_config.kind != "ionex":
+        _refuse_antennas_on_or_above_shell(instrument, positions, shell_height_m)
     return IonosphereJones(
         tec_model=tec_model,
         antenna_positions_enu_m=positions,

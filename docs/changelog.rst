@@ -70,6 +70,48 @@ All notable changes to RadioSim are documented here.
   single-feed antennas and tabulated receptors are missing; it names what
   is: more than two feeds and a receptor response that changes with time.
 
+- **``array_reference`` geometry: the check before a ``rime`` solve, ``per_antenna``
+  above the ionosphere shell, and an outward-rounded slant-column bound (queue
+  row A8).**
+
+  - ``RIMESimulator.solve`` applies every ``array_reference_tolerance`` (``P``,
+    ``T``, ``Z``) over all time samples of every sky component before the first
+    component is solved, on the direction batches the two direct-sum solvers
+    build (``sphere_exact`` Gaussian nodes included). It follows the run's order
+    (time samples, channels, antenna rows, then ``Z``, ``T``, ``P``) and applies
+    each ``T`` and ``Z`` elevation floor before the tolerances, as the run does,
+    so where only these refusals apply it raises the refusal a single-worker run
+    raises first; the tests compare the two texts for point, Gaussian, HEALPix
+    and hybrid skies, floors included. A refusal from another term, the beam for
+    instance, still comes from the run. The checks inside the solve stay.
+  - ``jones.Z`` with ``per_antenna`` refuses at setup an antenna on or above the
+    shell, naming it, its height above the shell's sphere and the shell's
+    height. Such an antenna used to get a slant column for a crossing behind it
+    near the zenith and ``nan`` near the horizon (East 1300 km, ``U = 0``, 100 km
+    shell: 566 of 1440 azimuths ``nan`` at 5 deg). The thin-shell column is the
+    one crossing of a ray that starts below the shell; a ray from on or above it
+    crosses it twice, not at all, or where it starts.
+  - For the same reason ``array_reference`` keeps no bound for any direction
+    from such an antenna, as before; the refusal now says why, and that
+    ``per_antenna`` refuses the antenna too, and no longer advises it.
+  - The ``Z`` bound rounds its slant factors outward by ``4 eps (1 + F^2)``. The
+    unrounded bound fell short of the exact error in 4 of 1 620 000 random
+    directions, by up to 3.8e-8 of the bound, all near the zenith, where the
+    bound is a small difference of two factors; next to a ray that grazes the
+    shell a ``float64`` factor can also fall short by up to ``0.66 eps F^2``
+    (the row A8 verifier's 60-digit comparison). Against the forward ray from
+    each antenna, in 50-digit arithmetic, over those 1 620 000 directions
+    (shells of 100, 350 and 450 km; antennas 1 um to 1 km under the shell, 0.1
+    to 1.5 % of its radius under it, on it, and up to 5 % above it; elevations
+    from 0.0006 deg), the rounded bound was never exceeded, the largest ratio of
+    error to bound was 1 - 5.7e-14, and every direction from an antenna on or above the shell, whose
+    forward ray crossed the shell twice, never, or only from its starting point,
+    had no bound. The rounding can refuse a run, under either solver, whose
+    tolerance lies within it of the unrounded bound, including a tolerance
+    copied from an earlier refusal; the shift is a few ``float64`` roundings of
+    the column, so relative to a small bound it can be large.
+  - Cubes and ``scientific_sha256`` of accepted runs do not change.
+
 - **m-mode applies ``Q``'s bandwidth smearing of each product of two feeds
   (checkpoint 2 repair).** With a delay in ``jones.Q.bandwidth_delay_terms`` that
   differs between an antenna's feeds (``Kd`` with unequal feeds, ``Rc``, ``X``),

@@ -3,6 +3,26 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+## Ionosphere geometry: antennas above the shell, and the check before a solve
+
+- `jones.Z` with `antenna_geometry: per_antenna` refuses, at setup, an antenna
+  whose offset puts it on or above the shell: its height is
+  `sqrt(E^2 + N^2 + (6371 km + U)^2) - 6371 km`, so a layout of horizontal
+  offsets with `U = 0` raises far antennas into the air (131 km at East
+  1300 km). Give such antennas the `U` that follows the Earth's curvature, or
+  raise `shell_height_km`. An IONEX map is not affected. `array_reference`
+  refused such an antenna already, and still does.
+- A `rime` run with an `array_reference_tolerance` is refused before it solves
+  when any time sample breaks the tolerance or an elevation floor. Nothing to
+  change in a document.
+- The `jones.Z` bound is rounded outward by a few float64 roundings of the
+  column (under 1e-13 TECU for a 10 TECU column in the documents measured), so
+  a tolerance within that of the unrounded bound, including one copied from an
+  earlier refusal, can now be refused. The shift is absolute, so relative to a
+  small bound it is not small: 8.3e-6 of the bound for a 14.6 m pair under a
+  10.0165 TECU column with a source at 89.99 deg, where the old refusal printed `4.27e-09` and a
+  tolerance of `4.27e-09` is now refused.
+
 ## m-mode: `Q` with delays that differ between feeds
 
 An `execution.simulator: mmode` run whose `jones.Q.bandwidth_delay_terms`
@@ -31,8 +51,8 @@ m-mode sources changed; the cube of any other m-mode run is unchanged.
   `{slant_delay_m: ...}` on `jones.T` (with `slant_opacity` when the block has an
   `opacity`) and `{slant_tec_tecu: ...}` on `jones.Z`. No value reproduces an
   earlier behaviour, because earlier releases did not check. The run is refused,
-  while it computes, when the largest possible error exceeds the value; the
-  message gives the number. `per_antenna` takes no tolerance.
+  before a `rime` solve and while it computes, when the largest possible error
+  exceeds the value; the message gives the number. `per_antenna` takes no tolerance.
 - `per_antenna` enters `receptor_sha256`. `array_reference` is the geometry there
   was before and leaves that digest as it was; the receptor snapshot names either,
   and the tolerance.

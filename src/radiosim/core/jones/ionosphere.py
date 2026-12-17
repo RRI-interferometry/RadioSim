@@ -103,6 +103,21 @@ which that can move an antenna's slant column by more than
 ``jones.Z.array_reference_tolerance.slant_tec_tecu``
 (:meth:`IonosphereJones.shared_slant_error_bound_tecu`).
 
+An antenna on or above the shell
+--------------------------------
+An antenna's offset ``(E, N, U)`` puts it at the distance
+``sqrt(E^2 + N^2 + (R_E + U)^2)`` from the Earth's centre, the frame of
+:func:`pierce_point_offset_m`; its height above the sphere the shell is on is
+that distance less ``R_E`` (:func:`antenna_sphere_height_m`).  An East offset of
+1300 km with ``U = 0`` is 131 km above that sphere; an antenna on the ground
+there has ``U`` of about -134 km.  ``per_antenna`` refuses an antenna whose
+height is at or above the shell's, and ``array_reference`` has no bound for
+it.  The thin-shell column is the one crossing of a ray that starts inside the
+shell's sphere.  A ray that starts outside it crosses it twice or not at all:
+rays above the dip of the shell's horizon leave without crossing, and rays below
+it pass through the shell and out again.  A ray that starts on it starts at the
+shell.  Neither choice has a column to give such an antenna.
+
 The two readings of ``RM_ion``
 ------------------------------
 ``faraday``
@@ -204,6 +219,7 @@ __all__ = [
     "IonosphereJones",
     "ResolvedTecModel",
     "antenna_slant_factor",
+    "antenna_sphere_height_m",
     "faraday_angle_rad",
     "pierce_point_offset_m",
     "slant_factor",
@@ -211,6 +227,25 @@ __all__ = [
 
 #: The mean Earth radius the thin-shell mapping is built on, in metres
 EARTH_RADIUS_M: Final[float] = 6_371_000.0
+
+
+def antenna_sphere_height_m(antenna_positions_enu_m: Any) -> npt.NDArray[np.float64]:
+    """Return each antenna's height above the sphere the thin shell is on, metres.
+
+    ``sqrt(E^2 + N^2 + (R_E + U)^2) - R_E`` for topocentric offsets ``(E, N, U)``
+    from the array reference: the frame of :func:`pierce_point_offset_m`, whose
+    third axis is the reference vertical, so a horizontal offset raises an antenna
+    above the sphere unless its ``U`` is negative enough to follow the curvature.
+    An antenna at or above the shell height has no thin-shell column.
+    """
+    positions = np.asarray(antenna_positions_enu_m, dtype=np.float64).reshape(-1, 3)
+    radius = np.sqrt(
+        positions[:, 0] ** 2
+        + positions[:, 1] ** 2
+        + (EARTH_RADIUS_M + positions[:, 2]) ** 2
+    )
+    return np.asarray(radius - EARTH_RADIUS_M, dtype=np.float64)
+
 
 #: The readings of a TEC gradient per kilometre; see the module docstring.
 GradientPoint: TypeAlias = Literal[
@@ -312,6 +347,21 @@ def _slant_factor_range(
         np.minimum(factor(low), factor(high)),
         factor(np.clip(peak, low, high)),
     )
+
+
+#: The outward rounding of a slant factor, per ``1 + F^2``, in units of the
+#: ``float64`` epsilon.  ``1 / sqrt(1 - x^2)`` has the condition number ``F^2 - 1``
+#: in ``x``, so near a ray tangent to the shell a computed factor can be short of
+#: the exact one by a few ``eps F^2``: up to 0.66 ``eps F^2`` in the row A8
+#: verifier's 60-digit comparison (about 390 000 near-tangent samples).
+_FACTOR_ROUNDING: Final[float] = 4.0 * float(np.finfo(np.float64).eps)
+
+
+def _rounded(
+    factor: npt.NDArray[np.float64], direction: float
+) -> npt.NDArray[np.float64]:
+    """Return a slant factor moved up (``+1``) or down (``-1``) by its rounding."""
+    return factor * (1.0 + direction * _FACTOR_ROUNDING * (1.0 + factor * factor))
 
 
 def pierce_point_offset_m(
@@ -591,6 +641,14 @@ class IonosphereJones(JonesTerm):
                 raise ValueError(
                     "IonosphereJones shell_height_m must be the IONEX file's height"
                 )
+        elif local_frames is not None:
+            above = np.flatnonzero(antenna_sphere_height_m(positions) >= height)
+            if above.size:
+                raise ValueError(
+                    "IonosphereJones per_antenna geometry needs each ray to start "
+                    f"below the shell; antenna rows {above.tolist()} stand on or "
+                    "above it"
+                )
         minimum_elevation = float(minimum_elevation_deg)
         if not math.isfinite(minimum_elevation) or not 0.0 <= minimum_elevation < 90.0:
             raise ValueError("IonosphereJones minimum_elevation_deg must be in [0, 90)")
@@ -660,6 +718,11 @@ class IonosphereJones(JonesTerm):
     def antenna_geometry(self) -> str:
         """``per_antenna`` or ``array_reference``."""
         return "array_reference" if self._local_frames is None else "per_antenna"
+
+    @property
+    def shared_geometry(self) -> SharedArrayGeometry | None:
+        """The error an ``array_reference`` document accepts, or ``None``."""
+        return self._shared_geometry
 
     @property
     def shell_height_m(self) -> float:
@@ -930,9 +993,13 @@ class IonosphereJones(JonesTerm):
         own vertical column.  ``theta`` is the angle between the radii of the
         sphere the screen is on, not between the WGS84 normals.
 
-        ``inf`` for an antenna that stands on or above the shell, whose rays to
-        the sky do not cross it, whatever the directions; ``nan`` where a
-        direction or a column is.
+        ``inf`` for an antenna that stands on or above the shell, whatever the
+        directions: the thin-shell column is the one crossing of a ray that starts
+        below the shell, and a ray from such an antenna crosses it twice, not at
+        all, or where it starts.  ``nan`` where a direction or a column is.
+
+        The factors are rounded outward (:data:`_FACTOR_ROUNDING`), so the bound
+        is not below the exact error where the ``float64`` factors are.
 
         A rotation measure derived from the column with ``slant_tec: thin_shell``
         reads a second slant factor; the bound covers both.
@@ -986,10 +1053,20 @@ class IonosphereJones(JonesTerm):
             )
             if vertical is None:
                 vertical = np.abs(slant) / reference
+            if tilt == 0.0 and own_ratio == reference_ratio:
+                # The reference position itself: one factor, so no error to round.
+                errors.append(np.zeros_like(zenith))
+                continue
             low, high = _slant_factor_range(
                 zenith, tilt, radius_ratio=own_ratio, alpha=alpha
             )
-            errors.append(vertical * np.maximum(high - reference, reference - low))
+            errors.append(
+                vertical
+                * np.maximum(
+                    _rounded(high, 1.0) - _rounded(reference, -1.0),
+                    _rounded(reference, 1.0) - _rounded(low, -1.0),
+                )
+            )
         # ``np.max`` keeps a ``nan``; Python's ``max`` can drop one.
         return float(np.max(errors))
 
@@ -1024,12 +1101,12 @@ class IonosphereJones(JonesTerm):
             unit=" TECU",
             unbounded_where=(
                 "that antenna stands on or above the ionosphere's shell "
-                f"({self._shell_height_m / 1e3:.6g} km), which its rays to the "
-                "sources do not cross"
+                f"({self._shell_height_m / 1e3:.6g} km), and the thin-shell column "
+                "needs a ray that starts below the shell and crosses it once"
             ),
             unbounded_remedy=(
-                "'per_antenna' has no slant column there either: correct that "
-                "antenna's position, or raise the shell above it."
+                "'per_antenna' refuses an antenna on or above the shell as well: "
+                "correct that antenna's position, or raise the shell above it."
             ),
             time_idx=time_idx,
         )
