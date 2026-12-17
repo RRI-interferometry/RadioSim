@@ -1169,6 +1169,33 @@ and 1.4 GB. All three gave ``max|V| = 20.04``. A Dask record needs seven such
 calls. The Dask rows of the smaller workloads stay in every run and are
 byte-identical to NumPy.
 
+Rows for the newer terms
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``tests/performance/test_newer_term_benchmarks.py`` adds 13 rows: a run with no
+optional term, the gain draws and fluctuation processes, a gain table, a
+turbulent ionosphere with frozen-flow drift, an IONEX ionosphere, general,
+single and tabulated feeds and the tracked phase centre on a point sky of 1024
+sources drawn on the whole sphere, and the first, the draws, the screen and the
+tracked centre on a HEALPix ``nside: 8`` map. It times the strategy's
+``solve(Simulator.build_solve_request())``: everything the solver does per run,
+host-side Jones evaluation included, without sky loading and result assembly.
+The array is the test fixture's two antennas (three baselines), three channels
+and two integrations, so these rows show what each term adds where host-side
+work dominates, not how a large problem scales. Its document is written beside
+the main one, with ``-newer-terms`` before the extension.
+
+One run (2026-12-17, Apple M1 Max, other jobs running, load average 7.5 to 9.7;
+at least five steady iterations each): **JAX-CPU was slower than NumPy on every
+row, 1.5 to 2.1 times the NumPy median**, and Dask 3.7 to 9.9 times. NumPy took
+0.018 to 0.026 s per solve for every row except the turbulent screen (0.064 s on
+the point sky, 0.047 s on HEALPix), which is evaluated on the host and costs the
+same under JAX, so there JAX's ratio is lowest (1.6 and 1.5). The kernel is
+compiled once per shape and shared by every call in the process, so only the
+first row of each sky paid for a compilation (1.35 s point, 0.72 s HEALPix).
+The JAX rows differed from NumPy by at most 4.5e-16 of each row's largest
+visibility, and Dask was byte-identical.
+
 Reproducing the records
 -----------------------
 

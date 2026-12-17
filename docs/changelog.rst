@@ -6,6 +6,29 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **JAX against NumPy on the public path for the newer terms, and their
+  benchmark rows (queue row 18).**
+
+  - ``tests/unit/test_backends/test_public_path_parity.py`` runs whole
+    documents at ``double`` on NumPy and on JAX-CPU, on a point and a HEALPix
+    sky, at ``rtol = 1e-12``, ``atol = 0``: gain draws, slot-hold and exact
+    Ornstein-Uhlenbeck and squared-exponential fluctuations, a gain table, a
+    static and a drifting turbulent ionosphere, a drifting gradient with
+    ``faraday_from_tec``, IONEX, general, single and tabulated feeds, and the
+    tracked phase centre together with draws, a drifting screen and feed pairs.
+    On osx-arm64 the 24 cases differed by at most 9.0e-16 elementwise
+    (relative, over non-zero cells); nothing needed a fix.
+  - ``tests/performance/test_newer_term_benchmarks.py`` adds 13 benchmark rows
+    (``pixi run bench``, never gating). One run on an M1 Max under load:
+    JAX-CPU was 1.5 to 2.1 times slower than NumPy on every row, Dask 3.7 to
+    9.9 times; see "Rows for the newer terms" in the backends guide.
+  - The MWA benchmark document now states ``tile_height: height_code``, which
+    the bundled ``1101503312_metafits.fits`` needs (``Height_Code`` 1 on every
+    row, ``Height`` 377.33 to 378.30 m); without it 11 tests of
+    ``test_backend_benchmarks.py`` failed at setup.
+  - ``--jax-device`` without ``--backend`` is still refused, and the message now
+    says to add ``--backend jax``.
+
 - **Breaking: a JAX document names its device.** ``execution.backend: jax`` now
   requires ``execution.jax.device``: ``cpu``, ``gpu``, ``tpu`` or
   ``runtime_default``. The same document used to compute on the CPU on one
