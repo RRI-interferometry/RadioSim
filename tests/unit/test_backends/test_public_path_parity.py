@@ -18,8 +18,10 @@ This module adds the public path, which also carries the host-side resolution
 of every block, the noise-free result assembly and the HEALPix path for the
 gain draws, the gain table and IONEX.
 
-Each case also checks that its blocks move the NumPy cube by more than 1e-3 of
-its largest element, so a parity that held because nothing happened fails.
+Each case also checks, one top-level block at a time (``jones``, ``receptors``,
+``phase_center``), that leaving that block out moves the NumPy cube by more than
+1e-3 of its largest element, so a parity that held because a block did nothing
+fails, and in a combined case every block is measured on its own.
 """
 
 from __future__ import annotations
@@ -113,6 +115,17 @@ def _gain_table(work: Path) -> dict[str, Any]:
     }
 
 
+def _constant(_work: Path) -> dict[str, Any]:
+    from tests.unit.test_jones.test_backend_parity import _PARITY_IONOSPHERE
+
+    block = {**_PARITY_IONOSPHERE["Z"]}
+    # The slant column of the HEALPix sky's low pixels differs between the two
+    # antennas by more than the array-reference tolerance.
+    block["antenna_geometry"] = "per_antenna"
+    del block["array_reference_tolerance"]
+    return {"jones": {"Z": block}}
+
+
 def _turbulent_static(_work: Path) -> dict[str, Any]:
     from tests.unit.test_jones.test_backend_parity import (
         _PARITY_IONOSPHERE_TURBULENT,
@@ -181,16 +194,41 @@ def _feed_pairs() -> dict[str, Any]:
     return _two_pair_document()
 
 
-def _single_feeds() -> dict[str, Any]:
-    from tests.unit.test_core.test_receptor_single_feed import _SOLVER_CASES
+def _single_feeds(name: str) -> Callable[[], dict[str, Any]]:
+    def document() -> dict[str, Any]:
+        from tests.unit.test_core.test_receptor_single_feed import _SOLVER_CASES
 
-    return _SOLVER_CASES["x and y, general optics"][0]
+        return _SOLVER_CASES[name][0]
+
+    return document
 
 
-def _tabulated_feeds() -> dict[str, Any]:
-    from tests.unit.test_core.test_receptor_frequency_table import _two_pairs
+def _tabulated_feeds(interpolation: str) -> Callable[[], dict[str, Any]]:
+    def document() -> dict[str, Any]:
+        from tests.unit.test_core.test_receptor_frequency_table import (
+            P_FIRST,
+            P_SECOND,
+            Q_FIRST,
+            Q_SECOND,
+            _override,
+            _two_pairs,
+            table,
+            tabulated_pair,
+        )
 
-    return _two_pairs("linear_response")
+        if interpolation != "exact":
+            return _two_pairs(interpolation)
+        # ``exact`` reads only tabulated channels, so the table's nodes are the
+        # fixture's own channels (100, 101 and 102 MHz).
+        rule = table("exact", frequencies_hz=[1.0e8, 1.01e8, 1.02e8])
+        return {
+            "default": {"feeds": tabulated_pair(P_FIRST, P_SECOND, rule)},
+            "overrides": [
+                _override(1, feeds=tabulated_pair(Q_FIRST, Q_SECOND, rule, "optics"))
+            ],
+        }
+
+    return document
 
 
 def _tracked_with_new_terms(work: Path) -> dict[str, Any]:
@@ -209,13 +247,24 @@ CASES: dict[str, Callable[[Path], dict[str, Any]]] = {
     "G-OU-exact": _fluctuation("ornstein_uhlenbeck", "exact"),
     "G-squared-exponential": _fluctuation("squared_exponential", None),
     "G-table": _gain_table,
+    "Z-constant": _constant,
     "Z-turbulent": _turbulent_static,
     "Z-turbulent-drift": _turbulent_drift,
     "Z-gradient-drift-faraday-from-tec": _gradient_drift_derived_faraday,
     "Z-ionex": _ionex,
     "feed-pairs": _receptors(_feed_pairs, "celestial"),
-    "single-feeds": _receptors(_single_feeds, "celestial"),
-    "tabulated-feeds": _receptors(_tabulated_feeds, "celestial"),
+    "single-feeds": _receptors(_single_feeds("x and y, general optics"), "celestial"),
+    "single-feeds-circular": _receptors(
+        _single_feeds("circular r, elliptical"), "celestial"
+    ),
+    "single-feed-beside-dual-circular": _receptors(
+        _single_feeds("single l with a dual circular"), "celestial"
+    ),
+    "tabulated-feeds": _receptors(_tabulated_feeds("linear_response"), "celestial"),
+    "tabulated-feeds-exact": _receptors(_tabulated_feeds("exact"), "celestial"),
+    "tabulated-feeds-linear-angles": _receptors(
+        _tabulated_feeds("linear_angles"), "celestial"
+    ),
     "tracked-with-new-terms": _tracked_with_new_terms,
 }
 
@@ -270,18 +319,15 @@ def test_jax_matches_numpy_on_the_public_path(
     assert actual.shape == expected.shape
     np.testing.assert_allclose(actual, expected, rtol=RTOL, atol=0.0)
 
-    # The case's blocks are not a no-op: without them the cube moves.  A case
-    # with Jones terms keeps its receptors in the plain run, so the terms are
-    # what is measured; a receptor case is measured against the ideal pair.
-    plain_case = (
-        {"receptors": case["receptors"]}
-        if "receptors" in case and "jones" in case
-        else None
-    )
-    plain = _run(tmp_path / "plain", representation, "numpy", plain_case)
-    baseline = np.asarray(plain.visibilities)
+    # No block is a no-op: leaving out any one of them, with the others kept,
+    # moves the cube.  Without ``receptors`` a run takes the ideal linear pair
+    # in the celestial frame, and without ``phase_center`` the zenith drift.
     present = np.isfinite(expected)
     scale = float(np.max(np.abs(expected[present])))
     assert scale > 0.0
-    moved = float(np.max(np.abs(expected[present] - baseline[present])))
-    assert moved / scale > EFFECT_FLOOR
+    for block in sorted(case):
+        without = {key: value for key, value in case.items() if key != block}
+        plain = _run(tmp_path / f"without-{block}", representation, "numpy", without)
+        baseline = np.asarray(plain.visibilities)
+        moved = float(np.max(np.abs(expected[present] - baseline[present])))
+        assert moved / scale > EFFECT_FLOOR, f"{block} did not move the cube"
