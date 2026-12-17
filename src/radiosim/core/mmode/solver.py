@@ -4493,26 +4493,15 @@ def _direct_cubes(
                 if bool(np.any(payloads[name] != 0.0))
             ),
         )
-        # The certified ceiling covers the whole integrand: every
-        # ``P^X`` has operator norm ``1/2`` and ``beam_peak_ceiling`` bounds
-        # each antenna's whole ``||M E B T Z||`` (a resolved ``H C`` is unitary,
-        # as ``Z`` and the frame maps are, and ``T`` does not amplify), so
-        # ``sum_X |s_X|`` times it, the unit fringe, ``Q <= 1`` and the largest
-        # entry of ``M`` bounds ``|sum_X K^X s_X|``.  For a Stokes-``I`` payload
-        # the sum is exactly ``|I|`` and the bound is the scalar one.
         total = np.sum(
             np.abs(np.stack([payloads[name] for name in STOKES_COMPONENT_ORDER])),
             axis=0,
         )
         magnitude = float(np.max(total)) if total.size else 0.0
-        ceiling = magnitude_ceiling(
+        ceiling = _direct_integrand_ceiling(
+            context,
             payload_magnitude=magnitude,
-            factor_ceilings=(
-                0.5,
-                beam_peak_ceiling**2,
-                _closure_entry_ceiling(context),
-                *((_feed_smearing_ceiling(context),) if context.native_feeds else ()),
-            ),
+            beam_peak_ceiling=beam_peak_ceiling,
         )
         active = tuple(bool(value != 0.0) for value in total)
         for sample_index in range(samples):
@@ -4771,6 +4760,31 @@ def _closure_entry_ceiling(context: KernelContext) -> float:
         if term.hadamard_target == "correlation":
             ceiling = max(ceiling, float(np.max(np.abs(term.matrices))))
     return ceiling
+
+
+def _direct_integrand_ceiling(
+    context: KernelContext, *, payload_magnitude: float, beam_peak_ceiling: float
+) -> float:
+    """Return the certified ceiling of one contributor's integrand.
+
+    It covers the whole integrand: every ``P^X`` has operator norm ``1/2`` and
+    ``beam_peak_ceiling`` bounds each antenna's whole ``||M E B T Z||`` (a
+    resolved ``H C`` is unitary, as ``Z`` and the frame maps are, and ``T`` does
+    not amplify), so ``sum_X |s_X|`` times it, the unit fringe, the largest entry
+    of ``M`` and, when ``Q`` multiplies each native product by its own factor,
+    :func:`_feed_smearing_ceiling` bound ``|sum_X K^X s_X|``.  A ``Q`` that is
+    one real factor per baseline is at most one.  For a Stokes-``I`` payload the
+    sum is exactly ``|I|`` and the bound is the scalar one.
+    """
+    return magnitude_ceiling(
+        payload_magnitude=payload_magnitude,
+        factor_ceilings=(
+            0.5,
+            beam_peak_ceiling**2,
+            _closure_entry_ceiling(context),
+            *((_feed_smearing_ceiling(context),) if context.native_feeds else ()),
+        ),
+    )
 
 
 def _feed_smearing_ceiling(context: KernelContext) -> float:
