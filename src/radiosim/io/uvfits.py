@@ -288,7 +288,11 @@ def raise_uvfits_failures(failures: Sequence[str]) -> None:
         raise FormatRepresentationError(
             "UVFITS representability constraints failed: "
             + "; ".join(dict.fromkeys(failures))
-            + ". Use HDF5 or Measurement Set for unsupported results."
+            + ". HDF5 holds results UVFITS cannot (unevenly spaced channels, for "
+            "example), but a complex256 result (float128 output, the 'extended' "
+            "preset) is refused by HDF5 and Measurement Set as well: only "
+            "summary_json, which stores no visibilities, accepts it; set the "
+            "output precision to float64 to keep them."
         )
 
 
