@@ -2844,6 +2844,7 @@ def _provenance_hash(
     history: tuple[str, ...],
     solver_snapshot: Mapping[str, object],
     radiosim_version: str,
+    earth_orientation: Mapping[str, object],
 ) -> str:
     digest = hashlib.sha256()
     _hash_json(digest, "scientific_sha256", scientific_sha256)
@@ -2863,6 +2864,11 @@ def _provenance_hash(
     solver_provenance = _solver_provenance_projection(solver_snapshot)
     if solver_provenance:
         _hash_json(digest, "solver_provenance", solver_provenance)
+    # Which kinds of Earth-orientation row the solve read.  A function of the
+    # table (``iers_table_sha256``) and of the sample instants, both already in
+    # ``scientific_sha256``, so two results equal in science carry the same
+    # record and hashing it there would add nothing; it is bound here.
+    _hash_json(digest, "earth_orientation", earth_orientation)
     return digest.hexdigest()
 
 
@@ -2892,6 +2898,7 @@ class _ResultMethods:
     noise: FrozenMapping
     noise_sigma: np.ndarray | None
     noiseless_visibilities: np.ndarray | None
+    earth_orientation: FrozenMapping
 
     @override
     def __hash__(self) -> int:
@@ -3051,6 +3058,9 @@ class _ResultMethods:
             },
             "jones": _jones_summary_block(self.jones),
             **noise_summary_block(self.noise, self.noise_sigma),
+            "earth_orientation": earth_orientation_summary_block(
+                self.earth_orientation
+            ),
             "radiosim_version": self.radiosim_version,
             "scientific_sha256": self.scientific_sha256,
             "provenance_sha256": self.provenance_sha256,
@@ -3094,6 +3104,12 @@ class SimulationResult(_ResultMethods):
     noise_sigma: np.ndarray | None
     #: The noiseless cube, kept only when ``noise.store_noiseless`` is true.
     noiseless_visibilities: np.ndarray | None
+    #: Which kinds of Earth-orientation row the solve read, per quantity
+    #: (``ut1_utc``, ``polar_motion``): whether any sample used a Bulletin A
+    #: prediction of the pinned table
+    #: (:func:`radiosim.core.iers.earth_orientation_use`).  Bound by
+    #: ``provenance_sha256``, not by ``scientific_sha256``.
+    earth_orientation: FrozenMapping
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         _reject_subclass("SimulationResult")
@@ -3136,6 +3152,7 @@ class LoadedSimulationResult(_ResultMethods):
     noise: FrozenMapping
     noise_sigma: np.ndarray | None
     noiseless_visibilities: np.ndarray | None
+    earth_orientation: FrozenMapping
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         _reject_subclass("LoadedSimulationResult")
@@ -3458,6 +3475,44 @@ def _validate_common_shapes(
         raise InvalidResultError("result arrays must contain only finite values")
 
 
+def _earth_orientation_record(record: object, *, sample_count: int) -> FrozenMapping:
+    """Validate an Earth-orientation use record against the result's grid."""
+    from radiosim.core.iers import validate_earth_orientation_use
+
+    if not isinstance(record, Mapping):
+        raise InvalidResultError("earth_orientation must be a mapping")
+    plain = _json_shaped(dict(cast(Mapping[str, object], record)))
+    try:
+        validate_earth_orientation_use(plain)
+    except ValueError as exc:
+        raise InvalidResultError(f"earth_orientation is invalid: {exc}") from exc
+    if cast(Mapping[str, object], plain)["sample_count"] != sample_count:
+        raise InvalidResultError(
+            "earth_orientation must cover every time sample of the result"
+        )
+    return json_safe_mapping(cast(Mapping[str, Any], plain))
+
+
+def earth_orientation_summary_block(
+    record: Mapping[str, object],
+) -> dict[str, object]:
+    """Return the summary of an Earth-orientation use record.
+
+    Each quantity says whether any sample used a predicted value, how many did,
+    and the first that did.
+    """
+    block: dict[str, object] = {"instants": record["instants"]}
+    for quantity in ("ut1_utc", "polar_motion"):
+        entry = cast(Mapping[str, object], record[quantity])
+        block[quantity] = {
+            "predicted": entry["predicted"],
+            "predicted_sample_count": entry["predicted_sample_count"],
+            "first_predicted_sample": entry["first_predicted_sample"],
+            "last_unpredicted_row_mjd": entry["last_unpredicted_row_mjd"],
+        }
+    return block
+
+
 def build_simulation_result(
     *,
     receptor_visibilities: object,
@@ -3478,6 +3533,7 @@ def build_simulation_result(
     performance: ResultPerformance,
     history: Sequence[str] = (),
     noise: Any = None,
+    earth_orientation: Mapping[str, object],
 ) -> SimulationResult:
     """Validate, transfer once, flatten, harden, and fingerprint a result.
 
@@ -3486,6 +3542,10 @@ def build_simulation_result(
     host copy of the noiseless cube.  The noise is added in complex128 and the
     sum is cast to the result dtype once.  The noiseless digest is computed
     first and recorded in the noise record as its parent.
+
+    ``earth_orientation`` is the solver's
+    :func:`~radiosim.core.iers.earth_orientation_use` record, one entry per time
+    sample.
     """
     from radiosim.core.beam.models import LoadedBeamState
     from radiosim.core.instrument import ResolvedBaselineSelection, ResolvedInstrument
@@ -3678,6 +3738,9 @@ def build_simulation_result(
             noise_sigma=noise_sigma,
         )
     producer_version = _validated_radiosim_version(installed_radiosim_version())
+    frozen_earth_orientation = _earth_orientation_record(
+        earth_orientation, sample_count=len(time_grid)
+    )
     provenance_hash = _provenance_hash(
         scientific_sha256=scientific,
         backend_snapshot=backend_snapshot,
@@ -3686,6 +3749,7 @@ def build_simulation_result(
         history=frozen_history,
         solver_snapshot=solver_snapshot,
         radiosim_version=producer_version,
+        earth_orientation=frozen_earth_orientation,
     )
     construction_elapsed = time.perf_counter() - construction_started
     result_construction_seconds = max(
@@ -3731,6 +3795,7 @@ def build_simulation_result(
         noise=json_safe_mapping(noise_snapshot),
         noise_sigma=noise_sigma,
         noiseless_visibilities=noiseless_visibilities,
+        earth_orientation=frozen_earth_orientation,
     )
     return result
 
@@ -3769,6 +3834,7 @@ def build_loaded_simulation_result(
     noise_snapshot: Mapping[str, object] | None = None,
     noise_sigma: object = None,
     noiseless_visibilities: object = None,
+    earth_orientation: Mapping[str, object],
     radiosim_version: str,
     expected_scientific_sha256: str,
     expected_provenance_sha256: str,
@@ -3940,6 +4006,9 @@ def build_loaded_simulation_result(
         )
         if noiseless_digest != loaded_noise["noiseless_scientific_sha256"]:
             raise InvalidResultError("noiseless fingerprint mismatch")
+    frozen_earth_orientation = _earth_orientation_record(
+        earth_orientation, sample_count=len(time_grid)
+    )
     provenance_hash = _provenance_hash(
         scientific_sha256=scientific,
         backend_snapshot=frozen_backend,
@@ -3948,6 +4017,7 @@ def build_loaded_simulation_result(
         history=frozen_history,
         solver_snapshot=frozen_solver,
         radiosim_version=producer_version,
+        earth_orientation=frozen_earth_orientation,
     )
     if scientific != expected_scientific_sha256:
         raise InvalidResultError("scientific fingerprint mismatch")
@@ -3983,6 +4053,7 @@ def build_loaded_simulation_result(
         noise=json_safe_mapping(loaded_noise),
         noise_sigma=sigma_array,
         noiseless_visibilities=noiseless_array,
+        earth_orientation=frozen_earth_orientation,
     )
     return result
 

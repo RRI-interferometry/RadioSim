@@ -40,7 +40,8 @@ The policy is:
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterator
+import math
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Final, TypeVar, cast
@@ -61,8 +62,10 @@ __all__ = [
     "IERS_RANGE_CODE",
     "IERS_RESOURCE",
     "IersCoverageError",
+    "EARTH_ORIENTATION_USE_SCHEMA",
     "IersTableCoverage",
     "InstalledIers",
+    "earth_orientation_use",
     "iers_coverage_message",
     "iers_table_coverage",
     "installed_iers",
@@ -71,6 +74,7 @@ __all__ = [
     "require_iers_coverage",
     "runs_under_pinned_earth_orientation",
     "utc_times_in_iers_range",
+    "validate_earth_orientation_use",
 ]
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -258,6 +262,178 @@ def require_iers_coverage(time_grid: Any) -> None:
         first_requested_utc=_utc_iso(times, 0),
         last_requested_utc=_utc_iso(times, -1),
     )
+
+
+#: The literal naming the shape of an Earth-orientation use record.
+EARTH_ORIENTATION_USE_SCHEMA: Final = "radiosim.earth-orientation-use.v1"
+
+#: The instants a solver reads the table at, as a record names them.
+EARTH_ORIENTATION_INSTANTS: Final[tuple[str, ...]] = (
+    "sample_centres",
+    "exposure_intervals",
+)
+
+#: The table's flag column of each quantity.  IERS Bulletin A flags UT1-UTC and
+#: polar motion in separate columns, and they need not change on the same row.
+_FLAG_COLUMNS: Final[dict[str, str]] = {
+    "ut1_utc": "UT1Flag",
+    "polar_motion": "PolPMFlag",
+}
+
+#: A row's flag, in astropy's words (``FROM_IERS_B``, ``FROM_IERS_A``,
+#: ``FROM_IERS_A_PREDICTION``): a final Bulletin B value, a measured Bulletin A
+#: value, or a Bulletin A prediction.
+_ROW_KINDS: Final[dict[str, str]] = {
+    "B": "bulletin_b",
+    "I": "bulletin_a_measured",
+    "P": "bulletin_a_predicted",
+}
+
+
+def earth_orientation_use(
+    lower_utc_jd: tuple[Any, Any],
+    upper_utc_jd: tuple[Any, Any],
+    *,
+    instants: str,
+    table: Any = None,
+) -> dict[str, object]:
+    """Return which kinds of table row a run's Earth-orientation reads used.
+
+    ``lower_utc_jd`` and ``upper_utc_jd`` are two-part UTC Julian dates, one
+    pair per time sample: the closed span of instants at which the solver reads
+    UT1-UTC and polar motion for that sample.  ``rime`` reads at the sample
+    centre only, so both ends are the centre (``instants="sample_centres"``);
+    m-mode maps the exposure edges and the centre through UT1-UTC and its frame
+    certificate reads both quantities inside the exposure
+    (``instants="exposure_intervals"``).
+
+    The table is interpolated linearly between the row at or below an instant
+    and the row above it, so an instant uses the row above only when it lies
+    strictly after the row below.  A sample uses a predicted value when a row
+    flagged ``P`` takes a nonzero weight at some instant of its span.  This is
+    astropy's own status (``FROM_IERS_A_PREDICTION``) except at the instant
+    exactly on the last measured row, where astropy reports the upper row's flag
+    although that row's weight is zero.
+
+    The record describes the inputs: it is a function of the table, whose
+    digest the solver record already carries, and of the sample instants, which
+    the time grid carries.  It changes no visibility.
+    """
+    if instants not in EARTH_ORIENTATION_INSTANTS:
+        raise ValueError(
+            f"instants must be one of {', '.join(EARTH_ORIENTATION_INSTANTS)}"
+        )
+    resolved = installed_iers().table if table is None else table
+    row_mjd = np.asarray(resolved["MJD"].value, dtype=np.float64)
+
+    def mjd(pair: tuple[Any, Any]) -> np.ndarray:
+        day, fraction = resolved.mjd_utc(
+            np.asarray(pair[0], dtype=np.float64),
+            np.asarray(pair[1], dtype=np.float64),
+        )
+        return np.atleast_1d(np.asarray(day, dtype=np.float64)) + np.atleast_1d(
+            np.asarray(fraction, dtype=np.float64)
+        )
+
+    lower = mjd(lower_utc_jd)
+    upper = mjd(upper_utc_jd)
+    if lower.shape != upper.shape or lower.ndim != 1:
+        raise ValueError("lower_utc_jd and upper_utc_jd must be one span per sample")
+    if bool(np.any(upper < lower)):
+        raise ValueError("a sample's span must not end before it starts")
+    if bool(np.any(lower < row_mjd[0])) or bool(np.any(upper >= row_mjd[-1])):
+        raise ValueError("a sample instant lies outside the Earth-orientation table")
+    # The first and last row with a nonzero weight somewhere in each span.
+    first = np.searchsorted(row_mjd, lower, side="right") - 1
+    last = np.searchsorted(row_mjd, upper, side="left")
+
+    record: dict[str, object] = {
+        "schema": EARTH_ORIENTATION_USE_SCHEMA,
+        "instants": instants,
+        "sample_count": int(lower.size),
+    }
+    for quantity, column in _FLAG_COLUMNS.items():
+        flags = np.asarray(resolved[column]).astype(str)
+        predicted_rows = np.flatnonzero(flags == "P")
+        kinds: set[str] = set()
+        predicted = np.zeros(lower.size, dtype=bool)
+        for index, (start, stop) in enumerate(
+            zip(first.tolist(), last.tolist(), strict=True)
+        ):
+            used = flags[start : stop + 1]
+            kinds.update(_ROW_KINDS[str(flag)] for flag in np.unique(used))
+            predicted[index] = bool(np.any(used == "P"))
+        hits = np.flatnonzero(predicted)
+        record[quantity] = {
+            "predicted": bool(hits.size),
+            "predicted_sample_count": int(hits.size),
+            "first_predicted_sample": int(hits[0]) if hits.size else None,
+            "row_kinds": sorted(kinds),
+            "last_unpredicted_row_mjd": (
+                float(row_mjd[int(predicted_rows[0]) - 1])
+                if predicted_rows.size and int(predicted_rows[0]) > 0
+                else None
+            ),
+        }
+    return record
+
+
+def validate_earth_orientation_use(record: Any) -> None:
+    """Raise ``ValueError`` unless ``record`` has the shape of a use record."""
+    if not isinstance(record, Mapping):
+        raise ValueError("an Earth-orientation use record must be a mapping")
+    typed = cast(Mapping[str, Any], record)
+    keys = ("schema", "instants", "sample_count", *_FLAG_COLUMNS)
+    if set(typed) != set(keys):
+        raise ValueError("an Earth-orientation use record has unexpected keys")
+    if typed["schema"] != EARTH_ORIENTATION_USE_SCHEMA:
+        raise ValueError("an Earth-orientation use record has an unknown schema")
+    if typed["instants"] not in EARTH_ORIENTATION_INSTANTS:
+        raise ValueError("an Earth-orientation use record names unknown instants")
+    count: object = typed["sample_count"]
+    if type(count) is not int or count < 0:
+        raise ValueError("sample_count must be a nonnegative integer")
+    entry_keys = (
+        "predicted",
+        "predicted_sample_count",
+        "first_predicted_sample",
+        "row_kinds",
+        "last_unpredicted_row_mjd",
+    )
+    for quantity in _FLAG_COLUMNS:
+        raw: object = typed[quantity]
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"{quantity} must be a mapping")
+        entry = cast(Mapping[str, object], raw)
+        if set(entry) != set(entry_keys):
+            raise ValueError(f"{quantity} has unexpected keys")
+        hits = entry["predicted_sample_count"]
+        if type(hits) is not int or not 0 <= hits <= count:
+            raise ValueError(f"{quantity}.predicted_sample_count is invalid")
+        if type(entry["predicted"]) is not bool or entry["predicted"] != (hits > 0):
+            raise ValueError(f"{quantity}.predicted disagrees with its sample count")
+        first = entry["first_predicted_sample"]
+        if (first is None) != (hits == 0) or (
+            first is not None and (type(first) is not int or not 0 <= first < count)
+        ):
+            raise ValueError(f"{quantity}.first_predicted_sample is invalid")
+        listed = entry["row_kinds"]
+        if not isinstance(listed, (list, tuple)):
+            raise ValueError(f"{quantity}.row_kinds must be a list")
+        kinds = [str(kind) for kind in cast("Sequence[object]", listed)]
+        if (
+            not all(kind in _ROW_KINDS.values() for kind in kinds)
+            or kinds != sorted(set(kinds))
+            or (count > 0 and not kinds)
+        ):
+            raise ValueError(f"{quantity}.row_kinds is invalid")
+        if ("bulletin_a_predicted" in kinds) != (hits > 0):
+            raise ValueError(f"{quantity}.row_kinds disagrees with predicted")
+        boundary = entry["last_unpredicted_row_mjd"]
+        if boundary is not None and (
+            type(boundary) is not float or not math.isfinite(boundary)
+        ):
+            raise ValueError(f"{quantity}.last_unpredicted_row_mjd is invalid")
 
 
 def _complete_leap_second_check() -> None:

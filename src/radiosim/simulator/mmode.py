@@ -27,11 +27,15 @@ override is declared rather than inherited.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
 
-from radiosim.core.iers import runs_under_pinned_earth_orientation
+from radiosim.core.iers import (
+    earth_orientation_use,
+    runs_under_pinned_earth_orientation,
+)
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 from radiosim.core.mmode.types import MMODE_EXECUTION_POLICY
 from radiosim.simulator.base import (
@@ -343,7 +347,25 @@ class MModeSimulator(VisibilitySimulator):
         if public or shapes:
             raise UnsupportedConfigError([*cast("list[ConfigIssue]", public), *shapes])
         _refuse_shared_geometry(request)
-        return solver.solve_mmode(request)
+        outcome = solver.solve_mmode(request)
+        return dataclasses.replace(
+            outcome,
+            earth_orientation_use=exposure_earth_orientation(request.era_grid),
+        )
+
+
+def exposure_earth_orientation(era_grid: Any) -> dict[str, object]:
+    """Return the Earth-orientation use record of an m-mode run's grid.
+
+    m-mode maps each exposure's edges and centre through UT1-UTC, and its frame
+    certificate reads UT1-UTC and polar motion inside the exposure, so each
+    sample's span is its whole exposure.
+    """
+    return earth_orientation_use(
+        era_grid.lower_utc_two_part,
+        era_grid.upper_utc_two_part,
+        instants="exposure_intervals",
+    )
 
 
 def _axis(value: Any, n: int) -> np.ndarray:

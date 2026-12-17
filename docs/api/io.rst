@@ -92,7 +92,7 @@ Instrument sources
 Versioned HDF5 results
 ----------------------
 
-``radiosim.visibility`` schema version ``6.0.0`` is the complete,
+``radiosim.visibility`` schema version ``7.0.0`` is the complete,
 reconstructable result format.  Its canonical extension is ``.h5``.
 The direct APIs are:
 
@@ -119,7 +119,7 @@ parallel hands in both bases.  The written ``polarization_basis`` and
 ``correlations`` are validated against each other on read, and only those two
 label tuples in that order are accepted.
 
-The root attribute ``pol_convention`` is ``"sum"`` in every ``6.0.0`` file:
+The root attribute ``pol_convention`` is ``"sum"`` in every ``7.0.0`` file:
 the visibilities satisfy ``XX + YY = I`` (pyuvdata's ``sum`` convention, from
 the factor 1/2 of the coherency).  The reader refuses a file without it, with
 a message naming it, and a file whose value is anything else.  Only Measurement
@@ -153,12 +153,21 @@ keeps the time grid's scalar fields (``schema_version``,
 ``cadence_seconds``) and leaves those three arrays out; the reader puts the
 dataset values back before it recomputes ``provenance_sha256``, so the loaded
 ``resolved_config_snapshot`` equals the in-memory one and an edited time
-dataset still fails verification.  A ``6.0.0`` file whose stored resolved
+dataset still fails verification.  A ``7.0.0`` file whose stored resolved
 configuration repeats any of the three arrays is refused.  Schema ``5.0.0``
 repeated them inside that one JSON string, which the writer's own read-back
 limits to ``HDF5ReadLimits.max_single_string_bytes`` (1 MiB), so a run of
 about 30,000 samples (30,435 for a two-antenna run at 1 s steps) could not be
 published.
+
+Schema ``7.0.0`` adds the required dataset
+``provenance/earth_orientation_json``: the result's ``earth_orientation``
+record, which says for UT1-UTC and for polar motion separately whether any
+sample used a Bulletin A prediction of the pinned IERS table, how many did and
+the first that did (see :doc:`../user_guide/earth_orientation`).  The record
+is bound by ``provenance_sha256`` and verified on read; it is not part of
+``scientific_sha256``.  A ``6.0.0`` file is refused with
+:class:`~radiosim.io.result_errors.UnsupportedSchemaVersionError`.
 
 Reading results across RadioSim versions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -166,7 +175,7 @@ Reading results across RadioSim versions
 A file carries two different versions, and only one of them is a
 compatibility key:
 
-- ``schema_version`` (``6.0.0``) names the on-disk **format**.  A reader
+- ``schema_version`` (``7.0.0``) names the on-disk **format**.  A reader
   accepts exactly the format it implements.  An older format is rejected with
   :class:`~radiosim.io.result_errors.UnsupportedSchemaVersionError` and the
   re-run guidance above; a newer ``MAJOR.MINOR.PATCH`` format is rejected with
@@ -177,8 +186,8 @@ compatibility key:
   built under.  It is metadata, not a compatibility key.  It is bound into
   ``provenance_sha256``, and the reader recomputes that digest from the
   version the file records, never from the release installed at read time.  A
-  ``6.0.0`` file written by one release therefore loads, bit for bit, under any
-  other release that reads ``6.0.0``, while editing the recorded version (or any
+  ``7.0.0`` file written by one release therefore loads, bit for bit, under any
+  other release that reads ``7.0.0``, while editing the recorded version (or any
   other recorded field) still fails verification with
   :class:`~radiosim.io.result_errors.UnsafeResultInputError`.
 
@@ -301,11 +310,12 @@ Truthful summary JSON
 .. autofunction:: radiosim.io.summary_json.write_result_summary_json
 
 ``ResultFormat.SUMMARY_JSON`` uses the canonical ``.summary.json`` extension
-and schema ``radiosim.result-summary`` version ``1.3.0``.  It reports result
+and schema ``radiosim.result-summary`` version ``1.4.0``.  It reports result
 shape, dtype, units, fingerprints, the producer ``result.radiosim_version`` that
 ``provenance_sha256`` binds (the result's own value, not the release installed
 when the summary is written), flags/weights summaries, canonical axes,
-detached identity/provenance snapshots, performance, and history.  Its
+detached identity/provenance snapshots, the ``earth_orientation`` record
+(added in ``1.4.0``), performance, and history.  Its
 ``correlation`` block names the exact labels and the resolved
 ``polarization_basis``, and its bounded ``receptors`` block reports
 ``output_basis``, ``receptor_sha256``, ``native_basis_counts``, and the sorted

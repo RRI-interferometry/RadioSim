@@ -30,6 +30,7 @@ from radiosim.core.result import (
     build_loaded_simulation_result,
     build_simulation_result,
 )
+from tests.support.earth_orientation import centre_record
 
 
 def _mapping(tmp_path, *, receptors=None):
@@ -132,6 +133,7 @@ def _build(tmp_path, *, dtype="complex128", receptors=None):
         receptor_visibilities=receptor,
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
+        earth_orientation=centre_record(simulator.config.observation.time_grid),
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -167,6 +169,7 @@ def test_result_factory_records_its_own_host_transfer_timing(tmp_path):
         receptor_visibilities=receptor,
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
+        earth_orientation=centre_record(simulator.config.observation.time_grid),
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -200,6 +203,7 @@ def test_result_factory_timing_owns_transfer_and_extends_total_through_hashing(
         receptor_visibilities=receptor,
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
+        earth_orientation=centre_record(simulator.config.observation.time_grid),
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -435,6 +439,7 @@ def _independent_fingerprints(
             "solver_provenance",
             {"iers_package_version": solver_snapshot["iers_package_version"]},
         )
+    _oracle_json(provenance, "earth_orientation", result.earth_orientation)
     return scientific_hex, provenance.hexdigest()
 
 
@@ -490,6 +495,7 @@ def _loaded_result_arguments(
         "configuration_provenance_snapshot": result.configuration_provenance,
         "performance_snapshot": result.performance.to_snapshot(),
         "history": result.history,
+        "earth_orientation": result.earth_orientation,
         "radiosim_version": result.radiosim_version,
         "expected_scientific_sha256": scientific,
         "expected_provenance_sha256": provenance,
@@ -536,6 +542,7 @@ def test_result_factory_crosses_the_backend_transfer_boundary_exactly_once(tmp_p
         receptor_visibilities=receptor,
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
+        earth_orientation=centre_record(simulator.config.observation.time_grid),
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -574,6 +581,7 @@ def test_result_fingerprints_are_stable_and_loaded_state_verifies_them(tmp_path)
         configuration_provenance_snapshot=result.configuration_provenance,
         performance_snapshot=result.performance.to_snapshot(),
         history=result.history,
+        earth_orientation=result.earth_orientation,
         radiosim_version=result.radiosim_version,
         expected_scientific_sha256=result.scientific_sha256,
         expected_provenance_sha256=result.provenance_sha256,
@@ -614,6 +622,7 @@ def test_result_fingerprints_are_stable_and_loaded_state_verifies_them(tmp_path)
             configuration_provenance_snapshot=None,
             performance_snapshot=result.performance.to_snapshot(),
             history=result.history,
+            earth_orientation=result.earth_orientation,
             radiosim_version=result.radiosim_version,
             expected_scientific_sha256=result.scientific_sha256,
             expected_provenance_sha256=result.provenance_sha256,
@@ -626,6 +635,7 @@ def test_result_fingerprints_exclude_performance_workflow_and_output_paths(tmp_p
         "receptor_visibilities": receptor,
         "backend": backend,
         "time_grid": simulator.config.observation.time_grid,
+        "earth_orientation": centre_record(simulator.config.observation.time_grid),
         "frequencies_hz": simulator.config.frequency.channel_frequencies_hz,
         "channel_widths_hz": simulator.config.frequency.channel_widths_hz,
         "instrument": simulator.instrument,
@@ -769,6 +779,7 @@ def test_scientific_fingerprint_is_checkout_independent_for_a_fits_beam(tmp_path
             receptor_visibilities=receptor,
             backend=backend,
             time_grid=simulator.config.observation.time_grid,
+            earth_orientation=centre_record(simulator.config.observation.time_grid),
             frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
             channel_widths_hz=simulator.config.frequency.channel_widths_hz,
             instrument=simulator.instrument,
@@ -940,6 +951,7 @@ def test_loaded_result_rejects_nonboolean_flags_instead_of_coercing(tmp_path):
             configuration_provenance_snapshot=result.configuration_provenance,
             performance_snapshot=result.performance.to_snapshot(),
             history=result.history,
+            earth_orientation=result.earth_orientation,
             radiosim_version=result.radiosim_version,
             expected_scientific_sha256=result.scientific_sha256,
             expected_provenance_sha256=result.provenance_sha256,
@@ -1049,6 +1061,7 @@ def test_result_factory_rejects_shapes_nonfinite_coordinates_and_model_subclasse
     common = {
         "backend": backend,
         "time_grid": simulator.config.observation.time_grid,
+        "earth_orientation": centre_record(simulator.config.observation.time_grid),
         "frequencies_hz": simulator.config.frequency.channel_frequencies_hz,
         "channel_widths_hz": simulator.config.frequency.channel_widths_hz,
         "instrument": simulator.instrument,
@@ -1231,6 +1244,7 @@ def test_result_factory_rejects_receptors_from_another_instrument(tmp_path):
             receptor_visibilities=receptor,
             backend=backend,
             time_grid=simulator.config.observation.time_grid,
+            earth_orientation=centre_record(simulator.config.observation.time_grid),
             frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
             channel_widths_hz=simulator.config.frequency.channel_widths_hz,
             instrument=simulator.instrument,

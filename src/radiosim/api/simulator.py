@@ -2226,6 +2226,10 @@ class Simulator:
             performance=performance,
             history=self._result_history(),
             noise=noise_plan,
+            # Each strategy reports which kinds of Earth-orientation row it read.
+            earth_orientation=cast(
+                "Mapping[str, object]", outcome.earth_orientation_use
+            ),
         )
 
         if progress:

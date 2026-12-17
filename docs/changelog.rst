@@ -6,6 +6,38 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+- **Results say whether they used predicted Earth-orientation values (queue
+  rows F07, N1, N2).**
+
+  - Every result carries an ``earth_orientation`` record: for UT1-UTC and for
+    polar motion separately (the pinned IERS table flags them in separate
+    columns), whether any sample used a Bulletin A prediction, how many did, the
+    first that did, which kinds of row were read and the last row before the
+    predictions. ``rime`` counts each sample centre, m-mode each exposure from
+    edge to edge, the instants each reads the table at. In the installed table
+    (``astropy-iers-data`` 0.2025.8.25.0.36.58) both columns turn predicted after
+    the row of 2025-08-14. The record is a function of the table digest and the
+    sample instants, both already in ``scientific_sha256``, so it is bound by
+    ``provenance_sha256`` only: every ``provenance_sha256`` moves once, and no
+    ``scientific_sha256`` moves because of it.
+  - **Breaking:** HDF5 results move to schema ``7.0.0``, with the required
+    dataset ``provenance/earth_orientation_json``; a ``6.0.0`` file is refused
+    with the re-run guidance. The summary JSON moves to ``1.4.0`` and gains an
+    ``earth_orientation`` block. ``build_simulation_result`` and
+    ``build_loaded_simulation_result`` require ``earth_orientation``.
+  - m-mode: a turbulent ``Z`` listed in ``jones.Q.bandwidth_delay_terms`` is no
+    longer refused. The harmonic path takes the screen's uniform background, but
+    ``Q`` kept reading the turbulent column's delay, so the background kernel
+    carried the screen's structure and the truncation gate refused the run
+    (tier 1c residual 3.9e-4 Jy against a limit of 1.0e-8 Jy, 0.02 TECU rms,
+    20 MHz channel, one source 1.5 degrees from the pole, ``lmax`` 16). ``Q``
+    now reads the background column too. The same run passes the gate with a
+    deficit of 2.64e-4 of the largest visibility, as without ``Q: [Z]``, and lies
+    2.64e-4 and 2.26e-4 of it from ``rime`` at samples 0 and 24.
+  - A test now fails if ``Q``'s per-product factor is left out of the m-mode
+    certificate's integrand ceiling; the ceiling itself is unchanged.
+  - Every m-mode ``scientific_sha256`` moves (governed sources).
+
 - **m-mode applies ``Q``'s bandwidth smearing of each product of two feeds
   (checkpoint 2 repair).** With a delay in ``jones.Q.bandwidth_delay_terms`` that
   differs between an antenna's feeds (``Kd`` with unequal feeds, ``Rc``, ``X``),

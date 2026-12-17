@@ -83,7 +83,8 @@ Coverage: dates outside the table fail closed
 
 The table holds measured values up to its release date and IERS Bulletin A
 predictions for about a year after it. Predicted values are accepted, as
-m-mode always accepted them. An observation with any sample centre outside the
+m-mode always accepted them, and the result says whether it used any (see
+`Predicted values in a result`_ below). An observation with any sample centre outside the
 table -- after its last predicted day, or before 1973 -- is rejected before any
 sky loading or solver work, with issue code ``iers_range`` on
 ``obs_time.start_time``:
@@ -99,6 +100,46 @@ sky loading or solver work, with issue code ``iers_range`` on
    obs_time inside that span, or install a newer astropy-iers-data (in this
    repository `pixi update astropy-iers-data`; otherwise
    `pip install -U astropy-iers-data`) and run again.
+
+Predicted values in a result
+----------------------------
+
+Every result carries an ``earth_orientation`` record
+(:func:`radiosim.core.iers.earth_orientation_use`). The table flags UT1-UTC
+(``UT1Flag``) and polar motion (``PolPMFlag``) in separate columns, so the
+record has one entry for each, ``ut1_utc`` and ``polar_motion``, with:
+
+* ``predicted`` -- whether any sample used a predicted row;
+* ``predicted_sample_count`` and ``first_predicted_sample``;
+* ``row_kinds`` -- which kinds of row were used: ``bulletin_b`` (final),
+  ``bulletin_a_measured``, ``bulletin_a_predicted``;
+* ``last_unpredicted_row_mjd`` -- the last row before the predictions start.
+
+The table is interpolated linearly between the row at or below an instant and
+the row above it, so an instant uses a predicted value once it lies strictly
+after the last measured row. Which instants count depends on the solver, and
+``instants`` names it: ``rime`` reads the table at each sample centre
+(``sample_centres``); m-mode maps each exposure's edges through UT1-UTC and
+its frame certificate reads inside the exposure, so a sample counts from edge
+to edge (``exposure_intervals``). In the table installed today
+(``astropy-iers-data`` 0.2025.8.25.0.36.58) both columns turn predicted after
+the row of 2025-08-14, so a sample centred after 2025-08-14T00:00:00 UTC used
+predicted values.
+
+The record is a function of the table, whose digest is in
+``scientific_sha256``, and of the sample instants, which are in it too. Two
+results equal in science therefore always carry the same record, and it is
+bound by ``provenance_sha256`` only. It changes no visibility. It is written to
+the HDF5 result (``provenance/earth_orientation_json``) and to the summary JSON
+(``earth_orientation``).
+
+.. code-block:: python
+
+   result = simulator.run()
+   if result.earth_orientation["ut1_utc"]["predicted"]:
+       print("UT1-UTC came from IERS predictions for",
+             result.earth_orientation["ut1_utc"]["predicted_sample_count"],
+             "samples")
 
 A programmatic call that bypasses configuration resolution (a hand-built
 ``SkySolveRequest``, ``calculate_visibility`` or

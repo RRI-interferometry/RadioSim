@@ -66,10 +66,10 @@ from radiosim.io.result_errors import (
 )
 
 SCHEMA_NAME: Final = "radiosim.visibility"
-SCHEMA_VERSION: Final = "6.0.0"
+SCHEMA_VERSION: Final = "7.0.0"
 #: The per-sample time arrays of ``resolved_config.observation.time_grid``,
-#: each with the ``coordinates/time`` dataset that stores it.  Schema ``6.0.0``
-#: stores each array once, as that dataset: the copy inside
+#: each with the ``coordinates/time`` dataset that stores it.  Since schema
+#: ``6.0.0`` the file stores each array once, as that dataset: the copy inside
 #: ``provenance/resolved_config_json`` grew by about 35 bytes per sample and,
 #: being one bounded JSON string, made a run of about 30,000 samples
 #: unpublishable.  The writer leaves the three keys out of the stored JSON and
@@ -159,6 +159,7 @@ _DATASETS: Final = {
     "provenance/backend_json",
     "provenance/beam_json",
     "provenance/configuration_source_json",
+    "provenance/earth_orientation_json",
     "provenance/history_json",
     "provenance/instrument_json",
     "provenance/performance_json",
@@ -235,9 +236,11 @@ _JSON_PATHS: Final = {
     "provenance/configuration_source_json": "configuration_source",
     "provenance/performance_json": "performance",
     "provenance/history_json": "history",
+    #: Which kinds of Earth-orientation row the solve read (schema ``7.0.0``).
+    "provenance/earth_orientation_json": "earth_orientation",
 }
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-#: A schema-``6.0.0`` result solves at most two components, so a longer
+#: A schema-``7.0.0`` result solves at most two components, so a longer
 #: component list is forged.  The bound is checked before the sequence is walked, so a hostile
 #: file cannot make the reader iterate an attacker-sized list.
 _MAX_SOLVED_COMPONENTS: Final = 2
@@ -535,6 +538,7 @@ def _prepare_text_payloads(
         "configuration_source_json": configuration_source,
         "performance_json": performance,
         "history_json": history,
+        "earth_orientation_json": dict(result.earth_orientation),
     }
     # The m-mode arm is the one ordered payload; see ``_encode_json``.
     ordered_payloads = (
@@ -658,6 +662,7 @@ def _prepare_result(result: object) -> _PreparedResult:
             configuration_provenance_snapshot=configuration_source,
             performance_snapshot=performance,
             history=history,
+            earth_orientation=dict(typed.earth_orientation),
             radiosim_version=typed.radiosim_version,
             expected_scientific_sha256=typed.scientific_sha256,
             expected_provenance_sha256=typed.provenance_sha256,
@@ -1173,6 +1178,7 @@ def _write_hdf5_content(
         "configuration_source_json",
         "performance_json",
         "history_json",
+        "earth_orientation_json",
     ):
         _string_dataset(
             handle,
@@ -1243,7 +1249,7 @@ def write_result_hdf5(
     *,
     overwrite: bool = False,
 ) -> Path:
-    """Write a complete ``radiosim.visibility`` 6.0.0 result atomically.
+    """Write a complete ``radiosim.visibility`` 7.0.0 result atomically.
 
     Parameters
     ----------
@@ -2140,6 +2146,7 @@ def _read_json_snapshots(
         "solver",
         "resolved_config",
         "performance",
+        "earth_orientation",
     ):
         if type(values[name]) is not dict:
             raise UnsafeResultInputError(f"HDF5 {name}_json must be a JSON object")
@@ -2200,7 +2207,7 @@ def _restore_time_grid_arrays(
 ) -> None:
     """Put the per-sample time arrays back into the stored ``resolved_config``.
 
-    Schema ``6.0.0`` stores them only as the ``coordinates/time`` datasets.  A
+    Since schema ``6.0.0`` the file stores them only as the ``coordinates/time`` datasets.  A
     stored snapshot that still carries any of them is refused rather than
     compared, so the file has one copy of each array.  The rebuilt snapshot is
     exactly the in-memory one (float64 values, JSON arrays), and
@@ -2245,7 +2252,7 @@ def _build_time_grid(
     re-derivation from ``(start, duration, cadence)`` can reproduce them.  The
     stored arrays are therefore the authority for that arm, exactly as
     ``core/time_grid.py``'s own m-mode factory treats them, and the direct arm
-    keeps its unchanged strict re-derivation.  Under schema ``6.0.0`` the
+    keeps its unchanged strict re-derivation.  Since schema ``6.0.0`` the
     snapshot's per-sample arrays are the structured datasets themselves (see
     :func:`_restore_time_grid_arrays`); the element-for-element comparison is
     kept as a guard, and a forged coordinate is detected by the
@@ -3052,6 +3059,7 @@ def _load_open_file(
             ),
             performance_snapshot=cast(dict[str, object], snapshots["performance"]),
             history=cast(list[str], snapshots["history"]),
+            earth_orientation=cast(dict[str, object], snapshots["earth_orientation"]),
             # Verified against the producer version the file records, never the
             # reader's installed version: a release change must not make a
             # saved result unreadable, and an edit to this attribute still
@@ -3093,14 +3101,14 @@ def load_result_hdf5(
     *,
     limits: HDF5ReadLimits = HDF5ReadLimits(),
 ) -> LoadedSimulationResult:
-    """Load and fully validate a ``radiosim.visibility`` 6.0.0 result.
+    """Load and fully validate a ``radiosim.visibility`` 7.0.0 result.
 
     No partial result is returned. Structural metadata and all allocation
     limits are validated before science payloads are read.
 
     Compatibility is keyed on the file's *format* (``schema_version``), never on
-    the RadioSim release that wrote it: a ``6.0.0`` file written by any release
-    loads under any release that reads ``6.0.0``, and an unknown format is
+    the RadioSim release that wrote it: a ``7.0.0`` file written by any release
+    loads under any release that reads ``7.0.0``, and an unknown format is
     refused with :class:`UnsupportedSchemaVersionError`.  The producer release
     (``radiosim_version``) is metadata: it is verified as part of
     ``provenance_sha256``, reported as ``LoadedSimulationResult.radiosim_version``,

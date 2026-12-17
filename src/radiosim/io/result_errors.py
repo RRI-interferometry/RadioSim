@@ -104,29 +104,31 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
 
     The schema version names the on-disk *format*, which is the only
     compatibility key a reader checks.  It is independent of the RadioSim
-    release that wrote the file: any release that reads format ``6.0.0`` reads
-    every ``6.0.0`` file, whichever release produced it.
+    release that wrote the file: any release that reads format ``7.0.0`` reads
+    every ``7.0.0`` file, whichever release produced it.
     """
 
-    SUPPORTED_VERSION = "6.0.0"
+    SUPPORTED_VERSION = "7.0.0"
     NEWER_GUIDANCE = (
-        "This file uses a radiosim.visibility format newer than the 6.0.0 "
+        "This file uses a radiosim.visibility format newer than the 7.0.0 "
         "format this RadioSim reads; it was written by a newer RadioSim "
         "release. Upgrade RadioSim to a release that reads this format."
     )
     GUIDANCE = (
-        "Schema 6.0.0 replaced radiosim.visibility 5.0.0 and stores the "
-        "per-sample time arrays (utc_jd1, utc_jd2, integration_time_seconds) "
-        "once, as the coordinates/time datasets, instead of repeating them in "
-        "provenance/resolved_config_json, which made a run of about 30,000 "
-        "samples unpublishable; 5.0.0 added the required pol_convention root "
-        "attribute, 'sum' (I = XX + YY). Schema 1.0.0 (no polarization basis, "
-        "no receptor set), schema 2.0.0 (no component provenance), schema "
-        "3.0.0 (no Jones record, so a corrupted visibility could not be told "
-        "from a clean one), schema 4.0.0 (no declared Stokes convention) and "
-        "schema 5.0.0 (time arrays repeated in the resolved configuration) are "
-        "all rejected, and none is upgraded in place: there is no upgrade path "
-        "by design, so re-run the simulation to write a 6.0.0 file."
+        "Schema 7.0.0 replaced radiosim.visibility 6.0.0 and adds the required "
+        "provenance/earth_orientation_json record, which says whether any "
+        "sample used a predicted UT1-UTC or polar-motion value of the pinned "
+        "IERS table; 6.0.0 stored the per-sample time arrays (utc_jd1, "
+        "utc_jd2, integration_time_seconds) once, as the coordinates/time "
+        "datasets, and 5.0.0 added the required pol_convention root attribute, "
+        "'sum' (I = XX + YY). Schema 1.0.0 (no polarization basis, no receptor "
+        "set), schema 2.0.0 (no component provenance), schema 3.0.0 (no Jones "
+        "record, so a corrupted visibility could not be told from a clean "
+        "one), schema 4.0.0 (no declared Stokes convention), schema 5.0.0 "
+        "(time arrays repeated in the resolved configuration) and schema 6.0.0 "
+        "(no Earth-orientation record) are all rejected, and none is upgraded "
+        "in place: there is no upgrade path by design, so re-run the "
+        "simulation to write a 7.0.0 file."
     )
 
     def __init__(self, version: object) -> None:
