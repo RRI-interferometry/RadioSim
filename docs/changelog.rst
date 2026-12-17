@@ -43,7 +43,9 @@ All notable changes to RadioSim are documented here.
     error to bound was 1 - 5.7e-14, and every direction from an antenna on or above the shell, whose
     forward ray crossed the shell twice, never, or only from its starting point,
     had no bound. The rounding can refuse a run, under either solver, whose
-    tolerance lies within it of the unrounded bound.
+    tolerance lies within it of the unrounded bound, including a tolerance
+    copied from an earlier refusal; the shift is a few ``float64`` roundings of
+    the column, so relative to a small bound it can be large.
   - Cubes and ``scientific_sha256`` of accepted runs do not change.
 
 - **m-mode applies ``Q``'s bandwidth smearing of each product of two feeds

@@ -1496,9 +1496,10 @@ largest error over all azimuths is:
     for such an antenna: ``array_reference`` has no bound for any direction from
     it, and ``per_antenna`` refuses it at setup, naming it, its height and the
     shell's. The slant factors are rounded outward by :math:`4\epsilon(1+F^2)`.
-    Unrounded, the bound fell short of the exact error by up to
-    :math:`3.8\times10^{-8}` of itself near the zenith, where it is a small
-    difference of two factors, and next to a ray that grazes the shell
+    Unrounded, the bound fell short of the exact error in 4 of the 1 620 000
+    directions below and in 39 297 of the row A8 verifier's 250 000, which were
+    weighted to the zenith and to small tilts, where the bound is a small
+    difference of two factors; next to a ray that grazes the shell
     :math:`F=1/\sqrt{1-x^2}` loses about :math:`\epsilon F^2` of its precision
     (up to :math:`0.66\,\epsilon F^2` against 60-digit arithmetic). Against the
     forward ray from each antenna in 50-digit arithmetic, over 1 620 000 random
@@ -1544,7 +1545,8 @@ the zenith refuses an ``az_za`` run. Antennas the frame does not rotate
 ``mmode`` solver checks the sources, a Gaussian at its centre, at every time
 sample before it starts; ``T`` and ``Z`` it checks as it computes. The refusal
 names the antenna with the largest error, its distance, the bound, and
-``per_antenna`` unless that choice refuses the antenna as well.
+``per_antenna``; for an antenna on or above the ionosphere's shell it says
+instead that ``per_antenna`` refuses that antenna as well.
 
 End to end, the largest change of a visibility from one choice to the other,
 relative to the largest visibility, for five polarized sources (one about 1 deg

@@ -15,10 +15,13 @@ one typed source and does not preserve compatibility aliases.
 - A `rime` run with an `array_reference_tolerance` is refused before it solves
   when any time sample breaks the tolerance or an elevation floor. Nothing to
   change in a document.
-- The `jones.Z` bound is rounded outward, by under 1e-6 of itself in the
-  measured cases, so a tolerance within that of the unrounded bound is now
-  refused. The bound a refusal prints is rounded up to three digits, which is
-  far more, so a tolerance copied from one is not affected.
+- The `jones.Z` bound is rounded outward by a few float64 roundings of the
+  column (under 1e-13 TECU for a 10 TECU column in the documents measured), so
+  a tolerance within that of the unrounded bound, including one copied from an
+  earlier refusal, can now be refused. The shift is absolute, so relative to a
+  small bound it is not small: 8.3e-6 of the bound for a 14.6 m pair with a
+  source at 89.99 deg, where the old refusal printed `4.27e-09` and a
+  tolerance of `4.27e-09` is now refused.
 
 ## m-mode: `Q` with delays that differ between feeds
 
