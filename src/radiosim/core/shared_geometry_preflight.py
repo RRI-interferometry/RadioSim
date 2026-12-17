@@ -123,8 +123,7 @@ def _point_coordinates(
     The solver's own steps: ``sphere_exact`` Gaussians become their quadrature
     nodes, and the angles enter ``SkyCoord`` in ``float64`` degrees.
     """
-    from astropy import units as u
-    from astropy.coordinates import SkyCoord
+    from importlib import import_module
 
     from radiosim.core.gaussian_sphere import expand_gaussian_sources, run_wavenumber
     from radiosim.core.visibility import (
@@ -143,9 +142,14 @@ def _point_coordinates(
                 frequencies_hz=frequencies,
             ),
         )
-    return SkyCoord(
-        ra=np.rad2deg(np.asarray(source_arrays["ra_rad"], dtype=np.float64)) * u.deg,
-        dec=np.rad2deg(np.asarray(source_arrays["dec_rad"], dtype=np.float64)) * u.deg,
+    # Untyped libraries, held as ``Any`` (the repository's pattern for them).
+    units: Any = import_module("astropy.units")
+    coordinates: Any = import_module("astropy.coordinates")
+    return coordinates.SkyCoord(
+        ra=np.rad2deg(np.asarray(source_arrays["ra_rad"], dtype=np.float64))
+        * units.deg,
+        dec=np.rad2deg(np.asarray(source_arrays["dec_rad"], dtype=np.float64))
+        * units.deg,
         frame="icrs",
     )
 
