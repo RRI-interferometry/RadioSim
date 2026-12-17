@@ -1497,9 +1497,9 @@ largest error over all azimuths is:
     it, and ``per_antenna`` refuses it at setup, naming it, its height and the
     shell's. The slant factors are rounded outward by :math:`4\epsilon(1+F^2)`.
     Unrounded, the bound fell short of the exact error in 4 of the 1 620 000
-    directions below and in 39 297 of the row A8 verifier's 250 000, which were
-    weighted to the zenith and to small tilts, where the bound is a small
-    difference of two factors; next to a ray that grazes the shell
+    directions below and in 39 297 of a second sample of 250 000, weighted to
+    the zenith and to small tilts, where the bound is a small difference of two
+    factors; next to a ray that grazes the shell
     :math:`F=1/\sqrt{1-x^2}` loses about :math:`\epsilon F^2` of its precision
     (up to :math:`0.66\,\epsilon F^2` against 60-digit arithmetic). Against the
     forward ray from each antenna in 50-digit arithmetic, over 1 620 000 random
