@@ -15,6 +15,7 @@ from collections.abc import Hashable, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
+from typing_extensions import override
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -717,6 +718,7 @@ class ArrayBackend(ABC):
     # Backend Info
     # =========================================================================
 
+    @override
     def __repr__(self) -> str:
         """String representation."""
         return f"{self.__class__.__name__}(name='{self.name}')"

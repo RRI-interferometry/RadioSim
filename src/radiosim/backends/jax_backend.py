@@ -229,6 +229,7 @@ class JAXBackend(ArrayBackend):
             self.precision = resolve_precision(precision)
 
     @property
+    @override
     def name(self) -> str:
         """Backend name naming the device this backend computes on.
 
@@ -251,6 +252,7 @@ class JAXBackend(ArrayBackend):
         return name
 
     @property
+    @override
     def xp(self) -> Any:
         """``jax.numpy``, with new arrays committed to this backend's device."""
         return self._xp
@@ -267,6 +269,7 @@ class JAXBackend(ArrayBackend):
             return jax.device_put(create(*args, **kwargs), self.device)
 
     @property
+    @override
     def device_kind(self) -> str:
         """Device kind actually in use: ``'cpu'``, ``'gpu'``, or ``'tpu'``.
 
@@ -277,10 +280,12 @@ class JAXBackend(ArrayBackend):
         return str(self.device.platform)
 
     @property
+    @override
     def supports_compilation(self) -> bool:
         """JAX compiles. See :meth:`compile`."""
         return True
 
+    @override
     def compile(self, func: Any) -> Any:
         """Return an XLA-compiled form of ``func`` via :func:`jax.jit`.
 
@@ -326,6 +331,7 @@ class JAXBackend(ArrayBackend):
         """
         return self._compiled_calls
 
+    @override
     def is_available(self) -> bool:
         """Check if JAX is available with devices."""
         return jax is not None and len(self.devices) > 0
@@ -334,6 +340,7 @@ class JAXBackend(ArrayBackend):
     # Array Creation and Conversion
     # =========================================================================
 
+    @override
     def asarray(self, arr: Any, dtype: Any | None = None) -> Any:
         """Convert to JAX array on target device.
 
@@ -347,6 +354,7 @@ class JAXBackend(ArrayBackend):
         """
         return self.on_device(jnp.asarray, arr, dtype=dtype)
 
+    @override
     def to_numpy(self, arr: Any) -> np.ndarray:
         """Convert JAX array to NumPy (copies from device).
 
@@ -363,6 +371,7 @@ class JAXBackend(ArrayBackend):
     # Mathematical Operations
     # =========================================================================
 
+    @override
     def matmul(self, a: Any, b: Any) -> Any:
         """Matrix multiplication on the selected JAX device.
 
@@ -379,6 +388,7 @@ class JAXBackend(ArrayBackend):
         """
         return jnp.matmul(a, b, precision=jax.lax.Precision.HIGHEST)
 
+    @override
     def conjugate_transpose(self, a: Any) -> Any:
         """Hermitian conjugate.
 
@@ -390,6 +400,7 @@ class JAXBackend(ArrayBackend):
         """
         return jnp.conj(jnp.swapaxes(a, -2, -1))
 
+    @override
     def exp(self, x: Any) -> Any:
         """Exponential function.
 
@@ -401,6 +412,7 @@ class JAXBackend(ArrayBackend):
         """
         return jnp.exp(x)
 
+    @override
     def sin(self, x: Any) -> Any:
         """Sine function.
 
@@ -412,6 +424,7 @@ class JAXBackend(ArrayBackend):
         """
         return jnp.sin(x)
 
+    @override
     def cos(self, x: Any) -> Any:
         """Cosine function.
 
@@ -427,6 +440,7 @@ class JAXBackend(ArrayBackend):
     # Memory Management
     # =========================================================================
 
+    @override
     def free_memory(self, arr: Any) -> None:
         """Free device memory.
 
@@ -438,6 +452,7 @@ class JAXBackend(ArrayBackend):
         """
         del arr
 
+    @override
     def memory_info(self) -> dict[str, Any]:
         """Get device memory information.
 
@@ -469,6 +484,7 @@ class JAXBackend(ArrayBackend):
 
         return info
 
+    @override
     def get_device_info(self) -> dict[str, Any]:
         """Get detailed device information.
 
@@ -510,6 +526,7 @@ class JAXBackend(ArrayBackend):
 
         return info
 
+    @override
     def synchronize(self, arr: Any = None) -> Any:
         """Block until ``arr`` is materialized on the device, and return it.
 

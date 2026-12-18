@@ -82,7 +82,7 @@ def folded_sum(
         folded = np.empty(
             (*values.shape[:axis], half, *values.shape[axis + 1 :]), dtype=values.dtype
         )
-        np.add(
+        _ = np.add(
             values[span(0, paired)],
             values[span(half, size)],
             out=folded[span(0, paired)],
@@ -141,15 +141,18 @@ class NumPyBackend(ArrayBackend):
             self.precision = resolve_precision(precision)
 
     @property
+    @override
     def name(self) -> str:
         """Backend name."""
         return "numpy-cpu"
 
     @property
+    @override
     def xp(self) -> Any:
         """NumPy module."""
         return self._xp
 
+    @override
     def is_available(self) -> bool:
         """NumPy is always available."""
         return True
@@ -158,6 +161,7 @@ class NumPyBackend(ArrayBackend):
     # Array Creation and Conversion
     # =========================================================================
 
+    @override
     def asarray(self, arr: Any, dtype: Any | None = None) -> np.ndarray:
         """Convert to NumPy array.
 
@@ -170,6 +174,7 @@ class NumPyBackend(ArrayBackend):
         """
         return np.asarray(arr, dtype=dtype)
 
+    @override
     def to_numpy(self, arr: Any) -> np.ndarray:
         """Convert to NumPy array (no-op for NumPy backend).
 
@@ -185,6 +190,7 @@ class NumPyBackend(ArrayBackend):
     # Mathematical Operations
     # =========================================================================
 
+    @override
     def matmul(self, a: Any, b: Any) -> np.ndarray:
         """Matrix multiplication using NumPy.
 
@@ -204,6 +210,7 @@ class NumPyBackend(ArrayBackend):
         """Sum along one axis in the order :func:`folded_sum` defines."""
         return folded_sum(x, axis)
 
+    @override
     def conjugate_transpose(self, a: Any) -> np.ndarray:
         """Hermitian conjugate.
 
@@ -216,6 +223,7 @@ class NumPyBackend(ArrayBackend):
         # Use swapaxes for proper handling of batched matrices
         return np.conj(np.swapaxes(a, -2, -1))
 
+    @override
     def exp(self, x: Any) -> np.ndarray:
         """Exponential function.
 
@@ -227,6 +235,7 @@ class NumPyBackend(ArrayBackend):
         """
         return np.exp(x)
 
+    @override
     def sin(self, x: Any) -> np.ndarray:
         """Sine function.
 
@@ -238,6 +247,7 @@ class NumPyBackend(ArrayBackend):
         """
         return np.sin(x)
 
+    @override
     def cos(self, x: Any) -> np.ndarray:
         """Cosine function.
 
@@ -253,6 +263,7 @@ class NumPyBackend(ArrayBackend):
     # Memory Management
     # =========================================================================
 
+    @override
     def free_memory(self, arr: Any) -> None:
         """Free array memory.
 
@@ -264,6 +275,7 @@ class NumPyBackend(ArrayBackend):
         """
         del arr
 
+    @override
     def memory_info(self) -> dict[str, Any]:
         """Get system memory information.
 
@@ -288,13 +300,14 @@ class NumPyBackend(ArrayBackend):
                 "available_bytes": None,
             }
 
+    @override
     def get_device_info(self) -> dict[str, Any]:
         """Get CPU and system information.
 
         Returns:
             Dictionary with device details
         """
-        info = {
+        info: dict[str, str | int | float | None] = {
             "backend": "numpy",
             "device": "CPU",
             "architecture": platform.machine(),
