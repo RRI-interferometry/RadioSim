@@ -1115,10 +1115,10 @@ def solve_aperture_transform(
     directions = np.asarray(wavevectors, dtype=real_dtype)
     if directions.ndim != 2 or directions.shape[1] != 2:
         raise ValueError("wavevectors must have shape (S, 2)")
-    counters = budget if budget is not None else {}
-    counters.setdefault("nodes", 0)
-    counters.setdefault("phases", 0)
-    counters.setdefault("presentations", 0)
+    counters: dict[str, int] = budget if budget is not None else {}
+    _ = counters.setdefault("nodes", 0)
+    _ = counters.setdefault("phases", 0)
+    _ = counters.setdefault("presentations", 0)
     if directions.shape[0] == 0:
         return _ApertureSolveResult(
             values=np.zeros(0, dtype=complex_dtype),
@@ -1141,7 +1141,7 @@ def solve_aperture_transform(
         # an entirely blocked transmitting pupil is exactly zero,
         # with positive-zero components and no refinement residual.
         return _ApertureSolveResult(
-            values=np.zeros(directions.shape[0], dtype=complex_dtype),
+            values=np.zeros(int(directions.shape[0]), dtype=complex_dtype),
             radial_factor=1,
             angular_factor=1,
             refinement_count=0,
@@ -2249,8 +2249,8 @@ def _reject_mutation(self: Any, name: str, value: Any = None) -> None:
 
 
 for _frozen_record in (RuzePowerConvergence, RuzePowerDiagnostic):
-    _frozen_record.__setattr__ = _reject_mutation  # type: ignore[method-assign]
-    _frozen_record.__delattr__ = _reject_mutation  # type: ignore[method-assign]
+    _frozen_record.__setattr__ = _reject_mutation
+    _frozen_record.__delattr__ = _reject_mutation
 
 
 def _owned_read_only(values: Any, dtype: np.dtype[Any]) -> np.ndarray:
