@@ -47,12 +47,15 @@ With precision control:
 Silicon among them), so it is not shown as an executed example here.
 """
 
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Any, TypedDict, Union
+
+from typing_extensions import Unpack
 
 from radiosim.backends.base import ArrayBackend, BackendNotAvailableError
 from radiosim.backends.numpy_backend import NumPyBackend
 
 if TYPE_CHECKING:
+    from radiosim.backends.dask_backend import DaskChunks
     from radiosim.core.precision import PrecisionConfig
 
 # Optional backends. ``jax_backend`` itself imports JAX lazily, so importing it
@@ -60,30 +63,46 @@ if TYPE_CHECKING:
 try:
     from radiosim.backends.jax_backend import JAXBackend, is_jax_available
 
-    JAX_AVAILABLE = is_jax_available()
+    _jax_available = is_jax_available()
 except ImportError:  # pragma: no cover - the module has no import-time deps
     JAXBackend = None
-    JAX_AVAILABLE = False
+    _jax_available = False
 
-    def is_jax_available():
+    def is_jax_available() -> bool:
         return False
 
+
+JAX_AVAILABLE = _jax_available
 
 try:
-    from radiosim.backends.dask_backend import (
-        _REMOVED_USE_DASK_ARRAYS_GUIDANCE,
-        DaskBackend,
-        is_dask_available,
-    )
+    from radiosim.backends.dask_backend import DaskBackend, is_dask_available
 
-    DASK_AVAILABLE = is_dask_available()
+    _dask_available = is_dask_available()
 except ImportError:  # pragma: no cover - exercised only without Dask installed
     DaskBackend = None
-    DASK_AVAILABLE = False
-    _REMOVED_USE_DASK_ARRAYS_GUIDANCE = ""
+    _dask_available = False
 
-    def is_dask_available():
+    def is_dask_available() -> bool:
         return False
+
+
+DASK_AVAILABLE = _dask_available
+
+
+class BackendOptions(TypedDict, total=False):
+    """Keyword options :func:`get_backend` reads, by backend.
+
+    ``mode``, ``n_workers``, ``scheduler_address`` and ``chunks`` go to
+    :class:`DaskBackend`; ``device`` goes to :class:`JAXBackend`;
+    ``use_dask_arrays`` is the removed Dask flag, refused with guidance.
+    """
+
+    mode: str
+    n_workers: int | None
+    scheduler_address: str | None
+    chunks: "DaskChunks"
+    device: str | None
+    use_dask_arrays: object
 
 
 def _require_supported_precision(
@@ -104,7 +123,9 @@ def _require_supported_precision(
 
 
 def get_backend(
-    name: str = "auto", precision: Union["PrecisionConfig", str] | None = None, **kwargs
+    name: str = "auto",
+    precision: Union["PrecisionConfig", str] | None = None,
+    **kwargs: Unpack[BackendOptions],
 ) -> ArrayBackend:
     """Get computation backend.
 
@@ -190,7 +211,7 @@ def get_backend(
 
     elif name == "dask":
         resolved_precision = _require_supported_precision(precision, "dask")
-        if not DASK_AVAILABLE:
+        if not DASK_AVAILABLE or DaskBackend is None:
             raise BackendNotAvailableError(
                 "Dask not available. Install with: pip install dask[complete]"
             )
@@ -202,7 +223,11 @@ def get_backend(
                 "execution.dask.chunks is the config spelling."
             )
         if "use_dask_arrays" in kwargs:
-            raise TypeError(_REMOVED_USE_DASK_ARRAYS_GUIDANCE)
+            from radiosim.backends.dask_backend import (
+                REMOVED_USE_DASK_ARRAYS_GUIDANCE,
+            )
+
+            raise TypeError(REMOVED_USE_DASK_ARRAYS_GUIDANCE)
         return DaskBackend(
             mode=kwargs.get("mode", "cpu"),
             n_workers=kwargs.get("n_workers"),
@@ -213,7 +238,7 @@ def get_backend(
 
     elif name == "jax":
         resolved_precision = _require_supported_precision(precision, "jax")
-        if not JAX_AVAILABLE:
+        if not JAX_AVAILABLE or JAXBackend is None:
             raise BackendNotAvailableError(
                 "JAX not available. In a RadioSim clone, `pixi install` "
                 "provides CPU-only JAX. Outside Pixi:\n"
@@ -229,7 +254,7 @@ def get_backend(
 
     elif name == "gpu":
         resolved_precision = _require_supported_precision(precision, "jax")
-        if not JAX_AVAILABLE:
+        if not JAX_AVAILABLE or JAXBackend is None:
             raise BackendNotAvailableError(
                 "No GPU backend available. Install a GPU-capable JAX build."
             )
@@ -237,7 +262,7 @@ def get_backend(
 
     elif name == "tpu":
         resolved_precision = _require_supported_precision(precision, "jax")
-        if not JAX_AVAILABLE:
+        if not JAX_AVAILABLE or JAXBackend is None:
             raise BackendNotAvailableError(
                 "JAX required for TPU. Install the TPU JAX wheel for your "
                 "runtime; RadioSim ships no "
@@ -272,11 +297,15 @@ def list_backends() -> dict[str, bool]:
     # independently because one failed plugin says nothing about the other.
     if JAX_AVAILABLE:
         try:
-            import jax
+            import jax as _jax_module
         except Exception:
             backends["jax_gpu"] = False
             backends["jax_tpu"] = False
         else:
+            # ``jax.devices`` returns ``list[xla_client.Device]``, a type from
+            # jaxlib's compiled extension that the type checker cannot see;
+            # only the list's truth value is read here.
+            jax: Any = _jax_module
             try:
                 backends["jax"] = bool(jax.devices())
             except Exception:
@@ -293,7 +322,7 @@ def list_backends() -> dict[str, bool]:
     return backends
 
 
-def get_backend_info() -> dict[str, dict]:
+def get_backend_info() -> dict[str, dict[str, Any]]:
     """Get detailed information about all available backends.
 
     Returns:
@@ -304,7 +333,7 @@ def get_backend_info() -> dict[str, dict]:
         >>> info["numpy"]["device"]
         'CPU'
     """
-    info = {}
+    info: dict[str, dict[str, Any]] = {}
 
     # NumPy (always available)
     try:
@@ -322,7 +351,7 @@ def get_backend_info() -> dict[str, dict]:
             info["dask"] = {"error": str(e)}
 
     # JAX
-    if JAX_AVAILABLE:
+    if JAX_AVAILABLE and JAXBackend is not None:
         try:
             backend = JAXBackend(device=None)
             info["jax"] = backend.get_device_info()

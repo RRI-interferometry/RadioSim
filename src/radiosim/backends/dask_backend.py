@@ -45,7 +45,7 @@ before constructing this lower-level backend.
 """
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Literal, Union, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeGuard, Union
 
 import numpy as np
 from typing_extensions import override
@@ -93,7 +93,7 @@ DASK_MODES = ("cpu", "distributed")
 DaskChunks = Literal["whole_array"] | int
 
 #: The removed flag, named in the error raised when it is passed.
-_REMOVED_USE_DASK_ARRAYS_GUIDANCE = (
+REMOVED_USE_DASK_ARRAYS_GUIDANCE = (
     "DaskBackend(use_dask_arrays=...): removed before v1.0; nothing in the "
     "package set it, so the 'dask' backend ran NumPy. The backend now always "
     "uses Dask arrays: pass chunks='whole_array' or chunks=<max bytes per chunk>."
@@ -117,6 +117,11 @@ def validate_dask_chunks(chunks: object) -> DaskChunks:
         "Dask chunks must be 'whole_array' or a positive int (the largest "
         f"chunk in bytes), got {chunks!r}"
     )
+
+
+def _is_list_or_tuple(value: object) -> TypeGuard[list[Any] | tuple[Any, ...]]:
+    """Whether ``value`` is a list or tuple of arbitrary array-like items."""
+    return isinstance(value, (list, tuple))
 
 
 def dask_chunks_label(chunks: DaskChunks) -> str:
@@ -217,7 +222,7 @@ class DaskBackend(ArrayBackend):
             is passed.
         """
         if "use_dask_arrays" in removed:
-            raise TypeError(_REMOVED_USE_DASK_ARRAYS_GUIDANCE)
+            raise TypeError(REMOVED_USE_DASK_ARRAYS_GUIDANCE)
         if removed:
             raise TypeError(
                 f"DaskBackend got unexpected keyword arguments {sorted(removed)}"
@@ -314,11 +319,9 @@ class DaskBackend(ArrayBackend):
             if dtype is None or arr.dtype == np.dtype(dtype):
                 return arr
             return arr.astype(dtype)
-        if isinstance(arr, (list, tuple)) and any(
-            isinstance(item, da.Array) for item in cast(Sequence[Any], arr)
-        ):
+        if _is_list_or_tuple(arr) and any(isinstance(item, da.Array) for item in arr):
             return self.asarray(
-                da.stack([self.asarray(item) for item in cast(Sequence[Any], arr)]),
+                da.stack([self.asarray(item) for item in arr]),
                 dtype=dtype,
             )
         return self._wrap(np.asarray(arr, dtype=dtype))
