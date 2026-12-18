@@ -2277,7 +2277,7 @@ def _exported_feed_rows(
 #: The polarization-axis permutation of the ``x_north`` relabel in pyuvdata's
 #: canonical order ``XX, XY, YX, YY``: the file's ``XX`` is RadioSim's ``YY``,
 #: its ``XY`` RadioSim's ``YX``, and so on.  It is its own inverse.
-_X_NORTH_PERMUTATION: Final = (3, 2, 1, 0)
+X_NORTH_PERMUTATION: Final = (3, 2, 1, 0)
 
 
 def apply_export_feed_label_order(
@@ -2305,7 +2305,7 @@ def apply_export_feed_label_order(
         raise FormatRepresentationError(
             "the projected UVData must hold the canonical linear correlation order"
         )
-    order = list(_X_NORTH_PERMUTATION)
+    order = list(X_NORTH_PERMUTATION)
     uvdata.data_array = np.ascontiguousarray(np.asarray(uvdata.data_array)[..., order])
     uvdata.flag_array = np.ascontiguousarray(np.asarray(uvdata.flag_array)[..., order])
     uvdata.nsample_array = np.ascontiguousarray(
@@ -3558,7 +3558,7 @@ def standard_visibility_from_uvdata(
         require_feed_label_order_geometry(uvdata, label_order)
     if label_order == "x_north":
         # Undo the file order: the view holds RadioSim's x_east labels.
-        canonical_indices = [canonical_indices[index] for index in _X_NORTH_PERMUTATION]
+        canonical_indices = [canonical_indices[index] for index in X_NORTH_PERMUTATION]
     data = np.asarray(uvdata.data_array)[row_order][:, :, canonical_indices]
     scale = _EXPORT_POL_CONVENTION_SCALE[file_convention]
     if scale != 1.0:

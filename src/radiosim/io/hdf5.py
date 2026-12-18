@@ -541,7 +541,7 @@ def _prepare_text_payloads(
         "earth_orientation_json": dict(result.earth_orientation),
     }
     # The m-mode arm is the one ordered payload; see ``_encode_json``.
-    ordered_payloads = (
+    ordered_payloads: frozenset[str] = (
         frozenset({"solver_json"})
         if result.solver.solver == MMODE_SOLVER_KEY
         else frozenset()
@@ -2598,7 +2598,7 @@ def _validate_tangent_polarization_frame(value: object) -> None:
         if not isinstance(entry, str) or not entry:
             raise UnsafeResultInputError("HDF5 solver_json is invalid")
     try:
-        TangentPolarizationFrame.from_mapping(frame)
+        _ = TangentPolarizationFrame.from_mapping(frame)
     except (TypeError, ValueError) as exc:
         raise UnsafeResultInputError("HDF5 solver_json is invalid") from exc
 

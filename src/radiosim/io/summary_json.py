@@ -6,12 +6,13 @@ import json
 import math
 import os
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, cast
+from typing import Any, Final, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from radiosim.core.result import SimulationResult, noise_summary_block
 from radiosim.core.runtime_config import FrozenMapping
@@ -178,9 +179,12 @@ def _execution_summary(result: SimulationResult) -> dict[str, object]:
     """
     from radiosim.core.sky.operations.parallel import LoaderExecutionRecord
 
-    execution = result.resolved_config.get("execution", {})
-    if not isinstance(execution, Mapping):
+    execution_block = result.resolved_config.get("execution", {})
+    if not isinstance(execution_block, Mapping):
         raise SummaryContractError("resolved execution configuration is not a mapping")
+    # The resolved configuration is a FrozenMapping[str, Any] snapshot, so the
+    # block's values carry no static type beyond Any.
+    execution = cast(Mapping[str, Any], execution_block)
     record = LoaderExecutionRecord.from_history(result.history)
     return {
         "offline": execution.get("offline"),
@@ -400,7 +404,7 @@ EXPOSURE_RULE_DESCRIPTIONS: Final[Mapping[str, str]] = MappingProxyType(
 
 def _observation_summary(
     result: SimulationResult,
-    center_iso: Sequence[object],
+    center_iso: npt.NDArray[np.str_],
 ) -> dict[str, object]:
     """Return the observation block, truthful for either solver arm.
 

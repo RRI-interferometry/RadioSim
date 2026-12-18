@@ -171,6 +171,10 @@ ReceiverValueConfig = (
 )
 
 
+def _no_antenna_receiver_values() -> dict[int, ReceiverValueConfig]:
+    return {}
+
+
 def _has_frequency_table(value: ReceiverValueConfig | None) -> bool:
     if isinstance(value, FrequencyTableConfig):
         return True
@@ -189,7 +193,9 @@ class ReceiverTableConfig(StrictFrozenModel):
     """
 
     default: ReceiverValueConfig | None = None
-    antennas: dict[_AntennaNumber, ReceiverValueConfig] = Field(default_factory=dict)
+    antennas: dict[_AntennaNumber, ReceiverValueConfig] = Field(
+        default_factory=_no_antenna_receiver_values
+    )
     file: Path | None = None
     interpolation: Literal["exact", "linear"] | None = None
 
