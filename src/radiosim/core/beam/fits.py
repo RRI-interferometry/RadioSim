@@ -44,7 +44,6 @@ from radiosim.core.beam.runtime import (
     _FULL_EFIELD_NORMALIZATION,  # pyright: ignore[reportPrivateUsage]
     _FULL_EFIELD_SUBSET_VERSION,  # pyright: ignore[reportPrivateUsage]
     _angular_spline_options,  # pyright: ignore[reportPrivateUsage]
-    _chain_conversion,  # pyright: ignore[reportPrivateUsage]
     _converted_native_jones,  # pyright: ignore[reportPrivateUsage]
     _despun_components,  # pyright: ignore[reportPrivateUsage]
     _EfieldReceptorExpectation,  # pyright: ignore[reportPrivateUsage]
@@ -55,6 +54,7 @@ from radiosim.core.beam.runtime import (
     _UVBeamLoaderProtocol,  # pyright: ignore[reportPrivateUsage]
     _UVBeamScalarEvaluator,  # pyright: ignore[reportPrivateUsage]
     _zenith_spin_rotation,  # pyright: ignore[reportPrivateUsage]
+    chain_conversion,
 )
 from radiosim.core.precision import PrecisionConfig
 
@@ -69,7 +69,7 @@ _STAT_FIELDS = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
 #: Full-efield convention literals.  The
 #: basis-vector literal names the conversion from the native ``az_za``
 #: components into the chain's own mixed-sign spherical tangent pair, whose
-#: frozen definition is the constant ``M`` of :func:`_chain_conversion`; the
+#: frozen definition is the constant ``M`` of :func:`chain_conversion`; the
 #: zenith literal names the de-spin predicate together with the
 #: ``az_radiosim = 0`` selection whose limit is ``-(N_hat, E_hat)``.  The
 #: factorization literal names ``E = C^dagger J_native R(psi(s))``: the receptor
@@ -1214,7 +1214,7 @@ def _validate_converted_continuity(
     relative_rtol = (
         scalar_rtol if zenith_row_tolerance is None else zenith_row_tolerance
     )
-    inverse_conversion = np.linalg.inv(_chain_conversion())
+    inverse_conversion = np.linalg.inv(chain_conversion())
     spreads: list[float] = []
     for index in range(int(frequencies_hz.size)):
         matrices = _converted_native_jones(canonical_data[:, :, index])
@@ -1486,7 +1486,7 @@ def _validate_efield_beam(
         for label, row in zip(ordered_feeds, stored_rows, strict=True):
             canonical_data[:, pair.index(label)] = data_array[:, row]
 
-    _validate_converted_continuity(
+    _ = _validate_converted_continuity(
         path=path,
         canonical_data=canonical_data,
         azimuth_rad=azimuth,

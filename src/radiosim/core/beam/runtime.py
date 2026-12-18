@@ -348,7 +348,7 @@ def _native_receptor_matrix(
     basis and rotation come from the same resolved receptor set the solver's own
     ``C`` term is built from, so the two cannot disagree.
     """
-    real_dtype = np.empty(0, dtype=dtype).real.dtype
+    real_dtype = np.real(np.empty(0, dtype=dtype)).dtype
     chi = real_dtype.type(chi_rad)
     rotation = np.array(
         [
@@ -409,7 +409,7 @@ _CHAIN_CONVERSION: NDArray[np.float64] = np.array(
 _CHAIN_CONVERSION.setflags(write=False)
 
 
-def _chain_conversion() -> NDArray[np.float64]:
+def chain_conversion() -> NDArray[np.float64]:
     """Return the frozen conversion matrix ``M``.
 
     ``M = [[0, 1], [-1, 0]]`` carries the native UVBeam ``az_za`` field
@@ -1319,7 +1319,7 @@ class _UVBeamEfieldEvaluator:  # pyright: ignore[reportUnusedClass]
     ``beam`` holds the file's components in the non-spinning basis of
     :func:`_despun_components`, where the field next to the zenith is smooth in
     azimuth.  The interpolated components are converted by the frozen
-    constant real orthogonal ``M`` of :func:`_chain_conversion` into the
+    constant real orthogonal ``M`` of :func:`chain_conversion` into the
     beam-frame sky tangent pair -- the mixed-sign ``(-e_theta, +e_az_uv)`` --
     and the turn ``R(az_uv)`` is then put back at the requested azimuth,
     giving the complete matrix ``J_native`` that maps the incident tangent field
@@ -1790,6 +1790,8 @@ class BeamSystem:
     """Final canonical per-antenna beam runtime created only by its factory."""
 
     __slots__ = ("__runtime", "__state")
+    __runtime: _BeamSystemRuntime
+    __state: LoadedBeamState
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         raise TypeError("BeamSystem does not support subclassing")
@@ -1964,10 +1966,7 @@ class BeamSystem:
                 f"number={canonical.number}, name={canonical.name!r}; loaded "
                 "beam state is inconsistent."
             )
-        evaluator = cast(
-            _BeamEvaluator | None,
-            self.__runtime.evaluator_by_handler_id.get(handler_id),
-        )
+        evaluator = self.__runtime.evaluator_by_handler_id.get(handler_id)
         if evaluator is None:
             raise InconsistentBeamAssignmentError(
                 f"BeamSystem has no evaluator for handler_id={handler_id!r}; "
