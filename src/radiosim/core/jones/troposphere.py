@@ -131,6 +131,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones import gaseous_absorption as absorption
 from radiosim.core.jones.base import JonesTerm
@@ -1204,10 +1205,12 @@ class TroposphereJones(JonesTerm):
     # ------------------------------------------------------------------ shape
 
     @property
+    @override
     def name(self) -> str:
         return "T"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``T`` carries the exact mathematics."""
         return "implemented"
@@ -1253,16 +1256,19 @@ class TroposphereJones(JonesTerm):
         return self._zenith_wet_delay_m
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``True``: both the mapping function and the opacity read the elevation."""
         return True
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``True``: a direction's elevation changes with time, and so does its delay."""
         return True
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``True`` for any non-zero zenith delay or a channel-varying opacity.
 
@@ -1287,14 +1293,17 @@ class TroposphereJones(JonesTerm):
     def _has_opacity(self) -> bool:
         return self._opacity is not None and not self._opacity.is_zero
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` always: ``T`` is a scalar times ``I2`` by construction."""
         return True
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` always: both factors multiply the identity."""
         return True
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` only with the opacity disabled.
 
@@ -1764,6 +1773,7 @@ class TroposphereJones(JonesTerm):
             )
         return row
 
+    @override
     def compute_jones_batch(
         self,
         *,
@@ -1851,6 +1861,7 @@ class TroposphereJones(JonesTerm):
         require_finite_jones_block(self.name, block)
         return backend.xp.array(block, dtype=dtype)
 
+    @override
     def get_config(self) -> dict[str, Any]:
         """Include the resolved atmosphere in the term's record."""
         config = super().get_config()

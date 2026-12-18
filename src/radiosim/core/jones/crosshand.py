@@ -62,6 +62,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones.delay import reference_frequency
@@ -141,25 +142,30 @@ class CrosshandJones(JonesTerm):
         return self._reference_frequency_hz
 
     @property
+    @override
     def name(self) -> str:
         return "X"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``X`` carries the exact mathematics."""
         return "implemented"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``False``: a relative phase between two cables has no direction."""
         return False
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``False``: drift over the observation is ``G``'s job, not ``X``'s."""
         return False
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``True`` only when some antenna carries a non-zero cross-hand delay.
 
@@ -168,10 +174,12 @@ class CrosshandJones(JonesTerm):
         """
         return bool(np.any(self._delays_s != 0.0))
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` always: ``X`` is ``diag(1, e^{i theta})`` by construction."""
         return True
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` only when the relative phase vanishes -- that is, for ``I2``.
 
@@ -182,6 +190,7 @@ class CrosshandJones(JonesTerm):
         """
         return self.is_identity()
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` always: every diagonal entry has unit modulus.
 
@@ -212,6 +221,7 @@ class CrosshandJones(JonesTerm):
         angles = self._phases_rad + 2.0 * math.pi * offset * self._delays_s
         return np.asarray(np.exp(1j * angles), dtype=np.complex128)
 
+    @override
     def compute_jones_batch(
         self,
         *,

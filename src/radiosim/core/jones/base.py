@@ -7,6 +7,8 @@ Terms combine multiplicatively: J_total = J_n @ J_{n-1} @ ... @ J_1
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 
+from typing_extensions import override
+
 if TYPE_CHECKING:
     from radiosim.core.jones.directions import DirectionBatch
 
@@ -293,6 +295,7 @@ class JonesTerm(ABC):
             "is_unitary": self.is_unitary(),
         }
 
+    @override
     def __repr__(self) -> str:
         """String representation."""
         return f"{self.__class__.__name__}(name='{self.name}')"

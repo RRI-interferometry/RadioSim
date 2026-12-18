@@ -59,6 +59,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones_errors import require_finite_jones_block
@@ -137,33 +138,40 @@ class DelayJones(JonesTerm):
         return self._reference_frequency_hz
 
     @property
+    @override
     def name(self) -> str:
         return "Kd"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``Kd`` carries the exact mathematics."""
         return "implemented"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``False``: a cable length is the same for every direction."""
         return False
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``False``: RadioSim models the instrumental delay as static."""
         return False
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``True`` for any non-zero delay: the whole content is a phase slope."""
         return bool(np.any(self._delays_s != 0.0))
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` always: ``Kd`` is ``diag(e^{i a}, e^{i b})`` by construction."""
         return True
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` when both feeds of every antenna share one delay.
 
@@ -173,6 +181,7 @@ class DelayJones(JonesTerm):
         """
         return bool(np.array_equal(self._delays_s[:, 0], self._delays_s[:, 1]))
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` always: a pure delay is a pure phase, so it preserves power."""
         return True
@@ -197,6 +206,7 @@ class DelayJones(JonesTerm):
         angles = -2.0 * math.pi * offset * self._delays_s
         return np.asarray(np.exp(1j * angles), dtype=np.complex128)
 
+    @override
     def compute_jones_batch(
         self,
         *,
@@ -283,25 +293,30 @@ class CableReflectionJones(JonesTerm):
         return self._cable_delays_s
 
     @property
+    @override
     def name(self) -> str:
         return "Rc"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``Rc`` carries the exact mathematics."""
         return "implemented"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``False``: a reflection in a cable has no direction."""
         return False
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``False``: RadioSim models the reflection as a static cable property."""
         return False
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``True`` when some feed has both a reflection and a cable delay.
 
@@ -312,10 +327,12 @@ class CableReflectionJones(JonesTerm):
         """
         return bool(np.any((self._amplitudes != 0.0) & (self._cable_delays_s != 0.0)))
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` always: ``Rc`` is ``diag(r_0, r_1)`` by construction."""
         return True
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` when both feeds of every antenna share one cable.
 
@@ -328,6 +345,7 @@ class CableReflectionJones(JonesTerm):
             and np.array_equal(self._phases_rad[:, 0], self._phases_rad[:, 1])
         )
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` only for a zero reflection.
 
@@ -362,6 +380,7 @@ class CableReflectionJones(JonesTerm):
             1.0 + self._amplitudes * np.exp(1j * angles), dtype=np.complex128
         )
 
+    @override
     def compute_jones_batch(
         self,
         *,

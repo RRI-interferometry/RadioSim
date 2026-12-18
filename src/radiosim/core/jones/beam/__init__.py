@@ -9,6 +9,24 @@ Pure analytic numeric primitives remain available from
 """
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from radiosim.core.jones.beam.analysis import (
+        BeamFeatures,
+        BeamRadialProfile,
+        azimuthal_radial_profile,
+        detect_beam_features,
+    )
+    from radiosim.core.jones.beam.projection import (
+        BeamSkyProjection,
+        compute_beam_power_on_radec_grid,
+        create_rgba_overlay,
+        extract_contours,
+    )
+
+# Static-only imports above; drop the flag so ``__dir__`` lists what it did before.
+del TYPE_CHECKING
 
 __all__ = [
     # Beam sky projection

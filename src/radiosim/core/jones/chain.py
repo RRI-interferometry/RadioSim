@@ -9,6 +9,8 @@ caller.
 
 from typing import TYPE_CHECKING, Any
 
+from typing_extensions import override
+
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones.baseline_errors import JonesBaselineTerm
 
@@ -253,6 +255,7 @@ class JonesChain:
         """Number of Jones terms in chain."""
         return len(self.terms)
 
+    @override
     def __repr__(self) -> str:
         """String representation of chain."""
         if not self.terms:
