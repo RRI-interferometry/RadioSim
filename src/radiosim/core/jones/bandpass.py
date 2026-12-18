@@ -69,6 +69,7 @@ CASA ``bandpass`` conventions (van Moorsel et al., CASA Reference Manual,
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -171,7 +172,8 @@ class TabulatedBandpassResponse(BandpassResponse):
     _splines: tuple[Any, Any] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        from scipy.interpolate import CubicSpline
+        # scipy ships no type stubs; the splines are already held as ``Any``.
+        cubic_spline: Any = import_module("scipy.interpolate").CubicSpline
 
         nodes = np.asarray(self.node_frequencies_hz, dtype=np.float64)
         values = np.asarray(self.gains, dtype=np.complex128)
@@ -193,8 +195,8 @@ class TabulatedBandpassResponse(BandpassResponse):
             self,
             "_splines",
             (
-                CubicSpline(nodes, values.real, extrapolate=False),
-                CubicSpline(nodes, values.imag, extrapolate=False),
+                cubic_spline(nodes, values.real, extrapolate=False),
+                cubic_spline(nodes, values.imag, extrapolate=False),
             ),
         )
 

@@ -85,6 +85,7 @@ they cannot in general be commuted through either basis boundary.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
@@ -121,6 +122,12 @@ LINEAR_TO_CIRCULAR: Final[npt.NDArray[np.complex128]] = np.asarray(
 
 _IDENTITY_2.setflags(write=False)
 LINEAR_TO_CIRCULAR.setflags(write=False)
+
+#: ``SKY_TO_OUTPUT_RECEPTOR`` keyed by plain ``str``, so an unvalidated name
+#: can be looked up and refused; the matrices are the same objects.
+_SKY_TO_OUTPUT_BY_NAME: Final[Mapping[str, npt.NDArray[np.complex128]]] = (
+    MappingProxyType(dict(SKY_TO_OUTPUT_RECEPTOR.items()))
+)
 
 #: The output basis a native receptor basis already reports in.
 _NATIVE_OUTPUT_BASIS: Final[Mapping[str, str]] = {
@@ -252,7 +259,7 @@ def basis_transform_matrix(
     """
     try:
         native = SKY_TO_NATIVE_RECEPTOR[native_basis]
-        output = SKY_TO_OUTPUT_RECEPTOR[output_basis]
+        output = _SKY_TO_OUTPUT_BY_NAME[output_basis]
     except (KeyError, TypeError):
         raise UnsupportedBasisTransformError(
             f"no basis transform from receptor basis {native_basis!r} to output "
@@ -466,7 +473,7 @@ class _ReceptorTermBase(JonesTerm):
         ``double`` -- the resolved dtype *is* ``complex128``; under ``single``
         it is ``complex64`` and under ``extended`` ``complex256``.
         """
-        self._antenna_id(antenna_idx)
+        _ = self._antenna_id(antenna_idx)
         matrix = self._matrix_at(antenna_idx, frequency_hz)
         return backend.xp.array(matrix[None, :, :], dtype=dtype)
 

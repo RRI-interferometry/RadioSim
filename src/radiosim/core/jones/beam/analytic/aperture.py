@@ -20,8 +20,13 @@ References
        Chapter 8: Elements of the Theory of Diffraction
 """
 
+from importlib import import_module
+from typing import Any
+
 import numpy as np
-from scipy.special import j1
+
+# scipy ships no type stubs; imported at module load as before.
+j1: Any = import_module("scipy.special").j1
 
 # Speed of light in vacuum (m/s)
 _C = 299_792_458.0
