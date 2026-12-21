@@ -519,7 +519,7 @@ def _lambda_series_voltage(
     return result
 
 
-def _gaussian_taper(
+def gaussian_taper(
     u_beam: np.ndarray,
     edge_taper_db: float,
     *,
@@ -533,7 +533,7 @@ def _gaussian_taper(
     )
 
 
-def _parabolic_taper(
+def parabolic_taper(
     u_beam: np.ndarray,
     edge_taper_db: float,
     *,
@@ -552,7 +552,7 @@ def _parabolic_taper(
     )
 
 
-def _cosine_taper(
+def cosine_taper(
     u_beam: np.ndarray,
     *,
     real_dtype: np.dtype[Any],

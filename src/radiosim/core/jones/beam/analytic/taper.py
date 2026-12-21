@@ -133,7 +133,7 @@ def gaussian_taper_pattern(
     ndarray
         Voltage pattern normalized to 1.0 at ``u_beam = 0``.
     """
-    values = _analytic._gaussian_taper(  # pyright: ignore[reportPrivateUsage]
+    values = _analytic.gaussian_taper(
         _coordinate(u_beam),
         float(edge_taper_dB),
         real_dtype=_FLOAT64,
@@ -166,7 +166,7 @@ def parabolic_taper(
     ndarray
         Voltage pattern normalized to 1.0 at ``u_beam = 0``.
     """
-    values = _analytic._parabolic_taper(  # pyright: ignore[reportPrivateUsage]
+    values = _analytic.parabolic_taper(
         _coordinate(u_beam),
         float(edge_taper_dB),
         squared=False,
@@ -200,7 +200,7 @@ def parabolic_squared_taper(
     ndarray
         Voltage pattern normalized to 1.0 at ``u_beam = 0``.
     """
-    values = _analytic._parabolic_taper(  # pyright: ignore[reportPrivateUsage]
+    values = _analytic.parabolic_taper(
         _coordinate(u_beam),
         float(edge_taper_dB),
         squared=True,
@@ -231,7 +231,7 @@ def cosine_taper(u_beam: np.ndarray | float) -> np.ndarray:
     ndarray
         Voltage pattern normalized to 1.0 at ``u_beam = 0``.
     """
-    values = _analytic._cosine_taper(  # pyright: ignore[reportPrivateUsage]
+    values = _analytic.cosine_taper(
         _coordinate(u_beam),
         real_dtype=_FLOAT64,
     )
