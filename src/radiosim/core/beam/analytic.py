@@ -2094,9 +2094,16 @@ def _stage1_profile(
     """
     model = definition.model
     if type(model) is ResolvedCircularApertureBeamModel:
-        kind = _STAGE1_DIRECT_PROFILES.get(type(model.taper))
+        taper = model.taper
+        kind = _STAGE1_DIRECT_PROFILES.get(type(taper))
         if kind is not None:
-            taper_db = 0.0 if kind == "uniform" else float(model.taper.edge_taper_db)
+            taper_db = (
+                float(taper.edge_taper_db)
+                if isinstance(
+                    taper, ResolvedParabolicTaper | ResolvedParabolicSquaredTaper
+                )
+                else 0.0
+            )
             return kind, taper_db
     elif type(model) is ResolvedAnalyticalIlluminationBeamModel:
         kind = _STAGE1_DERIVED_PROFILES.get(type(model.taper_profile))
