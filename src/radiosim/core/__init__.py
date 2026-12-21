@@ -177,6 +177,8 @@ from radiosim.core.time_grid import (
 )
 
 if TYPE_CHECKING:
+    from typing import Any
+
     from radiosim.core.beam.runtime import BeamSystem, load_beam_system
     from radiosim.core.sky import (
         C_LIGHT,
@@ -187,6 +189,9 @@ if TYPE_CHECKING:
         flux_density_to_brightness_temp,
     )
     from radiosim.core.visibility_healpix import calculate_visibility_healpix
+
+    # pygdsm ships no type information; the class is provided by __getattr__.
+    GSMObserver08: Any
 
 
 _LAZY_EXPORTS = {
@@ -211,7 +216,7 @@ _LAZY_EXPORTS = {
 }
 
 
-def calculate_visibility(*args, **kwargs):
+def calculate_visibility(*args: "Any", **kwargs: "Any"):
     """Lazily dispatch to the point-source visibility implementation."""
     from radiosim.core.visibility import calculate_visibility as implementation
 
@@ -398,10 +403,9 @@ def __getattr__(name: str) -> object:
         globals()[name] = value
         return value
     if name == "GSMObserver08":
-        from pygdsm import GSMObserver08
-
-        globals()[name] = GSMObserver08
-        return GSMObserver08
+        gsm_observer_08 = import_module("pygdsm").GSMObserver08
+        globals()[name] = gsm_observer_08
+        return gsm_observer_08
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

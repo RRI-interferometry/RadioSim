@@ -75,6 +75,7 @@ References:
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
 
 def _numpy_real_dtype(*values: Any) -> np.dtype[Any]:
@@ -87,7 +88,14 @@ def _numpy_real_dtype(*values: Any) -> np.dtype[Any]:
     return np.dtype(np.result_type(np.float64, *float_dtypes))
 
 
-def stokes_to_coherency(stokes_I, stokes_Q=0, stokes_U=0, stokes_V=0, *, xp=np):
+def stokes_to_coherency(
+    stokes_I: Any,
+    stokes_Q: Any = 0,
+    stokes_U: Any = 0,
+    stokes_V: Any = 0,
+    *,
+    xp: Any = np,
+) -> Any:
     """
     Convert Stokes parameters to 2×2 coherency matrix.
 
@@ -199,7 +207,9 @@ def stokes_to_coherency(stokes_I, stokes_Q=0, stokes_U=0, stokes_V=0, *, xp=np):
     return coherency
 
 
-def apply_jones_matrices(jones_i, coherency, jones_j):
+def apply_jones_matrices(
+    jones_i: NDArray[Any], coherency: NDArray[Any], jones_j: NDArray[Any]
+) -> NDArray[Any]:
     """
     Apply Jones matrices to coherency matrix for visibility.
 
@@ -286,7 +296,9 @@ def apply_jones_matrices(jones_i, coherency, jones_j):
     return visibility
 
 
-def stokes_I_only_visibility(jones_i, jones_j, intensity):
+def stokes_I_only_visibility(
+    jones_i: NDArray[Any], jones_j: NDArray[Any], intensity: float | NDArray[Any]
+) -> NDArray[Any]:
     """
     Simplified calculation for unpolarized source (Stokes I only).
 
@@ -332,7 +344,14 @@ def stokes_I_only_visibility(jones_i, jones_j, intensity):
     return visibility
 
 
-def coherency_to_stokes(coherency):
+def coherency_to_stokes(
+    coherency: NDArray[np.complexfloating[Any, Any]],
+) -> tuple[
+    NDArray[np.floating[Any]],
+    NDArray[np.floating[Any]],
+    NDArray[np.floating[Any]],
+    NDArray[np.floating[Any]],
+]:
     """
     Convert coherency matrix back to Stokes parameters.
 
@@ -398,7 +417,7 @@ def coherency_to_stokes(coherency):
     return stokes_I, stokes_Q, stokes_U, stokes_V
 
 
-def jones_matrix_power(jones):
+def jones_matrix_power(jones: NDArray[Any]) -> tuple[NDArray[Any], NDArray[Any]]:
     """
     Calculate power beam from E-field Jones matrix.
 
@@ -444,7 +463,7 @@ def jones_matrix_power(jones):
 STOKES_V_BASIS_BRIDGE = "radiosim.stokes-ne-theta-phi.v1"
 
 
-def shaw_basis_bridge(*, xp=np):
+def shaw_basis_bridge(*, xp: Any = np) -> Any:
     r"""Return the exact basis bridge ``D = diag(-1, 1)``.
 
     RadioSim's sky
