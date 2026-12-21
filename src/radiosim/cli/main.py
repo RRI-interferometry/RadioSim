@@ -6,7 +6,7 @@ Provides the main entry point for running simulations from the command line.
 import logging
 import sys
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 import click
 from typing_extensions import override
@@ -795,7 +795,7 @@ def run_simulate_mode(
     """
     from radiosim.utils.logging import get_logger, setup_logging
 
-    setup_logging()
+    _ = setup_logging()
     logger = get_logger("radiosim.cli")
 
     try:
@@ -958,10 +958,7 @@ def run_simulate_mode(
                 }
             )
             visibility = VisibilityConfig(
-                sky_representation=cast(
-                    Literal["point_sources", "healpix_map"],
-                    "healpix_map" if is_healpix else "point_sources",
-                ),
+                sky_representation="healpix_map" if is_healpix else "point_sources",
                 healpix_pixel_measure=healpix_pixel_measure,
                 pixel_sum_accuracy=pixel_sum_accuracy,
             )
@@ -1146,7 +1143,7 @@ def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
     )
     from radiosim.utils.vizier_host import validate_vizier_host
 
-    setup_logging(level=logging.DEBUG if verbose >= 2 else logging.INFO)
+    _ = setup_logging(level=logging.DEBUG if verbose >= 2 else logging.INFO)
 
     console.print()
     if vizier_host is not None:
