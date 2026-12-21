@@ -15,21 +15,21 @@ reproducible to the bit *within* one ``(platform, python)`` environment and is
 not reproducible across either axis. Corrected polarized production pins cover
 the same six environment cells, including translated Nehalem runtime classes
 on the x86 platforms. The corrected full-efield sky-frame production pin has
-been measured on osx-arm64 in both Python environments since full-efield files
-are interpolated in a non-turning basis; its linux-64 and osx-64 cells fail
-closed until measured, while that workload's
+been measured in all six cells since full-efield files are interpolated in a
+non-turning basis (osx-64 last, in queue row 10), while that workload's
 six pre-rotation cells survive as an explicit zero-rotation ablation. Every
 workload and shipped configuration whose beam is a tapered circular aperture
 (the default 10 dB Gaussian among them) changed when the taper became the exact
 transform of its illumination; their earlier cells survive, unchanged, as an
 explicit pre-exact-taper ablation (``_previous_circular_taper``), and their
-exact-taper production pins have so far been measured on osx-arm64 and
-linux-64 in both Python environments, so the osx-64 cells fail closed.  The two
+exact-taper production pins have been measured on all three platforms in
+both Python environments (osx-64 last, in queue row 10).  The two
 shipped configurations that use ``distribution: random`` (``config.yaml`` and
 ``receptor_circular_example.yaml``) changed again when the random test-source
 generator began drawing declination uniform in ``sin(dec)``; their production
 and ablation cells were re-measured on osx-arm64 and their x86 ablation cells
-were dropped (see the comment above ``_SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS``).
+were dropped (see the comment above ``_SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS``),
+then measured again on linux-64 and, in queue row 10, on osx-64.
 Unobserved classes still fail closed. ``_ENVIRONMENT_KEY``
 names both axes -- ``linux-64-py311``, ``osx-64-py312``, ``osx-arm64-py311`` and so on.
 Neither axis is nondeterminism, and neither is the solver.
@@ -44,7 +44,9 @@ that table can no longer be selected.  The py311 cells were unchanged on
 osx-arm64 -- astropy 7.1.0's ambient table held the packaged values for the
 workload dates -- and are kept.  ``scientific_sha256`` pins changed in every
 cell because the ``rime`` solver record now carries ``iers_table_sha256``; only
-the osx-arm64 cells could be re-measured, so the others fail closed.
+the osx-arm64 cells could be re-measured, so the others failed closed until
+linux-64 was measured on ``compute04`` and osx-64 on a hosted Intel runner
+(queue row 10).
 
 * Python environment (astropy).  The py311 environment resolves astropy 7.1.0
   while py312 resolves astropy 8.0.1.  The difference between them that these
@@ -68,8 +70,8 @@ the osx-arm64 cells could be re-measured, so the others fail closed.
   level, and (on Linux) glibc's libm variant.  ``tests/conftest.py`` now pins the
   first two for every test session and refuses a session whose glibc would pick
   another libm variant (``tests/support/cpu_pin.py``), so on ``linux-64`` each
-  cell holds the one value of the pinned level.  The ``osx-64`` cells still hold
-  observations made before the pin, which may belong to other levels.
+  cell holds the one value of the pinned level.  The ``osx-64`` cells were
+  measured under the pin too (queue row 10), and each holds one value.
 
 Outside the test session nothing is pinned: a user's run uses the kernel and
 dispatch level of the user's CPU, and its cube can differ from these digests at
@@ -252,8 +254,9 @@ _MEASURED_ENVIRONMENTS = {
 #: runner of these classes was available to re-measure them, so they hold no
 #: rime cube pin and fail closed until measured.  The ``linux-64-py312`` cells
 #: were measured under the pinned table on 2026-12-11 (see the comment below),
-#: so only ``osx-64-py312`` remains.
-_IERS_UNMEASURED_ENVIRONMENTS = frozenset({"osx-64-py312"})
+#: and the ``osx-64-py312`` cells on 2026-12-21 (queue row 10, below), so none
+#: remains.
+_IERS_UNMEASURED_ENVIRONMENTS: frozenset[str] = frozenset()
 
 # linux-64 measurement of 2026-12-11.  Every linux-64 cell that was missing
 # here, and the three stale HEALPix cells named below, was measured on the
@@ -356,6 +359,27 @@ _IERS_UNMEASURED_ENVIRONMENTS = frozenset({"osx-64-py312"})
 # cubes stayed within 1.9e-16 before and after.  The linux-64 and osx-64 values
 # of these nine digests were measured under the running sum: they fail there
 # until re-measured.
+#
+# osx-64 measurement of 2026-12-21 (queue row 10).  No Intel Mac is available
+# here, so every osx-64 cell was harvested from GitHub-hosted CI run
+# 50844355261 at ``5af78083``: jobs ``osx-64 / Python 3.11`` and
+# ``osx-64 / Python 3.12`` on ``macos-15-intel`` (image 20261215.0925.1, an
+# Intel Core i7-8700B), under the test session's CPU pin (OpenBLAS ``Nehalem``,
+# NumPy dispatch SSE4.1/POPCNT/SSE4.2, as each worker's machine fingerprint
+# reports).  Each value is the ``observed-digests-osx-64-py31x`` row of the
+# job's ``characterization-osx-64-py31x`` artifact, and the same digest is
+# printed in the job's failure log.  It is one run per Python environment, not
+# two fresh processes.  The configuration digests the tier-7 tests measured in
+# separate workers equal these.  The 31 digests of each environment replace
+# every earlier osx-64 cell, which supersedes the "osx-64 cells were not
+# re-measured" notes below.  The 15 replaced ``osx-64-py311`` cells held 21
+# observations made before the CPU pin and before the source changes those
+# notes list.  None of them reproduced, and none was kept.  The artifact also
+# holds each failing cube: against the osx-arm64 and linux-64 reference cubes
+# of the same run and Python, every osx-64 cube differs by at most 1.07e-12
+# (osx-arm64) and 1.03e-13 (linux-64) of its peak.  The two Pythons agree bit
+# for bit on every point workload, as on osx-arm64, and differ by at most
+# 6.9e-15 of the peak on the HEALPix workloads and the configurations.
 
 
 def _thread_environment() -> str:
@@ -2285,6 +2309,12 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
         "linux-64-py312": (
             "61052dba1cf7e373998dd1330ab3de65b759c3fe464dc5bc8ff1ae052617cf38",
         ),
+        "osx-64-py311": (
+            "94961e0f1230f3ea59caf443450f658db13a0733f7bcdd156a91b338df0a08d4",
+        ),
+        "osx-64-py312": (
+            "8f34caf4d06e557c1f8c00fb20be996870c2dc5f45847430b8e1e3774dcfd26c",
+        ),
         "osx-arm64-py311": (
             "869605d3760b74e347c5061a564780fc4bc2d6d06ff9db6fa168665664c08db8",
         ),
@@ -2298,6 +2328,12 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
         ),
         "linux-64-py312": (
             "d8d36ba67a6386366691a149271229d115d3e1bea1af1dbcaf228072fc2c86b6",
+        ),
+        "osx-64-py311": (
+            "3ac274200793728cf2574abb2c9c6e40ad1c3913689c77083edcba6e27c909a3",
+        ),
+        "osx-64-py312": (
+            "45c44182860b742e091f804dffcd7a876a04a6a82af15b19d737ed5e5418d951",
         ),
         "osx-arm64-py311": (
             "135b1b77e4ee95d11afb4ad03c781dc0f33cac77366fbb00d1413e8bd4e971ce",
@@ -2338,6 +2374,12 @@ _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = 
         "linux-64-py312": (
             "bea3f00aca0bf14edad02b24b58890fccff32183c1528f532bd94ab74df9b5ce",
         ),
+        "osx-64-py311": (
+            "d2b13a85bf53b9d364965b01c2badd33c744ed6102ec964f0de5151510b22b03",
+        ),
+        "osx-64-py312": (
+            "8e7421b2c2100a0ebdc3d1d4a73b960cb31f47f44b0da4b322070586230f24a0",
+        ),
         "osx-arm64-py311": (
             "7371664147f32ea12856ed452fc9aa1415842d5c607053b971d2504f8feace56",
         ),
@@ -2351,6 +2393,12 @@ _SHIPPED_CONFIG_PRE_TAPER_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = 
         ),
         "linux-64-py312": (
             "0b0124da3f16b767786c42e052cec41e686984ef9c5172bfd420b84470610660",
+        ),
+        "osx-64-py311": (
+            "669a241f7630bde69ef101794984eb868c2e43c1c83da006dfba15c0c9f7e852",
+        ),
+        "osx-64-py312": (
+            "976d94602cc99c34f442bbc9870c93663482313097f897f67db69448d6d64321",
         ),
         "osx-arm64-py311": (
             "2707304e42fdadd618271e2d37c4246e71947c4bd0a7f5f5f70e3d2e60a90efc",
@@ -2399,6 +2447,12 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py312": (
             "69fe54375784135c4289ff14b3fe03c07500eea6888af747d11b191e0bdfe915",
         ),
+        "osx-64-py311": (
+            "fb2a57c1e912615522cb5a1beb0f0ea118e6c72b9e02d375f135f256f0aea6cb",
+        ),
+        "osx-64-py312": (
+            "fdd4ca4983439bf97ae4b2edd5c27645fba373eb7a129eb6ce6b31f1b8ec853d",
+        ),
         "osx-arm64-py311": (
             "53e28b754fbace5c5bcb795786a4b673257ebc1d3d45c09a67656456bc394aa5",
         ),
@@ -2412,6 +2466,12 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "linux-64-py312": (
             "0fe443f336e525b9d34519f0d7f7d10e7547e41a284cbf8cce5ab306d90a1479",
+        ),
+        "osx-64-py311": (
+            "91a21a74ffd06ee66b2f2644ea9401601d5fbccae8336c34962ec2d374b47e1c",
+        ),
+        "osx-64-py312": (
+            "421d39bbb63be313bd34bef17bf08c706c43ba2ba422e68edae7ffcc570fb6e3",
         ),
         "osx-arm64-py311": (
             "00109ecec337d7db9431b7654737bc4f04352ec95e2c853851a6e1907eb289d2",
@@ -2436,6 +2496,12 @@ _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py312": (
             "9e1363f7cf788ba653c314c98f4e1038d7c984398991b5560c2c33814a3fd98e",
         ),
+        "osx-64-py311": (
+            "e4faa34e07f64a32f4f1c2fd1d1d0f1c697df6438468674bfaddbc8a2c92df2e",
+        ),
+        "osx-64-py312": (
+            "1bb40d76a0b0ce2be66f319cfaa848706a702f10e970463403304116ead55194",
+        ),
         "osx-arm64-py311": (
             "1371a6de6db5f98300c6c4da555e9cbb09ecf3cd367dcc568fed2b0c8f47d384",
         ),
@@ -2449,6 +2515,12 @@ _SHIPPED_CONFIG_CUBE_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "linux-64-py312": (
             "9dfe164a3d53d665f421e9aec9556c260561705104285948e2cd02ce14b2bb86",
+        ),
+        "osx-64-py311": (
+            "492388e44fbbc72d7bcad0a213c863764f7efc3fc8c541c18930a10f1d558a95",
+        ),
+        "osx-64-py312": (
+            "d369d17ee4290345a22f0444249ea84ffc65546467423f105880387b96880e87",
         ),
         "osx-arm64-py311": (
             "396460bac51db42c471664cbabf287120d3180e2f2c17cef8dcff0ccfd010b52",
@@ -2823,8 +2895,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "876d615ef32b0be4cced03717c0a947f1908a71179f055ffd5451c6fbbced1a6",
         ),
         "osx-64-py311": (
-            "e25b04df8050b94795f60e63caa16263e9d640c0a44e6bc76903fae2d34f0d2f",
-            "b2d0acec456ce806dc7a4a9030b155e19b35a19926ab0e2e59edc18a664580f3",
+            "7e4ab19feed8d07ae46693b3bdc6b64a60c53160527e75c4fd6aa15364aaf7de",
+        ),
+        "osx-64-py312": (
+            "cec701a1bc27059ff7daff9c3a222d4fab37649b318364b72917dd7b6ec46e47",
         ),
         "osx-arm64-py311": (
             "fca3a8aad7b57feef6601f1072ae0f07cb0ebe3f56f41a40b390edd436741398",
@@ -2841,7 +2915,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "dfe4bec821e043db3820a2bce0cd4e850fbfcc6e57890e657b1c3615051d1add",
         ),
         "osx-64-py311": (
-            "faa5b00af524da277d3ba66147c48aaf725677242a61177edec2e491849d28f0",
+            "60269553f46cf50e4f9cf605e0c1cd95054693bd6e85cd92f787b50244f8b793",
+        ),
+        "osx-64-py312": (
+            "60269553f46cf50e4f9cf605e0c1cd95054693bd6e85cd92f787b50244f8b793",
         ),
         "osx-arm64-py311": (
             "3a441df48a14f2606cc2942e6dbe3032c47a224fcf689a594ef71852cbb1a624",
@@ -2858,8 +2935,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "51d899b130da71d3cd592016fb0c71de3facc4e5be19ebfa436940485f39e409",
         ),
         "osx-64-py311": (
-            "019a863498cce18ed6ab8d2bb3cc0154645ad9a4a2e517252ec6c4f9b8ff5121",
-            "834a972f3925e894b87a39f9df6dc21f76fd7faf7e81ef6ecbcc2d1ded58826d",
+            "858bbc4eb1aeda6a6438c9a4e6ea9f8d373595979ac96c0ede0a29b4ffb98528",
+        ),
+        "osx-64-py312": (
+            "858bbc4eb1aeda6a6438c9a4e6ea9f8d373595979ac96c0ede0a29b4ffb98528",
         ),
         "osx-arm64-py311": (
             "c8febd26c0d810625ac0915c288557493d2c031bf34a7bacab5ea40b0ee6d905",
@@ -2889,8 +2968,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "3b3e32006950dcc66cbe054e5a96baea9225f0eaf69e2de31170e596879afd20",
         ),
         "osx-64-py311": (
-            "229b7b7a9d92a1e0ce00f8810eb8057d152b7199004406b3cc3553525efdd393",
-            "365e7d9220804f04938fd6ebfcb921cc3493f359ba9d3dcb7582b0db1e89e004",
+            "da469ac5bcc117c11aedf0c2290b4677743fbaed8ea3598d6cc379ea749de220",
+        ),
+        "osx-64-py312": (
+            "da469ac5bcc117c11aedf0c2290b4677743fbaed8ea3598d6cc379ea749de220",
         ),
         "osx-arm64-py311": (
             "b8c2eccd34bfd755c6e2ca6ea7bc0269f7117521ff642aa1d2c8200db95cf20d",
@@ -2907,8 +2988,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "8cfbefc303af03c8f3813ede64d71ed6ff6450aa0e6f4f9a34c9fbc3c7ff8f1c",
         ),
         "osx-64-py311": (
-            "c3b9acefe0bade36ec66cce5f3571243fc6dc6fcf6e15427fec09c7bb5ad2b3d",
-            "2745a9228f95190821a26bc1fac16b04b90340b7310e3410d0a1aac055365db5",
+            "32afa63d2e0515fd1778e60b116ba08976d8e8e6246c92a48473c07ae28d135b",
+        ),
+        "osx-64-py312": (
+            "32afa63d2e0515fd1778e60b116ba08976d8e8e6246c92a48473c07ae28d135b",
         ),
         "osx-arm64-py311": (
             "84f15152b4e4a8f1fb97b1d9ede4990866579ef463f637f1d7a30d977735d78a",
@@ -2925,8 +3008,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "75619190081f728e473e222375b40681c274ccfdf7c5e751123461f9429564e1",
         ),
         "osx-64-py311": (
-            "f56eed5320c20dcd4ef8d891f40b7ffe428a4834b993cf410294a2517aca2f61",
-            "064066471f97993f87e45042d3ea860e69e7ac1c714ecf75da0a62e6f28b678c",
+            "50bfbce2262d2dbd08d708761e6dccb5f85e4704384070f361d3a45234344446",
+        ),
+        "osx-64-py312": (
+            "50bfbce2262d2dbd08d708761e6dccb5f85e4704384070f361d3a45234344446",
         ),
         "osx-arm64-py311": (
             "ad51f6010635c4065213c741eb934fd3f888eb75b707da4c2d7ec0ef8a05d90a",
@@ -2949,8 +3034,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "32348f900cfafc6193502300049a907fd508d706658440f454357f0182b51800",
         ),
         "osx-64-py311": (
-            "e80349aa1443464674151713900bd49a91a9388879ba645d1370d3edda3ce416",
-            "a329944d0a5873c07787e7e73bf10374d3e6c1f1aefad7ea5ee4dbbc9451e98c",
+            "0a8160672d59d2bb002cf66b3f306c6943ecc695d1c78e65b9839e1fb0069a37",
+        ),
+        "osx-64-py312": (
+            "0a8160672d59d2bb002cf66b3f306c6943ecc695d1c78e65b9839e1fb0069a37",
         ),
         "osx-arm64-py311": (
             "3ccee16a040b15b15f3d6ad692dff630f832a45e30e15d2023f75eb9a96e02aa",
@@ -2967,7 +3054,10 @@ _WORKLOAD_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "b5f5ef7173276985ecf3cb4e9a0abadbce99be0f2b23f9e7c7aa6b8966d185d9",
         ),
         "osx-64-py311": (
-            "91b57e6405fff2c0b4206f0b976a2a91f5e67335e2c21118160c05692ee8c4f6",
+            "9416d54eaf073c8cef7186779270d9dfd94ee7b96eddcdc05879e160065683df",
+        ),
+        "osx-64-py312": (
+            "9416d54eaf073c8cef7186779270d9dfd94ee7b96eddcdc05879e160065683df",
         ),
         "osx-arm64-py311": (
             "183587f1a2cc2ad847aa28aadb8a7f5b0f69d15422a30e66a86638b9f33847fc",
@@ -2999,7 +3089,10 @@ _GAUSSIAN_PRE_PROJECTION_DIGESTS: dict[str, tuple[str, ...]] = {
         "7dd8139acf5be28632fd0fd324f8567022a4bb17e19996b0a512c23b718ae9dd",
     ),
     "osx-64-py311": (
-        "ec3a3d75cc81dbf460be289481be633f290090cb77d6135f8ad8308b014491ec",
+        "ee880b8c4df88fbed284cab1b06e70b28db6a7aa5b3f47f776e2631be61dd25f",
+    ),
+    "osx-64-py312": (
+        "ee880b8c4df88fbed284cab1b06e70b28db6a7aa5b3f47f776e2631be61dd25f",
     ),
     "osx-arm64-py311": (
         "7bdc452d587d387a176e46fd86024b1dd303d4cb3e33c6ca3128f5703d4a059e",
@@ -3057,7 +3150,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "2326189c16b0b79dedcbcd0badf68ac56d247b5ad36c1275d5e21c75914fc97a",
         ),
         "osx-64-py311": (
-            "2709c4d948ddf2876fc4153b4a8ced70e17d127231fdb211e87ef97807845207",
+            "5717ab1e88b2ff2b9f30433fe4c33c5cc0fd95eb2bdae3bdc94c557ff9e13b31",
+        ),
+        "osx-64-py312": (
+            "9c9fe854a19e372ee5a495477f56cafb842fc4373d2a58d699f5fc8e395ba000",
         ),
         "osx-arm64-py311": (
             "9c77c880eeed70a52f65bac297703a6b4ab74091cd1b19d61e104595fdef65b4",
@@ -3074,7 +3170,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "80360018e75a525f96e2aea18742536193481b9dc4f89bdd50dc97be0648bdfc",
         ),
         "osx-64-py311": (
-            "e7c817a48b55b164b7adb8189a743537afdbd4af88ecc3c6431cdf398de3a0b6",
+            "9fa2d42d30ab9106c5cf6453f9f0e24c4eba473af81793516f078fe1421cfbf4",
+        ),
+        "osx-64-py312": (
+            "9fa2d42d30ab9106c5cf6453f9f0e24c4eba473af81793516f078fe1421cfbf4",
         ),
         "osx-arm64-py311": (
             "24b30bf85f720b352511befb64dcc74b84c12ef76153ceb5b95e5b76dfa12170",
@@ -3091,7 +3190,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "c79ff040cfce717e8fc7be0034043baa0d48c51b156729fcda50c34fd321cb62",
         ),
         "osx-64-py311": (
-            "89a17588743c9fea17324bbfaf7f398812eed838adba47179c02b5688e749a7a",
+            "08e380c739921b7dc070f6b0007e1cb0680340e281c5cff3e27daf3c724c9def",
+        ),
+        "osx-64-py312": (
+            "08e380c739921b7dc070f6b0007e1cb0680340e281c5cff3e27daf3c724c9def",
         ),
         "osx-arm64-py311": (
             "072d502116ce46a7f6b14aaf7d5394e2ea304c4a4b31947b2061885f6c8a146c",
@@ -3108,7 +3210,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "0eaae2aee876befbd1f39f737a7924b6b2304483c830feafa025a8530ca523ab",
         ),
         "osx-64-py311": (
-            "afe5c529f51b1da3048c7f532debacce974ad46795042b1ba2de34a1070efb31",
+            "9ae4834a7432de5a24556bf96b923f6cf24a8fb50164cbed07b509c450105137",
+        ),
+        "osx-64-py312": (
+            "9ae4834a7432de5a24556bf96b923f6cf24a8fb50164cbed07b509c450105137",
         ),
         "osx-arm64-py311": (
             "6a1e378c70b2a0ed35e323c6327ac744eb89c09dc28243e6e95681ac3061c86a",
@@ -3125,7 +3230,10 @@ _POLARIZED_TRANSPORT_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
             "71c0ce69c72cd53c417bae688e63ece55393065691ef9cb2f02a92ced5f9a87b",
         ),
         "osx-64-py311": (
-            "06c898df0c905b950f872ca45746736e7fa7d96c8061cabee0d3f24bbf482b45",
+            "595623259044d1b300829a29724c25ef7f03bd18d207eb68494cfdf09d0d91fe",
+        ),
+        "osx-64-py312": (
+            "595623259044d1b300829a29724c25ef7f03bd18d207eb68494cfdf09d0d91fe",
         ),
         "osx-arm64-py311": (
             "33da0da5970b4c26e3516c878ae1a1e7ab38e02cb5a46e576992cc8e3a4d24d8",
@@ -3156,7 +3264,10 @@ _EFIELD_ZERO_SKY_FRAME_DIGESTS: dict[str, tuple[str, ...]] = {
         "188855c2060e87a65eca1c5deba3831d159513db94eb605a0833a8417403f273",
     ),
     "osx-64-py311": (
-        "80e9c6943f9dbc9a891bfad1076c716961b9e611915487b7d2e3dc039efd6cd6",
+        "ba373ca51ff871aeb853f0a505dbb1217f547074c324a93e257d0a3da8a72964",
+    ),
+    "osx-64-py312": (
+        "ba373ca51ff871aeb853f0a505dbb1217f547074c324a93e257d0a3da8a72964",
     ),
     "osx-arm64-py311": (
         "dbd11f7b50de4a8673f783f0af7876f8fd39dea9e57aa04b81fb36b3faa3ba66",
@@ -3198,6 +3309,12 @@ _EFIELD_SKY_FRAME_PRODUCTION_DIGESTS: dict[str, tuple[str, ...]] = {
     ),
     "linux-64-py312": (
         "ab08b916a3c4f37776fb974063f10aaa9393641f42ea8e7ec291fb230f7316b5",
+    ),
+    "osx-64-py311": (
+        "6c5cb39472742e3b1dfd3ac567a954d7046f7a4bf4fd433395cdaa378298242c",
+    ),
+    "osx-64-py312": (
+        "6c5cb39472742e3b1dfd3ac567a954d7046f7a4bf4fd433395cdaa378298242c",
     ),
     "osx-arm64-py311": (
         "fc5bd600a0a4eb68b866d987d8e4cbb03494f7c6b654d07b4b55fc86ae05c795",
@@ -3310,8 +3427,8 @@ def test_corrected_polarized_pins_cover_the_locked_environment_matrix(
 ) -> None:
     """Every measured platform/Python cell has its own transport observation.
 
-    The two py312 x86 cells are absent until re-measured under the pinned IERS
-    table (``_IERS_UNMEASURED_ENVIRONMENTS``).
+    A cell not yet re-measured under the pinned IERS table would be named in
+    ``_IERS_UNMEASURED_ENVIRONMENTS``; since queue row 10 none is.
     """
     table = _POLARIZED_TRANSPORT_DIGESTS[workload]
     assert set(table) == set(_MEASURED_ENVIRONMENTS) - _IERS_UNMEASURED_ENVIRONMENTS
@@ -3398,6 +3515,12 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py312": (
             "d7c52f44ed64989c3a36d781b7c2fa6bfe6ba6edf6074320b9478b32e6bc2511",
         ),
+        "osx-64-py311": (
+            "6577689275b912f06c5f3dd8d50b8b7b4dad8e0cb11f17f9bf66edb949e67112",
+        ),
+        "osx-64-py312": (
+            "c9171c8239704363f47513ee43ff6515cfb9527716c8659229494a10a888e581",
+        ),
         "osx-arm64-py311": (
             "a76c8df8384c259142bad6d8d4f49ac3c65283baece1b84c5b7e69acbc9fcf0c",
         ),
@@ -3411,6 +3534,12 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "linux-64-py312": (
             "8ba00f1b0eeb39991abfa03d7100ca73573a774bc79d03cc9b19b52e0a0871f3",
+        ),
+        "osx-64-py311": (
+            "0e94b4f73ad4e560e580948bf6d533fb2dd61992dd1fc18c7955e13f56d45a2a",
+        ),
+        "osx-64-py312": (
+            "45fdf40e23a09e616c2668da8faeb265464140fec9b7e5675dc909cb661d2b42",
         ),
         "osx-arm64-py311": (
             "6337fefaaf0ec29a89f9b2243f9684c394161fddcb6c9a386c52717a4e6b5bea",
@@ -3426,6 +3555,12 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py312": (
             "f84cd8c679e9cdae85cb263461d9659c724b5a86c4e39d4f155b20239b495b63",
         ),
+        "osx-64-py311": (
+            "87be5dc918f8af700a4e65c9d38a2111e4a8c8921915630140b96ed616a294e9",
+        ),
+        "osx-64-py312": (
+            "87be5dc918f8af700a4e65c9d38a2111e4a8c8921915630140b96ed616a294e9",
+        ),
         "osx-arm64-py311": (
             "b317248cada1e9f1baf4abd9d12f12b1c2c46792575f09a09a104cdc4dc03011",
         ),
@@ -3439,6 +3574,12 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "linux-64-py312": (
             "62e033b50abd3878b450d7baa41c907c9ed543aa145786cf3375e1eb4b59e40c",
+        ),
+        "osx-64-py311": (
+            "808babe9e8ed50f7595c816cd39c4aa47be696b2f5e0c7df06f75b9ee2ff48fb",
+        ),
+        "osx-64-py312": (
+            "808babe9e8ed50f7595c816cd39c4aa47be696b2f5e0c7df06f75b9ee2ff48fb",
         ),
         "osx-arm64-py311": (
             "1db90a92c051f4c0ff150cc36a6d094c289492069418d051518fff34d952398b",
@@ -3454,6 +3595,12 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py312": (
             "e88b2e3ec943da2c6ca289db2f68e3f957dd049bd5b7430c361b1b3cd8a811f3",
         ),
+        "osx-64-py311": (
+            "7e89e9b929fd79139e00f5b7cf337244aa0d2f6384aa588fe295688e692158e4",
+        ),
+        "osx-64-py312": (
+            "7e89e9b929fd79139e00f5b7cf337244aa0d2f6384aa588fe295688e692158e4",
+        ),
         "osx-arm64-py311": (
             "5f7100f7c63c3ed9839e98d49d16a1e970d37e1e7c6d3fa3ddfecc5b72125337",
         ),
@@ -3468,6 +3615,12 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         "linux-64-py312": (
             "a80e640e161ea27230907d62d06f2d0d9ad0cfa92884d812f02b1e3825b42821",
         ),
+        "osx-64-py311": (
+            "acda7a6efdfe4afd08b14650680c2e4e6b800d1f0922f0098c62d2368f6bada4",
+        ),
+        "osx-64-py312": (
+            "acda7a6efdfe4afd08b14650680c2e4e6b800d1f0922f0098c62d2368f6bada4",
+        ),
         "osx-arm64-py311": (
             "09544998cb9415c29c26cb61c9c8fe9a42693b204fbc9012e1141f10a895bdc1",
         ),
@@ -3481,6 +3634,12 @@ _EXACT_TAPER_PRODUCTION_DIGESTS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "linux-64-py312": (
             "23064dd07fba964a88756715c09cea6af7e498c330d9622a8597cd4b8497c36b",
+        ),
+        "osx-64-py311": (
+            "d995bb50021b0e1b80d7d63219c4b41664cdce30a94c671df379496fda862237",
+        ),
+        "osx-64-py312": (
+            "d995bb50021b0e1b80d7d63219c4b41664cdce30a94c671df379496fda862237",
         ),
         "osx-arm64-py311": (
             "b0d2fdf20b197c849ee0bec5d8682ef03445e768b99f48dba5638569d9bcdfec",
