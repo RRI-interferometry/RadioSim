@@ -11,6 +11,7 @@ from astropy.coordinates import (
     EarthLocation,
     SkyCoord,
 )
+from astropy.time import Time
 
 from radiosim.core.apparent_tangents import (
     apparent_enu_tangents,
@@ -100,7 +101,7 @@ def icrs_to_galactic_tangent_angle(
 
 def tangent_basis_angle(
     coordinates: SkyCoord,
-    obstime: Any,
+    obstime: Time,
     location: EarthLocation,
     *,
     mask: np.ndarray | None = None,
@@ -242,7 +243,7 @@ def transport_linear_stokes(
 
 
 def icrs_tangent_basis_angle(
-    ra_rad: np.ndarray, dec_rad: np.ndarray, obstime: Any, location: EarthLocation
+    ra_rad: np.ndarray, dec_rad: np.ndarray, obstime: Time, location: EarthLocation
 ) -> np.ndarray:
     """Transport the point solver's catalogue RA/Dec arrays."""
     return tangent_basis_angle(

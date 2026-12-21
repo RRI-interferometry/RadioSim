@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 from astropy.coordinates import AltAz, EarthLocation
+from astropy.time import Time
 
 from radiosim.core.apparent_tangents import (
     apparent_enu_tangents,
@@ -19,7 +20,7 @@ u: Any = import_module("astropy.units")
 def icrs_tangent_axes_enu(
     ra_rad: np.ndarray,
     dec_rad: np.ndarray,
-    obstime: Any,
+    obstime: Time,
     location: EarthLocation,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Push catalogue East/North angular tangents into apparent ENU.
