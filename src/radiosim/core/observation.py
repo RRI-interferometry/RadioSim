@@ -5,6 +5,9 @@ import logging
 from importlib import import_module
 from typing import Any
 
+from astropy.coordinates import EarthLocation
+from astropy.time import Time
+
 from radiosim.utils.geodesy import (
     SITE_HEIGHT_ROUND_TRIP_TOLERANCE_M,
     validate_site_height_m,
@@ -12,10 +15,8 @@ from radiosim.utils.geodesy import (
     validate_site_longitude_deg,
 )
 
-# astropy ships no type information; the same objects, taken as ``Any``.
+# astropy.units ships no type information; the same module, taken as ``Any``.
 u: Any = import_module("astropy.units")
-EarthLocation: Any = import_module("astropy.coordinates").EarthLocation
-Time: Any = import_module("astropy.time").Time
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ def get_location_and_time(
     lon: float | None = None,
     height: float | None = None,
     starttime: str | None = None,
-) -> tuple[Any, Any]:
+):
     """Return the observation location and UTC start time.
 
     Parameters

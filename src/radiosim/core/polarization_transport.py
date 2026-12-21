@@ -1,17 +1,16 @@
 """Transport polarization between celestial and apparent tangent bases."""
 
+from importlib import import_module
 from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
-from astropy import units as u
 from astropy.coordinates import (
     AltAz,
     CartesianRepresentation,
     EarthLocation,
     SkyCoord,
 )
-from astropy.time import Time
 
 from radiosim.core.apparent_tangents import (
     apparent_enu_tangents,
@@ -22,6 +21,9 @@ from radiosim.core.apparent_tangents import (
 )
 from radiosim.core.jones.antenna_geometry import apparent_celestial_pole
 from radiosim.core.jones.directions import equatorial_from_horizontal
+
+# astropy.units ships no type information; the same module, taken as ``Any``.
+u: Any = import_module("astropy.units")
 
 
 def icrs_to_galactic_coordinates(
@@ -98,7 +100,7 @@ def icrs_to_galactic_tangent_angle(
 
 def tangent_basis_angle(
     coordinates: SkyCoord,
-    obstime: Time,
+    obstime: Any,
     location: EarthLocation,
     *,
     mask: np.ndarray | None = None,
@@ -134,7 +136,7 @@ def tangent_basis_angle(
     if mask is not None:
         coordinates = coordinates[mask]
     frame = AltAz(obstime=single_time(obstime), location=location, pressure=0 * u.hPa)
-    horizontal = coordinates.transform_to(frame)
+    horizontal: Any = coordinates.transform_to(frame)
     position, catalogue_east, catalogue_north = icrs_unit_vectors(coordinates)
     north, east = apparent_enu_tangents(
         position, (catalogue_north, catalogue_east), frame
@@ -240,7 +242,7 @@ def transport_linear_stokes(
 
 
 def icrs_tangent_basis_angle(
-    ra_rad: np.ndarray, dec_rad: np.ndarray, obstime: Time, location: EarthLocation
+    ra_rad: np.ndarray, dec_rad: np.ndarray, obstime: Any, location: EarthLocation
 ) -> np.ndarray:
     """Transport the point solver's catalogue RA/Dec arrays."""
     return tangent_basis_angle(

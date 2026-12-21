@@ -1,11 +1,10 @@
 """Source-centred small-Gaussian geometry for the direct RIME solver."""
 
+from importlib import import_module
 from typing import Any
 
 import numpy as np
-from astropy import units as u
 from astropy.coordinates import AltAz, EarthLocation
-from astropy.time import Time
 
 from radiosim.core.apparent_tangents import (
     apparent_enu_tangents,
@@ -13,11 +12,14 @@ from radiosim.core.apparent_tangents import (
     spherical_tangent_basis,
 )
 
+# astropy.units ships no type information; the same module, taken as ``Any``.
+u: Any = import_module("astropy.units")
+
 
 def icrs_tangent_axes_enu(
     ra_rad: np.ndarray,
     dec_rad: np.ndarray,
-    obstime: Time,
+    obstime: Any,
     location: EarthLocation,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Push catalogue East/North angular tangents into apparent ENU.

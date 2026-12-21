@@ -13,12 +13,11 @@ the derivative belongs to the transform that gives the source positions.
 """
 
 from fractions import Fraction
+from importlib import import_module
 from typing import Any, cast
 
-import erfa
 import numpy as np
 import numpy.typing as npt
-from astropy import units as u
 from astropy.coordinates import (
     CIRS,
     ICRS,
@@ -28,6 +27,10 @@ from astropy.coordinates import (
     UnitSphericalRepresentation,
     erfa_astrom,
 )
+
+# erfa and astropy.units ship no type information; the same modules, as ``Any``.
+erfa: Any = import_module("erfa")
+u: Any = import_module("astropy.units")
 
 __all__ = [
     "apparent_enu_tangents",

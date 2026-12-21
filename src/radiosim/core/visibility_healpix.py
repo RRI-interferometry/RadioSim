@@ -46,6 +46,7 @@ References
 """
 
 import logging
+from importlib import import_module
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
@@ -53,7 +54,6 @@ if TYPE_CHECKING:
     from radiosim.core.time_grid import ObservationTimeGrid
 
 import numpy as np
-from astropy.coordinates import AltAz
 
 from radiosim.backends import ArrayBackend
 from radiosim.core.apparent_tangents import apparent_solid_angle_ratio
@@ -134,6 +134,9 @@ from radiosim.core.visibility import (  # noqa: E402
     build_receptor_frame_term,
     reporting_basis_transform,
 )
+
+# astropy ships no type information; the same class, taken as ``Any``.
+AltAz: Any = import_module("astropy.coordinates").AltAz
 
 logger = logging.getLogger(__name__)
 
@@ -539,6 +542,8 @@ def _calculate_visibility_healpix(
             "Materialize a HEALPix payload first (for point-source catalogs) "
             "or load a diffuse HEALPix model with frequencies=...."
         )
+    # Bound once after the check, so the per-channel closure sees it non-None.
+    healpix_payload = sky_model.healpix
     xp = backend.xp
     output_complex_dtype = backend.get_complex_dtype("output")
 
@@ -787,7 +792,7 @@ def _calculate_visibility_healpix(
                 # ----- POLARIZED PATH -----
                 # Get all Stokes maps at this frequency
                 I_map, Q_map, U_map, V_map = (
-                    sky_model.healpix.get_stokes_maps_at_frequency(freq)
+                    healpix_payload.get_stokes_maps_at_frequency(freq)
                 )
 
                 # One logical host cast per map. Linear RJ data
@@ -887,7 +892,7 @@ def _calculate_visibility_healpix(
 
             else:
                 # ----- I-ONLY PATH -----
-                full_temp_map = sky_model.healpix.get_map_at_frequency(freq)
+                full_temp_map = healpix_payload.get_map_at_frequency(freq)
                 # One logical host cast, then domain-safe host
                 # padding before the backend boundary.
                 temp_vis = _host_visible_stokes(full_temp_map, above_horizon)
