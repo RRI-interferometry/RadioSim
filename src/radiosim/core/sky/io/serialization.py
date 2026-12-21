@@ -5,22 +5,26 @@ Extracted from model.py to keep SkyModel focused on data access.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import warnings
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-import astropy.units as u
 import numpy as np
-from astropy.coordinates import SkyCoord
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
+    from ..containers import SkyProvenance
     from ..containers.constants import BrightnessConversion
     from ..containers.healpix import HealpixData
     from ..containers.model import SkyModel
 
 logger = logging.getLogger(__name__)
+
+# astropy ships no type stubs: its units and SkyCoord enter as ``Any`` here.
+u: Any = importlib.import_module("astropy.units")
+SkyCoord: Any = importlib.import_module("astropy.coordinates").SkyCoord
 
 # Schema version of the ``radiosim_provenance`` HDF5 attribute payload. Bump
 # this when the on-disk provenance encoding changes incompatibly; readers warn
@@ -176,7 +180,8 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
     pixel-ID aliases throughout this call. Read-only flags and shared backing
     storage do not establish a coherent concurrent snapshot.
     """
-    from pyradiosky import SkyModel as PyRadioSkyModel
+    # pyradiosky ships no type stubs.
+    PyRadioSkyModel: Any = importlib.import_module("pyradiosky").SkyModel
 
     from ..containers.constants import BrightnessConversion
     from ..containers.model import SkyFormat
@@ -237,7 +242,9 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
             if v_maps is not None:
                 stokes_arr[3, out_i, :] = v_maps[src_i]
 
-        from astropy.coordinates import ICRS, Galactic
+        astropy_coordinates: Any = importlib.import_module("astropy.coordinates")
+        ICRS: Any = astropy_coordinates.ICRS
+        Galactic: Any = astropy_coordinates.Galactic
 
         from ..support.healpix_geometry import pyradiosky_hpx_order
 
@@ -295,7 +302,7 @@ def to_pyradiosky(sky: SkyModel, representation: Any = None) -> Any:
         # A table stated polarization_from_reference='fractional' is written
         # with its Q, U and V made explicit, so no polarization is dropped.
         point = point.with_explicit_polarization()
-        _warn_dropped_point_fields(point)
+        _ = _warn_dropped_point_fields(point)
 
         common = {
             "name": names,
@@ -448,7 +455,7 @@ def save_skyh5(
     # readers ignore the attribute; our load_skyh5 reads it back below.
     import json
 
-    import h5py
+    h5py: Any = importlib.import_module("h5py")
 
     payload = {
         "_schema": PROVENANCE_SCHEMA_VERSION,
@@ -616,7 +623,7 @@ def _has_native_skyh5_attribute(filename: str) -> bool:
         handle.close()
 
 
-def _read_skyh5_provenance(filename: str):  # type: ignore[no-untyped-def]
+def _read_skyh5_provenance(filename: str) -> SkyProvenance | None:
     """Return the SkyProvenance stashed in ``filename`` by ``save_skyh5``.
 
     Returns ``None`` if the file has no radiosim-written provenance attribute
@@ -624,7 +631,7 @@ def _read_skyh5_provenance(filename: str):  # type: ignore[no-untyped-def]
     """
     import json
 
-    import h5py
+    h5py: Any = importlib.import_module("h5py")
 
     from ..containers import SkyProvenance
 
@@ -650,7 +657,7 @@ def _read_skyh5_provenance(filename: str):  # type: ignore[no-untyped-def]
     return SkyProvenance.from_dict(provenance_dict)
 
 
-def _unwrap_provenance_payload(payload: object, filename: str) -> dict:
+def _unwrap_provenance_payload(payload: object, filename: str) -> dict[str, Any]:
     """Validate the ``_schema`` version and return the inner provenance dict.
 
     The ``radiosim_provenance`` attribute is a JSON object of the form
@@ -667,7 +674,8 @@ def _unwrap_provenance_payload(payload: object, filename: str) -> dict:
             filename,
             type(payload).__name__,
         )
-        return payload if isinstance(payload, dict) else {}
+        return cast("dict[str, Any]", payload) if isinstance(payload, dict) else {}
+    payload = cast("dict[str, Any]", payload)
 
     if "_schema" not in payload:
         warnings.warn(
@@ -691,7 +699,7 @@ def _unwrap_provenance_payload(payload: object, filename: str) -> dict:
             stacklevel=3,
         )
 
-    inner = payload.get("provenance")
+    inner: object = payload.get("provenance")
     if not isinstance(inner, dict):
         logger.warning(
             "radiosim_provenance attribute in %s is missing its 'provenance' "
@@ -699,7 +707,7 @@ def _unwrap_provenance_payload(payload: object, filename: str) -> dict:
             filename,
         )
         return {}
-    return inner
+    return cast("dict[str, Any]", inner)
 
 
 def load_skyh5(

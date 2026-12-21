@@ -11,9 +11,10 @@ from enum import Enum
 import numpy as np
 from pydantic import field_validator, model_validator
 from pydantic.dataclasses import dataclass
+from typing_extensions import override
 
 from ..support.healpy import lazy_healpy as hp
-from ._shared import _FROZEN_NDARRAY_CONFIG
+from ._shared import FROZEN_NDARRAY_CONFIG
 
 
 class MonopoleConvention(str, Enum):
@@ -112,7 +113,7 @@ DEFAULT_COVERAGE_FOOTPRINT_NSIDE = 256
 DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME = "icrs"
 
 
-def _normalize_coordinate_frame(coordinate_frame: str) -> str:
+def normalize_coordinate_frame(coordinate_frame: str) -> str:
     """Lowercase a frame name and validate it is 'icrs' or 'galactic'."""
     frame = str(coordinate_frame).lower()
     if frame not in {"icrs", "galactic"}:
@@ -122,7 +123,7 @@ def _normalize_coordinate_frame(coordinate_frame: str) -> str:
     return frame
 
 
-def _normalize_ordering(ordering: str) -> str:
+def normalize_ordering(ordering: str) -> str:
     """Lowercase an ordering name and validate it is 'ring' or 'nest'."""
     scheme = str(ordering).lower()
     if scheme not in {"ring", "nest"}:
@@ -130,7 +131,7 @@ def _normalize_ordering(ordering: str) -> str:
     return scheme
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class SkyFootprint:
     """Sparse HEALPix support mask for a sky product's angular footprint."""
 
@@ -149,7 +150,7 @@ class SkyFootprint:
     @field_validator("coordinate_frame", mode="before")
     @classmethod
     def _validate_coordinate_frame(cls, value: object) -> str:
-        return _normalize_coordinate_frame(str(value))
+        return normalize_coordinate_frame(str(value))
 
     @field_validator("hpx_inds", mode="before")
     @classmethod
@@ -277,6 +278,7 @@ class SkyFootprint:
             hpx_inds=self.hpx_inds[mask[self.hpx_inds]],
         )
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, SkyFootprint):
             return NotImplemented
@@ -286,6 +288,7 @@ class SkyFootprint:
             and np.array_equal(self.hpx_inds, other.hpx_inds)
         )
 
+    @override
     def __hash__(self) -> int:
         return hash(
             (

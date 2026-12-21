@@ -20,9 +20,9 @@ import re
 import warnings
 from dataclasses import dataclass
 from fractions import Fraction
+from importlib import import_module
 from typing import Any, Literal
 
-import astropy.units as u
 import numpy as np
 
 from ..containers.constants import (
@@ -31,6 +31,9 @@ from ..containers.constants import (
     flux_density_to_brightness_temp,
     rayleigh_jeans_kelvin_per_jansky,
 )
+
+# astropy ships no type stubs: its units module enters as ``Any`` here.
+u: Any = import_module("astropy.units")
 
 BrightnessUnitKind = Literal["K", "Jy/sr", "Jy/beam", "Jy/pixel"]
 
@@ -95,7 +98,7 @@ class ParsedBrightnessUnit:
 
 
 def _accepted_units_text(allowed: tuple[BrightnessUnitKind, ...]) -> str:
-    parts = []
+    parts: list[str] = []
     for kind in allowed:
         examples = ", ".join(ACCEPTED_BRIGHTNESS_UNIT_EXAMPLES[kind])
         parts.append(f"{kind} (e.g. {examples})")

@@ -10,21 +10,23 @@ re-runs every pydantic validator (use it instead of
 from __future__ import annotations
 
 from collections.abc import Iterable
+from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from pydantic import field_validator, model_validator
 from pydantic.dataclasses import dataclass
 from pydantic_core import ArgsKwargs
+from typing_extensions import override
 
 from ..support.backend_helpers import working_float_dtype
 from ..support.healpy import lazy_healpy as hp
 from ._shared import (
-    _FROZEN_NDARRAY_CONFIG,
-    _arrays_equal,
+    FROZEN_NDARRAY_CONFIG,
     _freeze,
-    _require_floating_array,
+    arrays_equal,
     named_arguments,
+    require_floating_array,
     validate_frequency_axis,
 )
 from .constants import (
@@ -122,7 +124,7 @@ def _is_natural_order(indices: np.ndarray) -> bool:
     return True
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class HealpixData:
     """Multi-frequency HEALPix brightness temperature maps.
 
@@ -171,7 +173,7 @@ class HealpixData:
     ``maps`` and optional ``q_maps`` / ``u_maps`` / ``v_maps`` must use a
     floating dtype (``float32`` or ``float64``). Integer, complex, and object
     arrays are rejected at construction via
-    :func:`._shared._require_floating_array`, matching the core point-source
+    :func:`._shared.require_floating_array`, matching the core point-source
     column contract in :class:`~.point.PointSourceData`.
 
     Attached evidence requires the caller to exclude mutation or rebinding
@@ -420,9 +422,9 @@ class HealpixData:
 
     @model_validator(mode="after")
     def _validate_shapes(self) -> HealpixData:
-        _require_floating_array(self.maps, label="HealpixData.maps")
+        require_floating_array(self.maps, label="HealpixData.maps")
         for name in ("q_maps", "u_maps", "v_maps"):
-            _require_floating_array(getattr(self, name), label=f"HealpixData.{name}")
+            require_floating_array(getattr(self, name), label=f"HealpixData.{name}")
         if self.maps.ndim != 2:
             raise ValueError(
                 f"HealpixData: maps must be 2-D (n_freq, npix), "
@@ -478,7 +480,7 @@ class HealpixData:
             self.u_maps,
             self.v_maps,
         ):
-            _freeze(arr)
+            _ = _freeze(arr)
         self.validate_polarization_materialization()
         # Decided once, here, so that the instance's state (and its pickle or
         # copy) does not depend on whether ``is_sparse`` has been read.
@@ -562,7 +564,7 @@ class HealpixData:
         For dense maps this is the full HEALPix grid; for sparse maps it
         is only the retained pixels.
         """
-        from astropy.coordinates import SkyCoord
+        SkyCoord: Any = import_module("astropy.coordinates").SkyCoord
 
         theta, phi = hp.pix2ang(self.nside, self.pixel_indices, nest=self.is_nested)
         lat_rad = np.pi / 2 - theta
@@ -743,7 +745,7 @@ class HealpixData:
             )
         if target == self.ordering:
             return self
-        self.require_dense("reordered")
+        _ = self.require_dense("reordered")
         r2n = target == "nest"
 
         def _re(arr: np.ndarray | None) -> np.ndarray | None:
@@ -786,11 +788,12 @@ class HealpixData:
         self.validate_polarization_materialization()
         healpix_mask = self._validate_full_grid_mask(healpix_mask)
 
-        if self.is_sparse:
-            keep = healpix_mask[self.hpx_inds]
+        hpx_inds = self.hpx_inds
+        if self.is_sparse and hpx_inds is not None:
+            keep = healpix_mask[hpx_inds]
             if np.all(keep):
                 return self
-            new_inds = self.hpx_inds[keep]
+            new_inds = hpx_inds[keep]
         else:
             keep = healpix_mask
             new_inds = np.flatnonzero(keep).astype(np.int64, copy=False)
@@ -815,7 +818,7 @@ class HealpixData:
         zero-filling a sparse cube would force materialization of every
         un-stored pixel and balloon memory).  Shape is preserved.
         """
-        self.require_dense("zero_outside_mask")
+        _ = self.require_dense("zero_outside_mask")
         self.validate_polarization_materialization()
         healpix_mask = self._validate_full_grid_mask(healpix_mask)
 
@@ -967,7 +970,7 @@ class HealpixData:
             if getattr(self, name) != getattr(other, name):
                 return False
         for name in self._ARRAY_FIELDS:
-            if not _arrays_equal(
+            if not arrays_equal(
                 getattr(self, name),
                 getattr(other, name),
                 close=close,
@@ -977,6 +980,7 @@ class HealpixData:
                 return False
         return True
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, HealpixData):
             return NotImplemented

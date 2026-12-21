@@ -21,10 +21,11 @@ import numpy as np
 from pydantic import model_validator
 from pydantic.dataclasses import dataclass
 from pydantic_core import ArgsKwargs
+from typing_extensions import override
 
 from radiosim.core.precision import PrecisionConfig
 
-from ._shared import _FROZEN_NDARRAY_CONFIG, named_arguments
+from ._shared import FROZEN_NDARRAY_CONFIG, named_arguments
 from .constants import BrightnessConversion
 from .footprint import SkyCoverage
 from .healpix import HealpixData
@@ -59,7 +60,7 @@ class SkyFormat(Enum):
     HEALPIX = "healpix_map"
 
 
-def _coerce_format(representation: "SkyFormat | str") -> SkyFormat:
+def coerce_format(representation: "SkyFormat | str") -> SkyFormat:
     """Coerce a string or SkyFormat to a SkyFormat enum value."""
     if isinstance(representation, SkyFormat):
         return representation
@@ -173,7 +174,7 @@ def _warn_over_polarized(point: PointSourceData) -> None:
 # =============================================================================
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class SkyModel:
     """Unified sky model built from typed payloads.
 
@@ -345,7 +346,7 @@ class SkyModel:
         # frozen, read-only arrays this normally cannot fail, but it is the
         # authoritative structural gate.
         try:
-            self.replace()
+            _ = self.replace()
         except (ValueError, TypeError) as exc:
             problems.append(f"structural: {exc}")
 
@@ -753,7 +754,7 @@ class SkyModel:
         single source of truth for each count; this method only resolves the
         runtime ``representation`` to one of them.
         """
-        target = _coerce_format(representation)
+        target = coerce_format(representation)
         if target == SkyFormat.HEALPIX:
             return self.n_healpix_pixels
         return self.n_point_sources
@@ -1038,6 +1039,7 @@ class SkyModel:
     # String Representation
     # =========================================================================
 
+    @override
     def __repr__(self) -> str:
         """Return a human-readable summary of the sky model.
 
@@ -1053,7 +1055,7 @@ class SkyModel:
 
         # Point-source info
         if self.point is not None and not self.point.is_empty:
-            extras = []
+            extras: list[str] = []
             polarization = self.point.polarization
             if polarization is not None and np.any(polarization.rotation_measure != 0):
                 extras.append("RM")
@@ -1148,6 +1150,7 @@ class SkyModel:
                 return False
         return True
 
+    @override
     def __eq__(self, other: object) -> bool:
         """Bit-exact value equality.
 

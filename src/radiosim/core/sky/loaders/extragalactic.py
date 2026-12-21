@@ -56,7 +56,7 @@ from ..containers.constants import (
     BrightnessConversion,
     flux_density_to_brightness_temp,
 )
-from ..containers.model import SkyFormat, SkyModel, _coerce_format
+from ..containers.model import SkyFormat, SkyModel, coerce_format
 from ..operations.region import SkyRegion
 from ..registry import loader_registry
 from ..support.clustering import (
@@ -73,7 +73,7 @@ from ..support.random_streams import population_generator
 # Runtime (not TYPE_CHECKING) imports above are deliberate: the config layer
 # resolves this loader's type hints with ``get_type_hints`` to validate YAML
 # options generically, so every annotation must be importable at runtime.
-from .synthetic import _region_area_sr, _sample_points_on_region
+from .synthetic import _sample_points_on_region, region_area_sr
 
 logger = logging.getLogger(__name__)
 
@@ -277,7 +277,7 @@ def load_extragalactic_point_sources(
             f"'{model.name}' is calibrated at {model_freq / 1e6:.3f} MHz."
         )
 
-    effective_area = _region_area_sr(region)
+    effective_area = region_area_sr(region)
     if effective_area <= 0.0:
         raise ValueError(
             f"Effective area must be positive, got {effective_area!r}. "
@@ -286,7 +286,7 @@ def load_extragalactic_point_sources(
 
     counts_per_sr = float(model.integrated_counts(flux_range_jy[0], flux_range_jy[1]))
     expected_n = counts_per_sr * effective_area
-    target = _coerce_format(representation)
+    target = coerce_format(representation)
     if target != SkyFormat.HEALPIX and expected_n > max_sources:
         raise ValueError(
             f"Expected source count λ={expected_n:.4g} exceeds "

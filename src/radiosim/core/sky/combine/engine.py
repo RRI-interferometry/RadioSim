@@ -50,8 +50,8 @@ from .disjointness import (
 from .healpix import combine_healpix
 from .merge import merge_monopole_in_intensity, merge_provenance
 from .regrid import (
-    _resolve_requested_healpix_frequencies,
-    _validate_requested_healpix_grid,
+    resolve_requested_healpix_frequencies,
+    validate_requested_healpix_grid,
 )
 from .threshold_cut import cut_catalogs_per_channel
 
@@ -126,15 +126,16 @@ def _combine_as_healpix_merge(
 
     When at least one input carries HEALPix maps, the first such model
     fixes the output grid (``nside`` and ``frequencies`` arguments are
-    rejected by ``_validate_requested_healpix_grid`` upstream).  When
+    rejected by ``validate_requested_healpix_grid`` upstream).  When
     every input is point-only, the user-supplied ``nside`` (default 64)
     and ``frequencies`` define the output grid; ``frequencies`` is
     required in that case.
     """
     healpix_inputs = [m for m in models if m.healpix is not None]
     if healpix_inputs:
-        ref_nside = healpix_inputs[0].healpix.nside
-        ref_freqs = healpix_inputs[0].healpix.frequencies
+        reference = next(m.healpix for m in models if m.healpix is not None)
+        ref_nside = reference.nside
+        ref_freqs = reference.frequencies
     else:
         if frequencies is None:
             raise ValueError(
@@ -412,7 +413,7 @@ def _combine_models(
     # the threshold, so the catalogue enters exactly those channels. Not a
     # check: it applies under every mixed_model_policy.
     models = cut_catalogs_per_channel(models)
-    requested_freqs = _resolve_requested_healpix_frequencies(frequencies)
+    requested_freqs = resolve_requested_healpix_frequencies(frequencies)
 
     if _target_resolved:
         target = representation
@@ -434,7 +435,7 @@ def _combine_models(
     has_healpix_map = any(m.healpix is not None for m in models)
 
     if representation == SkyFormat.HEALPIX and has_healpix_map:
-        _validate_requested_healpix_grid(models, nside, requested_freqs)
+        validate_requested_healpix_grid(models, nside, requested_freqs)
 
     # All HEALPix-output paths route through _combine_as_healpix_merge,
     # whether or not any input already carries maps.  The merge path keeps

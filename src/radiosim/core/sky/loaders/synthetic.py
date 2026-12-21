@@ -22,7 +22,7 @@ from ..containers.constants import (
     DEFAULT_CONFUSION_SPECTRAL_INDEX_DIST,
     BrightnessConversion,
 )
-from ..containers.model import SkyFormat, _coerce_format
+from ..containers.model import SkyFormat, coerce_format
 from ..registry import loader_registry
 from ..support.dnds import DNDSModel, resolve_dn_ds
 from ..support.provenance_coverage import coverage_provenance
@@ -153,7 +153,7 @@ def load_test_sources(
     if provenance is not None:
         sky = sky.replace(provenance=provenance)
 
-    target = _coerce_format(representation)
+    target = coerce_format(representation)
     if target == SkyFormat.HEALPIX:
         if frequencies is None:
             raise ValueError(
@@ -179,7 +179,7 @@ def load_test_sources(
 # =============================================================================
 
 
-def _region_area_sr(region: SkyRegion | None) -> float:
+def region_area_sr(region: SkyRegion | None) -> float:
     """Return the solid angle (sr) covered by ``region``.
 
     Delegates to ``region.area_sr()``, which is the closed form for a sky
@@ -413,7 +413,7 @@ def load_poisson_confusion(
             f"calibrated at {model_freq / 1e6:.3f} MHz."
         )
 
-    effective_area = float(area_sr) if area_sr is not None else _region_area_sr(region)
+    effective_area = float(area_sr) if area_sr is not None else region_area_sr(region)
     if effective_area <= 0.0:
         raise ValueError(
             f"Effective area must be positive, got {effective_area!r}. "
@@ -510,7 +510,7 @@ def load_poisson_confusion(
     )
     sky = sky.replace(provenance=provenance)
 
-    target = _coerce_format(representation)
+    target = coerce_format(representation)
     if target == SkyFormat.HEALPIX:
         if frequencies is None:
             raise ValueError(

@@ -555,7 +555,7 @@ def with_monopole_subtracted(sky: SkyModel) -> SkyModel:
     # A plain mean over stored pixels equals the solid-angle average only on a
     # full-sky grid (HEALPix pixels are equal-area). Reject sparse cubes rather
     # than silently averaging over a pixel subset.
-    sky.healpix.require_dense("with_monopole_subtracted")
+    _ = sky.healpix.require_dense("with_monopole_subtracted")
 
     maps = sky.healpix.maps
     # Per-channel pixel-area-weighted mean: pixels are equal-area on the HEALPix

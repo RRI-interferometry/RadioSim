@@ -5,9 +5,8 @@ from __future__ import annotations
 import functools
 import logging
 from collections.abc import Mapping
+from importlib import import_module
 from typing import Any
-
-from astroquery.utils.tap.core import TapPlus
 
 from radiosim.utils.network import (
     http_error_status,
@@ -29,6 +28,9 @@ from .core import (
 )
 
 logger = logging.getLogger(__name__)
+
+# astroquery ships no type stubs: its TAP client enters as ``Any`` here.
+TapPlus: Any = import_module("astroquery.utils.tap.core").TapPlus
 
 
 def list_point_catalogs() -> dict[str, str]:

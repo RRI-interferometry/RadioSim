@@ -570,7 +570,7 @@ def _region_parameters(region: SkyRegion) -> tuple[float, ...] | None:
     """The numbers a sky circle, coordinate range or sky rectangle is built
     from, in degrees, else ``None``."""
     if isinstance(region, SkyCircleRegion):
-        centre = cast(Any, region.center)
+        centre = region.center
         return (_degrees(centre.ra), _degrees(centre.dec), _degrees(region.radius))
     if isinstance(region, CoordinateRangeRegion):
         return (
@@ -580,7 +580,7 @@ def _region_parameters(region: SkyRegion) -> tuple[float, ...] | None:
             region.dec_max_deg,
         )
     if isinstance(region, SkyRectangleRegion):
-        centre = cast(Any, region.center)
+        centre = region.center
         return (
             _degrees(centre.ra),
             _degrees(centre.dec),

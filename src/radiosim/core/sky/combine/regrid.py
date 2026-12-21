@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
     from ..containers.model import SkyModel
 
 
-def _format_healpix_freq_grid(frequencies: np.ndarray) -> str:
+def format_healpix_freq_grid(frequencies: np.ndarray) -> str:
     """Return a compact human-readable summary of a frequency grid."""
     freqs = np.asarray(frequencies, dtype=np.float64)
     if freqs.size == 0:
@@ -34,7 +35,7 @@ def _format_healpix_freq_grid(frequencies: np.ndarray) -> str:
     return f"{len(freqs)} channels ({freqs[0] / 1e6:.3f}–{freqs[-1] / 1e6:.3f} MHz)"
 
 
-def _resolve_requested_healpix_frequencies(
+def resolve_requested_healpix_frequencies(
     frequencies: Sequence[float] | np.ndarray | None,
 ) -> np.ndarray | None:
     """Resolve an explicit frequency request to a concrete array."""
@@ -46,7 +47,7 @@ def _resolve_requested_healpix_frequencies(
     )
 
 
-def _resolve_common_healpix_frame(models: list[SkyModel]) -> str:
+def resolve_common_healpix_frame(models: list[SkyModel]) -> str:
     """Return the shared HEALPix frame or raise on mismatches."""
     frames = {m.healpix.coordinate_frame for m in models if m.healpix is not None}
     if not frames:
@@ -81,7 +82,7 @@ def _point_source_healpix_indices(
     nest: bool = False,
 ) -> np.ndarray:
     if coordinate_frame == "galactic":
-        from astropy.coordinates import SkyCoord
+        SkyCoord: Any = import_module("astropy.coordinates").SkyCoord
 
         galactic = SkyCoord(
             ra=point.ra_rad,
@@ -97,7 +98,7 @@ def _point_source_healpix_indices(
     return hp.ang2pix(nside, np.pi / 2 - lat_rad, lon_rad, nest=nest)
 
 
-def _validate_requested_healpix_grid(
+def validate_requested_healpix_grid(
     models: list[SkyModel],
     nside: int | None,
     frequencies: np.ndarray | None,
@@ -126,8 +127,8 @@ def _validate_requested_healpix_grid(
         raise OffGridFrequencyError(
             "Requested HEALPix frequency grid does not match the existing "
             f"payload in model '{ref_model.model_name or 'unnamed'}': "
-            f"existing grid = {_format_healpix_freq_grid(ref_freqs)}, "
-            f"requested grid = {_format_healpix_freq_grid(frequencies)}. "
+            f"existing grid = {format_healpix_freq_grid(ref_freqs)}, "
+            f"requested grid = {format_healpix_freq_grid(frequencies)}. "
             "Put the payload on the requested grid first with "
             "conform_sky_frequencies() (the frequencies are among its channels) "
             "or resample_sky_frequencies() (an explicit cubic, loglog or "
@@ -277,7 +278,7 @@ def regrid_healpix_model(
     if model.healpix is None:
         raise ValueError("regrid_healpix_model requires a SkyModel with HEALPix data.")
 
-    requested_freqs = _resolve_requested_healpix_frequencies(frequencies)
+    requested_freqs = resolve_requested_healpix_frequencies(frequencies)
     _ = model.healpix.require_dense("regrid_healpix_model")
     if requested_freqs is not None:
         from ..operations.frequency_grid import conform_sky_frequencies

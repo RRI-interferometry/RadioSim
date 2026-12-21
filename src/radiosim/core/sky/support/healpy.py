@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from typing_extensions import override
+
 _HEALPY_MODULE: Any = None
 
 HEALPY_IMPORT_ERROR_MESSAGE = (
@@ -36,6 +38,7 @@ class _LazyHealpyModule:
     def __getattr__(self, name: str) -> Any:
         return getattr(_healpy(), name)
 
+    @override
     def __dir__(self) -> list[str]:
         return dir(_healpy())
 

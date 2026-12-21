@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -19,7 +20,7 @@ from ..containers.constants import (
     rayleigh_jeans_factor,
     rayleigh_jeans_kelvin_per_jansky,
 )
-from ..containers.footprint import _normalize_coordinate_frame, _normalize_ordering
+from ..containers.footprint import normalize_coordinate_frame, normalize_ordering
 from ..containers.spectral import (
     apply_faraday_rotation,
     compute_spectral_scale,
@@ -210,7 +211,7 @@ def healpix_map_to_point_arrays(
     nside = hp.npix2nside(npix)
     omega = pixel_solid_angle(nside)
     ref_freq_val = ref_freq_out if ref_freq_out is not None else frequency
-    frame = _normalize_coordinate_frame(coordinate_frame)
+    frame = normalize_coordinate_frame(coordinate_frame)
 
     if healpix_maps is not None and observation_frequencies is None:
         raise ValueError(
@@ -284,10 +285,10 @@ def healpix_map_to_point_arrays(
     lat_rad = np.pi / 2 - theta
     galactic_tangent_angle: npt.NDArray[np.float64] | None = None
     if frame == "galactic":
-        from astropy.coordinates import SkyCoord
+        SkyCoord: Any = import_module("astropy.coordinates").SkyCoord
 
         galactic = SkyCoord(l=phi, b=lat_rad, unit="rad", frame="galactic")
-        icrs = cast(SkyCoord, galactic.icrs)
+        icrs = galactic.icrs
         ra_rad = icrs.ra.rad
         dec_rad = icrs.dec.rad
         if healpix_q_maps is not None or healpix_u_maps is not None:
@@ -1083,8 +1084,8 @@ def _point_sources_to_healpix_maps_impl(
         )
 
     omega_pixel = pixel_solid_angle(nside)
-    frame = _normalize_coordinate_frame(coordinate_frame)
-    ordering = _normalize_ordering(config.ordering)
+    frame = normalize_coordinate_frame(coordinate_frame)
+    ordering = normalize_ordering(config.ordering)
     nest = ordering == "nest"
 
     has_pol = _has_polarization(stokes_q, stokes_u, stokes_v)
@@ -1110,7 +1111,7 @@ def _point_sources_to_healpix_maps_impl(
     )
 
     if frame == "galactic":
-        from astropy.coordinates import SkyCoord
+        SkyCoord: Any = import_module("astropy.coordinates").SkyCoord
 
         galactic = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs").galactic
         lon_rad = galactic.l.rad
@@ -1137,7 +1138,7 @@ def _point_sources_to_healpix_maps_impl(
         brightness_conversion=brightness_conversion,
         pol_method=pol_method,
     )
-    sources, per_channel = _cast_inputs_to_backend(
+    backend_sources, per_channel = _cast_inputs_to_backend(
         ipix=ipix,
         polarization_angle=polarization_angle,
         flux=flux,
@@ -1177,12 +1178,12 @@ def _point_sources_to_healpix_maps_impl(
 
     for fi, freq in enumerate(frequencies):
         temp_out, scale = _compute_stokes_i_channel(
-            freq, sources, per_channel, cfg, backend
+            freq, backend_sources, per_channel, cfg, backend
         )
         i_arr[fi] = temp_out
         if has_pol:
             q_row, u_row, v_row = _compute_stokes_pol_channel(
-                freq, scale, sources, per_channel, cfg, backend
+                freq, scale, backend_sources, per_channel, cfg, backend
             )
             q_arr[fi] = q_row
             u_arr[fi] = u_row

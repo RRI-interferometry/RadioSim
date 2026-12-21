@@ -13,7 +13,7 @@ import numpy as np
 from pydantic import ConfigDict
 from pydantic_core import ArgsKwargs
 
-_FROZEN_NDARRAY_CONFIG = ConfigDict(arbitrary_types_allowed=True)
+FROZEN_NDARRAY_CONFIG = ConfigDict(arbitrary_types_allowed=True)
 
 
 def named_arguments(cls: type, values: object) -> dict[str, Any] | None:
@@ -63,7 +63,7 @@ def _freeze(arr: np.ndarray | None) -> np.ndarray | None:
     return arr
 
 
-def _validate_mask(mask: object, n: int, *, label: str = "mask") -> np.ndarray:
+def validate_mask(mask: object, n: int, *, label: str = "mask") -> np.ndarray:
     """Validate a boolean selection mask of length ``n``.
 
     Returns the mask as a boolean ndarray.  Rejects non-boolean dtypes
@@ -85,7 +85,7 @@ def _validate_mask(mask: object, n: int, *, label: str = "mask") -> np.ndarray:
     return mask_arr
 
 
-def _require_floating_array(arr: np.ndarray | None, *, label: str) -> None:
+def require_floating_array(arr: np.ndarray | None, *, label: str) -> None:
     """Reject non-floating container arrays without silent coercion."""
     if arr is None:
         return
@@ -104,7 +104,7 @@ def as_float64_column(arr: np.ndarray, *, label: str) -> np.ndarray:
     reference frequency and a rotation measure enter the spectral ratio and the
     Faraday angle, where a float32 value is off by up to half its spacing.
     """
-    _require_floating_array(arr, label=label)
+    require_floating_array(arr, label=label)
     return arr.astype(np.float64, copy=False)
 
 
@@ -128,7 +128,7 @@ def validate_frequency_axis(
     return freqs
 
 
-def _arrays_equal(
+def arrays_equal(
     a: np.ndarray | None,
     b: np.ndarray | None,
     *,

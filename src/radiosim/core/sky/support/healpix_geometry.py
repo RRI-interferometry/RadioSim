@@ -252,7 +252,7 @@ def close_memmap(arr: np.ndarray) -> None:
         root = root.base
     if isinstance(root, np.memmap):
         root.flush()
-    gc.collect()
+    _ = gc.collect()
 
 
 def gnomonic_rotate(

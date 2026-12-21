@@ -7,6 +7,7 @@ selection in :mod:`radiosim.core.sky.loaders._healpix_builder`.
 
 from __future__ import annotations
 
+import importlib
 import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
@@ -47,6 +48,7 @@ from ._healpix_builder import build_healpix_from_stokes_cube
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
+    from ..containers.model import SkyModel
     from ..operations.region import SkyRegion
     from ..registry import DiffuseModelEntry
 
@@ -760,7 +762,9 @@ def _offline_pygdsm_note(model: str) -> str:
     )
 
 
-def _instantiate_pygdsm(model: str, model_class: type, init_kwargs: dict) -> Any:
+def _instantiate_pygdsm(
+    model: str, model_class: type, init_kwargs: dict[str, Any]
+) -> Any:
     """Construct a pygdsm model instance, mapping network failures cleanly."""
     try:
         with third_party_data_policy():
@@ -783,7 +787,7 @@ def _build_diffuse_provenance(
     *,
     model: str,
     info: DiffuseModelEntry,
-    init_kwargs: dict,
+    init_kwargs: dict[str, Any],
     include_cmb: bool,
     region: SkyRegion | None,
     first_full_sky_mean: float | None,
@@ -945,7 +949,9 @@ def create_gsm_observer(
         obs.date = "2025/01/15 00:00:00"
         sky = obs.generate(150e6)
     """
-    from pygdsm import GlobalSkyModel, GSMObserver08
+    pygdsm: Any = importlib.import_module("pygdsm")
+    GlobalSkyModel: Any = pygdsm.GlobalSkyModel
+    GSMObserver08: Any = pygdsm.GSMObserver08
 
     with third_party_data_policy():
         gsm = GlobalSkyModel(

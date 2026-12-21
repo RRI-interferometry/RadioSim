@@ -8,14 +8,14 @@ are physically disjoint before summing them.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from pydantic import field_validator, model_validator
 from pydantic.dataclasses import dataclass
 from pydantic_core import ArgsKwargs
 
-from ._shared import _FROZEN_NDARRAY_CONFIG, named_arguments
+from ._shared import FROZEN_NDARRAY_CONFIG, named_arguments
 from .footprint import (
     DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME,
     CmbBrightness,
@@ -28,7 +28,7 @@ from .footprint import (
 from .subtraction_report import SourceSubtractionReport
 
 
-@dataclass(frozen=True, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, config=FROZEN_NDARRAY_CONFIG)
 class SkyProvenance:
     """Physical-correctness metadata attached to a :class:`SkyModel`.
 
@@ -217,7 +217,7 @@ class SkyProvenance:
         if v is None or isinstance(v, SkyFootprint):
             return v
         if isinstance(v, dict):
-            return SkyFootprint(**v)
+            return SkyFootprint(**cast("dict[str, Any]", v))
         raise TypeError(
             "SkyProvenance.coverage_footprint must be a SkyFootprint, a dict "
             f"of its fields, or None; got {type(v).__name__}."
@@ -259,7 +259,7 @@ class SkyProvenance:
             return values
         footprint = kwargs.get("coverage_footprint")
         if isinstance(footprint, dict):
-            footprint = SkyFootprint(**footprint)
+            footprint = SkyFootprint(**cast("dict[str, Any]", footprint))
             kwargs["coverage_footprint"] = footprint
         if isinstance(footprint, SkyFootprint):
             footprint_coverage = (
@@ -483,7 +483,7 @@ class SkyProvenance:
 
         def _encode_pair(
             pair: tuple[float, float] | None,
-        ) -> list[float | str] | None:
+        ) -> list[float | str | None] | None:
             if pair is None:
                 return None
             return [_encode_float(pair[0]), _encode_float(pair[1])]
@@ -555,8 +555,9 @@ class SkyProvenance:
                 raise ValueError(
                     f"SkyProvenance.from_dict: expected a 2-tuple/list, got {x!r}."
                 )
-            a = _decode_float(x[0])
-            b = _decode_float(x[1])
+            entries = cast("list[object] | tuple[object, ...]", x)
+            a = _decode_float(entries[0])
+            b = _decode_float(entries[1])
             if a is None or b is None:
                 raise ValueError(
                     "SkyProvenance.from_dict: pair entries must not be None."

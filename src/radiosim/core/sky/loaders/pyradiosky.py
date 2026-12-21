@@ -12,9 +12,9 @@ import os
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
+from importlib import import_module
 from typing import TYPE_CHECKING, Any, Literal
 
-import astropy.units as u
 import numpy as np
 
 from ..containers._shared import validate_frequency_axis
@@ -90,6 +90,9 @@ if TYPE_CHECKING:
     from ..operations.region import SkyRegion
 
 logger = logging.getLogger(__name__)
+
+# astropy ships no type stubs: its units module enters as ``Any`` here.
+u: Any = import_module("astropy.units")
 
 # astropy creates its unit attributes (``u.Hz``, ``u.Jy``, ...) at import time,
 # so a static type checker cannot see them. ``u.Unit(name)`` returns the same

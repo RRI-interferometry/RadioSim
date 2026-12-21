@@ -38,10 +38,10 @@ from ..support.healpix_geometry import pixel_solid_angle, point_to_pixel_tangent
 from ..support.healpy import lazy_healpy as hp
 from ..support.precision import get_sky_storage_dtype, resolve_combine_precision
 from .regrid import (
-    _format_healpix_freq_grid,
     _point_source_healpix_indices,
-    _resolve_common_healpix_frame,
     _resolve_common_healpix_ordering,
+    format_healpix_freq_grid,
+    resolve_common_healpix_frame,
 )
 
 if TYPE_CHECKING:
@@ -336,7 +336,7 @@ def combine_healpix(
     # Validate all healpix_map models share the same nside and
     # frequency grid before doing element-wise arithmetic.
     healpix_models = [m for m in models if m.healpix is not None]
-    coordinate_frame = _resolve_common_healpix_frame(healpix_models)
+    coordinate_frame = resolve_common_healpix_frame(healpix_models)
     ordering = _resolve_common_healpix_ordering(healpix_models)
     nest = ordering == "nest"
     # A hybrid input contributes its map above and its point sources here.
@@ -357,8 +357,8 @@ def combine_healpix(
         if not np.array_equal(m_freqs, ref_freqs):
             raise ValueError(
                 f"Cannot combine HEALPix models with different frequency grids: "
-                f"reference has {_format_healpix_freq_grid(ref_freqs)}, "
-                f"model '{m.model_name}' has {_format_healpix_freq_grid(m_freqs)}. "
+                f"reference has {format_healpix_freq_grid(ref_freqs)}, "
+                f"model '{m.model_name}' has {format_healpix_freq_grid(m_freqs)}. "
                 "Frequency interpolation is not implemented; align the grids "
                 "exactly before combining."
             )

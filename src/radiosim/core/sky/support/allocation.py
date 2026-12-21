@@ -26,6 +26,7 @@ import shutil
 import tempfile
 
 import numpy as np
+import numpy.typing as npt
 
 # Track scratch directories we created so we can clean them up on exit.
 _SCRATCH_DIRS: list[str] = []
@@ -94,7 +95,7 @@ def _create_unique_file(directory: str, name: str) -> str:
 
 def allocate_cube(
     shape: tuple[int, int],
-    dtype: np.dtype | type,
+    dtype: npt.DTypeLike,
     memmap_path: str | None,
     name: str,
     *,

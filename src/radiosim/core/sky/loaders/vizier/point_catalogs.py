@@ -535,7 +535,7 @@ def _make_simple_vizier_loader(catalog_key: str):
 
 for _key in _SIMPLE_VIZIER_CATALOGS:
     _fn = _make_simple_vizier_loader(_key)
-    loader_registry.register_loader(
+    _ = loader_registry.register_loader(
         _key,
         **vizier_simple_loader_registration(_key),
     )(_fn)

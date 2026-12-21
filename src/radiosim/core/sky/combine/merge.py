@@ -75,8 +75,9 @@ def _merge_coverage(
     footprints = [m.provenance.coverage_footprint for m in models]
     if any(footprint is None for footprint in footprints):
         return SkyCoverage.UNKNOWN, None, None
+    present = [footprint for footprint in footprints if footprint is not None]
     try:
-        union = footprints[0].union(*footprints[1:])
+        union = present[0].union(*present[1:])
     except (TypeError, ValueError):
         return SkyCoverage.UNKNOWN, None, None
     if union.is_full_sky:
@@ -133,7 +134,7 @@ def _merge_monopole_k(
             "monopole_k dropped: UNKNOWN monopole_convention alongside "
             "absolute inputs cannot be summed safely"
         )
-    return float(sum(monopoles)), None
+    return float(sum(m for m in monopoles if m is not None)), None
 
 
 def merge_monopole_in_intensity(
