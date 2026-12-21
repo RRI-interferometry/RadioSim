@@ -63,6 +63,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 __all__ = [
     "DirectionBatch",
@@ -346,6 +347,7 @@ class DirectionBatch:
             math.sin(self.pole_altitude_rad),
         )
 
+    @override
     def __repr__(self) -> str:
         return f"DirectionBatch(n_dir={self.n_dir})"
 

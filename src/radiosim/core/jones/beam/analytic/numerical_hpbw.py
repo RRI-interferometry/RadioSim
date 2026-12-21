@@ -37,18 +37,19 @@ Examples
 from collections.abc import Callable
 
 import numpy as np
+import numpy.typing as npt
 
 _C: float = 299_792_458.0
 """Speed of light in m/s."""
 
 
 def compute_hpbw_numerical(
-    beam_func: Callable,
+    beam_func: Callable[..., npt.ArrayLike],
     freq_hz: float | np.ndarray,
     diameter: float,
     search_range_rad: float = 0.5,
     n_samples: int = 10000,
-    **beam_kwargs,
+    **beam_kwargs: object,
 ) -> np.ndarray:
     """Find HPBW by evaluating beam pattern and interpolating to half-power.
 

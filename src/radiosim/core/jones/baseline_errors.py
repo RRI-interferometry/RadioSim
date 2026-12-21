@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones_errors import JonesEvaluationError
 
@@ -599,18 +600,22 @@ class BaselineMultiplicativeJones(JonesBaselineTerm):
         self._matrices = array
 
     @property
+    @override
     def name(self) -> str:
         return "M"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         return False
 
     @property
+    @override
     def hadamard_target(self) -> Literal["envelope", "correlation"]:
         return "correlation"
 
     @property
+    @override
     def term_status(self) -> str:
         return "implemented"
 
@@ -637,6 +642,7 @@ class BaselineMultiplicativeJones(JonesBaselineTerm):
         """
         return bool(np.all(self._matrices == 1.0))
 
+    @override
     def compute_baseline_factor(
         self,
         *,
@@ -1129,18 +1135,22 @@ class SmearingFactorJones(JonesBaselineTerm):
             self._aberration_drift_enu = beta_dot
 
     @property
+    @override
     def name(self) -> str:
         return "Q"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         return True
 
     @property
+    @override
     def hadamard_target(self) -> Literal["envelope", "correlation"]:
         return "envelope"
 
     @property
+    @override
     def term_status(self) -> str:
         return "implemented"
 
@@ -1219,6 +1229,7 @@ class SmearingFactorJones(JonesBaselineTerm):
             )
         return float(self._integration_time_s[index])
 
+    @override
     def compute_baseline_factor(
         self,
         *,

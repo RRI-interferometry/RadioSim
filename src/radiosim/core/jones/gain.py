@@ -94,6 +94,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones_errors import require_finite_jones_block
@@ -390,15 +391,18 @@ class GainJones(JonesTerm):
         )[:, :, 0, 0]
 
     @property
+    @override
     def name(self) -> str:
         return "G"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``G`` carries the exact mathematics."""
         return "implemented"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``False``.
 
@@ -409,6 +413,7 @@ class GainJones(JonesTerm):
         return False
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``True`` only when the resolved time model actually varies.
 
@@ -426,6 +431,7 @@ class GainJones(JonesTerm):
         )
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``True`` only for a file-read table with a frequency axis.
 
@@ -446,10 +452,12 @@ class GainJones(JonesTerm):
         every_feed_overridden = len(self._feed_time_models) == self._base_gains.size
         return every_feed_overridden or self._time_model.is_constant
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` always: ``G`` is ``diag(g_0, g_1)`` by construction."""
         return True
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` only when both feeds of every antenna carry the same gain.
 
@@ -469,6 +477,7 @@ class GainJones(JonesTerm):
                 return False
         return bool(np.array_equal(self._base_gains[:, 0], self._base_gains[:, 1]))
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` only when every resolved gain has unit modulus at every time.
 
@@ -537,6 +546,7 @@ class GainJones(JonesTerm):
             gains = gains * self._table_at(time_mjd, frequency_hz)
         return np.asarray(gains, dtype=np.complex128)
 
+    @override
     def compute_jones_batch(
         self,
         *,

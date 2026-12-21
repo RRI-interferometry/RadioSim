@@ -123,6 +123,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones.antenna_geometry import (
     az_za_angle_bound_rad,
@@ -374,10 +375,12 @@ class ParallacticAngleJones(JonesTerm):
         self._mount_types = tuple(entry.mount_type for entry in entries)
 
     @property
+    @override
     def name(self) -> str:
         return "P"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``P`` carries the exact mathematics."""
         return "implemented"
@@ -408,28 +411,34 @@ class ParallacticAngleJones(JonesTerm):
         return self._mount_types
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``True``: the frame angle varies across the field."""
         return True
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``True``: a fixed direction's celestial basis turns with the sky."""
         return True
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``False``: a geometric rotation of the feeds is achromatic."""
         return False
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` only when the term is exactly ``I2`` for every row."""
         return self.is_identity()
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` under the same condition that makes every ``P`` exactly ``I2``."""
         return self.is_identity()
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` always: a real rotation is orthogonal, so ``P P^H = I2``."""
         return True
@@ -648,6 +657,7 @@ class ParallacticAngleJones(JonesTerm):
             angles = angles + constant
         return np.asarray(angles, dtype=np.float64)
 
+    @override
     def compute_jones_batch(
         self,
         *,
@@ -677,6 +687,7 @@ class ParallacticAngleJones(JonesTerm):
         require_finite_jones_block(self.name, block)
         return backend.xp.array(block, dtype=dtype)
 
+    @override
     def get_config(self) -> dict[str, Any]:
         """Include the frame, geometry, latitude and mounts in the term's record."""
         config = super().get_config()

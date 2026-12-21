@@ -85,10 +85,12 @@ they cannot in general be commuted through either basis boundary.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.instrument import AntennaId
 from radiosim.core.instrument_adapters import InstrumentAdapterInvariantError
@@ -120,6 +122,12 @@ LINEAR_TO_CIRCULAR: Final[npt.NDArray[np.complex128]] = np.asarray(
 
 _IDENTITY_2.setflags(write=False)
 LINEAR_TO_CIRCULAR.setflags(write=False)
+
+#: ``SKY_TO_OUTPUT_RECEPTOR`` keyed by plain ``str``, so an unvalidated name
+#: can be looked up and refused; the matrices are the same objects.
+_SKY_TO_OUTPUT_BY_NAME: Final[Mapping[str, npt.NDArray[np.complex128]]] = (
+    MappingProxyType(dict(SKY_TO_OUTPUT_RECEPTOR.items()))
+)
 
 #: The output basis a native receptor basis already reports in.
 _NATIVE_OUTPUT_BASIS: Final[Mapping[str, str]] = {
@@ -251,7 +259,7 @@ def basis_transform_matrix(
     """
     try:
         native = SKY_TO_NATIVE_RECEPTOR[native_basis]
-        output = SKY_TO_OUTPUT_RECEPTOR[output_basis]
+        output = _SKY_TO_OUTPUT_BY_NAME[output_basis]
     except (KeyError, TypeError):
         raise UnsupportedBasisTransformError(
             f"no basis transform from receptor basis {native_basis!r} to output "
@@ -369,6 +377,7 @@ class _ReceptorTermBase(JonesTerm):
         return matrix
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``C`` and ``H`` are real physics, not scaffolds.
 
@@ -378,17 +387,21 @@ class _ReceptorTermBase(JonesTerm):
         return "implemented"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         return False
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         return False
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         return any(matrix is None for matrix in self._matrices)
 
+    @override
     def is_unitary(self) -> bool:
         """Whether every antenna's matrix is unitary.
 
@@ -432,6 +445,7 @@ class _ReceptorTermBase(JonesTerm):
             ) from exc
         return AntennaId(number, name)
 
+    @override
     def compute_jones_batch(
         self,
         *,
@@ -459,7 +473,7 @@ class _ReceptorTermBase(JonesTerm):
         ``double`` -- the resolved dtype *is* ``complex128``; under ``single``
         it is ``complex64`` and under ``extended`` ``complex256``.
         """
-        self._antenna_id(antenna_idx)
+        _ = self._antenna_id(antenna_idx)
         matrix = self._matrix_at(antenna_idx, frequency_hz)
         return backend.xp.array(matrix[None, :, :], dtype=dtype)
 
@@ -489,9 +503,11 @@ class ReceptorConfigJones(_ReceptorTermBase):
     """
 
     @property
+    @override
     def name(self) -> str:
         return "C"
 
+    @override
     def _matrix_for(
         self, receptor: ResolvedReceptor
     ) -> npt.NDArray[np.complex128] | None:
@@ -499,6 +515,7 @@ class ReceptorConfigJones(_ReceptorTermBase):
             return None
         return resolved_receptor_matrix(receptor)
 
+    @override
     def is_diagonal(self) -> bool:
         """Whether every resolved ``C`` matrix is exactly diagonal.
 
@@ -509,6 +526,7 @@ class ReceptorConfigJones(_ReceptorTermBase):
             for matrix in self._matrices
         )
 
+    @override
     def is_scalar(self) -> bool:
         """Whether every resolved ``C`` is exactly a scalar multiple of ``I2``."""
         return all(
@@ -545,12 +563,15 @@ class BasisTransformJones(_ReceptorTermBase):
     """
 
     @property
+    @override
     def name(self) -> str:
         return "H"
 
+    @override
     def _matrix_for(self, receptor: ResolvedReceptor) -> npt.NDArray[np.complex128]:
         return resolved_basis_transform_matrix(receptor, self._receptors.output_basis)
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` only when every antenna's native basis is the output basis.
 
@@ -563,6 +584,7 @@ class BasisTransformJones(_ReceptorTermBase):
             for receptor in self._resolved
         )
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` under the same condition that makes every ``H`` exactly ``I2``."""
         return self.is_diagonal()

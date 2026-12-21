@@ -15,7 +15,8 @@ loader, or any visualisation code.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import cast
+from importlib import import_module
+from typing import Any, cast
 
 import numpy as np
 
@@ -92,7 +93,8 @@ def azimuthal_radial_profile(
         ``za_deg`` bin centres and the corresponding mean power in dB.
         Empty bins (no pixels) report ``-inf`` dB.
     """
-    import healpy as hp
+    # healpy ships no type stubs.
+    hp: Any = import_module("healpy")
 
     from radiosim.utils.coordinates import radec_to_za_az
 
@@ -170,7 +172,8 @@ def detect_beam_features(
         Detected feature locations and the empirical HPBW / ``-10 dB``
         radius.
     """
-    from scipy.signal import find_peaks
+    # scipy ships no type stubs.
+    find_peaks: Any = import_module("scipy.signal").find_peaks
 
     za = profile.za_deg
     db = profile.power_db

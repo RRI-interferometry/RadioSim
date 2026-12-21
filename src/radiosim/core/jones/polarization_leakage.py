@@ -110,6 +110,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones_errors import require_finite_jones_block
@@ -266,15 +267,18 @@ class PolarizationLeakageJones(JonesTerm):
         )
 
     @property
+    @override
     def name(self) -> str:
         return "D"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``D`` carries the exact mathematics."""
         return "implemented"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``False``: receiver cross-coupling is the same for every direction.
 
@@ -285,11 +289,13 @@ class PolarizationLeakageJones(JonesTerm):
         return False
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``False``: RadioSim models leakage as a static receiver property."""
         return False
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``True`` only when some resolved ``d(nu)`` actually varies.
 
@@ -304,6 +310,7 @@ class PolarizationLeakageJones(JonesTerm):
     def _is_zero(self) -> bool:
         return all(coefficient.is_zero for coefficient in self._all_coefficients)
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` only for a zero leakage, which is exactly ``I2``.
 
@@ -314,10 +321,12 @@ class PolarizationLeakageJones(JonesTerm):
         """
         return self._is_zero()
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` only for a zero leakage; see :meth:`is_diagonal`."""
         return self._is_zero()
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` only for a zero leakage.
 
@@ -351,6 +360,7 @@ class PolarizationLeakageJones(JonesTerm):
                 values[row, feed] = coefficient.at(frequency_hz)
         return values
 
+    @override
     def compute_jones_batch(
         self,
         *,

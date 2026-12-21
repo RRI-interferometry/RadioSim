@@ -96,8 +96,32 @@ illustrative rather than executed:
 """
 
 from importlib import import_module
+from typing import TYPE_CHECKING
 
 from .base import JonesTerm
+
+if TYPE_CHECKING:
+    from .bandpass import BandpassJones
+    from .baseline_errors import (
+        BaselineMultiplicativeJones,
+        JonesBaselineTerm,
+        SmearingFactorJones,
+    )
+    from .chain import JonesChain
+    from .crosshand import CrosshandJones
+    from .delay import CableReflectionJones, DelayJones
+    from .directions import DirectionBatch
+    from .evaluate import evaluate_antenna_jones
+    from .gain import GainJones
+    from .geometric import geometric_phase
+    from .ionosphere import IonosphereJones
+    from .parallactic import ParallacticAngleJones
+    from .polarization_leakage import PolarizationLeakageJones
+    from .receptor import BasisTransformJones, ReceptorConfigJones
+    from .troposphere import TroposphereJones
+
+# Static-only imports above; drop the flag so ``__dir__`` lists what it did before.
+del TYPE_CHECKING
 
 __all__ = [
     # Base classes

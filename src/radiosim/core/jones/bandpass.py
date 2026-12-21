@@ -69,6 +69,7 @@ CASA ``bandpass`` conventions (van Moorsel et al., CASA Reference Manual,
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -129,6 +130,7 @@ class PolynomialBandpassResponse(BandpassResponse):
                 "PolynomialBandpassResponse scale_frequency_hz must be positive"
             )
 
+    @override
     def evaluate(self, frequencies_hz: Any) -> npt.NDArray[np.complex128]:
         normalized = (
             np.asarray(frequencies_hz, dtype=np.float64) - self.reference_frequency_hz
@@ -141,6 +143,7 @@ class PolynomialBandpassResponse(BandpassResponse):
             value = value * normalized + coefficient
         return value
 
+    @override
     def snapshot(self) -> dict[str, Any]:
         return {
             "kind": "polynomial",
@@ -169,7 +172,8 @@ class TabulatedBandpassResponse(BandpassResponse):
     _splines: tuple[Any, Any] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        from scipy.interpolate import CubicSpline
+        # scipy ships no type stubs; the splines are already held as ``Any``.
+        cubic_spline: Any = import_module("scipy.interpolate").CubicSpline
 
         nodes = np.asarray(self.node_frequencies_hz, dtype=np.float64)
         values = np.asarray(self.gains, dtype=np.complex128)
@@ -191,8 +195,8 @@ class TabulatedBandpassResponse(BandpassResponse):
             self,
             "_splines",
             (
-                CubicSpline(nodes, values.real, extrapolate=False),
-                CubicSpline(nodes, values.imag, extrapolate=False),
+                cubic_spline(nodes, values.real, extrapolate=False),
+                cubic_spline(nodes, values.imag, extrapolate=False),
             ),
         )
 
@@ -201,6 +205,7 @@ class TabulatedBandpassResponse(BandpassResponse):
         """Return the closed node range this response is defined over."""
         return (float(self.node_frequencies_hz[0]), float(self.node_frequencies_hz[-1]))
 
+    @override
     def evaluate(self, frequencies_hz: Any) -> npt.NDArray[np.complex128]:
         requested = np.asarray(frequencies_hz, dtype=np.float64)
         real_spline, imaginary_spline = self._splines
@@ -209,6 +214,7 @@ class TabulatedBandpassResponse(BandpassResponse):
             dtype=np.complex128,
         )
 
+    @override
     def snapshot(self) -> dict[str, Any]:
         return {
             "kind": "tabulated",
@@ -328,33 +334,40 @@ class BandpassJones(JonesTerm):
         }
 
     @property
+    @override
     def name(self) -> str:
         return "B"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``B`` carries the exact mathematics."""
         return "implemented"
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``False``: a signal-chain response is the same for every direction."""
         return False
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``False``: structure across time is ``G``'s job, not ``B``'s."""
         return False
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``True``: this is the term whose whole content is frequency structure."""
         return True
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` always: ``B`` is ``diag(b_0, b_1)`` by construction."""
         return True
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` when both feeds match within every antenna and channel.
 
@@ -366,6 +379,7 @@ class BandpassJones(JonesTerm):
         """
         return bool(np.array_equal(self._table[:, 0, :], self._table[:, 1, :]))
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` only when every resolved response has unit modulus.
 
@@ -403,6 +417,7 @@ class BandpassJones(JonesTerm):
                 values[row, feed] = response.evaluate(requested)[0]
         return values
 
+    @override
     def compute_jones_batch(
         self,
         *,

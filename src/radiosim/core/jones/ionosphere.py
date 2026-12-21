@@ -184,6 +184,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypeAlias, cast
 
 import numpy as np
 import numpy.typing as npt
+from typing_extensions import override
 
 from radiosim.core.jones.base import JonesTerm
 from radiosim.core.jones.geomagnetic import (
@@ -699,10 +700,12 @@ class IonosphereJones(JonesTerm):
     # ------------------------------------------------------------------ shape
 
     @property
+    @override
     def name(self) -> str:
         return "Z"
 
     @property
+    @override
     def term_status(self) -> str:
         """``"implemented"``: ``Z`` carries the exact mathematics."""
         return "implemented"
@@ -745,16 +748,19 @@ class IonosphereJones(JonesTerm):
         return self._minimum_elevation_deg
 
     @property
+    @override
     def is_direction_dependent(self) -> bool:
         """``True``: the slant column varies with elevation across the field."""
         return True
 
     @property
+    @override
     def is_time_dependent(self) -> bool:
         """``True``: a direction's elevation, and so its column, changes with time."""
         return True
 
     @property
+    @override
     def is_frequency_dependent(self) -> bool:
         """``True``: ``1/nu`` in the phase and ``1/nu^2`` in the rotation.
 
@@ -770,6 +776,7 @@ class IonosphereJones(JonesTerm):
             return not self._tec_model.is_zero
         return bool(np.any(self._rotation_measures_rad_m2 != 0.0))
 
+    @override
     def is_diagonal(self) -> bool:
         """``True`` only without Faraday rotation, where ``Z`` is a scalar phase.
 
@@ -778,10 +785,12 @@ class IonosphereJones(JonesTerm):
         """
         return not self._has_faraday
 
+    @override
     def is_scalar(self) -> bool:
         """``True`` under the same condition: ``exp(i phi) I2`` is scalar."""
         return not self._has_faraday
 
+    @override
     def is_unitary(self) -> bool:
         """``True`` always: a scalar phase times a real rotation is unitary.
 
@@ -1198,6 +1207,7 @@ class IonosphereJones(JonesTerm):
             )
         return row
 
+    @override
     def compute_jones_batch(
         self,
         *,
@@ -1254,6 +1264,7 @@ class IonosphereJones(JonesTerm):
         require_finite_jones_block(self.name, block)
         return backend.xp.array(block, dtype=dtype)
 
+    @override
     def get_config(self) -> dict[str, Any]:
         """Include the resolved screen parameters in the term's record."""
         config = super().get_config()
