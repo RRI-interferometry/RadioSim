@@ -425,8 +425,12 @@ class _ReceptorTermBase(JonesTerm):
         )
 
     @property
-    def matrices(self) -> tuple[npt.NDArray[np.complex128], ...]:
-        """One ``(2, 2)`` matrix per solver antenna row, in row order."""
+    def matrices(self) -> tuple[npt.NDArray[np.complex128] | None, ...]:
+        """One ``(2, 2)`` matrix per solver antenna row, in row order.
+
+        ``None`` for an antenna whose matrix varies with frequency (a receptor
+        with a ``frequency_table``); :class:`BasisTransformJones` never has one.
+        """
         return self._matrices
 
     def _antenna_id(self, antenna_idx: int) -> AntennaId:
@@ -562,6 +566,14 @@ class BasisTransformJones(_ReceptorTermBase):
         table.
     """
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        basis_matrices = tuple(
+            self._matrix_for(receptor) for receptor in self._resolved
+        )
+        self._basis_matrices: tuple[npt.NDArray[np.complex128], ...] = basis_matrices
+        self._matrices = basis_matrices
+
     @property
     @override
     def name(self) -> str:
@@ -570,6 +582,16 @@ class BasisTransformJones(_ReceptorTermBase):
     @override
     def _matrix_for(self, receptor: ResolvedReceptor) -> npt.NDArray[np.complex128]:
         return resolved_basis_transform_matrix(receptor, self._receptors.output_basis)
+
+    @property
+    @override
+    def matrices(self) -> tuple[npt.NDArray[np.complex128], ...]:
+        """One ``(2, 2)`` matrix per solver antenna row, in row order.
+
+        Never ``None``: ``H`` is ``I2`` whenever ``C`` is tabulated against
+        frequency, so every antenna has one matrix.
+        """
+        return self._basis_matrices
 
     @override
     def is_diagonal(self) -> bool:
