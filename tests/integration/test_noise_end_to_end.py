@@ -123,7 +123,7 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: One value per cell (queue row 47).  The four cells' sigmas are bit-identical
 #: and their noiseless cubes differ by round-off: at most 4.1e-15 of the peak
 #: between the two Pythons of one platform, 4.9e-13 between osx-arm64 and
-#: linux-64.  No osx-64 value is recorded yet.
+#: linux-64.
 #: They moved again, the cubes still bit-identical, when the resolved site
 #: became the configured one (queue row 71), and again, the cubes too, when
 #: the test site went from 1073 m to HERA's registry height, 1051.69 m (row A3).
@@ -131,6 +131,13 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: was re-measured on the merged tree at checkpoint 2.
 #: Row 69 then moved both digests again: ``receptor_sha256`` no longer hashes
 #: each receptor's rule, so every ``scientific_sha256`` moved once.
+#: The osx-64 noiseless cells were harvested (queue row 10) from the failure
+#: logs of GitHub-hosted CI run 50844355261 at ``5af78083``, jobs
+#: ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12`` (``macos-15-intel``, an
+#: Intel Core i7-8700B, under the test session's CPU pin).  The log gives only
+#: the digest, so no osx-64 cube was compared.  The noisy cells stay empty: the
+#: test checks the noiseless digest first, so that run never computed the noisy
+#: one, and the next osx-64 run prints it.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
         "8ce70b6259ca182496883d730a5d6b200f0f59f70253dbaa72fe19f7f81b0891"
@@ -157,6 +164,12 @@ NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
     ),
     "linux-64-py312": (
         "ac0f276a10de805c1cd07375d49bcf7973ddddbd9f454f2069fa4bb62037cf59"
+    ),
+    "osx-64-py311": (
+        "71b98c1157f1a6eff2e6089006c1aac2ea9127982a650a1a41d0a1b7e849fad0"
+    ),
+    "osx-64-py312": (
+        "29469fc5c468c101c25a2ed146845bf5bd1c52fd565a46178d6b0dc5d732caf3"
     ),
 }
 

@@ -358,7 +358,6 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: One value per cell (queue row 47): the digest hashes the SHA-256 of the
 #: packaged IERS table, which the two locked Python environments carry in
 #: different ``astropy-iers-data`` releases, and the cube's platform round-off.
-#: No osx-64 value is recorded yet.
 #: It moved when the resolved site became the configured one (queue row 71:
 #: the latitude and height are hashed, the cube stayed bit-identical) and when
 #: the test site went from 1073 m to HERA's registry height, 1051.69 m (row A3).
@@ -372,6 +371,12 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: Queue rows F07, N1 and N2 changed the governed ``solver.py`` again and moved
 #: every cell the same way, the cube bit-identical in all four cells to
 #: ``f4e26a4f``'s; osx-arm64 Python 3.11 was ``ddba9760...``.
+#: The osx-64 cells were harvested (queue row 10) from the failure logs of
+#: GitHub-hosted CI run 50844355261 at ``5af78083``, jobs
+#: ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12`` (``macos-15-intel``, an
+#: Intel Core i7-8700B, under the test session's CPU pin).  Both parametrized
+#: shapes printed the same value in each job.  The log gives only the digest,
+#: so no osx-64 cube was compared.
 POINT_ONLY_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
         "32b3ab70a4d37a35fc74bf1a1e820cd9b776bc145685e19aa8ef57e3564fa339"
@@ -384,6 +389,12 @@ POINT_ONLY_SCIENTIFIC_SHA256 = {
     ),
     "linux-64-py312": (
         "8c8604923a6372e97d7ff20b21534c5d7caa315bc32fd483bd66f2208c2b8a37"
+    ),
+    "osx-64-py311": (
+        "e065cda60caebffdfbbe68aa703c1babfe5cec221fc0a7b9188ef25dde9f35a1"
+    ),
+    "osx-64-py312": (
+        "cede39c96708954ea7fe5f7891d9ca17a21f5690f97b0e0f0b2e30b80c37efa4"
     ),
 }
 
