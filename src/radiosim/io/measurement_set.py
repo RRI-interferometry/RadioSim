@@ -1103,7 +1103,7 @@ def _verify_temporary_measurement_set(
         limits=StandardReadLimits(),
     )
     enforce_standard_read_limits(metadata, StandardReadLimits())
-    validate_standard_metadata(metadata)
+    _ = validate_standard_metadata(metadata)
     loaded = _read_ms(temporary, data_column="DATA", read_data=True)
     observed = standard_visibility_from_uvdata(
         loaded,
@@ -1272,7 +1272,7 @@ def _write_noise_sigma_columns(
     sample count.  A result without noise is left as pyuvdata wrote it.
     """
     from radiosim.io.standard_visibility import (
-        _X_NORTH_PERMUTATION,
+        X_NORTH_PERMUTATION,
         exported_noise_sigma,
         noise_weights_export,
     )
@@ -1283,7 +1283,7 @@ def _write_noise_sigma_columns(
     time_count, baseline_count, frequency_count, _ = sigma.shape
     rows = sigma.reshape(time_count * baseline_count, frequency_count, 4)
     if export_feed_label_order == "x_north":
-        rows = rows[..., list(_X_NORTH_PERMUTATION)]
+        rows = rows[..., list(X_NORTH_PERMUTATION)]
     pol_utils = import_module("pyuvdata.utils.pol")
     casa_order = pol_utils.determine_pol_order(uvdata.polarization_array, order="CASA")
     rows = np.ascontiguousarray(rows[:, :, casa_order], dtype=np.float32)
@@ -1538,7 +1538,7 @@ def read_measurement_set(
         limits=limits,
     )
     enforce_standard_read_limits(metadata, limits)
-    validate_standard_metadata(metadata)
+    _ = validate_standard_metadata(metadata)
     loaded = _read_ms(source, data_column=column, read_data=True)
     try:
         return standard_visibility_from_uvdata(

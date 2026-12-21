@@ -762,7 +762,7 @@ def _verify_temporary_uvfits(
     )
     metadata = _read_uvfits(temporary, read_data=False)
     enforce_standard_read_limits(metadata, StandardReadLimits())
-    validate_standard_metadata(metadata)
+    _ = validate_standard_metadata(metadata)
     loaded = _read_uvfits(temporary, read_data=True)
     observed = standard_visibility_from_uvdata(
         loaded,
@@ -954,7 +954,7 @@ def read_uvfits(
     _ = _import_pyuvdata()
     metadata = _read_uvfits(source, read_data=False)
     enforce_standard_read_limits(metadata, limits)
-    validate_standard_metadata(metadata)
+    _ = validate_standard_metadata(metadata)
     loaded = _read_uvfits(source, read_data=True)
     try:
         return standard_visibility_from_uvdata(

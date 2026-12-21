@@ -255,29 +255,22 @@ def _nonblank(value: str, *, field_name: str) -> str:
     return stripped
 
 
+def _document_mapping(value: object) -> Mapping[str, object] | None:
+    """View a raw document node as a mapping, or ``None`` when it is not one.
+
+    A ``mode="before"`` validator sees the raw YAML/JSON node; returning the
+    view leaves the caller's own ``value`` unnarrowed, so it passes through
+    to Pydantic with its original static type.
+    """
+    if isinstance(value, Mapping):
+        return cast(Mapping[str, object], value)
+    return None
+
+
 def _nonempty_path_input(value: Any, *, field_name: str) -> Any:
     if isinstance(value, str) and not value.strip():
         raise ValueError(f"{field_name} must be a nonempty path")
     return value
-
-
-def _finite_number_map(
-    value: Mapping[str, float],
-    *,
-    positive: bool = False,
-) -> FrozenDict:
-    copied: dict[str, float] = {}
-    for raw_key, raw_value in value.items():
-        key = _nonblank(str(raw_key), field_name="mapping key")
-        if isinstance(raw_value, (bool, np.bool_)):
-            raise ValueError(f"{key!r} must be numeric, not boolean")
-        numeric = float(raw_value)
-        if not math.isfinite(numeric):
-            raise ValueError(f"{key!r} must be finite")
-        if positive and numeric <= 0.0:
-            raise ValueError(f"{key!r} must be > 0")
-        copied[key] = numeric
-    return _freeze_dict(copied)
 
 
 def _is_valid_nside(value: int) -> bool:
@@ -3145,9 +3138,8 @@ class ExecutionConfig(StrictFrozenModel):
     @model_validator(mode="before")
     @classmethod
     def reject_removed_worker_field(cls, value: Any) -> Any:
-        if not isinstance(value, Mapping):
-            return value
-        if "n_workers" in cast(Mapping[str, object], value):
+        fields = _document_mapping(value)
+        if fields is not None and "n_workers" in fields:
             raise ValueError(_REMOVED_EXECUTION_N_WORKERS_GUIDANCE)
         return value
 
@@ -3159,9 +3151,8 @@ class ExecutionConfig(StrictFrozenModel):
         Without this the strict literal set would reject ``numba`` with a
         generic Pydantic enumeration error that never mentions ``dask``.
         """
-        if not isinstance(value, Mapping):
-            return value
-        if cast(Mapping[str, object], value).get("backend") == "numba":
+        fields = _document_mapping(value)
+        if fields is not None and fields.get("backend") == "numba":
             raise ValueError(_REMOVED_EXECUTION_NUMBA_BACKEND_GUIDANCE)
         return value
 
@@ -3460,10 +3451,11 @@ _REMOVED_BEAM_FIELD_GUIDANCE: dict[str, str] = {
 def _legacy_beam_fields(value: Any) -> tuple[str, ...]:
     if not isinstance(value, Mapping):
         return ()
-    beams = value.get("beams")
+    beams = cast(Mapping[str, object], value).get("beams")
     if not isinstance(beams, Mapping):
         return ()
-    return tuple(sorted(set(beams) & set(_REMOVED_BEAM_FIELD_GUIDANCE)))
+    authored = set(cast(Mapping[str, object], beams))
+    return tuple(sorted(authored & set(_REMOVED_BEAM_FIELD_GUIDANCE)))
 
 
 def _legacy_beam_error_text(fields: Sequence[str]) -> str:
@@ -3516,8 +3508,12 @@ class RadioSimConfig(StrictFrozenModel):
         existed; ``noise: null`` would change its ``provenance_sha256``.
         """
         data = handler(self)
-        if isinstance(data, dict) and self.noise is None:
-            cast(dict[str, Any], data).pop("noise", None)
+        if self.noise is not None:
+            return data
+        if isinstance(data, dict):
+            dumped = cast(dict[str, Any], data)
+            _ = dumped.pop("noise", None)
+            return dumped
         return data
 
     @field_validator("beams")
@@ -3729,7 +3725,7 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
             return _Stage1Pupil("fits", None, False, False)
         model = beams.analytic_model
     else:
-        model = cast(AnalyticBeamsConfig, beams).model
+        model = beams.model
     if isinstance(model, CircularApertureBeamModelConfig):
         taper = model.taper.kind
         return _Stage1Pupil(
@@ -4402,7 +4398,7 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
             issues.append(
                 _mmode_issue("obs_time.start_time", "mmode_start_time_resolution")
             )
-        samples = cast(FullSiderealObsTimeConfig, time_input).sidereal_samples
+        samples = time_input.sidereal_samples
         if samples < 2 * block.mmax + 1:
             issues.append(_mmode_issue("obs_time.sidereal_samples", "mmode_nyquist"))
         # An aliased mmax has no derived check levels; it is already refused.
@@ -4480,7 +4476,7 @@ def _mmode_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     if issues or not full_sidereal:
         return issues
 
-    resolved_time = cast(FullSiderealObsTimeConfig, time_input)
+    resolved_time = time_input
     from radiosim.core.mmode.time import (
         exposure_edges_resolve,
         full_sidereal_iers_covered,

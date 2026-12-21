@@ -1847,6 +1847,9 @@ def _normalize_source_value(
     issues: list[ConfigIssue],
 ) -> object:
     """Copy one source-native value into the shared validation representation."""
+    # Kept unnarrowed for the closing diagnostic, which names the type of any
+    # value no branch below accepted.
+    source_value: object = value
     if isinstance(value, datetime):
         if value.tzinfo is not None and value.utcoffset() is not None:
             value = value.astimezone(UTC).replace(tzinfo=None)
@@ -1854,11 +1857,14 @@ def _normalize_source_value(
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, Enum):
-        return _normalize_source_value(value.value, path=path, issues=issues)
+        member_value: object = value.value
+        return _normalize_source_value(member_value, path=path, issues=issues)
     if isinstance(value, Path):
         return Path(value)
     if isinstance(value, np.generic):
-        return _normalize_source_value(value.item(), path=path, issues=issues)
+        # isinstance leaves the scalar's own type parameter unknown.
+        scalar: object = cast("np.generic[Any]", value).item()
+        return _normalize_source_value(scalar, path=path, issues=issues)
     if isinstance(value, str):
         if path == "obs_time.start_time" and _START_TIME_OFFSET.search(value.strip()):
             # Converted exactly; datetime would truncate to microseconds.  An
@@ -1876,7 +1882,7 @@ def _normalize_source_value(
                 cast(Mapping[object, object], value), path=path, issues=issues
             )
         normalized: dict[str, object] = {}
-        for key, item in value.items():
+        for key, item in cast(Mapping[object, object], value).items():
             if not isinstance(key, str):
                 issues.append(
                     _parse_issue(
@@ -1894,7 +1900,8 @@ def _normalize_source_value(
             )
         return normalized
     if isinstance(value, np.ndarray):
-        return _normalize_source_value(value.tolist(), path=path, issues=issues)
+        listed: object = value.tolist()
+        return _normalize_source_value(listed, path=path, issues=issues)
     if isinstance(value, Sequence) and not isinstance(
         value,
         (str, bytes, bytearray, memoryview),
@@ -1905,13 +1912,13 @@ def _normalize_source_value(
                 path=_child_source_path(path, index),
                 issues=issues,
             )
-            for index, item in enumerate(value)
+            for index, item in enumerate(cast(Sequence[object], value))
         ]
     issues.append(
         _parse_issue(
             path,
             "unsupported_source_value",
-            f"unsupported source value of type {type(value).__name__}",
+            f"unsupported source value of type {type(source_value).__name__}",
             "Use YAML/JSON scalar values, paths, mappings, or ordered sequences.",
         )
     )
@@ -1926,7 +1933,7 @@ def _normalized_source_mapping(
         if "beams" in config.model_fields_set:
             source_data["beams"] = config.beams.model_dump(mode="python")
         frequency = cast(dict[str, object], source_data["obs_frequency"])
-        frequency.setdefault("mode", config.obs_frequency.mode)
+        _ = frequency.setdefault("mode", config.obs_frequency.mode)
         sky_model = cast(dict[str, object], source_data["sky_model"])
         dumped_sources = cast(list[dict[str, object]], sky_model["sources"])
         for dumped_source, model_source in zip(
@@ -1934,7 +1941,7 @@ def _normalized_source_mapping(
             config.sky_model.sources,
             strict=True,
         ):
-            dumped_source.setdefault("kind", model_source.kind)
+            _ = dumped_source.setdefault("kind", model_source.kind)
     elif isinstance(config, Mapping):
         source_data = dict(config)
     else:

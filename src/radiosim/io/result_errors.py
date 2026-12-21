@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from typing_extensions import override
+
 
 class ResultIOError(RuntimeError):
     """Base class for canonical result I/O failures."""
@@ -180,6 +182,7 @@ class ResultProducerVersionWarning(UserWarning):
             "producer version it records"
         )
 
+    @override
     def __reduce__(self) -> tuple[type[ResultProducerVersionWarning], tuple[str, str]]:
         return (type(self), (self.producer_version, self.installed_version))
 

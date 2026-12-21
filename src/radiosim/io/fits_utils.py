@@ -1,12 +1,15 @@
 import argparse
 import os
+from importlib import import_module
+from typing import Any
 
-from astropy.io import fits
+# astropy ships no type stubs; ``fits`` is used dynamically.
+fits: Any = import_module("astropy.io.fits")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Inspect a FITS file")
-    parser.add_argument(
+    _ = parser.add_argument(
         "--fits-file",
         required=True,
         help="Absolute path to a FITS file to inspect",
@@ -23,7 +26,7 @@ def main():
 
     with fits.open(file_path) as hdul:
         # Print a summary of the file
-        hdul.info()
+        _ = hdul.info()
 
         # Access specific HDU data (e.g., first HDU)
         data = hdul[0].data
