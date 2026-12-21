@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import astropy.units as u
 import numpy as np
 from astropy.constants import c as speed_of_light
+from typing_extensions import override
 
 from radiosim.__about__ import __version__
 from radiosim.core.iers import (
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from bokeh.models import UIElement
+    from numpy.typing import NDArray
 
     from radiosim.core.beam import BeamSystem, LoadedBeamState, ResolvedBeamState
     from radiosim.core.healpix_nside import NsideInput
@@ -857,7 +859,7 @@ class Simulator:
                 aperture_physics=aperture,
             )
             receiver = receiver.with_beam_area(area, quadrature)
-        internal: dict[tuple[int, int], np.ndarray] = {}
+        internal: dict[tuple[int, int], NDArray[np.complexfloating]] = {}
         missing = self._internal_noise_pairs()
         if missing:
             import dataclasses
@@ -1973,7 +1975,7 @@ class Simulator:
 
         if self._sky_model is None:
             return "0 sources"
-        labels = []
+        labels: list[str] = []
         for name in component_names_for_representation(sky_representation):
             if name == "point":
                 labels.append(f"{self._sky_model.n_point_sources} sources")
@@ -2142,16 +2144,16 @@ class Simulator:
             # Print configuration table (after setup, needs backend/sky_model info)
             sky_label = self._sky_label(sky_representation)
             config_data = {
-                "Backend": self._backend.name,
-                "Precision": self._backend.precision.default
-                if self._backend.precision
+                "Backend": backend.name,
+                "Precision": backend.precision.default
+                if backend.precision
                 else "double",
-                "Simulator": f"{self._simulator.name} ({self._simulator.complexity})",
+                "Simulator": f"{solver.name} ({solver.complexity})",
                 "Sky Mode": sky_representation,
                 "Antennas": len(self.antennas),
                 "Baselines": len(self.baselines),
                 "Sky Model": sky_label,
-                "Frequencies": f"{len(self._frequencies_hz)} channels",
+                "Frequencies": f"{len(frequencies)} channels",
             }
             if hasattr(self, "_flux_unit") and self._flux_unit != "Jy":
                 config_data["Flux Unit"] = self._flux_unit
@@ -2397,7 +2399,7 @@ class Simulator:
         directory.mkdir(parents=True, exist_ok=True)
         for name, target in zip(requested, targets, strict=True):
             if name == "antenna":
-                plot_antenna_layout(
+                _ = plot_antenna_layout(
                     result.instrument.antennas,
                     save_simulation_data=True,
                     folder_path=str(directory),
@@ -2409,7 +2411,7 @@ class Simulator:
                 "heatmap": plot_heatmaps,
                 "frequency": plot_modulus_vs_frequency,
             }[name]
-            renderer(
+            _ = renderer(
                 result,
                 output_path=target,
                 visibility_phase_unit=visibility_phase_unit,
@@ -2425,7 +2427,7 @@ class Simulator:
 
             for target in targets:
                 try:
-                    webbrowser.open(target.as_uri())
+                    _ = webbrowser.open(target.as_uri())
                 except Exception as exc:
                     raise ResultBrowserError(
                         f"published plot could not be opened in a browser: {target}"
@@ -2680,7 +2682,7 @@ class Simulator:
         )
         layout = renderer.create_plot()
         if output_dir is not None and filename is not None:
-            renderer.save(
+            _ = renderer.save(
                 layout,
                 output_dir=output_dir,
                 filename=filename,
@@ -2917,13 +2919,21 @@ class Simulator:
         if not self._is_setup:
             self.setup()
 
+        solver = self._simulator
+        frequencies = self._frequencies_hz
+        if solver is None or frequencies is None:
+            raise RuntimeError("Simulation setup did not publish complete solver state")
+
         if self._resolved.execution.simulator == "mmode":
+            from radiosim.simulator.mmode import MModeSimulator
+
             dimensions = self._resolved.execution.mmode
             assert dimensions is not None
-            estimate = self._simulator.get_memory_estimate(
+            assert isinstance(solver, MModeSimulator)
+            estimate = solver.get_memory_estimate(
                 n_antennas=len(self.antennas),
                 n_baselines=len(self.baselines),
-                n_frequencies=len(self._frequencies_hz),
+                n_frequencies=len(frequencies),
                 lmax=dimensions.lmax,
                 mmax=dimensions.mmax,
                 quadrature_nside=dimensions.quadrature_nside,
@@ -2945,11 +2955,11 @@ class Simulator:
         ):
             kernel_n_sources = 1 << (logical_n_sources - 1).bit_length()
 
-        estimate = self._simulator.get_memory_estimate(
+        estimate = solver.get_memory_estimate(
             n_antennas=len(self.antennas),
             n_baselines=len(self.baselines),
             n_sources=logical_n_sources,
-            n_frequencies=len(self._frequencies_hz),
+            n_frequencies=len(frequencies),
             n_times=len(self._resolved.observation.time_grid),
             kernel_n_sources=kernel_n_sources,
             precision=getattr(self._backend, "precision", None),
@@ -2958,6 +2968,7 @@ class Simulator:
         estimate["precision_factor"] = 1.0
         return estimate
 
+    @override
     def __repr__(self) -> str:
         """String representation of Simulator."""
         status = "configured" if self._result is None else "completed"
