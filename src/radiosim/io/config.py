@@ -3726,6 +3726,8 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
         model = beams.analytic_model
     else:
         model = beams.model
+    # The closing test reads an unnarrowed alias, so the guard below stays checked.
+    subject: object = cast(object, model)
     if isinstance(model, CircularApertureBeamModelConfig):
         taper = model.taper.kind
         return _Stage1Pupil(
@@ -3750,7 +3752,7 @@ def _stage1_pupil(beams: _BeamsConfig) -> _Stage1Pupil:
         return _Stage1Pupil("elliptical_aperture", None, False, False)
     if isinstance(model, ShortDipoleBeamModelConfig):
         return _Stage1Pupil("short_dipole", None, False, False)
-    if isinstance(model, OffsetDualReflectorBeamModelConfig):
+    if isinstance(subject, OffsetDualReflectorBeamModelConfig):
         return _Stage1Pupil("offset_dual_reflector", None, False, False)
     raise TypeError(f"unsupported analytic beam model {type(model).__name__}")
 

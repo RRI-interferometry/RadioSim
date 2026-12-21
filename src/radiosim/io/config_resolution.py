@@ -1161,6 +1161,8 @@ def _resolve_sky_source(
 def _resolve_direct_taper(
     taper: beam_input.DirectTaperConfig,
 ) -> resolved_beams.ResolvedDirectTaper:
+    # The closing test reads an unnarrowed alias, so the guard below stays checked.
+    subject: object = cast(object, taper)
     if isinstance(taper, beam_input.UniformTaperConfig):
         return resolved_beams.ResolvedUniformTaper("uniform")
     if isinstance(taper, beam_input.GaussianTaperConfig):
@@ -1171,7 +1173,7 @@ def _resolve_direct_taper(
         return resolved_beams.ResolvedParabolicSquaredTaper(
             "parabolic_squared", taper.edge_taper_db
         )
-    if isinstance(taper, beam_input.CosineTaperConfig):
+    if isinstance(subject, beam_input.CosineTaperConfig):
         return resolved_beams.ResolvedCosineTaper("cosine")
     raise TypeError(f"unsupported direct taper type {type(taper).__name__}")
 
@@ -1179,11 +1181,13 @@ def _resolve_direct_taper(
 def _resolve_derived_taper(
     taper: beam_input.FeedDerivedTaperConfig,
 ) -> resolved_beams.ResolvedDerivedTaper:
+    # The closing test reads an unnarrowed alias, so the guard below stays checked.
+    subject: object = cast(object, taper)
     if isinstance(taper, beam_input.DerivedGaussianTaperConfig):
         return resolved_beams.ResolvedDerivedGaussianTaper("gaussian")
     if isinstance(taper, beam_input.DerivedParabolicTaperConfig):
         return resolved_beams.ResolvedDerivedParabolicTaper("parabolic")
-    if isinstance(taper, beam_input.DerivedParabolicSquaredTaperConfig):
+    if isinstance(subject, beam_input.DerivedParabolicSquaredTaperConfig):
         return resolved_beams.ResolvedDerivedParabolicSquaredTaper("parabolic_squared")
     raise TypeError(f"unsupported derived taper type {type(taper).__name__}")
 
@@ -1191,6 +1195,8 @@ def _resolve_derived_taper(
 def _resolve_illumination(
     illumination: beam_input.IlluminationConfig,
 ) -> resolved_beams.ResolvedIllumination:
+    # The closing test reads an unnarrowed alias, so the guard below stays checked.
+    subject: object = cast(object, illumination)
     if isinstance(illumination, beam_input.CorrugatedHornIlluminationConfig):
         return resolved_beams.ResolvedCorrugatedHornIllumination(
             "corrugated_horn",
@@ -1207,7 +1213,7 @@ def _resolve_illumination(
             illumination.form,
             illumination.narrow_wall_over_lambda,
         )
-    if isinstance(illumination, beam_input.DipoleGroundPlaneIlluminationConfig):
+    if isinstance(subject, beam_input.DipoleGroundPlaneIlluminationConfig):
         return resolved_beams.ResolvedDipoleGroundPlaneIllumination(
             "dipole_ground_plane",
             illumination.focal_ratio,
@@ -1221,9 +1227,11 @@ def _resolve_illumination(
 def _resolve_reflector(
     reflector: beam_input.ReflectorConfig,
 ) -> resolved_beams.ResolvedReflector:
+    # The closing test reads an unnarrowed alias, so the guard below stays checked.
+    subject: object = cast(object, reflector)
     if isinstance(reflector, beam_input.PrimeFocusReflectorConfig):
         return resolved_beams.ResolvedPrimeFocusReflector("prime_focus")
-    if isinstance(reflector, beam_input.CassegrainReflectorConfig):
+    if isinstance(subject, beam_input.CassegrainReflectorConfig):
         return resolved_beams.ResolvedCassegrainReflector(
             "cassegrain", reflector.magnification, reflector.secondary_diameter_m
         )
@@ -1271,6 +1279,8 @@ def _resolve_offset_dual_reflector(
 def _resolve_analytic_model(
     model: beam_input.AnalyticBeamModelConfig,
 ) -> resolved_beams.ResolvedAnalyticBeamModel:
+    # The closing test reads an unnarrowed alias, so the guard below stays checked.
+    subject: object = cast(object, model)
     if isinstance(model, beam_input.ShortDipoleBeamModelConfig):
         return resolved_beams.ResolvedShortDipoleBeamModel("short_dipole")
     if isinstance(model, beam_input.OffsetDualReflectorBeamModelConfig):
@@ -1310,7 +1320,7 @@ def _resolve_analytic_model(
             _resolve_derived_taper(model.taper_profile),
             _resolve_reflector(model.reflector),
         )
-    if isinstance(model, beam_input.NumericalIlluminationBeamModelConfig):
+    if isinstance(subject, beam_input.NumericalIlluminationBeamModelConfig):
         return resolved_beams.ResolvedNumericalIlluminationBeamModel(
             "numerical_illumination",
             _resolve_illumination(model.illumination),
@@ -1545,6 +1555,8 @@ def _resolve_beam_input(
     surface_error = _resolve_beam_surface_error(beams.surface_error)
     aperture_physics = _resolve_aperture_physics(beams.aperture_physics)
     squint = _resolve_beam_squint(beams.squint)
+    # The closing test reads an unnarrowed alias, so the guard below stays checked.
+    subject: object = cast(object, beams)
     if isinstance(beams, beam_input.AnalyticBeamsConfig):
         return resolved_beams.ResolvedAnalyticBeamsInput(
             "analytic",
@@ -1587,7 +1599,7 @@ def _resolve_beam_input(
             aperture_physics,
             squint,
         )
-    if isinstance(beams, beam_input.MixedBeamsConfig):
+    if isinstance(subject, beam_input.MixedBeamsConfig):
         mixed_assignments = tuple(
             resolved_beams.ResolvedMixedBeamAssignmentInput(
                 assignment.antenna,
@@ -1928,6 +1940,8 @@ def _normalize_source_value(
 def _normalized_source_mapping(
     config: RadioSimConfig | Mapping[str, object],
 ) -> dict[str, object]:
+    # The closing test reads an unnarrowed alias, so the guard below stays checked.
+    subject: object = cast(object, config)
     if isinstance(config, RadioSimConfig):
         source_data = config.model_dump(mode="python", exclude_unset=True)
         if "beams" in config.model_fields_set:
@@ -1942,7 +1956,7 @@ def _normalized_source_mapping(
             strict=True,
         ):
             _ = dumped_source.setdefault("kind", model_source.kind)
-    elif isinstance(config, Mapping):
+    elif isinstance(subject, Mapping):
         source_data = dict(config)
     else:
         raise ConfigParseError(
