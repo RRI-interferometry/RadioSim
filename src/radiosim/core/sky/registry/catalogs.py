@@ -1844,8 +1844,8 @@ def _effective_use_flag(entry: _CatalogBase) -> str:
 
 
 def _loader_category(entry: _CatalogBase) -> LoaderCategory:
-    # Catalog entries store the category as a plain string; the registry
-    # checks it when the loader is registered.
+    # Catalog entries store the category as a plain string. This cast is
+    # unchecked: nothing validates the value at run time.
     return cast("LoaderCategory", entry.category)
 
 
