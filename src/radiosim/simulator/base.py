@@ -29,6 +29,7 @@ import numpy as np
 from radiosim.core.immutable import readonly_array, readonly_array_mapping
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 from radiosim.core.precision import PrecisionConfig
+from radiosim.core.solver_partition import SERIAL_SOLVER_EXECUTION
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +279,7 @@ class VisibilitySimulator(ABC):
         time_grid: "ObservationTimeGrid",
         receptors: "ResolvedReceptorSet",
         jones_terms: "ResolvedJonesTerms" = EMPTY_JONES_TERMS,
+        solver_execution: "ResolvedSolverExecutionConfig" = SERIAL_SOLVER_EXECUTION,
     ) -> Any:
         """
         Calculate visibilities for all baselines.
@@ -323,6 +325,10 @@ class VisibilitySimulator(ABC):
             inventory.  Always-present beam, receptor, reporting-basis, and
             geometric factors still apply; the default polarized linear receptor
             is the east-X permutation, not the historical identity.
+
+        solver_execution : ResolvedSolverExecutionConfig, optional
+            Resolved solver worker policy; the hybrid summation always passes
+            it.  The default is the exact serial path.
 
         Returns
         -------

@@ -34,6 +34,7 @@ import numpy as np
 from radiosim.core.iers import runs_under_pinned_earth_orientation
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 from radiosim.core.mmode.types import MMODE_EXECUTION_POLICY
+from radiosim.core.solver_partition import SERIAL_SOLVER_EXECUTION
 from radiosim.simulator.base import (
     SkySolveOutcome,
     SkySolveRequest,
@@ -46,6 +47,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from radiosim.core.instrument_adapters import SolverInstrumentView
     from radiosim.core.jones_terms import ResolvedJonesTerms
     from radiosim.core.receptor import ResolvedReceptorSet
+    from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
     from radiosim.core.sky.containers.model import SourceArrays
     from radiosim.core.time_grid import ObservationTimeGrid
     from radiosim.io.config import ConfigIssue
@@ -268,6 +270,7 @@ class MModeSimulator(VisibilitySimulator):
         time_grid: ObservationTimeGrid,
         receptors: ResolvedReceptorSet,
         jones_terms: ResolvedJonesTerms = EMPTY_JONES_TERMS,
+        solver_execution: ResolvedSolverExecutionConfig = SERIAL_SOLVER_EXECUTION,
     ) -> Any:
         """Reject the point-only interface.
 
