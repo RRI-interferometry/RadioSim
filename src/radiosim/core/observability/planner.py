@@ -1255,14 +1255,14 @@ class ObservabilityPlanner:
         never a downloaded one.  A window outside that table raises
         :class:`radiosim.core.iers.IersCoverageError`.
         """
-        from astropy.utils.iers import IERSRangeError
+        iers_range_error: Any = import_module("astropy.utils.iers").IERSRangeError
 
         from radiosim.core.iers import IersCoverageError, pinned_earth_orientation
 
         with pinned_earth_orientation():
             try:
                 return self._build_pinned()
-            except IERSRangeError as error:
+            except iers_range_error as error:
                 raise IersCoverageError() from error
 
     def _build_pinned(self) -> ObservabilityPlan:
