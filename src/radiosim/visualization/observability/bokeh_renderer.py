@@ -45,7 +45,7 @@ from radiosim.utils.coordinates import (
 
 
 def _create_blue_to_white_palette(n: int = 256) -> list[str]:
-    palette = []
+    palette: list[str] = []
     for idx in range(n):
         t = idx / (n - 1)
         r = int(t * 255)
@@ -258,7 +258,7 @@ class ObservabilityBokehRenderer:
         )
 
     def _create_snapshot_grid(self) -> UIElement:
-        plots: list[figure] = []
+        plots: list[UIElement | None] = []
         for snapshot in self.plan.snapshots:
             plot = self._create_summary_figure(snapshot.label)
             self._add_background(plot)
@@ -340,7 +340,7 @@ class ObservabilityBokehRenderer:
         legend_label: str,
     ) -> None:
         x, dw, y, dh = self._full_image_extent()
-        plot.image_rgba(
+        _ = plot.image_rgba(
             image=[self._mask_to_rgba(mask)],
             x=x,
             y=y,
@@ -373,7 +373,7 @@ class ObservabilityBokehRenderer:
     def _add_track(self, plot: figure) -> None:
         x_values = np.asarray(self._to_x(self.plan.track_ra_deg), dtype=float)
         y_values = np.asarray(self.plan.track_dec_deg, dtype=float)
-        plot.line(
+        _ = plot.line(
             x_values,
             y_values,
             line_dash="dashed",
@@ -387,7 +387,7 @@ class ObservabilityBokehRenderer:
         plot: figure,
         snapshot: ObservabilitySnapshot,
     ) -> None:
-        plot.scatter(
+        _ = plot.scatter(
             [float(self._to_x(snapshot.zenith_ra_deg))],
             [snapshot.zenith_dec_deg],
             size=8,
@@ -403,7 +403,7 @@ class ObservabilityBokehRenderer:
             alpha_scale=0.7,
         )
         x, dw, y, dh = self._full_image_extent()
-        plot.image_rgba(
+        _ = plot.image_rgba(
             image=[rgba["image"]],
             x=x,
             y=y,
@@ -439,7 +439,7 @@ class ObservabilityBokehRenderer:
                                 f"{self.plan.reference_antenna.name}"
                             )
                             first_segment = False
-                        plot.line(
+                        _ = plot.line(
                             seg_x,
                             seg_y,
                             **arguments,
@@ -541,18 +541,21 @@ class ObservabilityBokehRenderer:
         if metrics is None or len(metrics.top_visible_indices) == 0:
             return
 
-        data: dict[str, list[float] | list[str]] = {
-            "x": [],
-            "dec": [],
-            "rank": [],
-        }
+        x_values: list[float] = []
+        dec_values: list[float] = []
+        rank_labels: list[str] = []
         for rank, idx in enumerate(metrics.top_visible_indices, start=1):
-            data["x"].append(float(metrics.x_coord[idx]))
-            data["dec"].append(float(metrics.dec_deg[idx]))
-            data["rank"].append(str(rank))
+            x_values.append(float(metrics.x_coord[idx]))
+            dec_values.append(float(metrics.dec_deg[idx]))
+            rank_labels.append(str(rank))
+        data: dict[str, list[float] | list[str]] = {
+            "x": x_values,
+            "dec": dec_values,
+            "rank": rank_labels,
+        }
 
         source = ColumnDataSource(data=data)
-        plot.scatter(x="x", y="dec", size=7, source=source, color="yellow")
+        _ = plot.scatter(x="x", y="dec", size=7, source=source, color="yellow")
         plot.add_layout(
             LabelSet(
                 x="x",
