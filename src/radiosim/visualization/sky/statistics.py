@@ -61,7 +61,7 @@ def plot_pixel_histogram(
     if show_gaussian_fit and values.size > 1:
         mu, sigma = float(np.mean(values)), float(np.std(values))
         if sigma > 0:
-            x = np.linspace(float(values.min()), float(values.max()), 500)
+            x = np.linspace(values.min(), values.max(), 500)
             _ = ax.plot(
                 x,
                 _stats.norm.pdf(x, mu, sigma),

@@ -124,7 +124,7 @@ def plot_flux_histogram(
 
     median_flux = np.median(plotted)
     _ = ax.axvline(
-        float(median_flux),
+        median_flux,
         color="red",
         linestyle="--",
         alpha=0.7,
@@ -178,7 +178,7 @@ def plot_spectral_index(
         _ = ax.hist(alpha_arr, bins=n_bins, edgecolor="black", linewidth=0.3)
         median_alpha = np.median(alpha_arr)
         _ = ax.axvline(
-            float(median_alpha),
+            median_alpha,
             color="red",
             linestyle="--",
             alpha=0.7,
