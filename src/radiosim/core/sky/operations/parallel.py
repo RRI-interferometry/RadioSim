@@ -256,7 +256,7 @@ def _pickle_probe(
         if precision is not None and "precision" not in kw:
             kw["precision"] = precision
         try:
-            pickle.dumps((method_name, kw))
+            _ = pickle.dumps((method_name, kw))
         except (pickle.PicklingError, TypeError, AttributeError) as exc:
             return method_name, str(exc)
     return None

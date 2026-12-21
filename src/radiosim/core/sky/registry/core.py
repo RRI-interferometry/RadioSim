@@ -391,10 +391,10 @@ class LoaderRegistry:
         canonical = self.resolve_name(name)
         with self._lock:
             _ = self._loaders.pop(canonical, None)
-            self._definitions.pop(canonical, None)
+            _ = self._definitions.pop(canonical, None)
             for alias in [a for a, c in self._aliases.items() if c == canonical]:
-                self._aliases.pop(alias, None)
-                self._alias_defaults.pop(alias, None)
+                _ = self._aliases.pop(alias, None)
+                _ = self._alias_defaults.pop(alias, None)
 
 
 @dataclass(frozen=True)
@@ -443,7 +443,7 @@ def _ensure_default_loaders_registered() -> None:
         if _DEFAULT_LOADERS_IMPORTED:
             return
         for module_name in _DEFAULT_LOADER_MODULES:
-            import_module(module_name)
+            _ = import_module(module_name)
         _DEFAULT_LOADERS_IMPORTED = True
 
 
@@ -473,7 +473,7 @@ def register_loader(
     """
 
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
-        _REGISTRY.register(
+        _ = _REGISTRY.register(
             name,
             func,
             config_section=config_section,

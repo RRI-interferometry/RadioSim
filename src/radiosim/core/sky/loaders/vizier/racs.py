@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import logging
 import re
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from astroquery.utils.tap.core import TapPlus
 
 from radiosim.utils.network import (
     http_error_status,
@@ -40,7 +40,12 @@ from .spectral import assign_indices, index_report, resolve_index_rule
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
 
+    from ...containers.model import SkyModel
+
 logger = logging.getLogger(__name__)
+
+# astroquery ships no type stubs: its TAP client enters as ``Any`` here.
+TapPlus: Any = import_module("astroquery.utils.tap.core").TapPlus
 
 # ADQL bare table/column identifiers: dotted alphanumerics with underscores.
 # TAP does not support bound parameters for identifiers, so the only safe way
@@ -83,7 +88,7 @@ def _racs_region_predicate(region: SkyRegion, ra_col: str, dec_col: str) -> str:
     sent, so the rows CASDA returns do not depend on how it defines one; the
     exact client-side trim decides membership.
     """
-    parts = []
+    parts: list[str] = []
     for sub in region._iter_atomic():
         bounds = coordinate_bounds(sub)
         part = (

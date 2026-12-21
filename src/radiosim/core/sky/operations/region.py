@@ -20,10 +20,11 @@ from __future__ import annotations
 import logging
 import math
 from abc import ABC, abstractmethod
+from importlib import import_module
 from typing import Any, NoReturn, cast
 
 import numpy as np
-from astropy.coordinates import Angle, SkyCoord
+from typing_extensions import override
 
 from ..containers.footprint import (
     DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME,
@@ -35,6 +36,11 @@ from ..support.healpy import lazy_healpy as hp
 
 logger = logging.getLogger(__name__)
 
+# astropy ships no type stubs: its coordinate classes enter as ``Any`` here.
+_astropy_coordinates: Any = import_module("astropy.coordinates")
+Angle: Any = _astropy_coordinates.Angle
+SkyCoord: Any = _astropy_coordinates.SkyCoord
+
 
 def _healpix_pixel_centers(
     nside: int,
@@ -42,7 +48,7 @@ def _healpix_pixel_centers(
     *,
     coordinate_frame: str,
     nest: bool = False,
-) -> SkyCoord:
+) -> Any:
     theta, phi = hp.pix2ang(nside, pixel_indices, nest=nest)
     lat_rad = np.pi / 2 - theta
     if coordinate_frame == "galactic":
@@ -362,10 +368,12 @@ class SkyCircleRegion(SkyRegion):
         self.center = SkyCoord(ra=ra_deg, dec=dec_deg, unit="deg", frame="icrs")
         self.radius = Angle(radius_deg, unit="deg")
 
+    @override
     def contains(self, ra_rad: np.ndarray, dec_rad: np.ndarray) -> np.ndarray:
         coords = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs")
         return np.asarray(coords.separation(self.center) <= self.radius)
 
+    @override
     def healpix_mask(
         self,
         nside: int,
@@ -384,6 +392,7 @@ class SkyCircleRegion(SkyRegion):
         mask[ipix] = True
         return mask
 
+    @override
     def healpix_cover(
         self,
         nside: int,
@@ -405,6 +414,7 @@ class SkyCircleRegion(SkyRegion):
         mask[ipix] = True
         return mask
 
+    @override
     def __repr__(self) -> str:
         return (
             f"SkyRegion.sky_circle(ra={self.center.ra.deg:.4f}°, "
@@ -412,6 +422,7 @@ class SkyCircleRegion(SkyRegion):
             f"radius={self.radius.deg:.4f}°)"
         )
 
+    @override
     def area_sr(self) -> float:
         # A radius of 180 deg or more contains the whole sky.
         return float(2.0 * np.pi * (1.0 - np.cos(min(_radians(self.radius), np.pi))))
@@ -501,6 +512,7 @@ class CoordinateRangeRegion(SkyRegion):
         """Whether the right-ascension range passes through 0."""
         return self.ra_min_deg > self.ra_max_deg
 
+    @override
     def contains(self, ra_rad: np.ndarray, dec_rad: np.ndarray) -> np.ndarray:
         # The source's own radians are compared with ``np.radians`` of each
         # bound, never converted back to degrees: a source placed with
@@ -534,6 +546,7 @@ class CoordinateRangeRegion(SkyRegion):
         half = float(np.radians(self.ra_span_deg)) / 2.0
         return float(np.radians(self.ra_min_deg)) + half, half
 
+    @override
     def healpix_mask(
         self,
         nside: int,
@@ -601,6 +614,7 @@ class CoordinateRangeRegion(SkyRegion):
         )
         return dec_ok & ra_ok
 
+    @override
     def healpix_cover(
         self,
         nside: int,
@@ -638,6 +652,7 @@ class CoordinateRangeRegion(SkyRegion):
         mask[:] = self._near_range(icrs.ra.rad, icrs.dec.rad, margin)
         return mask
 
+    @override
     def __repr__(self) -> str:
         return (
             f"SkyRegion.coordinate_range(ra_min={self.ra_min_deg:.4f}°, "
@@ -646,6 +661,7 @@ class CoordinateRangeRegion(SkyRegion):
             f"dec_max={self.dec_max_deg:.4f}°)"
         )
 
+    @override
     def area_sr(self) -> float:
         dec_lo, dec_hi = self._dec_bounds_rad()
         return float(np.radians(self.ra_span_deg) * (np.sin(dec_hi) - np.sin(dec_lo)))
@@ -718,7 +734,7 @@ class SkyRectangleRegion(SkyRegion):
         """Unit vectors of the four corners (NE, NW, SW, SE)."""
         c, e, n = self._axes
         ta, tb = self._tan_half
-        corners = []
+        corners: list[np.ndarray] = []
         for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
             v = c + sx * ta * e + sy * tb * n
             corners.append(v / np.linalg.norm(v))
@@ -745,6 +761,7 @@ class SkyRectangleRegion(SkyRegion):
             inside &= dot >= -margin_sin
         return inside
 
+    @override
     def contains(self, ra_rad: np.ndarray, dec_rad: np.ndarray) -> np.ndarray:
         ra = np.asarray(ra_rad, dtype=np.float64)
         dec = np.asarray(dec_rad, dtype=np.float64)
@@ -787,6 +804,7 @@ class SkyRectangleRegion(SkyRegion):
         mask[ipix[keep]] = True
         return mask
 
+    @override
     def healpix_mask(
         self,
         nside: int,
@@ -796,6 +814,7 @@ class SkyRectangleRegion(SkyRegion):
     ) -> np.ndarray:
         return self._pixel_test(nside, coordinate_frame, nest, 0.0)
 
+    @override
     def healpix_cover(
         self,
         nside: int,
@@ -809,6 +828,7 @@ class SkyRectangleRegion(SkyRegion):
         # (it may add a few near the corners).
         return self._pixel_test(nside, coordinate_frame, nest, _cover_margin_rad(nside))
 
+    @override
     def __repr__(self) -> str:
         return (
             f"SkyRegion.sky_rectangle(ra={self.center.ra.deg:.4f}°, "
@@ -817,6 +837,7 @@ class SkyRectangleRegion(SkyRegion):
             f"height={self.height.deg:.4f}°)"
         )
 
+    @override
     def area_sr(self) -> float:
         """Closed form: ``4 arctan(tan(a) tan(b) / sqrt(1 + tan(a)**2 + tan(b)**2))``.
 
@@ -851,12 +872,14 @@ class UnionRegion(SkyRegion):
             return flat[0]
         return cls(flat)
 
+    @override
     def contains(self, ra_rad: np.ndarray, dec_rad: np.ndarray) -> np.ndarray:
         mask = np.zeros(len(ra_rad), dtype=bool)
         for sub in self._sub_regions:
             mask |= sub.contains(ra_rad, dec_rad)
         return mask
 
+    @override
     def healpix_mask(
         self,
         nside: int,
@@ -872,6 +895,7 @@ class UnionRegion(SkyRegion):
             )
         return mask
 
+    @override
     def healpix_cover(
         self,
         nside: int,
@@ -887,13 +911,16 @@ class UnionRegion(SkyRegion):
             )
         return mask
 
+    @override
     def _iter_atomic(self) -> list[SkyRegion]:
         return list(self._sub_regions)
 
+    @override
     def __repr__(self) -> str:
         n = len(self._sub_regions)
         return f"SkyRegion.union({n} sub-regions)"
 
+    @override
     def area_sr(self) -> float:
         """Exact solid angle of the union in steradians.
 
@@ -1166,7 +1193,9 @@ class _Rect:
         start, width, low, high = arcs[0]
         pieces = [(start, start + width, low, high)]
         for start, width, low, high in arcs[1:]:
-            clipped = []
+            clipped: list[
+                tuple[float, float, tuple[float, float, int], tuple[float, float, int]]
+            ] = []
             for piece_lo, piece_hi, piece_low, piece_high in pieces:
                 for shift in (-_TWO_PI, 0.0, _TWO_PI):
                     arc_lo = start + shift

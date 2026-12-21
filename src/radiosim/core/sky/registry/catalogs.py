@@ -16,6 +16,7 @@ from ..containers import MonopoleConvention
 
 # Re-exported here so existing import sites keep working; the filesystem IO
 # itself lives in ``registry.footprint_assets`` (no IO in this metadata module).
+from .core import LoaderCategory, LoaderRepresentation
 from .footprint_assets import load_catalog_footprint_asset
 from .mals_dr1_pointings import (
     MALS_DR1_FLAGGED_POINTINGS,
@@ -1837,6 +1838,35 @@ def _effective_use_flag(entry: _CatalogBase) -> str:
     return entry.use_flag or f"use_{entry.loader_name}"
 
 
+def _loader_category(entry: _CatalogBase) -> LoaderCategory:
+    # Catalog entries store the category as a plain string; the registry
+    # checks it when the loader is registered.
+    return cast("LoaderCategory", entry.category)
+
+
+class LoaderRegistrationKwargs(TypedDict):
+    """Keyword arguments of ``register_loader`` derived from catalog metadata."""
+
+    config_section: str
+    use_flag: str
+    network_services: tuple[str, ...]
+    category: LoaderCategory
+    representations: NotRequired[tuple[LoaderRepresentation, ...]]
+    aliases: NotRequired[dict[str, dict[str, object]]]
+    config_fields: dict[str, str]
+
+
+class _DiffuseSkyLoaderRegistry(TypedDict):
+    """Registry identity of the ``diffuse_sky`` loader."""
+
+    loader_name: str
+    config_section: str
+    use_flag: str
+    category: LoaderCategory
+    network_services: tuple[str, ...]
+    representations: tuple[LoaderRepresentation, ...]
+
+
 class _VizierRegistryIdentity(TypedDict):
     """Registry identity fields shared by every entry of one VizieR loader."""
 
@@ -1944,7 +1974,7 @@ def vizier_family_loader_registration(
     loader_name: str,
     *,
     config_fields: dict[str, str] | None = None,
-) -> dict[str, object]:
+) -> LoaderRegistrationKwargs:
     """Registry kwargs for gleam/mals/lotss derived from catalog metadata."""
     entries = _vizier_entries_for_loader(loader_name)
     if not entries:
@@ -1956,20 +1986,20 @@ def vizier_family_loader_registration(
         "config_section": _effective_config_section(representative),
         "use_flag": _effective_use_flag(representative),
         "network_services": representative.network_services,
-        "category": representative.category,
+        "category": _loader_category(representative),
         "aliases": aliases,
         "config_fields": fields,
     }
 
 
-def vizier_simple_loader_registration(catalog_key: str) -> dict[str, object]:
+def vizier_simple_loader_registration(catalog_key: str) -> LoaderRegistrationKwargs:
     """Registry kwargs for a single-key VizieR loader derived from its catalog entry."""
     entry = VIZIER_POINT_CATALOGS[catalog_key]
     return {
         "config_section": _effective_config_section(entry),
         "use_flag": _effective_use_flag(entry),
         "network_services": entry.network_services,
-        "category": entry.category,
+        "category": _loader_category(entry),
         "config_fields": dict(entry.config_fields),
     }
 
@@ -1986,7 +2016,7 @@ def build_racs_aliases() -> dict[str, dict[str, object]]:
 def racs_loader_registration(
     *,
     config_fields: dict[str, str] | None = None,
-) -> dict[str, object]:
+) -> LoaderRegistrationKwargs:
     representative = next(iter(RACS_CATALOGS.values()))
     fields = config_fields or dict(representative.config_fields)
     aliases = build_racs_aliases()
@@ -1994,13 +2024,13 @@ def racs_loader_registration(
         "config_section": _effective_config_section(representative),
         "use_flag": _effective_use_flag(representative),
         "network_services": representative.network_services,
-        "category": representative.category,
+        "category": _loader_category(representative),
         "aliases": aliases,
         "config_fields": fields,
     }
 
 
-DIFFUSE_SKY_LOADER_REGISTRY: dict[str, object] = {
+DIFFUSE_SKY_LOADER_REGISTRY: _DiffuseSkyLoaderRegistry = {
     "loader_name": "diffuse_sky",
     "config_section": "gsm_healpix",
     "use_flag": "use_gsm",
@@ -2022,7 +2052,7 @@ def build_diffuse_sky_aliases() -> dict[str, dict[str, object]]:
 def diffuse_sky_loader_registration(
     *,
     config_fields: dict[str, str] | None = None,
-) -> dict[str, object]:
+) -> LoaderRegistrationKwargs:
     representative = DIFFUSE_MODELS["gsm2008"]
     fields = config_fields or dict(representative.config_fields)
     aliases = build_diffuse_sky_aliases()

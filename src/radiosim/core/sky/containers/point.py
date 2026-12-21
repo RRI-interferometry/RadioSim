@@ -294,7 +294,7 @@ class PointSpectrum:
             self.stokes_u,
             self.stokes_v,
         ):
-            _freeze(arr)
+            _ = _freeze(arr)
         return self
 
     @property
@@ -427,6 +427,7 @@ class PointSpectrum:
                 return False
         return True
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PointSpectrum):
             return NotImplemented
@@ -950,7 +951,7 @@ class PointMorphology:
                     f"expected {n} (must match major_arcsec)."
                 )
         for arr in (self.major_arcsec, self.minor_arcsec, self.pa_deg):
-            _freeze(arr)
+            _ = _freeze(arr)
         return self
 
     @property
@@ -981,6 +982,7 @@ class PointMorphology:
                 return False
         return True
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PointMorphology):
             return NotImplemented
@@ -1028,6 +1030,7 @@ class PointPolarization:
             atol=atol,
         )
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PointPolarization):
             return NotImplemented
@@ -1097,9 +1100,9 @@ class PointMetadata:
                 f"{details}."
             )
         for arr in (self.source_name, self.source_id):
-            _freeze(arr)
+            _ = _freeze(arr)
         for arr in self.extra_columns.values():
-            _freeze(arr)
+            _ = _freeze(arr)
         return self
 
     def n_sources(self) -> int | None:
@@ -1163,6 +1166,7 @@ class PointMetadata:
                 return False
         return True
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PointMetadata):
             return NotImplemented
@@ -1431,7 +1435,7 @@ class PointSourceData:
             "ordinary_polynomial_mask",
             "fixed_polarization_mask",
         ):
-            _freeze(getattr(self, name))
+            _ = _freeze(getattr(self, name))
         return self
 
     def _require_reference_frequencies(self) -> None:
@@ -2329,6 +2333,7 @@ class PointSourceData:
                 return False
         return True
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PointSourceData):
             return NotImplemented

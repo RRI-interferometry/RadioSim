@@ -11,6 +11,7 @@ from enum import Enum
 import numpy as np
 from pydantic import field_validator, model_validator
 from pydantic.dataclasses import dataclass
+from typing_extensions import override
 
 from ..support.healpy import lazy_healpy as hp
 from ._shared import _FROZEN_NDARRAY_CONFIG
@@ -277,6 +278,7 @@ class SkyFootprint:
             hpx_inds=self.hpx_inds[mask[self.hpx_inds]],
         )
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, SkyFootprint):
             return NotImplemented
@@ -286,6 +288,7 @@ class SkyFootprint:
             and np.array_equal(self.hpx_inds, other.hpx_inds)
         )
 
+    @override
     def __hash__(self) -> int:
         return hash(
             (

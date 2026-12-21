@@ -16,6 +16,7 @@ import numpy as np
 from pydantic import field_validator, model_validator
 from pydantic.dataclasses import dataclass
 from pydantic_core import ArgsKwargs
+from typing_extensions import override
 
 from ..support.backend_helpers import working_float_dtype
 from ..support.healpy import lazy_healpy as hp
@@ -478,7 +479,7 @@ class HealpixData:
             self.u_maps,
             self.v_maps,
         ):
-            _freeze(arr)
+            _ = _freeze(arr)
         self.validate_polarization_materialization()
         # Decided once, here, so that the instance's state (and its pickle or
         # copy) does not depend on whether ``is_sparse`` has been read.
@@ -743,7 +744,7 @@ class HealpixData:
             )
         if target == self.ordering:
             return self
-        self.require_dense("reordered")
+        _ = self.require_dense("reordered")
         r2n = target == "nest"
 
         def _re(arr: np.ndarray | None) -> np.ndarray | None:
@@ -815,7 +816,7 @@ class HealpixData:
         zero-filling a sparse cube would force materialization of every
         un-stored pixel and balloon memory).  Shape is preserved.
         """
-        self.require_dense("zero_outside_mask")
+        _ = self.require_dense("zero_outside_mask")
         self.validate_polarization_materialization()
         healpix_mask = self._validate_full_grid_mask(healpix_mask)
 
@@ -977,6 +978,7 @@ class HealpixData:
                 return False
         return True
 
+    @override
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, HealpixData):
             return NotImplemented

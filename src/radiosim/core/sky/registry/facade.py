@@ -48,7 +48,7 @@ class SkyLoaderRegistry:
         requires_file: bool = False,
         network_services: Sequence[str] = (),
         aliases: (
-            list[str] | tuple[str, ...] | dict[str, dict[str, Any] | None] | None
+            list[str] | tuple[str, ...] | Mapping[str, Mapping[str, Any] | None] | None
         ) = None,
         config_fields: Mapping[str, str] | Sequence[str] | None = None,
         path_options: Mapping[str, LoaderPathKind] | None = None,

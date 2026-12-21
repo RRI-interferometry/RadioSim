@@ -15,14 +15,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
+from importlib import import_module
 from io import BytesIO
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeAlias, overload
 from xml.etree import ElementTree
 
-import astropy.units as u
 import numpy as np
 import numpy.typing as npt
-from astropy.coordinates import Angle, SkyCoord
 from astroquery.vizier import VizierClass
 from typing_extensions import override
 
@@ -64,17 +63,23 @@ from .sizes import SizeRule, finish_sizes, load_sizes, resolve_size_rule
 from .spectral import IndexRule, assign_indices, index_report, resolve_index_rule
 
 if TYPE_CHECKING:
-    from astropy.table import Table
-
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.sky.containers.model import SkyModel
 
 logger = logging.getLogger(__name__)
 
+# astropy ships no type stubs: what this module takes from it enters as
+# ``Any`` here, and an astropy ``Table`` is annotated as ``Table``.
+_astropy_units: Any = import_module("astropy.units")
+_astropy_coordinates: Any = import_module("astropy.coordinates")
+Angle: Any = _astropy_coordinates.Angle
+SkyCoord: Any = _astropy_coordinates.SkyCoord
+Table: TypeAlias = Any
+
 # Units by name: ``u.deg`` is generated at run time, ``u.Unit("deg")`` is the
 # same object.
-_DEGREE = u.Unit("deg")
-_HOURANGLE = u.Unit("hourangle")
+_DEGREE = _astropy_units.Unit("deg")
+_HOURANGLE = _astropy_units.Unit("hourangle")
 
 
 # =========================================================================
@@ -786,27 +791,39 @@ class _VizierQueries(Protocol):
 
     def query_region(
         self,
-        coordinates: SkyCoord,
+        coordinates: Any,
         *,
         catalog: list[str],
-        radius: u.Quantity | None = None,
-        width: u.Quantity | None = None,
-        height: u.Quantity | None = None,
+        radius: Any = None,
+        width: Any = None,
+        height: Any = None,
     ) -> list[Table]: ...
 
     def query_region_async(
         self,
-        coordinates: SkyCoord,
+        coordinates: Any,
         *,
         catalog: list[str],
-        radius: u.Quantity | None = None,
-        width: u.Quantity | None = None,
-        height: u.Quantity | None = None,
+        radius: Any = None,
+        width: Any = None,
+        height: Any = None,
     ) -> object: ...
 
     def get_catalogs(self, catalog: str) -> list[Table]: ...
 
     def get_catalogs_async(self, catalog: str) -> object: ...
+
+
+@overload
+def _query_vizier_region(
+    v: _VizierQueries, sub: SkyRegion, vizier_table: str, *, raw: Literal[False]
+) -> list[Table]: ...
+
+
+@overload
+def _query_vizier_region(
+    v: _VizierQueries, sub: SkyRegion, vizier_table: str, *, raw: Literal[True]
+) -> object: ...
 
 
 def _query_vizier_region(
@@ -934,7 +951,7 @@ def _with_row_limit_note(
 
 def _stack_tables(tables: list[Table]) -> Table:
     """The rows of several answers of one table, in order."""
-    from astropy.table import vstack
+    vstack: Any = import_module("astropy.table").vstack
 
     if len(tables) == 1:
         return tables[0]
@@ -1127,7 +1144,7 @@ def _fetch_vizier_catalog(
                     )
                 )
                 if np.any(blank):
-                    kept = cast("Table", fallback[blank])
+                    kept = fallback[blank]
                     rows = kept if rows is None else _stack_tables([rows, kept])
         if rows is None:
             return None
@@ -1423,7 +1440,7 @@ def _extract_vizier_sources(
         sample_ra = catalog[0][info.ra_col]
         if isinstance(sample_ra, (str, np.str_)):
             try:
-                float(sample_ra)
+                _ = float(sample_ra)
             except ValueError:
                 is_sexagesimal = True
                 logger.debug(f"{catalog_key}: auto-detected sexagesimal coordinates")

@@ -21,6 +21,7 @@ import numpy as np
 from pydantic import model_validator
 from pydantic.dataclasses import dataclass
 from pydantic_core import ArgsKwargs
+from typing_extensions import override
 
 from radiosim.core.precision import PrecisionConfig
 
@@ -345,7 +346,7 @@ class SkyModel:
         # frozen, read-only arrays this normally cannot fail, but it is the
         # authoritative structural gate.
         try:
-            self.replace()
+            _ = self.replace()
         except (ValueError, TypeError) as exc:
             problems.append(f"structural: {exc}")
 
@@ -1038,6 +1039,7 @@ class SkyModel:
     # String Representation
     # =========================================================================
 
+    @override
     def __repr__(self) -> str:
         """Return a human-readable summary of the sky model.
 
@@ -1148,6 +1150,7 @@ class SkyModel:
                 return False
         return True
 
+    @override
     def __eq__(self, other: object) -> bool:
         """Bit-exact value equality.
 
