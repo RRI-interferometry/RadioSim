@@ -4,6 +4,7 @@ Provides consistent logging configuration with rich console output.
 """
 
 import logging
+from collections.abc import Mapping
 
 from rich.console import Console
 from rich.logging import RichHandler
@@ -149,7 +150,9 @@ def print_info(message: str) -> None:
     console.print(f"[info]ℹ[/info] {escape(message)}", highlight=False)
 
 
-def print_table(title: str, data: dict, title_style: str = "bold cyan") -> None:
+def print_table(
+    title: str, data: Mapping[str, object], title_style: str = "bold cyan"
+) -> None:
     """Print a formatted table from a dictionary.
 
     Keys and values are shown as plain text, never parsed as Rich markup: a
