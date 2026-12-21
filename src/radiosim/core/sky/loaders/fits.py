@@ -464,7 +464,7 @@ def _require_frequency_unit(cunit: Any, *, axis: int, filename: str) -> None:
     upper-case spellings HZ/KHZ/MHZ/GHZ are accepted by name; anything else
     is parsed with :mod:`astropy.units` and must be a frequency unit.
     """
-    import astropy.units as u
+    u: Any = importlib.import_module("astropy.units")
 
     text = "" if cunit is None else str(cunit).strip()
     if not text:
@@ -1780,7 +1780,7 @@ def load_fits_image(
             "Install it with: pixi add reproject"
         ) from e
 
-    from astropy.io import fits
+    fits: Any = importlib.import_module("astropy.io.fits")
 
     try:
         hdul = fits.open(filename)

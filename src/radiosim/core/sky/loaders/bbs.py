@@ -2067,7 +2067,7 @@ def _build_bbs_sky(
         major_arr = major_arr[mask]
         minor_arr = minor_arr[mask]
         pa_arr = pa_arr[mask]
-        sp_coeffs_list = [sp_coeffs_list[i] for i in np.flatnonzero(mask)]
+        sp_coeffs_list = [sp_coeffs_list[int(i)] for i in np.flatnonzero(mask)]
         ordinary_arr = ordinary_arr[mask]
         fixed_arr = fixed_arr[mask]
         line_number_arr = line_number_arr[mask]

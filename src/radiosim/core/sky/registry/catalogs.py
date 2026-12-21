@@ -117,7 +117,7 @@ class _CatalogBase(BaseModel):
     description: str = Field(
         ..., description="Short catalog description (1-2 sentences)"
     )
-    reference_url: str = Field("", description="ADS or documentation URL")
+    reference_url: str = Field(default="", description="ADS or documentation URL")
     loader_name: str = Field(..., description="Canonical registry loader name")
     config_section: str | None = Field(
         default=None,
@@ -136,7 +136,7 @@ class _CatalogBase(BaseModel):
     representations: tuple[str, ...] = Field(
         default=("point_sources",), description="Canonical loader representations"
     )
-    category: str = Field("catalog", description="Registry loader category")
+    category: str = Field(default="catalog", description="Registry loader category")
     network_services: tuple[str, ...] = Field(
         default=(),
         description="Network services required by this catalog loader",
@@ -150,14 +150,14 @@ class DiffuseModelEntry(_CatalogBase):
     """Metadata for a diffuse sky model (pygdsm)."""
 
     loader_name: str = Field(
-        "diffuse_sky", description="Canonical registry loader name"
+        default="diffuse_sky", description="Canonical registry loader name"
     )
     representations: tuple[str, ...] = Field(
-        ("healpix_map",), description="Canonical loader representations"
+        default=("healpix_map",), description="Canonical loader representations"
     )
-    category: str = Field("diffuse", description="Registry loader category")
+    category: str = Field(default="diffuse", description="Registry loader category")
     network_services: tuple[str, ...] = Field(
-        ("pygdsm_data",),
+        default=("pygdsm_data",),
         description="Network services required by this catalog loader",
     )
     config_fields: dict[str, str] = Field(
@@ -1230,8 +1230,10 @@ class VizierCatalogEntry(_CatalogBase):
     description: str = Field(
         ..., description="Short catalog description (1-2 sentences)"
     )
-    reference_url: str = Field("", description="ADS or documentation URL")
-    loader_name: str = Field("custom", description="Canonical registry loader name")
+    reference_url: str = Field(default="", description="ADS or documentation URL")
+    loader_name: str = Field(
+        default="custom", description="Canonical registry loader name"
+    )
     alias: str | None = Field(
         default=None, description="Registry alias for this catalog entry"
     )
@@ -1239,7 +1241,7 @@ class VizierCatalogEntry(_CatalogBase):
         default_factory=dict, description="Registry defaults bound to the alias"
     )
     network_services: tuple[str, ...] = Field(
-        ("vizier",),
+        default=("vizier",),
         description="Network services required by this catalog loader",
     )
     config_fields: dict[str, str] = Field(
@@ -1288,7 +1290,7 @@ class VizierCatalogEntry(_CatalogBase):
         ),
     )
     coords_sexagesimal: bool = Field(
-        False, description="True if coordinates are sexagesimal strings"
+        default=False, description="True if coordinates are sexagesimal strings"
     )
     position_frames: tuple[str, ...] = Field(
         default=("fk5", "icrs"),
@@ -1744,15 +1746,18 @@ class RacsTable(BaseModel):
 class RacsCatalogEntry(_CatalogBase):
     """Metadata for a RACS catalog accessed via CASDA TAP."""
 
-    loader_name: str = Field("racs", description="Canonical registry loader name")
+    loader_name: str = Field(
+        default="racs", description="Canonical registry loader name"
+    )
     config_section: str | None = Field(
-        "racs", description="YAML config section (defaults to loader_name)"
+        default="racs", description="YAML config section (defaults to loader_name)"
     )
     use_flag: str | None = Field(
-        "use_racs", description="Config enable flag (defaults to use_{loader_name})"
+        default="use_racs",
+        description="Config enable flag (defaults to use_{loader_name})",
     )
     network_services: tuple[str, ...] = Field(
-        ("casda",),
+        default=("casda",),
         description="Network services required by this catalog loader",
     )
     config_fields: dict[str, str] = Field(

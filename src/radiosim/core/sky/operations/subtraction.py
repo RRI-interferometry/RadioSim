@@ -13,6 +13,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass
+from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -197,7 +198,7 @@ def _fit_elliptical_gaussian(
     ok : bool
         ``False`` when the fit failed or produced non-physical values.
     """
-    from scipy.optimize import curve_fit
+    curve_fit: Any = import_module("scipy.optimize").curve_fit
 
     def _model(
         xy: tuple[np.ndarray, np.ndarray],
@@ -397,7 +398,7 @@ def _fit_multifreq_gaussian(
         ``False`` when the joint fit failed or produced non-physical
         geometry.
     """
-    from scipy.optimize import least_squares
+    least_squares: Any = import_module("scipy.optimize").least_squares
 
     z_per_channel = np.asarray(z_per_channel, dtype=np.float64)
     if z_per_channel.ndim != 2:
@@ -556,7 +557,7 @@ def _catalog_map_angles(
     if coordinate_frame == "icrs":
         return np.pi / 2.0 - dec_rad, ra_rad
     if coordinate_frame == "galactic":
-        from astropy.coordinates import SkyCoord
+        SkyCoord: Any = import_module("astropy.coordinates").SkyCoord
 
         galactic = SkyCoord(ra=ra_rad, dec=dec_rad, unit="rad", frame="icrs").galactic
         if not isinstance(galactic, SkyCoord):  # astropy returns a SkyCoord

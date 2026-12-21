@@ -10,8 +10,8 @@ import numpy as np
 from .core import (
     _extract_masked_column,
     _extract_text_column,
-    _find_id_column,
-    _find_name_column,
+    find_id_column,
+    find_name_column,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,8 +60,8 @@ def parse_tap_point_catalog_results(
         ra_arr = ra_raw[valid]
         dec_arr = dec_raw[valid]
         flux_arr = flux_raw[valid]
-        id_col = _find_id_column(result)
-        name_col = _find_name_column(result)
+        id_col = find_id_column(result)
+        name_col = find_name_column(result)
         source_id = (
             _extract_text_column(result, id_col)[valid] if id_col is not None else None
         )
@@ -81,11 +81,13 @@ def parse_tap_point_catalog_results(
             f"falling back to row-by-row: {e}"
         )
 
-    ra_list, dec_list, flux_list = [], [], []
+    ra_list: list[float] = []
+    dec_list: list[float] = []
+    flux_list: list[float] = []
     source_name_list: list[str] = []
     source_id_list: list[str] = []
-    id_col = _find_id_column(result)
-    name_col = _find_name_column(result)
+    id_col = find_id_column(result)
+    name_col = find_name_column(result)
     n_rows_skipped = 0
     for row in result:
         try:

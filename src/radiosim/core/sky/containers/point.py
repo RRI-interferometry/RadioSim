@@ -26,13 +26,13 @@ from pydantic.dataclasses import dataclass
 from typing_extensions import ReadOnly, override
 
 from ._shared import (
-    _FROZEN_NDARRAY_CONFIG,
-    _arrays_equal,
+    FROZEN_NDARRAY_CONFIG,
     _freeze,
-    _require_floating_array,
-    _validate_mask,
+    arrays_equal,
     as_float64_column,
+    require_floating_array,
     validate_frequency_axis,
+    validate_mask,
 )
 from .constants import SpectralType
 
@@ -194,7 +194,7 @@ def _finite_prefix_counts(table: np.ndarray, *, label: str) -> np.ndarray:
     return counts.astype(np.int64)
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class PointSpectrum:
     """Lossless multi-frequency Stokes-flux samples for point sources.
 
@@ -234,7 +234,7 @@ class PointSpectrum:
     -----------------------
     ``flux`` and optional ``stokes_*`` tables must use a floating dtype
     (``float32`` or ``float64``). Integer, complex, and object arrays are
-    rejected at construction via :func:`._shared._require_floating_array`.
+    rejected at construction via :func:`._shared.require_floating_array`.
     """
 
     flux: np.ndarray  # shape (n_freq, N), Stokes I in Jy
@@ -268,9 +268,9 @@ class PointSpectrum:
                     "table carries Q, U and V itself: nothing is taken from the "
                     "reference. Remove the statement."
                 )
-        _require_floating_array(self.flux, label="PointSpectrum.flux")
+        require_floating_array(self.flux, label="PointSpectrum.flux")
         for name in ("stokes_q", "stokes_u", "stokes_v"):
-            _require_floating_array(getattr(self, name), label=f"PointSpectrum.{name}")
+            require_floating_array(getattr(self, name), label=f"PointSpectrum.{name}")
         if self.flux.ndim != 2 or self.flux.shape[0] != self.frequencies.size:
             raise ValueError(
                 f"PointSpectrum.flux shape {self.flux.shape} does not match "
@@ -307,7 +307,7 @@ class PointSpectrum:
 
     def masked_sources(self, mask: np.ndarray) -> PointSpectrum:
         """Return a new PointSpectrum with a boolean mask applied along sources."""
-        mask = _validate_mask(mask, self.n_sources, label="PointSpectrum mask")
+        mask = validate_mask(mask, self.n_sources, label="PointSpectrum mask")
         return PointSpectrum(
             flux=self.flux[:, mask],
             frequencies=self.frequencies,
@@ -417,7 +417,7 @@ class PointSpectrum:
         if self.polarization_from_reference != other.polarization_from_reference:
             return False
         for name in ("flux", "frequencies", "stokes_q", "stokes_u", "stokes_v"):
-            if not _arrays_equal(
+            if not arrays_equal(
                 getattr(self, name),
                 getattr(other, name),
                 close=close,
@@ -464,7 +464,7 @@ def _pad_rows(rows: object, *, label: str) -> np.ndarray:
     return table
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class PointPiecewiseSpectrum:
     r"""Piecewise power-law Stokes I spectra and optional validity bounds.
 
@@ -663,7 +663,7 @@ class PointPiecewiseSpectrum:
         return np.where(self.piecewise_rows, picked, np.nan)
 
     def masked(self, mask: np.ndarray) -> PointPiecewiseSpectrum:
-        mask = _validate_mask(mask, self.n_sources, label="PointPiecewiseSpectrum mask")
+        mask = validate_mask(mask, self.n_sources, label="PointPiecewiseSpectrum mask")
         return PointPiecewiseSpectrum(
             break_frequencies=self.break_frequencies[mask],
             segment_indices=self.segment_indices[mask],
@@ -704,7 +704,7 @@ class PointPiecewiseSpectrum:
 # =============================================================================
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class PointPolarizationTable:
     r"""Opt-in Q, U, V spectra that do not follow Stokes I.
 
@@ -760,7 +760,7 @@ class PointPolarizationTable:
         n = freqs.shape[0]
         for name in ("stokes_q", "stokes_u", "stokes_v"):
             arr = getattr(self, name)
-            _require_floating_array(arr, label=f"PointPolarizationTable.{name}")
+            require_floating_array(arr, label=f"PointPolarizationTable.{name}")
             if arr.shape != freqs.shape:
                 raise ValueError(
                     f"PointPolarizationTable.{name} shape {arr.shape} does not "
@@ -867,7 +867,7 @@ class PointPolarizationTable:
         return not bool(np.any(self.table_rows))
 
     def masked(self, mask: np.ndarray) -> PointPolarizationTable:
-        mask = _validate_mask(mask, self.n_sources, label="PointPolarizationTable mask")
+        mask = validate_mask(mask, self.n_sources, label="PointPolarizationTable mask")
         return PointPolarizationTable(
             frequencies=self.frequencies[mask],
             stokes_q=self.stokes_q[mask],
@@ -917,7 +917,7 @@ class PointPolarizationTable:
 # =============================================================================
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class PointMorphology:
     """Gaussian morphology per source (all three axes are mandatory).
 
@@ -939,7 +939,7 @@ class PointMorphology:
             ("minor_arcsec", self.minor_arcsec),
             ("pa_deg", self.pa_deg),
         ):
-            _require_floating_array(arr, label=f"PointMorphology.{name}")
+            require_floating_array(arr, label=f"PointMorphology.{name}")
         n = len(self.major_arcsec)
         for name, arr in (
             ("minor_arcsec", self.minor_arcsec),
@@ -959,7 +959,7 @@ class PointMorphology:
         return int(len(self.major_arcsec))
 
     def masked(self, mask: np.ndarray) -> PointMorphology:
-        mask = _validate_mask(mask, self.n_sources, label="PointMorphology mask")
+        mask = validate_mask(mask, self.n_sources, label="PointMorphology mask")
         return PointMorphology(
             major_arcsec=self.major_arcsec[mask],
             minor_arcsec=self.minor_arcsec[mask],
@@ -972,7 +972,7 @@ class PointMorphology:
         self, other: PointMorphology, *, close: bool, rtol: float, atol: float
     ) -> bool:
         for name in ("major_arcsec", "minor_arcsec", "pa_deg"):
-            if not _arrays_equal(
+            if not arrays_equal(
                 getattr(self, name),
                 getattr(other, name),
                 close=close,
@@ -989,7 +989,7 @@ class PointMorphology:
         return self._compare(other, close=False, rtol=0.0, atol=0.0)
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class PointPolarization:
     """Polarisation extras per source.
 
@@ -1014,7 +1014,7 @@ class PointPolarization:
         return int(len(self.rotation_measure))
 
     def masked(self, mask: np.ndarray) -> PointPolarization:
-        mask = _validate_mask(mask, self.n_sources, label="PointPolarization mask")
+        mask = validate_mask(mask, self.n_sources, label="PointPolarization mask")
         return PointPolarization(rotation_measure=self.rotation_measure[mask])
 
     __hash__ = None  # type: ignore[assignment]
@@ -1022,7 +1022,7 @@ class PointPolarization:
     def _compare(
         self, other: PointPolarization, *, close: bool, rtol: float, atol: float
     ) -> bool:
-        return _arrays_equal(
+        return arrays_equal(
             self.rotation_measure,
             other.rotation_measure,
             close=close,
@@ -1037,7 +1037,7 @@ class PointPolarization:
         return self._compare(other, close=False, rtol=0.0, atol=0.0)
 
 
-@dataclass(frozen=True, eq=False, config=_FROZEN_NDARRAY_CONFIG)
+@dataclass(frozen=True, eq=False, config=FROZEN_NDARRAY_CONFIG)
 class PointMetadata:
     """Free-form per-source metadata: source_name, source_id, extra_columns.
 
@@ -1068,7 +1068,7 @@ class PointMetadata:
                 f"{type(value).__name__}."
             )
         normalized: dict[str, np.ndarray] = {}
-        for name, arr in value.items():
+        for name, arr in cast("dict[str, object]", value).items():
             arr_np = np.asarray(arr)
             if arr_np.ndim != 1:
                 raise ValueError(
@@ -1122,7 +1122,7 @@ class PointMetadata:
     def masked(self, mask: np.ndarray) -> PointMetadata:
         n = self.n_sources()
         if n is not None:
-            mask = _validate_mask(mask, n, label="PointMetadata mask")
+            mask = validate_mask(mask, n, label="PointMetadata mask")
         return PointMetadata(
             source_name=self.source_name[mask]
             if self.source_name is not None
@@ -1145,7 +1145,7 @@ class PointMetadata:
         self, other: PointMetadata, *, close: bool, rtol: float, atol: float
     ) -> bool:
         for name in ("source_name", "source_id"):
-            if not _arrays_equal(
+            if not arrays_equal(
                 getattr(self, name),
                 getattr(other, name),
                 close=close,
@@ -1156,7 +1156,7 @@ class PointMetadata:
         if self.extra_columns.keys() != other.extra_columns.keys():
             return False
         for name in sorted(self.extra_columns):
-            if not _arrays_equal(
+            if not arrays_equal(
                 self.extra_columns[name],
                 other.extra_columns[name],
                 close=close,
@@ -1308,10 +1308,8 @@ class PointSourceData:
     @model_validator(mode="after")
     def _validate_lengths(self) -> PointSourceData:
         for name in self._CORE_FIELDS:
-            _require_floating_array(
-                getattr(self, name), label=f"PointSourceData.{name}"
-            )
-        _require_floating_array(
+            require_floating_array(getattr(self, name), label=f"PointSourceData.{name}")
+        require_floating_array(
             self.spectral_coeffs, label="PointSourceData.spectral_coeffs"
         )
 
@@ -2144,7 +2142,7 @@ class PointSourceData:
 
     def masked(self, mask: np.ndarray) -> PointSourceData:
         """Return new instance with boolean mask applied to all arrays."""
-        mask = _validate_mask(mask, self.n_sources, label="PointSourceData mask")
+        mask = validate_mask(mask, self.n_sources, label="PointSourceData mask")
         return PointSourceData(
             ra_rad=self.ra_rad[mask],
             dec_rad=self.dec_rad[mask],
@@ -2307,7 +2305,7 @@ class PointSourceData:
             "ordinary_polynomial_mask",
             "fixed_polarization_mask",
         ):
-            if not _arrays_equal(
+            if not arrays_equal(
                 getattr(self, name),
                 getattr(other, name),
                 close=close,
@@ -2478,13 +2476,14 @@ class TangentPolarizationFrame:
             return payload
         if not isinstance(payload, Mapping):
             raise ValueError("a declared tangent frame must be a mapping")
-        unknown = set(payload) - set(TANGENT_POLARIZATION_KEYS)
+        declared = cast("Mapping[str, object]", payload)
+        unknown = set(declared) - set(TANGENT_POLARIZATION_KEYS)
         if unknown:
             raise ValueError(f"unknown tangent frame keys {sorted(unknown)}")
-        missing = set(TANGENT_POLARIZATION_KEYS) - set(payload)
+        missing = set(TANGENT_POLARIZATION_KEYS) - set(declared)
         if missing:
             raise ValueError(f"missing tangent frame keys {sorted(missing)}")
-        return cls(**{key: str(payload[key]) for key in TANGENT_POLARIZATION_KEYS})
+        return cls(**{key: str(declared[key]) for key in TANGENT_POLARIZATION_KEYS})
 
     @staticmethod
     def to_canonical(

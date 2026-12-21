@@ -22,6 +22,7 @@ Conventions
 from __future__ import annotations
 
 import logging
+from importlib import import_module
 from typing import Any
 
 import numpy as np
@@ -186,7 +187,7 @@ def compute_frequency_correlation(
 
 def _get_window(name: str, n: int) -> np.ndarray:
     """Return an RMS-normalised window of length ``n``."""
-    from scipy.signal import windows as _sigw
+    _sigw: Any = import_module("scipy.signal.windows")
 
     name = name.lower()
     if name == "none":
@@ -238,7 +239,7 @@ def compute_delay_spectrum(
     """
     if cube.ndim != 2:
         raise ValueError(f"cube must be 2-D (n_freq, n_pix), got {cube.shape}")
-    n_freq, n_pix = cube.shape
+    n_freq, _ = cube.shape
 
     frequencies_hz = validate_frequency_axis(
         frequencies_hz, label="compute_delay_spectrum frequencies_hz", ascending=True
@@ -304,10 +305,11 @@ def compute_kparallel(
     np.ndarray
         ``k_parallel`` in Mpc^-1, same shape as ``tau_s``.
     """
-    if cosmology is None:
-        from astropy.cosmology import Planck15 as cosmology
+    cosmo: Any = (
+        import_module("astropy.cosmology").Planck15 if cosmology is None else cosmology
+    )
 
-    h_kms_mpc = cosmology.H(z).to("km/s/Mpc").value  # km/s/Mpc
+    h_kms_mpc = cosmo.H(z).to("km/s/Mpc").value  # km/s/Mpc
     c_kms = _C_LIGHT / 1e3  # km/s
     return (
         2.0 * np.pi * np.asarray(tau_s) * h_kms_mpc * F_21_HZ / (c_kms * (1.0 + z) ** 2)
@@ -351,7 +353,7 @@ def gaussianity_stats(
         ``normaltest_stat``, ``normaltest_p`` (D'Agostino K^2), and
         optionally ``shapiro_stat``, ``shapiro_p``.
     """
-    from scipy import stats as _stats
+    _stats: Any = import_module("scipy.stats")
 
     x = np.asarray(values).ravel()
     x = x[np.isfinite(x)]

@@ -26,8 +26,8 @@ from .engine import (
 )
 from .options import PrepareSkyOptions
 from .regrid import (
-    _resolve_requested_healpix_frequencies,
-    _validate_requested_healpix_grid,
+    resolve_requested_healpix_frequencies,
+    validate_requested_healpix_grid,
 )
 
 
@@ -123,7 +123,7 @@ def prepare_sky_model(
             if model.point is not None:
                 model.point.reject_gaussian_rasterization("HEALPix preparation")
 
-    requested_freqs = _resolve_requested_healpix_frequencies(frequencies)
+    requested_freqs = resolve_requested_healpix_frequencies(frequencies)
     if requested_freqs is not None:
         # D10: every sampled spectrum and cube must already hold the requested
         # frequencies (within the match tolerance) -- on every output path, the
@@ -143,7 +143,7 @@ def prepare_sky_model(
     carry_native_identity = has_native_attachment and len(models) > 1
     if carry_native_identity:
         if target == SkyFormat.HEALPIX:
-            _validate_requested_healpix_grid(models, nside, requested_freqs)
+            validate_requested_healpix_grid(models, nside, requested_freqs)
         _require_carriable_native_frames(models, target)
 
     # Single-model fast path: when no combine is needed and the caller didn't
@@ -180,7 +180,7 @@ def prepare_sky_model(
 
     if target == SkyFormat.HEALPIX:
         if sky.healpix is not None:
-            _validate_requested_healpix_grid([sky], nside, requested_freqs)
+            validate_requested_healpix_grid([sky], nside, requested_freqs)
             if sky.point is not None and not sky.point.is_empty:
                 # A single hybrid input: bin its point sources into its own
                 # map, by the rule combining several inputs into a map uses.

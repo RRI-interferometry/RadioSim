@@ -9,12 +9,19 @@ module paths.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ..containers._shared import validate_frequency_axis
 from . import healpix_geometry
 from .frequencies import validate_observation_frequencies
 from .healpix_geometry import pixel_solid_angle
 from .precision import get_sky_storage_dtype, require_precision
 from .region_filter import apply_point_region_filter
+
+if TYPE_CHECKING:
+    from .point_builder import point_source_data_from_mapping
+
+del TYPE_CHECKING
 
 
 def __getattr__(name: str):

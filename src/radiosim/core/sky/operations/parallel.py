@@ -25,7 +25,7 @@ import sys
 import traceback
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ..registry import loader_registry
 from ..support.precision import require_precision
@@ -134,13 +134,18 @@ class LoaderExecutionRecord:
             if not line.startswith(LOADER_EXECUTION_HISTORY_PREFIX):
                 continue
             try:
-                payload = json.loads(line[len(LOADER_EXECUTION_HISTORY_PREFIX) :])
+                payload: object = json.loads(
+                    line[len(LOADER_EXECUTION_HISTORY_PREFIX) :]
+                )
             except (ValueError, TypeError):
                 return None
-            if not isinstance(payload, dict) or set(payload) != _RECORD_FIELDS:
+            if not isinstance(payload, dict):
+                return None
+            fields = cast("dict[str, Any]", payload)
+            if frozenset(fields) != _RECORD_FIELDS:
                 return None
             try:
-                return cls(**payload)
+                return cls(**fields)
             except (TypeError, ValueError):
                 return None
         return None
@@ -200,7 +205,7 @@ def _main_label(reexecuted: str) -> str:
     return os.path.basename(reexecuted) if os.sep in reexecuted else reexecuted
 
 
-def _run_one_loader(method_name: str, kw: dict, offline: bool) -> SkyModel:
+def _run_one_loader(method_name: str, kw: dict[str, Any], offline: bool) -> SkyModel:
     """Worker entry point reused by both thread and process executors.
 
     The resolved offline policy is installed *before* the loader callable is
@@ -418,7 +423,9 @@ def load_models_parallel(
     )
 
     with pool:
-        future_to_loader: dict[concurrent.futures.Future, tuple[int, str]] = {}
+        future_to_loader: dict[
+            concurrent.futures.Future[SkyModel], tuple[int, str]
+        ] = {}
         for index, (method_name, kwargs) in enumerate(loaders):
             kw = dict(kwargs)
             if precision is not None and "precision" not in kw:

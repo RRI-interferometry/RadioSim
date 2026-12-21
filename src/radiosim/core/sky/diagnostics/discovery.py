@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from radiosim.utils.vizier_host import validate_vizier_host
 
@@ -20,7 +21,7 @@ from ..support.healpy import lazy_healpy as hp
 def estimate_healpix_memory(
     nside: int,
     n_frequencies: int,
-    dtype: np.dtype | type = np.float32,
+    dtype: npt.DTypeLike = np.float32,
     n_stokes: int = 1,
 ) -> dict[str, Any]:
     """

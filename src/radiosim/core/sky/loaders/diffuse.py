@@ -67,8 +67,8 @@ def _pysm3() -> Any:
         ``(pysm3, pysm3.units)``.
     """
     try:
-        pysm3: Any = importlib.import_module("pysm3")
-        pysm3_units: Any = importlib.import_module("pysm3.units")
+        import pysm3
+        import pysm3.units as pysm3_units
     except ImportError as exc:
         raise ImportError(
             "Loading PySM3 sky models requires the optional 'pysm3' package. "

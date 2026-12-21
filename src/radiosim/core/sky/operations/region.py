@@ -30,7 +30,7 @@ from ..containers.footprint import (
     DEFAULT_COVERAGE_FOOTPRINT_COORDINATE_FRAME,
     DEFAULT_COVERAGE_FOOTPRINT_NSIDE,
     SkyFootprint,
-    _normalize_coordinate_frame,
+    normalize_coordinate_frame,
 )
 from ..support.healpy import lazy_healpy as hp
 
@@ -382,7 +382,7 @@ class SkyCircleRegion(SkyRegion):
         nest: bool = False,
     ) -> np.ndarray:
         npix = hp.nside2npix(nside)
-        frame = _normalize_coordinate_frame(coordinate_frame)
+        frame = normalize_coordinate_frame(coordinate_frame)
         center = self.center.galactic if frame == "galactic" else self.center
         lon_rad = center.spherical.lon.rad
         lat_rad = center.spherical.lat.rad
@@ -405,7 +405,7 @@ class SkyCircleRegion(SkyRegion):
         # ``radius + margin`` of the circle's centre: an exact centre-inside
         # query on the dilated disc.
         npix = hp.nside2npix(nside)
-        frame = _normalize_coordinate_frame(coordinate_frame)
+        frame = normalize_coordinate_frame(coordinate_frame)
         center = self.center.galactic if frame == "galactic" else self.center
         vec = hp.ang2vec(np.pi / 2 - center.spherical.lat.rad, center.spherical.lon.rad)
         dilated = min(self.radius.rad + _cover_margin_rad(nside), np.pi)
@@ -554,7 +554,7 @@ class CoordinateRangeRegion(SkyRegion):
         *,
         nest: bool = False,
     ) -> np.ndarray:
-        frame = _normalize_coordinate_frame(coordinate_frame)
+        frame = normalize_coordinate_frame(coordinate_frame)
         npix = hp.nside2npix(nside)
         mask = np.zeros(npix, dtype=bool)
         if frame == "icrs":
@@ -622,7 +622,7 @@ class CoordinateRangeRegion(SkyRegion):
         *,
         nest: bool = False,
     ) -> np.ndarray:
-        frame = _normalize_coordinate_frame(coordinate_frame)
+        frame = normalize_coordinate_frame(coordinate_frame)
         npix = hp.nside2npix(nside)
         margin = _cover_margin_rad(nside)
         mask = np.zeros(npix, dtype=bool)
@@ -778,7 +778,7 @@ class SkyRectangleRegion(SkyRegion):
         margin_rad: float,
     ) -> np.ndarray:
         """Pixels whose centre passes the hemisphere test widened by ``margin``."""
-        frame = _normalize_coordinate_frame(coordinate_frame)
+        frame = normalize_coordinate_frame(coordinate_frame)
         npix = hp.nside2npix(nside)
         mask = np.zeros(npix, dtype=bool)
         if frame == "icrs":

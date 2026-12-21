@@ -370,7 +370,7 @@ def _require_table(tables: list[Table], info: VizierCatalogEntry) -> Table:
     return table
 
 
-def _find_name_column(catalog: Table) -> str | None:
+def find_name_column(catalog: Table) -> str | None:
     """Best-effort lookup for a stable source-name column."""
     lowered = {name.lower(): name for name in catalog.colnames}
     exact = (
@@ -389,7 +389,7 @@ def _find_name_column(catalog: Table) -> str | None:
     return None
 
 
-def _find_id_column(catalog: Table) -> str | None:
+def find_id_column(catalog: Table) -> str | None:
     """Best-effort lookup for a stable source-identifier column."""
     lowered = {name.lower(): name for name in catalog.colnames}
     exact = (
@@ -1521,13 +1521,13 @@ def _extract_vizier_sources(
         return _empty_vizier_sources()
 
     valid_indices = np.where(flux_valid)[0]
-    name_col = _find_name_column(catalog)
+    name_col = find_name_column(catalog)
     source_name = (
         _extract_text_column(catalog, name_col)[valid_indices]
         if name_col is not None
         else None
     )
-    id_col = _find_id_column(catalog)
+    id_col = find_id_column(catalog)
     source_id = (
         _extract_text_column(catalog, id_col)[valid_indices]
         if id_col is not None
