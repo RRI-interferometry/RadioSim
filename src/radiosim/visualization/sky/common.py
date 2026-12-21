@@ -8,6 +8,7 @@ construction-time ``self._sky`` binding have been removed.
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -15,10 +16,12 @@ import numpy as np
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
+    from radiosim.core.sky.containers.healpix import HealpixData
     from radiosim.core.sky.containers.model import SkyModel
+    from radiosim.core.sky.containers.point import PointSourceData
 
 
-_COLORBAR_LABELS = {
+COLORBAR_LABELS = {
     "flux": "Flux density (Jy)",
     "flux_log": "log$_{10}$(Flux density / Jy)",
     "spectral_index": "Spectral index",
@@ -46,47 +49,75 @@ _COORD_LABELS = {
 }
 
 
-def _freq_label(freq_hz: float) -> str:
+def freq_label(freq_hz: float) -> str:
     """Format a frequency in Hz for display."""
     if freq_hz >= 1e9:
         return f"{freq_hz / 1e9:.1f} GHz"
     return f"{freq_hz / 1e6:.1f} MHz"
 
 
-def _auto_title(sky: SkyModel, suffix: str, frequency: float | None = None) -> str:
+def auto_title(sky: SkyModel, suffix: str, frequency: float | None = None) -> str:
     """Build a plot title from model metadata."""
     parts: list[str] = []
     if sky.model_name:
         parts.append(sky.model_name.upper().replace("_", " "))
     if frequency is not None:
-        parts.append(_freq_label(frequency))
+        parts.append(freq_label(frequency))
     if sky.healpix is not None:
         parts.append(f"nside={sky.healpix.nside}")
     meta = " — ".join(parts) if parts else "Sky Model"
     return f"{meta} — {suffix}"
 
 
-def _validate_plot_mode(sky: SkyModel, required: str) -> None:
+def _missing_point_payload(sky: SkyModel) -> ValueError:
+    return ValueError(
+        f"Plot requires point-source data, but this SkyModel "
+        f"(model='{sky.model_name}') has no point payload. "
+        "Load a point-source catalog or use "
+        "radiosim.core.sky.materialize_point_sources_model("
+        "sky, ..., lossy=True) first."
+    )
+
+
+def _missing_healpix_payload(sky: SkyModel) -> ValueError:
+    return ValueError(
+        f"Plot requires HEALPix maps, but this SkyModel "
+        f"(model='{sky.model_name}') has no HEALPix payload. "
+        "Load a diffuse model or materialize a HEALPix payload first."
+    )
+
+
+def validate_plot_mode(sky: SkyModel, required: str) -> None:
     """Raise ValueError if the model lacks the required data."""
     if required == "point_sources":
         if not sky.has_point_sources:
-            raise ValueError(
-                f"Plot requires point-source data, but this SkyModel "
-                f"(model='{sky.model_name}') has no point payload. "
-                "Load a point-source catalog or use "
-                "radiosim.core.sky.materialize_point_sources_model("
-                "sky, ..., lossy=True) first."
-            )
+            raise _missing_point_payload(sky)
     elif required == "healpix":
         if sky.healpix is None:
-            raise ValueError(
-                f"Plot requires HEALPix maps, but this SkyModel "
-                f"(model='{sky.model_name}') has no HEALPix payload. "
-                "Load a diffuse model or materialize a HEALPix payload first."
-            )
+            raise _missing_healpix_payload(sky)
 
 
-def _resolve_plot_frequency(sky: SkyModel, frequency: float | None) -> float:
+def require_point_payload(sky: SkyModel) -> PointSourceData:
+    """Return the non-empty point payload; raise as ``validate_plot_mode`` does.
+
+    ``sky.has_point_sources`` is exactly ``point is not None and not
+    point.is_empty``, so this refuses the same models with the same message.
+    """
+    point = sky.point
+    if point is None or point.is_empty:
+        raise _missing_point_payload(sky)
+    return point
+
+
+def require_healpix_payload(sky: SkyModel) -> HealpixData:
+    """Return the HEALPix payload; raise as ``validate_plot_mode`` does."""
+    healpix = sky.healpix
+    if healpix is None:
+        raise _missing_healpix_payload(sky)
+    return healpix
+
+
+def resolve_plot_frequency(sky: SkyModel, frequency: float | None) -> float:
     """Pick the best frequency for plotting from what is available."""
     if frequency is not None:
         return float(frequency)
@@ -97,28 +128,28 @@ def _resolve_plot_frequency(sky: SkyModel, frequency: float | None) -> float:
     raise ValueError("No frequency specified and none available in the model.")
 
 
-def _get_color_data(sky: SkyModel, color_by: str) -> tuple[np.ndarray, str]:
+def get_color_data(sky: SkyModel, color_by: str) -> tuple[np.ndarray, str]:
     """Return point-source color values and colorbar label."""
     mapping = {
         "flux": (
             sky.point.flux if sky.point is not None else None,
-            _COLORBAR_LABELS["flux"],
+            COLORBAR_LABELS["flux"],
         ),
         "spectral_index": (
             sky.point.spectral_index if sky.point is not None else None,
-            _COLORBAR_LABELS["spectral_index"],
+            COLORBAR_LABELS["spectral_index"],
         ),
         "stokes_q": (
             sky.point.stokes_q if sky.point is not None else None,
-            _COLORBAR_LABELS["stokes_q"],
+            COLORBAR_LABELS["stokes_q"],
         ),
         "stokes_u": (
             sky.point.stokes_u if sky.point is not None else None,
-            _COLORBAR_LABELS["stokes_u"],
+            COLORBAR_LABELS["stokes_u"],
         ),
         "stokes_v": (
             sky.point.stokes_v if sky.point is not None else None,
-            _COLORBAR_LABELS["stokes_v"],
+            COLORBAR_LABELS["stokes_v"],
         ),
     }
     if color_by not in mapping:
@@ -134,7 +165,7 @@ def _get_color_data(sky: SkyModel, color_by: str) -> tuple[np.ndarray, str]:
     return values, label
 
 
-def _rotate_coords(
+def rotate_coords(
     ra_rad: np.ndarray,
     dec_rad: np.ndarray,
     coord: str | None,
@@ -145,9 +176,9 @@ def _rotate_coords(
         lon[lon > np.pi] -= 2 * np.pi
         return lon, dec_rad
 
-    from healpy.rotator import Rotator
-
-    rotator = Rotator(coord=["C", coord])
+    # healpy ships no type information.
+    rotator_module: Any = import_module("healpy.rotator")
+    rotator = rotator_module.Rotator(coord=["C", coord])
     theta = np.pi / 2 - dec_rad
     theta_rot, phi_rot = rotator(theta, ra_rad)
     lat = np.pi / 2 - theta_rot
@@ -187,14 +218,14 @@ def _healpy_coord(map_frame: str, coord: str | list[str] | None) -> str | list[s
     return letters
 
 
-def _healpy_view(
+def healpy_view(
     map_data: np.ndarray,
     *,
     sky: SkyModel,
     projection: str = "mollweide",
     coord: str | list[str] | None = None,
     rot: tuple[float, ...] | None = None,
-    **kwargs,
+    **kwargs: Any,
 ) -> None:
     """Dispatch to the appropriate healpy view function.
 
@@ -202,7 +233,8 @@ def _healpy_view(
     is the frame the map is stored in, and ``coord`` is the display frame
     (see :func:`_healpy_coord`).
     """
-    import healpy as hp
+    # healpy ships no type information.
+    hp: Any = import_module("healpy")
 
     if sky.healpix is None:
         raise ValueError("A HEALPix view needs a SkyModel with a HEALPix payload.")
@@ -225,8 +257,6 @@ def ring_ordered(healpix: object, values: np.ndarray) -> np.ndarray:
     otherwise, so every map the plotters hand on is RING whatever the
     payload's own ``ordering``.
     """
-    from importlib import import_module
-
     data = np.asarray(values)
     if not getattr(healpix, "is_nested", False):
         return data
@@ -234,7 +264,7 @@ def ring_ordered(healpix: object, values: np.ndarray) -> np.ndarray:
     return np.asarray(hp.reorder(data, n2r=True), dtype=data.dtype)
 
 
-def _get_stokes_map(
+def get_stokes_map(
     sky: SkyModel,
     stokes: str,
     frequency: float,
@@ -247,7 +277,7 @@ def _get_stokes_map(
     if stokes == "I":
         if healpix is None:
             return None, "Stokes I"
-        idx = sky.healpix.resolve_frequency_index(frequency)
+        idx = healpix.resolve_frequency_index(frequency)
         return ring_ordered(healpix, healpix.maps[idx]), "Stokes I"
     if healpix is None:
         return None, f"Stokes {stokes}"
@@ -263,13 +293,13 @@ def _get_stokes_map(
     if stokes_maps is None:
         return None, f"Stokes {stokes}"
 
-    idx = sky.healpix.resolve_frequency_index(frequency)
+    idx = healpix.resolve_frequency_index(frequency)
     if idx < len(stokes_maps):
         return ring_ordered(healpix, stokes_maps[idx]), f"Stokes {stokes}"
     return None, f"Stokes {stokes}"
 
 
-def _get_stokes_cube(sky: SkyModel, stokes: str) -> np.ndarray:
+def get_stokes_cube(sky: SkyModel, stokes: str) -> np.ndarray:
     """Return the full ``(n_freq, npix)`` cube for a Stokes parameter, RING order."""
     if sky.healpix is None:
         cube = None
@@ -291,7 +321,7 @@ def _get_stokes_cube(sky: SkyModel, stokes: str) -> np.ndarray:
     return ring_ordered(sky.healpix, np.asarray(cube))
 
 
-def _scatter_sky(
+def scatter_sky(
     lon: np.ndarray,
     lat: np.ndarray,
     values: np.ndarray,
@@ -346,10 +376,10 @@ def _scatter_sky(
             vmax=vmax,
             rasterized=True,
         )
-    fig.colorbar(sc, ax=ax, label=cbar_label, shrink=0.6)
+    _ = fig.colorbar(sc, ax=ax, label=cbar_label, shrink=0.6)
     ax.grid(True, alpha=0.3)
     xlabel, ylabel = _COORD_LABELS.get(coord, ("RA", "Dec"))
-    ax.set_xlabel(xlabel + " [deg]" if projection == "cartesian" else xlabel)
-    ax.set_ylabel(ylabel + " [deg]" if projection == "cartesian" else ylabel)
-    ax.set_title(title)
+    _ = ax.set_xlabel(xlabel + " [deg]" if projection == "cartesian" else xlabel)
+    _ = ax.set_ylabel(ylabel + " [deg]" if projection == "cartesian" else ylabel)
+    _ = ax.set_title(title)
     return fig

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from importlib import import_module
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from .common import (
-    _auto_title,
-    _get_stokes_cube,
-    _get_stokes_map,
-    _resolve_plot_frequency,
-    _validate_plot_mode,
+    auto_title,
+    get_stokes_cube,
+    get_stokes_map,
+    resolve_plot_frequency,
+    validate_plot_mode,
 )
 
 if TYPE_CHECKING:
@@ -31,13 +32,14 @@ def plot_pixel_histogram(
     title: str | None = None,
 ) -> Figure:
     """Histogram of HEALPix pixel values at a single frequency."""
-    from scipy import stats as _stats
+    # scipy ships no type information.
+    _stats: Any = import_module("scipy.stats")
 
     from radiosim.core.sky.diagnostics.analysis import gaussianity_stats
 
-    _validate_plot_mode(sky, "healpix")
-    freq = _resolve_plot_frequency(sky, frequency)
-    sky_map, _ = _get_stokes_map(sky, stokes, freq)
+    validate_plot_mode(sky, "healpix")
+    freq = resolve_plot_frequency(sky, frequency)
+    sky_map, _ = get_stokes_map(sky, stokes, freq)
     if sky_map is None:
         raise ValueError(f"Stokes {stokes} data not available for this SkyModel.")
 
@@ -47,7 +49,7 @@ def plot_pixel_histogram(
     values = np.asarray(sky_map).ravel()
     values = values[np.isfinite(values)]
 
-    ax.hist(
+    _ = ax.hist(
         values,
         bins=bins,
         density=True,
@@ -60,7 +62,7 @@ def plot_pixel_histogram(
         mu, sigma = float(np.mean(values)), float(np.std(values))
         if sigma > 0:
             x = np.linspace(values.min(), values.max(), 500)
-            ax.plot(
+            _ = ax.plot(
                 x,
                 _stats.norm.pdf(x, mu, sigma),
                 "r-",
@@ -75,7 +77,7 @@ def plot_pixel_histogram(
             f"excess kurt = {stats['excess_kurtosis']:.3f}\n"
             f"D'Agostino p = {stats['normaltest_p']:.2e}"
         )
-        ax.text(
+        _ = ax.text(
             0.02,
             0.98,
             note,
@@ -86,14 +88,14 @@ def plot_pixel_histogram(
             bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.8},
         )
 
-    ax.set_xlabel(f"Stokes {stokes}")
-    ax.set_ylabel("Probability density")
-    ax.set_title(
+    _ = ax.set_xlabel(f"Stokes {stokes}")
+    _ = ax.set_ylabel("Probability density")
+    _ = ax.set_title(
         title
         if title is not None
-        else _auto_title(sky, f"Pixel PDF (Stokes {stokes})", freq)
+        else auto_title(sky, f"Pixel PDF (Stokes {stokes})", freq)
     )
-    ax.legend(loc="upper right", fontsize=9)
+    _ = ax.legend(loc="upper right", fontsize=9)
     plt.subplots_adjust(left=0.1, right=0.97, top=0.90, bottom=0.12)
     return fig
 
@@ -106,7 +108,7 @@ def plot_variance_spectrum(
     title: str | None = None,
 ) -> Figure:
     """Mean, variance, and coefficient-of-variation vs frequency."""
-    _validate_plot_mode(sky, "healpix")
+    validate_plot_mode(sky, "healpix")
     if sky.healpix is None or len(sky.healpix.frequencies) < 2:
         raise ValueError(
             "variance_spectrum requires at least 2 observation frequencies."
@@ -115,7 +117,7 @@ def plot_variance_spectrum(
     import matplotlib.pyplot as plt
 
     freqs_mhz = np.asarray(sky.healpix.frequencies) / 1e6
-    maps = _get_stokes_cube(sky, stokes)
+    maps = get_stokes_cube(sky, stokes)
 
     means = maps.mean(axis=1)
     stds = maps.std(axis=1)
@@ -161,10 +163,10 @@ def plot_variance_spectrum(
                 )
                 axes[2].legend(fontsize=9)
 
-    fig.suptitle(
+    _ = fig.suptitle(
         title
         if title is not None
-        else _auto_title(sky, f"Variance / Mean / CV — Stokes {stokes}"),
+        else auto_title(sky, f"Variance / Mean / CV — Stokes {stokes}"),
         fontsize=14,
         y=1.02,
     )
@@ -183,7 +185,7 @@ def plot_frequency_spectra(
     title: str | None = None,
 ) -> Figure:
     """Per-pixel frequency spectra, plus mean ± 1σ envelope."""
-    _validate_plot_mode(sky, "healpix")
+    validate_plot_mode(sky, "healpix")
     if sky.healpix is None or len(sky.healpix.frequencies) < 2:
         raise ValueError(
             "frequency_spectra requires at least 2 observation frequencies."
@@ -192,7 +194,7 @@ def plot_frequency_spectra(
     import matplotlib.pyplot as plt
 
     freqs_mhz = np.asarray(sky.healpix.frequencies) / 1e6
-    maps = _get_stokes_cube(sky, stokes)
+    maps = get_stokes_cube(sky, stokes)
 
     if pixel_indices is None:
         rng = np.random.default_rng(seed)
@@ -207,13 +209,13 @@ def plot_frequency_spectra(
         ax2 = None
 
     for p in pixel_indices:
-        ax1.plot(freqs_mhz, maps[:, p], alpha=0.6, label=f"pix {int(p)}")
+        _ = ax1.plot(freqs_mhz, maps[:, p], alpha=0.6, label=f"pix {int(p)}")
 
-    ax1.set_xlabel("Frequency [MHz]")
-    ax1.set_ylabel(f"Stokes {stokes}")
-    ax1.set_title("Individual pixel spectra")
-    ax1.legend(fontsize=7, ncol=2)
-    ax1.grid(True, alpha=0.3)
+    _ = ax1.set_xlabel("Frequency [MHz]")
+    _ = ax1.set_ylabel(f"Stokes {stokes}")
+    _ = ax1.set_title("Individual pixel spectra")
+    _ = ax1.legend(fontsize=7, ncol=2)
+    _ = ax1.grid(True, alpha=0.3)
 
     if ax2 is not None:
         mean_spec = maps.mean(axis=1)
@@ -233,10 +235,10 @@ def plot_frequency_spectra(
         ax2.legend()
         ax2.grid(True, alpha=0.3)
 
-    fig.suptitle(
+    _ = fig.suptitle(
         title
         if title is not None
-        else _auto_title(sky, f"Frequency spectra — Stokes {stokes}"),
+        else auto_title(sky, f"Frequency spectra — Stokes {stokes}"),
         fontsize=14,
         y=1.02,
     )
@@ -253,7 +255,7 @@ def plot_frequency_waterfall(
     title: str | None = None,
 ) -> Figure:
     """2-D (frequency × pixel) waterfall image."""
-    _validate_plot_mode(sky, "healpix")
+    validate_plot_mode(sky, "healpix")
     if sky.healpix is None or len(sky.healpix.frequencies) < 2:
         raise ValueError(
             "frequency_waterfall requires at least 2 observation frequencies."
@@ -262,7 +264,7 @@ def plot_frequency_waterfall(
     import matplotlib.pyplot as plt
 
     freqs_mhz = np.asarray(sky.healpix.frequencies) / 1e6
-    maps = _get_stokes_cube(sky, stokes)
+    maps = get_stokes_cube(sky, stokes)
     if pixel_stride < 1:
         raise ValueError(f"pixel_stride must be >= 1, got {pixel_stride}")
     cube = maps[:, ::pixel_stride]
@@ -274,7 +276,7 @@ def plot_frequency_waterfall(
         fig, ax1 = plt.subplots(1, 1, figsize=(figsize[0] / 2, figsize[1]))
         ax2 = None
 
-    extent = [0, n_sampled, freqs_mhz[0], freqs_mhz[-1]]
+    extent = (0, n_sampled, freqs_mhz[0], freqs_mhz[-1])
     # A sky map spans orders of magnitude (a few bright pixels against a faint
     # median), so a linear scale from min to max shows almost every pixel at the
     # bottom colour. Use a log scale whenever every value is positive; Q, U and V
@@ -295,12 +297,12 @@ def plot_frequency_waterfall(
         extent=extent,
         norm=norm,
     )
-    fig.colorbar(
+    _ = fig.colorbar(
         im1, ax=ax1, label=f"Stokes {stokes}" + (" (log scale)" if log_scale else "")
     )
-    ax1.set_xlabel(f"Pixel index (every {pixel_stride}th)")
-    ax1.set_ylabel("Frequency [MHz]")
-    ax1.set_title(f"Stokes {stokes} waterfall")
+    _ = ax1.set_xlabel(f"Pixel index (every {pixel_stride}th)")
+    _ = ax1.set_ylabel("Frequency [MHz]")
+    _ = ax1.set_title(f"Stokes {stokes} waterfall")
 
     if ax2 is not None:
         detrended = cube - cube.mean(axis=1, keepdims=True)
@@ -314,15 +316,15 @@ def plot_frequency_waterfall(
             vmax=vmax,
             extent=extent,
         )
-        fig.colorbar(im2, ax=ax2, label=f"Stokes {stokes} − mean")
+        _ = fig.colorbar(im2, ax=ax2, label=f"Stokes {stokes} − mean")
         ax2.set_xlabel(f"Pixel index (every {pixel_stride}th)")
         ax2.set_ylabel("Frequency [MHz]")
         ax2.set_title("Mean-subtracted waterfall")
 
-    fig.suptitle(
+    _ = fig.suptitle(
         title
         if title is not None
-        else _auto_title(sky, f"Frequency waterfall — Stokes {stokes}"),
+        else auto_title(sky, f"Frequency waterfall — Stokes {stokes}"),
         fontsize=14,
         y=1.02,
     )

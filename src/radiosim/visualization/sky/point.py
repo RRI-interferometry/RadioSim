@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .common import (
-    _COLORBAR_LABELS,
-    _auto_title,
-    _get_color_data,
-    _rotate_coords,
-    _scatter_sky,
-    _validate_plot_mode,
+    COLORBAR_LABELS,
+    auto_title,
+    get_color_data,
+    require_point_payload,
+    rotate_coords,
+    scatter_sky,
 )
 
 if TYPE_CHECKING:
@@ -41,7 +41,8 @@ def _log_flux_bins(values: np.ndarray, n_bins: int) -> np.ndarray:
     """
     lo = float(values.min())
     hi = float(values.max())
-    log_lo, log_hi = np.log10(lo), np.log10(hi)
+    log_lo: float = np.log10(lo)
+    log_hi: float = np.log10(hi)
     if log_hi - log_lo < _DEGENERATE_SPAN_DEX:
         return np.logspace(
             log_lo - _DEGENERATE_HALF_WIDTH_DEX,
@@ -67,18 +68,17 @@ def plot_source_positions(
     figsize: tuple[float, float] = (14, 7),
 ) -> Figure:
     """Scatter plot of source positions on a sky projection."""
-    _validate_plot_mode(sky, "point_sources")
+    point = require_point_payload(sky)
 
-    values, cbar_label = _get_color_data(sky, color_by)
+    values, cbar_label = get_color_data(sky, color_by)
 
     if log_color and color_by == "flux":
         values = np.log10(np.clip(values, 1e-6, None))
-        cbar_label = _COLORBAR_LABELS["flux_log"]
+        cbar_label = COLORBAR_LABELS["flux_log"]
 
-    point = sky.point
-    lon, lat = _rotate_coords(point.ra_rad, point.dec_rad, coord)
+    lon, lat = rotate_coords(point.ra_rad, point.dec_rad, coord)
 
-    return _scatter_sky(
+    return scatter_sky(
         lon,
         lat,
         values,
@@ -88,7 +88,7 @@ def plot_source_positions(
         alpha=alpha,
         projection=projection,
         coord=coord,
-        title=title if title is not None else _auto_title(sky, "Source Positions"),
+        title=title if title is not None else auto_title(sky, "Source Positions"),
         figsize=figsize,
     )
 
@@ -103,8 +103,7 @@ def plot_flux_histogram(
     """Histogram of flux densities."""
     import matplotlib.pyplot as plt
 
-    _validate_plot_mode(sky, "point_sources")
-    flux = sky.point.flux
+    flux = require_point_payload(sky).flux
 
     fig, ax = plt.subplots(figsize=figsize)
 
@@ -113,25 +112,25 @@ def plot_flux_histogram(
         if len(plotted) == 0:
             raise ValueError("No positive flux values to plot on log scale.")
         bins = _log_flux_bins(plotted, n_bins)
-        ax.hist(plotted, bins=bins, edgecolor="black", linewidth=0.3)
+        _ = ax.hist(plotted, bins=bins, edgecolor="black", linewidth=0.3)
         ax.set_xscale("log")
         ax.set_yscale("log")
     else:
         plotted = flux[np.isfinite(flux)]
-        ax.hist(plotted, bins=n_bins, edgecolor="black", linewidth=0.3)
+        _ = ax.hist(plotted, bins=n_bins, edgecolor="black", linewidth=0.3)
 
-    ax.set_xlabel("Flux density (Jy)")
-    ax.set_ylabel("Number of sources")
+    _ = ax.set_xlabel("Flux density (Jy)")
+    _ = ax.set_ylabel("Number of sources")
 
     median_flux = np.median(plotted)
-    ax.axvline(
+    _ = ax.axvline(
         median_flux,
         color="red",
         linestyle="--",
         alpha=0.7,
         label=f"Median: {median_flux:.3g} Jy",
     )
-    ax.legend()
+    _ = ax.legend()
     # N counts the sources drawn in the bars; any left out (non-positive on a
     # log axis, or non-finite) are named rather than silently counted.
     n_plotted = len(plotted)
@@ -140,7 +139,7 @@ def plot_flux_histogram(
     if n_omitted:
         reason = "non-positive or non-finite" if log_scale else "non-finite"
         label += f"\n({n_omitted:,} {reason} omitted)"
-    ax.text(
+    _ = ax.text(
         0.97,
         0.95,
         label,
@@ -151,7 +150,9 @@ def plot_flux_histogram(
         bbox={"boxstyle": "round,pad=0.3", "facecolor": "white", "alpha": 0.8},
     )
 
-    ax.set_title(title if title is not None else _auto_title(sky, "Flux Distribution"))
+    _ = ax.set_title(
+        title if title is not None else auto_title(sky, "Flux Distribution")
+    )
     return fig
 
 
@@ -168,44 +169,43 @@ def plot_spectral_index(
     """Spectral index histogram or sky map."""
     import matplotlib.pyplot as plt
 
-    _validate_plot_mode(sky, "point_sources")
-    alpha_arr = sky.point.spectral_index
+    point = require_point_payload(sky)
+    alpha_arr = point.spectral_index
 
     if plot_type == "histogram":
         figsize = figsize or (10, 6)
         fig, ax = plt.subplots(figsize=figsize)
-        ax.hist(alpha_arr, bins=n_bins, edgecolor="black", linewidth=0.3)
+        _ = ax.hist(alpha_arr, bins=n_bins, edgecolor="black", linewidth=0.3)
         median_alpha = np.median(alpha_arr)
-        ax.axvline(
+        _ = ax.axvline(
             median_alpha,
             color="red",
             linestyle="--",
             alpha=0.7,
             label=f"Median: {median_alpha:.2f}",
         )
-        ax.set_xlabel("Spectral index")
-        ax.set_ylabel("Number of sources")
-        ax.legend()
-        ax.set_title(
+        _ = ax.set_xlabel("Spectral index")
+        _ = ax.set_ylabel("Number of sources")
+        _ = ax.legend()
+        _ = ax.set_title(
             title
             if title is not None
-            else _auto_title(sky, "Spectral Index Distribution")
+            else auto_title(sky, "Spectral Index Distribution")
         )
         return fig
 
     if plot_type == "sky_map":
         figsize = figsize or (14, 7)
-        point = sky.point
-        lon, lat = _rotate_coords(point.ra_rad, point.dec_rad, coord)
+        lon, lat = rotate_coords(point.ra_rad, point.dec_rad, coord)
 
         median_alpha = np.median(alpha_arr)
         max_dev = np.max(np.abs(alpha_arr - median_alpha))
 
-        return _scatter_sky(
+        return scatter_sky(
             lon,
             lat,
             alpha_arr,
-            _COLORBAR_LABELS["spectral_index"],
+            COLORBAR_LABELS["spectral_index"],
             cmap=cmap,
             vmin=median_alpha - max_dev,
             vmax=median_alpha + max_dev,
@@ -213,7 +213,7 @@ def plot_spectral_index(
             coord=coord,
             title=title
             if title is not None
-            else _auto_title(sky, "Spectral Index Sky Map"),
+            else auto_title(sky, "Spectral Index Sky Map"),
             figsize=figsize,
         )
 

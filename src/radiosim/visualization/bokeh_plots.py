@@ -20,6 +20,8 @@ from __future__ import annotations
 import logging
 import os
 import webbrowser
+from collections.abc import Sequence
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -44,6 +46,7 @@ from radiosim.visualization.errors import ResultPlotContractError
 if TYPE_CHECKING:
     from bokeh.models import UIElement
 
+    from radiosim.core.instrument import ResolvedAntenna
     from radiosim.core.result import SimulationResult
 
 logger = logging.getLogger(__name__)
@@ -157,11 +160,11 @@ def _persist_bokeh_document(
         return None
 
     target_path = os.path.join(str(folder_path), filename)
-    save(doc, filename=target_path, resources=CDN, title=title)
+    _ = save(doc, filename=target_path, resources=CDN, title=title)
     logger.debug(f"{save_message or f'Saved {title} to'} {target_path}")
 
     if open_flag:
-        webbrowser.open(Path(target_path).resolve().as_uri())
+        _ = webbrowser.open(Path(target_path).resolve().as_uri())
 
     return target_path
 
@@ -174,7 +177,7 @@ def save_plot_document(
 ) -> Path:
     """Write one standalone Bokeh document to an exact declared path."""
     target = Path(output_path)
-    save(doc, filename=str(target), resources=CDN, title=title)
+    _ = save(doc, filename=str(target), resources=CDN, title=title)
     return target
 
 
@@ -216,7 +219,7 @@ def plot_visibility(
             height=300,
             title=f"Modulus of Visibility vs Time for Baseline {label}",
         )
-        p_mod.line(times, modulus, line_width=2, legend_label=f"Baseline {label}")
+        _ = p_mod.line(times, modulus, line_width=2, legend_label=f"Baseline {label}")
         p_mod.xaxis.axis_label = TIME_AXIS_LABEL
         p_mod.yaxis.axis_label = modulus_label
         p_mod.legend.location = "top_left"
@@ -226,7 +229,7 @@ def plot_visibility(
             height=300,
             title=f"Phase of Visibility vs Time for Baseline {label}",
         )
-        p_phase.line(times, phase, line_width=2, legend_label=f"Baseline {label}")
+        _ = p_phase.line(times, phase, line_width=2, legend_label=f"Baseline {label}")
         p_phase.xaxis.axis_label = TIME_AXIS_LABEL
         p_phase.yaxis.axis_label = phase_label
         p_phase.legend.location = "top_left"
@@ -310,7 +313,7 @@ def plot_visibility(
     document = column(*plots)
 
     if target is not None:
-        save_plot_document(document, target, title="Visibility/Phase Plots")
+        _ = save_plot_document(document, target, title="Visibility/Phase Plots")
     return document
 
 
@@ -438,7 +441,7 @@ def plot_heatmaps(
 
     document = column(*plots, sizing_mode="stretch_both")
     if target is not None:
-        save_plot_document(document, target, title="Visibility Heatmaps")
+        _ = save_plot_document(document, target, title="Visibility Heatmaps")
     return document
 
 
@@ -478,7 +481,7 @@ def plot_modulus_vs_frequency(
                 f"at MJD {peak_mjd:.8f}"
             ),
         )
-        p_mod.line(
+        _ = p_mod.line(
             frequencies,
             moduli[peak, index, :],
             line_width=2,
@@ -496,7 +499,7 @@ def plot_modulus_vs_frequency(
                 f"at MJD {peak_mjd:.8f}"
             ),
         )
-        p_phase.line(
+        _ = p_phase.line(
             frequencies,
             _phase(stokes[peak, index, :], unit),
             line_width=2,
@@ -585,7 +588,7 @@ def plot_modulus_vs_frequency(
     document = column(*plots, sizing_mode="stretch_both")
 
     if target is not None:
-        save_plot_document(
+        _ = save_plot_document(
             document,
             target,
             title="Visibility Modulus/Phase vs Frequency",
@@ -594,12 +597,12 @@ def plot_modulus_vs_frequency(
 
 
 def plot_antenna_layout(
-    antennas,
-    plotting="bokeh",
-    save_simulation_data=False,
-    folder_path=None,
-    open_in_browser=True,
-):
+    antennas: Sequence[ResolvedAntenna],
+    plotting: str = "bokeh",
+    save_simulation_data: bool = False,
+    folder_path: str | Path | None = None,
+    open_in_browser: bool = True,
+) -> figure | None:
     """
     Plot antenna positions (E vs N) with hover labels.
 
@@ -617,10 +620,10 @@ def plot_antenna_layout(
         return None
 
     # Extract E & N positions and labels
-    numbers = []
-    names = []
-    e_list = []
-    n_list = []
+    numbers: list[str] = []
+    names: list[str] = []
+    e_list: list[float] = []
+    n_list: list[float] = []
     for ant in antennas:
         numbers.append(str(ant.id.number))
         names.append(ant.id.name)
@@ -668,7 +671,7 @@ def plot_antenna_layout(
         )
     )
 
-    _persist_bokeh_document(
+    _ = _persist_bokeh_document(
         p,
         filename=ANTENNA_LAYOUT_FILENAME,
         title="Antenna Layout (2D)",
@@ -682,11 +685,11 @@ def plot_antenna_layout(
 
 
 def plot_antenna_layout_3d_plotly(
-    antennas,
-    save_simulation_data=False,
-    folder_path=None,
-    open_in_browser=True,
-):
+    antennas: Sequence[ResolvedAntenna],
+    save_simulation_data: bool = False,
+    folder_path: str | Path | None = None,
+    open_in_browser: bool = True,
+) -> str | None:
     """
     Create an interactive 3D scatter (E,N,U) using Plotly and save as standalone HTML.
 
@@ -699,9 +702,10 @@ def plot_antenna_layout_3d_plotly(
     Returns:
     - The output HTML file path (str) or None on failure.
     """
+    # plotly ships no type information.
     try:
-        import plotly.graph_objects as go
-        import plotly.io as pio
+        go: Any = import_module("plotly.graph_objects")
+        pio: Any = import_module("plotly.io")
     except Exception as exc:
         logger.warning(
             f"Plotly not available for 3D antenna layout ({exc}); skipping 3D plot."
@@ -713,7 +717,10 @@ def plot_antenna_layout_3d_plotly(
             "the 3D antenna layout requires an explicit output folder"
         )
 
-    e, n, u, hover = [], [], [], []
+    e: list[float] = []
+    n: list[float] = []
+    u: list[float] = []
+    hover: list[str] = []
     for ant in antennas:
         ee, nn, uu = ant.position_enu_m
         e.append(float(ee))
@@ -743,7 +750,7 @@ def plot_antenna_layout_3d_plotly(
     yr = [-L, L]
     zr = [-L, L]
 
-    fig.update_layout(
+    _ = fig.update_layout(
         title="Antenna Layout (3D: E, N, U)",
         scene={
             "xaxis": {
@@ -771,7 +778,7 @@ def plot_antenna_layout_3d_plotly(
 
     # Add origin and axis markers/labels (+E/-E, +N/-N, +U/-U)
     try:
-        fig.add_trace(
+        _ = fig.add_trace(
             go.Scatter3d(
                 x=[xr[0], xr[1]],
                 y=[0, 0],
@@ -782,7 +789,7 @@ def plot_antenna_layout_3d_plotly(
                 showlegend=False,
             )
         )
-        fig.add_trace(
+        _ = fig.add_trace(
             go.Scatter3d(
                 x=[0, 0],
                 y=[yr[0], yr[1]],
@@ -793,7 +800,7 @@ def plot_antenna_layout_3d_plotly(
                 showlegend=False,
             )
         )
-        fig.add_trace(
+        _ = fig.add_trace(
             go.Scatter3d(
                 x=[0, 0],
                 y=[0, 0],
@@ -805,7 +812,7 @@ def plot_antenna_layout_3d_plotly(
             )
         )
         # Endpoints with labels
-        fig.add_trace(
+        _ = fig.add_trace(
             go.Scatter3d(
                 x=[xr[1], xr[0]],
                 y=[0, 0],
@@ -818,7 +825,7 @@ def plot_antenna_layout_3d_plotly(
                 showlegend=False,
             )
         )
-        fig.add_trace(
+        _ = fig.add_trace(
             go.Scatter3d(
                 x=[0, 0],
                 y=[yr[1], yr[0]],
@@ -831,7 +838,7 @@ def plot_antenna_layout_3d_plotly(
                 showlegend=False,
             )
         )
-        fig.add_trace(
+        _ = fig.add_trace(
             go.Scatter3d(
                 x=[0, 0],
                 y=[0, 0],
@@ -845,7 +852,7 @@ def plot_antenna_layout_3d_plotly(
             )
         )
         # Origin marker
-        fig.add_trace(
+        _ = fig.add_trace(
             go.Scatter3d(
                 x=[0],
                 y=[0],
@@ -867,9 +874,9 @@ def plot_antenna_layout_3d_plotly(
         diameters = [float(ant.diameter_m) for ant in antennas]
         # Use fewer segments for performance, and batch all circles in one trace
         nseg = 8
-        batch_x: list = []
-        batch_y: list = []
-        batch_z: list = []
+        batch_x: list[float | None] = []
+        batch_y: list[float | None] = []
+        batch_z: list[float | None] = []
         for xi, yi, zi, di in zip(e, n, u, diameters, strict=False):
             if di is None or not np.isfinite(di) or di <= 0:
                 continue
@@ -887,7 +894,7 @@ def plot_antenna_layout_3d_plotly(
             batch_y.extend(ring_y.tolist() + [None])
             batch_z.extend(ring_z.tolist() + [None])
         if batch_x:
-            fig.add_trace(
+            _ = fig.add_trace(
                 go.Scatter3d(
                     x=batch_x,
                     y=batch_y,
@@ -902,7 +909,7 @@ def plot_antenna_layout_3d_plotly(
         pass
 
     # Finally add the antenna points with number labels on top
-    fig.add_trace(
+    _ = fig.add_trace(
         go.Scatter3d(
             x=e,
             y=n,
@@ -949,9 +956,9 @@ def plot_antenna_layout_3d_plotly(
   </html>
 """
         with open(html_path, "w", encoding="utf-8") as f:
-            f.write(centered)
+            _ = f.write(centered)
         if open_in_browser:
-            webbrowser.open(Path(html_path).resolve().as_uri())
+            _ = webbrowser.open(Path(html_path).resolve().as_uri())
         logger.debug(f"Saved antenna 3D layout (Plotly) to {html_path}")
         return html_path
     except Exception as exc:
