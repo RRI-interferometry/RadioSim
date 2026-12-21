@@ -398,7 +398,7 @@ def test_resolved_fits_definition_rejects_noncanonical_paths_and_strings():
             "bilinear",
             frequency_interpolation,
             "beams.beam.path",
-            models._definition_fingerprint("fits", payload),
+            models.definition_fingerprint("fits", payload),
         )
 
     with pytest.raises(ValueError, match="normalized"):
@@ -441,7 +441,7 @@ def test_resolved_fits_definition_rejects_blank_provenance_keys(provenance_key):
             "bilinear",
             "cubic",
             provenance_key,
-            models._definition_fingerprint("fits", payload),
+            models.definition_fingerprint("fits", payload),
         )
 
 

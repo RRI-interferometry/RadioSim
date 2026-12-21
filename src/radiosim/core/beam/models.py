@@ -103,7 +103,7 @@ def _canonical_value(value: Any) -> Any:
     raise TypeError(f"value of type {type(value).__name__} cannot be fingerprinted")
 
 
-def _definition_fingerprint(kind: str, payload: Any) -> str:
+def definition_fingerprint(kind: str, payload: Any) -> str:
     canonical = _canonical_value(
         {
             "schema_version": _SCHEMA_VERSION,
@@ -811,7 +811,7 @@ class ResolvedAnalyticBeamDefinition(_ResolvedValue):
         _require_literal(self.kind, "analytic", "kind")
         _require_exact(self.model, _ANALYTIC_MODEL_TYPES, "model")
         _require_fingerprint(self.definition_fingerprint, "definition_fingerprint")
-        expected = _definition_fingerprint("analytic", self.model)
+        expected = definition_fingerprint("analytic", self.model)
         if self.definition_fingerprint != expected:
             raise ValueError("definition_fingerprint does not match analytic model")
 
@@ -955,7 +955,7 @@ class ResolvedFITSBeamDefinition(_ResolvedValue):
         # File content is bound at load time by the handler's
         # scientific_fingerprint; pre-load identity keys that must distinguish
         # distinct files compare the stored path field directly.
-        expected = _definition_fingerprint(
+        expected = definition_fingerprint(
             "fits",
             fits_definition_payload(
                 normalization=self.normalization,

@@ -29,7 +29,7 @@ from radiosim.core.beam.errors import (
     BeamNormalizationError,
     UnsupportedBeamCoordinateError,
 )
-from radiosim.core.beam.models import _definition_fingerprint
+from radiosim.core.beam.models import definition_fingerprint
 from radiosim.io.beam_config import FITSBeamSourceConfig
 from tests.fixtures.beamfits import build_efield_uvbeam, canonical_frequency_grid
 from tests.unit.test_core.test_sci005_full_efield import (
@@ -248,7 +248,7 @@ def test_an_unauthored_definition_keeps_its_three_key_fingerprint(
     tmp_path: Path,
 ) -> None:
     path = write(tmp_path / "raw", "exact.beamfits")
-    legacy = _definition_fingerprint(
+    legacy = definition_fingerprint(
         "fits",
         {
             "normalization": FULL,

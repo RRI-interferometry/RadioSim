@@ -34,7 +34,7 @@ def _analytic_definition():
     return beam_models.ResolvedAnalyticBeamDefinition(
         "analytic",
         model,
-        beam_models._definition_fingerprint("analytic", model),
+        beam_models.definition_fingerprint("analytic", model),
     )
 
 
@@ -52,7 +52,7 @@ def _fits_definition(key: str):
         "bilinear",
         "linear",
         f"beams.assignments[{key}].beam.path",
-        beam_models._definition_fingerprint("fits", payload),
+        beam_models.definition_fingerprint("fits", payload),
     )
 
 

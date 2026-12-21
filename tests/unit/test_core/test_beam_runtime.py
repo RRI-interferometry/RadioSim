@@ -48,7 +48,7 @@ def _definition(path: Path, *, interpolation: str = "linear"):
         "bilinear",
         interpolation,
         "beams.beam.path",
-        beam_models._definition_fingerprint("fits", payload),
+        beam_models.definition_fingerprint("fits", payload),
         time_convention="exp_plus_i_omega_t",
     )
 

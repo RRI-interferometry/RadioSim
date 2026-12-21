@@ -1326,7 +1326,7 @@ def _resolve_analytic_definition(
     return resolved_beams.ResolvedAnalyticBeamDefinition(
         "analytic",
         resolved_model,
-        resolved_beams._definition_fingerprint("analytic", resolved_model),
+        resolved_beams.definition_fingerprint("analytic", resolved_model),
     )
 
 
@@ -1364,7 +1364,7 @@ def _resolve_fits_definition(
         source.angular_interpolation,
         source.frequency_interpolation,
         logical_path,
-        resolved_beams._definition_fingerprint("fits", fingerprint_payload),
+        resolved_beams.definition_fingerprint("fits", fingerprint_payload),
         file_normalization,
         source.zenith_row_tolerance,
         source.time_convention,

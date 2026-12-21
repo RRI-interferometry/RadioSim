@@ -132,7 +132,7 @@ def _analytic_definition(kind="circular_aperture", **values):
     return models.ResolvedAnalyticBeamDefinition(
         "analytic",
         model,
-        models._definition_fingerprint("analytic", model),
+        models.definition_fingerprint("analytic", model),
     )
 
 
@@ -156,7 +156,7 @@ def _fits_definition(
         "bilinear",
         frequency_interpolation,
         provenance_key,
-        models._definition_fingerprint("fits", payload),
+        models.definition_fingerprint("fits", payload),
     )
 
 
@@ -804,7 +804,7 @@ from radiosim.core.beam.models import (
     ResolvedAnalyticBeamsInput,
     ResolvedCircularApertureBeamModel,
     ResolvedGaussianTaper,
-    _definition_fingerprint,
+    definition_fingerprint,
 )
 from radiosim.core.beam.resolution import resolve_beam_assignments
 from radiosim.core.instrument import (
@@ -815,7 +815,7 @@ model = ResolvedCircularApertureBeamModel(
     "circular_aperture", ResolvedGaussianTaper("gaussian", 10.0)
 )
 definition = ResolvedAnalyticBeamDefinition(
-    "analytic", model, _definition_fingerprint("analytic", model)
+    "analytic", model, definition_fingerprint("analytic", model)
 )
 antenna = ResolvedAntenna(
     AntennaId(0, "ANT0"), (0.0, 0.0, 0.0), 10.0, None, "inert",
