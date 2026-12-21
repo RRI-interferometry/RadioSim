@@ -552,9 +552,11 @@ class MModeSolverResultProvenance:
 def _json_shaped(value: Any) -> Any:
     """Return one frozen snapshot value in the JSON shape it was written in."""
     if isinstance(value, Mapping):
-        return {str(key): _json_shaped(item) for key, item in value.items()}
+        mapping = cast("Mapping[object, object]", value)
+        return {str(key): _json_shaped(item) for key, item in mapping.items()}
     if isinstance(value, (tuple, list)):
-        return [_json_shaped(item) for item in value]
+        items = cast("tuple[object, ...] | list[object]", value)
+        return [_json_shaped(item) for item in items]
     return value
 
 
@@ -2626,7 +2628,7 @@ def _loaded_jones_snapshot(
         return MappingProxyType({})
     if not isinstance(snapshot, Mapping):
         raise InvalidResultError("jones snapshot must be a mapping")
-    mapping = cast(Mapping[str, object], snapshot)
+    mapping = snapshot
     if not mapping:
         return MappingProxyType({})
     if set(mapping) != set(_JONES_SNAPSHOT_KEYS):
@@ -2691,13 +2693,13 @@ def _loaded_noise_snapshot(
         return MappingProxyType({})
     if not isinstance(snapshot, Mapping):
         raise InvalidResultError("noise snapshot must be a mapping")
-    mapping = cast(Mapping[str, object], snapshot)
+    mapping = snapshot
     if not mapping:
         return MappingProxyType({})
     # A correlated model also records its ``covariance``; the independent one
     # never does.
     correlated = mapping.get("model") != "independent"
-    if set(mapping) - {"covariance"} != _NOISE_SNAPSHOT_KEYS or (
+    if frozenset(mapping) - {"covariance"} != _NOISE_SNAPSHOT_KEYS or (
         ("covariance" in mapping) != correlated
     ):
         raise InvalidResultError("noise snapshot has unexpected fields")
@@ -2898,6 +2900,7 @@ class _ResultMethods:
     correlations: tuple[str, str, str, str]
     polarization_basis: PolarizationBasis
     receptors: ResolvedReceptorSet | FrozenMapping
+    jones: FrozenMapping
     phase_center: PhaseCenter | TrackedPhaseCenter
     radiosim_version: str
     scientific_sha256: str
@@ -3023,7 +3026,7 @@ class _ResultMethods:
             list[Mapping[str, object]],
             receptor_snapshot["receptors"],
         )
-        native_counts = dict.fromkeys(_RECEPTOR_BASES, 0)
+        native_counts: dict[str, int] = dict.fromkeys(_RECEPTOR_BASES, 0)
         for row in receptor_rows:
             native_counts[cast(str, row["basis"])] += 1
         return {
@@ -3189,7 +3192,7 @@ class LoadedSimulationResult(_ResultMethods):
             )
         if key == "rime":
             try:
-                return SolverResultProvenance(**cast(dict[str, Any], stored))
+                return SolverResultProvenance(**stored)
             except (TypeError, ValueError) as exc:
                 raise InvalidResultError(
                     "the stored rime solver snapshot is invalid"
