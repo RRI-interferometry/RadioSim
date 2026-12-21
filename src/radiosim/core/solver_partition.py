@@ -186,7 +186,7 @@ def execute_time_blocks(
                 assembled.extend(_checked_block_result(future.result(), start, stop))
         except BaseException:
             for _, pending in futures:
-                pending.cancel()
+                _ = pending.cancel()
             raise
     return assembled
 

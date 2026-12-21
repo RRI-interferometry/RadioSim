@@ -10,6 +10,7 @@ claim complete accelerator coverage for the full simulation workflow.
 import enum
 import logging
 from collections.abc import Callable, Sequence
+from importlib import import_module
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
@@ -17,9 +18,7 @@ if TYPE_CHECKING:
     from radiosim.core.sky.containers.model import SourceArrays
     from radiosim.core.time_grid import ObservationTimeGrid
 
-import astropy.units as u
 import numpy as np
-from astropy.coordinates import AltAz, SkyCoord
 from typing_extensions import override
 
 # Import backend abstraction
@@ -113,6 +112,11 @@ from radiosim.core.source_bucketing import (
     _require_source_bucket_policy,
     _resolve_source_bucket,
 )
+
+# astropy ships no type information; the same objects, taken as ``Any``.
+u: Any = import_module("astropy.units")
+AltAz: Any = import_module("astropy.coordinates").AltAz
+SkyCoord: Any = import_module("astropy.coordinates").SkyCoord
 
 logger = logging.getLogger(__name__)
 

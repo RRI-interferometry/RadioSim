@@ -130,7 +130,7 @@ def _pad_reference_frequencies(
 ) -> np.ndarray:
     """Append one positive finite reference frequency for every dummy source."""
     array = np.asarray(values)
-    _require_source_axis(array, plan, axis=0)
+    _ = _require_source_axis(array, plan, axis=0)
     if array.ndim != 1:
         raise ValueError("reference frequencies must be one-dimensional")
     if plan.padding_count == 0:

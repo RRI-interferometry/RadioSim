@@ -13,7 +13,8 @@ when overlaying beam null/sidelobe positions on sky maps.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, cast
+from importlib import import_module
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -112,7 +113,7 @@ def draw_observability_overlay(
     matplotlib.figure.Figure
         The same ``fig``, with the overlay drawn in-place.
     """
-    import healpy as hp
+    hp: Any = import_module("healpy")
     import matplotlib.pyplot as plt
     from matplotlib.figure import Figure as MatplotlibFigure
 
@@ -130,7 +131,9 @@ def draw_observability_overlay(
     per_level_lw = beam_linewidths or {}
     beam_contours = plan.beam_contours if (draw_beam and plan.beam_contours) else None
 
-    def _draw_segments(segments, *, c, ls, lw, a):
+    def _draw_segments(
+        segments: Sequence[np.ndarray], *, c: str, ls: str, lw: float, a: float
+    ) -> None:
         for verts in segments:
             verts = np.asarray(verts, dtype=float)
             if verts.ndim != 2 or verts.shape[1] != 2 or verts.shape[0] < 2:
@@ -139,7 +142,7 @@ def draw_observability_overlay(
             # across the anti-meridian) so healpy draws distinct pieces
             # instead of a straight line through the wrong hemisphere.
             for sub_x, sub_y in split_wrapped_path(verts[:, 0], verts[:, 1], 180.0):
-                hp.projplot(
+                _ = hp.projplot(
                     sub_x,
                     sub_y,
                     color=c,
@@ -172,7 +175,7 @@ def draw_observability_overlay(
                     a=beam_alpha,
                 )
         if track_ra is not None and track_ra.size > 0:
-            hp.projscatter(
+            _ = hp.projscatter(
                 track_ra,
                 track_dec,
                 color=track_color,
@@ -269,7 +272,7 @@ def draw_za_rings_on_figure(
     matplotlib.figure.Figure
         The same ``fig``, with rings drawn in-place.
     """
-    import healpy as hp
+    hp: Any = import_module("healpy")
     import matplotlib.pyplot as plt
 
     thetas = list(theta_deg_list)
@@ -293,7 +296,7 @@ def draw_za_rings_on_figure(
             for sub_x, sub_y in split_wrapped_path(ra, dec, 180.0):
                 if len(sub_x) < 2:
                     continue
-                hp.projplot(
+                _ = hp.projplot(
                     sub_x,
                     sub_y,
                     color=color,

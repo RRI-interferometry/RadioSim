@@ -801,7 +801,7 @@ def resolve_precision(precision: str | PrecisionConfig | None) -> PrecisionConfi
         # A bare precision level sets the compute precision; accumulation,
         # output and sky storage keep their declared defaults.
         if precision in VALID_PRECISIONS:
-            return PrecisionConfig(default=precision)
+            return PrecisionConfig(default=cast(PrecisionLevel, precision))
 
         raise ValueError(
             f"Unknown precision: {precision}. "

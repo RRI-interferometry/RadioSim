@@ -2,8 +2,9 @@
 """Observation location and time utilities."""
 
 import logging
+from importlib import import_module
+from typing import Any
 
-import astropy.units as u
 from astropy.coordinates import EarthLocation
 from astropy.time import Time
 
@@ -13,6 +14,9 @@ from radiosim.utils.geodesy import (
     validate_site_latitude_deg,
     validate_site_longitude_deg,
 )
+
+# astropy.units ships no type information; the same module, taken as ``Any``.
+u: Any = import_module("astropy.units")
 
 logger = logging.getLogger(__name__)
 

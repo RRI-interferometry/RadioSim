@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 
@@ -451,14 +451,15 @@ def point_polarized_coefficients_per_frequency(
 
 
 def _resolve_maps(
-    maps: object, *, npix: int, order: str, module: object
+    maps: object, *, npix: int, order: str, module: Any
 ) -> dict[str, np.ndarray]:
     """Return canonical-RING ``I/Q/U/V`` pixel arrays from a declared payload."""
     if isinstance(maps, dict):
-        missing = {"I", "Q", "U", "V"} - set(maps)
+        payload = cast("dict[str, object]", maps)
+        missing = {"I", "Q", "U", "V"} - set(payload)
         if missing:
             raise ValueError(f"the HEALPix payload is missing {sorted(missing)}")
-        columns = {name: np.asarray(maps[name], dtype=np.float64) for name in "IQUV"}
+        columns = {name: np.asarray(payload[name], dtype=np.float64) for name in "IQUV"}
     else:
         array = np.asarray(maps, dtype=np.float64)
         if array.shape != (4, npix):

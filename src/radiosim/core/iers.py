@@ -46,6 +46,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from importlib import import_module
 from typing import Any, Final, TypeVar, cast
 
 import numpy as np
@@ -113,12 +114,12 @@ class IersTableCoverage:
     resource: str
 
 
-_COVERAGE: IersTableCoverage | None = None
+_coverage_cache: IersTableCoverage | None = None
 
 
 def _mjd_to_date_iso(mjd: float) -> str:
     """Return the UTC calendar date of a whole-day MJD without IERS access."""
-    import erfa
+    erfa: Any = import_module("erfa")
 
     year, month, day, _ = erfa.jd2cal(2400000.5, float(mjd))
     return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
@@ -126,9 +127,9 @@ def _mjd_to_date_iso(mjd: float) -> str:
 
 def iers_table_coverage() -> IersTableCoverage:
     """Return the span, version and digest of the pinned table."""
-    global _COVERAGE
-    if _COVERAGE is not None:
-        return _COVERAGE
+    global _coverage_cache
+    if _coverage_cache is not None:
+        return _coverage_cache
     resolved = installed_iers()
     table = resolved.table
     mjd = np.asarray(table["MJD"].value, dtype=np.float64)
@@ -136,7 +137,7 @@ def iers_table_coverage() -> IersTableCoverage:
     predictive_index = table.meta.get("predictive_index")
     if isinstance(predictive_index, (int, np.integer)) and 0 < predictive_index:
         last_measured = _mjd_to_date_iso(float(mjd[int(predictive_index) - 1]))
-    _COVERAGE = IersTableCoverage(
+    _coverage_cache = IersTableCoverage(
         first_utc_iso=_mjd_to_date_iso(float(mjd[0])),
         last_covered_utc_iso=_mjd_to_date_iso(float(mjd[-1]) - 1.0),
         end_utc_iso=_mjd_to_date_iso(float(mjd[-1])),
@@ -145,7 +146,7 @@ def iers_table_coverage() -> IersTableCoverage:
         table_sha256=resolved.table_sha256,
         resource=f"{IERS_PACKAGE}/{IERS_RESOURCE}",
     )
-    return _COVERAGE
+    return _coverage_cache
 
 
 def iers_coverage_message(
@@ -219,7 +220,7 @@ def utc_times_in_iers_range(times: Any) -> bool:
     ``times`` is an astropy ``Time``.  The status codes come from the pinned
     table itself, so the answer never depends on the ambient astropy state.
     """
-    from astropy.utils import iers as iers_module
+    iers_module: Any = import_module("astropy.utils.iers")
 
     table = installed_iers().table
     outside = {
@@ -253,13 +254,13 @@ def require_iers_coverage(time_grid: Any) -> None:
     ``Time.ut1`` and ``sidereal_time`` raise.  Every solver entry point that
     pins the table must therefore also call this guard before computing.
     """
-    from astropy.time import Time
+    time_class: Any = import_module("astropy.time").Time
 
     first = np.asarray(time_grid.utc_jd1, dtype=np.float64)
     second = np.asarray(time_grid.utc_jd2, dtype=np.float64)
     if first.size == 0:
         return
-    times = Time(first, second, format="jd", scale="utc")
+    times = time_class(first, second, format="jd", scale="utc")
     if utc_times_in_iers_range(times):
         return
     raise IersCoverageError(
@@ -430,7 +431,8 @@ def _recording_interpolate(table: Any) -> Callable[..., Any]:
                     for quantity in quantities:
                         log.add(quantity, rows.tolist())
         # Looked up on each call, so a hook on the class still sees the read.
-        return type(table)._interpolate(table, jd1, jd2, columns, source)
+        table_type = cast(Any, type(table))
+        return table_type._interpolate(table, jd1, jd2, columns, source)
 
     return interpolate
 
@@ -514,7 +516,7 @@ def validate_earth_orientation_use(record: Any) -> None:
                 type(value) is not float or not math.isfinite(value)
             ):
                 raise ValueError(f"{quantity}.{key} is invalid")
-            dates[key] = cast("float | None", value)
+            dates[key] = value
         first, last = dates["first_row_mjd"], dates["last_row_mjd"]
         if (first is None) != (not kinds) or (last is None) != (not kinds):
             raise ValueError(f"{quantity} row dates disagree with its row kinds")
@@ -536,9 +538,9 @@ def _complete_leap_second_check() -> None:
     first check happen with downloads disabled; afterwards astropy never checks
     again in this process.
     """
-    from astropy.time import Time
+    time_class: Any = import_module("astropy.time").Time
 
-    _ = Time(51544.5, format="mjd", scale="utc").tai
+    _ = time_class(51544.5, format="mjd", scale="utc").tai
 
 
 @contextmanager
@@ -575,7 +577,7 @@ def pinned_earth_orientation_for_discarded_values() -> Iterator[InstalledIers]:
     consumes; use :func:`pinned_earth_orientation` there.  Its reads are left
     out of every use record (:func:`unrecorded_earth_orientation_reads`).
     """
-    from astropy.utils.iers import conf as iers_conf
+    iers_conf: Any = import_module("astropy.utils.iers").conf
 
     with (
         pinned_earth_orientation() as resolved,
