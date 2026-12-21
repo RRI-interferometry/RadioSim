@@ -441,7 +441,7 @@ def _open_published_plots(paths: tuple[Path, ...]) -> None:
 
     for path in paths:
         try:
-            webbrowser.open(path.as_uri())
+            _ = webbrowser.open(path.as_uri())
         except Exception as exc:
             failure = ResultBrowserError(
                 f"published plot could not be opened in a browser: {path}"
