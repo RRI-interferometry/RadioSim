@@ -241,9 +241,87 @@ _MEASURED_LINUX_64: dict[str, tuple[int, str] | None] = {
         "074e6c7a94cd80bbcf4d2137ccd83e15440cf39d9bfdfac05b70090fd0e976d3",
     ),
 }
+#: The osx-64 cells, harvested on 2026-12-21 (queue row 10) from GitHub-hosted
+#: CI run 50844355261 at ``5af78083``: the failure logs of jobs
+#: ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12`` on ``macos-15-intel``
+#: (an Intel Core i7-8700B) under the test session's CPU pin (OpenBLAS
+#: ``Nehalem``, NumPy dispatch at SSE4.2).  The two Pythons agree, as on the
+#: other two platforms, and the replay tests named above passed in both jobs.
+#: Every source count equals both other platforms'.  The regional HEALPix
+#: draws equal osx-arm64's byte for byte; the point draws differ from both
+#: other platforms.  Only the digests were available: no drawn array was
+#: compared across platforms.
+_MEASURED_OSX_64: dict[str, tuple[int, str] | None] = {
+    "sky/poisson_point": (
+        70560,
+        "63afc14b519b2b236b5f9b2aa73ce8e0bc1af9d449ea0cf56877a67951d4cd8e",
+    ),
+    "cone/poisson_point": (
+        9378,
+        "e9b40a61e3456f0ca25102a8b52a9e8350272d55f1fdcd37b8b3cabda24d5628",
+    ),
+    "cone/extragalactic_point_isotropic": (
+        7809,
+        "953915ede613446bbeedaf82b62f2074168cfbe7c93c0b8458cd1aa95d6facd2",
+    ),
+    "cone/extragalactic_point_clustered": (
+        8265,
+        "1b25a6cffa925cad859ca51c2c8f2bfd1553f5e9fcb87da7424086b2d2bb5b3f",
+    ),
+    "cone/extragalactic_healpix_isotropic": (
+        22,
+        "3b83266a81704ac7a5bda02caff0e8452a626b5096dd0b43c34133dadb4d12bf",
+    ),
+    "cone/extragalactic_healpix_clustered": (
+        22,
+        "f061fde431b10245bfea2b034473d303c48c068e9dcc48d2d15bc11421400508",
+    ),
+    "box/poisson_point": (
+        6096,
+        "fe7167aebb495e0addaf69fc16b2e867860f2aa671b073c31e605e705d8a0e67",
+    ),
+    "box/extragalactic_point_isotropic": (
+        5099,
+        "f13764afc704a95c2a596dfd3f3d45e8587ef58b50431eba54fd6c4444a62af8",
+    ),
+    "box/extragalactic_point_clustered": (
+        5507,
+        "a0f02c2ca4a67639da7e6dc5551750e86e634450000abf1f66aaae32908ec45f",
+    ),
+    "box/extragalactic_healpix_isotropic": (
+        20,
+        "32b5ff81b86f841bd8df885ea783333182622ba6f4cc04820bc5635af0897ab9",
+    ),
+    "box/extragalactic_healpix_clustered": (
+        20,
+        "a210c131c5ab5e9e0620e2a3d9df0e9922955e4370936404ac6c30ffaf491dfd",
+    ),
+    "union/poisson_point": (
+        4092,
+        "a26aa1ae77a59ac05312d41021160fa3fed28de32fff941c86793e2994b0fcaa",
+    ),
+    "union/extragalactic_point_isotropic": (
+        3440,
+        "e31540151631643cd8cec84355d7364213c32073786424871e52c2d0ac58f871",
+    ),
+    "union/extragalactic_point_clustered": (
+        3648,
+        "afd0d2e03f6ca24cdd71eeca2aae7a8c9e4bfd972a83d52e085cfb2488cc3348",
+    ),
+    "union/extragalactic_healpix_isotropic": (
+        14,
+        "5cbc54658366a312c37d7b651e4ca75e102d4b31bd16bd597c9f6fad500251fc",
+    ),
+    "union/extragalactic_healpix_clustered": (
+        14,
+        "074e6c7a94cd80bbcf4d2137ccd83e15440cf39d9bfdfac05b70090fd0e976d3",
+    ),
+}
 _PINS = {
     "linux-64-py311": _MEASURED_LINUX_64,
     "linux-64-py312": _MEASURED_LINUX_64,
+    "osx-64-py311": _MEASURED_OSX_64,
+    "osx-64-py312": _MEASURED_OSX_64,
     "osx-arm64-py311": _MEASURED,
     "osx-arm64-py312": _MEASURED,
 }

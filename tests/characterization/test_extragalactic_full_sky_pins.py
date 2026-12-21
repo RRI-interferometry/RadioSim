@@ -118,9 +118,38 @@ _FULL_SKY_LINUX_64: dict[str, tuple[int, str] | None] = {
         "aaf77a3be22aa89ce4946d1ef277ce9ff7322867e0018b9607206fe286910d95",
     ),
 }
+#: The osx-64 cells, harvested on 2026-12-21 (queue row 10) from GitHub-hosted
+#: CI run 50844355261 at ``5af78083``: the failure logs of jobs
+#: ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12`` on ``macos-15-intel``
+#: (an Intel Core i7-8700B) under the test session's CPU pin (OpenBLAS
+#: ``Nehalem``, NumPy dispatch at SSE4.2).  The two Pythons agree, as on the
+#: other two platforms, and the replay tests named above passed in both jobs.
+#: Every source count equals both other platforms', and all four digests
+#: differ from theirs.  Only the digests were available: no drawn array was
+#: compared across platforms.
+_FULL_SKY_OSX_64: dict[str, tuple[int, str] | None] = {
+    "point_isotropic": (
+        287651,
+        "5156fe841302ff481c385efde63d8d5bad0caf35f9afe81fa9f95b6a4aee0c6f",
+    ),
+    "point_clustered": (
+        287724,
+        "7a7906434d9451ffb50758a31b81d4645ef5056ad63aa984d7b59ef20e9554ef",
+    ),
+    "healpix_isotropic": (
+        3072,
+        "d9f634dcca296bf50e4c4aacbd63b89f0dee53e38c6218fcd8e35fecf2436075",
+    ),
+    "healpix_clustered": (
+        3072,
+        "e7068be252b57ba5e9dc3119fa0e9854d65c6d730134c949dd2c03f7d9da89ef",
+    ),
+}
 _PINS = {
     "linux-64-py311": _FULL_SKY_LINUX_64,
     "linux-64-py312": _FULL_SKY_LINUX_64,
+    "osx-64-py311": _FULL_SKY_OSX_64,
+    "osx-64-py312": _FULL_SKY_OSX_64,
     "osx-arm64-py311": _FULL_SKY,
     "osx-arm64-py312": _FULL_SKY,
 }
