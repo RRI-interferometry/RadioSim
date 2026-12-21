@@ -1777,7 +1777,9 @@ class ThermalNoisePlan:
             * factor
         )
 
-    def _receptor_powers(self, host_cube: np.ndarray) -> dict[int, np.ndarray]:
+    def _receptor_powers(
+        self, host_cube: npt.NDArray[np.complexfloating]
+    ) -> dict[int, np.ndarray]:
         """Return ``P`` per antenna as ``(T, F, 2)`` float64 in the sum convention."""
         row_of = {
             number: index for index, number in enumerate(self.receiver.antenna_numbers)

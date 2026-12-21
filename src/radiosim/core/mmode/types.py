@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import numpy as np
 
@@ -295,7 +295,8 @@ def _render(value: Any) -> str:
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=True)
     if isinstance(value, Mapping):
-        entries = sorted((str(key), item) for key, item in value.items())
+        mapping = cast("Mapping[object, object]", value)
+        entries = sorted((str(key), item) for key, item in mapping.items())
         return (
             "{"
             + ",".join(
@@ -307,7 +308,8 @@ def _render(value: Any) -> str:
     if isinstance(value, np.ndarray):
         return "[" + ",".join(_render(item) for item in value.tolist()) + "]"
     if isinstance(value, Sequence):
-        return "[" + ",".join(_render(item) for item in value) + "]"
+        sequence = cast("Sequence[object]", value)
+        return "[" + ",".join(_render(item) for item in sequence) + "]"
     raise TypeError(f"canonical JSON cannot encode {type(value).__name__}")
 
 
