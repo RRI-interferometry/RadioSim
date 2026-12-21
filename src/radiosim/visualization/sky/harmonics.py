@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from .common import (
-    _auto_title,
-    _freq_label,
-    _get_stokes_cube,
-    _get_stokes_map,
-    _healpy_view,
-    _resolve_plot_frequency,
-    _validate_plot_mode,
+    auto_title,
+    freq_label,
+    get_stokes_cube,
+    get_stokes_map,
+    healpy_view,
+    require_healpix_payload,
+    resolve_plot_frequency,
+    validate_plot_mode,
 )
 
 if TYPE_CHECKING:
+    from matplotlib.axes import Axes
     from matplotlib.figure import Figure
 
     from radiosim.core.sky.containers.model import SkyModel
@@ -37,7 +40,7 @@ def plot_angular_power_spectrum(
     """Angular power spectrum ``C_ell`` or ``D_ell`` at one or more frequencies."""
     from radiosim.core.sky.diagnostics.analysis import compute_angular_power_spectrum
 
-    _validate_plot_mode(sky, "healpix")
+    validate_plot_mode(sky, "healpix")
 
     if representation not in ("c_ell", "d_ell", "both"):
         raise ValueError(
@@ -61,13 +64,13 @@ def plot_angular_power_spectrum(
 
     if representation == "both":
         fig, (axL, axR) = plt.subplots(1, 2, figsize=figsize)
-        axes = (axL, axR)
+        axes: tuple[Axes, ...] = (axL, axR)
     else:
         fig, ax = plt.subplots(1, 1, figsize=figsize)
         axes = (ax,)
 
     for freq in freqs_list:
-        sky_map, _ = _get_stokes_map(sky, stokes, float(freq))
+        sky_map, _ = get_stokes_map(sky, stokes, float(freq))
         if sky_map is None:
             continue
         cl = compute_angular_power_spectrum(
@@ -76,21 +79,22 @@ def plot_angular_power_spectrum(
             remove_monopole=remove_monopole,
         )
         ell = np.arange(len(cl))
-        label = _freq_label(float(freq))
+        label = freq_label(float(freq))
 
         if representation in ("c_ell", "both"):
-            axes[0].loglog(ell[1:], cl[1:], alpha=0.75, label=label)
+            _ = axes[0].loglog(ell[1:], cl[1:], alpha=0.75, label=label)
         if representation in ("d_ell", "both"):
-            ax_dl = axes[1] if representation == "both" else axes[0]
+            # The D_ell panel is the last one: axes[1] under "both", else axes[0].
+            ax_dl = axes[-1]
             dl = ell * (ell + 1) * cl / (2 * np.pi)
-            ax_dl.loglog(ell[1:], dl[1:], alpha=0.75, label=label)
+            _ = ax_dl.loglog(ell[1:], dl[1:], alpha=0.75, label=label)
 
     for a in axes:
-        a.set_xlabel(r"Multipole $\ell$")
-        a.grid(True, alpha=0.3)
-        a.legend(fontsize=8, ncol=2)
+        _ = a.set_xlabel(r"Multipole $\ell$")
+        _ = a.grid(True, alpha=0.3)
+        _ = a.legend(fontsize=8, ncol=2)
         if ell_max_input is not None:
-            a.axvline(
+            _ = a.axvline(
                 ell_max_input,
                 color="k",
                 ls="--",
@@ -99,19 +103,19 @@ def plot_angular_power_spectrum(
             )
 
     if representation == "both":
-        axes[0].set_ylabel(r"$C_\ell$")
-        axes[0].set_title(r"Angular Power Spectrum $C_\ell$")
-        axes[1].set_ylabel(r"$\ell(\ell+1)C_\ell/2\pi$")
-        axes[1].set_title(r"$D_\ell$")
+        _ = axes[0].set_ylabel(r"$C_\ell$")
+        _ = axes[0].set_title(r"Angular Power Spectrum $C_\ell$")
+        _ = axes[-1].set_ylabel(r"$\ell(\ell+1)C_\ell/2\pi$")
+        _ = axes[-1].set_title(r"$D_\ell$")
     elif representation == "c_ell":
-        axes[0].set_ylabel(r"$C_\ell$")
-        axes[0].set_title(r"Angular Power Spectrum $C_\ell$")
+        _ = axes[0].set_ylabel(r"$C_\ell$")
+        _ = axes[0].set_title(r"Angular Power Spectrum $C_\ell$")
     else:
-        axes[0].set_ylabel(r"$\ell(\ell+1)C_\ell/2\pi$")
-        axes[0].set_title(r"$D_\ell$")
+        _ = axes[0].set_ylabel(r"$\ell(\ell+1)C_\ell/2\pi$")
+        _ = axes[0].set_title(r"$D_\ell$")
 
-    fig.suptitle(
-        title if title is not None else _auto_title(sky, "Angular power spectrum"),
+    _ = fig.suptitle(
+        title if title is not None else auto_title(sky, "Angular power spectrum"),
         fontsize=14,
         y=1.02,
     )
@@ -136,7 +140,7 @@ def plot_cross_frequency_cell(
         compute_cross_cell,
     )
 
-    _validate_plot_mode(sky, "healpix")
+    healpix = require_healpix_payload(sky)
     freq_arr = sky.healpix.frequencies if sky.healpix else None
     if freq_arr is None or len(freq_arr) < 2:
         raise ValueError(
@@ -146,19 +150,19 @@ def plot_cross_frequency_cell(
     import matplotlib.pyplot as plt
 
     ref_freq = (
-        _resolve_plot_frequency(sky, ref_frequency)
+        resolve_plot_frequency(sky, ref_frequency)
         if ref_frequency is not None
         else float(freq_arr[0])
     )
-    ref_idx = sky.healpix.resolve_frequency_index(ref_freq)
-    ref_map, _ = _get_stokes_map(sky, stokes, ref_freq)
+    ref_idx = healpix.resolve_frequency_index(ref_freq)
+    ref_map, _ = get_stokes_map(sky, stokes, ref_freq)
     if ref_map is None:
         raise ValueError(f"Stokes {stokes} not available for reference frequency.")
 
     if target_frequencies is None:
         if separations is None:
             separations = [1, 5, 10, 20, 40]
-        targets = []
+        targets: list[float] = []
         for sep in separations:
             j = ref_idx + sep
             if 0 <= j < len(freq_arr):
@@ -174,16 +178,16 @@ def plot_cross_frequency_cell(
         remove_monopole=remove_monopole,
     )
     ell = np.arange(len(cl_auto))
-    ax.loglog(
+    _ = ax.loglog(
         ell[2:],
         cl_auto[2:],
         "k-",
         lw=2,
-        label=f"Auto: {_freq_label(ref_freq)}",
+        label=f"Auto: {freq_label(ref_freq)}",
     )
 
     for f_target in targets:
-        m_target, _ = _get_stokes_map(sky, stokes, f_target)
+        m_target, _ = get_stokes_map(sky, stokes, f_target)
         if m_target is None:
             continue
         cl_cross = compute_cross_cell(
@@ -193,21 +197,21 @@ def plot_cross_frequency_cell(
             remove_monopole=remove_monopole,
         )
         df_mhz = (f_target - ref_freq) / 1e6
-        ax.loglog(
+        _ = ax.loglog(
             ell[2:],
             np.abs(cl_cross[2:]),
             alpha=0.7,
             label=f"Cross: $\\Delta\\nu$={df_mhz:+.2f} MHz",
         )
 
-    ax.set_xlabel(r"Multipole $\ell$")
-    ax.set_ylabel(r"$|C_\ell|$")
+    _ = ax.set_xlabel(r"Multipole $\ell$")
+    _ = ax.set_ylabel(r"$|C_\ell|$")
     ax.grid(True, alpha=0.3)
-    ax.legend(fontsize=8)
-    ax.set_title(
+    _ = ax.legend(fontsize=8)
+    _ = ax.set_title(
         title
         if title is not None
-        else _auto_title(sky, "Cross-frequency angular power spectrum")
+        else auto_title(sky, "Cross-frequency angular power spectrum")
     )
     plt.subplots_adjust(left=0.1, right=0.97, top=0.92, bottom=0.12)
     return fig
@@ -227,14 +231,16 @@ def plot_multipole_bands(
     """Decompose a HEALPix map into ell bands and show each as a panel."""
     from radiosim.core.sky.diagnostics.analysis import filter_ell_band
 
-    _validate_plot_mode(sky, "healpix")
-    freq = _resolve_plot_frequency(sky, frequency)
-    sky_map, _ = _get_stokes_map(sky, stokes, freq)
+    validate_plot_mode(sky, "healpix")
+    freq = resolve_plot_frequency(sky, frequency)
+    sky_map, _ = get_stokes_map(sky, stokes, freq)
     if sky_map is None:
         raise ValueError(f"Stokes {stokes} not available.")
 
-    import healpy as hp
     import matplotlib.pyplot as plt
+
+    # healpy ships no type information.
+    hp: Any = import_module("healpy")
 
     nside = int(hp.npix2nside(len(sky_map)))
     if lmax is None:
@@ -271,7 +277,7 @@ def plot_multipole_bands(
         ell_center = 0.5 * (ell_lo + ell_hi)
         theta_deg = 180.0 / max(ell_center, 1.0)
         vmax = float(np.percentile(np.abs(filtered), 99)) or 1.0
-        _healpy_view(
+        healpy_view(
             filtered,
             sky=sky,
             projection="mollweide",
@@ -287,10 +293,10 @@ def plot_multipole_bands(
             notext=True,
         )
 
-    fig.suptitle(
+    _ = fig.suptitle(
         title
         if title is not None
-        else _auto_title(sky, f"Multipole-band decomposition — Stokes {stokes}", freq),
+        else auto_title(sky, f"Multipole-band decomposition — Stokes {stokes}", freq),
         fontsize=14,
         y=1.00,
     )
@@ -310,7 +316,7 @@ def plot_frequency_correlation(
     """Cross-frequency Pearson correlation matrix plus decorrelation curve."""
     from radiosim.core.sky.diagnostics.analysis import compute_frequency_correlation
 
-    _validate_plot_mode(sky, "healpix")
+    validate_plot_mode(sky, "healpix")
     if sky.healpix is None or len(sky.healpix.frequencies) < 2:
         raise ValueError(
             "frequency_correlation requires at least 2 observation frequencies."
@@ -321,7 +327,7 @@ def plot_frequency_correlation(
     import matplotlib.pyplot as plt
 
     freqs_mhz = np.asarray(sky.healpix.frequencies) / 1e6
-    maps = _get_stokes_cube(sky, stokes)
+    maps = get_stokes_cube(sky, stokes)
     cube = maps[:, ::pixel_stride]
     corr = compute_frequency_correlation(cube, center=center_maps)
 
@@ -337,12 +343,12 @@ def plot_frequency_correlation(
         cmap="RdBu_r",
         vmin=-1,
         vmax=1,
-        extent=[freqs_mhz[0], freqs_mhz[-1], freqs_mhz[-1], freqs_mhz[0]],
+        extent=(freqs_mhz[0], freqs_mhz[-1], freqs_mhz[-1], freqs_mhz[0]),
     )
-    fig.colorbar(im, ax=ax1, label="Pearson r")
-    ax1.set_xlabel("Frequency [MHz]")
-    ax1.set_ylabel("Frequency [MHz]")
-    ax1.set_title(f"Cross-frequency correlation (Stokes {stokes})")
+    _ = fig.colorbar(im, ax=ax1, label="Pearson r")
+    _ = ax1.set_xlabel("Frequency [MHz]")
+    _ = ax1.set_ylabel("Frequency [MHz]")
+    _ = ax1.set_title(f"Cross-frequency correlation (Stokes {stokes})")
 
     if ax2 is not None:
         n = len(freqs_mhz)
@@ -378,10 +384,10 @@ def plot_frequency_correlation(
                     alpha=0.6,
                 )
 
-    fig.suptitle(
+    _ = fig.suptitle(
         title
         if title is not None
-        else _auto_title(sky, f"Frequency correlation — Stokes {stokes}"),
+        else auto_title(sky, f"Frequency correlation — Stokes {stokes}"),
         fontsize=14,
         y=1.02,
     )
@@ -407,14 +413,14 @@ def plot_delay_spectrum(
         compute_kparallel,
     )
 
-    _validate_plot_mode(sky, "healpix")
+    validate_plot_mode(sky, "healpix")
     if sky.healpix is None or len(sky.healpix.frequencies) < 4:
         raise ValueError("delay_spectrum requires at least 4 observation frequencies.")
 
     import matplotlib.pyplot as plt
 
     freqs_hz = np.asarray(sky.healpix.frequencies)
-    maps = _get_stokes_cube(sky, stokes)
+    maps = get_stokes_cube(sky, stokes)
     cube = maps[:, ::pixel_stride]
 
     tau_s, delay_ps = compute_delay_spectrum(
@@ -434,11 +440,11 @@ def plot_delay_spectrum(
         fig, ax1 = plt.subplots(1, 1, figsize=figsize)
         ax2 = None
 
-    ax1.semilogy(tau_ns, delay_ps, "b-", alpha=0.85)
-    ax1.set_xlabel(r"Delay $\tau$ [ns]")
-    ax1.set_ylabel("Delay power")
-    ax1.set_title(f"Delay spectrum — window: {window}")
-    ax1.grid(True, alpha=0.3)
+    _ = ax1.semilogy(tau_ns, delay_ps, "b-", alpha=0.85)
+    _ = ax1.set_xlabel(r"Delay $\tau$ [ns]")
+    _ = ax1.set_ylabel("Delay power")
+    _ = ax1.set_title(f"Delay spectrum — window: {window}")
+    _ = ax1.grid(True, alpha=0.3)
 
     if ax2 is not None:
         z_center = F_21_HZ / freqs_hz.mean() - 1.0
@@ -450,10 +456,10 @@ def plot_delay_spectrum(
         ax2.set_title(f"Line-of-sight power spectrum (z={z_center:.2f})")
         ax2.grid(True, alpha=0.3)
 
-    fig.suptitle(
+    _ = fig.suptitle(
         title
         if title is not None
-        else _auto_title(sky, f"Delay spectrum — Stokes {stokes}"),
+        else auto_title(sky, f"Delay spectrum — Stokes {stokes}"),
         fontsize=14,
         y=1.02,
     )

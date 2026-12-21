@@ -7,14 +7,15 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .common import (
-    _COLORBAR_LABELS,
-    _auto_title,
-    _freq_label,
-    _get_stokes_map,
-    _healpy_view,
-    _resolve_plot_frequency,
-    _validate_plot_mode,
+    COLORBAR_LABELS,
+    auto_title,
+    freq_label,
+    get_stokes_map,
+    healpy_view,
+    require_healpix_payload,
+    resolve_plot_frequency,
     ring_ordered,
+    validate_plot_mode,
 )
 
 if TYPE_CHECKING:
@@ -38,9 +39,9 @@ def plot_healpix_map(
     """Single HEALPix sky projection."""
     import matplotlib.pyplot as plt
 
-    _validate_plot_mode(sky, "healpix")
-    freq = _resolve_plot_frequency(sky, frequency)
-    map_data, stokes_label = _get_stokes_map(sky, stokes, freq)
+    validate_plot_mode(sky, "healpix")
+    freq = resolve_plot_frequency(sky, frequency)
+    map_data, stokes_label = get_stokes_map(sky, stokes, freq)
 
     if map_data is None:
         raise ValueError(f"No {stokes_label} data available for this model.")
@@ -55,18 +56,18 @@ def plot_healpix_map(
         hp_kwargs = {"min": -max_abs, "max": max_abs}
     elif log_scale:
         plot_data = np.log10(np.clip(map_data, 1e-6, None))
-        cbar_label = _COLORBAR_LABELS["tb_log"]
+        cbar_label = COLORBAR_LABELS["tb_log"]
         hp_kwargs = {}
     else:
         plot_data = map_data
-        cbar_label = _COLORBAR_LABELS["tb"]
+        cbar_label = COLORBAR_LABELS["tb"]
         hp_kwargs = {}
 
-    auto = _auto_title(sky, f"{stokes_label} — {_freq_label(freq)}", frequency=None)
+    auto = auto_title(sky, f"{stokes_label} — {freq_label(freq)}", frequency=None)
     plot_title = title if title is not None else auto
 
     fig = plt.figure(figsize=figsize)
-    _healpy_view(
+    healpy_view(
         plot_data,
         sky=sky,
         projection=projection,
@@ -100,12 +101,12 @@ def plot_multifreq_grid(
     """Grid of HEALPix projections at multiple frequencies."""
     import matplotlib.pyplot as plt
 
-    _validate_plot_mode(sky, "healpix")
+    healpix = require_healpix_payload(sky)
 
     if frequencies is not None:
         freqs = np.asarray(frequencies, dtype=float)
     else:
-        all_freqs = sky.healpix.frequencies
+        all_freqs = healpix.frequencies
         if all_freqs is None or len(all_freqs) == 0:
             raise ValueError("No observation frequencies available.")
         if len(all_freqs) <= max_panels:
@@ -123,9 +124,9 @@ def plot_multifreq_grid(
     if is_quv and cmap == "inferno":
         cmap = "RdBu_r"
 
-    maps = []
+    maps: list[np.ndarray | None] = []
     for freq in freqs:
-        map_data, _ = _get_stokes_map(sky, stokes, freq)
+        map_data, _ = get_stokes_map(sky, stokes, freq)
         if map_data is None:
             maps.append(None)
         else:
@@ -143,11 +144,11 @@ def plot_multifreq_grid(
         all_log = [np.log10(np.clip(m, 1e-6, None)) for m in valid_maps]
         global_min = min(np.nanmin(m) for m in all_log)
         global_max = max(np.nanmax(m) for m in all_log)
-        cbar_label = _COLORBAR_LABELS["tb_log"]
+        cbar_label = COLORBAR_LABELS["tb_log"]
     else:
         global_min = min(np.nanmin(m) for m in valid_maps)
         global_max = max(np.nanmax(m) for m in valid_maps)
-        cbar_label = _COLORBAR_LABELS["tb"]
+        cbar_label = COLORBAR_LABELS["tb"]
 
     fig = plt.figure(figsize=figsize)
 
@@ -161,7 +162,7 @@ def plot_multifreq_grid(
         else:
             plot_data = map_data
 
-        _healpy_view(
+        healpy_view(
             plot_data,
             sky=sky,
             projection=projection,
@@ -169,7 +170,7 @@ def plot_multifreq_grid(
             rot=rot,
             fig=fig.number,
             sub=(nrows, ncols, i + 1),
-            title=_freq_label(freq),
+            title=freq_label(freq),
             cmap=cmap,
             min=global_min,
             max=global_max,
@@ -178,9 +179,9 @@ def plot_multifreq_grid(
         )
 
     if title is not None:
-        fig.suptitle(title, fontsize=14, y=0.98)
+        _ = fig.suptitle(title, fontsize=14, y=0.98)
     else:
-        fig.suptitle(_auto_title(sky, f"Stokes {stokes}"), fontsize=14, y=0.98)
+        _ = fig.suptitle(auto_title(sky, f"Stokes {stokes}"), fontsize=14, y=0.98)
 
     plt.subplots_adjust(hspace=0.3, wspace=0.1)
     return fig
@@ -201,19 +202,19 @@ def plot_stokes(
     """2x2 grid of Stokes I, Q, U, V at a single frequency."""
     import matplotlib.pyplot as plt
 
-    _validate_plot_mode(sky, "healpix")
-    freq = _resolve_plot_frequency(sky, frequency)
+    validate_plot_mode(sky, "healpix")
+    freq = resolve_plot_frequency(sky, frequency)
 
     stokes_params = ["I", "Q", "U", "V"]
     fig = plt.figure(figsize=figsize)
 
     for i, stokes_name in enumerate(stokes_params):
-        map_data, stokes_label = _get_stokes_map(sky, stokes_name, freq)
+        map_data, stokes_label = get_stokes_map(sky, stokes_name, freq)
 
         if map_data is None:
             ax = fig.add_subplot(2, 2, i + 1)
             ax.set_facecolor("#e0e0e0")
-            ax.text(
+            _ = ax.text(
                 0.5,
                 0.5,
                 f"{stokes_label}\nNo data",
@@ -223,8 +224,8 @@ def plot_stokes(
                 fontsize=14,
                 color="#666666",
             )
-            ax.set_xticks([])
-            ax.set_yticks([])
+            _ = ax.set_xticks([])
+            _ = ax.set_yticks([])
             continue
 
         is_quv = stokes_name in ("Q", "U", "V")
@@ -232,7 +233,7 @@ def plot_stokes(
             max_abs = np.nanmax(np.abs(map_data))
             plot_data = map_data
             cbar_label = f"{stokes_label} (K$_{{RJ}}$)"
-            _healpy_view(
+            healpy_view(
                 plot_data,
                 sky=sky,
                 projection=projection,
@@ -250,11 +251,11 @@ def plot_stokes(
         else:
             if log_scale_I:
                 plot_data = np.log10(np.clip(map_data, 1e-6, None))
-                cbar_label = _COLORBAR_LABELS["tb_log"]
+                cbar_label = COLORBAR_LABELS["tb_log"]
             else:
                 plot_data = map_data
-                cbar_label = _COLORBAR_LABELS["tb"]
-            _healpy_view(
+                cbar_label = COLORBAR_LABELS["tb"]
+            healpy_view(
                 plot_data,
                 sky=sky,
                 projection=projection,
@@ -271,9 +272,9 @@ def plot_stokes(
     suptitle = (
         title
         if title is not None
-        else _auto_title(sky, f"Stokes IQUV — {_freq_label(freq)}")
+        else auto_title(sky, f"Stokes IQUV — {freq_label(freq)}")
     )
-    fig.suptitle(suptitle, fontsize=14, y=0.98)
+    _ = fig.suptitle(suptitle, fontsize=14, y=0.98)
     plt.subplots_adjust(hspace=0.3, wspace=0.1)
     return fig
 
@@ -303,8 +304,8 @@ def plot_linear_polarization(
         compute_linear_polarization,
     )
 
-    _validate_plot_mode(sky, "healpix")
-    freq = _resolve_plot_frequency(sky, frequency)
+    validate_plot_mode(sky, "healpix")
+    freq = resolve_plot_frequency(sky, frequency)
     pol = compute_linear_polarization(sky, frequency=freq, payload="healpix")
     p_map = ring_ordered(sky.healpix, pol["P"])
     chi_map = ring_ordered(sky.healpix, pol["chi_deg"])
@@ -312,7 +313,7 @@ def plot_linear_polarization(
 
     fig = plt.figure(figsize=figsize)
 
-    _healpy_view(
+    healpy_view(
         p_map,
         sky=sky,
         projection=projection,
@@ -325,7 +326,7 @@ def plot_linear_polarization(
         unit="K$_{RJ}$",
         notext=True,
     )
-    _healpy_view(
+    healpy_view(
         chi_map,
         sky=sky,
         projection=projection,
@@ -343,17 +344,17 @@ def plot_linear_polarization(
 
     ax = fig.add_subplot(1, 3, 3)
     finite = np.isfinite(frac_pol)
-    ax.hist(frac_pol[finite], bins=bins, color="#3a6ea5", alpha=0.85)
-    ax.set_xlabel(r"$P / |I|$")
-    ax.set_ylabel("Pixel count")
-    ax.set_title("Fractional linear polarisation")
+    _ = ax.hist(frac_pol[finite], bins=bins, color="#3a6ea5", alpha=0.85)
+    _ = ax.set_xlabel(r"$P / |I|$")
+    _ = ax.set_ylabel("Pixel count")
+    _ = ax.set_title("Fractional linear polarisation")
     ax.grid(True, alpha=0.3)
 
     suptitle = (
         title
         if title is not None
-        else _auto_title(sky, f"Linear polarisation — {_freq_label(freq)}")
+        else auto_title(sky, f"Linear polarisation — {freq_label(freq)}")
     )
-    fig.suptitle(suptitle, fontsize=14, y=0.98)
+    _ = fig.suptitle(suptitle, fontsize=14, y=0.98)
     plt.subplots_adjust(hspace=0.3, wspace=0.25, top=0.85)
     return fig
