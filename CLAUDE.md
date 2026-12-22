@@ -6,7 +6,7 @@ NOTE: Never think about backward compatibility in the code when doing edits, or 
 
 ## Project Overview
 
-**RadioSim** is a Python package for simulating radio interferometer visibilities using the RIME (Radio Interferometer Measurement Equation) with full polarization support and multiple sky models. Version 0.4.0 (Beta), Python 3.11+. Two simulators are registered: the direct-sum `rime` solver, which routes its array work through a selectable NumPy/JAX/Dask backend with one kernel compiled under JAX, and the `mmode` solver, which runs only its dense stages on that backend. One NVIDIA GPU (RTX 3090) has been measured for `rime` — see Implementation Status below.
+**RadioSim** is a Python package for simulating radio interferometer visibilities using the RIME (Radio Interferometer Measurement Equation) with full polarization support and multiple sky models. Version 0.5.0 (Beta), Python 3.11+. Two simulators are registered: the direct-sum `rime` solver, which routes its array work through a selectable NumPy/JAX/Dask backend with one kernel compiled under JAX, and the `mmode` solver, which runs only its dense stages on that backend. One NVIDIA GPU (RTX 3090) has been measured for `rime` — see Implementation Status below.
 
 ## Implementation Status (read this first)
 

@@ -17,7 +17,7 @@ describe the instrument, the sky, the beams and the observation in one strict
 YAML file (or in Python), and RadioSim returns an immutable result with the
 visibilities, their coordinates and a provenance record.
 
-Version 0.4.0, beta. Interfaces can still change between releases; the
+Version 0.5.0, beta. Interfaces can still change between releases; the
 [migration guide](docs/migration_guide.md) lists every breaking change.
 
 ## Install

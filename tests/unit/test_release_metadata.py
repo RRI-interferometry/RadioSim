@@ -69,6 +69,17 @@ def _read_string_assignments(path: Path, names: set[str]) -> dict[str, str]:
     return values
 
 
+def _read_prose_version(path: Path, pattern: str) -> str:
+    """Return the version a prose file states, from the one line ``pattern`` matches."""
+    matches = re.findall(pattern, path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    if len(matches) != 1:
+        raise AssertionError(
+            f"{path} must state the release version on exactly one line matching "
+            f"{pattern!r}; found {len(matches)}"
+        )
+    return str(matches[0])
+
+
 def _assert_release_versions(canonical: str, observed: dict[str, str]) -> None:
     mismatches = {
         source: value for source, value in observed.items() if value != canonical
@@ -101,6 +112,12 @@ def test_release_metadata_matches_canonical_project_version() -> None:
         "docs/conf.py version": sphinx["version"],
         "docs/conf.py release": sphinx["release"],
         "radiosim.__version__": radiosim.__version__,
+        "README.md status line": _read_prose_version(
+            ROOT / "README.md", r"^Version (\S+), beta\."
+        ),
+        "CLAUDE.md project overview": _read_prose_version(
+            ROOT / "CLAUDE.md", r"Version (\S+) \(Beta\), Python"
+        ),
     }
 
     _assert_release_versions(canonical, observed)
