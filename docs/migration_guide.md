@@ -3,6 +3,9 @@
 RadioSim is pre-v1.0. The current API replaces split instrument inputs with
 one typed source and does not preserve compatibility aliases.
 
+This guide is current for release 0.5.0. It is ordered by topic, not by
+release; `docs/changelog.rst` says which release each change shipped in.
+
 ## Ionosphere geometry: antennas above the shell, and the check before a solve
 
 - `jones.Z` with `antenna_geometry: per_antenna` refuses, at setup, an antenna
