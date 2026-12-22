@@ -713,8 +713,9 @@ def test_a_cell_without_an_observation_fails_closed(
     import sys
 
     module = sys.modules[__name__]
-    # The linux-64 cells were measured at checkpoint 2; osx-64 has none.
-    for cell in ("osx-64-py311", "osx-64-py312"):
+    # Every locked cell holds observations (osx-64 since queue row 10), so the
+    # check uses cells outside the locked matrix.
+    for cell in ("linux-aarch64-py311", "osx-arm64-py313"):
         monkeypatch.setattr(module, "_environment_cell", lambda cell=cell: cell)
         for family_id in SECTION_11_FAMILIES:
             with pytest.raises(pytest.fail.Exception, match=f"recorded for {cell}"):

@@ -920,6 +920,15 @@ def _require_characterization_digest(
 #: cells were ``16a23d8c...``, ``f8e1f424...``, ``0acb07bc...`` and
 #: ``baceb85c...`` before (same order as above).
 #:
+#: The osx-64 cells were harvested (queue row 10) from the failure logs of
+#: GitHub-hosted CI run 50844355261 at ``5af78083``, jobs
+#: ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12`` (``macos-15-intel``, an
+#: Intel Core i7-8700B, under the test session's CPU pin).  The log gives only
+#: the digest, so no osx-64 cube was compared.  Admitted by owner decision of
+#: 2026-12-22 as the review this table asks for.  CI run 50926576904 at
+#: ``1da1506e``, a second run on the same runner class and pin, printed the same
+#: eight values.
+#:
 #: No other environment cell is claimed; a run in one fails the characterization
 #: test rather than skipping it.  A further cell is admitted only after
 #: review, never by appending a digest a CI run printed.
@@ -934,6 +943,12 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                 ),
                 "linux-64-py312": (
                     "c5eb8047fec6b6587095be3ba37e3170ea53404551d1b688246eeb35599f3648",
+                ),
+                "osx-64-py311": (
+                    "41e99ef050829b35c73976ce80ee9cc2348efad34d57ed9e15874b09d60d5774",
+                ),
+                "osx-64-py312": (
+                    "4d8865b4d4bc379cec92198587c3d5b79450b176a75600b6573ccfd4d5a1427f",
                 ),
                 "osx-arm64-py311": (
                     "06afcfa94f8e57802499a7344910bf8c4e8ca7ef492d121f2bfd8670fbbc5bf9",
@@ -951,6 +966,12 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                 "linux-64-py312": (
                     "6067783c4b63d5c211c84b3e635e80830cab2238c35c0197a8c6c755b20f10c1",
                 ),
+                "osx-64-py311": (
+                    "be9ed69bb57b73b24c4ef759a810eaba93564546c409b65fac1a1623609ae44b",
+                ),
+                "osx-64-py312": (
+                    "a02d83bea159890e89fc5ac01f3ca03f72ebbe051c0d45ceeef24aa70d56922c",
+                ),
                 "osx-arm64-py311": (
                     "77378e20f2daf9a7eabf6582c8d85a89c8d9679a5825c71d5f4899bbdfd8c033",
                 ),
@@ -967,6 +988,12 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                 "linux-64-py312": (
                     "86aaa3a2f882a1151d4596f684a7ecbb583c838a8fbe530e2f84f5141d2762ed",
                 ),
+                "osx-64-py311": (
+                    "b2ff21861b491bddbc02542037d1d3f5bc4171659f33b33f14ff38a14540ab5f",
+                ),
+                "osx-64-py312": (
+                    "7ccec9890b5ee69dc949f1fa13bba59798c2deaba920e8092dd6c805003ba3a0",
+                ),
                 "osx-arm64-py311": (
                     "519ecfadf4bb71bff03dd4cb8a2c783d33f1d262cc81fcdb0ec1c6e42b4cd14d",
                 ),
@@ -982,6 +1009,12 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                 ),
                 "linux-64-py312": (
                     "4668610aa3fc20a19bc90f938c04633982bcb61c62c92bfc0f39d7f1af5bcc63",
+                ),
+                "osx-64-py311": (
+                    "2e5531483f006da29a419ea8b6206ae10388c967476763aa9bbab8b797d22de4",
+                ),
+                "osx-64-py312": (
+                    "e2efa92a66899c14f9d716aca76f93e30d02edbe0a83974e55c3d1e0d383b2b2",
                 ),
                 "osx-arm64-py311": (
                     "dc5441222b533cffec0fa92f7494bd4082dc8ef6ab1d377aa51e4d10ae3a225d",
