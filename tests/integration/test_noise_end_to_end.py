@@ -135,9 +135,13 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: logs of GitHub-hosted CI run 50844355261 at ``5af78083``, jobs
 #: ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12`` (``macos-15-intel``, an
 #: Intel Core i7-8700B, under the test session's CPU pin).  The log gives only
-#: the digest, so no osx-64 cube was compared.  The noisy cells stay empty: the
-#: test checks the noiseless digest first, so that run never computed the noisy
-#: one, and the next osx-64 run prints it.
+#: the digest, so no osx-64 cube was compared.  That run never computed the noisy
+#: digest, because the test checks the noiseless one first.  The osx-64 noisy
+#: cells come from the failure logs of the next run, CI run 50926576904 at
+#: ``1da1506e`` (jobs ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12``,
+#: the same runner class and pin), where the noiseless digests above passed.
+#: Each was measured in its own cell and differs from every other cell's, as
+#: the noiseless ones do.  No cube was compared here either.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
         "8ce70b6259ca182496883d730a5d6b200f0f59f70253dbaa72fe19f7f81b0891"
@@ -150,6 +154,12 @@ NOISY_HYBRID_SCIENTIFIC_SHA256 = {
     ),
     "linux-64-py312": (
         "4f228d90ad0d8224349e0d69d648859628aa3e376e9a85b6ba012bdc624eec0b"
+    ),
+    "osx-64-py311": (
+        "1ce44f14610661af836cc864e5ec06a7d51d7c35d8e5e9e0f7dabd3d51a0aaaa"
+    ),
+    "osx-64-py312": (
+        "c48269a6a3e1b4760921a86f20bfa355326015b9d6f3bed0d02238acf374b01d"
     ),
 }
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {

@@ -925,7 +925,9 @@ def _require_characterization_digest(
 #: ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12`` (``macos-15-intel``, an
 #: Intel Core i7-8700B, under the test session's CPU pin).  The log gives only
 #: the digest, so no osx-64 cube was compared.  Admitted by owner decision of
-#: 2026-12-22 as the review this table asks for.
+#: 2026-12-22 as the review this table asks for.  CI run 50926576904 at
+#: ``1da1506e``, a second run on the same runner class and pin, printed the same
+#: eight values.
 #:
 #: No other environment cell is claimed; a run in one fails the characterization
 #: test rather than skipping it.  A further cell is admitted only after
