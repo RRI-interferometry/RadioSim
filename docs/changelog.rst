@@ -6,6 +6,76 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+Nothing yet.
+
+[0.5.0] - 2026-12-22
+--------------------
+
+Summary
+^^^^^^^
+
+This release is large. The entries after this summary describe every change
+with its measurements; :doc:`migration_guide` says what to change in a
+document. In short:
+
+**Breaking changes.** Many conventions that had a silent default are now
+required fields, and a document that leaves one out is refused with a message
+naming both readings. Among them: ``obs_time.exposure_rule``,
+``time_convention`` on a BeamFITS file with complex samples,
+``visibility.gaussian_source_model``, ``visibility.healpix_pixel_measure``,
+``visibility.pixel_sum_accuracy``, ``antenna_geometry`` on ``jones.T``,
+``jones.Z`` and some receptor frames, the catalogue conventions
+(``position_frame``, LoTSS ``source_sizes``, NVSS ``linear_polarization``), the
+VizieR host, ``execution.jax.device``, ``execution.dask.chunks``,
+``execution.mmode.deficit_tolerance``, and a reading for an unseeded random
+sky. Booleans and numbers no longer stand in for each other in a
+configuration. HDF5 results move to schema ``7.0.0``. The ``rime`` solver
+record now carries the hash of a pinned, offline IERS table, so every ``rime``
+``scientific_sha256`` changes. A given seed draws a different synthetic sky.
+Several fixes listed below change visibilities.
+
+**New physics.** Thermal noise (the ``noise:`` section): independent,
+per-baseline and whole-array covariance models, with RadioSim's own generator
+or one that draws OSKAR's noise. The ionosphere gains turbulent screens,
+frozen flow, IONEX maps and Faraday rotation derived from the TEC with the
+IGRF-14 field. The troposphere can take its zenith delay from surface weather
+(Saastamoinen) and its opacity from ITU-R P.676. ``G``, ``B`` and ``Kd`` take
+seeded random draws, time models and gain tables. Receptors may be general
+feed pairs, single feeds, or tabulated against frequency. Beams add offset
+reflectors (linearized and an exact dual-reflector ray trace), the analytic
+``short_dipole`` and more full-efield BeamFITS files. Phase centres may be
+tracked. ``Q`` can smear the products of two feeds differently.
+
+**Solvers and backends.** The ``mmode`` solver now runs HEALPix and hybrid
+skies, every point spectrum the ``rime`` solver evaluates, stationary Jones
+terms, squint, pointing offsets, all three receptor frames, sources that rise
+and set, a static turbulent ionosphere and the troposphere, under frame model
+v2 with a stored truncation-gate record. Under JAX the compiled contraction
+takes blocks of channels and time steps, the device is named in the document,
+and one NVIDIA GPU (RTX 3090) has been measured end to end: slower than NumPy
+on small problems, faster on larger ones, within ``rtol = 1e-12`` at
+``double``. The Dask backend computes on Dask arrays. NumPy and Dask sum
+sources pairwise in a fixed order. Results record whether predicted
+Earth-orientation values were used.
+
+**I/O.** UVFITS and Measurement Set exports have exact geometry and times,
+state what CASA reads from them, and take more than 255 antennas. Every
+catalogue load states its conventions, survey footprints are known for VLSSr,
+LoTSS DR2, GLEAM and MALS, offline runs read cached pygdsm and PySM3 data, and
+a saved result verifies against the version that wrote it. New: a guide for
+AI agents, a catalogue health check and generated reference material.
+
+**Fixes.** Over a hundred, most of them in the sky loaders, the exports and
+the beam models. Some that change visibilities: ``jones.D`` with
+``kind: ixr`` now leaks, the ionospheric dispersive phase has the sign of a
+phase advance, the Niell mapping function peaks in winter, tapered circular
+and elliptical apertures are the transforms of their illumination, squinted
+antennas with different feeds no longer share one beam, and ``float128`` sky
+arithmetic is no longer rounded to float64.
+
+Changes not grouped by area
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 - **``float128`` sky arithmetic is no longer rounded to float64 (rows L1,
   L2).** Under the ``extended`` preset, or any precision whose
   ``sky_model.flux`` or ``sky_model.healpix_maps`` is ``float128``, five paths
@@ -8899,6 +8969,6 @@ Added
 Migration
 ---------
 
-See :doc:`migration_guide` for upgrading to ``0.4.0`` — it records each
-breaking change from ``0.2.0`` through ``0.4.0``, and the v0.1.x to v0.2.0
+See :doc:`migration_guide` for upgrading to ``0.5.0``. It records each
+breaking change from ``0.2.0`` through ``0.5.0``, and the v0.1.x to v0.2.0
 history as well.
