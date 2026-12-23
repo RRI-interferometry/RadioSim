@@ -1948,10 +1948,19 @@ def test_two_complex_beams_match_pyuvsim_under_the_minus_reading(tmp_path):
 #: Both codes then build the same ``RectBivariateSpline`` through pyuvdata.
 PYUVSIM_SPLINE = {"bilinear": {"kx": 1, "ky": 1}, "bicubic": {"kx": 3, "ky": 3}}
 
-# Unpolarized, from 4 to 58 degrees of zenith angle over the three samples.
-GRIDDED_BEAM_RA_DEG = (20.0, 25.0, 15.0, 22.0, *DISPLACED_DIPOLE_RA_DEG)
-GRIDDED_BEAM_DEC_DEG = (-30.72, -26.0, -35.0, -31.5, *DISPLACED_DIPOLE_DEC_DEG)
-GRIDDED_BEAM_FLUX_JY = (3.0, 1.5, 2.25, 0.75, *DISPLACED_DIPOLE_FLUX_JY)
+# Unpolarized; over the three samples two sources are 0.8 to 1.5 and 8.6 to 9.3
+# degrees from the zenith, four 22 to 57 and four 82 to 86.
+GRIDDED_BEAM_RA_DEG = (121.5, 114.0, 20.0, 25.0, 15.0, 22.0, *DISPLACED_DIPOLE_RA_DEG)
+GRIDDED_BEAM_DEC_DEG = (
+    -30.0,
+    -36.0,
+    -30.72,
+    -26.0,
+    -35.0,
+    -31.5,
+    *DISPLACED_DIPOLE_DEC_DEG,
+)
+GRIDDED_BEAM_FLUX_JY = (2.0, 1.25, 3.0, 1.5, 2.25, 0.75, *DISPLACED_DIPOLE_FLUX_JY)
 
 
 def _write_gridded_beamfits(path: Path, kind: str, step_deg: float) -> Path:
@@ -2108,20 +2117,21 @@ def test_a_scalar_airy_file_matches_pyuvsim_under_each_interpolation(tmp_path):
     RadioSim's scalar ``peak`` path hands the stored samples to pyuvdata's
     ``az_za_simple`` interpolation unchanged, which is what pyuvsim calls, so
     with pyuvsim's ``spline_interp_opts`` set to the same degrees the two cubes
-    must agree to rounding.  The 2 degree grid puts the main lobe (first null
-    near 15 degrees at 140 MHz) across seven rows, so the two readings differ
-    by a few per cent: that difference is the control.
+    must agree to rounding.  On a 2 degree grid the first null (near 15
+    degrees at 140 MHz) and the sidelobes beyond it span a few rows each, so
+    the two readings differ by about one per cent: that difference is the
+    control.
 
-    Measured 2026-12-23 on macOS arm64: 9.2e-15 and 9.3e-15 of the largest
-    visibility for the matching readings, 3.0e-2 and 3.1e-2 for the crossed
-    ones.  The tolerance is ten times the round-off measured.
+    Measured 2026-12-23 on macOS arm64: 1.0e-14 of the largest visibility for
+    both matching readings, 1.3e-2 for both crossed ones.  The tolerance is ten
+    times the round-off measured.
     """
     differences = _gridded_beam_differences(tmp_path, "airy", 2.0)
     _emit_metrics("gridded_airy", differences)
     for method in PYUVSIM_SPLINE:
         assert differences[f"{method}_vs_{method}"] < 1e-13, differences
-    assert differences["bilinear_vs_bicubic"] > 1e-2, differences
-    assert differences["bicubic_vs_bilinear"] > 1e-2, differences
+    assert differences["bilinear_vs_bicubic"] > 5e-3, differences
+    assert differences["bicubic_vs_bilinear"] > 5e-3, differences
 
 
 def test_a_full_efield_file_matches_pyuvsim_to_each_interpolation_bound(tmp_path):
@@ -2138,23 +2148,23 @@ def test_a_full_efield_file_matches_pyuvsim_to_each_interpolation_bound(tmp_path
     ``h**2 |f2| / 8`` and a cubic spline by ``5 h**4 |f4| / 384`` per axis,
     ``fn`` the n-th derivative.  Along the zenith angle ``|fn| <= 1``.  Along
     azimuth the stored components vary as ``cos(az)`` (``|fn| <= 1``) and the
-    turned-back ones as ``cos(2 az) (1 - cos za) / 2`` (``|fn| <= 2**n 0.235``
-    down to the lowest source, 58 degrees from the zenith).  A visibility is a
-    product of two voltages, so twice the larger sum: 3.7e-3 for bilinear and
-    7.2e-6 for bicubic, the tolerances against the analytic cube; the
+    turned-back ones as ``cos(2 az) (1 - cos za) / 2`` (``|fn| <= 2**n 0.463``
+    down to the lowest source, 86 degrees from the zenith).  A visibility is a
+    product of two voltages, so twice the larger sum: 5.4e-3 for bilinear and
+    1.3e-5 for bicubic, the tolerances against the analytic cube; the
     difference between the codes is held to twice that.
 
     Measured 2026-12-23 on macOS arm64 against the analytic cube: RadioSim
-    2.2e-3 (bilinear) and 1.1e-6 (bicubic), pyuvsim 1.7e-3 and 2.2e-7; between
-    the codes 1.4e-3 and 9.0e-7.  At a 2.5 degree step these fall to 4.0e-4 and
-    4.5e-8, 3.8e-4 and 1.4e-8, 4.0e-4 and 4.1e-8.  On this source set the
-    stored basis is the more accurate one, as the bound says for large zenith
-    angles; the turned-back basis wins next to the zenith, where the stored
-    components turn once per turn of azimuth.
+    2.0e-3 (bilinear) and 1.1e-6 (bicubic), pyuvsim 1.8e-3 and 6.5e-7; between
+    the codes 1.5e-3 and 8.3e-7.  At a 2.5 degree step: RadioSim 3.7e-4 and
+    5.9e-8, pyuvsim 4.5e-4 and 3.8e-8, between them 3.5e-4 and 3.5e-8.  Neither
+    basis is the more accurate everywhere: the stored components turn once per
+    turn of azimuth, which costs most next to the zenith, and the turned-back
+    ones vary twice per turn with an amplitude growing toward the horizon.
     """
     differences = _gridded_beam_differences(tmp_path, "dipoles", 5.0)
     _emit_metrics("gridded_dipoles", differences)
-    bound = {"bilinear": 3.7e-3, "bicubic": 7.2e-6}
+    bound = {"bilinear": 5.4e-3, "bicubic": 1.3e-5}
     for method, tolerance in bound.items():
         assert differences[f"radiosim_{method}_vs_analytic"] < tolerance, differences
         assert differences[f"pyuvsim_{method}_vs_analytic"] < tolerance, differences
@@ -2191,20 +2201,21 @@ def test_the_benchmark_hera_file_matches_pyuvsim_once_spline_and_zenith_agree(
     """The 1e-4 of the December benchmark, taken apart on its own file.
 
     ``HERA_NicCST.beamfits`` ships with pyuvsim: a complex full-efield CST
-    export on a 1 degree grid, ``data_normalization = 'physical'``, whose zenith
-    row is single-valued only to about 1e-4.  RadioSim reads it with
-    ``file_normalization: physical`` and ``zenith_row_tolerance: 0.001``, and
-    pyuvsim (which reads the stored phases as ``exp(-i omega t)``) under the
-    same spline degree, on the file's own channels.
+    export on a 1 degree grid with ``data_normalization = 'physical'``.
+    RadioSim reads it as the benchmark did, with ``file_normalization:
+    physical`` and ``zenith_row_tolerance: 0.001``, and pyuvsim (which reads
+    the stored phases as ``exp(-i omega t)``) under the same spline degree, on
+    the file's own channels.
 
     Measured 2026-12-23 on macOS arm64, as a fraction of the largest
-    visibility: bilinear 8.7e-5 against the stock file and 1.2e-4 once pyuvsim's
-    copy has RadioSim's zenith row; bicubic 1.0e-4 against the stock file and
-    7.8e-7 with the zenith row shared.  The two readings differ from each other
-    by 6.6e-3 in either code.  So under bicubic what is left is the zenith row
-    alone; under bilinear it is mostly the interpolation basis, which the
-    bicubic spline reduces by two orders.  The tolerances are ten times the
-    shared-row values measured; the controls hold the two effects apart.
+    visibility: bilinear 1.7e-4 against the stock file and 5.5e-5 once pyuvsim's
+    copy has RadioSim's zenith row; bicubic 1.05e-4 against the stock file and
+    8.0e-7 with the zenith row shared.  The two readings differ from each other
+    by 5.6e-3 in either code.  So under bicubic what is left is the zenith row
+    alone; under bilinear the zenith row and the interpolation basis both
+    contribute, and the bicubic spline reduces the basis part by two orders.
+    The tolerances are ten times the shared-row values measured; the controls
+    hold the two effects apart.
     """
     from astropy.utils import iers
     from pyuvsim.data import DATA_PATH
@@ -2270,8 +2281,8 @@ def test_the_benchmark_hera_file_matches_pyuvsim_once_spline_and_zenith_agree(
         ours["bilinear"], ours["bicubic"]
     )
     _emit_metrics("hera_niccst", metrics)
-    assert metrics["bicubic_shared"] < 1e-5, metrics
-    assert metrics["bilinear_shared"] < 1.2e-3, metrics
+    assert metrics["bicubic_shared"] < 8e-6, metrics
+    assert metrics["bilinear_shared"] < 5.5e-4, metrics
     assert metrics["bicubic_stock"] > 10.0 * metrics["bicubic_shared"], metrics
     assert metrics["bilinear_shared"] > 10.0 * metrics["bicubic_shared"], metrics
     assert metrics["radiosim_bilinear_vs_bicubic"] > 1e-3, metrics
