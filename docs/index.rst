@@ -107,6 +107,13 @@ collision policy. ``Simulator.plot`` renders the published result into one
 explicit directory from the canonical coordinate arrays, and configured
 workflow plots are staged with the run and opened only after publication.
 
+Citing RadioSim
+---------------
+
+If you use RadioSim, cite the version you used. The citation metadata are in
+``CITATION.cff`` at the root of the repository; GitHub's "Cite this
+repository" button gives them as APA and BibTeX. There is no paper yet.
+
 Indices and tables
 ==================
 
