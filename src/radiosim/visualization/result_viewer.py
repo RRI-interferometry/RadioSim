@@ -1130,6 +1130,46 @@ def _rebuild_simulator(result: LoadedSimulationResult) -> _Rebuilt:
             "Simulator.setup on the stored input document failed: "
             f"{type(exc).__name__}: {exc}",
         )
+    # The resolved configuration names input files by path, not by content, so
+    # a file edited since the run resolves to the same configuration.  The
+    # identities the result records for those files are compared as well.
+    rebuilt_pairs = [
+        [baseline.ant1.number, baseline.ant2.number] for baseline in simulator.baselines
+    ]
+    identities = (
+        (
+            "instrument",
+            _plain(simulator.instrument.to_snapshot()),
+            _plain(result.instrument_snapshot),
+        ),
+        (
+            "baseline selection",
+            rebuilt_pairs,
+            _plain(result.selection_snapshot["selected_ids"]),
+        ),
+        (
+            "beams",
+            _plain(simulator.beam_state.to_snapshot()),
+            _plain(result.beam_snapshot),
+        ),
+        (
+            "receptors",
+            # The result stores a projection of the receptor snapshot; its
+            # fingerprint is the field both carry.
+            _plain(simulator.receptors.to_snapshot())["receptor_sha256"],
+            _plain(result.receptors)["receptor_sha256"],
+        ),
+    )
+    differing_identities = [
+        name for name, now, stored_identity in identities if now != stored_identity
+    ]
+    if differing_identities:
+        return _Rebuilt(
+            None,
+            "the stored input document now resolves to a different "
+            f"{', '.join(differing_identities)} than the result records; an "
+            "input file changed since the run",
+        )
     return _Rebuilt(simulator, None)
 
 
@@ -1187,7 +1227,8 @@ def _observability_section(
     ) + _note(
         "Planned from the re-resolved input document (instrument, beams, sky "
         "model, site and time window), not from the cube. Its resolved "
-        "configuration was checked equal to the one stored in the result."
+        "configuration, instrument, baseline selection, beams and receptors were "
+        "checked equal to the ones stored in the result."
     )
     return ViewSection(key=key, title=title, body_html=body, roots=(layout,))
 
@@ -1255,7 +1296,10 @@ def _sky_section(rebuilt: _Rebuilt) -> ViewSection:
             "Drawn by the radiosim.visualization.sky functions, with their own "
             "defaults (frequency: the model's reference frequency, else its first "
             "map frequency), from the sky model the re-resolved input document "
-            "loads at setup. Embedded as PNG images."
+            "loads at setup. Embedded as PNG images. The result records the sky "
+            "only as its configuration (source kinds, options, file paths) and "
+            "the solver's component counts, not the contents of a sky file, so "
+            "a sky file edited since the run would not be detected here."
         )
     )
     return ViewSection(key=key, title=title, body_html="".join(parts))
@@ -1463,7 +1507,7 @@ def write_result_view(
         unlink_temporary,
         validate_output_target,
     )
-    from radiosim.io.result_errors import OutputPathError
+    from radiosim.io.result_errors import OutputCollisionError, OutputPathError
 
     if type(overwrite) is not bool or type(open_in_browser) is not bool:
         raise ResultViewerOutputError("overwrite and open_in_browser must be bool")
@@ -1471,7 +1515,7 @@ def write_result_view(
         target = validate_output_target(
             output_path, extension=".html", overwrite=overwrite
         )
-    except OutputPathError as exc:
+    except (OutputPathError, OutputCollisionError) as exc:
         raise ResultViewerOutputError(str(exc)) from exc
     resolved_target = target.parent.resolve() / target.name
     run = view.source.run_directory
