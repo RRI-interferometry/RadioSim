@@ -222,3 +222,63 @@ def test_cancel_signals_the_recorded_process_and_waits_for_its_record(tmp_path):
         if child.poll() is None:
             child.kill()
             child.wait()
+
+
+def test_a_config_mode_run_is_recorded_and_notifies(tmp_path):
+    """``radiosim --config`` prints its run id and record, writes the record
+    with the config hash and output path, stamps the result with the same id,
+    and runs the notification with the run id, the state and the record."""
+    import hashlib
+
+    import yaml
+
+    from radiosim.io.hdf5 import load_result_hdf5
+    from radiosim.jobs.record import read_record
+    from tests.fixtures.configs import valid_config_mapping
+
+    mapping = valid_config_mapping(tmp_path, workflow={"save_results": True})
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(mapping))
+    seen = tmp_path / "notified.txt"
+    notify = tmp_path / "notify.py"
+    notify.write_text(
+        f"import sys; open({str(seen)!r}, 'w').write(' '.join(sys.argv[1:]))"
+    )
+    runs = tmp_path / "runs"
+    result = CliRunner().invoke(
+        cli,
+        [
+            "--runs-dir",
+            str(runs),
+            "--notify-command",
+            f"{sys.executable} {notify}",
+            "--config",
+            str(config),
+        ],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    run_id, state, record_path = seen.read_text().split(" ")
+    assert state == "finished"
+    assert f"Run id {run_id}" in " ".join(result.output.split())
+    record = read_record(runs / f"{run_id}.json")
+    assert str(runs / f"{run_id}.json") == record_path
+    assert record.config_path == str(config)
+    assert record.config_sha256 == hashlib.sha256(config.read_bytes()).hexdigest()
+    assert record.output_path == str(tmp_path / "output" / "run")
+    assert record.notification["outcome"] == "succeeded"
+    loaded = load_result_hdf5(tmp_path / "output" / "run" / "visibilities.h5")
+    assert loaded.run_id == run_id
+
+
+def test_a_refused_config_is_recorded_as_failed_with_its_issues(tmp_path):
+    from radiosim.jobs.record import iter_records
+
+    config = tmp_path / "bad.yaml"
+    config.write_text("instrument: {}\n")
+    runs = tmp_path / "runs"
+    result = CliRunner().invoke(cli, ["--runs-dir", str(runs), "--config", str(config)])
+    assert result.exit_code == 1
+    [(_, record)] = list(iter_records(runs))
+    assert record.state == "failed"
+    assert "Configuration invalid" in record.error["message"]
