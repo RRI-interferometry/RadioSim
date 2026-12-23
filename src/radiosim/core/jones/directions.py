@@ -58,6 +58,7 @@ what ``visibility_healpix`` already calls them.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, fields
 from typing import Any
 
@@ -273,6 +274,31 @@ class DirectionBatch:
                 if not math.isfinite(float(value)):
                     raise DirectionBatchError(f"DirectionBatch.{name} must be finite")
                 object.__setattr__(self, name, float(value))
+        # Not a field: values derived from this batch alone, made once
+        # (``memoized``).  A batch belongs to one time step of one solver
+        # worker, so the store dies with the step and is never shared.
+        object.__setattr__(self, "_memo", {})
+
+    def memoized(self, key: Hashable, compute: Callable[[], Any]) -> Any:
+        """Return ``compute()``, evaluated once per ``key`` for this batch.
+
+        For a quantity that depends only on these directions and on run
+        constants -- an antenna's own horizontal coordinates, or a
+        frequency-independent direction-dependent Jones matrix -- which a solver
+        would otherwise recompute for every channel of the step.  ``key`` must
+        name everything else the value depends on, and the object it is
+        computed from must outlive the batch, or be part of the stored value.
+        A NumPy result is made read-only before it is shared.
+        """
+        memo: dict[Hashable, Any] = self.__dict__["_memo"]
+        try:
+            return memo[key]
+        except KeyError:
+            value = compute()
+            for part in value if isinstance(value, tuple) else (value,):
+                if isinstance(part, np.ndarray):
+                    part.flags.writeable = False
+            return memo.setdefault(key, value)
 
     @classmethod
     def from_horizontal(

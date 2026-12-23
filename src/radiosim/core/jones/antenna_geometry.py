@@ -251,11 +251,17 @@ class AntennaLocalFrames:
         rotation = self.rotations[row]
         if np.array_equal(rotation, np.eye(3)):
             return directions.alt_rad, directions.az_rad
-        reference = np.stack(
-            (directions.dir_l, directions.dir_m, directions.dir_n), axis=-1
-        )
-        east, north, up = (reference @ rotation.T).T
-        return np.arctan2(up, np.hypot(east, north)), np.arctan2(east, north)
+
+        def compute() -> tuple[Any, npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+            reference = np.stack(
+                (directions.dir_l, directions.dir_m, directions.dir_n), axis=-1
+            )
+            east, north, up = (reference @ rotation.T).T
+            return self, np.arctan2(up, np.hypot(east, north)), np.arctan2(east, north)
+
+        # Once per time step, not once per channel and term (row P1).
+        _, alt, az = directions.memoized(("antenna_horizontal", id(self), row), compute)
+        return alt, az
 
     def to_antenna(self, row: int, vector_enu: Any) -> npt.NDArray[np.float64]:
         """Return one vector's components in the antenna's own frame."""

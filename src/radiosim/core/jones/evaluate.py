@@ -111,7 +111,15 @@ class JonesTermMemo:
     ) -> Any:
         """Return ``evaluate()``, or the value an earlier equal call returned."""
         if term.is_direction_dependent:
-            return evaluate()
+            if term.is_frequency_dependent:
+                return evaluate()
+            # The same directions at every channel of a step: once per step,
+            # stored on the step's own batch so it dies with the step.
+            directions = evaluate.keywords["directions"]
+            return directions.memoized(
+                ("jones_term", id(term), antenna_idx, str(np.dtype(dtype))),
+                lambda: (term, self._frozen(evaluate())),
+            )[1]
         key = (
             id(term),
             antenna_idx,
