@@ -73,6 +73,28 @@ Fixed
   run before and after). Nothing in ``src`` calls this function; ``run()``,
   ``save()`` and the CLI were not affected.
 
+Fixed (older review notes)
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **A refused ``test_sources`` polarization prints its total in full.** The
+  message formatted the total polarized fraction with ``.6g``, so
+  ``polarization_fraction: 1`` with ``stokes_v_fraction: 1e-7`` was refused
+  with "a total polarized fraction of 1, above 1". It now prints
+  ``1.000000000000005``, the shortest repr of the value compared.
+- **Receptor and dual-reflector guide corrections.** The configuration guide's
+  receptor "Boundaries" paragraph still said single feeds, elliptical or
+  non-orthogonal pairs and frequency-dependent feeds are rejected, which the
+  sections above it had made false; it now names only what is still refused
+  (another ``basis`` value, more than two feeds, a receptor that varies with
+  time). The ``file_normalization: solid_angle`` text states that one constant
+  common to both feeds is RadioSim's reading, not pyuvdata's definition, and the
+  ``linear_response`` text says the blend follows the chord between response
+  rows (a linear feed tabulated at 0 and 80 degrees is at 17.24 degrees a
+  quarter of the way up, where ``linear_angles`` gives 20). The beam-model
+  guide marks its physical-optics table as a one-off measurement without
+  edge currents or spillover whose script is not in the repository, and the
+  shaped-pair density bound as an RMS.
+
 Documentation hosting
 ^^^^^^^^^^^^^^^^^^^^^
 
