@@ -15,7 +15,7 @@ from radiosim.visualization.config_builder.yaml_tree import document_tree
 
 from .conftest import REPO
 
-_ASSETS = ("page.html", "style.css", "core.js", "ui.js")
+_ASSETS = ("page.html.in", "style.css", "core.js", "ui.js")
 
 
 def _embedded(page: str, element_id: str) -> object:

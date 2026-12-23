@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>RadioSim config builder</title>
+<style>
+__STYLE__
+</style>
+</head>
+<body>
+<a class="skip" href="#form">Skip to the form</a>
+<header class="top">
+  <h1>RadioSim config builder <span class="version">for RadioSim <span id="version"></span></span></h1>
+  <p class="lead">Write a RadioSim YAML document. The form is generated from RadioSim's own
+  configuration models. The page checks the document's structure as you type; the
+  authoritative check is <code>radiosim validate</code> on the saved file. This page works
+  offline and sends nothing anywhere.</p>
+  <div class="toolbar" role="group" aria-label="Load a document">
+    <label class="file-button">Open a YAML file
+      <input type="file" id="file" accept=".yaml,.yml,text/yaml,application/yaml,text/plain">
+    </label>
+    <details class="paste">
+      <summary>Paste YAML</summary>
+      <label for="paste">YAML document</label>
+      <textarea id="paste" rows="8" spellcheck="false"></textarea>
+      <button type="button" id="paste-load">Load the pasted YAML</button>
+    </details>
+    <button type="button" id="reset">Start empty</button>
+  </div>
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+</header>
+<div class="layout">
+  <main id="form" class="form" tabindex="-1" aria-label="Configuration form"></main>
+  <aside class="output" aria-label="Document and check">
+    <section aria-labelledby="out-title">
+      <h2 id="out-title">YAML document</h2>
+      <div class="save">
+        <label for="filename">File name</label>
+        <input type="text" id="filename" value="config.yaml" spellcheck="false">
+        <button type="button" id="download">Download</button>
+        <button type="button" id="copy">Copy</button>
+      </div>
+      <p class="hint">Relative paths in the document are read from the folder the file is saved in.</p>
+      <pre id="yaml" class="yaml" tabindex="0" aria-label="YAML output"></pre>
+    </section>
+    <section aria-labelledby="check-title">
+      <h2 id="check-title">Structure check</h2>
+      <p class="hint">Checks required fields, allowed values, number spelling as RadioSim's YAML
+      loader reads it, numeric bounds and list lengths from the schema. It does not check rules
+      between fields, loader options beyond their types, files, or anything the run resolves.
+      Run:</p>
+      <pre class="command"><code id="validate-command">radiosim validate config.yaml</code></pre>
+      <p id="check-summary" class="check-summary" aria-live="polite"></p>
+      <ul id="problems" class="problems"></ul>
+    </section>
+  </aside>
+</div>
+<script type="application/json" id="builder-spec">__SPEC__</script>
+<script type="application/json" id="builder-document">__DOCUMENT__</script>
+<script>
+__CORE__
+</script>
+<script>
+__UI__
+</script>
+</body>
+</html>

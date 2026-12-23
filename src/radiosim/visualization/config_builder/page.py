@@ -61,7 +61,7 @@ def render_page(
             "tree": document_tree(document_text),
             "label": document_label or "the loaded document",
         }
-    template = asset_text("page.html")
+    template = asset_text("page.html.in")
     replacements = {
         "__STYLE__": _inline(asset_text("style.css"), "</style"),
         "__SPEC__": _script_json(compiled),
