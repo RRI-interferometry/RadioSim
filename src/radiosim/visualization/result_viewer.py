@@ -48,6 +48,7 @@ __all__ = [
     "ResultViewerInputError",
     "ResultViewerOutputError",
     "ViewSection",
+    "ViewerContext",
     "ViewerLimits",
     "ViewerSource",
     "build_result_view",
