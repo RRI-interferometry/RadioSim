@@ -2493,9 +2493,12 @@ change which configured linear feed index means X/east (0) or Y/north (1).
 
 Boundaries. ``output_basis: auto`` cannot resolve a mixed array and is rejected
 with a count of linear and circular antennas; name the basis instead. A
-``basis`` value other than ``linear`` or ``circular``, a single-feed or
-multi-feed antenna, elliptical or non-orthogonal feed pairs, independent
-per-feed angles, and a frequency- or time-dependent basis are all rejected.
+``basis`` value other than ``linear`` or ``circular``, an antenna with more
+than two feeds, and a receptor that varies with time are rejected. The ideal
+``basis`` form takes one ``feed_rotation_deg`` number for both feeds; a single
+feed, elliptical or non-orthogonal feeds, independent per-feed angles and
+feeds that vary with frequency are given through ``single_feed`` or ``feeds``
+above, with the refusals listed there.
 ``feed_rotation_deg`` is the **static** part of the orientation; the
 direction-dependent part is the receptor frame, and the two compose into a
 rotation by :math:`\chi_p+\beta_p(s)`. Receptor resolution reads each
