@@ -1329,6 +1329,7 @@ def fits_beams_block(
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
+            "angular_interpolation": "bilinear",
             "path": str(path),
             "normalization": normalization,
             **({} if time_convention is None else {"time_convention": time_convention}),

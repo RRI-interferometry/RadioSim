@@ -117,13 +117,12 @@ def scalar_beam(values: np.ndarray, azimuth: np.ndarray, zenith: np.ndarray) -> 
     return beam
 
 
-def load(tmp_path: Path, beam: Any, method: str | None, **kwargs: Any) -> Any:
+def load(tmp_path: Path, beam: Any, method: str, **kwargs: Any) -> Any:
     """Load ``beam`` with ``angular_interpolation: method``."""
     path = tmp_path / f"{method}.beamfits"
     path.write_bytes(b"injected dependency transport")
     beams = fits_beams(path, **kwargs)
-    if method is not None:
-        beams["beam"]["angular_interpolation"] = method
+    beams["beam"]["angular_interpolation"] = method
     system, _, _ = load_efield_system(tmp_path, beam=beam, beams=beams)
     return system
 
@@ -284,12 +283,27 @@ def test_bicubic_refuses_fewer_than_four_zenith_rows(
 # --- the document and the fingerprints ------------------------------------------
 
 
-def test_the_option_is_opt_in_and_closed() -> None:
-    assert FITSBeamSourceConfig(path="a.beamfits").angular_interpolation == "bilinear"
-    chosen = FITSBeamSourceConfig(path="a.beamfits", angular_interpolation="bicubic")
-    assert chosen.angular_interpolation == "bicubic"
+def test_the_choice_is_required_names_both_readings_and_is_closed() -> None:
+    with pytest.raises(ValidationError) as missing:
+        FITSBeamSourceConfig(path="a.beamfits")
+    message = str(missing.value)
+    assert "angular_interpolation is required" in message
+    assert "no default" in message
+    assert "'bilinear'" in message and "'bicubic'" in message
+    for method in ("bilinear", "bicubic"):
+        chosen = FITSBeamSourceConfig(path="a.beamfits", angular_interpolation=method)
+        assert chosen.angular_interpolation == method
     with pytest.raises(ValidationError, match="angular_interpolation"):
         FITSBeamSourceConfig(path="a.beamfits", angular_interpolation="cubic")
+
+
+def test_a_missing_choice_keeps_the_other_errors_of_the_block() -> None:
+    with pytest.raises(ValidationError) as missing:
+        FITSBeamSourceConfig.model_validate(
+            {"path": "a.beamfits", "normalization": "unit"}
+        )
+    locations = {error["loc"] for error in missing.value.errors()}
+    assert locations == {("angular_interpolation",), ("normalization",)}
 
 
 @pytest.mark.parametrize("normalization", ["peak", FULL_EFIELD_NORMALIZATION])
@@ -302,10 +316,9 @@ def test_each_method_has_its_own_definition_and_handler_fingerprint(
         if normalization == "peak"
         else efield_beam(dipoles, azimuth, zenith)
     )
-    absent, bilinear, bicubic = (
+    bilinear, bicubic = (
         load(tmp_path, beam, method, normalization=normalization).state.handlers[0]
-        for method in (None, "bilinear", "bicubic")
+        for method in ("bilinear", "bicubic")
     )
-    assert absent.definition_fingerprint == bilinear.definition_fingerprint
     assert bilinear.definition_fingerprint != bicubic.definition_fingerprint
     assert bilinear.scientific_fingerprint != bicubic.scientific_fingerprint

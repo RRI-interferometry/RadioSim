@@ -388,7 +388,14 @@ def _run_radiosim(
             "default_diameter_m": ANTENNA_DIAMETER_M,
         },
         "beams": (
-            {"mode": "shared_fits", "beam": {"kind": "fits", "path": str(beamfits)}}
+            {
+                "mode": "shared_fits",
+                "beam": {
+                    "kind": "fits",
+                    "angular_interpolation": "bilinear",
+                    "path": str(beamfits),
+                },
+            }
             if beams is None
             else beams
         ),

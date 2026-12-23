@@ -1023,6 +1023,7 @@ def _efield_solver_components(
             "mode": "shared_fits",
             "beam": {
                 "kind": "fits",
+                "angular_interpolation": "bilinear",
                 "path": str(written.path),
                 "normalization": STAGE3_NORMALIZATION,
                 "time_convention": "exp_plus_i_omega_t",

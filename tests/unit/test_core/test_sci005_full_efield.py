@@ -506,6 +506,7 @@ def fits_beams(
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
+            "angular_interpolation": "bilinear",
             "path": str(path),
             "normalization": normalization,
             "frequency_interpolation": frequency_interpolation,
@@ -534,6 +535,7 @@ def per_antenna_fits_beams(
                 "antenna": {"kind": "number", "number": number},
                 "beam": {
                     "kind": "fits",
+                    "angular_interpolation": "bilinear",
                     "path": str(path),
                     "normalization": normalization,
                     "frequency_interpolation": frequency_interpolation,

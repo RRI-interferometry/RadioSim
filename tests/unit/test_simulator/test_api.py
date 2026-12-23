@@ -465,6 +465,7 @@ def test_fits_runtime_activates_from_every_document_entry_point(
             "mode": "shared_fits",
             "beam": {
                 "kind": "fits",
+                "angular_interpolation": "bilinear",
                 "path": beam_path.name,
                 "time_convention": "exp_plus_i_omega_t",
             },
@@ -1020,6 +1021,7 @@ def _beam_mode_input(tmp_path: Path, mode: str) -> dict[str, object]:
     beam_path = write_scalar_efield_beamfits(tmp_path).path
     fits = {
         "kind": "fits",
+        "angular_interpolation": "bilinear",
         "path": beam_path.name,
         "time_convention": "exp_plus_i_omega_t",
     }
@@ -1509,6 +1511,7 @@ def _fine_grid_fits_beams(tmp_path: Path) -> dict[str, object]:
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
+            "angular_interpolation": "bilinear",
             "path": beam_path.name,
             "time_convention": "exp_plus_i_omega_t",
         },

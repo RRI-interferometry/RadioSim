@@ -69,6 +69,7 @@ def _beams(path: Path, **options: Any) -> dict[str, Any]:
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
+            "angular_interpolation": "bilinear",
             "path": str(path),
             "normalization": FULL,
             "frequency_interpolation": "linear",

@@ -458,12 +458,17 @@ def test_fits_definitions_use_normalized_path_options_and_logical_keys(tmp_path)
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": first_path.name},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": first_path.name,
+                    },
                 },
                 {
                     "antenna": {"kind": "name", "name": "ANT0"},
                     "beam": {
                         "kind": "fits",
+                        "angular_interpolation": "bilinear",
                         "path": second_path.name,
                         "frequency_interpolation": "linear",
                     },
@@ -504,11 +509,19 @@ def test_fits_fingerprint_is_path_independent_and_matches_canonical_digest(tmp_p
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": "one/beam.beamfits"},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": "one/beam.beamfits",
+                    },
                 },
                 {
                     "antenna": {"kind": "name", "name": "ANT0"},
-                    "beam": {"kind": "fits", "path": "two/beam.beamfits"},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": "two/beam.beamfits",
+                    },
                 },
             ],
         },
@@ -528,7 +541,14 @@ def test_shared_and_mixed_source_resolution_do_not_create_fake_choices(tmp_path)
     beam_path.touch()
     shared = _resolve(
         tmp_path,
-        {"mode": "shared_fits", "beam": {"kind": "fits", "path": beam_path.name}},
+        {
+            "mode": "shared_fits",
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": beam_path.name,
+            },
+        },
     ).runtime.beams
     mixed = _resolve(
         tmp_path,
@@ -541,7 +561,11 @@ def test_shared_and_mixed_source_resolution_do_not_create_fake_choices(tmp_path)
                 },
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": beam_path.name},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": beam_path.name,
+                    },
                 },
             ],
         },
@@ -568,7 +592,11 @@ def test_resolved_assignment_tuple_is_owned_and_rejects_non_tuple(tmp_path):
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 0},
-                    "beam": {"kind": "fits", "path": beam_path.name},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": beam_path.name,
+                    },
                 }
             ],
         },

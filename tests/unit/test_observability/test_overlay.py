@@ -64,7 +64,11 @@ def _hera_simulator(tmp_path: Path, *, beam_fits_path: str | None = None):
         if beam_fits_path is None
         else {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": beam_fits_path},
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": beam_fits_path,
+            },
         }
     )
     simulator = Simulator.from_mapping(
