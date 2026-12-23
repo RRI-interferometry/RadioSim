@@ -18,6 +18,21 @@ All notable changes to RadioSim are documented here.
   the bound is attained) and 0.99911 to 0.99999 for the others. No run path
   changed: the only caller, the m-mode solver, refuses this beam model first.
 
+- **``mmode_characterization_record`` accepts a run with pointing offsets
+  (row D2).** It re-derived the solver's beam groups with a key of its own
+  that read ``azimuth_offset_rad`` from every pointing offset, so an
+  ``hour_angle_declination`` offset on an equatorial mount raised
+  ``AttributeError``, and an ``azimuth_tilt`` offset was refused as an invalid
+  beam parameter identity: the solver keys each group by
+  ``BeamSystem.response_key``, built from the antenna's body frame. The record
+  now rebuilds that same key from the retained assignment and the site
+  latitude, for either form. In the scalar m-mode family with the two
+  antennas pointed apart (``lmax`` 32, ``quadrature_nside`` 16), both forms now
+  give a record with two beam groups. The record, ``scientific_sha256`` and
+  ``provenance_sha256`` of the family without an offset did not change (one
+  run before and after). Nothing in ``src`` calls this function; ``run()``,
+  ``save()`` and the CLI were not affected.
+
 [0.5.0] - 2026-12-22
 --------------------
 
