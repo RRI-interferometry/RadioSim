@@ -66,6 +66,49 @@ Added
   against mocked lists of several GPUs and TPU cores; no machine with more than
   one GPU has run it. A document without the key keeps its digests.
 
+Changed (m-mode gate v6, dense stages, execution path)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **m-mode gate ``sci004_two_tier_direct.v6`` decides on the measured error
+  (breaking).** Tier 2 of ``v5`` measured the published cube's error at every
+  cell against the certificate's direct cube, then passed a run only if that
+  error had halved from ``lmax / 4`` to ``lmax``. The halving decided passes and
+  said nothing about accuracy: on one crossing source at Dec +45 (three
+  antennas, 4 m baselines, short dipole, 50 MHz) ``v5`` passed ``lmax`` 16 at
+  0.231 of the largest visibility and refused ``lmax`` 24 at 0.174 (row 87's
+  finding D, reproduced on ``90423956``). ``v6`` passes when the measured bound
+  is within ``execution.mmode.deficit_tolerance``, so for one document the more
+  accurate run is never the refused one. The bound is measured against the
+  operational direct sum (the Astropy transforms, ``abs(V0 - O128) + EO``), the
+  sum ``rime`` evaluates; the frozen-frame one is recorded beside it. The
+  ``lmax / 4`` and ``lmax / 2`` deficits are recorded as a diagnostic.
+  Tiers 1a, 1b and 1c are measured, recorded and printed and no longer decide;
+  ``recorded_only`` records the bound and decides nothing. The record gains
+  ``operational_deficit_max_jy``, ``tolerance_reference``,
+  ``accuracy_bound_jy``, ``tier_one_policy`` and ``tier_1a_pass`` to
+  ``tier_2_pass`` and loses ``deficit_resolved_limit_jy``; ``v5`` records are
+  refused on load. The refusal message leads with the bound, the tolerance and
+  the reference sum. These readings (the reference sum, ``recorded_only``, the
+  tier-1 policy) are provisional pending the owner's answers.
+- **m-mode dense stages are compiled on JAX.** The per-``m`` block contraction
+  and the exposure synthesis are each one compiled leaf, shared per compile
+  scope; the packed axis is zero-padded on a compiling backend so every ``m``
+  shares one executable. NumPy and Dask keep their arithmetic bit for bit.
+  ``compilation_used`` of an m-mode run on JAX is now ``True``.
+- **``Q`` reads the listed delays at the chain's instant in the m-mode
+  certificate.** The operational direct cubes evaluated the chain's ``T`` at
+  each exposure's centre and ``Q``'s copy of the same delay at the run's first
+  sample (5.7e-15 s, 4.1e-7 relative, by the last exposure of a Niell fixture).
+  ``rime`` already read both at its sample instant.
+- **``execution_path`` reports the Stokes-I point kernel (breaking for
+  fingerprints).** A ``rime`` point solve recorded ``"polarized"`` whatever it
+  ran; it now records ``"scalar"`` when the point solver took its Stokes-I
+  specialization (no non-zero Q, U or V after tabulation), from the predicate
+  that chooses the kernel. ``scientific_sha256`` of such runs moves.
+- Every m-mode ``scientific_sha256`` moves: ``core/mmode/solver.py``'s bytes are
+  hashed into the frame certificate.
+
+
 Changed
 ^^^^^^^
 

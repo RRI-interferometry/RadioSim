@@ -314,8 +314,16 @@ truncation gate compares it with. The per-``m`` products are taken one signed
 :func:`radiosim.core.mmode.solver.schedule_mmode_blocks` allows. Result
 provenance names that backend as ``actual_backend`` with its ``device_kind``;
 ``actual_precision`` is float64, which the dense stages always use, and
-``compilation_used`` is ``False``, because nothing of the m-mode solver is
-compiled.
+``compilation_used`` says whether a compiled dense leaf ran.
+
+On a backend that compiles (JAX), each of the two stages is one compiled leaf
+shared by every solve in the process: the whole channel-and-baseline block of
+one signed ``m`` is a single call, and the packed axis is zero-padded to the
+largest width of the run's table so that every ``m`` uses one executable (a
+solve traces each leaf once per block shape). The zero tail adds exact zeros;
+XLA orders each sum its own way, so JAX is held to the parity predicate below,
+not to bits. NumPy and Dask keep the per-channel route at each ``m``'s own width,
+the reference arithmetic, unchanged.
 
 Measured on an Apple M1 Max, one cube of the dense stages alone (polarized
 tables, ``mmax = lmax - 1``, ``2 * lmax + 17`` samples, best of the repeats after the
@@ -437,13 +445,14 @@ The compilation boundary
 so NumPy and Dask inherit "no compilation" without importing anything. The JAX
 backend overrides them with ``True`` and ``jax.jit``.
 
-Exactly **one** kernel is compiled --
+The direct-sum solvers compile exactly **one** kernel --
 :func:`radiosim.core.contraction.baseline_contraction`, the contraction,
 batched over baselines, frequency channels and time steps, that turns the
 antenna Jones matrices, the coherency matrices, the geometric phase, and the
 Gaussian envelope into ``(B, F, 2, 2)`` visibilities, ``F`` counting the
-channels of every time step in the call. It is the only place in
-RadioSim that calls ``backend.compile``. The sum runs over sources only, so a
+channels of every time step in the call. The m-mode solver compiles its two
+dense stages (above). ``core/contraction.py`` and ``core/mmode/solver.py`` are
+the only places in RadioSim that call ``backend.compile``. The sum runs over sources only, so a
 channel or time step computed in a batch is the same arithmetic as it is alone,
 and the batching moves no NumPy or Dask ``whole_array`` bit. The
 uncompiled function stays the reference implementation and is what NumPy and

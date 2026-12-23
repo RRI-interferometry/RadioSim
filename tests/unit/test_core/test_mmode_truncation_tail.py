@@ -80,7 +80,7 @@ def _tier_one_c(request: Any, *, lmax: int, windows: bool = False) -> Any:
     """Return the gate record whose tiers 1a and 1c are the run's own.
 
     Tiers 1b and 2 are given an exact candidate so that only tiers 1a and 1c
-    decide.  Without ``windows`` the kernel keeps its receptor basis's singular
+    decide, under the ``gating_v5`` policy.  Without ``windows`` the kernel keeps its receptor basis's singular
     points, as a run does whose sources come too close to them.
     """
     from radiosim.core.mmode import solver
@@ -143,6 +143,8 @@ def _tier_one_c(request: Any, *, lmax: int, windows: bool = False) -> Any:
         quadrature_shell_cube=exact,
         frozen_gauss128=exact,
         frozen_enclosure_error=np.zeros(exact.shape),
+        operational_gauss128=exact,
+        operational_enclosure_error=np.zeros(exact.shape),
         deficit_max_quarter_jy=0.4,
         deficit_max_half_jy=0.2,
         horizon_free_check_cube=horizon_free(check, dimensions.qcheck),
@@ -151,6 +153,10 @@ def _tier_one_c(request: Any, *, lmax: int, windows: bool = False) -> Any:
         truncation_lmax=lmax,
         truncation_lcheck=dimensions.lcheck,
         deficit_tolerance=None,
+        tolerance_reference="frozen_direct",
+        # The tier-1c rule is what these tests measure, so it decides here,
+        # whatever policy the release gives it.
+        tier_one_policy="gating_v5",
     )
 
 
@@ -407,19 +413,35 @@ def test_tier_one_c_decides_the_same_for_a_sky_scaled_by_any_factor(
 def test_a_polarized_celestial_run_is_refused_before_a_result_exists(
     tmp_path: Path,
 ) -> None:
-    """The public path: review finding N1 is a refusal, not a disclosed deficit."""
+    """The public path: review finding N1 is a refusal, not a disclosed deficit.
+
+    Under a gating tier-1 policy tier 1c refuses it; under ``recorded`` the
+    unconverged sum shows in tier 2's measured bound, which a stated tolerance
+    of ``1e-3`` refuses.
+    """
     from radiosim import Simulator
-    from radiosim.core.mmode.solver import MModeTruncationGateFailed
+    from radiosim.core.mmode.solver import (
+        TIER_ONE_POLICY,
+        MModeTruncationGateFailed,
+    )
     from tests.unit.test_core.test_mmode_receptor_frames import mmode_mapping
 
-    simulator = Simulator.from_mapping(
-        mmode_mapping(tmp_path, frame="celestial"), base_dir=tmp_path
-    )
+    mapping = mmode_mapping(tmp_path, frame="celestial")
+    if TIER_ONE_POLICY == "recorded":
+        mapping["execution"]["mmode"]["deficit_tolerance"] = 1e-3
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     with pytest.raises(MModeTruncationGateFailed) as raised:
         _ = simulator.run(progress=False)
     message = str(raised.value)
-    assert "the horizon-free harmonic sum has not converged at lmax=16" in message
-    assert "it falls slowly" in message
-    assert "receptors.frame 'ludwig3'" in message
-    assert 1e-2 < raised.value.gate.horizon_free_truncation_jy < 5e-2
+    gate = raised.value.gate
+    assert 1e-2 < gate.horizon_free_truncation_jy < 5e-2
+    assert gate.tier_1c_pass is False
+    if TIER_ONE_POLICY == "recorded":
+        assert gate.tier_2_pass is False
+        assert gate.accuracy_bound_jy > 1e-3 * gate.reference_max_jy
+        assert "the published cube differs from the operational direct sum" in message
+    else:
+        assert "the horizon-free harmonic sum has not converged at lmax=16" in message
+        assert "it falls slowly" in message
+        assert "receptors.frame 'ludwig3'" in message
     assert simulator.result is None

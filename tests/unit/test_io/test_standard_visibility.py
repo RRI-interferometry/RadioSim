@@ -1276,13 +1276,13 @@ def _mmode_fixture_digest(role: str) -> str:
 def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
     """Return a passing direct-gate record for the output fixture.
 
-    The values are the exact-agreement corner the gate admits explicitly (an
-    exact-zero ``deficit_max_jy`` passes both tiers), so the fixture never
-    asserts a numerical claim it did not measure.
+    The values are the exact-agreement corner (an exact-zero bound passes every
+    tolerance), so the fixture never asserts a numerical claim it did not
+    measure.
     """
     zero = "0" * 64
     return DirectGateRecord(
-        predicate_id="sci004_two_tier_direct.v5",
+        predicate_id="sci004_two_tier_direct.v6",
         reference_cube_sha256=zero,
         candidate_cube_sha256=zero,
         reference_error_cube_sha256=zero,
@@ -1314,12 +1314,19 @@ def _mmode_direct_gate(cell_count: int) -> DirectGateRecord:
         reference_scale_jy=1.0,
         deficit_max_jy=0.0,
         deficit_l2=0.0,
+        operational_deficit_max_jy=0.0,
         deficit_max_quarter_jy=0.0,
         deficit_max_half_jy=0.0,
         convergence_factor=2.0,
         reference_max_jy=1.0,
-        deficit_resolved_limit_jy=1e-8,
+        tolerance_reference="operational_direct",
+        accuracy_bound_jy=0.0,
         deficit_tolerance=None,
+        tier_one_policy="recorded",
+        tier_1a_pass=True,
+        tier_1b_pass=True,
+        tier_1c_pass=True,
+        tier_2_pass=True,
         pass_=True,
     )
 

@@ -605,12 +605,7 @@ def test_one_point_family_runs_to_completion_through_the_public_path(
     # Not the exact-zero corner: a vacuous pin is the defect this control exists
     # to make impossible.
     assert gate["deficit_max_jy"] > 0.0
-    assert gate["convergence_factor"] >= 2.0
-    assert (
-        gate["deficit_max_quarter_jy"]
-        > gate["deficit_max_half_jy"]
-        > gate["deficit_max_jy"]
-    )
+    assert gate["accuracy_bound_jy"] > 0.0
 
 
 # --- family oracles -----------------------------------------------------------

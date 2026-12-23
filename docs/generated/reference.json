@@ -9715,7 +9715,7 @@
             "RuntimeError"
           ],
           "class": "radiosim.core.mmode.solver.MModeTruncationGateFailed",
-          "summary": "The every-run two-tier gate rejected the run."
+          "summary": "The every-run gate rejected the run."
         }
       ],
       "limits": {

@@ -15,6 +15,33 @@ release; `docs/changelog.rst` says which release each change shipped in.
   In a clone, run `pixi install` once so the environment's editable install
   is registered under the new name.
 
+## m-mode gate `sci004_two_tier_direct.v6`
+
+- `execution.mmode.deficit_tolerance` keeps its name and stays required. A
+  number now bounds the published cube's error at every cell against the
+  operational direct sum (`result.solver.direct_gate.accuracy_bound_jy`), and a
+  run passes when the bound is within it; the error no longer has to halve from
+  `lmax / 4` to `lmax`. A run `v5` refused for a slow fall may now pass, and one
+  `v5` passed with an error above your tolerance is refused.
+- `recorded_only` records the bound and refuses nothing on accuracy.
+- Tiers 1a, 1b and 1c no longer refuse a run; read `tier_1a_pass`,
+  `tier_1b_pass`, `tier_1c_pass` in the record.
+- Gate record keys: added `operational_deficit_max_jy`, `tolerance_reference`,
+  `accuracy_bound_jy`, `tier_one_policy`, `tier_1a_pass`, `tier_1b_pass`,
+  `tier_1c_pass`, `tier_2_pass`; removed `deficit_resolved_limit_jy`. The solver
+  constants `CONVERGENCE_FACTOR_FLOOR` and `DEFICIT_RESOLVED_FRACTION` are gone;
+  `TOLERANCE_REFERENCE` and `TIER_ONE_POLICY` name the release's readings.
+  `evaluate_two_tier_gate` takes `operational_gauss128`,
+  `operational_enclosure_error`, `tolerance_reference` and `tier_one_policy`.
+- m-mode result files written with a `v5` gate record are refused when loaded:
+  re-run the simulation.
+
+## `execution_path` of a `rime` point solve
+
+- A run whose point sources carry no Q, U or V records `execution_path:
+  "scalar"` (it used to record `"polarized"`); its `scientific_sha256` changes.
+  Code that branched on `"polarized"` for such runs should read the sky.
+
 ## JAX device: always named, and `device_index` for a GPU or TPU
 
 - `get_backend("jax")` with no `device`, or `device=None`, raises

@@ -332,9 +332,12 @@ class JAXBackend(ArrayBackend):
     def compile(self, func: Any) -> Any:
         """Return an XLA-compiled form of ``func`` via :func:`jax.jit`.
 
-        This is the *only* compilation entry point in RadioSim, and the solvers
-        apply it to exactly one function: the contraction, batched over baselines
-        and over blocks of channels and time steps. The uncompiled function remains the reference.
+        This is the *only* compilation entry point in RadioSim.  The direct-sum
+        solvers apply it to the contraction, batched over baselines and over
+        blocks of channels and time steps (``core/contraction.py``); the m-mode
+        solver to its two dense stages, the per-``m`` block contraction and the
+        exposure synthesis (``core/mmode/solver.py``). The uncompiled functions
+        remain the reference.
 
         JAX keys its executables on the identity of ``func`` and on the operand
         shapes, dtypes and devices, so compiling one function object again costs

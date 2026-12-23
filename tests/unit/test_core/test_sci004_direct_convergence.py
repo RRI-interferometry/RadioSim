@@ -62,10 +62,9 @@ HORIZON_FREE_L2_LIMIT = 1e-8
 HORIZON_FREE_TAIL_ORDER = 6.0
 HORIZON_FREE_TAIL_FACTOR_MINIMUM = 5.0
 HORIZON_FREE_TAIL_RESIDUAL_FRACTION = 1e-3
-CONVERGENCE_FACTOR_FLOOR = 2.0
 
-#: Predicate literal for the two-tier gate record.
-TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v5"
+#: Predicate literal for the gate record.
+TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v6"
 
 #: Analytic complex128 residual limit and non-vacuity margin.
 ANALYTIC_RESIDUAL_LIMIT = 5e-12
@@ -98,13 +97,17 @@ def _synthetic_cubes(
     *,
     truncation: float = 0.0,
     truncation_check: float = 0.0,
+    tier_one_policy: str = "gating_v5",
 ) -> dict[str, Any]:
     """A deterministic, self-consistent set of ``[N,B,F,4]`` gate operands.
 
     The two horizon-free cubes differ by a deliberately tiny, spectrally exact
     amount so tiers 1a and 1b pass.  The horizon-free direct sum is
     the ``qcheck`` cube moved by ``truncation`` and the ``lcheck`` cube by
-    ``truncation_check``, at ``lmax = 16`` and ``lcheck = 24``.
+    ``truncation_check``, at ``lmax = 16`` and ``lcheck = 24``.  The operational
+    direct cube equals the frozen one.  ``tier_one_policy`` defaults to
+    ``gating_v5`` so the tier-1 rules can be exercised; the release's own policy
+    is ``solver.TIER_ONE_POLICY``.
     """
     shape = (samples, baselines, frequencies, 4)
     rng = np.random.default_rng(20260823)
@@ -119,20 +122,24 @@ def _synthetic_cubes(
         "quadrature_shell_cube": reference + 0.05 + 1e-13,
         "frozen_gauss128": reference,
         "frozen_enclosure_error": np.zeros(shape, dtype=np.float64),
+        "operational_gauss128": reference.copy(),
+        "operational_enclosure_error": np.zeros(shape, dtype=np.float64),
         "horizon_free_check_cube": reference + truncation - truncation_check,
         "horizon_free_direct": reference + truncation,
         "horizon_free_direct_quadrature_jy": 0.0,
         "truncation_lmax": 16,
         "truncation_lcheck": 24,
         "deficit_tolerance": None,
+        "tolerance_reference": "operational_direct",
+        "tier_one_policy": tier_one_policy,
     }
 
 
 # --- gate control ------------------------------------------------------------
 
 
-def test_the_two_tier_gate_evaluator_and_its_v4_surface_hold_today() -> None:
-    """The ``sci004_two_tier_direct.v5`` gate is sound.
+def test_the_two_tier_gate_evaluator_and_its_v6_surface_hold_today() -> None:
+    """The ``sci004_two_tier_direct.v6`` gate is sound.
 
     Every polarized node below reuses this evaluator on full-Stokes cubes; that
     it recomputes the tier-1a limits from their formulas, and refuses a cube
@@ -254,6 +261,16 @@ def test_tier_one_c_refuses_a_fast_tail_that_carries_a_large_residual() -> None:
     )
     assert passing.pass_ is True
 
+    # Under the ``recorded`` policy the same tier-1c failure is recorded and
+    # decides nothing.
+    recorded = evaluate_two_tier_gate(
+        **{**operands, "tier_one_policy": "recorded"},
+        deficit_max_quarter_jy=0.4,
+        deficit_max_half_jy=0.2,
+    )
+    assert recorded.tier_1c_pass is False
+    assert recorded.pass_ is True
+
 
 def test_tier_one_b_holds_the_production_shell_to_the_tier_one_a_limits() -> None:
     from radiosim.core.mmode.solver import evaluate_two_tier_gate
@@ -298,38 +315,114 @@ def test_the_deficit_tolerance_is_a_fraction_of_the_largest_visibility() -> None
             )
 
 
-def test_a_resolved_deficit_needs_no_further_fall() -> None:
-    """Two levels at rounding noise have no ratio; the limit scales with the sky."""
+def test_tier_two_decides_on_the_measured_bound_not_on_its_fall() -> None:
+    """Row M1 (finding D of row 87): ``v5`` passed a run only if its deficit
+    halved from ``lmax / 4`` to ``lmax``, and so refused the more accurate of two
+    runs (Dec +45: ``lmax`` 16 passed at 0.231 of the largest visibility, 24 was
+    refused at 0.174).  ``v6`` decides on the bound alone, so for one reference
+    the decision is monotone in it, whatever the coarser levels did."""
     from radiosim.core.mmode.solver import evaluate_two_tier_gate
 
     for scale in (1e-3, 1.0, 1e3):
-        operands = _synthetic_cubes()
+        operands = _synthetic_cubes(tier_one_policy="recorded")
         reference = operands["frozen_gauss128"] * scale
         largest = float(np.max(np.abs(reference)))
-        cubes = dict.fromkeys(
-            (
-                "horizon_free_cube",
-                "horizon_free_qcheck_cube",
-                "horizon_free_check_cube",
-                "horizon_free_direct",
-                "frozen_gauss128",
-            ),
-            reference,
+        operands.update(
+            frozen_gauss128=reference,
+            operational_gauss128=reference.copy(),
+            deficit_tolerance=0.2,
         )
-        for fraction, passes in ((0.9e-8, True), (1.1e-8, False)):
+        outcomes = {}
+        for error in (0.10, 0.17, 0.19, 0.21, 0.23):
             candidate = reference.copy()
-            candidate[0, 0, 0, 0] += fraction * largest
+            candidate[0, 0, 0, 0] += error * largest
+            # Coarser levels that do *not* fall: v5 refused every one of these.
             record = evaluate_two_tier_gate(
-                **{
-                    **operands,
-                    **cubes,
-                    "mmode_cube": candidate,
-                    "quadrature_shell_cube": candidate,
-                },
-                deficit_max_quarter_jy=fraction * largest,
-                deficit_max_half_jy=fraction * largest,
+                **{**operands, "mmode_cube": candidate},
+                deficit_max_quarter_jy=1.05 * error * largest,
+                deficit_max_half_jy=0.9 * error * largest,
             )
-            assert record.pass_ is passes, (scale, fraction)
+            assert math.isclose(record.accuracy_bound_jy, error * largest, rel_tol=1e-9)
+            assert record.tier_2_pass is record.pass_
+            outcomes[error] = record.pass_
+        assert outcomes == {
+            0.10: True,
+            0.17: True,
+            0.19: True,
+            0.21: False,
+            0.23: False,
+        }
+
+
+def test_the_tolerance_reference_picks_the_direct_sum_it_bounds() -> None:
+    """``operational_direct`` bounds ``abs(V0 - O128) + EO``; ``frozen_direct``
+    bounds ``abs(V0 - F128) + EF``; both are recorded either way."""
+    from radiosim.core.mmode.solver import evaluate_two_tier_gate
+
+    operands = _synthetic_cubes(tier_one_policy="recorded")
+    reference = operands["frozen_gauss128"]
+    operational = reference + 0.02
+    operational_error = np.full(reference.shape, 1e-3)
+    largest = float(np.max(np.abs(reference)))
+    levels = {"deficit_max_quarter_jy": 0.4, "deficit_max_half_jy": 0.2}
+    common = {
+        **operands,
+        "operational_gauss128": operational,
+        "operational_enclosure_error": operational_error,
+    }
+    frozen = evaluate_two_tier_gate(
+        **{**common, "tolerance_reference": "frozen_direct"}, **levels
+    )
+    live = evaluate_two_tier_gate(**common, **levels)
+    expected_frozen = float(np.max(np.abs(operands["mmode_cube"] - reference)))
+    expected_live = float(
+        np.max(np.abs(operands["mmode_cube"] - operational) + operational_error)
+    )
+    for record in (frozen, live):
+        assert math.isclose(record.deficit_max_jy, expected_frozen, rel_tol=1e-12)
+        assert math.isclose(
+            record.operational_deficit_max_jy, expected_live, rel_tol=1e-12
+        )
+    assert frozen.accuracy_bound_jy == frozen.deficit_max_jy
+    assert live.accuracy_bound_jy == live.operational_deficit_max_jy
+    between = 0.5 * (expected_frozen + expected_live) / largest
+    assert evaluate_two_tier_gate(
+        **{
+            **common,
+            "deficit_tolerance": between,
+            "tolerance_reference": "frozen_direct",
+        },
+        **levels,
+    ).pass_ is (expected_frozen < expected_live)
+    assert evaluate_two_tier_gate(
+        **{**common, "deficit_tolerance": between}, **levels
+    ).pass_ is (expected_live < expected_frozen)
+    for name, value in (("tolerance_reference", "rime"), ("tier_one_policy", "v5")):
+        with pytest.raises(ValueError, match=name):
+            evaluate_two_tier_gate(**{**common, name: value}, **levels)
+
+
+def test_the_residual_policy_gates_tier_one_c_on_its_residual_alone() -> None:
+    """``gating_1c_residual``: a slow tail within ``1e-3`` passes, a fast tail
+    above it fails; ``gating_v5`` decides both the other way round."""
+    from radiosim.core.mmode.solver import evaluate_two_tier_gate
+
+    levels = {"deficit_max_quarter_jy": 0.4, "deficit_max_half_jy": 0.2}
+    slow_small = _synthetic_cubes(truncation=5e-4, truncation_check=2.5e-4)
+    fast_large = _synthetic_cubes(truncation=0.5, truncation_check=0.5 / 100.0)
+    scale = float(np.max(np.abs(slow_small["horizon_free_direct"])))
+    assert 5e-4 <= HORIZON_FREE_TAIL_RESIDUAL_FRACTION * scale
+    for operands, residual_rule, v5_rule in (
+        (slow_small, True, False),
+        (fast_large, False, False),
+    ):
+        residual = evaluate_two_tier_gate(
+            **{**operands, "tier_one_policy": "gating_1c_residual"}, **levels
+        )
+        v5 = evaluate_two_tier_gate(**operands, **levels)
+        assert residual.tier_1c_pass is residual_rule
+        assert residual.pass_ is residual_rule
+        assert v5.tier_1c_pass is v5_rule
 
 
 def test_the_stored_gate_record_round_trips_and_refuses_a_forged_one() -> None:
@@ -355,6 +448,10 @@ def test_the_stored_gate_record_round_trips_and_refuses_a_forged_one() -> None:
         {**stored, "deficit_max_jy": "0.05"},
         {**stored, "deficit_max_jy": None},
         {**stored, "pass": 1},
+        {**stored, "predicate_id": "sci004_two_tier_direct.v5"},
+        {**stored, "tolerance_reference": "frozen"},
+        {**stored, "tier_one_policy": "gating"},
+        {**stored, "tier_2_pass": 1},
     ):
         with pytest.raises(ValueError, match="stored gate record"):
             DirectGateRecord.from_stored_mapping(forged)
@@ -430,20 +527,30 @@ def test_tier_one_c_refuses_a_slow_tail_and_names_lmax_residual_and_limit() -> N
     assert "execution.simulator='rime'" in message
 
 
-def test_a_tier_two_failure_message_does_not_blame_tier_one_c() -> None:
-    """Only a tier-1c failure leads with the convergence sentence."""
+def test_a_tier_two_failure_message_leads_with_the_bound() -> None:
+    """A tier-2 refusal names the bound, the tolerance and the reference sum,
+    advises on ``lmax``, and does not blame tier 1c."""
     from radiosim.core.mmode.solver import (
         MModeTruncationGateFailed,
         evaluate_two_tier_gate,
     )
 
+    operands = _synthetic_cubes(tier_one_policy="recorded")
+    largest = float(np.max(np.abs(operands["frozen_gauss128"])))
     record = evaluate_two_tier_gate(
-        **_synthetic_cubes(),
+        **{**operands, "deficit_tolerance": 0.5 * 0.05 / largest},
         deficit_max_quarter_jy=0.01,
         deficit_max_half_jy=0.2,
     )
-    assert record.pass_ is False
-    assert "has not converged" not in str(MModeTruncationGateFailed(record))
+    assert record.pass_ is False and record.tier_2_pass is False
+    message = str(MModeTruncationGateFailed(record))
+    assert message.startswith(
+        "execution.simulator='mmode' gate failed: the published cube differs "
+        "from the operational direct sum by up to"
+    )
+    assert "raise execution.mmode.lmax" in message
+    assert "has not converged" not in message
+    assert "tier_one_policy=recorded" in message
 
 
 # --- direct-oracle agreement tests ----------------------------------
@@ -510,7 +617,6 @@ def _assert_tier_two_converges_and_tier_one_c_refuses(record: Any) -> None:
         > mapping["deficit_max_half_jy"]
         > mapping["deficit_max_jy"]
     )
-    assert mapping["convergence_factor"] >= CONVERGENCE_FACTOR_FLOOR
     # Tier 1c: the residual is far above the limit and falls slowly.
     assert mapping["horizon_free_truncation_jy"] > (
         1e4 * mapping["horizon_free_truncation_limit_jy"]
@@ -519,7 +625,10 @@ def _assert_tier_two_converges_and_tier_one_c_refuses(record: Any) -> None:
         mapping["horizon_free_tail_factor"]
         < mapping["horizon_free_tail_factor_floor"] / 2.0
     )
-    assert mapping["pass"] is False
+    assert mapping["tier_1c_pass"] is False
+    # The fixture states no tolerance, so the release's tier-1 policy alone
+    # decides: a refusal when tier 1c gates, a recorded failure when it does not.
+    assert mapping["pass"] is (mapping["tier_one_policy"] == "recorded")
     # The deficit is disclosed, never bounded by a universal limit here.
     assert math.isfinite(mapping["deficit_max_jy"])
     assert math.isfinite(mapping["quadrature_shell_max_jy"])

@@ -119,68 +119,73 @@ contribute exactly zero.
 Truncation is gated, not assumed
 --------------------------------
 
-Every m-mode production run executes a **two-tier gate** (predicate
-``sci004_two_tier_direct.v5``) before any result or
-output path is created. A run that fails it has no result: the limits are fixed
-and are never widened to admit a run.
+Every m-mode production run executes a **gate** (predicate
+``sci004_two_tier_direct.v6``) before any result or output path is created. A
+run that fails it has no result. The gate measures four things; tier 2 decides,
+and whether tiers 1a, 1b and 1c decide too is the solver's
+``TIER_ONE_POLICY`` (this release: ``recorded``, so they are measured,
+recorded and printed and decide nothing).
 
-*Tier 1a* gates the harmonic pipeline itself at ``1e-8``. The complete pipeline
+*Tier 1a* checks the harmonic pipeline itself at ``1e-8``. The complete pipeline
 is evaluated once more with the horizon factor removed -- everything else
 identical, through the same code path -- on both the production and the
-``qcheck`` quadrature, and the two cubes must agree. That integrand is smooth,
+``qcheck`` quadrature, and the two cubes are compared. That integrand is smooth,
 so Gauss-Legendre is spectrally exact through the band and any sign,
-normalization, weight, packing or dropped-mode defect fails sharply.
+normalization, weight, packing or dropped-mode defect shows sharply.
 
 *Tier 1b* holds the production cube's own quadrature shell, the horizon
 included, to the same ``1e-8`` limits. The strict ``alt > 0`` step is integrated
 on the half sphere above the horizon, where the kernel is smooth up to the edge,
 so this shell converges as tier 1a's does.
 
-*Tier 1c* gates convergence in ``l``, which tier 1a cannot see: tier 1a compares
-two quadratures of one truncated sum, so a kernel that converges slowly passes
-it. The horizon-free cube on the ``qcheck`` quadrature, at ``lmax`` and at the
-reserved ``lcheck``, is compared with the exact horizon-free direct sum over
-the same directions and exposures. The residual at ``lmax`` must be at most
-``1e-8`` of the largest direct visibility, or at most ``1e-3`` of it and fall
-to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``. Both limits are
-relative, with no absolute floor, so the decision does not depend on the sky's
-brightness. A kernel smooth on the
-sphere converges faster than any power of ``l``; a receptor basis singular
-inside the beam (polarized ``celestial`` with the celestial pole above the
-horizon, polarized ``az_za``) converges about as ``l**-2`` and is refused. The
-solver removes such a point from the kernel where no visible source comes close
-to it (:ref:`how and how close <mmode-singular-bases>`). The residual bound is
-what refuses a run whose fringe and beam are not yet resolved at ``lmax``: the
-smooth part then falls fast enough to carry the tail factor alone.
+*Tier 1c* measures convergence in ``l``, which tier 1a cannot see: the
+horizon-free cube on the ``qcheck`` quadrature, at ``lmax`` and at the reserved
+``lcheck``, is compared with the exact horizon-free direct sum over the same
+directions and exposures. Its rule (under a gating policy) is a residual at
+``lmax`` of at most ``1e-8`` of the largest direct visibility, or at most
+``1e-3`` of it falling to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``
+(``gating_v5``), or the ``1e-3`` residual alone (``gating_1c_residual``). A
+kernel smooth on the sphere converges faster than any power of ``l``; a receptor
+basis singular inside the beam (polarized ``celestial`` with the celestial pole
+above the horizon, polarized ``az_za``) converges about as ``l**-2``. The solver
+removes such a point from the kernel where no visible source comes close to it
+(:ref:`how and how close <mmode-singular-bases>`).
 
-*Tier 2* compares against the complete frozen-frame direct oracle and reports a
-**truncation deficit**, never an agreement. The forward product reconstructs the
-*band-limited* transfer kernel, so the deficit against the exact direct sum is a
-property of the method rather than a defect; for a delta sky it is exactly
-``S*K_L(n_s)``. The obligation is convergence and disclosure: the run recomputes
-the deficit at a quarter and a half of its ``lmax`` -- as exact block-table
-projections of the retained vectors, never re-transforms -- and requires strict
-monotone decrease with a quarter-to-full factor of at least two, unless the
-deficit is already within ``1e-8`` of the largest direct visibility, where two
-levels are both at rounding noise and have no ratio. It also requires the deficit
-to be at most ``execution.mmode.deficit_tolerance`` times the largest direct
-visibility, the fraction the document states, or accepts any converging deficit
-when the document says ``recorded_only``. The whole gate record is
-``result.solver.direct_gate``. It is part of the solver snapshot, so it enters
-``scientific_sha256``, every result file carries it, and a loaded HDF5 result
-returns it.
+*Tier 2* measures the published cube's error at every output cell against the
+certificate's own 128-node horizon-split direct sums over each exposure: the
+frozen-frame one, ``max(abs(V0 - F128) + EF)`` (``deficit_max_jy``), and the
+operational one through the Astropy transforms, ``max(abs(V0 - O128) + EO)``
+(``operational_deficit_max_jy``), ``EF`` and ``EO`` being their root-enclosure
+errors. The one the solver's ``TOLERANCE_REFERENCE`` names (this release:
+``operational_direct``) is the run's ``accuracy_bound_jy``. The tier passes when
+the bound is at most ``execution.mmode.deficit_tolerance`` times the largest
+frozen direct visibility; with ``recorded_only`` it records the bound and decides
+nothing. The forward product reconstructs the *band-limited* transfer kernel, so
+the error against the exact direct sum is a property of the method; for a delta
+sky it is exactly ``S*K_L(n_s)``. The errors at a quarter and a half of ``lmax``
+-- exact block-table projections of the retained vectors, never re-transforms --
+are recorded beside it as a diagnostic of how the error falls with ``l``. They
+decide nothing: the horizon's step makes the fall slow and uneven, and gate
+``v5``, which required it to halve, refused the more accurate of two runs.
 
-Where the deficit comes from depends on the sky. A source that stays above the
+**What a pass certifies.** Every published cell lies within the recorded
+``accuracy_bound_jy`` of the reference direct sum over the same exposure, and
+that bound is within the stated tolerance. The bound is measured at every cell,
+so this is not an estimate. With one document at two values of ``lmax`` or
+``quadrature_nside`` the reference cubes are the same arrays, so the decision is
+monotone in the bound: a more accurate run is never refused where a less accurate
+one passes.
+
+The whole gate record is ``result.solver.direct_gate``; every result file carries
+it and a loaded HDF5 result returns it. It says how the cube was checked, not
+what the cube is, so it is bound into ``provenance_sha256`` and projected out of
+``scientific_sha256``.
+
+Where the error comes from depends on the sky. A source that stays above the
 horizon all day takes the transfer without the horizon's step, which is smooth,
-so its deficit is tier 1c's residual. A source that rises or sets takes the
-transfer with the step, whose harmonic sum converges slowly; a track that runs
-close to the horizon for a long time is refused here.
-
-Because tier 2 gates on convergence rather than equality, an acceptance fixture
-must sit in the convergent regime. ``lmax`` is pinned by measurement, because the
-quarter-to-full factor is *not* monotone in ``lmax``. A fixture is qualified by measuring its three-level
-deficit sequence and adopting it only with real margin; a predicate is never
-widened to admit a fixture.
+so its error is tier 1c's residual. A source that rises or sets takes the
+transfer with the step, whose harmonic sum converges slowly and not always
+monotonically in ``lmax``.
 
 m-mode forward model
 --------------------

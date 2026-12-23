@@ -33,7 +33,10 @@ function-local so each node reports its own outcome.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
+import pytest
 
 #: Fixed complex128 acceptance predicate.
 COMPLEX128_RTOL = 1e-12
@@ -184,6 +187,78 @@ def test_the_per_m_contraction_meets_the_complex128_predicate_on_every_backend()
             atol_factor=COMPLEX128_ATOL_FACTOR,
             label=name,
         )
+
+
+def test_the_dense_stages_run_compiled_on_jax_and_retrace_once_per_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Row M1: on a compiling backend both dense stages run as compiled leaves.
+
+    The packed axis is padded to one width, so every signed ``m`` of a solve
+    shares one executable: a whole solve traces each leaf once, and a second
+    solve of the same shapes traces nothing.  NumPy stays the reference and its
+    route is the per-channel one, bit for bit as before.
+    """
+    from radiosim.backends import get_backend
+    from radiosim.core.mmode import solver
+    from radiosim.core.mmode.harmonics import polarized_packed_block_table
+    from radiosim.core.mmode.time import build_canonical_era_grid
+
+    lmax, baselines, channels = 12, 3, 2
+    grid = build_canonical_era_grid(
+        sidereal_samples=2 * lmax + 17,
+        integration_fraction=1.0,
+        start_time="2025-01-01T00:00:00",
+    )
+    table = polarized_packed_block_table(lmax=lmax, mmax=lmax - 1)
+    rng = np.random.default_rng(7)
+    packed = table.packed_value_count
+    transfer = rng.normal(size=(baselines, channels, 4, packed)) + 1j * rng.normal(
+        size=(baselines, channels, 4, packed)
+    )
+    sky = rng.normal(size=(channels, packed)) + 1j * rng.normal(size=(channels, packed))
+    arguments = {"grid": grid, "table": table, "transfer": transfer, "sky": sky}
+    reference = solver.contract_and_synthesize(
+        **arguments, mmax=lmax - 1, backend=get_backend("numpy")
+    )
+    jax_backend = get_backend("jax", device="cpu")
+    routed = {"block": 0, "synthesis": 0}
+    for stage, getter in (
+        ("block", solver._dense_block_leaf),  # pyright: ignore[reportPrivateUsage]
+        ("synthesis", solver._dense_synthesis_leaf),  # pyright: ignore[reportPrivateUsage]
+    ):
+
+        def spy(backend: Any, stage: str = stage, getter: Any = getter) -> Any:
+            routed[stage] += 1
+            return getter(backend)
+
+        monkeypatch.setattr(solver, f"_dense_{stage}_leaf", spy)
+    traces = solver.dense_traces()
+    first = solver.contract_and_synthesize(
+        **arguments, mmax=lmax - 1, backend=jax_backend
+    )
+    # One trace per leaf at most (none if an earlier test traced these shapes),
+    # and the compiled route for every signed m and for the synthesis.
+    assert solver.dense_traces() - traces <= 2
+    assert routed == {"block": 2 * (lmax - 1) + 1, "synthesis": 1}
+    # Each compiled call is counted by the backend that made it, which is what
+    # a result's ``compilation_used`` reads.
+    calls = jax_backend.compiled_calls
+    _ = solver.contract_and_synthesize(**arguments, mmax=lmax - 1, backend=jax_backend)
+    assert jax_backend.compiled_calls - calls == (2 * (lmax - 1) + 1) + 1
+    traces = solver.dense_traces()
+    second = solver.contract_and_synthesize(
+        **arguments, mmax=lmax - 1, backend=jax_backend
+    )
+    assert solver.dense_traces() == traces
+    assert np.array_equal(first, second)
+    _assert_within(
+        first,
+        reference,
+        rtol=COMPLEX128_RTOL,
+        atol_factor=COMPLEX128_ATOL_FACTOR,
+        label="jax compiled",
+    )
 
 
 def test_the_time_synthesis_meets_the_complex128_predicate_on_every_backend() -> None:

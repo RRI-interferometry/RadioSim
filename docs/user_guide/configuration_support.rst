@@ -160,16 +160,16 @@ after setup but before solver computation,
 offset reflector, malformed source shapes, and Gaussian
 sources too extended for their tangent plane. See
 :doc:`configuration` for the exact issue codes. Use ``rime`` for these inputs,
-except a malformed source shape, which needs correcting. The truncation gate
-then refuses, with ``MModeTruncationGateFailed``, a run whose horizon-free
-harmonic sum has not converged in ``l``. Polarized ``celestial`` and ``az_za`` runs
-need a larger ``lmax`` the closer a source comes to the pole or the zenith
+except a malformed source shape, which needs correcting. The gate then
+measures every published cell against the direct sum and refuses, with
+``MModeTruncationGateFailed``, a run whose difference is larger than the required
+``execution.mmode.deficit_tolerance`` allows. Polarized ``celestial`` and ``az_za``
+runs need a larger ``lmax`` the closer a source comes to the pole or the zenith
 (:ref:`what converges <mmode-singular-bases>`); ``ludwig3`` and full-efield beams do not.
 Sources that rise and set are supported with a difference of several per cent at
-a small ``lmax``, and one whose track runs beside the horizon is refused by the
-gate's tier 2 (:ref:`sources near and across the horizon <mmode-horizon-sources>`). HEALPix maps follow the same rule
-pixel by pixel. The required ``execution.mmode.deficit_tolerance`` says how large
-a difference a run may have.
+a small ``lmax``, and one whose track runs beside the horizon keeps almost half of
+its largest visibility unresolved (:ref:`sources near and across the horizon
+<mmode-horizon-sources>`). HEALPix maps follow the same rule pixel by pixel.
 
 Receptor support by mode
 ------------------------
