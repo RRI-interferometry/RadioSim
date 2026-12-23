@@ -775,3 +775,40 @@ class TestDirectSumSolver:
         )
         with pytest.raises(ValueError, match="outside the validity"):
             solve(bounded)
+
+
+# =============================================================================
+# Row M1: the kernel choice that execution_path reports
+# =============================================================================
+
+
+class TestPolarizedKernelChoice:
+    """``point_sources_are_polarized`` is the solver's own kernel choice."""
+
+    FREQUENCIES = np.array([150e6, 300e6])
+
+    def _choice(self, point: PointSourceData) -> bool:
+        from radiosim.core.visibility import point_sources_are_polarized
+
+        return point_sources_are_polarized(point.as_source_arrays(), self.FREQUENCIES)
+
+    def test_an_unpolarized_sky_takes_the_stokes_i_kernel(self):
+        zeros = np.zeros(1)
+        assert not self._choice(_point(stokes_q=zeros, stokes_u=zeros, stokes_v=zeros))
+
+    @pytest.mark.parametrize("column", ["stokes_q", "stokes_u", "stokes_v"])
+    def test_any_nonzero_column_takes_the_polarized_kernel(self, column):
+        zeros = np.zeros(1)
+        columns = {"stokes_q": zeros, "stokes_u": zeros, "stokes_v": zeros}
+        columns[column] = np.array([0.01])
+        assert self._choice(_point(**columns))
+
+    def test_a_table_only_polarization_is_seen_after_tabulation(self):
+        """The scalar columns are zero; only the tabulated channels carry Q, U, V,
+        so a predicate on the untabulated columns would call this sky scalar."""
+        point = _table_point("rotated")
+        arrays = point.as_source_arrays()
+        assert not any(
+            np.any(arrays[name] != 0) for name in ("stokes_q", "stokes_u", "stokes_v")
+        )
+        assert self._choice(point)

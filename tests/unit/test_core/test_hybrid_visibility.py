@@ -237,7 +237,10 @@ def test_hybrid_is_bit_identical_to_the_sum_of_its_components(tmp_path) -> None:
         simulator._sky_model.n_point_sources,
         simulator._sky_model.n_healpix_pixels,
     )
-    assert hybrid.execution_path == "polarized"
+    # Neither component carries Q, U or V, so the point solver ran its
+    # Stokes-I kernel; the label said "polarized" for every point solve
+    # until row M1.
+    assert hybrid.execution_path == "scalar"
 
 
 def test_hybrid_summation_is_order_independent_for_two_components(tmp_path) -> None:

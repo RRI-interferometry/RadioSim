@@ -522,6 +522,42 @@ def reporting_basis_transform(
 
 
 @runs_under_pinned_earth_orientation
+def tabulated_point_sources_are_polarized(source_arrays: Any) -> bool:
+    """Whether the point solver runs its polarized kernel for these sources.
+
+    ``source_arrays`` must be the output of ``tabulate_source_arrays`` on the
+    run's channels.  Any non-zero ``Q``, ``U`` or ``V``, scalar or per channel,
+    selects the polarized kernel; otherwise the Stokes-I specialization runs.
+    The result's ``execution_path`` is read from this same predicate
+    (:func:`point_sources_are_polarized`), so the label cannot disagree with the
+    kernel.
+    """
+    return any(
+        value is not None and bool(np.any(np.asarray(value) != 0))
+        for value in (
+            source_arrays["stokes_q"],
+            source_arrays["stokes_u"],
+            source_arrays["stokes_v"],
+            source_arrays["per_channel_stokes_q"],
+            source_arrays["per_channel_stokes_u"],
+            source_arrays["per_channel_stokes_v"],
+        )
+    )
+
+
+def point_sources_are_polarized(source_arrays: Any, frequencies: Any) -> bool:
+    """Whether :func:`calculate_visibility` runs its polarized kernel.
+
+    Tabulates piecewise spectra and polarization tables on ``frequencies`` as
+    the solver does, then applies :func:`tabulated_point_sources_are_polarized`.
+    """
+    from radiosim.core.sky.containers.spectral import tabulate_source_arrays
+
+    return tabulated_point_sources_are_polarized(
+        tabulate_source_arrays(source_arrays, np.asarray(frequencies))
+    )
+
+
 def _calculate_visibility(
     instrument: "SolverInstrumentView",
     beam_system: BeamSystem,
@@ -803,17 +839,7 @@ def _calculate_visibility(
     source_per_channel_u_orig = source_arrays["per_channel_stokes_u"]
     source_per_channel_v_orig = source_arrays["per_channel_stokes_v"]
     source_channel_frequencies = source_arrays["channel_frequencies"]
-    has_polarized_sources = any(
-        value is not None and bool(np.any(np.asarray(value) != 0))
-        for value in (
-            source_stokes_Q_orig,
-            source_stokes_U_orig,
-            source_stokes_V_orig,
-            source_per_channel_q_orig,
-            source_per_channel_u_orig,
-            source_per_channel_v_orig,
-        )
-    )
+    has_polarized_sources = tabulated_point_sources_are_polarized(source_arrays)
 
     # Gaussian morphology
     _maj = source_arrays["major_arcsec"]

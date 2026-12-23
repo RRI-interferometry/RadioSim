@@ -94,7 +94,8 @@ def test_hybrid_provenance_records_components_and_true_counts(tmp_path) -> None:
         simulator._sky_model.n_point_sources,
         simulator._sky_model.n_healpix_pixels,
     )
-    assert result.solver.execution_path == "polarized"
+    # An unpolarized sky: the Stokes-I kernel ran (row M1 corrected the label).
+    assert result.solver.execution_path == "scalar"
 
     snapshot = result.solver.to_snapshot()
     assert tuple(snapshot["components"]) == ("point", "healpix")
