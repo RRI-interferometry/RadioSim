@@ -314,6 +314,25 @@ class TestSkyPlotterValues:
         assert fig.axes[0].get_ylabel() == r"$C_\ell$"
         plt.close(fig)
 
+    @pytest.mark.parametrize("representation", ["c_ell", "d_ell", "both"])
+    def test_power_spectrum_legend_names_the_input_lmax_line(self, representation):
+        from radiosim.visualization import plot_angular_power_spectrum
+
+        fig = plot_angular_power_spectrum(
+            _healpix_sky(self._ring_map(), nest=False, nside=self.nside),
+            representation=representation,
+            ell_max_input=10,
+        )
+        for axis in fig.axes:
+            lines = [line.get_label() for line in axis.lines]
+            legend = axis.get_legend()
+            assert legend is not None
+            # On the parent the legend was drawn before the line was added:
+            # lines ['150.0 MHz', 'input $\ell_{max}$=10'], legend ['150.0 MHz'].
+            assert [text.get_text() for text in legend.get_texts()] == lines
+            assert lines[-1] == "input $\\ell_{max}$=10"
+        plt.close(fig)
+
     @pytest.mark.parametrize("nest", [False, True])
     def test_map_image_equals_healpy_on_the_ring_map(self, nest):
         from radiosim.visualization import plot_healpix_map

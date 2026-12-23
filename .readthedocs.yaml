@@ -1,0 +1,42 @@
+# Read the Docs build configuration (config file version 2).
+#
+# The hosted build reproduces the repository's own docs gate, `make -C docs html`
+# in the `quality` job of `.github/workflows/ci.yml`: Sphinx runs from the locked
+# Pixi `default` environment (autodoc imports the whole package, so the docs need
+# the full runtime stack, not only Sphinx), with warnings as errors and
+# `--keep-going`, which is the `SPHINXOPTS` default in `docs/Makefile`.
+#
+# Pixi is installed through asdf, the route Read the Docs documents in
+# "Install dependencies with pixi" (build-customization page). The version is
+# the one `ci.yml` pins for `prefix-dev/setup-pixi`; change both together.
+#
+# Nothing here names the Read the Docs project, so the file does not change if
+# the project slug does.
+version: 2
+
+build:
+  os: ubuntu-24.04
+  tools:
+    python: "3.11"
+  jobs:
+    create_environment:
+      - asdf plugin add pixi
+      - asdf install pixi 0.84.2
+      - asdf global pixi 0.84.2
+    install:
+      - pixi install --locked --environment default
+    build:
+      html:
+        - mkdir -p $READTHEDOCS_OUTPUT/html
+        - pixi run --locked --environment default python -m sphinx -T -W --keep-going -b html docs $READTHEDOCS_OUTPUT/html
+
+# The overridden build command above carries -W itself; this key states the
+# same intent for the Sphinx project record.
+sphinx:
+  configuration: docs/conf.py
+  fail_on_warning: true
+
+# The 41 reference simulator checkouts under `simulators/` (about 3.9 GB) are
+# reading material only; the docs never touch them.
+submodules:
+  exclude: all

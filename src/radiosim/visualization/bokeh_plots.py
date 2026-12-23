@@ -878,7 +878,7 @@ def plot_antenna_layout_3d_plotly(
         batch_y: list[float | None] = []
         batch_z: list[float | None] = []
         for xi, yi, zi, di in zip(e, n, u, diameters, strict=False):
-            if di is None or not np.isfinite(di) or di <= 0:
+            if not np.isfinite(di) or di <= 0:
                 continue
             r = di / 2.0
             theta = np.linspace(0, 2 * np.pi, nseg, endpoint=False)

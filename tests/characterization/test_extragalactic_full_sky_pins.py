@@ -122,7 +122,9 @@ _FULL_SKY_LINUX_64: dict[str, tuple[int, str] | None] = {
 #: CI run 50844355261 at ``5af78083``: the failure logs of jobs
 #: ``osx-64 / Python 3.11`` and ``osx-64 / Python 3.12`` on ``macos-15-intel``
 #: (an Intel Core i7-8700B) under the test session's CPU pin (OpenBLAS
-#: ``Nehalem``, NumPy dispatch at SSE4.2).  The two Pythons agree, as on the
+#: ``Nehalem``; NumPy at the SSE4.2 level: dispatch ``SSE41``, ``POPCNT``,
+#: ``SSE42`` under Python 3.11, baseline only under Python 3.12, whose NumPy
+#: 2.4 baseline is ``X86_V2``).  The two Pythons agree, as on the
 #: other two platforms, and the replay tests named above passed in both jobs.
 #: Every source count equals both other platforms', and all four digests
 #: differ from theirs.  Only the digests were available: no drawn array was

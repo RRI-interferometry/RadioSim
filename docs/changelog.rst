@@ -6,6 +6,44 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
+Added
+^^^^^
+
+- ``CITATION.cff`` (Citation File Format 1.2.0) for version 0.5.0, with a
+  "Citing RadioSim" section in the README and the documentation index.
+  ``tests/unit/test_release_metadata.py`` checks its version against
+  ``pyproject.toml`` and its ``date-released`` against the changelog.
+
+Fixed
+^^^^^
+
+- **A failed import or a Ctrl-C during the CLI's deferred imports is reported
+  as itself.** ``radiosim simulate`` and ``radiosim --config`` imported
+  ``ConfigResolutionError`` inside the same ``try`` as their other deferred
+  imports, so when an earlier import there failed, the ``except`` clause raised
+  ``UnboundLocalError`` and the real error survived only as its context; a
+  Ctrl-C in that window gave the same traceback instead of Click's
+  ``Aborted!``. The exception classes are now imported before the ``try``. With
+  ``radiosim.api.simulator`` blocked, ``simulate`` now prints ``Simulation
+  failed: <the import error>``; config mode prints ``Configuration setup
+  failed: <the import error>`` (reachable once ``radiosim.cli.workflow`` is
+  loaded, as in a process that has already run a command).
+- **The input-lmax line of ``plot_angular_power_spectrum`` is in the legend.**
+  The legend was drawn before the ``ell_max_input`` line was added, so the line
+  was plotted without a legend entry (measured on a NSIDE 16 map at 150 MHz:
+  lines ``150.0 MHz`` and ``input $\ell_{max}$=10``, legend ``150.0 MHz``
+  only). The legend is now drawn after it, on every panel.
+- **The earth-orientation guide states that concurrent reads enter a run's
+  record.** Reads are noted on the one shared IERS table, so a read made at the
+  same time by other code in the process (another thread, a second
+  ``Simulator``) enters an open run's record: on the test document of
+  ``test_earth_orientation_use.py``, a run whose own reads were all measured
+  rows reported ``predicted`` while another thread read a predicted instant.
+  The guide said "from any thread" without this caveat. The comment in
+  ``core/iers.py`` that said no RadioSim path reads ``dX_2000A`` /
+  ``dY_2000A`` now says the UVFITS and Measurement Set exports do (6 and 2
+  interpolations of each on the ``radiosim init`` template).
+
 - **``BeamSystem.voltage_operator_ceiling`` works for an offset dual reflector
   (row D2).** It raised ``AttributeError`` for an antenna with
   ``beams.model.kind: offset_dual_reflector``, whose evaluator had no
@@ -32,6 +70,40 @@ All notable changes to RadioSim are documented here.
   ``provenance_sha256`` of the family without an offset did not change (one
   run before and after). Nothing in ``src`` calls this function; ``run()``,
   ``save()`` and the CLI were not affected.
+
+Documentation hosting
+^^^^^^^^^^^^^^^^^^^^^
+
+- ``.readthedocs.yaml`` builds the Sphinx documentation on Read the Docs the way
+  the CI docs gate does: Sphinx from the locked Pixi ``default`` environment
+  (Pixi 0.84.2, the version CI pins), with ``-W --keep-going``, and without the
+  ``simulators/`` submodules. The documentation is to be hosted at
+  ``https://pyradiosim.readthedocs.io/``, because the project name ``radiosim``
+  on Read the Docs belongs to another project; ``pyproject.toml``'s
+  ``Documentation`` URL and the README point there.
+- ``docs/conf.py`` sets ``html_baseurl`` from ``READTHEDOCS_CANONICAL_URL``, so
+  a hosted page carries a ``rel="canonical"`` link to its own version. Local
+  and CI builds have no such variable and are unchanged.
+
+Changed
+^^^^^^^
+
+- **Breaking (install name):** the distribution is renamed from ``radiosim``
+  to ``pyradiosim``, because ``radiosim`` on PyPI belongs to another project.
+  The import name, the ``radiosim`` command and the repository keep their
+  names. ``importlib.metadata.version("pyradiosim")`` is what a result now
+  records as its producer version (read through the new
+  ``radiosim.__about__.__distribution__``); the old call would record
+  ``unknown`` once the environment is reinstalled under the new name. The
+  extra ``all`` is ``pyradiosim[jax,dask,ms,dev,docs]`` and the Pixi editable
+  entry is ``pyradiosim``. Measured on 2026-12-23 on macOS arm64 with
+  Python 3.11: the built wheel's metadata says ``Name: pyradiosim`` and
+  ``Version: 0.5.0``, ``twine check --strict`` passes on the sdist and the
+  wheel, and in a fresh virtual environment with that wheel ``import
+  radiosim``, ``radiosim --help`` and ``radiosim --version`` work.
+- New workflow ``.github/workflows/publish.yml``: a ``v*`` tag builds and
+  publishes to PyPI through trusted publishing (no stored token), and a manual
+  run publishes to TestPyPI only. Nothing has been uploaded to either index.
 
 [0.5.0] - 2026-12-22
 --------------------

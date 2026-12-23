@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from radiosim.core.sky.operations import inpainting
+from radiosim.core.sky.support.healpy import _healpy
 
 NSIDE = 32
 NPIX = hp.nside2npix(NSIDE)
@@ -258,7 +259,13 @@ def test_harmonic_seeds_each_hole_with_its_own_border(
         seen.append(np.array(values, copy=True))
         raise _Stop
 
-    monkeypatch.setattr(inpainting.hp, "map2alm", first_transform, raising=False)
+    # Patch the module the lazy proxy forwards to. Patching the proxy itself
+    # leaves an instance attribute behind on undo (monkeypatch restores the
+    # real function it read through ``__getattr__``), which then shadows every
+    # later patch of ``healpy.map2alm`` seen through the proxy.
+    healpy_in_use = _healpy()
+    monkeypatch.setattr(healpy_in_use, "map2alm", first_transform)
+    assert inpainting.hp.map2alm is first_transform
     with pytest.raises(_Stop):
         _ = inpainting.fill_harmonic(
             channel, NSIDE, mask, lmax=8, rtol=1e-6, max_iterations=5, context="t"

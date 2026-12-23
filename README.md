@@ -22,9 +22,10 @@ Version 0.5.0, beta. Interfaces can still change between releases; the
 
 ## Install
 
-RadioSim is not on PyPI. The name `radiosim` on PyPI and on Read the Docs
-belongs to a different project; `pip install radiosim` installs that project,
-not this one.
+The distribution is named `pyradiosim`; the import name and the command stay
+`radiosim`. It is not on PyPI yet: no release has been uploaded. The name
+`radiosim` on PyPI and on Read the Docs belongs to a different project;
+`pip install radiosim` installs that project, not this one.
 
 Supported platforms are Linux x86-64 and macOS (Intel and Apple silicon).
 Windows is not supported. Python 3.11 or 3.12.
@@ -294,7 +295,8 @@ and the [backend guide](docs/user_guide/backends.rst) give the details.
 ## Documentation
 
 The documentation is in `docs/` and builds with `make -C docs html` (Sphinx
-runs through Pixi). It is not hosted yet. Start with:
+runs through Pixi). It will be hosted at <https://pyradiosim.readthedocs.io/>.
+Start with:
 
 - [Installation](docs/installation.rst) and [quick start](docs/quickstart.rst)
 - [Configuration guide](docs/user_guide/configuration.rst)
@@ -324,10 +326,15 @@ Developer rules are in [`AGENTS.md`](AGENTS.md) and
 holds 41 other simulators as git submodules, for reference reading only. They
 are not part of the package and a plain clone does not fetch them.
 
-## Citing and contact
+## Citing RadioSim
 
-There is no paper or citation file yet. If you use RadioSim, cite this
-repository and the version you used. Report bugs and ask questions in
+If you use RadioSim, cite the version you used. The citation metadata are in
+[`CITATION.cff`](CITATION.cff); GitHub's "Cite this repository" button gives
+them as APA and BibTeX. There is no paper yet.
+
+## Contact
+
+Report bugs and ask questions in
 [GitHub issues](https://github.com/RRI-interferometry/RadioSim/issues).
 
 ## License
