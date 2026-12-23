@@ -164,9 +164,12 @@ def _solve(
     polarized: bool = False,
 ) -> np.ndarray:
     instrument, beam, receptors = components
-    selected = get_backend(
-        backend, **({"chunks": "whole_array"} if backend == "dask" else {})
-    )
+    required: dict[str, str] = {}
+    if backend == "dask":
+        required = {"chunks": "whole_array"}
+    elif backend == "jax":
+        required = {"device": "cpu"}
+    selected = get_backend(backend, **required)
     return np.asarray(
         selected.to_numpy(
             calculate_visibility_healpix(
