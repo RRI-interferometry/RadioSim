@@ -1307,7 +1307,9 @@ shortcut maps feed cones to concentric aperture circles; on an offset pair that
 relaxes a condition real surfaces must obey (V. Galindo-Israel et al., TDA
 Progress Report 42-100, 1990), so it is not used. The solved pair must meet the
 prescribed density to 1e-3 (power-weighted RMS) and the rim to 1e-4 of the
-radius, or the load stops with ``DualReflectorError``. On two wide-angle designs
+radius, or the load stops with ``DualReflectorError``. The density bound is an
+RMS, so at single points of the aperture a pair that meets it can be further off
+than 1e-3. On two wide-angle designs
 (18 m and 15 m, cones 55 and 58 degrees, feed edge 12 and 16 dB) the ``uniform`` and
 ``r_q = 0`` cases reached 3e-8 or better and ``r_q = 0.5`` 5e-4.
 
@@ -1350,7 +1352,10 @@ Where geometrical optics stops
 Rays know nothing of the wavelength. What they leave out is diffraction at the
 subreflector, and it is not small. A two-stage physical-optics integration (feed
 to subreflector currents to main-reflector currents to far field) of the 18 m
-geometry was compared with this model:
+geometry was compared with this model once, while the model was written. That
+integration has no edge (PTD) currents and no direct feed spillover, and its
+script is not part of the repository or its tests, so the table is a one-off
+measurement to size the effect, not a checked result:
 
 .. list-table:: Physical optics (PO) against this model (GO)
    :header-rows: 1
