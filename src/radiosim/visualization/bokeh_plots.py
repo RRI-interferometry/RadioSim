@@ -80,7 +80,7 @@ def _require_result(
             "visibility renderers require an exact SimulationResult or "
             f"LoadedSimulationResult; received {type(result).__name__}"
         )
-    return cast("SimulationResult | LoadedSimulationResult", result)
+    return result
 
 
 def _require_phase_unit(value: object) -> str:

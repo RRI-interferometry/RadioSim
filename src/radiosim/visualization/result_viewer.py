@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 import numpy as np
+from numpy.typing import NDArray
 
 if TYPE_CHECKING:
     from bokeh.models import UIElement
@@ -156,7 +157,9 @@ class ResultView:
     context: ViewerContext
     limits: ViewerLimits
     sections: tuple[ViewSection, ...]
-    explorer_indices: Mapping[str, np.ndarray] = field(default_factory=dict)
+    explorer_indices: Mapping[str, NDArray[np.intp]] = field(
+        default_factory=lambda: dict[str, NDArray[np.intp]]()
+    )
 
     def section(self, key: str) -> ViewSection:
         """Return the section with ``key``."""
@@ -291,21 +294,22 @@ def _plain(value: object) -> Any:
         }
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in cast(Sequence[object], value)]
-    if isinstance(value, np.ndarray):
-        return _plain(cast(np.ndarray, value).tolist())
-    if isinstance(value, np.generic):
-        return cast(np.generic, value).item()
+    if isinstance(value, (np.ndarray, np.generic)):
+        converted: object = np.asarray(cast(object, value)).tolist()
+        return _plain(converted)
     return value
 
 
 def _number(value: object) -> str:
     """Format a number exactly: the shortest text that reads back the same."""
+    if isinstance(value, (np.integer, np.floating)):
+        value = cast(object, np.asarray(cast(object, value)).item())
     if isinstance(value, bool):
         return str(value)
-    if isinstance(value, (int, np.integer)):
-        return str(int(value))
-    if isinstance(value, (float, np.floating)):
-        return repr(float(value))
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value)
     return str(value)
 
 
@@ -313,9 +317,9 @@ def _cell(value: object) -> str:
     if value is None:
         return "<span class='none'>none</span>"
     if isinstance(value, (bool, int, float, np.integer, np.floating)):
-        return f"<code>{html.escape(_number(value))}</code>"
+        return f"<code>{html.escape(_number(cast(object, value)))}</code>"
     if isinstance(value, (Mapping, list, tuple)):
-        text = json.dumps(_plain(value), sort_keys=True, allow_nan=True)
+        text = json.dumps(_plain(cast(object, value)), sort_keys=True, allow_nan=True)
         return f"<code>{html.escape(text)}</code>"
     return html.escape(str(value))
 
@@ -592,8 +596,8 @@ def _records_section(result: LoadedSimulationResult) -> ViewSection:
 
 def _flags_section(result: LoadedSimulationResult) -> ViewSection:
     flags = np.asarray(result.flags, dtype=bool)
-    cube = result.visibilities
-    nan = np.isnan(cube.real) | np.isnan(cube.imag)
+    # NaN in either part (complex isnan): a product a single feed cannot form.
+    nan = np.isnan(np.asarray(result.visibilities, dtype=np.complex128))
     zero_weight = np.asarray(result.weights) == 0
     pairs = _baseline_pairs(result)
     total = int(flags[..., 0].size)
@@ -680,12 +684,16 @@ def _explorer_section(
     s_time, s_baseline, s_channel = _explorer_strides(
         (n_time, n_baseline, n_channel), limits.max_explorer_values
     )
-    t_index = np.arange(0, n_time, s_time)
-    b_index = np.arange(0, n_baseline, s_baseline)
-    f_index = np.arange(0, n_channel, s_channel)
-    sub = result.visibilities[np.ix_(t_index, b_index, f_index)]
-    sub_flags = np.asarray(result.flags, dtype=bool)[np.ix_(t_index, b_index, f_index)]
-    nt, nb, nf = t_index.size, b_index.size, f_index.size
+    t_index: NDArray[np.intp] = np.arange(0, n_time, s_time, dtype=np.intp)
+    b_index: NDArray[np.intp] = np.arange(0, n_baseline, s_baseline, dtype=np.intp)
+    f_index: NDArray[np.intp] = np.arange(0, n_channel, s_channel, dtype=np.intp)
+    selection = np.ix_(t_index, b_index, f_index)
+    # complex128 holds a complex64 cube exactly.
+    sub: NDArray[np.complex128] = np.asarray(
+        np.asarray(result.visibilities)[selection], dtype=np.complex128
+    )
+    sub_flags: NDArray[np.bool_] = np.asarray(result.flags, dtype=bool)[selection]
+    nt, nb, nf = int(t_index.size), int(b_index.size), int(f_index.size)
 
     cube_data: dict[str, Any] = {}
     for p in range(4):
@@ -736,23 +744,28 @@ def _explorer_section(
     flag_time = ColumnDataSource({"x": [], "y": []}, name="explorer_time_flags")
     flag_freq = ColumnDataSource({"x": [], "y": []}, name="explorer_frequency_flags")
     for source, flagged in ((time_source, flag_time), (freq_source, flag_freq)):
-        mask = np.asarray(source.data["flagged"], dtype=bool)
+        mask = np.asarray(cast(object, source.data["flagged"]), dtype=bool)
         flagged.data = {
-            "x": np.asarray(source.data["x"])[mask],
+            "x": np.asarray(cast(object, source.data["x"]))[mask],
             "y": np.zeros(int(mask.sum())),
         }
 
     baseline_select = Select(
         title="Baseline",
         value="0",
-        options=[(str(k), f"{pairs[int(b)]}") for k, b in enumerate(b_index)],
+        options=cast(
+            Any, [(str(k), f"{pairs[int(b)]}") for k, b in enumerate(b_index.tolist())]
+        ),
         name="explorer_baseline",
     )
     correlation_select = Select(
         title="Correlation",
         value=initial_corr,
-        options=[("I", stokes_label)]
-        + [(str(p), label) for p, label in enumerate(result.correlations)],
+        options=cast(
+            Any,
+            [("I", stokes_label)]
+            + [(str(p), label) for p, label in enumerate(result.correlations)],
+        ),
         name="explorer_correlation",
     )
     time_slider = Slider(
@@ -1068,7 +1081,7 @@ def _renderer_sections(
                         else "Stokes I for every baseline."
                     )
                 ),
-                roots=(cast("UIElement", document),),
+                roots=(document,),
                 figure_heights=heights,
             )
         )
@@ -1198,7 +1211,7 @@ def _observability_section(
     from radiosim.visualization.observability import ObservabilityBokehRenderer
 
     simulator = rebuilt.simulator
-    sky = simulator._sky_model  # pyright: ignore[reportPrivateUsage]
+    sky = simulator._sky_model
     has_points = sky is not None and sky.point is not None
     try:
         plan = simulator.plan_observability(
@@ -1252,7 +1265,7 @@ def _sky_section(rebuilt: _Rebuilt) -> ViewSection:
         return ViewSection(
             key=key, title=title, omitted_reason=f"Omitted: {rebuilt.reason}."
         )
-    sky = rebuilt.simulator._sky_model  # pyright: ignore[reportPrivateUsage]
+    sky = rebuilt.simulator._sky_model
     if sky is None:
         return ViewSection(
             key=key,
@@ -1335,12 +1348,12 @@ def build_result_view(
     limits
         Page size limits; :class:`ViewerLimits` defaults when omitted.
     """
-    if context not in VIEWER_CONTEXTS:
+    if cast(object, context) not in VIEWER_CONTEXTS:
         raise ResultViewerContextError(
             f"context must be one of {VIEWER_CONTEXTS}; received {context!r}"
         )
     typed_limits = ViewerLimits() if limits is None else limits
-    if type(typed_limits) is not ViewerLimits:
+    if type(cast(object, typed_limits)) is not ViewerLimits:
         raise ResultViewerContextError("limits must be an exact ViewerLimits")
     if observability_channel is not None:
         if context == "result_only":
@@ -1441,7 +1454,7 @@ def render_result_view(view: ResultView) -> str:
         for index, root in enumerate(section.roots):
             roots[f"{section.key}-{index}"] = root
     script, divs = components(roots) if roots else ("", {})
-    div_map = cast(dict[str, str], divs)
+    div_map = divs
 
     nav = "".join(
         f"<a href='#{html.escape(section.key)}'>{html.escape(section.title)}</a>"
@@ -1509,7 +1522,10 @@ def write_result_view(
     )
     from radiosim.io.result_errors import OutputCollisionError, OutputPathError
 
-    if type(overwrite) is not bool or type(open_in_browser) is not bool:
+    if (
+        type(cast(object, overwrite)) is not bool
+        or type(cast(object, open_in_browser)) is not bool
+    ):
         raise ResultViewerOutputError("overwrite and open_in_browser must be bool")
     try:
         target = validate_output_target(
