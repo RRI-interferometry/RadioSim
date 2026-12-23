@@ -304,7 +304,11 @@ def test_the_public_path_runs_on_the_gpu_and_says_so(
                 visibility=visibility_section(sky),
                 execution={
                     "backend": backend,
-                    **({"jax": {"device": "gpu"}} if backend == "jax" else {}),
+                    **(
+                        {"jax": {"device": "gpu", "device_index": gpu_device.id}}
+                        if backend == "jax"
+                        else {}
+                    ),
                     "precision": {"preset": "double"},
                 },
                 jones={

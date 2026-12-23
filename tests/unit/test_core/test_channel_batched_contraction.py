@@ -552,7 +552,7 @@ def test_the_block_and_leaf_sizes_follow_the_backend() -> None:
         64, **sizes, has_envelope=False, backend=get_backend("numpy")
     )
     jax_blocks = channel_blocks(
-        64, **sizes, has_envelope=False, backend=get_backend("jax")
+        64, **sizes, has_envelope=False, backend=get_backend("jax", device="cpu")
     )
     dask_blocks = channel_blocks(
         64,

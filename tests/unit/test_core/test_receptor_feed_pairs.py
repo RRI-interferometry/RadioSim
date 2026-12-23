@@ -412,7 +412,7 @@ def _zenith_solve(
     backend = (
         get_backend("dask", chunks="whole_array")
         if backend_name == "dask"
-        else get_backend(backend_name)
+        else get_backend(backend_name, device="cpu")
     )
     zero_angle = lambda ra, *_a, **_k: np.zeros(len(ra))  # noqa: E731
     monkeypatch.setattr(point_visibility, "icrs_tangent_basis_angle", zero_angle)
