@@ -54,7 +54,9 @@ Fixed
   for three conic pairs and one shaped pair (the test fixtures), the largest
   singular value was 1 + 4.4e-16 (a compensated Gregorian on boresight, where
   the bound is attained) and 0.99911 to 0.99999 for the others. No run path
-  changed: the only caller, the m-mode solver, refuses this beam model first.
+  changed: the only caller is ``solve_mmode``, and ``Simulator.run()``
+  refuses this beam model (``mmode_offset_dual_reflector``) before calling it;
+  only a direct ``solve_mmode`` call reaches the ceiling.
 
 - **``mmode_characterization_record`` accepts a run with pointing offsets
   (row D2).** It re-derived the solver's beam groups with a key of its own
