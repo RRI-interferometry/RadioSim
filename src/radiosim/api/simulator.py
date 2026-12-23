@@ -1534,9 +1534,14 @@ class Simulator:
         if jax_block is not None:
             # Validation reads the device name only; whether such a device is
             # present is decided by the JAX backend at setup.
+            index = (
+                ""
+                if jax_block.device_index is None
+                else f" (device_index {jax_block.device_index})"
+            )
             items.append(
-                f"backend 'jax' on device {jax_block.device!r}: initialized at "
-                "setup, which refuses the run if that device is absent"
+                f"backend 'jax' on device {jax_block.device!r}{index}: initialized "
+                "at setup, which refuses the run if that device is absent"
             )
         else:
             items.append(

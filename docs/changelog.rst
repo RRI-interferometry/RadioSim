@@ -13,6 +13,36 @@ Added
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
   ``pyproject.toml`` and its ``date-released`` against the changelog.
+- **``execution.jax.device_index``, ``--jax-device-index`` and
+  ``SimulationOverrides.jax_device_index``: which device of the named kind
+  runs.** The value is the JAX ``id`` of the device (``cuda:1`` is 1). It is
+  required with ``device: gpu`` and ``tpu`` (``jax_device_index_required``) and
+  refused with ``cpu`` and ``runtime_default`` (``jax_device_index_forbidden``),
+  so ``mmode``, which takes only ``cpu``, refuses it too. Validation reads the
+  value only and still never imports JAX; an id the machine does not have is
+  refused at ``Simulator.setup()`` with ``BackendNotAvailableError`` listing the
+  ids it does have, never replaced by another device. ``actual_backend`` names
+  the selected device. ``get_backend("jax", device=..., device_index=...)`` and
+  ``JAXBackend(device=..., device_index=...)`` take the same rules. Tested
+  against mocked lists of several GPUs and TPU cores; no machine with more than
+  one GPU has run it. A document without the key keeps its digests.
+
+Changed
+^^^^^^^
+
+- **``get_backend("jax")`` must name its device.** A bare call, or
+  ``device=None``, raises the new ``JAXDeviceRequiredError`` (a ``ValueError``,
+  exported from ``radiosim.backends``) naming the four readings ``cpu``,
+  ``gpu``, ``tpu`` and ``runtime_default``, before JAX is imported. It used to
+  take the JAX runtime's default device silently; ``device="runtime_default"``
+  still does, by name. ``device="gpu"`` and ``"tpu"`` (and the
+  ``get_backend("gpu")`` / ``get_backend("tpu")`` aliases) also need
+  ``device_index``. ``JAXBackend`` now takes keyword-only ``device`` (required)
+  and ``device_index``, and an unknown device name raises
+  ``JAXDeviceRequiredError`` instead of ``BackendNotAvailableError``.
+  ``get_backend("auto")`` is unchanged: NumPy, without importing JAX.
+- **``supports_gpu`` is defined in its docstrings and the backends guide:**
+  ``True`` only for what was measured end to end on a GPU. No value changed.
 
 Fixed
 ^^^^^
