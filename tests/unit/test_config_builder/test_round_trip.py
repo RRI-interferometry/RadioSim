@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from radiosim.io.config import load_config
+from radiosim.io.config import ObsTimeConfig, load_config
 from radiosim.io.config_resolution import ConfigResolutionError
 from radiosim.io.yaml_loader import safe_load
 from radiosim.visualization.config_builder.yaml_tree import document_tree, tree_json
@@ -130,7 +130,19 @@ def test_a_value_that_fits_no_field_is_kept(run_core) -> None:
     assert "instrument.bogus_key" in paths
 
 
+def _at(result: dict[str, Any], level: str) -> list[str]:
+    return [
+        p["message"]
+        for p in result["problems"]
+        if p["path"] == "obs_time.duration_seconds" and p["level"] == level
+    ]
+
+
 def test_number_spelling_is_checked_as_the_loader_reads_it(run_core) -> None:
+    """A number RadioSim's YAML loader reads as text is a note, not a problem:
+    Pydantic's lax mode converts it in most number fields (measured here on
+    ``obs_time.duration_seconds``), but the page cannot tell which fields
+    refuse it.  Text that is no number at all is a problem."""
     text = (REPO / "configs" / "config.yaml").read_text(encoding="utf-8")
     results = run_core(
         [
@@ -138,26 +150,26 @@ def test_number_spelling_is_checked_as_the_loader_reads_it(run_core) -> None:
             {"op": "check_number", "text": text, "number": "1.0e+9"},
             {"op": "check_number", "text": text, "number": "-5"},
             {"op": "check_number", "text": text, "number": "1.0e9"},
+            {"op": "check_number", "text": text, "number": "ten"},
         ]
     )
-    as_text, as_float, negative, unsigned = results
-    assert any(
-        p["path"] == "obs_time.duration_seconds" and "read as text" in p["message"]
-        for p in as_text["problems"]
-    )
-    # Written as typed; RadioSim's loader reads it as the text the check names.
+    as_text, as_float, negative, unsigned, words = results
+    assert _at(as_text, "problem") == []
+    (message,) = _at(as_text, "note")
+    assert "read as text" in message and "1.0e+9" in message
+    # Written as typed: the loader reads text, the model converts it.
     assert "duration_seconds: 1e9\n" in as_text["emitted"]
-    assert safe_load(as_text["emitted"])["obs_time"]["duration_seconds"] == "1e9"
-    assert not [p for p in as_float["problems"] if "duration_seconds" in p["path"]]
-    assert "duration_seconds: 1.0e+9\n" in as_float["emitted"]
-    assert safe_load(as_float["emitted"])["obs_time"]["duration_seconds"] == 1.0e9
+    loaded = safe_load(as_text["emitted"])["obs_time"]
+    assert loaded["duration_seconds"] == "1e9"
+    assert ObsTimeConfig.model_validate(loaded).duration_seconds == 1.0e9
     # YAML 1.1, as RadioSim's loader reads it: an unsigned exponent is text.
     assert safe_load(unsigned["emitted"])["obs_time"]["duration_seconds"] == "1.0e9"
-    assert any("1.0e+9" in p["message"] for p in unsigned["problems"])
-    assert any(
-        p["path"] == "obs_time.duration_seconds" and "greater than 0" in p["message"]
-        for p in negative["problems"]
-    )
+    assert len(_at(unsigned, "note")) == 1
+    assert _at(as_float, "problem") == [] and _at(as_float, "note") == []
+    assert "duration_seconds: 1.0e+9\n" in as_float["emitted"]
+    assert safe_load(as_float["emitted"])["obs_time"]["duration_seconds"] == 1.0e9
+    assert any("greater than 0" in m for m in _at(negative, "problem"))
+    assert _at(words, "problem") == ['"ten" is not a number']
 
 
 def test_an_empty_document_lists_what_is_required(run_core) -> None:

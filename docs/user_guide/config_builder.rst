@@ -81,10 +81,16 @@ The *Structure check* lists:
 
 - required fields and required choices that are missing;
 - values outside a field's allowed values or numeric bounds;
+- text in a number field that is no number at all;
 - lists that are too short or too long;
-- numbers that RadioSim's YAML loader would read as text. For example,
-  ``1e9`` and ``1.0e9`` are text to the loader; write ``1.0e+9``;
 - keys and values that fit no field.
+
+Under *Notes* it lists numbers that RadioSim's YAML loader reads as text.
+The loader reads an exponent only with a decimal point and a signed
+exponent: ``1e9`` and ``1.0e9`` are text, ``1.0e+9`` is a number. Most
+number fields convert such text (``obs_time.duration_seconds: 1e9`` is read
+as one billion seconds), but some fields refuse it, and the page cannot tell
+which. Write ``1.0e+9`` to be sure.
 
 It does not check rules between fields (for example, that
 ``visibility.pixel_sum_accuracy`` is required with a HEALPix sky), loader

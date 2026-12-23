@@ -355,6 +355,12 @@ class _Compiler:
             if values and refusal_text:
                 for value, line in readings(refusal_text, values).items():
                     _ = found.setdefault(value, line)
+            # A sentence that names several readings describes none of them
+            # alone; the field's own help already shows it.
+            shared = {
+                line for line in found.values() if list(found.values()).count(line) > 1
+            }
+            found = {value: line for value, line in found.items() if line not in shared}
             if found:
                 entry["readings"] = found
             if name in refusal_map:

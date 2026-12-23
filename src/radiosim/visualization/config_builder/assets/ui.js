@@ -712,37 +712,44 @@
     const yaml = core.emitDocument(spec, state);
     document.getElementById("yaml").textContent = yaml;
     document.getElementById("validate-command").textContent = `radiosim validate ${fileName()}`;
-    const problems = core.check(spec, state);
+    const found = core.check(spec, state);
+    const problems = found.filter((item) => item.level === "problem");
+    const notes = found.filter((item) => item.level === "note");
     const list = document.getElementById("problems");
     list.replaceChildren();
+    const noteList = document.getElementById("notes");
+    noteList.replaceChildren();
+    for (const item of notes) noteList.append(el("li", {}, checkLink(item), ": ", item.message));
+    document.getElementById("notes-title").hidden = !notes.length;
     const summary = document.getElementById("check-summary");
     if (problems.length) {
       summary.textContent = `${problems.length} structural problem${problems.length === 1 ? "" : "s"} found.`;
-      for (const item of problems) {
-        const link = el("a", { href: "#" + pathId(item.path === "(document)" ? "" : item.path), text: item.path });
-        link.addEventListener("click", (event) => {
-          const target = document.getElementById(link.getAttribute("href").slice(1));
-          if (target) {
-            event.preventDefault();
-            let parent = target.parentElement;
-            while (parent) {
-              if (parent.tagName === "DETAILS") parent.open = true;
-              parent = parent.parentElement;
-            }
-            target.scrollIntoView({ block: "center" });
-            const focusable = target.matches("input, select, textarea, [tabindex]")
-              ? target
-              : target.querySelector("input, select, textarea, button");
-            if (focusable) focusable.focus();
-          }
-        });
-        list.append(el("li", {}, link, ": ", item.message));
-      }
+      for (const item of problems) list.append(el("li", {}, checkLink(item), ": ", item.message));
     } else {
       summary.textContent =
         "No structural problems found. This is not a validation: cross-field rules, files and " +
         "loader options are checked only by radiosim validate.";
     }
+  }
+
+  function checkLink(item) {
+    const link = el("a", { href: "#" + pathId(item.path === "(document)" ? "" : item.path), text: item.path });
+    link.addEventListener("click", (event) => {
+      const target = document.getElementById(link.getAttribute("href").slice(1));
+      if (!target) return;
+      event.preventDefault();
+      let parent = target.parentElement;
+      while (parent) {
+        if (parent.tagName === "DETAILS") parent.open = true;
+        parent = parent.parentElement;
+      }
+      target.scrollIntoView({ block: "center" });
+      const focusable = target.matches("input, select, textarea, [tabindex]")
+        ? target
+        : target.querySelector("input, select, textarea, button");
+      if (focusable) focusable.focus();
+    });
+    return link;
   }
 
   function status(message) {

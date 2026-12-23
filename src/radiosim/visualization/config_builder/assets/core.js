@@ -78,6 +78,24 @@
     return Number(body);
   }
 
+  // What Pydantic's lax mode turns into a number when a YAML value is text
+  // (measured against number_strict_adapter(float) and (int)): surrounding
+  // spaces, underscores between digits, inf/infinity/nan for floats.
+  const FLOAT_TEXT = /^[-+]?(?:(?:\d(?:_?\d)*)(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][-+]?\d+)?$|^[-+]?(?:inf|infinity|nan)$/i;
+  const INT_TEXT = /^[-+]?\d(?:_?\d)*$/;
+
+  function numericText(text, integer) {
+    const body = text.trim();
+    return integer ? INT_TEXT.test(body) : FLOAT_TEXT.test(body);
+  }
+
+  function textNumber(text) {
+    const body = text.trim().replace(/_/g, "").toLowerCase();
+    if (/inf/.test(body)) return body[0] === "-" ? -Infinity : Infinity;
+    if (/nan/.test(body)) return NaN;
+    return Number(body);
+  }
+
   function numericValue(node) {
     if (node.tag === "int") return Number(intText(node.text));
     if (node.tag === "float") return floatValue(node.text);
@@ -593,11 +611,17 @@
       case "text":
         return tree && tree.t === "scalar" && tree.tag === "str" ? { k: "scalar", node: tree } : fail();
       case "number":
-        return tree && tree.t === "scalar" && (tree.tag === "int" || tree.tag === "float")
+        return tree && tree.t === "scalar" &&
+          (tree.tag === "int" || tree.tag === "float" || (tree.tag === "str" && numericText(tree.text, false)))
           ? { k: "scalar", node: tree }
           : fail();
       case "integer":
-        return tree && tree.t === "scalar" && tree.tag === "int" ? { k: "scalar", node: tree } : fail();
+        return tree && tree.t === "scalar" &&
+          (tree.tag === "int" ||
+            (tree.tag === "float" && Number.isInteger(floatValue(tree.text))) ||
+            (tree.tag === "str" && numericText(tree.text, true)))
+          ? { k: "scalar", node: tree }
+          : fail();
       case "boolean":
         return tree && tree.t === "scalar" && tree.tag === "bool" ? { k: "scalar", node: tree } : fail();
       case "list": {
@@ -849,7 +873,11 @@
   }
 
   function problem(out, path, message) {
-    out.push({ path: path || "(document)", message: message });
+    out.push({ path: path || "(document)", message: message, level: "problem" });
+  }
+
+  function note(out, path, message) {
+    out.push({ path: path || "(document)", message: message, level: "note" });
   }
 
   function checkNode(spec, node, state, path, out, resolve) {
@@ -941,23 +969,32 @@
           return;
         }
         const scalarNode = state.node;
-        const tag = resolve(scalarNode.text);
-        if (node.w === "integer" && tag !== "int") {
-          problem(out, path, `${JSON.stringify(scalarNode.text)} is not an integer as the YAML loader reads it`);
-          return;
-        }
-        if (tag !== "int" && tag !== "float") {
+        // A value the user typed is resolved as the loader will read it.
+        const tag = scalarNode.tag === "str" && scalarNode.quoted ? "str" : resolve(scalarNode.text);
+        let value;
+        if (tag === "int" || tag === "float") {
+          value = numericValue({ tag: tag, text: scalarNode.text });
+          if (node.w === "integer" && !Number.isInteger(value)) {
+            problem(out, path, `${JSON.stringify(scalarNode.text)} is not an integer`);
+            return;
+          }
+        } else if (numericText(scalarNode.text, node.w === "integer")) {
+          value = textNumber(scalarNode.text);
+          note(
+            out,
+            path,
+            `${JSON.stringify(scalarNode.text)} is read as text by RadioSim's YAML loader ` +
+              "(it reads an exponent only with a decimal point and a signed exponent, e.g. 1.0e+9). " +
+              "Most number fields convert such text, some refuse it; write it as a YAML number to be sure"
+          );
+        } else {
           problem(
             out,
             path,
-            `${JSON.stringify(scalarNode.text)} is read as text by RadioSim's YAML loader` +
-              (/[eE]/.test(scalarNode.text)
-                ? " (it reads an exponent only with a decimal point and a signed exponent, e.g. 1.0e+9)"
-                : "")
+            `${JSON.stringify(scalarNode.text)} is not ${node.w === "integer" ? "an integer" : "a number"}`
           );
           return;
         }
-        const value = numericValue({ tag: tag, text: scalarNode.text });
         if (node.min !== undefined && !(value >= node.min)) problem(out, path, `must be at least ${node.min}`);
         if (node.max !== undefined && !(value <= node.max)) problem(out, path, `must be at most ${node.max}`);
         if (node.xmin !== undefined && !(value > node.xmin)) problem(out, path, `must be greater than ${node.xmin}`);
