@@ -25,6 +25,16 @@ Fixed
   was plotted without a legend entry (measured on a NSIDE 16 map at 150 MHz:
   lines ``150.0 MHz`` and ``input $\ell_{max}$=10``, legend ``150.0 MHz``
   only). The legend is now drawn after it, on every panel.
+- **The earth-orientation guide states that concurrent reads enter a run's
+  record.** Reads are noted on the one shared IERS table, so a read made at the
+  same time by other code in the process (another thread, a second
+  ``Simulator``) enters an open run's record: on the test document of
+  ``test_earth_orientation_use.py``, a run whose own reads were all measured
+  rows reported ``predicted`` while another thread read a predicted instant.
+  The guide said "from any thread" without this caveat. The comment in
+  ``core/iers.py`` that said no RadioSim path reads ``dX_2000A`` /
+  ``dY_2000A`` now says the UVFITS and Measurement Set exports do (6 and 2
+  interpolations of each on the ``radiosim init`` template).
 
 [0.5.0] - 2026-12-22
 --------------------

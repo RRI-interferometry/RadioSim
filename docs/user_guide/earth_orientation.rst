@@ -120,7 +120,15 @@ a solver is expected to read. While :meth:`~radiosim.Simulator.preflight`,
 :meth:`~radiosim.Simulator.build_solve_request` and
 :meth:`~radiosim.Simulator.run` work, every UT1-UTC and polar-motion
 interpolation of the pinned table is noted, from any thread
-(:class:`radiosim.core.iers.EarthOrientationReads`). The table is interpolated
+(:class:`radiosim.core.iers.EarthOrientationReads`). Because the reads are
+noted on the one shared table and not per run, a read made at the same time by
+other code in the same process, such as a second ``Simulator`` in another
+thread, enters the record too: with another thread reading a predicted instant
+during a run whose own reads were all measured rows, that run's record said
+``predicted`` (measured on the test document of
+``tests/unit/test_core/test_earth_orientation_use.py``, its visibilities
+unchanged). Run one simulation at a time in a process when the flag must
+describe that run alone. The table is interpolated
 linearly between the row at or below an instant and the row above it, so a read
 uses a predicted value once its instant lies strictly after the last measured
 row. The reads include, for example:
