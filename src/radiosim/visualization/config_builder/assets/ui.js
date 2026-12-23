@@ -407,7 +407,7 @@
   function renderUnion(node, get, set, path, ctx) {
     const host = el("div", { class: "union" });
     const current = get();
-    const selectId = node.discriminator ? ctx.controlId : nextId("variant");
+    const selectId = ctx.controlId;
     const select = el(
       "select",
       {
@@ -435,7 +435,7 @@
       if (!s || s.variant === null || s.variant === undefined) return;
       const variant = node.variants[s.variant];
       const innerCtx = {
-        controlId: node.discriminator ? `${ctx.controlId}-v` : ctx.controlId,
+        controlId: `${ctx.controlId}-v`,
         labelledBy: ctx.labelledBy,
         describedBy: ctx.describedBy,
         readings: ctx.readings,

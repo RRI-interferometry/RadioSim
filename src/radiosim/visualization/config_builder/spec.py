@@ -568,6 +568,8 @@ class _Compiler:
                 if parameter is not None
                 else inspect.Parameter.empty,
             )
+            if isinstance(annotation, str):
+                annotation = _evaluate_annotation(definition.loader, annotation)
             option_schema: dict[str, Any] = {}
             if annotation not in (inspect.Parameter.empty, Any) and not isinstance(
                 annotation, str
@@ -635,6 +637,22 @@ class _Compiler:
                 }
             )
         return {"w": "union", "discriminator": "kind", "variants": variants}
+
+
+def _evaluate_annotation(loader: Any, annotation: str) -> Any:
+    """One parameter's string annotation, evaluated in the loader's module.
+
+    ``typing.get_type_hints`` gives up on a whole loader when any one of its
+    annotations names a type its module imports only for type checking; the
+    option annotations themselves are plain (``int | None``), so each is
+    evaluated alone.  An annotation that still cannot be evaluated stays a
+    string and the option is offered as a free YAML value.
+    """
+    namespace = dict(getattr(inspect.unwrap(loader), "__globals__", {}))
+    try:
+        return eval(annotation, namespace)  # noqa: S307 - project source annotations
+    except Exception:  # an annotation naming a type-checking-only import
+        return annotation
 
 
 def _json_scalar(value: object) -> bool:

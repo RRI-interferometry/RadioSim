@@ -21,6 +21,7 @@ acceleration.
    :caption: User Guide
 
    user_guide/configuration
+   user_guide/config_builder
    user_guide/instrument_resolution
    user_guide/configuration_support
    user_guide/earth_orientation

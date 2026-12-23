@@ -712,7 +712,10 @@
         for (const prop of node.props) {
           const target = deref(spec, prop.node);
           const value = state.props[prop.name];
-          const unchosen = value && value.k === "union" && value.variant === null;
+          const unchosen =
+            value &&
+            ((value.k === "union" && value.variant === null) ||
+              (value.k === "raw" && value.tree === null));
           if (prop.name in state.props && value !== null && !unchosen) {
             pairs.push([scalar("str", prop.name, false), toTree(spec, prop.node, state.props[prop.name])]);
           } else if (target.w === "const") {
@@ -864,7 +867,9 @@
           const child = state.props[prop.name];
           const target = deref(spec, prop.node);
           const childPath = join(path, prop.name);
-          if (child === undefined || child === null) {
+          const emptyRaw = child && child.k === "raw" && child.tree === null && !child.error;
+          const unchosen = child && child.k === "union" && child.variant === null;
+          if (child === undefined || child === null || emptyRaw || (unchosen && !prop.required)) {
             if (prop.required && target.w !== "const") {
               problem(out, childPath, prop.refusal ? `required: ${prop.refusal}` : "required, no default");
             }

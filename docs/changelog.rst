@@ -13,6 +13,21 @@ Added
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
   ``pyproject.toml`` and its ``date-released`` against the changelog.
+- **Config builder page.** ``radiosim config-builder`` writes one static HTML
+  file that helps write a YAML document. It works offline from disk and makes
+  no network request. The form is compiled from the config models each time
+  the page is written: the JSON schema of ``RadioSimConfig``, every
+  registered sky-source loader ``kind`` with its typed ``options``, the
+  models' own docstrings and refusal messages, and the scalar rules of
+  RadioSim's YAML loader. Required choices start unselected, optional blocks
+  (Jones terms, ``noise``) are added and removed, and the YAML is shown live
+  and can be downloaded. Existing documents can be loaded, from the page or
+  through ``--load``, which reads them with RadioSim's own loader. The
+  page's structure check names what it does not check; ``radiosim validate``
+  stays the authoritative check. Tests run the page's own reader and writer
+  on every ``configs/`` example and compare the resolved runtime inputs. A
+  test fails when a model gains a field that the form does not show. Guide:
+  ``docs/user_guide/config_builder.rst``.
 
 Fixed
 ^^^^^

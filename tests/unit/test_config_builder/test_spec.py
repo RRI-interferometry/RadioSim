@@ -178,3 +178,22 @@ def test_catalogue_conventions_are_required_with_the_loader_refusal(
     assert props["vizier_host"]["required"] is True
     assert props["flux_limit"]["required"] is True
     assert props["max_rows"]["required"] is False
+
+
+def test_loader_options_are_typed_from_the_loader_parameters(
+    spec: dict[str, Any],
+) -> None:
+    union = _props(spec, "SkyModelConfig")["sources"]["node"]["item"]
+    for variant in union["variants"]:
+        if variant["node"]["w"] == "ref":  # a built-in kind's own model
+            continue
+        props = {p["name"]: p for p in variant["node"]["props"]}
+        if "options" not in props or "owner" not in props["options"]["node"]:
+            continue
+        for option in props["options"]["node"]["props"]:
+            assert option["node"]["w"] != "raw", (variant["tag"], option["name"])
+    nvss = next(v for v in union["variants"] if v["tag"] == "nvss")["node"]
+    options = next(p for p in nvss["props"] if p["name"] == "options")["node"]
+    by_name = {p["name"]: p["node"] for p in options["props"]}
+    assert by_name["vizier_host"] == {"w": "text"}
+    assert by_name["allow_full_catalog"] == {"w": "boolean"}
