@@ -44,6 +44,20 @@ Fixed
   ``dY_2000A`` now says the UVFITS and Measurement Set exports do (6 and 2
   interpolations of each on the ``radiosim init`` template).
 
+Documentation hosting
+^^^^^^^^^^^^^^^^^^^^^
+
+- ``.readthedocs.yaml`` builds the Sphinx documentation on Read the Docs the way
+  the CI docs gate does: Sphinx from the locked Pixi ``default`` environment
+  (Pixi 0.84.2, the version CI pins), with ``-W --keep-going``, and without the
+  ``simulators/`` submodules. The documentation is to be hosted at
+  ``https://pyradiosim.readthedocs.io/``, because the project name ``radiosim``
+  on Read the Docs belongs to another project; ``pyproject.toml``'s
+  ``Documentation`` URL and the README point there.
+- ``docs/conf.py`` sets ``html_baseurl`` from ``READTHEDOCS_CANONICAL_URL``, so
+  a hosted page carries a ``rel="canonical"`` link to its own version. Local
+  and CI builds have no such variable and are unchanged.
+
 [0.5.0] - 2026-12-22
 --------------------
 

@@ -294,7 +294,8 @@ and the [backend guide](docs/user_guide/backends.rst) give the details.
 ## Documentation
 
 The documentation is in `docs/` and builds with `make -C docs html` (Sphinx
-runs through Pixi). It is not hosted yet. Start with:
+runs through Pixi). It will be hosted at <https://pyradiosim.readthedocs.io/>.
+Start with:
 
 - [Installation](docs/installation.rst) and [quick start](docs/quickstart.rst)
 - [Configuration guide](docs/user_guide/configuration.rst)
