@@ -364,9 +364,11 @@ _IERS_UNMEASURED_ENVIRONMENTS: frozenset[str] = frozenset()
 # here, so every osx-64 cell was harvested from GitHub-hosted CI run
 # 50844355261 at ``5af78083``: jobs ``osx-64 / Python 3.11`` and
 # ``osx-64 / Python 3.12`` on ``macos-15-intel`` (image 20261215.0925.1, an
-# Intel Core i7-8700B), under the test session's CPU pin (OpenBLAS ``Nehalem``,
-# NumPy dispatch SSE4.1/POPCNT/SSE4.2, as each worker's machine fingerprint
-# reports).  Each value is the ``observed-digests-osx-64-py31x`` row of the
+# Intel Core i7-8700B), under the test session's CPU pin: OpenBLAS ``Nehalem``
+# in both jobs; NumPy dispatch ``['SSE41', 'POPCNT', 'SSE42']`` under Python
+# 3.11 and ``[baseline only]`` under Python 3.12, whose NumPy 2.4 baseline is
+# ``X86_V2`` (the SSE4.2 level), as the ``cpu pin`` line of each worker's
+# machine fingerprint reports.  Each value is the ``observed-digests-osx-64-py31x`` row of the
 # job's ``characterization-osx-64-py31x`` artifact, and the same digest is
 # printed in the job's failure log.  It is one run per Python environment, not
 # two fresh processes.  The configuration digests the tier-7 tests measured in
