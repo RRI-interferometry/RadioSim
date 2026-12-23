@@ -84,6 +84,9 @@ visibility:
   # What a pixel keeps when aberration moves it: its flux (catalogue_flux) or
   # its brightness (apparent_brightness). Required for a HEALPix component.
   healpix_pixel_measure: catalogue_flux
+  # The pixel-sum error the HEALPix sampling advice aims at (0.001 to 0.1).
+  # Required for a HEALPix component.
+  pixel_sum_accuracy: 0.01
 
 execution:
   backend: jax
