@@ -2061,6 +2061,7 @@ def test_the_benchmark_harness_task_and_performance_test_now_exist() -> None:
         "__init__.py",
         "test_cli_end_to_end.py",
         "test_hybrid_end_to_end.py",
+        "test_job_layer_end_to_end.py",
         "test_jones_end_to_end.py",
         "test_location_precedence_dataset.py",
         "test_mmode_integration_fraction_oracle.py",

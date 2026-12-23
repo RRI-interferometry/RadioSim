@@ -37,7 +37,7 @@ from radiosim.io.result_errors import (
 from radiosim.io.result_format import ResultFormat, normalize_result_path
 
 SUMMARY_SCHEMA_NAME = "radiosim.result-summary"
-SUMMARY_SCHEMA_VERSION = "1.4.0"
+SUMMARY_SCHEMA_VERSION = "1.5.0"
 _MAX_SUMMARY_BYTES = 16 * 1024 * 1024
 _MAX_SUMMARY_NESTING = 32
 _MAX_SUMMARY_NODES = 100_000
@@ -480,6 +480,9 @@ def _summary_payload(result: SimulationResult) -> dict[str, object]:
                 "radiosim_version": result.radiosim_version,
                 "scientific_sha256": result.scientific_sha256,
                 "provenance_sha256": result.provenance_sha256,
+                # Which run made the result (summary ``1.5.0``, additive).  In
+                # neither fingerprint.
+                "run_id": result.run_id,
                 "flag_count": int(np.count_nonzero(result.flags)),
                 "weight_minimum": float(np.min(result.weights)),
                 "weight_maximum": float(np.max(result.weights)),

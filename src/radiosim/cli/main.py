@@ -13,6 +13,7 @@ from typing_extensions import override
 
 from radiosim.__about__ import __description__, __version__
 from radiosim.cli.config_builder import config_builder
+from radiosim.cli.runs import job_options, recorded_run, runs
 from radiosim.cli.view import view as view_command
 
 _BACKEND_CHOICES = click.Choice(["auto", "numpy", "jax", "dask"])
@@ -208,6 +209,7 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
     default=None,
     help="Override network mode; omit to preserve the configuration",
 )
+@job_options
 @click.pass_context
 def cli(
     ctx: click.Context,
@@ -225,9 +227,13 @@ def cli(
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
     uvfits_precision: Literal["float32", "float64"] | None,
     offline: bool | None,
+    runs_dir: Path | None,
+    notify_command: str | None,
 ) -> None:
     """RadioSim — Radio Interferometer Visibility Simulator."""
     ctx.ensure_object(dict)
+    ctx.obj["runs_dir"] = runs_dir
+    ctx.obj["notify_command"] = notify_command
     ctx.obj["verbose"] = verbose
     ctx.obj["quiet"] = quiet
     ctx.obj["backend"] = backend
@@ -621,6 +627,7 @@ cli.add_command(view_command)
 # ---------------------------------------------------------------------------
 
 
+@recorded_run(config_argument="config_flag")
 def run_config_mode(
     config_flag: str | None,
     antenna_file: str | Path | None,
@@ -787,6 +794,7 @@ def run_config_mode(
     return 0
 
 
+@recorded_run(config_argument=None)
 def run_simulate_mode(
     antenna_layout: str,
     telescope_name: str,
@@ -1314,6 +1322,9 @@ def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
     )
     console.print()
     return 0
+
+
+cli.add_command(runs)
 
 
 def main() -> None:

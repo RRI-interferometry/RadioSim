@@ -30,6 +30,7 @@ acceleration.
    user_guide/jones_terms
    user_guide/thermal_noise
    user_guide/result_viewer
+   user_guide/jobs
    user_guide/sky_models
    user_guide/beam_models
 

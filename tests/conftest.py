@@ -46,3 +46,25 @@ def pytest_configure(config: pytest.Config) -> None:
 
 def pytest_report_header(config: pytest.Config) -> str:
     return f"CPU pin: {_CPU_PIN_SUMMARY}"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _isolated_runs_directory(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> object:
+    """Keep the job layer's run records out of the user's state directory.
+
+    Every CLI run writes a status record (``radiosim.jobs``); without this the
+    CLI tests would leave records under ``~/.local/state/radiosim/runs``.
+    Subprocess CLI runs inherit the variable.  A test of the default location
+    rule clears it with ``monkeypatch``.
+    """
+    import os
+
+    previous = os.environ.get("RADIOSIM_RUNS_DIR")
+    os.environ["RADIOSIM_RUNS_DIR"] = str(tmp_path_factory.mktemp("radiosim-runs"))
+    yield None
+    if previous is None:
+        os.environ.pop("RADIOSIM_RUNS_DIR", None)
+    else:
+        os.environ["RADIOSIM_RUNS_DIR"] = previous
