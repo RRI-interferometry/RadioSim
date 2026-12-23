@@ -14,6 +14,36 @@ Added
   ``tests/unit/test_release_metadata.py`` checks its version against
   ``pyproject.toml`` and its ``date-released`` against the changelog.
 
+Fixed
+^^^^^
+
+- **A failed import or a Ctrl-C during the CLI's deferred imports is reported
+  as itself.** ``radiosim simulate`` and ``radiosim --config`` imported
+  ``ConfigResolutionError`` inside the same ``try`` as their other deferred
+  imports, so when an earlier import there failed, the ``except`` clause raised
+  ``UnboundLocalError`` and the real error survived only as its context; a
+  Ctrl-C in that window gave the same traceback instead of Click's
+  ``Aborted!``. The exception classes are now imported before the ``try``. With
+  ``radiosim.api.simulator`` blocked, ``simulate`` now prints ``Simulation
+  failed: <the import error>``; config mode prints ``Configuration setup
+  failed: <the import error>`` (reachable once ``radiosim.cli.workflow`` is
+  loaded, as in a process that has already run a command).
+- **The input-lmax line of ``plot_angular_power_spectrum`` is in the legend.**
+  The legend was drawn before the ``ell_max_input`` line was added, so the line
+  was plotted without a legend entry (measured on a NSIDE 16 map at 150 MHz:
+  lines ``150.0 MHz`` and ``input $\ell_{max}$=10``, legend ``150.0 MHz``
+  only). The legend is now drawn after it, on every panel.
+- **The earth-orientation guide states that concurrent reads enter a run's
+  record.** Reads are noted on the one shared IERS table, so a read made at the
+  same time by other code in the process (another thread, a second
+  ``Simulator``) enters an open run's record: on the test document of
+  ``test_earth_orientation_use.py``, a run whose own reads were all measured
+  rows reported ``predicted`` while another thread read a predicted instant.
+  The guide said "from any thread" without this caveat. The comment in
+  ``core/iers.py`` that said no RadioSim path reads ``dX_2000A`` /
+  ``dY_2000A`` now says the UVFITS and Measurement Set exports do (6 and 2
+  interpolations of each on the ``radiosim init`` template).
+
 [0.5.0] - 2026-12-22
 --------------------
 

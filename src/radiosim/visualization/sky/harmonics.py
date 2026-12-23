@@ -92,7 +92,6 @@ def plot_angular_power_spectrum(
     for a in axes:
         _ = a.set_xlabel(r"Multipole $\ell$")
         _ = a.grid(True, alpha=0.3)
-        _ = a.legend(fontsize=8, ncol=2)
         if ell_max_input is not None:
             _ = a.axvline(
                 ell_max_input,
@@ -101,6 +100,8 @@ def plot_angular_power_spectrum(
                 alpha=0.5,
                 label=f"input $\\ell_{{max}}$={ell_max_input}",
             )
+        # After every labelled line, so the legend includes the input-lmax line.
+        _ = a.legend(fontsize=8, ncol=2)
 
     if representation == "both":
         _ = axes[0].set_ylabel(r"$C_\ell$")

@@ -6,8 +6,16 @@ configuration, checks it, runs it and reads the result. Developer rules for
 changing RadioSim itself are in ``AGENTS.md`` and :doc:`contributing`.
 
 Every command and example on this page was run against RadioSim 0.4.0 on
-2026-12-05 (macOS, NumPy backend). In a source checkout, prefix the commands
-with ``pixi run``.
+2026-12-05 (macOS, NumPy backend). On 2026-12-23 the ones that need no network
+and no long run were run again against 0.5.0 (macOS arm64, NumPy backend) with
+the same results: the ``reference.json`` example, ``generate_reference.py
+--check``, ``init``, ``validate`` (the template, the template switched to
+``mmode``, and the ``gleam`` and ``vlass`` examples below), config mode, the
+result example and the offline refusal of a catalogue load. Not re-run, so
+last checked against 0.4.0: ``radiosim status``, ``catalogue-health``, the
+``load_gleam`` example, the refusal of a VizieR load with no ``region``, the
+``diffuse_sky`` cache behaviour, and the m-mode template solve. In a source
+checkout, prefix the commands with ``pixi run``.
 
 Read the generated reference, not this page, for facts
 ------------------------------------------------------

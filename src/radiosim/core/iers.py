@@ -281,8 +281,10 @@ _FLAG_COLUMNS: Final[dict[str, str]] = {
 
 #: The quantity each interpolated column belongs to.  Astropy reads UT1-UTC as
 #: ``UT1_UTC`` and polar motion as ``PM_x`` and ``PM_y``; the celestial-pole
-#: offsets ``dX_2000A`` / ``dY_2000A`` are neither, and no RadioSim path reads
-#: them.
+#: offsets ``dX_2000A`` / ``dY_2000A`` are neither.  No solver reads them; the
+#: UVFITS and Measurement Set exports do, through pyuvdata after the run (6 and
+#: 2 interpolations of each on the ``radiosim init`` template, 2026-12-23), and
+#: those export reads are outside the record.
 _QUANTITY_OF_COLUMN: Final[dict[str, str]] = {
     "UT1_UTC": "ut1_utc",
     "PM_x": "polar_motion",

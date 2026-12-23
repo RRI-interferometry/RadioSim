@@ -86,7 +86,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -568,11 +568,12 @@ class BasisTransformJones(_ReceptorTermBase):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        basis_matrices = tuple(
-            self._matrix_for(receptor) for receptor in self._resolved
+        # The base constructor filled ``_matrices`` through this class's
+        # ``_matrix_for``, which never returns ``None``; keep the same tuple
+        # under its narrower type instead of evaluating every matrix again.
+        self._basis_matrices: tuple[npt.NDArray[np.complex128], ...] = cast(
+            "tuple[npt.NDArray[np.complex128], ...]", self._matrices
         )
-        self._basis_matrices: tuple[npt.NDArray[np.complex128], ...] = basis_matrices
-        self._matrices = basis_matrices
 
     @property
     @override

@@ -270,6 +270,37 @@ def test_reads_in_worker_threads_are_recorded() -> None:
     assert record["polar_motion"]["predicted"]
 
 
+def test_a_concurrent_caller_s_reads_enter_an_open_run_s_record(
+    tmp_path: Path,
+) -> None:
+    """The documented caveat of noting reads from any thread: a read made at
+    the same time by code that is not part of the run (here, another thread
+    interpolating a predicted instant in a loop, as a second ``Simulator``
+    would) enters the run's record, so ``predicted`` can be true for a run
+    whose own reads were all measured rows."""
+    boundary = _boundary()
+    alone = _rime(tmp_path / "alone", boundary - 30.0, samples=2)
+    assert alone.earth_orientation["polar_motion"]["predicted"] is False
+
+    table = installed_iers().table
+    late = Time(boundary + 2.5, format="mjd", scale="utc")
+    stop = threading.Event()
+
+    def other_caller() -> None:
+        while not stop.is_set():
+            table.pm_xy(late.jd1, late.jd2)
+
+    worker = threading.Thread(target=other_caller)
+    worker.start()
+    try:
+        crowded = _rime(tmp_path / "crowded", boundary - 30.0, samples=2)
+    finally:
+        stop.set()
+        worker.join()
+    assert crowded.earth_orientation["polar_motion"]["predicted"] is True
+    assert np.array_equal(crowded.visibilities, alone.visibilities)
+
+
 # --- rime, through the public path ---------------------------------------------------
 
 

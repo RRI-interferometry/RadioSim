@@ -627,12 +627,15 @@ def run_config_mode(
         preflight_cli_workflow,
         render_workflow_error,
     )
+    from radiosim.io.config_resolution import ConfigResolutionError
     from radiosim.io.result_errors import ResultIOError
 
+    # Every name an ``except`` clause below reads is bound before the ``try``:
+    # a failed import or a Ctrl-C inside it would otherwise surface as an
+    # ``UnboundLocalError`` instead of the real error.
     try:
         from radiosim.io.config import load_config
         from radiosim.io.config_resolution import (
-            ConfigResolutionError,
             InstrumentSourcePathOverride,
             SimulationOverrides,
             WorkflowOverrides,
@@ -823,11 +826,16 @@ def run_simulate_mode(
     logger.info(f"Antenna layout: {antenna_layout}")
     logger.info(f"Sky model: {sky_model}")
 
+    # Every name an ``except`` clause below reads is bound before the ``try``:
+    # a failed import or a Ctrl-C inside it would otherwise surface as an
+    # ``UnboundLocalError`` instead of the real error.
+    from radiosim.core.instrument_resolution import DiameterResolutionError
+    from radiosim.io.config_resolution import ConfigResolutionError
+
     try:
         from pydantic import ValidationError
 
         from radiosim.api.simulator import Simulator
-        from radiosim.core.instrument_resolution import DiameterResolutionError
         from radiosim.core.sky.registry import loader_registry
         from radiosim.io.config import (
             PIXEL_SUM_ACCURACY_GUIDANCE,
@@ -839,10 +847,7 @@ def run_simulate_mode(
             VisibilityConfig,
             schema_issues_from_validation_error,
         )
-        from radiosim.io.config_resolution import (
-            ConfigResolutionError,
-            ConfigSchemaError,
-        )
+        from radiosim.io.config_resolution import ConfigSchemaError
         from radiosim.io.instrument_config import (
             BaselineSelectionConfig,
             InstrumentConfig,
