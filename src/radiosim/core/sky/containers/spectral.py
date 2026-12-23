@@ -25,9 +25,11 @@ from __future__ import annotations
 
 import logging
 from types import ModuleType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+
+from radiosim.core.precision import prefactor_dtype
 
 from .constants import C_LIGHT
 
@@ -56,6 +58,31 @@ def per_source_reference_frequencies(point: PointSourceData) -> np.ndarray:
     visibility hot loop.
     """
     return point.ref_freq.astype(np.float64, copy=False)
+
+
+def _frequencies_at_width(
+    freq: Any, ref_freq: Any, *values: Any, xp: ModuleType
+) -> tuple[Any, Any]:
+    """Return ``freq`` and ``ref_freq`` at the width of wider-than-float64 values.
+
+    Frequencies are stored in ``float64``. When the values a frequency ratio
+    scales are wider (the ``extended`` preset where ``long double`` is wider
+    than ``float64``), the frequencies are converted to that width, exactly,
+    so the ratio ``freq / ref_freq`` is rounded once at that width instead of
+    at ``float64``. Otherwise both are returned unchanged, so the arithmetic
+    of every other preset (and of non-NumPy namespaces) is as it was.
+    """
+    if xp is not np:
+        return freq, ref_freq
+    dtypes = [
+        np.dtype(v.dtype) for v in values if v is not None and hasattr(v, "dtype")
+    ]
+    if not dtypes:
+        return freq, ref_freq
+    work = prefactor_dtype(np.result_type(*dtypes))
+    if work == np.float64:
+        return freq, ref_freq
+    return np.asarray(freq, dtype=work)[()], np.asarray(ref_freq, dtype=work)
 
 
 def compute_spectral_scale(
@@ -110,6 +137,9 @@ def compute_spectral_scale(
     JAX-traceable.
     """
     valid = ref_freq > 0
+    freq, ref_freq = _frequencies_at_width(
+        freq, ref_freq, alpha, spectral_coeffs, xp=xp
+    )
     safe_ref = xp.where(valid, ref_freq, 1.0)
     ratio = xp.where(valid, freq / safe_ref, 1.0)
     if spectral_coeffs is not None and spectral_coeffs.shape[1] > 1:
@@ -162,6 +192,9 @@ def evaluate_ordinary_polynomial_flux(
         Stokes I at ``freq`` in Jy, shape ``(N,)``.
     """
     valid = ref_freq > 0
+    freq, ref_freq = _frequencies_at_width(
+        freq, ref_freq, stokes_i, spectral_coeffs, xp=xp
+    )
     safe_ref = xp.where(valid, ref_freq, 1.0)
     offset = xp.where(valid, freq / safe_ref, 1.0) - 1.0
     accumulated = xp.zeros(stokes_i.shape, dtype=stokes_i.dtype)
@@ -322,8 +355,16 @@ def piecewise_power_law_scale(
     upper = np.concatenate([filled, np.full((n, 1), np.inf)], axis=1)
     valid = np.isfinite(indices)
     reference = np.broadcast_to(np.asarray(ref_freq, dtype=np.float64), (n,))
+    # The breaks and frequencies are float64; with wider indices (the
+    # ``extended`` preset) they are converted to that width, exactly, so each
+    # ratio is rounded once at the indices' width.
+    work = prefactor_dtype(indices.dtype)
+    if work != np.float64:
+        lower = lower.astype(work)
+        upper = upper.astype(work)
+        reference = reference.astype(work)
     with np.errstate(invalid="ignore", divide="ignore"):
-        x = np.clip(np.float64(freq), lower, upper)
+        x = np.clip(np.asarray(freq, dtype=work)[()], lower, upper)
         r = np.clip(reference[:, None], lower, upper)
         ratio = np.where(valid, x / r, 1.0)
     alpha = np.where(valid, indices, 0.0)

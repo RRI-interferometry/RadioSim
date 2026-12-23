@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from radiosim.core.precision import prefactor_dtype
+
 from ..containers.healpix import HealpixData
 from ..containers.point import PointSpectrum
 from ..support.frequencies import (
@@ -74,6 +76,13 @@ def _loglog(
     """
     n = source_hz.size
     out = np.empty((target_hz.size, *values.shape[1:]), dtype=values.dtype)
+    # Values wider than float64 (the ``extended`` preset) take the frequencies
+    # and their logarithms at their own width; the float64 frequencies convert
+    # exactly. Narrower values keep the float64 arithmetic unchanged.
+    wide = prefactor_dtype(values.dtype) != np.float64
+    if wide:
+        source_hz = np.asarray(source_hz, dtype=values.dtype)
+        target_hz = np.asarray(target_hz, dtype=values.dtype)
     for row, target in enumerate(target_hz):
         offsets = np.abs(source_hz - target)
         first = int(np.argmin(offsets))
@@ -90,8 +99,8 @@ def _loglog(
             second = first + 1
         v1 = values[first]
         v2 = values[second]
-        f1 = float(source_hz[first])
-        f2 = float(source_hz[second])
+        f1 = source_hz[first] if wide else float(source_hz[first])
+        f2 = source_hz[second] if wide else float(source_hz[second])
         linear = (v1 <= 0) | (v2 <= 0)
         with np.errstate(divide="ignore", invalid="ignore"):
             log1 = np.log10(v1)
