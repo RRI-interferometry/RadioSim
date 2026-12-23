@@ -6,6 +6,15 @@ one typed source and does not preserve compatibility aliases.
 This guide is current for release 0.5.0. It is ordered by topic, not by
 release; `docs/changelog.rst` says which release each change shipped in.
 
+## Install name `pyradiosim`
+
+- The distribution is `pyradiosim` (unreleased change after 0.5.0); keep
+  `import radiosim` and the `radiosim` command. Replace `radiosim` with
+  `pyradiosim` where a distribution is named: `pip install` and requirement
+  lines, `importlib.metadata.version(...)`, and a `pypi-dependencies` entry.
+  In a clone, run `pixi install` once so the environment's editable install
+  is registered under the new name.
+
 ## Ionosphere geometry: antennas above the shell, and the check before a solve
 
 - `jones.Z` with `antenna_geometry: per_antenna` refuses, at setup, an antenna
