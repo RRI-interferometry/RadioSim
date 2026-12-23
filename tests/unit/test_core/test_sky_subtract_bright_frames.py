@@ -135,7 +135,7 @@ def _one_source_sky(
 ) -> SkyModel:
     """A 100 Jy Gaussian at the source's true position in ``frame``."""
     npix = hp.nside2npix(_NSIDE)
-    rj = rayleigh_jeans_factor(_FREQ_HZ, 4.0 * np.pi / npix)
+    rj = rayleigh_jeans_factor(_FREQ_HZ, 4.0 * np.pi / npix, dtype=np.float64)
     lon, lat = _source_lonlat(frame)
     pixel_vectors = np.array(hp.pix2vec(_NSIDE, np.arange(npix)))
     distance = np.arccos(
@@ -194,7 +194,9 @@ def _ring_map(sky: SkyModel) -> np.ndarray:
 
 
 def _residual_source_jy(sky: SkyModel) -> float:
-    rj = rayleigh_jeans_factor(_FREQ_HZ, 4.0 * np.pi / hp.nside2npix(_NSIDE))
+    rj = rayleigh_jeans_factor(
+        _FREQ_HZ, 4.0 * np.pi / hp.nside2npix(_NSIDE), dtype=np.float64
+    )
     return float(np.sum(_ring_map(sky) - _BACKGROUND_K) * rj)
 
 
@@ -471,7 +473,9 @@ class TestPrepareSkyModelEndToEnd:
         disc = hp.query_disc(
             _NSIDE, hp.ang2vec(np.pi / 2.0 - lat, lon), np.radians(10.0)
         )
-        rj = rayleigh_jeans_factor(_FREQ_HZ, 4.0 * np.pi / hp.nside2npix(_NSIDE))
+        rj = rayleigh_jeans_factor(
+            _FREQ_HZ, 4.0 * np.pi / hp.nside2npix(_NSIDE), dtype=np.float64
+        )
         flux_at_source = float(
             np.sum(combined.healpix.maps[0][disc] - _BACKGROUND_K) * rj
         )

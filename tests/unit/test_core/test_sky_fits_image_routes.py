@@ -799,7 +799,7 @@ def test_jy_pixel_uses_each_pixels_solid_angle(tmp_path: Path) -> None:
         precision=P,
     )
     jy_per_sr = np.asarray(sky.healpix.maps[0]) / rayleigh_jeans_kelvin_per_jansky(
-        float(FREQ[0]), 1.0
+        float(FREQ[0]), 1.0, dtype=np.float64
     )
     for dec in (0.0, 20.0, 30.0):
         pix = hp.ang2pix(256, 0.0, dec, lonlat=True)

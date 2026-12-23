@@ -274,7 +274,11 @@ def test_extended_point_sources_combine_into_the_float64_map(backend_name):
 
     assert wide_dtype == np.longdouble and narrow_dtype == np.float64
     k_per_jy = Fraction(
-        float(rayleigh_jeans_kelvin_per_jansky(150e6, pixel_solid_angle(16)))
+        float(
+            rayleigh_jeans_kelvin_per_jansky(
+                150e6, pixel_solid_angle(16), dtype=np.float64
+            )
+        )
     )
     pixels = hp.ang2pix(16, np.pi / 2 - dec, ra)
     wide_is_wider = np.finfo(np.longdouble).nmant > np.finfo(np.float64).nmant

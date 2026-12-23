@@ -102,6 +102,32 @@ Changed
 Fixed
 ^^^^^
 
+- **``extended``: brightness factors, Planck prefactors, frequency ratios and
+  ``loglog`` logarithms are formed at ``float128``.** Where ``long double`` is
+  wider than ``float64`` (x86-64), these scalars were formed in ``float64``
+  and then applied to ``float128`` values, so every converted or scaled value
+  carried their rounding: the two Rayleigh-Jeans factors (kelvin per jansky,
+  jansky per kelvin), the Planck prefactors ``2 h nu^3 Omega / c^2`` and
+  ``h nu / k`` (both directions), the ratio of a channel frequency to a
+  reference or break frequency in power-law, log-polynomial,
+  ordinary-polynomial and piecewise spectra, and the frequency logarithms of
+  ``loglog`` resampling. Each is now computed from the exact SI values of
+  ``h``, ``k_B`` and ``c`` (decimal strings, never a rounded float) or from the
+  exactly converted ``float64`` frequencies, and rounded once at the values'
+  width. Measured on x86-64 against a 60-digit evaluation, the largest errors
+  fell from ``1.09e-16`` to ``5.3e-20`` (Rayleigh-Jeans factors), from
+  ``1.74e-15`` to ``3.1e-19`` (Planck, 857 GHz and 2.725 K), from ``8.4e-17``
+  to ``8.7e-20`` (power law and piecewise, index -0.8) and from about
+  ``2e-15`` to ``1.3e-18`` (``loglog``); :doc:`user_guide/backends` has the
+  cases. ``extended`` results on x86-64 move in their last bits wherever these
+  paths run, the HEALPix solver's Rayleigh-Jeans factor included. Values of
+  ``float64`` or narrower keep ``float64`` prefactors: ``single``, ``mixed``
+  and ``double`` are unchanged bit for bit, and so is ``extended`` on arm64
+  macOS, where ``long double`` is ``float64``. ``rayleigh_jeans_factor`` and
+  ``rayleigh_jeans_kelvin_per_jansky`` take a required ``dtype`` (the dtype of
+  the values the factor multiplies); new helpers ``round_fraction``,
+  ``exact_fraction`` and ``prefactor_dtype`` in ``radiosim.core.precision``.
+
 - **A failed import or a Ctrl-C during the CLI's deferred imports is reported
   as itself.** ``radiosim simulate`` and ``radiosim --config`` imported
   ``ConfigResolutionError`` inside the same ``try`` as their other deferred

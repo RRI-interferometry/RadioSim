@@ -358,7 +358,9 @@ def healpix_map_to_point_arrays(
             return brightness_temp_to_flux_density(
                 temp_slice, freq_hz, omega, method="planck", dtype=temp_slice.dtype
             )
-        return temp_slice * rayleigh_jeans_factor(freq_hz, omega)
+        return temp_slice * rayleigh_jeans_factor(
+            freq_hz, omega, dtype=temp_slice.dtype
+        )
 
     def _pol_plane(channel: int | None, freq_hz: float) -> tuple[np.ndarray, ...]:
         """Return the kept pixels' Q, U and V (Jy) in one channel."""
@@ -782,7 +784,7 @@ def _pol_flux_map_to_K(
     flux_map: np.ndarray,
     name: str,
     freq_hz: float,
-    rj_inv: float,
+    rj_inv: Any,
     cfg: _ChannelConfig,
     backend: ArrayBackend | None,
 ) -> np.ndarray:
@@ -829,7 +831,18 @@ def _compute_stokes_pol_channel(
     """
     xp = np if backend is None else backend.xp
     freq_hz = float(freq)
-    rj_inv = rayleigh_jeans_kelvin_per_jansky(freq_hz, cfg.omega_pixel)
+    rj_inv = rayleigh_jeans_kelvin_per_jansky(
+        freq_hz,
+        cfg.omega_pixel,
+        dtype=working_float_dtype(
+            sources.stokes_q,
+            sources.stokes_u,
+            sources.stokes_v,
+            per_channel.stokes_q,
+            per_channel.stokes_u,
+            per_channel.stokes_v,
+        ),
+    )
 
     if per_channel.active:
         ch_idx = match_channel_index(

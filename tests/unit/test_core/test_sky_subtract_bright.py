@@ -59,7 +59,9 @@ def _inject_gaussian_sources(
                 * np.exp(-0.5 * dist**2 / sigma_rad**2)
                 * pixel_sr
             )
-            maps_k[fi, patch] += flux_jy / rayleigh_jeans_factor(float(freq), pixel_sr)
+            maps_k[fi, patch] += flux_jy / rayleigh_jeans_factor(
+                float(freq), pixel_sr, dtype=np.float64
+            )
     return maps_k
 
 
@@ -388,7 +390,7 @@ class TestSubtractionHelpers:
         npix = hp.nside2npix(nside)
         # Background-only sky (no injected source).
         background_jy = 0.05
-        rj_factor = rayleigh_jeans_factor(150e6, 4.0 * np.pi / npix)
+        rj_factor = rayleigh_jeans_factor(150e6, 4.0 * np.pi / npix, dtype=np.float64)
         background_k = background_jy / rj_factor
         sky = SkyModel(
             healpix=HealpixData(
