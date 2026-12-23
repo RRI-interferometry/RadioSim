@@ -62,6 +62,27 @@ class BackendNotAvailableError(Exception):
     pass
 
 
+#: The four readings of a JAX device request.  ``cpu``, ``gpu`` and ``tpu`` are
+#: strict requirements; ``runtime_default`` is whatever device the JAX runtime
+#: itself defaults to (the GPU in a CUDA build, the CPU otherwise).
+JAX_DEVICE_READINGS: tuple[str, ...] = ("cpu", "gpu", "tpu", "runtime_default")
+
+#: The JAX device kinds whose devices are told apart by ``device_index``.  A
+#: machine may hold several GPUs or TPU cores that differ in hardware, memory
+#: and load, so which one runs is part of the request.
+JAX_INDEXED_DEVICES: tuple[str, ...] = ("gpu", "tpu")
+
+
+class JAXDeviceRequiredError(ValueError):
+    """A JAX backend was requested without naming its device, or misnamed it.
+
+    The same call otherwise runs on the CPU on one machine and on a GPU on
+    another, and the two differ in the last bits, so the device has no default.
+    The message names the four readings (:data:`JAX_DEVICE_READINGS`) and, for
+    ``gpu`` and ``tpu``, the required ``device_index``.
+    """
+
+
 class ArrayBackend(ABC):
     """Abstract base class for array computation backends.
 
@@ -737,3 +758,73 @@ class ArrayBackend(ABC):
         if self._precision is not None:
             config["precision"] = self._precision.model_dump()
         return config
+
+
+def require_jax_device_request(
+    device: object, device_index: object, *, call: str
+) -> tuple[str, int | None]:
+    """Check the shape of a JAX device request; return ``(device, device_index)``.
+
+    Pure: it reads the two values and imports nothing, so a refusal does not
+    depend on whether JAX is installed.  ``call`` names the call being checked
+    in the message.
+
+    Rules (no silent default anywhere):
+
+    - ``device`` is required and is one of :data:`JAX_DEVICE_READINGS`.
+    - ``device_index`` is required with ``gpu`` and ``tpu``: a non-negative
+      integer, the JAX ``id`` of the device to use (``cuda:1`` is id 1).
+    - ``device_index`` is refused with ``cpu`` (the CPU backend computes on the
+      first CPU device JAX reports, ``cpu:0``) and with ``runtime_default``
+      (the runtime, not the caller, picks that device).
+
+    Raises
+    ------
+    JAXDeviceRequiredError
+        For a missing or unknown device, a missing index with ``gpu`` or
+        ``tpu``, or an index given with ``cpu`` or ``runtime_default``.
+    """
+    readings = ", ".join(repr(reading) for reading in JAX_DEVICE_READINGS)
+    if device is None:
+        raise JAXDeviceRequiredError(
+            f"{call} requires device= naming the JAX device: one of {readings}. "
+            "'cpu', 'gpu' and 'tpu' are strict (the call is refused when no such "
+            "device is present, never moved to another; 'gpu' and 'tpu' also "
+            "need device_index=); 'runtime_default' takes the device the JAX "
+            "runtime defaults to (the GPU in a CUDA build, the CPU otherwise). "
+            "The readings can differ in the last bits of a result, so there is "
+            "no default; execution.jax.device is the config spelling."
+        )
+    if not isinstance(device, str) or device not in JAX_DEVICE_READINGS:
+        raise JAXDeviceRequiredError(
+            f"Unknown JAX device {device!r} in {call}; expected one of {readings}."
+        )
+    if device in JAX_INDEXED_DEVICES:
+        if device_index is None:
+            raise JAXDeviceRequiredError(
+                f"{call} with device={device!r} requires device_index=, the JAX "
+                f"id of the {device} to use (0 for cuda:0 on a GPU). A machine "
+                "may hold several, so which one runs has no default; "
+                "execution.jax.device_index is the config spelling."
+            )
+        if (
+            isinstance(device_index, bool)
+            or not isinstance(device_index, int)
+            or device_index < 0
+        ):
+            raise JAXDeviceRequiredError(
+                f"device_index must be a non-negative integer, got {device_index!r}."
+            )
+        return device, device_index
+    if device_index is not None:
+        meaning = (
+            "the CPU backend computes on the first CPU device JAX reports"
+            if device == "cpu"
+            else "the JAX runtime, not the caller, picks that device"
+        )
+        raise JAXDeviceRequiredError(
+            f"device_index is only valid with device='gpu' or 'tpu'; with "
+            f"device={device!r} {meaning}. Remove device_index, or name 'gpu' "
+            "or 'tpu'."
+        )
+    return device, None

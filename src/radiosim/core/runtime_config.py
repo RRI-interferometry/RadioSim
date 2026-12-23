@@ -426,15 +426,18 @@ class ResolvedExecutionConfig:
         """Keyword arguments for ``get_backend(backend_strategy, ...)``.
 
         Empty except for ``dask``, whose chunking choice is required, and
-        ``jax``, whose device is required.  ``runtime_default`` maps to
-        ``device=None``, which :class:`~radiosim.backends.JAXBackend` reads as
-        the JAX runtime's own default device.
+        ``jax``, whose device is required.  The device goes through by name
+        (``runtime_default`` included, which :class:`~radiosim.backends.JAXBackend`
+        reads as the JAX runtime's own default device), and ``device_index``
+        with it when the document gives one (required with ``gpu`` and ``tpu``).
         """
         if self.dask is not None:
             return {"chunks": self.dask.chunks}
         if self.jax is not None:
-            device = self.jax.device
-            return {"device": None if device == "runtime_default" else device}
+            options: dict[str, Any] = {"device": self.jax.device}
+            if self.jax.device_index is not None:
+                options["device_index"] = self.jax.device_index
+            return options
         return {}
 
 

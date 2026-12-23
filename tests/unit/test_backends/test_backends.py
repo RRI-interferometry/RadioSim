@@ -89,11 +89,11 @@ def test_b6_precision_rejection_is_uniform_across_explicit_backends() -> None:
     """B6: explicit backends reject float128; ``auto`` diverts to NumPy."""
     precise = PrecisionConfig.extended()
 
-    for name in ("dask", "jax"):
+    for name, options in (("dask", {}), ("jax", {"device": "cpu"})):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             with pytest.raises(BackendNotAvailableError, match="requested precision"):
-                get_backend(name, precision=precise)
+                get_backend(name, precision=precise, **options)
         assert [w for w in caught if "float128" in str(w.message)] == []
 
     with warnings.catch_warnings(record=True) as caught:

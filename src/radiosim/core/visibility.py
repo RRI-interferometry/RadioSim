@@ -628,7 +628,7 @@ def _calculate_visibility(
 
         from radiosim.backends import get_backend
 
-        selected_backend = get_backend("jax")
+        selected_backend = get_backend("jax", device="cpu")
         vis = calculate_visibility(
             instrument=instrument,
             beam_system=beam_system,

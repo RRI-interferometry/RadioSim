@@ -163,11 +163,41 @@ REALISTIC_BACKENDS = frozenset({"numpy", "jax", "gpu"})
 RETRACING_SOURCE_COUNTS = (16, 24, 32, 24, 16, 24, 32)
 
 
+def _benchmark_gpu_index() -> int:
+    """The JAX id of the GPU the ``gpu`` workloads run on.
+
+    With one GPU there is nothing to choose. With several, the choice is
+    ``RADIOSIM_BENCH_GPU_INDEX``, and it has no default: the record names the
+    device, and two GPU types differ in time.
+    """
+    import os
+
+    import jax
+
+    try:
+        gpus = jax.devices("gpu")
+    except RuntimeError:
+        gpus = []
+    chosen = os.environ.get("RADIOSIM_BENCH_GPU_INDEX")
+    if chosen is not None:
+        return int(chosen)
+    if len(gpus) == 1:
+        return int(gpus[0].id)
+    if not gpus:
+        # get_backend refuses with the typed "no GPU" error.
+        return 0
+    raise pytest.UsageError(
+        f"This machine has {len(gpus)} GPUs (ids "
+        f"{sorted(int(gpu.id) for gpu in gpus)}); set RADIOSIM_BENCH_GPU_INDEX "
+        "to the one to measure."
+    )
+
+
 def _backend_for(name: str):
     if name == "jax":
         backend = get_backend("jax", device="cpu")
     elif name == "gpu":
-        backend = get_backend("gpu")
+        backend = get_backend("gpu", device_index=_benchmark_gpu_index())
     elif name == "dask":
         backend = get_backend("dask", mode="cpu", chunks="whole_array")
     else:

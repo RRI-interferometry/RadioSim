@@ -164,9 +164,9 @@ def test_a_gpu_request_without_a_gpu_is_refused() -> None:
     if _gpu_devices():
         pytest.skip("this process has a GPU")
     with pytest.raises(BackendNotAvailableError):
-        get_backend("gpu")
+        get_backend("gpu", device_index=0)
     with pytest.raises(BackendNotAvailableError):
-        get_backend("jax", device="gpu")
+        get_backend("jax", device="gpu", device_index=0)
 
 
 @pytest.mark.gpu
@@ -180,7 +180,7 @@ def test_gpu_solves_match_numpy(
     gpu_dir.mkdir()
     reference = parity.WORKLOADS[workload]("numpy", reference_dir)
 
-    backend = get_backend("gpu")
+    backend = get_backend("gpu", device_index=gpu_device.id)
     assert backend.device == gpu_device
     assert backend.device_kind == "gpu"
     cubes: list[Any] = []
@@ -233,7 +233,7 @@ def test_a_complex64_product_keeps_float32_precision(
 
     left, right = draw(1000), draw(other_batch)
     exact = np.matmul(left.astype(np.complex128), right.astype(np.complex128))
-    backend = get_backend("gpu", precision="single")
+    backend = get_backend("gpu", device_index=gpu_device.id, precision="single")
     assert backend.device == gpu_device
     for a, b, expected in (
         (left, right, exact),
@@ -259,7 +259,7 @@ def test_gpu_memory_info_counts_the_backends_own_arrays(gpu_device) -> None:
     ``8388608 - 63488 >= 8388608``). Deleting the held array instead can only
     be joined by other releases, which make the drop larger, never smaller.
     """
-    backend = get_backend("gpu")
+    backend = get_backend("gpu", device_index=gpu_device.id)
     held = backend.synchronize(backend.zeros((1024, 1024)))
     nbytes = held.nbytes
     info = backend.memory_info()

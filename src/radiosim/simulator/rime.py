@@ -123,7 +123,9 @@ class RIMESimulator(VisibilitySimulator):
     .. code-block:: python
 
         # Calculate visibilities with an explicit optional backend
-        backend = get_backend("jax")  # or "numpy"; "dask" also needs chunks=...
+        backend = get_backend(
+            "jax", device="cpu"
+        )  # or "numpy"; "dask" needs chunks=...
         visibilities = sim.calculate_visibilities(
             instrument=instrument_view,
             beam_system=beam_system,
@@ -176,6 +178,11 @@ class RIMESimulator(VisibilitySimulator):
     @property
     def supports_gpu(self) -> bool:
         """Whether an end-to-end accelerator run has been measured: yes, on one GPU.
+
+        ``supports_gpu`` is ``True`` only for what was measured end to end on
+        a GPU (see :attr:`VisibilitySimulator.supports_gpu`); for this solver
+        that is the one run below, and the value says nothing about other GPU
+        types or problems.
 
         Point-source and HEALPix skies, unpolarized and polarized, with and
         without optional Jones terms, were solved through JAX on one NVIDIA
