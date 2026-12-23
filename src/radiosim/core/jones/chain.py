@@ -7,6 +7,7 @@ duplicate per-source contraction this module used to carry had no production
 caller.
 """
 
+import functools
 from typing import TYPE_CHECKING, Any
 
 from typing_extensions import override
@@ -16,6 +17,7 @@ from radiosim.core.jones.baseline_errors import JonesBaselineTerm
 
 if TYPE_CHECKING:
     from radiosim.core.jones.directions import DirectionBatch
+    from radiosim.core.jones.evaluate import JonesTermMemo
 
 
 class JonesChain:
@@ -182,6 +184,8 @@ class JonesChain:
         time_mjd: float,
         time_idx: int,
         dtype: Any,
+        memo: "JonesTermMemo | None" = None,
+        products: "dict[tuple[int, int], tuple[Any, Any, Any]] | None" = None,
     ) -> Any:
         """Compose every term for one antenna over one direction batch.
 
@@ -205,6 +209,18 @@ class JonesChain:
             The resolved complex dtype.  It seeds the identity and is handed to
             every term, so the composed product honours ``PrecisionConfig``
             instead of a literal ``np.complex128`` seed.
+        memo : JonesTermMemo, optional
+            A solver call's store of the values that do not change between the
+            calls it makes (:class:`~radiosim.core.jones.evaluate.JonesTermMemo`):
+            the identity seed, and each direction-independent term's matrix at
+            the times and channels it does not depend on.  The memo returns the
+            very array the first evaluation produced, so the product is the same
+            arithmetic on the same operands, and it is only a saving.  ``None``
+            evaluates every factor here.
+        products : dict, optional
+            With ``memo``, the products already formed in this cell (one channel
+            of one time step) for other antennas; an antenna whose factors are
+            the same arrays reuses them (:meth:`JonesTermMemo.product`).
 
         Returns
         -------
@@ -215,13 +231,18 @@ class JonesChain:
             and broadcasts once, at the end, against the direction-dependent
             factors -- never ``n_dir`` copies of one constant matrix.
         """
-        J_total = self.backend.batch_eye((1,), 2, dtype=dtype)
+        if not self.terms or memo is None:
+            J_total = self.backend.batch_eye((1,), 2, dtype=dtype)
+        else:
+            # Shared, never returned: the first product below is a new array.
+            J_total = memo.seed(self.backend, dtype)
 
         if not self.terms:
             return J_total
 
         for term in reversed(self.terms):
-            J_term = term.compute_jones_batch(
+            evaluate = functools.partial(
+                term.compute_jones_batch,
                 antenna_idx=antenna_idx,
                 directions=directions,
                 frequency_hz=frequency_hz,
@@ -231,7 +252,23 @@ class JonesChain:
                 backend=self.backend,
                 dtype=dtype,
             )
-            J_total = self.backend.matmul(J_term, J_total)
+            J_term = (
+                evaluate()
+                if memo is None
+                else memo.term_value(
+                    term,
+                    antenna_idx=antenna_idx,
+                    freq_idx=freq_idx,
+                    time_idx=time_idx,
+                    dtype=dtype,
+                    backend=self.backend,
+                    evaluate=evaluate,
+                )
+            )
+            if memo is None or products is None:
+                J_total = self.backend.matmul(J_term, J_total)
+            else:
+                J_total = memo.product(products, J_term, J_total, self.backend.matmul)
 
         return J_total
 

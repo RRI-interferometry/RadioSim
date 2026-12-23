@@ -21,15 +21,134 @@ the kernel's signature.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 from radiosim.core.jones.directions import DirectionBatch
 
 if TYPE_CHECKING:
+    from radiosim.core.jones.base import JonesTerm
     from radiosim.core.jones.chain import JonesChain
 
-__all__ = ["evaluate_antenna_jones"]
+__all__ = ["JonesTermMemo", "evaluate_antenna_jones"]
+
+
+class JonesTermMemo:
+    """One solver call's store of chain factors that repeat between its calls.
+
+    A solver evaluates the chain once per antenna, channel and time step.  Two
+    kinds of factor come out the same every time and are kept here instead of
+    being rebuilt:
+
+    - the ``(1, 2, 2)`` identity seed of the product, one per dtype;
+    - the matrix of a direction-independent term (``G``, ``B``, ``Rc``, ``Kd``,
+      ``X``, ``D``, ``C``, ``H``) for one antenna, at every time step when the
+      term declares it is not time dependent and at every channel when it
+      declares it is not frequency dependent (``JonesTerm.is_time_dependent``,
+      ``is_frequency_dependent``; their truth is tested term by term).
+
+    A direction-dependent term is always evaluated: its batch is a new set of
+    directions at every time step.
+
+    Antennas whose matrix of one term is equal to the bit (the same receptor
+    on every antenna, say) are handed one shared array, and within one cell
+    (one channel of one time step) a product of two arrays that has been formed
+    for one antenna is reused for the next (:meth:`product`).  With one beam
+    and one receptor for the whole array every antenna's chain is then one
+    product, formed once per cell.  The operands of every product are the same
+    values in the same order as before, so the result is the same to the bit;
+    only repeats of an identical computation are left out.
+
+    The value handed back is the array the first evaluation returned, so every
+    product is formed from the same operands in the same order as without the
+    memo, and the result is the same to the bit.  A NumPy value is made
+    read-only, so a caller that tried to write into a shared factor would fail
+    instead of changing another cell.  The memo holds the terms it has seen, so
+    their identities stay valid for its lifetime.
+
+    Solver worker threads share one memo; two threads that miss the same entry
+    both evaluate it and one value is kept, which changes nothing because the
+    evaluation is pure.
+    """
+
+    __slots__ = ("_canonical", "_lock", "_seeds", "_values")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._seeds: dict[str, Any] = {}
+        self._values: dict[tuple[Any, ...], tuple[Any, Any]] = {}
+        self._canonical: dict[tuple[Any, ...], Any] = {}
+
+    @staticmethod
+    def _frozen(value: Any) -> Any:
+        if isinstance(value, np.ndarray):
+            value.flags.writeable = False
+        return value
+
+    def seed(self, backend: Any, dtype: Any) -> Any:
+        """Return the ``(1, 2, 2)`` identity in ``dtype`` on ``backend``."""
+        key = str(np.dtype(dtype))
+        value = self._seeds.get(key)
+        if value is None:
+            value = self._frozen(backend.batch_eye((1,), 2, dtype=dtype))
+            with self._lock:
+                value = self._seeds.setdefault(key, value)
+        return value
+
+    def term_value(
+        self,
+        term: JonesTerm,
+        *,
+        antenna_idx: int,
+        freq_idx: int,
+        time_idx: int,
+        dtype: Any,
+        backend: Any,
+        evaluate: Callable[[], Any],
+    ) -> Any:
+        """Return ``evaluate()``, or the value an earlier equal call returned."""
+        if term.is_direction_dependent:
+            return evaluate()
+        key = (
+            id(term),
+            antenna_idx,
+            freq_idx if term.is_frequency_dependent else None,
+            time_idx if term.is_time_dependent else None,
+            str(np.dtype(dtype)),
+        )
+        entry = self._values.get(key)
+        if entry is None:
+            value = self._frozen(evaluate())
+            # Equal to the bit -> one object, so products of it can be shared.
+            host = np.asarray(backend.to_numpy(value))
+            content = (key[0], *key[2:], host.dtype.str, host.shape, host.tobytes())
+            with self._lock:
+                value = self._canonical.setdefault(content, value)
+                entry = self._values.setdefault(key, (term, value))
+        return entry[1]
+
+    @staticmethod
+    def product(
+        products: dict[tuple[int, int], tuple[Any, Any, Any]],
+        left: Any,
+        right: Any,
+        multiply: Callable[[Any, Any], Any],
+    ) -> Any:
+        """Return ``multiply(left, right)``, formed once per pair of arrays.
+
+        ``products`` belongs to one cell. It is keyed on the two operands'
+        identities and holds the operands, so an identity cannot be reused by
+        another array while the entry exists.
+        """
+        key = (id(left), id(right))
+        entry = products.get(key)
+        if entry is None:
+            entry = (left, right, JonesTermMemo._frozen(multiply(left, right)))
+            products[key] = entry
+        return entry[2]
 
 
 def evaluate_antenna_jones(
@@ -43,6 +162,7 @@ def evaluate_antenna_jones(
     time_idx: int,
     backend: Any,
     dtype: Any,
+    memo: JonesTermMemo | None = None,
 ) -> dict[int, Any]:
     """Evaluate one chain for several antennas over one direction batch.
 
@@ -70,6 +190,10 @@ def evaluate_antenna_jones(
     dtype : dtype
         The resolved complex dtype for this chain.  The solver resolves it once
         from ``PrecisionConfig`` and hands it down, so no term chooses its own.
+    memo : JonesTermMemo, optional
+        The calling solver's memo, created once per solver call, so factors that
+        do not change between its calls are evaluated once.  It never changes a
+        value.  ``None`` evaluates every factor.
 
     Returns
     -------
@@ -87,6 +211,10 @@ def evaluate_antenna_jones(
         )
 
     evaluated: dict[int, Any] = {}
+    # Products formed in this cell, shared by antennas with equal factors.
+    products: dict[tuple[int, int], tuple[Any, Any, Any]] | None = (
+        None if memo is None else {}
+    )
     for antenna_row in antenna_rows:
         if antenna_row in evaluated:
             continue
@@ -98,5 +226,7 @@ def evaluate_antenna_jones(
             time_mjd=time_mjd,
             time_idx=time_idx,
             dtype=dtype,
+            memo=memo,
+            products=products,
         )
     return evaluated

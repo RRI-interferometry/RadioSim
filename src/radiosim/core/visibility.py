@@ -62,7 +62,7 @@ from radiosim.core.jones.baseline_errors import (
 from radiosim.core.jones.directions import (
     DirectionBatch,
 )
-from radiosim.core.jones.evaluate import evaluate_antenna_jones
+from radiosim.core.jones.evaluate import JonesTermMemo, evaluate_antenna_jones
 from radiosim.core.jones.geometric import uvw_in_wavelengths
 from radiosim.core.jones.parallactic import (
     ParallacticAngleJones,
@@ -225,6 +225,73 @@ def _host_preprocess_time_step(
     return above_horizon, alt_rad[above_horizon], az_rad[above_horizon]
 
 
+#: At most this many (time, source) pairs go through one astropy transform.
+#: Large enough that a run of up to about 500 steps of 1000 sources is one
+#: transform, small enough that astropy's intermediates stay near 100 MB.
+_HORIZONTAL_CHUNK_PAIRS: Final = 1 << 19
+
+
+class _HostHorizontalRange:
+    """:func:`_host_preprocess_time_step` for consecutive time steps at once.
+
+    A solver worker asks for its time indices in increasing order.  The
+    ``ICRS`` -> ``AltAz`` transform is made for several of them in one astropy
+    call (the steps x sources grid, at most :data:`_HORIZONTAL_CHUNK_PAIRS`
+    pairs), which costs about as much as one step's call.  Each value is the
+    same ERFA arithmetic on the same inputs as the one-step call, element by
+    element, so the result is the same to the bit; the solver tests compare the
+    cubes byte for byte.  Same Earth-orientation rule as the one-step stage: it
+    runs only inside the solver's pinned context.
+    """
+
+    __slots__ = (
+        "_alt",
+        "_az",
+        "_chunk",
+        "_coords",
+        "_lo",
+        "_location",
+        "_stop",
+        "_times",
+    )
+
+    def __init__(
+        self,
+        coords: Any,
+        sample_times: Any,
+        location: Any,
+        *,
+        stop: int,
+        n_sources: int,
+    ) -> None:
+        self._coords = coords
+        self._times = sample_times
+        self._location = location
+        self._stop = stop
+        self._chunk = max(1, _HORIZONTAL_CHUNK_PAIRS // max(1, n_sources))
+        self._lo = 0
+        self._alt: np.ndarray | None = None
+        self._az: np.ndarray | None = None
+
+    def at(self, time_idx: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return ``(above_horizon, altitude_rad_visible, azimuth_rad_visible)``."""
+        if self._alt is None or not (
+            self._lo <= time_idx < self._lo + self._alt.shape[0]
+        ):
+            stop = min(self._stop, time_idx + self._chunk)
+            altaz = self._coords[None, :].transform_to(
+                AltAz(obstime=self._times[time_idx:stop, None], location=self._location)
+            )
+            self._lo = time_idx
+            self._alt = np.asarray(altaz.alt.rad)
+            self._az = np.asarray(altaz.az.rad)
+        assert self._az is not None
+        alt_rad = self._alt[time_idx - self._lo]
+        az_rad = self._az[time_idx - self._lo]
+        above_horizon = alt_rad > 0
+        return above_horizon, alt_rad[above_horizon], az_rad[above_horizon]
+
+
 def _host_direction_cosines(
     altitude_rad: np.ndarray,
     azimuth_rad: np.ndarray,
@@ -311,6 +378,7 @@ class _ResolvedBeamJones(JonesTerm):
         self._time_mjd = float(time_mjd)
         self._handler_by_antenna = dict(beam_system.state.assignment_handler_ids)
         self._handler_cache: dict[str, Any] = {}
+        self._device_cache: dict[tuple[str, str], Any] = {}
         self._location = location
 
     @property
@@ -396,6 +464,13 @@ class _ResolvedBeamJones(JonesTerm):
         # them configured the response key *is* the handler id, so the cache
         # behaves exactly as it did before.
         response_key = self._beam_system.response_key(canonical)
+        device_key = (response_key, str(np.dtype(dtype)))
+        cached = self._device_cache.get(device_key)
+        if cached is not None:
+            # The same host response, already placed on the backend at this
+            # dtype for an earlier antenna of this step: one transfer per
+            # distinct response instead of one per antenna.
+            return cached
         if response_key not in self._handler_cache:
             self._handler_cache[response_key] = self._beam_system.evaluate_jones(
                 canonical,
@@ -416,7 +491,9 @@ class _ResolvedBeamJones(JonesTerm):
                 backend=backend,
                 celestial_pole_enu=directions.celestial_pole_enu,
             )
-        return backend.asarray(self._handler_cache[response_key], dtype=dtype)
+        placed = backend.asarray(self._handler_cache[response_key], dtype=dtype)
+        self._device_cache[device_key] = placed
+        return placed
 
 
 def build_receptor_frame_term(
@@ -720,6 +797,9 @@ def _calculate_visibility(
         instrument=instrument,
         receptors=receptors,
     )
+    # One memo for the whole call: the identity seed and the matrices of the
+    # direction-independent terms are evaluated once, not per channel and step.
+    jones_memo = JonesTermMemo()
     frame_term = build_receptor_frame_term(
         instrument=instrument,
         receptors=receptors,
@@ -867,16 +947,13 @@ def _calculate_visibility(
         else None
     )
 
-    def _time_step(time_idx: int) -> TimeStep | None:
+    def _time_step(time_idx: int, horizontal: _HostHorizontalRange) -> TimeStep | None:
         """Prepare one time index on the host; ``None`` if nothing is visible."""
         current_obstime = sample_times[time_idx]
 
-        # ---- host preprocessing (named stage; see _host_preprocess_time_step)
-        above_horizon, alt_rad_t, az_rad_t = _host_preprocess_time_step(
-            source_coords,
-            current_obstime,
-            location,
-        )
+        # ---- host preprocessing (named stage; see _host_preprocess_time_step,
+        # made for several steps at once by the worker's _HostHorizontalRange)
+        above_horizon, alt_rad_t, az_rad_t = horizontal.at(time_idx)
         if not np.any(above_horizon):
             return None
 
@@ -1191,6 +1268,7 @@ def _calculate_visibility(
                 time_idx=time_idx,
                 backend=backend,
                 dtype=jones_complex_dtype,
+                memo=jones_memo,
             )
 
             uvw_wavelengths = uvw_in_wavelengths(
@@ -1338,8 +1416,11 @@ def _calculate_visibility(
         """Compute one contiguous worker share of the time axis, in order."""
         outputs: list[Any] = []
         empty_block: Any = None
+        horizontal = _HostHorizontalRange(
+            source_coords, sample_times, location, stop=stop, n_sources=len(_ra_rad)
+        )
         for steps in time_blocks(
-            (_time_step(time_idx) for time_idx in range(start, stop)),
+            (_time_step(time_idx, horizontal) for time_idx in range(start, stop)),
             n_times=stop - start,
             n_channels=n_freq,
             n_antennas=len(selected_rows),

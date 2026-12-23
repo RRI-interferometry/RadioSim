@@ -81,7 +81,7 @@ from radiosim.core.jones.baseline_errors import (
     smears_feed_products,
 )
 from radiosim.core.jones.directions import DirectionBatch
-from radiosim.core.jones.evaluate import evaluate_antenna_jones
+from radiosim.core.jones.evaluate import JonesTermMemo, evaluate_antenna_jones
 from radiosim.core.jones.geometric import uvw_in_wavelengths
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS, ResolvedJonesTerms
 from radiosim.core.phase_center import TrackedPhaseCenter
@@ -129,6 +129,7 @@ from radiosim.core.source_bucketing import (
 # what makes it impossible for the two solvers to disagree about the chain.
 from radiosim.core.visibility import (  # noqa: E402
     _build_jones_chain,
+    _HostHorizontalRange,
     _require_jones_terms,
     _resolved_receptor_terms,
     build_receptor_frame_term,
@@ -636,6 +637,9 @@ def _calculate_visibility_healpix(
         instrument=instrument,
         receptors=receptors,
     )
+    # One memo for the whole call: the identity seed and the matrices of the
+    # direction-independent terms are evaluated once, not per channel and step.
+    jones_memo = JonesTermMemo()
     frame_term = build_receptor_frame_term(
         instrument=instrument,
         receptors=receptors,
@@ -689,16 +693,13 @@ def _calculate_visibility_healpix(
         else None
     )
 
-    def _time_step(time_idx: int) -> TimeStep | None:
+    def _time_step(time_idx: int, horizontal: _HostHorizontalRange) -> TimeStep | None:
         """Prepare one time index on the host; ``None`` if nothing is visible."""
         current_obstime = sample_times[time_idx]
 
-        # ---- host preprocessing (named stage; see _host_preprocess_time_step)
-        above_horizon, alt_vis, az_vis = _host_preprocess_time_step(
-            pixel_coords,
-            current_obstime,
-            location,
-        )
+        # ---- host preprocessing (named stage; see _host_preprocess_time_step,
+        # made for several steps at once by the worker's _HostHorizontalRange)
+        above_horizon, alt_vis, az_vis = horizontal.at(time_idx)
         if not np.any(above_horizon):
             return None
 
@@ -972,6 +973,7 @@ def _calculate_visibility_healpix(
                 time_idx=time_idx,
                 backend=backend,
                 dtype=jones_complex_dtype,
+                memo=jones_memo,
             )
 
             uvw_wavelengths = uvw_in_wavelengths(
@@ -1107,8 +1109,11 @@ def _calculate_visibility_healpix(
         """Compute one contiguous worker share of the time axis, in order."""
         outputs: list[Any] = []
         empty_block: Any = None
+        horizontal = _HostHorizontalRange(
+            pixel_coords, sample_times, location, stop=stop, n_sources=len(pixel_coords)
+        )
         for steps in time_blocks(
-            (_time_step(time_idx) for time_idx in range(start, stop)),
+            (_time_step(time_idx, horizontal) for time_idx in range(start, stop)),
             n_times=stop - start,
             n_channels=n_freqs,
             n_antennas=len(selected_rows),
