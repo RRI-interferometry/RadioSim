@@ -18,6 +18,7 @@ Cancellation has two kinds of phase:
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import logging
 import os
@@ -90,6 +91,8 @@ class RunJob:
         self._cancel_observed = False
         self._run_claimed = False
         self._last_progress_write = 0.0
+        #: Finished time steps, or ``None`` before a time-step solve begins.
+        self._steps_done: int | None = None
         self._noted_error: dict[str, str] | None = None
 
     # ------------------------------------------------------------------ record
@@ -99,11 +102,23 @@ class RunJob:
 
     @property
     def record(self) -> RunRecord:
+        """The record as it stands, with the step count not yet written."""
         with self._lock:
-            return self._record
+            if self._steps_done is None:
+                return self._record
+            return dataclasses.replace(
+                self._record,
+                progress={**(self._record.progress or {}), "done": self._steps_done},
+            )
 
     def _write(self, *, sync: bool, **changes: Any) -> None:
         with self._lock:
+            if self._steps_done is not None and "progress" not in changes:
+                # The step counter lives outside the record between writes.
+                changes["progress"] = {
+                    **(self._record.progress or {}),
+                    "done": self._steps_done,
+                }
             self._record = self._record.updated(**changes)
             write_record(self.runs_dir.path, self._record, sync_directory=sync)
 
@@ -129,38 +144,40 @@ class RunJob:
         self.check_cancel()
 
     def begin_progress(self, *, unit: str, planned: int | None) -> None:
-        self._write(
-            sync=False,
-            progress={
-                "unit": unit,
-                "done": 0 if unit == "time_step" else None,
-                "planned": planned,
-            },
-        )
+        with self._lock:
+            self._steps_done = 0 if unit == "time_step" else None
+            self._write(
+                sync=False,
+                progress={"unit": unit, "done": self._steps_done, "planned": planned},
+            )
 
     def extend_planned(self, steps: int) -> None:
         with self._lock:
-            progress = dict(self._record.progress or {})
-            if progress.get("unit") != "time_step":
+            if self._steps_done is None:
                 return
+            progress = dict(self._record.progress or {})
             progress["planned"] = int(progress.get("planned") or 0) + int(steps)
+            progress["done"] = self._steps_done
             self._write(sync=False, progress=progress)
 
     def time_steps_done(self, count: int) -> None:
-        """Count finished time steps (any thread); a cooperative cancel point."""
+        """Count finished time steps (any thread); a cooperative cancel point.
+
+        The hot path is an integer add under a lock; the record is written at
+        most once per :data:`PROGRESS_WRITE_INTERVAL_SECONDS`.
+        """
+        write = False
         with self._lock:
-            progress = self._record.progress
-            if progress is not None and progress.get("unit") == "time_step":
-                updated = dict(progress)
-                updated["done"] = int(updated["done"] or 0) + int(count)
+            if self._steps_done is not None:
+                self._steps_done += count
                 now = time.monotonic()
                 if now - self._last_progress_write >= PROGRESS_WRITE_INTERVAL_SECONDS:
                     self._last_progress_write = now
-                    self._write(sync=False, progress=updated)
-                else:
-                    # Held in memory; the next timed or state write carries it.
-                    self._record = self._record.updated(progress=updated)
-        self.check_cancel()
+                    write = True
+            if write:
+                self._write(sync=False)
+        if self._cancel.is_set():
+            self.check_cancel()
 
     def set_output_path(self, path: Path) -> None:
         self._write(sync=False, output_path=str(path))
