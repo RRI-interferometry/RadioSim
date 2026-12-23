@@ -98,6 +98,12 @@ exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "superpowers"]
 html_theme = "sphinx_rtd_theme"
 html_static_path = ["_static"]
 
+# Read the Docs passes the canonical URL of the version being built in
+# ``READTHEDOCS_CANONICAL_URL`` (custom domain if one is set, otherwise the
+# project subdomain); Sphinx writes it as each page's ``rel="canonical"`` link.
+# A local or CI build has no such variable and gets no canonical link, as before.
+html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "")
+
 # Brand mark: the cream-on-pine cut sits on the pine nav header; the favicon
 # carries a prefers-color-scheme switch for dark browser tabs.
 html_logo = "_static/logo-dark.svg"
