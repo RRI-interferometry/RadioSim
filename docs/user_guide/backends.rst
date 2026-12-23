@@ -1319,9 +1319,30 @@ given in ``Jy/sr`` and converted to kelvin at construction, concatenated
 polarization tables, ``nearest`` and ``loglog`` frequency resampling, Q/U and
 Planck-intensity regridding, bright-source subtraction's map buffers and
 catalogue fluxes, and the coherency, in each case apart from the ``float64``
-factors and functions listed below. These are the steps known to still work
-in ``float64``; the list comes from reading and measuring the code, not from a
-proof that there is no other:
+functions listed below.
+
+The scalar prefactors applied to those values are formed at the values' width
+too: the two Rayleigh-Jeans factors (kelvin per jansky and jansky per kelvin)
+and the two Planck prefactors (``2 h nu^3 Omega / c^2`` and ``h nu / k``) are
+computed exactly from the SI values of ``h``, ``k_B`` and ``c`` and rounded
+once to ``float128``; the ratio of a channel frequency to a reference or break
+frequency in power-law, log-polynomial, ordinary-polynomial and piecewise
+spectra is divided at ``float128`` (the ``float64`` frequencies convert
+exactly); and ``loglog`` resampling takes the logarithms of the frequencies at
+``float128``. Against a 60-digit evaluation on x86-64 the largest relative
+errors fell from ``1.09e-16`` to ``5.3e-20`` for the Rayleigh-Jeans factors
+(2001 frequencies from 50 MHz to 1.4 GHz), from ``1.46e-16`` to ``1.5e-19``
+for a Planck conversion at 150 MHz and 300 K and from ``1.74e-15`` to
+``3.1e-19`` at 857 GHz and 2.725 K, from ``8.4e-17`` to ``8.7e-20`` for a
+power law or piecewise spectrum of index -0.8 between 101 and 199 MHz from
+97 MHz, and from about ``2e-15`` to ``1.3e-18`` for ``loglog`` resampling of
+an index -0.8 spectrum over sample spacings from 0.1 per cent to a factor of
+two. Values of ``float64`` or narrower keep ``float64`` prefactors, so
+``single``, ``mixed`` and ``double`` are unchanged bit for bit, as is
+``extended`` wherever ``long double`` is ``float64`` (arm64 macOS).
+
+These are the steps known to still work in ``float64``; the list comes from
+reading and measuring the code, not from a proof that there is no other:
 
 - bright-source subtraction's Gaussian fits (SciPy), its candidate detection
   and ranking (a ``float128`` map is searched as read at ``float64``, so
@@ -1339,23 +1360,12 @@ proof that there is no other:
   x86-64), and more relative to a Q or U that nearly cancels. At ``float128``
   throughout the same rotations are typically about ``1e-20`` of the
   amplitude;
-- the two Rayleigh-Jeans factors, kelvin per jansky and jansky per kelvin,
-  each computed exactly and rounded once to ``float64``: a scale error common
-  to every pixel of a channel, depending on the frequency and at most
-  ``2**-53`` (about ``1.11e-16``) relative;
-- the constant prefactors of the Planck law (``2 h nu^3``, ``h nu``, ``c^2``),
-  formed in ``float64``, in either direction between kelvin and ``Jy/sr`` or
-  jansky. The error depends on ``h nu / k T``: ``1.5e-16`` relative at 150 MHz
-  and 300 K, ``3.0e-16`` at 143 GHz and 2.725 K, and ``1.7e-15`` (kelvin to
-  jansky) at 857 GHz and 2.725 K;
-- the ratio of a channel frequency to a reference or break frequency in
-  power-law and piecewise spectra, divided in ``float64`` before a
-  ``float128`` spectral index is applied: up to ``8.5e-17`` relative for an
-  index of -0.8 between 101 and 199 MHz from 97 MHz, and more for a steeper
-  index;
-- the logarithms of the frequencies in ``loglog`` resampling: ``9.6e-17`` to
-  ``4.0e-16`` relative for an index of -0.8, over sample spacings from 0.1 per
-  cent to a factor of two;
+- the HEALPix direct-sum solver's read of a map, cast to ``float64`` on the
+  host before its brightness factor is applied (a ``float128`` map, which
+  only a ``healpix_maps: float128`` override gives, is read at ``float64``
+  there; the factor itself is ``float128``), and the conversions between
+  Rayleigh-Jeans and Planck temperatures of a SkyH5 file's maps
+  (``temperature_laws``), which work on ``float64`` file data;
 - source positions, frequencies, the rotation angle an intrinsic
   polarization table is turned by, and the direct solver's phase path, which
   are ``float64`` under every preset.

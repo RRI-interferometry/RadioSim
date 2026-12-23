@@ -15,6 +15,15 @@ release; `docs/changelog.rst` says which release each change shipped in.
   In a clone, run `pixi install` once so the environment's editable install
   is registered under the new name.
 
+## Rayleigh-Jeans factors take a required `dtype`
+
+- `rayleigh_jeans_factor(frequency, solid_angle, *, dtype)` and
+  `rayleigh_jeans_kelvin_per_jansky(frequency, solid_angle, *, dtype, scale=...)`
+  need the dtype of the values the factor will multiply. Pass `np.float64` (or
+  the values' dtype) for the old result: `float64` and narrower values get the
+  same Python float as before; values wider than `float64` get the factor
+  rounded once at their own width.
+
 ## Ionosphere geometry: antennas above the shell, and the check before a solve
 
 - `jones.Z` with `antenna_geometry: per_antenna` refuses, at setup, an antenna
