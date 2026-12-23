@@ -53,6 +53,15 @@ def _mapping(root: Path, form: str) -> dict[str, Any]:
     mapping = family_mapping(root, "mmode_single_scalar_mode")
     if form == "hour_angle_declination":
         mapping["instrument"]["mount_type"] = "equatorial"
+    else:
+        # Two antennas on a fixed mount pointed apart are not rotated alike,
+        # so the receptor frame must be named; ``ludwig3`` as in the
+        # polarized families of the characterization suite.
+        mapping["receptors"] = {
+            "frame": "ludwig3",
+            "antenna_geometry": "array_reference",
+            "array_reference_tolerance": {"frame_angle_rad": 1e-3},
+        }
     mapping["beams"]["pointing"] = {
         "default": {"form": form, names[0]: default[0], names[1]: default[1]},
         "per_antenna": [
