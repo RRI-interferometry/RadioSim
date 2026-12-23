@@ -1947,9 +1947,13 @@ file:
   one.
 - ``file_normalization: solid_angle`` does the same for
   ``data_normalization: solid_angle``. pyuvdata defines that label as the peak
-  beam divided by its integral over the sphere: one positive constant per
-  channel, so dividing by the channel maximum gives back the peak beam whatever
-  the integral was.
+  beam divided by its integral over the sphere. RadioSim reads that as one
+  positive constant per channel, common to both feeds, so dividing by the
+  channel maximum (taken over both feeds) gives back the peak beam whatever the
+  integral was. This is an assumption: pyuvdata does not say whose integral an
+  E-field file uses, and a file whose producer divided each feed by its own
+  integral has feeds scaled relative to each other in a way RadioSim cannot
+  see.
 - ``zenith_row_tolerance`` (unset by default, ``0 < t <= 0.1``) bounds the
   spread of the de-spun zenith row to ``atol + t * scale`` instead of the
   strict ``atol + rtol * scale`` (``1e-12 + 1e-10 * scale`` for
@@ -2422,7 +2426,11 @@ same feed on a table frequency and a different one between:
 * ``linear_response``: the feed's complex response row is linear in frequency
   and rescaled to unit norm, as a tabulated Jones matrix is usually read. Two
   neighbouring rows more than 90 degrees apart (a feed written at ``t`` and then
-  ``t + 180``, whose voltage changes sign) are refused.
+  ``t + 180``, whose voltage changes sign) are refused. The blend runs along the
+  straight chord between the two rows, not along the feed's angles, so between
+  nodes it is a different feed from ``linear_angles``: a linear feed tabulated
+  at 0 and 80 degrees is at 17.24 degrees a quarter of the way up (``linear_angles``
+  gives 20) and at 40 degrees halfway, where the two agree.
 
 A channel outside the table is refused with ``ReceptorFrequencyTableError``
 unless the table states ``outside_table: hold_edge_value``, which uses the edge
