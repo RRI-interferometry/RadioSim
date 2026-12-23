@@ -20,6 +20,11 @@ Fixed
   failed: <the import error>``; config mode prints ``Configuration setup
   failed: <the import error>`` (reachable once ``radiosim.cli.workflow`` is
   loaded, as in a process that has already run a command).
+- **The input-lmax line of ``plot_angular_power_spectrum`` is in the legend.**
+  The legend was drawn before the ``ell_max_input`` line was added, so the line
+  was plotted without a legend entry (measured on a NSIDE 16 map at 150 MHz:
+  lines ``150.0 MHz`` and ``input $\ell_{max}$=10``, legend ``150.0 MHz``
+  only). The legend is now drawn after it, on every panel.
 
 [0.5.0] - 2026-12-22
 --------------------
