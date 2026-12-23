@@ -69,6 +69,12 @@ def _read_string_assignments(path: Path, names: set[str]) -> dict[str, str]:
     return values
 
 
+def _read_citation() -> dict[str, Any]:
+    citation = yaml.safe_load((ROOT / "CITATION.cff").read_text(encoding="utf-8"))
+    assert isinstance(citation, dict), "CITATION.cff must contain a top-level mapping"
+    return citation
+
+
 def _read_prose_version(path: Path, pattern: str) -> str:
     """Return the version a prose file states, from the one line ``pattern`` matches."""
     matches = re.findall(pattern, path.read_text(encoding="utf-8"), flags=re.MULTILINE)
@@ -118,6 +124,7 @@ def test_release_metadata_matches_canonical_project_version() -> None:
         "CLAUDE.md project overview": _read_prose_version(
             ROOT / "CLAUDE.md", r"Version (\S+) \(Beta\), Python"
         ),
+        "CITATION.cff version": str(_read_citation()["version"]),
     }
 
     _assert_release_versions(canonical, observed)
@@ -196,6 +203,35 @@ def test_the_changelog_has_a_section_for_the_canonical_version() -> None:
         f"docs/changelog.rst has no dated `[{canonical}]` section, but "
         f"pyproject.toml declares that version. Move the [Unreleased] content "
         f"into a dated section for it before or with the version bump."
+    )
+
+
+def test_citation_release_date_matches_the_changelog_section() -> None:
+    """``CITATION.cff`` must carry the date of the version it cites.
+
+    The version itself is checked with the other release metadata above. The
+    release date has one source, the dated changelog heading for the canonical
+    version, so a bump that moves the version and the changelog but forgets
+    the citation file fails here.
+    """
+    canonical = str(_read_toml(ROOT / "pyproject.toml")["project"]["version"])
+    changelog = (ROOT / "docs/changelog.rst").read_text(encoding="utf-8")
+    headings = re.findall(
+        rf"(?m)^\[{re.escape(canonical)}\] - (\d{{4}}-\d{{2}}-\d{{2}})$", changelog
+    )
+    assert len(headings) == 1, (
+        f"docs/changelog.rst must have exactly one dated `[{canonical}]` section; "
+        f"found {len(headings)}"
+    )
+
+    citation = _read_citation()
+    assert citation.get("cff-version") == "1.2.0"
+    # YAML reads an unquoted date as datetime.date; str() gives ISO either way.
+    released = str(citation["date-released"])
+    assert released == headings[0], (
+        f"CITATION.cff date-released is {released!r}, but docs/changelog.rst "
+        f"dates [{canonical}] {headings[0]!r}. Update CITATION.cff in the same "
+        f"release change."
     )
 
 
