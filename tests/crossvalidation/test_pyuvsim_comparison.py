@@ -96,6 +96,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -2159,3 +2160,118 @@ def test_a_full_efield_file_matches_pyuvsim_to_each_interpolation_bound(tmp_path
         assert differences[f"pyuvsim_{method}_vs_analytic"] < tolerance, differences
         assert differences[f"{method}_vs_{method}"] < 2.0 * tolerance, differences
     assert differences["bicubic_vs_bicubic"] < differences["bilinear_vs_bilinear"] / 100
+
+
+def _hera_file_with_the_zenith_rule(source: Path, path: Path) -> Path:
+    """Write a copy whose ``za = 0`` row is its de-spun azimuth mean.
+
+    This is the replacement ``zenith_row_tolerance`` makes in RadioSim's private
+    copy (``core/beam/fits.py``), applied to the stored file before pyuvsim's
+    own peak normalization, the order RadioSim uses.
+    """
+    from pyuvdata import UVBeam
+
+    beam = UVBeam.from_file(str(source))
+    azimuth = beam.axis1_array
+    cosine, sine = np.cos(azimuth), np.sin(azimuth)
+    data = beam.data_array
+    along_azimuth = data[0, :, :, 0, :].copy()
+    along_zenith = data[1, :, :, 0, :].copy()
+    x = (-sine * along_azimuth + cosine * along_zenith).mean(-1, keepdims=True)
+    y = (cosine * along_azimuth + sine * along_zenith).mean(-1, keepdims=True)
+    data[0, :, :, 0, :] = -sine * x + cosine * y
+    data[1, :, :, 0, :] = cosine * x + sine * y
+    beam.write_beamfits(str(path), clobber=True)
+    return path
+
+
+def test_the_benchmark_hera_file_matches_pyuvsim_once_spline_and_zenith_agree(
+    tmp_path, monkeypatch
+):
+    """The 1e-4 of the December benchmark, taken apart on its own file.
+
+    ``HERA_NicCST.beamfits`` ships with pyuvsim: a complex full-efield CST
+    export on a 1 degree grid, ``data_normalization = 'physical'``, whose zenith
+    row is single-valued only to about 1e-4.  RadioSim reads it with
+    ``file_normalization: physical`` and ``zenith_row_tolerance: 0.001``, and
+    pyuvsim (which reads the stored phases as ``exp(-i omega t)``) under the
+    same spline degree, on the file's own channels.
+
+    Measured 2026-12-23 on macOS arm64, as a fraction of the largest
+    visibility: bilinear 8.7e-5 against the stock file and 1.2e-4 once pyuvsim's
+    copy has RadioSim's zenith row; bicubic 1.0e-4 against the stock file and
+    7.8e-7 with the zenith row shared.  The two readings differ from each other
+    by 6.6e-3 in either code.  So under bicubic what is left is the zenith row
+    alone; under bilinear it is mostly the interpolation basis, which the
+    bicubic spline reduces by two orders.  The tolerances are ten times the
+    shared-row values measured; the controls hold the two effects apart.
+    """
+    from astropy.utils import iers
+    from pyuvsim.data import DATA_PATH
+
+    assert pyuvsim.__version__ == REFERENCE_PYUVSIM_VERSION
+    stock = Path(DATA_PATH) / "HERA_NicCST.beamfits"
+    shared_row = _hera_file_with_the_zenith_rule(stock, tmp_path / "shared.beamfits")
+    monkeypatch.setattr(
+        sys.modules[__name__], "FREQUENCIES_HZ", (1.15e8, 1.30e8, 1.45e8)
+    )
+    iers_table = iers.IERS_A.open(iers.IERS_A_FILE)
+    with (
+        iers.conf.set_temp("auto_download", False),
+        iers.earth_orientation_table.set(iers_table),
+    ):
+        skyh5 = tmp_path / "sky.skyh5"
+        sky = _write_sky(
+            skyh5,
+            iquv_by_source=tuple((f, 0.0, 0.0, 0.0) for f in GRIDDED_BEAM_FLUX_JY),
+            ra_deg=GRIDDED_BEAM_RA_DEG,
+            dec_deg=GRIDDED_BEAM_DEC_DEG,
+        )
+        layout = _write_layout(tmp_path / "array.txt")
+        ours = {}
+        theirs = {}
+        for method, spline in PYUVSIM_SPLINE.items():
+            result = _run_radiosim(
+                array=layout,
+                beamfits=None,
+                skyh5=skyh5,
+                jones=None,
+                beams={
+                    "mode": "shared_fits",
+                    "beam": {
+                        "kind": "fits",
+                        "path": str(stock),
+                        "angular_interpolation": method,
+                        "normalization": "uvbeam_peak_common_v1",
+                        "file_normalization": "physical",
+                        "zenith_row_tolerance": 0.001,
+                        "frequency_interpolation": "linear",
+                        "time_convention": "exp_minus_i_omega_t",
+                    },
+                },
+                output=tmp_path / f"out-{method}",
+            )
+            assert np.allclose(result.frequencies_hz, FREQUENCIES_HZ, rtol=0, atol=0)
+            ours[method] = _unprojected(result)
+            for name, path in (("stock", stock), ("shared", shared_row)):
+                theirs[method, name] = _pyuvsim_cube(
+                    result, path, sky, spline_interp_opts=spline
+                )
+
+    def relative(cube: np.ndarray, reference: np.ndarray) -> float:
+        return float(np.max(np.abs(cube - reference)) / np.max(np.abs(reference)))
+
+    metrics = {
+        f"{method}_{name}": relative(ours[method], theirs[method, name])
+        for method in PYUVSIM_SPLINE
+        for name in ("stock", "shared")
+    }
+    metrics["radiosim_bilinear_vs_bicubic"] = relative(
+        ours["bilinear"], ours["bicubic"]
+    )
+    _emit_metrics("hera_niccst", metrics)
+    assert metrics["bicubic_shared"] < 1e-5, metrics
+    assert metrics["bilinear_shared"] < 1.2e-3, metrics
+    assert metrics["bicubic_stock"] > 10.0 * metrics["bicubic_shared"], metrics
+    assert metrics["bilinear_shared"] > 10.0 * metrics["bicubic_shared"], metrics
+    assert metrics["radiosim_bilinear_vs_bicubic"] > 1e-3, metrics
