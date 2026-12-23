@@ -79,7 +79,7 @@ def _to_map(sky: SkyModel, route: str, nside: int, frame: str = "icrs") -> Healp
 def _linear_jy(healpix: HealpixData, pixels: np.ndarray) -> np.ndarray:
     assert healpix.q_maps is not None and healpix.u_maps is not None
     omega = 4 * np.pi / hp.nside2npix(healpix.nside)
-    factor = rayleigh_jeans_factor(FREQUENCY[0], omega)
+    factor = rayleigh_jeans_factor(FREQUENCY[0], omega, dtype=np.float64)
     q = np.asarray(healpix.q_maps[0][pixels], dtype=np.float64)
     u = np.asarray(healpix.u_maps[0][pixels], dtype=np.float64)
     return (q + 1j * u) * factor

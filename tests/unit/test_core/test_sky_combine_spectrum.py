@@ -230,7 +230,9 @@ class TestCombineHealpixUsesSpectrumPolarization:
             q_per_chan + 1j * u_per_chan, sky.point.ra_rad, sky.point.dec_rad, nside
         )
         for fi, freq in enumerate(frequencies):
-            rj_factor = rayleigh_jeans_factor(float(freq), omega_pixel)
+            rj_factor = rayleigh_jeans_factor(
+                float(freq), omega_pixel, dtype=np.float64
+            )
             q_jy = combined.healpix.q_maps[fi].astype(np.float64) * rj_factor
             u_jy = combined.healpix.u_maps[fi].astype(np.float64) * rj_factor
             assert float(q_jy.sum()) == pytest.approx(expected[fi].real, rel=1e-6)

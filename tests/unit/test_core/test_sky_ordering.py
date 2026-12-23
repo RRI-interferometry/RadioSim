@@ -193,7 +193,9 @@ class TestNestEndToEnd:
                 * np.exp(-0.5 * dist**2 / sigma_rad**2)
                 * pixel_sr
             )
-            maps[fi, patch] += flux_jy / rayleigh_jeans_factor(float(freq), pixel_sr)
+            maps[fi, patch] += flux_jy / rayleigh_jeans_factor(
+                float(freq), pixel_sr, dtype=np.float64
+            )
 
         nest_maps = np.stack(
             [hp.reorder(maps[fi], r2n=True) for fi in range(len(freqs))], axis=0

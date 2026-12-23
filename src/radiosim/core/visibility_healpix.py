@@ -808,7 +808,9 @@ def _calculate_visibility_healpix(
                 # Planck conversion. RJ is linear, so zero-temperature padding
                 # before its scalar conversion is exactly zero flux.
                 if stokes_i_conversion is BrightnessConversion.RAYLEIGH_JEANS:
-                    rj_factor_I = rayleigh_jeans_factor(freq, omega_pixel)
+                    rj_factor_I = rayleigh_jeans_factor(
+                        freq, omega_pixel, dtype=backend.default_real_dtype
+                    )
                     # Preserve the accepted cast-before-multiply arithmetic:
                     # fast NumPy/Dask cast the logical temperatures to float32
                     # before applying the scalar. RJ is linear, so host-side
@@ -835,7 +837,9 @@ def _calculate_visibility_healpix(
 
                 # Stokes Q/U/V: the polarized label (RJ by default; Planck is
                 # converted on the host first and padded as zero flux, like I).
-                rj_factor_pol = rayleigh_jeans_factor(freq, omega_pixel)
+                rj_factor_pol = rayleigh_jeans_factor(
+                    freq, omega_pixel, dtype=backend.default_real_dtype
+                )
                 zero_stokes = backend.zeros(
                     (kernel_n_visible,),
                     dtype=backend.default_real_dtype,
@@ -900,7 +904,9 @@ def _calculate_visibility_healpix(
 
                 if output_units == "Jy":
                     if stokes_i_conversion is BrightnessConversion.RAYLEIGH_JEANS:
-                        rj_factor = rayleigh_jeans_factor(freq, omega_pixel)
+                        rj_factor = rayleigh_jeans_factor(
+                            freq, omega_pixel, dtype=backend.default_real_dtype
+                        )
                         signal = (
                             backend.asarray(
                                 _pad_host_zeros(temp_vis, source_bucket),

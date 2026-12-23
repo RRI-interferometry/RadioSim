@@ -145,7 +145,9 @@ def test_point_sources_to_healpix_maps_accepts_grouped_inputs():
     occupied = np.flatnonzero(i_maps[0] > 0)
     assert occupied.size == 1
     omega = pixel_solid_angle(kw["nside"])
-    jy = float(i_maps[0, occupied[0]]) * rayleigh_jeans_factor(150e6, omega)
+    jy = float(i_maps[0, occupied[0]]) * rayleigh_jeans_factor(
+        150e6, omega, dtype=np.float64
+    )
     assert jy == pytest.approx(10.0, rel=1e-6)
     assert stats["n_sources"] == 1
 
@@ -172,7 +174,7 @@ def test_i_only_single_source_single_freq_flux_conserved():
     # the RJ inverse of the K-forward conversion.
     omega = pixel_solid_angle(nside)
     k_val = float(i_maps[0, occupied[0]])
-    jy = k_val * rayleigh_jeans_factor(150e6, omega)
+    jy = k_val * rayleigh_jeans_factor(150e6, omega, dtype=np.float64)
     assert jy == pytest.approx(10.0, rel=1e-6)
 
     assert stats["n_sources"] == 1
@@ -201,7 +203,7 @@ def test_iquv_allocates_when_polarized():
     # Q and U come back through K, in the basis of the pixel centre.
     omega = pixel_solid_angle(nside)
     occ = np.flatnonzero(i_maps[0] > 0)[0]
-    jy_per_kelvin = rayleigh_jeans_factor(150e6, omega)
+    jy_per_kelvin = rayleigh_jeans_factor(150e6, omega, dtype=np.float64)
     expected = at_pixel_centre(
         np.array([2.0 + 1.0j]), kw["ra_rad"], kw["dec_rad"], nside
     )[0]
@@ -223,7 +225,7 @@ def test_multi_freq_flat_spectrum_constant_in_jy():
     occ = np.flatnonzero(i_maps[0] > 0)[0]
     omega = pixel_solid_angle(nside)
     for fi, f in enumerate([100e6, 150e6, 200e6]):
-        jy = float(i_maps[fi, occ]) * rayleigh_jeans_factor(f, omega)
+        jy = float(i_maps[fi, occ]) * rayleigh_jeans_factor(f, omega, dtype=np.float64)
         assert jy == pytest.approx(10.0, rel=1e-6)
 
 
