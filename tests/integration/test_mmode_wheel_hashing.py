@@ -37,7 +37,7 @@ def wheel(tmp_path_factory):
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    return next((build / "wheels").glob("radiosim-*.whl"))
+    return next((build / "wheels").glob("pyradiosim-*.whl"))
 
 
 _PROBE = r"""
