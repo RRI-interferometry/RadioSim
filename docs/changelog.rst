@@ -128,6 +128,22 @@ Fixed
   the values the factor multiplies); new helpers ``round_fraction``,
   ``exact_fraction`` and ``prefactor_dtype`` in ``radiosim.core.precision``.
 
+- A result's ``earth_orientation`` record holds only the run's own reads of the
+  pinned IERS table. Reads were noted on the one shared table, so a read made
+  at the same time by other code in the process (another thread, a second
+  ``Simulator``) entered an open run's record, and a run whose own reads were
+  all measured rows could say ``predicted``. A read is now noted to the
+  recordings open in the context that made it, carried into the threads,
+  ``ThreadPoolExecutor`` work and ``Future`` done callbacks of the run
+  (``execution.solver.workers``, the m-mode dense-screen pool); a pool's worker
+  threads belong to no run. Two runs at once in one process each get the
+  record they get alone when one ``pinned_earth_orientation()`` is held around
+  both: the pin sets astropy's process-global table, and two overlapping pins
+  give a different table and empty records. A run made alone records what it did before: ``scientific_sha256``,
+  ``provenance_sha256`` and the record were byte-identical on five documents
+  (rime measured, straddling, straddling with ``solver.workers: 3``,
+  ``Q.time_smearing``, and an m-mode run).
+
 - **A failed import or a Ctrl-C during the CLI's deferred imports is reported
   as itself.** ``radiosim simulate`` and ``radiosim --config`` imported
   ``ConfigResolutionError`` inside the same ``try`` as their other deferred

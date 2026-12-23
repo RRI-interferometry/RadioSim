@@ -194,7 +194,10 @@ def _records_earth_orientation_reads(method: Callable[..., Any]) -> Callable[...
     reads, so it covers whatever path read the table during :meth:`preflight`,
     :meth:`setup`, :meth:`build_solve_request` (which maps and caches the
     m-mode exposure grid) and :meth:`run`: the solvers, ``Q``'s apparent sky
-    motion, the m-mode frame certificate, and any reader added later.
+    motion, the m-mode frame certificate, and any reader added later.  Only
+    this simulator's reads are noted: those of the calling thread and of the
+    worker threads and pools ``method`` starts (``execution.solver.workers``),
+    never those of other code running in the process at the same time.
     """
 
     @functools.wraps(method)
