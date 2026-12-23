@@ -279,12 +279,20 @@ class _HostHorizontalRange:
             self._lo <= time_idx < self._lo + self._alt.shape[0]
         ):
             stop = min(self._stop, time_idx + self._chunk)
-            altaz = self._coords[None, :].transform_to(
+            # A (steps, 1) obstime broadcasts against the (sources,) coordinates.
+            altaz = self._coords.transform_to(
                 AltAz(obstime=self._times[time_idx:stop, None], location=self._location)
             )
+            steps = stop - time_idx
+            alt = np.asarray(altaz.alt.rad)
+            az = np.asarray(altaz.az.rad)
+            # A one-dimensional answer is the same for every step (a coordinate
+            # object that does not broadcast over obstime).
             self._lo = time_idx
-            self._alt = np.asarray(altaz.alt.rad)
-            self._az = np.asarray(altaz.az.rad)
+            self._alt = (
+                alt if alt.ndim == 2 else np.broadcast_to(alt, (steps, alt.size))
+            )
+            self._az = az if az.ndim == 2 else np.broadcast_to(az, (steps, az.size))
         assert self._az is not None
         alt_rad = self._alt[time_idx - self._lo]
         az_rad = self._az[time_idx - self._lo]
