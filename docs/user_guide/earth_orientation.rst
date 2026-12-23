@@ -169,6 +169,46 @@ A programmatic call that bypasses configuration resolution (a hand-built
 computes anything. The planner raises the same error for a window outside the
 table.
 
+Agreement across machines and simulators
+----------------------------------------
+
+The pinned table fixes UT1, but the Earth rotation angle computed from it has
+a rounding floor of its own. ERFA's ``era00``, which astropy calls inside every
+``ICRS -> AltAz`` transform, forms the angle before reducing it to one turn:
+about 159 rad at 2025, where neighbouring double-precision numbers are
+``L = 2**-45 = 2.84e-14`` rad apart. ``L`` doubles each time that unreduced
+angle passes a power of two: ``2**-46`` (1.42e-14 rad) from about 2009-05 to
+2019-08, ``2**-45`` from then to about 2039-12, ``2**-44`` after.
+
+Two evaluations that round differently can land one or more lattice steps
+apart: the same instant on two builds (the osx-arm64 pyerfa fuses one
+multiply-add that the linux-64 build rounds twice), or two instants a few
+picoseconds apart. Each step turns the whole sky rigidly about the celestial
+pole, which moves the fringe phase of a baseline ``b`` at wavelength ``lambda``
+by at most ``2 pi L |b| / lambda``. At 2025 one evaluation is within 5.3e-14 rad
+of the exact formula, so two evaluations differ by at most three steps,
+8.5e-14 rad. On an 87.6 m baseline at 165 MHz one step moved a 37-antenna,
+1000-source benchmark by 2.4e-12 to 2.7e-12 of its largest visibility, at the
+time steps where the two machines' rounding differed (13 of 60).
+
+So:
+
+- The same run on the same platform, or two codes calling the same ERFA build
+  on bit-identical instants, gives bit-identical angles. Agreement there is
+  limited by ordinary float64 rounding (on the same benchmark, run on one
+  machine with bit-identical instants: 2.6e-15 of the largest visibility
+  against pyuvsim, 9.6e-15 against matvis).
+- Between platforms (osx-arm64 against linux-64), or against a simulator that
+  computes its own Earth rotation, expect differences up to
+  ``|dV| / max|V| <= delta (2 pi |b|max / lambda_min + beam slope) S / max|V|``
+  with ``delta`` the three-step bound, ``S`` the summed source flux and the
+  beam slope the largest ``|dA/d theta|`` of the power pattern. This is a
+  property of double-precision ERFA, not an error in either result; it is
+  four orders of magnitude below the uncertainty of UT1 itself.
+
+The derivation and its numerical check against ``erfa.era00`` are in
+``tests/support/era_floor.py`` and ``tests/unit/test_era_floor.py``.
+
 Updating the table
 ------------------
 
