@@ -655,9 +655,44 @@ def test_a_record_whose_precision_disagrees_with_the_data_is_refused(
         uvfits_precision="float32",
     )
     assert read_uvfits(path).visibilities.dtype == np.complex64
-    stated = b'"uvfits_precision":"float32"'
-    content = path.read_bytes()
-    assert content.count(stated) == 1
-    path.write_bytes(content.replace(stated, b'"uvfits_precision":"float64"'))
+    _replace_in_projection_record(
+        path, '"uvfits_precision":"float32"', '"uvfits_precision":"float64"'
+    )
+    assert _projection_record(path)["uvfits_precision"] == "float64"
     with pytest.raises(UnsafeResultInputError, match="uvfits_precision"):
         read_uvfits(path)
+
+
+def _replace_in_projection_record(path: Path, old: str, new: str) -> None:
+    """Edit the record's text in place, across the cards it is cut into.
+
+    The record carries the run's paths, so where its 72-character cards are cut
+    depends on the length of the temporary directory; a search of the raw
+    file bytes misses ``old`` whenever it straddles two cards (27 of 90
+    directory lengths under the macOS temporary directory). ``old`` and ``new``
+    have the same length, so every card keeps its length and the file its size.
+    """
+    assert len(old) == len(new)
+    with fits.open(path) as handle:
+        cards = [card for card in handle[0].header.cards if card.keyword == "HISTORY"]
+    prefix = "RADIOSIM_PROJECTION_JSON="
+    start = next(
+        index for index, card in enumerate(cards) if str(card.value).startswith(prefix)
+    )
+    record_cards = cards[start:]
+    joined = "".join(str(card.value) for card in record_cards)
+    assert joined.count(old) == 1
+    edited = joined.replace(old, new)
+    content = path.read_bytes()
+    offset = 0
+    for card in record_cards:
+        value = str(card.value)
+        replacement = edited[offset : offset + len(value)]
+        offset += len(value)
+        if replacement == value:
+            continue
+        old_image = card.image.encode("ascii")
+        new_image = fits.Card("HISTORY", replacement).image.encode("ascii")
+        assert len(new_image) == len(old_image) and content.count(old_image) == 1
+        content = content.replace(old_image, new_image)
+    path.write_bytes(content)
