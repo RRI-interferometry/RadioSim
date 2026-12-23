@@ -3,7 +3,7 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "radiosim"
+name = "pyradiosim"
 version = "0.5.0"
 description = "Radio interferometric Visibility Simulator"
 readme = "README.md"
@@ -101,7 +101,7 @@ docs = [
 
 # All extras (development)
 all = [
-    "radiosim[jax,dask,ms,dev,docs]",
+    "pyradiosim[jax,dask,ms,dev,docs]",
 ]
 
 [project.urls]

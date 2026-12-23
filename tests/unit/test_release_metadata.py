@@ -123,6 +123,33 @@ def test_release_metadata_matches_canonical_project_version() -> None:
     _assert_release_versions(canonical, observed)
 
 
+def test_distribution_is_named_pyradiosim_everywhere() -> None:
+    """The index name is ``pyradiosim``; ``radiosim`` on PyPI is another project.
+
+    The import name and the console script stay ``radiosim``. The installed
+    version a result records is read through ``__distribution__``, so a
+    mismatch here would record ``unknown`` instead of the release.
+    """
+    project = _read_toml(ROOT / "pyproject.toml")["project"]
+    assert isinstance(project, dict)
+    about = _read_string_assignments(
+        ROOT / "src/radiosim/__about__.py", {"__distribution__"}
+    )
+    pixi = _read_toml(ROOT / "pixi.toml")
+    pypi_dependencies = pixi["pypi-dependencies"]
+    assert isinstance(pypi_dependencies, dict)
+
+    assert project["name"] == "pyradiosim"
+    assert about["__distribution__"] == "pyradiosim"
+    assert radiosim.__about__.__distribution__ == "pyradiosim"
+    assert pypi_dependencies["pyradiosim"] == {"path": ".", "editable": True}
+    assert "radiosim" not in pypi_dependencies
+    assert project["optional-dependencies"]["all"] == [
+        "pyradiosim[jax,dask,ms,dev,docs]"
+    ]
+    assert project["scripts"] == {"radiosim": "radiosim.cli.main:main"}
+
+
 def test_operating_system_classifiers_match_atomic_publication_support() -> None:
     project = _read_toml(ROOT / "pyproject.toml")["project"]
     assert isinstance(project, dict)

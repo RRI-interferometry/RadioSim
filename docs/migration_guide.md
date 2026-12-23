@@ -4362,7 +4362,7 @@ What changes:
   `warnings.filterwarnings("ignore", category=ResultProducerVersionWarning)`.
 - **`build_loaded_simulation_result` requires `radiosim_version=`**, the
   producer version the stored record names. Code that calls it directly must
-  pass the stored value (not `importlib.metadata.version("radiosim")`).
+  pass the stored value (not `importlib.metadata.version("pyradiosim")`).
 - **Summary JSON `1.3.0`** adds `result.radiosim_version`, so the summary
   records the version its `provenance_sha256` binds. Additive, hence a minor
   bump; every `1.2.0` key keeps its path and meaning.
