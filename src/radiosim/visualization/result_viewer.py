@@ -1190,6 +1190,7 @@ def _observability_section(
     result: LoadedSimulationResult,
     rebuilt: _Rebuilt,
     channel: int | None,
+    footprint_step_seconds: float | None,
 ) -> ViewSection:
     key, title = "observability", "Observability plan"
     if rebuilt.simulator is None:
@@ -1214,9 +1215,13 @@ def _observability_section(
     sky = simulator._sky_model
     has_points = sky is not None and sky.point is not None
     try:
-        plan = simulator.plan_observability(
-            channel_index=selected, include_source_metrics=bool(has_points)
-        )
+        options: dict[str, Any] = {
+            "channel_index": selected,
+            "include_source_metrics": bool(has_points),
+        }
+        if footprint_step_seconds is not None:
+            options["footprint_step_seconds"] = footprint_step_seconds
+        plan = simulator.plan_observability(**options)
         layout = ObservabilityBokehRenderer(
             plan, show_source_colorbar=False, color_scale="log"
         ).create_plot()
@@ -1233,7 +1238,16 @@ def _observability_section(
         [
             ("channel index", selected),
             ("frequency (Hz)", float(result.frequencies_hz[selected])),
-            ("planner options", "Simulator.plot_observability defaults"),
+            (
+                "footprint step (s)",
+                _planner_default("footprint_step_seconds")
+                if footprint_step_seconds is None
+                else footprint_step_seconds,
+            ),
+            (
+                "other planner options",
+                "Simulator.plot_observability defaults",
+            ),
             ("source metrics", bool(has_points)),
         ],
         data_key="observability",
@@ -1244,6 +1258,15 @@ def _observability_section(
         "checked equal to the ones stored in the result."
     )
     return ViewSection(key=key, title=title, body_html=body, roots=(layout,))
+
+
+def _planner_default(name: str) -> str:
+    import inspect
+
+    from radiosim.api import Simulator
+
+    default = inspect.signature(Simulator.plan_observability).parameters[name].default
+    return f"{default!r} (the plot_observability default)"
 
 
 def _figure_png(make: Callable[[], Any]) -> str:
@@ -1328,6 +1351,7 @@ def build_result_view(
     *,
     context: ViewerContext,
     observability_channel: int | None = None,
+    observability_footprint_step_seconds: float | None = None,
     limits: ViewerLimits | None = None,
 ) -> ResultView:
     """Read one result and build every page section.
@@ -1345,6 +1369,14 @@ def build_result_view(
         Channel index of the observability plan; needed under
         ``rebuild_inputs`` for a result with more than one channel, refused
         under ``result_only``.
+    observability_footprint_step_seconds
+        Time step of the planner's beam footprint; the planner's own default
+        (stated on the page) when omitted.  A full-day window at the default
+        step takes about 1 440 footprint samples: building the page of one
+        full-day m-mode result took 967 s that way (macOS arm64, under load
+        from other jobs), against 7 s under ``result_only``.  A larger step
+        makes the plan coarser and faster.
+        Refused under ``result_only``.
     limits
         Page size limits; :class:`ViewerLimits` defaults when omitted.
     """
@@ -1364,6 +1396,22 @@ def build_result_view(
         if type(observability_channel) is not int or observability_channel < 0:
             raise ResultViewerContextError(
                 "observability_channel must be a non-negative integer"
+            )
+    if observability_footprint_step_seconds is not None:
+        if context == "result_only":
+            raise ResultViewerContextError(
+                "observability_footprint_step_seconds applies only under "
+                "context 'rebuild_inputs'; under 'result_only' no plan is drawn"
+            )
+        step = cast(object, observability_footprint_step_seconds)
+        if (
+            type(step) not in (int, float)
+            or not math.isfinite(cast(float, step))
+            or cast(float, step) <= 0
+        ):
+            raise ResultViewerContextError(
+                "observability_footprint_step_seconds must be a positive finite "
+                "number of seconds"
             )
     resolved_source = (
         source
@@ -1401,7 +1449,16 @@ def build_result_view(
             "which a result file does not hold (build with --context "
             "rebuild_inputs to re-resolve the stored input document)",
         )
-    sections.append(_observability_section(result, rebuilt, observability_channel))
+    sections.append(
+        _observability_section(
+            result,
+            rebuilt,
+            observability_channel,
+            None
+            if observability_footprint_step_seconds is None
+            else float(observability_footprint_step_seconds),
+        )
+    )
     sections.append(_sky_section(rebuilt))
     return ResultView(
         source=resolved_source,

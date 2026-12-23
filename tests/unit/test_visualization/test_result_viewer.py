@@ -494,6 +494,46 @@ def test_a_changed_input_file_stops_the_rebuild(tmp_path: Path) -> None:
         assert "resolves to a different instrument" in reason
 
 
+def test_the_footprint_step_is_passed_to_the_planner_and_stated(saved) -> None:
+    import inspect
+
+    path = saved("point")
+    stated = _parse(
+        render_result_view(
+            build_result_view(
+                path,
+                context="rebuild_inputs",
+                observability_channel=0,
+                observability_footprint_step_seconds=1.0,
+            )
+        )
+    ).tables["observability"]
+    assert stated["footprint step (s)"] == "1.0"
+    default = (
+        inspect.signature(Simulator.plan_observability)
+        .parameters["footprint_step_seconds"]
+        .default
+    )
+    defaulted = _parse(
+        render_result_view(
+            build_result_view(path, context="rebuild_inputs", observability_channel=0)
+        )
+    ).tables["observability"]
+    assert defaulted["footprint step (s)"] == (
+        f"{default!r} (the plot_observability default)"
+    )
+    with pytest.raises(ResultViewerContextError, match="rebuild_inputs"):
+        build_result_view(
+            path, context="result_only", observability_footprint_step_seconds=60.0
+        )
+    with pytest.raises(ResultViewerContextError, match="positive finite"):
+        build_result_view(
+            path,
+            context="rebuild_inputs",
+            observability_footprint_step_seconds=0.0,
+        )
+
+
 def test_the_observability_channel_is_refused_under_result_only(saved) -> None:
     with pytest.raises(ResultViewerContextError, match="rebuild_inputs"):
         build_result_view(

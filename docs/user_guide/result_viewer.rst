@@ -69,7 +69,16 @@ default:
    The plan is drawn for one channel. For a result with more than one channel,
    pass ``--observability-channel N``; without it the plan section is omitted
    and says which option draws it. The planner runs with the defaults of
-   ``Simulator.plot_observability``.
+   ``Simulator.plot_observability``, except the footprint step, which
+   ``--observability-footprint-step SECONDS`` sets; the page states the step
+   used.
+
+   A long window is slow at the default 60 s step. Measured on 2026-12-23 on
+   one full-sidereal m-mode result (macOS arm64, under load from other jobs):
+   the page took 967 s at the default step, 92 s at 300 s, 63 s at 600 s, and
+   7 s under ``result_only``. At 1800 s the planner refused that run
+   (``visible_fraction must be in [0, 1]``, from ``Simulator.plan_observability``
+   itself); the page then states the refusal.
 
 What the page shows
 -------------------

@@ -44,6 +44,17 @@ import click
     ),
 )
 @click.option(
+    "--observability-footprint-step",
+    "observability_footprint_step",
+    type=click.FloatRange(min=0.0, min_open=True),
+    default=None,
+    help=(
+        "Seconds between the planner's beam-footprint samples (rebuild_inputs "
+        "only); the planner default, stated on the page, when omitted. A full "
+        "day at the default is slow; a larger step is coarser and faster"
+    ),
+)
+@click.option(
     "--max-explorer-values",
     type=click.IntRange(min=4),
     default=500_000,
@@ -72,6 +83,7 @@ def view(
     output: Path,
     context: str,
     observability_channel: int | None,
+    observability_footprint_step: float | None,
     max_explorer_values: int,
     max_renderer_baselines: int,
     overwrite: bool,
@@ -98,6 +110,7 @@ def view(
             source,
             context=cast(ViewerContext, context),
             observability_channel=observability_channel,
+            observability_footprint_step_seconds=observability_footprint_step,
             limits=ViewerLimits(
                 max_explorer_values=max_explorer_values,
                 max_renderer_baselines=max_renderer_baselines,

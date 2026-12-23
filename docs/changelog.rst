@@ -19,7 +19,9 @@ Added
   ``rebuild_inputs``, which re-resolves the stored input document, runs setup
   without a solve and draws the observability plan and sky-model plots only if
   the rebuilt configuration and instrument identities equal the stored ones.
-  Size limits (``--max-explorer-values``, ``--max-renderer-baselines``) are
+  ``--observability-footprint-step`` sets the planner's footprint step for a
+  long window (stated on the page). Size limits (``--max-explorer-values``,
+  ``--max-renderer-baselines``) are
   printed on the page and any reduction is labelled. The viewer never writes
   into the run directory. ``plot_visibility``, ``plot_heatmaps`` and
   ``plot_modulus_vs_frequency`` now also accept a ``LoadedSimulationResult``;
