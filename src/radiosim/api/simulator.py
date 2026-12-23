@@ -2929,8 +2929,10 @@ class Simulator:
 
             dimensions = self._resolved.execution.mmode
             assert dimensions is not None
-            assert isinstance(solver, MModeSimulator)
-            estimate = solver.get_memory_estimate(
+            # A narrowing for the type checker only: an ``assert isinstance``
+            # here would make a stand-in strategy fail or pass with ``-O``.
+            mmode_solver = cast(MModeSimulator, solver)
+            estimate = mmode_solver.get_memory_estimate(
                 n_antennas=len(self.antennas),
                 n_baselines=len(self.baselines),
                 n_frequencies=len(frequencies),

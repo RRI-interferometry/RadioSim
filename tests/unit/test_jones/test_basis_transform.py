@@ -25,6 +25,7 @@ from radiosim.core.jones.receptor import (
 from radiosim.core.polarization import stokes_to_coherency
 from radiosim.core.receptor import (
     ReceptorAssignmentError,
+    ResolvedReceptor,
     UnsupportedBasisTransformError,
 )
 from tests.unit.test_jones.test_receptor import (
@@ -399,3 +400,25 @@ def test_neither_term_can_be_constructed_without_arguments() -> None:
         ReceptorConfigJones()  # type: ignore[call-arg]
     with pytest.raises(TypeError):
         BasisTransformJones()  # type: ignore[call-arg]
+
+
+def test_each_antenna_matrix_is_computed_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The base constructor already evaluates ``_matrix_for`` per antenna row;
+    ``BasisTransformJones`` used to evaluate every matrix a second time."""
+    from radiosim.core.jones import receptor as receptor_module
+
+    real = receptor_module.resolved_basis_transform_matrix
+    calls: list[str] = []
+
+    def counting(receptor: ResolvedReceptor, output_basis: str) -> np.ndarray:
+        calls.append(output_basis)
+        return real(receptor, output_basis)
+
+    monkeypatch.setattr(receptor_module, "resolved_basis_transform_matrix", counting)
+    receptors = make_receptor_set(
+        (("linear", 0.0), ("circular", 15.0), ("linear", 30.0)), "circular_rl"
+    )
+    term = BasisTransformJones(receptors=receptors, instrument=make_instrument_view(3))
+
+    assert len(calls) == 3
+    assert len(term.matrices) == 3
