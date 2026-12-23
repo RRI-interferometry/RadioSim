@@ -20,6 +20,7 @@ follow a table update.
 from __future__ import annotations
 
 import json
+import math
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -270,14 +271,55 @@ def test_reads_in_worker_threads_are_recorded() -> None:
     assert record["polar_motion"]["predicted"]
 
 
-def test_a_concurrent_caller_s_reads_enter_an_open_run_s_record(
+# --- whose reads a record holds ------------------------------------------------------
+
+
+def _read_at(table: Any, mjd: float) -> None:
+    times = Time(mjd, format="mjd", scale="utc")
+    table.ut1_utc(times.jd1, times.jd2)
+    table.pm_xy(times.jd1, times.jd2)
+
+
+def test_two_open_recordings_in_two_threads_each_hold_only_their_own_reads() -> None:
+    """Both recordings are open while both threads read (a barrier on each
+    side of the reads), and each record holds only its own thread's rows."""
+    table = installed_iers().table
+    boundary = _boundary()
+    offsets = {"early": -4.5, "late": 4.5}
+    reads = {name: EarthOrientationReads() for name in offsets}
+    barrier = threading.Barrier(len(offsets), timeout=30.0)
+
+    def run(name: str) -> None:
+        with recording_earth_orientation_reads(reads[name]):
+            barrier.wait()
+            _read_at(table, boundary + offsets[name])
+            barrier.wait()
+
+    workers = [threading.Thread(target=run, args=(name,)) for name in offsets]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    for name, offset in offsets.items():
+        record = reads[name].record()
+        for quantity in QUANTITIES:
+            lower = boundary + math.floor(offset)
+            assert reads[name].rows(quantity) == tuple(
+                int(row)
+                for row in np.flatnonzero(
+                    np.isin(np.asarray(table["MJD"].value), [lower, lower + 1.0])
+                )
+            )
+            assert record[quantity]["predicted"] is (offset > 0)
+
+
+def test_a_reader_that_is_not_part_of_the_run_stays_out_of_its_record(
     tmp_path: Path,
 ) -> None:
-    """The documented caveat of noting reads from any thread: a read made at
-    the same time by code that is not part of the run (here, another thread
-    interpolating a predicted instant in a loop, as a second ``Simulator``
-    would) enters the run's record, so ``predicted`` can be true for a run
-    whose own reads were all measured rows."""
+    """Another thread, started before the run, interpolates a predicted
+    instant in a loop for the whole run, as a second ``Simulator`` or an export
+    would.  The run's own reads were all measured rows, and its record says so:
+    it is the record of the same run made alone."""
     boundary = _boundary()
     alone = _rime(tmp_path / "alone", boundary - 30.0, samples=2)
     assert alone.earth_orientation["polar_motion"]["predicted"] is False
@@ -285,10 +327,12 @@ def test_a_concurrent_caller_s_reads_enter_an_open_run_s_record(
     table = installed_iers().table
     late = Time(boundary + 2.5, format="mjd", scale="utc")
     stop = threading.Event()
+    other_reads = [0]
 
     def other_caller() -> None:
         while not stop.is_set():
             table.pm_xy(late.jd1, late.jd2)
+            other_reads[0] += 1
 
     worker = threading.Thread(target=other_caller)
     worker.start()
@@ -297,8 +341,152 @@ def test_a_concurrent_caller_s_reads_enter_an_open_run_s_record(
     finally:
         stop.set()
         worker.join()
-    assert crowded.earth_orientation["polar_motion"]["predicted"] is True
+    assert other_reads[0] > 0
+    assert crowded.earth_orientation == alone.earth_orientation
     assert np.array_equal(crowded.visibilities, alone.visibilities)
+
+
+def test_pool_work_is_recorded_for_the_run_that_submitted_it() -> None:
+    """A pool made before any recording serves two submitters: work the
+    recording thread submits enters its record, work that a thread started
+    before the recording submits to the same pool while it is open does not."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    table = installed_iers().table
+    boundary = _boundary()
+    reads = EarthOrientationReads()
+    go, done = threading.Event(), threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def outsider_work() -> None:
+            go.wait(30.0)
+            pool.submit(_read_at, table, boundary + 6.5).result()
+            done.set()
+
+        outsider = threading.Thread(target=outsider_work)
+        outsider.start()
+        pool.submit(_read_at, table, boundary - 40.5).result()
+        with recording_earth_orientation_reads(reads):
+            pool.submit(_read_at, table, boundary - 10.5).result()
+            go.set()
+            assert done.wait(30.0)
+            list(pool.map(_read_at, [table], [boundary - 12.5]))
+        outsider.join()
+    record = reads.record()
+    for quantity in QUANTITIES:
+        assert record[quantity]["first_row_mjd"] == boundary - 13.0
+        assert record[quantity]["last_row_mjd"] == boundary - 10.0
+        assert record[quantity]["predicted"] is False
+
+
+def test_a_thread_left_over_from_a_closed_recording_records_nothing() -> None:
+    """A thread started inside a recording that outlives it adds nothing to
+    the record once the recording has closed."""
+    table = installed_iers().table
+    boundary = _boundary()
+    reads = EarthOrientationReads()
+    go, done = threading.Event(), threading.Event()
+
+    def late_reader() -> None:
+        _read_at(table, boundary - 20.5)
+        go.wait(30.0)
+        _read_at(table, boundary + 8.5)
+        done.set()
+
+    with recording_earth_orientation_reads(reads):
+        worker = threading.Thread(target=late_reader)
+        worker.start()
+        while not reads.rows("ut1_utc"):
+            threading.Event().wait(0.001)
+    go.set()
+    done.wait(30.0)
+    worker.join()
+    for quantity in QUANTITIES:
+        assert reads.record()[quantity]["last_row_mjd"] == boundary - 20.0
+
+
+def test_two_simulators_running_at_once_each_record_their_own_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two ``Simulator`` objects run in two threads, one a month before the
+    last measured row and one straddling it.  A barrier before and after each
+    thread's first read keeps both runs open while both read; each result's
+    record is the record of the same run made alone.
+
+    The test holds the pin itself for the whole time: the pin's set and restore
+    of astropy's process-global table are not safe for two runs at once
+    (:func:`radiosim.core.iers.pinned_earth_orientation`), which is a separate
+    matter from whose reads a record holds."""
+    from radiosim.core.iers import pinned_earth_orientation
+
+    boundary = _boundary()
+    starts = {"measured": boundary - 30.0, "straddle": boundary - 1.5 * 600 * SECOND}
+    samples = {"measured": 2, "straddle": 4}
+    alone = {
+        name: _rime(tmp_path / f"alone-{name}", start, samples=samples[name])
+        for name, start in starts.items()
+    }
+
+    barrier = threading.Barrier(len(starts), timeout=60.0)
+    first_read_done: set[int] = set()
+    original = astropy_iers.IERS._interpolate
+
+    def interpolate(self: Any, jd1: Any, jd2: Any, columns: Any, source: Any = None):
+        ident = threading.get_ident()
+        if ident in first_read_done or threading.current_thread().name not in starts:
+            return original(self, jd1, jd2, columns, source)
+        first_read_done.add(ident)
+        barrier.wait()
+        value = original(self, jd1, jd2, columns, source)
+        barrier.wait()
+        return value
+
+    monkeypatch.setattr(astropy_iers.IERS, "_interpolate", interpolate)
+    together: dict[str, Any] = {}
+    failures: list[BaseException] = []
+
+    def run(name: str) -> None:
+        try:
+            together[name] = _rime(
+                tmp_path / f"together-{name}", starts[name], samples=samples[name]
+            )
+        except BaseException as exc:  # reported below
+            failures.append(exc)
+            barrier.abort()
+
+    with pinned_earth_orientation():
+        workers = [threading.Thread(target=run, args=(n,), name=n) for n in starts]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+    assert not failures, failures
+    assert len(first_read_done) == len(starts)
+    assert alone["measured"].earth_orientation["ut1_utc"]["predicted"] is False
+    assert alone["straddle"].earth_orientation["ut1_utc"]["predicted"] is True
+    for name in starts:
+        assert together[name].earth_orientation == alone[name].earth_orientation
+        assert np.array_equal(together[name].visibilities, alone[name].visibilities)
+
+
+def test_solver_workers_reads_enter_the_run_s_record(
+    tmp_path: Path, observed: _Observed
+) -> None:
+    """``execution.solver.workers: 3`` splits four samples over three threads;
+    the record is the one-worker record, and the reads the observer saw in
+    the worker threads are in it."""
+    boundary = _boundary()
+    start = boundary - 1.5 * 600.0 * SECOND
+    serial = _rime(tmp_path / "serial", start, samples=4)
+    observed.clear()
+    pooled = _rime(
+        tmp_path / "pooled",
+        start,
+        samples=4,
+        execution={"backend": "numpy", "offline": True, "solver": {"workers": 3}},
+    )
+    assert pooled.earth_orientation == serial.earth_orientation
+    _check_against_observed(pooled.earth_orientation, observed)
 
 
 # --- rime, through the public path ---------------------------------------------------

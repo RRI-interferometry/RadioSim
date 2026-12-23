@@ -119,16 +119,20 @@ a solver is expected to read. While :meth:`~radiosim.Simulator.preflight`,
 :meth:`~radiosim.Simulator.setup`,
 :meth:`~radiosim.Simulator.build_solve_request` and
 :meth:`~radiosim.Simulator.run` work, every UT1-UTC and polar-motion
-interpolation of the pinned table is noted, from any thread
-(:class:`radiosim.core.iers.EarthOrientationReads`). Because the reads are
-noted on the one shared table and not per run, a read made at the same time by
-other code in the same process, such as a second ``Simulator`` in another
-thread, enters the record too: with another thread reading a predicted instant
-during a run whose own reads were all measured rows, that run's record said
-``predicted`` (measured on the test document of
-``tests/unit/test_core/test_earth_orientation_use.py``, its visibilities
-unchanged). Run one simulation at a time in a process when the flag must
-describe that run alone. The table is interpolated
+interpolation of the pinned table that the simulator's own code makes is noted
+(:class:`radiosim.core.iers.EarthOrientationReads`): the calling thread's, and
+those of the worker threads and thread pools it starts
+(``execution.solver.workers``, the m-mode dense-screen pool). Reads by other
+code running in the same process at the same time -- another thread, a second
+``Simulator``, an export of an earlier result -- are not, so two simulations
+running at once each get the record they would get alone (measured on the test
+documents of ``tests/unit/test_core/test_earth_orientation_use.py``: a run whose
+own reads were all measured rows says ``predicted: false`` while another thread
+reads a predicted instant throughout, and two simulators in two threads each
+match their record made alone). Running simulations at once in one process
+still needs one pin held around all of them (see
+:func:`radiosim.core.iers.pinned_earth_orientation`), because the pin sets
+astropy's process-global table. The table is interpolated
 linearly between the row at or below an instant and the row above it, so a read
 uses a predicted value once its instant lies strictly after the last measured
 row. The reads include, for example:

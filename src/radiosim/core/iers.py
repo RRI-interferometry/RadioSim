@@ -35,6 +35,10 @@ The policy is:
   raises :class:`IersCoverageError` before any solver computation, naming the
   last covered date, the installed ``astropy-iers-data`` version, and the
   remedy.
+* **Recorded per run.**  :func:`recording_earth_orientation_reads` notes the
+  rows the enclosed code reads -- its thread and the threads and pool work it
+  starts -- and no other code's, so a result's ``earth_orientation`` record
+  describes that run alone.
 """
 
 from __future__ import annotations
@@ -314,8 +318,9 @@ class EarthOrientationReads:
     """The rows of the pinned table that observed reads gave a nonzero weight.
 
     Filled by :func:`recording_earth_orientation_reads` from every UT1-UTC and
-    polar-motion interpolation the table performs while recording, whichever
-    code path, thread or library made it.  Safe to fill from several threads.
+    polar-motion interpolation the table performs, while the recording is open,
+    in the code that opened it: its own thread, and the threads and pool work
+    that code starts.  Safe to fill from several threads.
     """
 
     __slots__ = ("_lock", "_rows")
@@ -372,12 +377,45 @@ class EarthOrientationReads:
         return record
 
 
-#: Set inside :func:`unrecorded_earth_orientation_reads`, per thread context.
-_UNRECORDED: ContextVar[bool] = ContextVar("radiosim_unrecorded_iers", default=False)
+class _OpenRecording:
+    """One open :func:`recording_earth_orientation_reads`: its log and table.
 
-#: The recordings now open on each watched table, by ``id(table)``.
-_RECORDINGS: dict[int, tuple[Any, list[EarthOrientationReads]]] = {}
-_RECORDINGS_LOCK = threading.Lock()
+    Closed when the recording exits, after which a thread still holding it (one
+    started inside the recording that outlived it) adds nothing.
+    """
+
+    __slots__ = ("_lock", "_open", "reads", "table")
+
+    def __init__(self, reads: EarthOrientationReads, table: Any) -> None:
+        self._lock = threading.Lock()
+        self._open = True
+        self.reads = reads
+        self.table = table
+
+    def note(self, quantities: Iterable[str], rows: Sequence[int]) -> None:
+        with self._lock:
+            if self._open:
+                for quantity in quantities:
+                    self.reads.add(quantity, rows)
+
+    def close(self) -> None:
+        with self._lock:
+            self._open = False
+
+
+#: The recordings open in the current execution context, innermost last.  A
+#: read is noted to these and to no other recording: a read belongs to the code
+#: that made it.  :func:`unrecorded_earth_orientation_reads` empties it.
+_OPEN_RECORDINGS: ContextVar[tuple[_OpenRecording, ...]] = ContextVar(
+    "radiosim_open_iers_recordings", default=()
+)
+
+#: Tables watched now, by ``id(table)``: the table and how many recordings
+#: watch it.  The hooks below are installed while any recording is open.
+_WATCHED: dict[int, tuple[Any, int]] = {}
+_OPEN_COUNT = 0
+_HOOKS_LOCK = threading.Lock()
+_SAVED_THREAD_HOOKS: dict[str, Any] = {}
 
 
 def _rows_read(table: Any, jd1: Any, jd2: Any) -> np.ndarray:
@@ -423,15 +461,16 @@ def _recording_interpolate(table: Any) -> Callable[..., Any]:
             for column in columns
             if column in _QUANTITY_OF_COLUMN
         }
-        if quantities and not _UNRECORDED.get():
-            with _RECORDINGS_LOCK:
-                entry = _RECORDINGS.get(id(table))
-                logs = tuple(entry[1]) if entry is not None else ()
-            if logs:
-                rows = _rows_read(table, jd1, jd2)
-                for log in logs:
-                    for quantity in quantities:
-                        log.add(quantity, rows.tolist())
+        if quantities:
+            recordings = [
+                recording
+                for recording in _OPEN_RECORDINGS.get()
+                if recording.table is table
+            ]
+            if recordings:
+                rows = _rows_read(table, jd1, jd2).tolist()
+                for recording in recordings:
+                    recording.note(quantities, rows)
         # Looked up on each call, so a hook on the class still sees the read.
         table_type = cast(Any, type(table))
         return table_type._interpolate(table, jd1, jd2, columns, source)
@@ -439,47 +478,134 @@ def _recording_interpolate(table: Any) -> Callable[..., Any]:
     return interpolate
 
 
+def _call_with_recordings(
+    recordings: tuple[_OpenRecording, ...],
+    function: Callable[..., Any],
+    /,
+    *args: Any,
+    **kwargs: Any,
+) -> Any:
+    """Run ``function`` with ``recordings`` open, as its submitter had them."""
+    token = _OPEN_RECORDINGS.set(recordings)
+    try:
+        return function(*args, **kwargs)
+    finally:
+        _OPEN_RECORDINGS.reset(token)
+
+
+def _install_thread_hooks() -> None:
+    """Carry the open recordings into pool work and new threads.
+
+    Python 3.11 copies no context into a new thread or a ``ThreadPoolExecutor``
+    work item, so without these the reads of a run's own workers would be
+    noted to no recording.  ``ThreadPoolExecutor.submit`` (which ``map`` calls)
+    runs each work item with the submitter's recordings -- none when the
+    submitter has none, so a pool thread a run started that later serves other
+    code notes nothing for the run.  ``Thread.start`` gives a new thread its
+    starter's recordings.  Only RadioSim's own context variable is touched.
+    Called with ``_HOOKS_LOCK`` held.
+    """
+    import concurrent.futures
+
+    executor = concurrent.futures.ThreadPoolExecutor
+    submit = executor.submit
+    start = threading.Thread.start
+    _SAVED_THREAD_HOOKS["submit"] = executor.__dict__["submit"]
+    _SAVED_THREAD_HOOKS["start"] = threading.Thread.__dict__["start"]
+
+    def submit_with_recordings(
+        self: Any, fn: Callable[..., Any], /, *args: Any, **kwargs: Any
+    ) -> Any:
+        return submit(
+            self, _call_with_recordings, _OPEN_RECORDINGS.get(), fn, *args, **kwargs
+        )
+
+    def start_with_recordings(self: threading.Thread) -> None:
+        recordings = _OPEN_RECORDINGS.get()
+        if recordings:
+            run = self.run
+
+            def run_with_recordings() -> None:
+                _ = _OPEN_RECORDINGS.set(recordings)
+                run()
+
+            self.run = run_with_recordings
+        start(self)
+
+    functools.update_wrapper(submit_with_recordings, submit)
+    functools.update_wrapper(start_with_recordings, start)
+    executor.submit = submit_with_recordings  # type: ignore[method-assign]
+    threading.Thread.start = start_with_recordings  # type: ignore[method-assign]
+
+
+def _remove_thread_hooks() -> None:
+    """Restore ``ThreadPoolExecutor.submit`` and ``Thread.start``."""
+    import concurrent.futures
+
+    concurrent.futures.ThreadPoolExecutor.submit = _SAVED_THREAD_HOOKS.pop("submit")  # type: ignore[method-assign]
+    threading.Thread.start = _SAVED_THREAD_HOOKS.pop("start")  # type: ignore[method-assign]
+
+
 @contextmanager
 def recording_earth_orientation_reads(
     reads: EarthOrientationReads, table: Any = None
 ) -> Iterator[EarthOrientationReads]:
-    """Note in ``reads`` every UT1-UTC and polar-motion read ``table`` makes.
+    """Note in ``reads`` every UT1-UTC and polar-motion read of ``table`` made
+    by the enclosed code.
 
-    ``table`` defaults to the pinned table every solver reads.  Reads by any
-    thread are noted, because astropy and RadioSim's workers all interpolate
-    through that one table object; reads inside
-    :func:`unrecorded_earth_orientation_reads` are not.  Recordings may nest
-    and overlap: each notes the reads made while it is open.
+    ``table`` defaults to the pinned table every solver reads.  The enclosed
+    code is this thread's block and every thread and ``ThreadPoolExecutor``
+    work item it starts while the recording is open (a run's
+    ``execution.solver.workers``, the m-mode dense-screen pool).  Reads by
+    other code in the process -- another thread, a second ``Simulator`` -- are
+    not noted, even while they happen at the same time; nor are reads inside
+    :func:`unrecorded_earth_orientation_reads`.  Recordings may nest: an inner
+    one's reads are noted to the outer one too.  Concurrent recordings in
+    different threads each note their own reads, and no lock is held while
+    the enclosed code runs.
     """
+    global _OPEN_COUNT
     watched = installed_iers().table if table is None else table
-    with _RECORDINGS_LOCK:
-        entry = _RECORDINGS.setdefault(id(watched), (watched, []))
-        if not entry[1]:
+    recording = _OpenRecording(reads, watched)
+    with _HOOKS_LOCK:
+        _, count = _WATCHED.get(id(watched), (watched, 0))
+        if count == 0:
             watched._interpolate = _recording_interpolate(watched)
-        entry[1].append(reads)
+        _WATCHED[id(watched)] = (watched, count + 1)
+        if _OPEN_COUNT == 0:
+            _install_thread_hooks()
+        _OPEN_COUNT += 1
+    token = _OPEN_RECORDINGS.set((*_OPEN_RECORDINGS.get(), recording))
     try:
         yield reads
     finally:
-        with _RECORDINGS_LOCK:
-            logs = _RECORDINGS[id(watched)][1]
-            del logs[next(i for i, log in enumerate(logs) if log is reads)]
-            if not logs:
+        recording.close()
+        _OPEN_RECORDINGS.reset(token)
+        with _HOOKS_LOCK:
+            _OPEN_COUNT -= 1
+            if _OPEN_COUNT == 0:
+                _remove_thread_hooks()
+            _, count = _WATCHED[id(watched)]
+            if count == 1:
                 del watched._interpolate
-                del _RECORDINGS[id(watched)]
+                del _WATCHED[id(watched)]
+            else:
+                _WATCHED[id(watched)] = (watched, count - 1)
 
 
 @contextmanager
 def unrecorded_earth_orientation_reads() -> Iterator[None]:
-    """Leave the reads of the enclosed block, in this thread, out of every record.
+    """Leave the reads of the enclosed code out of every record.
 
     For a library call whose Earth-orientation values RadioSim discards (see
-    :func:`pinned_earth_orientation_for_discarded_values`).
+    :func:`pinned_earth_orientation_for_discarded_values`).  Threads and pool
+    work the enclosed code starts are left out too.
     """
-    token = _UNRECORDED.set(True)
+    token = _OPEN_RECORDINGS.set(())
     try:
         yield
     finally:
-        _UNRECORDED.reset(token)
+        _OPEN_RECORDINGS.reset(token)
 
 
 def validate_earth_orientation_use(record: Any) -> None:
@@ -558,8 +684,11 @@ def pinned_earth_orientation() -> Iterator[InstalledIers]:
     Astropy's ``earth_orientation_table`` and ``iers.conf`` are process-global,
     so the pin is too.  Worker threads a pinned solve starts see the pinned
     table, but two independent pinned computations running at once in different
-    threads of one process can interleave their set and restore; run concurrent
-    simulations in separate processes.
+    threads of one process can interleave their set and restore, so one can
+    find the other's caller's table restored while it still computes; run
+    concurrent simulations in separate processes, or hold one pin around all
+    of them.  (Whose reads a use record holds is per run either way: see
+    :func:`recording_earth_orientation_reads`.)
     """
     with installed_iers_context() as resolved:
         _complete_leap_second_check()
