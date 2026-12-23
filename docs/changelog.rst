@@ -13,6 +13,24 @@ Added
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
   ``pyproject.toml`` and its ``date-released`` against the changelog.
+- **The Earth-rotation-angle floor of a comparison across machines or
+  simulators is stated and derived.** ERFA's ``era00`` returns angles on a
+  lattice of ``ulp`` of its unreduced angle, ``2**-45 = 2.84e-14`` rad from
+  about 2019-08 to 2039-12 (half before, double after), and two evaluations
+  that round differently (osx-arm64 against linux-64, or instants a few
+  picoseconds apart) can land whole steps apart: at most three at 2025-01-01.
+  ``tests/support/era_floor.py`` derives the lattice from the date, the bound
+  of one evaluation against the exact formula, and the visibility floor
+  ``delta (2 pi |b|max / lambda_min + beam slope) S / max|V|``;
+  ``tests/unit/test_era_floor.py`` checks them against ``erfa.era00`` at three
+  epochs and reproduces a flip: two UTC instants one float64 unit apart at
+  2025-01-01 whose ``era00`` values differ by one step move a 1000-wavelength
+  visibility by 1.78e-10, within that step's worst case of 1.79e-10 and 255
+  times its float64 floor. :doc:`user_guide/earth_orientation` states the floor
+  ("Agreement across machines and simulators"). No tolerance in ``tests/``
+  changed: every cross-simulator bound there compares codes in one process on
+  one ERFA build and bit-identical instants, where the floor does not enter.
+  No digest moved.
 
 Fixed
 ^^^^^
