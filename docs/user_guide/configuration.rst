@@ -1858,6 +1858,7 @@ through the one field ``beams.beam.normalization``, and through nothing else:
      mode: shared_fits
      beam:
        kind: fits
+       angular_interpolation: bilinear
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1   # or the default: peak
        time_convention: exp_plus_i_omega_t    # or exp_minus_i_omega_t
@@ -1935,6 +1936,7 @@ file:
      mode: shared_fits
      beam:
        kind: fits
+       angular_interpolation: bilinear
        path: HERA_NicCST.beamfits
        normalization: uvbeam_peak_common_v1
        file_normalization: physical

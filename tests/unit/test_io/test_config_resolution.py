@@ -726,13 +726,24 @@ def test_resolution_has_no_runtime_or_external_side_effects(tmp_path, monkeypatc
     "beams",
     [
         {"mode": "analytic"},
-        {"mode": "shared_fits", "beam": {"kind": "fits", "path": "beam.fits"}},
+        {
+            "mode": "shared_fits",
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": "beam.fits",
+            },
+        },
         {
             "mode": "per_antenna_fits",
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 0},
-                    "beam": {"kind": "fits", "path": "beam.fits"},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": "beam.fits",
+                    },
                 }
             ],
         },

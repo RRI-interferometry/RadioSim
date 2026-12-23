@@ -153,7 +153,14 @@ def _run_case(tmp_path: Path, basis: str, frame: str, stokes: np.ndarray, ra, de
         frequencies_hz=frequencies,
         channel_width_hz=CHANNEL_WIDTH_HZ,
         output=tmp_path / "out",
-        beams={"mode": "shared_fits", "beam": {"kind": "fits", "path": str(beamfits)}},
+        beams={
+            "mode": "shared_fits",
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": str(beamfits),
+            },
+        },
     )
     mapping["receptors"] = {
         "default": {"basis": basis, "feed_rotation_deg": 0.0},

@@ -708,6 +708,7 @@ def test_mmode_beams_rule_is_withheld_when_the_beam_assignments_fail(
                     "antenna": {"kind": "number", "number": 7},
                     "beam": {
                         "kind": "fits",
+                        "angular_interpolation": "bilinear",
                         "path": str(written.path),
                         "normalization": "peak",
                     },

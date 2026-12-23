@@ -15,6 +15,7 @@ from pydantic import (
     BeforeValidator,
     Field,
     SerializerFunctionWrapHandler,
+    ValidationError,
     field_validator,
     model_serializer,
     model_validator,
@@ -592,6 +593,17 @@ AnalyticBeamModelConfig = Annotated[
 ]
 
 
+_ANGULAR_INTERPOLATION_GUIDANCE = (
+    "angular_interpolation is required on a FITS beam block (no default): "
+    "'bilinear' interpolates the stored azimuth and zenith-angle samples "
+    "linearly along each axis (error second order in the grid step, never "
+    "beyond the neighbouring samples); 'bicubic' fits an interpolating cubic "
+    "spline along each axis (error fourth order for a smooth beam, at least "
+    "four zenith-angle rows, and it can overshoot between samples).  Both pass "
+    "through every stored sample and differ between them"
+)
+
+
 class FITSBeamSourceConfig(_BeamInputModel):
     """One unresolved local BeamFITS source and fixed load options.
 
@@ -626,11 +638,12 @@ class FITSBeamSourceConfig(_BeamInputModel):
     extrapolated channels), so the bound is capped at ``0.1``.
 
     ``angular_interpolation`` is the spline through the stored azimuth and
-    zenith-angle samples, under either ``normalization``: ``bilinear`` (error
-    second order in the grid step) or, opt-in, ``bicubic`` (fourth order for a
-    smooth beam; it needs at least four zenith-angle rows, may overshoot
-    between nodes, and spreads a sharp feature or noisy samples over
-    neighbouring cells).
+    zenith-angle samples, under either ``normalization``, and is required:
+    ``bilinear`` (error second order in the grid step, never beyond the
+    neighbouring nodes) or ``bicubic`` (fourth order for a smooth beam; it
+    needs at least four zenith-angle rows, may overshoot between nodes, and
+    spreads a sharp feature or noisy samples over neighbouring cells).  The two
+    give different visibilities between the nodes, so there is no default.
 
     ``time_convention`` states which phasors the file's complex samples are,
     under either ``normalization``: ``exp_plus_i_omega_t`` (RadioSim's own
@@ -645,13 +658,53 @@ class FITSBeamSourceConfig(_BeamInputModel):
     kind: Literal["fits"] = "fits"
     path: Path
     normalization: Literal["peak", "uvbeam_peak_common_v1"] = "peak"
-    angular_interpolation: Literal["bilinear", "bicubic"] = "bilinear"
+    angular_interpolation: Literal["bilinear", "bicubic"]
     frequency_interpolation: Literal["cubic", "linear"] = "cubic"
     file_normalization: Literal["peak", "physical", "solid_angle"] = "peak"
     zenith_row_tolerance: (
         Annotated[float, Field(strict=True, gt=0.0, le=0.1, allow_inf_nan=False)] | None
     ) = None
     time_convention: Literal["exp_plus_i_omega_t", "exp_minus_i_omega_t"] | None = None
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _require_angular_interpolation(cls, data: Any, handler: Any) -> Any:
+        """Name both readings when ``angular_interpolation`` is missing.
+
+        Every other error of the block is kept; only the bare "field
+        required" of ``angular_interpolation`` is replaced by the guidance.
+        """
+        try:
+            return handler(data)
+        except ValidationError as error:
+            details = cast(list[dict[str, Any]], error.errors())
+            missing = ("angular_interpolation",)
+            if not any(
+                detail["type"] == "missing" and detail["loc"] == missing
+                for detail in details
+            ):
+                raise
+            rewritten: list[Any] = []
+            for detail in details:
+                if detail["type"] == "missing" and detail["loc"] == missing:
+                    rewritten.append(
+                        {
+                            "type": PydanticCustomError(
+                                "missing", _ANGULAR_INTERPOLATION_GUIDANCE
+                            ),
+                            "loc": detail["loc"],
+                            "input": detail["input"],
+                        }
+                    )
+                else:
+                    rewritten.append(
+                        {
+                            key: detail[key]
+                            for key in ("type", "loc", "input", "ctx")
+                            if key in detail
+                        }
+                    )
+            raise ValidationError.from_exception_data(error.title, rewritten) from None
 
     @field_validator("path", mode="before")
     @classmethod

@@ -415,8 +415,9 @@ FITS and assignment modes
 A FITS source has ``kind: fits``, ``path``, ``normalization: peak`` or
 ``normalization: uvbeam_peak_common_v1``,
 ``angular_interpolation: bilinear`` or ``bicubic``, and
-``frequency_interpolation: cubic`` or ``linear``. The first three option values
-shown are defaults where applicable.
+``frequency_interpolation: cubic`` or ``linear``. ``peak`` and ``cubic`` are
+the defaults; ``angular_interpolation`` has none and must be stated
+(:ref:`beamfits-angular-interpolation`).
 That one ``normalization`` field selects which of **two** accepted subsets of
 the same file RadioSim reads, and nothing else in the document does. A file with
 complex samples also needs ``time_convention``, under either subset
@@ -459,7 +460,7 @@ accepted subset below (:ref:`stage3-full-efield`).
      mode: per_antenna_fits
      assignments:
        - antenna: {kind: number, number: 0}
-         beam: {kind: fits, path: beams/antenna-0.beamfits}
+         beam: {kind: fits, path: beams/antenna-0.beamfits, angular_interpolation: bilinear}
 
    # Ordered analytic/FITS choices with one shared analytic definition
    beams:
@@ -471,7 +472,7 @@ accepted subset below (:ref:`stage3-full-efield`).
        - antenna: {kind: name, name: ANT0}
          beam: {kind: analytic}
        - antenna: {kind: number, number: 1}
-         beam: {kind: fits, path: beams/antenna-1.beamfits}
+         beam: {kind: fits, path: beams/antenna-1.beamfits, angular_interpolation: bilinear}
 
 Assignments are ordered and nonempty. Antenna references are tagged by
 ``kind: number`` or ``kind: name``. Configuration resolution preserves those
@@ -485,10 +486,13 @@ Interpolation between the samples of a BeamFITS file
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ``angular_interpolation`` is the spline through the stored azimuth and
-zenith-angle samples, for both ``normalization`` values. Both splines pass
-through every sample.
+zenith-angle samples, for both ``normalization`` values. It is required: the two
+splines pass through every sample and differ between them, so a block without it
+is refused with a message naming both. A document written before the field was
+required behaves as ``bilinear`` did, to the bit: stating it leaves
+``scientific_sha256`` and ``provenance_sha256`` unchanged.
 
-``bilinear`` (the default)
+``bilinear``
    Error second order in the grid step, at most :math:`h^2|f''|/8` along each
    axis. It never exceeds its neighbouring samples.
 ``bicubic``
@@ -553,10 +557,97 @@ dish beam has its peak. Toward the horizon a bare dipole varies *twice* per turn
 in the new basis, and there bilinear is up to twice as far off as it was (3.0e-4
 against 1.5e-4 on that grid); use ``bicubic`` or a finer grid if that matters.
 
-pyuvdata, and so pyuvsim, interpolates the stored components. A full-efield
-response between samples therefore differs from pyuvdata's by the two
-interpolation errors, and not at the samples. A scalar response is pyuvdata's own
-under either method.
+What is interpolated, and where
+"""""""""""""""""""""""""""""""
+
+Both readings call pyuvdata's ``UVBeam.interp`` with ``az_za_simple``, a
+``scipy.interpolate.RectBivariateSpline`` of degree 1 or 3 along both axes with
+``s = 0``, in the file's own coordinates: the UVBeam azimuth (East through
+North) and the zenith angle. Complex samples are interpolated as their real and
+imaginary parts, each by the same spline, never as amplitude and phase. A scalar
+(``peak``) file is interpolated in its stored samples; a full-efield file in the
+turned-back components described above.
+
+Between frequency samples pyuvdata first interpolates the whole grid along
+frequency with ``scipy.interpolate.interp1d`` of the stated
+``frequency_interpolation`` (again real and imaginary parts apart), then
+interpolates that grid in angle. A channel on a stored frequency is used as
+stored. ``cubic`` needs four stored channels and ``linear`` two, and a channel
+outside the stored range is refused.
+
+**The azimuth wrap.** pyuvdata continues the azimuth axis by three samples on
+each side, copied from the other end. Both readings therefore take the same
+value from either side of the wrap: the stored column and its copy one turn on
+are both nodes. ``bilinear`` has a slope kink at every node, and the wrap is one
+more. ``bicubic`` is twice differentiable in azimuth and zenith angle except at
+the wrap, where the three-sample continuation leaves a slope kink of 1.8e-5 of
+the slope on a 6 degree grid (below 1e-6 on a 3 degree one), and its error
+beside the wrap is the interior error.
+
+**The zenith.** The zenith-angle axis starts at the zenith and the spline uses
+it one-sidedly; nothing joins the row at azimuth :math:`\phi` to the row at
+:math:`\phi + \pi`. The response at the zenith is single-valued when the stored
+zenith row is. A full-efield file must have that row single-valued in its
+turned-back form (or have it replaced, ``zenith_row_tolerance``), and its zenith
+is read from the stored node at azimuth 0. A scalar file's zenith row is not
+checked, so a row that varies with azimuth gives a zenith response that depends
+on the azimuth asked for. The slope along a great circle through the zenith has
+a kink: of order the grid step under ``bilinear`` and its cube under
+``bicubic``. The error keeps the spline's order there. For a pattern centred 3
+degrees off the zenith, within 6 degrees of it, ``bilinear`` gave 7.2e-3 and
+1.8e-3 at 6 and 3 degree steps and ``bicubic`` 2.9e-4 and 1.9e-5: second and
+fourth order, with a larger constant than in the interior
+(``tests/unit/test_core/test_beam_angular_interpolation.py``).
+
+**The grid edge and below the horizon.** The zenith-angle axis must reach the
+horizon. A direction below the horizon gets a zero response under either
+reading, so a beam that is not zero at the horizon steps there. Rows the file
+stores below the horizon are never evaluated, but they are data of the spline:
+``bilinear`` reads only the two rows around a direction, so they enter only
+between the last row above the horizon and the first below it, while
+``bicubic`` is a global spline whose value at every direction depends on every
+row, with weights falling about fourfold per row away.
+
+Against pyuvsim
+"""""""""""""""
+
+pyuvsim interpolates with the same pyuvdata function, bicubic unless its
+``BeamList`` is given ``spline_interp_opts``. With the same degrees on both
+sides (``{"kx": 1, "ky": 1}`` for ``bilinear``, ``{"kx": 3, "ky": 3}`` for
+``bicubic``), measured as a fraction of the largest visibility over 10 point
+sources from 0.8 to 86 degrees from the zenith (``tests/crossvalidation``,
+pyuvsim 1.4.0, macOS arm64):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Beam file
+     - ``bilinear``
+     - ``bicubic``
+   * - scalar Airy pattern of a 10 m dish, 2 degree grid
+     - 1.0e-14
+     - 1.0e-14
+   * - crossed dipoles, full-efield, 5 degree grid
+     - 1.5e-3
+     - 8.3e-7
+   * - ``HERA_NicCST.beamfits``, full-efield, 1 degree grid, pyuvsim's copy given
+       RadioSim's zenith row
+     - 5.5e-5
+     - 8.0e-7
+   * - the same, pyuvsim reading the stock file
+     - 1.7e-4
+     - 1.05e-4
+
+A scalar file is pyuvdata's own under either reading. A full-efield response
+differs between the samples by the two codes' interpolation errors, because
+pyuvsim interpolates the stored components: against pyuvsim's analytic
+``ShortDipoleBeam`` the dipole file errs by 2.0e-3 (RadioSim) and 1.8e-3
+(pyuvsim) under ``bilinear``, and 1.1e-6 and 6.5e-7 under ``bicubic``; on a 2.5
+degree grid by 3.7e-4 and 4.5e-4, and 5.9e-8 and 3.8e-8. Reading a file with the
+other spline than pyuvsim's changes the visibilities by 1.3e-2 (the Airy file)
+and 5.6e-3 (the HERA file). On the HERA file what is left under ``bicubic`` is
+the zenith row that ``zenith_row_tolerance`` replaces; under ``bilinear`` the
+zenith row and the interpolation basis both contribute.
 
 Path and provenance rules
 -------------------------
@@ -1457,6 +1548,7 @@ for that sign, so RadioSim asks for it:
      mode: shared_fits
      beam:
        kind: fits
+       angular_interpolation: bilinear
        path: beams/shared.beamfits
        time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
 
@@ -1561,6 +1653,7 @@ physics.
      mode: shared_fits
      beam:
        kind: fits
+       angular_interpolation: bilinear
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1
        time_convention: exp_plus_i_omega_t   # required of complex samples

@@ -763,6 +763,7 @@ def test_scientific_fingerprint_is_checkout_independent_for_a_fits_beam(tmp_path
             "mode": "shared_fits",
             "beam": {
                 "kind": "fits",
+                "angular_interpolation": "bilinear",
                 "path": str(beam_path),
                 "time_convention": "exp_plus_i_omega_t",
             },

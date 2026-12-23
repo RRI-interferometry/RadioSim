@@ -327,7 +327,11 @@ def test_validate_accepts_fits_schema_and_config_mode_delegates_runtime(
         tmp_path,
         beams={
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": beam_path.name},
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": beam_path.name,
+            },
         },
     )
     config_path = write_config_yaml(tmp_path, data)

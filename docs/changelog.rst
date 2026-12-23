@@ -177,6 +177,28 @@ Changed
 - New workflow ``.github/workflows/publish.yml``: a ``v*`` tag builds and
   publishes to PyPI through trusted publishing (no stored token), and a manual
   run publishes to TestPyPI only. Nothing has been uploaded to either index.
+- **Breaking (configuration): a FITS beam block must state
+  ``angular_interpolation``.** ``bilinear`` was the silent default; a
+  ``kind: fits`` block without the field is now refused at validation, and the
+  message names both readings (``bilinear``: second order, never beyond the
+  neighbouring samples; ``bicubic``: fourth order, can overshoot). Stating
+  ``bilinear`` reproduces the earlier results to the bit: for one scalar and one
+  full-efield BeamFITS run with the same beam files and run paths, the
+  document without the field at ``0490b6f2`` and the document with
+  ``bilinear`` give the same ``scientific_sha256`` and ``provenance_sha256``.
+  ``docs/user_guide/beam_models.rst`` now says what is interpolated where (real
+  and imaginary parts, the azimuth wrap, the zenith, the horizon, between
+  frequency samples). New tests: an analytic pattern 3 degrees off the zenith
+  sampled at 6 and 3 degrees, where bicubic's error falls by 15 to 18 and
+  bilinear's by 4.0 to 4.5 next to the zenith, beside the wrap and in between;
+  and three pyuvsim 1.4.0 comparisons under pyuvsim's matching
+  ``spline_interp_opts``. A scalar Airy file agrees to 1.0e-14 of the largest
+  visibility under either reading. Full-efield files differ by the two
+  interpolation errors, since pyuvsim interpolates the stored components:
+  crossed dipoles on a 5 degree grid 1.5e-3 (bilinear) and 8.3e-7 (bicubic),
+  and ``HERA_NicCST.beamfits`` with RadioSim's zenith row given to pyuvsim too
+  5.5e-5 and 8.0e-7 (1.7e-4 and 1.05e-4 against the stock file). pyuvsim's own
+  default spline is bicubic.
 
 [0.5.0] - 2026-12-22
 --------------------

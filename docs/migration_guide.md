@@ -35,6 +35,28 @@ release; `docs/changelog.rst` says which release each change shipped in.
   (`jax_device_index_forbidden`). Documents with `cpu` or `runtime_default` need
   no change and keep their digests.
 
+## A FITS beam block states `angular_interpolation`
+
+`angular_interpolation` has no default any more. Add it to every `kind: fits`
+block, in `shared_fits`, `per_antenna_fits` and `mixed` assignments:
+
+```yaml
+beams:
+  mode: shared_fits
+  beam:
+    kind: fits
+    path: beams/shared.beamfits
+    angular_interpolation: bilinear   # or bicubic
+```
+
+`bilinear` is what a block without the field used to get, and gives the same
+visibilities, `scientific_sha256` and `provenance_sha256` as before. A block
+without it is refused at validation with a message naming both readings. When
+comparing with pyuvsim, note that pyuvsim's default is bicubic
+(`BeamList(spline_interp_opts=None)`); give it `{"kx": 1, "ky": 1}` to match
+`bilinear`. See "Interpolation between the samples of a BeamFITS file" in
+`docs/user_guide/beam_models.rst`.
+
 ## Ionosphere geometry: antennas above the shell, and the check before a solve
 
 - `jones.Z` with `antenna_geometry: per_antenna` refuses, at setup, an antenna
@@ -133,8 +155,9 @@ dipoles near the zenith on a 2 degree azimuth grid, and 12% of the peak visibili
 for a test file with 45 degree azimuth cells, whose error fell from 12.5% to 0.32%. `scientific_sha256` changes for every run with such a file. Scalar
 (`normalization: peak`) files keep theirs.
 
-`angular_interpolation: bicubic` is new for both kinds of file and opt-in;
-`bilinear` stays the default. See "Interpolation between the samples of a BeamFITS
+`angular_interpolation: bicubic` is new for both kinds of file. The field is
+now required, with no default (see "A FITS beam block states
+`angular_interpolation`" above). See "Interpolation between the samples of a BeamFITS
 file" in `docs/user_guide/beam_models.rst`.
 
 ## BeamFITS files with complex samples need `time_convention`
@@ -148,6 +171,7 @@ beams:
   mode: shared_fits
   beam:
     kind: fits
+    angular_interpolation: bilinear
     path: beams/shared.beamfits
     time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
 ```
@@ -1804,6 +1828,7 @@ beams:
   mode: shared_fits
   beam:
     kind: fits
+    angular_interpolation: bilinear
     path: beams/shared.beamfits
     normalization: uvbeam_peak_common_v1   # was: peak (still the default)
 ```
@@ -1873,6 +1898,7 @@ beams:
   mode: shared_fits
   beam:
     kind: fits
+    angular_interpolation: bilinear
     path: HERA_NicCST.beamfits
     normalization: uvbeam_peak_common_v1
     file_normalization: physical   # default: peak

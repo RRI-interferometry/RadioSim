@@ -1104,7 +1104,11 @@ def test_aperture_physics_on_a_fits_beam_is_rejected_as_a_family(
             tmp_path,
             {
                 "mode": "shared_fits",
-                "beam": {"kind": "fits", "path": str(tmp_path / "beam.fits")},
+                "beam": {
+                    "kind": "fits",
+                    "angular_interpolation": "bilinear",
+                    "path": str(tmp_path / "beam.fits"),
+                },
                 "aperture_physics": _aperture_physics(blockage=_blockage(0.15)),
             },
         )
@@ -1575,7 +1579,11 @@ def _fits_beams(mode: str, tmp_path: Path) -> dict[str, Any]:
     if mode == "shared_fits":
         return {
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": str(tmp_path / "beam.fits")},
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": str(tmp_path / "beam.fits"),
+            },
         }
     if mode == "per_antenna_fits":
         return {
@@ -1583,7 +1591,11 @@ def _fits_beams(mode: str, tmp_path: Path) -> dict[str, Any]:
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": number},
-                    "beam": {"kind": "fits", "path": str(tmp_path / "beam.fits")},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": str(tmp_path / "beam.fits"),
+                    },
                 }
                 for number in (0, 1)
             ],
@@ -2334,7 +2346,11 @@ def _efield_transport(tmp_path: Path) -> Path:
 
 
 def _fits_source(path: Path, normalization: str | None) -> dict[str, Any]:
-    source: dict[str, Any] = {"kind": "fits", "path": str(path)}
+    source: dict[str, Any] = {
+        "kind": "fits",
+        "angular_interpolation": "bilinear",
+        "path": str(path),
+    }
     if normalization is not None:
         source["normalization"] = normalization
     return source
