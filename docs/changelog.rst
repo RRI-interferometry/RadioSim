@@ -44,6 +44,35 @@ Fixed
   ``dY_2000A`` now says the UVFITS and Measurement Set exports do (6 and 2
   interpolations of each on the ``radiosim init`` template).
 
+- **``BeamSystem.voltage_operator_ceiling`` works for an offset dual reflector
+  (row D2).** It raised ``AttributeError`` for an antenna with
+  ``beams.model.kind: offset_dual_reflector``, whose evaluator had no
+  ``native_operator_ceiling``. It now returns ``1``, a bound proved in the
+  evaluator's docstring from ``E = a I - c [[0, 1], [-1, 0]]``: the singular
+  values are ``|a -+ i c|``, each a transform of non-negative aperture weights
+  over their own sum. On a grid of 2232 visible directions at 100 and 300 MHz
+  for three conic pairs and one shaped pair (the test fixtures), the largest
+  singular value was 1 + 4.4e-16 (a compensated Gregorian on boresight, where
+  the bound is attained) and 0.99911 to 0.99999 for the others. No run path
+  changed: the only caller is ``solve_mmode``, and ``Simulator.run()``
+  refuses this beam model (``mmode_offset_dual_reflector``) before calling it;
+  only a direct ``solve_mmode`` call reaches the ceiling.
+
+- **``mmode_characterization_record`` accepts a run with pointing offsets
+  (row D2).** It re-derived the solver's beam groups with a key of its own
+  that read ``azimuth_offset_rad`` from every pointing offset, so an
+  ``hour_angle_declination`` offset on an equatorial mount raised
+  ``AttributeError``, and an ``azimuth_tilt`` offset was refused as an invalid
+  beam parameter identity: the solver keys each group by
+  ``BeamSystem.response_key``, built from the antenna's body frame. The record
+  now rebuilds that same key from the retained assignment and the site
+  latitude, for either form. In the scalar m-mode family with the two
+  antennas pointed apart (``lmax`` 32, ``quadrature_nside`` 16), both forms now
+  give a record with two beam groups. The record, ``scientific_sha256`` and
+  ``provenance_sha256`` of the family without an offset did not change (one
+  run before and after). Nothing in ``src`` calls this function; ``run()``,
+  ``save()`` and the CLI were not affected.
+
 Documentation hosting
 ^^^^^^^^^^^^^^^^^^^^^
 

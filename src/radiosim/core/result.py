@@ -1520,6 +1520,40 @@ def _characterization_identity(
     )
 
 
+def _characterization_response_key(
+    handler_id: str, assignment: Any, result: SimulationResult
+) -> str:
+    """Return the producer's response key for one mispointed or rough antenna.
+
+    The m-mode solver groups its beam rows by ``BeamSystem.response_key``,
+    which keys a pointing offset by the antenna's resolved body frame and a
+    surface error by its RMS.  The record is accepted only if it re-derives the
+    same partition and the same ``response_key`` literal, so the key is rebuilt
+    here from the retained assignment and the site latitude exactly as
+    :func:`radiosim.core.beam.runtime.load_beam_system` builds it, for either
+    pointing form.  Squint and full-efield antennas are outside the record's
+    scope and refused before this point, so their halves of the key are absent.
+    """
+    from radiosim.core.beam.body_frame import resolve_body_frame
+    from radiosim.core.beam.runtime import (
+        _frame_site_latitude,  # pyright: ignore[reportPrivateUsage]
+        _response_key,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    latitude_rad = math.radians(result.instrument.location.latitude_deg)
+    try:
+        frame = resolve_body_frame(
+            assignment.mount_type,
+            assignment.pointing,
+            _frame_site_latitude(latitude_rad, assignment),
+        )
+    except (TypeError, ValueError) as error:
+        raise InvalidResultError(
+            "characterization beam pointing does not resolve to a body frame"
+        ) from error
+    return _response_key(handler_id, frame, assignment.surface_error)
+
+
 def _characterization_beams(
     phase: Mapping[str, object], result: SimulationResult
 ) -> list[dict[str, object]]:
@@ -1556,27 +1590,7 @@ def _characterization_beams(
         handler_id = assigned_handlers[antenna.id]
         key = handler_id
         if assignment.pointing is not None or assignment.surface_error is not None:
-            pointing = assignment.pointing
-            surface_error = assignment.surface_error
-            payload = {
-                "kind": "beam_response_key",
-                "handler_id": handler_id,
-                "pointing": None
-                if pointing is None
-                else {
-                    "azimuth_offset_rad": pointing.azimuth_offset_rad.hex().lower(),
-                    "elevation_offset_rad": pointing.elevation_offset_rad.hex().lower(),
-                },
-                "surface_error": None
-                if surface_error is None
-                else {"rms_surface_error_m": surface_error.rms_surface_error_m.hex()},
-            }
-            digest = hashlib.sha256(
-                json.dumps(
-                    payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-                ).encode("utf-8")
-            ).hexdigest()
-            key = f"{handler_id}+{digest[:16]}"
+            key = _characterization_response_key(handler_id, assignment, result)
         groups.setdefault(key, []).append(index)
         handler_ids[key] = handler_id
     _characterization_require(len(rows) == len(groups), "beam group count")

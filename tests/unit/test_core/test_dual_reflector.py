@@ -619,6 +619,47 @@ def test_shaping_a_compensated_pair_brings_geometric_cross_polarization_back(
     assert 1.0 < shaped.max_polarization_rotation_deg < 10.0
 
 
+# --- the voltage operator ceiling ----------------------------------------------
+
+
+_CEILING_PAIRS: dict[str, dict[str, Any]] = {
+    **_PAIRS,
+    "shaped_uniform": {"feed": _FEED_16, "shaping": _SHAPINGS["uniform"][0]},
+}
+
+
+@pytest.mark.parametrize("pair", list(_CEILING_PAIRS))
+def test_the_voltage_operator_ceiling_bounds_every_sampled_response(
+    tmp_path: Path, pair: str
+) -> None:
+    """``BeamSystem.voltage_operator_ceiling`` is ``1`` and no singular value of
+    ``E`` on a dense grid of the visible hemisphere exceeds it.
+
+    The oracle is the singular values from ``numpy.linalg.svd`` of every
+    evaluated matrix, not the structure ``a I - c J`` the bound is derived
+    from.  On boresight a compensated pair has ``t = 0`` and attains ``1``, so
+    the ceiling is not loose there.
+    """
+    system = _beam_system(tmp_path, _beams(**_CEILING_PAIRS[pair]), receptors=_LINEAR)
+    altitude = np.linspace(0.0, np.pi / 2, 31)
+    azimuth = np.linspace(-np.pi, np.pi, 72, endpoint=False)
+    alt, az = (grid.reshape(-1) for grid in np.meshgrid(altitude, azimuth))
+    eps = float(np.finfo(np.float64).eps)
+    for frequency in (1.0e8, 3.0e8):
+        ceiling = system[0].voltage_operator_ceiling(ANT0, frequency_hz=frequency)
+        assert ceiling == 1.0
+        jones = _evaluate(system, alt, az, frequency)
+        largest = np.linalg.svd(jones, compute_uv=False)[:, 0]
+        assert np.all(np.isfinite(largest))
+        assert float(np.max(largest)) <= ceiling * (1.0 + 64.0 * eps)
+        if pair == "compensated_gregorian":
+            boresight = _evaluate(
+                system, np.array([np.pi / 2]), np.array([0.0]), frequency
+            )
+            top = np.linalg.svd(boresight, compute_uv=False)[0, 0]
+            assert top == pytest.approx(1.0, abs=1e-12)
+
+
 # --- refusals ------------------------------------------------------------------
 
 

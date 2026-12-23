@@ -967,6 +967,30 @@ class OffsetDualReflectorEvaluator:
         self._require_frequency(frequency_hz)
         return _C_M_PER_S / frequency_hz / self._optics.diameter_m
 
+    def native_operator_ceiling(self, frequency_hz: float) -> float:
+        """Return ``1``: no singular value of ``E`` exceeds it, at any frequency.
+
+        Proof, for the sums :meth:`_level` actually evaluates.  Write ``m_j``
+        for the node weights ``A dA`` of :meth:`DualReflectorOptics.aperture_nodes`
+        mirrored onto the whole aperture, ``t_j`` for the rotation angle and
+        ``phi_j = k . u_j``.  Each ``m_j = sqrt(P_feed det) dA_w`` is
+        non-negative: ``P_feed`` is a squared voltage, ``det`` an absolute
+        value and ``dA_w`` a product of positive Gauss-Legendre or midpoint
+        weights with ``rho > 0``; the rotation ``turn / |turn|`` has modulus
+        ``1``.  Then ``a = sum m cos t exp(i phi) / sum m`` and
+        ``c = sum m sin t exp(i phi) / sum m``.  ``E = a I - c J`` with
+        ``J = [[0, 1], [-1, 0]]`` is normal, because ``J`` is orthogonal and
+        commutes with ``I``; ``J`` has eigenvalues ``+-i`` on an orthonormal
+        pair, so the singular values of ``E`` are ``|a -+ i c|``, which is
+        ``|sum m exp(i (phi -+ t))| / sum m <= sum m / sum m = 1`` by the
+        triangle inequality.  The bound does not use the quadrature's
+        convergence, so it holds at every refinement level, and in exact
+        arithmetic; a rounded evaluation can exceed it by that rounding.  A
+        compensated pair attains it on boresight (``t = 0``, ``phi = 0``).
+        """
+        self._require_frequency(frequency_hz)
+        return 1.0
+
     def _require_frequency(self, frequency_hz: float) -> None:
         if type(frequency_hz) is not float or not math.isfinite(frequency_hz):
             raise NonFiniteBeamResponseError(
