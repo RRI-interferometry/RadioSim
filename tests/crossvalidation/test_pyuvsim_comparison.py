@@ -361,6 +361,7 @@ def _run_radiosim(
     channel_width_hz: float = CHANNEL_WIDTH_HZ,
     receptors=None,
     beams=None,
+    angular_interpolation: str = "bilinear",
 ):
     from radiosim import Simulator
 
@@ -392,7 +393,7 @@ def _run_radiosim(
                 "mode": "shared_fits",
                 "beam": {
                     "kind": "fits",
-                    "angular_interpolation": "bilinear",
+                    "angular_interpolation": angular_interpolation,
                     "path": str(beamfits),
                 },
             }
@@ -444,11 +445,14 @@ def _pyuvsim_cube(
     sky,
     beam=None,
     antenna_beamfits: dict[int, Path] | None = None,
+    spline_interp_opts: dict[str, int] | None = None,
 ) -> np.ndarray:
     """Evaluate the same cube with ``pyuvsim``'s own engine.
 
     ``antenna_beamfits`` gives each antenna number its own beam file; without it
     every antenna carries the one beam ``beamfits`` or ``beam`` names.
+    ``spline_interp_opts`` is pyuvsim's own ``BeamList`` setting for the angular
+    spline; ``None`` keeps its default, a bicubic spline.
 
     The antenna positions, the two-part UTC instants, the frequencies and the
     baseline ordering are taken from RadioSim's *resolved* result rather than
@@ -460,11 +464,14 @@ def _pyuvsim_cube(
     from pyuvsim.uvsim import UVTask
 
     if antenna_beamfits is None:
-        beam_list = BeamList([_pyuvsim_beam(beamfits, beam)])
+        beam_list = BeamList(
+            [_pyuvsim_beam(beamfits, beam)], spline_interp_opts=spline_interp_opts
+        )
         beam_index = {antenna.id.number: 0 for antenna in result.instrument.antennas}
     else:
         beam_list = BeamList(
-            [_pyuvsim_beam(path) for path in antenna_beamfits.values()]
+            [_pyuvsim_beam(path) for path in antenna_beamfits.values()],
+            spline_interp_opts=spline_interp_opts,
         )
         beam_index = {number: i for i, number in enumerate(antenna_beamfits)}
     telescope = Telescope(TELESCOPE_NAME, _earth_location(), beam_list)
@@ -1932,3 +1939,223 @@ def test_two_complex_beams_match_pyuvsim_under_the_minus_reading(tmp_path):
             assert value < TWO_BEAM_TOLERANCE, (name, metrics)
         else:
             assert value > 0.1, (name, metrics)
+
+
+# --- the angular interpolation of a gridded beam ---------------------------------
+
+#: pyuvsim's ``BeamList.spline_interp_opts`` for each of RadioSim's readings.
+#: Both codes then build the same ``RectBivariateSpline`` through pyuvdata.
+PYUVSIM_SPLINE = {"bilinear": {"kx": 1, "ky": 1}, "bicubic": {"kx": 3, "ky": 3}}
+
+# Unpolarized, from 4 to 58 degrees of zenith angle over the three samples.
+GRIDDED_BEAM_RA_DEG = (20.0, 25.0, 15.0, 22.0, *DISPLACED_DIPOLE_RA_DEG)
+GRIDDED_BEAM_DEC_DEG = (-30.72, -26.0, -35.0, -31.5, *DISPLACED_DIPOLE_DEC_DEG)
+GRIDDED_BEAM_FLUX_JY = (3.0, 1.5, 2.25, 0.75, *DISPLACED_DIPOLE_FLUX_JY)
+
+
+def _write_gridded_beamfits(path: Path, kind: str, step_deg: float) -> Path:
+    """A real beam on a coarse grid, so the interpolation between nodes shows.
+
+    ``airy`` is the scalar voltage ``2 J1(x) / x`` of a 10 m aperture,
+    ``x = pi D sin(za) / lambda``, on both co-polar diagonals: RadioSim's
+    scalar ``peak`` subset.  ``dipoles`` is the crossed short dipoles of
+    :func:`_write_displaced_dipole_beamfits` with no displacement, a
+    full-efield file.  Every observed channel is a stored one, so nothing is
+    interpolated in frequency.
+    """
+    from pyuvdata import UVBeam
+    from scipy.special import j1
+
+    azimuth = np.deg2rad(np.arange(0.0, 360.0, step_deg))
+    zenith_angle = np.deg2rad(np.arange(0.0, 90.0 + step_deg / 2.0, step_deg))
+    frequencies = np.array([1.1e8, *FREQUENCIES_HZ], dtype=np.float64)
+    za, az = np.meshgrid(zenith_angle, azimuth, indexing="ij")
+    data = np.zeros(
+        (2, 2, frequencies.size, zenith_angle.size, azimuth.size), dtype=np.complex128
+    )
+    if kind == "airy":
+        x = (
+            np.pi
+            * ANTENNA_DIAMETER_M
+            * np.sin(za)[None]
+            * frequencies[:, None, None]
+            / SPEED_OF_LIGHT_M_PER_S
+        )
+        safe = np.where(x == 0.0, 1.0, x)
+        voltage = np.where(x == 0.0, 1.0, 2.0 * j1(safe) / safe)
+        data[0, 0] = voltage
+        data[1, 1] = voltage
+    else:
+        assert kind == "dipoles"
+        dipoles = np.array(
+            [
+                [-np.sin(az), np.cos(az)],
+                [np.cos(za) * np.cos(az), np.cos(za) * np.sin(az)],
+            ]
+        )
+        data[...] = dipoles[:, :, None]
+    beam = UVBeam.new(
+        telescope_name="RadioSim crossvalidation gridded beam",
+        data_normalization="peak",
+        freq_array=frequencies,
+        feed_name="crossval",
+        feed_version="1",
+        model_name=f"gridded {kind}",
+        model_version="1",
+        feed_array=np.array(["x", "y"]),
+        x_orientation="east",
+        mount_type="fixed",
+        axis1_array=azimuth,
+        axis2_array=zenith_angle,
+        bandpass_array=np.ones(frequencies.size, dtype=np.float64),
+        data_array=data,
+        history="RadioSim angular-interpolation cross-validation beam. ",
+    )
+    beam.write_beamfits(str(path), clobber=True)
+    return path
+
+
+def _gridded_beam_differences(
+    tmp_path: Path, kind: str, step_deg: float
+) -> dict[str, float]:
+    """Largest relative difference of every RadioSim reading from every pyuvsim one.
+
+    Keys are ``<radiosim>_vs_<pyuvsim>``; values are divided by the largest
+    pyuvsim visibility of the same pyuvsim reading.  RadioSim's cube is mapped
+    as ``conj(V) exp(+2j pi w)``, the writers' mapping, which also takes
+    pyuvsim's anti-diagonal reading of a scalar file to RadioSim's diagonal one
+    for an unpolarized sky.
+
+    For ``dipoles`` the field the file samples is pyuvdata's own
+    ``ShortDipoleBeam``, so pyuvsim also evaluates it without a grid:
+    ``radiosim_<reading>_vs_analytic`` and ``pyuvsim_<reading>_vs_analytic``
+    are each code's interpolation error.
+    """
+    from astropy.utils import iers
+    from pyuvdata.analytic_beam import ShortDipoleBeam
+
+    assert pyuvsim.__version__ == REFERENCE_PYUVSIM_VERSION
+    beamfits = _write_gridded_beamfits(tmp_path / f"{kind}.beamfits", kind, step_deg)
+    beams_block = {
+        "airy": {},
+        "dipoles": {"normalization": "uvbeam_peak_common_v1"},
+    }[kind]
+    iers_table = iers.IERS_A.open(iers.IERS_A_FILE)
+    with (
+        iers.conf.set_temp("auto_download", False),
+        iers.earth_orientation_table.set(iers_table),
+    ):
+        skyh5 = tmp_path / "sky.skyh5"
+        sky = _write_sky(
+            skyh5,
+            iquv_by_source=tuple((f, 0.0, 0.0, 0.0) for f in GRIDDED_BEAM_FLUX_JY),
+            ra_deg=GRIDDED_BEAM_RA_DEG,
+            dec_deg=GRIDDED_BEAM_DEC_DEG,
+        )
+        layout = _write_layout(tmp_path / "array.txt")
+        ours = {}
+        theirs = {}
+        for method, spline in PYUVSIM_SPLINE.items():
+            result = _run_radiosim(
+                array=layout,
+                beamfits=beamfits,
+                skyh5=skyh5,
+                jones=None,
+                beams={
+                    "mode": "shared_fits",
+                    "beam": {
+                        "kind": "fits",
+                        "path": str(beamfits),
+                        "angular_interpolation": method,
+                        **beams_block,
+                    },
+                },
+                output=tmp_path / f"out-{method}",
+            )
+            ours[method] = _unprojected(result)
+            theirs[method] = _pyuvsim_cube(
+                result, beamfits, sky, spline_interp_opts=spline
+            )
+        analytic = (
+            _pyuvsim_cube(result, None, sky, beam=ShortDipoleBeam())
+            if kind == "dipoles"
+            else None
+        )
+
+    def relative(cube: np.ndarray, reference: np.ndarray) -> float:
+        return float(np.max(np.abs(cube - reference)) / np.max(np.abs(reference)))
+
+    differences = {
+        f"{mine}_vs_{other}": relative(ours[mine], theirs[other])
+        for mine in ours
+        for other in theirs
+    }
+    if analytic is not None:
+        for method in PYUVSIM_SPLINE:
+            differences[f"radiosim_{method}_vs_analytic"] = relative(
+                ours[method], analytic
+            )
+            differences[f"pyuvsim_{method}_vs_analytic"] = relative(
+                theirs[method], analytic
+            )
+    return differences
+
+
+def test_a_scalar_airy_file_matches_pyuvsim_under_each_interpolation(tmp_path):
+    """Same spline, same scalar samples: the codes agree to round-off.
+
+    RadioSim's scalar ``peak`` path hands the stored samples to pyuvdata's
+    ``az_za_simple`` interpolation unchanged, which is what pyuvsim calls, so
+    with pyuvsim's ``spline_interp_opts`` set to the same degrees the two cubes
+    must agree to rounding.  The 2 degree grid puts the main lobe (first null
+    near 15 degrees at 140 MHz) across seven rows, so the two readings differ
+    by a few per cent: that difference is the control.
+
+    Measured 2026-12-23 on macOS arm64: 9.2e-15 and 9.3e-15 of the largest
+    visibility for the matching readings, 3.0e-2 and 3.1e-2 for the crossed
+    ones.  The tolerance is ten times the round-off measured.
+    """
+    differences = _gridded_beam_differences(tmp_path, "airy", 2.0)
+    _emit_metrics("gridded_airy", differences)
+    for method in PYUVSIM_SPLINE:
+        assert differences[f"{method}_vs_{method}"] < 1e-13, differences
+    assert differences["bilinear_vs_bicubic"] > 1e-2, differences
+    assert differences["bicubic_vs_bilinear"] > 1e-2, differences
+
+
+def test_a_full_efield_file_matches_pyuvsim_to_each_interpolation_bound(tmp_path):
+    """Same spline, different components: the codes agree to the spline error.
+
+    pyuvsim interpolates the stored (azimuth, zenith-angle) components; RadioSim
+    interpolates them turned back by the azimuth, ``K = J R(az)^T``, and turns
+    the result forward again.  At a node the two agree; between nodes each
+    reading errs by its own interpolation bound, so neither code is the
+    reference for the other.  The field is pyuvdata's ``ShortDipoleBeam``,
+    which pyuvsim also evaluates analytically, and that is the reference.
+
+    Bounds, per voltage at a 5 degree step ``h``: a linear interpolant errs by
+    ``h**2 |f2| / 8`` and a cubic spline by ``5 h**4 |f4| / 384`` per axis,
+    ``fn`` the n-th derivative.  Along the zenith angle ``|fn| <= 1``.  Along
+    azimuth the stored components vary as ``cos(az)`` (``|fn| <= 1``) and the
+    turned-back ones as ``cos(2 az) (1 - cos za) / 2`` (``|fn| <= 2**n 0.235``
+    down to the lowest source, 58 degrees from the zenith).  A visibility is a
+    product of two voltages, so twice the larger sum: 3.7e-3 for bilinear and
+    7.2e-6 for bicubic, the tolerances against the analytic cube; the
+    difference between the codes is held to twice that.
+
+    Measured 2026-12-23 on macOS arm64 against the analytic cube: RadioSim
+    2.2e-3 (bilinear) and 1.1e-6 (bicubic), pyuvsim 1.7e-3 and 2.2e-7; between
+    the codes 1.4e-3 and 9.0e-7.  At a 2.5 degree step these fall to 4.0e-4 and
+    4.5e-8, 3.8e-4 and 1.4e-8, 4.0e-4 and 4.1e-8.  On this source set the
+    stored basis is the more accurate one, as the bound says for large zenith
+    angles; the turned-back basis wins next to the zenith, where the stored
+    components turn once per turn of azimuth.
+    """
+    differences = _gridded_beam_differences(tmp_path, "dipoles", 5.0)
+    _emit_metrics("gridded_dipoles", differences)
+    bound = {"bilinear": 3.7e-3, "bicubic": 7.2e-6}
+    for method, tolerance in bound.items():
+        assert differences[f"radiosim_{method}_vs_analytic"] < tolerance, differences
+        assert differences[f"pyuvsim_{method}_vs_analytic"] < tolerance, differences
+        assert differences[f"{method}_vs_{method}"] < 2.0 * tolerance, differences
+    assert differences["bicubic_vs_bicubic"] < differences["bilinear_vs_bilinear"] / 100
