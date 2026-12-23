@@ -379,6 +379,120 @@ def test_pool_work_is_recorded_for_the_run_that_submitted_it() -> None:
         assert record[quantity]["predicted"] is False
 
 
+def _callback_reads(
+    pool: Any, table: Any, mjd: float
+) -> tuple[threading.Thread, threading.Thread]:
+    """Register a done callback that reads ``mjd`` while the work item is still
+    running, so the pool's worker runs the callback; return the registering
+    thread and the thread the callback ran in."""
+    release, called = threading.Event(), threading.Event()
+    ran_in: list[threading.Thread] = []
+
+    def callback(_future: Any) -> None:
+        ran_in.append(threading.current_thread())
+        _read_at(table, mjd)
+        called.set()
+
+    future = pool.submit(release.wait, 30.0)
+    future.add_done_callback(callback)
+    release.set()
+    assert called.wait(30.0)
+    return threading.current_thread(), ran_in[0]
+
+
+def test_a_done_callback_is_recorded_for_the_run_that_registered_it() -> None:
+    """Run C grows a shared pool and stays open; run B registers a done callback
+    on work it submits to that pool.  The callback runs in the worker C started,
+    and its read enters B's record and not C's."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    table = installed_iers().table
+    boundary = _boundary()
+    reads_c, reads_b = EarthOrientationReads(), EarthOrientationReads()
+    c_open, c_close = threading.Event(), threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def run_c() -> None:
+            with recording_earth_orientation_reads(reads_c):
+                pool.submit(int).result()
+                c_open.set()
+                c_close.wait(30.0)
+
+        thread_c = threading.Thread(target=run_c)
+        thread_c.start()
+        assert c_open.wait(30.0)
+        try:
+            with recording_earth_orientation_reads(reads_b):
+                registered_in, ran_in = _callback_reads(pool, table, boundary - 15.5)
+        finally:
+            c_close.set()
+            thread_c.join()
+    assert ran_in is not registered_in
+    for quantity in QUANTITIES:
+        assert reads_c.rows(quantity) == ()
+        assert reads_b.record()[quantity]["first_row_mjd"] == boundary - 16.0
+        assert reads_b.record()[quantity]["last_row_mjd"] == boundary - 15.0
+
+
+def test_a_run_s_done_callback_on_a_worker_it_did_not_start_is_recorded() -> None:
+    """A pool grown before any recording; the run's own done callback, run in
+    that pool's worker, enters the run's record."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    table = installed_iers().table
+    boundary = _boundary()
+    reads = EarthOrientationReads()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(int).result()
+        with recording_earth_orientation_reads(reads):
+            registered_in, ran_in = _callback_reads(pool, table, boundary - 25.5)
+    assert ran_in is not registered_in
+    for quantity in QUANTITIES:
+        assert reads.record()[quantity]["first_row_mjd"] == boundary - 26.0
+        assert reads.record()[quantity]["last_row_mjd"] == boundary - 25.0
+
+
+def test_a_refused_second_start_leaves_the_thread_as_it_was() -> None:
+    reads = EarthOrientationReads()
+    with recording_earth_orientation_reads(reads):
+        worker = threading.Thread(target=int)
+        worker.start()
+        worker.join()
+        with pytest.raises(RuntimeError):
+            worker.start()
+        assert "run" not in vars(worker)
+
+
+def test_a_hook_wrapped_by_other_code_is_left_in_place() -> None:
+    """Another library wraps ``ThreadPoolExecutor.submit`` while a recording is
+    open and unwinds after it closes: closing the recording does not clobber
+    that wrapper, and recording still works afterwards."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    original = ThreadPoolExecutor.__dict__["submit"]
+    table = installed_iers().table
+    boundary = _boundary()
+    with recording_earth_orientation_reads(EarthOrientationReads()):
+        inner = ThreadPoolExecutor.submit
+
+        def other_submit(self: Any, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+            return inner(self, fn, *args, **kwargs)
+
+        ThreadPoolExecutor.submit = other_submit  # type: ignore[method-assign]
+    try:
+        assert ThreadPoolExecutor.__dict__["submit"] is other_submit
+        reads = EarthOrientationReads()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with recording_earth_orientation_reads(reads):
+                pool.submit(_read_at, table, boundary - 30.5).result()
+            pool.submit(_read_at, table, boundary + 3.5).result()
+        for quantity in QUANTITIES:
+            assert reads.record()[quantity]["first_row_mjd"] == boundary - 31.0
+            assert reads.record()[quantity]["last_row_mjd"] == boundary - 30.0
+    finally:
+        ThreadPoolExecutor.submit = original  # type: ignore[method-assign]
+
+
 def test_a_thread_left_over_from_a_closed_recording_records_nothing() -> None:
     """A thread started inside a recording that outlives it adds nothing to
     the record once the recording has closed."""

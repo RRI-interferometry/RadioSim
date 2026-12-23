@@ -120,19 +120,22 @@ a solver is expected to read. While :meth:`~radiosim.Simulator.preflight`,
 :meth:`~radiosim.Simulator.build_solve_request` and
 :meth:`~radiosim.Simulator.run` work, every UT1-UTC and polar-motion
 interpolation of the pinned table that the simulator's own code makes is noted
-(:class:`radiosim.core.iers.EarthOrientationReads`): the calling thread's, and
-those of the worker threads and thread pools it starts
-(``execution.solver.workers``, the m-mode dense-screen pool). Reads by other
-code running in the same process at the same time -- another thread, a second
-``Simulator``, an export of an earlier result -- are not, so two simulations
-running at once each get the record they would get alone (measured on the test
-documents of ``tests/unit/test_core/test_earth_orientation_use.py``: a run whose
-own reads were all measured rows says ``predicted: false`` while another thread
-reads a predicted instant throughout, and two simulators in two threads each
-match their record made alone). Running simulations at once in one process
-still needs one pin held around all of them (see
-:func:`radiosim.core.iers.pinned_earth_orientation`), because the pin sets
-astropy's process-global table. The table is interpolated
+(:class:`radiosim.core.iers.EarthOrientationReads`): the calling thread's, those
+of the threads it starts, the work it submits to a thread pool
+(``execution.solver.workers``, the m-mode dense-screen pool) and the ``Future``
+done callbacks it registers, in whichever thread they run. A pool's own worker
+threads belong to no run, whichever run made the pool grow. Reads by other code
+running in the same process at the same time -- another thread, a second
+``Simulator``, an export of an earlier result -- are not noted. Two simulations
+running at once in one process each get the record they would get alone only
+when one :func:`radiosim.core.iers.pinned_earth_orientation` is held around both:
+the pin sets astropy's process-global table, and two pins that overlap give a
+different table, with downloads permitted, and empty records. With one pin
+held around both, it was measured on the test documents of
+``tests/unit/test_core/test_earth_orientation_use.py``: a run whose own reads
+were all measured rows says ``predicted: false`` while another thread reads a
+predicted instant throughout, and two simulators in two threads each match
+their record made alone. The table is interpolated
 linearly between the row at or below an instant and the row above it, so a read
 uses a predicted value once its instant lies strictly after the last measured
 row. The reads include, for example:

@@ -36,9 +36,10 @@ The policy is:
   last covered date, the installed ``astropy-iers-data`` version, and the
   remedy.
 * **Recorded per run.**  :func:`recording_earth_orientation_reads` notes the
-  rows the enclosed code reads -- its thread and the threads and pool work it
-  starts -- and no other code's, so a result's ``earth_orientation`` record
-  describes that run alone.
+  rows the enclosed code reads -- its thread, and the threads, pool work and
+  ``Future`` done callbacks it starts or registers -- and no other code's, so a
+  result's ``earth_orientation`` record describes that run alone (concurrent
+  runs need one :func:`pinned_earth_orientation` held around all of them).
 """
 
 from __future__ import annotations
@@ -415,7 +416,7 @@ _OPEN_RECORDINGS: ContextVar[tuple[_OpenRecording, ...]] = ContextVar(
 _WATCHED: dict[int, tuple[Any, int]] = {}
 _OPEN_COUNT = 0
 _HOOKS_LOCK = threading.Lock()
-_SAVED_THREAD_HOOKS: dict[str, Any] = {}
+_SAVED_THREAD_HOOKS: dict[str, tuple[Any, Any, Any]] = {}
 
 
 def _rows_read(table: Any, jd1: Any, jd2: Any) -> np.ndarray:
@@ -494,56 +495,108 @@ def _call_with_recordings(
 
 
 def _install_thread_hooks() -> None:
-    """Carry the open recordings into pool work and new threads.
+    """Carry the open recordings into pool work, done callbacks and new threads.
 
     Python 3.11 copies no context into a new thread or a ``ThreadPoolExecutor``
     work item, so without these the reads of a run's own workers would be
-    noted to no recording.  ``ThreadPoolExecutor.submit`` (which ``map`` calls)
-    runs each work item with the submitter's recordings -- none when the
-    submitter has none, so a pool thread a run started that later serves other
-    code notes nothing for the run.  ``Thread.start`` gives a new thread its
-    starter's recordings.  Only RadioSim's own context variable is touched.
+    noted to no recording.
+
+    * ``ThreadPoolExecutor.submit`` (which ``map`` calls) runs each work item
+      with the submitter's recordings -- none when the submitter has none.  The
+      pool's own worker threads, which ``submit`` starts, start with no
+      recordings, so a worker serves every later submitter on equal terms
+      (a pool ``initializer`` is part of no run).
+    * ``Future.add_done_callback`` runs each callback with the recordings of
+      the code that registered it, in whichever thread completes the future.
+    * ``Thread.start`` gives any other new thread its starter's recordings.
+
+    Only RadioSim's own context variable is touched.  Each hook passes straight
+    through while no recording is open, so one left in place under another
+    library's wrapper (see :func:`_remove_thread_hooks`) changes nothing.
     Called with ``_HOOKS_LOCK`` held.
     """
     import concurrent.futures
 
     executor = concurrent.futures.ThreadPoolExecutor
+    future_type = concurrent.futures.Future
     submit = executor.submit
+    add_done_callback = future_type.add_done_callback
     start = threading.Thread.start
-    _SAVED_THREAD_HOOKS["submit"] = executor.__dict__["submit"]
-    _SAVED_THREAD_HOOKS["start"] = threading.Thread.__dict__["start"]
 
     def submit_with_recordings(
         self: Any, fn: Callable[..., Any], /, *args: Any, **kwargs: Any
     ) -> Any:
-        return submit(
-            self, _call_with_recordings, _OPEN_RECORDINGS.get(), fn, *args, **kwargs
+        if not _OPEN_COUNT:
+            return submit(self, fn, *args, **kwargs)
+        recordings = _OPEN_RECORDINGS.get()
+        token = _OPEN_RECORDINGS.set(())
+        try:
+            return submit(self, _call_with_recordings, recordings, fn, *args, **kwargs)
+        finally:
+            _OPEN_RECORDINGS.reset(token)
+
+    def add_done_callback_with_recordings(
+        self: Any, fn: Callable[[Any], object]
+    ) -> None:
+        if not _OPEN_COUNT:
+            return add_done_callback(self, fn)
+        return add_done_callback(
+            self, functools.partial(_call_with_recordings, _OPEN_RECORDINGS.get(), fn)
         )
 
     def start_with_recordings(self: threading.Thread) -> None:
-        recordings = _OPEN_RECORDINGS.get()
-        if recordings:
-            run = self.run
+        recordings = _OPEN_RECORDINGS.get() if _OPEN_COUNT else ()
+        if not recordings:
+            start(self)
+            return
+        own = vars(self)
+        had_run, previous_run = "run" in own, own.get("run")
+        run = self.run
 
-            def run_with_recordings() -> None:
-                _ = _OPEN_RECORDINGS.set(recordings)
-                run()
+        def restore_run() -> None:
+            if had_run:
+                own["run"] = previous_run
+            else:
+                own.pop("run", None)
 
-            self.run = run_with_recordings
-        start(self)
+        def run_with_recordings() -> None:
+            restore_run()
+            _ = _OPEN_RECORDINGS.set(recordings)
+            run()
 
-    functools.update_wrapper(submit_with_recordings, submit)
-    functools.update_wrapper(start_with_recordings, start)
-    executor.submit = submit_with_recordings  # type: ignore[method-assign]
-    threading.Thread.start = start_with_recordings  # type: ignore[method-assign]
+        own["run"] = run_with_recordings
+        try:
+            start(self)
+        except BaseException:
+            restore_run()
+            raise
+
+    hooks = (
+        (executor, "submit", submit, submit_with_recordings),
+        (
+            future_type,
+            "add_done_callback",
+            add_done_callback,
+            add_done_callback_with_recordings,
+        ),
+        (threading.Thread, "start", start, start_with_recordings),
+    )
+    for owner, name, original, hook in hooks:
+        functools.update_wrapper(hook, original)
+        _SAVED_THREAD_HOOKS[name] = (owner, vars(owner)[name], hook)
+        setattr(owner, name, hook)
 
 
 def _remove_thread_hooks() -> None:
-    """Restore ``ThreadPoolExecutor.submit`` and ``Thread.start``."""
-    import concurrent.futures
+    """Restore ``submit``, ``add_done_callback`` and ``Thread.start``.
 
-    concurrent.futures.ThreadPoolExecutor.submit = _SAVED_THREAD_HOOKS.pop("submit")  # type: ignore[method-assign]
-    threading.Thread.start = _SAVED_THREAD_HOOKS.pop("start")  # type: ignore[method-assign]
+    A hook that other code has since wrapped is left where it is, passing
+    straight through, rather than restored over that code's wrapper.
+    """
+    for name in tuple(_SAVED_THREAD_HOOKS):
+        owner, original, hook = _SAVED_THREAD_HOOKS.pop(name)
+        if vars(owner).get(name) is hook:
+            setattr(owner, name, original)
 
 
 @contextmanager
@@ -554,11 +607,13 @@ def recording_earth_orientation_reads(
     by the enclosed code.
 
     ``table`` defaults to the pinned table every solver reads.  The enclosed
-    code is this thread's block and every thread and ``ThreadPoolExecutor``
-    work item it starts while the recording is open (a run's
-    ``execution.solver.workers``, the m-mode dense-screen pool).  Reads by
-    other code in the process -- another thread, a second ``Simulator`` -- are
-    not noted, even while they happen at the same time; nor are reads inside
+    code is this thread's block and every thread, ``ThreadPoolExecutor`` work
+    item and ``Future`` done callback it starts or registers while the
+    recording is open (a run's ``execution.solver.workers``, the m-mode
+    dense-screen pool); a pool's own worker threads belong to no recording.
+    Reads by other code in the process -- another thread, a second
+    ``Simulator`` -- are not noted, even while they happen at the same time;
+    nor are reads inside
     :func:`unrecorded_earth_orientation_reads`.  Recordings may nest: an inner
     one's reads are noted to the outer one too.  Concurrent recordings in
     different threads each note their own reads, and no lock is held while
