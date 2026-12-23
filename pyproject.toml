@@ -120,7 +120,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-radiosim = ["py.typed", "core/sky/data/footprints/*.npz", "core/jones/geomagnetic_data/*"]
+radiosim = ["py.typed", "core/sky/data/footprints/*.npz", "core/jones/geomagnetic_data/*", "visualization/config_builder/assets/*"]
 
 # Pytest configuration
 [tool.pytest.ini_options]
