@@ -73,6 +73,15 @@ Fixed
   run before and after). Nothing in ``src`` calls this function; ``run()``,
   ``save()`` and the CLI were not affected.
 
+Fixed (older review notes)
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **A refused ``test_sources`` polarization prints its total in full.** The
+  message formatted the total polarized fraction with ``.6g``, so
+  ``polarization_fraction: 1`` with ``stokes_v_fraction: 1e-7`` was refused
+  with "a total polarized fraction of 1, above 1". It now prints
+  ``1.000000000000005``, the shortest repr of the value compared.
+
 Documentation hosting
 ^^^^^^^^^^^^^^^^^^^^^
 
