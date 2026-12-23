@@ -274,7 +274,15 @@ class CheckpointStore:
     # ------------------------------------------------------------------ lock
     def acquire(self) -> None:
         """Take the run's lock for the life of this process."""
-        import fcntl
+        try:
+            import fcntl
+        except ImportError as exc:  # pragma: no cover - Windows
+            raise self._refuse(
+                CheckpointUnsupportedError(
+                    "checkpoints need POSIX file locks (flock), which this "
+                    "platform does not have; run without --checkpoint-every"
+                )
+            ) from exc
 
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         descriptor = os.open(self.directory / "lock", os.O_RDWR | os.O_CREAT, 0o600)
