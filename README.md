@@ -324,10 +324,15 @@ Developer rules are in [`AGENTS.md`](AGENTS.md) and
 holds 41 other simulators as git submodules, for reference reading only. They
 are not part of the package and a plain clone does not fetch them.
 
-## Citing and contact
+## Citing RadioSim
 
-There is no paper or citation file yet. If you use RadioSim, cite this
-repository and the version you used. Report bugs and ask questions in
+If you use RadioSim, cite the version you used. The citation metadata are in
+[`CITATION.cff`](CITATION.cff); GitHub's "Cite this repository" button gives
+them as APA and BibTeX. There is no paper yet.
+
+## Contact
+
+Report bugs and ask questions in
 [GitHub issues](https://github.com/RRI-interferometry/RadioSim/issues).
 
 ## License

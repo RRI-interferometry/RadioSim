@@ -6,7 +6,13 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
-Nothing yet.
+Added
+^^^^^
+
+- ``CITATION.cff`` (Citation File Format 1.2.0) for version 0.5.0, with a
+  "Citing RadioSim" section in the README and the documentation index.
+  ``tests/unit/test_release_metadata.py`` checks its version against
+  ``pyproject.toml`` and its ``date-released`` against the changelog.
 
 [0.5.0] - 2026-12-22
 --------------------
