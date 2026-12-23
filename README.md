@@ -22,9 +22,10 @@ Version 0.5.0, beta. Interfaces can still change between releases; the
 
 ## Install
 
-RadioSim is not on PyPI. The name `radiosim` on PyPI and on Read the Docs
-belongs to a different project; `pip install radiosim` installs that project,
-not this one.
+The distribution is named `pyradiosim`; the import name and the command stay
+`radiosim`. It is not on PyPI yet: no release has been uploaded. The name
+`radiosim` on PyPI and on Read the Docs belongs to a different project;
+`pip install radiosim` installs that project, not this one.
 
 Supported platforms are Linux x86-64 and macOS (Intel and Apple silicon).
 Windows is not supported. Python 3.11 or 3.12.

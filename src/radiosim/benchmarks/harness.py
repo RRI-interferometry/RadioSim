@@ -235,7 +235,9 @@ elif operation == "get_device_resources_default":
 
     resources = get_device_resources()
     resolved_backend = "radiosim-device-resources"
-    backend_version = importlib.metadata.version("radiosim")
+    from radiosim.__about__ import __distribution__
+
+    backend_version = importlib.metadata.version(__distribution__)
     device_kind = "host"
     compilation_used = False
     detail = resources.summary()

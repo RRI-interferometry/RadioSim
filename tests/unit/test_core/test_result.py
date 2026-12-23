@@ -429,7 +429,7 @@ def _independent_fingerprints(
         ("backend", backend_snapshot),
         ("resolved_config", result.resolved_config),
         ("configuration_provenance", result.configuration_provenance),
-        ("package_version", version("radiosim")),
+        ("package_version", version("pyradiosim")),
         ("history", result.history),
     ):
         _oracle_json(provenance, tag, value)

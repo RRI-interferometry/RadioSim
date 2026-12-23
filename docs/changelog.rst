@@ -58,6 +58,26 @@ Documentation hosting
   a hosted page carries a ``rel="canonical"`` link to its own version. Local
   and CI builds have no such variable and are unchanged.
 
+Changed
+^^^^^^^
+
+- **Breaking (install name):** the distribution is renamed from ``radiosim``
+  to ``pyradiosim``, because ``radiosim`` on PyPI belongs to another project.
+  The import name, the ``radiosim`` command and the repository keep their
+  names. ``importlib.metadata.version("pyradiosim")`` is what a result now
+  records as its producer version (read through the new
+  ``radiosim.__about__.__distribution__``); the old call would record
+  ``unknown`` once the environment is reinstalled under the new name. The
+  extra ``all`` is ``pyradiosim[jax,dask,ms,dev,docs]`` and the Pixi editable
+  entry is ``pyradiosim``. Measured on 2026-12-23 on macOS arm64 with
+  Python 3.11: the built wheel's metadata says ``Name: pyradiosim`` and
+  ``Version: 0.5.0``, ``twine check --strict`` passes on the sdist and the
+  wheel, and in a fresh virtual environment with that wheel ``import
+  radiosim``, ``radiosim --help`` and ``radiosim --version`` work.
+- New workflow ``.github/workflows/publish.yml``: a ``v*`` tag builds and
+  publishes to PyPI through trusted publishing (no stored token), and a manual
+  run publishes to TestPyPI only. Nothing has been uploaded to either index.
+
 [0.5.0] - 2026-12-22
 --------------------
 

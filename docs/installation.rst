@@ -1,9 +1,10 @@
 Installation
 ============
 
-RadioSim is not on PyPI. The name ``radiosim`` on PyPI and on Read the Docs
-belongs to a different project; ``pip install radiosim`` installs that
-project, not this one.
+The distribution is named ``pyradiosim``; the import name and the command
+stay ``radiosim``. It is not on PyPI yet: no release has been uploaded. The
+name ``radiosim`` on PyPI and on Read the Docs belongs to a different project;
+``pip install radiosim`` installs that project, not this one.
 
 Requirements
 ------------

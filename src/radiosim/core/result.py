@@ -20,6 +20,7 @@ import numpy as np
 from numpy.typing import DTypeLike, NDArray
 from typing_extensions import override
 
+from radiosim.__about__ import __distribution__
 from radiosim.core.polarization_basis import (
     CORRELATION_LABELS,
     POLARIZATION_BASES,
@@ -2345,7 +2346,7 @@ def installed_radiosim_version() -> str:
     the producer version it records, so it stays readable after an upgrade.
     """
     try:
-        return version("radiosim")
+        return version(__distribution__)
     except PackageNotFoundError:
         return "unknown"
 

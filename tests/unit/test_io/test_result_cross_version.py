@@ -50,7 +50,7 @@ from tests.unit.test_core.test_result import _mapping, _oracle_json
 
 #: Recorded before any test patches anything: the version the producer run
 #: actually records.
-PRODUCER_VERSION = importlib.metadata.version("radiosim")
+PRODUCER_VERSION = importlib.metadata.version("pyradiosim")
 _REAL_METADATA_VERSION = importlib.metadata.version
 
 
@@ -66,7 +66,7 @@ def _install(monkeypatch, radiosim_version, *, dependency_version=None):
     """
 
     def fake_version(distribution_name):
-        if distribution_name.lower() == "radiosim":
+        if distribution_name.lower() == "pyradiosim":
             return radiosim_version
         if dependency_version is not None:
             return dependency_version
@@ -156,7 +156,7 @@ def test_hdf5_reads_bit_identically_under_a_different_installed_radiosim(
     path = _copy(hdf5_path, tmp_path, "result.h5")
     raw = _raw_hdf5_arrays(path)
     _install(monkeypatch, installed)
-    assert importlib.metadata.version("radiosim") == installed
+    assert importlib.metadata.version("pyradiosim") == installed
 
     with pytest.warns(ResultProducerVersionWarning) as record:
         loaded = load_result_hdf5(path)

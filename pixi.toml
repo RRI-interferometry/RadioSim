@@ -91,7 +91,7 @@ pygdsm = "*"
 pyradiosky = "*"
 # 3.4.1 is the first release that evaluates its models in float64.
 pysm3 = ">=3.4.1"
-radiosim = { path = ".", editable = true }
+pyradiosim = { path = ".", editable = true }
 
 [feature.py311.dependencies]
 python = "3.11.*"
