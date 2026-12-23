@@ -218,12 +218,146 @@ From Python
 ``Simulator.run()`` writes nothing outside the process and only gives the
 result its run id.
 
-For a resume (planned)
-----------------------
+Resuming a cancelled or crashed run
+-----------------------------------
 
-Resuming a cancelled or crashed run per time block is not part of this
-release. The record already holds what it will read: ``config_path`` and
-``config_sha256`` (a changed document is refused), ``command_line``,
-``radiosim_version``, ``progress``, and ``resume`` with ``n_times``,
-``time_grid_sha256`` and ``partial_dir``, the directory beside the record
-(``<run id>.partial``) where per-time-block partial results will be kept.
+A direct-sum (``rime``) run started with ``--checkpoint-every SECONDS`` keeps
+checkpoints of its finished time steps. If it is cancelled, fails, crashes or
+is killed, ``radiosim runs resume RUN_ID`` continues it from those checkpoints.
+The resumed result is **bit-identical** to an uninterrupted run of the same
+document: the same cube bytes, flags, weights and noise arrays, the same
+``scientific_sha256`` and ``provenance_sha256``, and the same run id. Only the
+timings in ``performance`` differ, and they enter neither fingerprint.
+
+.. code-block:: bash
+
+   radiosim --config run.yaml --checkpoint-every 300   # checkpoint every 5 min
+   radiosim runs cancel RUN_ID                         # or a crash, kill -9, ...
+   radiosim runs resume RUN_ID                         # continue; same run id
+
+Without ``--checkpoint-every`` no checkpoint is written and ``runs resume``
+refuses the run. ``0`` writes one after every block of time steps. The option
+is on the command line, not in the document, for the reason given for
+``--notify-command``. It changes nothing in the result, and the document is
+bound into ``provenance_sha256``. From Python, pass ``checkpoint_every=`` to
+``job()`` and resume with ``job(resume=RUN_ID)`` around the same code.
+
+What a checkpoint is
+^^^^^^^^^^^^^^^^^^^^
+
+The direct-sum solvers split the time axis into one share per worker
+(``execution.solver.workers``) and contract each share in blocks of time
+steps, each block one call of the kernel (up to four steps on JAX, one on
+Dask, as many as fit on NumPy). A checkpoint is cut only after a whole block,
+and holds the finished blocks of every share of every solver pass. A pass is
+the point component, the HEALPix component (a hybrid run has both), or the
+internal autocorrelation solve of ``noise.sky_temperature:
+run_autocorrelations``, which is checkpointed like the others. A resume
+restores each share's finished steps and restarts the block grouping where it
+stopped. The grouping only depends on where the previous block ended, so the
+resumed run makes the same kernel calls, with the same batching of channels
+and time steps and the same worker partition, as the uninterrupted run. The
+cube is then assembled once, as always. Hybrid summation, ``M`` and ``Q``
+(which act inside the block), thermal noise (drawn by counter from time,
+channel, antenna pair and product), saving, staging and exports run on that
+cube exactly as in an uninterrupted run.
+
+Two run-observed values that enter ``provenance_sha256`` travel with the
+checkpoint. One is the rows of the Earth-orientation table the run's reads
+touched; the resume adds the rows the interrupted run read. The other is
+whether the compiled kernel ran, which ``backend.compilation_used`` records.
+
+A checkpoint is written when a block finishes and the share's last write was at
+least ``--checkpoint-every`` seconds ago, at once when a cancel was requested
+(so a cancel loses no finished block), and at the end of every share (so a run
+that crashes while saving resumes with nothing left to compute). A ``kill -9``
+loses at most the steps since the share's last write.
+
+Where checkpoints live
+^^^^^^^^^^^^^^^^^^^^^^
+
+In ``<runs directory>/<run id>.partial/``, beside the record and never inside
+a run directory, so a checkpoint is never mistaken for a result:
+
+- ``identity.json``: the digests of everything that enters the result (below);
+- ``p<pass>-s<share>-t<first>-<stop>.rsck``: the finished steps
+  ``[first, stop)`` of one share, appended once per write: a header (with the
+  payload's SHA-256) and the raw bytes of the steps in the result's dtype;
+- ``lock``: held with ``flock`` by the one process running the run. The
+  operating system releases it when that process ends, even by ``kill -9``.
+
+Every file is written to a temporary sibling, ``fsync``-ed and renamed into
+place, so a killed writer leaves the previous files and at most a dot-prefixed
+``.tmp`` file. A resume ignores and deletes ``.tmp`` files. A named checkpoint
+file that does not verify (magic line, header, sizes, payload SHA-256, a
+contiguous chain from the start of its share) can only have been changed
+outside RadioSim. It is **refused** (exit status 8) and never read as data:
+move it away to resume from the steps before it, or delete the directory to
+start over. When the run finishes, its checkpoint directory is removed. A
+cancelled, failed or refused run keeps it.
+
+Measured on an M1 Max (2026-12-24, NumPy, one worker, 1000 steps of 300
+sources on three baselines and three channels, three repetitions): without
+checkpoints 3.8 to 5.9 s, with ``--checkpoint-every 60`` 3.9 to 4.9 s (one
+file of 577 kB at the end of the share), with ``--checkpoint-every 0`` 4.5
+to 6.9 s (502 files, 841 kB in all). Every write is ``fsync``-ed, so
+checkpointing after every block costs about a millisecond or more per block.
+Choose an interval in minutes for long runs.
+
+What makes a checkpoint this run's
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A resume replays the run's recorded command (the arguments ``radiosim``
+parsed) from its recorded working directory, under the same record. Before
+anything is resolved, it refuses a configuration file whose bytes differ from
+the record's ``config_sha256``. After setup and before the solve, it recomputes
+every identity component and refuses the resume, naming each one that differs,
+if any does not match: ``resolved_config`` (the resolved document, overrides
+included), ``drawn_sky_seeds``, ``configuration_provenance``, ``history``,
+``instrument``, ``selection``, ``beam`` (with the loaded files' contents),
+``receptors``, ``jones``, ``phase_center``, ``time_grid``, ``frequencies``,
+``sky_inputs`` (the solver's input arrays, so a changed network catalogue is
+caught), ``backend`` (backend, device, precision, dtype), ``solver``
+(simulator, sky representation, workers), ``radiosim_version``,
+``radiosim_source`` (the bytes of the imported package's ``.py`` files, so an
+edited checkout is caught), ``earth_orientation_table`` and
+``checkpoint_format``. Nothing is silently recomputed or reused.
+
+A run with ``sky_model.unseeded_random_sources: draw_and_record`` draws a new
+seed on every run, so it cannot be resumed. Give the source a seed.
+
+Refusals and exit statuses
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+=====  ================================================================
+0      resumed and finished
+1      the resumed run failed for another reason
+2      malformed run id
+3      no record of the run
+4      the run already finished
+5      the run is still running, another process holds its lock, or it
+       was recorded on another host (resume it there)
+6      no checkpoint: made without ``--checkpoint-every``, stopped before
+       its first solve, or made from Python (resume it with
+       ``job(resume=...)``)
+7      the checkpoint does not belong to this run's inputs: the
+       document, the working directory or an identity component differs
+8      a checkpoint file is damaged
+9      the run's solver has no checkpoints (``execution.simulator: mmode``)
+130    the resumed run was cancelled again (it can be resumed again)
+=====  ================================================================
+
+Resumable states are ``cancelled``, ``failed`` and a ``queued`` or ``running``
+record whose process is gone. A refusal detected inside the replayed run (7
+to 9) ends the record ``failed`` and keeps every checkpoint, so you can fix
+the cause and resume again. The record's ``resume`` block keeps
+``cli_args``, ``working_directory``, ``checkpoint_every_seconds``,
+``n_times``, ``time_grid_sha256``, ``partial_dir`` and one entry in
+``resumes`` per resume (time, pid, host, the previous state and error).
+
+m-mode
+^^^^^^
+
+The ``mmode`` solver has no time-block loop to cut (its loop runs in the
+governed m-mode sources). ``--checkpoint-every`` with ``execution.simulator:
+mmode`` is refused when the solve starts (exit status 9), and so is a resume.

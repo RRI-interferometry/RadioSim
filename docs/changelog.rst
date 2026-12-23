@@ -26,6 +26,22 @@ Added
   failure never changes the run's outcome. ``radiosim.jobs.job()`` gives the
   same from Python. No server, daemon or socket. Measured overhead: 315 ns per
   reported time step.
+- **Resume per time block** (:doc:`user_guide/jobs`). ``--checkpoint-every
+  SECONDS`` makes a direct-sum (``rime``) run keep checkpoints of its finished
+  blocks of time steps in ``<runs directory>/<run id>.partial/`` (atomic writes,
+  one ``flock`` per run, removed when the run finishes). ``radiosim runs resume
+  RUN_ID`` continues a cancelled, failed, crashed or killed run under the same
+  record and run id, and its result is bit-identical to an uninterrupted run:
+  cube, flags, weights, noise arrays, ``scientific_sha256`` and
+  ``provenance_sha256``. Checkpoints are cut only after a whole kernel block, so
+  the batching, the worker partition and every sum are unchanged. A resume is
+  refused, and the refusal names the difference, when any input that enters the
+  result differs (document, overrides, input contents, sky arrays, backend and
+  device, precision, workers, package version and source bytes, Earth-orientation
+  table). A damaged checkpoint file is refused, never read. Each refusal has its
+  own exit status (3 to 9). ``radiosim.jobs.job(checkpoint_every=..., resume=...)``
+  gives the same from Python. m-mode runs refuse checkpoints. A run without the
+  option is unchanged.
 - ``CITATION.cff`` (Citation File Format 1.2.0) for version 0.5.0, with a
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
