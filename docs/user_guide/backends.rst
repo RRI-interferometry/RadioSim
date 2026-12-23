@@ -114,20 +114,50 @@ up to 1.8e-14 of the largest visibility at ``double``):
      backend: jax
      jax:
        device: gpu  # cpu | gpu | tpu | runtime_default
+       device_index: 0  # required with gpu and tpu, refused otherwise
 
 - ``cpu``, ``gpu``, ``tpu``: a strict requirement. When the process has no such
   device, ``Simulator.setup()`` raises ``BackendNotAvailableError`` before the
   sky is loaded or the solver runs; the run is never moved to another device.
 - ``runtime_default``: the device the JAX runtime itself defaults to -- the GPU
   in a CUDA build such as the Linux ``gpu`` environment, the CPU otherwise. This
-  is what ``backend: jax`` meant before the block existed.
+  is what ``backend: jax`` meant before the block existed. It must be asked for
+  by name; nothing selects it for you.
 
-The same choice is ``SimulationOverrides(jax_device=...)``,
-``--jax-device cpu|gpu|tpu|runtime_default`` on the command line (config mode
-and ``radiosim simulate``), and ``get_backend("jax", device=...)``, where
-``device=None`` is the runtime default. ``execution.jax`` is refused with any
-other backend rather than ignored, including ``auto``, and a ``--backend``
-override other than ``jax`` drops the document's block.
+``device_index`` says which device of the named kind runs, on a machine with
+several. It is the JAX ``id`` of the device, the number in ``cuda:1``, not a
+position in a list, and the rules have no default:
+
+- **Required** with ``gpu`` and ``tpu``. GPUs in one machine can differ in type,
+  memory and load, so which one runs is part of the request. Validation refuses
+  the document (``jax_device_index_required``).
+- **Refused** with ``cpu`` (the CPU backend computes on the first CPU device JAX
+  reports, ``cpu:0``) and ``runtime_default`` (the runtime, not the document,
+  picks that device): ``jax_device_index_forbidden``. Since ``mmode`` takes only
+  ``cpu``, it refuses an index too, and ``execution.jax`` as a whole is refused
+  with any backend other than ``jax``.
+- **An id this machine does not have** is refused at ``Simulator.setup()`` with
+  ``BackendNotAvailableError``, which lists the ids the runtime does report. It
+  is never replaced by another device. A device that belongs to another JAX
+  process, or two devices reporting the same id, are refused the same way.
+  ``CUDA_VISIBLE_DEVICES`` renumbers the visible GPUs from 0, so the id is the
+  one JAX reports inside the run's own environment.
+
+The same choice is ``SimulationOverrides(jax_device=..., jax_device_index=...)``,
+``--jax-device cpu|gpu|tpu|runtime_default`` and ``--jax-device-index N`` on the
+command line (config mode and ``radiosim simulate``), and
+``get_backend("jax", device=..., device_index=...)``. A ``jax_device`` override
+replaces the whole block, so an index the document gave its own device is not
+carried over; a ``jax_device_index`` override alone replaces only the index of
+the document's block and is refused when there is none. ``execution.jax`` is
+refused with any other backend rather than ignored, including ``auto``, and a
+``--backend`` override other than ``jax`` drops the document's block.
+
+What has been tested: the selection, the refusals and the name in
+``actual_backend`` are tested against mocked device lists of several GPUs and
+TPU cores. No machine with more than one GPU has run it; the one measured GPU
+(`First GPU run`_) was a single RTX 3090, so on real multi-GPU hardware the
+index path is untested.
 
 Where the refusal happens: validation (``radiosim validate``, ``load_config``)
 checks the name only and never imports or probes JAX, so a ``gpu`` document
@@ -137,8 +167,8 @@ importing JAX. ``validate`` lists the device among the checks it leaves to
 setup.
 
 ``result.backend.actual_backend`` names the device the run used, read from the
-live JAX device rather than from the request:
-``jax-cpu-cpu:0`` or ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]`` (platform,
+live JAX device rather than from the request, so it is the device the index
+selected: ``jax-cpu-cpu:0`` or ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]`` (platform,
 device, and the hardware kind where it says more than the platform), and
 ``device_kind`` is its platform. The device does not enter
 ``scientific_sha256``; the resolved ``execution.jax`` block and
@@ -224,12 +254,17 @@ NumPy. ``list_backends()`` and ``get_backend_info()`` are explicit discovery
 operations and may import and probe JAX; GPU and TPU plugin failures are
 isolated so one does not erase the other's truthful availability.
 
-``get_backend("jax")`` delegates device choice to the JAX runtime (the
-``runtime_default`` of a document). Passing ``device="cpu"``, ``"gpu"``, or
-``"tpu"`` makes that device a strict requirement. The direct ``get_backend("gpu")`` and ``get_backend("tpu")``
-aliases are strict too. An unavailable or broken runtime raises
-``BackendNotAvailableError`` with the runtime failure retained as its cause;
-there is no CPU fallback.
+``get_backend("jax")`` requires ``device``. A bare ``get_backend("jax")``, or
+``device=None``, raises ``JAXDeviceRequiredError`` (a ``ValueError``) naming the
+four readings, ``"cpu"``, ``"gpu"``, ``"tpu"`` and ``"runtime_default"``, before
+JAX is imported. ``"runtime_default"`` delegates the choice to the JAX runtime;
+the other three are strict requirements, and ``"gpu"`` and ``"tpu"`` also need
+``device_index``. The direct ``get_backend("gpu", device_index=...)`` and
+``get_backend("tpu", device_index=...)`` aliases are strict too. ``JAXBackend``
+takes the same keyword-only ``device`` and ``device_index``. An unavailable or
+broken runtime raises ``BackendNotAvailableError`` with the runtime failure
+retained as its cause; there is no CPU fallback. ``get_backend("auto")`` is
+unchanged: NumPy, without importing JAX.
 
 Generic :func:`radiosim.utils.device.get_device_resources` reports physical
 hardware through platform APIs and vendor tools. It never imports JAX as a
@@ -239,6 +274,13 @@ initialization.
 
 Simulator accelerator capability
 --------------------------------
+
+``supports_gpu`` means one thing: ``True`` only for what was measured end to end
+on a GPU -- a complete ``Simulator`` run through the JAX backend on a named GPU,
+compared with NumPy and recorded. It is not a statement that a GPU-capable JAX
+is installed or a device is present, not a speed claim, and it says nothing
+about GPU types or problems that were not measured. Choosing a device
+(``execution.jax.device``, ``device_index``) never sets it.
 
 The inherited :attr:`radiosim.simulator.VisibilitySimulator.supports_gpu`
 value is ``False``. A simulator may return ``True`` only when an end-to-end
@@ -1207,6 +1249,10 @@ Reproducing the records
 
    pixi run bench
    pixi run -e gpu bench-gpu  # Linux with an NVIDIA GPU; fails without one
+
+On a machine with more than one GPU, ``bench-gpu`` needs
+``RADIOSIM_BENCH_GPU_INDEX`` set to the JAX id of the GPU to measure; with one
+GPU it uses that one.
 
 The performance tests are marked ``performance`` and ``slow``, so
 ``pixi run test`` filtered by ``-m "not slow"`` and CI both exclude them; they

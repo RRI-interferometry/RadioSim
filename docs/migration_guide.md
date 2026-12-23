@@ -15,6 +15,26 @@ release; `docs/changelog.rst` says which release each change shipped in.
   In a clone, run `pixi install` once so the environment's editable install
   is registered under the new name.
 
+## JAX device: always named, and `device_index` for a GPU or TPU
+
+- `get_backend("jax")` with no `device`, or `device=None`, raises
+  `JAXDeviceRequiredError` (a `ValueError`). Write the device you mean:
+  `get_backend("jax", device="cpu")`, or `device="runtime_default"` for what the
+  bare call used to do (the JAX runtime's default device).
+- `device="gpu"` / `"tpu"`, and `get_backend("gpu")` / `get_backend("tpu")`,
+  need `device_index=`, the JAX id of the device (`cuda:0` is 0):
+  `get_backend("gpu", device_index=0)`.
+- `JAXBackend(...)` takes keyword-only `device` (required) and `device_index`;
+  `JAXBackend(device=None)` becomes `JAXBackend(device="runtime_default")`. An
+  unknown device name raises `JAXDeviceRequiredError` instead of
+  `BackendNotAvailableError`.
+- A document with `execution.jax.device: gpu` or `tpu` needs
+  `execution.jax.device_index` (`--jax-device-index`,
+  `SimulationOverrides(jax_device_index=...)`); validation refuses it otherwise
+  (`jax_device_index_required`). `cpu` and `runtime_default` refuse an index
+  (`jax_device_index_forbidden`). Documents with `cpu` or `runtime_default` need
+  no change and keep their digests.
+
 ## Ionosphere geometry: antennas above the shell, and the check before a solve
 
 - `jones.Z` with `antenna_geometry: per_antenna` refuses, at setup, an antenna

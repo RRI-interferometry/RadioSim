@@ -568,7 +568,8 @@ def _calculate_visibility(
         Canonical frequency centers in Hz.
     backend : ArrayBackend
         Explicit array backend used by supported kernels.
-        Options: get_backend("numpy"), get_backend("jax"), get_backend("dask", chunks=...)
+        Options: get_backend("numpy"), get_backend("jax", device=...),
+        get_backend("dask", chunks=...)
     receptors : ResolvedReceptorSet
         Canonical resolved receptor inventory from ``resolve_receptors()``.
         Supplies the per-antenna receptor term ``C`` and basis transform ``H``.
@@ -628,7 +629,7 @@ def _calculate_visibility(
 
         from radiosim.backends import get_backend
 
-        selected_backend = get_backend("jax")
+        selected_backend = get_backend("jax", device="cpu")
         vis = calculate_visibility(
             instrument=instrument,
             beam_system=beam_system,

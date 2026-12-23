@@ -89,6 +89,9 @@ execution:
   backend: jax
   jax:
     device: gpu
+    # Which GPU: its JAX id (cuda:0 is 0). Required with gpu and tpu; a GPU
+    # this machine does not have is refused at setup, never replaced.
+    device_index: 0
   precision:
     preset: double
   simulator: rime
