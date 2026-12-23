@@ -2110,7 +2110,11 @@ class BeamSystem:
           magnitude over that one: ``1`` unless the dish field changes sign;
         * the analytic short dipole is at most ``1``: its two ground dipoles are
           an orthonormal pair, so ``J_native^T J_native`` is the tangent-plane
-          restriction of a projector.
+          restriction of a projector;
+        * the linearized offset reflector keeps its scalar pattern's bound, since
+          ``C_c`` is unitary, and the offset dual reflector is at most ``1``:
+          ``E = a I - c J`` is normal with singular values ``|a -+ i c|``, each a
+          transform of a non-negative aperture weight over its own sum.
 
         ``R(psi)`` and an ideal ``C`` are unitary, pointing offsets only move
         directions, and a Ruze factor is at most ``1``, so none of them raises

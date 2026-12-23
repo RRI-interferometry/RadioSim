@@ -6,7 +6,17 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
-Nothing yet.
+- **``BeamSystem.voltage_operator_ceiling`` works for an offset dual reflector
+  (row D2).** It raised ``AttributeError`` for an antenna with
+  ``beams.model.kind: offset_dual_reflector``, whose evaluator had no
+  ``native_operator_ceiling``. It now returns ``1``, a bound proved in the
+  evaluator's docstring from ``E = a I - c [[0, 1], [-1, 0]]``: the singular
+  values are ``|a -+ i c|``, each a transform of non-negative aperture weights
+  over their own sum. On a grid of 2232 visible directions at 100 and 300 MHz
+  for three conic pairs and one shaped pair (the test fixtures), the largest
+  singular value was 1 + 4.4e-16 (a compensated Gregorian on boresight, where
+  the bound is attained) and 0.99911 to 0.99999 for the others. No run path
+  changed: the only caller, the m-mode solver, refuses this beam model first.
 
 [0.5.0] - 2026-12-22
 --------------------
