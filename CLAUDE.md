@@ -50,6 +50,7 @@ pixi run doctest                                     # Docstring doctests, scope
 pixi run radiosim --config config.yaml                 # Run simulation from YAML
 pixi run radiosim validate config.yaml                 # Validate config
 pixi run radiosim init                                 # Generate config template
+pixi run radiosim runs list --state running            # Recorded runs on this machine (also: show RUN_ID, cancel RUN_ID)
 pixi run radiosim simulate --antenna-layout antenna_layout_examples/hera_5.txt --frequencies 100,150,200 --telescope-name HERA --default-diameter-m 14 --latitude -30.72152612 --longitude 21.42830383 --height 1051.69 --start-time 2025-01-01T00:00:00 --channel-widths-mhz 1,1,1
 ```
 
@@ -84,7 +85,8 @@ Measured on 2026-12-01: a serial run of `tests/characterization` took over 90 mi
 Source lives in `src/radiosim/`. Tests live in `tests/` under `unit/`, `integration/`, `characterization/` (golden fingerprint pins), `performance/` (benchmarks; never gates), `crossvalidation/` (the optional `crossval` and `crossval-<simulator>` environments; `.github/workflows/crossval.yml` runs the first weekly), plus the shared `fixtures/` and `support/` helper packages. `simulators/` is **not** package code: it holds 41 third-party simulator checkouts as git submodules for reference reading, excluded from the wheel and from Ruff. A plain `git clone` does not fetch them — they arrive only with `--recursive` or `git submodule update --init`, and cost roughly 3.9 GB checked out. Key entry points:
 
 - **`api/simulator.py`** — `Simulator` class: `from_config()`, `setup()`, `run()`, `plot()`, `save()`. Recommended entry point.
-- **`cli/main.py`** — Click-based CLI. Primary mode: `radiosim --config config.yaml`. Subcommands: `simulate`, `init`, `validate`, `status` (a network and service reachability check, not a run status). `cli/workflow.py` holds error rendering, validation summaries and the staged output workflow.
+- **`cli/main.py`** — Click-based CLI. Primary mode: `radiosim --config config.yaml`. Subcommands: `simulate`, `init`, `validate`, `status` (a network and service reachability check, not a run status), `runs` (`list`/`show`/`cancel` of recorded runs, in `cli/runs.py`). `cli/workflow.py` holds error rendering, validation summaries and the staged output workflow.
+- **`jobs/`** — the job layer (no server, daemon or socket): `ids.py` (run ids, `SimulationResult.run_id`, in neither fingerprint), `record.py` (the per-run status record `radiosim.run-record.v1`, atomic replace, stale detection by pid and process start time), `paths.py` (runs directory: `--runs-dir`, `RADIOSIM_RUNS_DIR`, else `$XDG_STATE_HOME`/`~/.local/state/radiosim/runs`, refused when `HOME` is ambiguous), `lifecycle.py` (`job()` context and `run_cli_job`, signal handlers, cancel token, notification), `hooks.py` (the only module the solvers import: `report_time_steps`, called from `core/contraction.py::time_blocks`; the active job travels in a `ContextVar` that `execute_time_blocks` copies into workers). Every CLI run is recorded; `Simulator.run()` records only inside `job()`. m-mode reports its phase only (no hook in the governed sources). User guide: `docs/user_guide/jobs.rst`.
 - **`io/config.py`** — Pydantic v2 config classes. Top-level: `RadioSimConfig`. Loaded via `load_config()`.
 
 ### Core Physics (`core/`)

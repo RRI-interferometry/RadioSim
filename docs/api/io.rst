@@ -92,7 +92,7 @@ Instrument sources
 Versioned HDF5 results
 ----------------------
 
-``radiosim.visibility`` schema version ``7.0.0`` is the complete,
+``radiosim.visibility`` schema version ``8.0.0`` is the complete,
 reconstructable result format.  Its canonical extension is ``.h5``.
 The direct APIs are:
 
@@ -119,7 +119,7 @@ parallel hands in both bases.  The written ``polarization_basis`` and
 ``correlations`` are validated against each other on read, and only those two
 label tuples in that order are accepted.
 
-The root attribute ``pol_convention`` is ``"sum"`` in every ``7.0.0`` file:
+The root attribute ``pol_convention`` is ``"sum"`` in every ``8.0.0`` file:
 the visibilities satisfy ``XX + YY = I`` (pyuvdata's ``sum`` convention, from
 the factor 1/2 of the coherency).  The reader refuses a file without it, with
 a message naming it, and a file whose value is anything else.  Only Measurement
@@ -153,7 +153,7 @@ keeps the time grid's scalar fields (``schema_version``,
 ``cadence_seconds``) and leaves those three arrays out; the reader puts the
 dataset values back before it recomputes ``provenance_sha256``, so the loaded
 ``resolved_config_snapshot`` equals the in-memory one and an edited time
-dataset still fails verification.  A ``7.0.0`` file whose stored resolved
+dataset still fails verification.  An ``8.0.0`` file whose stored resolved
 configuration repeats any of the three arrays is refused.  Schema ``5.0.0``
 repeated them inside that one JSON string, which the writer's own read-back
 limits to ``HDF5ReadLimits.max_single_string_bytes`` (1 MiB), so a run of
@@ -171,13 +171,20 @@ is bound by ``provenance_sha256`` and verified on read; it is not part of
 ``scientific_sha256``.  A ``6.0.0`` file is refused with
 :class:`~radiosim.io.result_errors.UnsupportedSchemaVersionError`.
 
+Schema ``8.0.0`` adds the required root attribute ``run_id``, the id of the
+run that made the result (``SimulationResult.run_id``; see
+:doc:`../user_guide/jobs`).  It is in neither fingerprint: it differs on every
+run, while two runs of one document from one directory keep both digests.  The
+reader checks only that it is a run id; an edit to it is not detected.  A
+``7.0.0`` file is refused.
+
 Reading results across RadioSim versions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 A file carries two different versions, and only one of them is a
 compatibility key:
 
-- ``schema_version`` (``7.0.0``) names the on-disk **format**.  A reader
+- ``schema_version`` (``8.0.0``) names the on-disk **format**.  A reader
   accepts exactly the format it implements.  An older format is rejected with
   :class:`~radiosim.io.result_errors.UnsupportedSchemaVersionError` and the
   re-run guidance above; a newer ``MAJOR.MINOR.PATCH`` format is rejected with
@@ -188,8 +195,8 @@ compatibility key:
   built under.  It is metadata, not a compatibility key.  It is bound into
   ``provenance_sha256``, and the reader recomputes that digest from the
   version the file records, never from the release installed at read time.  A
-  ``7.0.0`` file written by one release therefore loads, bit for bit, under any
-  other release that reads ``7.0.0``, while editing the recorded version (or any
+  ``8.0.0`` file written by one release therefore loads, bit for bit, under any
+  other release that reads ``8.0.0``, while editing the recorded version (or any
   other recorded field) still fails verification with
   :class:`~radiosim.io.result_errors.UnsafeResultInputError`.
 
@@ -266,9 +273,10 @@ visibilities with a configured gain or bandpass could not be told from a clean
 one.  Schema ``4.0.0`` files declare no Stokes convention (no
 ``pol_convention`` root attribute).  Schema ``5.0.0`` files repeat the
 per-sample time arrays inside ``provenance/resolved_config_json``.  Schema
-``6.0.0`` files carry no Earth-orientation record.  All six are rejected with
+``6.0.0`` files carry no Earth-orientation record, and schema ``7.0.0`` files
+no run id.  All seven are rejected with
 ``UnsupportedSchemaVersionError`` and none is upgraded in place.  Re-run the
-simulation to obtain a ``7.0.0`` file.
+simulation to obtain an ``8.0.0`` file.
 
 The schema stores an **optional** ``jones`` group (added in ``4.0.0``): ``enabled_terms``,
 ``chain_order``, the per-term resolved configuration as ``term_snapshots_json``,

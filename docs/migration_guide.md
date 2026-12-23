@@ -15,6 +15,21 @@ release; `docs/changelog.rst` says which release each change shipped in.
   In a clone, run `pixi install` once so the environment's editable install
   is registered under the new name.
 
+## Run ids and HDF5 schema `8.0.0`
+
+- Results carry `run_id`, the id of the run that made them. HDF5 files move to
+  schema `8.0.0` with the required root attribute `run_id`; `7.0.0` files are
+  refused, so re-run the simulation to write an `8.0.0` file. The summary JSON
+  moves to `1.5.0` (additive: `result.run_id`).
+- Code that builds results by hand passes `run_id=` (a value from
+  `radiosim.jobs.new_run_id()`) to `build_simulation_result` and
+  `build_loaded_simulation_result`.
+- Neither `scientific_sha256` nor `provenance_sha256` changes: the id is in
+  neither fingerprint.
+- Every CLI run now writes a status record outside its run directory (see the
+  jobs guide); where `HOME` is unset or belongs to another user, pass
+  `--runs-dir` or set `RADIOSIM_RUNS_DIR`, or the run is refused.
+
 ## Ionosphere geometry: antennas above the shell, and the check before a solve
 
 - `jones.Z` with `antenna_geometry: per_antenna` refuses, at setup, an antenna

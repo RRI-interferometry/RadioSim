@@ -9,6 +9,23 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **Job layer: run ids, status records, ``radiosim runs`` and a finish
+  notification** (:doc:`user_guide/jobs`). Every ``Simulator.run()`` gives its
+  result a run id (``YYYYMMDDTHHMMSSmmmZ-`` plus 80 random bits in base32;
+  ``SimulationResult.run_id``), in neither ``scientific_sha256`` nor
+  ``provenance_sha256``. Every CLI run writes a status record
+  (``radiosim.run-record.v1``: state, phase, time-step progress, config path and
+  hash, host, pid and process start time, output path, error) to
+  ``--runs-dir``, ``RADIOSIM_RUNS_DIR`` or ``~/.local/state/radiosim/runs``,
+  printed at the start of the run. ``radiosim runs list | show | cancel`` read
+  the records, show a record whose process is gone as ``stale``, and cancel a
+  run from another terminal with ``SIGTERM``: the direct-sum solvers stop at
+  the next time step in every worker, other phases at once, and nothing
+  incomplete is published (exit status 130). ``--notify-command`` runs a
+  command with the run id, final state and record path when a run ends; its
+  failure never changes the run's outcome. ``radiosim.jobs.job()`` gives the
+  same from Python. No server, daemon or socket. Measured overhead: 315 ns per
+  reported time step.
 - ``CITATION.cff`` (Citation File Format 1.2.0) for version 0.5.0, with a
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
