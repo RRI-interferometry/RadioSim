@@ -6,7 +6,20 @@ All notable changes to RadioSim are documented here.
 [Unreleased]
 ------------
 
-Nothing yet.
+Fixed
+^^^^^
+
+- **A failed import or a Ctrl-C during the CLI's deferred imports is reported
+  as itself.** ``radiosim simulate`` and ``radiosim --config`` imported
+  ``ConfigResolutionError`` inside the same ``try`` as their other deferred
+  imports, so when an earlier import there failed, the ``except`` clause raised
+  ``UnboundLocalError`` and the real error survived only as its context; a
+  Ctrl-C in that window gave the same traceback instead of Click's
+  ``Aborted!``. The exception classes are now imported before the ``try``. With
+  ``radiosim.api.simulator`` blocked, ``simulate`` now prints ``Simulation
+  failed: <the import error>``; config mode prints ``Configuration setup
+  failed: <the import error>`` (reachable once ``radiosim.cli.workflow`` is
+  loaded, as in a process that has already run a command).
 
 [0.5.0] - 2026-12-22
 --------------------
