@@ -34,9 +34,14 @@ def run_notification(
     run_id: str,
     state: str,
     record_path: Path,
-    timeout: float = NOTIFY_TIMEOUT_SECONDS,
+    timeout: float | None = None,
 ) -> dict[str, Any]:
-    """Run the command; return ``{"command", "outcome", "exit_status"}``."""
+    """Run the command; return ``{"command", "outcome", "exit_status"}``.
+
+    ``timeout`` defaults to :data:`NOTIFY_TIMEOUT_SECONDS`.
+    """
+    if timeout is None:
+        timeout = NOTIFY_TIMEOUT_SECONDS
     argv = [*command, run_id, state, str(record_path)]
     try:
         completed = subprocess.run(

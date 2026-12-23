@@ -83,7 +83,7 @@ def recorded_run(*, config_argument: str | None) -> Callable[[_F], _F]:
 
         @functools.wraps(function)
         def wrapper(*args: Any, **kwargs: Any) -> int:
-            from radiosim.jobs.job import run_cli_job
+            from radiosim.jobs.lifecycle import run_cli_job
 
             context = click.get_current_context(silent=True)
             options: dict[str, Any] = (

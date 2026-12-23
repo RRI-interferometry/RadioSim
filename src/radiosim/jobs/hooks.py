@@ -18,7 +18,7 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from radiosim.jobs.job import RunJob
+    from radiosim.jobs.lifecycle import RunJob
 
 __all__ = ["RunCancelled", "active_job", "check_cancel", "report_time_steps"]
 

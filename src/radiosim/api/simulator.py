@@ -2162,7 +2162,7 @@ class Simulator:
         t_start = time.perf_counter()
 
         # The run id is made for every run: by the active job when the run is
-        # recorded (``radiosim.jobs.job``; every CLI run), fresh otherwise.  It
+        # recorded (``radiosim.jobs.lifecycle``; every CLI run), fresh otherwise.  It
         # is stored on the result and enters neither fingerprint.
         from radiosim.jobs.hooks import active_job
         from radiosim.jobs.ids import new_run_id
