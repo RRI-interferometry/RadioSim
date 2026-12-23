@@ -205,6 +205,53 @@ def _records_earth_orientation_reads(method: Callable[..., Any]) -> Callable[...
     return recorded
 
 
+def _job_steps_per_pass(simulator: Simulator) -> int | None:
+    """Time steps one direct-sum pass reports, or ``None`` for m-mode."""
+    if simulator._resolved.execution.simulator != "rime":
+        return None
+    components = (
+        2 if simulator._resolved.visibility["sky_representation"] == "hybrid" else 1
+    )
+    return len(simulator._resolved.observation.time_grid) * components
+
+
+def _begin_job_solve(simulator: Simulator, job: Any, *, solver_name: str) -> None:
+    """Tell the job what the solve will report and how it is cancelled.
+
+    The direct-sum solvers report every finished time step and check the cancel
+    token there (a cooperative phase).  The m-mode solver's loop is inside its
+    governed sources, which carry no hook: it reports the phase only and a
+    cancel interrupts it in the main thread.
+    """
+    import hashlib
+
+    grid = simulator._resolved.observation.time_grid
+    digest = hashlib.sha256()
+    for array in (grid.utc_jd1, grid.utc_jd2, grid.integration_time_seconds):
+        digest.update(np.ascontiguousarray(array, dtype=">f8").tobytes())
+    job.set_resume(
+        n_times=len(grid),
+        time_grid_sha256=digest.hexdigest(),
+        partial_dir=str(job.runs_dir.partial_path(job.run_id)),
+    )
+    steps = _job_steps_per_pass(simulator)
+    if steps is None:
+        job.begin_progress(unit="phase", planned=None)
+        job.set_phase(f"solving ({solver_name})", cooperative=False)
+    else:
+        job.begin_progress(unit="time_step", planned=steps)
+        job.set_phase(f"solving ({solver_name})", cooperative=True)
+
+
+def _extend_job_progress(simulator: Simulator) -> None:
+    from radiosim.jobs.hooks import active_job
+
+    job = active_job()
+    steps = _job_steps_per_pass(simulator)
+    if job is not None and steps is not None:
+        job.extend_planned(steps)
+
+
 class Simulator:
     """
     High-level API for radio interferometry visibility simulation.
@@ -902,6 +949,8 @@ class Simulator:
             request = dataclasses.replace(
                 base_request, instrument=internal_view, jones=internal_jones
             )
+            # The job layer counts this second pass in its progress plan.
+            _extend_job_progress(self)
             try:
                 outcome = solver.solve(request)
             except Exception as error:
@@ -2112,6 +2161,15 @@ class Simulator:
         """
         t_start = time.perf_counter()
 
+        # The run id is made for every run: by the active job when the run is
+        # recorded (``radiosim.jobs.job``; every CLI run), fresh otherwise.  It
+        # is stored on the result and enters neither fingerprint.
+        from radiosim.jobs.hooks import active_job
+        from radiosim.jobs.ids import new_run_id
+
+        job = active_job()
+        run_id = job.claim_run() if job is not None else new_run_id()
+
         # Set up if not already done
         if not self._is_setup:
             self.setup()
@@ -2165,6 +2223,9 @@ class Simulator:
         if self._sky_model is None:
             raise RuntimeError("Simulation setup did not publish a sky model")
 
+        if job is not None:
+            _begin_job_solve(self, job, solver_name=solver.name)
+
         solver_started = time.perf_counter()
         compiled_calls_before = getattr(backend, "compiled_calls", 0)
 
@@ -2181,6 +2242,8 @@ class Simulator:
         noise_plan = self._noise_plan(solver)
 
         solver_seconds = time.perf_counter() - solver_started
+        if job is not None:
+            job.set_phase("building result", cooperative=False)
         if self._instrument_state is None:
             raise RuntimeError("Instrument resolution has not completed")
         from radiosim.core.phase_center import TRACKED_RIME_CONVENTION
@@ -2272,6 +2335,7 @@ class Simulator:
             noise=noise_plan,
             # The rows of the pinned table every read so far gave a weight.
             earth_orientation=self._earth_orientation_reads.record(),
+            run_id=run_id,
         )
 
         if progress:
@@ -2731,6 +2795,15 @@ class Simulator:
             require_result_format,
         )
 
+        # Under a job, saving is a cooperative phase: a cancel requested before
+        # this point stops here, before anything is written, and one requested
+        # during the write lets the atomic write finish.
+        from radiosim.jobs.hooks import active_job
+
+        job = active_job()
+        if job is not None:
+            job.set_phase("saving", cooperative=True)
+
         if self._result is None:
             raise ResultUnavailableError(
                 "no successfully published SimulationResult is available to save"
@@ -2755,6 +2828,10 @@ class Simulator:
             )
         final = normalize_result_path(path, typed_format)
         require_nameable_target(final, directory=typed_format is ResultFormat.MS)
+        if job is not None and job.record.output_path is None:
+            # ``radiosim simulate``: the result file is the run's output.  A
+            # workflow run already named its run directory.
+            job.set_output_path(final)
         if typed_format is ResultFormat.HDF5:
             from radiosim.io.hdf5 import write_result_hdf5
 

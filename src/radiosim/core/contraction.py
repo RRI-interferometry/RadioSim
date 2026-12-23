@@ -617,6 +617,11 @@ def time_blocks(
     step with nothing above the horizon, closes the open block and is passed
     through, so the yielded steps are the given ones in the given order.
     """
+    # The job layer's progress and cooperative cancel point: a yielded block
+    # is finished once the consumer asks for the next one.  Without an active
+    # job ``report_time_steps`` is one context-variable lookup.
+    from radiosim.jobs.hooks import report_time_steps
+
     block: list[TimeStep] = []
     limit = 1
     for step in steps:
@@ -624,9 +629,11 @@ def time_blocks(
             step is None or step.n_sources != block[0].n_sources or len(block) >= limit
         ):
             yield block
+            report_time_steps(len(block))
             block = []
         if step is None:
             yield None
+            report_time_steps(1)
             continue
         if not block:
             limit = time_block_limit(
@@ -642,6 +649,7 @@ def time_blocks(
         block.append(step)
     if block:
         yield block
+        report_time_steps(len(block))
 
 
 def block_phase(
