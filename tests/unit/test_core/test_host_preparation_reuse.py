@@ -35,6 +35,17 @@ JONES = {
         "minimum_elevation_deg": 0.0,
         "antenna_geometry": "per_antenna",
     },
+    "T": {
+        "zenith_delay": {"kind": "explicit"},
+        "mapping_function": "simple",
+        "minimum_elevation_deg": 0.0,
+        "antenna_geometry": "per_antenna",
+        "opacity": {
+            "model": "per_channel",
+            "zenith_opacity": [0.1, 0.11, 0.12],
+            "mapping_component": "hydrostatic",
+        },
+    },
 }
 
 

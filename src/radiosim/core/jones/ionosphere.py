@@ -1234,7 +1234,14 @@ class IonosphereJones(JonesTerm):
         array value is branched on and no device value is read back.
         """
         self.reject_low_elevation(directions, self._require_row(antenna_idx))
-        slant = self.slant_tec_tecu(antenna_idx, directions, time_mjd=time_mjd)
+        # The slant column depends on the step, not the channel (row P1).
+        slant = directions.memoized(
+            ("Z_slant_tec_tecu", id(self), antenna_idx, float(time_mjd)),
+            lambda: (
+                self,
+                self.slant_tec_tecu(antenna_idx, directions, time_mjd=time_mjd),
+            ),
+        )[1]
         self.reject_shared_geometry(
             antenna_idx,
             directions,
@@ -1251,9 +1258,16 @@ class IonosphereJones(JonesTerm):
             cosine = math.cos(angle)
             sine = math.sin(angle)
         else:
-            angles = self.rotation_measure_rad_m2(
-                antenna_idx, directions, time_mjd=time_mjd
-            ) * faraday_angle_rad(1.0, frequency_hz)
+            rotation_measure = directions.memoized(
+                ("Z_rotation_measure", id(self), antenna_idx, float(time_mjd)),
+                lambda: (
+                    self,
+                    self.rotation_measure_rad_m2(
+                        antenna_idx, directions, time_mjd=time_mjd
+                    ),
+                ),
+            )[1]
+            angles = rotation_measure * faraday_angle_rad(1.0, frequency_hz)
             cosine = np.cos(angles)
             sine = np.sin(angles)
         block = np.empty((phase.size, 2, 2), dtype=np.complex128)
