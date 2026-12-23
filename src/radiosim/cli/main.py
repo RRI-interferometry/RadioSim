@@ -13,6 +13,7 @@ from typing_extensions import override
 
 from radiosim.__about__ import __description__, __version__
 from radiosim.cli.config_builder import config_builder
+from radiosim.cli.view import view as view_command
 
 _BACKEND_CHOICES = click.Choice(["auto", "numpy", "jax", "dask"])
 BackendStrategy = Literal["auto", "numpy", "jax", "dask"]
@@ -612,6 +613,7 @@ def status(ctx: click.Context, vizier_host: str | None) -> None:
 
 
 cli.add_command(config_builder)
+cli.add_command(view_command)
 
 
 # ---------------------------------------------------------------------------

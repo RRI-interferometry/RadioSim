@@ -1,7 +1,8 @@
 # radiosim/visualization/bokeh_plots.py
 """Canonical-result Bokeh renderers and antenna layout helpers.
 
-The visibility renderers consume an exact :class:`SimulationResult`.  They read
+The visibility renderers consume an exact :class:`SimulationResult` or the
+:class:`LoadedSimulationResult` read back from its HDF5 file.  They read
 the published coordinate arrays directly — canonical UTC time centers, channel
 centers, baseline order, and correlation labels — and never reconstruct an axis
 from durations, cadences, or scalar start times.  Stokes I is derived through
@@ -23,7 +24,7 @@ import webbrowser
 from collections.abc import Sequence
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 # Note: avoid Matplotlib here to keep plotting browser-native via Bokeh/Plotly
 import numpy as np
@@ -47,7 +48,7 @@ if TYPE_CHECKING:
     from bokeh.models import UIElement
 
     from radiosim.core.instrument import ResolvedAntenna
-    from radiosim.core.result import SimulationResult
+    from radiosim.core.result import LoadedSimulationResult, SimulationResult
 
 logger = logging.getLogger(__name__)
 
@@ -61,14 +62,23 @@ FREQUENCY_PLOT_FILENAME = "modulus-phase-freq.html"
 ANTENNA_LAYOUT_FILENAME = "antenna_layout.html"
 
 
-def _require_result(result: object) -> SimulationResult:
-    """Reject every input that is not an exact published simulation result."""
-    from radiosim.core.result import SimulationResult
+def _require_result(
+    result: object,
+) -> SimulationResult | LoadedSimulationResult:
+    """Reject every input that is not an exact published or loaded result.
 
-    if type(result) is not SimulationResult:
+    A :class:`LoadedSimulationResult` is the same canonical result read back
+    from its HDF5 file (both fingerprints verified by the reader), so the
+    renderers draw it from the same coordinate arrays.
+    """
+    from radiosim.core.result import LoadedSimulationResult, SimulationResult
+
+    if type(result) is not SimulationResult and type(result) is not (
+        LoadedSimulationResult
+    ):
         raise ResultPlotContractError(
-            "visibility renderers require an exact SimulationResult; "
-            f"received {type(result).__name__}"
+            "visibility renderers require an exact SimulationResult or "
+            f"LoadedSimulationResult; received {type(result).__name__}"
         )
     return result
 
@@ -89,15 +99,28 @@ def _require_output_path(value: object) -> Path | None:
     return Path(value)
 
 
-def _baseline_labels(result: SimulationResult) -> tuple[tuple[int, int], ...]:
-    """Return selected numeric pairs in the exact published baseline order."""
-    return tuple(
-        (baseline.ant1.number, baseline.ant2.number)
-        for baseline in result.selection.baselines
-    )
+def _baseline_labels(
+    result: SimulationResult | LoadedSimulationResult,
+) -> tuple[tuple[int, int], ...]:
+    """Return selected numeric pairs in the exact published baseline order.
+
+    A loaded result carries the same pairs as its selection snapshot's
+    ``selected_ids`` (antenna numbers, in published order), validated by the
+    reader against the instrument snapshot and the cube's baseline axis.
+    """
+    from radiosim.core.result import SimulationResult
+
+    if type(result) is SimulationResult:
+        return tuple(
+            (baseline.ant1.number, baseline.ant2.number)
+            for baseline in result.selection.baselines
+        )
+    loaded = cast("LoadedSimulationResult", result)
+    pairs = cast("Sequence[Sequence[int]]", loaded.selection_snapshot["selected_ids"])
+    return tuple((int(pair[0]), int(pair[1])) for pair in pairs)
 
 
-def _stokes_i_label(result: SimulationResult) -> str:
+def _stokes_i_label(result: SimulationResult | LoadedSimulationResult) -> str:
     """Return the parallel-hand sum naming Stokes I in this result's basis."""
     from radiosim.core.polarization_basis import parallel_hand_indices
 
@@ -105,17 +128,17 @@ def _stokes_i_label(result: SimulationResult) -> str:
     return f"{result.correlations[first]} + {result.correlations[second]}"
 
 
-def _modulus_axis_label(result: SimulationResult) -> str:
+def _modulus_axis_label(result: SimulationResult | LoadedSimulationResult) -> str:
     """Return the modulus axis text for this result's correlation labels."""
     return f"Modulus of Visibility (Stokes I = {_stokes_i_label(result)})"
 
 
-def _stokes_i(result: SimulationResult) -> np.ndarray:
+def _stokes_i(result: SimulationResult | LoadedSimulationResult) -> np.ndarray:
     """Return the parallel-hand Stokes I cube with shape ``(T, B, F)``."""
     stokes = result.stokes_i()
     expected = (
         len(result.time_grid),
-        len(result.selection.baselines),
+        len(_baseline_labels(result)),
         int(result.frequencies_hz.size),
     )
     if stokes.shape != expected:
@@ -182,7 +205,7 @@ def save_plot_document(
 
 
 def plot_visibility(
-    result: SimulationResult,
+    result: SimulationResult | LoadedSimulationResult,
     *,
     output_path: str | Path | None = None,
     visibility_phase_unit: Literal["radians", "degrees"] = "radians",
@@ -192,7 +215,8 @@ def plot_visibility(
     Parameters
     ----------
     result
-        The exact published :class:`SimulationResult` to render.
+        The exact published :class:`SimulationResult` to render, or the
+        :class:`LoadedSimulationResult` read back from its HDF5 file.
     output_path
         Optional exact file path receiving the standalone HTML document.
     visibility_phase_unit
@@ -340,7 +364,7 @@ def _sample_cells(
 
 
 def plot_heatmaps(
-    result: SimulationResult,
+    result: SimulationResult | LoadedSimulationResult,
     *,
     output_path: str | Path | None = None,
     visibility_phase_unit: Literal["radians", "degrees"] = "radians",
@@ -446,7 +470,7 @@ def plot_heatmaps(
 
 
 def plot_modulus_vs_frequency(
-    result: SimulationResult,
+    result: SimulationResult | LoadedSimulationResult,
     *,
     output_path: str | Path | None = None,
     visibility_phase_unit: Literal["radians", "degrees"] = "radians",

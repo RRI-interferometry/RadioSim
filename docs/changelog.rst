@@ -9,6 +9,26 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **``radiosim view``: a self-contained HTML page for a finished run.** It
+  reads a result HDF5 file, or a staged run directory after verifying its
+  manifest, and writes one page that opens offline (BokehJS inlined, no CDN):
+  the run header (fingerprints, solver, ``actual_backend``, precision, the
+  noise, m-mode gate and Earth-orientation records, flagged and NaN products),
+  a baseline / correlation / channel / time explorer, and every renderer
+  ``Simulator.plot()`` offers. ``--context`` is required: ``result_only``, or
+  ``rebuild_inputs``, which re-resolves the stored input document, runs setup
+  without a solve and draws the observability plan and sky-model plots only if
+  the rebuilt configuration and instrument identities equal the stored ones.
+  ``--observability-footprint-step`` sets the planner's footprint step for a
+  long window (stated on the page). Size limits (``--max-explorer-values``,
+  ``--max-renderer-baselines``) are
+  printed on the page and any reduction is labelled. The viewer never writes
+  into the run directory. ``plot_visibility``, ``plot_heatmaps`` and
+  ``plot_modulus_vs_frequency`` now also accept a ``LoadedSimulationResult``;
+  their figures for an in-memory result are unchanged (document JSON identical
+  before and after on 14 cases), and a loaded result draws the same documents
+  as the in-memory result it was saved from. See
+  ``docs/user_guide/result_viewer.rst``.
 - ``CITATION.cff`` (Citation File Format 1.2.0) for version 0.5.0, with a
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
