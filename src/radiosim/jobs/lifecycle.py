@@ -29,12 +29,14 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
 from typing_extensions import override
 
+from radiosim.jobs.checkpoint import CheckpointError, CheckpointStore
 from radiosim.jobs.hooks import _ACTIVE_JOB, RunCancelled
 from radiosim.jobs.ids import new_run_id
 from radiosim.jobs.notify import parse_notify_command, run_notification
@@ -42,7 +44,13 @@ from radiosim.jobs.paths import RunsDirectory, resolve_runs_directory
 from radiosim.jobs.process import process_start_identity
 from radiosim.jobs.record import RunRecord, RunState, utc_now, write_record
 
-__all__ = ["CANCELLED_EXIT_STATUS", "RunJob", "job", "run_cli_job"]
+__all__ = [
+    "CANCELLED_EXIT_STATUS",
+    "RESUME_REQUEST",
+    "RunJob",
+    "job",
+    "run_cli_job",
+]
 
 #: The exit status of a cancelled CLI run (the shell's code for an interrupt).
 CANCELLED_EXIT_STATUS = 130
@@ -79,8 +87,11 @@ class RunJob:
         runs_dir: RunsDirectory,
         record: RunRecord,
         notify_command: tuple[str, ...] | None,
+        checkpoints: CheckpointStore | None = None,
     ) -> None:
         self.runs_dir = runs_dir
+        #: The run's checkpoints (row J2), or ``None`` when it writes none.
+        self.checkpoints = checkpoints
         self.record_path = runs_dir.record_path(record.run_id)
         self._record = record
         self._notify_command = notify_command
@@ -183,7 +194,10 @@ class RunJob:
         self._write(sync=False, output_path=str(path))
 
     def set_resume(self, **values: Any) -> None:
-        self._write(sync=False, resume=dict(values))
+        """Add ``values`` to the record's ``resume`` block (kept keys stay)."""
+        with self._lock:
+            merged = {**(self._record.resume or {}), **values}
+            self._write(sync=False, resume=merged)
 
     def note_error(self, error: BaseException | str) -> None:
         """Keep the error a failing run reports (the last one noted wins)."""
@@ -250,6 +264,13 @@ class RunJob:
                 ended_utc=utc_now(),
                 error=summary,
             )
+            if self.checkpoints is not None:
+                # A finished run needs no resume: its checkpoints go.  Any
+                # other ending keeps them for ``radiosim runs resume``.
+                if state == "finished":
+                    self.checkpoints.remove()
+                else:
+                    self.checkpoints.release()
         if self._notify_command is None:
             return
         outcome = run_notification(
@@ -287,6 +308,9 @@ def job(
     config_path: str | os.PathLike[str] | None = None,
     command_line: Sequence[str] | None = None,
     announce: Callable[[str], None] | None = None,
+    checkpoint_every: float | None = None,
+    resume: str | None = None,
+    cli_args: Sequence[str] | None = None,
 ) -> Iterator[RunJob]:
     """Record the run made inside this block.
 
@@ -294,6 +318,15 @@ def job(
     ``notify_command`` is run once at the end with the run id, the final state
     and the record path appended.  ``announce`` receives one line naming the
     run id and the record path (the CLI prints it).
+
+    ``checkpoint_every`` (seconds, ``0`` for after every block) makes the
+    direct-sum solvers write per-time-block checkpoints next to the record;
+    without it none are written.  ``resume`` continues the recorded run with
+    that id from its checkpoints, under the same record and run id; refusals
+    raise :class:`~radiosim.jobs.resume.ResumeRefusedError` (before the block
+    runs) or a :class:`~radiosim.jobs.checkpoint.CheckpointError` (from
+    ``Simulator.run``).  ``cli_args`` are the ``radiosim`` arguments the CLI
+    parsed, recorded so that ``radiosim runs resume`` can replay them.
     """
     directory = (
         runs_dir
@@ -307,38 +340,128 @@ def job(
             notify_command if isinstance(notify_command, str) else tuple(notify_command)
         )
     )
-    resolved_path, config_sha = _resolve_config(config_path)
+    if checkpoint_every is not None and not (
+        0.0 <= float(checkpoint_every) < float("inf")
+    ):
+        raise ValueError("checkpoint_every must be a finite number of seconds >= 0")
     pid = os.getpid()
     from radiosim.__about__ import __version__
 
     now = utc_now()
-    record = RunRecord(
-        run_id=new_run_id(),
-        state="queued",
-        phase="starting",
-        command_line=tuple(sys.argv if command_line is None else command_line),
-        config_path=resolved_path,
-        config_sha256=config_sha,
-        host=socket.gethostname(),
-        pid=pid,
-        process_start=process_start_identity(pid) or "unknown",
-        radiosim_version=__version__,
-        runs_dir=str(directory.path),
-        started_utc=now,
-        updated_utc=now,
+    checkpoints: CheckpointStore | None = None
+    if resume is not None:
+        from radiosim.jobs.resume import (
+            EXIT_ALIVE,
+            ResumeRefusedError,
+            check_resumable,
+        )
+
+        previous = check_resumable(directory, resume)
+        recorded_every = float(previous.resume["checkpoint_every_seconds"])  # type: ignore[index]
+        if checkpoint_every is not None and float(checkpoint_every) != recorded_every:
+            raise ValueError(
+                f"run {resume} checkpoints every {recorded_every:g} s; a resume "
+                f"keeps that interval (got {checkpoint_every})"
+            )
+        handle_store = CheckpointStore(
+            directory.partial_path(resume),
+            every_seconds=recorded_every,
+            resuming=True,
+            cancel_requested=lambda: False,
+        )
+        try:
+            handle_store.acquire()
+        except CheckpointError as exc:
+            raise ResumeRefusedError(str(exc), exit_status=EXIT_ALIVE) from exc
+        checkpoints = handle_store
+        block = dict(previous.resume or {})
+        block["resumes"] = [
+            *list(block.get("resumes") or []),
+            {
+                "utc": now,
+                "pid": pid,
+                "host": socket.gethostname(),
+                "previous_state": previous.state,
+                "previous_error": (
+                    None if previous.error is None else dict(previous.error)
+                ),
+                "previous_cancel_requested_utc": previous.cancel_requested_utc,
+            },
+        ]
+        record = dataclasses.replace(
+            previous,
+            state="queued",
+            phase="resuming",
+            host=socket.gethostname(),
+            pid=pid,
+            process_start=process_start_identity(pid) or "unknown",
+            radiosim_version=__version__,
+            updated_utc=now,
+            ended_utc=None,
+            error=None,
+            cancel_requested_utc=None,
+            notification=None,
+            resume=block,
+        )
+    else:
+        resolved_path, config_sha = _resolve_config(config_path)
+        record = RunRecord(
+            run_id=new_run_id(),
+            state="queued",
+            phase="starting",
+            command_line=tuple(sys.argv if command_line is None else command_line),
+            config_path=resolved_path,
+            config_sha256=config_sha,
+            host=socket.gethostname(),
+            pid=pid,
+            process_start=process_start_identity(pid) or "unknown",
+            radiosim_version=__version__,
+            runs_dir=str(directory.path),
+            started_utc=now,
+            updated_utc=now,
+            resume={
+                "cli_args": None if cli_args is None else list(cli_args),
+                "working_directory": os.getcwd(),
+                "checkpoint_every_seconds": (
+                    None if checkpoint_every is None else float(checkpoint_every)
+                ),
+                "resumes": [],
+            },
+        )
+    handle = RunJob(
+        runs_dir=directory,
+        record=record,
+        notify_command=notify,
+        checkpoints=checkpoints,
     )
-    handle = RunJob(runs_dir=directory, record=record, notify_command=notify)
-    write_record(directory.path, record, sync_directory=True)
+    if checkpoints is not None:
+        checkpoints.bind_cancel(lambda: handle.cancel_requested)
+    elif checkpoint_every is not None:
+        checkpoints = CheckpointStore(
+            directory.partial_path(record.run_id),
+            every_seconds=float(checkpoint_every),
+            resuming=False,
+            cancel_requested=lambda: handle.cancel_requested,
+        )
+        checkpoints.acquire()
+        handle.checkpoints = checkpoints
+    try:
+        write_record(directory.path, record, sync_directory=True)
+    except BaseException:
+        if checkpoints is not None:
+            checkpoints.release()
+        raise
     if announce is not None:
+        verb = "Resuming run" if resume is not None else "Run id"
         announce(
-            f"Run id {handle.run_id}; record {handle.record_path} "
+            f"{verb} {handle.run_id}; record {handle.record_path} "
             f"(runs directory {directory.describe()})"
         )
     token = _ACTIVE_JOB.set(handle)
-    previous: dict[int, Any] = {}
+    previous_handlers: dict[int, Any] = {}
     if threading.current_thread() is threading.main_thread():
         for signum in (signal.SIGTERM, signal.SIGINT):
-            previous[signum] = signal.signal(signum, handle._on_signal)
+            previous_handlers[signum] = signal.signal(signum, handle._on_signal)
     try:
         try:
             yield handle
@@ -354,9 +477,18 @@ def job(
         else:
             handle.finish("finished")
     finally:
-        for signum, old in previous.items():
+        for signum, old in previous_handlers.items():
             signal.signal(signum, old)
         _ACTIVE_JOB.reset(token)
+        if handle.checkpoints is not None:
+            handle.checkpoints.release()
+
+
+#: Set by ``radiosim runs resume`` around its replay of the recorded command:
+#: the run id the replayed CLI run continues instead of starting a new one.
+RESUME_REQUEST: ContextVar[tuple[str, RunsDirectory] | None] = ContextVar(
+    "radiosim_resume_request", default=None
+)
 
 
 def run_cli_job(
@@ -365,33 +497,50 @@ def run_cli_job(
     runs_dir: str | os.PathLike[str] | None,
     notify_command: str | None,
     config_path: str | os.PathLike[str] | None,
+    checkpoint_every: float | None = None,
+    cli_args: Sequence[str] | None = None,
 ) -> int:
     """Run a CLI entry point that returns an exit status under a job.
 
     The status decides the final state: a raised or observed cancel is
     ``cancelled`` (exit status :data:`CANCELLED_EXIT_STATUS`), any other nonzero
     status is ``failed`` with the error the run noted, zero is ``finished``.
+    Inside ``radiosim runs resume`` (:data:`RESUME_REQUEST`) the job continues
+    the recorded run; a refused resume returns its own exit status
+    (:mod:`radiosim.jobs.resume`).
     """
     import click
 
+    from radiosim.jobs.resume import ResumeRefusedError, checkpoint_exit_status
     from radiosim.utils.logging import print_info
 
-    try:
-        directory = resolve_runs_directory(runs_dir)
-    except RuntimeError as exc:
-        click.echo(f"Run record refused: {exc}", err=True)
-        return 1
+    request = RESUME_REQUEST.get()
+    resume: str | None = None
+    if request is not None:
+        # The resumed run's record stays where it is, whatever runs directory
+        # the replayed arguments or the environment would name now.
+        resume, directory = request
+    else:
+        try:
+            directory = resolve_runs_directory(runs_dir)
+        except RuntimeError as exc:
+            click.echo(f"Run record refused: {exc}", err=True)
+            return 1
 
-    run_id = "unknown"
+    run_id = "unknown" if resume is None else resume
     capture = _LastErrorHandler()
     root = logging.getLogger()
     root.addHandler(capture)
+    handle: RunJob | None = None
     try:
         with job(
             runs_dir=directory,
             notify_command=notify_command,
             config_path=config_path,
             announce=print_info,
+            checkpoint_every=checkpoint_every,
+            resume=resume,
+            cli_args=cli_args,
         ) as handle:
             run_id = handle.run_id
             capture.job = handle
@@ -400,10 +549,20 @@ def run_cli_job(
                 raise RunCancelled(f"run {handle.run_id} was cancelled")
             if status != 0:
                 raise _ExitStatus(status)
+    except ResumeRefusedError as refused:
+        click.echo(f"Resume refused: {refused}", err=True)
+        return refused.exit_status
     except RunCancelled:
         print_info(f"Run {run_id} cancelled.")
         return CANCELLED_EXIT_STATUS
+    except CheckpointError as refused:
+        click.echo(f"Checkpoint refused: {refused}", err=True)
+        return checkpoint_exit_status(refused)
     except _ExitStatus as failed:
+        store = None if handle is None else handle.checkpoints
+        if store is not None and store.refusal is not None:
+            click.echo(f"Checkpoint refused: {store.refusal}", err=True)
+            return checkpoint_exit_status(store.refusal)
         return int(failed.args[0])
     except OSError as exc:
         click.echo(f"Run record could not be written: {exc}", err=True)

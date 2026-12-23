@@ -112,6 +112,7 @@ from radiosim.core.source_bucketing import (
     _require_source_bucket_policy,
     _resolve_source_bucket,
 )
+from radiosim.jobs.hooks import checkpoint_share
 
 # astropy ships no type information; the same objects, taken as ``Any``.
 u: Any = import_module("astropy.units")
@@ -1338,8 +1339,21 @@ def _calculate_visibility(
         """Compute one contiguous worker share of the time axis, in order."""
         outputs: list[Any] = []
         empty_block: Any = None
+        # Row J2: a checkpointing job restores the share's finished prefix,
+        # cut only after a yielded block.  The generator restarts at the first
+        # unfinished step but keeps ``n_times`` the share's length, so the
+        # later blocks are the ones the uninterrupted run forms.
+        checkpoint = checkpoint_share(
+            start,
+            stop,
+            backend=backend,
+            step_shape=(n_baselines, n_freq, 2, 2),
+            dtype=output_complex_dtype,
+        )
+        if checkpoint is not None:
+            outputs.extend(checkpoint.restored())
         for steps in time_blocks(
-            (_time_step(time_idx) for time_idx in range(start, stop)),
+            (_time_step(time_idx) for time_idx in range(start + len(outputs), stop)),
             n_times=stop - start,
             n_channels=n_freq,
             n_antennas=len(selected_rows),
@@ -1350,15 +1364,19 @@ def _calculate_visibility(
         ):
             if steps is not None:
                 outputs.extend(_time_block(steps))
-                continue
-            # Nothing visible at this time: an exactly zero block keeps the
-            # time axis' slot in the single final assembly.
-            if empty_block is None:
-                empty_block = backend.zeros_complex(
-                    (n_baselines, n_freq, 2, 2),
-                    dtype=output_complex_dtype,
-                )
-            outputs.append(empty_block)
+            else:
+                # Nothing visible at this time: an exactly zero block keeps the
+                # time axis' slot in the single final assembly.
+                if empty_block is None:
+                    empty_block = backend.zeros_complex(
+                        (n_baselines, n_freq, 2, 2),
+                        dtype=output_complex_dtype,
+                    )
+                outputs.append(empty_block)
+            if checkpoint is not None:
+                checkpoint.advanced(outputs)
+        if checkpoint is not None:
+            checkpoint.finished(outputs)
         return outputs
 
     cube_blocks = execute_time_blocks(

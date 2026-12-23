@@ -235,6 +235,30 @@ def _begin_job_solve(simulator: Simulator, job: Any, *, solver_name: str) -> Non
         partial_dir=str(job.runs_dir.partial_path(job.run_id)),
     )
     steps = _job_steps_per_pass(simulator)
+    store = job.checkpoints
+    if store is not None:
+        # Row J2: bind the checkpoints to this solve.  A fresh run writes the
+        # identity of everything that enters its result; a resume checks it,
+        # verifies every block file and takes back the Earth-orientation rows
+        # the interrupted run read.  m-mode has no time-block loop to cut.
+        from radiosim.jobs.checkpoint import CheckpointUnsupportedError
+
+        if steps is None:
+            refusal = CheckpointUnsupportedError(
+                "checkpoints and resume are available for execution.simulator: "
+                f"rime only, not {simulator._resolved.execution.simulator!r}; run "
+                "without --checkpoint-every"
+            )
+            store.refusal = refusal
+            raise refusal
+        from radiosim.jobs.identity import checkpoint_identity
+
+        backend = simulator._backend
+        store.begin_run(
+            checkpoint_identity(simulator),
+            earth_orientation_reads=simulator._earth_orientation_reads,
+            compiled_calls=lambda: int(getattr(backend, "compiled_calls", 0)),
+        )
     if steps is None:
         job.begin_progress(unit="phase", planned=None)
         job.set_phase(f"solving ({solver_name})", cooperative=False)
@@ -2298,7 +2322,13 @@ class Simulator:
                 # the backend could compile: an m-mode run compiles nothing,
                 # and a direct run whose sources never rise calls no kernel.
                 compilation_used=getattr(backend, "compiled_calls", 0)
-                > compiled_calls_before,
+                > compiled_calls_before
+                # A resumed run counts the calls its checkpoints recorded.
+                or (
+                    job is not None
+                    and job.checkpoints is not None
+                    and job.checkpoints.restored_kernel_called
+                ),
             ),
             solver_provenance=(
                 # The solver record is a strict tagged union.  A direct run keeps

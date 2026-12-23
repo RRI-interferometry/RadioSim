@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import click
+from typing_extensions import override
 
 from radiosim.jobs.ids import InvalidRunIdError, validate_run_id
 from radiosim.jobs.paths import (
@@ -39,14 +40,50 @@ from radiosim.jobs.record import (
     read_record,
 )
 
-__all__ = ["job_options", "recorded_run", "runs"]
+__all__ = [
+    "CLI_ARGS_META_KEY",
+    "InvocationRecordingGroup",
+    "job_options",
+    "recorded_run",
+    "runs",
+]
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
 
+#: Where :class:`InvocationRecordingGroup` keeps the arguments it parsed.
+CLI_ARGS_META_KEY = "radiosim.cli_args"
+
+
+class InvocationRecordingGroup(click.Group):
+    """A click group that keeps the arguments it was invoked with.
+
+    ``sys.argv`` names the interpreter or a wrapper and is empty under a test
+    runner; the arguments click parsed are what ``radiosim runs resume``
+    replays.
+    """
+
+    @override
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        ctx.meta[CLI_ARGS_META_KEY] = tuple(args)
+        return super().parse_args(ctx, args)
+
+
 def job_options(function: _F) -> _F:
-    """The two run options a recorded CLI run takes (``--runs-dir``,
-    ``--notify-command``); the command stores them in ``ctx.obj``."""
+    """The run options a recorded CLI run takes (``--runs-dir``,
+    ``--notify-command``, ``--checkpoint-every``); the command stores them in
+    ``ctx.obj``."""
+    function = click.option(
+        "--checkpoint-every",
+        type=click.FloatRange(min=0.0),
+        default=None,
+        help=(
+            "Write a checkpoint of the finished time steps at most this many "
+            "seconds apart (0: after every block of steps), so a cancelled or "
+            "crashed run can be continued with 'radiosim runs resume'. Without "
+            "it no checkpoint is written. Direct-sum (rime) runs only"
+        ),
+    )(function)
     function = click.option(
         "--notify-command",
         default=None,
@@ -95,11 +132,18 @@ def recorded_run(*, config_argument: str | None) -> Callable[[_F], _F]:
             if config_argument is not None:
                 bound = signature.bind_partial(*args, **kwargs)
                 config_path = bound.arguments.get(config_argument)
+            cli_args = (
+                None
+                if context is None
+                else context.find_root().meta.get(CLI_ARGS_META_KEY)
+            )
             return run_cli_job(
                 lambda _job: function(*args, **kwargs),
                 runs_dir=options.get("runs_dir"),
                 notify_command=options.get("notify_command"),
                 config_path=config_path,
+                checkpoint_every=options.get("checkpoint_every"),
+                cli_args=cli_args,
             )
 
         return wrapper  # type: ignore[return-value]
@@ -322,3 +366,80 @@ def cancel_run(ctx: click.Context, run_id: str, wait_seconds: float | None) -> N
         time.sleep(0.2)
     click.echo(f"Run {run_id} has not ended after {wait_seconds:g} s")
     sys.exit(1)
+
+
+@runs.command("resume")
+@click.argument("run_id")
+@click.pass_context
+def resume_run(ctx: click.Context, run_id: str) -> None:
+    """Continue a cancelled, failed or crashed run from its checkpoints.
+
+    Replays the run's recorded radiosim command from its recorded working
+    directory, under the same record and run id. Time steps a checkpoint
+    holds are restored, not recomputed; the result is bit-identical to an
+    uninterrupted run. Needs a run made with --checkpoint-every.
+
+    Exit status: 0 finished; 130 cancelled again; 1 the resumed run failed;
+    2 malformed run id; 3 unknown run; 4 already finished; 5 still running
+    (or on another host, or another process holds it); 6 no checkpoints;
+    7 the checkpoint does not belong to this run's inputs; 8 a checkpoint file
+    is damaged; 9 the solver (m-mode) has no checkpoints.
+    """
+    from radiosim.jobs.lifecycle import RESUME_REQUEST, _file_sha256
+    from radiosim.jobs.resume import (
+        EXIT_MISMATCH,
+        ResumeRefusedError,
+        check_replayable,
+        check_resumable,
+    )
+
+    directory = _directory(ctx)
+    try:
+        validate_run_id(run_id)
+    except InvalidRunIdError as exc:
+        raise click.BadParameter(str(exc), param_hint="RUN_ID") from exc
+    try:
+        record = check_resumable(directory, run_id)
+        arguments, working = check_replayable(record)
+        if record.config_path is not None:
+            try:
+                current = _file_sha256(Path(record.config_path))
+            except OSError as exc:
+                raise ResumeRefusedError(
+                    f"run {run_id}'s configuration {record.config_path} cannot be "
+                    f"read: {exc}",
+                    exit_status=EXIT_MISMATCH,
+                ) from exc
+            if current != record.config_sha256:
+                raise ResumeRefusedError(
+                    f"run {run_id}'s configuration {record.config_path} changed "
+                    f"since the run started (SHA-256 {record.config_sha256} then, "
+                    f"{current} now); a resume needs the same document",
+                    exit_status=EXIT_MISMATCH,
+                )
+    except ResumeRefusedError as refused:
+        click.echo(f"Resume refused: {refused}", err=True)
+        ctx.exit(refused.exit_status)
+    click.echo(
+        f"Resuming run {run_id} ({record.state}): radiosim {' '.join(arguments)} "
+        f"in {working}"
+    )
+    from radiosim.cli.main import cli
+
+    previous_directory = os.getcwd()
+    token = RESUME_REQUEST.set((run_id, directory))
+    os.chdir(working)
+    status: int
+    try:
+        try:
+            returned = cli.main(
+                args=list(arguments), prog_name="radiosim", standalone_mode=False
+            )
+            status = int(returned or 0)
+        except SystemExit as exited:
+            code = exited.code
+            status = code if isinstance(code, int) else (0 if code is None else 1)
+    finally:
+        os.chdir(previous_directory)
+        RESUME_REQUEST.reset(token)
+    ctx.exit(status)
