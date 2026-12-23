@@ -558,7 +558,7 @@ def test_fast_healpix_preserves_pre_p_b_cast_before_scale_bytes(
     monkeypatch.setattr(
         healpix_visibility,
         "rayleigh_jeans_factor",
-        lambda _frequency, _omega: scale,
+        lambda _frequency, _omega, *, dtype: scale,
     )
 
     captured_coherency: list[np.ndarray] = []

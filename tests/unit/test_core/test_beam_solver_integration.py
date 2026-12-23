@@ -363,7 +363,9 @@ def test_point_and_healpix_preserve_differential_complex_fits_phase(
     view = _zero_baseline(original_view)
     backend = get_backend("numpy")
     monkeypatch.setattr(point_visibility, "SkyCoord", _FixedAltAzSkyCoord)
-    monkeypatch.setattr(healpix_visibility, "rayleigh_jeans_factor", lambda *_: 1.0)
+    monkeypatch.setattr(
+        healpix_visibility, "rayleigh_jeans_factor", lambda *_, dtype: 1.0
+    )
 
     point = calculate_visibility(
         instrument=view,
@@ -422,7 +424,9 @@ def test_i_only_healpix_returns_full_receptor_matrix(
         heterogeneous_diameters=True,
     )
     view = _zero_baseline(original_view)
-    monkeypatch.setattr(healpix_visibility, "rayleigh_jeans_factor", lambda *_: 1.0)
+    monkeypatch.setattr(
+        healpix_visibility, "rayleigh_jeans_factor", lambda *_, dtype: 1.0
+    )
 
     result = calculate_visibility_healpix(
         sky_model=_healpix_sky(stokes_i=2.0, polarized=False),
@@ -506,7 +510,9 @@ def test_point_healpix_full_matrix_parity_for_canonical_families(
     simulator, original_view, beam_system = _solver_components(tmp_path, beams)
     view = _zero_baseline(original_view)
     monkeypatch.setattr(point_visibility, "SkyCoord", _FixedAltAzSkyCoord)
-    monkeypatch.setattr(healpix_visibility, "rayleigh_jeans_factor", lambda *_: 1.0)
+    monkeypatch.setattr(
+        healpix_visibility, "rayleigh_jeans_factor", lambda *_, dtype: 1.0
+    )
 
     point = calculate_visibility(
         instrument=view,
@@ -565,7 +571,9 @@ def test_point_healpix_auto_and_cross_matrix_parity(
         baseline_vectors_enu_m=np.zeros((len(pairs), 3), dtype=np.float64),
     )
     monkeypatch.setattr(point_visibility, "SkyCoord", _FixedAltAzSkyCoord)
-    monkeypatch.setattr(healpix_visibility, "rayleigh_jeans_factor", lambda *_: 1.0)
+    monkeypatch.setattr(
+        healpix_visibility, "rayleigh_jeans_factor", lambda *_, dtype: 1.0
+    )
 
     point = calculate_visibility(
         instrument=view,
@@ -1329,7 +1337,9 @@ def test_point_and_healpix_consume_the_same_full_efield_jones_batch(
     simulator, original_view, beam_system = _solver_components(tmp_path, beams)
     view = _zero_baseline(original_view)
     monkeypatch.setattr(point_visibility, "SkyCoord", _FixedAltAzSkyCoord)
-    monkeypatch.setattr(healpix_visibility, "rayleigh_jeans_factor", lambda *_: 1.0)
+    monkeypatch.setattr(
+        healpix_visibility, "rayleigh_jeans_factor", lambda *_, dtype: 1.0
+    )
 
     matrix = beam_system.evaluate_jones(
         AntennaId(view.antenna_numbers[0], view.antenna_names[0]),

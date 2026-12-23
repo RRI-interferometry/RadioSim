@@ -434,7 +434,9 @@ def _zenith_solve(
             receptors=receptors,
         )
     else:
-        monkeypatch.setattr(healpix_visibility, "rayleigh_jeans_factor", lambda *_: 1.0)
+        monkeypatch.setattr(
+            healpix_visibility, "rayleigh_jeans_factor", lambda *_, dtype: 1.0
+        )
         sky = _healpix_sky(stokes, polarized=True)
         sky.healpix.pixel_coords = _ZenithPixel()
         cube = calculate_visibility_healpix(
