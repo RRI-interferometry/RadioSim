@@ -156,7 +156,17 @@ Fixed
   ``double`` never reach mpmath (the beam takes SciPy and NumPy at those
   widths), and one-worker ``extended`` cubes are bit-identical to before; only
   the runs that carried the error change. The same race applied to two
-  simulations run at once in threads of one process.
+  simulations run at once in threads of one process, and to ``mmode`` with a
+  static ``turbulent`` screen and ``execution.solver.workers`` above 1: its
+  screen quadrature evaluates the beam in a thread pool whenever an exposure
+  spans more than one chunk of nodes (on x86-64 the piece integrand digest in
+  the certificate ledger then changed from process to process).
+
+- **Two setups at once could fail on the offset dual-reflector cache.** The
+  cache of traced reflector pairs evicts its oldest entry when it holds 16;
+  two threads could pick the same entry and the second deletion raised
+  ``KeyError``. Look-up, eviction and insertion now happen under one lock, the
+  trace itself outside it.
 
 - **A GPU that fails a probe run is refused at setup.** JAX
   0.10.2 with its CUDA 13 plugin (the ``gpu`` environment) lists a GTX 1080 Ti
