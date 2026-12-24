@@ -377,11 +377,10 @@ def numpy_power_keeps_width() -> bool:
 
 
 def _is_wide(value: Any) -> bool:
-    return (
-        isinstance(value, np.ndarray | np.generic)
-        and value.dtype.kind == "f"
-        and prefactor_dtype(value.dtype) != np.float64
-    )
+    if not isinstance(value, np.ndarray | np.generic):
+        return False
+    dtype = np.dtype(cast("Any", value).dtype)
+    return dtype.kind == "f" and prefactor_dtype(dtype) != np.float64
 
 
 def real_power(base: Any, exponent: Any) -> Any:
