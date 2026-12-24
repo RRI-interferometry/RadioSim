@@ -564,10 +564,8 @@ def _records_section(result: LoadedSimulationResult) -> ViewSection:
         parts.append("<h3>m-mode truncation gate record</h3>")
         keys = (
             "pass",
-            "tolerance_reference",
             "accuracy_bound_jy",
             "deficit_tolerance",
-            "tier_one_policy",
             "tier_1a_pass",
             "tier_1b_pass",
             "tier_1c_pass",

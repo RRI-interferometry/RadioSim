@@ -121,10 +121,10 @@ Truncation is gated, not assumed
 
 Every m-mode production run executes a **gate** (predicate
 ``sci004_two_tier_direct.v6``) before any result or output path is created. A
-run that fails it has no result. The gate measures four things; tier 2 decides,
-and whether tiers 1a, 1b and 1c decide too is the solver's
-``TIER_ONE_POLICY`` (this release: ``recorded``, so they are measured,
-recorded and printed and decide nothing).
+run that fails it has no result. The gate measures four things and tier 2
+decides; tiers 1a, 1b and 1c are measured, recorded and printed and decide
+nothing, because everything they can see also shows in tier 2's per-cell error
+and their fixed limits are not monotone in the published cube's error.
 
 *Tier 1a* checks the harmonic pipeline itself at ``1e-8``. The complete pipeline
 is evaluated once more with the horizon factor removed -- everything else
@@ -141,10 +141,9 @@ so this shell converges as tier 1a's does.
 *Tier 1c* measures convergence in ``l``, which tier 1a cannot see: the
 horizon-free cube on the ``qcheck`` quadrature, at ``lmax`` and at the reserved
 ``lcheck``, is compared with the exact horizon-free direct sum over the same
-directions and exposures. Its rule (under a gating policy) is a residual at
-``lmax`` of at most ``1e-8`` of the largest direct visibility, or at most
-``1e-3`` of it falling to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``
-(``gating_v5``), or the ``1e-3`` residual alone (``gating_1c_residual``). A
+directions and exposures. Its recorded outcome passes a residual at ``lmax``
+of at most ``1e-8`` of the largest direct visibility, or one of at most
+``1e-3`` of it falling to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``. A
 kernel smooth on the sphere converges faster than any power of ``l``; a receptor
 basis singular inside the beam (polarized ``celestial`` with the celestial pole
 above the horizon, polarized ``az_za``) converges about as ``l**-2``. The solver
@@ -156,8 +155,8 @@ certificate's own 128-node horizon-split direct sums over each exposure: the
 frozen-frame one, ``max(abs(V0 - F128) + EF)`` (``deficit_max_jy``), and the
 operational one through the Astropy transforms, ``max(abs(V0 - O128) + EO)``
 (``operational_deficit_max_jy``), ``EF`` and ``EO`` being their root-enclosure
-errors. The one the solver's ``TOLERANCE_REFERENCE`` names (this release:
-``operational_direct``) is the run's ``accuracy_bound_jy``. The tier passes when
+errors. The operational one is the run's ``accuracy_bound_jy``: the distance to
+the sum ``rime`` evaluates. The tier passes when
 the bound is at most ``execution.mmode.deficit_tolerance`` times the largest
 frozen direct visibility; with ``recorded_only`` it records the bound and decides
 nothing. The forward product reconstructs the *band-limited* transfer kernel, so

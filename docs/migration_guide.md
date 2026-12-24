@@ -26,13 +26,12 @@ release; `docs/changelog.rst` says which release each change shipped in.
 - `recorded_only` records the bound and refuses nothing on accuracy.
 - Tiers 1a, 1b and 1c no longer refuse a run; read `tier_1a_pass`,
   `tier_1b_pass`, `tier_1c_pass` in the record.
-- Gate record keys: added `operational_deficit_max_jy`, `tolerance_reference`,
-  `accuracy_bound_jy`, `tier_one_policy`, `tier_1a_pass`, `tier_1b_pass`,
-  `tier_1c_pass`, `tier_2_pass`; removed `deficit_resolved_limit_jy`. The solver
-  constants `CONVERGENCE_FACTOR_FLOOR` and `DEFICIT_RESOLVED_FRACTION` are gone;
-  `TOLERANCE_REFERENCE` and `TIER_ONE_POLICY` name the release's readings.
-  `evaluate_two_tier_gate` takes `operational_gauss128`,
-  `operational_enclosure_error`, `tolerance_reference` and `tier_one_policy`.
+- Gate record keys: added `operational_deficit_max_jy`, `accuracy_bound_jy`,
+  `tier_1a_pass`, `tier_1b_pass`, `tier_1c_pass`, `tier_2_pass`; removed
+  `deficit_resolved_limit_jy`. The solver constants `CONVERGENCE_FACTOR_FLOOR`
+  and `DEFICIT_RESOLVED_FRACTION` and the helper `tier_one_a_passed` are gone.
+  `evaluate_two_tier_gate` takes `operational_gauss128` and
+  `operational_enclosure_error`.
 - m-mode result files written with a `v5` gate record are refused when loaded:
   re-run the simulation.
 

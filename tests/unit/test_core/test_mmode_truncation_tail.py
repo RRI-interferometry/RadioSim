@@ -3,12 +3,15 @@
 Tier 1a compares two quadratures of one truncated harmonic sum, so a kernel
 that converges slowly in ``l`` passes it. That is review finding N1: a polarized
 ``celestial`` run with a scalar beam, whose receptor basis is singular at the
-celestial pole inside the beam, converges about as ``l**-2``, and the owner's
-answer (R6-1) is that the gate refuses it. Tier 1c measures the horizon-free
+celestial pole inside the beam, converges about as ``l**-2``. Under gate ``v5``
+tier 1c refused it (owner answer R6-1); since ``v6`` (owner decision of
+2026-12-24) tier 1c is recorded and the run's tolerance decides through tier 2's
+measured error, which includes the unconverged part. Tier 1c measures the horizon-free
 ``qcheck`` cube at ``lmax`` and at ``lcheck`` against the exact horizon-free
 direct sum, and passes when the residual at ``lmax`` is at most ``1e-8`` of the
 largest direct visibility ``V``, or is at most ``1e-3 * V`` and falls to ``lcheck``
 by at least ``max((lcheck / lmax) ** 6, 5)``. Both limits scale with the sky.
+These tests read the tier's recorded outcome, ``tier_1c_pass``.
 
 The fixture is the three-antenna one of ``test_mmode_receptor_frames``
 (baselines 4.0, 3.4 and 3.9 m, 2.5 m dishes, 50 MHz, latitude -30.7 deg, two
@@ -80,7 +83,7 @@ def _tier_one_c(request: Any, *, lmax: int, windows: bool = False) -> Any:
     """Return the gate record whose tiers 1a and 1c are the run's own.
 
     Tiers 1b and 2 are given an exact candidate so that only tiers 1a and 1c
-    decide, under the ``gating_v5`` policy.  Without ``windows`` the kernel keeps its receptor basis's singular
+    decide what ``tier_1c_pass`` records.  Without ``windows`` the kernel keeps its receptor basis's singular
     points, as a run does whose sources come too close to them.
     """
     from radiosim.core.mmode import solver
@@ -153,10 +156,6 @@ def _tier_one_c(request: Any, *, lmax: int, windows: bool = False) -> Any:
         truncation_lmax=lmax,
         truncation_lcheck=dimensions.lcheck,
         deficit_tolerance=None,
-        tolerance_reference="frozen_direct",
-        # The tier-1c rule is what these tests measure, so it decides here,
-        # whatever policy the release gives it.
-        tier_one_policy="gating_v5",
     )
 
 
@@ -220,7 +219,7 @@ def test_tier_one_c_refuses_a_frame_singular_inside_the_beam(
     assert record.horizon_free_tail_factor_floor == max(
         (record.truncation_lcheck / lmax) ** TAIL_ORDER, TAIL_FACTOR_MINIMUM
     )
-    assert record.pass_ is False
+    assert record.tier_1c_pass is False
     message = str(MModeTruncationGateFailed(record))
     assert f"has not converged at lmax={lmax}" in message
     assert "execution.simulator='rime'" in message
@@ -247,12 +246,12 @@ def test_the_windowed_singular_basis_converges(
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     _ = simulator.setup()
     request = simulator.build_solve_request()
-    assert _tier_one_c(request, lmax=lmax).pass_ is False
+    assert _tier_one_c(request, lmax=lmax).tier_1c_pass is False
     record = _tier_one_c(request, lmax=lmax, windows=True)
     assert record.horizon_free_truncation_jy < (
         record.horizon_free_tail_residual_limit_jy
     )
-    assert record.pass_ is True
+    assert record.tier_1c_pass is True
 
 
 @pytest.mark.parametrize(
@@ -284,7 +283,7 @@ def test_tier_one_c_passes_the_runs_that_converge(
         >= 10.0 * record.horizon_free_tail_factor_floor
     )
     assert record.horizon_free_direct_quadrature_jy < 1e-13
-    assert record.pass_ is True
+    assert record.tier_1c_pass is True
 
 
 #: Review finding R3-1's geometry: two antennas 19.8 m apart along (14, 14, 0),
@@ -334,7 +333,7 @@ def test_a_fast_tail_does_not_pass_an_unconverged_sum(
     assert record.horizon_free_truncation_jy > (
         100.0 * record.horizon_free_tail_residual_limit_jy
     )
-    assert record.pass_ is False
+    assert record.tier_1c_pass is False
 
 
 def _scaled(points: tuple[tuple[Any, ...], ...], factor: float) -> tuple[Any, ...]:
@@ -415,20 +414,16 @@ def test_a_polarized_celestial_run_is_refused_before_a_result_exists(
 ) -> None:
     """The public path: review finding N1 is a refusal, not a disclosed deficit.
 
-    Under a gating tier-1 policy tier 1c refuses it; under ``recorded`` the
-    unconverged sum shows in tier 2's measured bound, which a stated tolerance
-    of ``1e-3`` refuses.
+    The unconverged horizon-free sum shows in tier 2's measured bound, which a
+    stated tolerance of ``1e-3`` refuses; the message leads with the bound and
+    then gives tier 1c's diagnosis and remedies.
     """
     from radiosim import Simulator
-    from radiosim.core.mmode.solver import (
-        TIER_ONE_POLICY,
-        MModeTruncationGateFailed,
-    )
+    from radiosim.core.mmode.solver import MModeTruncationGateFailed
     from tests.unit.test_core.test_mmode_receptor_frames import mmode_mapping
 
     mapping = mmode_mapping(tmp_path, frame="celestial")
-    if TIER_ONE_POLICY == "recorded":
-        mapping["execution"]["mmode"]["deficit_tolerance"] = 1e-3
+    mapping["execution"]["mmode"]["deficit_tolerance"] = 1e-3
     simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
     with pytest.raises(MModeTruncationGateFailed) as raised:
         _ = simulator.run(progress=False)
@@ -436,12 +431,13 @@ def test_a_polarized_celestial_run_is_refused_before_a_result_exists(
     gate = raised.value.gate
     assert 1e-2 < gate.horizon_free_truncation_jy < 5e-2
     assert gate.tier_1c_pass is False
-    if TIER_ONE_POLICY == "recorded":
-        assert gate.tier_2_pass is False
-        assert gate.accuracy_bound_jy > 1e-3 * gate.reference_max_jy
-        assert "the published cube differs from the operational direct sum" in message
-    else:
-        assert "the horizon-free harmonic sum has not converged at lmax=16" in message
-        assert "it falls slowly" in message
-        assert "receptors.frame 'ludwig3'" in message
+    assert gate.tier_2_pass is False
+    assert gate.accuracy_bound_jy > 1e-3 * gate.reference_max_jy
+    assert message.startswith(
+        "execution.simulator='mmode' gate failed: the published cube differs "
+        "from the operational direct sum"
+    )
+    assert "the horizon-free harmonic sum has not converged at lmax=16" in message
+    assert "it falls slowly" in message
+    assert "receptors.frame 'ludwig3'" in message
     assert simulator.result is None

@@ -38,8 +38,8 @@ measures four things; which of them decide a pass is stated below.
   128-node horizon-split direct cubes at every output cell: the frozen-frame
   ``F128`` with its root-enclosure error ``EF`` (``U = abs(V0 - F128) + EF``)
   and the operational ``O128`` with ``EO`` (``abs(V0 - O128) + EO``).  The
-  maximum of the one :data:`TOLERANCE_REFERENCE` names is the run's accuracy
-  bound.  With ``execution.mmode.deficit_tolerance`` a fraction, tier 2 passes
+  maximum of the operational one is the run's accuracy bound: the distance to
+  the sum through the Astropy transforms, the one ``rime`` evaluates.  With ``execution.mmode.deficit_tolerance`` a fraction, tier 2 passes
   when the bound is at most that fraction of ``max|F128|``; with
   ``recorded_only`` it records the bound and decides nothing.  The deficits at
   ``lmax / 4`` and ``lmax / 2`` are recorded beside it as a diagnostic of how
@@ -50,8 +50,11 @@ measures four things; which of them decide a pass is stated below.
 What a pass certifies: every published cell lies within the recorded
 ``accuracy_bound_jy`` of the reference direct sum over the same exposure (the
 measurement is made at every cell, so this is not an estimate), and that bound
-is within the document's tolerance.  The tiers 1a, 1b and 1c decide a pass only
-under the :data:`TIER_ONE_POLICY` that says so.
+is within the document's tolerance.  Tiers 1a, 1b and 1c are measured, recorded
+and printed and decide nothing: everything they can see also shows in tier 2's
+per-cell error, and their fixed limits are not monotone in the published cube's
+error (owner decision of 2026-12-24).  The decision is the frame certificate and
+tier 2.
 
 One more mandatory step comes ahead of all of it: an authenticated
 ``FrameApplicabilityCertificate``, computed in memory for every solve, before
@@ -126,10 +129,6 @@ __all__ = [
     "HORIZON_FREE_TAIL_FACTOR_MINIMUM",
     "HORIZON_FREE_TAIL_RESIDUAL_FRACTION",
     "HORIZON_FREE_TAIL_ORDER",
-    "TIER_ONE_POLICIES",
-    "TIER_ONE_POLICY",
-    "TOLERANCE_REFERENCE",
-    "TOLERANCE_REFERENCES",
     "TWO_TIER_PREDICATE_ID",
     "DirectGateRecord",
     "FrameCertificate",
@@ -168,31 +167,6 @@ TWO_TIER_PREDICATE_ID: Final = "sci004_two_tier_direct.v6"
 HORIZON_FREE_RELATIVE_LIMIT: Final[float] = 1e-8
 HORIZON_FREE_ABSOLUTE_FLOOR_JY: Final[float] = 1e-10
 HORIZON_FREE_L2_LIMIT: Final[float] = 1e-8
-
-#: Which direct sum tier 2's bound and the document's tolerance refer to.
-#: ``operational_direct``: the certificate's 128-node direct sum through the
-#: Astropy transforms (``O128``, ``EO``), the sum ``rime`` evaluates when its own
-#: exposure average is resolved.  ``frozen_direct``: the frozen-frame sum
-#: (``F128``, ``EF``), the model the harmonic expansion truncates.
-TOLERANCE_REFERENCES: Final[tuple[str, ...]] = ("operational_direct", "frozen_direct")
-
-#: The reading this release uses (row M1, owner question Q2, provisional).
-TOLERANCE_REFERENCE: Final = "operational_direct"
-
-#: Whether tiers 1a, 1b and 1c decide a pass.  ``recorded``: measured, recorded
-#: and printed, never deciding.  ``gating_1c_residual``: 1a and 1b decide, and
-#: 1c decides on its residual alone (at most
-#: ``HORIZON_FREE_TAIL_RESIDUAL_FRACTION`` of the largest horizon-free direct
-#: visibility).  ``gating_v5``: all three decide as in ``v5``, tier 1c's tail
-#: clause included.
-TIER_ONE_POLICIES: Final[tuple[str, ...]] = (
-    "recorded",
-    "gating_1c_residual",
-    "gating_v5",
-)
-
-#: The policy this release uses (row M1, owner question Q3, provisional).
-TIER_ONE_POLICY: Final = "recorded"
 
 #: Tier 1c's tail floor.  Unless the horizon-free truncation residual at
 #: ``lmax`` is already at most ``HORIZON_FREE_RELATIVE_LIMIT`` of the largest
@@ -296,19 +270,17 @@ class DirectGateRecord:
     128-node direct cubes, never an alternate recomputation or a subset, at
     every cell: ``deficit_max_jy`` is ``max(abs(V0 - F128) + EF)`` (frozen
     frame) and ``operational_deficit_max_jy`` is ``max(abs(V0 - O128) + EO)``
-    (the Astropy transforms).  ``accuracy_bound_jy`` is the one of the two that
-    ``tolerance_reference`` names.  ``deficit_tolerance`` is the document's
+    (the Astropy transforms).  ``accuracy_bound_jy`` is the operational one, the
+    distance to the sum ``rime`` evaluates.  ``deficit_tolerance`` is the document's
     ``execution.mmode.deficit_tolerance``, ``None`` for ``"recorded_only"``;
     ``tier_2_pass`` is ``accuracy_bound_jy <= deficit_tolerance *
     reference_max_jy``, and true without a tolerance.  The deficits at
     ``lmax / 4`` and ``lmax / 2`` and their ``convergence_factor`` are a
     diagnostic of the fall with ``l`` and decide nothing.
 
-    ``tier_one_policy`` says whether tiers 1a, 1b and 1c decide (see
-    :data:`TIER_ONE_POLICIES`); ``tier_1c_pass`` is the tier's outcome under
-    that policy's rule (the residual alone under ``gating_1c_residual``, the
-    ``v5`` rule otherwise).  ``pass_`` is ``tier_2_pass``, and with a gating
-    policy also the three tier-1 outcomes.
+    ``tier_1a_pass``, ``tier_1b_pass`` and ``tier_1c_pass`` are the tier-1
+    outcomes under the rules above; they are recorded and decide nothing.
+    ``pass_`` is ``tier_2_pass``.
 
     A pass certifies that every published cell lies within
     ``accuracy_bound_jy`` of the reference direct sum over the same exposure,
@@ -352,10 +324,8 @@ class DirectGateRecord:
     deficit_max_half_jy: float
     convergence_factor: float
     reference_max_jy: float
-    tolerance_reference: str
     accuracy_bound_jy: float
     deficit_tolerance: float | None
-    tier_one_policy: str
     tier_1a_pass: bool
     tier_1b_pass: bool
     tier_1c_pass: bool
@@ -406,10 +376,8 @@ class DirectGateRecord:
             "deficit_max_half_jy": self.deficit_max_half_jy,
             "convergence_factor": self.convergence_factor,
             "reference_max_jy": self.reference_max_jy,
-            "tolerance_reference": self.tolerance_reference,
             "accuracy_bound_jy": self.accuracy_bound_jy,
             "deficit_tolerance": self.deficit_tolerance,
-            "tier_one_policy": self.tier_one_policy,
             "tier_1a_pass": self.tier_1a_pass,
             "tier_1b_pass": self.tier_1b_pass,
             "tier_1c_pass": self.tier_1c_pass,
@@ -449,12 +417,6 @@ class DirectGateRecord:
                 f"a stored gate record must be {TWO_TIER_PREDICATE_ID}, not "
                 f"{stored.get('predicate_id')!r}; re-run the simulation"
             )
-        for name, choices in (
-            ("tolerance_reference", TOLERANCE_REFERENCES),
-            ("tier_one_policy", TIER_ONE_POLICIES),
-        ):
-            if stored.get(name) not in choices:
-                raise ValueError(f"a stored gate record has an invalid {name}")
         values: dict[str, Any] = {}
         for name, kind in kinds.items():
             value = stored[name]
@@ -673,8 +635,6 @@ def evaluate_two_tier_gate(
     truncation_lmax: int,
     truncation_lcheck: int,
     deficit_tolerance: float | None,
-    tolerance_reference: str,
-    tier_one_policy: str,
 ) -> DirectGateRecord:
     """Evaluate the every-run gate.
 
@@ -683,31 +643,19 @@ def evaluate_two_tier_gate(
     against the same limits; tier 1c measures the horizon-free truncation
     against the exact horizon-free direct sum (see :class:`DirectGateRecord`).
     Tier 2 measures the published cube against the certificate's direct cubes
-    at every cell and passes when the bound ``tolerance_reference`` names is at
-    most ``deficit_tolerance`` times the largest frozen direct visibility (always,
-    when that is ``None``).  ``tier_one_policy`` says whether the tier-1
-    outcomes decide too.
+    at every cell and passes when the operational bound is at most
+    ``deficit_tolerance`` times the largest frozen direct visibility (always,
+    when that is ``None``).  The tier-1 outcomes are recorded and decide nothing.
 
-    Under the ``recorded`` policy the decision is monotone in the bound: for
-    one document at two ``lmax`` or ``quadrature_nside`` values the reference
-    cubes are the same arrays, so a run with the smaller bound passes whenever
-    the other one does.
+    The decision is monotone in the bound: for one document at two ``lmax`` or
+    ``quadrature_nside`` values the reference cubes are the same arrays, so a run
+    with the smaller bound passes whenever the other one does.
 
     ``horizon_free_qcheck_cube`` is the ``lmax`` cube tier 1c reads,
     ``horizon_free_check_cube`` the same pipeline at ``(lcheck, mcheck)``, and
     ``horizon_free_direct_quadrature_jy`` the caller's bound on the direct
     sum's own time quadrature, added to both residuals.
     """
-    if tolerance_reference not in TOLERANCE_REFERENCES:
-        raise ValueError(
-            f"tolerance_reference must be one of {TOLERANCE_REFERENCES}, "
-            f"not {tolerance_reference!r}"
-        )
-    if tier_one_policy not in TIER_ONE_POLICIES:
-        raise ValueError(
-            f"tier_one_policy must be one of {TIER_ONE_POLICIES}, "
-            f"not {tier_one_policy!r}"
-        )
     candidate = np.asarray(mmode_cube, dtype=np.complex128)
     reference = np.asarray(frozen_gauss128, dtype=np.complex128)
     error = np.asarray(frozen_enclosure_error, dtype=np.float64)
@@ -792,12 +740,9 @@ def evaluate_two_tier_gate(
     direct_max = float(np.max(np.abs(horizon_free_exact)))
     truncation_limit = HORIZON_FREE_RELATIVE_LIMIT * direct_max
     tail_residual_limit = HORIZON_FREE_TAIL_RESIDUAL_FRACTION * direct_max
-    if tier_one_policy == "gating_1c_residual":
-        tier_one_c = truncation <= tail_residual_limit
-    else:
-        tier_one_c = truncation <= truncation_limit or (
-            tail_factor >= tail_floor and truncation <= tail_residual_limit
-        )
+    tier_one_c = truncation <= truncation_limit or (
+        tail_factor >= tail_floor and truncation <= tail_residual_limit
+    )
 
     # -- Tier 1b: the production cube's shell, at tier 1a's limits -----------
     shell_delta = candidate - shell
@@ -833,15 +778,8 @@ def evaluate_two_tier_gate(
     )
     # The bound and the tolerance scale with the sky, with no absolute floor.
     reference_max = float(np.max(np.abs(reference)))
-    bound = (
-        operational_deficit_max
-        if tolerance_reference == "operational_direct"
-        else deficit_max
-    )
+    bound = operational_deficit_max
     tier_two = deficit_tolerance is None or bound <= deficit_tolerance * reference_max
-    tier_one = tier_one_policy == "recorded" or (
-        tier_one_a and tier_one_b and tier_one_c
-    )
     return DirectGateRecord(
         predicate_id=TWO_TIER_PREDICATE_ID,
         reference_cube_sha256=_cube_identity(reference, "frozen_gauss128"),
@@ -884,15 +822,13 @@ def evaluate_two_tier_gate(
         deficit_max_half_jy=half,
         convergence_factor=factor,
         reference_max_jy=reference_max,
-        tolerance_reference=tolerance_reference,
         accuracy_bound_jy=bound,
         deficit_tolerance=deficit_tolerance,
-        tier_one_policy=tier_one_policy,
         tier_1a_pass=bool(tier_one_a),
         tier_1b_pass=bool(tier_one_b),
         tier_1c_pass=bool(tier_one_c),
         tier_2_pass=bool(tier_two),
-        pass_=bool(tier_one and tier_two),
+        pass_=bool(tier_two),
     )
 
 
@@ -5790,13 +5726,12 @@ class MModeTruncationGateFailed(RuntimeError):
     """The every-run gate rejected the run.
 
     The gate is authoritative and runs before any result or output path is
-    created.  Tier 2's tolerance is the document's own; the tier-1 limits are
-    fixed bounds and decide only under a gating :data:`TIER_ONE_POLICY`.  A
-    tier-2 failure leads the message with the measured bound, the tolerance and
-    the reference sum; a deciding tier-1c failure follows with ``lmax``, the
-    residual, the limits and the remedy that fits how fast the residual falls.
-    A run with ``T`` refused by tier 2 or a deciding tier 1a or 1c is also told
-    its lowest elevation, which sets how much its harmonic sum needs.
+    created.  Tier 2 decides, against the document's own tolerance.  The message
+    leads with the measured bound and the tolerance; when tier 1c also failed,
+    its diagnosis follows (``lmax``, the residual, the limits and the remedy
+    that fits how fast the residual falls), because an unconverged horizon-free
+    sum is a common cause of the bound.  A run with ``T`` is also told its lowest
+    elevation, which sets how much its harmonic sum needs.
     """
 
     def __init__(
@@ -5806,12 +5741,7 @@ class MModeTruncationGateFailed(RuntimeError):
         troposphere_elevation_deg: float | None = None,
     ) -> None:
         self.gate = gate
-        deciding_tier_one_failed = gate.tier_one_policy != "recorded" and not (
-            tier_one_a_passed(gate) and tier_one_c_passed(gate)
-        )
-        low_troposphere = troposphere_elevation_deg is not None and (
-            deciding_tier_one_failed or not gate.tier_2_pass
-        )
+        low_troposphere = troposphere_elevation_deg is not None
         message = render_truncation_gate_failure(gate, low_troposphere=low_troposphere)
         if low_troposphere:
             message += " " + TROPOSPHERE_LOW_SKY_ADVICE.format(
@@ -5838,23 +5768,18 @@ TROPOSPHERE_LOW_SKY_ADVICE: Final = (
 )
 
 
-def tier_one_a_passed(gate: DirectGateRecord) -> bool:
-    """Return whether the record's horizon-free quadrature tier passed."""
-    return gate.tier_1a_pass
-
-
 def tier_one_c_passed(gate: DirectGateRecord) -> bool:
     """Return whether the record's horizon-free truncation tier passed."""
     return gate.tier_1c_pass
 
 
 def _tier_one_c_outcome(gate: DirectGateRecord) -> str:
-    """Return how tier 1c came out: ``limit``, ``tail``, ``residual`` or ``failed``."""
+    """Return how tier 1c came out: ``limit``, ``tail`` or ``failed``."""
     if not gate.tier_1c_pass:
         return "failed"
     if gate.horizon_free_truncation_jy <= gate.horizon_free_truncation_limit_jy:
         return "limit"
-    return "residual" if gate.tier_one_policy == "gating_1c_residual" else "tail"
+    return "tail"
 
 
 def render_truncation_gate_failure(
@@ -5862,7 +5787,7 @@ def render_truncation_gate_failure(
 ) -> str:
     """Return the one-line rejection of a failed gate record.
 
-    A tier-2 failure leads, then a tier-1c failure that decided.  A residual that falls fast but is still above
+    A tier-2 failure leads, then tier 1c's diagnosis if it failed.  A residual that falls fast but is still above
     the residual bound can be cured by a larger ``lmax``; one that falls
     slowly is what a source close to a singular point of its receptor basis
     produces, so the advice names the frames and ``rime`` too.  With
@@ -5871,15 +5796,9 @@ def render_truncation_gate_failure(
     so the frame advice is left to the troposphere advice that follows.
     """
     lead = ""
-    deciding_tier_one = gate.tier_one_policy != "recorded"
     if not gate.tier_2_pass and gate.deficit_tolerance is not None:
-        reference = (
-            "operational"
-            if gate.tolerance_reference == "operational_direct"
-            else "frozen"
-        )
         lead += (
-            f"the published cube differs from the {reference} direct sum by up to "
+            "the published cube differs from the operational direct sum by up to "
             f"{gate.accuracy_bound_jy:.6e} Jy, "
             f"{gate.accuracy_bound_jy / gate.reference_max_jy:.6e} of the largest "
             f"direct visibility ({gate.reference_max_jy:.6e} Jy), above "
@@ -5890,7 +5809,7 @@ def render_truncation_gate_failure(
             "lmax/2 deficits below show its trend), state a larger "
             "deficit_tolerance, or use execution.simulator='rime'. "
         )
-    if deciding_tier_one and not tier_one_c_passed(gate):
+    if not tier_one_c_passed(gate):
         falling = gate.horizon_free_tail_factor >= gate.horizon_free_tail_factor_floor
         advice = (
             "it falls fast, so raise execution.mmode.lmax, or use "
@@ -5926,10 +5845,10 @@ def render_truncation_gate_failure(
     return (
         "execution.simulator='mmode' gate failed: "
         + lead
-        + f"tier_one_policy={gate.tier_one_policy} (tier_1a="
+        + "recorded, not deciding: tier_1a="
         f"{'pass' if gate.tier_1a_pass else 'fail'}, tier_1b="
         f"{'pass' if gate.tier_1b_pass else 'fail'}, tier_1c="
-        f"{'pass' if gate.tier_1c_pass else 'fail'}); "
+        f"{'pass' if gate.tier_1c_pass else 'fail'}; "
         + f"horizon_free_max={gate.horizon_free_shell_max_jy:.6e} Jy "
         f"(limit={gate.horizon_free_shell_max_limit_jy:.6e} Jy); "
         f"horizon_free_l2={gate.horizon_free_shell_l2:.6e} "
@@ -5943,7 +5862,7 @@ def render_truncation_gate_failure(
         f"tail_factor={gate.horizon_free_tail_factor:.6f}, "
         f"floor={gate.horizon_free_tail_factor_floor:.6f}); "
         f"accuracy_bound={gate.accuracy_bound_jy:.6e} Jy against the "
-        f"{gate.tolerance_reference} sum ({tolerance}); "
+        f"operational direct sum ({tolerance}); "
         f"frozen deficit_max={gate.deficit_max_jy:.6e} Jy, operational "
         f"{gate.operational_deficit_max_jy:.6e} Jy; diagnostic: deficit at "
         f"lmax/4={gate.deficit_max_quarter_jy:.6e} Jy, lmax/2="
@@ -7600,8 +7519,6 @@ def _mmode_pipeline(request: SkySolveRequest) -> dict[str, Any]:
             if block.deficit_tolerance == "recorded_only"
             else float(block.deficit_tolerance)
         ),
-        tolerance_reference=TOLERANCE_REFERENCE,
-        tier_one_policy=TIER_ONE_POLICY,
     )
     return {
         "grid": grid,
@@ -9406,8 +9323,8 @@ def solve_polarized_fixture(
         frozen_gauss128=direct,
         frozen_enclosure_error=enclosure_error,
         # The fixture's direct sum is evaluated in the frozen frame only; it has
-        # no operational cube, so it names the frozen reference and passes the
-        # same sum in the operational slot.
+        # no operational cube, so the same sum fills the operational slot and its
+        # bound is the frozen one.
         operational_gauss128=direct,
         operational_enclosure_error=enclosure_error,
         deficit_max_quarter_jy=deficits[0],
@@ -9418,8 +9335,6 @@ def solve_polarized_fixture(
         truncation_lmax=dimensions.lmax,
         truncation_lcheck=dimensions.lcheck,
         deficit_tolerance=None,
-        tolerance_reference="frozen_direct",
-        tier_one_policy=TIER_ONE_POLICY,
     )
     component_order = (
         ("point", "healpix") if representation == "hybrid" else (representation,)

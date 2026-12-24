@@ -887,9 +887,8 @@ Tier 2 measures the published cube against the certificate's direct sums at
 every cell, frozen frame and operational, each with its root-enclosure error,
 and passes when the operational one (``accuracy_bound_jy``) is within
 ``deficit_tolerance`` of the largest direct visibility. The differences at
-``lmax/4`` and ``lmax/2`` are recorded as a diagnostic and decide nothing. In
-this release tiers 1a, 1b and 1c are recorded and printed and decide nothing
-either: everything they can see also shows in tier 2's per-cell difference,
+``lmax/4`` and ``lmax/2`` are recorded as a diagnostic and decide nothing. Tiers 1a, 1b and 1c
+are recorded and printed and decide nothing either: everything they can see also shows in tier 2's per-cell difference,
 and their fixed limits are not monotone in the published cube's error. A pass
 therefore certifies one thing, stated in the record: every published cell is
 within ``accuracy_bound_jy`` of the direct sum, and that is within your

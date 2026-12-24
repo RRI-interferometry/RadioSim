@@ -267,9 +267,8 @@ def test_a_20_degree_sky_passes_the_gate(
 def test_a_10_degree_sky_is_refused_and_told_why(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Under a gating tier-1 policy tiers 1a and 1c refuse it; under ``recorded``
-    # its measured bound does, against a tolerance the 20 degree sky meets.
-    tolerance = 2e-4 if solver.TIER_ONE_POLICY == "recorded" else None
+    # Its measured bound is refused against a tolerance the 20 degree sky meets.
+    tolerance = 2e-4
     with pytest.raises(solver.MModeTruncationGateFailed) as raised:
         _solve(
             tmp_path,

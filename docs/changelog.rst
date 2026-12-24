@@ -84,12 +84,12 @@ Changed (m-mode gate v6, dense stages, execution path)
   ``lmax / 4`` and ``lmax / 2`` deficits are recorded as a diagnostic.
   Tiers 1a, 1b and 1c are measured, recorded and printed and no longer decide;
   ``recorded_only`` records the bound and decides nothing. The record gains
-  ``operational_deficit_max_jy``, ``tolerance_reference``,
-  ``accuracy_bound_jy``, ``tier_one_policy`` and ``tier_1a_pass`` to
-  ``tier_2_pass`` and loses ``deficit_resolved_limit_jy``; ``v5`` records are
-  refused on load. The refusal message leads with the bound, the tolerance and
-  the reference sum. These readings (the reference sum, ``recorded_only``, the
-  tier-1 policy) are provisional pending the owner's answers.
+  ``operational_deficit_max_jy``, ``accuracy_bound_jy`` and ``tier_1a_pass``
+  to ``tier_2_pass`` and loses ``deficit_resolved_limit_jy``; ``v5`` records
+  are refused on load. The refusal message leads with the bound and the
+  tolerance, then gives tier 1c's diagnosis when it failed. The three readings
+  (the operational sum, ``recorded_only`` as an explicit "no bound", tiers 1a to
+  1c recorded) are the owner's decision of 2026-12-24.
 - **m-mode dense stages are compiled on JAX.** The per-``m`` block contraction
   and the exposure synthesis are each one compiled leaf, shared per compile
   scope; the packed axis is zero-padded on a compiling backend so every ``m``

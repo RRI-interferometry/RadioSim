@@ -145,10 +145,8 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "deficit_max_half_jy",
     "convergence_factor",
     "reference_max_jy",
-    "tolerance_reference",
     "accuracy_bound_jy",
     "deficit_tolerance",
-    "tier_one_policy",
     "tier_1a_pass",
     "tier_1b_pass",
     "tier_1c_pass",
@@ -403,12 +401,8 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
         record["deficit_max_quarter_jy"] / record["deficit_max_jy"]
     )
     assert record["deficit_l2"] >= 0.0
-    # The bound is the one the reference names, measured at every cell.
-    assert record["accuracy_bound_jy"] == (
-        record["operational_deficit_max_jy"]
-        if record["tolerance_reference"] == "operational_direct"
-        else record["deficit_max_jy"]
-    )
+    # The bound is the operational one, measured at every cell.
+    assert record["accuracy_bound_jy"] == record["operational_deficit_max_jy"]
 
     assert record["pass"] is True
     # The convergence reference is the certificate's own retained cube, not a

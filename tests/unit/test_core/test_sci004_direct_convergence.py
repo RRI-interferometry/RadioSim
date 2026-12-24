@@ -1,12 +1,12 @@
 r"""Tests for full-Stokes agreement of the m-mode solver with the direct oracle.
 
 Small unpolarized **and polarized** point, HEALPix, and hybrid skies are compared
-through the common frozen-frame direct oracle, judged by an every-run **two-tier
-gate**.  The gate first covered a Stokes-``I`` sky; these tests close the same
+through the common frozen-frame direct oracle, judged by the every-run gate
+(``sci004_two_tier_direct.v6``).  The gate first covered a Stokes-``I`` sky; these tests close the same
 machinery for the polarized fields, against a private direct oracle that sums
 all four Stokes components rather than dropping three of them.
 
-**Tier 1a -- horizon-free shell, gating at ``1e-8``.**  The complete harmonic
+**Tier 1a -- horizon-free shell, measured against ``1e-8`` (recorded).**  The complete harmonic
 pipeline is evaluated once with *every* horizon truncation removed and everything
 else identical, on both the production and ``qcheck`` quadratures, giving ``W0``
 and ``W_q``.  Removing the explicit ``H`` factor alone is insufficient: the
@@ -20,21 +20,17 @@ stays on the true direction.  With ``K = 4*N*B*F`` and
     max(abs(W0-W_q)) <= 1e-8*S_num + 1e-10 Jy
     norm(W0-W_q) / max(norm(W_q), sqrt(K)*1 Jy) <= 1e-8
 
-**Tier 2 -- attributed direct comparison, gating on convergence.**  The deficit
-``U = abs(V0-F128) + EF`` is *never called agreement*; its obligations are
-convergence and disclosure.  With ``L1 = max(2, lmax//4)`` and
-``L2 = max(L1+1, lmax//2)``::
+**Tier 2 -- the measured error, deciding.**  The error of every published cell
+against the operational direct sum, ``max(abs(V0-O128) + EO)``, is the run's
+accuracy bound and must be within ``deficit_tolerance`` times the largest direct
+visibility; the frozen-frame ``U = abs(V0-F128) + EF`` is recorded beside it.  The
+errors at ``L1 = max(2, lmax//4)`` and ``L2 = max(L1+1, lmax//2)`` are recorded as
+a diagnostic.  ``v5`` required them to fall strictly and by a factor of two, and so
+refused the more accurate of two runs; nothing in ``v6`` depends on that fall.
 
-    deficit_max(L1) > deficit_max(L2) > deficit_max(lmax)
-    deficit_max(L1) >= 2 * deficit_max(lmax)
-
-A fixture must sit in the convergent regime, whose
-governing conditions are geometric: every point and native payload direction must
-stay well clear of the horizon over the whole cycle, because near-horizon samples
-carry a non-decaying Gibbs error that defeats the monotone predicate at any
-scale.  The fixtures here are therefore circumpolar at the shipped site, and
-their ``lmax`` is not a free knob: a predicate is never widened to admit a
-fixture.
+The fixtures here are circumpolar at the shipped site, so every payload direction
+stays clear of the horizon over the whole cycle and the frozen enclosure-error
+cube is exactly zero.
 
 The retained non-vacuity controls -- wrong Fourier sign, wrong V bridge, omitted
 tangent transport, and omitted east-X permutation -- must miss by more than ten
@@ -97,7 +93,6 @@ def _synthetic_cubes(
     *,
     truncation: float = 0.0,
     truncation_check: float = 0.0,
-    tier_one_policy: str = "gating_v5",
 ) -> dict[str, Any]:
     """A deterministic, self-consistent set of ``[N,B,F,4]`` gate operands.
 
@@ -105,9 +100,7 @@ def _synthetic_cubes(
     amount so tiers 1a and 1b pass.  The horizon-free direct sum is
     the ``qcheck`` cube moved by ``truncation`` and the ``lcheck`` cube by
     ``truncation_check``, at ``lmax = 16`` and ``lcheck = 24``.  The operational
-    direct cube equals the frozen one.  ``tier_one_policy`` defaults to
-    ``gating_v5`` so the tier-1 rules can be exercised; the release's own policy
-    is ``solver.TIER_ONE_POLICY``.
+    direct cube equals the frozen one.
     """
     shape = (samples, baselines, frequencies, 4)
     rng = np.random.default_rng(20260823)
@@ -130,8 +123,6 @@ def _synthetic_cubes(
         "truncation_lmax": 16,
         "truncation_lcheck": 24,
         "deficit_tolerance": None,
-        "tolerance_reference": "operational_direct",
-        "tier_one_policy": tier_one_policy,
     }
 
 
@@ -206,7 +197,7 @@ def test_tier_one_c_passes_a_residual_within_the_tier_one_a_limit() -> None:
     assert mapping["horizon_free_tail_factor_floor"] == (24 / 16) ** (
         HORIZON_FREE_TAIL_ORDER
     )
-    assert mapping["pass"] is True
+    assert mapping["tier_1c_pass"] is True
 
 
 def test_tier_one_c_passes_a_tail_that_falls_at_the_order_floor() -> None:
@@ -221,7 +212,7 @@ def test_tier_one_c_passes_a_tail_that_falls_at_the_order_floor() -> None:
     )
     assert record.horizon_free_truncation_jy > record.horizon_free_truncation_limit_jy
     assert record.horizon_free_tail_factor >= record.horizon_free_tail_factor_floor
-    assert record.pass_ is True
+    assert record.tier_1c_pass is True
 
 
 def test_tier_one_c_refuses_a_fast_tail_that_carries_a_large_residual() -> None:
@@ -246,7 +237,10 @@ def test_tier_one_c_refuses_a_fast_tail_that_carries_a_large_residual() -> None:
         HORIZON_FREE_TAIL_RESIDUAL_FRACTION * scale
     )
     assert record.horizon_free_tail_factor >= record.horizon_free_tail_factor_floor
-    assert record.pass_ is False
+    assert record.tier_1c_pass is False
+    # Tier 1c is recorded and decides nothing (owner decision of 2026-12-24):
+    # the run's own tolerance, through tier 2, is the decision.
+    assert record.pass_ is True
     message = str(MModeTruncationGateFailed(record))
     assert "has not converged at lmax=16" in message
     assert "it falls fast, so raise execution.mmode.lmax" in message
@@ -259,17 +253,7 @@ def test_tier_one_c_refuses_a_fast_tail_that_carries_a_large_residual() -> None:
     assert passing.horizon_free_truncation_jy <= (
         passing.horizon_free_tail_residual_limit_jy
     )
-    assert passing.pass_ is True
-
-    # Under the ``recorded`` policy the same tier-1c failure is recorded and
-    # decides nothing.
-    recorded = evaluate_two_tier_gate(
-        **{**operands, "tier_one_policy": "recorded"},
-        deficit_max_quarter_jy=0.4,
-        deficit_max_half_jy=0.2,
-    )
-    assert recorded.tier_1c_pass is False
-    assert recorded.pass_ is True
+    assert passing.tier_1c_pass is True
 
 
 def test_tier_one_b_holds_the_production_shell_to_the_tier_one_a_limits() -> None:
@@ -288,7 +272,8 @@ def test_tier_one_b_holds_the_production_shell_to_the_tier_one_a_limits() -> Non
         record = evaluate_two_tier_gate(
             **{**operands, "quadrature_shell_cube": shell}, **levels
         )
-        assert record.pass_ is passes
+        assert record.tier_1b_pass is passes
+        assert record.pass_ is True
 
 
 def test_the_deficit_tolerance_is_a_fraction_of_the_largest_visibility() -> None:
@@ -324,7 +309,7 @@ def test_tier_two_decides_on_the_measured_bound_not_on_its_fall() -> None:
     from radiosim.core.mmode.solver import evaluate_two_tier_gate
 
     for scale in (1e-3, 1.0, 1e3):
-        operands = _synthetic_cubes(tier_one_policy="recorded")
+        operands = _synthetic_cubes()
         reference = operands["frozen_gauss128"] * scale
         largest = float(np.max(np.abs(reference)))
         operands.update(
@@ -354,12 +339,15 @@ def test_tier_two_decides_on_the_measured_bound_not_on_its_fall() -> None:
         }
 
 
-def test_the_tolerance_reference_picks_the_direct_sum_it_bounds() -> None:
-    """``operational_direct`` bounds ``abs(V0 - O128) + EO``; ``frozen_direct``
-    bounds ``abs(V0 - F128) + EF``; both are recorded either way."""
+def test_the_bound_is_the_operational_direct_sum_and_the_frozen_one_is_recorded() -> (
+    None
+):
+    """Owner decision of 2026-12-24: the tolerance bounds the error against the
+    operational direct sum, ``max(abs(V0 - O128) + EO)``; the frozen-frame
+    ``max(abs(V0 - F128) + EF)`` is recorded beside it and decides nothing."""
     from radiosim.core.mmode.solver import evaluate_two_tier_gate
 
-    operands = _synthetic_cubes(tier_one_policy="recorded")
+    operands = _synthetic_cubes()
     reference = operands["frozen_gauss128"]
     operational = reference + 0.02
     operational_error = np.full(reference.shape, 1e-3)
@@ -370,59 +358,23 @@ def test_the_tolerance_reference_picks_the_direct_sum_it_bounds() -> None:
         "operational_gauss128": operational,
         "operational_enclosure_error": operational_error,
     }
-    frozen = evaluate_two_tier_gate(
-        **{**common, "tolerance_reference": "frozen_direct"}, **levels
-    )
-    live = evaluate_two_tier_gate(**common, **levels)
+    record = evaluate_two_tier_gate(**common, **levels)
     expected_frozen = float(np.max(np.abs(operands["mmode_cube"] - reference)))
     expected_live = float(
         np.max(np.abs(operands["mmode_cube"] - operational) + operational_error)
     )
-    for record in (frozen, live):
-        assert math.isclose(record.deficit_max_jy, expected_frozen, rel_tol=1e-12)
-        assert math.isclose(
-            record.operational_deficit_max_jy, expected_live, rel_tol=1e-12
+    assert expected_frozen != expected_live
+    assert math.isclose(record.deficit_max_jy, expected_frozen, rel_tol=1e-12)
+    assert math.isclose(record.operational_deficit_max_jy, expected_live, rel_tol=1e-12)
+    assert record.accuracy_bound_jy == record.operational_deficit_max_jy
+    for factor, passes in ((1.01, True), (0.99, False)):
+        tolerance = factor * expected_live / largest
+        assert (
+            evaluate_two_tier_gate(
+                **{**common, "deficit_tolerance": tolerance}, **levels
+            ).pass_
+            is passes
         )
-    assert frozen.accuracy_bound_jy == frozen.deficit_max_jy
-    assert live.accuracy_bound_jy == live.operational_deficit_max_jy
-    between = 0.5 * (expected_frozen + expected_live) / largest
-    assert evaluate_two_tier_gate(
-        **{
-            **common,
-            "deficit_tolerance": between,
-            "tolerance_reference": "frozen_direct",
-        },
-        **levels,
-    ).pass_ is (expected_frozen < expected_live)
-    assert evaluate_two_tier_gate(
-        **{**common, "deficit_tolerance": between}, **levels
-    ).pass_ is (expected_live < expected_frozen)
-    for name, value in (("tolerance_reference", "rime"), ("tier_one_policy", "v5")):
-        with pytest.raises(ValueError, match=name):
-            evaluate_two_tier_gate(**{**common, name: value}, **levels)
-
-
-def test_the_residual_policy_gates_tier_one_c_on_its_residual_alone() -> None:
-    """``gating_1c_residual``: a slow tail within ``1e-3`` passes, a fast tail
-    above it fails; ``gating_v5`` decides both the other way round."""
-    from radiosim.core.mmode.solver import evaluate_two_tier_gate
-
-    levels = {"deficit_max_quarter_jy": 0.4, "deficit_max_half_jy": 0.2}
-    slow_small = _synthetic_cubes(truncation=5e-4, truncation_check=2.5e-4)
-    fast_large = _synthetic_cubes(truncation=0.5, truncation_check=0.5 / 100.0)
-    scale = float(np.max(np.abs(slow_small["horizon_free_direct"])))
-    assert 5e-4 <= HORIZON_FREE_TAIL_RESIDUAL_FRACTION * scale
-    for operands, residual_rule, v5_rule in (
-        (slow_small, True, False),
-        (fast_large, False, False),
-    ):
-        residual = evaluate_two_tier_gate(
-            **{**operands, "tier_one_policy": "gating_1c_residual"}, **levels
-        )
-        v5 = evaluate_two_tier_gate(**operands, **levels)
-        assert residual.tier_1c_pass is residual_rule
-        assert residual.pass_ is residual_rule
-        assert v5.tier_1c_pass is v5_rule
 
 
 def test_the_stored_gate_record_round_trips_and_refuses_a_forged_one() -> None:
@@ -449,8 +401,6 @@ def test_the_stored_gate_record_round_trips_and_refuses_a_forged_one() -> None:
         {**stored, "deficit_max_jy": None},
         {**stored, "pass": 1},
         {**stored, "predicate_id": "sci004_two_tier_direct.v5"},
-        {**stored, "tolerance_reference": "frozen"},
-        {**stored, "tier_one_policy": "gating"},
         {**stored, "tier_2_pass": 1},
     ):
         with pytest.raises(ValueError, match="stored gate record"):
@@ -501,7 +451,7 @@ def test_tier_one_c_floor_never_falls_below_its_minimum() -> None:
         deficit_max_half_jy=0.2,
     )
     assert math.isclose(slow.horizon_free_tail_factor, 4.0, rel_tol=1e-6)
-    assert slow.pass_ is False
+    assert slow.tier_1c_pass is False
 
 
 def test_tier_one_c_refuses_a_slow_tail_and_names_lmax_residual_and_limit() -> None:
@@ -517,7 +467,7 @@ def test_tier_one_c_refuses_a_slow_tail_and_names_lmax_residual_and_limit() -> N
         deficit_max_quarter_jy=0.4,
         deficit_max_half_jy=0.2,
     )
-    assert record.pass_ is False
+    assert record.tier_1c_pass is False
     message = str(MModeTruncationGateFailed(record))
     assert "has not converged at lmax=16" in message
     assert f"{record.horizon_free_truncation_jy:.6e} Jy" in message
@@ -535,7 +485,7 @@ def test_a_tier_two_failure_message_leads_with_the_bound() -> None:
         evaluate_two_tier_gate,
     )
 
-    operands = _synthetic_cubes(tier_one_policy="recorded")
+    operands = _synthetic_cubes()
     largest = float(np.max(np.abs(operands["frozen_gauss128"])))
     record = evaluate_two_tier_gate(
         **{**operands, "deficit_tolerance": 0.5 * 0.05 / largest},
@@ -550,7 +500,7 @@ def test_a_tier_two_failure_message_leads_with_the_bound() -> None:
     )
     assert "raise execution.mmode.lmax" in message
     assert "has not converged" not in message
-    assert "tier_one_policy=recorded" in message
+    assert "recorded, not deciding" in message
 
 
 # --- direct-oracle agreement tests ----------------------------------
@@ -626,9 +576,9 @@ def _assert_tier_two_converges_and_tier_one_c_refuses(record: Any) -> None:
         < mapping["horizon_free_tail_factor_floor"] / 2.0
     )
     assert mapping["tier_1c_pass"] is False
-    # The fixture states no tolerance, so the release's tier-1 policy alone
-    # decides: a refusal when tier 1c gates, a recorded failure when it does not.
-    assert mapping["pass"] is (mapping["tier_one_policy"] == "recorded")
+    # The fixture states no tolerance and tier 1c decides nothing, so the
+    # failure is recorded and the run passes.
+    assert mapping["pass"] is True
     # The deficit is disclosed, never bounded by a universal limit here.
     assert math.isfinite(mapping["deficit_max_jy"])
     assert math.isfinite(mapping["quadrature_shell_max_jy"])
