@@ -8,6 +8,7 @@ in for that runtime with a fake device, so they run without a GPU.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -178,33 +179,128 @@ def test_a_long_runtime_message_is_cut(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(message) < 700
 
 
-def test_a_path_with_spaces_is_cut_to_its_last_component(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+_REPORTED = "The JAX runtime reported: "
+
+
+def _reported(monkeypatch: pytest.MonkeyPatch, first_line: str) -> str:
+    """The runtime's part of the refusal for an XLA error with ``first_line``."""
+
     def fail(*_args: Any, **_kwargs: Any) -> Any:
-        raise _runtime_error(
-            "UNIMPLEMENTED: /Users/A User/my env/nvidia/cu13/bin/ptxas ptxas too "
-            "old. Falling back to the driver to compile; and/or retry."
-        )
+        raise _runtime_error(first_line + "\nsecond line")
 
     _list_only_the_pascal_card(monkeypatch)
     monkeypatch.setattr(jax_backend.jax, "device_put", fail)
-
     with pytest.raises(BackendNotAvailableError) as raised:
         jax_backend.JAXBackend(device="gpu", device_index=0)
-
     message = str(raised.value)
-    assert "UNIMPLEMENTED: ptxas ptxas too old. Falling back" in message
-    assert "and/or retry." in message
-    assert "A User" not in message
-    assert "my env" not in message
+    assert _REPORTED in message
+    return message.split(_REPORTED, 1)[1]
+
+
+def _assert_no_plain_word_is_lost(first_line: str, reported: str) -> None:
+    """Every word of the input without a ``/`` is still in the refusal."""
+    words = reported.split()
+    for word in first_line.split():
+        if "/" not in word:
+            assert word in words, (word, reported)
+
+
+_KEEPS_ITS_PROSE = [
+    (
+        "UNIMPLEMENTED: /env/nvidia/cu13/bin/ptxas ptxas too old. "
+        "Update CUDA/cuDNN and retry.",
+        "UNIMPLEMENTED: ptxas ptxas too old. Update CUDA/cuDNN and retry.",
+    ),
+    (
+        "RESOURCE_EXHAUSTED: /a/b/alloc failed while allocating 12 GiB on GPU/0",
+        "RESOURCE_EXHAUSTED: alloc failed while allocating 12 GiB on GPU/0",
+    ),
+    (
+        "INTERNAL: /opt/x/lib.so failed to load; check the CUDA/XLA install.",
+        "INTERNAL: lib.so failed to load; check the CUDA/XLA install.",
+    ),
+    (
+        "INTERNAL: /a/b/first and /c/d/second differ (see xla/stream_executor)",
+        "INTERNAL: first and second differ (see xla/stream_executor)",
+    ),
+    (
+        "INTERNAL: see https://github.com/jax-ml/jax/issues/1 for this error",
+        "INTERNAL: see https://github.com/jax-ml/jax/issues/1 for this error",
+    ),
+    ("INTERNAL: no path at all", "INTERNAL: no path at all"),
+]
+
+
+@pytest.mark.parametrize(("first_line", "expected"), _KEEPS_ITS_PROSE)
+def test_paths_are_cut_and_no_other_text_is_removed(
+    monkeypatch: pytest.MonkeyPatch, first_line: str, expected: str
+) -> None:
+    reported = _reported(monkeypatch, first_line)
+
+    assert reported == expected
+    _assert_no_plain_word_is_lost(first_line, reported)
+
+
+def test_a_path_under_the_python_prefix_is_replaced_whole_even_with_spaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "prefix", "/opt/My Envs/radiosim gpu")
+    first_line = (
+        "UNIMPLEMENTED: /opt/My Envs/radiosim gpu/lib/nvidia/cu13/bin/ptxas "
+        "ptxas too old. Update CUDA/cuDNN and retry."
+    )
+
+    reported = _reported(monkeypatch, first_line)
+
+    assert reported == (
+        "UNIMPLEMENTED: <python-prefix>/lib/nvidia/cu13/bin/ptxas "
+        "ptxas too old. Update CUDA/cuDNN and retry."
+    )
+    assert "My Envs" not in reported
+    _assert_no_plain_word_is_lost(first_line, reported)
+
+
+def test_a_path_under_the_home_directory_is_replaced_whole_even_with_spaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", "/Users/A User")
+    first_line = "INTERNAL: /Users/A User/cache/xla/kernel.ptx failed to load"
+
+    reported = _reported(monkeypatch, first_line)
+
+    assert reported == "INTERNAL: ~/cache/xla/kernel.ptx failed to load"
+    _assert_no_plain_word_is_lost(first_line, reported)
+
+
+def test_a_prefix_is_replaced_only_where_a_path_starts_with_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", "/Users/al")
+    first_line = "INTERNAL: /Users/alice/x failed"
+
+    reported = _reported(monkeypatch, first_line)
+
+    assert "~" not in reported
+    assert reported == "INTERNAL: x failed"
+
+
+def test_the_cap_still_holds_and_keeps_the_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first_line = "INTERNAL: /a/b/c failed " + "word " * 200
+
+    reported = _reported(monkeypatch, first_line)
+
+    assert reported.startswith("INTERNAL: c failed word")
+    assert reported.endswith(" [...]")
+    assert len(reported) == 300 + len(" [...]")
 
 
 def test_the_runtime_error_class_is_found_by_its_public_name() -> None:
     assert jax_backend._jax_runtime_error() is jax_backend.jax.errors.JaxRuntimeError
 
 
-def test_before_jax_0_4_34_the_same_class_is_found_by_its_old_name(
+def test_without_the_public_name_the_old_name_is_used(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class OldXlaRuntimeError(RuntimeError):

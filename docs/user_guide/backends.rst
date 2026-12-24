@@ -147,8 +147,13 @@ position in a list, and the rules have no default:
   compiles and runs one small elementwise kernel and one 2x2 product there. If
   the JAX runtime reports a failure (``jax.errors.JaxRuntimeError``),
   ``BackendNotAvailableError`` names the device, its compute capability and the
-  first line of the runtime's message, with paths cut to their last component
-  and at most 300 characters kept; the run is not moved to another device. The
+  first line of the runtime's message, at most 300 characters of it; the run
+  is not moved to another device. In that line the Python environment, the home
+  directory and the working directory are replaced where a path starts with
+  them (``<python-prefix>``, ``~``, ``<cwd>``), spaces included, and any other
+  absolute path without spaces is cut to its last component. No other text is
+  removed: a path outside those locations that contains a space is shown as it
+  is, and Windows backslash paths and URLs are left alone. The
   runtime's exception stays chained as ``__cause__`` with its original message,
   paths included, so a traceback shows them. Any other exception propagates as
   it is. The CUDA 13 build in the ``gpu``
@@ -897,7 +902,7 @@ manages there and the one GPU, not exclusive; the node's desktop runs outside
 Slurm; one-minute load average 1.0 to 1.8 at job start, 1.82 for the
 100 000-source job). Each (problem, backend, precision) ran in a fresh process,
 and the five solves of its median ran one after another in that process.
-GPU timings depend on the CPUs given to the job and on the node's load; these
+GPU timings may depend on the CPUs given to the job and on the node's load; these
 records were taken with 20 CPUs at a one-minute load of 1.0 to 1.8, and the size
 of that dependence was not measured.
 Times are medians of five solves in seconds, up to the finished cube on the

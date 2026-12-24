@@ -95,15 +95,62 @@ def _select_indexed_device(devices: Any, kind: str, device_index: int) -> Any:
 #: can carry a whole HLO instruction.
 _PROBE_MESSAGE_CHARS = 300
 
-#: An absolute path inside a runtime message, reduced to its last component so
-#: a refusal does not carry the install location of one machine. A directory
-#: name may contain single spaces but no ``;`` or ``,``, and the last component
-#: no space, so the prose after a path stays. A path is ambiguous in free text:
-#: prose without such punctuation between a spaced directory and a later ``/``
-#: would be taken as part of the path.
-_ABSOLUTE_PATH = re.compile(
-    r"(?<![\w.])(?:/[^\s/:'\";,]+(?: [^\s/:'\";,]+)*)*/([^\s/:'\"]+)"
-)
+#: An absolute path of two or more components with no space in it, starting
+#: where a word starts (after whitespace, a quote, a bracket or ``=``, or at the
+#: start), reduced to its last component. A slash inside a word (``CUDA/cuDNN``,
+#: ``GPU/0``) or after a colon (a URL) never starts a match, and a match never
+#: crosses whitespace, so no word without a ``/`` is ever removed.
+_ABSOLUTE_PATH = re.compile(r"(?<![^\s'\"(\[=])(?:/[^\s/:'\"]+)+/([^\s/:'\"]+)")
+
+
+def _machine_prefixes() -> list[tuple[str, str]]:
+    """Known install locations of this machine, longest first, with stand-ins.
+
+    The Python environment (``sys.prefix``, ``sys.base_prefix`` and their real
+    paths), the home directory and the working directory. They are replaced
+    literally, so a space in them is handled exactly, with no guessing.
+    """
+    import os
+    import sys
+    from pathlib import Path
+
+    found: dict[str, str] = {}
+
+    def add(path: str, stand_in: str) -> None:
+        for candidate in (path, os.path.realpath(path)):
+            candidate = candidate.rstrip("/")
+            if candidate and candidate not in found:
+                found[candidate] = stand_in
+
+    add(sys.prefix, "<python-prefix>")
+    add(sys.base_prefix, "<python-base-prefix>")
+    try:
+        add(str(Path.home()), "~")
+    except (RuntimeError, KeyError):
+        pass
+    try:
+        add(os.getcwd(), "<cwd>")
+    except OSError:
+        pass
+    return sorted(found.items(), key=lambda item: len(item[0]), reverse=True)
+
+
+def _without_machine_paths(text: str) -> str:
+    """Cut the install locations of this machine out of a runtime message.
+
+    First the known prefixes of :func:`_machine_prefixes` are replaced
+    literally where a path starts with them; then any other absolute path
+    without spaces is reduced to its last component (:data:`_ABSOLUTE_PATH`).
+    Text that is not part of a path is never removed. Limits: a path outside
+    those prefixes that contains a space is shown as it is, and Windows
+    backslash paths and URLs are not treated.
+    """
+    for prefix, stand_in in _machine_prefixes():
+        pattern = re.compile(
+            r"(?<![^\s'\"(\[=])" + re.escape(prefix) + r"(?=/|$|[\s'\":,;)\]])"
+        )
+        text = pattern.sub(stand_in, text)
+    return _ABSOLUTE_PATH.sub(r"\1", text)
 
 
 def _jax_runtime_error() -> type[Exception]:
@@ -163,7 +210,7 @@ def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
             if part
         )
         text = str(exc).strip()
-        message = _ABSOLUTE_PATH.sub(r"\1", text.splitlines()[0]) if text else ""
+        message = _without_machine_paths(text.splitlines()[0]) if text else ""
         if len(message) > _PROBE_MESSAGE_CHARS:
             message = message[:_PROBE_MESSAGE_CHARS] + " [...]"
         raise BackendNotAvailableError(

@@ -151,7 +151,9 @@ Fixed
   now compiles and runs a small elementwise kernel and a 2x2 product there and
   raises ``BackendNotAvailableError`` if the JAX runtime reports a failure
   (``jax.errors.JaxRuntimeError``), naming the device, its compute capability
-  and the first line of the runtime's message without machine paths (the
+  and the first line of the runtime's message, with this machine's
+  environment, home and working directories replaced and other space-free
+  absolute paths cut to their last component, never removing other text (the
   chained runtime exception keeps its original message); any other
   exception propagates unchanged, and the run is never moved to another device.
   Measured on the GTX 1080 Ti and the RTX 3090 of ``compute04``.
