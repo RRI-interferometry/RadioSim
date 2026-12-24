@@ -587,21 +587,25 @@ def test_geometric_phase_matches_an_astropy_oracle_under_the_packaged_table(
 def test_ambient_iers_state_is_pinned_during_and_restored_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raises: bool
 ) -> None:
-    import radiosim.core.visibility as point
+    import radiosim.core.host_horizontal as host_horizontal
 
     observed: list[tuple[Any, bool, str]] = []
-    original = point._host_preprocess_time_step
+    batched: list[bool] = []
+    original = host_horizontal.horizontal_angles
 
     class _Injected(RuntimeError):
         pass
 
-    def spy(*args: Any, **kwargs: Any) -> Any:
+    def spy(coords: Any, obstime: Any, location: Any) -> Any:
+        # The one astropy ICRS -> AltAz call of the solvers; a (steps, 1)
+        # obstime is the solver's own several-step path (HostHorizontalRange).
         observed.append(_ambient_state())
+        batched.append(np.ndim(obstime) == 2)
         if raises:
             raise _Injected("injected solver failure")
-        return original(*args, **kwargs)
+        return original(coords, obstime, location)
 
-    monkeypatch.setattr(point, "_host_preprocess_time_step", spy)
+    monkeypatch.setattr(host_horizontal, "horizontal_angles", spy)
     ambient_table = _perturbed_table(ut1_seconds=0.1)
     packaged = _packaged_table()
     with _ambient(ambient_table, auto_download=True, degraded="warn"):
@@ -614,6 +618,7 @@ def test_ambient_iers_state_is_pinned_during_and_restored_after(
         after = _ambient_state()
 
     assert observed
+    assert any(batched)
     for table, auto_download, degraded in observed:
         # The solver saw the packaged rows, not the caller's perturbed table.
         assert table is not ambient_table
@@ -687,6 +692,7 @@ def test_public_solver_functions_pin_the_table_when_called_directly(
     The public solver functions are importable on their own, so each carries its
     own pin rather than relying on the strategy that normally wraps it.
     """
+    import radiosim.core.host_horizontal as host_horizontal
     import radiosim.core.visibility as point_visibility
     import radiosim.core.visibility_healpix as healpix_visibility
     from radiosim.backends import get_backend
@@ -704,15 +710,16 @@ def test_public_solver_functions_pin_the_table_when_called_directly(
     simulator, instrument, beam_system = _solver_components(
         tmp_path, {"mode": "analytic"}
     )
-    module = point_visibility if solver == "point" else healpix_visibility
     observed: list[tuple[Any, bool, str]] = []
-    original = module._host_preprocess_time_step
+    batched: list[bool] = []
+    original = host_horizontal.horizontal_angles
 
-    def spy(*args: Any, **kwargs: Any) -> Any:
+    def spy(coords: Any, obstime: Any, location: Any) -> Any:
         observed.append(_ambient_state())
-        return original(*args, **kwargs)
+        batched.append(np.ndim(obstime) == 2)
+        return original(coords, obstime, location)
 
-    monkeypatch.setattr(module, "_host_preprocess_time_step", spy)
+    monkeypatch.setattr(host_horizontal, "horizontal_angles", spy)
     common: dict[str, Any] = {
         "instrument": instrument,
         "beam_system": beam_system,
@@ -757,6 +764,8 @@ def test_public_solver_functions_pin_the_table_when_called_directly(
         after = _ambient_state()
 
     assert observed
+    # Every transform the direct call made was the solver's several-step one.
+    assert all(batched)
     packaged = _packaged_table()
     for table, auto_download, degraded in observed:
         assert table is not ambient_table
