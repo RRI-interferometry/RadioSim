@@ -948,10 +948,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_single_scalar_mode": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "d8be4c76a49dc4d6b0a8746be7ad43a13146d0d14b6d9b1de1bfc6b08aa30f4b",
+                    "b8e9708b5939f8667db545c936d11750ec6f35393dfb7c9a2a1d8cd308d22dec",
                 ),
                 "linux-64-py312": (
-                    "c5eb8047fec6b6587095be3ba37e3170ea53404551d1b688246eeb35599f3648",
+                    "da2a243d223ae1b61e4219a219c378d81ee205f40ea14b7fbe429aa996c0d0ab",
                 ),
                 "osx-64-py311": (
                     "41e99ef050829b35c73976ce80ee9cc2348efad34d57ed9e15874b09d60d5774",
@@ -970,10 +970,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_point_stokes_i": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "51e177ee8d6e5f967f599b2a18ba62661da24d0f9e745513e4c66785266f066e",
+                    "213df114d4a95eb33e687a0f774a12f8d1b3e982a6d394268b3b2ad28d0d6189",
                 ),
                 "linux-64-py312": (
-                    "6067783c4b63d5c211c84b3e635e80830cab2238c35c0197a8c6c755b20f10c1",
+                    "ba98b668a87f58c82e05ae1d07ba31129f8268007cf12daf83799aa3f509450d",
                 ),
                 "osx-64-py311": (
                     "be9ed69bb57b73b24c4ef759a810eaba93564546c409b65fac1a1623609ae44b",
@@ -992,10 +992,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_point_full_stokes": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "fcec753b2e026fc677ed3c60ca3bf111372d4319daf71db051c664cb888387da",
+                    "d20ad12f6ae0a1245f528a773d82aa613ba9fc18cc2ef2e28733209b842acf4a",
                 ),
                 "linux-64-py312": (
-                    "86aaa3a2f882a1151d4596f684a7ecbb583c838a8fbe530e2f84f5141d2762ed",
+                    "d18055d2ba5fad3123fd397d1428a136964451bbcc8494f8d8b28c8ae6af8348",
                 ),
                 "osx-64-py311": (
                     "b2ff21861b491bddbc02542037d1d3f5bc4171659f33b33f14ff38a14540ab5f",
@@ -1014,10 +1014,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
         "mmode_circular_receptor": MappingProxyType(
             {
                 "linux-64-py311": (
-                    "d57b19ba7ba4c906eeaef5a8ba5640f85db6e302fd363b7710df96e54fd5af01",
+                    "09a6048b382f4191d5c79da3e18877159bc93539a42e08555d0006b7a054e1c0",
                 ),
                 "linux-64-py312": (
-                    "4668610aa3fc20a19bc90f938c04633982bcb61c62c92bfc0f39d7f1af5bcc63",
+                    "bfd0648f111d20f93f3852e3ad647a6bf0494448577f7be81861de7ec901b9f2",
                 ),
                 "osx-64-py311": (
                     "2e5531483f006da29a419ea8b6206ae10388c967476763aa9bbab8b797d22de4",

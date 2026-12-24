@@ -12,11 +12,12 @@ exactly one composition site and no term can reach one sky representation
 without reaching the other.
 
 The chain evaluation stays host-orchestrated and is deliberately *not* pushed
-into the compiled kernel: exactly one kernel is compiled
-(``core/contraction.py``), and the chain calls into astropy-derived quantities
-and, for ``E``, pyuvdata interpolation.  This module does not widen that
-boundary, add a second ``backend.compile`` call site, or change
-the kernel's signature.
+into the compiled kernel: the direct-sum solvers compile exactly one kernel
+(``core/contraction.py``; the m-mode dense stages are the only other
+``backend.compile`` call site), and the chain calls into astropy-derived
+quantities and, for ``E``, pyuvdata interpolation.  This module does not widen
+that boundary, add another ``backend.compile`` call site, or change the
+kernel's signature.
 """
 
 from __future__ import annotations

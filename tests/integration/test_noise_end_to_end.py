@@ -174,10 +174,10 @@ NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
         "3beadb6fa5ca9dc59a2c97b24edf88899b2f3f6b57b40e5273a7b64062a111dc"
     ),
     "linux-64-py311": (
-        "6af8c002c8bd2b2eb8e7063946d9b9d5a07ef929debfa097aa24d12ee65a1b58"
+        "aa37701dba7de203afa4a664e95da64e506bfb414eafbaa970b3c6278bda1eb8"
     ),
     "linux-64-py312": (
-        "ac0f276a10de805c1cd07375d49bcf7973ddddbd9f454f2069fa4bb62037cf59"
+        "30c52a69d137ada0992b8e0dfdc8c195029bcec1ae6b08ccd53dd408f694de30"
     ),
     "osx-64-py311": (
         "71b98c1157f1a6eff2e6089006c1aac2ea9127982a650a1a41d0a1b7e849fad0"

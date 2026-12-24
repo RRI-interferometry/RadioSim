@@ -390,10 +390,10 @@ POINT_ONLY_SCIENTIFIC_SHA256 = {
         "ec3cff1eb8354ee9d281fdf7f2459646ef63e6447fff25ed82f7fc11e209f790"
     ),
     "linux-64-py311": (
-        "3522a577e32b2a7b01a509ffce2f66167521411f6770f86cce9c60795d45e045"
+        "815b404662a476161ee84d0b48f573c0fc5140b79da945e7f92b83b15db8fc05"
     ),
     "linux-64-py312": (
-        "8c8604923a6372e97d7ff20b21534c5d7caa315bc32fd483bd66f2208c2b8a37"
+        "69710a19e5298fb398edc84fa4e577e757b3d74e53a20f613bee5f434243b8b3"
     ),
     "osx-64-py311": (
         "e065cda60caebffdfbbe68aa703c1babfe5cec221fc0a7b9188ef25dde9f35a1"

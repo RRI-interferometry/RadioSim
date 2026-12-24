@@ -2320,10 +2320,10 @@ def test_recommend_executor_is_registry_driven() -> None:
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
-            "66ac151d945398b52aee98a63229bb86ef5bfd77ab27627bf7b1daf8ae6d5047",
+            "c1f39f059e2c85c70f1d6c7ee3648d56e5c7ce9eb9dd5592dc2f02e52c8cb658",
         ),
         "linux-64-py312": (
-            "61052dba1cf7e373998dd1330ab3de65b759c3fe464dc5bc8ff1ae052617cf38",
+            "373ec3ce069949e3155253e804a04a0f623d3ced29c00ea689509f9305eec9ca",
         ),
         "osx-64-py311": (
             "94961e0f1230f3ea59caf443450f658db13a0733f7bcdd156a91b338df0a08d4",
@@ -2340,10 +2340,10 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
     },
     "receptor_circular_example.yaml": {
         "linux-64-py311": (
-            "4a4cd2f9b1047793ecfeaceb1972ba7dd16bea977763255f3dde3a7662f2f3a7",
+            "a756f028dafac5981cbe1ffe3693ce1278627598b082f3e2d9da3bea4536ced9",
         ),
         "linux-64-py312": (
-            "d8d36ba67a6386366691a149271229d115d3e1bea1af1dbcaf228072fc2c86b6",
+            "2ac147d92f24463101ece624f0d5566d099c2e450234730532e26692d8ed4708",
         ),
         "osx-64-py311": (
             "3ac274200793728cf2574abb2c9c6e40ad1c3913689c77083edcba6e27c909a3",
@@ -2464,10 +2464,10 @@ def _raw_cube_digest(cube: Any) -> str:
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
-            "2d2f7819c05b75574b62837b0ff3f2d48c4abc737eada92d5d26834d9eb8ec50",
+            "d73c01d996b938d70bae1d7ea5f19e57b98caf428ee976539f9dff2bdf65b19e",
         ),
         "linux-64-py312": (
-            "69fe54375784135c4289ff14b3fe03c07500eea6888af747d11b191e0bdfe915",
+            "c0898fadbf8fc9f060e824f38cd56e2192dabe8fafefa59a12ef6aab7bfd1c5a",
         ),
         "osx-64-py311": (
             "fb2a57c1e912615522cb5a1beb0f0ea118e6c72b9e02d375f135f256f0aea6cb",
@@ -2484,10 +2484,10 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "receptor_circular_example.yaml": {
         "linux-64-py311": (
-            "7e1086a28fd8855af650bfbdea72dfe9a4a7bb5cd644a2aa863b4f017e57204a",
+            "3d3472a4c141db8005672cbe953ac8a4f6e1c144f91d59fa34307e568d435204",
         ),
         "linux-64-py312": (
-            "0fe443f336e525b9d34519f0d7f7d10e7547e41a284cbf8cce5ab306d90a1479",
+            "655b7dc046a0092aa7cc58a1da46289916a9016b17488d30eb77bd0f254e840a",
         ),
         "osx-64-py311": (
             "91a21a74ffd06ee66b2f2644ea9401601d5fbccae8336c34962ec2d374b47e1c",
