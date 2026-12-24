@@ -556,17 +556,13 @@ def _single_exponent_power(base: np.ndarray, exponent: Any, splitter: Any) -> An
     largest = int(np.max(np.abs(sizes), initial=0))
     if largest * abs(count) > int(np.finfo(dtype).maxexp) // 2:
         return None
-    remaining = abs(count)
-    square = (base, np.zeros_like(base))
-    power: tuple[Any, Any] | None = None
-    while True:
-        if remaining & 1:
-            power = square if power is None else _pair_product(power, square, splitter)
-        remaining >>= 1
-        if not remaining:
-            break
-        square = _pair_product(square, square, splitter)
-    high, low = power
+    factor = (base, np.zeros_like(base))
+    high, low = factor
+    # The exponent's bits after the leading one, from the top.
+    for bit in f"{abs(count):b}"[1:]:
+        high, low = _pair_product((high, low), (high, low), splitter)
+        if bit == "1":
+            high, low = _pair_product((high, low), factor, splitter)
     if count > 0:
         return high + low
     inverse = one / high
