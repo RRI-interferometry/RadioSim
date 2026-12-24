@@ -552,7 +552,22 @@ class JAXBackend(ArrayBackend):
         Returns:
             JAX array committed to the device, so that what is computed from it
             stays there
+
+        An array that already is what the call asks for -- a concrete,
+        strongly typed array of that dtype, committed to this device and to it
+        alone -- is returned as it is: ``jnp.asarray`` and ``jax.device_put``
+        would return it unchanged, after two dispatches and a device context.
+        A small solve made about 500 such calls (row P2).
         """
+        if (
+            isinstance(arr, jax.Array)
+            and not isinstance(arr, jax.core.Tracer)
+            and not arr.weak_type
+            and arr.committed
+            and (dtype is None or arr.dtype == np.dtype(dtype))
+            and arr.devices() == {self.device}
+        ):
+            return arr
         return self.on_device(jnp.asarray, arr, dtype=dtype)
 
     @override
