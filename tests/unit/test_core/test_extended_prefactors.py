@@ -375,7 +375,7 @@ def test_wide_powers_agree_with_a_60_digit_evaluation(power):
     """RadioSim's own evaluation on every platform, and the one it selects.
 
     Under a power rounded to float64 the same cases are up to 2000 U off. The
-    largest errors measured are 1.03 U for RadioSim's evaluation and about 1.2 U
+    largest errors measured are 1.03 U for RadioSim's evaluation and about 1.3 U
     for glibc's ``powl``.
     """
     base, exponent = _power_cases()

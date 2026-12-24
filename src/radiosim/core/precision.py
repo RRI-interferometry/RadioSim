@@ -397,8 +397,11 @@ def real_power(base: Any, exponent: Any) -> Any:
     an exponent of 0.5 by the square root, each within one rounding. Any other
     exponent, an array of exponents, and a base of extreme size take ``exp(t)``,
     ``t = exponent * ln(base)``, with ``t`` carried as an unevaluated sum of two
-    values. Every step is basic arithmetic or a square root, so the bits do not
-    depend on the C library.
+    values. The path is chosen for the whole array of bases: one base that is
+    extreme, infinite, NaN or zero (or negative, for 0.5) sends every element
+    through ``exp(t)``, so the last place of the other elements can depend on
+    which values share an array with them. Every step is basic arithmetic or a
+    square root, so the bits do not depend on the C library.
 
     Accuracy of ``exp(t)``, measured on x86-64 Linux against a 300-bit
     evaluation and not proven: for ``|t| <= 20`` the largest error found is 1.03
