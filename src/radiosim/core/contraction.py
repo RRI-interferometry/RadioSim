@@ -65,6 +65,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ChannelOperands",
+    "GatheredRows",
+    "PhaseOperands",
     "TimeStep",
     "baseline_contraction",
     "baseline_contraction_for",

@@ -29,6 +29,7 @@ from radiosim.api import Simulator
 from radiosim.backends import get_backend
 from radiosim.core.contraction import (
     ChannelOperands,
+    GatheredRows,
     TimeStep,
     baseline_contraction_for,
     block_phase,
@@ -278,7 +279,12 @@ def test_a_short_run_on_jax_is_one_kernel_call(
         kernel = baseline_contraction_for(backend)
 
         def call(*operands: Any) -> Any:
-            shapes.append(tuple(operands[0].shape))
+            jones_p = operands[0]
+            if isinstance(jones_p, GatheredRows):
+                # JAX on a CPU hands the leaf the stacked Jones and its rows.
+                shapes.append((len(jones_p.rows), *jones_p.values.shape[1:]))
+            else:
+                shapes.append(tuple(jones_p.shape))
             return kernel(*operands)
 
         return call
