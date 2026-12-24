@@ -323,8 +323,14 @@ Changed
   horizontal coordinates, ``T``'s slant delay and ``Z``'s slant TEC and rotation
   measure are made once per step instead of once per channel. The new
   ``JonesTermMemo`` (``core/jones/evaluate.py``) and
-  ``DirectionBatch.memoized`` carry this; m-mode passes no memo and is
-  unchanged. Every cube of the timed problems kept its SHA-256, and the
+  ``DirectionBatch.memoized`` carry this. Bit-equal factors are found from host
+  bytes only (a NumPy value's own, or the host matrix a term names through the
+  new ``JonesTerm.host_value_content``, which ``C`` and ``H`` implement), so a
+  device run still makes its single host transfer. m-mode passes no
+  ``JonesTermMemo``, but ``Z``, ``T`` and the per-antenna horizontal
+  coordinates memoize on the direction batch there too; the m-mode tests pass
+  unchanged. The one-step and several-step sky-to-horizon stages now live in
+  ``core/host_horizontal.py``, shared by both solvers and the preflights. Every cube of the timed problems kept its SHA-256, and the
   44-document backend corpus stayed bit-identical on NumPy, JAX and Dask
   (``whole_array`` and 4096-byte chunks) on the Ryzen. Measured on an AMD
   Ryzen 9 5900X, one core, 2026-12-23:

@@ -1183,6 +1183,10 @@ call instead of once per antenna, channel or time step. The 2x2 identity that
 starts each antenna's chain is made once. A direction-independent term is
 evaluated once per antenna, and again per channel or step only if it says it
 depends on them, and antennas whose matrices are bit-equal share one array.
+That comparison reads only host bytes: a NumPy value's own, or for the
+receptor terms ``C`` and ``H`` the host matrix the value is cast from; a value
+on a device is never copied back to the host for it, so a run still makes one
+device-to-host transfer, in the result factory.
 Within one channel of one step, a product already formed for one antenna is
 reused by the next. A beam response is placed on the device once per distinct
 response, not once per antenna. The sky-to-horizon transform is done for many
@@ -1199,7 +1203,11 @@ an ``extended`` document, run on the Ryzen only, kept the ten significant bytes
 of every ``complex256`` value (its six padding bytes are not initialized).
 
 AMD Ryzen 9 5900X, 2026-12-23, exclusive Slurm allocation, one core
-(``taskset``), one BLAS and XLA thread, the problems of the 2026-12-08 benchmark
+(``taskset``), CPU frequency governor ``powersave``, one BLAS and XLA thread.
+"Before" is commit ``0490b6f2`` (``main`` when the work began) and "after" is
+``19d6d15c``. The later commits of the branch (the merges of the job layer, the
+shared horizontal-coordinate module and the device-free comparison above)
+change no operand and were not timed again. The problems are those of the 2026-12-08 benchmark
 run (analytic Airy beam unless named; 16 channels and 10 times, except the
 BeamFITS rows and 350 antennas: 4 channels and 2 times). Times are the median of
 repeated solves in a fresh process, in seconds; two pairs,
