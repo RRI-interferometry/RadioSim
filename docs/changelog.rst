@@ -9,6 +9,11 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **The backends guide has a "GPU types in the homelab" section**: the RTX 3090
+  measured again at one later commit (the problems of the first GPU run, up to
+  127 antennas, 100 000 sources and HEALPix ``nside`` 64, at ``double`` and
+  ``single``, and the ``bench-gpu`` workloads at ``double``), why the GTX 1080 Ti
+  could not be measured, and that the Quadro P600 was not tried.
 - **``radiosim view``: a self-contained HTML page for a finished run.** It
   reads a result HDF5 file, or a staged run directory after verifying its
   manifest, and writes one page that opens offline (BokehJS inlined, no CDN):
@@ -181,6 +186,22 @@ Changed
 Fixed
 ^^^^^
 
+- **A GPU that fails a probe run is refused at setup.** JAX
+  0.10.2 with its CUDA 13 plugin (the ``gpu`` environment) lists a GTX 1080 Ti
+  (compute capability 6.1) and fails at its first compiled operation (XLA's
+  ``ptxas too old``; cuBLAS for a product), so a run on it passed
+  ``Simulator.setup()`` and stopped mid-solve. Building a JAX backend on a GPU
+  now compiles and runs a small elementwise kernel and a 2x2 product there and
+  raises ``BackendNotAvailableError`` if the JAX runtime reports a failure
+  (``jax.errors.JaxRuntimeError``), naming the device, its compute capability
+  and the first line of the runtime's message. In that line a path that starts
+  a word has this machine's environment, home or working directory replaced,
+  and other space-free absolute paths that start a word are cut to their last
+  component; a path elsewhere in a word is shown as it is, and no other text is
+  removed (the
+  chained runtime exception keeps its original message); any other
+  exception propagates unchanged, and the run is never moved to another device.
+  Measured on the GTX 1080 Ti and the RTX 3090 of ``compute04``.
 - **``provenance_sha256`` no longer depends on the name of the script that
   starts a run.** With ``execution.sky_loading.executor: auto`` and a diffuse,
   synthetic or file source, the loader record in the result's history named the
@@ -219,6 +240,18 @@ Fixed
   ``rayleigh_jeans_kelvin_per_jansky`` take a required ``dtype`` (the dtype of
   the values the factor multiplies); new helpers ``round_fraction``,
   ``exact_fraction`` and ``prefactor_dtype`` in ``radiosim.core.precision``.
+- **``extended`` on Intel macOS: powers keep the ``long double`` width.**
+  NumPy's macOS builds evaluate a ``long double`` power as ``pow`` of operands
+  rounded to ``float64``, so power-law, log-polynomial and piecewise spectra,
+  ``loglog`` resampling, and the edge tapers, cosine feeds and Zernike surfaces
+  of analytic beams had only ``float64`` accuracy there. For frequency ratios
+  from 0.1 to 10 the relative error was typically ``5e-17`` and reached
+  ``4e-16`` in power laws (index -3 to 1) and ``9e-16`` in log-polynomials,
+  for 20 000 sources each under Rosetta 2, and wider ratios gave more. The new
+  ``radiosim.core.precision.real_power`` forms them at the working width where
+  a measurement of NumPy's power shows that it narrows, and is NumPy's ``**``
+  everywhere else: results on Linux and on arm64 macOS, and every preset other
+  than ``extended``, are unchanged bit for bit.
 
 - A result's ``earth_orientation`` record holds only the run's own reads of the
   pinned IERS table. Reads were noted on the one shared table, so a read made

@@ -6,6 +6,7 @@ import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 
+import numpy as np
 import pytest
 
 import radiosim.backends as backend_module
@@ -140,6 +141,24 @@ def test_device_index_reaches_the_backend(monkeypatch, name, kwargs) -> None:
     assert observed == [("gpu", 3)]
 
 
+class _StandInRuntimeError(RuntimeError):
+    """The stand-in runtime's ``jax.errors.JaxRuntimeError``."""
+
+
+def _compiling_runtime() -> dict[str, object]:
+    """Fields a stand-in ``jax`` needs so its GPU passes the construction probe.
+
+    The probe puts a 2x2 array on the device and runs two compiled functions;
+    here they run eagerly on NumPy, as a GPU that compiles would run them.
+    """
+    return {
+        "errors": SimpleNamespace(JaxRuntimeError=_StandInRuntimeError),
+        "device_put": lambda array, _device: array,
+        "jit": lambda function: function,
+        "block_until_ready": lambda value: value,
+    }
+
+
 def _fake_multi_device_jax(monkeypatch, devices_by_kind, process_index=0):
     calls: list[tuple[object, ...]] = []
 
@@ -153,10 +172,13 @@ def _fake_multi_device_jax(monkeypatch, devices_by_kind, process_index=0):
         return list(devices_by_kind[args[0] if args else "default"])
 
     fake_jax = SimpleNamespace(
-        config=FakeConfig(), devices=devices, process_index=lambda: process_index
+        config=FakeConfig(),
+        devices=devices,
+        process_index=lambda: process_index,
+        **_compiling_runtime(),
     )
     monkeypatch.setattr(jax_backend_module, "jax", fake_jax)
-    monkeypatch.setattr(jax_backend_module, "jnp", SimpleNamespace())
+    monkeypatch.setattr(jax_backend_module, "jnp", SimpleNamespace(sin=np.sin))
     monkeypatch.setattr(jax_backend_module, "_load_jax", lambda: True)
     return calls
 
@@ -274,9 +296,11 @@ def test_runtime_default_jax_device_uses_the_unqualified_runtime_query(
         calls.append(args)
         return [runtime_device]
 
-    fake_jax = SimpleNamespace(config=FakeConfig(), devices=devices)
+    fake_jax = SimpleNamespace(
+        config=FakeConfig(), devices=devices, **_compiling_runtime()
+    )
     monkeypatch.setattr(jax_backend_module, "jax", fake_jax)
-    monkeypatch.setattr(jax_backend_module, "jnp", SimpleNamespace())
+    monkeypatch.setattr(jax_backend_module, "jnp", SimpleNamespace(sin=np.sin))
     monkeypatch.setattr(jax_backend_module, "_load_jax", lambda: True)
 
     backend = JAXBackend(device="runtime_default")

@@ -89,6 +89,7 @@ from radiosim.core.beam.models import (
     ResolvedUniformAperture,
     ResolvedUniformGaussianAperture,
 )
+from radiosim.core.precision import real_power
 
 #: Array annotations.  The working width follows the resolved beam dtype; the
 #: names say only real or complex.
@@ -485,7 +486,7 @@ class DualReflectorOptics:
         """Return the balanced feed's voltage pattern, ``1`` on its axis."""
         feed = self.model.feed
         if isinstance(feed, ResolvedCosinePowerFeed):
-            return np.cos(psi) ** feed.exponent
+            return real_power(np.cos(psi), feed.exponent)
         edge = math.radians(self.model.subreflector_half_angle_deg)
         return np.exp(-math.log(10.0) / 20.0 * feed.edge_taper_db * (psi / edge) ** 2)
 
