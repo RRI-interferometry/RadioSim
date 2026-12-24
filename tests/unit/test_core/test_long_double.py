@@ -37,12 +37,14 @@ def test_without_padding_a_long_double_array_is_returned_as_it_is() -> None:
 def test_the_padding_offsets_are_the_bytes_a_store_leaves_alone() -> None:
     """Cross-check the format-derived offsets against what a store writes."""
     itemsize = np.dtype(np.longdouble).itemsize
-    values = np.array([-1.0, 1.0 / 3.0, 7.25e300], dtype=np.longdouble) / 7
-    untouched = np.ones((values.size, itemsize), dtype=bool)
+    numerators = np.array([-1.0, 1.0 / 3.0, 7.25e300], dtype=np.longdouble)
+    untouched = np.ones((numerators.size, itemsize), dtype=bool)
     for fill in (0x00, 0xFF):
-        slots = np.full(values.size * itemsize, fill, dtype=np.uint8)
-        slots.view(np.longdouble)[:] = values
-        untouched &= slots.reshape(values.size, itemsize) == fill
+        slots = np.full(numerators.size * itemsize, fill, dtype=np.uint8)
+        # A ufunc stores each result into the slot itself (an assignment of a
+        # long-double array would copy the source's padding along with it).
+        np.divide(numerators, 7, out=slots.view(np.longdouble))
+        untouched &= slots.reshape(numerators.size, itemsize) == fill
     measured = tuple(int(i) for i in np.flatnonzero(untouched.all(axis=0)))
     assert measured == LONG_DOUBLE_PADDING_BYTES
 
