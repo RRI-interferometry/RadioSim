@@ -3014,6 +3014,34 @@ def test_the_hdf5_reader_reconstructs_the_mmode_arm_and_never_relabels_it(
     assert solver.as_mapping() == dict(result.solver.as_mapping())
 
 
+def test_an_hdf5_file_with_a_v5_gate_record_is_refused_with_the_rerun_guidance(
+    tmp_path: Path,
+) -> None:
+    """A file whose gate record ``v5`` wrote is refused, and says why.
+
+    The record has ``v5``'s own keys, in its own order, so the reader must read
+    the predicate before the key set to reach the guidance (verifier finding 1).
+    """
+    from tests.unit.test_core.test_sci004_direct_convergence import (
+        v5_stored_record,
+    )
+
+    result = _build_phase3_hdf5_result(tmp_path)
+    target = tmp_path / "mmode-v5-gate.h5"
+    write_result_hdf5(result, target)
+
+    def to_v5(record: dict) -> None:
+        record["direct_gate"] = v5_stored_record(record["direct_gate"])
+
+    _rewrite_solver_json_preserving_order(target, to_v5)
+    with pytest.raises(UnsafeResultInputError) as caught:
+        load_result_hdf5(target)
+    message = str(caught.value)
+    assert "'sci004_two_tier_direct.v5'" in message
+    assert "re-run the simulation" in message
+    assert "is invalid" not in message
+
+
 def test_the_mmode_scientific_and_provenance_fingerprints_survive_hdf5(
     tmp_path: Path,
 ) -> None:

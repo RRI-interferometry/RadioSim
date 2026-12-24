@@ -272,7 +272,9 @@ class BackendResultProvenance:
     #: Device the run actually executed on: ``"cpu"``, ``"gpu"``, or ``"tpu"``.
     #: An execution fact, not a capability claim
     device_kind: str = "cpu"
-    #: Whether the one compiled solver kernel was compiled for this run
+    #: Whether a compiled solver leaf ran for this run: the direct-sum
+    #: contraction (``core/contraction.py``) or an m-mode dense leaf
+    #: (``core/mmode/solver.py``)
     compilation_used: bool = False
 
     def __init_subclass__(cls, **kwargs: object) -> None:
@@ -617,11 +619,16 @@ class LoadedMModeSolverSnapshot:
     @property
     def direct_gate(self) -> Any:
         """Return the stored every-run gate record."""
-        from radiosim.core.mmode.solver import DirectGateRecord
+        from radiosim.core.mmode.solver import (
+            DirectGateRecord,
+            SupersededGateRecordError,
+        )
 
         stored = cast(Mapping[str, Any], _json_shaped(self.stored["direct_gate"]))
         try:
             return DirectGateRecord.from_stored_mapping(stored)
+        except SupersededGateRecordError as exc:
+            raise InvalidResultError(str(exc)) from exc
         except (TypeError, ValueError) as exc:
             raise InvalidResultError("the stored m-mode gate is invalid") from exc
 

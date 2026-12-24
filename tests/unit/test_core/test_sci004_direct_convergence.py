@@ -400,11 +400,125 @@ def test_the_stored_gate_record_round_trips_and_refuses_a_forged_one() -> None:
         {**stored, "deficit_max_jy": "0.05"},
         {**stored, "deficit_max_jy": None},
         {**stored, "pass": 1},
-        {**stored, "predicate_id": "sci004_two_tier_direct.v5"},
         {**stored, "tier_2_pass": 1},
     ):
         with pytest.raises(ValueError, match="stored gate record"):
             DirectGateRecord.from_stored_mapping(forged)
+
+
+#: The keys of a stored ``v5`` record, in the order ``main`` at ``ba23c3a0``
+#: wrote them (``pass_`` is stored as ``pass``).  Spelled out, not derived from
+#: the ``v6`` record, so that the test does not drift with the record it checks.
+V5_STORED_KEYS = (
+    "predicate_id",
+    "reference_cube_sha256",
+    "candidate_cube_sha256",
+    "reference_error_cube_sha256",
+    "horizon_free_cube_sha256",
+    "horizon_free_qcheck_cube_sha256",
+    "quadrature_shell_cube_sha256",
+    "expected_cell_count",
+    "compared_finite_cell_count",
+    "evaluated_error_cell_count",
+    "numerical_scale_jy",
+    "horizon_free_shell_max_jy",
+    "horizon_free_shell_l2",
+    "horizon_free_shell_max_limit_jy",
+    "horizon_free_shell_l2_limit",
+    "quadrature_shell_max_jy",
+    "quadrature_shell_l2",
+    "quadrature_shell_max_limit_jy",
+    "horizon_free_direct_cube_sha256",
+    "truncation_lmax",
+    "truncation_lcheck",
+    "horizon_free_direct_quadrature_jy",
+    "horizon_free_truncation_jy",
+    "horizon_free_truncation_check_jy",
+    "horizon_free_truncation_limit_jy",
+    "horizon_free_tail_factor",
+    "horizon_free_tail_factor_floor",
+    "horizon_free_tail_residual_limit_jy",
+    "horizon_free_direct_max_jy",
+    "reference_scale_jy",
+    "deficit_max_jy",
+    "deficit_l2",
+    "deficit_max_quarter_jy",
+    "deficit_max_half_jy",
+    "convergence_factor",
+    "reference_max_jy",
+    "deficit_resolved_limit_jy",
+    "deficit_tolerance",
+    "pass",
+)
+
+
+def v5_stored_record(stored_v6: dict[str, Any]) -> dict[str, Any]:
+    """Return a record shaped as ``v5`` wrote it, from a stored ``v6`` one.
+
+    The shared values are carried over; ``deficit_resolved_limit_jy``, which
+    ``v6`` dropped, takes the ``v6`` bound's value, and the five ``v6``-only
+    keys are absent.
+    """
+    record = {
+        key: stored_v6["accuracy_bound_jy"]
+        if key == "deficit_resolved_limit_jy"
+        else stored_v6[key]
+        for key in V5_STORED_KEYS
+    }
+    record["predicate_id"] = "sci004_two_tier_direct.v5"
+    return record
+
+
+def test_a_stored_v5_record_is_refused_with_the_rerun_guidance() -> None:
+    """The predicate is read before the key set (verifier finding 1).
+
+    A ``v5`` record also has other keys, so a reader that checked the keys first
+    could only say that the record is invalid.
+    """
+    from radiosim.core.mmode.solver import (
+        DirectGateRecord,
+        SupersededGateRecordError,
+        evaluate_two_tier_gate,
+    )
+
+    record = evaluate_two_tier_gate(
+        **_synthetic_cubes(), deficit_max_quarter_jy=0.4, deficit_max_half_jy=0.2
+    )
+    stored = json.loads(json.dumps(record.stored_mapping(), allow_nan=False))
+    v5 = v5_stored_record(stored)
+    assert set(v5) != set(stored)
+    for older in (v5, {**stored, "predicate_id": "sci004_two_tier_direct.v5"}):
+        with pytest.raises(SupersededGateRecordError) as caught:
+            DirectGateRecord.from_stored_mapping(older)
+        message = str(caught.value)
+        assert "'sci004_two_tier_direct.v5'" in message
+        assert "sci004_two_tier_direct.v6" in message
+        assert "re-run the simulation" in message
+
+
+def test_a_tier_two_refusal_with_an_all_zero_reference_still_renders() -> None:
+    """No division by a zero reference in the refusal's lead (verifier note)."""
+    import dataclasses
+
+    from radiosim.core.mmode.solver import (
+        evaluate_two_tier_gate,
+        render_truncation_gate_failure,
+    )
+
+    record = evaluate_two_tier_gate(
+        **_synthetic_cubes(), deficit_max_quarter_jy=0.4, deficit_max_half_jy=0.2
+    )
+    zero = dataclasses.replace(
+        record,
+        reference_max_jy=0.0,
+        accuracy_bound_jy=1e-3,
+        deficit_tolerance=1e-6,
+        tier_2_pass=False,
+        pass_=False,
+    )
+    message = render_truncation_gate_failure(zero)
+    assert "while every direct visibility is zero" in message
+    assert "deficit_tolerance=1.000000e-06" in message
 
 
 def test_a_slow_tail_message_names_the_frames_and_rime() -> None:

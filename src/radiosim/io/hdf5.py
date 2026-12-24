@@ -2641,12 +2641,17 @@ def _validate_component_provenance(snapshots: Mapping[str, object]) -> None:
         ):
             raise UnsafeResultInputError("HDF5 solver_json is invalid")
         _validate_tangent_polarization_frame(solver.get("tangent_polarization_frame"))
-        from radiosim.core.mmode.solver import DirectGateRecord
+        from radiosim.core.mmode.solver import (
+            DirectGateRecord,
+            SupersededGateRecordError,
+        )
 
         try:
             _ = DirectGateRecord.from_stored_mapping(
                 cast(Mapping[str, Any], solver["direct_gate"])
             )
+        except SupersededGateRecordError as exc:
+            raise UnsafeResultInputError(f"HDF5 solver_json: {exc}") from exc
         except (TypeError, ValueError) as exc:
             raise UnsafeResultInputError("HDF5 solver_json is invalid") from exc
         sky_representation = str(solver.get("sky_representation", ""))

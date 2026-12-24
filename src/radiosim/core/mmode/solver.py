@@ -47,10 +47,11 @@ measures four things; which of them decide a pass is stated below.
   fall slow and uneven, and ``v5`` gated on it and refused the more accurate of
   two runs).
 
-What a pass certifies: every published cell lies within the recorded
-``accuracy_bound_jy`` of the reference direct sum over the same exposure (the
-measurement is made at every cell, so this is not an estimate), and that bound
-is within the document's tolerance.  Tiers 1a, 1b and 1c are measured, recorded
+What a pass certifies: every cell of the published noiseless cube lies within
+the recorded ``accuracy_bound_jy`` of the reference direct sum over the same
+exposure (the measurement is made at every cell, so this is not an estimate), and
+that bound is within the document's tolerance.  A ``noise:`` section adds its
+noise after the gate, which never sees it.  Tiers 1a, 1b and 1c are measured, recorded
 and printed and decide nothing: everything they can see also shows in tier 2's
 per-cell error, and their fixed limits are not monotone in the published cube's
 error (owner decision of 2026-12-24).  The decision is the frame certificate and
@@ -131,6 +132,7 @@ __all__ = [
     "HORIZON_FREE_TAIL_ORDER",
     "TWO_TIER_PREDICATE_ID",
     "DirectGateRecord",
+    "SupersededGateRecordError",
     "FrameCertificate",
     "MModeFrameCertificateFailed",
     "LedgerDirection",
@@ -236,6 +238,15 @@ FRAME_CERTIFICATE_FAILURE_TEMPLATE: Final = (
 # ---------------------------------------------------------------------------
 
 
+class SupersededGateRecordError(ValueError):
+    """A stored gate record names a predicate other than this release's.
+
+    The message is meant for the person loading the file: it names the stored
+    predicate, says what changed and asks for the simulation to be run again.
+    Readers pass it through rather than folding it into a generic refusal.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class DirectGateRecord:
     """The ``sci004_two_tier_direct.v6`` every-run gate record.
@@ -282,7 +293,7 @@ class DirectGateRecord:
     outcomes under the rules above; they are recorded and decide nothing.
     ``pass_`` is ``tier_2_pass``.
 
-    A pass certifies that every published cell lies within
+    A pass certifies that every cell of the published noiseless cube lies within
     ``accuracy_bound_jy`` of the reference direct sum over the same exposure,
     and that the bound is within the stated tolerance.
     """
@@ -402,21 +413,30 @@ class DirectGateRecord:
 
         Raises
         ------
+        SupersededGateRecordError
+            The record names another predicate.  This is checked first, because
+            an older record also has other keys, and the person loading it
+            needs to be told to run the simulation again, not that the keys
+            are wrong.
         ValueError
             The mapping does not have exactly the record's keys, or a value is
             not a finite number, string or boolean of its field's type.
         """
+        predicate = stored.get("predicate_id")
+        if predicate != TWO_TIER_PREDICATE_ID:
+            raise SupersededGateRecordError(
+                f"the stored m-mode gate record is {predicate!r}, and this "
+                f"RadioSim reads only {TWO_TIER_PREDICATE_ID!r}, whose tier 2 "
+                "decides on the measured accuracy bound and whose tiers 1a to "
+                "1c are recorded only; re-run the simulation to write a "
+                f"{TWO_TIER_PREDICATE_ID} record"
+            )
         kinds = {
             "pass" if entry.name == "pass_" else entry.name: str(entry.type)
             for entry in fields(cls)
         }
         if set(stored) != set(kinds):
             raise ValueError("a stored gate record must carry the exact key set")
-        if stored.get("predicate_id") != TWO_TIER_PREDICATE_ID:
-            raise ValueError(
-                f"a stored gate record must be {TWO_TIER_PREDICATE_ID}, not "
-                f"{stored.get('predicate_id')!r}; re-run the simulation"
-            )
         values: dict[str, Any] = {}
         for name, kind in kinds.items():
             value = stored[name]
@@ -5797,11 +5817,15 @@ def render_truncation_gate_failure(
     """
     lead = ""
     if not gate.tier_2_pass and gate.deficit_tolerance is not None:
+        share = (
+            f"{gate.accuracy_bound_jy / gate.reference_max_jy:.6e} of the largest "
+            f"direct visibility ({gate.reference_max_jy:.6e} Jy)"
+            if gate.reference_max_jy > 0.0
+            else "while every direct visibility is zero"
+        )
         lead += (
             "the published cube differs from the operational direct sum by up to "
-            f"{gate.accuracy_bound_jy:.6e} Jy, "
-            f"{gate.accuracy_bound_jy / gate.reference_max_jy:.6e} of the largest "
-            f"direct visibility ({gate.reference_max_jy:.6e} Jy), above "
+            f"{gate.accuracy_bound_jy:.6e} Jy, {share}, above "
             f"execution.mmode.deficit_tolerance={gate.deficit_tolerance:.6e}. "
             "A source that rises or sets carries the horizon's step, which a "
             "harmonic sum resolves slowly and unevenly: raise execution.mmode.lmax "
