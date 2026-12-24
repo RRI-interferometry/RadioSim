@@ -295,6 +295,14 @@ def show_run(ctx: click.Context, run_id: str, as_json: bool) -> None:
     ]
     if record.error:
         lines.append(("Error", f"{record.error['type']}: {record.error['message']}"))
+    for entry in (record.resume or {}).get("unsaved_steps") or []:
+        lines.append(
+            (
+                "Not saved",
+                f"time steps [{entry['first']}, {entry['stop']}) of pass "
+                f"{entry['pass']}: {entry['error']}",
+            )
+        )
     if record.notification:
         lines.append(("Notification", str(record.notification.get("outcome"))))
     lines.append(("Record", str(directory.record_path(record.run_id))))

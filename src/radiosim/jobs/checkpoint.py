@@ -355,6 +355,9 @@ class CheckpointStore:
         self.restored_kernel_called = False
         #: Steps restored instead of computed, over every pass.
         self.restored_steps = 0
+        #: Finished steps a stopping run could not write, one entry per share:
+        #: ``{"pass", "share", "first", "stop", "error"}`` (a resume computes them).
+        self.unsaved: list[dict[str, Any]] = []
         #: The typed refusal this store raised, for the CLI's exit status.
         self.refusal: CheckpointError | None = None
 
@@ -602,6 +605,31 @@ class CheckpointStore:
         with self._lock:
             self.restored_steps += count
 
+    def note_unsaved(self, entry: Mapping[str, Any]) -> None:
+        with self._lock:
+            self.unsaved.append(dict(entry))
+
+    @property
+    def stored_steps(self) -> int:
+        """The steps the verified block files hold, over every pass and share.
+
+        A resume restores exactly these, however early it is stopped again: a
+        share it does not reach keeps its files for the next resume.
+        """
+        return sum(
+            block.stop - block.first
+            for chain in self._blocks.values()
+            for block in chain
+        )
+
+    @property
+    def stored_pass_steps(self) -> int:
+        """The planned steps of every pass that has block files."""
+        passes: dict[int, int] = {}
+        for (pass_index, _), chain in self._blocks.items():
+            passes[pass_index] = int(chain[0].header["n_times"])
+        return sum(passes.values())
+
     @property
     def cancel_requested(self) -> bool:
         return self._cancel_requested()
@@ -609,6 +637,14 @@ class CheckpointStore:
     @property
     def identity_sha256(self) -> str | None:
         return self._identity_sha256
+
+
+def unsaved_message(pass_index: int, first: int, stop: int, reason: str) -> str:
+    """The sentence naming finished steps a stopping run could not write."""
+    return (
+        f"checkpoint: time steps [{first}, {stop}) of pass {pass_index} finished "
+        f"but could not be written ({reason}); a resume computes them again"
+    )
 
 
 class PassCheckpoint:
@@ -756,11 +792,9 @@ class ShareCheckpoint:
                     self._backend.asarray(np.array(step, copy=True), dtype=self._dtype)
                 )
         self._committed = len(outputs)
+        # Not reported to the job: it counted every stored step when the solve
+        # began (``RunJob.begin_progress``), reached or not.
         self._store.note_restored(len(outputs))
-        if outputs:
-            from radiosim.jobs.hooks import report_time_steps
-
-            report_time_steps(len(outputs))
         return outputs
 
     def advanced(self, outputs: Sequence[Any]) -> None:
@@ -772,11 +806,17 @@ class ShareCheckpoint:
         self._outputs = outputs
         if len(outputs) == self._committed:
             return
-        if (
-            self._store.cancel_requested
-            or time.monotonic() - self._last_write >= self._store.every_seconds
-        ):
+        if time.monotonic() - self._last_write >= self._store.every_seconds:
             self._commit(outputs)
+        elif self._store.cancel_requested:
+            # The run is stopping: write now, before the cancel is observed,
+            # in case the process is then killed.  A write that fails here does
+            # not replace the cancel; :meth:`commit_finished` tries it again
+            # once the pass has stopped and names the steps if it fails again.
+            try:
+                self._commit(outputs)
+            except Exception:
+                pass
 
     def finished(self, outputs: Sequence[Any]) -> None:
         """Called once the share is complete: commit what is left."""
@@ -796,12 +836,19 @@ class ShareCheckpoint:
         try:
             self._commit(outputs)
         except Exception as failure:
-            error.add_note(
-                f"checkpoint: time steps [{self.start + self._committed}, "
-                f"{self.start + len(outputs)}) of pass {self._pass.index} finished "
-                f"but could not be written ({type(failure).__name__}: {failure}); "
-                "a resume computes them again"
+            first = self.start + self._committed
+            stop = self.start + len(outputs)
+            reason = f"{type(failure).__name__}: {failure}"
+            self._store.note_unsaved(
+                {
+                    "pass": self._pass.index,
+                    "share": self.share_index,
+                    "first": first,
+                    "stop": stop,
+                    "error": reason,
+                }
             )
+            error.add_note(unsaved_message(self._pass.index, first, stop, reason))
 
     def _commit(self, outputs: Sequence[Any]) -> None:
         new = outputs[self._committed :]
