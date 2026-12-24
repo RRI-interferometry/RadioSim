@@ -14,6 +14,7 @@ import pytest
 
 from radiosim import Simulator
 from radiosim.core import host_horizontal
+from radiosim.core import visibility as point_solver
 from radiosim.core.jones import evaluate as jones_evaluate
 from radiosim.core.jones.directions import DirectionBatch
 from tests.fixtures.configs import valid_config_mapping, visibility_section
@@ -50,7 +51,13 @@ JONES = {
 
 
 def _mapping(
-    root: pathlib.Path, *, sky: str, polarized: bool, jones: bool, frame: str | None
+    root: pathlib.Path,
+    *,
+    sky: str,
+    polarized: bool,
+    jones: bool | dict,
+    frame: str | None,
+    beams: dict | None = None,
 ) -> dict:
     root.mkdir(parents=True, exist_ok=True)
     point = {
@@ -107,8 +114,12 @@ def _mapping(
         mapping["receptors"] = {"frame": frame}
         if frame != "celestial":
             mapping["receptors"]["antenna_geometry"] = "per_antenna"
-    if jones:
+    if isinstance(jones, dict):
+        mapping["jones"] = jones
+    elif jones:
         mapping["jones"] = JONES
+    if beams is not None:
+        mapping["beams"].update(beams)
     return mapping
 
 
@@ -135,6 +146,23 @@ def _no_reuse(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(DirectionBatch, "memoized", memoized)
 
 
+class _NeverHit(dict):
+    def get(self, key, default=None):
+        return default
+
+
+def _no_beam_device_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Place every antenna's beam response on the backend again."""
+    beam = point_solver._ResolvedBeamJones
+    original = beam.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self._device_cache = _NeverHit()
+
+    monkeypatch.setattr(beam, "__init__", init)
+
+
 CASES = [
     {"sky": "point_sources", "polarized": False, "jones": False, "frame": None},
     {"sky": "point_sources", "polarized": True, "jones": True, "frame": "az_za"},
@@ -149,6 +177,114 @@ def test_reused_jones_factors_leave_every_bit(tmp_path, monkeypatch, case) -> No
         _no_reuse(patch)
         fresh = _cube(tmp_path / "fresh", **case)
     assert reused.dtype == fresh.dtype and reused.shape == fresh.shape
+    assert reused.tobytes() == fresh.tobytes()
+
+
+# Each document makes one keyed value differ between antennas or steps, so a key
+# that dropped the antenna, the step or the beam response would hand one
+# antenna's (or step's) value to another and change the cube.
+_POINTING = {
+    "form": "azimuth_tilt",
+    "azimuth_offset_deg": 2.0,
+    "elevation_offset_deg": 0.5,
+}
+TARGETED = {
+    # A gain whose every feed drifts with time: the memo must key on the step.
+    "G_time_varying": {
+        "jones": {
+            "G": {
+                "amplitude_error": 0.1,
+                "time_model": {"kind": "linear_drift", "rate_per_hour": 400.0},
+            },
+        }
+    },
+    # Saastamoinen's delay follows each antenna's height (the layout's heights
+    # differ by up to about 150 m): the slant delay must key on the antenna.
+    "T_saastamoinen_per_antenna": {
+        "jones": {
+            "T": {
+                "antenna_geometry": "per_antenna",
+                "geoid_undulation_m": 25.0,
+                "mapping_function": "niell",
+                "minimum_elevation_deg": 0.0,
+                "surface_meteorology": {
+                    "pressure_hpa": 1013.25,
+                    "relative_humidity_percent": 85.0,
+                    "saturation_vapour_pressure": "itu_r_p453_water",
+                    "temperature_k": 300.0,
+                    "temperature_lapse_rate_k_per_km": 6.5,
+                },
+                "zenith_delay": {"kind": "saastamoinen", "wet_model": "saastamoinen"},
+            }
+        }
+    },
+    # A rotation measure derived along each antenna's own line of sight: the
+    # Faraday part must key on the antenna.
+    "Z_faraday_per_antenna": {
+        "jones": {
+            "Z": {
+                "antenna_geometry": "per_antenna",
+                "faraday_from_tec": {
+                    "field_epoch": {"kind": "observation_time"},
+                    "field_height": {"kind": "screen_height"},
+                    "field_model": "igrf14",
+                    "pierce_point_coordinates": "geodetic",
+                },
+                "minimum_elevation_deg": 0.0,
+                "tec": {"kind": "constant", "vertical_tec_tecu": 60.0},
+            }
+        }
+    },
+    # One antenna points elsewhere: the beam's device copy must key on the
+    # response, not only on the dtype.
+    "pointing_per_antenna": {
+        "beams": {
+            "pointing": {
+                "default": _POINTING,
+                "per_antenna": [
+                    {
+                        "antenna": {"kind": "number", "number": 2},
+                        "form": "azimuth_tilt",
+                        "azimuth_offset_deg": -3.0,
+                        "elevation_offset_deg": 1.0,
+                    }
+                ],
+            }
+        }
+    },
+    # Squint: each antenna's full E carries its own receptor matrix.
+    "squint": {
+        "beams": {
+            "squint": {
+                "default": {
+                    "convention": "differential_pointing_exact_v1",
+                    "reference_frequency_hz": 100e6,
+                    "per_feed_offset_deg_at_reference": 0.5,
+                    "mechanical_feed_position_angle_deg": 90.0,
+                    "positive_native_feed": "x",
+                }
+            }
+        }
+    },
+}
+
+
+@pytest.mark.parametrize("name", sorted(TARGETED))
+def test_keys_that_separate_antennas_and_steps_leave_every_bit(
+    tmp_path, monkeypatch, name
+) -> None:
+    case = {
+        "sky": "point_sources",
+        "polarized": True,
+        "frame": "az_za",
+        "jones": TARGETED[name].get("jones", False),
+        "beams": TARGETED[name].get("beams"),
+    }
+    reused = _cube(tmp_path / "reused", **case)
+    with monkeypatch.context() as patch:
+        _no_reuse(patch)
+        _no_beam_device_cache(patch)
+        fresh = _cube(tmp_path / "fresh", **case)
     assert reused.tobytes() == fresh.tobytes()
 
 
