@@ -59,6 +59,38 @@ def _load_jax() -> bool:
 
 #: ``jax.numpy`` functions that create an array from something other than a JAX
 #: array, so that only their caller can say which device it belongs to.
+def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
+    """Run one tiny compiled operation on ``device``; refuse it if that fails.
+
+    A JAX build can list a GPU it cannot compile for: JAX 0.10.2 with CUDA 13
+    lists a compute capability 6.1 card (GTX 1080 Ti) and then fails at the
+    first compiled operation with XLA's ``UNIMPLEMENTED: ... ptxas too old``.
+    Without this check that happens mid-solve; with it the backend is refused
+    at construction, never moved to another device.
+    """
+    try:
+        probe = jax.device_put(np.ones((2, 2), dtype=np.float64), device)
+        jax.block_until_ready(jax.jit(lambda a: a @ a)(probe))
+    except Exception as exc:
+        capability = getattr(device, "compute_capability", None)
+        kind = getattr(device, "device_kind", None)
+        described = ", ".join(
+            part
+            for part in (
+                str(kind) if kind else "",
+                f"compute capability {capability}" if capability else "",
+            )
+            if part
+        )
+        message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+        raise BackendNotAvailableError(
+            f"The JAX gpu device {device}"
+            + (f" ({described})" if described else "")
+            + " cannot run a compiled operation with this JAX build: "
+            + f"{type(exc).__name__}: {message}"
+        ) from exc
+
+
 _CREATION_FUNCTIONS = frozenset(
     {
         "arange",
@@ -221,6 +253,8 @@ class JAXBackend(ArrayBackend):
             raise BackendNotAvailableError(
                 f"No JAX {requirement} devices are available."
             )
+        if str(self.device.platform) == "gpu":
+            _refuse_a_gpu_that_cannot_compile(self.device)
 
         # Resolve and set precision (with float128 fallback warning)
         if precision is not None:
