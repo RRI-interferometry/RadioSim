@@ -271,13 +271,16 @@ A checkpoint is written when a block finishes and the share's last write was at
 least ``--checkpoint-every`` seconds ago, and at the end of every share (so a
 run that crashes while saving resumes with nothing left to compute). When a
 pass stops on an exception, each share's finished blocks that the interval had
-not yet written are written before the run ends. Any exception does this: a
+not yet written are written before the run ends. Every exception does this
+except a refusal of the checkpoint itself, after which nothing is written: a
 cancel (``radiosim runs cancel``, ``SIGTERM``, Ctrl-C or ``RunJob.cancel()``),
 any other error, and ``KeyboardInterrupt`` or ``SystemExit`` raised in the run.
 So a cancel or a failure loses no block that finished before it was observed,
 whatever the interval. A block still being computed when the run stops is not
 written; the resume computes it again. Once a pass has ended, none of its
-shares writes any more: the check and every write hold one lock. A worker can
+shares puts a file in place any more: the check and the move of a finished
+file into place hold one lock (the file itself is written outside it, under a
+temporary name that is deleted when the move is refused). A worker can
 still be running when its pass ends only if a signal handler that is not
 RadioSim's raised while the pass waited for its workers; what that worker
 finishes afterwards, its unfinished block included, is not saved.
