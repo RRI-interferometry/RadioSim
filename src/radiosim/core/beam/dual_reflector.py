@@ -66,6 +66,7 @@ need physical optics or a full-wave solver and enter as a BeamFITS file.
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any, TypeAlias, cast
@@ -1139,15 +1140,25 @@ def dual_reflector_optics(
     one costs a solve.
     """
     key = (model, diameter_m)
-    found = _CACHE.get(key)
-    if found is None:
-        found = DualReflectorOptics(model, diameter_m=diameter_m, identity=identity)
-        while len(_CACHE) >= _CACHE_SIZE:
-            del _CACHE[next(iter(_CACHE))]
-        _CACHE[key] = found
+    with _CACHE_LOCK:
+        found = _CACHE.get(key)
+    if found is not None:
+        return found
+    traced = DualReflectorOptics(model, diameter_m=diameter_m, identity=identity)
+    # Two threads (two simulations set up at once) could both pick the same
+    # oldest key and the second ``del`` raised KeyError; the lock makes the
+    # look-up, eviction and insertion one step.  The trace itself runs outside
+    # it, and the first pair stored for a key is the one every caller gets.
+    with _CACHE_LOCK:
+        found = _CACHE.get(key)
+        if found is None:
+            while len(_CACHE) >= _CACHE_SIZE:
+                del _CACHE[next(iter(_CACHE))]
+            _CACHE[key] = found = traced
     return found
 
 
+_CACHE_LOCK = threading.Lock()
 _CACHE_SIZE = 16
 _CACHE: dict[
     tuple[ResolvedOffsetDualReflectorBeamModel, float], DualReflectorOptics
