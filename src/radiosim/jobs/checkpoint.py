@@ -634,6 +634,8 @@ class PassCheckpoint:
             block: position
             for position, block in enumerate(partition_time_axis(n_times, workers))
         }
+        self._opened: list[ShareCheckpoint] = []
+        self._opened_lock = threading.Lock()
 
     def share(
         self,
@@ -650,7 +652,7 @@ class PassCheckpoint:
                 f"time share [{start}, {stop}) is not part of pass {self.index}'s "
                 "partition"
             )
-        return ShareCheckpoint(
+        share = ShareCheckpoint(
             self,
             share_index=position,
             start=start,
@@ -659,6 +661,24 @@ class PassCheckpoint:
             step_shape=tuple(int(n) for n in step_shape),
             dtype=np.dtype(dtype),
         )
+        with self._opened_lock:
+            self._opened.append(share)
+        return share
+
+    def commit_finished(self, error: BaseException) -> None:
+        """Commit every share's finished, unwritten blocks; the pass stopped.
+
+        Called once the pass ends with ``error`` and no worker runs any more.
+        Nothing is written for a refused checkpoint (``store.refusal``): the
+        directory belongs to another run's inputs.  A commit that fails is
+        named in a note on ``error`` and does not replace it.
+        """
+        if self.store.refusal is not None:
+            return
+        with self._opened_lock:
+            shares = list(self._opened)
+        for share in shares:
+            share.commit_finished(error)
 
 
 class ShareCheckpoint:
@@ -684,6 +704,8 @@ class ShareCheckpoint:
         self._step_shape = step_shape
         self._dtype = dtype
         self._committed = 0
+        #: The share's output list as last handed over: whole blocks only.
+        self._outputs: Sequence[Any] | None = None
         self._last_write = time.monotonic()
 
     def restored(self) -> list[Any]:
@@ -742,7 +764,12 @@ class ShareCheckpoint:
         return outputs
 
     def advanced(self, outputs: Sequence[Any]) -> None:
-        """Called after each yielded block: commit when due or cancelling."""
+        """Called after each yielded block: commit when due or cancelling.
+
+        A block not written here is written by :meth:`commit_finished` if the
+        run stops before the interval comes round.
+        """
+        self._outputs = outputs
         if len(outputs) == self._committed:
             return
         if (
@@ -753,8 +780,28 @@ class ShareCheckpoint:
 
     def finished(self, outputs: Sequence[Any]) -> None:
         """Called once the share is complete: commit what is left."""
+        self._outputs = outputs
         if len(outputs) != self._committed:
             self._commit(outputs)
+
+    def commit_finished(self, error: BaseException) -> None:
+        """Commit the blocks handed over but not yet written; the run stopped.
+
+        The list holds whole blocks only: a solver extends it by a finished
+        block and then calls :meth:`advanced`, so the cut is a block boundary.
+        """
+        outputs = self._outputs
+        if outputs is None or len(outputs) == self._committed:
+            return
+        try:
+            self._commit(outputs)
+        except Exception as failure:
+            error.add_note(
+                f"checkpoint: time steps [{self.start + self._committed}, "
+                f"{self.start + len(outputs)}) of pass {self._pass.index} finished "
+                f"but could not be written ({type(failure).__name__}: {failure}); "
+                "a resume computes them again"
+            )
 
     def _commit(self, outputs: Sequence[Any]) -> None:
         new = outputs[self._committed :]
