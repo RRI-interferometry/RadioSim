@@ -107,14 +107,16 @@ def checkpoint_pass(*, label: str, n_times: int, workers: int) -> Iterator[None]
     except GeneratorExit:
         raise
     except BaseException as error:
-        # A cancel or a failure ends the pass.  Every worker share has stopped
-        # by now: ``execute_time_blocks`` waits for each worker, and goes on
-        # waiting if another exception arrives meanwhile.  So each share's
-        # finished blocks that the checkpoint interval had not yet written are
-        # written here, before the run stops.
+        # A cancel or a failure ends the pass.  ``execute_time_blocks`` has
+        # waited for its workers (unless a signal handler that is not the
+        # job's raised during that wait), so each share's finished blocks that
+        # the checkpoint interval had not yet written are written here.
         pass_.commit_finished(error)
         raise
     finally:
+        # From here no share of this pass writes, even a worker still running:
+        # its write is refused under the store's lock and dropped.
+        pass_.close()
         _ACTIVE_PASS.reset(token)
 
 

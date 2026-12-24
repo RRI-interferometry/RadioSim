@@ -134,8 +134,8 @@ def _fsync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
-def _atomic_write(target: Path, chunks: Sequence[bytes]) -> None:
-    """Write ``chunks`` to ``target`` through a synced temporary sibling."""
+def _write_temporary(target: Path, chunks: Sequence[bytes]) -> Path:
+    """Write ``chunks`` to a synced, dot-prefixed temporary sibling of ``target``."""
     temporary = target.with_name(f".{target.name}.{secrets.token_hex(6)}.tmp")
     descriptor = os.open(
         temporary,
@@ -151,21 +151,32 @@ def _atomic_write(target: Path, chunks: Sequence[bytes]) -> None:
         os.fsync(descriptor)
     except BaseException:
         os.close(descriptor)
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
+        _discard(temporary)
         raise
     os.close(descriptor)
+    return temporary
+
+
+def _discard(temporary: Path) -> None:
+    try:
+        os.unlink(temporary)
+    except OSError:
+        pass
+
+
+def _publish(temporary: Path, target: Path) -> None:
+    """Move a written temporary into place; ``target`` is complete or absent."""
     try:
         os.replace(temporary, target)
     except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
+        _discard(temporary)
         raise
     _fsync_directory(target.parent)
+
+
+def _atomic_write(target: Path, chunks: Sequence[bytes]) -> None:
+    """Write ``chunks`` to ``target`` through a synced temporary sibling."""
+    _publish(_write_temporary(target, chunks), target)
 
 
 def _encode_json(value: object) -> bytes:
@@ -360,6 +371,11 @@ class CheckpointStore:
         self.unsaved: list[dict[str, Any]] = []
         #: The typed refusal this store raised, for the CLI's exit status.
         self.refusal: CheckpointError | None = None
+        #: Passes that ended, and the whole store once the run ended: a block
+        #: of either is never published (checked under ``_lock``, as every
+        #: publication is), whatever a worker still running tries to write.
+        self._closed_passes: set[int] = set()
+        self._closed = False
 
     def bind_cancel(self, cancel_requested: Callable[[], bool]) -> None:
         """Name the cancel token a commit checks (set once the job exists)."""
@@ -609,6 +625,71 @@ class CheckpointStore:
         with self._lock:
             self.unsaved.append(dict(entry))
 
+    def publish(self, pass_index: int, temporary: Path, target: Path) -> bool:
+        """Move one written block file into place, unless its pass has ended.
+
+        The check and the move hold the store's lock, which :meth:`close_pass`
+        and :meth:`close` take too: once either returns, no block of that pass
+        (or of the run) reaches the directory.  A refused block is discarded.
+        """
+        with self._lock:
+            if self._closed or pass_index in self._closed_passes:
+                _discard(temporary)
+                return False
+            _publish(temporary, target)
+            return True
+
+    def close_pass(self, pass_index: int) -> None:
+        """The pass ended: none of its shares may write any more."""
+        with self._lock:
+            self._closed_passes.add(pass_index)
+
+    def close(self) -> int:
+        """End all writing for this run; return the steps the files then hold.
+
+        Counted from the block files themselves after the lock is taken, so a
+        write that a signal interrupted after its move is counted, and one
+        refused or never made is not: the count is what a resume restores.
+        """
+        with self._lock:
+            self._closed = True
+        return self.file_steps()
+
+    def file_steps(self) -> int:
+        """The steps the directory's named block files hold, by their names."""
+        total = 0
+        for path in self.directory.glob("*.rsck"):
+            match = _BLOCK_NAME.fullmatch(path.name)
+            if match is not None:
+                total += max(0, int(match.group(4)) - int(match.group(3)))
+        return total
+
+    def census(self) -> int:
+        """The steps of the block files that verify, before a resume runs.
+
+        A resume records this count first, so a record left by a killed run
+        (whose count was progress, not what was written) is corrected before
+        anything can stop the resume.  A file that does not verify is not
+        counted: the resume refuses such a directory when its solve begins.
+        """
+        try:
+            stored = json.loads(
+                (self.directory / "identity.json").read_bytes().decode("utf-8")
+            )
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return 0
+        identity = stored.get("identity_sha256") if _is_json_object(stored) else None
+        if not isinstance(identity, str):
+            return 0
+        total = 0
+        for path in sorted(self.directory.glob("*.rsck")):
+            try:
+                block = _read_block(path, identity)
+            except (CheckpointError, OSError):
+                continue
+            total += block.stop - block.first
+        return total
+
     @property
     def stored_steps(self) -> int:
         """The steps the verified block files hold, over every pass and share.
@@ -704,17 +785,30 @@ class PassCheckpoint:
     def commit_finished(self, error: BaseException) -> None:
         """Commit every share's finished, unwritten blocks; the pass stopped.
 
-        Called once the pass ends with ``error`` and no worker runs any more.
-        Nothing is written for a refused checkpoint (``store.refusal``): the
-        directory belongs to another run's inputs.  A commit that fails is
-        named in a note on ``error`` and does not replace it.
+        Called once the pass ends with ``error``.  Nothing is written for a
+        refused checkpoint (``store.refusal``): the directory belongs to another
+        run's inputs.  A write that fails is named in a note on ``error`` and in
+        ``store.unsaved``, and does not replace ``error``; nor does an exception
+        that is not an ``Exception`` (``KeyboardInterrupt``, ``SystemExit``)
+        raised during the writes: it stops them, the shares not yet written are
+        named the same way, and ``error`` goes on.
         """
         if self.store.refusal is not None:
             return
         with self._opened_lock:
             shares = list(self._opened)
-        for share in shares:
-            share.commit_finished(error)
+        for position, share in enumerate(shares):
+            try:
+                share.commit_finished(error)
+            except BaseException as interruption:
+                reason = f"interrupted by {type(interruption).__name__}"
+                for rest in shares[position:]:
+                    rest.name_unsaved(error, reason)
+                return
+
+    def close(self) -> None:
+        """The pass ended: a share still running writes nothing any more."""
+        self.store.close_pass(self.index)
 
 
 class ShareCheckpoint:
@@ -740,8 +834,13 @@ class ShareCheckpoint:
         self._step_shape = step_shape
         self._dtype = dtype
         self._committed = 0
-        #: The share's output list as last handed over: whole blocks only.
+        #: The share's output list, and how many of its steps were handed over
+        #: (whole blocks: the solver extends it by a block, then hands it).
         self._outputs: Sequence[Any] | None = None
+        self._handed = 0
+        #: One commit at a time per share: the worker's own and the one made
+        #: when the pass stops.
+        self._commit_lock = threading.Lock()
         self._last_write = time.monotonic()
 
     def restored(self) -> list[Any]:
@@ -791,7 +890,7 @@ class ShareCheckpoint:
                 outputs.append(
                     self._backend.asarray(np.array(step, copy=True), dtype=self._dtype)
                 )
-        self._committed = len(outputs)
+        self._committed = self._handed = len(outputs)
         # Not reported to the job: it counted every stored step when the solve
         # began (``RunJob.begin_progress``), reached or not.
         self._store.note_restored(len(outputs))
@@ -804,91 +903,107 @@ class ShareCheckpoint:
         run stops before the interval comes round.
         """
         self._outputs = outputs
-        if len(outputs) == self._committed:
+        self._handed = len(outputs)
+        if self._handed == self._committed:
             return
         if time.monotonic() - self._last_write >= self._store.every_seconds:
-            self._commit(outputs)
+            self._commit()
         elif self._store.cancel_requested:
             # The run is stopping: write now, before the cancel is observed,
             # in case the process is then killed.  A write that fails here does
             # not replace the cancel; :meth:`commit_finished` tries it again
             # once the pass has stopped and names the steps if it fails again.
             try:
-                self._commit(outputs)
+                self._commit()
             except Exception:
                 pass
 
     def finished(self, outputs: Sequence[Any]) -> None:
         """Called once the share is complete: commit what is left."""
         self._outputs = outputs
-        if len(outputs) != self._committed:
-            self._commit(outputs)
+        self._handed = len(outputs)
+        if self._handed != self._committed:
+            self._commit()
 
     def commit_finished(self, error: BaseException) -> None:
         """Commit the blocks handed over but not yet written; the run stopped.
 
-        The list holds whole blocks only: a solver extends it by a finished
-        block and then calls :meth:`advanced`, so the cut is a block boundary.
+        Only steps handed over are written, so the cut is a block boundary even
+        if a worker is still extending its list.
         """
-        outputs = self._outputs
-        if outputs is None or len(outputs) == self._committed:
-            return
         try:
-            self._commit(outputs)
+            self._commit()
         except Exception as failure:
-            first = self.start + self._committed
-            stop = self.start + len(outputs)
-            reason = f"{type(failure).__name__}: {failure}"
-            self._store.note_unsaved(
-                {
-                    "pass": self._pass.index,
-                    "share": self.share_index,
-                    "first": first,
-                    "stop": stop,
-                    "error": reason,
-                }
-            )
-            error.add_note(unsaved_message(self._pass.index, first, stop, reason))
+            self.name_unsaved(error, f"{type(failure).__name__}: {failure}")
 
-    def _commit(self, outputs: Sequence[Any]) -> None:
-        new = outputs[self._committed :]
-        host = [np.asarray(self._backend.to_numpy(step)) for step in new]
-        for step in host:
-            if step.shape != self._step_shape or step.dtype != self._dtype:
-                raise RuntimeError(
-                    f"a time step of shape {step.shape} {step.dtype} cannot be "
-                    f"checkpointed as {self._step_shape} {self._dtype}"
-                )
-        payload = np.ascontiguousarray(np.stack(host)).tobytes()
+    def name_unsaved(self, error: BaseException, reason: str) -> None:
+        """Name the handed-over steps no file holds, on ``error`` and the store."""
         first = self.start + self._committed
-        stop = first + len(new)
-        header = {
-            "schema": _BLOCK_SCHEMA,
-            "identity_sha256": self._store.identity_sha256,
-            "pass": self._pass.index,
-            "label": self._pass.label,
-            "n_times": self._pass.n_times,
-            "workers": self._pass.workers,
-            "share": self.share_index,
-            "share_start": self.start,
-            "share_stop": self.stop,
-            "first": first,
-            "stop": stop,
-            "shape": [len(new), *self._step_shape],
-            "dtype": self._dtype.str,
-            "payload_sha256": hashlib.sha256(payload).hexdigest(),
-            "earth_orientation_rows": self._store.earth_orientation_rows(),
-            "compiled_kernel_called": self._store.kernel_called(),
-        }
-        encoded = _encode_json(header)
-        name = (
+        stop = self.start + self._handed
+        if stop <= first or self._block_path(first, stop).exists():
+            # Nothing unwritten, or written by a move an interruption followed.
+            return
+        self._store.note_unsaved(
+            {
+                "pass": self._pass.index,
+                "share": self.share_index,
+                "first": first,
+                "stop": stop,
+                "error": reason,
+            }
+        )
+        error.add_note(unsaved_message(self._pass.index, first, stop, reason))
+
+    def _block_path(self, first: int, stop: int) -> Path:
+        return self._store.directory / (
             f"p{self._pass.index:02d}-s{self.share_index:03d}-"
             f"t{first:08d}-{stop:08d}.rsck"
         )
-        chunks = [_MAGIC, struct.pack(">Q", len(encoded)), encoded, payload]
-        digest = hashlib.sha256()
-        for chunk in chunks:
-            digest.update(chunk)
-        _atomic_write(self._store.directory / name, [*chunks, digest.digest()])
-        self._committed += len(new)
-        self._last_write = time.monotonic()
+
+    def _commit(self) -> None:
+        with self._commit_lock:
+            outputs, handed = self._outputs, self._handed
+            if outputs is None or handed <= self._committed:
+                return
+            new = list(outputs[self._committed : handed])
+            host = [np.asarray(self._backend.to_numpy(step)) for step in new]
+            for step in host:
+                if step.shape != self._step_shape or step.dtype != self._dtype:
+                    raise RuntimeError(
+                        f"a time step of shape {step.shape} {step.dtype} cannot be "
+                        f"checkpointed as {self._step_shape} {self._dtype}"
+                    )
+            payload = np.ascontiguousarray(np.stack(host)).tobytes()
+            first = self.start + self._committed
+            stop = first + len(new)
+            header = {
+                "schema": _BLOCK_SCHEMA,
+                "identity_sha256": self._store.identity_sha256,
+                "pass": self._pass.index,
+                "label": self._pass.label,
+                "n_times": self._pass.n_times,
+                "workers": self._pass.workers,
+                "share": self.share_index,
+                "share_start": self.start,
+                "share_stop": self.stop,
+                "first": first,
+                "stop": stop,
+                "shape": [len(new), *self._step_shape],
+                "dtype": self._dtype.str,
+                "payload_sha256": hashlib.sha256(payload).hexdigest(),
+                "earth_orientation_rows": self._store.earth_orientation_rows(),
+                "compiled_kernel_called": self._store.kernel_called(),
+            }
+            encoded = _encode_json(header)
+            chunks = [_MAGIC, struct.pack(">Q", len(encoded)), encoded, payload]
+            digest = hashlib.sha256()
+            for chunk in chunks:
+                digest.update(chunk)
+            target = self._block_path(first, stop)
+            temporary = _write_temporary(target, [*chunks, digest.digest()])
+            if not self._store.publish(self._pass.index, temporary, target):
+                # The pass ended while this worker still ran: dropped, never
+                # written after the run stopped and released its lock.
+                return
+            self._committed = handed
+            self._last_write = time.monotonic()
