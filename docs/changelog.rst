@@ -326,6 +326,34 @@ Changed
   and ``HERA_NicCST.beamfits`` with RadioSim's zenith row given to pyuvsim too
   5.5e-5 and 8.0e-7 (1.7e-4 and 1.05e-4 against the stock file). pyuvsim's own
   default spline is bicubic.
+- **The ``rime`` solvers reuse repeated host-side work, with every result
+  unchanged.** Within one solver call, each antenna's 2x2 identity seed is made
+  once; a direction-independent Jones term is evaluated once per antenna, and
+  again per channel or time step only if it declares it depends on them; a
+  product already formed for one antenna is reused by the next in the same
+  cell; a beam response is placed on the device once; the sky-to-horizon
+  transform is done for many steps in one astropy call; and per-antenna
+  horizontal coordinates, ``T``'s slant delay and ``Z``'s slant TEC and rotation
+  measure are made once per step instead of once per channel. The new
+  ``JonesTermMemo`` (``core/jones/evaluate.py``) and
+  ``DirectionBatch.memoized`` carry this. Bit-equal factors are found from host
+  bytes only (a NumPy value's own, or the host matrix a term names through the
+  new ``JonesTerm.host_value_content``, which ``C`` and ``H`` implement), so a
+  device run still makes its single host transfer. m-mode passes no
+  ``JonesTermMemo``, but ``Z``, ``T`` and the per-antenna horizontal
+  coordinates memoize on the direction batch there too; the m-mode tests pass
+  unchanged. The one-step and several-step sky-to-horizon stages now live in
+  ``core/host_horizontal.py``, shared by both solvers and the preflights. Every cube of the timed problems kept its SHA-256, and the
+  44-document backend corpus stayed bit-identical on NumPy, JAX and Dask
+  (``whole_array`` and 4096-byte chunks) on the Ryzen. Measured on an AMD
+  Ryzen 9 5900X, one core, 2026-12-23:
+  7 antennas and 100 sources took 0.82 of the time on NumPy, 0.34 on JAX-CPU
+  and 0.48 on Dask; 7 antennas and 100 000 sources 0.70 on NumPy; 37 antennas
+  and 1000 sources 0.93 on NumPy; HEALPix ``nside: 64`` 0.90. 37 antennas and
+  1000 sources on JAX-CPU is the exception: on one core it was slower in five
+  of six pairs (median 1.10, both versions spreading from 19.5 to 34 s per
+  solve), while on eight cores it took 0.85 to 0.90 of the time. See "Effect
+  of the host-side reuse" in the backends guide.
 
 [0.5.0] - 2026-12-22
 --------------------

@@ -597,7 +597,9 @@ the backend design, the parity tests and those runs establish is:
   a few time steps, per call, but the solver still prepares every time step, and
   evaluates each channel's Jones chain, from host-side Python, and coordinate transforms and beam
   interpolation still run on the host, so an XLA backend pays dispatch and
-  transfer costs it cannot yet amortize.
+  transfer costs it cannot yet amortize. Reusing repeated host-side work made
+  small JAX-CPU problems 1.5 to 3 times faster without changing a bit; see
+  `Effect of the host-side reuse`_.
 
 - One GPU has been measured, an NVIDIA RTX 3090. It is slower than NumPy on
   small problems and faster on larger ones; see `First GPU run`_. No other GPU,
@@ -1172,6 +1174,183 @@ of three).
 takes 0.81 to 1.04 of the time on the Ryzen but 1.03 to 1.10 on six of eight on
 the M1 Max, so 131072 was kept for both. A run with 91 antennas on the Ryzen
 would take 0.81 of the time, and 155 instead of 225 MB, with 32768.
+
+Effect of the host-side reuse
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Both direct-sum solvers now evaluate repeated host-side work once per solver
+call instead of once per antenna, channel or time step. The 2x2 identity that
+starts each antenna's chain is made once. A direction-independent term is
+evaluated once per antenna, and again per channel or step only if it says it
+depends on them, and antennas whose matrices are bit-equal share one array.
+That comparison reads only host bytes: a NumPy value's own, or for the
+receptor terms ``C`` and ``H`` the host matrix the value is cast from; a value
+on a device is never copied back to the host for it, so a run still makes one
+device-to-host transfer, in the result factory.
+Within one channel of one step, a product already formed for one antenna is
+reused by the next. A beam response is placed on the device once per distinct
+response, not once per antenna. The sky-to-horizon transform is done for many
+steps in one astropy call. Per-antenna horizontal coordinates, the
+troposphere's slant delay and the ionosphere's slant TEC and rotation measure
+are computed once per step, not once per channel. Each of these reuses a value
+the solver already computed, with the same operands, so no result changes: every
+cube below had the same SHA-256 before and after. The 44 documents of the backend
+corpus (point, HEALPix and hybrid skies, every optional Jones term, the three
+receptor frames) were bit-identical on the Ryzen on NumPy, JAX, Dask
+``whole_array`` and Dask with 4096-byte chunks, and on the M1 Max on NumPy, JAX
+and Dask ``whole_array`` before the troposphere and ionosphere part was added;
+an ``extended`` document, run on the Ryzen only, kept the ten significant bytes
+of every ``complex256`` value (its six padding bytes are not initialized).
+
+AMD Ryzen 9 5900X, 2026-12-23, exclusive Slurm allocation, one core
+(``taskset``), CPU frequency governor ``powersave``, one BLAS and XLA thread.
+"Before" is commit ``0490b6f2`` (``main`` when the work began) and "after" is
+``19d6d15c``. The later commits of the branch (the merges of the job layer, the
+shared horizontal-coordinate module and the device-free comparison above)
+change no operand and were not timed again. The problems are those of the 2026-12-08 benchmark
+run (analytic Airy beam unless named; 16 channels and 10 times, except the
+BeamFITS rows and 350 antennas: 4 channels and 2 times). Times are the median of
+repeated solves in a fresh process, in seconds; two pairs,
+before-after-after-before, and the ratio is after over before for each pair:
+below 1 is faster. "+jones" adds G, B, D, X, Kd, a gradient Z and an explicit T.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Problem
+     - Backend
+     - Before
+     - After
+     - After / before
+   * - 7 antennas, 100 sources
+     - NumPy
+     - 0.149
+     - 0.122
+     - 0.81, 0.82
+   * - 7 antennas, 100 sources, +jones
+     - NumPy
+     - 0.440
+     - 0.373
+     - 0.86, 0.84
+   * - 7 antennas, 100 sources
+     - JAX-CPU
+     - 0.940
+     - 0.318
+     - 0.35, 0.33
+   * - 7 antennas, 100 sources
+     - Dask ``whole_array``
+     - 7.83
+     - 3.75
+     - 0.48, 0.48
+   * - 7 antennas, 1000 sources
+     - NumPy
+     - 0.789
+     - 0.620
+     - 0.79, 0.78
+   * - 7 antennas, 1000 sources
+     - JAX-CPU
+     - 2.06
+     - 1.37
+     - 0.65, 0.68
+   * - 7 antennas, 100 000 sources
+     - NumPy
+     - 70.3
+     - 49.4
+     - 0.70, 0.70
+   * - 37 antennas, 100 sources
+     - NumPy
+     - 1.72
+     - 1.60
+     - 0.94, 0.93
+   * - 37 antennas, 100 sources
+     - JAX-CPU
+     - 6.16
+     - 3.94
+     - 0.64, 0.64
+   * - 37 antennas, 1000 sources
+     - NumPy
+     - 14.5
+     - 13.5
+     - 0.94, 0.93
+   * - 37 antennas, 1000 sources, +jones
+     - NumPy
+     - 19.7
+     - 18.3
+     - 0.93, 0.93
+   * - 37 antennas, 1000 sources
+     - JAX-CPU
+     - 27.3
+     - 30.6
+     - 1.10, 0.93, 1.16, 1.08, 1.10, 1.41 [#c0jax]_
+   * - 37 antennas, 1000 sources, polarized, full-efield dipole file
+     - NumPy
+     - 22.1
+     - 21.5
+     - 0.98, 0.96
+   * - 37 antennas, 1000 sources, polarized, full-efield dipole file
+     - JAX-CPU
+     - 35.2
+     - 24.1
+     - 0.67, 0.71
+   * - 37 antennas, 1000 sources, four BeamFITS files
+     - NumPy
+     - 1.23
+     - 1.19
+     - 0.96, 0.97
+   * - 37 antennas, 1000 sources, one BeamFITS file
+     - NumPy
+     - 0.858
+     - 0.810
+     - 0.94, 0.95
+   * - 127 antennas, 1000 sources
+     - NumPy
+     - 159
+     - 155
+     - 0.98, 0.98
+   * - 350 antennas, 1000 sources
+     - NumPy
+     - 59.6
+     - 58.9
+     - 0.99, 0.99
+   * - 19 antennas, HEALPix ``nside: 16``
+     - NumPy
+     - 8.66
+     - 7.92
+     - 0.92, 0.91, 0.91, 0.91 [#slowprocess]_
+   * - 19 antennas, HEALPix ``nside: 16``
+     - JAX-CPU
+     - 22.1
+     - 13.7
+     - 0.61, 0.64
+   * - 19 antennas, HEALPix ``nside: 64``
+     - NumPy
+     - 121
+     - 108
+     - 0.90, 0.90
+
+.. [#c0jax] Six pairs from two runs; before and after are the medians of their
+   six processes. On one core this problem is bimodal under
+   JAX before and after the change: single solves of the same process took
+   anywhere from 19.5 to 34 s. With every reuse switched off, the changed code
+   took 28.5 and 28.6 s (two processes) against 29.9 and 31.5 s with it on, so
+   on one core the reuse may cost about 5 % here, inside that spread; switching
+   off only the reuse of direction-independent terms made it slower (33.1 and
+   33.2 s). On eight cores (``taskset`` 0-7, XLA's own threads), the normal way
+   to run JAX, the same problem took 21.3 s before and 18.1 s after, ratios 0.85
+   to 0.90 over six pairs, each process within 0.6 s of itself. The reuse is
+   kept.
+
+.. [#slowprocess] Four pairs of a second run. In the first run one of the two
+   "after" processes took 10.03 s in every solve against 7.93 s in the other, and
+   its pair gave 1.14; the second run's eight processes stayed within 0.06 s of
+   each other.
+
+The gain is largest where host-side Jones evaluation was largest: small JAX
+problems, where it was 71 % of the solve before (in a profile with a block after
+each stage) and 17 % after, and few antennas with many sources. On NumPy beyond
+a few antennas, 86 to 98 % of the time is the compiled contraction, the phase
+exponential and the operand gathers, which this change does not touch, so the
+gain there is 1 to 7 %.
 
 Realistic-array workload
 ~~~~~~~~~~~~~~~~~~~~~~~~
