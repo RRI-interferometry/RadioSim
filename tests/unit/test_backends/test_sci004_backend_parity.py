@@ -50,7 +50,10 @@ MMODE_EXECUTION_POLICY = "host_harmonics_backend_native_dense_v1"
 BACKEND_NAMES: tuple[str, ...] = ("numpy", "jax", "dask")
 #: Construction options per backend; Dask requires its chunking choice and
 #: ``whole_array`` keeps one chunk per array, the NumPy-identical setting.
-BACKEND_OPTIONS: dict[str, dict[str, str]] = {"dask": {"chunks": "whole_array"}}
+BACKEND_OPTIONS: dict[str, dict[str, str]] = {
+    "dask": {"chunks": "whole_array"},
+    "jax": {"device": "cpu"},
+}
 
 #: Science field order.
 FIELD_ORDER: tuple[str, ...] = ("I", "+2", "-2", "V")

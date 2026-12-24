@@ -1188,7 +1188,7 @@ config mode and by ``Simulator.check_result_format``, with
 accepts it. To keep the visibilities, set ``output`` to ``float64`` or
 ``float32``.
 
-An HDF5 file (schema ``7.0.0``) stores the per-sample UTC centres and
+An HDF5 file (schema ``8.0.0``) stores the per-sample UTC centres and
 integration widths once, as the ``coordinates/time`` datasets, so its size
 grows with the number of samples only through datasets. Up to schema
 ``5.0.0`` the same arrays were repeated inside the resolved configuration
@@ -1858,6 +1858,7 @@ through the one field ``beams.beam.normalization``, and through nothing else:
      mode: shared_fits
      beam:
        kind: fits
+       angular_interpolation: bilinear
        path: beams/shared.beamfits
        normalization: uvbeam_peak_common_v1   # or the default: peak
        time_convention: exp_plus_i_omega_t    # or exp_minus_i_omega_t
@@ -1935,6 +1936,7 @@ file:
      mode: shared_fits
      beam:
        kind: fits
+       angular_interpolation: bilinear
        path: HERA_NicCST.beamfits
        normalization: uvbeam_peak_common_v1
        file_normalization: physical
@@ -1947,9 +1949,13 @@ file:
   one.
 - ``file_normalization: solid_angle`` does the same for
   ``data_normalization: solid_angle``. pyuvdata defines that label as the peak
-  beam divided by its integral over the sphere: one positive constant per
-  channel, so dividing by the channel maximum gives back the peak beam whatever
-  the integral was.
+  beam divided by its integral over the sphere. RadioSim reads that as one
+  positive constant per channel, common to both feeds, so dividing by the
+  channel maximum (taken over both feeds) gives back the peak beam whatever the
+  integral was. This is an assumption: pyuvdata does not say whose integral an
+  E-field file uses, and a file whose producer divided each feed by its own
+  integral has feeds scaled relative to each other in a way RadioSim cannot
+  see.
 - ``zenith_row_tolerance`` (unset by default, ``0 < t <= 0.1``) bounds the
   spread of the de-spun zenith row to ``atol + t * scale`` instead of the
   strict ``atol + rtol * scale`` (``1e-12 + 1e-10 * scale`` for
@@ -2422,7 +2428,11 @@ same feed on a table frequency and a different one between:
 * ``linear_response``: the feed's complex response row is linear in frequency
   and rescaled to unit norm, as a tabulated Jones matrix is usually read. Two
   neighbouring rows more than 90 degrees apart (a feed written at ``t`` and then
-  ``t + 180``, whose voltage changes sign) are refused.
+  ``t + 180``, whose voltage changes sign) are refused. The blend runs along the
+  straight chord between the two rows, not along the feed's angles, so between
+  nodes it is a different feed from ``linear_angles``: a linear feed tabulated
+  at 0 and 80 degrees is at 17.24 degrees a quarter of the way up (``linear_angles``
+  gives 20) and at 40 degrees halfway, where the two agree.
 
 A channel outside the table is refused with ``ReceptorFrequencyTableError``
 unless the table states ``outside_table: hold_edge_value``, which uses the edge
@@ -2493,9 +2503,12 @@ change which configured linear feed index means X/east (0) or Y/north (1).
 
 Boundaries. ``output_basis: auto`` cannot resolve a mixed array and is rejected
 with a count of linear and circular antennas; name the basis instead. A
-``basis`` value other than ``linear`` or ``circular``, a single-feed or
-multi-feed antenna, elliptical or non-orthogonal feed pairs, independent
-per-feed angles, and a frequency- or time-dependent basis are all rejected.
+``basis`` value other than ``linear`` or ``circular``, an antenna with more
+than two feeds, and a receptor that varies with time are rejected. The ideal
+``basis`` form takes one ``feed_rotation_deg`` number for both feeds; a single
+feed, elliptical or non-orthogonal feeds, independent per-feed angles and
+feeds that vary with frequency are given through ``single_feed`` or ``feeds``
+above, with the refusals listed there.
 ``feed_rotation_deg`` is the **static** part of the orientation; the
 direction-dependent part is the receptor frame, and the two compose into a
 rotation by :math:`\chi_p+\beta_p(s)`. Receptor resolution reads each

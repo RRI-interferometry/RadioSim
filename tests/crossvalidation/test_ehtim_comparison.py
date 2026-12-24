@@ -282,7 +282,14 @@ def _run(tmp_path: Path, *, corrupted: bool, gains, ra, dec):
         frequencies_hz=frequencies,
         channel_width_hz=CHANNEL_WIDTH_HZ,
         output=tmp_path / "out",
-        beams={"mode": "shared_fits", "beam": {"kind": "fits", "path": str(beamfits)}},
+        beams={
+            "mode": "shared_fits",
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": str(beamfits),
+            },
+        },
     )
     mapping["instrument"] = {
         "source": {"kind": "layout_file", "path": str(array), "format": "uvfits"},

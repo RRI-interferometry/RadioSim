@@ -106,18 +106,20 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
 
     The schema version names the on-disk *format*, which is the only
     compatibility key a reader checks.  It is independent of the RadioSim
-    release that wrote the file: any release that reads format ``7.0.0`` reads
-    every ``7.0.0`` file, whichever release produced it.
+    release that wrote the file: any release that reads format ``8.0.0`` reads
+    every ``8.0.0`` file, whichever release produced it.
     """
 
-    SUPPORTED_VERSION = "7.0.0"
+    SUPPORTED_VERSION = "8.0.0"
     NEWER_GUIDANCE = (
-        "This file uses a radiosim.visibility format newer than the 7.0.0 "
+        "This file uses a radiosim.visibility format newer than the 8.0.0 "
         "format this RadioSim reads; it was written by a newer RadioSim "
         "release. Upgrade RadioSim to a release that reads this format."
     )
     GUIDANCE = (
-        "Schema 7.0.0 replaced radiosim.visibility 6.0.0 and adds the required "
+        "Schema 8.0.0 replaced radiosim.visibility 7.0.0 and adds the required "
+        "run_id root attribute, the id of the run that made the result (in "
+        "neither fingerprint); 7.0.0 added the required "
         "provenance/earth_orientation_json record, which says whether any "
         "read of the pinned IERS table used a predicted UT1-UTC or "
         "polar-motion value; 6.0.0 stored the per-sample time arrays (utc_jd1, "
@@ -128,9 +130,9 @@ class UnsupportedSchemaVersionError(UnsafeResultInputError):
         "record, so a corrupted visibility could not be told from a clean "
         "one), schema 4.0.0 (no declared Stokes convention), schema 5.0.0 "
         "(time arrays repeated in the resolved configuration) and schema 6.0.0 "
-        "(no Earth-orientation record) are all rejected, and none is upgraded "
-        "in place: there is no upgrade path by design, so re-run the "
-        "simulation to write a 7.0.0 file."
+        "(no Earth-orientation record) and schema 7.0.0 (no run id) are all "
+        "rejected, and none is upgraded in place: there is no upgrade path by "
+        "design, so re-run the simulation to write an 8.0.0 file."
     )
 
     def __init__(self, version: object) -> None:

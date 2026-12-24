@@ -292,7 +292,9 @@ def _healpix(
     *,
     polarized: bool = True,
 ) -> np.ndarray:
-    monkeypatch.setattr(healpix_visibility, "rayleigh_jeans_factor", lambda *_: 1.0)
+    monkeypatch.setattr(
+        healpix_visibility, "rayleigh_jeans_factor", lambda *_, dtype: 1.0
+    )
     return np.asarray(
         calculate_visibility_healpix(
             sky_model=_healpix_sky(stokes, polarized=polarized),

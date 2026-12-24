@@ -98,8 +98,9 @@ def load_test_sources(
     ``S(nu) = S (nu / reference_frequency_hz) ** spectral_index``; a nonzero
     ``spectral_index`` needs ``reference_frequency_hz``, and the default is
     flat. ``polarization_fraction`` and the signed ``stokes_v_fraction`` must
-    satisfy ``p**2 + v**2 <= 1``. ``representation="healpix_map"`` then rasterizes the catalog at
-    ``nside`` over ``frequencies``, with the same spectrum.
+    satisfy ``p**2 + v**2 <= 1``. ``representation="healpix_map"`` then
+    rasterizes the catalog at ``nside`` over ``frequencies``, with the same
+    spectrum.
 
     Raises
     ------

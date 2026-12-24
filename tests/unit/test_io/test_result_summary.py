@@ -152,11 +152,11 @@ def test_summary_json_is_exact_bounded_metadata_contract(tmp_path):
     }
     # Additive growth over ``1.0.0`` (the ``execution`` block, the component
     # fields, in ``1.3.0`` the producer ``result.radiosim_version`` and in
-    # ``1.4.0`` the ``earth_orientation`` record), so the
+    # ``1.4.0`` the ``earth_orientation`` record, in ``1.5.0`` the run id), so the
     # summary takes a minor bump where the HDF5 schema takes a major one.
     assert payload["schema"] == {
         "name": "radiosim.result-summary",
-        "version": "1.4.0",
+        "version": "1.5.0",
     }
     assert payload["excluded_payloads"] == [
         "visibility_samples",

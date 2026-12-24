@@ -554,6 +554,7 @@ def test_beamfits_failure_retains_instrument_and_retry_activates_runtime(
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
+            "angular_interpolation": "bilinear",
             "path": str(source),
             "time_convention": "exp_plus_i_omega_t",
         },

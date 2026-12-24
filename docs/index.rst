@@ -21,6 +21,7 @@ acceleration.
    :caption: User Guide
 
    user_guide/configuration
+   user_guide/config_builder
    user_guide/instrument_resolution
    user_guide/configuration_support
    user_guide/earth_orientation
@@ -28,6 +29,8 @@ acceleration.
    user_guide/jones_matrices
    user_guide/jones_terms
    user_guide/thermal_noise
+   user_guide/result_viewer
+   user_guide/jobs
    user_guide/sky_models
    user_guide/beam_models
 

@@ -114,20 +114,50 @@ up to 1.8e-14 of the largest visibility at ``double``):
      backend: jax
      jax:
        device: gpu  # cpu | gpu | tpu | runtime_default
+       device_index: 0  # required with gpu and tpu, refused otherwise
 
 - ``cpu``, ``gpu``, ``tpu``: a strict requirement. When the process has no such
   device, ``Simulator.setup()`` raises ``BackendNotAvailableError`` before the
   sky is loaded or the solver runs; the run is never moved to another device.
 - ``runtime_default``: the device the JAX runtime itself defaults to -- the GPU
   in a CUDA build such as the Linux ``gpu`` environment, the CPU otherwise. This
-  is what ``backend: jax`` meant before the block existed.
+  is what ``backend: jax`` meant before the block existed. It must be asked for
+  by name; nothing selects it for you.
 
-The same choice is ``SimulationOverrides(jax_device=...)``,
-``--jax-device cpu|gpu|tpu|runtime_default`` on the command line (config mode
-and ``radiosim simulate``), and ``get_backend("jax", device=...)``, where
-``device=None`` is the runtime default. ``execution.jax`` is refused with any
-other backend rather than ignored, including ``auto``, and a ``--backend``
-override other than ``jax`` drops the document's block.
+``device_index`` says which device of the named kind runs, on a machine with
+several. It is the JAX ``id`` of the device, the number in ``cuda:1``, not a
+position in a list, and the rules have no default:
+
+- **Required** with ``gpu`` and ``tpu``. GPUs in one machine can differ in type,
+  memory and load, so which one runs is part of the request. Validation refuses
+  the document (``jax_device_index_required``).
+- **Refused** with ``cpu`` (the CPU backend computes on the first CPU device JAX
+  reports, ``cpu:0``) and ``runtime_default`` (the runtime, not the document,
+  picks that device): ``jax_device_index_forbidden``. Since ``mmode`` takes only
+  ``cpu``, it refuses an index too, and ``execution.jax`` as a whole is refused
+  with any backend other than ``jax``.
+- **An id this machine does not have** is refused at ``Simulator.setup()`` with
+  ``BackendNotAvailableError``, which lists the ids the runtime does report. It
+  is never replaced by another device. A device that belongs to another JAX
+  process, or two devices reporting the same id, are refused the same way.
+  ``CUDA_VISIBLE_DEVICES`` renumbers the visible GPUs from 0, so the id is the
+  one JAX reports inside the run's own environment.
+
+The same choice is ``SimulationOverrides(jax_device=..., jax_device_index=...)``,
+``--jax-device cpu|gpu|tpu|runtime_default`` and ``--jax-device-index N`` on the
+command line (config mode and ``radiosim simulate``), and
+``get_backend("jax", device=..., device_index=...)``. A ``jax_device`` override
+replaces the whole block, so an index the document gave its own device is not
+carried over; a ``jax_device_index`` override alone replaces only the index of
+the document's block and is refused when there is none. ``execution.jax`` is
+refused with any other backend rather than ignored, including ``auto``, and a
+``--backend`` override other than ``jax`` drops the document's block.
+
+What has been tested: the selection, the refusals and the name in
+``actual_backend`` are tested against mocked device lists of several GPUs and
+TPU cores. No machine with more than one GPU has run it; the one measured GPU
+(`First GPU run`_) was a single RTX 3090, so on real multi-GPU hardware the
+index path is untested.
 
 Where the refusal happens: validation (``radiosim validate``, ``load_config``)
 checks the name only and never imports or probes JAX, so a ``gpu`` document
@@ -137,8 +167,8 @@ importing JAX. ``validate`` lists the device among the checks it leaves to
 setup.
 
 ``result.backend.actual_backend`` names the device the run used, read from the
-live JAX device rather than from the request:
-``jax-cpu-cpu:0`` or ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]`` (platform,
+live JAX device rather than from the request, so it is the device the index
+selected: ``jax-cpu-cpu:0`` or ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]`` (platform,
 device, and the hardware kind where it says more than the platform), and
 ``device_kind`` is its platform. The device does not enter
 ``scientific_sha256``; the resolved ``execution.jax`` block and
@@ -224,12 +254,17 @@ NumPy. ``list_backends()`` and ``get_backend_info()`` are explicit discovery
 operations and may import and probe JAX; GPU and TPU plugin failures are
 isolated so one does not erase the other's truthful availability.
 
-``get_backend("jax")`` delegates device choice to the JAX runtime (the
-``runtime_default`` of a document). Passing ``device="cpu"``, ``"gpu"``, or
-``"tpu"`` makes that device a strict requirement. The direct ``get_backend("gpu")`` and ``get_backend("tpu")``
-aliases are strict too. An unavailable or broken runtime raises
-``BackendNotAvailableError`` with the runtime failure retained as its cause;
-there is no CPU fallback.
+``get_backend("jax")`` requires ``device``. A bare ``get_backend("jax")``, or
+``device=None``, raises ``JAXDeviceRequiredError`` (a ``ValueError``) naming the
+four readings, ``"cpu"``, ``"gpu"``, ``"tpu"`` and ``"runtime_default"``, before
+JAX is imported. ``"runtime_default"`` delegates the choice to the JAX runtime;
+the other three are strict requirements, and ``"gpu"`` and ``"tpu"`` also need
+``device_index``. The direct ``get_backend("gpu", device_index=...)`` and
+``get_backend("tpu", device_index=...)`` aliases are strict too. ``JAXBackend``
+takes the same keyword-only ``device`` and ``device_index``. An unavailable or
+broken runtime raises ``BackendNotAvailableError`` with the runtime failure
+retained as its cause; there is no CPU fallback. ``get_backend("auto")`` is
+unchanged: NumPy, without importing JAX.
 
 Generic :func:`radiosim.utils.device.get_device_resources` reports physical
 hardware through platform APIs and vendor tools. It never imports JAX as a
@@ -239,6 +274,13 @@ initialization.
 
 Simulator accelerator capability
 --------------------------------
+
+``supports_gpu`` means one thing: ``True`` only for what was measured end to end
+on a GPU -- a complete ``Simulator`` run through the JAX backend on a named GPU,
+compared with NumPy and recorded. It is not a statement that a GPU-capable JAX
+is installed or a device is present, not a speed claim, and it says nothing
+about GPU types or problems that were not measured. Choosing a device
+(``execution.jax.device``, ``device_index``) never sets it.
 
 The inherited :attr:`radiosim.simulator.VisibilitySimulator.supports_gpu`
 value is ``False``. A simulator may return ``True`` only when an end-to-end
@@ -1379,6 +1421,10 @@ Reproducing the records
    pixi run bench
    pixi run -e gpu bench-gpu  # Linux with an NVIDIA GPU; fails without one
 
+On a machine with more than one GPU, ``bench-gpu`` needs
+``RADIOSIM_BENCH_GPU_INDEX`` set to the JAX id of the GPU to measure; with one
+GPU it uses that one.
+
 The performance tests are marked ``performance`` and ``slow``, so
 ``pixi run test`` filtered by ``-m "not slow"`` and CI both exclude them; they
 never gate. They assert record completeness and correctness against NumPy --
@@ -1490,9 +1536,30 @@ given in ``Jy/sr`` and converted to kelvin at construction, concatenated
 polarization tables, ``nearest`` and ``loglog`` frequency resampling, Q/U and
 Planck-intensity regridding, bright-source subtraction's map buffers and
 catalogue fluxes, and the coherency, in each case apart from the ``float64``
-factors and functions listed below. These are the steps known to still work
-in ``float64``; the list comes from reading and measuring the code, not from a
-proof that there is no other:
+functions listed below.
+
+The scalar prefactors applied to those values are formed at the values' width
+too: the two Rayleigh-Jeans factors (kelvin per jansky and jansky per kelvin)
+and the two Planck prefactors (``2 h nu^3 Omega / c^2`` and ``h nu / k``) are
+computed exactly from the SI values of ``h``, ``k_B`` and ``c`` and rounded
+once to ``float128``; the ratio of a channel frequency to a reference or break
+frequency in power-law, log-polynomial, ordinary-polynomial and piecewise
+spectra is divided at ``float128`` (the ``float64`` frequencies convert
+exactly); and ``loglog`` resampling takes the logarithms of the frequencies at
+``float128``. Against a 60-digit evaluation on x86-64 the largest relative
+errors fell from ``1.09e-16`` to ``5.3e-20`` for the Rayleigh-Jeans factors
+(2001 frequencies from 50 MHz to 1.4 GHz), from ``1.46e-16`` to ``1.5e-19``
+for a Planck conversion at 150 MHz and 300 K and from ``1.74e-15`` to
+``3.1e-19`` at 857 GHz and 2.725 K, from ``8.4e-17`` to ``8.7e-20`` for a
+power law or piecewise spectrum of index -0.8 between 101 and 199 MHz from
+97 MHz, and from about ``2e-15`` to ``1.3e-18`` for ``loglog`` resampling of
+an index -0.8 spectrum over sample spacings from 0.1 per cent to a factor of
+two. Values of ``float64`` or narrower keep ``float64`` prefactors, so
+``single``, ``mixed`` and ``double`` are unchanged bit for bit, as is
+``extended`` wherever ``long double`` is ``float64`` (arm64 macOS).
+
+These are the steps known to still work in ``float64``; the list comes from
+reading and measuring the code, not from a proof that there is no other:
 
 - bright-source subtraction's Gaussian fits (SciPy), its candidate detection
   and ranking (a ``float128`` map is searched as read at ``float64``, so
@@ -1510,23 +1577,12 @@ proof that there is no other:
   x86-64), and more relative to a Q or U that nearly cancels. At ``float128``
   throughout the same rotations are typically about ``1e-20`` of the
   amplitude;
-- the two Rayleigh-Jeans factors, kelvin per jansky and jansky per kelvin,
-  each computed exactly and rounded once to ``float64``: a scale error common
-  to every pixel of a channel, depending on the frequency and at most
-  ``2**-53`` (about ``1.11e-16``) relative;
-- the constant prefactors of the Planck law (``2 h nu^3``, ``h nu``, ``c^2``),
-  formed in ``float64``, in either direction between kelvin and ``Jy/sr`` or
-  jansky. The error depends on ``h nu / k T``: ``1.5e-16`` relative at 150 MHz
-  and 300 K, ``3.0e-16`` at 143 GHz and 2.725 K, and ``1.7e-15`` (kelvin to
-  jansky) at 857 GHz and 2.725 K;
-- the ratio of a channel frequency to a reference or break frequency in
-  power-law and piecewise spectra, divided in ``float64`` before a
-  ``float128`` spectral index is applied: up to ``8.5e-17`` relative for an
-  index of -0.8 between 101 and 199 MHz from 97 MHz, and more for a steeper
-  index;
-- the logarithms of the frequencies in ``loglog`` resampling: ``9.6e-17`` to
-  ``4.0e-16`` relative for an index of -0.8, over sample spacings from 0.1 per
-  cent to a factor of two;
+- the HEALPix direct-sum solver's read of a map, cast to ``float64`` on the
+  host before its brightness factor is applied (a ``float128`` map, which
+  only a ``healpix_maps: float128`` override gives, is read at ``float64``
+  there; the factor itself is ``float128``), and the conversions between
+  Rayleigh-Jeans and Planck temperatures of a SkyH5 file's maps
+  (``temperature_laws``), which work on ``float64`` file data;
 - source positions, frequencies, the rotation angle an intrinsic
   polarization table is turned by, and the direct solver's phase path, which
   are ``float64`` under every preset.

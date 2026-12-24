@@ -426,6 +426,12 @@ class SimulationOverrides(StrictFrozenModel):
     #: ``runtime_default``.  A ``backend`` override other than ``jax`` drops the
     #: document's ``execution.jax`` block, which belongs to that backend.
     jax_device: JaxDevice | None = None
+    #: ``execution.jax.device_index`` replacement: the JAX id of the device of
+    #: the named kind (required with ``gpu`` and ``tpu``, refused with ``cpu``
+    #: and ``runtime_default``).  With ``jax_device`` it completes the replaced
+    #: block; alone it replaces the index of the document's own
+    #: ``execution.jax`` block, and is refused when there is none.
+    jax_device_index: Annotated[int, Field(strict=True, ge=0)] | None = None
 
     @field_validator("precision", mode="before")
     @classmethod
@@ -866,7 +872,34 @@ def _apply_overrides(
         execution_updates["jax"] = None
         origins["execution.jax"] = "override"
     if simulation.jax_device is not None:
-        execution_updates["jax"] = JaxExecutionConfig(device=simulation.jax_device)
+        # The device override replaces the whole block: an index the document
+        # gave for its own device says nothing about another one.
+        execution_updates["jax"] = JaxExecutionConfig(
+            device=simulation.jax_device,
+            device_index=simulation.jax_device_index,
+        )
+        origins["execution.jax"] = "override"
+    elif simulation.jax_device_index is not None:
+        document_jax = execution_updates.get("jax", config.execution.jax)
+        if document_jax is None:
+            raise ConfigOverrideError(
+                [
+                    ConfigIssue(
+                        "overrides.jax_device_index",
+                        "jax_device_index_override_without_device",
+                        "A jax_device_index override (--jax-device-index) "
+                        "needs a JAX device to index: the document has no "
+                        "execution.jax block and no jax_device override "
+                        "(--jax-device) names one.",
+                        "Add --jax-device gpu or --jax-device tpu (with "
+                        "--backend jax), or set execution.jax in the document.",
+                    )
+                ]
+            )
+        execution_updates["jax"] = JaxExecutionConfig(
+            device=document_jax.device,
+            device_index=simulation.jax_device_index,
+        )
         origins["execution.jax"] = "override"
     execution = config.execution.model_copy(update=execution_updates)
 

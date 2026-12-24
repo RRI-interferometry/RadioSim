@@ -58,7 +58,11 @@ def test_slice_to_brightness_temp_rayleigh_jeans_keeps_negative_stokes_i():
         is_flux_unit=True,
         brightness_conversion="rayleigh-jeans",
     )
-    expected = hp_map * omega_pixel / rayleigh_jeans_factor(100e6, omega_pixel)
+    expected = (
+        hp_map
+        * omega_pixel
+        / rayleigh_jeans_factor(100e6, omega_pixel, dtype=np.float64)
+    )
     np.testing.assert_allclose(converted, expected, rtol=1e-14)
 
 
@@ -73,7 +77,9 @@ def test_slice_to_brightness_temp_uses_rayleigh_jeans_for_polarization():
         is_flux_unit=True,
         brightness_conversion="planck",
     )
-    expected = (hp_map * omega_pixel) / rayleigh_jeans_factor(100e6, omega_pixel)
+    expected = (hp_map * omega_pixel) / rayleigh_jeans_factor(
+        100e6, omega_pixel, dtype=np.float64
+    )
     np.testing.assert_allclose(converted, expected)
 
 

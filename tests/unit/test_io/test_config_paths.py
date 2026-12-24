@@ -432,7 +432,7 @@ def test_registered_loader_path_metadata_resolves_without_calling_loader(tmp_pat
 def _shared_fits(path: str) -> dict[str, object]:
     return {
         "mode": "shared_fits",
-        "beam": {"kind": "fits", "path": path},
+        "beam": {"kind": "fits", "angular_interpolation": "bilinear", "path": path},
     }
 
 
@@ -494,7 +494,11 @@ def test_all_indexed_assignment_paths_resolve_and_preserve_authored_order(tmp_pa
             "assignments": [
                 {
                     "antenna": {"kind": "number", "number": 1},
-                    "beam": {"kind": "fits", "path": second.name},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": second.name,
+                    },
                 },
                 {
                     "antenna": {"kind": "number", "number": 0},
@@ -502,7 +506,11 @@ def test_all_indexed_assignment_paths_resolve_and_preserve_authored_order(tmp_pa
                 },
                 {
                     "antenna": {"kind": "name", "name": "ANT2"},
-                    "beam": {"kind": "fits", "path": first.name},
+                    "beam": {
+                        "kind": "fits",
+                        "angular_interpolation": "bilinear",
+                        "path": first.name,
+                    },
                 },
             ],
         },

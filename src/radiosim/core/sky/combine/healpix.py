@@ -497,8 +497,10 @@ def combine_healpix(
         # Each direction has its own factor, rounded once: K -> Jy multiplies
         # by ``rj_factor`` and Jy -> K by ``kelvin_per_jansky``, never by
         # ``1 / rj_factor``.
-        rj_factor = rayleigh_jeans_factor(freq, omega_pixel)
-        kelvin_per_jansky = rayleigh_jeans_kelvin_per_jansky(freq, omega_pixel)
+        rj_factor = rayleigh_jeans_factor(freq, omega_pixel, dtype=work_dtype)
+        kelvin_per_jansky = rayleigh_jeans_kelvin_per_jansky(
+            freq, omega_pixel, dtype=work_dtype
+        )
         point_i_scale = strategy.point_i_scale(kelvin_per_jansky)
         diffuse_pol_scale = strategy.diffuse_pol_scale(rj_factor)
         point_pol_scale = strategy.point_pol_scale(kelvin_per_jansky)

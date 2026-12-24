@@ -157,7 +157,11 @@ def test_auto_backend_never_silently_downgrades_float128(monkeypatch, precision)
 def test_explicit_backend_factory_rejects_float128_without_warning(backend_name):
     with warnings.catch_warnings(record=True) as caught:
         with pytest.raises(BackendNotAvailableError, match="requested precision"):
-            get_backend(backend_name, precision=PrecisionConfig.extended())
+            get_backend(
+                backend_name,
+                precision=PrecisionConfig.extended(),
+                **({"device": "cpu"} if backend_name == "jax" else {}),
+            )
 
     assert not caught
 

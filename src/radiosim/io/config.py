@@ -3094,9 +3094,28 @@ class JaxExecutionConfig(StrictFrozenModel):
     used is named in the result's backend provenance (``actual_backend``, for
     example ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]``); it does not enter
     ``scientific_sha256``.
+
+    ``device_index`` says which device of the named kind runs: the JAX ``id``
+    of the device (``cuda:1`` is id 1).  It is required with ``gpu`` and
+    ``tpu``, because a machine may hold several and they differ in hardware,
+    memory and load, and refused with ``cpu`` (the CPU backend computes on the
+    first CPU device JAX reports) and ``runtime_default`` (the runtime picks).
+    Validation checks only that rule; an id the machine does not have is
+    refused at ``Simulator.setup()``, never replaced by another device.  An
+    absent index stays out of every dump, so a document without it keeps its
+    provenance digest.
     """
 
     device: JaxDevice
+    device_index: Annotated[int, Field(strict=True, ge=0)] | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_device_index(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """Leave an absent ``device_index`` out of dumps."""
+        data: Any = handler(self)
+        if isinstance(data, dict) and self.device_index is None:
+            cast(dict[str, Any], data).pop("device_index", None)
+        return cast(Any, data)
 
 
 class ExecutionConfig(StrictFrozenModel):
@@ -4715,7 +4734,11 @@ def _dask_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
 def _jax_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
     """``execution.jax`` is required with ``backend: jax``, refused otherwise.
 
-    Pure: the device is checked by value only.  Its presence is decided by the
+    ``mmode`` takes only ``device: cpu``.  ``device_index`` is required with
+    ``gpu`` and ``tpu`` and refused with ``cpu`` and ``runtime_default``, so it
+    is refused with ``mmode`` too.
+
+    Pure: the device and index are checked by value only.  Its presence is decided by the
     JAX backend at ``Simulator.setup()``, so ``radiosim validate`` never imports
     or probes JAX.
     """
@@ -4729,7 +4752,8 @@ def _jax_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                 "block naming its device.",
                 "Set execution.jax.device to 'cpu', 'gpu' or 'tpu' (a strict "
                 "requirement: the run is refused if no such device is present, "
-                "never moved to another) or to 'runtime_default' (the device "
+                "never moved to another; 'gpu' and 'tpu' also need "
+                "execution.jax.device_index) or to 'runtime_default' (the device "
                 "the JAX runtime defaults to: the GPU in a CUDA build, the CPU "
                 "otherwise). The two can differ in the last bits of a result, "
                 "so there is no default.",
@@ -4764,6 +4788,42 @@ def _jax_semantic_issues(config: RadioSimConfig) -> list[ConfigIssue]:
                 "execution.simulator='rime' to compute on a GPU or TPU.",
             )
         ]
+    if execution.jax is not None:
+        device = execution.jax.device
+        if device in ("gpu", "tpu") and execution.jax.device_index is None:
+            return [
+                ConfigIssue(
+                    "execution.jax.device_index",
+                    "jax_device_index_required",
+                    f"execution.jax.device={device!r} requires "
+                    "execution.jax.device_index, the JAX id of the "
+                    f"{device} to use (0 for cuda:0 on a GPU).",
+                    "A machine may hold several devices of one kind, and they "
+                    "differ in hardware, memory and load, so which one runs has "
+                    "no default. On the command line: --jax-device-index. An id "
+                    "the machine does not have is refused at setup, never "
+                    "replaced by another device.",
+                )
+            ]
+        if device in ("cpu", "runtime_default") and (
+            execution.jax.device_index is not None
+        ):
+            meaning = (
+                "the CPU backend computes on the first CPU device JAX reports"
+                if device == "cpu"
+                else "the JAX runtime, not the document, picks that device"
+            )
+            return [
+                ConfigIssue(
+                    "execution.jax.device_index",
+                    "jax_device_index_forbidden",
+                    "execution.jax.device_index is only valid with "
+                    f"execution.jax.device='gpu' or 'tpu'; with {device!r} "
+                    f"{meaning}.",
+                    "Remove execution.jax.device_index (--jax-device-index), or "
+                    "set execution.jax.device to 'gpu' or 'tpu'.",
+                )
+            ]
     return []
 
 

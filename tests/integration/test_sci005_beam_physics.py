@@ -467,7 +467,11 @@ def test_a_rejected_squint_block_stops_the_run_before_publishing(
         tmp_path,
         beams={
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": str(tmp_path / "beam.fits")},
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": str(tmp_path / "beam.fits"),
+            },
             "squint": SQUINT,
         },
     )
@@ -527,6 +531,7 @@ def _fits_beams_block(path: Path, normalization: str) -> dict[str, Any]:
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
+            "angular_interpolation": "bilinear",
             "path": str(path),
             "normalization": normalization,
             # Both transports above hold complex samples.

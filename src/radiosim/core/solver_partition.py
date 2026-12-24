@@ -18,6 +18,7 @@ only the already-eager resolved-configuration dataclass, so importing
 
 from __future__ import annotations
 
+import contextvars
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
@@ -179,7 +180,15 @@ def execute_time_blocks(
         thread_name_prefix=thread_name_prefix,
     ) as pool:
         futures: list[tuple[TimeBlock, Future[Sequence[Any]]]] = [
-            (block, pool.submit(compute_block, block[0], block[1])) for block in blocks
+            # Each share runs in a copy of the caller's context, so the job
+            # layer's active job (a ``ContextVar``) reaches every worker.
+            (
+                block,
+                pool.submit(
+                    contextvars.copy_context().run, compute_block, block[0], block[1]
+                ),
+            )
+            for block in blocks
         ]
         try:
             for (start, stop), future in futures:

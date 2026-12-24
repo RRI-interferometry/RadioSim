@@ -2957,6 +2957,7 @@ class _ResultMethods:
     noise_sigma: np.ndarray | None
     noiseless_visibilities: np.ndarray | None
     earth_orientation: FrozenMapping
+    run_id: str
 
     @override
     def __hash__(self) -> int:
@@ -3122,6 +3123,8 @@ class _ResultMethods:
             "radiosim_version": self.radiosim_version,
             "scientific_sha256": self.scientific_sha256,
             "provenance_sha256": self.provenance_sha256,
+            # In neither fingerprint (see ``SimulationResult.run_id``).
+            "run_id": self.run_id,
         }
 
 
@@ -3168,6 +3171,11 @@ class SimulationResult(_ResultMethods):
     #: read gave a Bulletin A prediction a nonzero weight.  Bound by
     #: ``provenance_sha256``, not by ``scientific_sha256``.
     earth_orientation: FrozenMapping
+    #: The run id (:mod:`radiosim.jobs.ids`): which run made this result.  In
+    #: *neither* fingerprint -- it differs on every run, and two runs of one
+    #: document from one directory keep one ``provenance_sha256``.  An
+    #: identifier, not evidence: editing it in a file is not detected.
+    run_id: str
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         _reject_subclass("SimulationResult")
@@ -3211,6 +3219,7 @@ class LoadedSimulationResult(_ResultMethods):
     noise_sigma: np.ndarray | None
     noiseless_visibilities: np.ndarray | None
     earth_orientation: FrozenMapping
+    run_id: str
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         _reject_subclass("LoadedSimulationResult")
@@ -3566,6 +3575,16 @@ def earth_orientation_summary_block(
     return block
 
 
+def _run_id(value: object) -> str:
+    """A validated run id; it enters neither fingerprint."""
+    from radiosim.jobs.ids import InvalidRunIdError, validate_run_id
+
+    try:
+        return validate_run_id(value)
+    except InvalidRunIdError as exc:
+        raise InvalidResultError(str(exc)) from exc
+
+
 def build_simulation_result(
     *,
     receptor_visibilities: object,
@@ -3587,6 +3606,7 @@ def build_simulation_result(
     history: Sequence[str] = (),
     noise: Any = None,
     earth_orientation: Mapping[str, object],
+    run_id: str,
 ) -> SimulationResult:
     """Validate, transfer once, flatten, harden, and fingerprint a result.
 
@@ -3598,6 +3618,9 @@ def build_simulation_result(
 
     ``earth_orientation`` is the record of the run's observed reads of the
     pinned table (:meth:`radiosim.core.iers.EarthOrientationReads.record`).
+
+    ``run_id`` names the run (:func:`radiosim.jobs.ids.new_run_id`); it is
+    stored on the result and hashed into neither fingerprint.
     """
     from radiosim.core.beam.models import LoadedBeamState
     from radiosim.core.instrument import ResolvedBaselineSelection, ResolvedInstrument
@@ -3846,6 +3869,7 @@ def build_simulation_result(
         noise_sigma=noise_sigma,
         noiseless_visibilities=noiseless_visibilities,
         earth_orientation=frozen_earth_orientation,
+        run_id=_run_id(run_id),
     )
     return result
 
@@ -3885,6 +3909,7 @@ def build_loaded_simulation_result(
     noise_sigma: object = None,
     noiseless_visibilities: object = None,
     earth_orientation: Mapping[str, object],
+    run_id: str,
     radiosim_version: str,
     expected_scientific_sha256: str,
     expected_provenance_sha256: str,
@@ -4102,6 +4127,7 @@ def build_loaded_simulation_result(
         noise_sigma=sigma_array,
         noiseless_visibilities=noiseless_array,
         earth_orientation=frozen_earth_orientation,
+        run_id=_run_id(run_id),
     )
     return result
 

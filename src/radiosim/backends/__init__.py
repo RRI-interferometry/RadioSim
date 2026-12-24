@@ -51,7 +51,13 @@ from typing import TYPE_CHECKING, Any, TypedDict, Union
 
 from typing_extensions import Unpack
 
-from radiosim.backends.base import ArrayBackend, BackendNotAvailableError
+from radiosim.backends.base import (
+    JAX_DEVICE_READINGS,
+    ArrayBackend,
+    BackendNotAvailableError,
+    JAXDeviceRequiredError,
+    require_jax_device_request,
+)
 from radiosim.backends.numpy_backend import NumPyBackend
 
 if TYPE_CHECKING:
@@ -93,7 +99,8 @@ class BackendOptions(TypedDict, total=False):
     """Keyword options :func:`get_backend` reads, by backend.
 
     ``mode``, ``n_workers``, ``scheduler_address`` and ``chunks`` go to
-    :class:`DaskBackend`; ``device`` goes to :class:`JAXBackend`;
+    :class:`DaskBackend`; ``device`` and ``device_index`` go to
+    :class:`JAXBackend`;
     ``use_dask_arrays`` is the removed Dask flag, refused with guidance.
     """
 
@@ -102,6 +109,7 @@ class BackendOptions(TypedDict, total=False):
     scheduler_address: str | None
     chunks: "DaskChunks"
     device: str | None
+    device_index: int | None
     use_dask_arrays: object
 
 
@@ -139,9 +147,13 @@ def get_backend(
         - "numpy" or "cpu": NumPy CPU backend (always available)
         - "dask": NumPy operations on Dask arrays; requires ``chunks``
           (``"whole_array"`` or a positive byte limit)
-        - "jax": JAX arrays on the requested available device
-        - "gpu": Request the JAX GPU device
-        - "tpu": Request the JAX TPU device
+        - "jax": JAX arrays on the device named by the required ``device``
+          (``"cpu"``, ``"gpu"``, ``"tpu"`` or ``"runtime_default"``); a bare
+          ``get_backend("jax")`` raises :class:`JAXDeviceRequiredError`
+        - "gpu": ``get_backend("jax", device="gpu", ...)``; requires
+          ``device_index``
+        - "tpu": ``get_backend("jax", device="tpu", ...)``; requires
+          ``device_index``
 
         ``"numba"`` was removed before v1.0: that backend never compiled a
         kernel. Use ``"dask"`` or ``"numpy"``. None of these selections proves
@@ -157,7 +169,9 @@ def get_backend(
 
         - For dask: ``chunks`` (required: ``"whole_array"`` or the largest
           chunk in bytes), mode, n_workers, scheduler_address
-        - For jax: device
+        - For jax: ``device`` (required) and ``device_index`` (required with
+          ``"gpu"`` and ``"tpu"``, refused with ``"cpu"`` and
+          ``"runtime_default"``: the JAX id of the device, ``cuda:1`` is 1)
 
     Returns
     -------
@@ -167,7 +181,11 @@ def get_backend(
     Raises
     ------
     BackendNotAvailableError
-        If requested backend is unavailable
+        If requested backend is unavailable, or the named JAX device (kind or
+        index) is not present
+    JAXDeviceRequiredError
+        If a JAX selection does not name its device, or ``device_index`` is
+        missing with ``"gpu"``/``"tpu"`` or given with another device
     ValueError
         If backend name is unknown
 
@@ -236,7 +254,23 @@ def get_backend(
             chunks=kwargs["chunks"],
         )
 
-    elif name == "jax":
+    elif name in ("jax", "gpu", "tpu"):
+        if name == "jax":
+            requested_device = kwargs.get("device")
+            call = "get_backend('jax')"
+        else:
+            # The aliases fix the device kind; a ``device`` kwarg would be a
+            # second, possibly contradictory, answer to the same question.
+            if kwargs.get("device") is not None:
+                raise JAXDeviceRequiredError(
+                    f"get_backend({name!r}) already names the device; pass "
+                    f"device= only with get_backend('jax')."
+                )
+            requested_device = name
+            call = f"get_backend({name!r})"
+        device, device_index = require_jax_device_request(
+            requested_device, kwargs.get("device_index"), call=call
+        )
         resolved_precision = _require_supported_precision(precision, "jax")
         if not JAX_AVAILABLE or JAXBackend is None:
             raise BackendNotAvailableError(
@@ -247,28 +281,11 @@ def get_backend(
                 "ships no accelerator build, so supply a vendor JAX wheel "
                 "yourself if you have a device."
             )
-        # An omitted device delegates selection to the JAX runtime. Explicit
-        # cpu/gpu/tpu values are strict requirements in JAXBackend.
-        device = kwargs.get("device")
-        return JAXBackend(device=device, precision=resolved_precision)
-
-    elif name == "gpu":
-        resolved_precision = _require_supported_precision(precision, "jax")
-        if not JAX_AVAILABLE or JAXBackend is None:
-            raise BackendNotAvailableError(
-                "No GPU backend available. Install a GPU-capable JAX build."
-            )
-        return JAXBackend(device="gpu", precision=resolved_precision)
-
-    elif name == "tpu":
-        resolved_precision = _require_supported_precision(precision, "jax")
-        if not JAX_AVAILABLE or JAXBackend is None:
-            raise BackendNotAvailableError(
-                "JAX required for TPU. Install the TPU JAX wheel for your "
-                "runtime; RadioSim ships no "
-                "device-named extra, because it has measured no TPU."
-            )
-        return JAXBackend(device="tpu", precision=resolved_precision)
+        # cpu/gpu/tpu are strict requirements in JAXBackend; runtime_default
+        # was asked for by name.
+        return JAXBackend(
+            device=device, device_index=device_index, precision=resolved_precision
+        )
 
     else:
         available = ["auto", "numpy", "cpu", "dask", "jax", "gpu", "tpu"]
@@ -353,7 +370,8 @@ def get_backend_info() -> dict[str, dict[str, Any]]:
     # JAX
     if JAX_AVAILABLE and JAXBackend is not None:
         try:
-            backend = JAXBackend(device=None)
+            # Explicit discovery describes the runtime's own default device.
+            backend = JAXBackend(device="runtime_default")
             info["jax"] = backend.get_device_info()
         except Exception as e:
             info["jax"] = {"error": str(e)}
@@ -365,6 +383,8 @@ __all__ = [
     # Base classes
     "ArrayBackend",
     "BackendNotAvailableError",
+    "JAXDeviceRequiredError",
+    "JAX_DEVICE_READINGS",
     # Backend implementations
     "NumPyBackend",
     "DaskBackend",

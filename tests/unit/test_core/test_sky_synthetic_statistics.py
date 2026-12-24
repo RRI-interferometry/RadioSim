@@ -268,6 +268,8 @@ def test_negative_stokes_v_is_kept():
         (1.0, 1.0, False),
         (0.9, 0.9, False),
         (0.6, -0.81, False),
+        (1.0, 1e-5, False),
+        (1.0, -1e-7, False),
         (1.5, 0.0, False),
         (0.0, -1.1, False),
         (-0.1, 0.0, False),
@@ -302,6 +304,14 @@ def test_a_configuration_names_the_impossible_fraction(tmp_path):
     mapping = valid_config_mapping(tmp_path, sky_sources=[source])
     with pytest.raises(ValueError, match="total polarized fraction of 1.27279"):
         RadioSimConfig.model_validate(mapping)
+
+
+def test_a_total_just_above_one_is_printed_in_full():
+    """``.6g`` printed 1.000000000000005 as "1, above 1"."""
+    with pytest.raises(ValueError, match=r"fraction of 1\.000000000000005, above 1"):
+        create_test_sources(
+            3, polarization_fraction=1.0, stokes_v_fraction=1e-7, precision=PRECISION
+        )
 
 
 def test_a_configuration_states_the_confusion_index_rule(tmp_path):

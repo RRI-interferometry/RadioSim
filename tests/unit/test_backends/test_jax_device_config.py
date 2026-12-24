@@ -43,8 +43,11 @@ from tests.unit.test_backends import test_backend_parity as parity
 _REPOSITORY = Path(__file__).resolve().parents[3]
 
 
-def _jax(device: str) -> dict[str, Any]:
-    return {"backend": "jax", "jax": {"device": device}}
+def _jax(device: str, device_index: int | None = None) -> dict[str, Any]:
+    block: dict[str, Any] = {"device": device}
+    if device_index is not None:
+        block["device_index"] = device_index
+    return {"backend": "jax", "jax": block}
 
 
 def _codes(mapping: dict[str, Any]) -> set[str]:
@@ -113,7 +116,9 @@ def test_mmode_takes_only_the_cpu_device(
 def test_validation_and_auto_setup_never_import_jax(tmp_path: Path) -> None:
     """A ``gpu`` document validates without JAX; ``auto`` sets up without it."""
     gpu_document = write_config_yaml(
-        tmp_path, valid_config_mapping(tmp_path, execution=_jax("gpu")), name="gpu.yaml"
+        tmp_path,
+        valid_config_mapping(tmp_path, execution=_jax("gpu", 1)),
+        name="gpu.yaml",
     )
     auto_document = write_config_yaml(
         tmp_path,
@@ -149,19 +154,26 @@ def test_validation_and_auto_setup_never_import_jax(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("device", "expected"),
-    [("cpu", "cpu"), ("gpu", "gpu"), ("tpu", "tpu"), ("runtime_default", None)],
+    ("device", "device_index", "expected"),
+    [
+        ("cpu", None, {"device": "cpu"}),
+        ("gpu", 0, {"device": "gpu", "device_index": 0}),
+        ("gpu", 3, {"device": "gpu", "device_index": 3}),
+        ("tpu", 1, {"device": "tpu", "device_index": 1}),
+        ("runtime_default", None, {"device": "runtime_default"}),
+    ],
 )
 def test_the_document_device_reaches_the_backend_factory(
-    tmp_path: Path, device: str, expected: str | None
+    tmp_path: Path, device: str, device_index: int | None, expected: dict[str, Any]
 ) -> None:
     bundle = load_config(
         write_config_yaml(
-            tmp_path, valid_config_mapping(tmp_path, execution=_jax(device))
+            tmp_path,
+            valid_config_mapping(tmp_path, execution=_jax(device, device_index)),
         )
     )
 
-    assert bundle.runtime.execution.backend_options() == {"device": expected}
+    assert bundle.runtime.execution.backend_options() == expected
     assert bundle.provenance.override_origins["execution.jax"] == "document"
 
 
@@ -170,19 +182,231 @@ def test_overrides_set_and_drop_the_jax_block(tmp_path: Path) -> None:
         tmp_path, valid_config_mapping(tmp_path), name="numpy.yaml"
     )
     jax_document = write_config_yaml(
-        tmp_path, valid_config_mapping(tmp_path, execution=_jax("gpu")), name="jax.yaml"
+        tmp_path,
+        valid_config_mapping(tmp_path, execution=_jax("gpu", 1)),
+        name="jax.yaml",
     )
 
     chosen = load_config(
         numpy_document,
-        overrides=SimulationOverrides(backend="jax", jax_device="tpu"),
+        overrides=SimulationOverrides(
+            backend="jax", jax_device="tpu", jax_device_index=2
+        ),
     )
     dropped = load_config(jax_document, overrides=SimulationOverrides(backend="numpy"))
 
-    assert chosen.runtime.execution.backend_options() == {"device": "tpu"}
+    assert chosen.runtime.execution.backend_options() == {
+        "device": "tpu",
+        "device_index": 2,
+    }
     assert chosen.provenance.override_origins["execution.jax"] == "override"
     assert dropped.runtime.execution.jax is None
     assert dropped.runtime.execution.backend_options() == {}
+
+
+# =========================================================================
+# execution.jax.device_index
+# =========================================================================
+
+
+@pytest.mark.parametrize("device", ["gpu", "tpu"])
+def test_gpu_and_tpu_require_a_device_index(tmp_path: Path, device: str) -> None:
+    mapping = valid_config_mapping(tmp_path, execution=_jax(device))
+
+    assert "jax_device_index_required" in _codes(mapping)
+    with pytest.raises(ConfigSemanticError, match="execution.jax.device_index"):
+        load_config(write_config_yaml(tmp_path, mapping))
+
+
+@pytest.mark.parametrize("device", ["cpu", "runtime_default"])
+def test_cpu_and_runtime_default_refuse_a_device_index(
+    tmp_path: Path, device: str
+) -> None:
+    mapping = valid_config_mapping(tmp_path, execution=_jax(device, 0))
+
+    assert "jax_device_index_forbidden" in _codes(mapping)
+
+
+@pytest.mark.parametrize("device", ["gpu", "tpu"])
+def test_an_indexed_device_passes_validation(tmp_path: Path, device: str) -> None:
+    mapping = valid_config_mapping(tmp_path, execution=_jax(device, 0))
+
+    assert not {
+        "jax_device_index_required",
+        "jax_device_index_forbidden",
+    } & _codes(mapping)
+
+
+@pytest.mark.parametrize("device_index", [-1, "1", 1.0, True])
+def test_a_malformed_device_index_is_a_schema_error(
+    tmp_path: Path, device_index: object
+) -> None:
+    mapping = valid_config_mapping(
+        tmp_path,
+        execution={
+            "backend": "jax",
+            "jax": {"device": "gpu", "device_index": device_index},
+        },
+    )
+
+    with pytest.raises(Exception, match="device_index"):
+        load_config(write_config_yaml(tmp_path, mapping))
+
+
+@pytest.mark.parametrize("backend", ["numpy", "auto"])
+def test_a_device_index_on_another_backend_is_refused(
+    tmp_path: Path, backend: str
+) -> None:
+    execution = {"backend": backend, "jax": {"device": "gpu", "device_index": 0}}
+
+    assert "jax_block_forbidden" in _codes(
+        valid_config_mapping(tmp_path, execution=execution)
+    )
+
+
+@pytest.mark.parametrize(("device", "device_index"), [("gpu", 0), ("cpu", 0)])
+def test_mmode_refuses_a_device_index(
+    tmp_path: Path, device: str, device_index: int
+) -> None:
+    """m-mode takes only ``cpu``, and ``cpu`` takes no index."""
+    codes = _codes(
+        valid_config_mapping(
+            tmp_path,
+            execution={**_jax(device, device_index), "simulator": "mmode"},
+        )
+    )
+
+    assert codes & {"mmode_jax_device", "jax_device_index_forbidden"}
+
+
+def test_an_index_override_alone_replaces_the_documents_index(tmp_path: Path) -> None:
+    document = write_config_yaml(
+        tmp_path, valid_config_mapping(tmp_path, execution=_jax("gpu", 0))
+    )
+
+    bundle = load_config(document, overrides=SimulationOverrides(jax_device_index=1))
+
+    assert bundle.runtime.execution.backend_options() == {
+        "device": "gpu",
+        "device_index": 1,
+    }
+    assert bundle.provenance.override_origins["execution.jax"] == "override"
+
+
+def test_a_device_override_does_not_inherit_the_documents_index(
+    tmp_path: Path,
+) -> None:
+    """The index the document gave its own GPU says nothing about a TPU."""
+    document = write_config_yaml(
+        tmp_path, valid_config_mapping(tmp_path, execution=_jax("gpu", 1))
+    )
+
+    with pytest.raises(ConfigSemanticError, match="device_index"):
+        load_config(document, overrides=SimulationOverrides(jax_device="tpu"))
+
+
+def test_an_index_override_without_a_jax_block_is_refused(tmp_path: Path) -> None:
+    from radiosim.io.config_resolution import ConfigOverrideError
+
+    document = write_config_yaml(tmp_path, valid_config_mapping(tmp_path))
+
+    with pytest.raises(ConfigOverrideError, match="--jax-device"):
+        load_config(document, overrides=SimulationOverrides(jax_device_index=0))
+
+
+def test_an_absent_device_index_stays_out_of_the_dump(tmp_path: Path) -> None:
+    """A ``cpu`` document echoes exactly the block it had before the field existed."""
+    cpu = RadioSimConfig.model_validate(
+        valid_config_mapping(tmp_path, execution=_jax("cpu"))
+    )
+    gpu = RadioSimConfig.model_validate(
+        valid_config_mapping(tmp_path, execution=_jax("gpu", 2))
+    )
+
+    assert cpu.model_dump(mode="json")["execution"]["jax"] == {"device": "cpu"}
+    assert gpu.model_dump(mode="json")["execution"]["jax"] == {
+        "device": "gpu",
+        "device_index": 2,
+    }
+
+
+def _fake_gpus(monkeypatch: pytest.MonkeyPatch, ids: list[int]) -> None:
+    """Replace the JAX module the backend reads with one reporting these GPUs."""
+    import types
+
+    import radiosim.backends as backend_module
+    import radiosim.backends.jax_backend as module
+
+    class FakeConfig:
+        @staticmethod
+        def update(name: str, enabled: bool) -> None:
+            pass
+
+    gpus = [
+        types.SimpleNamespace(platform="gpu", id=i, device_kind="Fake", process_index=0)
+        for i in ids
+    ]
+    fake = types.SimpleNamespace(
+        config=FakeConfig(),
+        devices=lambda kind=None: list(gpus) if kind == "gpu" else [],
+        process_index=lambda: 0,
+    )
+    monkeypatch.setattr(backend_module, "JAX_AVAILABLE", True)
+    monkeypatch.setattr(module, "jax", fake)
+    monkeypatch.setattr(module, "jnp", types.SimpleNamespace())
+    monkeypatch.setattr(module, "_load_jax", lambda: True)
+
+
+def test_an_index_the_machine_lacks_refuses_the_run_at_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mocked two-GPU machine: id 5 is refused at setup, never moved to 0 or 1."""
+    _fake_gpus(monkeypatch, [0, 1])
+    seen = _spy_on_cube_devices(monkeypatch)
+    simulator = Simulator.from_mapping(
+        _polarized_mapping(tmp_path, _jax("gpu", 5), "point_sources"),
+        base_dir=tmp_path,
+    )
+
+    with pytest.raises(BackendNotAvailableError, match=r"id 5.*\[0, 1\]"):
+        simulator.setup()
+    assert seen == []
+    assert simulator.result is None
+
+
+def test_the_cli_index_option_reaches_the_document(tmp_path: Path) -> None:
+    """``--jax-device-index`` without a device kind to index is refused."""
+    from radiosim.cli.main import cli
+
+    config_path = write_config_yaml(tmp_path, valid_config_mapping(tmp_path))
+    outcome = CliRunner().invoke(
+        cli, ["--config", str(config_path), "--jax-device-index", "0"]
+    )
+
+    assert outcome.exit_code != 0
+    assert "--jax-device" in outcome.output
+
+
+def test_the_cli_refuses_a_negative_index(tmp_path: Path) -> None:
+    from radiosim.cli.main import cli
+
+    config_path = write_config_yaml(tmp_path, valid_config_mapping(tmp_path))
+    outcome = CliRunner().invoke(
+        cli,
+        [
+            "--config",
+            str(config_path),
+            "--backend",
+            "jax",
+            "--jax-device",
+            "gpu",
+            "--jax-device-index",
+            "-1",
+        ],
+    )
+
+    assert outcome.exit_code == 2
+    assert "--jax-device-index" in outcome.output
 
 
 def test_a_document_without_jax_echoes_no_jax_key(tmp_path: Path) -> None:
@@ -302,7 +526,8 @@ def test_an_absent_device_refuses_the_run_at_setup(
         pytest.skip(f"this process has a {device}")
     seen = _spy_on_cube_devices(monkeypatch)
     simulator = Simulator.from_mapping(
-        _polarized_mapping(tmp_path, _jax(device), "point_sources"), base_dir=tmp_path
+        _polarized_mapping(tmp_path, _jax(device, 0), "point_sources"),
+        base_dir=tmp_path,
     )
 
     with pytest.raises(BackendNotAvailableError, match=device):
@@ -343,7 +568,11 @@ def test_a_gpu_document_computes_on_the_gpu_and_names_it(
     seen = _spy_on_cube_devices(monkeypatch)
     before = gpu_device.memory_stats()["num_allocs"]
 
-    candidate = _run(tmp_path / "jax", _jax(device), sky)
+    candidate = _run(
+        tmp_path / "jax",
+        _jax(device, gpu_device.id if device == "gpu" else None),
+        sky,
+    )
 
     assert gpu_device.memory_stats()["num_allocs"] > before
     assert seen and all(devices == {str(gpu_device)} for devices in seen)
@@ -385,7 +614,16 @@ def test_the_cli_runs_on_the_gpu_and_the_file_names_it(
 
     outcome = CliRunner().invoke(
         cli,
-        ["--config", str(config_path), "--backend", "jax", "--jax-device", "gpu"],
+        [
+            "--config",
+            str(config_path),
+            "--backend",
+            "jax",
+            "--jax-device",
+            "gpu",
+            "--jax-device-index",
+            str(gpu_device.id),
+        ],
     )
 
     assert outcome.exit_code == 0, outcome.output

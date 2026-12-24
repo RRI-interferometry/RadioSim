@@ -9,6 +9,15 @@ in RadioSim through the public ``Simulator`` route and expose RadioSim's
 *resolved* geometry (antenna ENU, two-part UTC instants, frequencies, baseline
 order), so a reference code is always handed the numbers RadioSim actually
 used, never a differently rounded copy of the inputs.
+
+The Earth-rotation-angle floor of ``tests/support/era_floor.py`` enters none of
+the bounds here: both sides run in one process on one ERFA build, a reference
+that transforms directions itself (pyuvsim, matvis, fftvis, the closed-form
+transport) reads the same two-part instants, and the codes with their own
+sidereal time (OSKAR, eht-imaging) are handed directions inverted from
+RadioSim's, so their rotation cancels.  CASA's parallactic angle is the one
+independent rotation; its stated 1e-5 rad astrometry tolerance is about 1e8
+times that floor.
 """
 
 from __future__ import annotations

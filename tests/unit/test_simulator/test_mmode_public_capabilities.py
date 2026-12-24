@@ -691,6 +691,33 @@ def test_mmode_keeps_scalar_fits_beams_on_the_public_path(
     assert simulator.result is None
 
 
+@pytest.mark.parametrize("method", ["bilinear", "bicubic"])
+def test_mmode_evaluates_a_fits_beam_with_the_stated_interpolation(
+    tmp_path: Path, pipeline_sentinel: list[Any], method: str
+) -> None:
+    """The m-mode solver reads the beam through the shared ``BeamSystem``.
+
+    ``evaluate_jones`` and ``voltage_operator_ceiling`` are the solver's only
+    entries to a FITS beam, and both dispatch to the evaluator built from the
+    document's ``angular_interpolation``.
+    """
+    from tests.fixtures.beamfits import fits_beams_block, write_scalar_efield_beamfits
+
+    written = write_scalar_efield_beamfits(tmp_path / "beam")
+    mapping = _mapping(tmp_path)
+    mapping["beams"] = fits_beams_block(
+        written.path, normalization="peak", time_convention="exp_plus_i_omega_t"
+    )
+    mapping["beams"]["beam"]["angular_interpolation"] = method
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    with pytest.raises(PipelineReached):
+        simulator.run(progress=False)
+    runtime = simulator.beam_system._BeamSystem__runtime  # pyright: ignore[reportAttributeAccessIssue]
+    evaluators = list(runtime.evaluator_by_handler_id.values())
+    assert evaluators
+    assert {evaluator._angular_interpolation for evaluator in evaluators} == {method}
+
+
 def test_mmode_aggregates_unsupported_inputs_before_computation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

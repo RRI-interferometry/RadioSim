@@ -60,6 +60,7 @@ def _write(beam: Any, path: Path, samples: np.ndarray | None = None) -> Path:
 def _source(path: Path, normalization: str, **options: Any) -> dict[str, Any]:
     return {
         "kind": "fits",
+        "angular_interpolation": "bilinear",
         "path": str(path),
         "normalization": normalization,
         "frequency_interpolation": "linear",
@@ -144,17 +145,27 @@ def test_one_complex_sample_in_an_unobserved_channel_is_enough(tmp_path: Path) -
 def test_the_config_accepts_only_the_two_literals() -> None:
     for value in (PLUS, MINUS):
         source = FITSBeamSourceConfig.model_validate(
-            {"kind": "fits", "path": "b.beamfits", "time_convention": value}
+            {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": "b.beamfits",
+                "time_convention": value,
+            }
         )
         assert source.model_dump()["time_convention"] == value
     unstated = FITSBeamSourceConfig.model_validate(
-        {"kind": "fits", "path": "b.beamfits"}
+        {"kind": "fits", "angular_interpolation": "bilinear", "path": "b.beamfits"}
     )
     assert "time_convention" not in unstated.model_dump()
     for value in ("exp_plus", "", True, 1):
         with pytest.raises(ValidationError):
             FITSBeamSourceConfig.model_validate(
-                {"kind": "fits", "path": "b.beamfits", "time_convention": value}
+                {
+                    "kind": "fits",
+                    "angular_interpolation": "bilinear",
+                    "path": "b.beamfits",
+                    "time_convention": value,
+                }
             )
 
 

@@ -646,7 +646,10 @@ _MAX_REFERENCE_CUBE_BYTES = 64 * 1024 * 1024
 #: The float64 predicate ``|dV| <= atol + rtol*|V_ref|`` used to adjudicate a
 #: novel machine-class digest.  The absolute term is essential near zero: a relative
 #: delta of 1.0 can still be a harmless 1e-21 residual when the reference is
-#: exactly zero.
+#: exactly zero.  It compares cubes of one ``(platform, python)`` cell only, where
+#: ERFA's ``era00`` is one binary on the same instants, so the Earth-rotation
+#: floor of ``tests/support/era_floor.py`` does not enter it; a comparison
+#: between cells would have to add that floor.
 _SECTION_13_5_RTOL = 1e-12
 _SECTION_13_5_ATOL_SCALE = 1e-12
 
@@ -1206,6 +1209,7 @@ def _run_full_efield_workload(tmp_path: Path):
             "mode": "shared_fits",
             "beam": {
                 "kind": "fits",
+                "angular_interpolation": "bilinear",
                 "path": str(written.path),
                 "normalization": "uvbeam_peak_common_v1",
                 "time_convention": "exp_plus_i_omega_t",
@@ -2057,6 +2061,7 @@ def test_the_benchmark_harness_task_and_performance_test_now_exist() -> None:
         "__init__.py",
         "test_cli_end_to_end.py",
         "test_hybrid_end_to_end.py",
+        "test_job_layer_end_to_end.py",
         "test_jones_end_to_end.py",
         "test_location_precedence_dataset.py",
         "test_mmode_integration_fraction_oracle.py",

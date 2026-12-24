@@ -310,7 +310,14 @@ def test_stokes_i_point_sources_agree_with_oskar(tmp_path):
         frequencies_hz=frequencies,
         channel_width_hz=CHANNEL_WIDTH_HZ,
         output=tmp_path / "out",
-        beams={"mode": "shared_fits", "beam": {"kind": "fits", "path": str(beamfits)}},
+        beams={
+            "mode": "shared_fits",
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": str(beamfits),
+            },
+        },
     )
     result = shared.run_radiosim(mapping)
     geometry = shared.resolved_geometry(result)

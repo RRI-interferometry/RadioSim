@@ -119,16 +119,23 @@ a solver is expected to read. While :meth:`~radiosim.Simulator.preflight`,
 :meth:`~radiosim.Simulator.setup`,
 :meth:`~radiosim.Simulator.build_solve_request` and
 :meth:`~radiosim.Simulator.run` work, every UT1-UTC and polar-motion
-interpolation of the pinned table is noted, from any thread
-(:class:`radiosim.core.iers.EarthOrientationReads`). Because the reads are
-noted on the one shared table and not per run, a read made at the same time by
-other code in the same process, such as a second ``Simulator`` in another
-thread, enters the record too: with another thread reading a predicted instant
-during a run whose own reads were all measured rows, that run's record said
-``predicted`` (measured on the test document of
-``tests/unit/test_core/test_earth_orientation_use.py``, its visibilities
-unchanged). Run one simulation at a time in a process when the flag must
-describe that run alone. The table is interpolated
+interpolation of the pinned table that the simulator's own code makes is noted
+(:class:`radiosim.core.iers.EarthOrientationReads`): the calling thread's, those
+of the threads it starts, the work it submits to a thread pool
+(``execution.solver.workers``, the m-mode dense-screen pool) and the ``Future``
+done callbacks it registers, in whichever thread they run. A pool's own worker
+threads belong to no run, whichever run made the pool grow. Reads by other code
+running in the same process at the same time -- another thread, a second
+``Simulator``, an export of an earlier result -- are not noted. Two simulations
+running at once in one process each get the record they would get alone only
+when one :func:`radiosim.core.iers.pinned_earth_orientation` is held around both:
+the pin sets astropy's process-global table, and two pins that overlap give a
+different table, with downloads permitted, and empty records. With one pin
+held around both, it was measured on the test documents of
+``tests/unit/test_core/test_earth_orientation_use.py``: a run whose own reads
+were all measured rows says ``predicted: false`` while another thread reads a
+predicted instant throughout, and two simulators in two threads each match
+their record made alone. The table is interpolated
 linearly between the row at or below an instant and the row above it, so a read
 uses a predicted value once its instant lies strictly after the last measured
 row. The reads include, for example:
@@ -168,6 +175,46 @@ A programmatic call that bypasses configuration resolution (a hand-built
 :class:`radiosim.core.iers.IersCoverageError` with the same message before it
 computes anything. The planner raises the same error for a window outside the
 table.
+
+Agreement across machines and simulators
+----------------------------------------
+
+The pinned table fixes UT1, but the Earth rotation angle computed from it has
+a rounding floor of its own. ERFA's ``era00``, which astropy calls inside every
+``ICRS -> AltAz`` transform, forms the angle before reducing it to one turn:
+about 159 rad at 2025, where neighbouring double-precision numbers are
+``L = 2**-45 = 2.84e-14`` rad apart. ``L`` doubles each time that unreduced
+angle passes a power of two: ``2**-46`` (1.42e-14 rad) from about 2009-05 to
+2019-08, ``2**-45`` from then to about 2039-12, ``2**-44`` after.
+
+Two evaluations that round differently can land one or more lattice steps
+apart: the same instant on two builds (the osx-arm64 pyerfa fuses one
+multiply-add that the linux-64 build rounds twice), or two instants a few
+picoseconds apart. Each step turns the whole sky rigidly about the celestial
+pole, which moves the fringe phase of a baseline ``b`` at wavelength ``lambda``
+by at most ``2 pi L |b| / lambda``. At 2025 one evaluation is within 5.3e-14 rad
+of the exact formula, so two evaluations differ by at most three steps,
+8.5e-14 rad. On an 87.6 m baseline at 165 MHz one step moved a 37-antenna,
+1000-source benchmark by 2.4e-12 to 2.7e-12 of its largest visibility, at the
+time steps where the two machines' rounding differed (13 of 60).
+
+So:
+
+- The same run on the same platform, or two codes calling the same ERFA build
+  on bit-identical instants, gives bit-identical angles. Agreement there is
+  limited by ordinary float64 rounding (on the same benchmark, run on one
+  machine with bit-identical instants: 2.6e-15 of the largest visibility
+  against pyuvsim, 9.6e-15 against matvis).
+- Between platforms (osx-arm64 against linux-64), or against a simulator that
+  computes its own Earth rotation, expect differences up to
+  ``|dV| / max|V| <= delta (2 pi |b|max / lambda_min + beam slope) S / max|V|``
+  with ``delta`` the three-step bound, ``S`` the summed source flux and the
+  beam slope the largest ``|dA/d theta|`` of the power pattern. This is a
+  property of double-precision ERFA, not an error in either result; it is
+  four orders of magnitude below the uncertainty of UT1 itself.
+
+The derivation and its numerical check against ``erfa.era00`` are in
+``tests/support/era_floor.py`` and ``tests/unit/test_era_floor.py``.
 
 Updating the table
 ------------------

@@ -95,7 +95,10 @@ def test_flux_density_to_brightness_temp_rounds_its_factor_once(
 def test_kelvin_to_jansky_rounds_its_factor_once(solid_angle: float) -> None:
     for freq_hz in _FREQUENCIES_HZ:
         factor = _jansky_per_kelvin(float(freq_hz), solid_angle)
-        assert rayleigh_jeans_factor(float(freq_hz), solid_angle) == factor
+        assert (
+            rayleigh_jeans_factor(float(freq_hz), solid_angle, dtype=np.float64)
+            == factor
+        )
         jansky = brightness_temp_to_flux_density(_VALUES, float(freq_hz), solid_angle)
         _assert_bit_identical(jansky, _VALUES * factor)
 
@@ -314,12 +317,12 @@ def test_float32_conversions_round_the_float64_product_once(direction: str) -> N
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: rayleigh_jeans_factor(0.0, 1.0),
-        lambda: rayleigh_jeans_factor(1e8, 0.0),
-        lambda: rayleigh_jeans_factor(-1e8, 1.0),
-        lambda: rayleigh_jeans_factor(1e8, -1.0),
-        lambda: rayleigh_jeans_factor(float("nan"), 1.0),
-        lambda: rayleigh_jeans_factor(float("inf"), 1.0),
+        lambda: rayleigh_jeans_factor(0.0, 1.0, dtype=np.float64),
+        lambda: rayleigh_jeans_factor(1e8, 0.0, dtype=np.float64),
+        lambda: rayleigh_jeans_factor(-1e8, 1.0, dtype=np.float64),
+        lambda: rayleigh_jeans_factor(1e8, -1.0, dtype=np.float64),
+        lambda: rayleigh_jeans_factor(float("nan"), 1.0, dtype=np.float64),
+        lambda: rayleigh_jeans_factor(float("inf"), 1.0, dtype=np.float64),
         lambda: brightness_temp_to_flux_density(np.ones(2), 0.0, 1.0),
         lambda: brightness_temp_to_flux_density(np.ones(2), 1e8, 0.0),
         lambda: flux_density_to_brightness_temp(np.ones(2), 0.0, 1.0),

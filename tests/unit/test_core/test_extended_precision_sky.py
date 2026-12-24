@@ -53,6 +53,12 @@ def _exact(value: object) -> Fraction:
     return Fraction(int(np.ldexp(mantissa, 64)), 2**64) * Fraction(2) ** int(exponent)
 
 
+def _exact_kelvin_per_jansky(frequency: object) -> Fraction:
+    """``c^2 / (2 k_B nu^2)`` per jansky per steradian, exactly (SI values)."""
+    nu = Fraction(float(frequency))
+    return Fraction(299792458) ** 2 / (2 * Fraction("1.380649e-23") * nu**2 * 10**26)
+
+
 def _relative_error(got: object, want: Fraction) -> Fraction:
     return abs(_exact(got) - want) / abs(want)
 
@@ -459,9 +465,14 @@ def test_float128_map_in_jy_per_sr_is_converted_at_its_width():
     data = HealpixData(maps=maps, nside=1, frequencies=FREQ, i_unit="Jy/sr")
 
     assert data.maps.dtype == LD
-    # The float64 factor is taken as exact: the only rounding left is the
-    # product's, at float128. Before the fix the map was read at float64 and
-    # lost 0.4 ulp(1) of float64, a relative error of 8.9e-17.
-    factor = _exact(rayleigh_jeans_kelvin_per_jansky(float(FREQ[0]), 1.0))
+    # The factor is rounded once at float128 and the product once more: within
+    # two 80-bit unit roundoffs of the exact law. Reading the map at float64
+    # loses 0.4 ulp(1) of float64 (8.9e-17), and a float64 factor alone is up
+    # to 2**-53 off.
+    factor = _exact(rayleigh_jeans_kelvin_per_jansky(float(FREQ[0]), 1.0, dtype=LD))
+    exact_factor = _exact_kelvin_per_jansky(FREQ[0])
+    assert abs(factor - exact_factor) / exact_factor <= Fraction(1, 2**64)
     want = _exact(value) * factor
     assert _relative_error(data.maps[0, 0], want) <= Fraction(1, 2**64)
+    exact_law = _exact(value) * exact_factor
+    assert _relative_error(data.maps[0, 0], exact_law) <= 2 * Fraction(1, 2**64)
