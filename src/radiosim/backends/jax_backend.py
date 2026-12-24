@@ -20,6 +20,7 @@ requesting float128 will automatically fall back to float64 with a warning.
 
 import functools
 import importlib.util
+import re
 from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any, Union
 
@@ -90,29 +91,46 @@ def _select_indexed_device(devices: Any, kind: str, device_index: int) -> Any:
     return selected
 
 
-#: ``jax.numpy`` functions that create an array from something other than a JAX
-#: array, so that only their caller can say which device it belongs to.
-#: Characters of the XLA message kept in the refusal: its first line can carry
-#: a whole HLO instruction.
+#: Characters of the runtime's message kept in a probe refusal: XLA's first line
+#: can carry a whole HLO instruction.
 _PROBE_MESSAGE_CHARS = 300
+
+#: An absolute path inside a runtime message, reduced to its last component so
+#: a refusal does not carry the install location of one machine.
+_ABSOLUTE_PATH = re.compile(r"(?:/[^\s/:'\"]+)+/([^\s/:'\"]+)")
+
+
+def _probe_elementwise(a: Any) -> Any:
+    """Elementwise kernel of the GPU probe; XLA compiles it through ptxas."""
+    return jnp.sin(a) * 2.0
+
+
+def _probe_product(a: Any) -> Any:
+    """Matrix product of the GPU probe; XLA sends it to cuBLAS."""
+    return a @ a
 
 
 def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
-    """Run one tiny compiled operation on ``device``; refuse it if that fails.
+    """Run two tiny compiled operations on ``device``; refuse it if JAX fails.
 
     A JAX build can list a GPU it cannot compile for: JAX 0.10.2 with CUDA 13
     lists a compute capability 6.1 card (GTX 1080 Ti) and then fails at the
     first compiled operation with XLA's ``UNIMPLEMENTED: ... ptxas too old``.
     Without this check that happens mid-solve; with it the backend is refused
     at construction, never moved to another device.
+
+    Only the JAX runtime's own failure (:class:`jax.errors.JaxRuntimeError`) is
+    turned into a refusal. Anything else, a programming error included,
+    propagates unchanged, because it says nothing about the device.
     """
+    runtime_error = jax.errors.JaxRuntimeError
     try:
         probe = jax.device_put(np.ones((2, 2), dtype=np.float64), device)
-        # An elementwise kernel is compiled by XLA through ptxas, as most of a
-        # solve is; a product goes to cuBLAS. Both must work.
-        jax.block_until_ready(jax.jit(lambda a: jnp.sin(a) * 2.0)(probe))
-        jax.block_until_ready(jax.jit(lambda a: a @ a)(probe))
-    except Exception as exc:
+        # Most of a solve is elementwise kernels, which XLA compiles through
+        # ptxas; a product goes to cuBLAS. Both must work.
+        jax.block_until_ready(jax.jit(_probe_elementwise)(probe))
+        jax.block_until_ready(jax.jit(_probe_product)(probe))
+    except runtime_error as exc:
         capability = getattr(device, "compute_capability", None)
         kind = getattr(device, "device_kind", None)
         described = ", ".join(
@@ -123,17 +141,21 @@ def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
             )
             if part
         )
-        message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+        text = str(exc).strip()
+        message = _ABSOLUTE_PATH.sub(r"\1", text.splitlines()[0]) if text else ""
         if len(message) > _PROBE_MESSAGE_CHARS:
             message = message[:_PROBE_MESSAGE_CHARS] + " [...]"
         raise BackendNotAvailableError(
             f"The JAX gpu device {device}"
             + (f" ({described})" if described else "")
-            + " cannot run a compiled operation with this JAX build: "
-            + f"{type(exc).__name__}: {message}"
+            + " failed the probe run when the backend was built (a compiled "
+            + "elementwise kernel and a 2x2 product); the run is refused, not "
+            + f"moved to another device. The JAX runtime reported: {message}"
         ) from exc
 
 
+#: ``jax.numpy`` functions that create an array from something other than a JAX
+#: array, so that only their caller can say which device it belongs to.
 _CREATION_FUNCTIONS = frozenset(
     {
         "arange",
@@ -376,7 +398,8 @@ class JAXBackend(ArrayBackend):
     def compile(self, func: Any) -> Any:
         """Return an XLA-compiled form of ``func`` via :func:`jax.jit`.
 
-        This is the *only* compilation entry point in RadioSim, and the solvers
+        This is the only compilation entry point the solvers use (the GPU probe
+        at construction calls :func:`jax.jit` on two tiny functions), and they
         apply it to exactly one function: the contraction, batched over baselines
         and over blocks of channels and time steps. The uncompiled function remains the reference.
 

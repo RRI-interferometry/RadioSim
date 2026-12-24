@@ -10,10 +10,10 @@ Added
 ^^^^^
 
 - **The backends guide has a "GPU types in the homelab" section**: the RTX 3090
-  measured again at one later commit (the ``bench-gpu`` workloads and the problems
-  of the first GPU run, up to 127 antennas, 100 000 sources and HEALPix
-  ``nside`` 64, at ``double`` and ``single``), and why the GTX 1080 Ti and the Quadro
-  P600 were not measured.
+  measured again at one later commit (the problems of the first GPU run, up to
+  127 antennas, 100 000 sources and HEALPix ``nside`` 64, at ``double`` and
+  ``single``, and the ``bench-gpu`` workloads at ``double``), why the GTX 1080 Ti
+  could not be measured, and that the Quadro P600 was not tried.
 - **``radiosim view``: a self-contained HTML page for a finished run.** It
   reads a result HDF5 file, or a staged run directory after verifying its
   manifest, and writes one page that opens offline (BokehJS inlined, no CDN):
@@ -143,14 +143,16 @@ Changed
 Fixed
 ^^^^^
 
-- **A GPU that the JAX build cannot compile for is refused at setup.** JAX
+- **A GPU that fails a probe run is refused at setup.** JAX
   0.10.2 with its CUDA 13 plugin (the ``gpu`` environment) lists a GTX 1080 Ti
   (compute capability 6.1) and fails at its first compiled operation (XLA's
   ``ptxas too old``; cuBLAS for a product), so a run on it passed
   ``Simulator.setup()`` and stopped mid-solve. Building a JAX backend on a GPU
   now compiles and runs a small elementwise kernel and a 2x2 product there and
-  raises ``BackendNotAvailableError`` naming the device, its compute capability
-  and the start of the XLA message; the run is never moved to another device.
+  raises ``BackendNotAvailableError`` if the JAX runtime reports a failure
+  (``jax.errors.JaxRuntimeError``), naming the device, its compute capability
+  and the first line of the runtime's message without machine paths; any other
+  exception propagates unchanged, and the run is never moved to another device.
   Measured on the GTX 1080 Ti and the RTX 3090 of ``compute04``.
 - **``extended``: brightness factors, Planck prefactors, frequency ratios and
   ``loglog`` logarithms are formed at ``float128``.** Where ``long double`` is

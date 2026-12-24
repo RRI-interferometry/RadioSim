@@ -142,13 +142,16 @@ position in a list, and the rules have no default:
   process, or two devices reporting the same id, are refused the same way.
   ``CUDA_VISIBLE_DEVICES`` renumbers the visible GPUs from 0, so the id is the
   one JAX reports inside the run's own environment.
-- **A GPU the JAX build cannot compile for** is refused at ``Simulator.setup()``
-  too. Building a backend on a GPU (named, or reached through
-  ``runtime_default``) compiles and runs one small elementwise kernel and one
-  2x2 product there; if either fails, ``BackendNotAvailableError`` names the
-  device, its compute capability and the start of the XLA message. The CUDA 13
-  build in the ``gpu`` environment lists a GTX 1080 Ti (compute capability 6.1)
-  and cannot compile for it (see `GPU types in the homelab`_).
+- **A GPU that fails a probe run** is refused at ``Simulator.setup()`` too.
+  Building a backend on a GPU (named, or reached through ``runtime_default``)
+  compiles and runs one small elementwise kernel and one 2x2 product there. If
+  the JAX runtime reports a failure (``jax.errors.JaxRuntimeError``),
+  ``BackendNotAvailableError`` names the device, its compute capability and the
+  first line of the runtime's message, with paths cut to their last component
+  and at most 300 characters kept; the run is not moved to another device. Any
+  other exception propagates as it is. The CUDA 13 build in the ``gpu``
+  environment lists a GTX 1080 Ti (compute capability 6.1) and fails this probe
+  with ``ptxas too old`` (see `GPU types in the homelab`_).
 
 The same choice is ``SimulationOverrides(jax_device=..., jax_device_index=...)``,
 ``--jax-device cpu|gpu|tpu|runtime_default`` and ``--jax-device-index N`` on the
@@ -822,10 +825,15 @@ The tests marked ``gpu`` skip where JAX has no GPU.
 GPU types in the homelab
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-The homelab has three NVIDIA GPU types. On 2026-12-23 and 24 each was tried at
-one commit (``0490b6f2``) with the locked Pixi ``gpu`` environment (JAX 0.10.2
-with its CUDA 13 plugin, driver 580.196.07). Only the RTX 3090 could be
-measured. Every comparison below is NumPy against the GPU on the same host.
+The homelab has three NVIDIA GPU types. On 2026-12-23 and 24 the RTX 3090 and
+the GTX 1080 Ti were tried at one commit (``0490b6f2``) with the locked Pixi
+``gpu`` environment (JAX 0.10.2 with its CUDA 13 plugin) on ``compute04``,
+driver 580.196.07; the Quadro P600 was not tried. Only the RTX 3090 could be
+measured. Every comparison below is NumPy against the GPU on the same host. The
+benchmark records hold the commit, CPU model, platform, GPU name, precision and
+JAX version, but not the host name, driver or CUDA version: those are in the
+job logs kept beside the records (``logs/``, one per Slurm job, from
+``nvidia-smi`` and the job header).
 
 .. list-table::
    :header-rows: 1
@@ -870,16 +878,26 @@ benchmark record exists for it: the harness writes none for a run that did not
 finish. Measuring a Pascal card would need a JAX build for CUDA 12, which the
 locked environment does not carry.
 
-*Quadro P600.* Not tried. It has the same compute capability as the GTX 1080 Ti,
-so the same toolkit cannot compile for it, and ``compute03`` has no Pixi or
-RadioSim environment; installing one there was outside this measurement.
+*Quadro P600.* Not tried: nothing was run on it. It has the same compute
+capability as the GTX 1080 Ti, and NVIDIA's CUDA 13 no longer compiles for
+compute capabilities below 7.5, so it is not expected to run with the ``gpu``
+environment either; that is an inference, not a measurement. ``compute03`` has
+no Pixi or RadioSim environment, and installing one there was outside this
+measurement.
 
 *RTX 3090.* The whole ``rime`` solver, host stages included, measured as in
 `First GPU run`_ but at the later commit, with the same problems: 16 channels,
 10 times, all correlations with autocorrelations, analytic beams. NumPy and the
 GPU ran in the same Slurm allocation shape on ``compute04`` (all 20 CPUs Slurm
 manages there and the one GPU, not exclusive; the node's desktop runs outside
-Slurm; load average 1.0 to 1.5 at job start), each sample in a fresh process.
+Slurm; one-minute load average 1.0 to 1.8 at job start, 1.82 for the
+100 000-source job). Each (problem, backend, precision) ran in a fresh process,
+and the five solves of its median ran one after another in that process.
+GPU timings depend on the host cores given to the job and on the node's load,
+because every time step is prepared and each channel's Jones chain evaluated in
+host-side Python: a later rerun of three of these problems with 6 CPUs on a
+busy node (load about 14) took 16 to 21 per cent longer on the GPU, and the
+measured commit was as slow in the same conditions.
 Times are medians of five solves in seconds, up to the finished cube on the
 device; the spread between the fastest and slowest of the five is at most 4.8
 per cent. "First call" includes compilation. "Error" is the largest difference
@@ -1058,7 +1076,7 @@ On 100 000 sources the first solve was no longer than the median (212 against
   4.6 instead of 4.7 at ``nside`` 32, 7.9 instead of 8.3 at ``nside`` 64, 6.6
   instead of 7.0 at 100 000 sources. The ``double`` errors are
   smaller: at most 4.2e-16 of the largest visibility, against 8.6e-16 to
-  8.9e-15 on the same problems before.
+  1.8e-14 on the same problems before.
 - **Small problems still lose** by the same factors: 0.10 with 7 antennas and
   100 sources, 0.26 with 37 antennas and 100 sources.
 - **``single`` is not faster** than ``double`` on this GPU (8.06 against 8.03 s on
