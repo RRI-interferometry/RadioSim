@@ -55,7 +55,11 @@ Added
   record and run id, and its result is bit-identical to an uninterrupted run:
   cube, flags, weights, noise arrays, ``scientific_sha256`` and
   ``provenance_sha256``. Checkpoints are cut only after a whole kernel block, so
-  the batching, the worker partition and every sum are unchanged. A resume is
+  the batching, the worker partition and every sum are unchanged. A cancel or a
+  failure writes every block that had finished before it was observed, whatever
+  the interval, so the record's ``progress.done`` equals the steps a resume
+  restores; only a process killed outright (``kill -9``, a power cut) loses
+  the steps since its last write. A resume is
   refused, and the refusal names the difference, when any input that enters the
   result differs (document, overrides, input contents, sky arrays, backend and
   device, precision, workers, package version and source bytes, Earth-orientation

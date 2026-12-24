@@ -268,10 +268,24 @@ touched; the resume adds the rows the interrupted run read. The other is
 whether the compiled kernel ran, which ``backend.compilation_used`` records.
 
 A checkpoint is written when a block finishes and the share's last write was at
-least ``--checkpoint-every`` seconds ago, at once when a cancel was requested
-(so a cancel loses no finished block), and at the end of every share (so a run
-that crashes while saving resumes with nothing left to compute). A ``kill -9``
-loses at most the steps since the share's last write.
+least ``--checkpoint-every`` seconds ago, and at the end of every share (so a
+run that crashes while saving resumes with nothing left to compute). When a
+pass stops on an exception, after every worker has stopped and before the run
+ends, each share's finished blocks that the interval had not yet written are
+written too. That exception can be a cancel (``radiosim runs cancel``,
+``SIGTERM``, Ctrl-C or ``RunJob.cancel()``) or a failure. So a cancel or a
+failure loses no block that finished before it was observed, whatever the
+interval. A block still being computed when the cancel is observed is not
+written; the resume computes it again. Then the record's ``progress.done`` equals
+the steps the resume restores. If that last write itself fails (a full disk, for
+example), the error the run ends with carries a note naming the steps, and the
+resume computes them again.
+
+A process that is killed outright (``kill -9``, the out-of-memory killer, a
+power cut or a reboot) writes nothing more: it loses the steps since the
+share's last write, at most ``--checkpoint-every`` seconds of work. Its last
+record, written at most once a second, may then count more finished steps than
+the resume restores.
 
 Where checkpoints live
 ^^^^^^^^^^^^^^^^^^^^^^
