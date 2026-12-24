@@ -61,7 +61,7 @@ def pygdsm_data_host(model: str) -> str:
 # Maps source kind -> the services that kind needs.  A kind can need more than
 # one: ``realistic_foreground`` dispatches to a diffuse model and to a VizieR
 # catalog, so it declares both.
-_SKY_MODEL_SERVICES_CACHE: dict[str, tuple[str, ...]] | None = None
+_sky_model_services_cache: dict[str, tuple[str, ...]] | None = None
 
 
 def get_sky_model_services() -> dict[str, tuple[str, ...]]:
@@ -74,12 +74,12 @@ def get_sky_model_services() -> dict[str, tuple[str, ...]]:
         to every service it can reach -- including services it reaches only
         through another loader it dispatches to.
     """
-    global _SKY_MODEL_SERVICES_CACHE
-    if _SKY_MODEL_SERVICES_CACHE is None:
+    global _sky_model_services_cache
+    if _sky_model_services_cache is None:
         from radiosim.core.sky.registry import loader_registry
 
-        _SKY_MODEL_SERVICES_CACHE = loader_registry.network_services()
-    return _SKY_MODEL_SERVICES_CACHE
+        _sky_model_services_cache = loader_registry.network_services()
+    return _sky_model_services_cache
 
 
 # Human-readable display names for services.
@@ -726,7 +726,7 @@ def clear_cache() -> None:
     Intended for use in tests: the installed offline policy is process-wide
     state, so a test that forces it must not leak it into the next test.
     """
-    global _cached_status, _SKY_MODEL_SERVICES_CACHE, _offline_policy
+    global _cached_status, _sky_model_services_cache, _offline_policy
     _cached_status = None
-    _SKY_MODEL_SERVICES_CACHE = None
+    _sky_model_services_cache = None
     _offline_policy = False

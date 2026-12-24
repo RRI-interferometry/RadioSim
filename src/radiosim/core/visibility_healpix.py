@@ -46,7 +46,6 @@ References
 """
 
 import logging
-from importlib import import_module
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
@@ -68,6 +67,7 @@ from radiosim.core.contraction import (
     feed_smearing_at,
     time_blocks,
 )
+from radiosim.core.host_horizontal import HostHorizontalRange  # noqa: E402
 from radiosim.core.iers import (
     require_iers_coverage,
     runs_under_pinned_earth_orientation,
@@ -81,7 +81,7 @@ from radiosim.core.jones.baseline_errors import (
     smears_feed_products,
 )
 from radiosim.core.jones.directions import DirectionBatch
-from radiosim.core.jones.evaluate import evaluate_antenna_jones
+from radiosim.core.jones.evaluate import JonesTermMemo, evaluate_antenna_jones
 from radiosim.core.jones.geometric import uvw_in_wavelengths
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS, ResolvedJonesTerms
 from radiosim.core.phase_center import TrackedPhaseCenter
@@ -134,9 +134,7 @@ from radiosim.core.visibility import (  # noqa: E402
     build_receptor_frame_term,
     reporting_basis_transform,
 )
-
-# astropy ships no type information; the same class, taken as ``Any``.
-AltAz: Any = import_module("astropy.coordinates").AltAz
+from radiosim.jobs.hooks import checkpoint_share
 
 logger = logging.getLogger(__name__)
 
@@ -197,36 +195,6 @@ def _require_receptors(receptors: object) -> ResolvedReceptorSet:
             "receptors must be an exact ResolvedReceptorSet from resolve_receptors()"
         )
     return receptors
-
-
-def _host_preprocess_time_step(
-    pixel_coords: Any,
-    obstime: Any,
-    location: Any,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Named host-preprocessing stage for one time step.
-
-    This stage is named
-    rather than left implicit: it is the boundary below which the solver runs on
-    the host regardless of the selected backend, because it calls into astropy's
-    ``ICRS`` -> ``AltAz`` machinery, which has no backend-agnostic form. Its
-    outputs -- the horizon mask and the two visible-direction angle arrays --
-    are host ``float64`` arrays that the caller hands to ``backend.asarray``
-    exactly once per time step.
-    The transform depends on UT1-UTC and polar motion, so it is only ever
-    reached inside the solver entry point's pinned Earth-orientation context
-    (:func:`radiosim.core.iers.pinned_earth_orientation`).
-
-    Returns
-    -------
-    tuple of ndarray
-        ``(above_horizon, altitude_rad_visible, azimuth_rad_visible)``.
-    """
-    altaz = pixel_coords.transform_to(AltAz(obstime=obstime, location=location))
-    az_rad = altaz.az.rad
-    alt_rad = altaz.alt.rad
-    above_horizon = alt_rad > 0
-    return above_horizon, alt_rad[above_horizon], az_rad[above_horizon]
 
 
 def _host_direction_cosines(
@@ -636,6 +604,9 @@ def _calculate_visibility_healpix(
         instrument=instrument,
         receptors=receptors,
     )
+    # One memo for the whole call: the identity seed and the matrices of the
+    # direction-independent terms are evaluated once, not per channel and step.
+    jones_memo = JonesTermMemo()
     frame_term = build_receptor_frame_term(
         instrument=instrument,
         receptors=receptors,
@@ -689,16 +660,13 @@ def _calculate_visibility_healpix(
         else None
     )
 
-    def _time_step(time_idx: int) -> TimeStep | None:
+    def _time_step(time_idx: int, horizontal: HostHorizontalRange) -> TimeStep | None:
         """Prepare one time index on the host; ``None`` if nothing is visible."""
         current_obstime = sample_times[time_idx]
 
-        # ---- host preprocessing (named stage; see _host_preprocess_time_step)
-        above_horizon, alt_vis, az_vis = _host_preprocess_time_step(
-            pixel_coords,
-            current_obstime,
-            location,
-        )
+        # ---- host preprocessing (named stage; see
+        # radiosim.core.host_horizontal, several steps per astropy call)
+        above_horizon, alt_vis, az_vis = horizontal.at(time_idx)
         if not np.any(above_horizon):
             return None
 
@@ -978,6 +946,7 @@ def _calculate_visibility_healpix(
                 time_idx=time_idx,
                 backend=backend,
                 dtype=jones_complex_dtype,
+                memo=jones_memo,
             )
 
             uvw_wavelengths = uvw_in_wavelengths(
@@ -1113,8 +1082,27 @@ def _calculate_visibility_healpix(
         """Compute one contiguous worker share of the time axis, in order."""
         outputs: list[Any] = []
         empty_block: Any = None
+        # Row J2: a checkpointing job restores the share's finished prefix,
+        # cut only after a yielded block.  The generator restarts at the first
+        # unfinished step but keeps ``n_times`` the share's length, so the
+        # later blocks are the ones the uninterrupted run forms.
+        checkpoint = checkpoint_share(
+            start,
+            stop,
+            backend=backend,
+            step_shape=(n_baselines, n_freqs, 2, 2),
+            dtype=output_complex_dtype,
+        )
+        if checkpoint is not None:
+            outputs.extend(checkpoint.restored())
+        horizontal = HostHorizontalRange(
+            pixel_coords, sample_times, location, stop=stop, n_sources=len(pixel_coords)
+        )
         for steps in time_blocks(
-            (_time_step(time_idx) for time_idx in range(start, stop)),
+            (
+                _time_step(time_idx, horizontal)
+                for time_idx in range(start + len(outputs), stop)
+            ),
             n_times=stop - start,
             n_channels=n_freqs,
             n_antennas=len(selected_rows),
@@ -1125,15 +1113,19 @@ def _calculate_visibility_healpix(
         ):
             if steps is not None:
                 outputs.extend(_time_block(steps))
-                continue
-            # Nothing visible at this time: an exactly zero block keeps the
-            # time axis' slot in the single final assembly.
-            if empty_block is None:
-                empty_block = backend.zeros_complex(
-                    (n_baselines, n_freqs, 2, 2),
-                    dtype=output_complex_dtype,
-                )
-            outputs.append(empty_block)
+            else:
+                # Nothing visible at this time: an exactly zero block keeps the
+                # time axis' slot in the single final assembly.
+                if empty_block is None:
+                    empty_block = backend.zeros_complex(
+                        (n_baselines, n_freqs, 2, 2),
+                        dtype=output_complex_dtype,
+                    )
+                outputs.append(empty_block)
+            if checkpoint is not None:
+                checkpoint.advanced(outputs)
+        if checkpoint is not None:
+            checkpoint.finished(outputs)
         return outputs
 
     cube_blocks = execute_time_blocks(

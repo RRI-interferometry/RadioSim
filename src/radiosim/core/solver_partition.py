@@ -21,7 +21,7 @@ from __future__ import annotations
 import contextvars
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Any
+from typing import Any, cast
 
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 
@@ -139,7 +139,10 @@ def require_solver_execution(value: object) -> ResolvedSolverExecutionConfig:
         raise TypeError(
             "solver_execution must be an exact ResolvedSolverExecutionConfig"
         )
-    if value.executor != "thread":
+    # A second, runtime check on an unnarrowed view: the field's type (and
+    # ``__post_init__``) already admit only "thread".
+    executor = cast(object, value.executor)
+    if executor != "thread":
         raise ValueError("the solver executor must be 'thread'")
     return value
 
@@ -170,6 +173,26 @@ def execute_time_blocks(
     blocks = partition_time_axis(n_times, solver_execution.workers)
     if not blocks:
         return []
+    # Row J2: one checkpoint pass per call, a no-op without a checkpointing
+    # job.  The pass is a ``ContextVar``, so the copied contexts below carry it.
+    from radiosim.jobs.hooks import checkpoint_pass
+
+    with checkpoint_pass(
+        label=thread_name_prefix,
+        n_times=n_times,
+        workers=solver_execution.workers,
+    ):
+        return _execute_partition(
+            compute_block, blocks, thread_name_prefix=thread_name_prefix
+        )
+
+
+def _execute_partition(
+    compute_block: Callable[[int, int], Sequence[Any]],
+    blocks: TimePartition,
+    *,
+    thread_name_prefix: str,
+) -> list[Any]:
     if len(blocks) == 1:
         start, stop = blocks[0]
         return _checked_block_result(compute_block(start, stop), start, stop)

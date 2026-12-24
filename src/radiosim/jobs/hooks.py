@@ -14,13 +14,25 @@ to the same job.
 
 from __future__ import annotations
 
-from contextvars import ContextVar
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from radiosim.jobs.checkpoint import PassCheckpoint, ShareCheckpoint
     from radiosim.jobs.lifecycle import RunJob
 
-__all__ = ["RunCancelled", "active_job", "check_cancel", "report_time_steps"]
+__all__ = [
+    "RunCancelled",
+    "active_job",
+    "bind_active_job",
+    "check_cancel",
+    "checkpoint_pass",
+    "checkpoint_share",
+    "report_time_steps",
+    "unbind_active_job",
+]
 
 
 class RunCancelled(Exception):
@@ -40,6 +52,16 @@ def active_job() -> RunJob | None:
     return _ACTIVE_JOB.get()
 
 
+def bind_active_job(job: RunJob) -> Token[RunJob | None]:
+    """Make ``job`` the current context's job; undo with :func:`unbind_active_job`."""
+    return _ACTIVE_JOB.set(job)
+
+
+def unbind_active_job(token: Token[RunJob | None]) -> None:
+    """Restore the job the context had before :func:`bind_active_job`."""
+    _ACTIVE_JOB.reset(token)
+
+
 def report_time_steps(count: int) -> None:
     """Report ``count`` finished time steps; a cooperative cancel point."""
     job = _ACTIVE_JOB.get()
@@ -52,3 +74,46 @@ def check_cancel() -> None:
     job = _ACTIVE_JOB.get()
     if job is not None:
         job.check_cancel()
+
+
+# --------------------------------------------------------------- checkpoints
+# The solvers' end of row J2's checkpoints (``radiosim.jobs.checkpoint``).
+# ``execute_time_blocks`` enters :func:`checkpoint_pass` around one solver
+# pass; each worker share asks :func:`checkpoint_share` for its finished
+# prefix.  Both are one ``ContextVar`` lookup without a checkpointing job.
+
+_ACTIVE_PASS: ContextVar[PassCheckpoint | None] = ContextVar(
+    "radiosim_checkpoint_pass", default=None
+)
+
+
+@contextmanager
+def checkpoint_pass(*, label: str, n_times: int, workers: int) -> Iterator[None]:
+    """Open the next checkpoint pass of the active job, if it checkpoints."""
+    job = _ACTIVE_JOB.get()
+    store = None if job is None else job.checkpoints
+    if store is None:
+        yield
+        return
+    token = _ACTIVE_PASS.set(
+        store.open_pass(label=label, n_times=n_times, workers=workers)
+    )
+    try:
+        yield
+    finally:
+        _ACTIVE_PASS.reset(token)
+
+
+def checkpoint_share(
+    start: int,
+    stop: int,
+    *,
+    backend: Any,
+    step_shape: tuple[int, ...],
+    dtype: Any,
+) -> ShareCheckpoint | None:
+    """The checkpoint of time share ``[start, stop)``, or ``None``."""
+    pass_ = _ACTIVE_PASS.get()
+    if pass_ is None:
+        return None
+    return pass_.share(start, stop, backend=backend, step_shape=step_shape, dtype=dtype)

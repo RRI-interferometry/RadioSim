@@ -481,6 +481,16 @@ class _ReceptorTermBase(JonesTerm):
         matrix = self._matrix_at(antenna_idx, frequency_hz)
         return backend.xp.array(matrix[None, :, :], dtype=dtype)
 
+    @override
+    def host_value_content(
+        self, *, antenna_idx: int, frequency_hz: float
+    ) -> bytes | None:
+        """The antenna's host matrix: :meth:`compute_jones_batch` casts only it."""
+        matrix = self._matrix_at(antenna_idx, frequency_hz)
+        return b"|".join(
+            (matrix.dtype.str.encode(), repr(matrix.shape).encode(), matrix.tobytes())
+        )
+
 
 class ReceptorConfigJones(_ReceptorTermBase):
     """Receptor term ``C``.

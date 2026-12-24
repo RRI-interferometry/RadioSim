@@ -293,7 +293,7 @@ _RA_BOUND_DEG = Annotated[float, Field(ge=0.0, le=360.0, allow_inf_nan=False)]
 _REGION_SHAPES = "'sky_circle', 'coordinate_range' or 'sky_rectangle'"
 
 
-class SkyCircleRegionConfig(StrictFrozenModel):
+class SkyCircleRegionConfig(StrictFrozenModel, frozen=True):
     """Every point within ``radius_deg`` of a centre: great-circle separation,
     computed in float64, at most the radius."""
 
@@ -303,7 +303,7 @@ class SkyCircleRegionConfig(StrictFrozenModel):
     radius_deg: Annotated[float, Field(gt=0.0, le=180.0, allow_inf_nan=False)]
 
 
-class CoordinateRangeRegionConfig(StrictFrozenModel):
+class CoordinateRangeRegionConfig(StrictFrozenModel, frozen=True):
     """Explicit right-ascension and declination bounds; a source on a bound (its
     radians equal to ``np.radians`` of the bound) is inside.
 
@@ -350,7 +350,7 @@ class CoordinateRangeRegionConfig(StrictFrozenModel):
         return self
 
 
-class SkyRectangleRegionConfig(StrictFrozenModel):
+class SkyRectangleRegionConfig(StrictFrozenModel, frozen=True):
     """A rectangle on the gnomonic plane tangent at the centre: full angular
     ``width_deg`` (east-west) and ``height_deg`` (north-south) measured through
     the centre, each below 180 degrees; edges are great circles."""
@@ -472,7 +472,7 @@ def build_sky_region(
     return _build_one(cast(_SkyRegionEntry | Mapping[str, Any], config))
 
 
-class SkyFootprintInput(StrictFrozenModel):
+class SkyFootprintInput(StrictFrozenModel, frozen=True):
     """Strict immutable HEALPix support footprint."""
 
     nside: int
@@ -520,7 +520,7 @@ class SkyFootprintInput(StrictFrozenModel):
 FinitePair = tuple[FiniteFloat, FiniteFloat]
 
 
-class SkyProvenanceInput(StrictFrozenModel):
+class SkyProvenanceInput(StrictFrozenModel, frozen=True):
     """Strict user-authored sky provenance metadata."""
 
     flux_completeness_jy: FinitePair | None = None
@@ -550,7 +550,7 @@ class SkyProvenanceInput(StrictFrozenModel):
         return _nonblank(value, field_name="source_subtraction_method")
 
 
-class TangentPolarizationFrameConfig(StrictFrozenModel):
+class TangentPolarizationFrameConfig(StrictFrozenModel, frozen=True):
     """The declared per-source tangent-polarization frame.
 
     Exactly six fields are fixed, and every point or HEALPix payload with
@@ -607,7 +607,7 @@ class SkyLoaderRequestContext:
     memmap_path: str | None = None
 
 
-class SkySourceConfig(StrictFrozenModel):
+class SkySourceConfig(StrictFrozenModel, frozen=True):
     """Strict base type for one entry in ``sky_model.sources``."""
 
     kind: str
@@ -755,7 +755,7 @@ class SkySourceConfig(StrictFrozenModel):
         raise NotImplementedError
 
 
-class DiffuseSkySourceConfig(SkySourceConfig):
+class DiffuseSkySourceConfig(SkySourceConfig, frozen=True):
     kind: Literal["diffuse_sky"] = "diffuse_sky"
     model: str = "gsm2008"
     nside: int = 64
@@ -832,7 +832,7 @@ class DiffuseSkySourceConfig(SkySourceConfig):
         return self.kind, kwargs
 
 
-class Pysm3SourceConfig(SkySourceConfig):
+class Pysm3SourceConfig(SkySourceConfig, frozen=True):
     kind: Literal["pysm3"] = "pysm3"
     components: str | tuple[str, ...] = "s1"
     nside: int = 64
@@ -894,7 +894,7 @@ class Pysm3SourceConfig(SkySourceConfig):
         return self.kind, kwargs
 
 
-class PointCatalogSourceConfig(SkySourceConfig):
+class PointCatalogSourceConfig(SkySourceConfig, frozen=True):
     #: The flux cut in Jy; required, with no default.
     flux_limit: NonNegativeFiniteFloat
     max_rows: Annotated[int, Field(ge=1)] | None = None
@@ -956,7 +956,7 @@ class PointCatalogSourceConfig(SkySourceConfig):
         return kwargs
 
 
-class FullCatalogPointSourceConfig(PointCatalogSourceConfig):
+class FullCatalogPointSourceConfig(PointCatalogSourceConfig, frozen=True):
     allow_full_catalog: bool = False
 
     @override
@@ -966,7 +966,7 @@ class FullCatalogPointSourceConfig(PointCatalogSourceConfig):
         return kwargs
 
 
-class _Skyh5FileLawMixin(StrictFrozenModel):
+class _Skyh5FileLawMixin(StrictFrozenModel, frozen=True):
     """How a skyh5 HEALPix file's stored kelvin are read.
 
     ``file_temperature_law`` is ``rayleigh_jeans`` when not written: a skyh5
@@ -1005,7 +1005,7 @@ class _Skyh5FileLawMixin(StrictFrozenModel):
         return kwargs
 
 
-class _FrequencyResamplingMixin(StrictFrozenModel):
+class _FrequencyResamplingMixin(StrictFrozenModel, frozen=True):
     """An explicit frequency-resampling declaration on a sampled source.
 
     Off-grid and out-of-band observation frequencies are rejected by default
@@ -1040,7 +1040,7 @@ class _FrequencyResamplingMixin(StrictFrozenModel):
 
 
 class PyradioskyFileSourceConfig(
-    SkySourceConfig, _Skyh5FileLawMixin, _FrequencyResamplingMixin
+    SkySourceConfig, _Skyh5FileLawMixin, _FrequencyResamplingMixin, frozen=True
 ):
     kind: Literal["pyradiosky_file"] = "pyradiosky_file"
     filename: Path
@@ -1074,7 +1074,7 @@ class PyradioskyFileSourceConfig(
         return self.kind, kwargs
 
 
-class BbsSourceConfig(SkySourceConfig):
+class BbsSourceConfig(SkySourceConfig, frozen=True):
     """A BBS / DP3 / WSClean / OSKAR text sky model.
 
     ``plain_angle_unit`` is the unit of a bare-number ``Ra`` or ``Dec`` in a
@@ -1147,7 +1147,7 @@ class BbsSourceConfig(SkySourceConfig):
 
 
 class Skyh5MultifileSourceConfig(
-    SkySourceConfig, _Skyh5FileLawMixin, _FrequencyResamplingMixin
+    SkySourceConfig, _Skyh5FileLawMixin, _FrequencyResamplingMixin, frozen=True
 ):
     kind: Literal["skyh5_multifile"] = "skyh5_multifile"
     file_glob: str | None = None
@@ -1189,7 +1189,7 @@ class Skyh5MultifileSourceConfig(
         return self.kind, kwargs
 
 
-class FitsImageSourceConfig(SkySourceConfig, _FrequencyResamplingMixin):
+class FitsImageSourceConfig(SkySourceConfig, _FrequencyResamplingMixin, frozen=True):
     """A WCS FITS image, loaded as a HEALPix map or one source per pixel.
 
     ``representation`` is required. ``nside`` and ``resampling`` are
@@ -1343,7 +1343,7 @@ class FitsImageSourceConfig(SkySourceConfig, _FrequencyResamplingMixin):
         return self.output_frame
 
 
-class TestSourcesConfig(SkySourceConfig):
+class TestSourcesConfig(SkySourceConfig, frozen=True):
     kind: Literal["test_sources"] = "test_sources"
     representation: Literal["point_sources", "healpix_map"] = "point_sources"
     num_sources: Annotated[int, Field(ge=1)] = 100
@@ -1759,7 +1759,7 @@ def _check_alias_row_selection(kind: str, row_selection: object) -> str | None:
     )
 
 
-class RealisticForegroundSourceConfig(SkySourceConfig):
+class RealisticForegroundSourceConfig(SkySourceConfig, frozen=True):
     kind: Literal["realistic_foreground"] = "realistic_foreground"
     diffuse: str = "haslam"
     diffuse_kwargs: SerializableMapping[Any] | None = None
@@ -1904,7 +1904,7 @@ class RealisticForegroundSourceConfig(SkySourceConfig):
         return self.kind, kwargs
 
 
-class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
+class VizierCatalogSourceConfig(FullCatalogPointSourceConfig, frozen=True):
     """A typed VizieR catalogue source: ``vizier_host`` is required, with no
     default, and every request of the load goes there."""
 
@@ -1926,7 +1926,7 @@ class VizierCatalogSourceConfig(FullCatalogPointSourceConfig):
         return kwargs
 
 
-class GleamSourceConfig(VizierCatalogSourceConfig):
+class GleamSourceConfig(VizierCatalogSourceConfig, frozen=True):
     kind: Literal["gleam"] = "gleam"
     catalog: str = "gleam_egc"
 
@@ -1943,7 +1943,7 @@ class GleamSourceConfig(VizierCatalogSourceConfig):
         return self.kind, kwargs
 
 
-class MalsSourceConfig(VizierCatalogSourceConfig):
+class MalsSourceConfig(VizierCatalogSourceConfig, frozen=True):
     kind: Literal["mals"] = "mals"
     release: str = "dr2"
     #: A named row selection of the release's registry entry (DR1: the
@@ -2021,7 +2021,7 @@ class MalsSourceConfig(VizierCatalogSourceConfig):
         return self.kind, kwargs
 
 
-class LotssSourceConfig(VizierCatalogSourceConfig):
+class LotssSourceConfig(VizierCatalogSourceConfig, frozen=True):
     kind: Literal["lotss"] = "lotss"
     release: str = "dr2"
     #: Deconvolved Gaussian sizes or points; required, with no default.
@@ -2041,7 +2041,7 @@ class LotssSourceConfig(VizierCatalogSourceConfig):
         return self.kind, kwargs
 
 
-class RacsSourceConfig(PointCatalogSourceConfig):
+class RacsSourceConfig(PointCatalogSourceConfig, frozen=True):
     kind: Literal["racs"] = "racs"
     band: str = "low"
 
@@ -2064,7 +2064,7 @@ class RacsSourceConfig(PointCatalogSourceConfig):
         return self.kind, kwargs
 
 
-class CustomRegisteredSourceConfig(SkySourceConfig):
+class CustomRegisteredSourceConfig(SkySourceConfig, frozen=True):
     """Strict option envelope for a non-built-in registered loader."""
 
     options: SerializableMapping[Any] = Field(default_factory=FrozenDict)
@@ -2268,7 +2268,7 @@ def _source_option_view(source: SkySourceConfig) -> Mapping[str, Any]:
     return source.model_dump(mode="python")
 
 
-class SkyModelConfig(StrictFrozenModel):
+class SkyModelConfig(StrictFrozenModel, frozen=True):
     """Strict immutable sky-model input."""
 
     sources: tuple[SerializeAsAny[SkySourceConfig], ...] = Field(min_length=1)
@@ -2404,7 +2404,7 @@ _EXPOSURE_RULE_GUIDANCE = (
 )
 
 
-class ObsTimeConfig(StrictFrozenModel):
+class ObsTimeConfig(StrictFrozenModel, frozen=True):
     """Required observation start, duration, cadence, and exposure rule.
 
     This untagged UTC interval remains the only ``rime`` time input.
@@ -2466,7 +2466,7 @@ class ObsTimeConfig(StrictFrozenModel):
         return _nonblank(value, field_name="start_time")
 
 
-class FullSiderealObsTimeConfig(StrictFrozenModel):
+class FullSiderealObsTimeConfig(StrictFrozenModel, frozen=True):
     """The strict full-sidereal m-mode time variant.
 
     ``sidereal_samples`` is a strict positive integer and
@@ -2516,7 +2516,7 @@ ObsTimeInput = Annotated[
 ]
 
 
-class FrequencyGridConfig(StrictFrozenModel):
+class FrequencyGridConfig(StrictFrozenModel, frozen=True):
     """Uniform frequency grid input."""
 
     mode: Literal["grid"] = "grid"
@@ -2562,7 +2562,7 @@ def _text_number_message(field_name: str, index: int, item: str) -> str:
     )
 
 
-class ExplicitFrequencyConfig(StrictFrozenModel):
+class ExplicitFrequencyConfig(StrictFrozenModel, frozen=True):
     """Immutable explicit channel frequencies, always expressed in Hz."""
 
     mode: Literal["explicit"] = "explicit"
@@ -2662,7 +2662,7 @@ ObsFrequencyConfig = Annotated[
 ]
 
 
-class ZenithDriftPhaseCenterConfig(StrictFrozenModel):
+class ZenithDriftPhaseCenterConfig(StrictFrozenModel, frozen=True):
     """``visibility.phase_center`` stated explicitly as the fixed zenith drift.
 
     Equivalent to leaving the block out: the same phase and the same result
@@ -2675,7 +2675,7 @@ class ZenithDriftPhaseCenterConfig(StrictFrozenModel):
     kind: Literal["zenith_drift"]
 
 
-class TrackedPhaseCenterConfig(StrictFrozenModel):
+class TrackedPhaseCenterConfig(StrictFrozenModel, frozen=True):
     """``visibility.phase_center`` fixed in right ascension and declination.
 
     Every field except ``equinox`` is required, and ``equinox`` is required
@@ -2736,7 +2736,7 @@ PhaseCenterConfig = Annotated[
 ]
 
 
-class VisibilityConfig(StrictFrozenModel):
+class VisibilityConfig(StrictFrozenModel, frozen=True):
     """Visibility calculation input.
 
     There is no ``calculation_type`` field.  It was removed before v1.0:
@@ -2812,7 +2812,7 @@ class VisibilityConfig(StrictFrozenModel):
         return cast(Any, data)
 
 
-class SkyModelPrecisionInput(StrictFrozenModel):
+class SkyModelPrecisionInput(StrictFrozenModel, frozen=True):
     """Sky-model storage precision input.
 
     There is no ``source_positions`` key: source positions are part of the
@@ -2831,7 +2831,7 @@ class SkyModelPrecisionInput(StrictFrozenModel):
         )
 
 
-class PrecisionInput(StrictFrozenModel):
+class PrecisionInput(StrictFrozenModel, frozen=True):
     """Preset or complete custom precision input.
 
     Presets are named by content: ``single``, ``mixed``, ``double`` and
@@ -2934,7 +2934,7 @@ def _positive_worker_count(value: Any, *, guidance: str) -> int:
     return value
 
 
-class SkyLoadingConfig(StrictFrozenModel):
+class SkyLoadingConfig(StrictFrozenModel, frozen=True):
     """Loader-side concurrency policy for sky-model acquisition."""
 
     max_workers: int | None = None
@@ -2951,7 +2951,7 @@ class SkyLoadingConfig(StrictFrozenModel):
         )
 
 
-class SolverExecutionConfig(StrictFrozenModel):
+class SolverExecutionConfig(StrictFrozenModel, frozen=True):
     """Solver-side concurrency policy for visibility computation."""
 
     workers: int = 1
@@ -2991,7 +2991,7 @@ RETIRED_MMODE_FRAME_MODEL_MESSAGE: Final = (
 )
 
 
-class MModeExecutionConfig(StrictFrozenModel):
+class MModeExecutionConfig(StrictFrozenModel, frozen=True):
     """The strict ``execution.mmode`` block.
 
     The three convention fields are required exact literals, so a document
@@ -3058,7 +3058,7 @@ class MModeExecutionConfig(StrictFrozenModel):
         return self
 
 
-class DaskExecutionConfig(StrictFrozenModel):
+class DaskExecutionConfig(StrictFrozenModel, frozen=True):
     """The strict ``execution.dask`` block, required with ``backend: dask``.
 
     ``backend: dask`` always computes on Dask arrays; this block says how they
@@ -3081,7 +3081,7 @@ class DaskExecutionConfig(StrictFrozenModel):
 JaxDevice = Literal["cpu", "gpu", "tpu", "runtime_default"]
 
 
-class JaxExecutionConfig(StrictFrozenModel):
+class JaxExecutionConfig(StrictFrozenModel, frozen=True):
     """The strict ``execution.jax`` block, required with ``backend: jax``.
 
     A document that selects JAX names the device it computes on, because the
@@ -3118,7 +3118,7 @@ class JaxExecutionConfig(StrictFrozenModel):
         return cast(Any, data)
 
 
-class ExecutionConfig(StrictFrozenModel):
+class ExecutionConfig(StrictFrozenModel, frozen=True):
     """Declared execution strategy; no backend construction occurs here."""
 
     backend: Literal["auto", "numpy", "jax", "dask"] = "numpy"
@@ -3182,7 +3182,7 @@ class ExecutionConfig(StrictFrozenModel):
         return value.model_dump(mode=info.mode)
 
 
-class CliWorkflowConfig(StrictFrozenModel):
+class CliWorkflowConfig(StrictFrozenModel, frozen=True):
     """CLI-only workflow policy kept out of scientific runtime state."""
 
     output_dir: Path = Path("output")
@@ -3484,7 +3484,7 @@ def _legacy_beam_error_text(fields: Sequence[str]) -> str:
     )
 
 
-class RadioSimConfig(StrictFrozenModel):
+class RadioSimConfig(StrictFrozenModel, frozen=True):
     """Complete strict and deeply immutable user-authored document."""
 
     instrument: InstrumentConfig

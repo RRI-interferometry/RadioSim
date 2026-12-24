@@ -414,9 +414,9 @@ _OPEN_RECORDINGS: ContextVar[tuple[_OpenRecording, ...]] = ContextVar(
 #: Tables watched now, by ``id(table)``: the table and how many recordings
 #: watch it.  The hooks below are installed while any recording is open.
 _WATCHED: dict[int, tuple[Any, int]] = {}
-_OPEN_COUNT = 0
+_open_count = 0
 _HOOKS_LOCK = threading.Lock()
-_SAVED_THREAD_HOOKS: dict[str, tuple[Any, Any, Any]] = {}
+_SAVED_THREAD_HOOKS: dict[str, tuple[type, object, Callable[..., Any]]] = {}
 
 
 def _rows_read(table: Any, jd1: Any, jd2: Any) -> np.ndarray:
@@ -518,7 +518,7 @@ def _install_thread_hooks() -> None:
     import concurrent.futures
 
     executor = concurrent.futures.ThreadPoolExecutor
-    future_type = concurrent.futures.Future
+    future_type: type[concurrent.futures.Future[object]] = concurrent.futures.Future
     submit = executor.submit
     add_done_callback = future_type.add_done_callback
     start = threading.Thread.start
@@ -526,7 +526,7 @@ def _install_thread_hooks() -> None:
     def submit_with_recordings(
         self: Any, fn: Callable[..., Any], /, *args: Any, **kwargs: Any
     ) -> Any:
-        if not _OPEN_COUNT:
+        if not _open_count:
             return submit(self, fn, *args, **kwargs)
         recordings = _OPEN_RECORDINGS.get()
         token = _OPEN_RECORDINGS.set(())
@@ -538,14 +538,14 @@ def _install_thread_hooks() -> None:
     def add_done_callback_with_recordings(
         self: Any, fn: Callable[[Any], object]
     ) -> None:
-        if not _OPEN_COUNT:
+        if not _open_count:
             return add_done_callback(self, fn)
         return add_done_callback(
             self, functools.partial(_call_with_recordings, _OPEN_RECORDINGS.get(), fn)
         )
 
     def start_with_recordings(self: threading.Thread) -> None:
-        recordings = _OPEN_RECORDINGS.get() if _OPEN_COUNT else ()
+        recordings = _OPEN_RECORDINGS.get() if _open_count else ()
         if not recordings:
             start(self)
             return
@@ -571,7 +571,7 @@ def _install_thread_hooks() -> None:
             restore_run()
             raise
 
-    hooks = (
+    hooks: tuple[tuple[type, str, Callable[..., Any], Callable[..., Any]], ...] = (
         (executor, "submit", submit, submit_with_recordings),
         (
             future_type,
@@ -582,7 +582,7 @@ def _install_thread_hooks() -> None:
         (threading.Thread, "start", start, start_with_recordings),
     )
     for owner, name, original, hook in hooks:
-        functools.update_wrapper(hook, original)
+        _ = functools.update_wrapper(hook, original)
         _SAVED_THREAD_HOOKS[name] = (owner, vars(owner)[name], hook)
         setattr(owner, name, hook)
 
@@ -619,7 +619,7 @@ def recording_earth_orientation_reads(
     different threads each note their own reads, and no lock is held while
     the enclosed code runs.
     """
-    global _OPEN_COUNT
+    global _open_count
     watched = installed_iers().table if table is None else table
     recording = _OpenRecording(reads, watched)
     with _HOOKS_LOCK:
@@ -627,9 +627,9 @@ def recording_earth_orientation_reads(
         if count == 0:
             watched._interpolate = _recording_interpolate(watched)
         _WATCHED[id(watched)] = (watched, count + 1)
-        if _OPEN_COUNT == 0:
+        if _open_count == 0:
             _install_thread_hooks()
-        _OPEN_COUNT += 1
+        _open_count += 1
     token = _OPEN_RECORDINGS.set((*_OPEN_RECORDINGS.get(), recording))
     try:
         yield reads
@@ -637,8 +637,8 @@ def recording_earth_orientation_reads(
         recording.close()
         _OPEN_RECORDINGS.reset(token)
         with _HOOKS_LOCK:
-            _OPEN_COUNT -= 1
-            if _OPEN_COUNT == 0:
+            _open_count -= 1
+            if _open_count == 0:
                 _remove_thread_hooks()
             _, count = _WATCHED[id(watched)]
             if count == 1:

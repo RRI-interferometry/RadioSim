@@ -125,7 +125,7 @@ class RunRecord:
                 f"unexpected {extra}"
             )
         try:
-            validate_run_id(data["run_id"])
+            _ = validate_run_id(data["run_id"])
         except ValueError as exc:
             raise InvalidRunRecordError(str(exc)) from exc
         if data["state"] not in RUN_STATES:

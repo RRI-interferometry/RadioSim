@@ -6,14 +6,19 @@ Provides the main entry point for running simulations from the command line.
 import logging
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 
 import click
 from typing_extensions import override
 
 from radiosim.__about__ import __description__, __version__
 from radiosim.cli.config_builder import config_builder
-from radiosim.cli.runs import job_options, recorded_run, runs
+from radiosim.cli.runs import (
+    InvocationRecordingGroup,
+    job_options,
+    recorded_run,
+    runs,
+)
 from radiosim.cli.view import view as view_command
 
 _BACKEND_CHOICES = click.Choice(["auto", "numpy", "jax", "dask"])
@@ -97,6 +102,7 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
 
 
 @click.group(
+    cls=InvocationRecordingGroup,
     invoke_without_command=True,
     help=__description__,
     epilog=(
@@ -229,11 +235,13 @@ def cli(
     offline: bool | None,
     runs_dir: Path | None,
     notify_command: str | None,
+    checkpoint_every: float | None,
 ) -> None:
     """RadioSim — Radio Interferometer Visibility Simulator."""
-    ctx.ensure_object(dict)
+    _ = cast(dict[str, Any], ctx.ensure_object(dict))
     ctx.obj["runs_dir"] = runs_dir
     ctx.obj["notify_command"] = notify_command
+    ctx.obj["checkpoint_every"] = checkpoint_every
     ctx.obj["verbose"] = verbose
     ctx.obj["quiet"] = quiet
     ctx.obj["backend"] = backend
@@ -760,7 +768,7 @@ def run_config_mode(
             except ResultIOError as error:
                 render_workflow_error(error, command="config mode")
                 return 1
-        simulator.run()
+        _ = simulator.run()
     except Exception as error:
         logger.error(f"Simulation failed: {error}")
         if verbose >= 2:

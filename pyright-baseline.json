@@ -1,5 +1,5 @@
 {
-  "maximum_errors": 808,
+  "maximum_errors": 691,
   "policy": "Strict Pyright errors may decrease but must not increase.",
   "recorded_pyright": "1.1.408",
   "recorded_python": "3.11.13"

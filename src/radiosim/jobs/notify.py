@@ -12,7 +12,7 @@ from __future__ import annotations
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 __all__ = ["NOTIFY_TIMEOUT_SECONDS", "parse_notify_command", "run_notification"]
 
@@ -23,7 +23,10 @@ NOTIFY_TIMEOUT_SECONDS = 30.0
 def parse_notify_command(value: str | tuple[str, ...] | list[str]) -> tuple[str, ...]:
     """A command line as an argument vector; refuses an empty one."""
     argv = tuple(shlex.split(value)) if isinstance(value, str) else tuple(value)
-    if not argv or not all(isinstance(item, str) and item for item in argv):
+    # A caller outside the type checker may pass non-strings: test an
+    # unnarrowed view so the checker keeps the guard.
+    items = cast(tuple[object, ...], argv)
+    if not argv or not all(isinstance(item, str) and item for item in items):
         raise ValueError("the notification command is empty")
     return argv
 

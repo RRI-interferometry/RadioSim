@@ -2682,7 +2682,10 @@ def _loaded_jones_snapshot(
     """
     if snapshot is None:
         return MappingProxyType({})
-    if not isinstance(snapshot, Mapping):
+    # The checks run on an unnarrowed view so the checker keeps them for
+    # data read from a file.
+    subject = cast(object, snapshot)
+    if not isinstance(subject, Mapping):
         raise InvalidResultError("jones snapshot must be a mapping")
     mapping = snapshot
     if not mapping:
@@ -2747,7 +2750,10 @@ def _loaded_noise_snapshot(
     """
     if snapshot is None:
         return MappingProxyType({})
-    if not isinstance(snapshot, Mapping):
+    # The checks run on an unnarrowed view so the checker keeps them for
+    # data read from a file.
+    subject = cast(object, snapshot)
+    if not isinstance(subject, Mapping):
         raise InvalidResultError("noise snapshot must be a mapping")
     mapping = snapshot
     if not mapping:
@@ -3934,7 +3940,10 @@ def build_loaded_simulation_result(
 
     _require_exact(time_grid, ObservationTimeGrid, "time_grid")
     _require_phase_center_matches_solver(phase_center, solver_snapshot)
-    if isinstance(correlations, (str, bytes)) or not isinstance(correlations, Sequence):
+    # The checks run on an unnarrowed view so the checker keeps them for
+    # data read from a file.
+    subject = cast(object, correlations)
+    if isinstance(subject, (str, bytes)) or not isinstance(subject, Sequence):
         raise InvalidResultError("correlations must be a sequence of labels")
     correlation_labels = tuple(
         label for label in cast(Sequence[object], correlations) if type(label) is str

@@ -1840,7 +1840,11 @@ class TroposphereJones(JonesTerm):
             frequency_hz=frequency,
             time_mjd=time_mjd,
         )
-        delay = self._delay_seconds(row, altitude, time_mjd)
+        # The slant delay depends on the step, not the channel (row P1).
+        delay = directions.memoized(
+            ("T_delay_seconds", id(self), row, float(time_mjd)),
+            lambda: (self, self._delay_seconds(row, altitude, time_mjd)),
+        )[1]
         with np.errstate(over="ignore", invalid="ignore"):
             argument = -2j * np.pi * frequency * delay
         unrepresentable = ~np.isfinite(argument)

@@ -47,6 +47,24 @@ Added
   failure never changes the run's outcome. ``radiosim.jobs.job()`` gives the
   same from Python. No server, daemon or socket. Measured overhead: 315 ns per
   reported time step.
+- **Resume per time block** (:doc:`user_guide/jobs`). ``--checkpoint-every
+  SECONDS`` makes a direct-sum (``rime``) run keep checkpoints of its finished
+  blocks of time steps in ``<runs directory>/<run id>.partial/`` (atomic writes,
+  one ``flock`` per run, removed when the run finishes). ``radiosim runs resume
+  RUN_ID`` continues a cancelled, failed, crashed or killed run under the same
+  record and run id, and its result is bit-identical to an uninterrupted run:
+  cube, flags, weights, noise arrays, ``scientific_sha256`` and
+  ``provenance_sha256``. Checkpoints are cut only after a whole kernel block, so
+  the batching, the worker partition and every sum are unchanged. A resume is
+  refused, and the refusal names the difference, when any input that enters the
+  result differs (document, overrides, input contents, sky arrays, backend and
+  device, precision, workers, package version and source bytes, Earth-orientation
+  table). A checkpoint file ends with the SHA-256 of all its bytes, so any
+  changed byte, in the header or in the payload, is refused and nothing in the
+  file is read. Each refusal has its
+  own exit status (3 to 9). ``radiosim.jobs.job(checkpoint_every=..., resume=...)``
+  gives the same from Python. m-mode runs refuse checkpoints. A run without the
+  option is unchanged.
 - ``CITATION.cff`` (Citation File Format 1.2.0) for version 0.5.0, with a
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
@@ -163,6 +181,19 @@ Changed
 Fixed
 ^^^^^
 
+- **``provenance_sha256`` no longer depends on the name of the script that
+  starts a run.** With ``execution.sky_loading.executor: auto`` and a diffuse,
+  synthetic or file source, the loader record in the result's history named the
+  main script or module (``'run.py'``), and the history is hashed, so one
+  document gave a different ``provenance_sha256`` from ``run.py``, from
+  ``run2.py`` and from the ``radiosim`` command. The record now gives the reason
+  for the thread pool without the name, and the log names the script. One name
+  still matters: a script called ``ipython.py`` runs the process pool, because
+  Python's ``multiprocessing`` takes it for the IPython launcher. The
+  ``provenance_sha256`` of every such run changes once; a run without that
+  degradation keeps its digest, and no cube or ``scientific_sha256`` changes.
+  :doc:`user_guide/sky_models` ("What else changes ``provenance_sha256``")
+  lists the launch conditions that are still recorded on purpose.
 - **``extended``: brightness factors, Planck prefactors, frequency ratios and
   ``loglog`` logarithms are formed at ``float128``.** Where ``long double`` is
   wider than ``float64`` (x86-64), these scalars were formed in ``float64``
@@ -338,6 +369,34 @@ Changed
   and ``HERA_NicCST.beamfits`` with RadioSim's zenith row given to pyuvsim too
   5.5e-5 and 8.0e-7 (1.7e-4 and 1.05e-4 against the stock file). pyuvsim's own
   default spline is bicubic.
+- **The ``rime`` solvers reuse repeated host-side work, with every result
+  unchanged.** Within one solver call, each antenna's 2x2 identity seed is made
+  once; a direction-independent Jones term is evaluated once per antenna, and
+  again per channel or time step only if it declares it depends on them; a
+  product already formed for one antenna is reused by the next in the same
+  cell; a beam response is placed on the device once; the sky-to-horizon
+  transform is done for many steps in one astropy call; and per-antenna
+  horizontal coordinates, ``T``'s slant delay and ``Z``'s slant TEC and rotation
+  measure are made once per step instead of once per channel. The new
+  ``JonesTermMemo`` (``core/jones/evaluate.py``) and
+  ``DirectionBatch.memoized`` carry this. Bit-equal factors are found from host
+  bytes only (a NumPy value's own, or the host matrix a term names through the
+  new ``JonesTerm.host_value_content``, which ``C`` and ``H`` implement), so a
+  device run still makes its single host transfer. m-mode passes no
+  ``JonesTermMemo``, but ``Z``, ``T`` and the per-antenna horizontal
+  coordinates memoize on the direction batch there too; the m-mode tests pass
+  unchanged. The one-step and several-step sky-to-horizon stages now live in
+  ``core/host_horizontal.py``, shared by both solvers and the preflights. Every cube of the timed problems kept its SHA-256, and the
+  44-document backend corpus stayed bit-identical on NumPy, JAX and Dask
+  (``whole_array`` and 4096-byte chunks) on the Ryzen. Measured on an AMD
+  Ryzen 9 5900X, one core, 2026-12-23:
+  7 antennas and 100 sources took 0.82 of the time on NumPy, 0.34 on JAX-CPU
+  and 0.48 on Dask; 7 antennas and 100 000 sources 0.70 on NumPy; 37 antennas
+  and 1000 sources 0.93 on NumPy; HEALPix ``nside: 64`` 0.90. 37 antennas and
+  1000 sources on JAX-CPU is the exception: on one core it was slower in five
+  of six pairs (median 1.10, both versions spreading from 19.5 to 34 s per
+  solve), while on eight cores it took 0.85 to 0.90 of the time. See "Effect
+  of the host-side reuse" in the backends guide.
 
 [0.5.0] - 2026-12-22
 --------------------
