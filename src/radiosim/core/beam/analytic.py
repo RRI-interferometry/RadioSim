@@ -113,13 +113,27 @@ def _extended_math_module() -> Any:
         ) from exc
 
 
+def _extended_context(decimal_digits: int) -> Any:
+    """Return a private mpmath context working at ``decimal_digits``.
+
+    Never ``mpmath.workdps``: that sets the precision of mpmath's one
+    process-wide context and restores it on exit, so two solver workers
+    evaluating a beam at once restore each other's saved precision, and one of
+    them goes on at mpmath's default 15 digits -- a binary64-sized error in a
+    float128 beam that changed from run to run.  A context of its own per call
+    gives the same digits as the global one at the same precision.
+    """
+    context = _extended_math_module().MPContext()
+    context.dps = decimal_digits
+    return context
+
+
 def _pi(real_dtype: np.dtype[Any]) -> Any:
     if real_dtype.itemsize <= np.dtype(np.float64).itemsize:
         return real_dtype.type(np.pi)
-    mpmath = _extended_math_module()
     decimal_digits = np.finfo(real_dtype).precision
-    with mpmath.workdps(decimal_digits + 8):
-        return real_dtype.type(mpmath.nstr(mpmath.pi, n=decimal_digits + 2))
+    mp = _extended_context(decimal_digits + 8)
+    return real_dtype.type(mp.nstr(mp.pi, n=decimal_digits + 2))
 
 
 def _sinc(values: np.ndarray, *, real_dtype: np.dtype[Any]) -> np.ndarray:
@@ -147,19 +161,18 @@ def _bessel_j_integer(
             evaluated = jv(order, arguments)
         return np.asarray(evaluated, dtype=real_dtype)
 
-    mpmath = _extended_math_module()
     decimal_digits = np.finfo(real_dtype).precision
+    mp = _extended_context(decimal_digits + 8)
     evaluated = np.empty(arguments.shape, dtype=real_dtype)
-    with mpmath.workdps(decimal_digits + 8):
-        for index, argument in np.ndenumerate(arguments):
-            argument_text = np.format_float_scientific(
-                argument,
-                precision=decimal_digits,
-                unique=False,
-                trim="k",
-            )
-            value = mpmath.besselj(order, mpmath.mpf(argument_text))
-            evaluated[index] = real_dtype.type(mpmath.nstr(value, n=decimal_digits + 2))
+    for index, argument in np.ndenumerate(arguments):
+        argument_text = np.format_float_scientific(
+            argument,
+            precision=decimal_digits,
+            unique=False,
+            trim="k",
+        )
+        value = mp.besselj(order, mp.mpf(argument_text))
+        evaluated[index] = real_dtype.type(mp.nstr(value, n=decimal_digits + 2))
     return evaluated
 
 
@@ -456,32 +469,27 @@ def _lambda_sum_extended(
     The two start values come from mpmath at the dtype's precision, and the
     backward recurrence runs in ``real_dtype``.
     """
-    mpmath = _extended_math_module()
     order_count = int(weights.size)
     decimal_digits = np.finfo(real_dtype).precision
+    mp = _extended_context(decimal_digits + 12)
     higher = np.empty(x.shape, dtype=real_dtype)
     current = np.empty(x.shape, dtype=real_dtype)
-    with mpmath.workdps(decimal_digits + 12):
-        for index, argument in np.ndenumerate(x):
-            argument_text = np.format_float_scientific(
-                argument,
-                precision=decimal_digits,
-                unique=False,
-                trim="k",
+    for index, argument in np.ndenumerate(x):
+        argument_text = np.format_float_scientific(
+            argument,
+            precision=decimal_digits,
+            unique=False,
+            trim="k",
+        )
+        value = mp.mpf(argument_text)
+        for target, order in ((higher, order_count + 1), (current, order_count)):
+            if value == 0:
+                target[index] = real_dtype.type(1.0)
+                continue
+            evaluated = (
+                mp.factorial(order) * (2 / value) ** order * mp.besselj(order, value)
             )
-            value = mpmath.mpf(argument_text)
-            for target, order in ((higher, order_count + 1), (current, order_count)):
-                if value == 0:
-                    target[index] = real_dtype.type(1.0)
-                    continue
-                evaluated = (
-                    mpmath.factorial(order)
-                    * (2 / value) ** order
-                    * mpmath.besselj(order, value)
-                )
-                target[index] = real_dtype.type(
-                    mpmath.nstr(evaluated, n=decimal_digits + 2)
-                )
+            target[index] = real_dtype.type(mp.nstr(evaluated, n=decimal_digits + 2))
     y = x * x / real_dtype.type(4.0)
     accumulated = weights[order_count - 1] * current
     for order in range(order_count, 1, -1):
