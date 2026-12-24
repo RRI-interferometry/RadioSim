@@ -154,6 +154,19 @@ Fixed
   and the first line of the runtime's message without machine paths; any other
   exception propagates unchanged, and the run is never moved to another device.
   Measured on the GTX 1080 Ti and the RTX 3090 of ``compute04``.
+- **``provenance_sha256`` no longer depends on the name of the script that
+  starts a run.** With ``execution.sky_loading.executor: auto`` and a diffuse,
+  synthetic or file source, the loader record in the result's history named the
+  main script or module (``'run.py'``), and the history is hashed, so one
+  document gave a different ``provenance_sha256`` from ``run.py``, from
+  ``run2.py`` and from the ``radiosim`` command. The record now gives the reason
+  for the thread pool without the name, and the log names the script. One name
+  still matters: a script called ``ipython.py`` runs the process pool, because
+  Python's ``multiprocessing`` takes it for the IPython launcher. The
+  ``provenance_sha256`` of every such run changes once; a run without that
+  degradation keeps its digest, and no cube or ``scientific_sha256`` changes.
+  :doc:`user_guide/sky_models` ("What else changes ``provenance_sha256``")
+  lists the launch conditions that are still recorded on purpose.
 - **``extended``: brightness factors, Planck prefactors, frequency ratios and
   ``loglog`` logarithms are formed at ``float128``.** Where ``long double`` is
   wider than ``float64`` (x86-64), these scalars were formed in ``float64``
