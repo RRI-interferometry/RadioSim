@@ -393,7 +393,7 @@ def real_power(base: Any, exponent: Any) -> Any:
     would round a wider power to ``float64`` is it evaluated here instead, as
     ``exp(t)``, ``t = exponent * ln(base)``, with ``t`` carried as an unevaluated
     sum of two values. Measured against a 96-digit evaluation in the 64-bit
-    format, the largest error is 2 units of ``2**-64`` for ``|t| <= 20`` and
+    format, the largest error is 2.1 units of ``2**-64`` for ``|t| <= 20`` and
     grows as about ``|t| / 20`` of them beyond that. Use it for every real power
     whose operands can be ``float128`` (the ``extended`` preset).
     """

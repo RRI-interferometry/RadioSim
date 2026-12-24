@@ -1395,8 +1395,8 @@ RadioSim forms its real powers with ``radiosim.core.precision.real_power``,
 which measures NumPy's ``long double`` power once per process. Where it keeps
 its width (Linux x86-64), the operator is used and results are unchanged.
 Where it does not, the power is evaluated at the working width from the
-logarithm and the exponential, within ``1.1e-19`` of a 96-digit evaluation for
-powers between ``e^-20`` and ``e^20`` (measured with x86-64 NumPy on macOS
+logarithm and the exponential, within ``1.2e-19`` of a 96-digit evaluation for
+powers between ``e^-20`` and ``e^20`` (measured on x86-64 Linux, and on macOS
 under Rosetta 2). That evaluation is slower than NumPy's ``power``.
 
 These are the steps known to still work in ``float64``; the list comes from
