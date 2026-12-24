@@ -1387,6 +1387,18 @@ two. Values of ``float64`` or narrower keep ``float64`` prefactors, so
 ``single``, ``mixed`` and ``double`` are unchanged bit for bit, as is
 ``extended`` wherever ``long double`` is ``float64`` (arm64 macOS).
 
+Powers need one more step on Intel macOS. NumPy's macOS builds do not call the
+C library's ``powl``: they round a ``long double`` base and exponent to
+``float64`` and call ``pow`` (``NPY_BLOCK_POWL``; NumPy issues 8307 and 8608),
+so a spectrum formed with NumPy's ``**`` keeps only ``float64`` accuracy there.
+RadioSim forms its real powers with ``radiosim.core.precision.real_power``,
+which measures NumPy's ``long double`` power once per process. Where it keeps
+its width (Linux x86-64), the operator is used and results are unchanged.
+Where it does not, the power is evaluated at the working width from the
+logarithm and the exponential, within ``1.1e-19`` of a 96-digit evaluation for
+powers between ``e^-20`` and ``e^20`` (measured with x86-64 NumPy on macOS
+under Rosetta 2). That evaluation is slower than NumPy's ``power``.
+
 These are the steps known to still work in ``float64``; the list comes from
 reading and measuring the code, not from a proof that there is no other:
 

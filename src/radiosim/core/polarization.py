@@ -77,6 +77,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from .precision import real_power
+
 
 def _numpy_real_dtype(*values: Any) -> np.dtype[Any]:
     """float64, or the widest real float input dtype when it is wider."""
@@ -450,8 +452,12 @@ def jones_matrix_power(jones: NDArray[Any]) -> tuple[NDArray[Any], NDArray[Any]]
     >>> round(float(py), 4)  # |0.03|² + |0.95-0.05j|²
     0.9059
     """
-    power_x = np.abs(jones[..., 0, 0]) ** 2 + np.abs(jones[..., 0, 1]) ** 2
-    power_y = np.abs(jones[..., 1, 0]) ** 2 + np.abs(jones[..., 1, 1]) ** 2
+    power_x = real_power(np.abs(jones[..., 0, 0]), 2) + real_power(
+        np.abs(jones[..., 0, 1]), 2
+    )
+    power_y = real_power(np.abs(jones[..., 1, 0]), 2) + real_power(
+        np.abs(jones[..., 1, 1]), 2
+    )
     return power_x, power_y
 
 
