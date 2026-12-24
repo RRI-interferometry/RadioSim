@@ -13,7 +13,10 @@ Layout (``<runs-dir>/<run-id>.partial/``, never inside a published run):
 - ``identity.json``: the per-component digests of everything that enters the
   result (:mod:`radiosim.jobs.identity`), written when the first solve starts;
 - ``p<pass>-s<share>-t<first>-<stop>.rsck``: the steps ``[first, stop)`` of one
-  share of one pass, appended once per commit.
+  share of one pass, appended once per commit.  A block file is the magic line,
+  the header length, the JSON header, the raw payload, and last the SHA-256 of
+  every byte before it, so a change to any byte of the file, header or payload,
+  is detected before anything in it is read.
 
 Every file is written to a dot-prefixed temporary sibling, ``fsync``-ed and
 moved into place with ``os.replace``.  A named ``.rsck`` file therefore never
@@ -54,11 +57,34 @@ __all__ = [
 ]
 
 #: The literal naming this checkpoint layout; it is one identity component.
-CHECKPOINT_FORMAT = "radiosim.run-checkpoint.v1"
-_BLOCK_SCHEMA = "radiosim.run-checkpoint-block.v1"
+CHECKPOINT_FORMAT = "radiosim.run-checkpoint.v2"
+_BLOCK_SCHEMA = "radiosim.run-checkpoint-block.v2"
 _IDENTITY_SCHEMA = "radiosim.run-checkpoint-identity.v1"
 _MAGIC = b"RADIOSIM-CHECKPOINT-BLOCK\n"
 _HEADER_LIMIT = 16 * 1024 * 1024
+#: The trailing SHA-256 of every byte before it.
+_DIGEST_SIZE = 32
+#: Every key a block header holds, no more and no less.
+_HEADER_KEYS = frozenset(
+    {
+        "schema",
+        "identity_sha256",
+        "pass",
+        "label",
+        "n_times",
+        "workers",
+        "share",
+        "share_start",
+        "share_stop",
+        "first",
+        "stop",
+        "shape",
+        "dtype",
+        "payload_sha256",
+        "earth_orientation_rows",
+        "compiled_kernel_called",
+    }
+)
 _BLOCK_NAME = re.compile(r"p(\d{2})-s(\d{3})-t(\d{8})-(\d{8})\.rsck\Z")
 #: The Earth-orientation quantities a use record keeps rows of.
 _EARTH_ORIENTATION_QUANTITIES = ("ut1_utc", "polar_motion")
@@ -157,6 +183,50 @@ class _Block:
     stop: int
     header: Mapping[str, Any]
     payload_offset: int
+    #: The trailing digest the file was verified with.
+    file_sha256: bytes
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _header_problem(header: Mapping[str, Any]) -> str | None:
+    """Why a parsed header is not a well-formed block header, or ``None``."""
+    if set(header) != _HEADER_KEYS:
+        missing = sorted(_HEADER_KEYS - set(header))
+        extra = sorted(set(header) - _HEADER_KEYS)
+        return f"header keys differ (missing {missing}, unexpected {extra})"
+    for key in (
+        "pass",
+        "n_times",
+        "workers",
+        "share",
+        "share_start",
+        "share_stop",
+        "first",
+        "stop",
+    ):
+        if not _is_int(header[key]):
+            return f"header field {key!r} is not an integer"
+    if not isinstance(header["label"], str):
+        return "header field 'label' is not a string"
+    if not isinstance(header["compiled_kernel_called"], bool):
+        return "header field 'compiled_kernel_called' is not a boolean"
+    shape = header["shape"]
+    if not isinstance(shape, list) or not all(_is_int(n) and n >= 0 for n in shape):
+        return "header field 'shape' is not a list of sizes"
+    rows = header["earth_orientation_rows"]
+    if (
+        not isinstance(rows, dict)
+        or set(rows) != set(_EARTH_ORIENTATION_QUANTITIES)
+        or not all(
+            isinstance(values, list) and all(_is_int(row) for row in values)
+            for values in rows.values()
+        )
+    ):
+        return "header field 'earth_orientation_rows' is malformed"
+    return None
 
 
 def _read_block(path: Path, identity_sha256: str) -> _Block:
@@ -178,8 +248,15 @@ def _read_block(path: Path, identity_sha256: str) -> _Block:
     if not data.startswith(_MAGIC):
         raise damaged("missing magic line")
     offset = len(_MAGIC)
-    if len(data) < offset + 8:
-        raise damaged("truncated header length")
+    if len(data) < offset + 8 + _DIGEST_SIZE:
+        raise damaged("truncated file")
+    # The whole file, header included, is checked before any of it is parsed:
+    # a header field that still parses (an Earth-orientation row index, the
+    # compiled-kernel flag) is data that enters provenance_sha256.
+    file_sha256 = data[-_DIGEST_SIZE:]
+    data = data[:-_DIGEST_SIZE]
+    if hashlib.sha256(data).digest() != file_sha256:
+        raise damaged("file SHA-256 does not match")
     (header_length,) = struct.unpack(">Q", data[offset : offset + 8])
     offset += 8
     if header_length > _HEADER_LIMIT or len(data) < offset + header_length:
@@ -191,6 +268,9 @@ def _read_block(path: Path, identity_sha256: str) -> _Block:
     offset += header_length
     if not isinstance(header, dict) or header.get("schema") != _BLOCK_SCHEMA:
         raise damaged("unknown block schema")
+    problem = _header_problem(header)
+    if problem is not None:
+        raise damaged(problem)
     try:
         pass_index = int(match.group(1))
         share_index = int(match.group(2))
@@ -228,6 +308,7 @@ def _read_block(path: Path, identity_sha256: str) -> _Block:
         stop=stop,
         header=header,
         payload_offset=offset,
+        file_sha256=file_sha256,
     )
 
 
@@ -409,8 +490,25 @@ class CheckpointStore:
                 )
         except CheckpointError as exc:
             raise self._refuse(exc) from exc
+        passes: dict[int, _Block] = {}
         for key, chain in blocks.items():
             chain.sort(key=lambda block: block.first)
+            # Every file of a pass names the same pass, and every file of a
+            # share the same share: compared on each file, not the first only.
+            for block in chain:
+                model = passes.setdefault(key[0], block)
+                for other, fields in (
+                    (model, ("label", "n_times", "workers")),
+                    (chain[0], ("share_start", "share_stop")),
+                ):
+                    if any(block.header[f] != other.header[f] for f in fields):
+                        raise self._refuse(
+                            CheckpointDamagedError(
+                                f"checkpoint file {block.path} disagrees with "
+                                f"{other.path} about its "
+                                f"{'pass' if other is model else 'share'}"
+                            )
+                        )
             for previous, following in zip(chain, chain[1:], strict=False):
                 if following.first != previous.stop:
                     raise self._refuse(
@@ -428,12 +526,12 @@ class CheckpointStore:
                 )
         for chain in blocks.values():
             for block in chain:
-                rows = block.header.get("earth_orientation_rows", {})
+                rows = block.header["earth_orientation_rows"]
                 for quantity in _EARTH_ORIENTATION_QUANTITIES:
                     earth_orientation_reads.add(
-                        quantity, [int(row) for row in rows.get(quantity, [])]
+                        quantity, [int(row) for row in rows[quantity]]
                     )
-                if block.header.get("compiled_kernel_called") is True:
+                if block.header["compiled_kernel_called"] is True:
                     self.restored_kernel_called = True
         self._blocks = blocks
 
@@ -447,24 +545,32 @@ class CheckpointStore:
         for (pass_index, _), chain in self._blocks.items():
             if pass_index != index:
                 continue
-            header = chain[0].header
-            if (
-                header.get("label") != label
-                or header.get("n_times") != n_times
-                or header.get("workers") != workers
-            ):
-                raise self._refuse(
-                    CheckpointMismatchError(
-                        f"solver pass {index} is {label!r} over {n_times} time steps "
-                        f"with {workers} workers, but its checkpoint was "
-                        f"{header.get('label')!r} over {header.get('n_times')} with "
-                        f"{header.get('workers')}",
-                        components=("solver_pass",),
-                    )
+            for block in chain:
+                self._check_pass(
+                    block, index=index, label=label, n_times=n_times, workers=workers
                 )
         return PassCheckpoint(
             self, index=index, label=label, n_times=n_times, workers=workers
         )
+
+    def _check_pass(
+        self, block: _Block, *, index: int, label: str, n_times: int, workers: int
+    ) -> None:
+        header = block.header
+        if (
+            header.get("label") != label
+            or header.get("n_times") != n_times
+            or header.get("workers") != workers
+        ):
+            raise self._refuse(
+                CheckpointMismatchError(
+                    f"solver pass {index} is {label!r} over {n_times} time steps "
+                    f"with {workers} workers, but its checkpoint was "
+                    f"{header.get('label')!r} over {header.get('n_times')} with "
+                    f"{header.get('workers')}",
+                    components=("solver_pass",),
+                )
+            )
 
     # ------------------------------------------------------------- internals
     def _chain(self, pass_index: int, share_index: int) -> list[_Block]:
@@ -594,8 +700,18 @@ class ShareCheckpoint:
                         components=("solver_pass",),
                     )
                 )
+            raw = block.path.read_bytes()
+            if (
+                raw[-_DIGEST_SIZE:] != block.file_sha256
+                or hashlib.sha256(raw[:-_DIGEST_SIZE]).digest() != block.file_sha256
+            ):
+                raise self._store._refuse(
+                    CheckpointDamagedError(
+                        f"checkpoint file {block.path} changed after it was verified"
+                    )
+                )
             data = np.frombuffer(
-                block.path.read_bytes(), dtype=self._dtype, offset=block.payload_offset
+                raw[:-_DIGEST_SIZE], dtype=self._dtype, offset=block.payload_offset
             ).reshape(shape)
             if hashlib.sha256(data.tobytes()).hexdigest() != header["payload_sha256"]:
                 raise self._store._refuse(
@@ -665,9 +781,10 @@ class ShareCheckpoint:
             f"p{self._pass.index:02d}-s{self.share_index:03d}-"
             f"t{first:08d}-{stop:08d}.rsck"
         )
-        _atomic_write(
-            self._store.directory / name,
-            [_MAGIC, struct.pack(">Q", len(encoded)), encoded, payload],
-        )
+        chunks = [_MAGIC, struct.pack(">Q", len(encoded)), encoded, payload]
+        digest = hashlib.sha256()
+        for chunk in chunks:
+            digest.update(chunk)
+        _atomic_write(self._store.directory / name, [*chunks, digest.digest()])
         self._committed += len(new)
         self._last_write = time.monotonic()

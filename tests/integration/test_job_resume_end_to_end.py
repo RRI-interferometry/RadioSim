@@ -402,3 +402,109 @@ def test_a_run_whose_solve_finished_resumes_without_computing(tmp_path, monkeypa
     assert calls["n"] == 0
     assert store.restored_steps == N_TIMES
     _assert_identical(resumed, reference)
+
+
+def _crash_after_solve(
+    mapping: dict[str, Any], base: Path, runs: Path, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    import radiosim.core.result as result_module
+
+    def explode(**_: Any) -> Any:
+        raise RuntimeError("crash after the solve")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(result_module, "build_simulation_result", explode)
+        with pytest.raises(RuntimeError, match="crash after the solve"):
+            with job(runs_dir=runs, checkpoint_every=3600.0) as handle:
+                _run(mapping, base)
+    return handle.run_id
+
+
+def test_a_jax_run_resumed_without_computing_keeps_its_compiled_record(
+    tmp_path, monkeypatch
+):
+    """``compilation_used`` comes back from the blocks, not from the resume.
+
+    The resume calls no kernel, so only the restored flag can tell the result
+    that the compiled kernel ran; without it ``provenance_sha256`` differs.
+    """
+    pytest.importorskip("jax")
+    mapping = _mapping(tmp_path, sky="point_sources", backend="jax")
+    reference = _run(mapping, tmp_path)
+    assert reference.backend.compilation_used is True
+    runs = tmp_path / "runs"
+    run_id = _crash_after_solve(mapping, tmp_path, runs, monkeypatch)
+    calls = {"n": 0}
+    original = point_solver.contract_channel_block
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(point_solver, "contract_channel_block", counting)
+    resumed, store = _resume(mapping, tmp_path, runs, run_id)
+    assert calls["n"] == 0
+    assert store.restored_kernel_called is True
+    assert resumed.backend.compilation_used is True
+    _assert_identical(resumed, reference)
+
+
+@pytest.mark.parametrize(("backend", "workers"), [("numpy", 2), ("jax", 1)])
+def test_a_resumed_share_keeps_its_own_length_for_block_sizes(
+    tmp_path, monkeypatch, backend, workers
+):
+    """A resume groups the rest of a share as the uninterrupted run did.
+
+    ``time_block_limit`` sees the share's whole length, not what is left of it
+    (on a compiling backend that length picks the block size), and the blocks
+    the resume forms are the tail of the uninterrupted run's blocks.
+    """
+    if backend == "jax":
+        pytest.importorskip("jax")
+    import radiosim.core.contraction as contraction
+
+    mapping = _mapping(
+        tmp_path, sky="point_sources", backend=backend, workers=workers, n_times=20
+    )
+    seen: dict[str, list[Any]] = {"n_times": [], "blocks": []}
+    original_limit = contraction.time_block_limit
+    original_blocks = point_solver.time_blocks
+
+    def limit(*args: Any, **kwargs: Any) -> int:
+        seen["n_times"].append(kwargs["n_times"])
+        return original_limit(*args, **kwargs)
+
+    def blocks(steps: Any, **kwargs: Any) -> Any:
+        # One call per share: its sequence of block sizes (0 for a None step).
+        sizes: list[int] = []
+        seen["blocks"].append(sizes)
+        for block in original_blocks(steps, **kwargs):
+            sizes.append(0 if block is None else len(block))
+            yield block
+
+    def recorded(run: Callable[[], Any]) -> tuple[set[int], list[list[int]]]:
+        seen["n_times"].clear()
+        seen["blocks"].clear()
+        with monkeypatch.context() as patch:
+            patch.setattr(contraction, "time_block_limit", limit)
+            patch.setattr(point_solver, "time_blocks", blocks)
+            run()
+        return set(seen["n_times"]), [list(sizes) for sizes in seen["blocks"]]
+
+    reference_lengths, reference_blocks = recorded(lambda: _run(mapping, tmp_path))
+    shares = {20 // workers}
+    assert reference_lengths == shares
+    runs = tmp_path / "runs"
+    run_id = _interrupt(mapping, tmp_path, runs, monkeypatch=monkeypatch, after_steps=5)
+    resumed_lengths, resumed_blocks = recorded(
+        lambda: _resume(mapping, tmp_path, runs, run_id)
+    )
+    assert resumed_lengths == shares
+    # Each share the resume continued forms the tail of the blocks the
+    # uninterrupted run formed for it, and at least one was cut short.
+    for sizes in resumed_blocks:
+        assert any(
+            reference[len(reference) - len(sizes) :] == sizes
+            for reference in reference_blocks
+        ), (sizes, reference_blocks)
+    assert sum(map(sum, resumed_blocks)) < sum(map(sum, reference_blocks))

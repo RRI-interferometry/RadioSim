@@ -9,6 +9,7 @@ write that never completed) is ignored.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -264,6 +265,12 @@ def _blocks(runs: Path, run_id: str) -> list[Path]:
 
 def _flip_last_payload_byte(path: Path) -> None:
     data = bytearray(path.read_bytes())
+    data[-33] ^= 0x01
+    path.write_bytes(bytes(data))
+
+
+def _flip_trailer_byte(path: Path) -> None:
+    data = bytearray(path.read_bytes())
     data[-1] ^= 0x01
     path.write_bytes(bytes(data))
 
@@ -285,7 +292,8 @@ def _rename_range(path: Path) -> None:
 @pytest.mark.parametrize(
     ("damage", "message"),
     [
-        (_flip_last_payload_byte, "payload SHA-256"),
+        (_flip_last_payload_byte, "file SHA-256"),
+        (_flip_trailer_byte, "file SHA-256"),
         (_break_magic, "magic"),
         (_truncate, "truncated"),
         (_rename_range, "disagrees with the file name"),
@@ -328,3 +336,277 @@ def test_deep_digest_tells_kinds_apart():
     assert deep_digest(0.1) != deep_digest(0.1 + 1e-17 * 10)
     with pytest.raises(TypeError):
         deep_digest(object())
+
+
+# ---------------------------------------------------------------------------
+# Repair 2: the whole file, header included, is integrity-checked.
+# ---------------------------------------------------------------------------
+
+
+def _parts(path: Path) -> tuple[dict[str, Any], bytes, bytes]:
+    """Split a block file into its header, its payload and its trailer."""
+    import json
+    import struct
+
+    from radiosim.jobs.checkpoint import _MAGIC
+
+    data = path.read_bytes()
+    assert data.startswith(_MAGIC)
+    offset = len(_MAGIC)
+    (length,) = struct.unpack(">Q", data[offset : offset + 8])
+    offset += 8
+    header = json.loads(data[offset : offset + length])
+    return header, data[offset + length : -32], data[-32:]
+
+
+def _rewrite(
+    path: Path, header: dict[str, Any], payload: bytes, *, reseal: bool
+) -> None:
+    """Write a block file again; ``reseal`` recomputes the trailing SHA-256.
+
+    Without ``reseal`` the old trailer is kept: the file is damaged.  With it
+    the file is what RadioSim would have written for that header, which is how
+    a test reaches the checks behind the file digest.
+    """
+    import hashlib
+    import json
+    import struct
+
+    from radiosim.jobs.checkpoint import _MAGIC
+
+    _, _, trailer = _parts(path)
+    encoded = json.dumps(header, sort_keys=True, separators=(",", ":")).encode()
+    body = _MAGIC + struct.pack(">Q", len(encoded)) + encoded + payload
+    path.write_bytes(body + (hashlib.sha256(body).digest() if reseal else trailer))
+
+
+def _perturbed(key: str, value: Any) -> Any:
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, int):
+        return value + 1
+    if isinstance(value, str):
+        return value[:-1] + ("0" if value[-1:] != "0" else "1")
+    if key == "shape":
+        return [value[0], *value[1:-1], value[-1] + 1]
+    if key == "earth_orientation_rows":
+        rows = {name: list(values) for name, values in value.items()}
+        rows["ut1_utc"] = [*rows["ut1_utc"], 99999]
+        return rows
+    raise AssertionError(f"no perturbation for {key}")
+
+
+def test_every_header_field_is_covered_by_the_file_digest(interrupted):
+    """Changing any header field, the file still valid JSON, is refused."""
+    from radiosim.jobs.checkpoint import _HEADER_KEYS
+
+    tmp_path, mapping, runs, run_id = interrupted
+    target = _blocks(runs, run_id)[0]
+    original = target.read_bytes()
+    header, payload, _ = _parts(target)
+    assert set(header) == _HEADER_KEYS
+    for key in sorted(_HEADER_KEYS):
+        changed = dict(header)
+        changed[key] = _perturbed(key, header[key])
+        _rewrite(target, changed, payload, reseal=False)
+        with pytest.raises(CheckpointDamagedError, match="file SHA-256") as caught:
+            _resume(tmp_path, runs, run_id, mapping)
+        assert str(target) in str(caught.value), key
+        target.write_bytes(original)
+
+
+def _refused_after(interrupted: Any, edit: Callable[[bytes], bytes]) -> None:
+    tmp_path, mapping, runs, run_id = interrupted
+    target = _blocks(runs, run_id)[0]
+    data = target.read_bytes()
+    changed = edit(data)
+    assert len(changed) == len(data) and changed != data
+    target.write_bytes(changed)
+    with pytest.raises(CheckpointDamagedError, match="file SHA-256") as caught:
+        _resume(tmp_path, runs, run_id, mapping)
+    assert str(target) in str(caught.value)
+
+
+def test_a_flipped_compiled_kernel_flag_is_refused(interrupted):
+    """The flag enters provenance_sha256: one word changed, length kept."""
+    old = b'"compiled_kernel_called":false'
+    new = b'"compiled_kernel_called":true '
+    _refused_after(interrupted, lambda data: data.replace(old, new, 1))
+
+
+def test_one_changed_digit_of_an_earth_orientation_row_is_refused(interrupted):
+    """The rows enter provenance_sha256: one digit of one row index changed."""
+
+    def edit(data: bytes) -> bytes:
+        position = data.index(b'"ut1_utc":[') + len(b'"ut1_utc":[')
+        digit = data[position : position + 1]
+        assert digit.isdigit(), "no UT1-UTC row was recorded"
+        other = b"8" if digit != b"8" else b"9"
+        return data[:position] + other + data[position + 1 :]
+
+    _refused_after(interrupted, edit)
+
+
+def test_any_single_byte_change_anywhere_in_a_block_is_refused(interrupted):
+    """Every byte of a named file: magic, length, header, payload, trailer."""
+    from radiosim.jobs.checkpoint import _read_block
+
+    tmp_path, mapping, runs, run_id = interrupted
+    target = _blocks(runs, run_id)[0]
+    original = target.read_bytes()
+    identity = _stored_identity_sha256(runs, run_id)
+    assert _read_block(target, identity).path == target
+    for position in range(len(original)):
+        for mask in (0x01, 0x80):
+            data = bytearray(original)
+            data[position] ^= mask
+            target.write_bytes(bytes(data))
+            with pytest.raises(CheckpointDamagedError) as caught:
+                _read_block(target, identity)
+            assert str(target) in str(caught.value), position
+    target.write_bytes(original)
+    # And through a real resume, for one header byte and one payload byte.
+    _, payload, _ = _parts(target)
+    for position in (len(original) - len(payload) - 40, len(original) - 40):
+        data = bytearray(original)
+        data[position] ^= 0x01
+        target.write_bytes(bytes(data))
+        with pytest.raises(CheckpointDamagedError):
+            _resume(tmp_path, runs, run_id, mapping)
+    target.write_bytes(original)
+
+
+def _stored_identity_sha256(runs: Path, run_id: str) -> str:
+    import json
+
+    stored = json.loads((runs / f"{run_id}.partial" / "identity.json").read_text())
+    return stored["identity_sha256"]
+
+
+@pytest.mark.parametrize(
+    "field", ["label", "n_times", "workers", "share_start", "share_stop"]
+)
+def test_every_file_of_a_chain_names_the_same_pass_and_share(interrupted, field):
+    """Compared on each file, not only the first (forged, resealed file)."""
+    tmp_path, mapping, runs, run_id = interrupted
+    blocks = _blocks(runs, run_id)
+    assert len(blocks) >= 2, "the interruption must leave a chain of files"
+    later = blocks[-1]
+    header, payload, _ = _parts(later)
+    header[field] = _perturbed(field, header[field])
+    _rewrite(later, header, payload, reseal=True)
+    with pytest.raises(CheckpointDamagedError, match="disagrees with") as caught:
+        _resume(tmp_path, runs, run_id, mapping)
+    assert str(later) in str(caught.value)
+
+
+def test_a_resealed_file_with_another_payload_is_refused(interrupted):
+    """Behind the file digest, the payload digest still binds the payload."""
+    tmp_path, mapping, runs, run_id = interrupted
+    target = _blocks(runs, run_id)[0]
+    header, payload, _ = _parts(target)
+    changed = bytearray(payload)
+    changed[0] ^= 0x01
+    _rewrite(target, header, bytes(changed), reseal=True)
+    with pytest.raises(CheckpointDamagedError, match="payload SHA-256"):
+        _resume(tmp_path, runs, run_id, mapping)
+
+
+def test_a_block_file_without_its_trailer_is_refused(interrupted):
+    tmp_path, mapping, runs, run_id = interrupted
+    target = _blocks(runs, run_id)[0]
+    target.write_bytes(target.read_bytes()[:-32])
+    with pytest.raises(CheckpointDamagedError, match="file SHA-256"):
+        _resume(tmp_path, runs, run_id, mapping)
+
+
+class _RecordedReads:
+    """The two methods of the Earth-orientation use record a store touches."""
+
+    def __init__(self) -> None:
+        self.added: dict[str, set[int]] = {}
+
+    def add(self, quantity: str, rows: Any) -> None:
+        self.added.setdefault(quantity, set()).update(int(row) for row in rows)
+
+    def rows(self, quantity: str) -> list[int]:
+        return sorted(self.added.get(quantity, ()))
+
+
+def _store_for(runs: Path, run_id: str) -> Any:
+    import json
+
+    from radiosim.jobs.checkpoint import CheckpointStore
+
+    directory = runs / f"{run_id}.partial"
+    components = json.loads((directory / "identity.json").read_text())["components"]
+    store = CheckpointStore(
+        directory, every_seconds=0.0, resuming=True, cancel_requested=lambda: False
+    )
+    return store, components
+
+
+def test_a_resume_restores_the_earth_orientation_rows_its_blocks_record(interrupted):
+    """The rows each block recorded are merged into the resume's use record."""
+    _, _, runs, run_id = interrupted
+    expected: dict[str, set[int]] = {}
+    for path in _blocks(runs, run_id):
+        header, _, _ = _parts(path)
+        for quantity, rows in header["earth_orientation_rows"].items():
+            expected.setdefault(quantity, set()).update(rows)
+    assert expected["ut1_utc"], "the interrupted run recorded no UT1-UTC row"
+    store, components = _store_for(runs, run_id)
+    reads = _RecordedReads()
+    store.begin_run(components, earth_orientation_reads=reads, compiled_calls=lambda: 0)
+    assert {name: rows for name, rows in reads.added.items() if rows} == {
+        name: rows for name, rows in expected.items() if rows
+    }
+
+
+def test_a_row_only_a_block_recorded_reaches_the_use_record(interrupted):
+    """A row the resume never reads itself still enters its use record."""
+    _, _, runs, run_id = interrupted
+    target = _blocks(runs, run_id)[0]
+    header, payload, _ = _parts(target)
+    header["earth_orientation_rows"]["polar_motion"] = [
+        *header["earth_orientation_rows"]["polar_motion"],
+        424242,
+    ]
+    _rewrite(target, header, payload, reseal=True)
+    store, components = _store_for(runs, run_id)
+    reads = _RecordedReads()
+    store.begin_run(components, earth_orientation_reads=reads, compiled_calls=lambda: 0)
+    assert 424242 in reads.added["polar_motion"]
+
+
+@pytest.mark.parametrize("called", [False, True])
+def test_the_compiled_kernel_flag_of_a_block_is_restored(interrupted, called):
+    _, _, runs, run_id = interrupted
+    blocks = _blocks(runs, run_id)
+    for path in blocks:
+        header, payload, _ = _parts(path)
+        header["compiled_kernel_called"] = False
+        _rewrite(path, header, payload, reseal=True)
+    if called:
+        header, payload, _ = _parts(blocks[-1])
+        header["compiled_kernel_called"] = True
+        _rewrite(blocks[-1], header, payload, reseal=True)
+    store, components = _store_for(runs, run_id)
+    store.begin_run(
+        components, earth_orientation_reads=_RecordedReads(), compiled_calls=lambda: 0
+    )
+    assert store.restored_kernel_called is called
+
+
+def test_a_checkpoint_of_the_earlier_layout_is_refused(interrupted):
+    """No backward compatibility: a v1 identity names ``checkpoint_format``."""
+    import json
+
+    tmp_path, mapping, runs, run_id = interrupted
+    path = runs / f"{run_id}.partial" / "identity.json"
+    stored = json.loads(path.read_text())
+    stored["components"]["checkpoint_format"] = "radiosim.run-checkpoint.v1"
+    path.write_text(json.dumps(stored))
+    assert _refused_components(tmp_path, runs, run_id, mapping) == (
+        "checkpoint_format",
+    )
