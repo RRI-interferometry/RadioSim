@@ -791,11 +791,21 @@ def test_a_squinted_single_feed_sees_its_own_displaced_beam(
             ],
         },
         {
+            "default": {"feeds": pair("linear", (80.0, 3.0), (-5.0, -2.0))},
+            "overrides": [
+                _override(1, feeds=pair("linear", (80.0, 3.0), (-5.0, -30.0)))
+            ],
+        },
+        {
             "default": {"single_feed": single("x", 30.0, 0.0)},
             "overrides": [_override(1, single_feed=single("y", 30.0, 0.0))],
         },
     ],
-    ids=["pairs-sharing-the-second-feed", "x-and-y-at-one-orientation"],
+    ids=[
+        "pairs-sharing-the-second-feed",
+        "pairs-differing-only-in-the-second-ellipticity",
+        "x-and-y-at-one-orientation",
+    ],
 )
 def test_squinted_antennas_with_different_receptors_have_different_response_keys(
     tmp_path: Path, receptors: dict[str, object]

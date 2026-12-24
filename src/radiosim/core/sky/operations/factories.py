@@ -357,7 +357,7 @@ def polarization_fraction_message(linear: float, circular: float) -> str | None:
     if total > 1.0 + 2.0 * math.ulp(1.0):
         return (
             f"polarization_fraction={linear!r} and stokes_v_fraction={circular!r} "
-            f"give a total polarized fraction of {total:.6g}, above 1: no source "
+            f"give a total polarized fraction of {total!r}, above 1: no source "
             "has Q^2 + U^2 + V^2 > I^2."
         )
     return None

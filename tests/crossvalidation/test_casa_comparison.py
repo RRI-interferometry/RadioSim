@@ -374,7 +374,14 @@ def _write_ms(
         frequencies_hz=frequencies,
         channel_width_hz=CHANNEL_WIDTH_HZ,
         output=work / "out",
-        beams={"mode": "shared_fits", "beam": {"kind": "fits", "path": str(beamfits)}},
+        beams={
+            "mode": "shared_fits",
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": str(beamfits),
+            },
+        },
     )
     mapping["receptors"] = {
         "default": {"basis": basis, "feed_rotation_deg": 0.0},

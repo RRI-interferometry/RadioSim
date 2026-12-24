@@ -12,7 +12,7 @@ Usage:
 
 With precision control:
     >>> from radiosim.core.precision import PrecisionConfig
-    >>> backend = get_backend("jax", precision="mixed")  # runtime-default device
+    >>> backend = get_backend("jax", device="runtime_default", precision="mixed")
 
 Note: JAX does not support float128/complex256. Precision configurations
 requesting float128 will automatically fall back to float64 with a warning.
@@ -26,7 +26,11 @@ from typing import TYPE_CHECKING, Any, Union
 import numpy as np
 from typing_extensions import override
 
-from radiosim.backends.base import ArrayBackend, BackendNotAvailableError
+from radiosim.backends.base import (
+    ArrayBackend,
+    BackendNotAvailableError,
+    require_jax_device_request,
+)
 
 if TYPE_CHECKING:
     from radiosim.core.precision import PrecisionConfig
@@ -55,6 +59,35 @@ def _load_jax() -> bool:
     jax = _jax
     jnp = _jnp
     return True
+
+
+def _select_indexed_device(devices: Any, kind: str, device_index: int) -> Any:
+    """Return the one device of ``devices`` whose JAX ``id`` is ``device_index``.
+
+    Strict: an id the runtime does not report is refused with the ids it does
+    report, and a device another process owns is refused, never replaced.
+    """
+    matches = [candidate for candidate in devices if int(candidate.id) == device_index]
+    if not matches:
+        present = sorted(int(candidate.id) for candidate in devices)
+        raise BackendNotAvailableError(
+            f"No JAX {kind} device has id {device_index}; this runtime reports "
+            f"{kind} id(s) {present}. The run is refused rather than moved to "
+            "another device. Note that CUDA_VISIBLE_DEVICES renumbers GPUs from 0."
+        )
+    if len(matches) > 1:
+        raise BackendNotAvailableError(
+            f"The JAX runtime reports {len(matches)} {kind} devices with id "
+            f"{device_index}; the request does not name one device."
+        )
+    selected = matches[0]
+    process_index = getattr(selected, "process_index", None)
+    if process_index is not None and int(process_index) != int(jax.process_index()):
+        raise BackendNotAvailableError(
+            f"JAX {kind} id {device_index} belongs to process {process_index}, "
+            f"not to this process ({jax.process_index()})."
+        )
+    return selected
 
 
 #: ``jax.numpy`` functions that create an array from something other than a JAX
@@ -161,17 +194,26 @@ class JAXBackend(ArrayBackend):
 
     def __init__(
         self,
-        device: str | None = None,
+        *,
+        device: str,
+        device_index: int | None = None,
         precision: Union["PrecisionConfig", str] | None = None,
     ):
         """Initialize JAX backend.
 
         Parameters
         ----------
-        device : str or None
-            ``None`` uses JAX's runtime-default device. Explicit ``'cpu'``,
-            ``'gpu'``, or ``'tpu'`` values are strict requirements and never
-            fall back to another device.
+        device : str
+            Required, one of ``'cpu'``, ``'gpu'``, ``'tpu'`` or
+            ``'runtime_default'``. The first three are strict requirements and
+            never fall back to another device; ``'runtime_default'`` takes the
+            device the JAX runtime defaults to (``jax.devices()[0]``).
+        device_index : int or None
+            Required with ``'gpu'`` and ``'tpu'``, refused with ``'cpu'`` and
+            ``'runtime_default'``: the JAX ``id`` of the device to use
+            (``cuda:1`` is id 1). An id the runtime does not report is refused,
+            never replaced by another device. ``'cpu'`` computes on the first
+            CPU device JAX reports.
         precision : PrecisionConfig, str, or None
             Precision configuration. Can be:
             - None: Use the ``double`` precision preset
@@ -181,9 +223,16 @@ class JAXBackend(ArrayBackend):
 
         Raises
         ------
+        JAXDeviceRequiredError
+            If ``device`` is missing or unknown, ``device_index`` is missing
+            with ``'gpu'`` or ``'tpu'``, or given with another device. Checked
+            before JAX is imported.
         BackendNotAvailableError
-            If JAX is not installed or device unavailable
+            If JAX is not installed or the requested device is unavailable
         """
+        device, device_index = require_jax_device_request(
+            device, device_index, call="JAXBackend()"
+        )
         try:
             loaded = _load_jax()
         except Exception as exc:
@@ -210,49 +259,43 @@ class JAXBackend(ArrayBackend):
                 "The installed JAX runtime could not enable x64 support."
             ) from exc
 
-        if device not in {None, "cpu", "gpu", "tpu"}:
-            raise BackendNotAvailableError(
-                "Unknown JAX device requirement "
-                f"{device!r}; expected one of cpu, gpu, tpu, or None."
-            )
-
         self._device_type = device
+        self._device_index = device_index
         self._xp = _JAXArrayNamespace(self)
         self._compiled_calls = 0
 
-        # Query no platform when the caller requested JAX's runtime default.
+        # Query no platform when the caller asked for JAX's runtime default.
         # Named devices are requirements, not preferences.
         try:
-            self.devices = jax.devices() if device is None else jax.devices(device)
-        except Exception as exc:
-            requirement = "runtime-default" if device is None else device
-            raise BackendNotAvailableError(
-                f"The JAX {requirement} device requirement is unavailable."
-            ) from exc
-
-        if self.devices:
-            actual_platforms = sorted(
-                {str(candidate.platform) for candidate in self.devices}
+            self.devices = (
+                jax.devices() if device == "runtime_default" else jax.devices(device)
             )
-            unsupported = set(actual_platforms) - {"cpu", "gpu", "tpu"}
-            if unsupported:
-                raise BackendNotAvailableError(
-                    "The JAX runtime reported unsupported device platform(s) "
-                    f"{sorted(unsupported)}; expected cpu, gpu, or tpu."
-                )
-            if device is not None and any(
-                str(candidate.platform) != device for candidate in self.devices
-            ):
-                raise BackendNotAvailableError(
-                    f"The JAX {device} device requirement resolved to "
-                    f"{actual_platforms}, so the runtime result was rejected."
-                )
+        except Exception as exc:
+            raise BackendNotAvailableError(
+                f"The JAX {device} device requirement is unavailable."
+            ) from exc
+        if not self.devices:
+            raise BackendNotAvailableError(f"No JAX {device} devices are available.")
+        actual_platforms = sorted(
+            {str(candidate.platform) for candidate in self.devices}
+        )
+        unsupported = set(actual_platforms) - {"cpu", "gpu", "tpu"}
+        if unsupported:
+            raise BackendNotAvailableError(
+                "The JAX runtime reported unsupported device platform(s) "
+                f"{sorted(unsupported)}; expected cpu, gpu, or tpu."
+            )
+        if device != "runtime_default" and any(
+            str(candidate.platform) != device for candidate in self.devices
+        ):
+            raise BackendNotAvailableError(
+                f"The JAX {device} device requirement resolved to "
+                f"{actual_platforms}, so the runtime result was rejected."
+            )
+        if device_index is None:
             self.device = self.devices[0]
         else:
-            requirement = "runtime-default" if device is None else device
-            raise BackendNotAvailableError(
-                f"No JAX {requirement} devices are available."
-            )
+            self.device = _select_indexed_device(self.devices, device, device_index)
         if str(self.device.platform) == "gpu":
             _refuse_a_gpu_that_cannot_compile(self.device)
 

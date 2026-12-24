@@ -142,8 +142,18 @@ class WorkflowExecutionPlan:
         )
 
 
+def _note_job_error(error: BaseException | str) -> None:
+    """Give the active job (if any) the error its record reports on failure."""
+    from radiosim.jobs.hooks import active_job
+
+    job = active_job()
+    if job is not None:
+        job.note_error(error)
+
+
 def render_workflow_error(error: RuntimeError, *, command: str) -> None:
     """Render one typed workflow failure without traceback."""
+    _note_job_error(error)
     click.echo(f"Workflow failed for {command} — {error}")
 
 
@@ -154,12 +164,16 @@ def render_configuration_error(
 ) -> None:
     """Render every production issue in stable resolver order."""
     category = _ERROR_LABELS.get(type(error).__name__, "resolution")
-    click.echo(
+    lines = [
         f"Configuration invalid for {command} ({category}) — "
         f"{len(error.issues)} issue(s)"
+    ]
+    lines.extend(
+        f"  [{index}] {issue.render()}" for index, issue in enumerate(error.issues, 1)
     )
-    for index, issue in enumerate(error.issues, 1):
-        click.echo(f"  [{index}] {issue.render()}")
+    _note_job_error("\n".join(lines))
+    for line in lines:
+        click.echo(line)
 
 
 def _precision_summary(config: PrecisionConfig) -> str:
@@ -758,6 +772,12 @@ def run_cli_workflow(
     )
 
     target = execution_plan.target
+    from radiosim.jobs.hooks import RunCancelled, active_job, check_cancel
+
+    job = active_job()
+    if job is not None:
+        job.set_output_path(target)
+        job.set_phase("staging the run directory", cooperative=True)
     parent_fd: int | None = None
     staging: Path | None = None
     staging_identity: tuple[int, int, int] | None = None
@@ -831,6 +851,13 @@ def run_cli_workflow(
         artifact_paths = tuple(staging / name for name in artifact_names)
         _ = write_workflow_manifest(staging, artifact_paths)
         _fsync_staged_tree(staging)
+        # The last cancel point: a cancel requested while the run was staged
+        # stops here, and the failure path below removes the staging
+        # directory, so the target is never published incomplete.  Once
+        # publication starts it completes.
+        check_cancel()
+        if job is not None:
+            job.set_phase("publishing", cooperative=True)
         if execution_plan.publish_mode == "no_clobber":
             publish_directory_no_clobber(staging, target, parent_fd)
             staging = None
@@ -893,7 +920,7 @@ def run_cli_workflow(
                     error = PartialCleanupError(staging)
                     error.add_note(f"cleanup failure: {cleanup_error!r}")
                     raise error from exc
-        if isinstance(exc, (ResultIOError, WorkflowOutputError)):
+        if isinstance(exc, (ResultIOError, WorkflowOutputError, RunCancelled)):
             raise
         if published:
             raise AtomicWriteError(

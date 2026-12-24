@@ -99,6 +99,7 @@ def beams_block(path: Path, **options: Any) -> dict[str, Any]:
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
+            "angular_interpolation": "bilinear",
             "path": str(path),
             "normalization": FULL,
             "frequency_interpolation": "linear",
@@ -296,7 +297,12 @@ def test_the_config_rejects_preparation_outside_the_full_efield_subset(
 ) -> None:
     with pytest.raises(ValidationError):
         FITSBeamSourceConfig.model_validate(
-            {"kind": "fits", "path": "beam.beamfits", **options}
+            {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": "beam.beamfits",
+                **options,
+            }
         )
 
 
@@ -319,7 +325,11 @@ def _run(work: Path, beam: dict[str, Any]) -> Any:
     from tests.fixtures.configs import valid_config_mapping
 
     mapping = valid_config_mapping(
-        work, beams={"mode": "shared_fits", "beam": {"kind": "fits", **beam}}
+        work,
+        beams={
+            "mode": "shared_fits",
+            "beam": {"kind": "fits", "angular_interpolation": "bilinear", **beam},
+        },
     )
     mapping["workflow"]["save_results"] = False
     simulator = Simulator.from_mapping(mapping, base_dir=work)
@@ -361,7 +371,15 @@ def test_an_authored_setting_enters_both_echoes_and_both_hashes(
     def run(extra: dict[str, Any]) -> Any:
         mapping = valid_config_mapping(
             tmp_path,
-            beams={"mode": "shared_fits", "beam": {"kind": "fits", **beam, **extra}},
+            beams={
+                "mode": "shared_fits",
+                "beam": {
+                    "kind": "fits",
+                    "angular_interpolation": "bilinear",
+                    **beam,
+                    **extra,
+                },
+            },
             receptors=receptors,
         )
         mapping["workflow"]["save_results"] = False

@@ -184,7 +184,14 @@ def test_all_analytic_model_variants_parse_with_exact_defaults(model, expected):
     [
         ({"mode": "analytic"}, "AnalyticBeamsConfig"),
         (
-            {"mode": "shared_fits", "beam": {"kind": "fits", "path": "a.fits"}},
+            {
+                "mode": "shared_fits",
+                "beam": {
+                    "kind": "fits",
+                    "angular_interpolation": "bilinear",
+                    "path": "a.fits",
+                },
+            },
             "SharedFITSBeamsConfig",
         ),
         (
@@ -193,7 +200,11 @@ def test_all_analytic_model_variants_parse_with_exact_defaults(model, expected):
                 "assignments": [
                     {
                         "antenna": {"kind": "number", "number": 0},
-                        "beam": {"kind": "fits", "path": "a.fits"},
+                        "beam": {
+                            "kind": "fits",
+                            "angular_interpolation": "bilinear",
+                            "path": "a.fits",
+                        },
                     }
                 ],
             },
@@ -225,7 +236,9 @@ def test_all_four_modes_parse_and_preserve_nested_discriminators(data, expected)
 
 def test_fits_source_has_only_fixed_normalization_and_interpolation_contract():
     module = _beam_config()
-    source = module.FITSBeamSourceConfig(path="beam.fits")
+    source = module.FITSBeamSourceConfig(
+        path="beam.fits", angular_interpolation="bilinear"
+    )
 
     assert source.kind == "fits"
     assert source.path == Path("beam.fits")
@@ -240,14 +253,14 @@ def test_fits_source_has_only_fixed_normalization_and_interpolation_contract():
     ):
         with pytest.raises(ValidationError):
             module.FITSBeamSourceConfig.model_validate(
-                {"path": "beam.fits", field: value}
+                {"path": "beam.fits", "angular_interpolation": "bilinear", field: value}
             )
 
 
 @pytest.mark.parametrize("path", ["", "   ", "$DATA/beam.fits", "${DATA}/b.fits"])
 def test_fits_paths_reject_blank_and_environment_syntax(path):
     with pytest.raises(ValidationError, match="path|environment"):
-        _beam_config().FITSBeamSourceConfig(path=path)
+        _beam_config().FITSBeamSourceConfig(path=path, angular_interpolation="bilinear")
 
 
 @pytest.mark.parametrize("value", [True, False, "1.0", math.nan, math.inf, -math.inf])
@@ -360,11 +373,19 @@ def test_assignment_input_is_copied_frozen_and_order_preserving():
     assignments = [
         {
             "antenna": {"kind": "number", "number": 1},
-            "beam": {"kind": "fits", "path": "b.fits"},
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": "b.fits",
+            },
         },
         {
             "antenna": {"kind": "name", "name": "ANT0"},
-            "beam": {"kind": "fits", "path": "a.fits"},
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": "a.fits",
+            },
         },
     ]
     value = _adapter("BeamsConfig").validate_python(

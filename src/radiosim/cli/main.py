@@ -12,6 +12,9 @@ import click
 from typing_extensions import override
 
 from radiosim.__about__ import __description__, __version__
+from radiosim.cli.config_builder import config_builder
+from radiosim.cli.runs import job_options, recorded_run, runs
+from radiosim.cli.view import view as view_command
 
 _BACKEND_CHOICES = click.Choice(["auto", "numpy", "jax", "dask"])
 BackendStrategy = Literal["auto", "numpy", "jax", "dask"]
@@ -61,9 +64,17 @@ _DASK_CHUNKS_HELP = (
 _JAX_DEVICE_HELP = (
     "JAX backend only, required with it: the device it computes on. 'cpu', "
     "'gpu' and 'tpu' are strict: the run is refused at setup when no such "
-    "device is present, never moved to another. 'runtime_default' is the "
+    "device is present, never moved to another; 'gpu' and 'tpu' also need "
+    "--jax-device-index. 'runtime_default' is the "
     "device the JAX runtime defaults to (the GPU in a CUDA build, the CPU "
     "otherwise). The device used is named in the result's backend provenance"
+)
+
+_JAX_DEVICE_INDEX_HELP = (
+    "JAX backend only: the JAX id of the device of the --jax-device kind "
+    "(0 for cuda:0). Required with 'gpu' and 'tpu', refused with 'cpu' and "
+    "'runtime_default'. An id the machine does not have is refused at setup, "
+    "never replaced by another device"
 )
 
 
@@ -140,6 +151,12 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
     help=_JAX_DEVICE_HELP + " (overrides execution.jax.device)",
 )
 @click.option(
+    "--jax-device-index",
+    type=click.IntRange(min=0),
+    default=None,
+    help=_JAX_DEVICE_INDEX_HELP + " (overrides execution.jax.device_index)",
+)
+@click.option(
     "-v", "--verbose", count=True, help="Increase verbosity (use -vv for debug)"
 )
 @click.option("-q", "--quiet", is_flag=True, help="Suppress non-error output")
@@ -192,6 +209,7 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
     default=None,
     help="Override network mode; omit to preserve the configuration",
 )
+@job_options
 @click.pass_context
 def cli(
     ctx: click.Context,
@@ -201,6 +219,7 @@ def cli(
     backend: BackendStrategy | None,
     dask_chunks: DaskChunks | None,
     jax_device: JaxDeviceChoice | None,
+    jax_device_index: int | None,
     verbose: int,
     quiet: bool,
     export_pol_convention: Literal["sum", "avg"] | None,
@@ -208,14 +227,19 @@ def cli(
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None,
     uvfits_precision: Literal["float32", "float64"] | None,
     offline: bool | None,
+    runs_dir: Path | None,
+    notify_command: str | None,
 ) -> None:
     """RadioSim — Radio Interferometer Visibility Simulator."""
     ctx.ensure_object(dict)
+    ctx.obj["runs_dir"] = runs_dir
+    ctx.obj["notify_command"] = notify_command
     ctx.obj["verbose"] = verbose
     ctx.obj["quiet"] = quiet
     ctx.obj["backend"] = backend
     ctx.obj["dask_chunks"] = dask_chunks
     ctx.obj["jax_device"] = jax_device
+    ctx.obj["jax_device_index"] = jax_device_index
     ctx.obj["antenna_file"] = antenna_file
     ctx.obj["sim_data_dir"] = sim_data_dir
     ctx.obj["offline"] = offline
@@ -230,6 +254,7 @@ def cli(
                     backend=backend,
                     dask_chunks=dask_chunks,
                     jax_device=jax_device,
+                    jax_device_index=jax_device_index,
                     verbose=verbose,
                     quiet=quiet,
                     offline=offline,
@@ -363,6 +388,12 @@ def cli(
     help=_JAX_DEVICE_HELP,
 )
 @click.option(
+    "--jax-device-index",
+    type=click.IntRange(min=0),
+    default=None,
+    help=_JAX_DEVICE_INDEX_HELP,
+)
+@click.option(
     "--latitude",
     required=True,
     type=float,
@@ -480,6 +511,7 @@ def simulate(
     backend: BackendStrategy,
     dask_chunks: DaskChunks | None,
     jax_device: JaxDeviceChoice | None,
+    jax_device_index: int | None,
     latitude: float,
     longitude: float,
     height: float,
@@ -522,6 +554,7 @@ def simulate(
             backend=backend,
             dask_chunks=dask_chunks,
             jax_device=jax_device,
+            jax_device_index=jax_device_index,
             latitude=latitude,
             longitude=longitude,
             height=height,
@@ -585,11 +618,16 @@ def status(ctx: click.Context, vizier_host: str | None) -> None:
     )
 
 
+cli.add_command(config_builder)
+cli.add_command(view_command)
+
+
 # ---------------------------------------------------------------------------
 # Handler functions — parameters are direct (no Namespace)
 # ---------------------------------------------------------------------------
 
 
+@recorded_run(config_argument="config_flag")
 def run_config_mode(
     config_flag: str | None,
     antenna_file: str | Path | None,
@@ -600,6 +638,7 @@ def run_config_mode(
     offline: bool | None = None,
     dask_chunks: DaskChunks | None = None,
     jax_device: JaxDeviceChoice | None = None,
+    jax_device_index: int | None = None,
     export_pol_convention: Literal["sum", "avg"] | None = None,
     export_feed_label_order: Literal["x_east", "x_north"] | None = None,
     uvfits_antenna_numbers: Literal["keep", "add_one"] | None = None,
@@ -652,6 +691,7 @@ def run_config_mode(
                 backend=backend,
                 dask_chunks=dask_chunks,
                 jax_device=jax_device,
+                jax_device_index=jax_device_index,
                 offline=offline,
                 instrument_source=antenna_override,
             ),
@@ -754,6 +794,7 @@ def run_config_mode(
     return 0
 
 
+@recorded_run(config_argument=None)
 def run_simulate_mode(
     antenna_layout: str,
     telescope_name: str,
@@ -773,6 +814,7 @@ def run_simulate_mode(
     duration_seconds: float = 1.0,
     dask_chunks: DaskChunks | None = None,
     jax_device: JaxDeviceChoice | None = None,
+    jax_device_index: int | None = None,
     time_step_seconds: float = 1.0,
     export_pol_convention: Literal["sum", "avg"] | None = None,
     export_feed_label_order: Literal["x_east", "x_north"] | None = None,
@@ -967,6 +1009,21 @@ def run_simulate_mode(
                 healpix_pixel_measure=healpix_pixel_measure,
                 pixel_sum_accuracy=pixel_sum_accuracy,
             )
+            if jax_device_index is not None and jax_device is None:
+                from radiosim.io.config import ConfigIssue
+
+                raise ConfigSchemaError(
+                    [
+                        ConfigIssue(
+                            "execution.jax.device_index",
+                            "jax_device_index_without_device",
+                            "--jax-device-index needs --jax-device naming the "
+                            "device kind it indexes.",
+                            "Add --jax-device gpu or --jax-device tpu (with "
+                            "--backend jax), or remove --jax-device-index.",
+                        )
+                    ]
+                )
             execution = ExecutionConfig(
                 backend=backend,
                 precision=PrecisionInput(),
@@ -978,7 +1035,9 @@ def run_simulate_mode(
                 jax=(
                     None
                     if jax_device is None
-                    else JaxExecutionConfig(device=jax_device)
+                    else JaxExecutionConfig(
+                        device=jax_device, device_index=jax_device_index
+                    )
                 ),
             )
         except ValidationError as error:
@@ -1263,6 +1322,9 @@ def run_status_mode(verbose: int = 0, vizier_host: str | None = None) -> int:
     )
     console.print()
     return 0
+
+
+cli.add_command(runs)
 
 
 def main() -> None:

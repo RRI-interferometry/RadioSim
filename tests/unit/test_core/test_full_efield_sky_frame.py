@@ -247,6 +247,7 @@ def efield_beams(
         "mode": "shared_fits",
         "beam": {
             "kind": "fits",
+            "angular_interpolation": "bilinear",
             "path": str(path),
             "normalization": FULL_EFIELD_NORMALIZATION,
         },

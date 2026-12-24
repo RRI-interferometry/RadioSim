@@ -25,6 +25,7 @@ _XLA_MESSAGE = (
 
 
 class _FakePascalDevice:
+    id = 0
     platform = "gpu"
     device_kind = "NVIDIA GeForce GTX 1080 Ti"
     compute_capability = "6.1"
@@ -45,7 +46,7 @@ def test_a_gpu_that_cannot_compile_is_refused_at_construction(
     monkeypatch.setattr(jax, "device_put", _fail_like_xla)
 
     with pytest.raises(BackendNotAvailableError) as raised:
-        jax_backend.JAXBackend(device="gpu")
+        jax_backend.JAXBackend(device="gpu", device_index=0)
 
     message = str(raised.value)
     assert "cuda:0" in message
@@ -64,7 +65,7 @@ def test_the_runtime_default_resolving_to_such_a_gpu_is_refused_too(
     monkeypatch.setattr(jax, "device_put", _fail_like_xla)
 
     with pytest.raises(BackendNotAvailableError, match="compute capability 6.1"):
-        jax_backend.JAXBackend(device=None)
+        jax_backend.JAXBackend(device="runtime_default")
 
 
 def test_a_cpu_device_is_not_probed(monkeypatch: pytest.MonkeyPatch) -> None:

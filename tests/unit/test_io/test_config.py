@@ -919,7 +919,11 @@ def test_unsupported_collector_declares_no_capability_gap(tmp_path):
         tmp_path,
         beams={
             "mode": "shared_fits",
-            "beam": {"kind": "fits", "path": "missing.fits"},
+            "beam": {
+                "kind": "fits",
+                "angular_interpolation": "bilinear",
+                "path": "missing.fits",
+            },
         },
         workflow={
             "result_format": "uvfits",

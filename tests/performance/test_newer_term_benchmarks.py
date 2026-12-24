@@ -64,6 +64,7 @@ from tests.fixtures.configs import (
 from tests.performance.test_backend_benchmarks import (
     BACKEND_SELECTION,
     MEASURED_BACKENDS,
+    _benchmark_gpu_index,
 )
 from tests.unit.test_backends import test_public_path_parity as cases
 
@@ -169,7 +170,10 @@ def _simulator(work: Path, row: TermRow, backend: str, blocks: dict[str, Any]):
         sky_sources=_sky(row.representation),
         visibility=visibility,
         execution=(
-            {"backend": "jax", "jax": {"device": "gpu"}}
+            {
+                "backend": "jax",
+                "jax": {"device": "gpu", "device_index": _benchmark_gpu_index()},
+            }
             if backend == "gpu"
             else backend_execution(backend)
         ),

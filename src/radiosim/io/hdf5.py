@@ -66,7 +66,7 @@ from radiosim.io.result_errors import (
 )
 
 SCHEMA_NAME: Final = "radiosim.visibility"
-SCHEMA_VERSION: Final = "7.0.0"
+SCHEMA_VERSION: Final = "8.0.0"
 #: The per-sample time arrays of ``resolved_config.observation.time_grid``,
 #: each with the ``coordinates/time`` dataset that stores it.  Since schema
 #: ``6.0.0`` the file stores each array once, as that dataset: the copy inside
@@ -98,6 +98,8 @@ _ROOT_ATTRIBUTES: Final = {
     "dimension_order",
     "visibility_unit",
     "pol_convention",
+    #: The run id (schema ``8.0.0``), in neither fingerprint.
+    "run_id",
 }
 _ROOT_ATTRIBUTE_READ_ORDER: Final = (
     "schema_name",
@@ -108,6 +110,7 @@ _ROOT_ATTRIBUTE_READ_ORDER: Final = (
     "dimension_order",
     "visibility_unit",
     "pol_convention",
+    "run_id",
 )
 _GROUPS: Final = {
     "coordinates",
@@ -240,7 +243,7 @@ _JSON_PATHS: Final = {
     "provenance/earth_orientation_json": "earth_orientation",
 }
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-#: A schema-``7.0.0`` result solves at most two components, so a longer
+#: A schema-``8.0.0`` result solves at most two components, so a longer
 #: component list is forged.  The bound is checked before the sequence is walked, so a hostile
 #: file cannot make the reader iterate an attacker-sized list.
 _MAX_SOLVED_COMPONENTS: Final = 2
@@ -663,6 +666,7 @@ def _prepare_result(result: object) -> _PreparedResult:
             performance_snapshot=performance,
             history=history,
             earth_orientation=dict(typed.earth_orientation),
+            run_id=typed.run_id,
             radiosim_version=typed.radiosim_version,
             expected_scientific_sha256=typed.scientific_sha256,
             expected_provenance_sha256=typed.provenance_sha256,
@@ -897,6 +901,8 @@ def _write_hdf5_content(
         ("dimension_order", DIMENSION_ORDER),
         ("visibility_unit", VISIBILITY_UNIT),
         ("pol_convention", POL_CONVENTION),
+        # Which run made the result; in neither fingerprint.
+        ("run_id", result.run_id),
     ):
         _set_root_text_attribute(handle, h5py, key, value)
 
@@ -1249,7 +1255,7 @@ def write_result_hdf5(
     *,
     overwrite: bool = False,
 ) -> Path:
-    """Write a complete ``radiosim.visibility`` 7.0.0 result atomically.
+    """Write a complete ``radiosim.visibility`` 8.0.0 result atomically.
 
     Parameters
     ----------
@@ -3060,6 +3066,8 @@ def _load_open_file(
             performance_snapshot=cast(dict[str, object], snapshots["performance"]),
             history=cast(list[str], snapshots["history"]),
             earth_orientation=cast(dict[str, object], snapshots["earth_orientation"]),
+            # In neither fingerprint; validated as a run id, not verified.
+            run_id=root["run_id"],
             # Verified against the producer version the file records, never the
             # reader's installed version: a release change must not make a
             # saved result unreadable, and an edit to this attribute still
@@ -3101,14 +3109,14 @@ def load_result_hdf5(
     *,
     limits: HDF5ReadLimits = HDF5ReadLimits(),
 ) -> LoadedSimulationResult:
-    """Load and fully validate a ``radiosim.visibility`` 7.0.0 result.
+    """Load and fully validate a ``radiosim.visibility`` 8.0.0 result.
 
     No partial result is returned. Structural metadata and all allocation
     limits are validated before science payloads are read.
 
     Compatibility is keyed on the file's *format* (``schema_version``), never on
-    the RadioSim release that wrote it: a ``7.0.0`` file written by any release
-    loads under any release that reads ``7.0.0``, and an unknown format is
+    the RadioSim release that wrote it: an ``8.0.0`` file written by any release
+    loads under any release that reads ``8.0.0``, and an unknown format is
     refused with :class:`UnsupportedSchemaVersionError`.  The producer release
     (``radiosim_version``) is metadata: it is verified as part of
     ``provenance_sha256``, reported as ``LoadedSimulationResult.radiosim_version``,

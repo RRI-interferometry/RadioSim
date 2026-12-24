@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable, Mapping
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Final, Literal, LiteralString, cast, get_args
 
 import numpy as np
@@ -238,6 +239,106 @@ def get_dtype_size(precision: PrecisionLevel, complex_type: bool = False) -> int
 #: There is no precision key for it.
 PHASE_PATH_REAL_DTYPE: Final = np.float64
 PHASE_PATH_COMPLEX_DTYPE: Final = np.complex128
+
+
+# =============================================================================
+# Exact constants at the working precision
+# =============================================================================
+
+
+def prefactor_dtype(dtype: Any) -> np.dtype:
+    """Return the dtype a scalar prefactor is formed in for values of ``dtype``.
+
+    Prefactors (unit and brightness factors, frequency ratios, logarithms of
+    frequencies) have always been formed in ``float64``; values stored wider
+    (the ``extended`` preset's ``long double`` where it is wider than
+    ``float64``) take them at their own width, so the factor does not round the
+    values to ``float64``. Narrower values keep ``float64`` prefactors, which
+    keeps the ``single``, ``mixed`` and ``double`` arithmetic as it was.
+    """
+    resolved = np.dtype(dtype)
+    if resolved.kind != "f":
+        raise TypeError(f"prefactor_dtype needs a real float dtype, got {resolved}.")
+    return np.dtype(np.result_type(np.float64, resolved))
+
+
+def exact_fraction(value: Any) -> Fraction:
+    """Return the exact rational value of a finite float (any width).
+
+    ``value`` may be a Python float, a NumPy floating scalar or a 0-d array; a
+    ``long double`` is read through its own ``as_integer_ratio``, never through
+    ``float64``.
+    """
+    scalar = np.asarray(value)[()]
+    if not isinstance(scalar, np.floating | float):
+        scalar = np.float64(scalar)
+    if not np.isfinite(scalar):
+        raise ValueError(f"exact_fraction needs a finite value, got {value!r}.")
+    numerator, denominator = scalar.as_integer_ratio()
+    return Fraction(numerator, denominator)
+
+
+def round_fraction(value: Fraction, dtype: Any) -> np.floating[Any]:
+    """Round an exact rational once, to nearest even, to the float ``dtype``.
+
+    The result is the correctly rounded ``dtype`` value of ``value`` for every
+    binary float NumPy has (``float16`` to a quad ``long double``), formed in
+    integer arithmetic so no intermediate ``float64`` is involved. Values whose
+    result would be subnormal, zero by underflow, or overflow are refused.
+    """
+    resolved = np.dtype(dtype)
+    if resolved.kind != "f":
+        raise TypeError(f"round_fraction needs a real float dtype, got {resolved}.")
+    scalar_type = resolved.type
+    if value == 0:
+        return scalar_type(0)
+    info = np.finfo(resolved)
+    precision = int(info.nmant) + 1
+    negative = value < 0
+    numerator = abs(value.numerator)
+    denominator = value.denominator
+    # Choose ``shift`` so that 2**(precision-1) <= value * 2**shift < 2**precision.
+    shift = precision - 1 - (numerator.bit_length() - denominator.bit_length())
+    while True:
+        if shift >= 0:
+            quotient, remainder = divmod(numerator << shift, denominator)
+            divisor = denominator
+        else:
+            divisor = denominator << -shift
+            quotient, remainder = divmod(numerator, divisor)
+        if quotient >= 1 << precision:
+            shift -= 1
+        elif quotient < 1 << (precision - 1):
+            shift += 1
+        else:
+            break
+    twice = 2 * remainder
+    if twice > divisor or (twice == divisor and quotient & 1):
+        quotient += 1
+    exponent = quotient.bit_length() - 1 - shift
+    if exponent < int(info.minexp) or exponent > int(info.maxexp) - 1:
+        raise ValueError(
+            f"round_fraction: {float(value)!r} is outside the normal range of "
+            f"{resolved}."
+        )
+    # Assemble the integer significand a few bits at a time (at most 32, and
+    # fewer than the format's own significand, so each chunk and the chunk
+    # radix are exact in ``dtype`` and in float64): every partial value is a
+    # prefix of ``quotient`` and fits in ``precision`` bits, so each step is
+    # exact, and so is the power-of-two scaling.
+    chunk_bits = min(32, int(info.nmant))
+    mask = (1 << chunk_bits) - 1
+    chunks: list[int] = []
+    remaining = quotient
+    while remaining:
+        chunks.append(remaining & mask)
+        remaining >>= chunk_bits
+    radix = scalar_type(1 << chunk_bits)
+    significand = scalar_type(0)
+    for chunk in reversed(chunks):
+        significand = significand * radix + scalar_type(chunk)
+    result = np.ldexp(significand, -shift)
+    return scalar_type(-result if negative else result)
 
 
 class _StrictFrozenPrecisionModel(BaseModel):
@@ -832,6 +933,10 @@ __all__ = [
     "get_real_dtype",
     "get_complex_dtype",
     "get_dtype_size",
+    # Exact constants at the working precision
+    "prefactor_dtype",
+    "exact_fraction",
+    "round_fraction",
     # Config classes
     "SkyModelPrecision",
     "PrecisionConfig",

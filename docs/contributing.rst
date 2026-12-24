@@ -172,6 +172,12 @@ outside pytest uses whatever kernel and dispatch level its CPU selects. Results
 can therefore differ from the pinned digests at round-off between CPU classes,
 and the comparison that
 carries meaning across machines is the tolerance predicate, never the digest.
+Within one cell ``era00`` runs one binary on the same instants, so the Earth
+rotation angle does not differ; between cells (osx-arm64 against linux-64) it
+can differ by whole steps of its rounding lattice, and a tolerance for such a
+comparison adds the floor from ``tests/support/era_floor.py``
+(:doc:`user_guide/earth_orientation`, "Agreement across machines and
+simulators") instead of a bare constant.
 
 To measure a cell, run the test on that platform and Python, read the measured
 digest from the failure message (or from ``observed-digests-*.tsv`` when

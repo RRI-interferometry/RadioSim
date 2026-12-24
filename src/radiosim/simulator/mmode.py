@@ -122,8 +122,10 @@ class MModeSimulator(VisibilitySimulator):
     #: integrates and is never a speed or device claim.
     supports_polarization = True
 
-    #: No end-to-end accelerator run of this solver has been measured, so the
-    #: flag stays ``False``.
+    #: ``True`` only for what was measured end to end on a GPU (see
+    #: :attr:`VisibilitySimulator.supports_gpu`).  No end-to-end GPU run of
+    #: this solver has been measured, and its production run computes on the
+    #: host, so the flag stays ``False``.
     supports_gpu = False
 
     @property

@@ -9,13 +9,158 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **``radiosim view``: a self-contained HTML page for a finished run.** It
+  reads a result HDF5 file, or a staged run directory after verifying its
+  manifest, and writes one page that opens offline (BokehJS inlined, no CDN):
+  the run header (fingerprints, solver, ``actual_backend``, precision, the
+  noise, m-mode gate and Earth-orientation records, flagged and NaN products),
+  a baseline / correlation / channel / time explorer, and every renderer
+  ``Simulator.plot()`` offers. ``--context`` is required: ``result_only``, or
+  ``rebuild_inputs``, which re-resolves the stored input document, runs setup
+  without a solve and draws the observability plan and sky-model plots only if
+  the rebuilt configuration and instrument identities equal the stored ones.
+  ``--observability-footprint-step`` sets the planner's footprint step for a
+  long window (stated on the page). Size limits (``--max-explorer-values``,
+  ``--max-renderer-baselines``) are
+  printed on the page and any reduction is labelled. The viewer never writes
+  into the run directory. ``plot_visibility``, ``plot_heatmaps`` and
+  ``plot_modulus_vs_frequency`` now also accept a ``LoadedSimulationResult``;
+  their figures for an in-memory result are unchanged (document JSON identical
+  before and after on 14 cases), and a loaded result draws the same documents
+  as the in-memory result it was saved from. See
+  ``docs/user_guide/result_viewer.rst``.
+
+- **Job layer: run ids, status records, ``radiosim runs`` and a finish
+  notification** (:doc:`user_guide/jobs`). Every ``Simulator.run()`` gives its
+  result a run id (``YYYYMMDDTHHMMSSmmmZ-`` plus 80 random bits in base32;
+  ``SimulationResult.run_id``), in neither ``scientific_sha256`` nor
+  ``provenance_sha256``. Every CLI run writes a status record
+  (``radiosim.run-record.v1``: state, phase, time-step progress, config path and
+  hash, host, pid and process start time, output path, error) to
+  ``--runs-dir``, ``RADIOSIM_RUNS_DIR`` or ``~/.local/state/radiosim/runs``,
+  printed at the start of the run. ``radiosim runs list | show | cancel`` read
+  the records, show a record whose process is gone as ``stale``, and cancel a
+  run from another terminal with ``SIGTERM``: the direct-sum solvers stop at
+  the next time step in every worker, other phases at once, and nothing
+  incomplete is published (exit status 130). ``--notify-command`` runs a
+  command with the run id, final state and record path when a run ends; its
+  failure never changes the run's outcome. ``radiosim.jobs.job()`` gives the
+  same from Python. No server, daemon or socket. Measured overhead: 315 ns per
+  reported time step.
 - ``CITATION.cff`` (Citation File Format 1.2.0) for version 0.5.0, with a
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
   ``pyproject.toml`` and its ``date-released`` against the changelog.
+- **The Earth-rotation-angle floor of a comparison across machines or
+  simulators is stated and derived.** ERFA's ``era00`` returns angles on a
+  lattice of ``ulp`` of its unreduced angle, ``2**-45 = 2.84e-14`` rad from
+  about 2019-08 to 2039-12 (half before, double after), and two evaluations
+  that round differently (osx-arm64 against linux-64, or instants a few
+  picoseconds apart) can land whole steps apart: at most three at 2025-01-01.
+  ``tests/support/era_floor.py`` derives the lattice from the date, the bound
+  of one evaluation against the exact formula, and the visibility floor
+  ``delta (2 pi |b|max / lambda_min + beam slope) S / max|V|``;
+  ``tests/unit/test_era_floor.py`` checks them against ``erfa.era00`` at three
+  epochs and reproduces a flip: two UTC instants one float64 unit apart at
+  2025-01-01 whose ``era00`` values differ by one step move a 1000-wavelength
+  visibility by 1.78e-10, within that step's worst case of 1.79e-10 and 255
+  times its float64 floor. :doc:`user_guide/earth_orientation` states the floor
+  ("Agreement across machines and simulators"). No tolerance in ``tests/``
+  changed: every cross-simulator bound there compares codes in one process on
+  one ERFA build and bit-identical instants, where the floor does not enter.
+  No digest moved.
+
+- **``execution.jax.device_index``, ``--jax-device-index`` and
+  ``SimulationOverrides.jax_device_index``: which device of the named kind
+  runs.** The value is the JAX ``id`` of the device (``cuda:1`` is 1). It is
+  required with ``device: gpu`` and ``tpu`` (``jax_device_index_required``) and
+  refused with ``cpu`` and ``runtime_default`` (``jax_device_index_forbidden``),
+  so ``mmode``, which takes only ``cpu``, refuses it too. Validation reads the
+  value only and still never imports JAX; an id the machine does not have is
+  refused at ``Simulator.setup()`` with ``BackendNotAvailableError`` listing the
+  ids it does have, never replaced by another device. ``actual_backend`` names
+  the selected device. ``get_backend("jax", device=..., device_index=...)`` and
+  ``JAXBackend(device=..., device_index=...)`` take the same rules. Tested
+  against mocked lists of several GPUs and TPU cores; no machine with more than
+  one GPU has run it. A document without the key keeps its digests.
+
+Changed
+^^^^^^^
+
+- **``get_backend("jax")`` must name its device.** A bare call, or
+  ``device=None``, raises the new ``JAXDeviceRequiredError`` (a ``ValueError``,
+  exported from ``radiosim.backends``) naming the four readings ``cpu``,
+  ``gpu``, ``tpu`` and ``runtime_default``, before JAX is imported. It used to
+  take the JAX runtime's default device silently; ``device="runtime_default"``
+  still does, by name. ``device="gpu"`` and ``"tpu"`` (and the
+  ``get_backend("gpu")`` / ``get_backend("tpu")`` aliases) also need
+  ``device_index``. ``JAXBackend`` now takes keyword-only ``device`` (required)
+  and ``device_index``, and an unknown device name raises
+  ``JAXDeviceRequiredError`` instead of ``BackendNotAvailableError``.
+  ``get_backend("auto")`` is unchanged: NumPy, without importing JAX.
+- **``supports_gpu`` is defined in its docstrings and the backends guide:**
+  ``True`` only for what was measured end to end on a GPU. No value changed.
+
+- **Config builder page.** ``radiosim config-builder`` writes one static HTML
+  file that helps write a YAML document. It works offline from disk and makes
+  no network request. The form is compiled from the config models each time
+  the page is written: the JSON schema of ``RadioSimConfig``, every
+  registered sky-source loader ``kind`` with its typed ``options``, the
+  models' own docstrings and refusal messages, and the scalar rules of
+  RadioSim's YAML loader. Required choices start unselected, optional blocks
+  (Jones terms, ``noise``) are added and removed, and the YAML is shown live
+  and can be downloaded. Existing documents can be loaded, from the page or
+  through ``--load``, which reads them with RadioSim's own loader. The
+  page's structure check names what it does not check; ``radiosim validate``
+  stays the authoritative check. Tests run the page's own reader and writer
+  on every ``configs/`` example and compare the resolved runtime inputs. A
+  test fails when a model gains a field that the form does not show. Guide:
+  ``docs/user_guide/config_builder.rst``.
 
 Fixed
 ^^^^^
+
+- **``extended``: brightness factors, Planck prefactors, frequency ratios and
+  ``loglog`` logarithms are formed at ``float128``.** Where ``long double`` is
+  wider than ``float64`` (x86-64), these scalars were formed in ``float64``
+  and then applied to ``float128`` values, so every converted or scaled value
+  carried their rounding: the two Rayleigh-Jeans factors (kelvin per jansky,
+  jansky per kelvin), the Planck prefactors ``2 h nu^3 Omega / c^2`` and
+  ``h nu / k`` (both directions), the ratio of a channel frequency to a
+  reference or break frequency in power-law, log-polynomial,
+  ordinary-polynomial and piecewise spectra, and the frequency logarithms of
+  ``loglog`` resampling. Each is now computed from the exact SI values of
+  ``h``, ``k_B`` and ``c`` (decimal strings, never a rounded float) or from the
+  exactly converted ``float64`` frequencies, and rounded once at the values'
+  width. Measured on x86-64 against a 60-digit evaluation, the largest errors
+  fell from ``1.09e-16`` to ``5.3e-20`` (Rayleigh-Jeans factors), from
+  ``1.74e-15`` to ``3.1e-19`` (Planck, 857 GHz and 2.725 K), from ``8.4e-17``
+  to ``8.7e-20`` (power law and piecewise, index -0.8) and from about
+  ``2e-15`` to ``1.3e-18`` (``loglog``); :doc:`user_guide/backends` has the
+  cases. ``extended`` results on x86-64 move in their last bits wherever these
+  paths run, the HEALPix solver's Rayleigh-Jeans factor included. Values of
+  ``float64`` or narrower keep ``float64`` prefactors: ``single``, ``mixed``
+  and ``double`` are unchanged bit for bit, and so is ``extended`` on arm64
+  macOS, where ``long double`` is ``float64``. ``rayleigh_jeans_factor`` and
+  ``rayleigh_jeans_kelvin_per_jansky`` take a required ``dtype`` (the dtype of
+  the values the factor multiplies); new helpers ``round_fraction``,
+  ``exact_fraction`` and ``prefactor_dtype`` in ``radiosim.core.precision``.
+
+- A result's ``earth_orientation`` record holds only the run's own reads of the
+  pinned IERS table. Reads were noted on the one shared table, so a read made
+  at the same time by other code in the process (another thread, a second
+  ``Simulator``) entered an open run's record, and a run whose own reads were
+  all measured rows could say ``predicted``. A read is now noted to the
+  recordings open in the context that made it, carried into the threads,
+  ``ThreadPoolExecutor`` work and ``Future`` done callbacks of the run
+  (``execution.solver.workers``, the m-mode dense-screen pool); a pool's worker
+  threads belong to no run. Two runs at once in one process each get the
+  record they get alone when one ``pinned_earth_orientation()`` is held around
+  both: the pin sets astropy's process-global table, and two overlapping pins
+  give a different table and empty records. A run made alone records what it did before: ``scientific_sha256``,
+  ``provenance_sha256`` and the record were byte-identical on five documents
+  (rime measured, straddling, straddling with ``solver.workers: 3``,
+  ``Q.time_smearing``, and an m-mode run).
 
 - **A failed import or a Ctrl-C during the CLI's deferred imports is reported
   as itself.** ``radiosim simulate`` and ``radiosim --config`` imported
@@ -73,6 +218,28 @@ Fixed
   run before and after). Nothing in ``src`` calls this function; ``run()``,
   ``save()`` and the CLI were not affected.
 
+Fixed (older review notes)
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+- **A refused ``test_sources`` polarization prints its total in full.** The
+  message formatted the total polarized fraction with ``.6g``, so
+  ``polarization_fraction: 1`` with ``stokes_v_fraction: 1e-7`` was refused
+  with "a total polarized fraction of 1, above 1". It now prints
+  ``1.000000000000005``, the shortest repr of the value compared.
+- **Receptor and dual-reflector guide corrections.** The configuration guide's
+  receptor "Boundaries" paragraph still said single feeds, elliptical or
+  non-orthogonal pairs and frequency-dependent feeds are rejected, which the
+  sections above it had made false; it now names only what is still refused
+  (another ``basis`` value, more than two feeds, a receptor that varies with
+  time). The ``file_normalization: solid_angle`` text states that one constant
+  common to both feeds is RadioSim's reading, not pyuvdata's definition, and the
+  ``linear_response`` text says the blend follows the chord between response
+  rows (a linear feed tabulated at 0 and 80 degrees is at 17.24 degrees a
+  quarter of the way up, where ``linear_angles`` gives 20). The beam-model
+  guide marks its physical-optics table as a one-off measurement without
+  edge currents or spillover whose script is not in the repository, and the
+  shaped-pair density bound as an RMS.
+
 Documentation hosting
 ^^^^^^^^^^^^^^^^^^^^^
 
@@ -106,6 +273,28 @@ Changed
 - New workflow ``.github/workflows/publish.yml``: a ``v*`` tag builds and
   publishes to PyPI through trusted publishing (no stored token), and a manual
   run publishes to TestPyPI only. Nothing has been uploaded to either index.
+- **Breaking (configuration): a FITS beam block must state
+  ``angular_interpolation``.** ``bilinear`` was the silent default; a
+  ``kind: fits`` block without the field is now refused at validation, and the
+  message names both readings (``bilinear``: second order, never beyond the
+  neighbouring samples; ``bicubic``: fourth order, can overshoot). Stating
+  ``bilinear`` reproduces the earlier results to the bit: for one scalar and one
+  full-efield BeamFITS run with the same beam files and run paths, the
+  document without the field at ``0490b6f2`` and the document with
+  ``bilinear`` give the same ``scientific_sha256`` and ``provenance_sha256``.
+  ``docs/user_guide/beam_models.rst`` now says what is interpolated where (real
+  and imaginary parts, the azimuth wrap, the zenith, the horizon, between
+  frequency samples). New tests: an analytic pattern 3 degrees off the zenith
+  sampled at 6 and 3 degrees, where bicubic's error falls by 15 to 18 and
+  bilinear's by 4.0 to 4.5 next to the zenith, beside the wrap and in between;
+  and three pyuvsim 1.4.0 comparisons under pyuvsim's matching
+  ``spline_interp_opts``. A scalar Airy file agrees to 1.0e-14 of the largest
+  visibility under either reading. Full-efield files differ by the two
+  interpolation errors, since pyuvsim interpolates the stored components:
+  crossed dipoles on a 5 degree grid 1.5e-3 (bilinear) and 8.3e-7 (bicubic),
+  and ``HERA_NicCST.beamfits`` with RadioSim's zenith row given to pyuvsim too
+  5.5e-5 and 8.0e-7 (1.7e-4 and 1.05e-4 against the stock file). pyuvsim's own
+  default spline is bicubic.
 
 [0.5.0] - 2026-12-22
 --------------------

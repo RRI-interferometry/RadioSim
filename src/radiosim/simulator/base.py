@@ -247,8 +247,15 @@ class VisibilitySimulator(ABC):
     @property
     def supports_gpu(self) -> bool:
         """
-        Whether an end-to-end accelerator run of this simulator has been
-        measured.
+        Whether this simulator has been measured end to end on a GPU.
+
+        Meaning (owner decision, 2026-12-23): ``True`` only for what was
+        measured end to end on a GPU, that is a complete ``Simulator`` run
+        through the JAX backend on a named GPU, compared with NumPy and
+        recorded. It says nothing about GPU types, problems or devices that
+        were not measured, and it never changes because a GPU-capable JAX can
+        be imported or a device is present (``execution.jax.device`` and
+        ``device_index`` choose a device; they do not establish this flag).
 
         This is a claim about evidence, not about whether an accelerator
         library can be imported, and not about speed. ``RIMESimulator`` returns
@@ -304,7 +311,7 @@ class VisibilitySimulator(ABC):
         backend : ArrayBackend
             Computation backend instance from radiosim.backends.
             Provides array operations (numpy-like API) and device management.
-            Use get_backend("numpy"), get_backend("jax"), etc.
+            Use get_backend("numpy"), get_backend("jax", device="cpu"), etc.
 
         location : EarthLocation
             Observer coordinates.

@@ -31,6 +31,7 @@ from ..containers.constants import (
     flux_density_to_brightness_temp,
     rayleigh_jeans_kelvin_per_jansky,
 )
+from .backend_helpers import working_float_dtype
 
 # astropy ships no type stubs: its units module enters as ``Any`` here.
 u: Any = import_module("astropy.units")
@@ -383,10 +384,13 @@ def healpix_flux_row_to_brightness_temp(
             freq_hz,
             omega_pixel,
             method=brightness_conversion,
+            dtype=working_float_dtype(hp_map),
             zero_flux_is_empty=True,
         ).astype(hp_map.dtype, copy=False)
 
-    factor = rayleigh_jeans_kelvin_per_jansky(freq_hz, 1.0, scale=scale)
+    factor = rayleigh_jeans_kelvin_per_jansky(
+        freq_hz, 1.0, dtype=hp_map.dtype, scale=scale
+    )
     return (hp_map * factor).astype(hp_map.dtype, copy=False)
 
 
@@ -503,7 +507,9 @@ def surface_brightness_to_kelvin(
     np.ndarray
         Rayleigh-Jeans brightness temperature in K, float64.
     """
-    factors = rayleigh_jeans_kelvin_per_jansky(freq_hz, 1.0, scale=scale)
+    factors = rayleigh_jeans_kelvin_per_jansky(
+        freq_hz, 1.0, dtype=np.float64, scale=scale
+    )
     return np.asarray(values, dtype=np.float64) * factors
 
 

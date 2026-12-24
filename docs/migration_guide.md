@@ -15,6 +15,72 @@ release; `docs/changelog.rst` says which release each change shipped in.
   In a clone, run `pixi install` once so the environment's editable install
   is registered under the new name.
 
+## JAX device: always named, and `device_index` for a GPU or TPU
+
+- `get_backend("jax")` with no `device`, or `device=None`, raises
+  `JAXDeviceRequiredError` (a `ValueError`). Write the device you mean:
+  `get_backend("jax", device="cpu")`, or `device="runtime_default"` for what the
+  bare call used to do (the JAX runtime's default device).
+- `device="gpu"` / `"tpu"`, and `get_backend("gpu")` / `get_backend("tpu")`,
+  need `device_index=`, the JAX id of the device (`cuda:0` is 0):
+  `get_backend("gpu", device_index=0)`.
+- `JAXBackend(...)` takes keyword-only `device` (required) and `device_index`;
+  `JAXBackend(device=None)` becomes `JAXBackend(device="runtime_default")`. An
+  unknown device name raises `JAXDeviceRequiredError` instead of
+  `BackendNotAvailableError`.
+- A document with `execution.jax.device: gpu` or `tpu` needs
+  `execution.jax.device_index` (`--jax-device-index`,
+  `SimulationOverrides(jax_device_index=...)`); validation refuses it otherwise
+  (`jax_device_index_required`). `cpu` and `runtime_default` refuse an index
+  (`jax_device_index_forbidden`). Documents with `cpu` or `runtime_default` need
+  no change and keep their digests.
+
+## A FITS beam block states `angular_interpolation`
+
+`angular_interpolation` has no default any more. Add it to every `kind: fits`
+block, in `shared_fits`, `per_antenna_fits` and `mixed` assignments:
+
+```yaml
+beams:
+  mode: shared_fits
+  beam:
+    kind: fits
+    path: beams/shared.beamfits
+    angular_interpolation: bilinear   # or bicubic
+```
+
+`bilinear` is what a block without the field used to get, and gives the same
+visibilities, `scientific_sha256` and `provenance_sha256` as before. A block
+without it is refused at validation with a message naming both readings. When
+comparing with pyuvsim, note that pyuvsim's default is bicubic
+(`BeamList(spline_interp_opts=None)`); give it `{"kx": 1, "ky": 1}` to match
+`bilinear`. See "Interpolation between the samples of a BeamFITS file" in
+`docs/user_guide/beam_models.rst`.
+
+## Rayleigh-Jeans factors take a required `dtype`
+
+- `rayleigh_jeans_factor(frequency, solid_angle, *, dtype)` and
+  `rayleigh_jeans_kelvin_per_jansky(frequency, solid_angle, *, dtype, scale=...)`
+  need the dtype of the values the factor will multiply. Pass `np.float64` (or
+  the values' dtype) for the old result: `float64` and narrower values get the
+  same Python float as before; values wider than `float64` get the factor
+  rounded once at their own width.
+
+## Run ids and HDF5 schema `8.0.0`
+
+- Results carry `run_id`, the id of the run that made them. HDF5 files move to
+  schema `8.0.0` with the required root attribute `run_id`; `7.0.0` files are
+  refused, so re-run the simulation to write an `8.0.0` file. The summary JSON
+  moves to `1.5.0` (additive: `result.run_id`).
+- Code that builds results by hand passes `run_id=` (a value from
+  `radiosim.jobs.new_run_id()`) to `build_simulation_result` and
+  `build_loaded_simulation_result`.
+- Neither `scientific_sha256` nor `provenance_sha256` changes: the id is in
+  neither fingerprint.
+- Every CLI run now writes a status record outside its run directory (see the
+  jobs guide); where `HOME` is unset or belongs to another user, pass
+  `--runs-dir` or set `RADIOSIM_RUNS_DIR`, or the run is refused.
+
 ## Ionosphere geometry: antennas above the shell, and the check before a solve
 
 - `jones.Z` with `antenna_geometry: per_antenna` refuses, at setup, an antenna
@@ -113,8 +179,9 @@ dipoles near the zenith on a 2 degree azimuth grid, and 12% of the peak visibili
 for a test file with 45 degree azimuth cells, whose error fell from 12.5% to 0.32%. `scientific_sha256` changes for every run with such a file. Scalar
 (`normalization: peak`) files keep theirs.
 
-`angular_interpolation: bicubic` is new for both kinds of file and opt-in;
-`bilinear` stays the default. See "Interpolation between the samples of a BeamFITS
+`angular_interpolation: bicubic` is new for both kinds of file. The field is
+now required, with no default (see "A FITS beam block states
+`angular_interpolation`" above). See "Interpolation between the samples of a BeamFITS
 file" in `docs/user_guide/beam_models.rst`.
 
 ## BeamFITS files with complex samples need `time_convention`
@@ -128,6 +195,7 @@ beams:
   mode: shared_fits
   beam:
     kind: fits
+    angular_interpolation: bilinear
     path: beams/shared.beamfits
     time_convention: exp_plus_i_omega_t   # or exp_minus_i_omega_t
 ```
@@ -1784,6 +1852,7 @@ beams:
   mode: shared_fits
   beam:
     kind: fits
+    angular_interpolation: bilinear
     path: beams/shared.beamfits
     normalization: uvbeam_peak_common_v1   # was: peak (still the default)
 ```
@@ -1853,6 +1922,7 @@ beams:
   mode: shared_fits
   beam:
     kind: fits
+    angular_interpolation: bilinear
     path: HERA_NicCST.beamfits
     normalization: uvbeam_peak_common_v1
     file_normalization: physical   # default: peak

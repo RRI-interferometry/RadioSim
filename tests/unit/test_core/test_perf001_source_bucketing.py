@@ -312,6 +312,7 @@ def test_padded_complete_solvers_keep_dummy_signal_neutral_for_beams(
             "mode": "shared_fits",
             "beam": {
                 "kind": "fits",
+                "angular_interpolation": "bilinear",
                 "path": beam_path.name,
                 "time_convention": "exp_plus_i_omega_t",
             },
@@ -558,7 +559,7 @@ def test_fast_healpix_preserves_pre_p_b_cast_before_scale_bytes(
     monkeypatch.setattr(
         healpix_visibility,
         "rayleigh_jeans_factor",
-        lambda _frequency, _omega: scale,
+        lambda _frequency, _omega, *, dtype: scale,
     )
 
     captured_coherency: list[np.ndarray] = []
