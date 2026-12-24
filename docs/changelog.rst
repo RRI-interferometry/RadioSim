@@ -151,7 +151,8 @@ Fixed
   now compiles and runs a small elementwise kernel and a 2x2 product there and
   raises ``BackendNotAvailableError`` if the JAX runtime reports a failure
   (``jax.errors.JaxRuntimeError``), naming the device, its compute capability
-  and the first line of the runtime's message without machine paths; any other
+  and the first line of the runtime's message without machine paths (the
+  chained runtime exception keeps its original message); any other
   exception propagates unchanged, and the run is never moved to another device.
   Measured on the GTX 1080 Ti and the RTX 3090 of ``compute04``.
 - **``provenance_sha256`` no longer depends on the name of the script that

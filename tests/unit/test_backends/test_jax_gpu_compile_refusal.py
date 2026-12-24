@@ -9,6 +9,7 @@ in for that runtime with a fake device, so they run without a GPU.
 from __future__ import annotations
 
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -175,3 +176,46 @@ def test_a_long_runtime_message_is_cut(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "INTERNAL: Autotuning failed for HLO" in message
     assert message.endswith(" [...]")
     assert len(message) < 700
+
+
+def test_a_path_with_spaces_is_cut_to_its_last_component(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*_args: Any, **_kwargs: Any) -> Any:
+        raise _runtime_error(
+            "UNIMPLEMENTED: /Users/A User/my env/nvidia/cu13/bin/ptxas ptxas too "
+            "old. Falling back to the driver to compile; and/or retry."
+        )
+
+    _list_only_the_pascal_card(monkeypatch)
+    monkeypatch.setattr(jax_backend.jax, "device_put", fail)
+
+    with pytest.raises(BackendNotAvailableError) as raised:
+        jax_backend.JAXBackend(device="gpu", device_index=0)
+
+    message = str(raised.value)
+    assert "UNIMPLEMENTED: ptxas ptxas too old. Falling back" in message
+    assert "and/or retry." in message
+    assert "A User" not in message
+    assert "my env" not in message
+
+
+def test_the_runtime_error_class_is_found_by_its_public_name() -> None:
+    assert jax_backend._jax_runtime_error() is jax_backend.jax.errors.JaxRuntimeError
+
+
+def test_before_jax_0_4_34_the_same_class_is_found_by_its_old_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class OldXlaRuntimeError(RuntimeError):
+        pass
+
+    old_jax = SimpleNamespace(
+        errors=SimpleNamespace(),
+        lib=SimpleNamespace(
+            xla_client=SimpleNamespace(XlaRuntimeError=OldXlaRuntimeError)
+        ),
+    )
+    monkeypatch.setattr(jax_backend, "jax", old_jax)
+
+    assert jax_backend._jax_runtime_error() is OldXlaRuntimeError

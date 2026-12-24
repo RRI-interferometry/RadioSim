@@ -96,8 +96,22 @@ def _select_indexed_device(devices: Any, kind: str, device_index: int) -> Any:
 _PROBE_MESSAGE_CHARS = 300
 
 #: An absolute path inside a runtime message, reduced to its last component so
-#: a refusal does not carry the install location of one machine.
-_ABSOLUTE_PATH = re.compile(r"(?:/[^\s/:'\"]+)+/([^\s/:'\"]+)")
+#: a refusal does not carry the install location of one machine. Directories may
+#: contain spaces; the last component may not, so the prose after a path stays.
+_ABSOLUTE_PATH = re.compile(r"(?<![\w.])(?:/[^/\n:'\"]+)*/([^\s/:'\"]+)")
+
+
+def _jax_runtime_error() -> type[Exception]:
+    """Return the JAX runtime's error class on every JAX version RadioSim allows.
+
+    JAX 0.4.34 made it public as ``jax.errors.JaxRuntimeError`` and deprecated
+    its earlier name ``jax.lib.xla_client.XlaRuntimeError``, the same class.
+    Only this one class is looked up; the probe never widens its catch.
+    """
+    public = getattr(jax.errors, "JaxRuntimeError", None)
+    if public is not None:
+        return public
+    return jax.lib.xla_client.XlaRuntimeError
 
 
 def _probe_elementwise(a: Any) -> Any:
@@ -121,9 +135,11 @@ def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
 
     Only the JAX runtime's own failure (:class:`jax.errors.JaxRuntimeError`) is
     turned into a refusal. Anything else, a programming error included,
-    propagates unchanged, because it says nothing about the device.
+    propagates unchanged, because it says nothing about the device. The
+    refusal's own message cuts paths; the runtime's exception stays chained as
+    ``__cause__``, with its full original message, for debugging.
     """
-    runtime_error = jax.errors.JaxRuntimeError
+    runtime_error = _jax_runtime_error()
     try:
         probe = jax.device_put(np.ones((2, 2), dtype=np.float64), device)
         # Most of a solve is elementwise kernels, which XLA compiles through

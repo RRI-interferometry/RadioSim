@@ -148,8 +148,10 @@ position in a list, and the rules have no default:
   the JAX runtime reports a failure (``jax.errors.JaxRuntimeError``),
   ``BackendNotAvailableError`` names the device, its compute capability and the
   first line of the runtime's message, with paths cut to their last component
-  and at most 300 characters kept; the run is not moved to another device. Any
-  other exception propagates as it is. The CUDA 13 build in the ``gpu``
+  and at most 300 characters kept; the run is not moved to another device. The
+  runtime's exception stays chained as ``__cause__`` with its original message,
+  paths included, so a traceback shows them. Any other exception propagates as
+  it is. The CUDA 13 build in the ``gpu``
   environment lists a GTX 1080 Ti (compute capability 6.1) and fails this probe
   with ``ptxas too old`` (see `GPU types in the homelab`_).
 
@@ -831,9 +833,11 @@ the GTX 1080 Ti were tried at one commit (``0490b6f2``) with the locked Pixi
 driver 580.196.07; the Quadro P600 was not tried. Only the RTX 3090 could be
 measured. Every comparison below is NumPy against the GPU on the same host. The
 benchmark records hold the commit, CPU model, platform, GPU name, precision and
-JAX version, but not the host name, driver or CUDA version: those are in the
-job logs kept beside the records (``logs/``, one per Slurm job, from
-``nvidia-smi`` and the job header).
+JAX version, but not the host name, driver or CUDA version. The host and driver
+are in the job logs kept beside the records (``logs/``, one per Slurm job, from
+the job header and ``nvidia-smi``). The CUDA version is in none of them; the
+``gpu`` environment's ``pixi.lock`` pins it (``nvidia-cuda-runtime`` 13.3.29,
+``nvidia-cuda-nvcc`` 13.3.73).
 
 .. list-table::
    :header-rows: 1
@@ -893,11 +897,9 @@ manages there and the one GPU, not exclusive; the node's desktop runs outside
 Slurm; one-minute load average 1.0 to 1.8 at job start, 1.82 for the
 100 000-source job). Each (problem, backend, precision) ran in a fresh process,
 and the five solves of its median ran one after another in that process.
-GPU timings depend on the host cores given to the job and on the node's load,
-because every time step is prepared and each channel's Jones chain evaluated in
-host-side Python: a later rerun of three of these problems with 6 CPUs on a
-busy node (load about 14) took 16 to 21 per cent longer on the GPU, and the
-measured commit was as slow in the same conditions.
+GPU timings depend on the CPUs given to the job and on the node's load; these
+records were taken with 20 CPUs at a one-minute load of 1.0 to 1.8, and the size
+of that dependence was not measured.
 Times are medians of five solves in seconds, up to the finished cube on the
 device; the spread between the fastest and slowest of the five is at most 4.8
 per cent. "First call" includes compilation. "Error" is the largest difference
