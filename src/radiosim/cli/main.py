@@ -768,7 +768,7 @@ def run_config_mode(
             except ResultIOError as error:
                 render_workflow_error(error, command="config mode")
                 return 1
-        simulator.run()
+        _ = simulator.run()
     except Exception as error:
         logger.error(f"Simulation failed: {error}")
         if verbose >= 2:
