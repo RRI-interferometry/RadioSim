@@ -516,8 +516,11 @@ class JAXBackend(ArrayBackend):
         tiny matrix product per batch element. Row P2 measured the compiled
         contraction at 15.3 s of a 21.2 s solve (37 antennas, 1000 sources) and
         the same products written out elementwise at 1.74 s, on the same
-        operands, with the same output bits there. The GPU keeps
-        :meth:`matmul`, so its arithmetic is unchanged.
+        operands. The bits are those of the ``dot`` where the Jones matrices and
+        coherencies are diagonal and differ by up to 4.4e-16 of the largest
+        visibility otherwise (44 corpus documents). Read from the resolved
+        device, so validation never asks. The GPU keeps :meth:`matmul` at
+        ``Precision.HIGHEST``, so its arithmetic is unchanged.
         """
         return str(self.device.platform) == "cpu"
 
