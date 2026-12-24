@@ -689,6 +689,7 @@ def _calculate_visibility_healpix(
             logical_n_visible,
             supports_compilation=backend.supports_compilation,
             policy=source_bucket_policy,
+            quarter_octaves=backend.elementwise_2x2_contraction,
         )
 
         dir_l, dir_m, dir_n = _host_direction_cosines(alt_vis, az_vis)

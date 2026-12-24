@@ -149,3 +149,36 @@ def test_the_compiled_cpu_leaf_has_no_dot(polarized: bool) -> None:
     np.testing.assert_allclose(
         result, reference, rtol=1e-12, atol=1e-12 * np.abs(reference).max()
     )
+
+
+@pytest.mark.parametrize(
+    ("logical", "power_of_two", "quarter_octave"),
+    [
+        (1, 1, 1),
+        (8, 8, 8),
+        (9, 16, 10),
+        (100, 128, 112),
+        (1000, 1024, 1024),
+        (1536, 2048, 1536),
+        (1537, 2048, 1792),
+    ],
+)
+def test_an_elementwise_backend_pads_to_quarter_octaves(
+    logical: int, power_of_two: int, quarter_octave: int
+) -> None:
+    """Four kernel sizes per octave on JAX-CPU; powers of two elsewhere."""
+    from radiosim.core.source_bucketing import (
+        PRODUCTION_SOURCE_BUCKET_POLICY,
+        _resolve_source_bucket,
+    )
+
+    def kernel_count(**flags: bool) -> int:
+        return _resolve_source_bucket(
+            logical, policy=PRODUCTION_SOURCE_BUCKET_POLICY, **flags
+        ).kernel_count
+
+    assert kernel_count(supports_compilation=False) == logical
+    assert kernel_count(supports_compilation=True) == power_of_two
+    assert (
+        kernel_count(supports_compilation=True, quarter_octaves=True) == quarter_octave
+    )

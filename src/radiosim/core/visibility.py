@@ -939,6 +939,7 @@ def _calculate_visibility(
             logical_n_sources,
             supports_compilation=backend.supports_compilation,
             policy=source_bucket_policy,
+            quarter_octaves=backend.elementwise_2x2_contraction,
         )
 
         # Calculate direction cosines (l, m, n) for this time step

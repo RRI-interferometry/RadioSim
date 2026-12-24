@@ -47,8 +47,20 @@ def _resolve_source_bucket(
     *,
     supports_compilation: bool,
     policy: str,
+    quarter_octaves: bool = False,
 ) -> _SourceBucketPlan:
-    """Resolve the private P-b source bucket for one nonempty logical batch."""
+    """Resolve the private P-b source bucket for one nonempty logical batch.
+
+    The production policy rounds the count up to a power of two, or with
+    ``quarter_octaves`` (a backend whose compiled contraction is elementwise,
+    JAX on a CPU) to a multiple of an eighth of that power of two: four kernel
+    sizes per octave above 8 sources instead of one. Row P2 measured up to a
+    quarter of the source axis as zero padding under powers of two (HEALPix
+    ``nside: 16``, 1536 visible pixels padded to 2048), and with quarter
+    octaves a JAX-CPU solve of it took 3.25 instead of 7.30 s. The padded
+    sources are exact zeros, but where they sit in XLA's sum changes the last
+    bits of a JAX result, so the GPU keeps powers of two.
+    """
     if type(logical_count) is not int or logical_count <= 0:
         raise ValueError("logical_count must be positive")
     if type(supports_compilation) is not bool:
@@ -58,6 +70,9 @@ def _resolve_source_bucket(
     kernel_count = logical_count
     if supports_compilation and resolved_policy == PRODUCTION_SOURCE_BUCKET_POLICY:
         kernel_count = 1 << (logical_count - 1).bit_length()
+        if quarter_octaves and logical_count > 8:
+            step = kernel_count >> 3
+            kernel_count = -(-logical_count // step) * step
     return _SourceBucketPlan(
         logical_count=logical_count,
         kernel_count=kernel_count,
