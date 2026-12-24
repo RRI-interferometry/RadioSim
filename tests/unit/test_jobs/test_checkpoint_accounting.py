@@ -315,13 +315,16 @@ class _Foreign(Exception):
 
 
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="needs SIGALRM")
-def test_a_worker_that_outlives_its_pass_writes_nothing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("released", ["after_the_pass", "after_the_job"])
+def test_a_worker_that_outlives_its_pass_writes_nothing(
+    tmp_path, monkeypatch, released
+):
     """Real threads, the real ``execute_time_blocks``: share 0 fails, and while
     the pass waits for share 1 a foreign ``SIGALRM`` handler raises, so the
-    pass (and the job) end with share 1 still running.  Released afterwards,
-    share 1 finishes a block and tries to write it: the write is refused under
-    the store's lock, nothing reaches the directory, and the record keeps the
-    count it stopped with."""
+    pass ends with share 1 still running.  Released once the pass has ended
+    (the job still open), or once the job has ended too, share 1 finishes a
+    block and tries to write it: the write is refused under the store's lock,
+    nothing reaches the directory, and the record counts no step."""
     _fast_identity(monkeypatch)
     runs = tmp_path / "runs"
     blocked, release, done = threading.Event(), threading.Event(), threading.Event()
@@ -370,21 +373,28 @@ def test_a_worker_that_outlives_its_pass_writes_nothing(tmp_path, monkeypatch):
                 handle.begin_progress(unit="time_step", planned=N_TIMES)
                 handle.set_phase("solving (stand-in)", cooperative=True)
                 signal.setitimer(signal.ITIMER_REAL, 0.5)
-                execute_time_blocks(
-                    share,
-                    n_times=N_TIMES,
-                    solver_execution=ResolvedSolverExecutionConfig(
-                        workers=2, executor="thread"
-                    ),
-                    thread_name_prefix="stand-in",
-                )
+                try:
+                    execute_time_blocks(
+                        share,
+                        n_times=N_TIMES,
+                        solver_execution=ResolvedSolverExecutionConfig(
+                            workers=2, executor="thread"
+                        ),
+                        thread_name_prefix="stand-in",
+                    )
+                finally:
+                    if released == "after_the_pass":
+                        assert not done.is_set(), "share 1 had to outlive the pass"
+                        release.set()
+                        assert done.wait(30)
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
-    assert not done.is_set(), "share 1 had to outlive the pass"
     stopped = read_record(handle.record_path)
-    release.set()
-    assert done.wait(30)
+    if released == "after_the_job":
+        assert not done.is_set(), "share 1 had to outlive the job"
+        release.set()
+        assert done.wait(30)
     partial_dir = runs / f"{handle.run_id}.partial"
     assert [path.name[:8] for path in refused] == ["p00-s001"]
     assert not list(partial_dir.glob("*.rsck"))
