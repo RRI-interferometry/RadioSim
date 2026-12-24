@@ -83,6 +83,8 @@ def canonical_long_double(array: npt.NDArray[np.generic]) -> npt.NDArray[np.gene
     if not dtype.isnative:
         # A byte-swapped slot holds the native bytes in reverse order.
         offsets = [itemsize - 1 - offset for offset in offsets]
-    slots = canonical.view(np.uint8).reshape(-1, itemsize)
+    # ``reshape(-1)`` is a view of the C-contiguous copy (also of a 0-d one,
+    # whose dtype NumPy will not reinterpret in place).
+    slots = canonical.reshape(-1).view(np.uint8).reshape(-1, itemsize)
     slots[:, offsets] = 0
     return canonical

@@ -82,6 +82,23 @@ def test_padding_is_zeroed_and_values_kept(dtype: type, order: str) -> None:
 
 
 @padded
+@pytest.mark.parametrize("dtype", [np.longdouble, np.clongdouble])
+def test_a_zero_dimensional_array_is_handled(dtype: type[np.generic]) -> None:
+    itemsize = np.dtype(np.longdouble).itemsize
+    scalar = np.asarray(1.0 / 3.0, dtype=dtype)
+    dirty = scalar.copy()
+    dirty.reshape(-1).view(np.uint8).reshape(-1, itemsize)[
+        :, list(LONG_DOUBLE_PADDING_BYTES)
+    ] = 0xC3
+    canonical = canonical_long_double(dirty)
+    assert canonical.shape == ()
+    assert canonical == scalar
+    assert canonical.tobytes() == canonical_long_double(scalar).tobytes()
+    padding = np.frombuffer(canonical.tobytes(), np.uint8).reshape(-1, itemsize)
+    assert not padding[:, list(LONG_DOUBLE_PADDING_BYTES)].any()
+
+
+@padded
 def test_an_empty_or_non_contiguous_array_is_handled() -> None:
     empty = np.empty((0, 3), dtype=np.clongdouble)
     assert canonical_long_double(empty).shape == (0, 3)
