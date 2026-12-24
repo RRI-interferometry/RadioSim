@@ -2105,7 +2105,6 @@ class Simulator:
             equinox=block.get("equinox"),
         )
 
-    @_records_earth_orientation_reads
     def _job_steps_per_pass(self) -> int | None:
         """Time steps one direct-sum pass reports, or ``None`` for m-mode."""
         if self._resolved.execution.simulator != "rime":
@@ -2174,6 +2173,7 @@ class Simulator:
         if job is not None and steps is not None:
             job.extend_planned(steps)
 
+    @_records_earth_orientation_reads
     def run(self, *, progress: bool = True) -> SimulationResult:
         """
         Run the visibility simulation.
