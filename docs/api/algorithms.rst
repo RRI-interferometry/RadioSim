@@ -167,9 +167,10 @@ are recorded beside it as a diagnostic of how the error falls with ``l``. They
 decide nothing: the horizon's step makes the fall slow and uneven, and gate
 ``v5``, which required it to halve, refused the more accurate of two runs.
 
-**What a pass certifies.** Every published cell lies within the recorded
-``accuracy_bound_jy`` of the reference direct sum over the same exposure, and
-that bound is within the stated tolerance. The bound is measured at every cell,
+**What a pass certifies.** Every cell of the noiseless cube lies within the
+recorded ``accuracy_bound_jy`` of the reference direct sum over the same exposure,
+and that bound is within the stated tolerance. A ``noise:`` section adds its noise
+after the gate, so a noisy published cube is not covered by the bound. The bound is measured at every cell,
 so this is not an estimate. With one document at two values of ``lmax`` or
 ``quadrature_nside`` the reference cubes are the same arrays, so the decision is
 monotone in the bound: a more accurate run is never refused where a less accurate

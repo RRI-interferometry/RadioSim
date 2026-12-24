@@ -26,7 +26,7 @@ Available backends
      - JAX/XLA
      - named in
        ``execution.jax.device``
-     - one kernel
+     - the direct-sum contraction and the m-mode dense stages
      - Requires ``execution.jax.device``; ``cpu``, ``gpu`` and ``tpu`` never
        fall back, ``runtime_default`` follows the JAX runtime.
    * - ``dask``
