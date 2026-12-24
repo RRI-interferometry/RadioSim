@@ -89,6 +89,7 @@ from radiosim.core.beam.models import (
     ZERNIKE_MAX_RADIAL_ORDER,
     ResolvedAperturePhysics,
 )
+from radiosim.core.long_double import canonical_long_double
 from radiosim.core.precision import real_power
 
 __all__ = [
@@ -1403,7 +1404,8 @@ def _encode_float(value: float, real_dtype: np.dtype[Any]) -> bytes:
     """Encode one finite float at the declared little-endian real width."""
     normalized = 0.0 if value == 0.0 else float(value)
     scalar = np.asarray(normalized, dtype=real_dtype.newbyteorder("<"))
-    return scalar.tobytes()
+    # A long double's padding bytes hold leftovers on x86-64; they are zeroed.
+    return canonical_long_double(scalar).tobytes()
 
 
 @dataclass(frozen=True, slots=True)

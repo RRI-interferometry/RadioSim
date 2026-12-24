@@ -89,3 +89,31 @@ def test_an_empty_or_non_contiguous_array_is_handled() -> None:
     canonical = canonical_long_double(strided)
     assert canonical.flags.c_contiguous
     assert np.array_equal(canonical, strided)
+
+
+@padded
+def test_the_aperture_digest_encodes_long_doubles_with_zero_padding() -> None:
+    from radiosim.core.beam.aperture import (
+        _encode_float,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    encoded = _encode_float(1.0 / 3.0, np.dtype(np.longdouble))
+    itemsize = np.dtype(np.longdouble).itemsize
+    assert len(encoded) == itemsize
+    assert not any(encoded[offset] for offset in LONG_DOUBLE_PADDING_BYTES)
+
+
+@padded
+def test_the_benchmark_input_identity_ignores_long_double_padding() -> None:
+    from radiosim.benchmarks.harness import perf001_input_identity_sha256
+
+    itemsize = np.dtype(np.longdouble).itemsize
+    values = np.arange(6, dtype=np.longdouble) / 7
+    dirty = values.copy()
+    dirty.view(np.uint8).reshape(-1, itemsize)[:, list(LONG_DOUBLE_PADDING_BYTES)] = (
+        0x5A
+    )
+    manifest = {"schema_version": "x1.test.v1"}
+    assert perf001_input_identity_sha256(
+        manifest, [("flux", values)]
+    ) == perf001_input_identity_sha256(manifest, [("flux", dirty)])
