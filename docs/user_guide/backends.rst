@@ -148,12 +148,17 @@ position in a list, and the rules have no default:
   the JAX runtime reports a failure (``jax.errors.JaxRuntimeError``),
   ``BackendNotAvailableError`` names the device, its compute capability and the
   first line of the runtime's message, at most 300 characters of it; the run
-  is not moved to another device. In that line the Python environment, the home
-  directory and the working directory are replaced where a path starts with
-  them (``<python-prefix>``, ``~``, ``<cwd>``), spaces included, and any other
-  absolute path without spaces is cut to its last component. No other text is
-  removed: a path outside those locations that contains a space is shown as it
-  is, and Windows backslash paths and URLs are left alone. The
+  is not moved to another device. In that line, a path that starts a word (at
+  the start, or after a space, a quote, ``(``, ``[`` or ``=``) is shortened:
+  under the Python environment (or its base), the home or the working
+  directory, that prefix is replaced (``<python-prefix>``,
+  ``<python-base-prefix>``, ``~``, ``<cwd>``), spaces included; any other
+  absolute path of two or more components without spaces is cut to its last
+  component. No other text is removed. A path is shown as it is when it follows
+  any other character (such as ``:``, a backtick, ``<`` or ``{``), or contains a
+  space outside those directories; Windows backslash paths and URLs are left
+  alone. One of those directories followed directly by ``.``, ``!`` or ``?`` is
+  treated as any other path. The
   runtime's exception stays chained as ``__cause__`` with its original message,
   paths included, so a traceback shows them. Any other exception propagates as
   it is. The CUDA 13 build in the ``gpu``

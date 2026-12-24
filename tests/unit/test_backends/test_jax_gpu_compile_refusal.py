@@ -284,6 +284,18 @@ def test_a_prefix_is_replaced_only_where_a_path_starts_with_it(
     assert reported == "INTERNAL: x failed"
 
 
+def test_a_relative_home_is_not_taken_as_a_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", ".")
+    first_line = "INTERNAL: see . and ./x for details"
+
+    reported = _reported(monkeypatch, first_line)
+
+    assert reported == first_line
+    assert "~" not in reported
+
+
 def test_the_cap_still_holds_and_keeps_the_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -107,8 +107,9 @@ def _machine_prefixes() -> list[tuple[str, str]]:
     """Known install locations of this machine, longest first, with stand-ins.
 
     The Python environment (``sys.prefix``, ``sys.base_prefix`` and their real
-    paths), the home directory and the working directory. They are replaced
-    literally, so a space in them is handled exactly, with no guessing.
+    paths), the home directory and the working directory, each only if it is
+    an absolute path other than ``/``. They are replaced literally, so a space
+    in them is handled exactly, with no guessing.
     """
     import os
     import sys
@@ -119,7 +120,8 @@ def _machine_prefixes() -> list[tuple[str, str]]:
     def add(path: str, stand_in: str) -> None:
         for candidate in (path, os.path.realpath(path)):
             candidate = candidate.rstrip("/")
-            if candidate and candidate not in found:
+            # A relative or empty value (a HOME of ".") is not a location.
+            if candidate.startswith("/") and candidate not in found:
                 found[candidate] = stand_in
 
     add(sys.prefix, "<python-prefix>")
@@ -138,12 +140,15 @@ def _machine_prefixes() -> list[tuple[str, str]]:
 def _without_machine_paths(text: str) -> str:
     """Cut the install locations of this machine out of a runtime message.
 
-    First the known prefixes of :func:`_machine_prefixes` are replaced
-    literally where a path starts with them; then any other absolute path
-    without spaces is reduced to its last component (:data:`_ABSOLUTE_PATH`).
-    Text that is not part of a path is never removed. Limits: a path outside
-    those prefixes that contains a space is shown as it is, and Windows
-    backslash paths and URLs are not treated.
+    Only a path that starts a word is treated: at the start of the line, or
+    after whitespace, a quote, ``(``, ``[`` or ``=``. First the known prefixes
+    of :func:`_machine_prefixes` are replaced literally where such a path
+    starts with one; then any other such absolute path of two or more
+    components without spaces is reduced to its last component
+    (:data:`_ABSOLUTE_PATH`). Text that is not part of a path is never removed.
+    Limits: a path that follows any other character (``:``, a backtick, ``<``,
+    ``{``) is shown as it is, as is a path outside those prefixes that contains
+    a space; Windows backslash paths and URLs are not treated.
     """
     for prefix, stand_in in _machine_prefixes():
         pattern = re.compile(
