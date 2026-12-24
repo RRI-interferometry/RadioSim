@@ -128,7 +128,11 @@ Changed
   slower. JAX-CPU cubes were byte-identical before and after on six of ten
   problems and changed in the last bits on four (at most 6.3e-16 of the
   largest visibility); 39 ``double`` documents stay within 6.6e-16 of NumPy,
-  inside the ``rtol = 1e-12`` tolerance. NumPy,
+  inside the ``rtol = 1e-12`` tolerance. The elementwise products alone are
+  not bit-identical to XLA's ``dot``: on 44 corpus documents they left the 15
+  with diagonal Jones matrices and coherencies byte-identical and moved the
+  others by up to 4.4e-16 of the largest visibility at ``double`` and 2.9e-7
+  at ``single``. NumPy,
   Dask and GPU arithmetic is unchanged: their kernel keeps ``matmul``, powers
   of two and 131072 triples, and a GPU backend gets a kernel of its own
   (``JAXBackend.compile_scope`` is now the class and the formulation). The

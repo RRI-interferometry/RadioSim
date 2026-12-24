@@ -1852,7 +1852,14 @@ then:
   same association, ``(J_p C) J_q^H``, and sums each of the four entries over
   sources on its own (``core/contraction.py``, ``_elementwise_contraction``).
   A test pins the number of ``dot`` operations in the compiled CPU kernel at
-  zero;
+  zero. It is not bit-identical to XLA's ``dot``. Over the 44 documents of the
+  backend corpus run with JAX-CPU at ``main`` and at this change alone
+  (``786c7d6f``), the cubes were byte-identical on the 15 documents whose Jones
+  matrices and coherencies are diagonal (unpolarized skies without a ``jones:``
+  block), and on the other 29 differed by up to 4.4e-16 of the largest
+  visibility with every document at ``double``, and by up to 2.9e-7 with every
+  document at ``single`` (float32 round-off; JAX-CPU against NumPy at
+  ``single`` was 3.6e-7 before and 4.1e-7 after);
 - the source axis is padded to a multiple of an eighth of the next power of
   two, four sizes per octave above 8 sources, instead of to that power of two.
   A drifting sky may meet up to four times as many kernel shapes in a run, each
