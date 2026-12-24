@@ -155,9 +155,12 @@ position in a list, and the rules have no default:
   ``<python-base-prefix>``, ``~``, ``<cwd>``), spaces included; any other
   absolute path of two or more components without spaces is cut to its last
   component. No other text is removed. A path is shown as it is when it follows
-  any other character (such as ``:``, a backtick, ``<`` or ``{``), or contains a
-  space outside those directories; Windows backslash paths and URLs are left
-  alone. One of those directories followed directly by ``.``, ``!`` or ``?`` is
+  any other character (such as ``:``, a backtick, ``<`` or ``{``). Outside those
+  directories a path with a space is shortened only up to its first space: that
+  part is treated as above and the rest stays (``/opt/x/My Dir/lib`` becomes
+  ``My Dir/lib``). Windows backslash paths are left alone, and so are URLs,
+  unless ``=``, ``(``, ``[`` or a quote inside one is followed by a path. One of
+  those directories followed directly by ``.``, ``!`` or ``?`` is
   treated as any other path. The
   runtime's exception stays chained as ``__cause__`` with its original message,
   paths included, so a traceback shows them. Any other exception propagates as

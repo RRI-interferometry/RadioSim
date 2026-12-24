@@ -147,8 +147,10 @@ def _without_machine_paths(text: str) -> str:
     components without spaces is reduced to its last component
     (:data:`_ABSOLUTE_PATH`). Text that is not part of a path is never removed.
     Limits: a path that follows any other character (``:``, a backtick, ``<``,
-    ``{``) is shown as it is, as is a path outside those prefixes that contains
-    a space; Windows backslash paths and URLs are not treated.
+    ``{``) is shown as it is; outside those prefixes a path with a space is
+    shortened only up to its first space; Windows backslash paths are not
+    treated, nor are URLs unless ``=``, ``(``, ``[`` or a quote inside one is
+    followed by a path.
     """
     for prefix, stand_in in _machine_prefixes():
         pattern = re.compile(
