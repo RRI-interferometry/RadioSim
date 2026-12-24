@@ -138,6 +138,21 @@ Changed
 Fixed
 ^^^^^
 
+- **Correctness: an ``extended`` run with an analytic beam and more than one
+  solver worker could carry a binary64-sized error.** The ``float128`` analytic
+  beam evaluated its constants and Bessel functions with mpmath inside
+  ``mpmath.workdps``, which sets the precision of mpmath's one process-wide
+  context. Two workers evaluating a beam at once restored each other's saved
+  precision, and one went on at mpmath's default 15 digits. Measured on x86-64:
+  up to 7.5e-15 of the largest visibility in the affected cells, in the first
+  run of a process with ``execution.solver.workers`` above 1; later runs in the
+  same process were not affected, so the cube changed from run to run. Each
+  evaluation now uses an mpmath context of its own. ``single``, ``mixed`` and
+  ``double`` never reach mpmath (the beam takes SciPy and NumPy at those
+  widths), and one-worker ``extended`` cubes are bit-identical to before; only
+  the runs that carried the error change. The same race applied to two
+  simulations run at once in threads of one process.
+
 - **``provenance_sha256`` no longer depends on the name of the script that
   starts a run.** With ``execution.sky_loading.executor: auto`` and a diffuse,
   synthetic or file source, the loader record in the result's history named the
