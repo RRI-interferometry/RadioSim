@@ -252,6 +252,21 @@ TARGETED = {
             }
         }
     },
+    # One antenna's surface is rougher: its Ruze factor differs, so the beam's
+    # device copy must key on the response here too, with no pointing offset.
+    "surface_error_per_antenna": {
+        "beams": {
+            "surface_error": {
+                "default": {"rms_surface_error_m": 0.0005},
+                "per_antenna": [
+                    {
+                        "antenna": {"kind": "number", "number": 2},
+                        "rms_surface_error_m": 0.004,
+                    }
+                ],
+            }
+        }
+    },
     # Squint: each antenna's full E carries its own receptor matrix.
     "squint": {
         "beams": {
