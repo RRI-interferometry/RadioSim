@@ -33,7 +33,7 @@ import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeGuard, cast
 
 import astropy.units as u
 import numpy as np
@@ -166,14 +166,26 @@ class PreflightReport:
         return not self.failures
 
 
+class _ModelDump(Protocol):
+    """A pydantic model, as far as :meth:`Simulator._input_section` uses one."""
+
+    def model_dump(self, *, mode: str) -> object: ...
+
+
+def _has_model_dump(value: object) -> TypeGuard[_ModelDump]:
+    return hasattr(value, "model_dump")
+
+
 def _runtime_loader_value(value: Any) -> Any:
     """Copy immutable resolved loader values into ordinary call arguments."""
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, Mapping):
-        return {str(key): _runtime_loader_value(item) for key, item in value.items()}
+        mapping = cast(Mapping[object, object], value)
+        return {str(key): _runtime_loader_value(item) for key, item in mapping.items()}
     if isinstance(value, tuple):
-        return tuple(_runtime_loader_value(item) for item in value)
+        items = cast(tuple[object, ...], value)
+        return tuple(_runtime_loader_value(item) for item in items)
     return value
 
 
@@ -206,77 +218,6 @@ def _records_earth_orientation_reads(method: Callable[..., Any]) -> Callable[...
             return method(self, *args, **kwargs)
 
     return recorded
-
-
-def _job_steps_per_pass(simulator: Simulator) -> int | None:
-    """Time steps one direct-sum pass reports, or ``None`` for m-mode."""
-    if simulator._resolved.execution.simulator != "rime":
-        return None
-    components = (
-        2 if simulator._resolved.visibility["sky_representation"] == "hybrid" else 1
-    )
-    return len(simulator._resolved.observation.time_grid) * components
-
-
-def _begin_job_solve(simulator: Simulator, job: Any, *, solver_name: str) -> None:
-    """Tell the job what the solve will report and how it is cancelled.
-
-    The direct-sum solvers report every finished time step and check the cancel
-    token there (a cooperative phase).  The m-mode solver's loop is inside its
-    governed sources, which carry no hook: it reports the phase only and a
-    cancel interrupts it in the main thread.
-    """
-    import hashlib
-
-    grid = simulator._resolved.observation.time_grid
-    digest = hashlib.sha256()
-    for array in (grid.utc_jd1, grid.utc_jd2, grid.integration_time_seconds):
-        digest.update(np.ascontiguousarray(array, dtype=">f8").tobytes())
-    job.set_resume(
-        n_times=len(grid),
-        time_grid_sha256=digest.hexdigest(),
-        partial_dir=str(job.runs_dir.partial_path(job.run_id)),
-    )
-    steps = _job_steps_per_pass(simulator)
-    store = job.checkpoints
-    if store is not None:
-        # Row J2: bind the checkpoints to this solve.  A fresh run writes the
-        # identity of everything that enters its result; a resume checks it,
-        # verifies every block file and takes back the Earth-orientation rows
-        # the interrupted run read.  m-mode has no time-block loop to cut.
-        from radiosim.jobs.checkpoint import CheckpointUnsupportedError
-
-        if steps is None:
-            refusal = CheckpointUnsupportedError(
-                "checkpoints and resume are available for execution.simulator: "
-                f"rime only, not {simulator._resolved.execution.simulator!r}; run "
-                "without --checkpoint-every"
-            )
-            store.refusal = refusal
-            raise refusal
-        from radiosim.jobs.identity import checkpoint_identity
-
-        backend = simulator._backend
-        store.begin_run(
-            checkpoint_identity(simulator),
-            earth_orientation_reads=simulator._earth_orientation_reads,
-            compiled_calls=lambda: int(getattr(backend, "compiled_calls", 0)),
-        )
-    if steps is None:
-        job.begin_progress(unit="phase", planned=None)
-        job.set_phase(f"solving ({solver_name})", cooperative=False)
-    else:
-        job.begin_progress(unit="time_step", planned=steps)
-        job.set_phase(f"solving ({solver_name})", cooperative=True)
-
-
-def _extend_job_progress(simulator: Simulator) -> None:
-    from radiosim.jobs.hooks import active_job
-
-    job = active_job()
-    steps = _job_steps_per_pass(simulator)
-    if job is not None and steps is not None:
-        job.extend_planned(steps)
 
 
 class Simulator:
@@ -400,10 +341,10 @@ class Simulator:
 
     @staticmethod
     def _input_section(value: object) -> object:
-        if hasattr(value, "model_dump"):
+        if _has_model_dump(value):
             return value.model_dump(mode="python")
         if isinstance(value, Mapping):
-            return dict(value)
+            return dict(cast(Mapping[object, object], value))
         return value
 
     @classmethod
@@ -455,7 +396,10 @@ class Simulator:
         from radiosim.io.config import RadioSimConfig
         from radiosim.io.config_resolution import ConfigurationSource, resolve_config
 
-        if isinstance(data, RadioSimConfig) or not isinstance(data, Mapping):
+        # Checked on an unnarrowed view: a caller outside the type checker may
+        # pass anything.
+        subject = cast(object, data)
+        if isinstance(subject, RadioSimConfig) or not isinstance(subject, Mapping):
             raise TypeError("from_mapping accepts only a Mapping, not RadioSimConfig")
         invocation_dir = Path.cwd().resolve(strict=False)
         bundle = resolve_config(
@@ -977,7 +921,7 @@ class Simulator:
                 base_request, instrument=internal_view, jones=internal_jones
             )
             # The job layer counts this second pass in its progress plan.
-            _extend_job_progress(self)
+            self._extend_job_progress()
             try:
                 outcome = solver.solve(request)
             except Exception as error:
@@ -2162,6 +2106,74 @@ class Simulator:
         )
 
     @_records_earth_orientation_reads
+    def _job_steps_per_pass(self) -> int | None:
+        """Time steps one direct-sum pass reports, or ``None`` for m-mode."""
+        if self._resolved.execution.simulator != "rime":
+            return None
+        components = (
+            2 if self._resolved.visibility["sky_representation"] == "hybrid" else 1
+        )
+        return len(self._resolved.observation.time_grid) * components
+
+    def _begin_job_solve(self, job: Any, *, solver_name: str) -> None:
+        """Tell the job what the solve will report and how it is cancelled.
+
+        The direct-sum solvers report every finished time step and check the cancel
+        token there (a cooperative phase).  The m-mode solver's loop is inside its
+        governed sources, which carry no hook: it reports the phase only and a
+        cancel interrupts it in the main thread.
+        """
+        import hashlib
+
+        grid = self._resolved.observation.time_grid
+        digest = hashlib.sha256()
+        for array in (grid.utc_jd1, grid.utc_jd2, grid.integration_time_seconds):
+            digest.update(np.ascontiguousarray(array, dtype=">f8").tobytes())
+        job.set_resume(
+            n_times=len(grid),
+            time_grid_sha256=digest.hexdigest(),
+            partial_dir=str(job.runs_dir.partial_path(job.run_id)),
+        )
+        steps = self._job_steps_per_pass()
+        store = job.checkpoints
+        if store is not None:
+            # Row J2: bind the checkpoints to this solve.  A fresh run writes the
+            # identity of everything that enters its result; a resume checks it,
+            # verifies every block file and takes back the Earth-orientation rows
+            # the interrupted run read.  m-mode has no time-block loop to cut.
+            from radiosim.jobs.checkpoint import CheckpointUnsupportedError
+
+            if steps is None:
+                refusal = CheckpointUnsupportedError(
+                    "checkpoints and resume are available for execution.simulator: "
+                    f"rime only, not {self._resolved.execution.simulator!r}; run "
+                    "without --checkpoint-every"
+                )
+                store.refusal = refusal
+                raise refusal
+            from radiosim.jobs.identity import checkpoint_identity
+
+            backend = self._backend
+            store.begin_run(
+                checkpoint_identity(self),
+                earth_orientation_reads=self._earth_orientation_reads,
+                compiled_calls=lambda: int(getattr(backend, "compiled_calls", 0)),
+            )
+        if steps is None:
+            job.begin_progress(unit="phase", planned=None)
+            job.set_phase(f"solving ({solver_name})", cooperative=False)
+        else:
+            job.begin_progress(unit="time_step", planned=steps)
+            job.set_phase(f"solving ({solver_name})", cooperative=True)
+
+    def _extend_job_progress(self) -> None:
+        from radiosim.jobs.hooks import active_job
+
+        job = active_job()
+        steps = self._job_steps_per_pass()
+        if job is not None and steps is not None:
+            job.extend_planned(steps)
+
     def run(self, *, progress: bool = True) -> SimulationResult:
         """
         Run the visibility simulation.
@@ -2256,7 +2268,7 @@ class Simulator:
             raise RuntimeError("Simulation setup did not publish a sky model")
 
         if job is not None:
-            _begin_job_solve(self, job, solver_name=solver.name)
+            self._begin_job_solve(job, solver_name=solver.name)
 
         solver_started = time.perf_counter()
         compiled_calls_before = getattr(backend, "compiled_calls", 0)
@@ -2460,11 +2472,13 @@ class Simulator:
                 "only the bokeh result renderer is implemented; "
                 f"received backend {backend!r}"
             )
-        if type(show) is not bool:
+        # The argument checks run on unnarrowed views: a caller outside the
+        # type checker may pass anything.
+        if type(cast(object, show)) is not bool:
             raise ResultPlotContractError("show must be a boolean")
-        if type(overwrite) is not bool:
+        if type(cast(object, overwrite)) is not bool:
             raise ResultPlotContractError("overwrite must be a boolean")
-        if visibility_phase_unit not in ("radians", "degrees"):
+        if cast(object, visibility_phase_unit) not in ("radians", "degrees"):
             raise ResultPlotContractError(
                 "visibility_phase_unit must be 'radians' or 'degrees'; "
                 f"received {visibility_phase_unit!r}"
@@ -2477,7 +2491,7 @@ class Simulator:
             )
         if output_dir is None:
             raise OutputPathError("plotting requires an explicit output_dir")
-        if not isinstance(output_dir, (str, Path)):
+        if not isinstance(cast(object, output_dir), (str, Path)):
             raise OutputPathError("output_dir must be a string or Path")
 
         directory = Path(output_dir)

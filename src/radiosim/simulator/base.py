@@ -128,7 +128,7 @@ class SkySolveOutcome:
         return 0.0
 
 
-def _require_kernel_n_sources(
+def require_kernel_n_sources(
     n_sources: int,
     kernel_n_sources: int | None,
 ) -> int:
@@ -474,7 +474,7 @@ class VisibilitySimulator(ABC):
         >>> mem["total_bytes"] > mem["output_bytes"]
         True
         """
-        resolved_kernel_sources = _require_kernel_n_sources(
+        resolved_kernel_sources = require_kernel_n_sources(
             n_sources,
             kernel_n_sources,
         )
