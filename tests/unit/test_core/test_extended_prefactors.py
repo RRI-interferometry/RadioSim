@@ -375,21 +375,22 @@ def test_wide_powers_agree_with_a_60_digit_evaluation(power):
     """RadioSim's own evaluation on every platform, and the one it selects.
 
     Under a power rounded to float64 the same cases are up to 2000 U off. The
-    largest errors measured are 1.03 U for RadioSim's evaluation and 1.2 U for
-    glibc's ``powl``; the bound leaves 0.8 U over the larger.
+    largest errors measured are 1.03 U for RadioSim's evaluation and about 1.2 U
+    for glibc's ``powl``.
     """
     base, exponent = _power_cases()
     got = power(base, exponent)
     assert got.dtype == np.dtype(LD)
     for b, e, value in zip(base, exponent, got, strict=True):
         assert _relative(value, _power(exact_fraction(b), exact_fraction(e))) <= 2 * U
-        # A scalar takes the same path as an array.
-        assert power(np.asarray(b), np.asarray(e)) == value
+        # A single exponent may take another path, with the same bound.
+        single = power(np.asarray(b), np.asarray(e))
+        assert _relative(single, _power(exact_fraction(b), exact_fraction(e))) <= 2 * U
 
 
 @needs_wide
 def test_wide_power_error_far_from_one():
-    """Measured: at most 1.7 U up to ``|y ln x| = 1000`` and 14 U up to 11000."""
+    """Past ``|y ln x| = 20`` the error grows about in proportion to it."""
     base = np.array([1.5, 0.3, 7.0, 1e300, 1e-300], dtype=LD)
     exponent = np.array([5000.25, 8000.5, -4000.125, 15.75, 15.75], dtype=LD)
     for b, e, value in zip(base, exponent, _wide_power(base, exponent), strict=True):
@@ -485,28 +486,104 @@ def _with_warnings(power, base, exponent):
     return value, kinds
 
 
+def _ieee_power(b: float, e: float) -> tuple[object, set[str]]:
+    """IEEE 754 ``pow`` of simple operands, and the exception it raises.
+
+    A finite power is an exact fraction; one with no exact value is ``None``.
+    """
+    inf, nan, none = float("inf"), float("nan"), set[str]()
+    odd = e in (1, -1, 3, -3)
+    negative = np.signbit(b) and odd
+    if e == 0 or b == 1:
+        return 1.0, none
+    if np.isnan(b) or np.isnan(e):
+        return nan, none
+    if np.isinf(e):
+        if abs(b) == 1:
+            return 1.0, none
+        grows = (abs(b) > 1) == (e > 0)
+        return (inf if grows else 0.0), none
+    if b == 0:
+        size, raised = (inf, {"divide by zero"}) if e < 0 else (0.0, none)
+        return (-size if negative else size), raised
+    if np.isinf(b):
+        size = inf if e > 0 else 0.0
+        return (-size if negative else size), none
+    if e != int(e):
+        return (nan, {"invalid value"}) if b < 0 else (None, none)
+    return Fraction(b) ** int(e), none
+
+
 @needs_wide
 @pytest.mark.parametrize("power", [real_power, _wide_power])
-def test_wide_powers_treat_special_values_as_numpy_does(power):
-    """Value, sign of zero and warning of ``np.power`` on the same platform.
+def test_wide_powers_of_special_values_are_the_ieee_ones(power):
+    """Value, sign of zero and warning, one at a time and as one array.
 
-    Every operand is a ``float64``, so NumPy's narrowing changes only the
-    irrational answers, which are compared to ``float64`` accuracy.
+    The reference is IEEE 754's table, not ``np.power``, which narrows on the
+    platforms this evaluation is for.
     """
     bases = [0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, np.inf, -np.inf, np.nan]
     exponents = [0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 0.5, -0.5, 2.5, -2.5]
     exponents += [np.inf, -np.inf, np.nan]
-    for b in bases:
-        for e in exponents:
-            want, want_kinds = _with_warnings(np.power, LD(b), LD(e))
-            got, kinds = _with_warnings(power, np.asarray(b, LD), np.asarray(e, LD))
+    pairs = [(b, e) for b in bases for e in exponents]
+    columns = np.array(pairs, dtype=LD)
+    in_one_call, all_kinds = _with_warnings(power, columns[:, 0], columns[:, 1])
+    assert all_kinds == {"divide by zero", "invalid value"}
+    for (b, e), from_array in zip(pairs, in_one_call, strict=True):
+        want, want_kinds = _ieee_power(b, e)
+        scalar, kinds = _with_warnings(power, np.asarray(b, LD), np.asarray(e, LD))
+        # One exponent for a whole array of bases, as RadioSim's own calls have.
+        column, _ = _with_warnings(power, np.array([b, b], LD), np.asarray(e, LD))
+        for got in (scalar, from_array, *column):
             assert got.dtype == np.dtype(LD)
-            if float(b) in (2.0, 0.5) and abs(e) in (0.5, 2.5):
-                assert float(got) == pytest.approx(float(want), rel=1e-15)
+            if want is None:
+                exact = _power(Fraction(b), Fraction(e))
+                assert _relative(got, exact) <= 2 * U, (b, e)
+            elif isinstance(want, Fraction):
+                assert exact_fraction(got) == want, (b, e)
             else:
                 np.testing.assert_array_equal(got, want, err_msg=f"{b} ** {e}")
                 assert np.isnan(want) or np.signbit(got) == np.signbit(want), (b, e)
+        # IEEE 754 leaves the exception of 0 ** -inf to the implementation.
+        if not (b == 0 and e == -np.inf):
             assert kinds == want_kinds, (b, e)
+
+
+@needs_wide
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 7, 8, 13, 31, 32, 63, 64])
+def test_whole_exponents_are_rounded_once(n):
+    rng = np.random.default_rng(n)
+    base = rng.uniform(0.3, 3, 300).astype(LD) * (1 + LD(2) ** -60)
+    base[::3] *= -1
+    for exponent in (n, -n):
+        got = _wide_power(base, np.asarray(LD(exponent)))
+        for b, value in zip(base, got, strict=True):
+            error = _relative(value, exact_fraction(b) ** exponent)
+            assert error <= U * Fraction(1001, 1000)
+    scalar = _wide_power(np.asarray(base[1]), np.asarray(LD(n)))
+    assert scalar == _wide_power(base, np.asarray(LD(n)))[1]
+    assert type(scalar) is LD
+
+
+@needs_wide
+def test_a_half_power_is_the_square_root_and_keeps_the_ieee_signs():
+    base = np.array([2, 0.3, 1e300, 0], dtype=LD)
+    half = np.asarray(LD(0.5))
+    np.testing.assert_array_equal(_wide_power(base, half), np.sqrt(base))
+    got = _wide_power(np.array([-0.0, -np.inf, 4], dtype=LD), half)
+    np.testing.assert_array_equal(got, [0, np.inf, 2])
+    assert not np.any(np.signbit(got))
+
+
+@needs_wide
+def test_whole_exponents_of_extreme_operands_leave_the_squaring_path():
+    """Where the carried rounding errors would over- or underflow."""
+    base = np.array([1.5, -0.3, 0.7], dtype=LD) * np.ldexp(LD(1), [5400, -5400, 3])
+    got = _wide_power(base, np.asarray(LD(3)))
+    for b, value in zip(base, got, strict=True):
+        assert _relative(value, exact_fraction(b) ** 3) <= 25 * U
+    zero = _wide_power(np.array([0.0, 0.5], dtype=LD), np.asarray(LD(5)))
+    np.testing.assert_array_equal(zero, [0, 0.03125])
 
 
 @needs_wide

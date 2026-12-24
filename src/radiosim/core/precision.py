@@ -389,18 +389,27 @@ def real_power(base: Any, exponent: Any) -> Any:
     This is the ``**`` operator, unchanged, for every operand of ``float64`` or
     less, for arrays that are not NumPy's, and wherever NumPy's ``long double``
     power keeps its width (:func:`numpy_power_keeps_width`). Only where NumPy
-    would round a wider power to ``float64`` is it evaluated here instead, as
-    ``exp(t)``, ``t = exponent * ln(base)``, with ``t`` carried as an unevaluated
-    sum of two values and every step in basic arithmetic, so that its bits do
-    not depend on the C library. The largest error found on x86-64 Linux
-    against a 300-bit evaluation is 1.03 units of ``2**-64`` (half a last place
-    at worst is 1) for ``|t| <= 20``, over 11 million operands: random ones,
-    ones at the steps of the evaluation, and the ranges of RadioSim's spectra
-    and beams, each refined by a search for a larger error. It is 1.7 units up
-    to ``|t| = 1000`` and 14 up to 11000 (100 000 operands each). These are
-    measurements, not a proven bound. Special values (zeros, infinities, NaN, a
-    negative base) give NumPy's answers and warnings. Use it for every real power
-    whose operands can be ``float128`` (the ``extended`` preset).
+    would round a wider power to ``float64`` is it evaluated here instead. Use it
+    for every real power whose operands can be ``float128`` (the ``extended``
+    preset).
+
+    One whole exponent of at most 64 in size is formed by repeated squaring, and
+    an exponent of 0.5 by the square root, each within one rounding. Any other
+    exponent, and an array of exponents, is ``exp(t)``,
+    ``t = exponent * ln(base)``, with ``t`` carried as an unevaluated sum of two
+    values. Every step is basic arithmetic or a square root, so the bits do not
+    depend on the C library.
+
+    Accuracy of ``exp(t)``, measured on x86-64 Linux against a 300-bit
+    evaluation and not proven: for ``|t| <= 20`` the largest error found is 1.03
+    units of ``2**-64`` (one rounding costs up to 1), over 11 million operands:
+    random ones, ones at the steps of the evaluation, and the ranges of
+    RadioSim's spectra and beams, each refined by a search for a larger error.
+    Beyond that the error grows roughly in proportion to ``|t|``. Two limits
+    follow: neighbouring operands can give results one last place out of order,
+    and results in the subnormal range can be off by several of the smallest
+    subnormal. Special values (zeros, infinities, NaN, a negative base) give the
+    IEEE 754 answers and NumPy's warnings.
     """
     if not (_is_wide(base) or _is_wide(exponent)) or numpy_power_keeps_width():
         return base**exponent
@@ -503,11 +512,78 @@ def _wide_exp(high: np.ndarray, low: np.ndarray) -> np.ndarray:
     return np.ldexp(fraction, power.astype(np.intc))
 
 
-def _wide_power(base: np.ndarray, exponent: np.ndarray) -> Any:
-    """Evaluate a real power without NumPy's narrowing ``power`` ufunc."""
-    base, exponent = np.broadcast_arrays(base, exponent)
+#: The largest whole exponent formed by squaring (Zernike terms reach 32).
+_LARGEST_SQUARED_POWER: Final = 64
+
+
+def _pair_product(
+    a: tuple[Any, Any], b: tuple[Any, Any], splitter: Any
+) -> tuple[Any, Any]:
+    """Return the product of two unevaluated sums as an unevaluated sum."""
+    product, error = _two_product(a[0], b[0], splitter)
+    return _two_sum(product, error + (a[0] * b[1] + a[1] * b[0]))
+
+
+def _single_exponent_power(base: np.ndarray, exponent: Any, splitter: Any) -> Any:
+    """Return ``base ** exponent`` for a small whole exponent or 0.5, or ``None``.
+
+    Every result is rounded once: the products carry their rounding errors, so
+    all but the last addition is good to about twice the width. ``None`` sends
+    the call to the general evaluation: another exponent, or operands (special
+    values, extreme sizes) for which the carried errors would not be exact.
+    """
     dtype = base.dtype
     one = dtype.type(1)
+    if exponent == dtype.type(0.5):
+        # A power takes -0 and -inf to +0 and +inf, a square root does not.
+        return None if np.any(np.signbit(base)) else np.sqrt(base)
+    if not abs(exponent) <= _LARGEST_SQUARED_POWER or np.rint(exponent) != exponent:
+        return None
+    count = int(exponent)
+    if count == 0:
+        return np.ones_like(base)
+    if count == 1:
+        return base.copy()
+    if count == 2:
+        return base * base
+    if count == -1:
+        return one / base
+    if not np.all(np.isfinite(base)) or np.any(
+        (base == 0) & (np.signbit(base) | (count < 0))
+    ):
+        return None
+    _, sizes = np.frexp(base)
+    largest = int(np.max(np.abs(sizes), initial=0))
+    if largest * abs(count) > int(np.finfo(dtype).maxexp) // 2:
+        return None
+    remaining = abs(count)
+    square = (base, np.zeros_like(base))
+    power: tuple[Any, Any] | None = None
+    while True:
+        if remaining & 1:
+            power = square if power is None else _pair_product(power, square, splitter)
+        remaining >>= 1
+        if not remaining:
+            break
+        square = _pair_product(square, square, splitter)
+    high, low = power
+    if count > 0:
+        return high + low
+    inverse = one / high
+    product, error = _two_product(inverse, high, splitter)
+    return inverse + inverse * (((one - product) - error) - inverse * low)
+
+
+def _wide_power(base: np.ndarray, exponent: np.ndarray) -> Any:
+    """Evaluate a real power without NumPy's narrowing ``power`` ufunc."""
+    dtype = base.dtype
+    one = dtype.type(1)
+    splitter = dtype.type(2 ** ((int(np.finfo(dtype).nmant) + 2) // 2) + 1)
+    if exponent.ndim == 0:
+        single = _single_exponent_power(base, exponent[()], splitter)
+        if single is not None:
+            return single[()]
+    base, exponent = np.broadcast_arrays(base, exponent)
     two = dtype.type(2)
     finite = np.isfinite(exponent)
     whole = finite & (np.rint(exponent) == exponent)
@@ -521,7 +597,6 @@ def _wide_power(base: np.ndarray, exponent: np.ndarray) -> Any:
     )
     magnitude = np.where(regular, np.abs(base), one)
     index = np.where(regular, exponent, one)
-    splitter = dtype.type(2 ** ((int(np.finfo(dtype).nmant) + 2) // 2) + 1)
     # Past this the result over- or underflows whatever the base is (the
     # nearest base to 1 is one last place away), and the product splitting
     # stays finite.
