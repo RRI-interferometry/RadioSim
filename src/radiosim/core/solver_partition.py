@@ -198,11 +198,10 @@ def _execute_partition(
         return _checked_block_result(compute_block(start, stop), start, stop)
 
     assembled: list[Any] = []
-    pool = ThreadPoolExecutor(
+    with ThreadPoolExecutor(
         max_workers=len(blocks),
         thread_name_prefix=thread_name_prefix,
-    )
-    try:
+    ) as pool:
         futures: list[tuple[TimeBlock, Future[Sequence[Any]]]] = [
             # Each share runs in a copy of the caller's context, so the job
             # layer's active job (a ``ContextVar``) reaches every worker.
@@ -221,31 +220,7 @@ def _execute_partition(
             for _, pending in futures:
                 _ = pending.cancel()
             raise
-    finally:
-        _join_workers(pool)
     return assembled
-
-
-def _join_workers(pool: ThreadPoolExecutor) -> None:
-    """Wait until every worker has stopped, whatever is raised meanwhile.
-
-    The job layer writes the shares' finished blocks once this returns
-    (``radiosim.jobs.hooks.checkpoint_pass``), so no worker may still be
-    adding to them.  An exception raised in this thread during the wait (a
-    signal handler that raises) does not end the wait: the first such one is
-    raised once every worker has stopped.
-    """
-    interrupted: BaseException | None = None
-    while True:
-        try:
-            pool.shutdown(wait=True)
-        except BaseException as error:
-            if interrupted is None:
-                interrupted = error
-            continue
-        break
-    if interrupted is not None:
-        raise interrupted
 
 
 def _checked_block_result(
