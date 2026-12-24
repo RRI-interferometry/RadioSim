@@ -144,16 +144,16 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: the noiseless ones do.  No cube was compared here either.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "8ce70b6259ca182496883d730a5d6b200f0f59f70253dbaa72fe19f7f81b0891"
+        "240a20ef0c7b1cdc56ebabc20b27cfccf3c3e71a1517879fb6d2f3a7ab1e58f3"
     ),
     "osx-arm64-py312": (
-        "a8e6f206f721842b182cde08313620d62df0c029442c8ae2596e4bd82a404a18"
+        "4942b42f31d4bbad3b7c498890e6cd83929ac6c6de05e6314eb21e2c85b205b2"
     ),
     "linux-64-py311": (
-        "3be4410f5a58f98d90f591dbb8e9baf5b54f73bfce1be2eed126178a29f7de75"
+        "3815209f34f2d3dcc52220158005fa1da5efa7a16e9a8e8d7575c082d835dec8"
     ),
     "linux-64-py312": (
-        "4f228d90ad0d8224349e0d69d648859628aa3e376e9a85b6ba012bdc624eec0b"
+        "283c0606bcb00bafff68a03e9ec5a39848ee085b270d60323796a7ca5130d5e6"
     ),
     "osx-64-py311": (
         "1ce44f14610661af836cc864e5ec06a7d51d7c35d8e5e9e0f7dabd3d51a0aaaa"
@@ -166,6 +166,8 @@ NOISY_HYBRID_SCIENTIFIC_SHA256 = {
 #: label alone (an unpolarized sky: the Stokes-I point kernel, now ``"scalar"``).
 #: osx-arm64 Python 3.11 was ``dbb75f0b...``; osx-arm64 measured on an M1 Pro,
 #: linux-64 on ``compute04``; the osx-64 cells still hold their earlier values.
+#: The noisy digest above moved with it (the noise record names the noiseless
+#: digest), and was measured in a second run once the noiseless pin passed.
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
         "280301f233b4ad181e0bbb5f2c033ce222409e104b1edbf790dd7ebfc496adfc"
