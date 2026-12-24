@@ -82,3 +82,22 @@ def test_a_device_that_compiles_passes_the_probe() -> None:
     cpu = jax_backend.jax.devices("cpu")[0]
 
     jax_backend._refuse_a_gpu_that_cannot_compile(cpu)
+
+
+def test_a_long_xla_message_is_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    jax = jax_backend.jax
+    hlo = "INTERNAL: Autotuning failed for HLO: " + "x" * 5000
+
+    def fail(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError(hlo)
+
+    monkeypatch.setattr(jax, "devices", lambda *_a, **_k: [_FakePascalDevice()])
+    monkeypatch.setattr(jax, "device_put", fail)
+
+    with pytest.raises(BackendNotAvailableError) as raised:
+        jax_backend.JAXBackend(device="gpu", device_index=0)
+
+    message = str(raised.value)
+    assert "INTERNAL: Autotuning failed for HLO" in message
+    assert message.endswith(" [...]")
+    assert len(message) < 600

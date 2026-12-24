@@ -92,6 +92,11 @@ def _select_indexed_device(devices: Any, kind: str, device_index: int) -> Any:
 
 #: ``jax.numpy`` functions that create an array from something other than a JAX
 #: array, so that only their caller can say which device it belongs to.
+#: Characters of the XLA message kept in the refusal: its first line can carry
+#: a whole HLO instruction.
+_PROBE_MESSAGE_CHARS = 300
+
+
 def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
     """Run one tiny compiled operation on ``device``; refuse it if that fails.
 
@@ -103,6 +108,9 @@ def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
     """
     try:
         probe = jax.device_put(np.ones((2, 2), dtype=np.float64), device)
+        # An elementwise kernel is compiled by XLA through ptxas, as most of a
+        # solve is; a product goes to cuBLAS. Both must work.
+        jax.block_until_ready(jax.jit(lambda a: jnp.sin(a) * 2.0)(probe))
         jax.block_until_ready(jax.jit(lambda a: a @ a)(probe))
     except Exception as exc:
         capability = getattr(device, "compute_capability", None)
@@ -116,6 +124,8 @@ def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
             if part
         )
         message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+        if len(message) > _PROBE_MESSAGE_CHARS:
+            message = message[:_PROBE_MESSAGE_CHARS] + " [...]"
         raise BackendNotAvailableError(
             f"The JAX gpu device {device}"
             + (f" ({described})" if described else "")
