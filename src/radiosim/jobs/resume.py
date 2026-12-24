@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard, cast
 
 from radiosim.jobs.checkpoint import (
     CheckpointDamagedError,
@@ -131,13 +131,18 @@ def check_resumable(directory: RunsDirectory, run_id: str) -> RunRecord:
     return record
 
 
+def _is_str_list(value: object) -> TypeGuard[list[str]]:
+    if not isinstance(value, list):
+        return False
+    items = cast(list[object], value)
+    return all(isinstance(item, str) for item in items)
+
+
 def check_replayable(record: RunRecord) -> tuple[list[str], Path]:
     """The recorded CLI arguments and working directory of ``record``."""
     block = resume_block(record)
     arguments = block.get("cli_args")
-    if not isinstance(arguments, list) or not all(
-        isinstance(item, str) for item in arguments
-    ):
+    if not _is_str_list(arguments):
         raise ResumeRefusedError(
             f"run {record.run_id} was not started from the radiosim command line, "
             "so 'radiosim runs resume' cannot replay it; resume it in Python with "

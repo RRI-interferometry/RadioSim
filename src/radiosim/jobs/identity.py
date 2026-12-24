@@ -19,7 +19,7 @@ import struct
 from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, TypeGuard, cast
 
 import numpy as np
 
@@ -29,6 +29,39 @@ if TYPE_CHECKING:
     from radiosim.api.simulator import Simulator
 
 __all__ = ["checkpoint_identity", "deep_digest", "package_source_sha256"]
+
+
+# ``isinstance`` against a generic class (NumPy's, ``memoryview``) narrows to unknown type
+# arguments; these guards check exactly the same classes and name them with
+# their declared defaults.
+def _is_integer(value: object) -> TypeGuard[int | np.integer]:
+    return isinstance(value, int | np.integer)
+
+
+def _is_real(value: object) -> TypeGuard[float | np.floating]:
+    return isinstance(value, float | np.floating)
+
+
+def _is_complex(value: object) -> TypeGuard[complex | np.complexfloating]:
+    return isinstance(value, complex | np.complexfloating)
+
+
+def _is_buffer(value: object) -> TypeGuard[bytes | bytearray | memoryview]:
+    return isinstance(value, bytes | bytearray | memoryview)
+
+
+def _is_array(value: object) -> TypeGuard[np.ndarray]:
+    return isinstance(value, np.ndarray)
+
+
+class _ModelDump(Protocol):
+    """A pydantic model, as far as the identity uses one."""
+
+    def model_dump(self, *, mode: str) -> object: ...
+
+
+def _has_model_dump(value: object) -> TypeGuard[_ModelDump]:
+    return hasattr(value, "model_dump")
 
 
 def _feed(digest: Any, value: Any) -> None:
@@ -44,22 +77,22 @@ def _feed(digest: Any, value: Any) -> None:
     elif isinstance(value, enum.Enum):
         tag(b"E")
         _feed(digest, value.value)
-    elif isinstance(value, int | np.integer):
+    elif _is_integer(value):
         tag(b"I", str(int(value)).encode())
-    elif isinstance(value, float | np.floating):
+    elif _is_real(value):
         number = float(value)
         tag(b"F", ("nan" if math.isnan(number) else number.hex()).encode())
-    elif isinstance(value, complex | np.complexfloating):
+    elif _is_complex(value):
         tag(b"C")
         _feed(digest, complex(value).real)
         _feed(digest, complex(value).imag)
     elif isinstance(value, str):
         tag(b"S", value.encode("utf-8"))
-    elif isinstance(value, bytes | bytearray | memoryview):
+    elif _is_buffer(value):
         tag(b"Y", bytes(value))
     elif isinstance(value, Path):
         tag(b"P", str(value).encode("utf-8"))
-    elif isinstance(value, np.ndarray):
+    elif _is_array(value):
         array = np.ascontiguousarray(value)
         if array.dtype.hasobject:
             tag(b"O", repr(array.shape).encode())
@@ -90,7 +123,7 @@ def _feed(digest: Any, value: Any) -> None:
         tag(b"L", str(len(sequence)).encode())
         for item in sequence:
             _feed(digest, item)
-    elif hasattr(value, "model_dump"):
+    elif _has_model_dump(value):
         tag(b"Z", type(value).__qualname__.encode())
         _feed(digest, value.model_dump(mode="json"))
     else:

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -26,10 +26,12 @@ if TYPE_CHECKING:
 __all__ = [
     "RunCancelled",
     "active_job",
+    "bind_active_job",
     "check_cancel",
     "checkpoint_pass",
     "checkpoint_share",
     "report_time_steps",
+    "unbind_active_job",
 ]
 
 
@@ -48,6 +50,16 @@ _ACTIVE_JOB: ContextVar[RunJob | None] = ContextVar("radiosim_active_job", defau
 def active_job() -> RunJob | None:
     """The job the current context runs under, or ``None``."""
     return _ACTIVE_JOB.get()
+
+
+def bind_active_job(job: RunJob) -> Token[RunJob | None]:
+    """Make ``job`` the current context's job; undo with :func:`unbind_active_job`."""
+    return _ACTIVE_JOB.set(job)
+
+
+def unbind_active_job(token: Token[RunJob | None]) -> None:
+    """Restore the job the context had before :func:`bind_active_job`."""
+    _ACTIVE_JOB.reset(token)
 
 
 def report_time_steps(count: int) -> None:

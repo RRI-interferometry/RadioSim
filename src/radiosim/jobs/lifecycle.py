@@ -37,7 +37,7 @@ from typing import Any
 from typing_extensions import override
 
 from radiosim.jobs.checkpoint import CheckpointError, CheckpointStore
-from radiosim.jobs.hooks import _ACTIVE_JOB, RunCancelled
+from radiosim.jobs.hooks import RunCancelled, bind_active_job, unbind_active_job
 from radiosim.jobs.ids import new_run_id
 from radiosim.jobs.notify import parse_notify_command, run_notification
 from radiosim.jobs.paths import RunsDirectory, resolve_runs_directory
@@ -63,7 +63,7 @@ class _ExitStatus(Exception):
     """A CLI entry point returned a nonzero status; its error was noted."""
 
 
-def _file_sha256(path: Path) -> str:
+def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
@@ -131,7 +131,7 @@ class RunJob:
                     "done": self._steps_done,
                 }
             self._record = self._record.updated(**changes)
-            write_record(self.runs_dir.path, self._record, sync_directory=sync)
+            _ = write_record(self.runs_dir.path, self._record, sync_directory=sync)
 
     # ------------------------------------------------------------------ phases
     def claim_run(self) -> str:
@@ -229,7 +229,7 @@ class RunJob:
             self._cancel_observed = True
             raise RunCancelled(f"run {self.run_id} was cancelled")
 
-    def _on_signal(self, signum: int, frame: FrameType | None) -> None:
+    def on_signal(self, signum: int, frame: FrameType | None) -> None:
         self.cancel(f"signal {signal.Signals(signum).name}")
         with self._lock:
             interruptible = not self._cooperative and not self._cancel_raised
@@ -295,7 +295,7 @@ def _resolve_config(
         return None, None
     path = Path(os.path.abspath(os.fspath(config_path)))
     try:
-        return str(path), _file_sha256(path)
+        return str(path), file_sha256(path)
     except OSError:
         return str(path), None
 
@@ -446,7 +446,7 @@ def job(
         checkpoints.acquire()
         handle.checkpoints = checkpoints
     try:
-        write_record(directory.path, record, sync_directory=True)
+        _ = write_record(directory.path, record, sync_directory=True)
     except BaseException:
         if checkpoints is not None:
             checkpoints.release()
@@ -457,11 +457,11 @@ def job(
             f"{verb} {handle.run_id}; record {handle.record_path} "
             f"(runs directory {directory.describe()})"
         )
-    token = _ACTIVE_JOB.set(handle)
+    token = bind_active_job(handle)
     previous_handlers: dict[int, Any] = {}
     if threading.current_thread() is threading.main_thread():
         for signum in (signal.SIGTERM, signal.SIGINT):
-            previous_handlers[signum] = signal.signal(signum, handle._on_signal)
+            previous_handlers[signum] = signal.signal(signum, handle.on_signal)
     try:
         try:
             yield handle
@@ -478,8 +478,8 @@ def job(
             handle.finish("finished")
     finally:
         for signum, old in previous_handlers.items():
-            signal.signal(signum, old)
-        _ACTIVE_JOB.reset(token)
+            _ = signal.signal(signum, old)
+        unbind_active_job(token)
         if handle.checkpoints is not None:
             handle.checkpoints.release()
 
