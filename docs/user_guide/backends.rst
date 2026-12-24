@@ -1873,8 +1873,8 @@ which measures NumPy's ``long double`` power once per process. Where it keeps
 its width (Linux x86-64), the operator is used and results are unchanged.
 Where it does not, the power is evaluated at the working width in basic
 arithmetic: one whole exponent up to 64 in size by squaring, 0.5 by the square
-root, both within one rounding (``5.4e-20``), and any other exponent by
-logarithm and exponential. For the latter, and results between ``e^-20`` and
+root, both within one rounding (``5.5e-20``), and any other exponent, or a base
+of extreme size, by logarithm and exponential. For the latter, and results between ``e^-20`` and
 ``e^20``, the largest relative error found against a 300-bit evaluation is
 ``5.6e-20``. That is a measurement, not a proven bound: 11 million operands on
 x86-64 Linux, random ones, ones at the steps of the evaluation and the ranges
@@ -1882,7 +1882,7 @@ the spectra and analytic beams produce, each refined by a search for a larger
 error. For larger or smaller results the error grows roughly in proportion to
 the size of the result's logarithm.
 
-It is slower than NumPy's ``power``, which on macOS is a ``float64`` one. For a
+This evaluation is slower than NumPy's ``power``, which on macOS is a ``float64`` one. For a
 million values under Rosetta 2 on an M1 Max, an exponent such as -0.8 took 24 s
 against 0.16 s (about 150 times), a cube about 30 times and a 32nd power about
 70 times as long; a square took half the time and a square root twice. The same

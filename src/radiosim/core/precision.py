@@ -395,7 +395,7 @@ def real_power(base: Any, exponent: Any) -> Any:
 
     One whole exponent of at most 64 in size is formed by repeated squaring, and
     an exponent of 0.5 by the square root, each within one rounding. Any other
-    exponent, and an array of exponents, is ``exp(t)``,
+    exponent, an array of exponents, and a base of extreme size take ``exp(t)``,
     ``t = exponent * ln(base)``, with ``t`` carried as an unevaluated sum of two
     values. Every step is basic arithmetic or a square root, so the bits do not
     depend on the C library.
