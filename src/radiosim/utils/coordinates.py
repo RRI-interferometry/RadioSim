@@ -167,8 +167,11 @@ def extract_contour_segments(
             segments: list[np.ndarray] = []
             if hasattr(cs, "get_paths"):
                 for path in cs.get_paths():
-                    if len(path.vertices) > 1:
-                        segments.append(path.vertices.copy())
+                    # ``Path.vertices`` is an ndarray (the stub says ArrayLike);
+                    # asarray returns that same array.
+                    vertices = np.asarray(path.vertices)
+                    if len(vertices) > 1:
+                        segments.append(vertices.copy())
             elif hasattr(cs, "collections"):
                 for collection in cs.collections:
                     for path in collection.get_paths():
