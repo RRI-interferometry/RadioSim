@@ -881,7 +881,8 @@ GPU ran in the same Slurm allocation shape on ``compute04`` (all 20 CPUs Slurm
 manages there and the one GPU, not exclusive; the node's desktop runs outside
 Slurm; load average 1.0 to 1.5 at job start), each sample in a fresh process.
 Times are medians of five solves in seconds, up to the finished cube on the
-device. "First call" includes compilation. "Error" is the largest difference
+device; the spread between the fastest and slowest of the five is at most 4.8
+per cent. "First call" includes compilation. "Error" is the largest difference
 from NumPy at the same precision, over the largest NumPy visibility.
 
 .. list-table::
@@ -994,16 +995,16 @@ from NumPy at the same precision, over the largest NumPy visibility.
    * - point
      - 37
      - 100000
-     - pending
-     - pending
-     - pending
-     - pending
-     - pending
-     - pending
-     - pending
-     - pending
-     - pending
-     - pending
+     - 1415
+     - 213
+     - 6.64
+     - 212
+     - 1292
+     - 3.1e-16
+     - 1307
+     - 211
+     - 6.18
+     - 1.7e-07
    * - HEALPix
      - 19
      - 3072
@@ -1045,16 +1046,17 @@ from NumPy at the same precision, over the largest NumPy visibility.
      - 1.3e-07
 
 
-The 100 000-source pair is pending: it needs about 2.8 hours of NumPy per
-precision and is queued behind other work on the node.
+On 100 000 sources the first solve was no longer than the median (212 against
+213 s at ``double``), so no compilation cost can be read from it, as before.
 
 - **Against the first run** (`First GPU run`_, ``d1f453bb``, same card and
   problems). The GPU times are within 2.3 per cent except 7 antennas with 1000
   sources (6.4 per cent faster now) and HEALPix ``nside`` 16 (3.8 per cent
   faster). NumPy is within 1.1 per cent except 10 000 sources and ``nside`` 32
-  and 64, where it is 7.3, 3.9 and 5.9 per cent faster now, so those speed-ups
-  shrink: 4.3 instead of 4.6 at 10 000 sources, 4.6 instead of 4.7 at
-  ``nside`` 32, 7.9 instead of 8.3 at ``nside`` 64. The ``double`` errors are
+  and 64 and 100 000 sources, where it is 7.3, 3.9, 5.9 and 3.2 per cent
+  faster now, so those speed-ups shrink: 4.3 instead of 4.6 at 10 000 sources,
+  4.6 instead of 4.7 at ``nside`` 32, 7.9 instead of 8.3 at ``nside`` 64, 6.6
+  instead of 7.0 at 100 000 sources. The ``double`` errors are
   smaller: at most 4.2e-16 of the largest visibility, against 8.6e-16 to
   8.9e-15 on the same problems before.
 - **Small problems still lose** by the same factors: 0.10 with 7 antennas and
@@ -1064,8 +1066,8 @@ precision and is queued behind other work on the node.
   3.4e-7 of the largest visibility, which is float32 round-off; those records
   report ``within_tolerance`` false against the ``1e-12`` tolerance, as
   expected, and are complete.
-- **Device memory** peaked at 464 MB (127 antennas), under 2 per cent of the
-  card.
+- **Device memory** peaked at 1.3 GB (100 000 sources, ``double``; 0.64 GB at
+  ``single``), about 5 per cent of the card.
 
 ``pixi run -e gpu bench-gpu`` at the same commit on the same card: 23 tests
 passed. Every workload of both documents is still slower on the GPU than on

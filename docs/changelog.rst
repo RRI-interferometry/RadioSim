@@ -10,8 +10,9 @@ Added
 ^^^^^
 
 - **The backends guide has a "GPU types in the homelab" section**: the RTX 3090
-  measured again at one later commit (the ``bench-gpu`` workloads and the row 5
-  problems at ``double`` and ``single``), and why the GTX 1080 Ti and the Quadro
+  measured again at one later commit (the ``bench-gpu`` workloads and the problems
+  of the first GPU run, up to 127 antennas, 100 000 sources and HEALPix
+  ``nside`` 64, at ``double`` and ``single``), and why the GTX 1080 Ti and the Quadro
   P600 were not measured.
 - **``radiosim view``: a self-contained HTML page for a finished run.** It
   reads a result HDF5 file, or a staged run directory after verifying its
