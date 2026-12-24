@@ -350,9 +350,11 @@ XLA orders each sum its own way, so JAX is held to the parity predicate below,
 not to bits. NumPy and Dask keep the per-channel route at each ``m``'s own width,
 the reference arithmetic, unchanged.
 
-Measured on an Apple M1 Max, one cube of the dense stages alone (polarized
-tables, ``mmax = lmax - 1``, ``2 * lmax + 17`` samples, best of the repeats after the
-first call; random inputs, machine not idle):
+Measured on compute04 (AMD Ryzen 9 5900X, x86-64 Linux, a Slurm allocation of
+four cores with every numerical library at one thread), one cube of the dense
+stages alone (polarized tables, ``mmax = lmax - 1``, ``2 * lmax + 17`` samples;
+"steady" is the best of the repeats after the first call; random inputs, other
+jobs running on the node):
 
 .. list-table::
    :header-rows: 1
@@ -360,35 +362,37 @@ first call; random inputs, machine not idle):
 
    * - ``lmax``, baselines, channels
      - NumPy (s)
-     - JAX-CPU (s)
+     - JAX-CPU, steady (s)
      - JAX-CPU, first call (s)
      - Dask, ``whole_array`` (s)
    * - 16, 3, 1
-     - 0.010
-     - 0.035
-     - 3.0
-     - 0.28
+     - 0.012
+     - 0.019
+     - 0.31
+     - 0.39
    * - 32, 45, 4
-     - 0.058
-     - 0.27
-     - 3.7
-     - 2.2
+     - 0.070
+     - 0.084
+     - 0.23
+     - 4.0
    * - 64, 45, 4
-     - 0.20
-     - 0.64
-     - 7.2
-     - 4.4
+     - 0.21
+     - 0.36
+     - 0.38
+     - 6.4
    * - 64, 190, 8
-     - 1.2
-     - 2.0
-     - 11
+     - 0.92
+     - 2.4
+     - 3.2
      - not run
 
 NumPy was the fastest in every case, and the dense stages are a small part of a
-run, which takes seven or more such cubes and minutes of frame certificate. The largest
-difference from NumPy was 1.4e-15 of the largest visibility for JAX and zero for
-Dask. The same script on an x86-64 Linux machine gave the same order, and there
-JAX on an RTX 3090 was slower still: 4.7 s for the largest case against 0.84 s for
+run, which takes seven or more such cubes and minutes of frame certificate.
+Dask was bit-identical to NumPy in every case. JAX differed from NumPy by at most
+1.5e-15 of the largest visibility (4.6e-16 at ``lmax`` 16, 6.7e-16 at 32,
+1.2e-15 and 1.5e-15 at 64), within the ``rtol=1e-12`` parity predicate and not
+bit-identical. In an earlier run of the same script on the same machine, JAX on
+an RTX 3090 was slower still: 4.7 s for the largest case against 0.84 s for
 NumPy. That times these two functions alone, not a run, so ``supports_gpu`` stays
 ``False``.
 
