@@ -392,7 +392,7 @@ class ConfigurationSource:
         )
 
 
-class InstrumentSourcePathOverride(StrictFrozenModel):
+class InstrumentSourcePathOverride(StrictFrozenModel, frozen=True):
     """Path-only replacement for an existing layout-file instrument source."""
 
     path: Path
@@ -405,7 +405,7 @@ class InstrumentSourcePathOverride(StrictFrozenModel):
         return value
 
 
-class SimulationOverrides(StrictFrozenModel):
+class SimulationOverrides(StrictFrozenModel, frozen=True):
     """Explicit complete-value replacements for runtime-owned values."""
 
     backend: BackendStrategy | None = None
@@ -474,7 +474,7 @@ class SimulationOverrides(StrictFrozenModel):
         return stripped
 
 
-class WorkflowOverrides(StrictFrozenModel):
+class WorkflowOverrides(StrictFrozenModel, frozen=True):
     """CLI-only workflow replacements that cannot enter runtime state."""
 
     output_dir: Path | None = None

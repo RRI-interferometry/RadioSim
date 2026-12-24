@@ -280,13 +280,13 @@ def _negate_phase(value: float) -> float:
 # --------------------------------------------------------------------------- G
 
 
-class StaticTimeModel(StrictFrozenModel):
+class StaticTimeModel(StrictFrozenModel, frozen=True):
     """``s(t) = 1``: the gain does not vary over the observation."""
 
     kind: Literal["constant"] = "constant"
 
 
-class LinearDriftTimeModel(StrictFrozenModel):
+class LinearDriftTimeModel(StrictFrozenModel, frozen=True):
     """``s(t) = 1 + rate * (t - t0)``, with ``t`` in hours from the first sample.
 
     Parameters
@@ -299,7 +299,7 @@ class LinearDriftTimeModel(StrictFrozenModel):
     rate_per_hour: _StrictFiniteFloat
 
 
-class SinusoidalTimeModel(StrictFrozenModel):
+class SinusoidalTimeModel(StrictFrozenModel, frozen=True):
     """``s(t) = 1 + depth * sin(2 pi (t - t0) / period + phase)``.
 
     Parameters
@@ -324,7 +324,7 @@ GainTimeModelConfig = Annotated[
 ]
 
 
-class GainScatterConfig(StrictFrozenModel):
+class GainScatterConfig(StrictFrozenModel, frozen=True):
     """Seeded static random gain errors, one draw per ``(antenna, feed)``.
 
     ``a_pf -> a_pf + amplitude_sigma * z_a`` and
@@ -361,7 +361,7 @@ class GainScatterConfig(StrictFrozenModel):
         return self
 
 
-class GainFluctuationConfig(StrictFrozenModel):
+class GainFluctuationConfig(StrictFrozenModel, frozen=True):
     """A seeded stochastic gain process with a stated correlation time.
 
     ``g_pf(t) -> g_pf(t) * (1 + amplitude_sigma * u_a,pf(t))
@@ -422,7 +422,7 @@ class GainFluctuationConfig(StrictFrozenModel):
         return self
 
 
-class GainTableConfig(StrictFrozenModel):
+class GainTableConfig(StrictFrozenModel, frozen=True):
     """Complex gains read from a file, multiplied into ``G``.
 
     Two formats:
@@ -516,7 +516,7 @@ class GainTableConfig(StrictFrozenModel):
         return self
 
 
-class GainOverrideConfig(StrictFrozenModel):
+class GainOverrideConfig(StrictFrozenModel, frozen=True):
     """One per-``(antenna, feed)`` gain override.
 
     Parameters
@@ -563,7 +563,7 @@ class GainOverrideConfig(StrictFrozenModel):
         return _omit_absent(handler(self), self, ("time_model",))
 
 
-class GainTermConfig(StrictFrozenModel):
+class GainTermConfig(StrictFrozenModel, frozen=True):
     """The ``G`` term: complex electronic gain.
 
     ``g_pf(t) = (1 + a_pf) * exp(i phi_pf) * s_pf(t)``, times an optional
@@ -632,7 +632,7 @@ class GainTermConfig(StrictFrozenModel):
 # --------------------------------------------------------------------------- B
 
 
-class BandpassPolynomialModel(StrictFrozenModel):
+class BandpassPolynomialModel(StrictFrozenModel, frozen=True):
     """``b(nu) = sum_k c_k x^k`` with ``x = (nu - nu_ref) / nu_scale``.
 
     Parameters
@@ -664,7 +664,7 @@ class BandpassPolynomialModel(StrictFrozenModel):
         return self
 
 
-class BandpassTabulatedModel(StrictFrozenModel):
+class BandpassTabulatedModel(StrictFrozenModel, frozen=True):
     """Complex gains at explicit node frequencies, cubic-spline interpolated.
 
     Real and imaginary parts are splined separately.  Frequencies outside the
@@ -712,7 +712,7 @@ BandpassModelConfig = Annotated[
 ]
 
 
-class BandpassOverrideConfig(StrictFrozenModel):
+class BandpassOverrideConfig(StrictFrozenModel, frozen=True):
     """One per-``(antenna, feed)`` bandpass override.
 
     Parameters
@@ -731,7 +731,7 @@ class BandpassOverrideConfig(StrictFrozenModel):
     model: BandpassModelConfig
 
 
-class BandpassScatterConfig(StrictFrozenModel):
+class BandpassScatterConfig(StrictFrozenModel, frozen=True):
     """Seeded random bandpass shape errors, one polynomial per ``(antenna, feed)``.
 
     ``b_pf(nu) -> b_pf(nu) * (1 + sum_k c_k,pf x^k)`` with
@@ -778,7 +778,7 @@ class BandpassScatterConfig(StrictFrozenModel):
         return self
 
 
-class BandpassTermConfig(StrictFrozenModel):
+class BandpassTermConfig(StrictFrozenModel, frozen=True):
     """The ``B`` term: frequency-dependent bandpass.
 
     Parameters
@@ -805,7 +805,7 @@ class BandpassTermConfig(StrictFrozenModel):
 # -------------------------------------------------------------------------- Rc
 
 
-class CableReflectionOverrideConfig(StrictFrozenModel):
+class CableReflectionOverrideConfig(StrictFrozenModel, frozen=True):
     """One per-``(antenna, feed)`` cable-reflection override.
 
     Parameters
@@ -838,7 +838,7 @@ class CableReflectionOverrideConfig(StrictFrozenModel):
         return self
 
 
-class CableReflectionTermConfig(StrictFrozenModel):
+class CableReflectionTermConfig(StrictFrozenModel, frozen=True):
     """The ``Rc`` term: single-bounce cable reflection.
 
     ``r_pf(nu) = 1 + A_pf exp(-2 pi i nu tau_cable,pf + i phi_pf)``.
@@ -869,7 +869,7 @@ class CableReflectionTermConfig(StrictFrozenModel):
 # -------------------------------------------------------------------------- Kd
 
 
-class DelayOverrideConfig(StrictFrozenModel):
+class DelayOverrideConfig(StrictFrozenModel, frozen=True):
     """One per-``(antenna, feed)`` instrumental-delay override.
 
     Parameters
@@ -888,7 +888,7 @@ class DelayOverrideConfig(StrictFrozenModel):
     delay_s: _StrictFiniteFloat
 
 
-class DelayScatterConfig(StrictFrozenModel):
+class DelayScatterConfig(StrictFrozenModel, frozen=True):
     """Seeded random delay errors, one draw per ``(antenna, feed)``.
 
     ``tau_pf -> tau_pf + delay_sigma_s * z0``, ``z0`` drawn by counter (term
@@ -906,7 +906,7 @@ class DelayScatterConfig(StrictFrozenModel):
     delay_sigma_s: _StrictPositiveFloat
 
 
-class DelayTermConfig(StrictFrozenModel):
+class DelayTermConfig(StrictFrozenModel, frozen=True):
     """The ``Kd`` term: instrumental delay offset.
 
     ``Kd_p(nu) = diag(exp(-2 pi i (nu - nu_ref) tau_p0),
@@ -945,7 +945,7 @@ class DelayTermConfig(StrictFrozenModel):
 # --------------------------------------------------------------------------- X
 
 
-class CrosshandOverrideConfig(StrictFrozenModel):
+class CrosshandOverrideConfig(StrictFrozenModel, frozen=True):
     """One per-antenna cross-hand override.
 
     Parameters
@@ -972,7 +972,7 @@ class CrosshandOverrideConfig(StrictFrozenModel):
         return self
 
 
-class CrosshandTermConfig(StrictFrozenModel):
+class CrosshandTermConfig(StrictFrozenModel, frozen=True):
     """The ``X`` term: cross-hand phase and delay.
 
     ``X_p(nu) = diag(1, exp(i (phi_x + 2 pi (nu - nu_ref) tau_x)))``.
@@ -1011,7 +1011,7 @@ class CrosshandTermConfig(StrictFrozenModel):
 # --------------------------------------------------------------------------- D
 
 
-class ExplicitLeakageModel(StrictFrozenModel):
+class ExplicitLeakageModel(StrictFrozenModel, frozen=True):
     """Both feeds' leakage written out as complex numbers.
 
     Parameters
@@ -1033,7 +1033,7 @@ class ExplicitLeakageModel(StrictFrozenModel):
     d1: ComplexInput = 0.0
 
 
-class IXRLeakageModel(StrictFrozenModel):
+class IXRLeakageModel(StrictFrozenModel, frozen=True):
     """Both feeds' leakage from an intrinsic cross-polarization ratio.
 
     Realized as the Hermitian ``D = [[1, d], [d^*, 1]]`` -- ``d0 = d``,
@@ -1062,7 +1062,7 @@ class IXRLeakageModel(StrictFrozenModel):
     phase_rad: _StrictFiniteFloat = 0.0
 
 
-class FrequencyPolynomialLeakageModel(StrictFrozenModel):
+class FrequencyPolynomialLeakageModel(StrictFrozenModel, frozen=True):
     """Both feeds' leakage as complex polynomials in normalized frequency.
 
     ``d(nu) = sum_k c_k x^k`` with ``x = (nu - nu_ref) / nu_scale``.  This is
@@ -1102,14 +1102,14 @@ LeakageModelConfig = Annotated[
 ]
 
 
-class ExplicitFeedLeakage(StrictFrozenModel):
+class ExplicitFeedLeakage(StrictFrozenModel, frozen=True):
     """One feed's leakage written out as a complex number."""
 
     kind: Literal["explicit"]
     d: ComplexInput
 
 
-class IXRFeedLeakage(StrictFrozenModel):
+class IXRFeedLeakage(StrictFrozenModel, frozen=True):
     """One feed's leakage from an intrinsic cross-polarization ratio.
 
     Feed 0 receives ``|d| e^{i phi}`` and feed 1 its conjugate, the same values
@@ -1123,7 +1123,7 @@ class IXRFeedLeakage(StrictFrozenModel):
     phase_rad: _StrictFiniteFloat = 0.0
 
 
-class FrequencyPolynomialFeedLeakage(StrictFrozenModel):
+class FrequencyPolynomialFeedLeakage(StrictFrozenModel, frozen=True):
     """One feed's leakage as a complex polynomial in normalized frequency."""
 
     kind: Literal["frequency_polynomial"]
@@ -1144,7 +1144,7 @@ FeedLeakageConfig = Annotated[
 ]
 
 
-class LeakageOverrideConfig(StrictFrozenModel):
+class LeakageOverrideConfig(StrictFrozenModel, frozen=True):
     """One per-``(antenna, feed)`` leakage override.
 
     Parameters
@@ -1166,7 +1166,7 @@ class LeakageOverrideConfig(StrictFrozenModel):
     d_term: FeedLeakageConfig
 
 
-class LeakageTermConfig(StrictFrozenModel):
+class LeakageTermConfig(StrictFrozenModel, frozen=True):
     """The ``D`` term: polarization leakage.
 
     ``D_p(nu) = [[1, d_p0(nu)], [d_p1(nu), 1]]`` (the form of a CASA ``Dgen``,
@@ -1187,7 +1187,7 @@ class LeakageTermConfig(StrictFrozenModel):
 # --------------------------------------------------------------------------- T
 
 
-class SurfaceMeteorologyConfig(StrictFrozenModel):
+class SurfaceMeteorologyConfig(StrictFrozenModel, frozen=True):
     """The surface weather at the array reference position, for ``jones.T``.
 
     Every value is the one measured at the resolved instrument location (its
@@ -1231,7 +1231,7 @@ class SurfaceMeteorologyConfig(StrictFrozenModel):
     temperature_lapse_rate_k_per_km: _StrictFiniteFloat
 
 
-class ExplicitZenithDelay(StrictFrozenModel):
+class ExplicitZenithDelay(StrictFrozenModel, frozen=True):
     """Both zenith delays written out in metres.
 
     Parameters
@@ -1253,7 +1253,7 @@ class ExplicitZenithDelay(StrictFrozenModel):
     zenith_wet_delay_m: _StrictFiniteFloat = 0.0
 
 
-class SaastamoinenZenithDelay(StrictFrozenModel):
+class SaastamoinenZenithDelay(StrictFrozenModel, frozen=True):
     """Zenith delays from the Saastamoinen (1972) formulae and ``surface_meteorology``.
 
     ``ZHD = 0.0022768 P / (1 - 0.00266 cos(2 lat) - 0.00028 H_km)`` from each
@@ -1295,7 +1295,7 @@ ZenithDelayConfig = Annotated[
 ]
 
 
-class ItuRP676OpacityConfig(StrictFrozenModel):
+class ItuRP676OpacityConfig(StrictFrozenModel, frozen=True):
     """Opacity from ITU-R P.676-12 Annex 2 and ``surface_meteorology``.
 
     Each antenna's zenith attenuation is ``gamma_o h_o + gamma_w h_w`` at its
@@ -1340,7 +1340,7 @@ class ItuRP676OpacityConfig(StrictFrozenModel):
         return self
 
 
-class PerChannelOpacityConfig(StrictFrozenModel):
+class PerChannelOpacityConfig(StrictFrozenModel, frozen=True):
     """Zenith opacities written out, one per observation channel.
 
     Parameters
@@ -1395,7 +1395,7 @@ def _require_tolerance_exactly_when_shared(
         )
 
 
-class TroposphereSharedGeometryTolerance(StrictFrozenModel):
+class TroposphereSharedGeometryTolerance(StrictFrozenModel, frozen=True):
     """The error ``jones.T`` accepts from ``antenna_geometry: array_reference``.
 
     Each value is for one antenna; a baseline can have twice it.
@@ -1417,7 +1417,7 @@ class TroposphereSharedGeometryTolerance(StrictFrozenModel):
         return _omit_absent_fields(self, handler, ("slant_opacity",))
 
 
-class TroposphereTermConfig(StrictFrozenModel):
+class TroposphereTermConfig(StrictFrozenModel, frozen=True):
     """The ``T`` term: tropospheric delay and opacity.
 
     ``T_p(s, nu) = exp(-(tau_h m_h + tau_w m_w) / 2) exp(-2 pi i nu tau_trop(s)) I2``.
@@ -1554,7 +1554,7 @@ class TroposphereTermConfig(StrictFrozenModel):
 _ISO_UTC_EPOCH = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?")
 
 
-class EastNorthScreenVelocity(StrictFrozenModel):
+class EastNorthScreenVelocity(StrictFrozenModel, frozen=True):
     """A screen velocity given by its topocentric East and North components.
 
     The velocity of the screen itself, in metres per second, in the plane the
@@ -1576,7 +1576,7 @@ class EastNorthScreenVelocity(StrictFrozenModel):
         return self
 
 
-class SpeedAzimuthScreenVelocity(StrictFrozenModel):
+class SpeedAzimuthScreenVelocity(StrictFrozenModel, frozen=True):
     """A screen velocity given as a speed and an azimuth.
 
     Parameters
@@ -1607,7 +1607,7 @@ ScreenVelocityConfig = Annotated[
 ]
 
 
-class FrozenFlowDriftConfig(StrictFrozenModel):
+class FrozenFlowDriftConfig(StrictFrozenModel, frozen=True):
     """Frozen-flow drift of an ionospheric screen.
 
     The screen is a pattern fixed in its own frame that translates rigidly with
@@ -1685,7 +1685,7 @@ def _require_choice(
     return cast(object, data)
 
 
-class ConstantTecModel(StrictFrozenModel):
+class ConstantTecModel(StrictFrozenModel, frozen=True):
     """One vertical electron column for the whole array.
 
     Produces an antenna-common but direction-varying phase, which cancels source
@@ -1702,7 +1702,7 @@ class ConstantTecModel(StrictFrozenModel):
     vertical_tec_tecu: _StrictFiniteFloat
 
 
-class GradientTecModel(StrictFrozenModel):
+class GradientTecModel(StrictFrozenModel, frozen=True):
     """A vertical column with a linear gradient across the array's sky.
 
     Two antennas looking at the same direction see different columns.  That is
@@ -1777,7 +1777,7 @@ class GradientTecModel(StrictFrozenModel):
         return self
 
 
-class FriedLengthStrength(StrictFrozenModel):
+class FriedLengthStrength(StrictFrozenModel, frozen=True):
     """Screen strength as Fried's ``r0`` of the phase at a reference frequency.
 
     ``D_phi(r) = 6.8839 (r / r0)^(5/3)`` through the vertical column at
@@ -1789,7 +1789,7 @@ class FriedLengthStrength(StrictFrozenModel):
     reference_frequency_hz: _StrictPositiveFloat
 
 
-class DiffractiveScaleStrength(StrictFrozenModel):
+class DiffractiveScaleStrength(StrictFrozenModel, frozen=True):
     """Screen strength as the diffractive scale at a reference frequency.
 
     ``D_phi(r) = (r / r_diff)^(5/3)`` through the vertical column at
@@ -1802,7 +1802,7 @@ class DiffractiveScaleStrength(StrictFrozenModel):
     reference_frequency_hz: _StrictPositiveFloat
 
 
-class DifferentialTecStrength(StrictFrozenModel):
+class DifferentialTecStrength(StrictFrozenModel, frozen=True):
     """Screen strength as the rms vertical-TEC difference at a separation.
 
     ``sqrt(D_TEC(separation_m)) = rms_tecu`` on the inertial-range power law.
@@ -1819,14 +1819,14 @@ TurbulenceStrengthConfig = Annotated[
 ]
 
 
-class VonKarmanOuterScale(StrictFrozenModel):
+class VonKarmanOuterScale(StrictFrozenModel, frozen=True):
     """A finite outer scale: ``Phi = A (kappa^2 + (2 pi / L_0)^2)^(-11/6)``."""
 
     kind: Literal["von_karman"]
     outer_scale_m: _StrictPositiveFloat
 
 
-class KolmogorovOuterScale(StrictFrozenModel):
+class KolmogorovOuterScale(StrictFrozenModel, frozen=True):
     """No outer scale: the pure ``kappa^(-11/3)`` law down to ``2 pi / L_max``.
 
     ``largest_scale_m`` is the largest scale the realisation models.  The
@@ -1849,7 +1849,7 @@ OuterScaleConfig = Annotated[
 ]
 
 
-class TurbulentTecModel(StrictFrozenModel):
+class TurbulentTecModel(StrictFrozenModel, frozen=True):
     """A seeded Kolmogorov or von Karman vertical-TEC screen.
 
     The vertical column at a pierce point is ``vertical_tec_tecu`` plus the
@@ -1890,13 +1890,13 @@ class TurbulentTecModel(StrictFrozenModel):
         return _omit_absent_fields(self, handler, ("drift",))
 
 
-class ThinShellSlantMapping(StrictFrozenModel):
+class ThinShellSlantMapping(StrictFrozenModel, frozen=True):
     """Vertical to slant TEC by ``1 / cos z'`` on the file's own layer."""
 
     kind: Literal["thin_shell"]
 
 
-class ModifiedSingleLayerSlantMapping(StrictFrozenModel):
+class ModifiedSingleLayerSlantMapping(StrictFrozenModel, frozen=True):
     """The modified single-layer mapping (MSLM) of Schaer and CODE.
 
     ``F(z) = 1 / cos z'`` with ``sin z' = R sin(alpha z) / (R + H)``, ``R`` the
@@ -1918,7 +1918,7 @@ SlantMappingConfig = Annotated[
 ]
 
 
-class IonexTecModel(StrictFrozenModel):
+class IonexTecModel(StrictFrozenModel, frozen=True):
     """Vertical TEC from an IONEX 1.x global map file.
 
     The file's own single-layer height and base radius define the shell, so
@@ -1966,7 +1966,7 @@ TecModelConfig = Annotated[
 ]
 
 
-class IonosphericFaradayOverrideConfig(StrictFrozenModel):
+class IonosphericFaradayOverrideConfig(StrictFrozenModel, frozen=True):
     """One per-antenna ionospheric rotation-measure override.
 
     Parameters
@@ -1984,7 +1984,7 @@ class IonosphericFaradayOverrideConfig(StrictFrozenModel):
     rotation_measure_rad_m2: _StrictFiniteFloat
 
 
-class IonosphericFaradayConfig(StrictFrozenModel):
+class IonosphericFaradayConfig(StrictFrozenModel, frozen=True):
     """The optional Faraday sub-block of ``jones.Z``.
 
     Parameters
@@ -2009,13 +2009,13 @@ class IonosphericFaradayConfig(StrictFrozenModel):
     per_antenna: tuple[IonosphericFaradayOverrideConfig, ...] = ()
 
 
-class ObservationTimeFieldEpoch(StrictFrozenModel):
+class ObservationTimeFieldEpoch(StrictFrozenModel, frozen=True):
     """The field at each sample's own UTC date, secular variation included."""
 
     kind: Literal["observation_time"]
 
 
-class FixedFieldEpoch(StrictFrozenModel):
+class FixedFieldEpoch(StrictFrozenModel, frozen=True):
     """The field frozen at one decimal year, for every sample.
 
     What a run that keeps a model's published epoch uses, 2025.0 for example.
@@ -2031,13 +2031,13 @@ FieldEpochConfig = Annotated[
 ]
 
 
-class ScreenFieldHeight(StrictFrozenModel):
+class ScreenFieldHeight(StrictFrozenModel, frozen=True):
     """The field is read at the height of the screen's own thin shell."""
 
     kind: Literal["screen_height"]
 
 
-class ExplicitFieldHeight(StrictFrozenModel):
+class ExplicitFieldHeight(StrictFrozenModel, frozen=True):
     """The field is read where the line of sight reaches ``height_km``.
 
     The column still comes from the screen's shell: only the point at which
@@ -2054,7 +2054,7 @@ FieldHeightConfig = Annotated[
 ]
 
 
-class FaradayFromTecConfig(StrictFrozenModel):
+class FaradayFromTecConfig(StrictFrozenModel, frozen=True):
     """Ionospheric Faraday rotation derived from the slant TEC and the IGRF.
 
     ``RM = K_F sTEC B_par`` with ``K_F = 2.6312e-13`` rad m^-2 per (m^-2 T) and
@@ -2112,7 +2112,7 @@ class FaradayFromTecConfig(StrictFrozenModel):
         return _omit_absent_fields(self, handler, ("slant_tec",))
 
 
-class IonosphereSharedGeometryTolerance(StrictFrozenModel):
+class IonosphereSharedGeometryTolerance(StrictFrozenModel, frozen=True):
     """The error ``jones.Z`` accepts from ``antenna_geometry: array_reference``.
 
     Parameters
@@ -2127,7 +2127,7 @@ class IonosphereSharedGeometryTolerance(StrictFrozenModel):
     slant_tec_tecu: _StrictPositiveFloat
 
 
-class IonosphereTermConfig(StrictFrozenModel):
+class IonosphereTermConfig(StrictFrozenModel, frozen=True):
     """The ``Z`` term: ionospheric dispersive phase and Faraday rotation.
 
     ``Z_p(s, nu) = exp(+2 pi i k_TEC sTEC / nu) F(RM_ion lambda^2)``: the
@@ -2247,7 +2247,7 @@ class IonosphereTermConfig(StrictFrozenModel):
 # ------------------------------------------------------------------------- M
 
 
-class BaselineErrorOverrideConfig(StrictFrozenModel):
+class BaselineErrorOverrideConfig(StrictFrozenModel, frozen=True):
     """One baseline's closure error, keyed by its ordered antenna-number pair.
 
     Parameters
@@ -2273,7 +2273,7 @@ class BaselineErrorOverrideConfig(StrictFrozenModel):
     matrix: ComplexMatrix2x2
 
 
-class BaselineErrorTermConfig(StrictFrozenModel):
+class BaselineErrorTermConfig(StrictFrozenModel, frozen=True):
     """The ``M`` term: per-baseline multiplicative closure error.
 
     ``V_pq -> M_pq (*) V_pq``, a Hadamard product on the finished ``2x2``
@@ -2307,7 +2307,7 @@ class BaselineErrorTermConfig(StrictFrozenModel):
 BandwidthDelayTerm: TypeAlias = Literal["Rc", "Kd", "X", "T", "Z"]
 
 
-class SmearingTermConfig(StrictFrozenModel):
+class SmearingTermConfig(StrictFrozenModel, frozen=True):
     """The ``Q`` term: time and bandwidth smearing.
 
     ``Q_pqs = sinc(pi dnu tau_res) sinc(pi dt nu_f)``.
@@ -2621,7 +2621,7 @@ _COMPLEX_VALUE_DESCRIPTIONS: dict[str, str] = {
 # ------------------------------------------------------------------- the section
 
 
-class JonesConfig(StrictFrozenModel):
+class JonesConfig(StrictFrozenModel, frozen=True):
     """The ``jones:`` section: which Jones terms this run enables.
 
     Every term field is optional and defaults to ``None``.  A ``None`` term is

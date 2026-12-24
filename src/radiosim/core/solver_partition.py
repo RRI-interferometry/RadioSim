@@ -170,6 +170,26 @@ def execute_time_blocks(
     blocks = partition_time_axis(n_times, solver_execution.workers)
     if not blocks:
         return []
+    # Row J2: one checkpoint pass per call, a no-op without a checkpointing
+    # job.  The pass is a ``ContextVar``, so the copied contexts below carry it.
+    from radiosim.jobs.hooks import checkpoint_pass
+
+    with checkpoint_pass(
+        label=thread_name_prefix,
+        n_times=n_times,
+        workers=solver_execution.workers,
+    ):
+        return _execute_partition(
+            compute_block, blocks, thread_name_prefix=thread_name_prefix
+        )
+
+
+def _execute_partition(
+    compute_block: Callable[[int, int], Sequence[Any]],
+    blocks: TimePartition,
+    *,
+    thread_name_prefix: str,
+) -> list[Any]:
     if len(blocks) == 1:
         start, stop = blocks[0]
         return _checked_block_result(compute_block(start, stop), start, stop)

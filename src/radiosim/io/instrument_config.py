@@ -74,7 +74,7 @@ def _validate_layout_path(value: Any) -> Any:
     return value
 
 
-class LayoutFileSourceConfig(StrictFrozenModel):
+class LayoutFileSourceConfig(StrictFrozenModel, frozen=True):
     """One retained local file or dataset instrument source.
 
     Parameters
@@ -185,7 +185,7 @@ class LayoutFileSourceConfig(StrictFrozenModel):
         return dumped
 
 
-class KnownTelescopeSourceConfig(StrictFrozenModel):
+class KnownTelescopeSourceConfig(StrictFrozenModel, frozen=True):
     """A structurally valid request for a known telescope.
 
     Parameters
@@ -214,7 +214,7 @@ InstrumentSourceConfig = Annotated[
 ]
 
 
-class InstrumentLocationConfig(StrictFrozenModel):
+class InstrumentLocationConfig(StrictFrozenModel, frozen=True):
     """Optional explicit finite Earth-location input.
 
     Parameters
@@ -270,14 +270,14 @@ class InstrumentLocationConfig(StrictFrozenModel):
         return validate_site_height_m(value, field_name="height_m")
 
 
-class AntennaNumberReference(StrictFrozenModel):
+class AntennaNumberReference(StrictFrozenModel, frozen=True):
     """Tagged reference to an antenna by its canonical integer number."""
 
     kind: Literal["number"] = "number"
     number: _StrictAntennaNumber
 
 
-class AntennaNameReference(StrictFrozenModel):
+class AntennaNameReference(StrictFrozenModel, frozen=True):
     """Tagged reference to an antenna by its normalized case-sensitive name."""
 
     kind: Literal["name"] = "name"
@@ -295,7 +295,7 @@ AntennaReference = Annotated[
 ]
 
 
-class AntennaDiameterOverrideConfig(StrictFrozenModel):
+class AntennaDiameterOverrideConfig(StrictFrozenModel, frozen=True):
     """One strict positive diameter override for a tagged antenna reference."""
 
     antenna: AntennaReference
@@ -312,14 +312,14 @@ MountType = Literal[
 ]
 
 
-class AntennaMountOverrideConfig(StrictFrozenModel):
+class AntennaMountOverrideConfig(StrictFrozenModel, frozen=True):
     """The mount of one antenna named by a tagged reference."""
 
     antenna: AntennaReference
     mount_type: MountType
 
 
-class InstrumentConfig(StrictFrozenModel):
+class InstrumentConfig(StrictFrozenModel, frozen=True):
     """Frozen instrument input before any source resolution.
 
     Parameters
@@ -394,7 +394,7 @@ class InstrumentConfig(StrictFrozenModel):
         return dumped
 
 
-class LengthTargetsConfig(StrictFrozenModel):
+class LengthTargetsConfig(StrictFrozenModel, frozen=True):
     """Ordered exact baseline-length targets with a matching tolerance."""
 
     mode: Literal["targets"] = "targets"
@@ -408,7 +408,7 @@ class LengthTargetsConfig(StrictFrozenModel):
         return self
 
 
-class LengthRangeConfig(StrictFrozenModel):
+class LengthRangeConfig(StrictFrozenModel, frozen=True):
     """One inclusive nonnegative baseline-length range in metres."""
 
     min_m: _StrictNonNegativeFiniteFloat
@@ -421,7 +421,7 @@ class LengthRangeConfig(StrictFrozenModel):
         return self
 
 
-class LengthRangesConfig(StrictFrozenModel):
+class LengthRangesConfig(StrictFrozenModel, frozen=True):
     """Ordered nonempty union of baseline-length ranges."""
 
     mode: Literal["ranges"] = "ranges"
@@ -441,7 +441,7 @@ LengthFilterConfig = Annotated[
 ]
 
 
-class AzimuthRangeConfig(StrictFrozenModel):
+class AzimuthRangeConfig(StrictFrozenModel, frozen=True):
     """One normal or wrapped axial-azimuth range on ``[0, 180)`` degrees."""
 
     start_deg: _StrictAxialAzimuth
@@ -454,7 +454,7 @@ class AzimuthRangeConfig(StrictFrozenModel):
         return self
 
 
-class BaselineSelectionConfig(StrictFrozenModel):
+class BaselineSelectionConfig(StrictFrozenModel, frozen=True):
     """Frozen baseline-selection criteria without execution behavior.
 
     Parameters
