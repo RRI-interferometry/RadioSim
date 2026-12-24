@@ -1498,7 +1498,8 @@ receptor frames) were bit-identical on the Ryzen on NumPy, JAX, Dask
 ``whole_array`` and Dask with 4096-byte chunks, and on the M1 Max on NumPy, JAX
 and Dask ``whole_array`` before the troposphere and ionosphere part was added;
 an ``extended`` document, run on the Ryzen only, kept the ten significant bytes
-of every ``complex256`` value (its six padding bytes are not initialized).
+of every ``complex256`` value (its six padding bytes were not initialized then;
+a result now stores and hashes them as zero).
 
 AMD Ryzen 9 5900X, 2026-12-23, exclusive Slurm allocation, one core
 (``taskset``), CPU frequency governor ``powersave``, one BLAS and XLA thread.

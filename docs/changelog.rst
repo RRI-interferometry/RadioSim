@@ -162,6 +162,29 @@ Fixed
   spans more than one chunk of nodes (on x86-64 the piece integrand digest in
   the certificate ledger then changed from process to process).
 
+- **On x86-64 the fingerprints of an ``extended`` result changed from run to
+  run, and its checkpoint could not be resumed in a new process.** There a
+  ``float128`` value is the x87 80-bit format in a 16-byte slot; the six
+  padding bytes carry no value and hold whatever the memory held before, and
+  they entered the result's stored arrays, ``scientific_sha256``,
+  ``provenance_sha256``, the checkpoint identity, the aperture-physics topology
+  digest and the benchmark harness's input digest and byte comparisons. A
+  checkpointed ``extended`` hybrid run built its sky after other work and the
+  resume rebuilt it in a fresh process, so ``sky_inputs`` differed and the
+  resume was refused. Each of these now zeroes the padding bytes first
+  (``radiosim.core.long_double``; which bytes are padding is read from
+  ``np.finfo``), and a long-double scalar in the checkpoint identity keeps all
+  its bits instead of being rounded to binary64. Measured on linux-64 and
+  osx-arm64, Python 3.11 and 3.12: ``single``, ``mixed`` and ``double`` results
+  keep both fingerprints and every checkpoint-identity component, and no
+  recorded digest moved, because none is of an ``extended`` x86-64 result.
+  ``extended`` x86-64 fingerprints change once and are then equal in every
+  process (they differed between processes before). Nothing changes where
+  ``np.longdouble`` has no padding (macOS on arm64, Windows, Linux on aarch64).
+  An ``extended`` checkpoint written on x86-64 before this change will most
+  likely be refused at resume; every checkpoint written by an earlier build is
+  refused anyway, since the identity binds the package's source bytes.
+
 - **Two setups at once could fail on the offset dual-reflector cache.** The
   cache of traced reflector pairs evicts its oldest entry when it holds 16;
   two threads could pick the same entry and the second deletion raised
