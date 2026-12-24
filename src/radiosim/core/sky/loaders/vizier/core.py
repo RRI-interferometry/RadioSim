@@ -63,6 +63,9 @@ from .sizes import SizeRule, finish_sizes, load_sizes, resolve_size_rule
 from .spectral import IndexRule, assign_indices, index_report, resolve_index_rule
 
 if TYPE_CHECKING:
+    from astropy.coordinates import SkyCoord as SkyCoordinate
+    from astropy.units import Quantity
+
     from radiosim.core.precision import PrecisionConfig
     from radiosim.core.sky.containers.model import SkyModel
 
@@ -791,22 +794,22 @@ class _VizierQueries(Protocol):
 
     def query_region(
         self,
-        coordinates: Any,
+        coordinates: SkyCoordinate,
         *,
         catalog: list[str],
-        radius: Any = None,
-        width: Any = None,
-        height: Any = None,
+        radius: Quantity | None = None,
+        width: Quantity | None = None,
+        height: Quantity | None = None,
     ) -> list[Table]: ...
 
     def query_region_async(
         self,
-        coordinates: Any,
+        coordinates: SkyCoordinate,
         *,
         catalog: list[str],
-        radius: Any = None,
-        width: Any = None,
-        height: Any = None,
+        radius: Quantity | None = None,
+        width: Quantity | None = None,
+        height: Quantity | None = None,
     ) -> object: ...
 
     def get_catalogs(self, catalog: str) -> list[Table]: ...
