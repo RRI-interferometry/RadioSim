@@ -557,10 +557,13 @@ class JAXBackend(ArrayBackend):
         strongly typed array of that dtype, committed to this device and to it
         alone -- is returned as it is: ``jnp.asarray`` and ``jax.device_put``
         would return it unchanged, after two dispatches and a device context.
-        A small solve made about 500 such calls (row P2).
+        A small solve made about 500 such calls (row P2). Only on a CPU device
+        (:attr:`elementwise_2x2_contraction`, read from the resolved device):
+        a GPU or TPU keeps the code path it was measured on.
         """
         if (
-            isinstance(arr, jax.Array)
+            self.elementwise_2x2_contraction
+            and isinstance(arr, jax.Array)
             and not isinstance(arr, jax.core.Tracer)
             and not arr.weak_type
             and arr.committed

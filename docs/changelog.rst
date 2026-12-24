@@ -121,7 +121,7 @@ Changed
   the computed sources were zeros), and aims at 65536 baseline-cell-source
   triples a call instead of 131072. ``JAXBackend.asarray`` returns an array
   that is already committed to its device with the asked dtype instead of
-  converting it again, on every device. Repeated solves on a Ryzen 9 5900X
+  converting it again, on a CPU device. Repeated solves on a Ryzen 9 5900X
   with four CPUs: 19.1 to 4.6 s (NumPy 14.3 s) for 37 antennas and 1000
   sources, 14.4 to 2.3 s (NumPy 8.4 s) for HEALPix ``nside: 16``, 0.27 to
   0.19 s (NumPy 0.12 s) for 7 antennas and 100 sources, where JAX-CPU stays

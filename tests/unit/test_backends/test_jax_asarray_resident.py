@@ -1,4 +1,4 @@
-"""``JAXBackend.asarray`` returns an array that is already what it asks for (row P2).
+"""On a CPU device ``JAXBackend.asarray`` returns an array that is already what it asks for (row P2).
 
 A small JAX-CPU solve made about 500 ``asarray`` calls on arrays that were
 already committed to the backend's device with the requested dtype, each one a
@@ -87,3 +87,19 @@ def test_inside_a_trace_the_array_is_still_converted(backend: Any) -> None:
     np.testing.assert_array_equal(
         np.asarray(twice(backend.asarray(np.arange(3.0)))), [0.0, 2.0, 4.0]
     )
+
+
+def test_off_a_cpu_device_every_call_still_converts(
+    backend: Any, device_puts: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GPU or TPU keeps its measured path: one ``device_put`` per call."""
+    from radiosim.backends.jax_backend import JAXBackend
+
+    resident = backend.asarray(np.arange(3.0), dtype=np.float64)
+    monkeypatch.setattr(
+        JAXBackend, "elementwise_2x2_contraction", property(lambda self: False)
+    )
+    device_puts.clear()
+    backend.asarray(resident)
+    backend.asarray(resident, dtype=np.float64)
+    assert len(device_puts) == 2

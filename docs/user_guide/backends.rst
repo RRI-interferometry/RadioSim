@@ -1860,13 +1860,14 @@ then:
   2.6 s longer than a repeated one on the seven smaller problems;
 - a kernel call aims at 65536 triples instead of 131072;
 
-and on every device ``asarray`` returns an array that is already a strongly
-typed array of the asked dtype committed to the backend's device, instead of
-converting it again; a test pins zero ``device_put`` calls for it.
+and ``asarray`` returns an array that is already a strongly typed array of the
+asked dtype committed to the backend's device, instead of converting it again;
+a test pins zero ``device_put`` calls for it.
 
-NumPy, Dask and a GPU run none of the three CPU changes: their kernel keeps
-``matmul``, powers of two and 131072 triples, and ``asarray`` returns the same
-array it returned before, so their arithmetic is unchanged. A GPU backend gets a
+NumPy, Dask and a GPU run none of these changes: their kernel keeps ``matmul``
+(on a GPU at ``Precision.HIGHEST``, which keeps ``single`` out of TF32), powers
+of two and 131072 triples, and ``asarray`` its earlier code path, so their
+code path and arithmetic are unchanged. A GPU backend gets a
 kernel of its own (``compile_scope`` names the formulation), and the RTX 3090
 passed the tests marked ``gpu`` with these changes. JAX-CPU cubes before and after were
 byte-identical on six of the ten problems (7 and 37 antennas with 1000
