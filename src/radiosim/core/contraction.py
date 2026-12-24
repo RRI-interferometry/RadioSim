@@ -280,6 +280,20 @@ def _elementwise_contraction(
         raise ValueError(
             "baseline_contraction requires stokes_i when coherency is None"
         )
+    jones_p = _resolve_fused(jones_p, backend)
+    jones_q = _resolve_fused(jones_q, backend)
+    envelope = _resolve_fused(envelope, backend)
+    if isinstance(phase, PhaseOperands):
+        # The phasor at the accumulation precision, as block_phase casts it;
+        # contract_channel_block fuses only when that is the Jones dtype.
+        phase = geometric_phase(
+            uvw_wavelengths=xp.take(phase.uvw, phase.rows, axis=0, mode="clip"),
+            dir_l=phase.dir_l,
+            dir_m=phase.dir_m,
+            dir_n=phase.dir_n,
+            backend=backend,
+            phase_center_enu=phase.centre,
+        ).astype(jones_p.dtype)
     p00, p01 = jones_p[..., 0, 0], jones_p[..., 0, 1]
     p10, p11 = jones_p[..., 1, 0], jones_p[..., 1, 1]
     # (J_q^H)[k, j] = conj(J_q[j, k])
