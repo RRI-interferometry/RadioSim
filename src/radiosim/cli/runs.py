@@ -16,7 +16,7 @@ import signal
 import socket
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -295,7 +295,10 @@ def show_run(ctx: click.Context, run_id: str, as_json: bool) -> None:
     ]
     if record.error:
         lines.append(("Error", f"{record.error['type']}: {record.error['message']}"))
-    for entry in (record.resume or {}).get("unsaved_steps") or []:
+    unsaved = cast(
+        list[Mapping[str, Any]], (record.resume or {}).get("unsaved_steps") or []
+    )
+    for entry in unsaved:
         lines.append(
             (
                 "Not saved",
