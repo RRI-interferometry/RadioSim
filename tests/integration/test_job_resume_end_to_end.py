@@ -18,6 +18,7 @@ The process-level interruptions (``radiosim runs cancel`` and ``kill -9``) are i
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -153,13 +154,26 @@ def _run(mapping: dict[str, Any], base: Path) -> SimulationResult:
 
 
 def _cancel_after_steps(handle: Any, steps: int) -> None:
-    """Request a cancel once ``steps`` time steps finished (a block boundary)."""
+    """Stop the run at the block that brings the finished steps to ``steps``.
+
+    The count, the comparison and the cancel are one step under a lock, and the
+    cancel is set before the job takes the report, so the reporting share stops
+    at this very block boundary and any other share at its own next report.
+    Cancelling after the job took the report left a window in which another
+    worker reported a block, saw no cancel and went on: with two blocks per
+    share both shares could then finish, and the resume had nothing to solve.
+    """
     original = handle.time_steps_done
+    lock = threading.Lock()
+    done = 0
 
     def counted(count: int) -> None:
+        nonlocal done
+        with lock:
+            done += count
+            if done >= steps:
+                handle.cancel()
         original(count)
-        if handle.record.progress["done"] >= steps:
-            handle.cancel()
 
     handle.time_steps_done = counted
 
@@ -169,15 +183,17 @@ def _cancel_inside_block(
 ) -> None:
     """Request a cancel from inside the ``call``-th kernel call (mid-block)."""
     calls = {"n": 0}
+    lock = threading.Lock()  # worker shares count their calls together
     for module in (point_solver, healpix_solver):
         original = module.contract_channel_block
 
         def wrapped(
             *args: Any, _original: Callable[..., Any] = original, **kwargs: Any
         ):
-            calls["n"] += 1
-            if calls["n"] == call:
-                handle.cancel()
+            with lock:
+                calls["n"] += 1
+                if calls["n"] == call:
+                    handle.cancel()
             return _original(*args, **kwargs)
 
         monkeypatch.setattr(module, "contract_channel_block", wrapped)
