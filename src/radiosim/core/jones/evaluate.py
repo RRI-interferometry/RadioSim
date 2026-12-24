@@ -91,7 +91,7 @@ class JonesTermMemo:
     def seed(self, backend: Any, dtype: Any) -> Any:
         """Return the ``(1, 2, 2)`` identity in ``dtype`` on ``backend``."""
         key = str(np.dtype(dtype))
-        value = self._seeds.get(key)
+        value: Any = self._seeds.get(key)
         if value is None:
             value = self._frozen(backend.batch_eye((1,), 2, dtype=dtype))
             with self._lock:
@@ -103,19 +103,22 @@ class JonesTermMemo:
         term: JonesTerm,
         *,
         antenna_idx: int,
+        directions: DirectionBatch,
+        frequency_hz: float,
         freq_idx: int,
         time_idx: int,
         dtype: Any,
-        backend: Any,
         evaluate: Callable[[], Any],
     ) -> Any:
-        """Return ``evaluate()``, or the value an earlier equal call returned."""
+        """Return ``evaluate()``, or the value an earlier equal call returned.
+
+        ``evaluate`` is ``term.compute_jones_batch`` at these arguments.
+        """
         if term.is_direction_dependent:
             if term.is_frequency_dependent:
                 return evaluate()
             # The same directions at every channel of a step: once per step,
             # stored on the step's own batch so it dies with the step.
-            directions = evaluate.keywords["directions"]
             return directions.memoized(
                 ("jones_term", id(term), antenna_idx, str(np.dtype(dtype))),
                 lambda: (term, self._frozen(evaluate())),
@@ -131,10 +134,25 @@ class JonesTermMemo:
         if entry is None:
             value = self._frozen(evaluate())
             # Equal to the bit -> one object, so products of it can be shared.
-            host = np.asarray(backend.to_numpy(value))
-            content = (key[0], *key[2:], host.dtype.str, host.shape, host.tobytes())
+            # Only host bytes are compared: a host NumPy value's own, else the
+            # host input the term names; a device value is never read back.
+            if isinstance(value, np.ndarray):
+                content: tuple[Any, ...] | None = (
+                    "value",
+                    value.dtype.str,
+                    value.shape,
+                    value.tobytes(),
+                )
+            else:
+                host = term.host_value_content(
+                    antenna_idx=antenna_idx, frequency_hz=frequency_hz
+                )
+                content = None if host is None else ("host", host)
             with self._lock:
-                value = self._canonical.setdefault(content, value)
+                if content is not None:
+                    value = self._canonical.setdefault(
+                        (key[0], *key[2:], *content), value
+                    )
                 entry = self._values.setdefault(key, (term, value))
         return entry[1]
 

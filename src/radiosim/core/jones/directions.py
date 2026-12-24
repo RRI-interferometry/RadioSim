@@ -60,7 +60,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, fields
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -295,7 +295,10 @@ class DirectionBatch:
             return memo[key]
         except KeyError:
             value = compute()
-            for part in value if isinstance(value, tuple) else (value,):
+            parts: tuple[Any, ...] = (
+                cast("tuple[Any, ...]", value) if isinstance(value, tuple) else (value,)
+            )
+            for part in parts:
                 if isinstance(part, np.ndarray):
                     part.flags.writeable = False
             return memo.setdefault(key, value)

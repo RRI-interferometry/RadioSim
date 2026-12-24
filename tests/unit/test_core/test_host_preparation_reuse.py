@@ -178,11 +178,6 @@ def test_the_memo_evaluates_a_constant_term_once_per_antenna() -> None:
         is_frequency_dependent = False
         is_time_dependent = False
 
-    class Backend:
-        @staticmethod
-        def to_numpy(value):
-            return value
-
     memo = jones_evaluate.JonesTermMemo()
     term = Constant()
 
@@ -194,10 +189,11 @@ def test_the_memo_evaluates_a_constant_term_once_per_antenna() -> None:
         memo.term_value(
             term,  # type: ignore[arg-type]
             antenna_idx=row,
+            directions=None,  # type: ignore[arg-type]
+            frequency_hz=1e8,
             freq_idx=freq,
             time_idx=time,
             dtype=np.complex128,
-            backend=Backend(),
             evaluate=lambda row=row: evaluate(row),
         )
         for row in (0, 1)
@@ -208,6 +204,44 @@ def test_the_memo_evaluates_a_constant_term_once_per_antenna() -> None:
     # Equal to the bit, so both antennas share one read-only array.
     assert all(value is values[0] for value in values)
     assert not values[0].flags.writeable
+
+
+@pytest.mark.parametrize("host_content", [True, False])
+def test_the_memo_never_reads_a_device_value_back(host_content: bool) -> None:
+    """A value that is not a host array is shared only through the term's host bytes."""
+
+    class DeviceValue:
+        """Stands for a device array: any attempt to read it fails."""
+
+        def __array__(self, *args, **kwargs):
+            raise AssertionError("a device value was read back to the host")
+
+    class Receptor:
+        is_direction_dependent = False
+        is_frequency_dependent = False
+        is_time_dependent = False
+
+        @staticmethod
+        def host_value_content(*, antenna_idx: int, frequency_hz: float):
+            return b"same matrix" if host_content else None
+
+    memo = jones_evaluate.JonesTermMemo()
+    term = Receptor()
+    values = [
+        memo.term_value(
+            term,  # type: ignore[arg-type]
+            antenna_idx=row,
+            directions=None,  # type: ignore[arg-type]
+            frequency_hz=1e8,
+            freq_idx=0,
+            time_idx=0,
+            dtype=np.complex128,
+            evaluate=DeviceValue,
+        )
+        for row in (0, 1, 0)
+    ]
+    assert values[2] is values[0]
+    assert (values[1] is values[0]) is host_content
 
 
 def test_a_product_is_formed_once_per_pair_of_arrays() -> None:

@@ -258,10 +258,11 @@ class JonesChain:
                 else memo.term_value(
                     term,
                     antenna_idx=antenna_idx,
+                    directions=directions,
+                    frequency_hz=frequency_hz,
                     freq_idx=freq_idx,
                     time_idx=time_idx,
                     dtype=dtype,
-                    backend=self.backend,
                     evaluate=evaluate,
                 )
             )
