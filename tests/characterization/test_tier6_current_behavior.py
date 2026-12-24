@@ -1907,12 +1907,14 @@ def test_backend_surface_exposes_the_compilation_boundary() -> None:
 
 
 def test_exactly_one_solver_call_site_requests_compilation() -> None:
-    """Exactly one solver call site requests compilation.
+    """Two solver modules request compilation, and nothing else does.
 
-    Exactly **one** compiled kernel exists -- the per-(time, frequency)
-    baseline-batched contraction -- so ``backend.compile`` is called from the
-    solver contraction module and nowhere else, and no direct
-    ``.jit(``/``.vmap(`` call escapes the JAX backend.
+    The direct-sum solvers compile one kernel -- the per-(time, frequency)
+    baseline-batched contraction in the contraction module -- and since row M1
+    the m-mode solver compiles its two dense stages (the per-``m`` block
+    contraction and the exposure synthesis).  ``backend.compile`` is called from
+    those two modules and nowhere else, and no direct ``.jit(``/``.vmap(`` call
+    escapes the JAX backend.
     """
     compile_callers: list[str] = []
     private_callers: list[str] = []
@@ -1933,8 +1935,9 @@ def test_exactly_one_solver_call_site_requests_compilation() -> None:
             private_callers.append(f"{relative}:{line}")
 
     assert private_callers == []
-    assert [caller.split(":")[0] for caller in compile_callers] == [
-        "src/radiosim/core/contraction.py"
+    assert sorted({caller.split(":")[0] for caller in compile_callers}) == [
+        "src/radiosim/core/contraction.py",
+        "src/radiosim/core/mmode/solver.py",
     ], compile_callers
 
 
@@ -2725,7 +2728,9 @@ def test_shipped_default_config_scientific_fingerprint(tmp_path) -> None:
     assert result.visibilities.shape == (60, 15, 101, 4)
     assert str(result.visibilities.dtype) == "complex128"
     assert result.solver.sky_representation == "point_sources"
-    assert result.solver.execution_path == "polarized"
+    # The shipped sky carries no Q, U or V, so the point solver runs its
+    # Stokes-I kernel; the label said "polarized" until row M1.
+    assert result.solver.execution_path == "scalar"
     assert result.solver.components == ("point",)
     _assert_shipped_config("config.yaml", result, ablated=False)
 
