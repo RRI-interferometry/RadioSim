@@ -89,6 +89,7 @@ from radiosim.core.beam.models import (
     ZERNIKE_MAX_RADIAL_ORDER,
     ResolvedAperturePhysics,
 )
+from radiosim.core.precision import real_power
 
 __all__ = [
     "STAGE1_SCIENTIFIC_CONVENTIONS",
@@ -337,7 +338,7 @@ def real_unit_rms_zernike(
     order = abs(m)
     radial = np.zeros(radius.shape, dtype=dtype)
     for power, coefficient in _radial_coefficients(n, order):
-        radial = radial + dtype.type(coefficient) * radius**power
+        radial = radial + dtype.type(coefficient) * real_power(radius, power)
     if m == 0:
         return np.asarray(np.sqrt(dtype.type(n + 1)) * radial, dtype=dtype)
     angle = np.asarray(phi, dtype=dtype)
@@ -1622,9 +1623,9 @@ def _paired_pupil_nodes(
         argument = np.where(
             radii > real_dtype.type(0.0),
             (
-                real_dtype.type(radius_m) ** 2 * radii * radii
-                + real_dtype.type(delta_m) ** 2
-                - real_dtype.type(radius_m) ** 2
+                real_power(real_dtype.type(radius_m), 2) * radii * radii
+                + real_power(real_dtype.type(delta_m), 2)
+                - real_power(real_dtype.type(radius_m), 2)
             )
             / (
                 real_dtype.type(2.0 * radius_m * delta_m)
@@ -1689,7 +1690,7 @@ def _radial_polynomial(
     radius = np.asarray(rho, dtype=real_dtype)
     total = np.zeros(radius.shape, dtype=real_dtype)
     for power, coefficient in _radial_coefficients(n, order):
-        total = total + real_dtype.type(coefficient) * radius**power
+        total = total + real_dtype.type(coefficient) * real_power(radius, power)
     return total
 
 
@@ -1797,7 +1798,7 @@ def _autocorrelation(
     profile = _profile(spec, nodes.rho, real_dtype) * _profile(
         spec, nodes.rho_shifted, real_dtype
     )
-    amplitude = nodes.weight * profile * real_dtype.type(spec.radius_m) ** 2
+    amplitude = nodes.weight * profile * real_power(real_dtype.type(spec.radius_m), 2)
     if not spec.modes:
         value = complex_dtype.type(np.sum(amplitude))
         return np.full(psi.shape, value, dtype=complex_dtype), nodes

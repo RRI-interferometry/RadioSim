@@ -70,6 +70,7 @@ from radiosim.core.precision import (
     COMPLEX256_AVAILABLE,
     FLOAT128_AVAILABLE,
     PrecisionConfig,
+    real_power,
 )
 
 _C_M_PER_S = 299_792_458.0
@@ -243,8 +244,9 @@ def _checked_lambda_weights(
 
 def _edge_voltage_ratio(edge_taper_db: float, real_dtype: np.dtype[Any]) -> Any:
     """Return the realized edge illumination ``f(1)/f(0) = 10^(-T/20)``."""
-    return real_dtype.type(10.0) ** (
-        -real_dtype.type(edge_taper_db) / real_dtype.type(20.0)
+    return real_power(
+        real_dtype.type(10.0),
+        -real_dtype.type(edge_taper_db) / real_dtype.type(20.0),
     )
 
 
@@ -571,8 +573,8 @@ def _corrugated_horn(
     *,
     real_dtype: np.dtype[Any],
 ) -> np.ndarray:
-    return np.cos(np.asarray(theta_illumination, dtype=real_dtype)) ** real_dtype.type(
-        q
+    return real_power(
+        np.cos(np.asarray(theta_illumination, dtype=real_dtype)), real_dtype.type(q)
     )
 
 
@@ -1289,13 +1291,15 @@ def _profile_expansion(
     pedestal = _edge_voltage_ratio(edge_taper_db, real_dtype)
     outer = one - scale_squared
     raw = np.zeros(power + 1, dtype=real_dtype)
-    raw[0] = (pedestal + (one - pedestal) * outer**power) / real_dtype.type(2.0)
+    raw[0] = (pedestal + (one - pedestal) * real_power(outer, power)) / real_dtype.type(
+        2.0
+    )
     for order in range(1, power + 1):
         raw[order] = (
             (one - pedestal)
             * real_dtype.type(math.comb(power, order))
-            * outer ** (power - order)
-            * scale_squared**order
+            * real_power(outer, power - order)
+            * real_power(scale_squared, order)
             / real_dtype.type(2 * (order + 1))
         )
     normalization = raw.sum(dtype=real_dtype)

@@ -197,6 +197,18 @@ Fixed
   ``rayleigh_jeans_kelvin_per_jansky`` take a required ``dtype`` (the dtype of
   the values the factor multiplies); new helpers ``round_fraction``,
   ``exact_fraction`` and ``prefactor_dtype`` in ``radiosim.core.precision``.
+- **``extended`` on Intel macOS: powers keep the ``long double`` width.**
+  NumPy's macOS builds evaluate a ``long double`` power as ``pow`` of operands
+  rounded to ``float64``, so power-law, log-polynomial and piecewise spectra,
+  ``loglog`` resampling, and the edge tapers, cosine feeds and Zernike surfaces
+  of analytic beams had only ``float64`` accuracy there. For frequency ratios
+  from 0.1 to 10 the relative error was typically ``5e-17`` and reached
+  ``4e-16`` in power laws (index -3 to 1) and ``9e-16`` in log-polynomials,
+  for 20 000 sources each under Rosetta 2, and wider ratios gave more. The new
+  ``radiosim.core.precision.real_power`` forms them at the working width where
+  a measurement of NumPy's power shows that it narrows, and is NumPy's ``**``
+  everywhere else: results on Linux and on arm64 macOS, and every preset other
+  than ``extended``, are unchanged bit for bit.
 
 - A result's ``earth_orientation`` record holds only the run's own reads of the
   pinned IERS table. Reads were noted on the one shared table, so a read made

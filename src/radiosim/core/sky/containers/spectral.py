@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from radiosim.core.precision import prefactor_dtype
+from radiosim.core.precision import prefactor_dtype, real_power
 
 from .constants import C_LIGHT
 
@@ -146,9 +146,9 @@ def compute_spectral_scale(
         log_ratio = xp.log10(ratio)
         log_scale = xp.zeros(alpha.shape, dtype=alpha.dtype)
         for k in range(spectral_coeffs.shape[1]):
-            log_scale = log_scale + spectral_coeffs[:, k] * log_ratio ** (k + 1)
-        return 10.0**log_scale
-    return ratio**alpha
+            log_scale = log_scale + spectral_coeffs[:, k] * real_power(log_ratio, k + 1)
+        return real_power(10.0, log_scale)
+    return real_power(ratio, alpha)
 
 
 def evaluate_ordinary_polynomial_flux(
@@ -368,7 +368,7 @@ def piecewise_power_law_scale(
         r = np.clip(reference[:, None], lower, upper)
         ratio = np.where(valid, x / r, 1.0)
     alpha = np.where(valid, indices, 0.0)
-    return np.prod(ratio**alpha, axis=1)
+    return np.prod(real_power(ratio, alpha), axis=1)
 
 
 def require_within_bounds(piecewise: PointPiecewiseSpectrum, freq: float) -> None:
