@@ -26,8 +26,8 @@ release; `docs/changelog.rst` says which release each change shipped in.
 - A script named `ipython.py` is the exception: Python's `multiprocessing` takes
   it for the IPython launcher, so it keeps the process pool and another digest.
 - The working directory, the spelling of the document's path, the pool used and,
-  on a host with fewer CPUs than sky sources, the worker count still change
-  `provenance_sha256`; see "Parallel Sky Loading" in
+  when `max_workers` is left out (then up to 8) on a host with fewer CPUs than
+  sky sources, the worker count still change `provenance_sha256`; see "Parallel Sky Loading" in
   `docs/user_guide/sky_models.rst`.
 
 ## JAX device: always named, and `device_index` for a GPU or TPU

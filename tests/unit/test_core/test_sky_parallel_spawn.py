@@ -282,11 +282,13 @@ def _run_at_a_moved_date(tmp_path, shift_seconds: int) -> dict[str, object]:
 
 
 def test_the_date_of_the_run_does_not_enter_the_provenance_digest(tmp_path):
-    """The same run at a later date, by every Python wall clock, is the same.
+    """The same run at a later date, by the clocks moved here, is the same.
 
     ``datetime``, ``date``, ``time`` and astropy's ``Time.now`` are all moved,
     and each is checked to have moved, so a stamp taken from any of them and
-    hashed changes the digest and fails here.
+    hashed changes the digest and fails here. Not covered: a clock read in C
+    (``numpy.datetime64("now")``), a clock read by a subprocess, and file
+    modification times.
     """
     (tmp_path / "run.yaml").write_text(
         yaml.safe_dump(valid_config_mapping(tmp_path)), encoding="utf-8"
