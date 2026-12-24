@@ -142,6 +142,31 @@ position in a list, and the rules have no default:
   process, or two devices reporting the same id, are refused the same way.
   ``CUDA_VISIBLE_DEVICES`` renumbers the visible GPUs from 0, so the id is the
   one JAX reports inside the run's own environment.
+- **A GPU that fails a probe run** is refused at ``Simulator.setup()`` too.
+  Building a backend on a GPU (named, or reached through ``runtime_default``)
+  compiles and runs one small elementwise kernel and one 2x2 product there. If
+  the JAX runtime reports a failure (``jax.errors.JaxRuntimeError``),
+  ``BackendNotAvailableError`` names the device, its compute capability and the
+  first line of the runtime's message, at most 300 characters of it; the run
+  is not moved to another device. In that line, a path that starts a word (at
+  the start, or after a space, a quote, ``(``, ``[`` or ``=``) is shortened:
+  under the Python environment (or its base), the home or the working
+  directory, that prefix is replaced (``<python-prefix>``,
+  ``<python-base-prefix>``, ``~``, ``<cwd>``), spaces included; any other
+  absolute path of two or more components without spaces is cut to its last
+  component. No other text is removed. A path is shown as it is when it follows
+  any other character (such as ``:``, a backtick, ``<`` or ``{``). Outside those
+  directories a path with a space is shortened only up to its first space: that
+  part is treated as above and the rest stays (``/opt/x/My Dir/lib`` becomes
+  ``My Dir/lib``). Windows backslash paths are left alone, and so are URLs,
+  unless ``=``, ``(``, ``[`` or a quote inside one is followed by a path. One of
+  those directories followed directly by ``.``, ``!`` or ``?`` is
+  treated as any other path. The
+  runtime's exception stays chained as ``__cause__`` with its original message,
+  paths included, so a traceback shows them. Any other exception propagates as
+  it is. The CUDA 13 build in the ``gpu``
+  environment lists a GTX 1080 Ti (compute capability 6.1) and fails this probe
+  with ``ptxas too old`` (see `GPU types in the homelab`_).
 
 The same choice is ``SimulationOverrides(jax_device=..., jax_device_index=...)``,
 ``--jax-device cpu|gpu|tpu|runtime_default`` and ``--jax-device-index N`` on the
@@ -597,7 +622,9 @@ the backend design, the parity tests and those runs establish is:
   a few time steps, per call, but the solver still prepares every time step, and
   evaluates each channel's Jones chain, from host-side Python, and coordinate transforms and beam
   interpolation still run on the host, so an XLA backend pays dispatch and
-  transfer costs it cannot yet amortize.
+  transfer costs it cannot yet amortize. Reusing repeated host-side work made
+  small JAX-CPU problems 1.5 to 3 times faster without changing a bit; see
+  `Effect of the host-side reuse`_.
 
 - One GPU has been measured, an NVIDIA RTX 3090. It is slower than NumPy on
   small problems and faster on larger ones; see `First GPU run`_. No other GPU,
@@ -811,6 +838,279 @@ To repeat the correctness checks on a machine with a GPU:
    pixi run -e gpu python -m pytest -m gpu tests/unit/test_backends
 
 The tests marked ``gpu`` skip where JAX has no GPU.
+
+GPU types in the homelab
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The homelab has three NVIDIA GPU types. On 2026-12-23 and 24 the RTX 3090 and
+the GTX 1080 Ti were tried at one commit (``0490b6f2``) with the locked Pixi
+``gpu`` environment (JAX 0.10.2 with its CUDA 13 plugin) on ``compute04``,
+driver 580.196.07; the Quadro P600 was not tried. Only the RTX 3090 could be
+measured. Every comparison below is NumPy against the GPU on the same host. The
+benchmark records hold the commit, CPU model, platform, GPU name, precision and
+JAX version, but not the host name, driver or CUDA version. The host and driver
+are in the job logs kept beside the records (``logs/``, one per Slurm job, from
+the job header and ``nvidia-smi``). The CUDA version is in none of them; the
+``gpu`` environment's ``pixi.lock`` pins it (``nvidia-cuda-runtime`` 13.3.29,
+``nvidia-cuda-nvcc`` 13.3.73).
+
+.. list-table::
+   :header-rows: 1
+
+   * - GPU
+     - Memory
+     - Compute capability
+     - Host, Slurm partition
+     - Result
+   * - NVIDIA GeForce RTX 3090
+     - 24 GB
+     - 8.6
+     - ``compute04`` (AMD Ryzen 9 5900X), ``gpu-24gb``
+     - measured, tables below
+   * - NVIDIA GeForce GTX 1080 Ti
+     - 11 GB
+     - 6.1
+     - ``compute04``, ``gpu-11gb``
+     - not measured: the ``gpu`` environment cannot compile for it
+   * - NVIDIA Quadro P600
+     - 2 GB
+     - 6.1
+     - ``compute03`` (AMD 4700S), ``gpu-2gb``
+     - not tried: same compute capability as the GTX 1080 Ti, and no RadioSim
+       environment on that host
+
+*GTX 1080 Ti.* JAX lists the card (``CudaDevice(id=0)``), but no compiled
+operation runs on it. At ``0490b6f2`` a plain array operation, and a RadioSim
+solve at ``double`` and at ``single``, failed with::
+
+   ptxas does not support CC 6.1
+   jax.errors.JaxRuntimeError: UNIMPLEMENTED: .../nvidia/cu13/bin/ptxas ptxas too
+   old. Falling back to the driver to compile.
+
+``Simulator.setup()`` passed and the run failed at the first compiled operation
+of the solve. CUDA 13 no longer compiles for compute capabilities below 7.5, and
+XLA's driver fallback (``--xla_gpu_unsafe_fallback_to_driver_on_ptxas_not_found``)
+gives the same error. A matrix product fails earlier, in cuBLAS ("the function
+requires an architectural feature absent from the device"). The card is now
+refused at ``Simulator.setup()`` (see `The jax backend and its device`_). No
+benchmark record exists for it: the harness writes none for a run that did not
+finish. Measuring a Pascal card would need a JAX build for CUDA 12, which the
+locked environment does not carry.
+
+*Quadro P600.* Not tried: nothing was run on it. It has the same compute
+capability as the GTX 1080 Ti, and NVIDIA's CUDA 13 no longer compiles for
+compute capabilities below 7.5, so it is not expected to run with the ``gpu``
+environment either; that is an inference, not a measurement. ``compute03`` has
+no Pixi or RadioSim environment, and installing one there was outside this
+measurement.
+
+*RTX 3090.* The whole ``rime`` solver, host stages included, measured as in
+`First GPU run`_ but at the later commit, with the same problems: 16 channels,
+10 times, all correlations with autocorrelations, analytic beams. NumPy and the
+GPU ran in the same Slurm allocation shape on ``compute04`` (all 20 CPUs Slurm
+manages there and the one GPU, not exclusive; the node's desktop runs outside
+Slurm; one-minute load average 1.0 to 1.8 at job start, 1.82 for the
+100 000-source job). Each (problem, backend, precision) ran in a fresh process,
+and the five solves of its median ran one after another in that process.
+GPU timings may depend on the CPUs given to the job and on the node's load; these
+records were taken with 20 CPUs at a one-minute load of 1.0 to 1.8, and the size
+of that dependence was not measured.
+Times are medians of five solves in seconds, up to the finished cube on the
+device; the spread between the fastest and slowest of the five is at most 4.8
+per cent. "First call" includes compilation. "Error" is the largest difference
+from NumPy at the same precision, over the largest NumPy visibility.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Sky
+     - Antennas
+     - Sources or pixels
+     - NumPy, double
+     - GPU, double
+     - NumPy / GPU
+     - GPU first call
+     - GPU peak memory, MB
+     - GPU error, double
+     - NumPy, single
+     - GPU, single
+     - NumPy / GPU
+     - GPU error, single
+   * - point
+     - 7
+     - 100
+     - 0.146
+     - 1.45
+     - 0.10
+     - 2.88
+     - 90
+     - 1.4e-16
+     - 0.154
+     - 1.48
+     - 0.10
+     - 7.7e-08
+   * - point
+     - 7
+     - 1000
+     - 0.827
+     - 1.49
+     - 0.55
+     - 3.19
+     - 114
+     - 3.3e-16
+     - 0.845
+     - 1.5
+     - 0.56
+     - 1.8e-07
+   * - point
+     - 37
+     - 100
+     - 1.73
+     - 6.74
+     - 0.26
+     - 8.57
+     - 106
+     - 1.6e-16
+     - 1.79
+     - 6.78
+     - 0.26
+     - 7.9e-08
+   * - point
+     - 37
+     - 1000
+     - 15
+     - 8.03
+     - 1.87
+     - 10
+     - 209
+     - 3.5e-16
+     - 15.3
+     - 8.06
+     - 1.89
+     - 1.8e-07
+   * - point, polarized
+     - 37
+     - 1000
+     - 21.9
+     - 8.32
+     - 2.63
+     - 10.7
+     - 211
+     - 2.7e-16
+     - 22.7
+     - 8.46
+     - 2.68
+     - 1.5e-07
+   * - point
+     - 127
+     - 1000
+     - 163
+     - 39.3
+     - 4.16
+     - 40.9
+     - 464
+     - 3.4e-16
+     - 165
+     - 40.3
+     - 4.10
+     - 1.8e-07
+   * - point
+     - 37
+     - 10000
+     - 130
+     - 30.2
+     - 4.30
+     - 31.6
+     - 226
+     - 1.9e-16
+     - 134
+     - 31.7
+     - 4.24
+     - 1.0e-07
+   * - point
+     - 37
+     - 100000
+     - 1415
+     - 213
+     - 6.64
+     - 212
+     - 1292
+     - 3.1e-16
+     - 1307
+     - 211
+     - 6.18
+     - 1.7e-07
+   * - HEALPix
+     - 19
+     - 3072
+     - 9.32
+     - 4.28
+     - 2.18
+     - 6.24
+     - 214
+     - 2.6e-16
+     - 9.77
+     - 4.41
+     - 2.22
+     - 1.4e-07
+   * - HEALPix
+     - 19
+     - 12288
+     - 34.4
+     - 7.53
+     - 4.57
+     - 10.5
+     - 263
+     - 4.2e-16
+     - 36.2
+     - 7.67
+     - 4.72
+     - 3.4e-07
+   * - HEALPix
+     - 19
+     - 49152
+     - 132
+     - 16.7
+     - 7.87
+     - 18.6
+     - 216
+     - 2.3e-16
+     - 137
+     - 17.2
+     - 7.96
+     - 1.3e-07
+
+
+On 100 000 sources the first solve was no longer than the median (212 against
+213 s at ``double``), so no compilation cost can be read from it, as before.
+
+- **Against the first run** (`First GPU run`_, ``d1f453bb``, same card and
+  problems). The GPU times are within 2.3 per cent except 7 antennas with 1000
+  sources (6.4 per cent faster now) and HEALPix ``nside`` 16 (3.8 per cent
+  faster). NumPy is within 1.1 per cent except 10 000 sources and ``nside`` 32
+  and 64 and 100 000 sources, where it is 7.3, 3.9, 5.9 and 3.2 per cent
+  faster now, so those speed-ups shrink: 4.3 instead of 4.6 at 10 000 sources,
+  4.6 instead of 4.7 at ``nside`` 32, 7.9 instead of 8.3 at ``nside`` 64, 6.6
+  instead of 7.0 at 100 000 sources. The ``double`` errors are
+  smaller: at most 4.2e-16 of the largest visibility, against 8.6e-16 to
+  1.8e-14 on the same problems before.
+- **Small problems still lose** by the same factors: 0.10 with 7 antennas and
+  100 sources, 0.26 with 37 antennas and 100 sources.
+- **``single`` is not faster** than ``double`` on this GPU (8.06 against 8.03 s on
+  1000 sources with 37 antennas). It differs from NumPy ``single`` by 7.7e-8 to
+  3.4e-7 of the largest visibility, which is float32 round-off; those records
+  report ``within_tolerance`` false against the ``1e-12`` tolerance, as
+  expected, and are complete.
+- **Device memory** peaked at 1.3 GB (100 000 sources, ``double``; 0.64 GB at
+  ``single``), about 5 per cent of the card.
+
+``pixi run -e gpu bench-gpu`` at the same commit on the same card: 23 tests
+passed. Every workload of both documents is still slower on the GPU than on
+NumPy: 2.4 to 3.4 times on seven of the eight
+two-antenna workloads and 1.26 times on the 4096-source one (2.9 to 13 before),
+7.39 against 5.28 s on the 128-tile MWA workload (7.40 against 5.26 before), and
+1.4 to 2.8 times on the thirteen newer-term rows. Every GPU record there is
+within the tolerance.
 
 Effect of the channel batch
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1172,6 +1472,183 @@ of three).
 takes 0.81 to 1.04 of the time on the Ryzen but 1.03 to 1.10 on six of eight on
 the M1 Max, so 131072 was kept for both. A run with 91 antennas on the Ryzen
 would take 0.81 of the time, and 155 instead of 225 MB, with 32768.
+
+Effect of the host-side reuse
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Both direct-sum solvers now evaluate repeated host-side work once per solver
+call instead of once per antenna, channel or time step. The 2x2 identity that
+starts each antenna's chain is made once. A direction-independent term is
+evaluated once per antenna, and again per channel or step only if it says it
+depends on them, and antennas whose matrices are bit-equal share one array.
+That comparison reads only host bytes: a NumPy value's own, or for the
+receptor terms ``C`` and ``H`` the host matrix the value is cast from; a value
+on a device is never copied back to the host for it, so a run still makes one
+device-to-host transfer, in the result factory.
+Within one channel of one step, a product already formed for one antenna is
+reused by the next. A beam response is placed on the device once per distinct
+response, not once per antenna. The sky-to-horizon transform is done for many
+steps in one astropy call. Per-antenna horizontal coordinates, the
+troposphere's slant delay and the ionosphere's slant TEC and rotation measure
+are computed once per step, not once per channel. Each of these reuses a value
+the solver already computed, with the same operands, so no result changes: every
+cube below had the same SHA-256 before and after. The 44 documents of the backend
+corpus (point, HEALPix and hybrid skies, every optional Jones term, the three
+receptor frames) were bit-identical on the Ryzen on NumPy, JAX, Dask
+``whole_array`` and Dask with 4096-byte chunks, and on the M1 Max on NumPy, JAX
+and Dask ``whole_array`` before the troposphere and ionosphere part was added;
+an ``extended`` document, run on the Ryzen only, kept the ten significant bytes
+of every ``complex256`` value (its six padding bytes are not initialized).
+
+AMD Ryzen 9 5900X, 2026-12-23, exclusive Slurm allocation, one core
+(``taskset``), CPU frequency governor ``powersave``, one BLAS and XLA thread.
+"Before" is commit ``0490b6f2`` (``main`` when the work began) and "after" is
+``19d6d15c``. The later commits of the branch (the merges of the job layer, the
+shared horizontal-coordinate module and the device-free comparison above)
+change no operand and were not timed again. The problems are those of the 2026-12-08 benchmark
+run (analytic Airy beam unless named; 16 channels and 10 times, except the
+BeamFITS rows and 350 antennas: 4 channels and 2 times). Times are the median of
+repeated solves in a fresh process, in seconds; two pairs,
+before-after-after-before, and the ratio is after over before for each pair:
+below 1 is faster. "+jones" adds G, B, D, X, Kd, a gradient Z and an explicit T.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Problem
+     - Backend
+     - Before
+     - After
+     - After / before
+   * - 7 antennas, 100 sources
+     - NumPy
+     - 0.149
+     - 0.122
+     - 0.81, 0.82
+   * - 7 antennas, 100 sources, +jones
+     - NumPy
+     - 0.440
+     - 0.373
+     - 0.86, 0.84
+   * - 7 antennas, 100 sources
+     - JAX-CPU
+     - 0.940
+     - 0.318
+     - 0.35, 0.33
+   * - 7 antennas, 100 sources
+     - Dask ``whole_array``
+     - 7.83
+     - 3.75
+     - 0.48, 0.48
+   * - 7 antennas, 1000 sources
+     - NumPy
+     - 0.789
+     - 0.620
+     - 0.79, 0.78
+   * - 7 antennas, 1000 sources
+     - JAX-CPU
+     - 2.06
+     - 1.37
+     - 0.65, 0.68
+   * - 7 antennas, 100 000 sources
+     - NumPy
+     - 70.3
+     - 49.4
+     - 0.70, 0.70
+   * - 37 antennas, 100 sources
+     - NumPy
+     - 1.72
+     - 1.60
+     - 0.94, 0.93
+   * - 37 antennas, 100 sources
+     - JAX-CPU
+     - 6.16
+     - 3.94
+     - 0.64, 0.64
+   * - 37 antennas, 1000 sources
+     - NumPy
+     - 14.5
+     - 13.5
+     - 0.94, 0.93
+   * - 37 antennas, 1000 sources, +jones
+     - NumPy
+     - 19.7
+     - 18.3
+     - 0.93, 0.93
+   * - 37 antennas, 1000 sources
+     - JAX-CPU
+     - 27.3
+     - 30.6
+     - 1.10, 0.93, 1.16, 1.08, 1.10, 1.41 [#c0jax]_
+   * - 37 antennas, 1000 sources, polarized, full-efield dipole file
+     - NumPy
+     - 22.1
+     - 21.5
+     - 0.98, 0.96
+   * - 37 antennas, 1000 sources, polarized, full-efield dipole file
+     - JAX-CPU
+     - 35.2
+     - 24.1
+     - 0.67, 0.71
+   * - 37 antennas, 1000 sources, four BeamFITS files
+     - NumPy
+     - 1.23
+     - 1.19
+     - 0.96, 0.97
+   * - 37 antennas, 1000 sources, one BeamFITS file
+     - NumPy
+     - 0.858
+     - 0.810
+     - 0.94, 0.95
+   * - 127 antennas, 1000 sources
+     - NumPy
+     - 159
+     - 155
+     - 0.98, 0.98
+   * - 350 antennas, 1000 sources
+     - NumPy
+     - 59.6
+     - 58.9
+     - 0.99, 0.99
+   * - 19 antennas, HEALPix ``nside: 16``
+     - NumPy
+     - 8.66
+     - 7.92
+     - 0.92, 0.91, 0.91, 0.91 [#slowprocess]_
+   * - 19 antennas, HEALPix ``nside: 16``
+     - JAX-CPU
+     - 22.1
+     - 13.7
+     - 0.61, 0.64
+   * - 19 antennas, HEALPix ``nside: 64``
+     - NumPy
+     - 121
+     - 108
+     - 0.90, 0.90
+
+.. [#c0jax] Six pairs from two runs; before and after are the medians of their
+   six processes. On one core this problem is bimodal under
+   JAX before and after the change: single solves of the same process took
+   anywhere from 19.5 to 34 s. With every reuse switched off, the changed code
+   took 28.5 and 28.6 s (two processes) against 29.9 and 31.5 s with it on, so
+   on one core the reuse may cost about 5 % here, inside that spread; switching
+   off only the reuse of direction-independent terms made it slower (33.1 and
+   33.2 s). On eight cores (``taskset`` 0-7, XLA's own threads), the normal way
+   to run JAX, the same problem took 21.3 s before and 18.1 s after, ratios 0.85
+   to 0.90 over six pairs, each process within 0.6 s of itself. The reuse is
+   kept.
+
+.. [#slowprocess] Four pairs of a second run. In the first run one of the two
+   "after" processes took 10.03 s in every solve against 7.93 s in the other, and
+   its pair gave 1.14; the second run's eight processes stayed within 0.06 s of
+   each other.
+
+The gain is largest where host-side Jones evaluation was largest: small JAX
+problems, where it was 71 % of the solve before (in a profile with a block after
+each stage) and 17 % after, and few antennas with many sources. On NumPy beyond
+a few antennas, 86 to 98 % of the time is the compiled contraction, the phase
+exponential and the operand gathers, which this change does not touch, so the
+gain there is 1 to 7 %.
 
 Realistic-array workload
 ~~~~~~~~~~~~~~~~~~~~~~~~

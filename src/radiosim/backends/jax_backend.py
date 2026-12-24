@@ -20,6 +20,7 @@ requesting float128 will automatically fall back to float64 with a warning.
 
 import functools
 import importlib.util
+import re
 from collections.abc import Hashable
 from typing import TYPE_CHECKING, Any, Union
 
@@ -88,6 +89,144 @@ def _select_indexed_device(devices: Any, kind: str, device_index: int) -> Any:
             f"not to this process ({jax.process_index()})."
         )
     return selected
+
+
+#: Characters of the runtime's message kept in a probe refusal: XLA's first line
+#: can carry a whole HLO instruction.
+_PROBE_MESSAGE_CHARS = 300
+
+#: An absolute path of two or more components with no space in it, starting
+#: where a word starts (after whitespace, a quote, a bracket or ``=``, or at the
+#: start), reduced to its last component. A slash inside a word (``CUDA/cuDNN``,
+#: ``GPU/0``) or after a colon (a URL) never starts a match, and a match never
+#: crosses whitespace, so no word without a ``/`` is ever removed.
+_ABSOLUTE_PATH = re.compile(r"(?<![^\s'\"(\[=])(?:/[^\s/:'\"]+)+/([^\s/:'\"]+)")
+
+
+def _machine_prefixes() -> list[tuple[str, str]]:
+    """Known install locations of this machine, longest first, with stand-ins.
+
+    The Python environment (``sys.prefix``, ``sys.base_prefix`` and their real
+    paths), the home directory and the working directory, each only if it is
+    an absolute path other than ``/``. They are replaced literally, so a space
+    in them is handled exactly, with no guessing.
+    """
+    import os
+    import sys
+    from pathlib import Path
+
+    found: dict[str, str] = {}
+
+    def add(path: str, stand_in: str) -> None:
+        for candidate in (path, os.path.realpath(path)):
+            candidate = candidate.rstrip("/")
+            # A relative or empty value (a HOME of ".") is not a location.
+            if candidate.startswith("/") and candidate not in found:
+                found[candidate] = stand_in
+
+    add(sys.prefix, "<python-prefix>")
+    add(sys.base_prefix, "<python-base-prefix>")
+    try:
+        add(str(Path.home()), "~")
+    except (RuntimeError, KeyError):
+        pass
+    try:
+        add(os.getcwd(), "<cwd>")
+    except OSError:
+        pass
+    return sorted(found.items(), key=lambda item: len(item[0]), reverse=True)
+
+
+def _without_machine_paths(text: str) -> str:
+    """Cut the install locations of this machine out of a runtime message.
+
+    Only a path that starts a word is treated: at the start of the line, or
+    after whitespace, a quote, ``(``, ``[`` or ``=``. First the known prefixes
+    of :func:`_machine_prefixes` are replaced literally where such a path
+    starts with one; then any other such absolute path of two or more
+    components without spaces is reduced to its last component
+    (:data:`_ABSOLUTE_PATH`). Text that is not part of a path is never removed.
+    Limits: a path that follows any other character (``:``, a backtick, ``<``,
+    ``{``) is shown as it is; outside those prefixes a path with a space is
+    shortened only up to its first space; Windows backslash paths are not
+    treated, nor are URLs unless ``=``, ``(``, ``[`` or a quote inside one is
+    followed by a path.
+    """
+    for prefix, stand_in in _machine_prefixes():
+        pattern = re.compile(
+            r"(?<![^\s'\"(\[=])" + re.escape(prefix) + r"(?=/|$|[\s'\":,;)\]])"
+        )
+        text = pattern.sub(stand_in, text)
+    return _ABSOLUTE_PATH.sub(r"\1", text)
+
+
+def _jax_runtime_error() -> type[Exception]:
+    """Return the JAX runtime's error class on every JAX version RadioSim allows.
+
+    JAX 0.4.34 made it public as ``jax.errors.JaxRuntimeError`` and deprecated
+    its earlier name ``jax.lib.xla_client.XlaRuntimeError``, the same class.
+    Only this one class is looked up; the probe never widens its catch.
+    """
+    public = getattr(jax.errors, "JaxRuntimeError", None)
+    if public is not None:
+        return public
+    return jax.lib.xla_client.XlaRuntimeError
+
+
+def _probe_elementwise(a: Any) -> Any:
+    """Elementwise kernel of the GPU probe; XLA compiles it through ptxas."""
+    return jnp.sin(a) * 2.0
+
+
+def _probe_product(a: Any) -> Any:
+    """Matrix product of the GPU probe; XLA sends it to cuBLAS."""
+    return a @ a
+
+
+def _refuse_a_gpu_that_cannot_compile(device: Any) -> None:
+    """Run two tiny compiled operations on ``device``; refuse it if JAX fails.
+
+    A JAX build can list a GPU it cannot compile for: JAX 0.10.2 with CUDA 13
+    lists a compute capability 6.1 card (GTX 1080 Ti) and then fails at the
+    first compiled operation with XLA's ``UNIMPLEMENTED: ... ptxas too old``.
+    Without this check that happens mid-solve; with it the backend is refused
+    at construction, never moved to another device.
+
+    Only the JAX runtime's own failure (:class:`jax.errors.JaxRuntimeError`) is
+    turned into a refusal. Anything else, a programming error included,
+    propagates unchanged, because it says nothing about the device. The
+    refusal's own message cuts paths; the runtime's exception stays chained as
+    ``__cause__``, with its full original message, for debugging.
+    """
+    runtime_error = _jax_runtime_error()
+    try:
+        probe = jax.device_put(np.ones((2, 2), dtype=np.float64), device)
+        # Most of a solve is elementwise kernels, which XLA compiles through
+        # ptxas; a product goes to cuBLAS. Both must work.
+        jax.block_until_ready(jax.jit(_probe_elementwise)(probe))
+        jax.block_until_ready(jax.jit(_probe_product)(probe))
+    except runtime_error as exc:
+        capability = getattr(device, "compute_capability", None)
+        kind = getattr(device, "device_kind", None)
+        described = ", ".join(
+            part
+            for part in (
+                str(kind) if kind else "",
+                f"compute capability {capability}" if capability else "",
+            )
+            if part
+        )
+        text = str(exc).strip()
+        message = _without_machine_paths(text.splitlines()[0]) if text else ""
+        if len(message) > _PROBE_MESSAGE_CHARS:
+            message = message[:_PROBE_MESSAGE_CHARS] + " [...]"
+        raise BackendNotAvailableError(
+            f"The JAX gpu device {device}"
+            + (f" ({described})" if described else "")
+            + " failed the probe run when the backend was built (a compiled "
+            + "elementwise kernel and a 2x2 product); the run is refused, not "
+            + f"moved to another device. The JAX runtime reported: {message}"
+        ) from exc
 
 
 #: ``jax.numpy`` functions that create an array from something other than a JAX
@@ -264,6 +403,8 @@ class JAXBackend(ArrayBackend):
             self.device = self.devices[0]
         else:
             self.device = _select_indexed_device(self.devices, device, device_index)
+        if str(self.device.platform) == "gpu":
+            _refuse_a_gpu_that_cannot_compile(self.device)
 
         # Resolve and set precision (with float128 fallback warning)
         if precision is not None:
@@ -332,7 +473,8 @@ class JAXBackend(ArrayBackend):
     def compile(self, func: Any) -> Any:
         """Return an XLA-compiled form of ``func`` via :func:`jax.jit`.
 
-        This is the *only* compilation entry point in RadioSim, and the solvers
+        This is the only compilation entry point the solvers use (the GPU probe
+        at construction calls :func:`jax.jit` on two tiny functions), and they
         apply it to exactly one function: the contraction, batched over baselines
         and over blocks of channels and time steps. The uncompiled function remains the reference.
 

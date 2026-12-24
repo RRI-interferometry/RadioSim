@@ -9,6 +9,11 @@ All notable changes to RadioSim are documented here.
 Added
 ^^^^^
 
+- **The backends guide has a "GPU types in the homelab" section**: the RTX 3090
+  measured again at one later commit (the problems of the first GPU run, up to
+  127 antennas, 100 000 sources and HEALPix ``nside`` 64, at ``double`` and
+  ``single``, and the ``bench-gpu`` workloads at ``double``), why the GTX 1080 Ti
+  could not be measured, and that the Quadro P600 was not tried.
 - **``radiosim view``: a self-contained HTML page for a finished run.** It
   reads a result HDF5 file, or a staged run directory after verifying its
   manifest, and writes one page that opens offline (BokehJS inlined, no CDN):
@@ -138,6 +143,22 @@ Changed
 Fixed
 ^^^^^
 
+- **A GPU that fails a probe run is refused at setup.** JAX
+  0.10.2 with its CUDA 13 plugin (the ``gpu`` environment) lists a GTX 1080 Ti
+  (compute capability 6.1) and fails at its first compiled operation (XLA's
+  ``ptxas too old``; cuBLAS for a product), so a run on it passed
+  ``Simulator.setup()`` and stopped mid-solve. Building a JAX backend on a GPU
+  now compiles and runs a small elementwise kernel and a 2x2 product there and
+  raises ``BackendNotAvailableError`` if the JAX runtime reports a failure
+  (``jax.errors.JaxRuntimeError``), naming the device, its compute capability
+  and the first line of the runtime's message. In that line a path that starts
+  a word has this machine's environment, home or working directory replaced,
+  and other space-free absolute paths that start a word are cut to their last
+  component; a path elsewhere in a word is shown as it is, and no other text is
+  removed (the
+  chained runtime exception keeps its original message); any other
+  exception propagates unchanged, and the run is never moved to another device.
+  Measured on the GTX 1080 Ti and the RTX 3090 of ``compute04``.
 - **``provenance_sha256`` no longer depends on the name of the script that
   starts a run.** With ``execution.sky_loading.executor: auto`` and a diffuse,
   synthetic or file source, the loader record in the result's history named the
@@ -336,6 +357,34 @@ Changed
   and ``HERA_NicCST.beamfits`` with RadioSim's zenith row given to pyuvsim too
   5.5e-5 and 8.0e-7 (1.7e-4 and 1.05e-4 against the stock file). pyuvsim's own
   default spline is bicubic.
+- **The ``rime`` solvers reuse repeated host-side work, with every result
+  unchanged.** Within one solver call, each antenna's 2x2 identity seed is made
+  once; a direction-independent Jones term is evaluated once per antenna, and
+  again per channel or time step only if it declares it depends on them; a
+  product already formed for one antenna is reused by the next in the same
+  cell; a beam response is placed on the device once; the sky-to-horizon
+  transform is done for many steps in one astropy call; and per-antenna
+  horizontal coordinates, ``T``'s slant delay and ``Z``'s slant TEC and rotation
+  measure are made once per step instead of once per channel. The new
+  ``JonesTermMemo`` (``core/jones/evaluate.py``) and
+  ``DirectionBatch.memoized`` carry this. Bit-equal factors are found from host
+  bytes only (a NumPy value's own, or the host matrix a term names through the
+  new ``JonesTerm.host_value_content``, which ``C`` and ``H`` implement), so a
+  device run still makes its single host transfer. m-mode passes no
+  ``JonesTermMemo``, but ``Z``, ``T`` and the per-antenna horizontal
+  coordinates memoize on the direction batch there too; the m-mode tests pass
+  unchanged. The one-step and several-step sky-to-horizon stages now live in
+  ``core/host_horizontal.py``, shared by both solvers and the preflights. Every cube of the timed problems kept its SHA-256, and the
+  44-document backend corpus stayed bit-identical on NumPy, JAX and Dask
+  (``whole_array`` and 4096-byte chunks) on the Ryzen. Measured on an AMD
+  Ryzen 9 5900X, one core, 2026-12-23:
+  7 antennas and 100 sources took 0.82 of the time on NumPy, 0.34 on JAX-CPU
+  and 0.48 on Dask; 7 antennas and 100 000 sources 0.70 on NumPy; 37 antennas
+  and 1000 sources 0.93 on NumPy; HEALPix ``nside: 64`` 0.90. 37 antennas and
+  1000 sources on JAX-CPU is the exception: on one core it was slower in five
+  of six pairs (median 1.10, both versions spreading from 19.5 to 34 s per
+  solve), while on eight cores it took 0.85 to 0.90 of the time. See "Effect
+  of the host-side reuse" in the backends guide.
 
 [0.5.0] - 2026-12-22
 --------------------

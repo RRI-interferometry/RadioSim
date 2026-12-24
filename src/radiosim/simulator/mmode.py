@@ -658,10 +658,10 @@ def _refuse_shared_geometry(request: SkySolveRequest) -> None:
         return
     from importlib import import_module
 
+    from radiosim.core.host_horizontal import host_preprocess_time_step
     from radiosim.core.jones.directions import DirectionBatch
     from radiosim.core.visibility import (
         _host_direction_cosines,  # pyright: ignore[reportPrivateUsage]
-        _host_preprocess_time_step,  # pyright: ignore[reportPrivateUsage]
         build_receptor_frame_term,
     )
 
@@ -690,7 +690,7 @@ def _refuse_shared_geometry(request: SkySolveRequest) -> None:
     )
     times: Any = request.time_grid.as_astropy()
     for time_idx, time in enumerate(times):
-        _, altitude, azimuth = _host_preprocess_time_step(
+        _, altitude, azimuth = host_preprocess_time_step(
             sources, time, request.location
         )
         east, north, up = _host_direction_cosines(altitude, azimuth)

@@ -147,6 +147,22 @@ class JonesTerm(ABC):
         """
         return True
 
+    def host_value_content(
+        self, *, antenna_idx: int, frequency_hz: float
+    ) -> bytes | None:
+        """Host bytes that fix this direction-independent value, or ``None``.
+
+        The solvers' Jones memo gives values that are equal to the bit one
+        object, so a product of them is formed once.  It reads a host NumPy
+        value directly; a value on a device is never copied to the host for
+        this.  A term whose value at a dtype is a function of a host array
+        alone returns that array's bytes (with its dtype and shape), and the
+        memo compares those instead.  ``None``, the default, leaves a device
+        value unshared, which changes no result.
+        """
+        _ = (antenna_idx, frequency_hz)
+        return None
+
     @abstractmethod
     def compute_jones_batch(
         self,
