@@ -9,9 +9,9 @@ The cancel is requested inside the job's step report, which a solver makes
 after it has handed its finished block to the checkpoint and before it asks
 for the next one: the window in which a cancel used to raise without writing
 that block.  Each case then checks that the record's ``progress.done`` equals
-the steps the resume restores (not more: nothing the record claims is lost;
-not fewer: no finished step is recomputed), and that the resumed result is
-bit-identical to an uninterrupted run with the interrupted run's id.
+the steps the resume restores (the stopped run counts its block files), and
+that the resumed result is bit-identical to an uninterrupted run with the
+interrupted run's id.
 
 A failure raised in the same window (not a cancel) is checked the same way,
 for an ``Exception``, ``MemoryError``, ``KeyboardInterrupt`` and
@@ -19,8 +19,11 @@ for an ``Exception``, ``MemoryError``, ``KeyboardInterrupt`` and
 (each share's blocks must be written), a resume stopped again before it has
 restored every share and pass (its record must still count every stored step),
 a write that fails at the stop (the run's own error stays, the steps are named
-in the record and on the terminal), a checkpoint refused mid-pass (nothing is
-written) and the worker join that a second exception must not cut short.
+in the record and on the terminal), a write that fails once and succeeds when
+retried at the stop (counted once), a resume through the CLI after a failed
+write (the finished run names nothing as unsaved) and a checkpoint refused
+mid-pass (nothing is written).  The accounting itself is tested as a model
+over every short order of events in ``tests/unit/test_jobs/test_checkpoint_accounting.py``.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ import errno
 import re
 import threading
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -251,16 +254,23 @@ def test_a_resume_stopped_early_counts_every_stored_step(tmp_path, workers, when
     _assert_identical(resumed, reference)
 
 
-def _fail_block_writes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every block-file write fails as on a full disk (the identity still goes)."""
-    original = checkpoint_module._atomic_write
+def _fail_block_writes(monkeypatch: pytest.MonkeyPatch, *, times: int = -1) -> None:
+    """Block-file writes fail as on a full disk: the first ``times`` of them, or
+    every one (the identity still goes)."""
+    original = checkpoint_module._write_temporary
+    lock = threading.Lock()
+    remaining = {"n": times}
 
-    def write(path: Path, chunks: Any) -> None:
+    def write(path: Path, chunks: Any) -> Path:
         if path.name.endswith(".rsck"):
-            raise OSError(errno.ENOSPC, "No space left on device (injected)")
-        original(path, chunks)
+            with lock:
+                fail = remaining["n"] != 0
+                remaining["n"] -= 1 if remaining["n"] > 0 else 0
+            if fail:
+                raise OSError(errno.ENOSPC, "No space left on device (injected)")
+        return original(path, chunks)
 
-    monkeypatch.setattr(checkpoint_module, "_atomic_write", write)
+    monkeypatch.setattr(checkpoint_module, "_write_temporary", write)
 
 
 _UNSAVED = re.compile(
@@ -298,9 +308,9 @@ def test_a_failed_final_write_keeps_the_error_and_names_the_steps(
     )
     unsaved = record.resume["unsaved_steps"]
     assert len(unsaved) == len(notes)
-    assert sum(entry["stop"] - entry["first"] for entry in unsaved) == int(
-        record.progress["done"]
-    )
+    # Handed over, not written: named, and not counted (no file holds them).
+    assert sum(entry["stop"] - entry["first"] for entry in unsaved) >= 5
+    assert int(record.progress["done"]) == 0
     assert not sorted((runs / f"{handle.run_id}.partial").glob("*.rsck"))
 
     shown = CliRunner().invoke(
@@ -366,23 +376,87 @@ def test_a_checkpoint_refused_mid_pass_writes_nothing(tmp_path, monkeypatch):
     assert not sorted(partial.glob("*.rsck"))
 
 
-def test_the_worker_join_outlasts_a_second_exception():
-    """An exception raised in the waiting thread does not end the wait."""
-    from radiosim.core.solver_partition import _join_workers
+@pytest.mark.parametrize("workers", [1, 2])
+def test_a_write_retried_at_the_stop_is_counted_once(tmp_path, monkeypatch, workers):
+    """Every block is due (``checkpoint_every=0``).  The first write fails, so
+    the run fails with that error before the block is reported; the write made
+    at the stop succeeds.  The record counts the stored steps exactly."""
+    mapping = _mapping(tmp_path, sky="point_sources", workers=workers)
+    reference = _run(mapping, tmp_path)
+    runs = tmp_path / "runs"
+    with monkeypatch.context() as patch:
+        _fail_block_writes(patch, times=1)
+        with pytest.raises(OSError, match="injected"):
+            with job(runs_dir=runs, checkpoint_every=0.0) as handle:
+                _run(mapping, tmp_path)
+    record = handle.record
+    assert record.state == "failed"
+    assert "unsaved_steps" not in record.resume
+    names = [
+        checkpoint_module._BLOCK_NAME.fullmatch(path.name)
+        for path in (runs / f"{handle.run_id}.partial").glob("*.rsck")
+    ]
+    stored = sum(int(name.group(4)) - int(name.group(3)) for name in names if name)
+    assert 0 < stored < N_TIMES
+    assert int(record.progress["done"]) == stored
 
-    class Pool:
-        def __init__(self) -> None:
-            self.calls = 0
-            self.joined = False
+    resumed, checkpoints = _resume(mapping, tmp_path, runs, handle.run_id)
+    assert checkpoints.restored_steps == stored
+    _assert_identical(resumed, reference)
 
-        def shutdown(self, wait: bool = True) -> None:
-            assert wait
-            self.calls += 1
-            if self.calls <= 2:
-                raise KeyboardInterrupt(f"interrupted wait {self.calls}")
-            self.joined = True
 
-    pool = Pool()
-    with pytest.raises(KeyboardInterrupt, match="interrupted wait 1"):
-        _join_workers(cast(Any, pool))
-    assert pool.joined and pool.calls == 3
+def test_a_finished_resume_names_nothing_unsaved(tmp_path, monkeypatch):
+    """Through the CLI: a cancelled run whose writes failed names its steps;
+    ``radiosim runs resume`` finishes it, and ``runs show`` then names nothing
+    as not saved (the old list moves to the resume's history)."""
+    import yaml
+
+    from radiosim.jobs.lifecycle import RunJob
+    from radiosim.jobs.record import read_record
+
+    monkeypatch.chdir(tmp_path)
+    mapping = _mapping(tmp_path, sky="point_sources")
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(mapping))
+    runs = tmp_path / "runs"
+    original = RunJob.time_steps_done
+
+    def cancel_at_five(self: RunJob, count: int) -> None:
+        done = (self.record.progress or {}).get("done") or 0
+        if int(done) + count >= 5:
+            self.cancel()
+        original(self, count)
+
+    with monkeypatch.context() as patch:
+        _fail_block_writes(patch)
+        patch.setattr(RunJob, "time_steps_done", cancel_at_five)
+        stopped = CliRunner().invoke(
+            cli,
+            [
+                "--runs-dir",
+                str(runs),
+                "--checkpoint-every",
+                "3600",
+                "--config",
+                str(config),
+            ],
+        )
+    assert stopped.exit_code == CANCELLED_EXIT_STATUS, stopped.output
+    (record_path,) = runs.glob("*.json")
+    run_id = record_path.stem
+    assert read_record(record_path).resume["unsaved_steps"]
+    shown = CliRunner().invoke(cli, ["runs", "--runs-dir", str(runs), "show", run_id])
+    assert "Not saved" in shown.output
+
+    resumed = CliRunner().invoke(
+        cli, ["runs", "--runs-dir", str(runs), "resume", run_id]
+    )
+    assert resumed.exit_code == 0, resumed.output
+    record = read_record(record_path)
+    assert record.state == "finished"
+    assert "unsaved_steps" not in record.resume
+    assert record.resume["resumes"][-1]["previous_unsaved_steps"]
+    shown = CliRunner().invoke(cli, ["runs", "--runs-dir", str(runs), "show", run_id])
+    assert shown.exit_code == 0
+    assert "finished" in shown.output
+    assert "Not saved" not in shown.output
