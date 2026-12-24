@@ -191,3 +191,31 @@ def test_an_elementwise_leaf_aims_at_its_own_call_size() -> None:
     assert _leaf_pair_target(get_backend("jax", device="cpu")) == 65_536
     assert _leaf_pair_target(NumPyBackend()) == 4_096
     assert _leaf_pair_target(None) == 131_072
+
+
+@pytest.mark.gpu
+def test_a_real_gpu_keeps_matmul_powers_of_two_and_its_call_size() -> None:
+    """On a GPU nothing of row P2's CPU path applies: its arithmetic is unchanged."""
+    import jax
+
+    from radiosim.core.contraction import _leaf_pair_target
+
+    try:
+        devices = list(jax.devices("gpu"))
+    except RuntimeError:
+        devices = []
+    if not devices:
+        pytest.skip("JAX has no GPU device in this process")
+    backend = get_backend("jax", device="gpu", device_index=devices[0].id)
+    assert backend.elementwise_2x2_contraction is False
+    assert backend.compile_scope == (type(backend), False)
+    assert _leaf_pair_target(backend) == 131_072
+    operands = _operands(
+        np.random.default_rng(3), polarized=True, envelope=True, smearing=False
+    )
+    device_operands = [
+        None if value is None or isinstance(value, float) else backend.asarray(value)
+        for value in operands[:6]
+    ]
+    hlo = jax.jit(_contraction_leaf(backend)).lower(*device_operands).as_text()
+    assert "dot_general" in hlo
