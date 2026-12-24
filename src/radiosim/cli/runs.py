@@ -18,7 +18,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 import click
 from typing_extensions import override
@@ -123,10 +123,11 @@ def recorded_run(*, config_argument: str | None) -> Callable[[_F], _F]:
             from radiosim.jobs.lifecycle import run_cli_job
 
             context = click.get_current_context(silent=True)
+            # click types ``obj`` as Any and ``isinstance`` narrows it to a
+            # dict of unknown types; the job options are keyed by name.
+            obj: object = context.obj if context is not None else None
             options: dict[str, Any] = (
-                context.obj
-                if context is not None and isinstance(context.obj, dict)
-                else {}
+                cast(dict[str, Any], obj) if isinstance(obj, dict) else {}
             )
             config_path = None
             if config_argument is not None:
@@ -175,7 +176,7 @@ def _progress_text(record: RunRecord) -> str:
 
 def _load(directory: RunsDirectory, run_id: str) -> RunRecord:
     try:
-        validate_run_id(run_id)
+        _ = validate_run_id(run_id)
     except InvalidRunIdError as exc:
         raise click.BadParameter(str(exc), param_hint="RUN_ID") from exc
     path = directory.record_path(run_id)
@@ -207,7 +208,7 @@ def runs(ctx: click.Context, runs_dir: Path | None) -> None:
     Every CLI run writes a record here; a run on another machine is managed
     by running these commands there (for example over SSH).
     """
-    ctx.ensure_object(dict)
+    _ = cast(dict[str, Any], ctx.ensure_object(dict))
     try:
         ctx.obj["runs_directory"] = resolve_runs_directory(runs_dir)
     except RunsDirectoryAmbiguousError as exc:
@@ -385,7 +386,7 @@ def resume_run(ctx: click.Context, run_id: str) -> None:
     7 the checkpoint does not belong to this run's inputs; 8 a checkpoint file
     is damaged; 9 the solver (m-mode) has no checkpoints.
     """
-    from radiosim.jobs.lifecycle import RESUME_REQUEST, _file_sha256
+    from radiosim.jobs.lifecycle import RESUME_REQUEST, file_sha256
     from radiosim.jobs.resume import (
         EXIT_MISMATCH,
         ResumeRefusedError,
@@ -395,7 +396,7 @@ def resume_run(ctx: click.Context, run_id: str) -> None:
 
     directory = _directory(ctx)
     try:
-        validate_run_id(run_id)
+        _ = validate_run_id(run_id)
     except InvalidRunIdError as exc:
         raise click.BadParameter(str(exc), param_hint="RUN_ID") from exc
     try:
@@ -403,7 +404,7 @@ def resume_run(ctx: click.Context, run_id: str) -> None:
         arguments, working = check_replayable(record)
         if record.config_path is not None:
             try:
-                current = _file_sha256(Path(record.config_path))
+                current = file_sha256(Path(record.config_path))
             except OSError as exc:
                 raise ResumeRefusedError(
                     f"run {run_id}'s configuration {record.config_path} cannot be "

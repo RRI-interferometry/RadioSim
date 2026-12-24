@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from radiosim.core.time_grid import ObservationTimeGrid
 
 import numpy as np
+from typing_extensions import override
 
 from radiosim.core.contraction import (  # pyright: ignore[reportPrivateUsage]
     _TARGET_KERNEL_PAIRS,
@@ -36,11 +37,11 @@ from radiosim.core.contraction import (  # pyright: ignore[reportPrivateUsage]
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
 from radiosim.core.precision import PrecisionConfig
 from radiosim.core.solver_partition import SERIAL_SOLVER_EXECUTION
-from radiosim.simulator.base import (  # pyright: ignore[reportPrivateUsage]
+from radiosim.simulator.base import (
     SkySolveOutcome,
     SkySolveRequest,
     VisibilitySimulator,
-    _require_kernel_n_sources,
+    require_kernel_n_sources,
 )
 
 
@@ -154,16 +155,19 @@ class RIMESimulator(VisibilitySimulator):
     """
 
     @property
+    @override
     def name(self) -> str:
         """Simulator identifier."""
         return "rime"
 
     @property
+    @override
     def description(self) -> str:
         """Human-readable description."""
         return "Direct RIME summation (accurate reference implementation)"
 
     @property
+    @override
     def complexity(self) -> str:
         """Algorithm complexity."""
         return "O(N_src × N_bl × N_freq)"
@@ -176,6 +180,7 @@ class RIMESimulator(VisibilitySimulator):
     supports_polarization = True
 
     @property
+    @override
     def supports_gpu(self) -> bool:
         """Whether an end-to-end accelerator run has been measured: yes, on one GPU.
 
@@ -197,6 +202,7 @@ class RIMESimulator(VisibilitySimulator):
         """
         return True
 
+    @override
     def calculate_visibilities(
         self,
         instrument: "SolverInstrumentView",
@@ -299,6 +305,7 @@ class RIMESimulator(VisibilitySimulator):
             gaussian_source_model=gaussian_source_model,
         )
 
+    @override
     def solve(self, request: "SkySolveRequest") -> "SkySolveOutcome":
         """Solve one whole-``SkyModel`` run through the maintained direct path.
 
@@ -396,6 +403,7 @@ class RIMESimulator(VisibilitySimulator):
             iers_package_version=earth_orientation.package_version,
         )
 
+    @override
     def get_memory_estimate(
         self,
         n_antennas: int,
@@ -452,7 +460,7 @@ class RIMESimulator(VisibilitySimulator):
         dict
             Memory estimates with human-readable sizes.
         """
-        resolved_kernel_sources = _require_kernel_n_sources(
+        resolved_kernel_sources = require_kernel_n_sources(
             n_sources,
             kernel_n_sources,
         )
