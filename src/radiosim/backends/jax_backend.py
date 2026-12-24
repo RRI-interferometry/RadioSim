@@ -96,9 +96,14 @@ def _select_indexed_device(devices: Any, kind: str, device_index: int) -> Any:
 _PROBE_MESSAGE_CHARS = 300
 
 #: An absolute path inside a runtime message, reduced to its last component so
-#: a refusal does not carry the install location of one machine. Directories may
-#: contain spaces; the last component may not, so the prose after a path stays.
-_ABSOLUTE_PATH = re.compile(r"(?<![\w.])(?:/[^/\n:'\"]+)*/([^\s/:'\"]+)")
+#: a refusal does not carry the install location of one machine. A directory
+#: name may contain single spaces but no ``;`` or ``,``, and the last component
+#: no space, so the prose after a path stays. A path is ambiguous in free text:
+#: prose without such punctuation between a spaced directory and a later ``/``
+#: would be taken as part of the path.
+_ABSOLUTE_PATH = re.compile(
+    r"(?<![\w.])(?:/[^\s/:'\";,]+(?: [^\s/:'\";,]+)*)*/([^\s/:'\"]+)"
+)
 
 
 def _jax_runtime_error() -> type[Exception]:
