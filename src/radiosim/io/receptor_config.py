@@ -64,7 +64,7 @@ OrientationInput = _StrictFiniteFloat | tuple[_StrictFiniteFloat, ...]
 EllipticityInput = _EllipticityDeg | tuple[_EllipticityDeg, ...]
 
 
-class FeedFrequencyTableConfig(StrictFrozenModel):
+class FeedFrequencyTableConfig(StrictFrozenModel, frozen=True):
     """The frequencies a feed's ellipse is tabulated at, and how it is read.
 
     Parameters
@@ -135,7 +135,7 @@ def _check_tabulated_fields(
             )
 
 
-class FeedEllipseConfig(StrictFrozenModel):
+class FeedEllipseConfig(StrictFrozenModel, frozen=True):
     """The polarization ellipse one feed is matched to.
 
     Parameters
@@ -159,7 +159,7 @@ class FeedEllipseConfig(StrictFrozenModel):
     ellipticity_deg: EllipticityInput
 
 
-class FeedPairConfig(StrictFrozenModel):
+class FeedPairConfig(StrictFrozenModel, frozen=True):
     """A general receptor pair: two feeds, each its own polarization ellipse.
 
     The pair need be neither orthogonal nor ideal.  Feed ``k``'s response row
@@ -215,7 +215,7 @@ class FeedPairConfig(StrictFrozenModel):
         return _omit_absent_feeds(self, handler(self))
 
 
-class SingleFeedConfig(StrictFrozenModel):
+class SingleFeedConfig(StrictFrozenModel, frozen=True):
     """One receptor: an antenna with a single feed.
 
     The feed's response row in the canonical sky columns ``(North, East)`` is
@@ -319,7 +319,7 @@ def _reference_identity(reference: AntennaReference) -> tuple[str, int | str]:
     raise ValueError("antenna must be an exact AntennaReference")
 
 
-class ReceptorDefinitionConfig(StrictFrozenModel):
+class ReceptorDefinitionConfig(StrictFrozenModel, frozen=True):
     """The receptor pair shared by every antenna without an override.
 
     Parameters
@@ -363,7 +363,7 @@ class ReceptorDefinitionConfig(StrictFrozenModel):
         return _omit_absent_feeds(self, handler(self))
 
 
-class ReceptorOverrideConfig(StrictFrozenModel):
+class ReceptorOverrideConfig(StrictFrozenModel, frozen=True):
     """One partial per-antenna receptor override.
 
     Parameters
@@ -403,7 +403,7 @@ class ReceptorOverrideConfig(StrictFrozenModel):
         return _omit_absent_feeds(self, handler(self))
 
 
-class ReceptorSharedGeometryTolerance(StrictFrozenModel):
+class ReceptorSharedGeometryTolerance(StrictFrozenModel, frozen=True):
     """The error ``receptors`` accepts from ``antenna_geometry: array_reference``.
 
     Parameters
@@ -416,7 +416,7 @@ class ReceptorSharedGeometryTolerance(StrictFrozenModel):
     frame_angle_rad: Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0)]
 
 
-class ReceptorsConfig(StrictFrozenModel):
+class ReceptorsConfig(StrictFrozenModel, frozen=True):
     """Frozen receptor input before any instrument resolution.
 
     Parameters

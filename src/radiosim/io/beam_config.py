@@ -75,7 +75,7 @@ def _validate_beam_path(value: Any) -> Any:
     return value
 
 
-class _BeamInputModel(StrictFrozenModel):
+class _BeamInputModel(StrictFrozenModel, frozen=True):
     """Private final-class boundary for canonical beam input values."""
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -87,34 +87,34 @@ class _BeamInputModel(StrictFrozenModel):
             raise TypeError("beam input models do not support subclassing")
 
 
-class UniformTaperConfig(_BeamInputModel):
+class UniformTaperConfig(_BeamInputModel, frozen=True):
     """Uniform direct circular-aperture illumination."""
 
     kind: Literal["uniform"] = "uniform"
 
 
-class GaussianTaperConfig(_BeamInputModel):
+class GaussianTaperConfig(_BeamInputModel, frozen=True):
     """Gaussian direct circular-aperture illumination."""
 
     kind: Literal["gaussian"] = "gaussian"
     edge_taper_db: _StrictNonNegativeFiniteFloat = 10.0
 
 
-class ParabolicTaperConfig(_BeamInputModel):
+class ParabolicTaperConfig(_BeamInputModel, frozen=True):
     """Parabolic direct circular-aperture illumination."""
 
     kind: Literal["parabolic"] = "parabolic"
     edge_taper_db: _StrictNonNegativeFiniteFloat = 10.0
 
 
-class ParabolicSquaredTaperConfig(_BeamInputModel):
+class ParabolicSquaredTaperConfig(_BeamInputModel, frozen=True):
     """Parabolic-squared direct circular-aperture illumination."""
 
     kind: Literal["parabolic_squared"] = "parabolic_squared"
     edge_taper_db: _StrictNonNegativeFiniteFloat = 10.0
 
 
-class CosineTaperConfig(_BeamInputModel):
+class CosineTaperConfig(_BeamInputModel, frozen=True):
     """Cosine direct circular-aperture illumination."""
 
     kind: Literal["cosine"] = "cosine"
@@ -130,19 +130,19 @@ DirectTaperConfig = Annotated[
 ]
 
 
-class DerivedGaussianTaperConfig(_BeamInputModel):
+class DerivedGaussianTaperConfig(_BeamInputModel, frozen=True):
     """Gaussian profile whose edge taper is derived from illumination."""
 
     kind: Literal["gaussian"] = "gaussian"
 
 
-class DerivedParabolicTaperConfig(_BeamInputModel):
+class DerivedParabolicTaperConfig(_BeamInputModel, frozen=True):
     """Parabolic profile whose edge taper is derived from illumination."""
 
     kind: Literal["parabolic"] = "parabolic"
 
 
-class DerivedParabolicSquaredTaperConfig(_BeamInputModel):
+class DerivedParabolicSquaredTaperConfig(_BeamInputModel, frozen=True):
     """Parabolic-squared profile with a derived edge taper."""
 
     kind: Literal["parabolic_squared"] = "parabolic_squared"
@@ -170,7 +170,7 @@ _DipoleHeightWavelengths = Annotated[
 ]
 
 
-class CorrugatedHornIlluminationConfig(_BeamInputModel):
+class CorrugatedHornIlluminationConfig(_BeamInputModel, frozen=True):
     """Corrugated-horn illumination parameters."""
 
     kind: Literal["corrugated_horn"] = "corrugated_horn"
@@ -179,7 +179,7 @@ class CorrugatedHornIlluminationConfig(_BeamInputModel):
     q: _StrictPositiveFiniteFloat = 1.15
 
 
-class OpenWaveguideIlluminationConfig(_BeamInputModel):
+class OpenWaveguideIlluminationConfig(_BeamInputModel, frozen=True):
     """Open-waveguide illumination parameters.
 
     ``form`` is required, with no default (row 62): ``te10_ground_plane_bor1_v1``
@@ -215,7 +215,7 @@ class OpenWaveguideIlluminationConfig(_BeamInputModel):
         return self
 
 
-class DipoleGroundPlaneIlluminationConfig(_BeamInputModel):
+class DipoleGroundPlaneIlluminationConfig(_BeamInputModel, frozen=True):
     """Dipole-over-ground-plane illumination parameters.
 
     ``height_wavelengths`` lies in ``(0, 0.5)``: at half a wavelength the
@@ -242,13 +242,13 @@ IlluminationConfig = Annotated[
 ]
 
 
-class PrimeFocusReflectorConfig(_BeamInputModel):
+class PrimeFocusReflectorConfig(_BeamInputModel, frozen=True):
     """Prime-focus reflector selection."""
 
     kind: Literal["prime_focus"] = "prime_focus"
 
 
-class CassegrainReflectorConfig(_BeamInputModel):
+class CassegrainReflectorConfig(_BeamInputModel, frozen=True):
     """Cassegrain reflector parameters.
 
     ``magnification`` maps the pair to its equivalent paraboloid of focal
@@ -280,7 +280,7 @@ ReflectorConfig = Annotated[
 OffsetReflectorConvention = Literal["adatia_rudge_squint_equivalent_v1"]
 
 
-class OffsetReflectorConfig(_BeamInputModel):
+class OffsetReflectorConfig(_BeamInputModel, frozen=True):
     """The cross-polarization of an offset paraboloid (owner decision D18, L3).
 
     Every field is required.  ``system`` states what ``focal_length_m`` and
@@ -324,7 +324,7 @@ class OffsetReflectorConfig(_BeamInputModel):
         return self
 
 
-class CircularApertureBeamModelConfig(_BeamInputModel):
+class CircularApertureBeamModelConfig(_BeamInputModel, frozen=True):
     """Circular aperture using each resolved antenna diameter.
 
     ``offset_reflector`` adds the cross-polarization of an offset paraboloid to
@@ -346,7 +346,7 @@ class CircularApertureBeamModelConfig(_BeamInputModel):
         return dumped
 
 
-class RectangularApertureBeamModelConfig(_BeamInputModel):
+class RectangularApertureBeamModelConfig(_BeamInputModel, frozen=True):
     """Rectangular aperture with explicit north/east dimensions."""
 
     kind: Literal["rectangular_aperture"] = "rectangular_aperture"
@@ -354,7 +354,7 @@ class RectangularApertureBeamModelConfig(_BeamInputModel):
     east_length_m: _StrictPositiveFiniteFloat
 
 
-class EllipticalApertureBeamModelConfig(_BeamInputModel):
+class EllipticalApertureBeamModelConfig(_BeamInputModel, frozen=True):
     """Elliptical aperture with explicit north/east diameters."""
 
     kind: Literal["elliptical_aperture"] = "elliptical_aperture"
@@ -391,7 +391,7 @@ def _require_effective_edge_angle_below_90_deg(
         )
 
 
-class AnalyticalIlluminationBeamModelConfig(_BeamInputModel):
+class AnalyticalIlluminationBeamModelConfig(_BeamInputModel, frozen=True):
     """Analytically derived circular-aperture illumination.
 
     An approximation: it takes one number from the illumination formula (the
@@ -413,7 +413,7 @@ class AnalyticalIlluminationBeamModelConfig(_BeamInputModel):
         return self
 
 
-class NumericalIlluminationBeamModelConfig(_BeamInputModel):
+class NumericalIlluminationBeamModelConfig(_BeamInputModel, frozen=True):
     """Numerically integrated circular-aperture illumination."""
 
     kind: Literal["numerical_illumination"] = "numerical_illumination"
@@ -426,7 +426,7 @@ class NumericalIlluminationBeamModelConfig(_BeamInputModel):
         return self
 
 
-class ShortDipoleBeamModelConfig(_BeamInputModel):
+class ShortDipoleBeamModelConfig(_BeamInputModel, frozen=True):
     """The analytic full-efield crossed short (Hertzian) dipole pair.
 
     Two ideal short dipoles fixed to the ground along each antenna's receptor
@@ -441,7 +441,7 @@ class ShortDipoleBeamModelConfig(_BeamInputModel):
     kind: Literal["short_dipole"] = "short_dipole"
 
 
-class GaussianFeedConfig(_BeamInputModel):
+class GaussianFeedConfig(_BeamInputModel, frozen=True):
     """A balanced (Huygens) feed with a Gaussian voltage pattern.
 
     ``edge_taper_db`` is the power the feed has lost at the edge of its cone,
@@ -452,7 +452,7 @@ class GaussianFeedConfig(_BeamInputModel):
     edge_taper_db: _StrictNonNegativeFiniteFloat
 
 
-class CosinePowerFeedConfig(_BeamInputModel):
+class CosinePowerFeedConfig(_BeamInputModel, frozen=True):
     """A balanced (Huygens) feed with the voltage pattern ``cos(psi)^exponent``."""
 
     kind: Literal["cosine_power"]
@@ -465,7 +465,7 @@ OpticsFeedConfig = Annotated[
 ]
 
 
-class MizuguchiDragoneClaimConfig(_BeamInputModel):
+class MizuguchiDragoneClaimConfig(_BeamInputModel, frozen=True):
     """The pair is meant to be compensated; a feed axis off by more is refused.
 
     ``max_equivalent_tilt_deg`` bounds the angle between the feed axis and the
@@ -476,7 +476,7 @@ class MizuguchiDragoneClaimConfig(_BeamInputModel):
     max_equivalent_tilt_deg: _StrictPositiveFiniteFloat
 
 
-class NoCompensationClaimConfig(_BeamInputModel):
+class NoCompensationClaimConfig(_BeamInputModel, frozen=True):
     """No claim: the feed axis is used as authored, whatever it gives."""
 
     kind: Literal["not_claimed"]
@@ -488,19 +488,19 @@ CompensationConfig = Annotated[
 ]
 
 
-class ConicSurfacesConfig(_BeamInputModel):
+class ConicSurfacesConfig(_BeamInputModel, frozen=True):
     """Unshaped surfaces: the paraboloid and the conic as authored."""
 
     kind: Literal["conic"]
 
 
-class UniformApertureConfig(_BeamInputModel):
+class UniformApertureConfig(_BeamInputModel, frozen=True):
     """Both surfaces shaped for a uniform aperture power density."""
 
     kind: Literal["uniform"]
 
 
-class UniformGaussianApertureConfig(_BeamInputModel):
+class UniformGaussianApertureConfig(_BeamInputModel, frozen=True):
     """Both surfaces shaped for a uniform centre with a Gaussian roll-off.
 
     The aperture power density is 1 inside ``uniform_radius_fraction`` of the
@@ -528,7 +528,7 @@ _StrictAngleInsideHalfTurn = Annotated[
 ]
 
 
-class OffsetDualReflectorBeamModelConfig(_BeamInputModel):
+class OffsetDualReflectorBeamModelConfig(_BeamInputModel, frozen=True):
     """An unblocked offset Gregorian or Cassegrain pair (D17, row 30).
 
     The aperture field is traced in geometrical optics and transformed.  Every
@@ -604,7 +604,7 @@ _ANGULAR_INTERPOLATION_GUIDANCE = (
 )
 
 
-class FITSBeamSourceConfig(_BeamInputModel):
+class FITSBeamSourceConfig(_BeamInputModel, frozen=True):
     """One unresolved local BeamFITS source and fixed load options.
 
     The full-efield accepted subset is selected with exactly one authored
@@ -745,7 +745,7 @@ class FITSBeamSourceConfig(_BeamInputModel):
         return self
 
 
-class FITSBeamAssignmentConfig(_BeamInputModel):
+class FITSBeamAssignmentConfig(_BeamInputModel, frozen=True):
     """One authored tagged antenna-to-FITS assignment."""
 
     antenna: AntennaReference
@@ -761,7 +761,7 @@ class FITSBeamAssignmentConfig(_BeamInputModel):
         return value
 
 
-class AnalyticBeamChoiceConfig(_BeamInputModel):
+class AnalyticBeamChoiceConfig(_BeamInputModel, frozen=True):
     """An analytic choice inside a mixed assignment list."""
 
     kind: Literal["analytic"] = "analytic"
@@ -773,7 +773,7 @@ MixedBeamChoiceConfig = Annotated[
 ]
 
 
-class MixedBeamAssignmentConfig(_BeamInputModel):
+class MixedBeamAssignmentConfig(_BeamInputModel, frozen=True):
     """One authored tagged antenna choice in mixed mode."""
 
     antenna: AntennaReference
@@ -845,7 +845,7 @@ def _stated_angles_deg(offset: Any) -> tuple[float, float]:
     )
 
 
-class PointingOffsetConfig(_BeamInputModel):
+class PointingOffsetConfig(_BeamInputModel, frozen=True):
     """The array-wide default deterministic pointing offset, in a named form.
 
     ``form`` is required: it states how the two angles are meant, so nothing
@@ -887,7 +887,7 @@ class PointingOffsetConfig(_BeamInputModel):
         return _stated_angles_deg(self)
 
 
-class AntennaPointingOffsetConfig(_BeamInputModel):
+class AntennaPointingOffsetConfig(_BeamInputModel, frozen=True):
     """One authored per-antenna pointing override, in a named form.
 
     The form and its fields are those of :class:`PointingOffsetConfig`.  An
@@ -922,7 +922,7 @@ class AntennaPointingOffsetConfig(_BeamInputModel):
         return _stated_angles_deg(self)
 
 
-class BeamPointingConfig(_BeamInputModel):
+class BeamPointingConfig(_BeamInputModel, frozen=True):
     """The optional ``beams.pointing`` block."""
 
     default: PointingOffsetConfig | None = None
@@ -944,7 +944,7 @@ class BeamPointingConfig(_BeamInputModel):
         return self
 
 
-class RuzeErrorBeamDiagnosticConfig(_BeamInputModel):
+class RuzeErrorBeamDiagnosticConfig(_BeamInputModel, frozen=True):
     """One authored ``error_beam_diagnostic`` declaration.
 
     The literal ``gaussian_covariance_power`` names a real, zero-mean, jointly Gaussian,
@@ -958,14 +958,14 @@ class RuzeErrorBeamDiagnosticConfig(_BeamInputModel):
     correlation_length_m: _Stage1Float
 
 
-class SurfaceErrorConfig(_BeamInputModel):
+class SurfaceErrorConfig(_BeamInputModel, frozen=True):
     """The array-wide default Ruze random-surface RMS error."""
 
     rms_surface_error_m: _StrictNonNegativeFiniteFloat = 0.0
     error_beam_diagnostic: RuzeErrorBeamDiagnosticConfig | None = None
 
 
-class AntennaSurfaceErrorConfig(_BeamInputModel):
+class AntennaSurfaceErrorConfig(_BeamInputModel, frozen=True):
     """One authored per-antenna surface-error override."""
 
     antenna: AntennaReference
@@ -982,7 +982,7 @@ class AntennaSurfaceErrorConfig(_BeamInputModel):
         return value
 
 
-class BeamSurfaceErrorConfig(_BeamInputModel):
+class BeamSurfaceErrorConfig(_BeamInputModel, frozen=True):
     """The optional ``beams.surface_error`` block."""
 
     default: SurfaceErrorConfig | None = None
@@ -1003,7 +1003,7 @@ class BeamSurfaceErrorConfig(_BeamInputModel):
         return self
 
 
-class SquintRecordConfig(_BeamInputModel):
+class SquintRecordConfig(_BeamInputModel, frozen=True):
     """One complete authored native-feed squint record.
 
     The nominal pointing is the midpoint of the two native feeds, so
@@ -1029,7 +1029,7 @@ class SquintRecordConfig(_BeamInputModel):
     positive_native_feed: Literal["x", "y", "r", "l"]
 
 
-class AntennaSquintConfig(_BeamInputModel):
+class AntennaSquintConfig(_BeamInputModel, frozen=True):
     """One authored per-antenna squint record.
 
     A per-antenna record carries exactly ``antenna`` plus one
@@ -1055,7 +1055,7 @@ class AntennaSquintConfig(_BeamInputModel):
         return value
 
 
-class BeamSquintConfig(_BeamInputModel):
+class BeamSquintConfig(_BeamInputModel, frozen=True):
     """The optional ``beams.squint`` block.
 
     Exactly two fields.  A block carrying neither a ``default`` nor any
@@ -1069,7 +1069,7 @@ class BeamSquintConfig(_BeamInputModel):
     per_antenna: tuple[AntennaSquintConfig, ...] = ()
 
 
-class SupportLegConfig(_BeamInputModel):
+class SupportLegConfig(_BeamInputModel, frozen=True):
     """One authored support leg.
 
     A leg is the closed radial strip of physical width ``width_m``
@@ -1083,14 +1083,14 @@ class SupportLegConfig(_BeamInputModel):
     width_m: _Stage1Float
 
 
-class ApertureBlockageConfig(_BeamInputModel):
+class ApertureBlockageConfig(_BeamInputModel, frozen=True):
     """The authored ``beams.aperture_physics.blockage`` child."""
 
     central_diameter_ratio: _Stage1Float
     support_legs: tuple[SupportLegConfig, ...] = ()
 
 
-class ZernikeModeConfig(_BeamInputModel):
+class ZernikeModeConfig(_BeamInputModel, frozen=True):
     """One authored real unit-RMS disk Zernike mode.
 
     Exactly three keys.  ``n`` and ``m`` are exact Python integers, never
@@ -1105,14 +1105,14 @@ class ZernikeModeConfig(_BeamInputModel):
     surface_height_coefficient_m: _Stage1Float
 
 
-class ZernikeSurfaceConfig(_BeamInputModel):
+class ZernikeSurfaceConfig(_BeamInputModel, frozen=True):
     """The authored ``beams.aperture_physics.zernike_surface`` child."""
 
     convention: Literal["radiosim.real_unit_rms_disk_surface_height.v1"]
     modes: tuple[ZernikeModeConfig, ...] = Field(min_length=1)
 
 
-class AperturePhysicsConfig(_BeamInputModel):
+class AperturePhysicsConfig(_BeamInputModel, frozen=True):
     """The authored array-wide ``beams.aperture_physics`` block.
 
     The normalization literal is fixed: ``N_0`` is always the
@@ -1126,7 +1126,7 @@ class AperturePhysicsConfig(_BeamInputModel):
     zernike_surface: ZernikeSurfaceConfig | None = None
 
 
-class AnalyticBeamsConfig(_BeamInputModel):
+class AnalyticBeamsConfig(_BeamInputModel, frozen=True):
     """One shared analytic model."""
 
     mode: Literal["analytic"] = "analytic"
@@ -1139,7 +1139,7 @@ class AnalyticBeamsConfig(_BeamInputModel):
     squint: BeamSquintConfig | None = None
 
 
-class SharedFITSBeamsConfig(_BeamInputModel):
+class SharedFITSBeamsConfig(_BeamInputModel, frozen=True):
     """One shared FITS source."""
 
     mode: Literal["shared_fits"] = "shared_fits"
@@ -1150,7 +1150,7 @@ class SharedFITSBeamsConfig(_BeamInputModel):
     squint: BeamSquintConfig | None = None
 
 
-class PerAntennaFITSBeamsConfig(_BeamInputModel):
+class PerAntennaFITSBeamsConfig(_BeamInputModel, frozen=True):
     """An ordered nonempty list of authored FITS assignments."""
 
     mode: Literal["per_antenna_fits"] = "per_antenna_fits"
@@ -1161,7 +1161,7 @@ class PerAntennaFITSBeamsConfig(_BeamInputModel):
     squint: BeamSquintConfig | None = None
 
 
-class MixedBeamsConfig(_BeamInputModel):
+class MixedBeamsConfig(_BeamInputModel, frozen=True):
     """One analytic model plus ordered per-antenna analytic/FITS choices."""
 
     mode: Literal["mixed"] = "mixed"

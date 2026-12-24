@@ -188,7 +188,7 @@ def number_strict_adapter(annotation: Any) -> TypeAdapter[Any]:
     return TypeAdapter(Annotated[annotation, NumbersRefuseBooleans()])
 
 
-class StrictFrozenModel(BaseModel):
+class StrictFrozenModel(BaseModel, frozen=True):
     """Shared base for every concrete user-input model."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
