@@ -53,7 +53,7 @@ import math
 import operator
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -65,8 +65,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ChannelOperands",
-    "GatheredRows",
-    "PhaseOperands",
     "TimeStep",
     "baseline_contraction",
     "baseline_contraction_for",
@@ -223,40 +221,6 @@ def baseline_contraction(
     return backend.stable_sum(product * weight[..., None, None], axis=-3)
 
 
-class GatheredRows(NamedTuple):
-    """Rows of an array, taken inside the compiled leaf: ``values[rows]``.
-
-    The fused operand form of the elementwise contraction: the gather then runs
-    in the same XLA loop as the products instead of copying the rows first.
-    """
-
-    values: Any
-    rows: Any
-
-
-class PhaseOperands(NamedTuple):
-    """The inputs of :func:`geometric_phase` for the baselines ``rows``.
-
-    The fused form of the elementwise contraction's ``phase`` operand: the phase
-    is formed inside the compiled leaf, not as a ``(B, F, S)`` array beforehand.
-    ``centre`` is ``None`` (zenith drift) or one ENU vector per cell.
-    """
-
-    uvw: Any
-    rows: Any
-    dir_l: Any
-    dir_m: Any
-    dir_n: Any
-    centre: Any
-
-
-def _resolve_fused(value: Any, backend: "ArrayBackend") -> Any:
-    """Take the rows of a :class:`GatheredRows`; anything else is returned as is."""
-    if isinstance(value, GatheredRows):
-        return backend.xp.take(value.values, value.rows, axis=0, mode="clip")
-    return value
-
-
 def _elementwise_contraction(
     jones_p: Any,
     jones_q: Any,
@@ -282,20 +246,6 @@ def _elementwise_contraction(
         raise ValueError(
             "baseline_contraction requires stokes_i when coherency is None"
         )
-    jones_p = _resolve_fused(jones_p, backend)
-    jones_q = _resolve_fused(jones_q, backend)
-    envelope = _resolve_fused(envelope, backend)
-    if isinstance(phase, PhaseOperands):
-        # The phasor at the accumulation precision, as block_phase casts it;
-        # contract_channel_block fuses only when that is the Jones dtype.
-        phase = geometric_phase(
-            uvw_wavelengths=xp.take(phase.uvw, phase.rows, axis=0, mode="clip"),
-            dir_l=phase.dir_l,
-            dir_m=phase.dir_m,
-            dir_n=phase.dir_n,
-            backend=backend,
-            phase_center_enu=phase.centre,
-        ).astype(jones_p.dtype)
     p00, p01 = jones_p[..., 0, 0], jones_p[..., 0, 1]
     p10, p11 = jones_p[..., 1, 0], jones_p[..., 1, 1]
     # (J_q^H)[k, j] = conj(J_q[j, k])
@@ -472,11 +422,6 @@ def _baseline_contraction_for_policy(
         # Everything between the baseline axis and the 2x2 matrix is one
         # baseline's share of the leaf: cells, if present, times sources.
         extra = () if feed_smearing is None else (feed_smearing,)
-        if isinstance(jones_p, GatheredRows):
-            # Fused operands: contract_channel_block already sized the chunk.
-            return compiled_leaf(
-                jones_p, jones_q, coherency, phase, envelope, stokes_i, *extra
-            )
         n_baselines = int(jones_p.shape[0])
         pairs_per_baseline = math.prod(int(size) for size in jones_p.shape[1:-2])
         if target is None or n_baselines == 0 or pairs_per_baseline == 0:
@@ -807,53 +752,20 @@ def block_phase(
                 [cell.phase_center_enu for cell in cells], dtype=np.float64
             )
 
-    cell_centres = None
-    if first.phase_center_enu is not None:
-        cell_centres = np.asarray(
-            [step.phase_center_enu for step in steps for _ in range(n_channels)],
-            dtype=np.float64,
-        )
-    return _BlockPhase(
-        dir_l=dir_l,
-        dir_m=dir_m,
-        dir_n=dir_n,
-        centre=centre,
-        cell_centres=cell_centres,
-        dtype=dtype,
-        backend=backend,
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class _BlockPhase:
-    """The phase of one block: ``phase(uvw_wavelengths)``, as :func:`block_phase` returns.
-
-    It keeps its inputs, so that :func:`contract_channel_block` can instead hand
-    them to an elementwise leaf, which forms the phase itself
-    (:class:`PhaseOperands`); ``cell_centres`` is the tracked centre once per
-    cell for that form.
-    """
-
-    dir_l: Any
-    dir_m: Any
-    dir_n: Any
-    centre: Any
-    cell_centres: Any
-    dtype: Any
-    backend: "ArrayBackend"
-
-    def __call__(self, uvw_wavelengths: Any) -> Any:
-        return self.backend.asarray(
+    def phase(uvw_wavelengths: Any) -> Any:
+        return backend.asarray(
             geometric_phase(
                 uvw_wavelengths=uvw_wavelengths,
-                dir_l=self.dir_l,
-                dir_m=self.dir_m,
-                dir_n=self.dir_n,
-                backend=self.backend,
-                phase_center_enu=self.centre,
+                dir_l=dir_l,
+                dir_m=dir_m,
+                dir_n=dir_n,
+                backend=backend,
+                phase_center_enu=centre,
             ),
-            dtype=self.dtype,
+            dtype=dtype,
         )
+
+    return phase
 
 
 def _stack(backend: "ArrayBackend", arrays: Sequence[Any], axis: int) -> Any:
@@ -1026,54 +938,9 @@ def contract_channel_block(
     chunk = _baseline_chunk(
         n_baselines, n_channels * n_sources, _leaf_pair_target(backend)
     )
-    # An elementwise leaf takes the gathers and the phase inside, fused into
-    # its loops, instead of a copy of every chunk's rows and a (N, F, S) phase.
-    fused = (
-        backend.supports_compilation
-        and backend.elementwise_2x2_contraction
-        and isinstance(phase, _BlockPhase)
-        and np.dtype(phase.dtype) == np.dtype(jones.dtype)
-    )
     blocks: list[Any] = []
     for start in range(0, n_baselines, chunk):
         rows = np.arange(start, min(start + chunk, n_baselines), dtype=np.intp)
-        if fused:
-            assert isinstance(phase, _BlockPhase)
-            device_rows = backend.asarray(rows)
-            blocks.append(
-                contraction(
-                    GatheredRows(jones, backend.asarray(position_p[rows])),
-                    GatheredRows(jones, backend.asarray(position_q[rows])),
-                    coherency,
-                    PhaseOperands(
-                        uvw=uvw,
-                        rows=device_rows,
-                        dir_l=phase.dir_l,
-                        dir_m=phase.dir_m,
-                        dir_n=phase.dir_n,
-                        centre=None
-                        if phase.cell_centres is None
-                        else backend.asarray(phase.cell_centres),
-                    ),
-                    envelope
-                    if isinstance(envelope, float)
-                    else GatheredRows(envelope, device_rows),
-                    stokes_i,
-                    *(
-                        ()
-                        if feed_smearing is None
-                        else (
-                            _map_feed_smearing(
-                                lambda values, rows=rows: _gather(
-                                    backend, values, rows
-                                ),
-                                feed_smearing,
-                            ),
-                        )
-                    ),
-                )
-            )
-            continue
         blocks.append(
             contraction(
                 baseline_jones(position_p[rows]),
