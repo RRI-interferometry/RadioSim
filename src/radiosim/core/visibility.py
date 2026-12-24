@@ -521,7 +521,6 @@ def reporting_basis_transform(
     return transform
 
 
-@runs_under_pinned_earth_orientation
 def tabulated_point_sources_are_polarized(source_arrays: Any) -> bool:
     """Whether the point solver runs its polarized kernel for these sources.
 
@@ -558,6 +557,7 @@ def point_sources_are_polarized(source_arrays: Any, frequencies: Any) -> bool:
     )
 
 
+@runs_under_pinned_earth_orientation
 def _calculate_visibility(
     instrument: "SolverInstrumentView",
     beam_system: BeamSystem,

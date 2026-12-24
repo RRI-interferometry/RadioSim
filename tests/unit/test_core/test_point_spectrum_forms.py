@@ -812,3 +812,15 @@ class TestPolarizedKernelChoice:
             np.any(arrays[name] != 0) for name in ("stokes_q", "stokes_u", "stokes_v")
         )
         assert self._choice(point)
+
+
+def test_the_point_solver_keeps_its_pinned_earth_orientation_wrapper():
+    """Row M1 put the kernel-choice predicate between the decorator and the
+    solver, which moved the pinned-IERS wrapper onto the predicate and let the
+    point solver read the installed table (1.6e-9 relative on a polarized
+    workload under py312).  The wrapper belongs to the solver alone."""
+    from radiosim.core import visibility
+
+    assert hasattr(visibility._calculate_visibility, "__wrapped__")  # pyright: ignore[reportPrivateUsage]
+    assert not hasattr(visibility.tabulated_point_sources_are_polarized, "__wrapped__")
+    assert not hasattr(visibility.point_sources_are_polarized, "__wrapped__")
