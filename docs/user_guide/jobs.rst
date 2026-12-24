@@ -282,17 +282,26 @@ a run directory, so a checkpoint is never mistaken for a result:
 - ``identity.json``: the digests of everything that enters the result (below);
 - ``p<pass>-s<share>-t<first>-<stop>.rsck``: the finished steps
   ``[first, stop)`` of one share, appended once per write: a header (with the
-  payload's SHA-256) and the raw bytes of the steps in the result's dtype;
+  payload's SHA-256), the raw bytes of the steps in the result's dtype, and
+  last the SHA-256 of every byte before it, header included;
 - ``lock``: held with ``flock`` by the one process running the run. The
   operating system releases it when that process ends, even by ``kill -9``.
 
 Every file is written to a temporary sibling, ``fsync``-ed and renamed into
 place, so a killed writer leaves the previous files and at most a dot-prefixed
 ``.tmp`` file. A resume ignores and deletes ``.tmp`` files. A named checkpoint
-file that does not verify (magic line, header, sizes, payload SHA-256, a
-contiguous chain from the start of its share) can only have been changed
-outside RadioSim. It is **refused** (exit status 8) and never read as data:
-move it away to resume from the steps before it, or delete the directory to
+file that does not verify (magic line; the file's own SHA-256, which covers
+every byte of the header and the payload and is checked before either is read;
+the header's keys and types; sizes; payload SHA-256; the pass and share named
+by every file of a chain; a contiguous chain from the start of its share) can
+only have been changed outside RadioSim. It is **refused** (exit status 8, the
+message names the file) and never read as data. A changed header field is
+refused like a changed payload byte: two of them, the Earth-orientation rows
+the interrupted run read and whether its compiled kernel ran, enter
+``provenance_sha256``. Checkpoints written in the earlier file layout
+(``radiosim.run-checkpoint.v1``) are refused as a mismatch naming
+``checkpoint_format`` (exit status 7). To go on from a refused file, move it
+away to resume from the steps before it, or delete the directory to
 start over. When the run finishes, its checkpoint directory is removed. A
 cancelled, failed or refused run keeps it.
 

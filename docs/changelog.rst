@@ -38,7 +38,9 @@ Added
   refused, and the refusal names the difference, when any input that enters the
   result differs (document, overrides, input contents, sky arrays, backend and
   device, precision, workers, package version and source bytes, Earth-orientation
-  table). A damaged checkpoint file is refused, never read. Each refusal has its
+  table). A checkpoint file ends with the SHA-256 of all its bytes, so any
+  changed byte, in the header or in the payload, is refused and nothing in the
+  file is read. Each refusal has its
   own exit status (3 to 9). ``radiosim.jobs.job(checkpoint_every=..., resume=...)``
   gives the same from Python. m-mode runs refuse checkpoints. A run without the
   option is unchanged.
