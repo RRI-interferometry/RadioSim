@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from radiosim.core.jones.directions import DirectionBatch
 
@@ -34,6 +35,11 @@ if TYPE_CHECKING:
     from radiosim.core.jones.chain import JonesChain
 
 __all__ = ["JonesTermMemo", "evaluate_antenna_jones"]
+
+
+def _host_array(value: Any) -> npt.NDArray[Any] | None:
+    """``value`` as a host NumPy array, or ``None`` for any other array type."""
+    return cast("npt.NDArray[Any]", value) if isinstance(value, np.ndarray) else None
 
 
 class JonesTermMemo:
@@ -84,8 +90,9 @@ class JonesTermMemo:
 
     @staticmethod
     def _frozen(value: Any) -> Any:
-        if isinstance(value, np.ndarray):
-            value.flags.writeable = False
+        array = _host_array(value)
+        if array is not None:
+            array.flags.writeable = False
         return value
 
     def seed(self, backend: Any, dtype: Any) -> Any:
@@ -136,12 +143,13 @@ class JonesTermMemo:
             # Equal to the bit -> one object, so products of it can be shared.
             # Only host bytes are compared: a host NumPy value's own, else the
             # host input the term names; a device value is never read back.
-            if isinstance(value, np.ndarray):
+            array = _host_array(value)
+            if array is not None:
                 content: tuple[Any, ...] | None = (
                     "value",
-                    value.dtype.str,
-                    value.shape,
-                    value.tobytes(),
+                    array.dtype.str,
+                    array.shape,
+                    array.tobytes(),
                 )
             else:
                 host = term.host_value_content(
