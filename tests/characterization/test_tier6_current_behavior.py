@@ -2311,6 +2311,12 @@ def test_recommend_executor_is_registry_driven() -> None:
 #
 # The row 71 and HERA-height values were measured on a branch without row 62;
 # at checkpoint 2 the osx-arm64 cells were re-measured on the merged tree.
+#: Queue row M1 (2026-12-24) moved these scientific digests through the
+#: ``execution_path`` label alone: both shipped skies carry no Q, U or V, so the
+#: point solver runs its Stokes-I kernel and the label now says ``"scalar"``.
+#: The cubes are bit-identical (their cube digests below did not move; checked
+#: against ``5f65ea87`` on an M1 Pro).  osx-arm64 measured on an M1 Pro, linux-64
+#: on ``compute04``; the osx-64 cells still hold their earlier values.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
@@ -2326,10 +2332,10 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
             "8f34caf4d06e557c1f8c00fb20be996870c2dc5f45847430b8e1e3774dcfd26c",
         ),
         "osx-arm64-py311": (
-            "869605d3760b74e347c5061a564780fc4bc2d6d06ff9db6fa168665664c08db8",
+            "eb8f0e8b719358f8d9c07143fcd9e90a5ed77dd72aa8edb2f42f69ebbd6ba894",
         ),
         "osx-arm64-py312": (
-            "8a1abbaf25ad36be97aec84c6298aea7175808c23e4e2bc4b88212e86b17002e",
+            "f253cda88ed62d10bce3c1a766cab523e709308bf532f3ce0049f8117061c77d",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2346,10 +2352,10 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
             "45c44182860b742e091f804dffcd7a876a04a6a82af15b19d737ed5e5418d951",
         ),
         "osx-arm64-py311": (
-            "135b1b77e4ee95d11afb4ad03c781dc0f33cac77366fbb00d1413e8bd4e971ce",
+            "a5b020f7432249b61dc2bdd423dc9c3d7eb721ec6ce7b476ff8313d114553cfe",
         ),
         "osx-arm64-py312": (
-            "a3a28cb4cb2ab0a726f6eb34a77a78a4bc3bdf992fd223b8ba3e0c5864461109",
+            "ca9293cbf4e0613b7ac7e7315319ec69fc2029b621344666481760729500b314",
         ),
     },
 }
@@ -2449,6 +2455,12 @@ def _raw_cube_digest(cube: Any) -> str:
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
 # on the linux-64 re-measurement near the top); the osx-64 cells were not, and
 # fail closed until measured there.
+#: Queue row M1 (2026-12-24) moved these scientific digests through the
+#: ``execution_path`` label alone: both shipped skies carry no Q, U or V, so the
+#: point solver runs its Stokes-I kernel and the label now says ``"scalar"``.
+#: The cubes are bit-identical (their cube digests below did not move; checked
+#: against ``5f65ea87`` on an M1 Pro).  osx-arm64 measured on an M1 Pro, linux-64
+#: on ``compute04``; the osx-64 cells still hold their earlier values.
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
@@ -2464,10 +2476,10 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
             "fdd4ca4983439bf97ae4b2edd5c27645fba373eb7a129eb6ce6b31f1b8ec853d",
         ),
         "osx-arm64-py311": (
-            "53e28b754fbace5c5bcb795786a4b673257ebc1d3d45c09a67656456bc394aa5",
+            "02e87bc3bac89a4a8e262c2c841c52738fc8514471a246e4e6ee23510e91b49a",
         ),
         "osx-arm64-py312": (
-            "2c45fc60411023921d01c4333e63b2724a3e278326f4dccf342f6898e2a8888d",
+            "51aa10bd5fd6f7861542cf218afe09dd1fd2ead1b1952156a77d42382d9bc406",
         ),
     },
     "receptor_circular_example.yaml": {
@@ -2484,10 +2496,10 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
             "421d39bbb63be313bd34bef17bf08c706c43ba2ba422e68edae7ffcc570fb6e3",
         ),
         "osx-arm64-py311": (
-            "00109ecec337d7db9431b7654737bc4f04352ec95e2c853851a6e1907eb289d2",
+            "bf1b8acb6c101c654929450ed8f77436360a514b06e6554b3cee07e929114ef9",
         ),
         "osx-arm64-py312": (
-            "9788779b094056e5951a3413603b6201d10045cd7889013a71fcd337aa0bb267",
+            "01fcafbfc4b4d8af90370fecaa069e04e5cb5c52e50b3e5f8310e271a8d6d544",
         ),
     },
 }

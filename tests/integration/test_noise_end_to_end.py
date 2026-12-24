@@ -162,12 +162,16 @@ NOISY_HYBRID_SCIENTIFIC_SHA256 = {
         "c48269a6a3e1b4760921a86f20bfa355326015b9d6f3bed0d02238acf374b01d"
     ),
 }
+#: Queue row M1 moved the noiseless hybrid digest through the ``execution_path``
+#: label alone (an unpolarized sky: the Stokes-I point kernel, now ``"scalar"``).
+#: osx-arm64 Python 3.11 was ``dbb75f0b...``; osx-arm64 measured on an M1 Pro,
+#: linux-64 on ``compute04``; the osx-64 cells still hold their earlier values.
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "dbb75f0b46e85e02d8de81d67493e52052230601bf9af26bae896bfe94fed407"
+        "280301f233b4ad181e0bbb5f2c033ce222409e104b1edbf790dd7ebfc496adfc"
     ),
     "osx-arm64-py312": (
-        "b30846504732854de4caca92fe125fd16aa70ad16004e7b696a77559a4cf8e82"
+        "3beadb6fa5ca9dc59a2c97b24edf88899b2f3f6b57b40e5273a7b64062a111dc"
     ),
     "linux-64-py311": (
         "6af8c002c8bd2b2eb8e7063946d9b9d5a07ef929debfa097aa24d12ee65a1b58"

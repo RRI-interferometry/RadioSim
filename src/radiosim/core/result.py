@@ -920,6 +920,14 @@ def _require_characterization_digest(
 #: on osx-arm64 and linux-64, Python 3.11 and 3.12.  The osx-arm64 Python 3.11
 #: cells were ``16a23d8c...``, ``f8e1f424...``, ``0acb07bc...`` and
 #: ``baceb85c...`` before (same order as above).
+#: Queue row M1 (2026-12-24: gate ``v6``, compiled dense leaves, ``Q`` read at
+#: the chain's instant in the certificate) changed ``solver.py`` and moved every
+#: cell through those bytes alone; no item of the row changes a published cube
+#: (16 fixtures bit-identical before and after).  The osx-arm64 Python 3.11 cells
+#: were ``77378e20...``, ``519ecfad...``, ``dc544122...`` and ``06afcfa9...``
+#: before (same order as above); osx-arm64 was measured on an M1 Pro, linux-64
+#: on ``compute04``.  The osx-64 cells still hold their earlier values and fail
+#: until they are harvested again.
 #:
 #: The osx-64 cells were harvested (queue row 10) from the failure logs of
 #: GitHub-hosted CI run 50844355261 at ``5af78083``, jobs
@@ -952,10 +960,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "4d8865b4d4bc379cec92198587c3d5b79450b176a75600b6573ccfd4d5a1427f",
                 ),
                 "osx-arm64-py311": (
-                    "06afcfa94f8e57802499a7344910bf8c4e8ca7ef492d121f2bfd8670fbbc5bf9",
+                    "3023f8b4cc8f999f5f9576227f3402a05d34302ff740e13409f7c912227902e0",
                 ),
                 "osx-arm64-py312": (
-                    "978d02e6bcdfd3dd0085550e0e497a0269f6c201cb0bf13efefb1a05ab34d11c",
+                    "be2898e3d9bfa1132267ca045045cb5b3fce75a13914b887aa2144477e38e2a6",
                 ),
             }
         ),
@@ -974,10 +982,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "a02d83bea159890e89fc5ac01f3ca03f72ebbe051c0d45ceeef24aa70d56922c",
                 ),
                 "osx-arm64-py311": (
-                    "77378e20f2daf9a7eabf6582c8d85a89c8d9679a5825c71d5f4899bbdfd8c033",
+                    "4640bedb55b855478d3d7827a5f63a1c1f7409a2abe2923ed7e83eeb798aaa1c",
                 ),
                 "osx-arm64-py312": (
-                    "3b30f3904ed78fed881342389868a5032e2e49786e4e99ebdd4f22816c02f158",
+                    "c55540d40510e843887e03c6f4ad3858b222ecc6b7905b8f2a523877649f584c",
                 ),
             }
         ),
@@ -996,10 +1004,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "7ccec9890b5ee69dc949f1fa13bba59798c2deaba920e8092dd6c805003ba3a0",
                 ),
                 "osx-arm64-py311": (
-                    "519ecfadf4bb71bff03dd4cb8a2c783d33f1d262cc81fcdb0ec1c6e42b4cd14d",
+                    "df35343dd14c915ba43824dcdf44ffe79ab4de4a6c11c838da2fc5e77d410d0c",
                 ),
                 "osx-arm64-py312": (
-                    "4c191d172400c4ba4f2ff34e00fb9bbc101c42457001ceec022bb5691d465551",
+                    "6d88ff23557ca17843e575fab77ce6bc32bd1d86cd269fd22c6addb8896d97df",
                 ),
             }
         ),
@@ -1018,10 +1026,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "e2efa92a66899c14f9d716aca76f93e30d02edbe0a83974e55c3d1e0d383b2b2",
                 ),
                 "osx-arm64-py311": (
-                    "dc5441222b533cffec0fa92f7494bd4082dc8ef6ab1d377aa51e4d10ae3a225d",
+                    "4343bd141428c04739631d9129e9ad091f9dcd709e467f967726dc5ef20e65e0",
                 ),
                 "osx-arm64-py312": (
-                    "206299307df24045b71d2c7d9fae94558a48c70a98aa42f9a338c8688ff8e0c9",
+                    "ebbe2ab89bacf3ce0accbdcf093479adec4fbf81cd6bb39a80d44e7a053b633c",
                 ),
             }
         ),
