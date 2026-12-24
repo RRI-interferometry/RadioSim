@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from radiosim.core.precision import prefactor_dtype
+from radiosim.core.precision import prefactor_dtype, real_power
 
 from ..containers.healpix import HealpixData
 from ..containers.point import PointSpectrum
@@ -106,7 +106,9 @@ def _loglog(
             log1 = np.log10(v1)
             log2 = np.log10(v2)
             gradient = (log2 - log1) / (np.log10(f2) - np.log10(f1))
-            logarithmic = 10.0 ** (log1 + gradient * (np.log10(target) - np.log10(f1)))
+            logarithmic = real_power(
+                10.0, log1 + gradient * (np.log10(target) - np.log10(f1))
+            )
         straight = v1 + (v2 - v1) / (f2 - f1) * (target - f1)
         out[row] = np.where(linear, straight, logarithmic)
     return out

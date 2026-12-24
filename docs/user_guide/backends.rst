@@ -2114,6 +2114,32 @@ two. Values of ``float64`` or narrower keep ``float64`` prefactors, so
 ``single``, ``mixed`` and ``double`` are unchanged bit for bit, as is
 ``extended`` wherever ``long double`` is ``float64`` (arm64 macOS).
 
+Powers need one more step on Intel macOS. NumPy's macOS builds do not call the
+C library's ``powl``: they round a ``long double`` base and exponent to
+``float64`` and call ``pow`` (``NPY_BLOCK_POWL``; NumPy issues 8307 and 8608),
+so a spectrum formed with NumPy's ``**`` keeps only ``float64`` accuracy there.
+RadioSim forms its real powers with ``radiosim.core.precision.real_power``,
+which measures NumPy's ``long double`` power once per process. Where it keeps
+its width (Linux x86-64), the operator is used and results are unchanged.
+Where it does not, the power is evaluated at the working width in basic
+arithmetic: one whole exponent up to 64 in size by squaring, 0.5 by the square
+root, both within one rounding (``5.5e-20``), and any other exponent, or a base
+of extreme size, by logarithm and exponential. For the latter, and results between ``e^-20`` and
+``e^20``, the largest relative error found against a 300-bit evaluation is
+``5.6e-20``. That is a measurement, not a proven bound: 11 million operands on
+x86-64 Linux, random ones, ones at the steps of the evaluation and the ranges
+the spectra and analytic beams produce, each refined by a search for a larger
+error. For larger or smaller results the error grows roughly in proportion to
+the size of the result's logarithm.
+
+This evaluation is slower than NumPy's ``power``, which on macOS is a ``float64`` one. For a
+million values under Rosetta 2 on an M1 Max, an exponent such as -0.8 took 24 s
+against 0.16 s (about 150 times), a cube about 30 times and a 32nd power about
+70 times as long; a square took half the time and a square root twice. The same
+code on native x86-64 Linux, where RadioSim does not use it, took 1 s for an
+exponent such as -0.8, about 3 times NumPy's full-width power there. Intel Mac
+hardware has not been measured.
+
 These are the steps known to still work in ``float64``; the list comes from
 reading and measuring the code, not from a proof that there is no other:
 
