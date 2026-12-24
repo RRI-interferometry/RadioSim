@@ -23,6 +23,12 @@ release; `docs/changelog.rst` says which release each change shipped in.
   such a run. Cubes and `scientific_sha256` do not change.
 - `LoaderExecutionRecord.degraded_reason` no longer contains the script's name;
   read it from the log (`radiosim.core.sky.operations.parallel`, level `INFO`).
+- A script named `ipython.py` is the exception: Python's `multiprocessing` takes
+  it for the IPython launcher, so it keeps the process pool and another digest.
+- The working directory, the spelling of the document's path, the pool used and,
+  on a host with fewer CPUs than sky sources, the worker count still change
+  `provenance_sha256`; see "Parallel Sky Loading" in
+  `docs/user_guide/sky_models.rst`.
 
 ## JAX device: always named, and `device_index` for a GPU or TPU
 

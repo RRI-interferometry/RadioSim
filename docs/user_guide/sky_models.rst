@@ -3703,7 +3703,10 @@ started the run before it loads anything. Whether that script guards its
 top-level code cannot be checked, so whenever a worker would re-execute a
 user script (or a ``python -m`` module) ``auto`` uses threads instead and
 records the reason. The reason does not name the script (the log does), so
-renaming a script does not change ``provenance_sha256``. The run's history carries the requested and the actual
+renaming a script does not change ``provenance_sha256``, with one exception: a
+script named ``ipython.py`` keeps the process pool, because Python's
+``multiprocessing`` takes that name for the IPython launcher and does not
+re-execute it. The run's history carries the requested and the actual
 executor as a ``RADIOSIM_SKY_LOADER_JSON=`` line, so guard-less scripts such
 as:
 
@@ -3733,6 +3736,27 @@ script that sets it must keep its top-level code under a main guard:
 Without the guard every worker starts the simulation again and the load fails
 with ``SkyLoadAggregateError``. The ``radiosim`` command line is guarded, so
 ``executor: process`` works there.
+
+What else changes ``provenance_sha256``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The date of a run and the name of its script do not enter
+``provenance_sha256`` (``ipython.py`` apart, above). These launch conditions
+do, on purpose, while ``scientific_sha256`` stays the same:
+
+- the working directory, and how the path of the configuration document is
+  spelled: ``config.yaml`` and ``/data/run/config.yaml`` are recorded as given;
+- the pool the loaders ran in. Under ``auto``, a diffuse, synthetic or file
+  source loads in a process pool from ``python -c``, a notebook or a package's
+  ``__main__``, and in threads from a script, a ``python -m`` module or the
+  ``radiosim`` command;
+- the resolved ``execution.sky_loading.max_workers``. Left out, it is the
+  smallest of the number of sources, the host's CPU count and 8, so it differs
+  on a host with fewer CPUs than sources (up to 8). Set it to record the same
+  value on every host.
+
+To compare two runs, start both the same way from the same directory, or
+compare ``scientific_sha256``.
 
 Performance Considerations
 --------------------------

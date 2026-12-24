@@ -183,7 +183,9 @@ def _spawn_main_reexecution() -> str | None:
     script (or ``-m`` module) top to bottom before it can run a task; one
     without an ``if __name__ == "__main__":`` guard then starts the load again
     and breaks the pool. Package ``__main__`` modules, the IPython launcher and
-    interactive sessions are never re-executed.
+    interactive sessions are never re-executed. ``multiprocessing`` knows the
+    IPython launcher by its base name alone, so a user script named
+    ``ipython.py`` is not re-executed either.
     """
     main = sys.modules.get("__main__")
     if main is None:
