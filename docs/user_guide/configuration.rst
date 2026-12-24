@@ -857,8 +857,10 @@ against a floor of 5) though it was the more accurate. Under gate ``v6`` tier 1c
 is recorded and the residual reaches the decision through tier 2's measured
 difference, which includes it. ``celestial`` needs the larger quadrature: with
 its closest source at 22 degrees it failed tier 1a at ``lmax`` 32 with
-``quadrature_nside`` 16. A source within about 0.1 degrees of the singular point
-leaves no window, and the run keeps the ``l**-2`` convergence and is refused.
+``quadrature_nside`` 16, which under ``v6`` is recorded and decides nothing. A source within about 0.1 degrees of the singular point
+leaves no window, and the run keeps the ``l**-2`` convergence: its accuracy bound
+falls slowly with ``lmax``, and tier 2 refuses it wherever the bound is above your
+``deficit_tolerance``.
 ``ludwig3`` or a full-efield beam has no such limit and is the better choice where
 the frame is free.
 
@@ -890,9 +892,9 @@ and passes when the operational one (``accuracy_bound_jy``) is within
 ``lmax/4`` and ``lmax/2`` are recorded as a diagnostic and decide nothing. Tiers 1a, 1b and 1c
 are recorded and printed and decide nothing either: everything they can see also shows in tier 2's per-cell difference,
 and their fixed limits are not monotone in the published cube's error. A pass
-therefore certifies one thing, stated in the record: every published cell is
-within ``accuracy_bound_jy`` of the direct sum, and that is within your
-tolerance. The refusal is ``MModeTruncationGateFailed``; its message leads with
+therefore certifies one thing, stated in the record: every cell of the noiseless
+cube is within ``accuracy_bound_jy`` of the direct sum, and that is within your
+tolerance (a ``noise:`` section adds its noise after the gate). The refusal is ``MModeTruncationGateFailed``; its message leads with
 the bound, the tolerance and the reference, and names ``lmax``, every residual
 and limit. A run the gate refuses publishes nothing.
 
