@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from radiosim import Simulator
-from radiosim.core import visibility as point_solver
+from radiosim.core import host_horizontal
 from radiosim.core.jones import evaluate as jones_evaluate
 from radiosim.core.jones.directions import DirectionBatch
 from tests.fixtures.configs import valid_config_mapping, visibility_section
@@ -163,9 +163,9 @@ def test_horizontal_transform_in_chunks_leaves_every_bit(
         "jones": False,
         "frame": "celestial",
     }
-    monkeypatch.setattr(point_solver, "_HORIZONTAL_CHUNK_PAIRS", 1)
+    monkeypatch.setattr(host_horizontal, "HORIZONTAL_CHUNK_PAIRS", 1)
     one_step = _cube(tmp_path / "one", **case)
-    monkeypatch.setattr(point_solver, "_HORIZONTAL_CHUNK_PAIRS", pairs)
+    monkeypatch.setattr(host_horizontal, "HORIZONTAL_CHUNK_PAIRS", pairs)
     chunked = _cube(tmp_path / "chunked", **case)
     assert chunked.tobytes() == one_step.tobytes()
 

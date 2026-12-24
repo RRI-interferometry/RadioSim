@@ -171,15 +171,15 @@ def _check_component(
     ionosphere: Sequence[IonosphereJones],
 ) -> None:
     """Run each term's refusal at every time sample of one sky component."""
+    from radiosim.core.host_horizontal import host_preprocess_time_step
     from radiosim.core.visibility import (
         _host_direction_cosines,  # pyright: ignore[reportPrivateUsage]
-        _host_preprocess_time_step,  # pyright: ignore[reportPrivateUsage]
     )
 
     opacity = any(term.opacity is not None for term in troposphere)
     channels = frequencies.size if opacity else 1
     for time_idx, obstime in enumerate(time_grid.as_astropy()):
-        above, altitude, azimuth = _host_preprocess_time_step(
+        above, altitude, azimuth = host_preprocess_time_step(
             coordinates, obstime, location
         )
         if not np.any(above):

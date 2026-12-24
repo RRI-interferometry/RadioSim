@@ -41,6 +41,7 @@ from radiosim.core.gaussian_sphere import (
     expand_gaussian_sources,
     run_wavenumber,
 )
+from radiosim.core.host_horizontal import HostHorizontalRange
 from radiosim.core.iers import (
     require_iers_coverage,
     runs_under_pinned_earth_orientation,
@@ -116,7 +117,6 @@ from radiosim.jobs.hooks import checkpoint_share
 
 # astropy ships no type information; the same objects, taken as ``Any``.
 u: Any = import_module("astropy.units")
-AltAz: Any = import_module("astropy.coordinates").AltAz
 SkyCoord: Any = import_module("astropy.coordinates").SkyCoord
 
 logger = logging.getLogger(__name__)
@@ -194,111 +194,6 @@ def _require_frequencies(frequencies: object) -> np.ndarray:
             "increasing float64 array"
         )
     return frequencies
-
-
-def _host_preprocess_time_step(
-    source_coords: Any,
-    obstime: Any,
-    location: Any,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Named host-preprocessing stage for one time step.
-
-    This stage is named
-    rather than left implicit: it is the boundary below which the solver runs on
-    the host regardless of the selected backend, because it calls into astropy's
-    ``ICRS`` -> ``AltAz`` machinery, which has no backend-agnostic form. Its
-    outputs -- the horizon mask and the two visible-direction angle arrays --
-    are host ``float64`` arrays that the caller hands to ``backend.asarray``
-    exactly once per time step.
-    The transform depends on UT1-UTC and polar motion, so it is only ever
-    reached inside the solver entry point's pinned Earth-orientation context
-    (:func:`radiosim.core.iers.pinned_earth_orientation`).
-
-    Returns
-    -------
-    tuple of ndarray
-        ``(above_horizon, altitude_rad_visible, azimuth_rad_visible)``.
-    """
-    altaz = source_coords.transform_to(AltAz(obstime=obstime, location=location))
-    az_rad = altaz.az.rad
-    alt_rad = altaz.alt.rad
-    above_horizon = alt_rad > 0
-    return above_horizon, alt_rad[above_horizon], az_rad[above_horizon]
-
-
-#: At most this many (time, source) pairs go through one astropy transform.
-#: Large enough that a run of up to about 500 steps of 1000 sources is one
-#: transform, small enough that astropy's intermediates stay near 100 MB.
-_HORIZONTAL_CHUNK_PAIRS: Final = 1 << 19
-
-
-class _HostHorizontalRange:
-    """:func:`_host_preprocess_time_step` for consecutive time steps at once.
-
-    A solver worker asks for its time indices in increasing order.  The
-    ``ICRS`` -> ``AltAz`` transform is made for several of them in one astropy
-    call (the steps x sources grid, at most :data:`_HORIZONTAL_CHUNK_PAIRS`
-    pairs), which costs about as much as one step's call.  Each value is the
-    same ERFA arithmetic on the same inputs as the one-step call, element by
-    element, so the result is the same to the bit; the solver tests compare the
-    cubes byte for byte.  Same Earth-orientation rule as the one-step stage: it
-    runs only inside the solver's pinned context.
-    """
-
-    __slots__ = (
-        "_alt",
-        "_az",
-        "_chunk",
-        "_coords",
-        "_lo",
-        "_location",
-        "_stop",
-        "_times",
-    )
-
-    def __init__(
-        self,
-        coords: Any,
-        sample_times: Any,
-        location: Any,
-        *,
-        stop: int,
-        n_sources: int,
-    ) -> None:
-        self._coords = coords
-        self._times = sample_times
-        self._location = location
-        self._stop = stop
-        self._chunk = max(1, _HORIZONTAL_CHUNK_PAIRS // max(1, n_sources))
-        self._lo = 0
-        self._alt: np.ndarray | None = None
-        self._az: np.ndarray | None = None
-
-    def at(self, time_idx: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return ``(above_horizon, altitude_rad_visible, azimuth_rad_visible)``."""
-        if self._alt is None or not (
-            self._lo <= time_idx < self._lo + self._alt.shape[0]
-        ):
-            stop = min(self._stop, time_idx + self._chunk)
-            # A (steps, 1) obstime broadcasts against the (sources,) coordinates.
-            altaz = self._coords.transform_to(
-                AltAz(obstime=self._times[time_idx:stop, None], location=self._location)
-            )
-            steps = stop - time_idx
-            alt = np.asarray(altaz.alt.rad)
-            az = np.asarray(altaz.az.rad)
-            # A one-dimensional answer is the same for every step (a coordinate
-            # object that does not broadcast over obstime).
-            self._lo = time_idx
-            self._alt = (
-                alt if alt.ndim == 2 else np.broadcast_to(alt, (steps, alt.size))
-            )
-            self._az = az if az.ndim == 2 else np.broadcast_to(az, (steps, az.size))
-        assert self._az is not None
-        alt_rad = self._alt[time_idx - self._lo]
-        az_rad = self._az[time_idx - self._lo]
-        above_horizon = alt_rad > 0
-        return above_horizon, alt_rad[above_horizon], az_rad[above_horizon]
 
 
 def _host_direction_cosines(
@@ -957,12 +852,12 @@ def _calculate_visibility(
         else None
     )
 
-    def _time_step(time_idx: int, horizontal: _HostHorizontalRange) -> TimeStep | None:
+    def _time_step(time_idx: int, horizontal: HostHorizontalRange) -> TimeStep | None:
         """Prepare one time index on the host; ``None`` if nothing is visible."""
         current_obstime = sample_times[time_idx]
 
-        # ---- host preprocessing (named stage; see _host_preprocess_time_step,
-        # made for several steps at once by the worker's _HostHorizontalRange)
+        # ---- host preprocessing (named stage; see
+        # radiosim.core.host_horizontal, several steps per astropy call)
         above_horizon, alt_rad_t, az_rad_t = horizontal.at(time_idx)
         if not np.any(above_horizon):
             return None
@@ -1439,7 +1334,7 @@ def _calculate_visibility(
         )
         if checkpoint is not None:
             outputs.extend(checkpoint.restored())
-        horizontal = _HostHorizontalRange(
+        horizontal = HostHorizontalRange(
             source_coords, sample_times, location, stop=stop, n_sources=len(_ra_rad)
         )
         for steps in time_blocks(
