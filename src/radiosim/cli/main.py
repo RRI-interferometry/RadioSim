@@ -6,7 +6,7 @@ Provides the main entry point for running simulations from the command line.
 import logging
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 
 import click
 from typing_extensions import override
@@ -238,7 +238,7 @@ def cli(
     checkpoint_every: float | None,
 ) -> None:
     """RadioSim — Radio Interferometer Visibility Simulator."""
-    ctx.ensure_object(dict)
+    _ = cast(dict[str, Any], ctx.ensure_object(dict))
     ctx.obj["runs_dir"] = runs_dir
     ctx.obj["notify_command"] = notify_command
     ctx.obj["checkpoint_every"] = checkpoint_every
@@ -768,7 +768,7 @@ def run_config_mode(
             except ResultIOError as error:
                 render_workflow_error(error, command="config mode")
                 return 1
-        simulator.run()
+        _ = simulator.run()
     except Exception as error:
         logger.error(f"Simulation failed: {error}")
         if verbose >= 2:

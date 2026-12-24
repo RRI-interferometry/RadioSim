@@ -35,7 +35,7 @@ def new_run_id(*, now: datetime | None = None) -> str:
     instant = datetime.now(UTC) if now is None else now.astimezone(UTC)
     stamp = instant.strftime("%Y%m%dT%H%M%S") + f"{instant.microsecond // 1000:03d}Z"
     value = int.from_bytes(secrets.token_bytes(_RANDOM_BITS // 8), "big")
-    chars = []
+    chars: list[str] = []
     for _ in range(_RANDOM_CHARS):
         chars.append(_CROCKFORD[value & 0x1F])
         value >>= 5

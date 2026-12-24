@@ -21,7 +21,7 @@ from __future__ import annotations
 import contextvars
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Any
+from typing import Any, cast
 
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 
@@ -139,7 +139,10 @@ def require_solver_execution(value: object) -> ResolvedSolverExecutionConfig:
         raise TypeError(
             "solver_execution must be an exact ResolvedSolverExecutionConfig"
         )
-    if value.executor != "thread":
+    # A second, runtime check on an unnarrowed view: the field's type (and
+    # ``__post_init__``) already admit only "thread".
+    executor = cast(object, value.executor)
+    if executor != "thread":
         raise ValueError("the solver executor must be 'thread'")
     return value
 

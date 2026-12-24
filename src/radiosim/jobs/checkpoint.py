@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 
@@ -187,13 +187,23 @@ class _Block:
     file_sha256: bytes
 
 
-def _is_int(value: object) -> bool:
+def _is_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_json_object(value: object) -> TypeGuard[dict[str, Any]]:
+    """Whether a parsed JSON value is an object (JSON object keys are strings)."""
+    return isinstance(value, dict)
+
+
+def _is_json_array(value: object) -> TypeGuard[list[object]]:
+    """Whether a parsed JSON value is an array."""
+    return isinstance(value, list)
 
 
 def _header_problem(header: Mapping[str, Any]) -> str | None:
     """Why a parsed header is not a well-formed block header, or ``None``."""
-    if set(header) != _HEADER_KEYS:
+    if frozenset(header) != _HEADER_KEYS:
         missing = sorted(_HEADER_KEYS - set(header))
         extra = sorted(set(header) - _HEADER_KEYS)
         return f"header keys differ (missing {missing}, unexpected {extra})"
@@ -214,14 +224,14 @@ def _header_problem(header: Mapping[str, Any]) -> str | None:
     if not isinstance(header["compiled_kernel_called"], bool):
         return "header field 'compiled_kernel_called' is not a boolean"
     shape = header["shape"]
-    if not isinstance(shape, list) or not all(_is_int(n) and n >= 0 for n in shape):
+    if not _is_json_array(shape) or not all(_is_int(n) and n >= 0 for n in shape):
         return "header field 'shape' is not a list of sizes"
     rows = header["earth_orientation_rows"]
     if (
-        not isinstance(rows, dict)
+        not _is_json_object(rows)
         or set(rows) != set(_EARTH_ORIENTATION_QUANTITIES)
         or not all(
-            isinstance(values, list) and all(_is_int(row) for row in values)
+            _is_json_array(values) and all(_is_int(row) for row in values)
             for values in rows.values()
         )
     ):
@@ -266,7 +276,7 @@ def _read_block(path: Path, identity_sha256: str) -> _Block:
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise damaged(f"header is not JSON: {exc}") from exc
     offset += header_length
-    if not isinstance(header, dict) or header.get("schema") != _BLOCK_SCHEMA:
+    if not _is_json_object(header) or header.get("schema") != _BLOCK_SCHEMA:
         raise damaged("unknown block schema")
     problem = _header_problem(header)
     if problem is not None:
@@ -358,7 +368,7 @@ class CheckpointStore:
         try:
             import fcntl
         except ImportError as exc:  # pragma: no cover - Windows
-            raise self._refuse(
+            raise self.refuse(
                 CheckpointUnsupportedError(
                     "checkpoints need POSIX file locks (flock), which this "
                     "platform does not have; run without --checkpoint-every"
@@ -390,7 +400,7 @@ class CheckpointStore:
         self.release()
 
     # ------------------------------------------------------------------ run
-    def _refuse(self, error: CheckpointError) -> CheckpointError:
+    def refuse(self, error: CheckpointError) -> CheckpointError:
         self.refusal = error
         return error
 
@@ -434,24 +444,24 @@ class CheckpointStore:
         try:
             stored = json.loads(identity_path.read_bytes().decode("utf-8"))
         except FileNotFoundError as exc:
-            raise self._refuse(
+            raise self.refuse(
                 NoCheckpointError(
                     f"no checkpoint identity in {self.directory}: the run stopped "
                     "before its first solve began"
                 )
             ) from exc
         except (UnicodeDecodeError, json.JSONDecodeError, OSError) as exc:
-            raise self._refuse(
+            raise self.refuse(
                 CheckpointDamagedError(f"{identity_path} cannot be read: {exc}")
             ) from exc
         stored_components = (
-            stored.get("components") if isinstance(stored, dict) else None
+            stored.get("components") if _is_json_object(stored) else None
         )
         if (
-            not isinstance(stored_components, dict)
+            not _is_json_object(stored_components)
             or stored.get("schema") != _IDENTITY_SCHEMA
         ):
-            raise self._refuse(
+            raise self.refuse(
                 CheckpointDamagedError(f"{identity_path} is not a checkpoint identity")
             )
         differing = sorted(
@@ -460,14 +470,14 @@ class CheckpointStore:
             if stored_components.get(name) != components.get(name)
         )
         if differing:
-            hints = []
+            hints: list[str] = []
             if "drawn_sky_seeds" in differing:
                 hints.append(
                     " A seed drawn at setup (sky_model.unseeded_random_sources: "
                     "draw_and_record) is new on every run, so such a run cannot be "
                     "resumed; give the source the seed its result records."
                 )
-            raise self._refuse(
+            raise self.refuse(
                 CheckpointMismatchError(
                     "the checkpoint belongs to a run whose inputs differ from this "
                     f"one's: {', '.join(differing)} differ. Nothing was reused or "
@@ -489,7 +499,7 @@ class CheckpointStore:
                     block
                 )
         except CheckpointError as exc:
-            raise self._refuse(exc) from exc
+            raise self.refuse(exc) from exc
         passes: dict[int, _Block] = {}
         for key, chain in blocks.items():
             chain.sort(key=lambda block: block.first)
@@ -502,7 +512,7 @@ class CheckpointStore:
                     (chain[0], ("share_start", "share_stop")),
                 ):
                     if any(block.header[f] != other.header[f] for f in fields):
-                        raise self._refuse(
+                        raise self.refuse(
                             CheckpointDamagedError(
                                 f"checkpoint file {block.path} disagrees with "
                                 f"{other.path} about its "
@@ -511,14 +521,14 @@ class CheckpointStore:
                         )
             for previous, following in zip(chain, chain[1:], strict=False):
                 if following.first != previous.stop:
-                    raise self._refuse(
+                    raise self.refuse(
                         CheckpointDamagedError(
                             f"checkpoint chain of pass {key[0]} share {key[1]} has a "
                             f"gap or overlap at {following.path}"
                         )
                     )
             if chain[0].first != int(chain[0].header["share_start"]):
-                raise self._refuse(
+                raise self.refuse(
                     CheckpointDamagedError(
                         f"checkpoint chain of pass {key[0]} share {key[1]} does not "
                         f"start at its share's first step ({chain[0].path})"
@@ -562,7 +572,7 @@ class CheckpointStore:
             or header.get("n_times") != n_times
             or header.get("workers") != workers
         ):
-            raise self._refuse(
+            raise self.refuse(
                 CheckpointMismatchError(
                     f"solver pass {index} is {label!r} over {n_times} time steps "
                     f"with {workers} workers, but its checkpoint was "
@@ -573,10 +583,10 @@ class CheckpointStore:
             )
 
     # ------------------------------------------------------------- internals
-    def _chain(self, pass_index: int, share_index: int) -> list[_Block]:
+    def chain(self, pass_index: int, share_index: int) -> list[_Block]:
         return self._blocks.get((pass_index, share_index), [])
 
-    def _earth_orientation_rows(self) -> dict[str, list[int]]:
+    def earth_orientation_rows(self) -> dict[str, list[int]]:
         reads = self._earth_orientation_reads
         if reads is None:
             return {quantity: [] for quantity in _EARTH_ORIENTATION_QUANTITIES}
@@ -585,10 +595,10 @@ class CheckpointStore:
             for quantity in _EARTH_ORIENTATION_QUANTITIES
         }
 
-    def _kernel_called(self) -> bool:
+    def kernel_called(self) -> bool:
         return self._compiled_calls() > self._compiled_calls_before
 
-    def _note_restored(self, count: int) -> None:
+    def note_restored(self, count: int) -> None:
         with self._lock:
             self.restored_steps += count
 
@@ -678,7 +688,7 @@ class ShareCheckpoint:
 
     def restored(self) -> list[Any]:
         """The share's finished steps as backend arrays, in time order."""
-        chain = self._store._chain(self._pass.index, self.share_index)
+        chain = self._store.chain(self._pass.index, self.share_index)
         outputs: list[Any] = []
         for block in chain:
             header = block.header
@@ -690,7 +700,7 @@ class ShareCheckpoint:
                 or np.dtype(str(header["dtype"])) != self._dtype
                 or block.stop > self.stop
             ):
-                raise self._store._refuse(
+                raise self._store.refuse(
                     CheckpointMismatchError(
                         f"checkpoint file {block.path} holds steps of shape "
                         f"{shape[1:]} {header['dtype']} for share "
@@ -705,7 +715,7 @@ class ShareCheckpoint:
                 raw[-_DIGEST_SIZE:] != block.file_sha256
                 or hashlib.sha256(raw[:-_DIGEST_SIZE]).digest() != block.file_sha256
             ):
-                raise self._store._refuse(
+                raise self._store.refuse(
                     CheckpointDamagedError(
                         f"checkpoint file {block.path} changed after it was verified"
                     )
@@ -714,7 +724,7 @@ class ShareCheckpoint:
                 raw[:-_DIGEST_SIZE], dtype=self._dtype, offset=block.payload_offset
             ).reshape(shape)
             if hashlib.sha256(data.tobytes()).hexdigest() != header["payload_sha256"]:
-                raise self._store._refuse(
+                raise self._store.refuse(
                     CheckpointDamagedError(
                         f"checkpoint file {block.path} changed after it was verified"
                     )
@@ -724,7 +734,7 @@ class ShareCheckpoint:
                     self._backend.asarray(np.array(step, copy=True), dtype=self._dtype)
                 )
         self._committed = len(outputs)
-        self._store._note_restored(len(outputs))
+        self._store.note_restored(len(outputs))
         if outputs:
             from radiosim.jobs.hooks import report_time_steps
 
@@ -773,8 +783,8 @@ class ShareCheckpoint:
             "shape": [len(new), *self._step_shape],
             "dtype": self._dtype.str,
             "payload_sha256": hashlib.sha256(payload).hexdigest(),
-            "earth_orientation_rows": self._store._earth_orientation_rows(),
-            "compiled_kernel_called": self._store._kernel_called(),
+            "earth_orientation_rows": self._store.earth_orientation_rows(),
+            "compiled_kernel_called": self._store.kernel_called(),
         }
         encoded = _encode_json(header)
         name = (
