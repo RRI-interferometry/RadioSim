@@ -110,6 +110,30 @@ Added
 Changed
 ^^^^^^^
 
+- **JAX on a CPU is 1.4 to 6.8 times faster, and faster than NumPy from 7
+  antennas and 1000 sources upward** (backends guide, "JAX on a CPU"). XLA's
+  CPU runtime executed the contraction's batched ``2x2`` ``jnp.matmul`` as one
+  tiny matrix product per batch element: 15.3 s of a 21.2 s solve with 37
+  antennas and 1000 sources. On a CPU device the JAX backend now reports the new
+  ``ArrayBackend.elementwise_2x2_contraction``, and its compiled kernel writes
+  the products out entry by entry in the same association, pads the source
+  axis to four sizes per octave instead of a power of two (up to a quarter of
+  the computed sources were zeros), and aims at 65536 baseline-cell-source
+  triples a call instead of 131072. ``JAXBackend.asarray`` returns an array
+  that is already committed to its device with the asked dtype instead of
+  converting it again, on every device. Repeated solves on a Ryzen 9 5900X
+  with four CPUs: 19.1 to 4.6 s (NumPy 14.3 s) for 37 antennas and 1000
+  sources, 14.4 to 2.3 s (NumPy 8.4 s) for HEALPix ``nside: 16``, 0.27 to
+  0.19 s (NumPy 0.12 s) for 7 antennas and 100 sources, where JAX-CPU stays
+  slower. JAX-CPU cubes were byte-identical before and after on six of ten
+  problems and changed in the last bits on four (at most 6.3e-16 of the
+  largest visibility); 39 ``double`` documents stay within 6.6e-16 of NumPy,
+  inside the ``rtol = 1e-12`` tolerance. NumPy,
+  Dask and GPU arithmetic is unchanged: their kernel keeps ``matmul``, powers
+  of two and 131072 triples, and a GPU backend gets a kernel of its own
+  (``JAXBackend.compile_scope`` is now the class and the formulation). The
+  first call in a process may compile more shapes on a drifting sky, up to
+  four times as many.
 - **``get_backend("jax")`` must name its device.** A bare call, or
   ``device=None``, raises the new ``JAXDeviceRequiredError`` (a ``ValueError``,
   exported from ``radiosim.backends``) naming the four readings ``cpu``,

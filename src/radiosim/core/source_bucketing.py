@@ -58,8 +58,8 @@ def _resolve_source_bucket(
     quarter of the source axis as zero padding under powers of two (HEALPix
     ``nside: 16``, 1536 visible pixels padded to 2048), and with quarter
     octaves a JAX-CPU solve of it took 3.25 instead of 7.30 s. The padded
-    sources are exact zeros, but where they sit in XLA's sum changes the last
-    bits of a JAX result, so the GPU keeps powers of two.
+    sources are exact zeros, but where they sit in XLA's sum can change the
+    last bits of a JAX result, so the GPU keeps powers of two.
     """
     if type(logical_count) is not int or logical_count <= 0:
         raise ValueError("logical_count must be positive")

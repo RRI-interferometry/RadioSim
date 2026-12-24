@@ -474,6 +474,15 @@ and the batching moves no NumPy or Dask ``whole_array`` bit. The
 uncompiled function stays the reference implementation and is what NumPy and
 Dask always execute.
 
+On a CPU device the JAX backend reports
+:attr:`~radiosim.backends.base.ArrayBackend.elementwise_2x2_contraction`, and
+the kernel it compiles writes the ``2x2`` products out entry by entry, in the
+same association, instead of calling ``matmul``: XLA's CPU runtime runs a
+batched ``2x2`` ``dot_general`` as one tiny matrix product per batch element,
+nine times slower (see `JAX on a CPU`_). NumPy, Dask and a GPU keep ``matmul``,
+and a GPU backend gets a kernel of its own, because ``compile_scope`` names the
+formulation.
+
 **The order of the sum over sources.** NumPy and Dask add the sources in pairs,
 in an order their indices fix
 (:func:`radiosim.backends.numpy_backend.folded_sum`): with ``h`` the largest
@@ -614,16 +623,18 @@ the backend design, the parity tests and those runs establish is:
 - Moving the channel axis into the kernel made JAX-CPU and Dask slower on some
   x86-64 problems and faster on others; see `Effect of the channel batch`_.
   Batching time steps as well gains little; see `Effect of the time batch`_.
-- On CPU-only hosts, JAX has been observed to be slower than NumPy, most
-  noticeably on small workloads where per-call dispatch dominates, and
-  first-call compilation adds a one-off cost. This is not a defect: backend
-  *correctness* parity and the compilation boundary are complete, but
-  device-resident orchestration is not. The contraction takes many channels, and
-  a few time steps, per call, but the solver still prepares every time step, and
-  evaluates each channel's Jones chain, from host-side Python, and coordinate transforms and beam
-  interpolation still run on the host, so an XLA backend pays dispatch and
-  transfer costs it cannot yet amortize. Reusing repeated host-side work made
-  small JAX-CPU problems 1.5 to 3 times faster without changing a bit; see
+- On CPU-only hosts JAX was slower than NumPy on every problem timed until
+  row P2, mainly because XLA's CPU runtime ran the contraction's batched
+  ``2x2`` matrix product one tiny product at a time. With the products written
+  out elementwise, finer padding of the source axis and smaller calls, JAX-CPU
+  is now faster than NumPy from 7 antennas and 1000 sources upward (3.1 times
+  at 37 antennas and 1000 sources on a Ryzen 9 5900X with four CPUs) and still
+  slower on the smallest problem measured (7 antennas, 100 sources: 1.7 times
+  the NumPy time), where the solver prepares every time step, and evaluates
+  each channel's Jones chain, from host-side Python, one JAX dispatch per array
+  operation; the first call in a process also compiles. See `JAX on a CPU`_.
+  Reusing repeated host-side work had already made small JAX-CPU problems 1.5
+  to 3 times faster without changing a bit; see
   `Effect of the host-side reuse`_.
 
 - One GPU has been measured, an NVIDIA RTX 3090. It is slower than NumPy on
@@ -770,7 +781,9 @@ the largest NumPy visibility.
      - 216
      - 8.9e-15
 
-JAX-CPU was not run on the 100 000-source problem: at its pace on 10 000
+The JAX-CPU column predates row P2, which made JAX-CPU 1.4 to 6.8 times
+faster on these problems; see `JAX on a CPU`_. JAX-CPU was not run on the
+100 000-source problem: at its pace on 10 000
 sources (308 s against NumPy's 140) the seven solves of a record would have taken
 about six and a quarter hours. That NumPy record took 1462 s per solve.
 
@@ -1445,7 +1458,8 @@ count: joining the arrays of a 60-step block, up to 2100 in one operation, took
   workload below takes 12.4 and 12.5 s against 13.7 s in both runs; its repeated
   calls did not change beyond their spread on NumPy (4.6 and 4.7 against 4.5 and
   4.6 s) or JAX-CPU (11.4 and 11.7 against 11.5 and 11.8 s).
-- A repeated JAX-CPU solve is still slower than a NumPy one on every problem
+- At the commits of this section a repeated JAX-CPU solve was still slower
+  than a NumPy one on every problem
   timed on either machine.
 - The repeated JAX-CPU times in this section each contain one compilation of the
   kernel, because every solve then compiled it again. Sharing it took a repeated
@@ -1649,6 +1663,226 @@ each stage) and 17 % after, and few antennas with many sources. On NumPy beyond
 a few antennas, 86 to 98 % of the time is the compiled contraction, the phase
 exponential and the operand gathers, which this change does not touch, so the
 gain there is 1 to 7 %.
+
+JAX on a CPU
+~~~~~~~~~~~~
+
+Until row P2 a repeated JAX-CPU solve was slower than a NumPy one on every
+problem timed. That had one main cause, a batched ``2x2`` matrix product that
+XLA's CPU runtime executes badly, and two smaller ones, which are fixed now. On
+the problems of the first GPU run JAX-CPU is now faster than NumPy from 7
+antennas and 1000 sources upward, and it is still slower on the smallest one.
+
+*Conditions.* AMD Ryzen 9 5900X (``compute04``), governor ``powersave``, JAX
+0.10.2 and NumPy 2.3.2 from the locked default environment, 2026-12-24. Each
+job had a stated Slurm allocation of four logical CPUs (two cores and their
+SMT siblings), not the whole node. Other jobs ran on the node's other CPUs the
+whole time (test suites of other lanes; one-minute load average 1.8 to 11 at
+the start of a problem), so absolute times carry that noise; before and after
+were taken alternately in one job (before, after, after, before for JAX). NumPy
+ran on one CPU of the allocation, JAX-CPU with XLA's own threads on all four,
+and once more on one CPU. "Before" is ``main`` at ``8e136398``, "after" the
+branch with the changes below. Times are medians of five repeated solves in a
+fresh process, in seconds, up to the synchronized cube (the strategy's
+``solve``, host stages included); "first call" includes compilation. Each value
+has a complete benchmark record. 16 channels and 10 times, all correlations
+with autocorrelations, analytic beams, ``double``.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Problem
+     - NumPy, before and after
+     - JAX-CPU before
+     - JAX-CPU after
+     - Before / after
+     - After / NumPy
+     - After, one CPU
+     - JAX first call, before and after
+   * - 7 antennas, 100 sources
+     - 0.118, 0.116
+     - 0.267, 0.264
+     - 0.196, 0.193
+     - 1.36, 1.37
+     - 1.65
+     - 0.218
+     - 0.935, 0.832
+   * - 7 antennas, 1000 sources
+     - 0.62, 0.627
+     - 0.871, 0.969
+     - 0.397, 0.401
+     - 2.19, 2.42
+     - 0.64
+     - 0.802
+     - 1.72, 1.09
+   * - 37 antennas, 100 sources
+     - 1.59, 1.59
+     - 2.64, 2.61
+     - 0.991, 0.863
+     - 2.67, 3.02
+     - 0.54
+     - 1.5
+     - 3.29, 2.22
+   * - 37 antennas, 1000 sources
+     - 14.3, 14.3
+     - 19.1, 20.4
+     - 4.62, 4.58
+     - 4.12, 4.45
+     - 0.32
+     - 7.86
+     - 19.9, 5.77
+   * - 37 antennas, 1000 sources, polarized, dipole
+     - 20.5, 20.5
+     - 23.1, 23.2
+     - 5.2, 5.16
+     - 4.44, 4.49
+     - 0.25
+     - 8.76
+     - 24.4, 6.69
+   * - 127 antennas, 1000 sources
+     - 186, 178
+     - 213
+     - 66.7
+     - 3.19
+     - 0.37
+     - --
+     - 215, 59.5
+   * - 37 antennas, 10 000 sources
+     - 129, 131
+     - 375
+     - 54.9
+     - 6.82
+     - 0.42
+     - --
+     - 310, 53.4
+   * - 19 antennas, HEALPix ``nside: 16``
+     - 8.35, 8.4
+     - 14.4, 13.6
+     - 2.32, 2.33
+     - 6.19, 5.83
+     - 0.28
+     - 3.54
+     - 15.2, 3.24
+   * - 19 antennas, HEALPix ``nside: 32``
+     - 30.2, 30.2
+     - 57.1, 57.3
+     - 8.76, 8.64
+     - 6.52, 6.63
+     - 0.29
+     - 15
+     - 58.6, 11.3
+   * - 19 antennas, HEALPix ``nside: 64``
+     - 122, 125
+     - 221
+     - 36
+     - 6.14
+     - 0.29
+     - --
+     - 222, 37.2
+
+Every NumPy cube was byte-identical between the two trees; the two NumPy times
+of a problem differ only by the noise of the node.
+"After / NumPy" below 1 means JAX-CPU is faster. Every JAX result is within the
+tolerance (largest difference from NumPy 6.3e-16 of the largest visibility).
+The three largest problems (127 antennas, 10 000 sources, ``nside: 64``) had one
+pair each and no one-CPU run, because a JAX solve of them before took three and a
+half to six minutes; their spread between the fastest and slowest of the five solves
+was up to 44 % before (node load 15 to 21) and 24 % after.
+
+The 39 ``double`` documents of the backend corpus (point, HEALPix and hybrid
+skies, every optional Jones term, general and single feeds, the three receptor
+frames, Gaussian sources, a tracked centre, three solver workers) differ from
+NumPy by at most 6.6e-16 of the largest visibility on JAX-CPU after the change
+(6.3e-16 before), every element within ``1e-12`` of its own NumPy value.
+
+*Why JAX-CPU lost, measured per cause.*
+
+- **The batched ``2x2`` product (the main cause).** The contraction formed
+  ``J_p C J_q^H`` with ``jnp.matmul``, which XLA lowers to one ``dot_general``
+  with the baseline, cell and source axes as batch dimensions and a
+  contraction of length 2. The CPU runtime runs such a dot as one tiny matrix
+  product per batch element. In a solve of the 37-antenna, 1000-source problem
+  with a block after each kernel call, the compiled kernel took 15.3 s of
+  21.2 s. The same sums written out elementwise took 1.74 s on the same
+  operands (880 calls, timed one by one); at ``jax.lax.Precision.DEFAULT``
+  instead of ``HIGHEST`` the dot took 15.6 s, so the precision setting is not
+  the cause. On the 7-antenna, 100-source problem: 0.077 s against 0.006 s. The
+  optimized program of the old kernel has one ``dot`` and four loop fusions,
+  the new one no ``dot`` and nine loop fusions.
+- **Zero padding of the source axis.** A compiling backend pads the visible
+  sources to a power of two, so that the kernel meets few shapes. That added
+  22 % zero sources on the 100-source problems (100 visible, 128 computed),
+  2.3 % on the 1000-source ones and 25 % on the HEALPix ones (1536 visible
+  pixels computed as 2048), and everything per source -- Jones chain, phase,
+  gathers and kernel -- paid for them. With four sizes per octave the HEALPix
+  ``nside: 16`` solve took 3.25 s instead of 7.30 s (one sweep, four CPUs, on
+  the tree with the first fix).
+- **Call size.** With the elementwise kernel, 131072 baseline-cell-source
+  triples a call was slower than 65536 (37 antennas, 1000 sources: 7.18 against
+  6.04 s; polarized with the dipole beam: 7.68 against 6.42 s; 7 antennas, 100
+  sources: 0.245 against 0.223 s; HEALPix ``nside: 16``: 2.77 and 2.79 s; 37
+  antennas with 100 sources was fastest at 32768, 0.96 s, against 1.08 s at
+  65536 and 1.23 s at 131072). The cubes were byte-identical at every size from
+  8192 to 131072.
+- **No-op conversions.** A solve called ``asarray`` 505 to 12 380 times on
+  arrays already on the device with the asked dtype, each one a device context,
+  a ``jnp.asarray`` and a ``jax.device_put`` that returned the same array.
+- **Not causes.** Retracing: no steady-state solve of any problem traced the
+  kernel or compiled anything (the kernel trace counter and ``jax_log_compiles``,
+  both zero); the first solve of a process traces it one to three times. Device
+  to host copies: none inside a solve. Host to device transfers: 485 to 7650 per
+  solve (2.2 to 97 MB), all host-prepared operands the kernel needs, a small
+  share of the time. The time batch: one, two, four and eight steps a call took
+  0.269, 0.273, 0.258 and 0.282 s on the 7-antenna, 100-source problem, so the
+  cap of four is kept.
+
+*What changed.* On a CPU device the JAX backend reports
+:attr:`~radiosim.backends.base.ArrayBackend.elementwise_2x2_contraction`, and
+then:
+
+- the compiled kernel writes the ``2x2`` products out entry by entry, in the
+  same association, ``(J_p C) J_q^H``, and sums each of the four entries over
+  sources on its own (``core/contraction.py``, ``_elementwise_contraction``).
+  A test pins the number of ``dot`` operations in the compiled CPU kernel at
+  zero;
+- the source axis is padded to a multiple of an eighth of the next power of
+  two, four sizes per octave above 8 sources, instead of to that power of two.
+  A drifting sky may meet up to four times as many kernel shapes in a run, each
+  compiled once per process; here the first solve of a process took 0.6 to
+  2.6 s longer than a repeated one on the seven smaller problems;
+- a kernel call aims at 65536 triples instead of 131072;
+
+and on every device ``asarray`` returns an array that is already a strongly
+typed array of the asked dtype committed to the backend's device, instead of
+converting it again; a test pins zero ``device_put`` calls for it.
+
+NumPy, Dask and a GPU run none of the three CPU changes: their kernel keeps
+``matmul``, powers of two and 131072 triples, and ``asarray`` returns the same
+array it returned before, so their arithmetic is unchanged. A GPU backend gets a
+kernel of its own (``compile_scope`` names the formulation), and the RTX 3090
+passed the tests marked ``gpu`` with these changes. JAX-CPU cubes before and after were
+byte-identical on six of the ten problems (7 and 37 antennas with 1000
+sources, 127 antennas, 10 000 sources, ``nside: 32`` and ``64``) and differed
+by 2.9e-16 of the largest visibility on the two 100-source problems, 6.3e-16 on
+``nside: 16`` and 3.4e-17 on the polarized one.
+
+*What did not help.* Forming the geometric phase inside the kernel, and taking
+the per-baseline rows of the Jones matrices and the envelope there too, so that
+no ``(N, F, S)`` phase or gathered copy is made, was slower: 9.40 against 7.01 s
+for 37 antennas and 1000 sources, 1.45 against 1.08 s with 100 sources (one run
+each, two CPUs, a block after each stage). The phase alone inside the kernel was slower
+too, and both changed the output bits. Both were reverted.
+
+*Where JAX-CPU is still slower, and why.* On the 7-antenna, 100-source problem
+JAX-CPU takes about 1.7 times the NumPy time. Its kernel is now a small part of
+the solve; the rest is host-side preparation run through JAX one operation at a
+time. In a profile with a block after each stage, the per-channel Stokes and
+coherency evaluation took 0.062 s of a 0.30 s JAX solve, against about 0.004 s
+of NumPy's 0.12 s, because each array operation on host data is a separate JAX
+dispatch; the Jones chain, the beam evaluation and the solver loop add 0.12 s
+more. The first solve of a process also compiles, 0.64 s more than a repeated one
+here. Problems of that size are dominated by host-side work that the backend
+does not change.
 
 Realistic-array workload
 ~~~~~~~~~~~~~~~~~~~~~~~~
