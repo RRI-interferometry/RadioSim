@@ -1207,7 +1207,7 @@ config mode and by ``Simulator.check_result_format``, with
 accepts it. To keep the visibilities, set ``output`` to ``float64`` or
 ``float32``.
 
-An HDF5 file (schema ``7.0.0``) stores the per-sample UTC centres and
+An HDF5 file (schema ``8.0.0``) stores the per-sample UTC centres and
 integration widths once, as the ``coordinates/time`` datasets, so its size
 grows with the number of samples only through datasets. Up to schema
 ``5.0.0`` the same arrays were repeated inside the resolved configuration

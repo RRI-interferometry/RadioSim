@@ -339,7 +339,7 @@ def test_the_error_names_the_format_the_hdf5_reader_implements():
     assert UnsupportedSchemaVersionError.SUPPORTED_VERSION == SCHEMA_VERSION
 
 
-@pytest.mark.parametrize("future", ["7.0.1", "7.1.0", "8.0.0", "999.0.0"])
+@pytest.mark.parametrize("future", ["8.0.1", "8.1.0", "9.0.0", "999.0.0"])
 def test_an_unknown_future_format_is_rejected_with_an_upgrade_message(
     saved,
     tmp_path,
@@ -418,7 +418,7 @@ def test_the_summary_provenance_digest_is_recomputable_from_the_document(saved):
 
     assert document["schema"] == {
         "name": "radiosim.result-summary",
-        "version": "1.4.0",
+        "version": "1.5.0",
     }
     assert (
         _summary_provenance_digest(document)

@@ -29,6 +29,24 @@ Added
   before and after on 14 cases), and a loaded result draws the same documents
   as the in-memory result it was saved from. See
   ``docs/user_guide/result_viewer.rst``.
+
+- **Job layer: run ids, status records, ``radiosim runs`` and a finish
+  notification** (:doc:`user_guide/jobs`). Every ``Simulator.run()`` gives its
+  result a run id (``YYYYMMDDTHHMMSSmmmZ-`` plus 80 random bits in base32;
+  ``SimulationResult.run_id``), in neither ``scientific_sha256`` nor
+  ``provenance_sha256``. Every CLI run writes a status record
+  (``radiosim.run-record.v1``: state, phase, time-step progress, config path and
+  hash, host, pid and process start time, output path, error) to
+  ``--runs-dir``, ``RADIOSIM_RUNS_DIR`` or ``~/.local/state/radiosim/runs``,
+  printed at the start of the run. ``radiosim runs list | show | cancel`` read
+  the records, show a record whose process is gone as ``stale``, and cancel a
+  run from another terminal with ``SIGTERM``: the direct-sum solvers stop at
+  the next time step in every worker, other phases at once, and nothing
+  incomplete is published (exit status 130). ``--notify-command`` runs a
+  command with the run id, final state and record path when a run ends; its
+  failure never changes the run's outcome. ``radiosim.jobs.job()`` gives the
+  same from Python. No server, daemon or socket. Measured overhead: 315 ns per
+  reported time step.
 - ``CITATION.cff`` (Citation File Format 1.2.0) for version 0.5.0, with a
   "Citing RadioSim" section in the README and the documentation index.
   ``tests/unit/test_release_metadata.py`` checks its version against
@@ -170,6 +188,22 @@ Fixed
   ``rayleigh_jeans_kelvin_per_jansky`` take a required ``dtype`` (the dtype of
   the values the factor multiplies); new helpers ``round_fraction``,
   ``exact_fraction`` and ``prefactor_dtype`` in ``radiosim.core.precision``.
+
+- A result's ``earth_orientation`` record holds only the run's own reads of the
+  pinned IERS table. Reads were noted on the one shared table, so a read made
+  at the same time by other code in the process (another thread, a second
+  ``Simulator``) entered an open run's record, and a run whose own reads were
+  all measured rows could say ``predicted``. A read is now noted to the
+  recordings open in the context that made it, carried into the threads,
+  ``ThreadPoolExecutor`` work and ``Future`` done callbacks of the run
+  (``execution.solver.workers``, the m-mode dense-screen pool); a pool's worker
+  threads belong to no run. Two runs at once in one process each get the
+  record they get alone when one ``pinned_earth_orientation()`` is held around
+  both: the pin sets astropy's process-global table, and two overlapping pins
+  give a different table and empty records. A run made alone records what it did before: ``scientific_sha256``,
+  ``provenance_sha256`` and the record were byte-identical on five documents
+  (rime measured, straddling, straddling with ``solver.workers: 3``,
+  ``Q.time_smearing``, and an m-mode run).
 
 - **A failed import or a Ctrl-C during the CLI's deferred imports is reported
   as itself.** ``radiosim simulate`` and ``radiosim --config`` imported

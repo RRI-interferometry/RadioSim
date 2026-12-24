@@ -3937,7 +3937,7 @@
       },
       "JaxExecutionConfig": {
         "additionalProperties": false,
-        "description": "The strict ``execution.jax`` block, required with ``backend: jax``.\n\nA document that selects JAX names the device it computes on, because the\nsame document otherwise runs on the CPU on one machine and on a GPU on\nanother, and the two differ in the last bits.  Validation only reads the\nvalue: it does not import or probe JAX.  Whether the device exists is\ndecided when ``Simulator.setup()`` builds the backend, which raises\n:class:`~radiosim.backends.BackendNotAvailableError` for an absent device.\nThe block is echoed into the resolved configuration, and the device the run\nused is named in the result's backend provenance (``actual_backend``, for\nexample ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]``); it does not enter\n``scientific_sha256``.",
+        "description": "The strict ``execution.jax`` block, required with ``backend: jax``.\n\nA document that selects JAX names the device it computes on, because the\nsame document otherwise runs on the CPU on one machine and on a GPU on\nanother, and the two differ in the last bits.  Validation only reads the\nvalue: it does not import or probe JAX.  Whether the device exists is\ndecided when ``Simulator.setup()`` builds the backend, which raises\n:class:`~radiosim.backends.BackendNotAvailableError` for an absent device.\nThe block is echoed into the resolved configuration, and the device the run\nused is named in the result's backend provenance (``actual_backend``, for\nexample ``jax-gpu-cuda:0[NVIDIA GeForce RTX 3090]``); it does not enter\n``scientific_sha256``.\n\n``device_index`` says which device of the named kind runs: the JAX ``id``\nof the device (``cuda:1`` is id 1).  It is required with ``gpu`` and\n``tpu``, because a machine may hold several and they differ in hardware,\nmemory and load, and refused with ``cpu`` (the CPU backend computes on the\nfirst CPU device JAX reports) and ``runtime_default`` (the runtime picks).\nValidation checks only that rule; an id the machine does not have is\nrefused at ``Simulator.setup()``, never replaced by another device.  An\nabsent index stays out of every dump, so a document without it keeps its\nprovenance digest.",
         "properties": {
           "device": {
             "enum": [
@@ -3948,6 +3948,19 @@
             ],
             "title": "Device",
             "type": "string"
+          },
+          "device_index": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Device Index"
           }
         },
         "required": [

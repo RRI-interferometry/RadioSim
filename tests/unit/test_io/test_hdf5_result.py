@@ -48,6 +48,7 @@ ROOT_ATTRIBUTES = {
     "dimension_order",
     "visibility_unit",
     "pol_convention",
+    "run_id",
 }
 DATASETS = {
     "coordinates/baseline/antenna1_number",
@@ -134,6 +135,7 @@ def _independent_result(tmp_path: Path, dtype: str):
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
         earth_orientation=centre_record(simulator.config.observation.time_grid),
+        run_id="20250101T000000000Z-0000000000000000",
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -205,6 +207,7 @@ def _unicode_antenna_result(tmp_path: Path):
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
         earth_orientation=centre_record(simulator.config.observation.time_grid),
+        run_id="20250101T000000000Z-0000000000000000",
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -248,6 +251,7 @@ def _multi_baseline_result(tmp_path: Path):
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
         earth_orientation=centre_record(simulator.config.observation.time_grid),
+        run_id="20250101T000000000Z-0000000000000000",
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -616,7 +620,7 @@ def test_independent_h5py_inspection_matches_exact_schema(
             assert type(value) is np.bytes_
             root_values[name] = bytes(value).decode("utf-8", errors="strict")
         assert root_values["schema_name"] == "radiosim.visibility"
-        assert root_values["schema_version"] == "7.0.0"
+        assert root_values["schema_version"] == "8.0.0"
         assert root_values["dimension_order"] == "time,baseline,frequency,correlation"
         assert root_values["visibility_unit"] == "Jy"
         assert root_values["pol_convention"] == "sum"
@@ -2159,7 +2163,7 @@ CIRCULAR = {"default": {"basis": "circular"}}
 
 def test_schema_version_is_six_zero_zero() -> None:
     """The schema bump that stores the per-sample time arrays once."""
-    assert hdf5_module.SCHEMA_VERSION == "7.0.0"
+    assert hdf5_module.SCHEMA_VERSION == "8.0.0"
     assert not hasattr(hdf5_module, "CORRELATIONS")
     assert not hasattr(hdf5_module, "AIPS_CODES")
 
@@ -2301,7 +2305,7 @@ def test_every_superseded_schema_version_is_rejected_naming_the_tier(
     message = str(caught.value)
     decoded = version.decode("ascii")
     assert decoded in message
-    assert "Schema 7.0.0" in message
+    assert "Schema 8.0.0" in message
     assert "earth_orientation_json" in message
     assert "coordinates/time datasets" in message
     assert "pol_convention" in message
@@ -2481,6 +2485,7 @@ def _component_result(
         backend=backend,
         time_grid=simulator.config.observation.time_grid,
         earth_orientation=centre_record(simulator.config.observation.time_grid),
+        run_id="20250101T000000000Z-0000000000000000",
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -2540,7 +2545,7 @@ def test_every_representation_round_trips_component_provenance_and_timings(
     point_seconds,
     healpix_seconds,
 ):
-    """Point-only, healpix-only, and hybrid all survive 7.0.0 exactly."""
+    """Point-only, healpix-only, and hybrid all survive 8.0.0 exactly."""
     result = _component_result(
         tmp_path,
         representation=representation,
@@ -2555,7 +2560,7 @@ def test_every_representation_round_trips_component_provenance_and_timings(
         groups, datasets = _object_paths(handle)
         assert groups == GROUPS
         assert datasets == DATASETS
-        assert bytes(handle.attrs["schema_version"]).decode() == "7.0.0"
+        assert bytes(handle.attrs["schema_version"]).decode() == "8.0.0"
         solver_json = json.loads(
             bytes(handle["provenance/solver_json"][()]).rstrip(b"\x00").decode("utf-8")
         )
@@ -2889,7 +2894,7 @@ def test_hdf5_round_trips_a_full_efield_run_with_exact_scientific_equality(
     assert provenance["stored_grid_peak_by_frequency"]
 
     with h5py.File(output, "r") as handle:
-        assert handle.attrs["schema_version"] == np.bytes_(b"7.0.0")
+        assert handle.attrs["schema_version"] == np.bytes_(b"8.0.0")
         names: list[str] = []
         handle.visit(names.append)
     assert set(names) == DATASETS | GROUPS
@@ -3129,6 +3134,7 @@ def _long_result(tmp_path: Path, samples: int):
         backend=backend,
         time_grid=grid,
         earth_orientation=centre_record(grid),
+        run_id="20250101T000000000Z-0000000000000000",
         frequencies_hz=simulator.config.frequency.channel_frequencies_hz,
         channel_widths_hz=simulator.config.frequency.channel_widths_hz,
         instrument=simulator.instrument,
@@ -3152,7 +3158,7 @@ def test_a_run_longer_than_the_old_string_limit_publishes_and_reads_back_exactly
     output = write_result_hdf5(result, tmp_path / "long.h5")
 
     with h5py.File(output, "r") as handle:
-        assert bytes(handle.attrs["schema_version"]).decode() == "7.0.0"
+        assert bytes(handle.attrs["schema_version"]).decode() == "8.0.0"
         for key in _TIME_ARRAY_KEYS:
             dataset = handle[f"coordinates/time/{key}"]
             assert dataset.shape == (_LONG_RUN_SAMPLES,)
