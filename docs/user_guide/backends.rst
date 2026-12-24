@@ -142,6 +142,28 @@ position in a list, and the rules have no default:
   process, or two devices reporting the same id, are refused the same way.
   ``CUDA_VISIBLE_DEVICES`` renumbers the visible GPUs from 0, so the id is the
   one JAX reports inside the run's own environment.
+- **A GPU that fails a probe run** is refused at ``Simulator.setup()`` too.
+  Building a backend on a GPU (named, or reached through ``runtime_default``)
+  compiles and runs one small elementwise kernel and one 2x2 product there. If
+  the JAX runtime reports a failure (``jax.errors.JaxRuntimeError``),
+  ``BackendNotAvailableError`` names the device, its compute capability and the
+  first line of the runtime's message, at most 300 characters of it; the run
+  is not moved to another device. In that line, a path that starts a word (at
+  the start, or after a space, a quote, ``(``, ``[`` or ``=``) is shortened:
+  under the Python environment (or its base), the home or the working
+  directory, that prefix is replaced (``<python-prefix>``,
+  ``<python-base-prefix>``, ``~``, ``<cwd>``), spaces included; any other
+  absolute path of two or more components without spaces is cut to its last
+  component. No other text is removed. A path is shown as it is when it follows
+  any other character (such as ``:``, a backtick, ``<`` or ``{``), or contains a
+  space outside those directories; Windows backslash paths and URLs are left
+  alone. One of those directories followed directly by ``.``, ``!`` or ``?`` is
+  treated as any other path. The
+  runtime's exception stays chained as ``__cause__`` with its original message,
+  paths included, so a traceback shows them. Any other exception propagates as
+  it is. The CUDA 13 build in the ``gpu``
+  environment lists a GTX 1080 Ti (compute capability 6.1) and fails this probe
+  with ``ptxas too old`` (see `GPU types in the homelab`_).
 
 The same choice is ``SimulationOverrides(jax_device=..., jax_device_index=...)``,
 ``--jax-device cpu|gpu|tpu|runtime_default`` and ``--jax-device-index N`` on the
@@ -813,6 +835,279 @@ To repeat the correctness checks on a machine with a GPU:
    pixi run -e gpu python -m pytest -m gpu tests/unit/test_backends
 
 The tests marked ``gpu`` skip where JAX has no GPU.
+
+GPU types in the homelab
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The homelab has three NVIDIA GPU types. On 2026-12-23 and 24 the RTX 3090 and
+the GTX 1080 Ti were tried at one commit (``0490b6f2``) with the locked Pixi
+``gpu`` environment (JAX 0.10.2 with its CUDA 13 plugin) on ``compute04``,
+driver 580.196.07; the Quadro P600 was not tried. Only the RTX 3090 could be
+measured. Every comparison below is NumPy against the GPU on the same host. The
+benchmark records hold the commit, CPU model, platform, GPU name, precision and
+JAX version, but not the host name, driver or CUDA version. The host and driver
+are in the job logs kept beside the records (``logs/``, one per Slurm job, from
+the job header and ``nvidia-smi``). The CUDA version is in none of them; the
+``gpu`` environment's ``pixi.lock`` pins it (``nvidia-cuda-runtime`` 13.3.29,
+``nvidia-cuda-nvcc`` 13.3.73).
+
+.. list-table::
+   :header-rows: 1
+
+   * - GPU
+     - Memory
+     - Compute capability
+     - Host, Slurm partition
+     - Result
+   * - NVIDIA GeForce RTX 3090
+     - 24 GB
+     - 8.6
+     - ``compute04`` (AMD Ryzen 9 5900X), ``gpu-24gb``
+     - measured, tables below
+   * - NVIDIA GeForce GTX 1080 Ti
+     - 11 GB
+     - 6.1
+     - ``compute04``, ``gpu-11gb``
+     - not measured: the ``gpu`` environment cannot compile for it
+   * - NVIDIA Quadro P600
+     - 2 GB
+     - 6.1
+     - ``compute03`` (AMD 4700S), ``gpu-2gb``
+     - not tried: same compute capability as the GTX 1080 Ti, and no RadioSim
+       environment on that host
+
+*GTX 1080 Ti.* JAX lists the card (``CudaDevice(id=0)``), but no compiled
+operation runs on it. At ``0490b6f2`` a plain array operation, and a RadioSim
+solve at ``double`` and at ``single``, failed with::
+
+   ptxas does not support CC 6.1
+   jax.errors.JaxRuntimeError: UNIMPLEMENTED: .../nvidia/cu13/bin/ptxas ptxas too
+   old. Falling back to the driver to compile.
+
+``Simulator.setup()`` passed and the run failed at the first compiled operation
+of the solve. CUDA 13 no longer compiles for compute capabilities below 7.5, and
+XLA's driver fallback (``--xla_gpu_unsafe_fallback_to_driver_on_ptxas_not_found``)
+gives the same error. A matrix product fails earlier, in cuBLAS ("the function
+requires an architectural feature absent from the device"). The card is now
+refused at ``Simulator.setup()`` (see `The jax backend and its device`_). No
+benchmark record exists for it: the harness writes none for a run that did not
+finish. Measuring a Pascal card would need a JAX build for CUDA 12, which the
+locked environment does not carry.
+
+*Quadro P600.* Not tried: nothing was run on it. It has the same compute
+capability as the GTX 1080 Ti, and NVIDIA's CUDA 13 no longer compiles for
+compute capabilities below 7.5, so it is not expected to run with the ``gpu``
+environment either; that is an inference, not a measurement. ``compute03`` has
+no Pixi or RadioSim environment, and installing one there was outside this
+measurement.
+
+*RTX 3090.* The whole ``rime`` solver, host stages included, measured as in
+`First GPU run`_ but at the later commit, with the same problems: 16 channels,
+10 times, all correlations with autocorrelations, analytic beams. NumPy and the
+GPU ran in the same Slurm allocation shape on ``compute04`` (all 20 CPUs Slurm
+manages there and the one GPU, not exclusive; the node's desktop runs outside
+Slurm; one-minute load average 1.0 to 1.8 at job start, 1.82 for the
+100 000-source job). Each (problem, backend, precision) ran in a fresh process,
+and the five solves of its median ran one after another in that process.
+GPU timings may depend on the CPUs given to the job and on the node's load; these
+records were taken with 20 CPUs at a one-minute load of 1.0 to 1.8, and the size
+of that dependence was not measured.
+Times are medians of five solves in seconds, up to the finished cube on the
+device; the spread between the fastest and slowest of the five is at most 4.8
+per cent. "First call" includes compilation. "Error" is the largest difference
+from NumPy at the same precision, over the largest NumPy visibility.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Sky
+     - Antennas
+     - Sources or pixels
+     - NumPy, double
+     - GPU, double
+     - NumPy / GPU
+     - GPU first call
+     - GPU peak memory, MB
+     - GPU error, double
+     - NumPy, single
+     - GPU, single
+     - NumPy / GPU
+     - GPU error, single
+   * - point
+     - 7
+     - 100
+     - 0.146
+     - 1.45
+     - 0.10
+     - 2.88
+     - 90
+     - 1.4e-16
+     - 0.154
+     - 1.48
+     - 0.10
+     - 7.7e-08
+   * - point
+     - 7
+     - 1000
+     - 0.827
+     - 1.49
+     - 0.55
+     - 3.19
+     - 114
+     - 3.3e-16
+     - 0.845
+     - 1.5
+     - 0.56
+     - 1.8e-07
+   * - point
+     - 37
+     - 100
+     - 1.73
+     - 6.74
+     - 0.26
+     - 8.57
+     - 106
+     - 1.6e-16
+     - 1.79
+     - 6.78
+     - 0.26
+     - 7.9e-08
+   * - point
+     - 37
+     - 1000
+     - 15
+     - 8.03
+     - 1.87
+     - 10
+     - 209
+     - 3.5e-16
+     - 15.3
+     - 8.06
+     - 1.89
+     - 1.8e-07
+   * - point, polarized
+     - 37
+     - 1000
+     - 21.9
+     - 8.32
+     - 2.63
+     - 10.7
+     - 211
+     - 2.7e-16
+     - 22.7
+     - 8.46
+     - 2.68
+     - 1.5e-07
+   * - point
+     - 127
+     - 1000
+     - 163
+     - 39.3
+     - 4.16
+     - 40.9
+     - 464
+     - 3.4e-16
+     - 165
+     - 40.3
+     - 4.10
+     - 1.8e-07
+   * - point
+     - 37
+     - 10000
+     - 130
+     - 30.2
+     - 4.30
+     - 31.6
+     - 226
+     - 1.9e-16
+     - 134
+     - 31.7
+     - 4.24
+     - 1.0e-07
+   * - point
+     - 37
+     - 100000
+     - 1415
+     - 213
+     - 6.64
+     - 212
+     - 1292
+     - 3.1e-16
+     - 1307
+     - 211
+     - 6.18
+     - 1.7e-07
+   * - HEALPix
+     - 19
+     - 3072
+     - 9.32
+     - 4.28
+     - 2.18
+     - 6.24
+     - 214
+     - 2.6e-16
+     - 9.77
+     - 4.41
+     - 2.22
+     - 1.4e-07
+   * - HEALPix
+     - 19
+     - 12288
+     - 34.4
+     - 7.53
+     - 4.57
+     - 10.5
+     - 263
+     - 4.2e-16
+     - 36.2
+     - 7.67
+     - 4.72
+     - 3.4e-07
+   * - HEALPix
+     - 19
+     - 49152
+     - 132
+     - 16.7
+     - 7.87
+     - 18.6
+     - 216
+     - 2.3e-16
+     - 137
+     - 17.2
+     - 7.96
+     - 1.3e-07
+
+
+On 100 000 sources the first solve was no longer than the median (212 against
+213 s at ``double``), so no compilation cost can be read from it, as before.
+
+- **Against the first run** (`First GPU run`_, ``d1f453bb``, same card and
+  problems). The GPU times are within 2.3 per cent except 7 antennas with 1000
+  sources (6.4 per cent faster now) and HEALPix ``nside`` 16 (3.8 per cent
+  faster). NumPy is within 1.1 per cent except 10 000 sources and ``nside`` 32
+  and 64 and 100 000 sources, where it is 7.3, 3.9, 5.9 and 3.2 per cent
+  faster now, so those speed-ups shrink: 4.3 instead of 4.6 at 10 000 sources,
+  4.6 instead of 4.7 at ``nside`` 32, 7.9 instead of 8.3 at ``nside`` 64, 6.6
+  instead of 7.0 at 100 000 sources. The ``double`` errors are
+  smaller: at most 4.2e-16 of the largest visibility, against 8.6e-16 to
+  1.8e-14 on the same problems before.
+- **Small problems still lose** by the same factors: 0.10 with 7 antennas and
+  100 sources, 0.26 with 37 antennas and 100 sources.
+- **``single`` is not faster** than ``double`` on this GPU (8.06 against 8.03 s on
+  1000 sources with 37 antennas). It differs from NumPy ``single`` by 7.7e-8 to
+  3.4e-7 of the largest visibility, which is float32 round-off; those records
+  report ``within_tolerance`` false against the ``1e-12`` tolerance, as
+  expected, and are complete.
+- **Device memory** peaked at 1.3 GB (100 000 sources, ``double``; 0.64 GB at
+  ``single``), about 5 per cent of the card.
+
+``pixi run -e gpu bench-gpu`` at the same commit on the same card: 23 tests
+passed. Every workload of both documents is still slower on the GPU than on
+NumPy: 2.4 to 3.4 times on seven of the eight
+two-antenna workloads and 1.26 times on the 4096-source one (2.9 to 13 before),
+7.39 against 5.28 s on the 128-tile MWA workload (7.40 against 5.26 before), and
+1.4 to 2.8 times on the thirteen newer-term rows. Every GPU record there is
+within the tolerance.
 
 Effect of the channel batch
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
