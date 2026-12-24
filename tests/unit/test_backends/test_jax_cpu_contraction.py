@@ -182,3 +182,12 @@ def test_an_elementwise_backend_pads_to_quarter_octaves(
     assert (
         kernel_count(supports_compilation=True, quarter_octaves=True) == quarter_octave
     )
+
+
+def test_an_elementwise_leaf_aims_at_its_own_call_size() -> None:
+    """65536 triples a call on JAX-CPU; the GPU and NumPy keep theirs."""
+    from radiosim.core.contraction import _leaf_pair_target
+
+    assert _leaf_pair_target(get_backend("jax", device="cpu")) == 65_536
+    assert _leaf_pair_target(NumPyBackend()) == 4_096
+    assert _leaf_pair_target(None) == 131_072

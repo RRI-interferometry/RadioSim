@@ -84,6 +84,13 @@ __all__ = [
 #: still executes one complete baseline at a time.
 _TARGET_KERNEL_PAIRS = 131_072
 
+#: The same target for a backend whose compiled contraction is elementwise
+#: (JAX on a CPU). Swept from 8192 to 131072 by row P2 on a Ryzen 9 5900X:
+#: 65536 was fastest, or within 3 %, on four of five problems (32768 on the
+#: fifth, 37 antennas with 100 sources), and the cubes were byte-identical at
+#: every size; 131072 took up to 1.19 times as long.
+_TARGET_ELEMENTWISE_KERNEL_PAIRS = 65_536
+
 #: The same target for plain NumPy, where a leaf's temporaries are allocated and
 #: released by the host allocator on every call. At ``_TARGET_KERNEL_PAIRS`` they
 #: are megabytes each and the kernel maps fresh pages for them every time; at
@@ -489,7 +496,9 @@ def baseline_contraction_for(backend: "ArrayBackend") -> Any:
     """
     return _baseline_contraction_for_policy(
         backend,
-        target_kernel_pairs=_TARGET_KERNEL_PAIRS,
+        target_kernel_pairs=_TARGET_ELEMENTWISE_KERNEL_PAIRS
+        if backend.elementwise_2x2_contraction
+        else _TARGET_KERNEL_PAIRS,
         leaf=_shared_leaf(backend),
     )
 
@@ -542,6 +551,8 @@ def _leaf_pair_target(backend: "ArrayBackend | None") -> int:
     """
     if backend is not None and backend.xp is np:
         return _TARGET_NUMPY_KERNEL_PAIRS
+    if backend is not None and backend.elementwise_2x2_contraction:
+        return _TARGET_ELEMENTWISE_KERNEL_PAIRS
     return _TARGET_KERNEL_PAIRS
 
 
@@ -662,7 +673,7 @@ def time_block_limit(
         return max(1, min(n_times, held, target // triples))
 
     eager = fitting(_TARGET_NUMPY_KERNEL_PAIRS)
-    compiled = min(_MAX_COMPILED_TIME_STEPS, fitting(_TARGET_KERNEL_PAIRS))
+    compiled = min(_MAX_COMPILED_TIME_STEPS, fitting(_leaf_pair_target(backend)))
     if backend is None:
         return max(eager, compiled)
     if not backend.supports_compilation:
