@@ -272,20 +272,41 @@ least ``--checkpoint-every`` seconds ago, and at the end of every share (so a
 run that crashes while saving resumes with nothing left to compute). When a
 pass stops on an exception, after every worker has stopped and before the run
 ends, each share's finished blocks that the interval had not yet written are
-written too. That exception can be a cancel (``radiosim runs cancel``,
-``SIGTERM``, Ctrl-C or ``RunJob.cancel()``) or a failure. So a cancel or a
+written too. Any exception does this: a cancel (``radiosim runs cancel``,
+``SIGTERM``, Ctrl-C or ``RunJob.cancel()``), any other error, and
+``KeyboardInterrupt`` or ``SystemExit`` raised in the run. So a cancel or a
 failure loses no block that finished before it was observed, whatever the
-interval. A block still being computed when the cancel is observed is not
-written; the resume computes it again. Then the record's ``progress.done`` equals
-the steps the resume restores. If that last write itself fails (a full disk, for
-example), the error the run ends with carries a note naming the steps, and the
-resume computes them again.
+interval. A block still being computed when the run stops is not written; the
+resume computes it again.
 
-A process that is killed outright (``kill -9``, the out-of-memory killer, a
-power cut or a reboot) writes nothing more: it loses the steps since the
-share's last write, at most ``--checkpoint-every`` seconds of work. Its last
-record, written at most once a second, may then count more finished steps than
-the resume restores.
+Blocks finished before a failure are kept and a resume reuses them, as it reuses
+blocks written at the interval: a failure in one block does not make the blocks
+before it wrong. A block that came out wrong without raising (``NaN`` is a
+legitimate value for a flagged product, so it is not checked for) is reused just
+the same. To compute everything again, start a new run (a new run id) instead of
+resuming, and delete ``<runs directory>/<run id>.partial/`` of the old one.
+
+The record's ``progress.done`` counts the steps the checkpoint already holds
+plus the steps this process computed; a resume counts every stored step when its
+solve begins, including those of shares and passes it has not reached yet. So
+after a cancel or a failure, a resumed one included, ``progress.done`` equals the
+steps the next resume restores. Three cases break the equality.
+
+- The last write itself fails (a full disk, for example). The run still ends
+  with its own error and exit status. The steps that were not written are
+  named on the terminal, in the record's ``resume.unsaved_steps`` (shown by
+  ``radiosim runs show``) and in a note on the Python exception, and
+  ``progress.done`` counts them although the resume computes them again.
+- The process is killed outright (``kill -9``, the out-of-memory killer, a
+  power cut or a reboot) and writes nothing more. It loses, in each share, the
+  steps since that share's last write: at most ``--checkpoint-every`` seconds
+  of work plus the block that was being computed. Its last record, written at
+  most once a second, may count more steps than the resume restores (steps
+  computed but not yet written) or fewer (steps written in its last second).
+- A signal handler of your own (not RadioSim's, which never raises during a
+  solve) raises in the solving thread just after a block is written and before
+  it is counted. The record then counts one block fewer than the resume
+  restores.
 
 Where checkpoints live
 ^^^^^^^^^^^^^^^^^^^^^^
