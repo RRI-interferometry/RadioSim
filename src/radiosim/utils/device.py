@@ -10,6 +10,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -105,7 +106,7 @@ class DeviceResources:
     memory: MemoryInfo
     storage: StorageInfo
     cpu: CPUInfo
-    gpus: list[GPUInfo] = field(default_factory=list)
+    gpus: list[GPUInfo] = field(default_factory=list[GPUInfo])
     os_info: OSInfo = field(default_factory=OSInfo)
     timestamp: float = field(default_factory=time.monotonic)
 
@@ -266,8 +267,10 @@ def _detect_memory() -> MemoryInfo:
         except (OSError, ValueError):
             pass
 
-    # 4. Windows: ctypes + GlobalMemoryStatusEx
-    if system == "Windows":
+    # 4. Windows: ctypes + GlobalMemoryStatusEx.  ``ctypes.windll`` exists only
+    # on a win32 interpreter; elsewhere the lookup raised AttributeError and
+    # fell through to the empty MemoryInfo below, as skipping it does.
+    if system == "Windows" and sys.platform == "win32":
         try:
             import ctypes
 
@@ -378,19 +381,7 @@ def _detect_cpu() -> CPUInfo:
         except OSError:
             pass
     elif system == "Windows":
-        # Registry gives the human-readable brand string
-        try:
-            import winreg
-
-            key = winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE,
-                r"Hardware\Description\System\CentralProcessor\0",
-            )
-            model = winreg.QueryValueEx(key, "ProcessorNameString")[0]
-            winreg.CloseKey(key)
-        except (OSError, ImportError, Exception):
-            # Fall back to platform.processor() (coded string on Windows)
-            model = platform.processor() or None
+        model = _windows_processor_model()
 
     return CPUInfo(
         model=model,
@@ -400,6 +391,30 @@ def _detect_cpu() -> CPUInfo:
     )
 
 
+def _windows_processor_model() -> str | None:
+    """The registry's human-readable CPU brand string on Windows.
+
+    ``winreg`` exists only on a win32 interpreter; elsewhere its import
+    raised ``ImportError``, which took the same ``platform.processor()``
+    fallback as skipping the registry does.
+    """
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            key = winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"Hardware\Description\System\CentralProcessor\0",
+            )
+            model = winreg.QueryValueEx(key, "ProcessorNameString")[0]
+            winreg.CloseKey(key)
+            return model
+        except (OSError, ImportError, Exception):
+            pass
+    # Fall back to platform.processor() (coded string on Windows)
+    return platform.processor() or None
+
+
 # ---------------------------------------------------------------------------
 # GPU detection
 # ---------------------------------------------------------------------------
@@ -407,7 +422,7 @@ def _detect_cpu() -> CPUInfo:
 
 def _parse_nvidia_smi(output: str) -> list[GPUInfo]:
     """Parse nvidia-smi CSV output. Memory values are in MiB."""
-    gpus = []
+    gpus: list[GPUInfo] = []
     for line in output.strip().splitlines():
         parts = [p.strip() for p in line.split(",")]
         if len(parts) < 4:
@@ -437,7 +452,7 @@ def _parse_nvidia_smi(output: str) -> list[GPUInfo]:
 
 def _parse_amd_smi(output: str) -> list[GPUInfo]:
     """Parse amd-smi static --csv output."""
-    gpus = []
+    gpus: list[GPUInfo] = []
     lines = output.strip().splitlines()
     if len(lines) < 2:
         return gpus
@@ -466,7 +481,7 @@ def _parse_amd_smi(output: str) -> list[GPUInfo]:
 
 def _parse_rocm_smi(output: str) -> list[GPUInfo]:
     """Parse legacy rocm-smi --csv output. VRAM values are in bytes."""
-    gpus = []
+    gpus: list[GPUInfo] = []
     lines = output.strip().splitlines()
     if len(lines) < 2:
         return gpus
@@ -493,7 +508,7 @@ def _parse_rocm_smi(output: str) -> list[GPUInfo]:
 
 def _parse_xpu_smi(output: str) -> list[GPUInfo]:
     """Parse xpu-smi discovery --dump 1,2,16 output."""
-    gpus = []
+    gpus: list[GPUInfo] = []
     lines = output.strip().splitlines()
     if len(lines) < 2:
         return gpus
@@ -525,7 +540,7 @@ def _parse_xpu_smi(output: str) -> list[GPUInfo]:
 
 def _parse_system_profiler(output: str) -> list[GPUInfo]:
     """Parse macOS system_profiler SPDisplaysDataType output."""
-    gpus = []
+    gpus: list[GPUInfo] = []
     # Split into GPU blocks (each starts with an indented name ending with ":")
     blocks = re.split(r"\n\s{4}(\S[^:]+):", output)
     # blocks[0] is the header, then alternating (name, body) pairs

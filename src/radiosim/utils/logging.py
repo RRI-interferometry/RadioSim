@@ -4,12 +4,18 @@ Provides consistent logging configuration with rich console output.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, TypedDict
 
 from rich.console import Console
 from rich.logging import RichHandler
 from rich.markup import escape
 from rich.theme import Theme
+from typing_extensions import Unpack
+
+if TYPE_CHECKING:
+    from rich.progress import Progress
+    from rich.status import Status
 
 # Custom theme for RadioSim
 RADIOSIM_THEME = Theme(
@@ -109,7 +115,7 @@ def print_header(title: str, subtitle: str | None = None) -> None:
 
     content = Text(title, style="bold cyan")
     if subtitle:
-        content.append(f"\n{subtitle}", style="dim")
+        _ = content.append(f"\n{subtitle}", style="dim")
 
     console.print(Panel(content, border_style="cyan", padding=(0, 2)))
 
@@ -172,7 +178,22 @@ def print_table(
     console.print(table)
 
 
-def get_progress(**kwargs):
+class _ProgressOptions(TypedDict, total=False):
+    """The keywords :func:`get_progress` passes on to ``rich.progress.Progress``
+    (every one except ``console``, which it sets itself)."""
+
+    auto_refresh: bool
+    refresh_per_second: float
+    speed_estimate_period: float
+    transient: bool
+    redirect_stdout: bool
+    redirect_stderr: bool
+    get_time: Callable[[], float] | None
+    disable: bool
+    expand: bool
+
+
+def get_progress(**kwargs: Unpack[_ProgressOptions]) -> "Progress":
     """
     Get a rich Progress instance for tracking long operations.
 
@@ -206,7 +227,7 @@ def get_progress(**kwargs):
     )
 
 
-def status(message: str):
+def status(message: str) -> "Status":
     """
     Get a rich Status context manager for showing a spinner.
 

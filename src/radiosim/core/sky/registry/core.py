@@ -430,21 +430,21 @@ _DEFAULT_LOADER_MODULES = (
     "radiosim.core.sky.loaders.vizier",
     "radiosim.core.sky.recipes.realistic_foreground",
 )
-_DEFAULT_LOADERS_IMPORTED = False
+_default_loaders_imported = False
 _DEFAULT_LOADERS_LOCK = threading.Lock()
 
 
 def _ensure_default_loaders_registered() -> None:
     """Import built-in loader modules exactly once (thread-safe)."""
-    global _DEFAULT_LOADERS_IMPORTED
-    if _DEFAULT_LOADERS_IMPORTED:
+    global _default_loaders_imported
+    if _default_loaders_imported:
         return
     with _DEFAULT_LOADERS_LOCK:
-        if _DEFAULT_LOADERS_IMPORTED:
+        if _default_loaders_imported:
             return
         for module_name in _DEFAULT_LOADER_MODULES:
             _ = import_module(module_name)
-        _DEFAULT_LOADERS_IMPORTED = True
+        _default_loaders_imported = True
 
 
 def register_loader(

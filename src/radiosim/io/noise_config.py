@@ -98,7 +98,7 @@ _AntennaNumber = Annotated[int, Field(strict=True, ge=0, lt=2**30)]
 _CANONICAL_ANTENNA_KEY = re.compile(r"0|[1-9][0-9]*")
 
 
-class FrequencyTableConfig(StrictFrozenModel):
+class FrequencyTableConfig(StrictFrozenModel, frozen=True):
     """Values at strictly increasing frequencies, for one antenna or all."""
 
     frequencies_hz: tuple[_StrictPositiveFloat, ...] = Field(min_length=1)
@@ -124,7 +124,7 @@ ReceptorValueConfig = _StrictPositiveFloat | FrequencyTableConfig
 RECEPTOR_FEED_PAIRS: tuple[tuple[str, str], ...] = (("x", "y"), ("r", "l"))
 
 
-class PerReceptorValueConfig(StrictFrozenModel):
+class PerReceptorValueConfig(StrictFrozenModel, frozen=True):
     """Separate values for the two receptors of one antenna.
 
     Give ``x`` and ``y`` (a linear antenna) or ``r`` and ``l`` (a circular
@@ -183,7 +183,7 @@ def _has_frequency_table(value: ReceiverValueConfig | None) -> bool:
     return False
 
 
-class ReceiverTableConfig(StrictFrozenModel):
+class ReceiverTableConfig(StrictFrozenModel, frozen=True):
     """A per-antenna and per-frequency receiver table, inline or from a file.
 
     Give either ``default`` and ``antennas`` (inline) or ``file``, not both.
@@ -265,7 +265,7 @@ ReceiverQuantityConfig = (
 BEAM_SOLID_ANGLE_AREA: Literal["from_beam_solid_angle"] = "from_beam_solid_angle"
 
 
-class ReceiverConfig(StrictFrozenModel):
+class ReceiverConfig(StrictFrozenModel, frozen=True):
     """The receiver: a per-receptor SEFD, or a temperature and an area.
 
     ``sefd_per_receptor_jy`` is the SEFD of one receptor, never a Stokes I
@@ -324,7 +324,7 @@ class ReceiverConfig(StrictFrozenModel):
         return self
 
 
-class NoiseConfig(StrictFrozenModel):
+class NoiseConfig(StrictFrozenModel, frozen=True):
     """The ``noise:`` section: additive thermal noise on the finished cube."""
 
     seed: _Seed

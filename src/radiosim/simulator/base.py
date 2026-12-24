@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from radiosim.core.time_grid import ObservationTimeGrid
 
 import numpy as np
+from typing_extensions import override
 
 from radiosim.core.immutable import readonly_array, readonly_array_mapping
 from radiosim.core.jones_terms import EMPTY_JONES_TERMS
@@ -117,7 +118,7 @@ class SkySolveOutcome:
     #: ``solver_record`` instead.
     iers_table_sha256: str | None = None
     iers_package_version: str | None = None
-    diagnostics: dict[str, Any] = field(default_factory=dict)
+    diagnostics: dict[str, Any] = field(default_factory=dict[str, Any])
 
     def seconds_for(self, name: str) -> float:
         """Return a component's wall time, or ``0.0`` when it did not run."""
@@ -551,10 +552,12 @@ class VisibilitySimulator(ABC):
             },
         }
 
+    @override
     def __repr__(self) -> str:
         """String representation of the simulator."""
         return f"<{self.__class__.__name__} name='{self.name}' complexity='{self.complexity}'>"
 
+    @override
     def __str__(self) -> str:
         """Human-readable string representation."""
         return f"{self.name}: {self.description}"
