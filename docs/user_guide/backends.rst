@@ -1799,8 +1799,8 @@ NumPy by at most 6.6e-16 of the largest visibility on JAX-CPU after the change
 alternated; four CPUs), 23 tests passed in each. On the 128-tile MWA workload
 JAX-CPU took 1.46 s per solve after against 9.41 s before (NumPy 5.43 and
 5.22 s). On the two-antenna workloads and the rows for the newer terms JAX-CPU
-took 0.59 to 1.07 of its time before and is still 1.08 to 1.90 times the NumPy
-time; NumPy itself moved by 0.79 to 1.02 between the two runs, so the smaller
+took 0.59 to 1.07 of its time before and is still 1.02 to 1.90 times the NumPy
+time; NumPy itself moved by 0.79 to 1.00 between the two runs, so the smaller
 of those changes are within the noise of the node.
 
 *Why JAX-CPU lost, measured per cause.*
