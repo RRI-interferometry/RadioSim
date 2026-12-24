@@ -21,6 +21,7 @@ from numpy.typing import DTypeLike, NDArray
 from typing_extensions import override
 
 from radiosim.__about__ import __distribution__
+from radiosim.core.long_double import canonical_long_double
 from radiosim.core.polarization_basis import (
     CORRELATION_LABELS,
     POLARIZATION_BASES,
@@ -2216,6 +2217,9 @@ def _immutable_array(
         raise InvalidResultError("result array could not be normalized") from exc
     if array.dtype.hasobject:
         raise InvalidResultError("object arrays are not supported")
+    # A long-double array is stored with its padding bytes zeroed, so equal
+    # values give equal bytes in the result, its fingerprints and its files.
+    array = canonical_long_double(array)
     return np.ndarray(array.shape, dtype=array.dtype, buffer=array.tobytes(order="C"))
 
 
@@ -2335,7 +2339,9 @@ def _hash_json(digest: Any, tag: str, value: object) -> None:
 
 def _hash_array(digest: Any, tag: str, value: np.ndarray) -> None:
     dtype = value.dtype.newbyteorder("<")
-    canonical = np.array(value, dtype=dtype, order="C", copy=True, subok=False)
+    canonical = canonical_long_double(
+        np.array(value, dtype=dtype, order="C", copy=True, subok=False)
+    )
     _hash_json(
         digest,
         f"{tag}.metadata",
