@@ -391,9 +391,15 @@ def real_power(base: Any, exponent: Any) -> Any:
     power keeps its width (:func:`numpy_power_keeps_width`). Only where NumPy
     would round a wider power to ``float64`` is it evaluated here instead, as
     ``exp(t)``, ``t = exponent * ln(base)``, with ``t`` carried as an unevaluated
-    sum of two values. Measured against a 96-digit evaluation in the 64-bit
-    format, the largest error is 2.1 units of ``2**-64`` for ``|t| <= 20`` and
-    grows as about ``|t| / 20`` of them beyond that. Use it for every real power
+    sum of two values and every step in basic arithmetic, so that its bits do
+    not depend on the C library. The largest error found on x86-64 Linux
+    against a 300-bit evaluation is 1.03 units of ``2**-64`` (half a last place
+    at worst is 1) for ``|t| <= 20``, over 11 million operands: random ones,
+    ones at the steps of the evaluation, and the ranges of RadioSim's spectra
+    and beams, each refined by a search for a larger error. It is 1.7 units up
+    to ``|t| = 1000`` and 14 up to 11000 (100 000 operands each). These are
+    measurements, not a proven bound. Special values (zeros, infinities, NaN, a
+    negative base) give NumPy's answers and warnings. Use it for every real power
     whose operands can be ``float128`` (the ``extended`` preset).
     """
     if not (_is_wide(base) or _is_wide(exponent)) or numpy_power_keeps_width():
@@ -426,22 +432,27 @@ def _two_product(a: Any, b: Any, splitter: Any) -> tuple[Any, Any]:
     return product, error
 
 
-def _wide_log(x: np.ndarray, splitter: Any) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``ln(x)`` of positive finite ``x`` as an unevaluated sum of two.
+def _split_ln2(dtype: np.dtype[Any]) -> tuple[Any, Any]:
+    """Return ``ln 2`` as a short part, exact times an exponent, and the rest."""
+    shift = 2 ** (int(np.finfo(dtype).nmant) - 15)
+    high = Fraction(int(_LN2 * shift), shift)
+    return round_fraction(high, dtype), round_fraction(_LN2 - high, dtype)
 
-    The sum is good to about ``2**-4`` of the last place of its first part.
-    """
+
+def _wide_log(x: np.ndarray, splitter: Any) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``ln(x)`` of positive finite ``x`` as an unevaluated sum of two."""
     dtype = x.dtype
     digits = int(np.finfo(dtype).nmant) + 1
     one = dtype.type(1)
     two = dtype.type(2)
+    three_halves = dtype.type(1.5)
     mantissa, exponent = np.frexp(x)
     # x = m 2**e with m in [sqrt(1/2), sqrt(2)), so ln(m) never cancels e ln(2).
     low = mantissa < np.sqrt(one / two)
     mantissa = np.where(low, two * mantissa, mantissa)
     power = (exponent - low).astype(dtype)
-    # ln(m) = 2 atanh(s), s = (m - 1)/(m + 1): s with its rounding error, the
-    # series past its first term (at most 1 per cent of it) at the width.
+    # ln(m) = 2 atanh(s), s = (m - 1)/(m + 1). The terms 2 s and 2 s**3 / 3
+    # carry their rounding errors; the rest, below 2**-12 of the sum, does not.
     numerator = mantissa - one
     denominator, denominator_error = _two_sum(mantissa, one)
     s = numerator / denominator
@@ -449,18 +460,47 @@ def _wide_log(x: np.ndarray, splitter: Any) -> tuple[np.ndarray, np.ndarray]:
     s_error = (
         (numerator - product) - product_error - s * denominator_error
     ) / denominator
-    square = s * s
+    square, square_error = _two_product(s, s, splitter)
+    cube, cube_error = _two_product(s, square, splitter)
+    cube_error = cube_error + s * square_error + dtype.type(3) * square * s_error
+    third = cube / three_halves
+    product, product_error = _two_product(third, three_halves, splitter)
+    third_error = ((cube - product) - product_error + cube_error) / three_halves
     series = np.zeros_like(s)
     # s**2 < 2**-5, so digits/5 + 2 terms leave less than the last place.
-    for k in range(digits // 5 + 2, 0, -1):
+    for k in range(digits // 5 + 2, 1, -1):
         series = (series + two / dtype.type(2 * k + 1)) * square
-    tail = two * s_error + s * series
-    # ln(2) in two parts, the first short enough that e times it is exact.
-    shift = 2 ** (digits - 16)
-    ln2_high = Fraction(int(_LN2 * shift), shift)
-    high, error = _two_sum(power * round_fraction(ln2_high, dtype), two * s)
-    error = error + (power * round_fraction(_LN2 - ln2_high, dtype) + tail)
+    ln2_high, ln2_low = _split_ln2(dtype)
+    high, error = _two_sum(power * ln2_high, two * s)
+    high, third_shift = _two_sum(high, third)
+    error = error + third_shift
+    error = error + (
+        power * ln2_low + (two * s_error + (third_error + s * square * series))
+    )
     return _two_sum(high, error)
+
+
+def _wide_exp(high: np.ndarray, low: np.ndarray) -> np.ndarray:
+    """Return ``exp(high + low)``, rounded nearly once."""
+    dtype = high.dtype
+    info = np.finfo(dtype)
+    one = dtype.type(1)
+    # Past this the result is 0 or infinite for every format's range.
+    limit = dtype.type(2 * int(info.maxexp))
+    inside = np.abs(high) < limit
+    high = np.clip(high, -limit, limit)
+    low = np.where(inside, low, dtype.type(0))
+    ln2_high, ln2_low = _split_ln2(dtype)
+    power = np.rint(high / (ln2_high + ln2_low))
+    # high - power ln2_high is exact, and the remainder is at most ln(2)/2.
+    r, r_error = _two_sum(high - power * ln2_high, low - power * ln2_low)
+    # exp(r) = 1 + r + r**2/2 (1 + r/3 (1 + r/4 (...))), summed small to large.
+    nested = np.ones_like(r)
+    for k in range(int(info.nmant) // 4 + 5, 2, -1):
+        nested = one + nested * r / dtype.type(k)
+    leading, error = _two_sum(np.ones_like(r), r)
+    fraction = leading + (error + (r_error * (one + r) + nested * r * r / 2))
+    return np.ldexp(fraction, power.astype(np.intc))
 
 
 def _wide_power(base: np.ndarray, exponent: np.ndarray) -> Any:
@@ -489,31 +529,27 @@ def _wide_power(base: np.ndarray, exponent: np.ndarray) -> Any:
     index = np.clip(index, -limit, limit)
     log_high, log_low = _wide_log(magnitude, splitter)
     product, product_error = _two_product(index, log_high, splitter)
-    correction = product_error + index * log_low
-    leading = np.exp(product)
-    # No correction where the leading factor is already 0 or infinite.
-    bounded = np.isfinite(leading) & (leading != 0)
-    correction = np.where(bounded, leading, one) * correction
-    leading = np.where(bounded, leading + np.where(bounded, correction, one), leading)
+    leading = _wide_exp(product, product_error + index * log_low)
     # A first power and a square are exact, or one rounding, by themselves.
     square = index == 2
     leading = np.where(square, magnitude, leading) * np.where(square, magnitude, one)
     leading = np.where(index == 1, magnitude, leading)
     result = np.where((base < 0) & odd, -leading, leading)
     if not np.all(regular):
-        # The rest is NumPy's own: exact answers that depend only on the side
-        # of 1 the base lies on and on the exponent's sign and parity, so the
-        # operands are replaced by small ones that float64 holds.
+        # The rest is NumPy's own, with its warnings: answers that depend only
+        # on the side of 1 the base lies on and on the exponent's sign and
+        # parity (or, for a negative base, on its being a fraction, which has no
+        # real power), so small operands that float64 holds stand in for them.
         size = np.abs(base)
-        side = np.where(size > 1, two, np.where(size < 1, one / two, base))
-        parity = np.copysign(np.where(odd, one, two), exponent)
+        side = np.where((size > 0) & (size < 1), one / two, base)
+        side = np.where(size > 1, two, side)
+        parity = np.where(odd, one, two)
+        parity = np.where(finite & ~whole & (base < 0), one / two, parity)
+        parity = np.where(np.isfinite(base) | whole, parity, two)
         special = np.power(
             np.where(np.isfinite(base) & ~finite, side, np.where(regular, one, base)),
-            np.where(finite & (exponent != 0), parity, exponent),
+            np.where(finite & (exponent != 0), np.copysign(parity, exponent), exponent),
         )
-        # A negative base has no real power with a fractional exponent.
-        fractional = np.isfinite(base) & (base < 0) & finite & ~whole
-        special = np.where(fractional, dtype.type(np.nan), special)
         result = np.where(regular, result, special)
     return result[()]
 

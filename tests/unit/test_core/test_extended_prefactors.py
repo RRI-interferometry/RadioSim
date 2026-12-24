@@ -13,6 +13,7 @@ Python ``decimal`` at 60 digits from the exact SI constants.
 from __future__ import annotations
 
 import random
+import warnings
 from decimal import Decimal, localcontext
 from fractions import Fraction
 
@@ -361,6 +362,10 @@ def _power_cases() -> tuple[np.ndarray, np.ndarray]:
     exponent = rng.uniform(-9, 9, base.size).astype(LD)
     exponent += LD(2) ** -61 * rng.integers(-7, 8, base.size)
     exponent[::7] = np.rint(exponent[::7])
+    # Next to sqrt(2), where the evaluation changes its reduction: 2.7 U in an
+    # earlier form of it.
+    base[1] = LD(1630477228166597773) / LD(2) ** 60
+    exponent[1] = LD(6381846605411834511) / LD(2) ** 57
     return base, exponent
 
 
@@ -369,24 +374,27 @@ def _power_cases() -> tuple[np.ndarray, np.ndarray]:
 def test_wide_powers_agree_with_a_60_digit_evaluation(power):
     """RadioSim's own evaluation on every platform, and the one it selects.
 
-    Under a power rounded to float64 the same cases are up to 2000 U off.
+    Under a power rounded to float64 the same cases are up to 2000 U off. The
+    largest errors measured are 1.03 U for RadioSim's evaluation and 1.2 U for
+    glibc's ``powl``; the bound leaves 0.8 U over the larger.
     """
     base, exponent = _power_cases()
     got = power(base, exponent)
     assert got.dtype == np.dtype(LD)
     for b, e, value in zip(base, exponent, got, strict=True):
-        assert _relative(value, _power(exact_fraction(b), exact_fraction(e))) <= 3 * U
+        assert _relative(value, _power(exact_fraction(b), exact_fraction(e))) <= 2 * U
         # A scalar takes the same path as an array.
         assert power(np.asarray(b), np.asarray(e)) == value
 
 
 @needs_wide
 def test_wide_power_error_far_from_one():
-    """The error grows as about ``|y ln x| / 20`` units; x87 ``ln`` alone: 2."""
+    """Measured: at most 1.7 U up to ``|y ln x| = 1000`` and 14 U up to 11000."""
     base = np.array([1.5, 0.3, 7.0, 1e300, 1e-300], dtype=LD)
     exponent = np.array([5000.25, 8000.5, -4000.125, 15.75, 15.75], dtype=LD)
     for b, e, value in zip(base, exponent, _wide_power(base, exponent), strict=True):
-        bound = (4 + Fraction(abs(float(e) * float(np.log(b)))) / 16) * U
+        exponent_size = abs(float(e) * float(np.log(b)))
+        bound = (2 + Fraction(exponent_size) / 500) * U
         assert _relative(value, _power(exact_fraction(b), exact_fraction(e))) <= bound
 
 
@@ -466,3 +474,50 @@ def test_beam_and_jones_powers_are_formed_at_long_double():
     jones = np.array([[third, 0], [0, third]], dtype=np.result_type(LD, np.complex64))
     for power in jones_matrix_power(jones):
         assert _relative(power, exact_fraction(third) ** 2) <= 2 * U
+
+
+def _with_warnings(power, base, exponent):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        value = power(base, exponent)
+    kinds = {str(w.message).split(" encountered")[0] for w in caught}
+    assert all(w.category is RuntimeWarning for w in caught)
+    return value, kinds
+
+
+@needs_wide
+@pytest.mark.parametrize("power", [real_power, _wide_power])
+def test_wide_powers_treat_special_values_as_numpy_does(power):
+    """Value, sign of zero and warning of ``np.power`` on the same platform.
+
+    Every operand is a ``float64``, so NumPy's narrowing changes only the
+    irrational answers, which are compared to ``float64`` accuracy.
+    """
+    bases = [0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, np.inf, -np.inf, np.nan]
+    exponents = [0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 0.5, -0.5, 2.5, -2.5]
+    exponents += [np.inf, -np.inf, np.nan]
+    for b in bases:
+        for e in exponents:
+            want, want_kinds = _with_warnings(np.power, LD(b), LD(e))
+            got, kinds = _with_warnings(power, np.asarray(b, LD), np.asarray(e, LD))
+            assert got.dtype == np.dtype(LD)
+            if float(b) in (2.0, 0.5) and abs(e) in (0.5, 2.5):
+                assert float(got) == pytest.approx(float(want), rel=1e-15)
+            else:
+                np.testing.assert_array_equal(got, want, err_msg=f"{b} ** {e}")
+                assert np.isnan(want) or np.signbit(got) == np.signbit(want), (b, e)
+            assert kinds == want_kinds, (b, e)
+
+
+@needs_wide
+def test_wide_power_warns_once_per_kind_in_an_array():
+    base = np.array([-2, 0, 3, 1], dtype=LD)
+    exponent = np.array([0.5, -1, 2, np.nan], dtype=LD)
+    got, kinds = _with_warnings(_wide_power, base, exponent)
+    np.testing.assert_array_equal(got, [np.nan, np.inf, 9, 1])
+    assert kinds == {"invalid value", "divide by zero"}
+    got, kinds = _with_warnings(
+        _wide_power, np.array([2, 3], LD), np.array([20000, 2], LD)
+    )
+    np.testing.assert_array_equal(got, [np.inf, 9])
+    assert kinds == {"overflow"}

@@ -1871,10 +1871,16 @@ so a spectrum formed with NumPy's ``**`` keeps only ``float64`` accuracy there.
 RadioSim forms its real powers with ``radiosim.core.precision.real_power``,
 which measures NumPy's ``long double`` power once per process. Where it keeps
 its width (Linux x86-64), the operator is used and results are unchanged.
-Where it does not, the power is evaluated at the working width from the
-logarithm and the exponential, within ``1.2e-19`` of a 96-digit evaluation for
-powers between ``e^-20`` and ``e^20`` (measured on x86-64 Linux, and on macOS
-under Rosetta 2). That evaluation is slower than NumPy's ``power``.
+Where it does not, the power is evaluated at the working width in basic
+arithmetic. For results between ``e^-20`` and ``e^20`` the largest relative
+error found against a 300-bit evaluation is ``5.6e-20`` (rounding once can cost
+``5.4e-20``). That is a measurement, not a proven bound: 11 million operands on
+x86-64 Linux, random ones, ones at the steps of the evaluation and the ranges
+the spectra and analytic beams produce, each refined by a search for a larger
+error. A smaller sample on macOS under Rosetta 2 (220 000 operands) gave
+``5.5e-20``; it has not been measured on Intel hardware. Beyond that range the
+error grows, to ``7.5e-19`` near the ends of the ``long double`` range. The
+evaluation is slower than NumPy's ``power``.
 
 These are the steps known to still work in ``float64``; the list comes from
 reading and measuring the code, not from a proof that there is no other:

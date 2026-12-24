@@ -201,8 +201,10 @@ Fixed
   NumPy's macOS builds evaluate a ``long double`` power as ``pow`` of operands
   rounded to ``float64``, so power-law, log-polynomial and piecewise spectra,
   ``loglog`` resampling, and the edge tapers, cosine feeds and Zernike surfaces
-  of analytic beams had only ``float64`` accuracy there (relative errors of
-  ``2e-17`` to ``4e-17`` in the spectra). The new
+  of analytic beams had only ``float64`` accuracy there. For frequency ratios
+  from 0.1 to 10 the relative error was typically ``5e-17`` and at most
+  ``3.9e-16`` in power laws (index -3 to 1) and ``8.8e-16`` in log-polynomials,
+  over 20 000 sources each under Rosetta 2. The new
   ``radiosim.core.precision.real_power`` forms them at the working width where
   a measurement of NumPy's power shows that it narrows, and is NumPy's ``**``
   everywhere else: results on Linux and on arm64 macOS, and every preset other
