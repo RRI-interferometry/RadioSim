@@ -15,6 +15,15 @@ release; `docs/changelog.rst` says which release each change shipped in.
   In a clone, run `pixi install` once so the environment's editable install
   is registered under the new name.
 
+## The loader record does not name the starting script
+
+- `provenance_sha256` changes once for a run started from a script, a `python -m`
+  module or the `radiosim` command whose `auto` sky-loading policy fell back to
+  threads (diffuse, synthetic and file sources). Re-record a stored digest of
+  such a run. Cubes and `scientific_sha256` do not change.
+- `LoaderExecutionRecord.degraded_reason` no longer contains the script's name;
+  read it from the log (`radiosim.core.sky.operations.parallel`, level `INFO`).
+
 ## JAX device: always named, and `device_index` for a GPU or TPU
 
 - `get_backend("jax")` with no `device`, or `device=None`, raises

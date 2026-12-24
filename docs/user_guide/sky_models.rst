@@ -3702,7 +3702,8 @@ method on every platform, and a spawned worker re-executes the script that
 started the run before it loads anything. Whether that script guards its
 top-level code cannot be checked, so whenever a worker would re-execute a
 user script (or a ``python -m`` module) ``auto`` uses threads instead and
-records the reason. The run's history carries the requested and the actual
+records the reason. The reason does not name the script (the log does), so
+renaming a script does not change ``provenance_sha256``. The run's history carries the requested and the actual
 executor as a ``RADIOSIM_SKY_LOADER_JSON=`` line, so guard-less scripts such
 as:
 

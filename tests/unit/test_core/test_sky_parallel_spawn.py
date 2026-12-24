@@ -13,10 +13,17 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
+import types
 
 import pytest
+from astropy import units as u
+from astropy.time import Time
 
+from radiosim.api.simulator import Simulator
 from radiosim.core.sky.operations import parallel as parallel_module
+from radiosim.core.sky.operations.parallel import LoaderExecutionRecord
+from tests.fixtures.configs import valid_config_mapping
 
 _LOAD = """
 from radiosim.core.precision import PrecisionConfig
@@ -63,7 +70,9 @@ def test_auto_works_from_a_guardless_script_under_spawn(tmp_path):
     line = _record_line(_run_script(tmp_path, source))
 
     assert line.startswith("RECORD thread ")
-    assert "user_script.py" in line
+    assert "would re-execute the main script or module" in line
+    # The record enters ``provenance_sha256``; the script's name is no input.
+    assert "user_script" not in line
     assert line.endswith(" 1")
 
 
@@ -94,8 +103,6 @@ def test_process_pools_use_an_explicit_spawn_context():
 def test_spawn_main_reexecution_mirrors_multiprocessing(
     monkeypatch, spec_name, file, reexecuted
 ):
-    import types
-
     main = types.ModuleType("__main__")
     main.__spec__ = None if spec_name is None else types.SimpleNamespace(name=spec_name)
     if file is not None:
@@ -103,3 +110,54 @@ def test_spawn_main_reexecution_mirrors_multiprocessing(
     monkeypatch.setitem(sys.modules, "__main__", main)
 
     assert parallel_module._spawn_main_reexecution() == reexecuted
+
+
+def _run_from_main(tmp_path, monkeypatch, *, spec_name=None, file=None):
+    """Run one fixed document as if ``file`` or ``-m spec_name`` started it."""
+    main = types.ModuleType("__main__")
+    main.__spec__ = None if spec_name is None else types.SimpleNamespace(name=spec_name)
+    if file is not None:
+        main.__file__ = file
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, "__main__", main)
+        return Simulator.from_mapping(
+            valid_config_mapping(tmp_path), base_dir=tmp_path
+        ).run(progress=False)
+
+
+def test_the_name_of_the_starting_script_does_not_enter_the_provenance_digest(
+    tmp_path, monkeypatch, caplog
+):
+    """One document gives one ``provenance_sha256`` whatever script starts it."""
+    with caplog.at_level("INFO", logger=parallel_module.__name__):
+        first = _run_from_main(tmp_path, monkeypatch, file="/home/user/monday.py")
+    renamed = _run_from_main(tmp_path, monkeypatch, file="/home/user/tuesday.py")
+    module = _run_from_main(tmp_path, monkeypatch, spec_name="mypkg.run")
+
+    # The degradation itself is what ran, so it stays in the hashed history.
+    record = LoaderExecutionRecord.from_history(first.history)
+    assert record is not None
+    assert record.actual_executor == "thread"
+    assert record.degraded_reason is not None
+    assert "'monday.py'" in caplog.text
+
+    assert renamed.history == first.history == module.history
+    assert renamed.scientific_sha256 == first.scientific_sha256
+    assert renamed.provenance_sha256 == first.provenance_sha256
+    assert module.provenance_sha256 == first.provenance_sha256
+
+
+def test_the_date_of_the_run_does_not_enter_the_provenance_digest(
+    tmp_path, monkeypatch
+):
+    """A run a year later, by the clocks astropy and Python read, is the same."""
+    today = _run_from_main(tmp_path, monkeypatch, file="/home/user/run.py")
+    real_time = time.time
+    later = Time.now() + 365.0 * 86400.0 * u.s
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "time", lambda: real_time() + 365.0 * 86400.0)
+        patch.setattr(Time, "now", classmethod(lambda cls: later))
+        next_year = _run_from_main(tmp_path, monkeypatch, file="/home/user/run.py")
+
+    assert next_year.scientific_sha256 == today.scientific_sha256
+    assert next_year.provenance_sha256 == today.provenance_sha256

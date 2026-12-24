@@ -82,7 +82,8 @@ class LoaderExecutionRecord:
     ``actual_executor`` is the concrete pool class used. ``degraded_reason`` is
     non-``None`` only when an ``"auto"`` request could not use the executor the
     registry recommended -- an *explicit* request is rejected instead of degraded,
-    so a degradation is never silent.
+    so a degradation is never silent. The reason enters ``provenance_sha256``
+    through the result history, so it never names the script that started the run.
     """
 
     requested_executor: Literal["auto", "thread", "process"]
@@ -308,15 +309,19 @@ def _resolve_executor_policy(
         reexecuted = _spawn_main_reexecution()
         if reexecuted is not None:
             actual = "thread"
+            # The record travels in the result history, which
+            # ``provenance_sha256`` binds, so it does not name the script: the
+            # name is no input of the run.  The log names it.
             degraded_reason = (
-                "a process worker would re-execute the main module "
-                f"{_main_label(reexecuted)!r} "
+                "a process worker would re-execute the main script or module "
                 "(spawn start method); a script without an "
                 "'if __name__ == \"__main__\":' guard would break the pool"
             )
             logger.info(
-                "load_models_parallel: executor='auto' uses a thread pool: %s.",
+                "load_models_parallel: executor='auto' uses a thread pool: %s. "
+                "The main script or module is %r.",
                 degraded_reason,
+                _main_label(reexecuted),
             )
 
     if actual == "process":
