@@ -13,7 +13,12 @@ from typing_extensions import override
 
 from radiosim.__about__ import __description__, __version__
 from radiosim.cli.config_builder import config_builder
-from radiosim.cli.runs import job_options, recorded_run, runs
+from radiosim.cli.runs import (
+    InvocationRecordingGroup,
+    job_options,
+    recorded_run,
+    runs,
+)
 from radiosim.cli.view import view as view_command
 
 _BACKEND_CHOICES = click.Choice(["auto", "numpy", "jax", "dask"])
@@ -97,6 +102,7 @@ _RESULT_FORMAT_CHOICES = _ResultFormatChoice(["hdf5", "summary_json", "ms", "uvf
 
 
 @click.group(
+    cls=InvocationRecordingGroup,
     invoke_without_command=True,
     help=__description__,
     epilog=(
@@ -229,11 +235,13 @@ def cli(
     offline: bool | None,
     runs_dir: Path | None,
     notify_command: str | None,
+    checkpoint_every: float | None,
 ) -> None:
     """RadioSim — Radio Interferometer Visibility Simulator."""
     ctx.ensure_object(dict)
     ctx.obj["runs_dir"] = runs_dir
     ctx.obj["notify_command"] = notify_command
+    ctx.obj["checkpoint_every"] = checkpoint_every
     ctx.obj["verbose"] = verbose
     ctx.obj["quiet"] = quiet
     ctx.obj["backend"] = backend
