@@ -3738,7 +3738,7 @@ with ``SkyLoadAggregateError``. The ``radiosim`` command line is guarded, so
 ``executor: process`` works there.
 
 What else changes ``provenance_sha256``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The date of a run and the name of its script do not enter
 ``provenance_sha256`` (``ipython.py`` apart, above). These launch conditions
