@@ -106,7 +106,7 @@ MMODE_SNAPSHOT_KEYS: tuple[str, ...] = (
     "direct_gate",
 )
 
-#: The exact ``sci004_two_tier_direct.v5`` field surface, in order.
+#: The exact ``sci004_two_tier_direct.v6`` field surface, in order.
 TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "predicate_id",
     "reference_cube_sha256",
@@ -140,22 +140,26 @@ TWO_TIER_GATE_KEYS: tuple[str, ...] = (
     "reference_scale_jy",
     "deficit_max_jy",
     "deficit_l2",
+    "operational_deficit_max_jy",
     "deficit_max_quarter_jy",
     "deficit_max_half_jy",
     "convergence_factor",
     "reference_max_jy",
-    "deficit_resolved_limit_jy",
+    "accuracy_bound_jy",
     "deficit_tolerance",
+    "tier_1a_pass",
+    "tier_1b_pass",
+    "tier_1c_pass",
+    "tier_2_pass",
     "pass",
 )
 
-TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v5"
+TWO_TIER_PREDICATE_ID = "sci004_two_tier_direct.v6"
 
-#: The fixed horizon-free limits and the convergence floor.
+#: The fixed horizon-free limits.
 HORIZON_FREE_RELATIVE_LIMIT = 1e-8
 HORIZON_FREE_ABSOLUTE_FLOOR_JY = 1e-10
 HORIZON_FREE_L2_LIMIT = 1e-8
-CONVERGENCE_FACTOR_FLOOR = 2.0
 
 #: The qualified fixture's dimensions. ``lmax`` is pinned by measurement, not
 #: chosen for convenience: the quarter-to-full factor collapses once ``L1`` itself resolves the smooth
@@ -392,17 +396,13 @@ def test_every_production_run_executes_the_two_tier_gate(tmp_path) -> None:
     assert record["quadrature_shell_max_jy"] >= 0.0
     assert record["quadrature_shell_cube_sha256"] != record["candidate_cube_sha256"]
 
-    # Convergence: strict monotone decrease and the quarter-to-full factor.
-    assert (
-        record["deficit_max_quarter_jy"]
-        > record["deficit_max_half_jy"]
-        > record["deficit_max_jy"]
-    )
+    # The fall with l is recorded as a diagnostic: it decides nothing in v6.
     assert record["convergence_factor"] == (
         record["deficit_max_quarter_jy"] / record["deficit_max_jy"]
     )
-    assert record["convergence_factor"] >= CONVERGENCE_FACTOR_FLOOR
     assert record["deficit_l2"] >= 0.0
+    # The bound is the operational one, measured at every cell.
+    assert record["accuracy_bound_jy"] == record["operational_deficit_max_jy"]
 
     assert record["pass"] is True
     # The convergence reference is the certificate's own retained cube, not a

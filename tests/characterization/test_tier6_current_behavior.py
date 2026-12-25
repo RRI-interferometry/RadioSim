@@ -1907,12 +1907,14 @@ def test_backend_surface_exposes_the_compilation_boundary() -> None:
 
 
 def test_exactly_one_solver_call_site_requests_compilation() -> None:
-    """Exactly one solver call site requests compilation.
+    """Two solver modules request compilation, and nothing else does.
 
-    Exactly **one** compiled kernel exists -- the per-(time, frequency)
-    baseline-batched contraction -- so ``backend.compile`` is called from the
-    solver contraction module and nowhere else, and no direct
-    ``.jit(``/``.vmap(`` call escapes the JAX backend.
+    The direct-sum solvers compile one kernel -- the per-(time, frequency)
+    baseline-batched contraction in the contraction module -- and since row M1
+    the m-mode solver compiles its two dense stages (the per-``m`` block
+    contraction and the exposure synthesis).  ``backend.compile`` is called from
+    those two modules and nowhere else, and no direct ``.jit(``/``.vmap(`` call
+    escapes the JAX backend.
     """
     compile_callers: list[str] = []
     private_callers: list[str] = []
@@ -1933,8 +1935,9 @@ def test_exactly_one_solver_call_site_requests_compilation() -> None:
             private_callers.append(f"{relative}:{line}")
 
     assert private_callers == []
-    assert [caller.split(":")[0] for caller in compile_callers] == [
-        "src/radiosim/core/contraction.py"
+    assert sorted({caller.split(":")[0] for caller in compile_callers}) == [
+        "src/radiosim/core/contraction.py",
+        "src/radiosim/core/mmode/solver.py",
     ], compile_callers
 
 
@@ -2311,13 +2314,19 @@ def test_recommend_executor_is_registry_driven() -> None:
 #
 # The row 71 and HERA-height values were measured on a branch without row 62;
 # at checkpoint 2 the osx-arm64 cells were re-measured on the merged tree.
+#: Queue row M1 (2026-12-24) moved these scientific digests through the
+#: ``execution_path`` label alone: both shipped skies carry no Q, U or V, so the
+#: point solver runs its Stokes-I kernel and the label now says ``"scalar"``.
+#: The cubes are bit-identical (their cube digests below did not move; checked
+#: against ``5f65ea87`` on an M1 Pro).  osx-arm64 measured on an M1 Pro, linux-64
+#: on ``compute04``; the osx-64 cells still hold their earlier values.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
-            "66ac151d945398b52aee98a63229bb86ef5bfd77ab27627bf7b1daf8ae6d5047",
+            "c1f39f059e2c85c70f1d6c7ee3648d56e5c7ce9eb9dd5592dc2f02e52c8cb658",
         ),
         "linux-64-py312": (
-            "61052dba1cf7e373998dd1330ab3de65b759c3fe464dc5bc8ff1ae052617cf38",
+            "373ec3ce069949e3155253e804a04a0f623d3ced29c00ea689509f9305eec9ca",
         ),
         "osx-64-py311": (
             "94961e0f1230f3ea59caf443450f658db13a0733f7bcdd156a91b338df0a08d4",
@@ -2326,18 +2335,18 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
             "8f34caf4d06e557c1f8c00fb20be996870c2dc5f45847430b8e1e3774dcfd26c",
         ),
         "osx-arm64-py311": (
-            "869605d3760b74e347c5061a564780fc4bc2d6d06ff9db6fa168665664c08db8",
+            "eb8f0e8b719358f8d9c07143fcd9e90a5ed77dd72aa8edb2f42f69ebbd6ba894",
         ),
         "osx-arm64-py312": (
-            "8a1abbaf25ad36be97aec84c6298aea7175808c23e4e2bc4b88212e86b17002e",
+            "f253cda88ed62d10bce3c1a766cab523e709308bf532f3ce0049f8117061c77d",
         ),
     },
     "receptor_circular_example.yaml": {
         "linux-64-py311": (
-            "4a4cd2f9b1047793ecfeaceb1972ba7dd16bea977763255f3dde3a7662f2f3a7",
+            "a756f028dafac5981cbe1ffe3693ce1278627598b082f3e2d9da3bea4536ced9",
         ),
         "linux-64-py312": (
-            "d8d36ba67a6386366691a149271229d115d3e1bea1af1dbcaf228072fc2c86b6",
+            "2ac147d92f24463101ece624f0d5566d099c2e450234730532e26692d8ed4708",
         ),
         "osx-64-py311": (
             "3ac274200793728cf2574abb2c9c6e40ad1c3913689c77083edcba6e27c909a3",
@@ -2346,10 +2355,10 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
             "45c44182860b742e091f804dffcd7a876a04a6a82af15b19d737ed5e5418d951",
         ),
         "osx-arm64-py311": (
-            "135b1b77e4ee95d11afb4ad03c781dc0f33cac77366fbb00d1413e8bd4e971ce",
+            "a5b020f7432249b61dc2bdd423dc9c3d7eb721ec6ce7b476ff8313d114553cfe",
         ),
         "osx-arm64-py312": (
-            "a3a28cb4cb2ab0a726f6eb34a77a78a4bc3bdf992fd223b8ba3e0c5864461109",
+            "ca9293cbf4e0613b7ac7e7315319ec69fc2029b621344666481760729500b314",
         ),
     },
 }
@@ -2449,13 +2458,19 @@ def _raw_cube_digest(cube: Any) -> str:
 # linux-64 cells were re-measured on ``compute04`` at the merge (see the note
 # on the linux-64 re-measurement near the top); the osx-64 cells were not, and
 # fail closed until measured there.
+#: Queue row M1 (2026-12-24) moved these scientific digests through the
+#: ``execution_path`` label alone: both shipped skies carry no Q, U or V, so the
+#: point solver runs its Stokes-I kernel and the label now says ``"scalar"``.
+#: The cubes are bit-identical (their cube digests below did not move; checked
+#: against ``5f65ea87`` on an M1 Pro).  osx-arm64 measured on an M1 Pro, linux-64
+#: on ``compute04``; the osx-64 cells still hold their earlier values.
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
-            "2d2f7819c05b75574b62837b0ff3f2d48c4abc737eada92d5d26834d9eb8ec50",
+            "d73c01d996b938d70bae1d7ea5f19e57b98caf428ee976539f9dff2bdf65b19e",
         ),
         "linux-64-py312": (
-            "69fe54375784135c4289ff14b3fe03c07500eea6888af747d11b191e0bdfe915",
+            "c0898fadbf8fc9f060e824f38cd56e2192dabe8fafefa59a12ef6aab7bfd1c5a",
         ),
         "osx-64-py311": (
             "fb2a57c1e912615522cb5a1beb0f0ea118e6c72b9e02d375f135f256f0aea6cb",
@@ -2464,18 +2479,18 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
             "fdd4ca4983439bf97ae4b2edd5c27645fba373eb7a129eb6ce6b31f1b8ec853d",
         ),
         "osx-arm64-py311": (
-            "53e28b754fbace5c5bcb795786a4b673257ebc1d3d45c09a67656456bc394aa5",
+            "02e87bc3bac89a4a8e262c2c841c52738fc8514471a246e4e6ee23510e91b49a",
         ),
         "osx-arm64-py312": (
-            "2c45fc60411023921d01c4333e63b2724a3e278326f4dccf342f6898e2a8888d",
+            "51aa10bd5fd6f7861542cf218afe09dd1fd2ead1b1952156a77d42382d9bc406",
         ),
     },
     "receptor_circular_example.yaml": {
         "linux-64-py311": (
-            "7e1086a28fd8855af650bfbdea72dfe9a4a7bb5cd644a2aa863b4f017e57204a",
+            "3d3472a4c141db8005672cbe953ac8a4f6e1c144f91d59fa34307e568d435204",
         ),
         "linux-64-py312": (
-            "0fe443f336e525b9d34519f0d7f7d10e7547e41a284cbf8cce5ab306d90a1479",
+            "655b7dc046a0092aa7cc58a1da46289916a9016b17488d30eb77bd0f254e840a",
         ),
         "osx-64-py311": (
             "91a21a74ffd06ee66b2f2644ea9401601d5fbccae8336c34962ec2d374b47e1c",
@@ -2484,10 +2499,10 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
             "421d39bbb63be313bd34bef17bf08c706c43ba2ba422e68edae7ffcc570fb6e3",
         ),
         "osx-arm64-py311": (
-            "00109ecec337d7db9431b7654737bc4f04352ec95e2c853851a6e1907eb289d2",
+            "bf1b8acb6c101c654929450ed8f77436360a514b06e6554b3cee07e929114ef9",
         ),
         "osx-arm64-py312": (
-            "9788779b094056e5951a3413603b6201d10045cd7889013a71fcd337aa0bb267",
+            "01fcafbfc4b4d8af90370fecaa069e04e5cb5c52e50b3e5f8310e271a8d6d544",
         ),
     },
 }
@@ -2728,7 +2743,9 @@ def test_shipped_default_config_scientific_fingerprint(tmp_path) -> None:
     assert result.visibilities.shape == (60, 15, 101, 4)
     assert str(result.visibilities.dtype) == "complex128"
     assert result.solver.sky_representation == "point_sources"
-    assert result.solver.execution_path == "polarized"
+    # The shipped sky carries no Q, U or V, so the point solver runs its
+    # Stokes-I kernel; the label said "polarized" until row M1.
+    assert result.solver.execution_path == "scalar"
     assert result.solver.components == ("point",)
     _assert_shipped_config("config.yaml", result, ablated=False)
 

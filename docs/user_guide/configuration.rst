@@ -228,13 +228,17 @@ over, and a budget below one block is refused at ``run()`` before any solver
 work.
 
 ``deficit_tolerance`` is required. It is the largest difference from the direct
-sum the truncation gate accepts, as a fraction of the largest direct visibility
-(a number above 0 and at most 1), or ``recorded_only`` to accept any difference
-that is still converging. There is no default because the honest answer depends on
-the sky: a sky that never sets is usually good to ``1e-3`` or better at
-``lmax = 16``, and one with rising and setting sources to several per cent (the
-measurements are :ref:`below <mmode-horizon-sources>`). Either way
-``result.solver.direct_gate`` records the difference, in the result files too.
+sum the gate accepts, as a fraction of the largest direct visibility (a number
+above 0 and at most 1), or ``recorded_only`` to accept any difference and record
+it. The difference is measured at every published cell against the
+certificate's 128-node direct sum through the Astropy transforms, the sum
+``rime`` evaluates when its own exposure average is resolved, so a pass means
+every cell is within the tolerance of it. There is no default because the
+honest answer depends on the sky: a sky that never sets is usually good to
+``1e-3`` or better at ``lmax = 16``, and one with rising and setting sources to
+several per cent (the measurements are :ref:`below <mmode-horizon-sources>`).
+Either way ``result.solver.direct_gate`` records the difference
+(``accuracy_bound_jy``), in the result files too.
 
 Validation requires ``4 <= lmax <= 4088``, ``0 <= mmax <= lmax``,
 ``lmax <= 2 * quadrature_nside``, ``mmax < 2 * quadrature_nside``
@@ -244,7 +248,7 @@ azimuths, on which ``exp(+2i nside phi)`` and ``exp(-2i nside phi)`` are the
 same function, so ``m = 2 * quadrature_nside`` cannot be told from its
 negative; ``lmax = mmax = 16`` with ``quadrature_nside: 8`` is therefore
 refused (use ``mmax: 15``, or ``quadrature_nside: 16``). The ``4`` floor is the smallest ``lmax`` for which the
-truncation gate's tier-2 convergence levels are well posed; an ``lmax`` outside
+gate's diagnostic levels ``lmax/4`` and ``lmax/2`` are distinct; an ``lmax`` outside
 the range is rejected with ``mmode_truncation_check`` when the document is
 validated.
 
@@ -422,8 +426,10 @@ to 4 m, 2.5 m dishes, 50 and 60 MHz, ``ludwig3``) at ``lmax = 16``,
 at map ``nside = 4`` and by 3.4e-5 and 7.3e-5 at map ``nside = 8``.
 A full-sky map (scalar, map ``nside = 4``, 192 pixels, ``quadrature_nside`` equal
 to ``lmax``) passes the frame certificate. Its pixels that rise and set carry the
-horizon's step: at ``lmax = 16`` the gate refused it with a difference of 0.114
-from the direct cube, and at ``lmax = 32`` with 81 samples it passed with 0.068.
+horizon's step. Its accuracy bound was 0.114 of the largest direct visibility at
+``lmax = 16`` (49 samples) and 0.068 at ``lmax = 32`` (81 samples), with tiers 1a
+to 1c passing at both: tier 2 refuses it under any ``deficit_tolerance`` below
+that, and ``recorded_only`` publishes it with the bound recorded.
 
 The following payload checks raise ``UnsupportedConfigError`` at ``run()``
 rather than at config time:
@@ -586,87 +592,92 @@ For ``Z`` and a displaced beam it folds the direction back up. ``T`` depends on 
 elevation alone, so there it continues the mapping ``1 / sin(el)`` itself, with a
 join whose order grows with ``lmax``. The consequences:
 
-* These runs need more room than plain ones. On the three-antenna fixture
-  (baselines of 3.4 to 4 m, 2.5 m dishes, 50 and 60 MHz, two polarized sources
-  that stay above 35 degrees, ``ludwig3``, ``lmax = 16``, ``mmax = 15``, 49
-  samples) the gate refused ``T`` (both mapping functions), ``Z`` (a gradient with
-  a rotation measure; a field-derived one at 0.3 TECU), a 3 degree squint, a 4
-  degree tilt, both together and a tilted short dipole at
-  ``quadrature_nside = 8``, on tier 1a. At ``quadrature_nside = 16`` it passed all
-  of them, and at 50 MHz all ten terms with squint and tilt in one run. ``G``, ``B``, ``Rc``, ``Kd``, ``X``, ``D``, ``M`` and
-  ``Q`` alone add nothing to expand and passed at 8.
-* The lower the sky, the larger the ``lmax`` and ``quadrature_nside`` that ``T``
-  needs; the table below has the measured limits.
+* These runs make tier 1a, which compares two quadrature shells, harder to meet,
+  but under ``v6`` that tier is recorded and decides nothing. On the
+  three-antenna fixture (baselines of 3.4 to 4 m, 2.5 m dishes, 50 and 60 MHz,
+  two polarized sources that stay above 35 degrees, ``ludwig3``, ``lmax = 16``,
+  ``mmax = 15``, 49 samples, ``deficit_tolerance: recorded_only``), ``T`` (both
+  mapping functions), ``Z`` (a gradient with a rotation measure; a field-derived
+  one at 0.3 TECU), a 3 degree squint, a 4 degree tilt, both together and a
+  tilted short dipole each failed tiers 1a and 1b at ``quadrature_nside = 8`` and
+  passed them at 16. At both, tier 1c passed and the accuracy bound was 6.0e-4 to
+  7.2e-4 of the largest direct visibility (6.2e-4 for the same run without any of
+  these terms), the same at 8 as at 16 to 5e-7, and within 4e-7 of the measured
+  difference from ``rime``. Such a run passes at ``quadrature_nside = 8`` with any
+  ``deficit_tolerance`` above its bound. ``G``, ``B``, ``Rc``, ``Kd``, ``X``,
+  ``D``, ``M`` and ``Q`` alone add nothing to expand.
+* The lower the sky, the larger the ``lmax`` that ``T`` needs; see below.
 * A tilted beam must stay above its own horizon down to the fold's lowest
   elevation, ``asin(0.21 sin(el))`` for a lowest source elevation ``el``: 6.9
-  degrees for 35. A 10 degree tilt on the same sky was refused by tier 1a, although
-  ``rime`` is right there.
+  degrees for 35. A 10 degree tilt on the same sky failed tiers 1a, 1b and 1c and
+  carried an accuracy bound of 0.053 of the largest visibility at
+  ``quadrature_nside = 8`` and 0.037 at 16, which was its difference from
+  ``rime`` to 6e-8: tier 2 refuses it under any ``deficit_tolerance`` below that,
+  although ``rime`` is right there.
 
 .. _mmode-low-troposphere:
 
 **How low a sky** ``T`` **takes.** A common delay cancels between two antennas, so
 what the harmonic sum has to expand is mostly the opacity, ``exp(-tau / sin(el))``.
-The gate's answers for two polarized sources at latitude -50, the second one's
+The gate's records for two polarized sources at latitude -50, the second one's
 lowest elevation above the first's, on the same antennas at 50 MHz with 0.05 neper
-of zenith opacity and ``quadrature_nside = 32``. The percentages of the largest
-visibility are the recorded deficit of complete runs, which was the difference from
-``rime`` to 3e-6; an answer without one is tiers 1a and 1c alone:
+of zenith opacity, the ``simple`` mapping and ``deficit_tolerance:
+recorded_only``. The bound is a fraction of the largest direct visibility; the
+last column is the measured difference from ``rime``:
 
 .. list-table::
    :header-rows: 1
-   :widths: 24 19 19 19 19
+   :widths: 18 12 14 18 18 20
 
    * - Lowest source
-     - ``lmax = 16``
-     - ``lmax = 24``
-     - ``lmax = 32``
-     - ``lmax = 40`` / ``48``
-   * - 22.5 deg, ``simple`` / ``niell``
-     - passed, 0.065 / 0.070 %
-     - passed (``nside`` 16 too)
-     - passed
-     - not run
-   * - 20 deg, ``simple`` / ``niell``
-     - refused by tier 1c
-     - passed, 0.010 / 0.009 %
-     - passed, 0.001 / 0.003 %
-     - not run
-   * - 17.5 deg, ``simple`` / ``niell``
-     - refused by tier 1c
-     - passed, 0.015 % / refused by tier 1c
-     - passed / refused by tier 1c
-     - not run
-   * - 15 deg, ``simple``
-     - not run
-     - refused by tier 1c, 0.047 %
-     - not run
-     - passed at 40, 0.004 %
-   * - 12.5 deg, ``simple``
-     - not run
-     - not run
-     - refused by tiers 1a and 1c, 0.027 %
-     - refused at 48 by tier 1c, 0.004 %
+     - ``lmax``
+     - ``quadrature_nside``
+     - Tiers 1a, 1b, 1c (recorded)
+     - Accuracy bound
+     - Difference from ``rime``
+   * - 22.5 deg
+     - 16
+     - 32
+     - pass, pass, pass
+     - 6.46e-4
+     - 6.46e-4
+   * - 20 deg
+     - 24
+     - 32
+     - pass, pass, pass
+     - 9.56e-5
+     - 9.55e-5
+   * - 20 deg
+     - 24
+     - 16
+     - fail, fail, pass
+     - 9.56e-5
+     - 9.55e-5
+   * - 15 deg
+     - 40
+     - 32
+     - pass, pass, pass
+     - 3.70e-5
+     - 3.69e-5
+   * - 12.5 deg
+     - 48
+     - 32
+     - pass, pass, fail
+     - 3.86e-5
+     - 3.86e-5
 
-Below 20 degrees a larger ``lmax`` is needed, and the gate decides each run;
-``T`` stays a harmonic term there. At 12.5 degrees (``simple``, 145 samples,
-``quadrature_nside = 32``) ``lmax`` 56 and 63 passed, with 3.59e-5 and 1.66e-5
-of the largest visibility from ``rime``. More modes are not always better:
-``lmax`` 64 at ``quadrature_nside = 64`` was refused by the frame certificate
-(a horizon root off by 2.004e-5 rad against its 2e-5 limit), and ``lmax`` 96, the
-closest to ``rime`` of these, fails tier 1c's tail factor (2.42 against 5).
-Only ``simple`` and one layout were run at 12.5 degrees; ``niell`` and lower
-elevations were not.
-
-With ``quadrature_nside = 16`` tier 1a refuses 20 degrees at ``lmax`` 24. The
-refusals at 15 and 12.5 degrees are of runs that were close to ``rime``: the gate
-also asks the residual to fall by a factor of 5 or more to ``lcheck``, and there it
-fell by 2.9 to 5.5. An opacity of 0.2 neper passed at 20 degrees and ``lmax`` 24
-(0.036 %). A refusal of a run with ``T`` names its lowest elevation. ``rime`` has no
-such limit.
+Each run passes under any ``deficit_tolerance`` at or above its bound, and the
+bound followed the difference from ``rime`` to 6e-8. Tier 1c failed at 12.5
+degrees because its residual fell by a factor of 2.9 to ``lcheck``, below the 5
+it records; under ``v6`` that decides nothing. ``quadrature_nside = 16`` gave the
+same bound at 20 degrees as 32, and failed only the recorded tiers 1a and 1b.
+Lower elevations, the ``niell`` mapping and other layouts were not measured
+under ``v6``. A refusal of a run with ``T`` names its lowest elevation. ``rime``
+has no such limit.
 
 The passing runs above 35 degrees, and the run without any of these, differed from
-``rime``, averaged over each exposure, by 4.9e-4 to 9.0e-4 of the run's largest
-visibility, which is the recorded deficit to 1e-6. It is mostly the ``ludwig3``
+``rime``, averaged over each exposure, by 6.0e-4 to 7.2e-4 of the run's largest
+visibility, which is the recorded accuracy bound to 4e-7. It is mostly the ``ludwig3``
 window described below. At ``lmax = 32`` with the horizon left out, where that has
 converged, those terms were within 2.4e-6 to 2.8e-6 of ``rime``, and the tilted dipole within 2.7e-6 at
 ``lmax = 48``, against 2.5e-6, the frozen-frame error, for the same fixture without
@@ -691,8 +702,8 @@ left out. This part is a direct sum, not a harmonic one: for it, ``mmode`` does 
 
 * **What checks it.** The frame certificate integrates the same tracks, frozen and
   operational, with 64- and 128-node rules on different panels and refuses a run
-  in which they differ by more than its 1e-11 limit. Tier 2 compares the complete
-  published cube with the 128-node frozen sum; tiers 1a and 1c judge the harmonic
+  in which they differ by more than its 1e-11 limit. Tier 2 measures the complete
+  published cube against the 128-node sums; tiers 1a and 1c judge the harmonic
   path, so they see the background column. No limit changed.
 * **What limits it.** The frozen frame is off by up to 1.1e-6 rad over the day,
   some tenths of a metre to a metre on the shell, as large as the screen's
@@ -753,8 +764,10 @@ kernel only where a source goes, and each source falls into one of three kinds:
 Measured with one unpolarized 1.1 Jy source under the short dipole (the fixture
 above at latitude -30.7 deg, 50 MHz, ``quadrature_nside`` 16 and 32 for ``lmax``
 16 and 32; the circumpolar limit is Dec -59.3 deg), the difference from the
-certificate's direct cube as a fraction of the largest visibility, and the gate's
-answer:
+certificate's direct cube as a fraction of the largest visibility, and the answer
+of gate ``v5`` (which required the difference to halve from ``lmax/4`` to
+``lmax``; gate ``v6`` passes a run when the difference is within
+``deficit_tolerance``):
 
 .. list-table::
    :header-rows: 1
@@ -783,9 +796,13 @@ answer:
      - 0.34 (56), refused
 
 So a source that crosses the horizon is supported, with the accuracy the table
-shows, and one whose track runs beside the horizon for hours is refused:
-its difference falls by less than tier 2's factor of two from ``lmax/4`` to
-``lmax``. Set ``deficit_tolerance`` to what your use allows; a run that needs a
+shows; a track that runs beside the horizon for hours keeps almost half its
+largest visibility unresolved at these ``lmax``. The difference falls slowly and
+not always monotonically with ``lmax``: with a source at Dec +45 it was 0.231 at
+``lmax = 16``, 0.174 at 24 and 0.214 at 32 (Dec -40: 0.148, 0.130, 0.157). Gate
+``v5`` passed the first and refused the second of those Dec +45 runs; ``v6``
+compares each with your tolerance, so the more accurate run is never the one
+refused. Set ``deficit_tolerance`` to what your use allows; a run that needs a
 rising sky to better than a few per cent needs ``rime``. The frame certificate
 passed in all 30 of these runs and in the 21 made with the scalar beam under
 ``ludwig3``. Its root error was at most 6.9e-6 rad (limit 2e-5) and its cube
@@ -812,7 +829,8 @@ with the same kind of frame are regular without a window and take none.
 How large an ``lmax`` this needs depends on that closest distance. On the fixture
 above with two polarized sources (4 m baselines, 50 MHz, scalar beam,
 ``quadrature_nside`` 32, or 16 for ``az_za`` up to ``lmax`` 32), tier 1c's residual
-as a fraction of the largest visibility and the gate's answer were:
+as a fraction of the largest visibility and tier 1c's answer under its ``v5``
+rule were:
 
 .. list-table::
    :header-rows: 1
@@ -840,12 +858,16 @@ as a fraction of the largest visibility and the gate's answer were:
      - 2.9e-4, passed
 
 At ``lmax = 16`` all three were refused, with residuals of 4.4e-3 to 8.0e-3. The
-residual of a windowed kernel falls unevenly, so a run can be refused on its tail
-factor alone, as the second row's was at ``lmax = 40`` (3.8 against a floor of 5);
-a different ``lmax`` then helps. ``celestial`` needs the larger quadrature: with
-its closest source at 22 degrees it failed tier 1a at ``lmax`` 32 with
-``quadrature_nside`` 16. A source within about 0.1 degrees of the singular point
-leaves no window, and the run keeps the ``l**-2`` convergence and is refused.
+residual of a windowed kernel falls unevenly, so the ``v5`` rule could refuse a
+run on its tail factor alone, as the second row's was at ``lmax = 40`` (3.8
+against a floor of 5) though it was the more accurate. Under gate ``v6`` tier 1c
+is recorded and the residual reaches the decision through tier 2's measured
+difference, which includes it. With its closest source at 22 degrees,
+``celestial`` failed tier 1a at ``lmax`` 32 with ``quadrature_nside`` 16; under
+``v6`` that is recorded and decides nothing. A source within about 0.1 degrees of the singular point
+leaves no window, and the run keeps the ``l**-2`` convergence: its accuracy bound
+falls slowly with ``lmax``, and tier 2 refuses it wherever the bound is above your
+``deficit_tolerance``.
 ``ludwig3`` or a full-efield beam has no such limit and is the better choice where
 the frame is free.
 
@@ -855,27 +877,33 @@ frame is singular; it joins 1 at the horizon with seven continuous derivatives.
 It costs a residual of 2.2e-4 to 2.9e-4 of the largest visibility on this fixture
 at ``lmax = 16``, which falls about 7000 times by ``lmax = 24``.
 
-**What the gate refuses.** Tier 1a compares two quadratures of the same truncated
-harmonic sum without the horizon, and tier 1b two quadratures of the production
-cube, so a kernel that converges slowly in ``l`` passes both. Tier 1c measures the
-convergence itself: the horizon-free cube on the ``qcheck`` quadrature, at
+**What the gate measures and refuses.** Tier 1a compares two quadratures of the
+same truncated harmonic sum without the horizon, and tier 1b two quadratures of
+the production cube, so a kernel that converges slowly in ``l`` passes both.
+Tier 1c measures the convergence itself: the horizon-free cube on the ``qcheck`` quadrature, at
 ``lmax`` and at the reserved ``lcheck``, against the exact horizon-free direct sum
 over the same directions and exposures (Gauss-Legendre in time, 128 nodes per
-exposure, with the 64-node difference added as its own bound). A run passes it
-when the residual at ``lmax`` is at most ``1e-8`` of the largest horizon-free
-direct visibility ``V``, or when it is at most ``1e-3 * V`` *and* falls from
-``lmax`` to ``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``. Both limits are
+exposure, with the 64-node difference added as its own bound). Its ``v5`` rule passes a
+residual at ``lmax`` of at most ``1e-8`` of the largest horizon-free direct
+visibility ``V``, or one of at most ``1e-3 * V`` that falls from ``lmax`` to
+``lcheck`` by at least ``max((lcheck / lmax)**6, 5)``. Both limits are
 fractions of ``V`` with no absolute floor, so a sky scaled by any factor gets the
 same decision. The residual bound matters where the fringe and the beam are not
 yet resolved at ``lmax``: there the smooth part of the kernel falls fast whatever
 its size and would carry the factor over the floor on its own.
 
-Tier 2 compares the production cube with the certificate's direct cube. The
-difference must fall from ``lmax/4`` to ``lmax/2`` to ``lmax``, by at least a
-factor of two in all, or already be within ``1e-8`` of the largest direct
-visibility, and it must be within ``deficit_tolerance``. The refusal is
-``MModeTruncationGateFailed``; its message names ``lmax``, every residual and
-limit, and how tier 1c decided. A run the gate refuses publishes nothing.
+Tier 2 measures the published cube against the certificate's direct sums at
+every cell, frozen frame and operational, each with its root-enclosure error,
+and passes when the operational one (``accuracy_bound_jy``) is within
+``deficit_tolerance`` of the largest direct visibility. The differences at
+``lmax/4`` and ``lmax/2`` are recorded as a diagnostic and decide nothing. Tiers 1a, 1b and 1c
+are recorded and printed and decide nothing either: everything they can see also shows in tier 2's per-cell difference,
+and their fixed limits are not monotone in the published cube's error. A pass
+therefore certifies one thing, stated in the record: every cell of the noiseless
+cube is within ``accuracy_bound_jy`` of the direct sum, and that is within your
+tolerance (a ``noise:`` section adds its noise after the gate). The refusal is ``MModeTruncationGateFailed``; its message leads with
+the bound, the tolerance and the reference, and names ``lmax``, every residual
+and limit. A run the gate refuses publishes nothing.
 
 **Gaussian sources.** A Gaussian is the ``rime`` solver's elliptical Gaussian
 written on the sphere through the orthographic coordinates ``(l, m)`` of its

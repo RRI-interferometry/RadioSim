@@ -377,18 +377,25 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: Intel Core i7-8700B, under the test session's CPU pin).  Both parametrized
 #: shapes printed the same value in each job.  The log gives only the digest,
 #: so no osx-64 cube was compared.
+#: Queue row M1 (gate ``v6``, compiled dense leaves, ``Q`` at the chain's
+#: instant) changed the governed ``solver.py`` and moved every cell through those
+#: bytes alone; no item of the row changes a published cube.  osx-arm64 Python
+#: 3.11 was ``32b3ab70...``; osx-arm64 measured on an M1 Pro, linux-64 on
+#: ``compute04``.  Its repair 1 changed ``solver.py`` again (the same bytes-only
+#: move; osx-arm64 Python 3.11 was ``0138ca92...``); the osx-64 cells still hold
+#: their earlier values.
 POINT_ONLY_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "32b3ab70a4d37a35fc74bf1a1e820cd9b776bc145685e19aa8ef57e3564fa339"
+        "bd47d8d7bbf60a05a8c17cab37e1ff51ea990971575b3d6b6c370c8968eea9e7"
     ),
     "osx-arm64-py312": (
-        "bccb920ec00aa19e72b93b13aa41bdf28693a3ed722042520c5d8d7be038430d"
+        "1c868aa9bccb8114dc2a619ada779a41488172c82e9b04ffbd86931786d296b9"
     ),
     "linux-64-py311": (
-        "3522a577e32b2a7b01a509ffce2f66167521411f6770f86cce9c60795d45e045"
+        "ae2715a1858dac81ac1667fd819033e15185d01354e18979487df69873027c5f"
     ),
     "linux-64-py312": (
-        "8c8604923a6372e97d7ff20b21534c5d7caa315bc32fd483bd66f2208c2b8a37"
+        "08becebf0e40c7591d546d76f6bf6c12ec7db62d50a997e485e7818fbefea678"
     ),
     "osx-64-py311": (
         "e065cda60caebffdfbbe68aa703c1babfe5cec221fc0a7b9188ef25dde9f35a1"

@@ -285,6 +285,7 @@ def solve_sky(
         ValueError: If the representation is not one of the three literals, or
             solves a HEALPix component without a ``healpix_pixel_measure``.
     """
+    from radiosim.core.visibility import point_sources_are_polarized
     from radiosim.core.visibility_healpix import calculate_visibility_healpix
 
     component_names = component_names_for_representation(sky_representation)
@@ -320,8 +321,11 @@ def solve_sky(
                 **stated,
             )
             element_count = len(source_arrays["ra_rad"])
-            # The point solver always runs the polarized path.
-            polarized = True
+            # The label states the kernel the point solver chose, from the same
+            # predicate: the Stokes-I specialization for an unpolarized sky.
+            polarized = polarized or point_sources_are_polarized(
+                source_arrays, frequencies
+            )
         else:
             if healpix_pixel_measure is None:
                 raise ValueError(

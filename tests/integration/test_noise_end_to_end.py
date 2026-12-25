@@ -144,16 +144,16 @@ def test_the_seed_changes_the_noise_but_not_the_parent(tmp_path: Path) -> None:
 #: the noiseless ones do.  No cube was compared here either.
 NOISY_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "8ce70b6259ca182496883d730a5d6b200f0f59f70253dbaa72fe19f7f81b0891"
+        "240a20ef0c7b1cdc56ebabc20b27cfccf3c3e71a1517879fb6d2f3a7ab1e58f3"
     ),
     "osx-arm64-py312": (
-        "a8e6f206f721842b182cde08313620d62df0c029442c8ae2596e4bd82a404a18"
+        "4942b42f31d4bbad3b7c498890e6cd83929ac6c6de05e6314eb21e2c85b205b2"
     ),
     "linux-64-py311": (
-        "3be4410f5a58f98d90f591dbb8e9baf5b54f73bfce1be2eed126178a29f7de75"
+        "3815209f34f2d3dcc52220158005fa1da5efa7a16e9a8e8d7575c082d835dec8"
     ),
     "linux-64-py312": (
-        "4f228d90ad0d8224349e0d69d648859628aa3e376e9a85b6ba012bdc624eec0b"
+        "283c0606bcb00bafff68a03e9ec5a39848ee085b270d60323796a7ca5130d5e6"
     ),
     "osx-64-py311": (
         "1ce44f14610661af836cc864e5ec06a7d51d7c35d8e5e9e0f7dabd3d51a0aaaa"
@@ -162,18 +162,24 @@ NOISY_HYBRID_SCIENTIFIC_SHA256 = {
         "c48269a6a3e1b4760921a86f20bfa355326015b9d6f3bed0d02238acf374b01d"
     ),
 }
+#: Queue row M1 moved the noiseless hybrid digest through the ``execution_path``
+#: label alone (an unpolarized sky: the Stokes-I point kernel, now ``"scalar"``).
+#: osx-arm64 Python 3.11 was ``dbb75f0b...``; osx-arm64 measured on an M1 Pro,
+#: linux-64 on ``compute04``; the osx-64 cells still hold their earlier values.
+#: The noisy digest above moved with it (the noise record names the noiseless
+#: digest), and was measured in a second run once the noiseless pin passed.
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
-        "dbb75f0b46e85e02d8de81d67493e52052230601bf9af26bae896bfe94fed407"
+        "280301f233b4ad181e0bbb5f2c033ce222409e104b1edbf790dd7ebfc496adfc"
     ),
     "osx-arm64-py312": (
-        "b30846504732854de4caca92fe125fd16aa70ad16004e7b696a77559a4cf8e82"
+        "3beadb6fa5ca9dc59a2c97b24edf88899b2f3f6b57b40e5273a7b64062a111dc"
     ),
     "linux-64-py311": (
-        "6af8c002c8bd2b2eb8e7063946d9b9d5a07ef929debfa097aa24d12ee65a1b58"
+        "aa37701dba7de203afa4a664e95da64e506bfb414eafbaa970b3c6278bda1eb8"
     ),
     "linux-64-py312": (
-        "ac0f276a10de805c1cd07375d49bcf7973ddddbd9f454f2069fa4bb62037cf59"
+        "30c52a69d137ada0992b8e0dfdc8c195029bcec1ae6b08ccd53dd408f694de30"
     ),
     "osx-64-py311": (
         "71b98c1157f1a6eff2e6089006c1aac2ea9127982a650a1a41d0a1b7e849fad0"
