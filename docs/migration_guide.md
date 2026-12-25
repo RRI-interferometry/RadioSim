@@ -76,6 +76,20 @@ release; `docs/changelog.rst` says which release each change shipped in.
   (`jax_device_index_forbidden`). Documents with `cpu` or `runtime_default` need
   no change and keep their digests.
 
+## PERF-001 benchmark records: a call size per bucket rule
+
+- `radiosim.benchmarks.PERF001_TARGET_KERNEL_PAIRS` is gone. Read
+  `PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY[policy]`: 131072 for
+  `pow2_compiled_v1`, 65536 for `quarter_octave_compiled_v1` (JAX on a CPU).
+- A record's production row names one of those two policies with its own call
+  size, and its source counts follow that rule; compute them with
+  `radiosim.core.source_bucketing.kernel_source_count`, not by rounding up to a
+  power of two.
+- A memory-scaling record's `policy_id` is `target_kernel_pairs_<target>_v1`
+  for the target it ran at.
+- `Simulator.get_memory_estimate()` passes the run's backend to the strategy;
+  a custom strategy's `get_memory_estimate` must accept a `backend` keyword.
+
 ## A FITS beam block states `angular_interpolation`
 
 `angular_interpolation` has no default any more. Add it to every `kind: fits`

@@ -237,9 +237,16 @@ def test_memory_estimate_uses_exact_canonical_time_count(tmp_path, monkeypatch):
     assert captured["kernel_n_sources"] == captured["n_sources"]
 
 
-def test_memory_estimate_uses_power_of_two_kernel_count_only_for_compilation(
+@pytest.mark.parametrize(
+    ("elementwise", "kernel_n_sources"),
+    [(False, 128), (True, 80)],
+    ids=["powers-of-two", "quarter-octaves"],
+)
+def test_memory_estimate_uses_the_backends_production_schedule(
     tmp_path,
     monkeypatch,
+    elementwise,
+    kernel_n_sources,
 ):
     simulator = Simulator.from_mapping(_mapping(tmp_path), base_dir=tmp_path)
     simulator.setup()
@@ -251,12 +258,18 @@ def test_memory_estimate_uses_power_of_two_kernel_count_only_for_compilation(
 
     monkeypatch.setattr(simulator._simulator, "get_memory_estimate", estimate)
     monkeypatch.setattr(simulator, "_solved_sky_element_count", lambda: 65)
-    simulator._backend = SimpleNamespace(supports_compilation=True, precision=None)
+    simulator._backend = SimpleNamespace(
+        supports_compilation=True,
+        elementwise_2x2_contraction=elementwise,
+        precision=None,
+    )
 
     simulator.get_memory_estimate()
 
     assert captured["n_sources"] == 65
-    assert captured["kernel_n_sources"] == 128
+    assert captured["kernel_n_sources"] == kernel_n_sources
+    # The strategy sizes the blocks and the leaf from the backend itself.
+    assert captured["backend"] is simulator._backend
 
 
 @pytest.mark.parametrize("preset_name", ["mixed", "extended"])
@@ -287,6 +300,7 @@ def test_memory_estimate_hands_the_run_precision_to_the_strategy_unscaled(
     monkeypatch.setattr(simulator._simulator, "get_memory_estimate", estimate)
     simulator._backend = SimpleNamespace(
         supports_compilation=False,
+        elementwise_2x2_contraction=False,
         precision=precision,
     )
 

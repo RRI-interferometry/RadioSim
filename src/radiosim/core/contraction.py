@@ -84,6 +84,13 @@ __all__ = [
 #: still executes one complete baseline at a time.
 _TARGET_KERNEL_PAIRS = 131_072
 
+#: The same target for a backend whose compiled contraction is elementwise
+#: (JAX on a CPU). Swept from 8192 to 131072 by row P2 on a Ryzen 9 5900X:
+#: 65536 was fastest, or within 3 %, on four of five problems (32768 on the
+#: fifth, 37 antennas with 100 sources), and the cubes were byte-identical at
+#: every size; 131072 took up to 1.19 times as long.
+_TARGET_ELEMENTWISE_KERNEL_PAIRS = 65_536
+
 #: The same target for plain NumPy, where a leaf's temporaries are allocated and
 #: released by the host allocator on every call. At ``_TARGET_KERNEL_PAIRS`` they
 #: are megabytes each and the kernel maps fresh pages for them every time; at
@@ -186,6 +193,18 @@ def baseline_contraction(
     is resolved once at trace time and never becomes a traced value inside the
     compiled graph.
     """
+    if backend.elementwise_2x2_contraction:
+        return _elementwise_contraction(
+            jones_p,
+            jones_q,
+            coherency,
+            phase,
+            envelope,
+            stokes_i,
+            feed_smearing,
+            backend=backend,
+        )
+
     jones_q_hermitian = backend.conjugate_transpose(jones_q)
 
     if coherency is None:
@@ -207,6 +226,66 @@ def baseline_contraction(
         factor = _feed_smearing_factor(feed_smearing, backend)
         product = product * factor
     return backend.stable_sum(product * weight[..., None, None], axis=-3)
+
+
+def _elementwise_contraction(
+    jones_p: Any,
+    jones_q: Any,
+    coherency: Any,
+    phase: Any,
+    envelope: Any,
+    stokes_i: Any,
+    feed_smearing: "FeedSmearing | None",
+    *,
+    backend: "ArrayBackend",
+) -> Any:
+    """:func:`baseline_contraction` with its 2x2 products written out.
+
+    The same sums in the same association, ``(J_p C) J_q^H`` entry by entry,
+    each entry ``a_i0 b_0j + a_i1 b_1j``. A backend whose
+    :attr:`~radiosim.backends.base.ArrayBackend.elementwise_2x2_contraction` is
+    ``True`` (JAX on a CPU) runs this: XLA fuses it into a few loops, where a
+    batched ``2x2`` ``dot_general`` runs one tiny matrix product per batch
+    element. Each of the four output entries is summed over sources on its own.
+    """
+    xp = backend.xp
+    if coherency is None and stokes_i is None:
+        raise ValueError(
+            "baseline_contraction requires stokes_i when coherency is None"
+        )
+    p00, p01 = jones_p[..., 0, 0], jones_p[..., 0, 1]
+    p10, p11 = jones_p[..., 1, 0], jones_p[..., 1, 1]
+    # (J_q^H)[k, j] = conj(J_q[j, k])
+    h00, h10 = xp.conj(jones_q[..., 0, 0]), xp.conj(jones_q[..., 0, 1])
+    h01, h11 = xp.conj(jones_q[..., 1, 0]), xp.conj(jones_q[..., 1, 1])
+    if coherency is None:
+        m00, m01, m10, m11 = p00, p01, p10, p11
+        weight = stokes_i * phase * envelope / 2.0
+    else:
+        c00, c01 = coherency[..., 0, 0], coherency[..., 0, 1]
+        c10, c11 = coherency[..., 1, 0], coherency[..., 1, 1]
+        m00 = p00 * c00 + p01 * c10
+        m01 = p00 * c01 + p01 * c11
+        m10 = p10 * c00 + p11 * c10
+        m11 = p10 * c01 + p11 * c11
+        weight = phase * envelope
+    entries = [
+        [m00 * h00 + m01 * h10, m00 * h01 + m01 * h11],
+        [m10 * h00 + m11 * h10, m10 * h01 + m11 * h11],
+    ]
+    if feed_smearing is not None:
+        factor = _feed_smearing_factor(feed_smearing, backend)
+        entries = [
+            [entries[i][j] * factor[..., i, j] for j in range(2)] for i in range(2)
+        ]
+    rows = [
+        xp.stack(
+            [backend.stable_sum(entries[i][j] * weight, axis=-1) for j in range(2)],
+            axis=-1,
+        )
+        for i in range(2)
+    ]
+    return xp.stack(rows, axis=-2)
 
 
 def _require_target_kernel_pairs(value: int | None) -> int | None:
@@ -417,9 +496,22 @@ def baseline_contraction_for(backend: "ArrayBackend") -> Any:
     """
     return _baseline_contraction_for_policy(
         backend,
-        target_kernel_pairs=_TARGET_KERNEL_PAIRS,
+        target_kernel_pairs=production_target_kernel_pairs(backend),
         leaf=_shared_leaf(backend),
     )
+
+
+def production_target_kernel_pairs(backend: "ArrayBackend") -> int:
+    """Return the pair target :func:`baseline_contraction_for` schedules.
+
+    ``_TARGET_ELEMENTWISE_KERNEL_PAIRS`` where the compiled contraction is
+    elementwise (JAX on a CPU), ``_TARGET_KERNEL_PAIRS`` on every other
+    backend. The benchmark harness and ``Simulator.get_memory_estimate`` read
+    the same function.
+    """
+    if backend.elementwise_2x2_contraction:
+        return _TARGET_ELEMENTWISE_KERNEL_PAIRS
+    return _TARGET_KERNEL_PAIRS
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,6 +562,8 @@ def _leaf_pair_target(backend: "ArrayBackend | None") -> int:
     """
     if backend is not None and backend.xp is np:
         return _TARGET_NUMPY_KERNEL_PAIRS
+    if backend is not None and backend.elementwise_2x2_contraction:
+        return _TARGET_ELEMENTWISE_KERNEL_PAIRS
     return _TARGET_KERNEL_PAIRS
 
 
@@ -590,7 +684,7 @@ def time_block_limit(
         return max(1, min(n_times, held, target // triples))
 
     eager = fitting(_TARGET_NUMPY_KERNEL_PAIRS)
-    compiled = min(_MAX_COMPILED_TIME_STEPS, fitting(_TARGET_KERNEL_PAIRS))
+    compiled = min(_MAX_COMPILED_TIME_STEPS, fitting(_leaf_pair_target(backend)))
     if backend is None:
         return max(eager, compiled)
     if not backend.supports_compilation:

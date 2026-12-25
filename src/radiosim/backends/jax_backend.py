@@ -501,12 +501,32 @@ class JAXBackend(ArrayBackend):
     @property
     @override
     def compile_scope(self) -> Hashable:
-        """The class: every instance traces a kernel to the same operations.
+        """The class and the contraction's formulation.
 
-        Device and dtypes reach a kernel through its operands, and JAX keys its
-        own cache on both.
+        Instances with the same :attr:`elementwise_2x2_contraction` trace a
+        kernel to the same operations: device and dtypes reach a kernel through
+        its operands, and JAX keys its own cache on both. A CPU and a GPU
+        backend in one process therefore get leaves of their own.
         """
-        return type(self)
+        return (type(self), self.elementwise_2x2_contraction)
+
+    @property
+    @override
+    def elementwise_2x2_contraction(self) -> bool:
+        """``True`` on a CPU device, ``False`` on a GPU or TPU.
+
+        On XLA's CPU runtime a batched ``2x2`` complex ``dot_general`` runs one
+        tiny matrix product per batch element. Row P2 measured the compiled
+        contraction at 15.3 s of a 21.2 s solve (37 antennas, 1000 sources) and
+        the same products written out elementwise at 1.74 s, on the same
+        operands. The bits are those of the ``dot`` where the Jones matrices and
+        coherencies are diagonal and differ otherwise, over 44 corpus documents,
+        by up to 4.4e-16 of the largest visibility at ``double`` and 2.9e-7 at
+        ``single`` (float32 round-off). Read from the resolved
+        device, so validation never asks. The GPU keeps :meth:`matmul` at
+        ``Precision.HIGHEST``, so its arithmetic is unchanged.
+        """
+        return str(self.device.platform) == "cpu"
 
     @property
     def compiled_calls(self) -> int:
@@ -539,7 +559,25 @@ class JAXBackend(ArrayBackend):
         Returns:
             JAX array committed to the device, so that what is computed from it
             stays there
+
+        An array that already is what the call asks for -- a concrete,
+        strongly typed array of that dtype, committed to this device and to it
+        alone -- is returned as it is: ``jnp.asarray`` and ``jax.device_put``
+        would return it unchanged, after two dispatches and a device context.
+        A small solve made about 500 such calls (row P2). Only on a CPU device
+        (:attr:`elementwise_2x2_contraction`, read from the resolved device):
+        a GPU or TPU keeps the code path it was measured on.
         """
+        if (
+            self.elementwise_2x2_contraction
+            and isinstance(arr, jax.Array)
+            and not isinstance(arr, jax.core.Tracer)
+            and not arr.weak_type
+            and arr.committed
+            and (dtype is None or arr.dtype == np.dtype(dtype))
+            and arr.devices() == {self.device}
+        ):
+            return arr
         return self.on_device(jnp.asarray, arr, dtype=dtype)
 
     @override

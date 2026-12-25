@@ -159,3 +159,34 @@ def test_steps_that_fill_a_leaf_alone_are_not_held_together() -> None:
     many = simulator.get_memory_estimate(37, 703, 1_024, 16, 1_000)
     assert many["details"]["time_block"] == 1
     assert many["working_bytes"] == one["working_bytes"]
+
+
+def test_the_backend_sets_the_blocks_and_leaf_the_solver_forms() -> None:
+    """NumPy cuts a leaf at 4096 triples, Dask takes one cell at a time.
+
+    ``backend=None`` keeps the largest blocks and target of any backend.
+    """
+    from radiosim.backends.dask_backend import DaskBackend
+    from radiosim.backends.numpy_backend import NumPyBackend
+
+    for method in (
+        VisibilitySimulator.get_memory_estimate,
+        RIMESimulator.get_memory_estimate,
+    ):
+        parameter = inspect.signature(method).parameters["backend"]
+        assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+        assert parameter.default is None
+    simulator = RIMESimulator()
+    shape = (37, 703, 100, 16)
+    bound = simulator.get_memory_estimate(*shape)["details"]
+    numpy = simulator.get_memory_estimate(*shape, backend=NumPyBackend())["details"]
+    dask = simulator.get_memory_estimate(
+        *shape, backend=DaskBackend(chunks="whole_array")
+    )["details"]
+
+    assert bound["target_kernel_pairs"] == 131_072
+    assert numpy["target_kernel_pairs"] == 4_096
+    assert numpy["max_kernel_pair_count"] <= 4_096
+    assert numpy["max_kernel_pair_count"] < bound["max_kernel_pair_count"]
+    assert dask["target_kernel_pairs"] == 131_072
+    assert (dask["channel_block"], dask["time_block"]) == (1, 1)

@@ -164,6 +164,67 @@ Changed (m-mode gate v6, dense stages, execution path)
 Changed
 ^^^^^^^
 
+- **JAX on a CPU is 1.4 to 6.8 times faster on the ten problems of the
+  guide's table, and faster than NumPy on nine of them, with four CPU threads
+  against NumPy's one** (backends guide, "JAX on a CPU"). XLA's
+  CPU runtime executed the contraction's batched ``2x2`` ``jnp.matmul`` as one
+  tiny matrix product per batch element: 15.3 s of a 21.2 s solve with 37
+  antennas and 1000 sources. On a CPU device the JAX backend now reports the new
+  ``ArrayBackend.elementwise_2x2_contraction``, and its compiled direct-sum
+  contraction (not the m-mode dense stages) writes the products out entry by entry in the same association, pads the source
+  axis to four sizes per octave instead of a power of two (up to a quarter of
+  the computed sources were zeros), and aims at 65536 baseline-cell-source
+  triples a call instead of 131072. ``JAXBackend.asarray`` returns an array
+  that is already committed to its device with the asked dtype instead of
+  converting it again, on a CPU device. Repeated solves on a Ryzen 9 5900X
+  with four CPUs: 19.1 to 4.6 s (NumPy 14.3 s) for 37 antennas and 1000
+  sources, 14.4 to 2.3 s (NumPy 8.4 s) for HEALPix ``nside: 16``, 0.27 to
+  0.19 s (NumPy 0.12 s) for 7 antennas and 100 sources, where JAX-CPU stays
+  slower. The ``pixi run bench`` workloads (two antennas, and the rows for the
+  newer terms) took 0.59 to 1.07 of their earlier JAX-CPU time and are still
+  slower than NumPy, the 128-tile MWA one excepted. At 7 antennas and 1000
+  sources the margin is thin and depends on the run: JAX-CPU was slower on one
+  CPU thread (1.2 to 1.5 times the NumPy time), for one channel and one time
+  step, and in an independent run with a ``jones:`` block on another sky
+  (1.21 times); in ours with a ``jones:`` block it took 0.87 to 0.92 of it.
+  At 37 antennas over 16 channels and 10 time steps it was faster from 100
+  sources up, on four threads and on one (100 sources on a quiet node: 1.14
+  to 1.18 s on one thread against NumPy's 1.64 to 1.65 s); with 10 sources
+  four threads were level and one slower. One channel of one time step at 37
+  antennas was faster only with 1000 sources on four threads and otherwise
+  took 1.2 to 2.2 times the NumPy time; an independent run measured the same
+  pattern. JAX-CPU cubes were byte-identical before and after on six of ten
+  problems and changed in the last bits on four (at most 6.3e-16 of the
+  largest visibility); 39 ``double`` documents stay within 6.6e-16 of NumPy,
+  inside the ``rtol = 1e-12`` tolerance. The elementwise products alone are
+  not bit-identical to XLA's ``dot``: on 44 corpus documents they left the 15
+  with diagonal Jones matrices and coherencies byte-identical and moved the
+  others by up to 4.4e-16 of the largest visibility at ``double`` and 2.9e-7
+  at ``single``. NumPy,
+  Dask and GPU arithmetic is unchanged: their kernel keeps ``matmul``, powers
+  of two and 131072 triples, and a GPU backend gets a kernel of its own
+  (``JAXBackend.compile_scope`` is now the class and the formulation). The
+  first call in a process may compile more shapes on a drifting sky, up to
+  four times as many.
+- **The PERF-001 benchmark records name the call size of their bucket
+  rule.** ``radiosim.benchmarks.PERF001_TARGET_KERNEL_PAIRS`` (131072) is
+  replaced by ``PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY``:
+  ``pow2_compiled_v1`` with 131072 triples a call, and the new record policy
+  ``quarter_octave_compiled_v1`` with 65536, the JAX-CPU rule. A record's
+  production row must carry one of these pairs and source counts that follow
+  its rule (``radiosim.core.source_bucketing.kernel_source_count``). The
+  memory-scaling record's policy id is now
+  ``target_kernel_pairs_<target>_v1`` for the target it ran at, no longer
+  always ``target_kernel_pairs_131072_v1``. ``VisibilitySimulator`` and
+  ``RIMESimulator.get_memory_estimate`` take a keyword-only ``backend``; the
+  RIME estimate then sizes its channel and time blocks and its leaf from the
+  solver's own rules for that backend (``None`` keeps the largest of any
+  backend, an upper bound). ``Simulator.get_memory_estimate`` passes the run's
+  backend and the source count its production rule pads to: for 100 sources,
+  112 sources and 65536 triples a leaf on JAX-CPU, 100 and 4096 on NumPy, 100
+  and 131072 on Dask, where it reported 128 and 131072 on JAX-CPU and 131072 on
+  NumPy. The count is the whole sky's, so the estimate is an upper bound when
+  the horizon cuts sources.
 - **``get_backend("jax")`` must name its device.** A bare call, or
   ``device=None``, raises the new ``JAXDeviceRequiredError`` (a ``ValueError``,
   exported from ``radiosim.backends``) naming the four readings ``cpu``,

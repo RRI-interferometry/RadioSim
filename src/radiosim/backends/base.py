@@ -179,6 +179,19 @@ class ArrayBackend(ABC):
         """
         return None
 
+    @property
+    def elementwise_2x2_contraction(self) -> bool:
+        """Whether the compiled contraction writes its 2x2 products out elementwise.
+
+        ``False``, the default, keeps :meth:`matmul`, the reference arithmetic
+        NumPy, Dask and the GPU run. The JAX backend on a CPU device returns
+        ``True``: XLA's CPU runtime executes a batched ``2x2`` complex matrix
+        product as one tiny matrix product per batch element, which made the
+        compiled contraction about nine times slower than the same sums written
+        as elementwise products (row P2, ``docs/user_guide/backends.rst``).
+        """
+        return False
+
     def get_real_dtype(
         self,
         component: str | None = None,

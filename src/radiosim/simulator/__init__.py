@@ -12,7 +12,9 @@ Current Implementations
     - Array work routed through the selected NumPy/JAX/Dask backend, one
       compiled kernel under JAX. ``RIMESimulator.supports_gpu`` is ``True``:
       one NVIDIA GPU was measured, slower than NumPy on small problems. JAX on
-      CPU has not been measured to be faster than NumPy
+      a CPU was measured faster than NumPy on larger problems and slower on
+      small ones, more of them when JAX has one CPU thread (backends guide,
+      "JAX on a CPU")
 - **mmode**: m-mode full-sidereal harmonic forward model
     - A second *complete* forward model, not an optimization of the direct sum
     - Full Stokes: ``supports_polarization`` is ``True``, and a payload with

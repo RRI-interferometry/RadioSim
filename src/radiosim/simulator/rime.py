@@ -30,7 +30,7 @@ import numpy as np
 from typing_extensions import override
 
 from radiosim.core.contraction import (  # pyright: ignore[reportPrivateUsage]
-    _TARGET_KERNEL_PAIRS,
+    _leaf_pair_target,
     channel_blocks,
     time_block_limit,
 )
@@ -414,6 +414,7 @@ class RIMESimulator(VisibilitySimulator):
         polarized: bool = True,
         *,
         kernel_n_sources: int | None = None,
+        backend: "ArrayBackend | None" = None,
         precision: PrecisionConfig | None = None,
     ) -> dict[str, Any]:
         """
@@ -443,9 +444,16 @@ class RIMESimulator(VisibilitySimulator):
             matrices for an I-only sky.
         kernel_n_sources : int, optional
             Source-axis size actually presented to the contraction. ``None``
-            uses ``n_sources``. A compiling backend can pass the next
-            power-of-two bucket, which remains strictly less than twice the
-            positive logical count.
+            uses ``n_sources``. A compiling backend can pass the bucket its
+            production rule schedules (the next power of two, or the next
+            quarter octave for JAX on a CPU), which remains strictly less than
+            twice the positive logical count.
+        backend : ArrayBackend, optional
+            The run's backend. The channel and time blocks and the pair target
+            of one contraction leaf are then the ones the solver forms on it
+            (4096 triples on NumPy, 65536 on JAX on a CPU, 131072 otherwise).
+            ``None`` uses the largest blocks and target of any backend, an upper
+            bound.
         precision : PrecisionConfig, optional
             The run's precision. Each array is sized at the dtype its role
             uses: the output at ``output``; Jones, beam, coherency and
@@ -464,6 +472,7 @@ class RIMESimulator(VisibilitySimulator):
             n_sources,
             kernel_n_sources,
         )
+        target_kernel_pairs = _leaf_pair_target(backend)
         resolved = precision if precision is not None else PrecisionConfig.double()
 
         def _complex_size(component: str) -> int:
@@ -510,6 +519,7 @@ class RIMESimulator(VisibilitySimulator):
                 n_baselines=n_baselines,
                 n_sources=resolved_kernel_sources,
                 has_envelope=has_envelope,
+                backend=backend,
             )
             steps = time_block_limit(
                 n_frequencies,
@@ -518,6 +528,7 @@ class RIMESimulator(VisibilitySimulator):
                 n_baselines=n_baselines,
                 n_sources=resolved_kernel_sources,
                 has_envelope=has_envelope,
+                backend=backend,
             )
             return len(channels[0]) if channels else 0, steps
 
@@ -591,7 +602,7 @@ class RIMESimulator(VisibilitySimulator):
         else:
             max_kernel_baselines = max(
                 1,
-                min(n_baselines, _TARGET_KERNEL_PAIRS // pairs_per_baseline),
+                min(n_baselines, target_kernel_pairs // pairs_per_baseline),
             )
         max_kernel_pair_count = max_kernel_baselines * pairs_per_baseline
 
@@ -670,7 +681,7 @@ class RIMESimulator(VisibilitySimulator):
                 "n_times": n_times,
                 "polarized": polarized,
                 "matrix_factor": matrix_factor,
-                "target_kernel_pairs": _TARGET_KERNEL_PAIRS,
+                "target_kernel_pairs": target_kernel_pairs,
                 "channel_block": channel_block,
                 "time_block": time_block,
                 "max_kernel_baselines": max_kernel_baselines,

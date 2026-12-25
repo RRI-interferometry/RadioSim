@@ -118,8 +118,8 @@ from radiosim.core.source_bucketing import (
     PRODUCTION_SOURCE_BUCKET_POLICY,
     _pad_host_repeated,
     _pad_host_zeros,
-    _require_source_bucket_policy,
     _resolve_source_bucket,
+    concrete_source_bucket_policy,
 )
 
 # The chain builder, the run-constant receptor terms, and the sidereal-time host
@@ -501,7 +501,7 @@ def _calculate_visibility_healpix(
     receptors = _require_receptors(receptors)
     jones_terms = _require_jones_terms(jones_terms)
     solver_execution = require_solver_execution(solver_execution)
-    source_bucket_policy = _require_source_bucket_policy(_source_bucket_policy)
+    source_bucket_policy = concrete_source_bucket_policy(_source_bucket_policy, backend)
     phase_center = _require_tracked_phase_center(phase_center)
     pixel_measure = _require_pixel_measure(pixel_measure)
     if sky_model.healpix is None:
@@ -1165,8 +1165,10 @@ def calculate_visibility_healpix(
     """Calculate HEALPix visibility with production source scheduling.
 
     The public surface intentionally has no evidence-policy control. Production
-    always uses power-of-two scheduling for compiling backends and identity
-    scheduling for noncompiling backends.
+    uses the backend's own source-bucket rule on compiling backends (powers of
+    two, or quarter octaves for JAX on a CPU; see
+    :func:`~radiosim.core.source_bucketing.production_source_bucket_policy`)
+    and identity scheduling on noncompiling ones.
     """
     return _calculate_visibility_healpix(
         sky_model=sky_model,

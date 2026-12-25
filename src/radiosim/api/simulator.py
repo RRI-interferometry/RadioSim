@@ -3078,22 +3078,26 @@ class Simulator:
                 "precision_factor": 1.0,
             }
 
-        # Get base memory estimate
-        logical_n_sources = self._solved_sky_element_count()
-        kernel_n_sources = logical_n_sources
-        if logical_n_sources > 0 and bool(
-            getattr(self._backend, "supports_compilation", False)
-        ):
-            kernel_n_sources = 1 << (logical_n_sources - 1).bit_length()
+        from radiosim.core.source_bucketing import production_kernel_source_count
 
+        backend = self._backend
+        if backend is None:
+            raise RuntimeError("Simulation setup did not publish a backend")
+        # The solvers' own scheduling rules, not a copy of them: the source
+        # count padded by the backend's production rule, and the blocks and leaf
+        # pair target the backend forms (4096 triples on NumPy). The count is the
+        # whole sky, so the estimate is an upper bound when the horizon cuts
+        # sources.
+        logical_n_sources = self._solved_sky_element_count()
         estimate = solver.get_memory_estimate(
             n_antennas=len(self.antennas),
             n_baselines=len(self.baselines),
             n_sources=logical_n_sources,
             n_frequencies=len(frequencies),
             n_times=len(self._resolved.observation.time_grid),
-            kernel_n_sources=kernel_n_sources,
-            precision=getattr(self._backend, "precision", None),
+            kernel_n_sources=production_kernel_source_count(logical_n_sources, backend),
+            backend=backend,
+            precision=backend.precision,
         )
         # The strategy already sized every array at the run's dtypes.
         estimate["precision_factor"] = 1.0

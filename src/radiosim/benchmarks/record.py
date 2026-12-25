@@ -36,7 +36,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Self, cast
+
+from radiosim.core.source_bucketing import kernel_source_count
 
 __all__ = [
     "BENCHMARK_SCHEMA_VERSION",
@@ -46,7 +49,7 @@ __all__ = [
     "PERF001_PROVENANCE_SCHEMA_VERSION",
     "PERF001_RETRACING_SCHEMA_VERSION",
     "PERF001_SOLVER_MEMORY_SCHEMA_VERSION",
-    "PERF001_TARGET_KERNEL_PAIRS",
+    "PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY",
     "PERF001_WORKLOAD_SCHEMA_VERSION",
     "RETRACING_SCHEMA_VERSION",
     "AcceleratorFacts",
@@ -392,7 +395,18 @@ PERF001_RETRACING_SCHEMA_VERSION = "radiosim.benchmark.perf001.retracing.v2"
 PERF001_BACKEND_RESOLUTION_SCHEMA_VERSION = (
     "radiosim.benchmark.perf001.backend_resolution.v1"
 )
-PERF001_TARGET_KERNEL_PAIRS = 131072
+#: The contraction pair target production pairs with each concrete source-bucket
+#: rule: both follow ``ArrayBackend.elementwise_2x2_contraction``. A unit test
+#: holds these equal to ``core.contraction``'s targets.
+PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY: Mapping[str, int] = MappingProxyType(
+    {
+        "pow2_compiled_v1": 131072,
+        "quarter_octave_compiled_v1": 65536,
+    }
+)
+_PERF001_PRODUCTION_TARGETS = frozenset(
+    PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY.values()
+)
 
 _LOWER_HEX_40 = re.compile(r"[0-9a-f]{40}\Z")
 _LOWER_HEX_64 = re.compile(r"[0-9a-f]{64}\Z")
@@ -405,7 +419,7 @@ _CHUNKED_PRODUCTION = "chunked_production"
 _UNBUCKETED_REFERENCE = "unbucketed_reference"
 _BUCKETED_PRODUCTION = "bucketed_production"
 _IDENTITY_BUCKET_POLICY = "identity_reference_v1"
-_PRODUCTION_BUCKET_POLICY = "pow2_compiled_v1"
+_PRODUCTION_BUCKET_POLICIES = frozenset(PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY)
 _BACKEND_RESOLUTION_COMPARISON_IDS = {
     ("get_backend_auto", "auto"): "p-c-get-backend-auto-v1",
     ("get_device_resources_default", "default"): (
@@ -768,7 +782,7 @@ class MemoryScalingRecordV2(_Perf001Record):
             )
         expected_policy_id = {
             _UNCHUNKED_REFERENCE: "unbounded_reference_v1",
-            _CHUNKED_PRODUCTION: "target_kernel_pairs_131072_v1",
+            _CHUNKED_PRODUCTION: f"target_kernel_pairs_{self.target_kernel_pairs}_v1",
         }[self.implementation_state]
         if self.context.policy_id != expected_policy_id:
             raise _perf001_error(
@@ -861,10 +875,12 @@ class MemoryScalingRecordV2(_Perf001Record):
                     "unchunked_reference must make one logical-baseline call",
                 )
         else:
-            if self.target_kernel_pairs != PERF001_TARGET_KERNEL_PAIRS:
+            target = self.target_kernel_pairs
+            if target not in _PERF001_PRODUCTION_TARGETS:
                 raise _perf001_error(
                     "target_kernel_pairs",
-                    f"chunked_production must use {PERF001_TARGET_KERNEL_PAIRS}",
+                    "chunked_production must use a production target, one of "
+                    f"{sorted(_PERF001_PRODUCTION_TARGETS)}",
                 )
             if logical_n_baselines == 0 or kernel_n_sources == 0:
                 expected_chunks = (logical_n_baselines,)
@@ -873,7 +889,7 @@ class MemoryScalingRecordV2(_Perf001Record):
                     1,
                     min(
                         logical_n_baselines,
-                        PERF001_TARGET_KERNEL_PAIRS // kernel_n_sources,
+                        target // kernel_n_sources,
                     ),
                 )
                 expected_chunks = tuple(
@@ -885,11 +901,11 @@ class MemoryScalingRecordV2(_Perf001Record):
                     "kernel_baseline_chunks",
                     "must be the exact stable production chunk sequence",
                 )
-            limit = max(PERF001_TARGET_KERNEL_PAIRS, kernel_n_sources)
+            limit = max(target, kernel_n_sources)
             if max_kernel_pair_count > limit:
                 raise _perf001_error(
                     "max_kernel_pair_count",
-                    f"must be at most max({PERF001_TARGET_KERNEL_PAIRS}, S)",
+                    f"must be at most max({target}, S)",
                 )
         for field_name in (
             "synthetic_input_bytes_excluded",
@@ -899,8 +915,46 @@ class MemoryScalingRecordV2(_Perf001Record):
         _require_string(self.notes, field_name="notes")
 
 
-def _power_of_two_bucket(count: int) -> int:
-    return 0 if count == 0 else 1 << (count - 1).bit_length()
+def _require_bucket_policy_and_target(
+    *,
+    implementation_state: str,
+    bucket_policy: str,
+    target_kernel_pairs: int | None = None,
+) -> None:
+    """Check a source-bucket row's policy and, if it has one, its pair target."""
+    if implementation_state == _UNBUCKETED_REFERENCE:
+        if bucket_policy != _IDENTITY_BUCKET_POLICY:
+            raise _perf001_error(
+                "bucket_policy",
+                f"{implementation_state} requires {_IDENTITY_BUCKET_POLICY!r}",
+            )
+        if (
+            target_kernel_pairs is not None
+            and target_kernel_pairs not in _PERF001_PRODUCTION_TARGETS
+        ):
+            raise _perf001_error(
+                "target_kernel_pairs",
+                "must be a production target, one of "
+                f"{sorted(_PERF001_PRODUCTION_TARGETS)}",
+            )
+        return
+    if implementation_state != _BUCKETED_PRODUCTION:
+        raise _perf001_error(
+            "implementation_state",
+            "must be unbucketed_reference or bucketed_production",
+        )
+    if bucket_policy not in _PRODUCTION_BUCKET_POLICIES:
+        raise _perf001_error(
+            "bucket_policy",
+            f"{implementation_state} requires one of "
+            f"{sorted(_PRODUCTION_BUCKET_POLICIES)}",
+        )
+    expected_target = PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY[bucket_policy]
+    if target_kernel_pairs is not None and target_kernel_pairs != expected_target:
+        raise _perf001_error(
+            "target_kernel_pairs",
+            f"bucket_policy {bucket_policy!r} is paired with {expected_target}",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1017,39 +1071,23 @@ class SolverMemoryRecord(_Perf001Record):
             self.target_kernel_pairs,
             field_name="target_kernel_pairs",
         )
-        if self.target_kernel_pairs != PERF001_TARGET_KERNEL_PAIRS:
-            raise _perf001_error(
-                "target_kernel_pairs",
-                f"must equal the production target {PERF001_TARGET_KERNEL_PAIRS}",
-            )
-        expected_state = {
-            _UNBUCKETED_REFERENCE: _IDENTITY_BUCKET_POLICY,
-            _BUCKETED_PRODUCTION: _PRODUCTION_BUCKET_POLICY,
-        }
-        expected_policy = expected_state.get(self.implementation_state)
-        if expected_policy is None:
-            raise _perf001_error(
-                "implementation_state",
-                "must be unbucketed_reference or bucketed_production",
-            )
-        if self.bucket_policy != expected_policy:
-            raise _perf001_error(
-                "bucket_policy",
-                f"{self.implementation_state} requires {expected_policy!r}",
-            )
+        _require_bucket_policy_and_target(
+            implementation_state=self.implementation_state,
+            bucket_policy=self.bucket_policy,
+            target_kernel_pairs=self.target_kernel_pairs,
+        )
         if self.context.policy_id != self.bucket_policy:
             raise _perf001_error(
                 "context.policy_id", "must equal the measured bucket_policy"
             )
-        expected_counts = (
-            logical_counts
-            if self.implementation_state == _UNBUCKETED_REFERENCE
-            else tuple(_power_of_two_bucket(count) for count in logical_counts)
+        expected_counts = tuple(
+            kernel_source_count(count, policy=self.bucket_policy)
+            for count in logical_counts
         )
         if kernel_counts != expected_counts:
             raise _perf001_error(
                 "kernel_source_counts",
-                "must follow the row's identity or power-of-two bucket policy",
+                "must follow the row's bucket policy",
             )
         _require_nonnegative_int(self.peak_host_bytes, field_name="peak_host_bytes")
         _require_string(self.notes, field_name="notes")
@@ -1234,20 +1272,10 @@ class RetracingRecordV2(_Perf001Record):
                 "context.compilation_used",
                 "retracing evidence requires a compiling backend",
             )
-        expected_policy = {
-            _UNBUCKETED_REFERENCE: _IDENTITY_BUCKET_POLICY,
-            _BUCKETED_PRODUCTION: _PRODUCTION_BUCKET_POLICY,
-        }.get(self.implementation_state)
-        if expected_policy is None:
-            raise _perf001_error(
-                "implementation_state",
-                "must be unbucketed_reference or bucketed_production",
-            )
-        if self.bucket_policy != expected_policy:
-            raise _perf001_error(
-                "bucket_policy",
-                f"{self.implementation_state} requires {expected_policy!r}",
-            )
+        _require_bucket_policy_and_target(
+            implementation_state=self.implementation_state,
+            bucket_policy=self.bucket_policy,
+        )
         if self.context.policy_id != self.bucket_policy:
             raise _perf001_error(
                 "context.policy_id", "must equal the measured bucket_policy"
@@ -1273,15 +1301,14 @@ class RetracingRecordV2(_Perf001Record):
                 "kernel_source_counts",
                 "must have one entry per logical_source_counts entry",
             )
-        expected_counts = (
-            logical_counts
-            if self.implementation_state == _UNBUCKETED_REFERENCE
-            else tuple(_power_of_two_bucket(count) for count in logical_counts)
+        expected_counts = tuple(
+            kernel_source_count(count, policy=self.bucket_policy)
+            for count in logical_counts
         )
         if kernel_counts != expected_counts:
             raise _perf001_error(
                 "kernel_source_counts",
-                "must follow the row's identity or power-of-two bucket policy",
+                "must follow the row's bucket policy",
             )
         _require_positive_int(
             self.distinct_logical_source_counts,

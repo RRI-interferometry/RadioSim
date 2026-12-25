@@ -174,9 +174,9 @@ def test_no_accelerator_named_extra_is_published() -> None:
     """No installable extra may be named for a device RadioSim never measured.
 
     The only compiled kernel is a per-(time, frequency) contraction inside
-    host-side Python loops, and measured JAX runs are slower than NumPy, so an
-    extra such as ``gpu-cuda`` would be a packaging-level capability claim with
-    nothing behind it. A device-named extra may return when a measured
+    host-side Python loops, and measured JAX runs are slower than NumPy on small
+    problems, so an extra such as ``gpu-cuda`` would be a packaging-level
+    capability claim with nothing behind it. A device-named extra may return when a measured
     accelerator run exists.
     """
     pyproject = _read_toml(ROOT / "pyproject.toml")

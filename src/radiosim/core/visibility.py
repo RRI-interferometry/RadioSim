@@ -110,8 +110,8 @@ from radiosim.core.source_bucketing import (
     _pad_host_repeated,
     _pad_host_zeros,
     _pad_reference_frequencies,
-    _require_source_bucket_policy,
     _resolve_source_bucket,
+    concrete_source_bucket_policy,
 )
 from radiosim.jobs.hooks import checkpoint_share
 
@@ -672,7 +672,7 @@ def _calculate_visibility(
     receptors = _require_receptors(receptors)
     jones_terms = _require_jones_terms(jones_terms)
     solver_execution = require_solver_execution(solver_execution)
-    source_bucket_policy = _require_source_bucket_policy(_source_bucket_policy)
+    source_bucket_policy = concrete_source_bucket_policy(_source_bucket_policy, backend)
     phase_center = _require_tracked_phase_center(phase_center)
     # Every sample centre must lie inside the pinned Earth-orientation table
     # before any solver computation; the whole body runs under that table.
@@ -1421,8 +1421,10 @@ def calculate_visibility(
     """Calculate point-source visibility with production source scheduling.
 
     The private evidence control is deliberately absent from this public
-    signature. Production always uses the reviewed power-of-two policy, which
-    is an identity operation for backends that do not compile.
+    signature. Production uses the backend's own source-bucket rule (powers of
+    two, or quarter octaves for JAX on a CPU; see
+    :func:`~radiosim.core.source_bucketing.production_source_bucket_policy`),
+    which is an identity operation for backends that do not compile.
     """
     return _calculate_visibility(
         instrument=instrument,

@@ -61,8 +61,9 @@ dependencies = [
 # The JAX backend. One extra, named for the library it installs rather than
 # for a device. The `gpu`, `gpu-cuda`, `gpu-rocm` and `tpu` extras were removed
 # when no accelerator had been measured. One NVIDIA GPU has been since
-# (docs/user_guide/backends.rst, "First GPU run"); every measured JAX-CPU run is
-# slower than NumPy. A user with their own accelerator installs the vendor JAX
+# (docs/user_guide/backends.rst, "First GPU run"); JAX on a CPU was faster than
+# NumPy on larger problems and slower on small ones ("JAX on a CPU" there). A
+# user with their own accelerator installs the vendor JAX
 # wheel directly.
 jax = [
     "jax>=0.4.20",
