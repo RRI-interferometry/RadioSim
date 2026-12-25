@@ -104,7 +104,13 @@ class RunJob:
         self._last_progress_write = 0.0
         #: Finished time steps, or ``None`` before a time-step solve begins.
         self._steps_done: int | None = None
+        #: The planned steps the solve declared, and the floor a resume's stored
+        #: passes put under the planned count shown.
+        self._planned_declared = 0
+        self._planned_floor = 0
         self._noted_error: dict[str, str] | None = None
+        #: Set once the final state is being written: nothing counts after it.
+        self._ended = False
 
     # ------------------------------------------------------------------ record
     @property
@@ -155,8 +161,22 @@ class RunJob:
         self.check_cancel()
 
     def begin_progress(self, *, unit: str, planned: int | None) -> None:
+        """Start counting; a resume starts from every step its checkpoint holds.
+
+        The stored steps are counted at once, not as each share restores them.
+        While the run goes on, ``done`` counts the steps handed to the
+        checkpoint; when it stops, :meth:`finish` replaces it with the steps the
+        block files hold.
+        """
         with self._lock:
-            self._steps_done = 0 if unit == "time_step" else None
+            self._steps_done = None
+            if unit == "time_step":
+                store = self.checkpoints
+                self._steps_done = 0 if store is None else store.stored_steps
+                self._planned_floor = 0 if store is None else store.stored_pass_steps
+                self._planned_declared = int(planned or 0)
+                if planned is not None:
+                    planned = max(self._planned_declared, self._planned_floor)
             self._write(
                 sync=False,
                 progress={"unit": unit, "done": self._steps_done, "planned": planned},
@@ -166,8 +186,9 @@ class RunJob:
         with self._lock:
             if self._steps_done is None:
                 return
+            self._planned_declared += int(steps)
             progress = dict(self._record.progress or {})
-            progress["planned"] = int(progress.get("planned") or 0) + int(steps)
+            progress["planned"] = max(self._planned_declared, self._planned_floor)
             progress["done"] = self._steps_done
             self._write(sync=False, progress=progress)
 
@@ -179,6 +200,11 @@ class RunJob:
         """
         write = False
         with self._lock:
+            if self._ended:
+                # A worker that outlived its pass (a signal handler that is not
+                # the job's raised while the pass waited): it neither counts
+                # nor goes on computing.
+                raise RunCancelled(f"run {self.run_id} has ended")
             if self._steps_done is not None:
                 self._steps_done += count
                 now = time.monotonic()
@@ -246,6 +272,7 @@ class RunJob:
         """Write the final state, then run the notification (never decisive)."""
         with self._lock:
             self._cooperative = True  # nothing may be interrupted from here
+            self._ended = True
             summary = None
             if state == "failed":
                 summary = (
@@ -257,12 +284,36 @@ class RunJob:
                 }
             elif state == "cancelled":
                 summary = {"type": "RunCancelled", "message": "cancelled on request"}
+            changes: dict[str, Any] = {}
+            if self.checkpoints is not None and state != "finished":
+                # Close the store (no share writes from here, a worker still
+                # running included), then count what its block files hold:
+                # the stopped run's ``done`` is exactly what a resume restores.
+                stored = self.checkpoints.close()
+                if self._steps_done is not None:
+                    self._steps_done = stored
+                elif self._record.progress is not None or stored:
+                    changes["progress"] = {
+                        "unit": "time_step",
+                        "planned": None,
+                        **(self._record.progress or {}),
+                        "done": stored,
+                    }
+            unsaved = [] if self.checkpoints is None else self.checkpoints.unsaved
+            if unsaved:
+                # Finished steps the stopping run could not write (a full disk,
+                # say): kept beside the error, which they do not replace.
+                changes["resume"] = {
+                    **(self._record.resume or {}),
+                    "unsaved_steps": [dict(entry) for entry in unsaved],
+                }
             self._write(
                 sync=True,
                 state=state,
                 phase="ended",
                 ended_utc=utc_now(),
                 error=summary,
+                **changes,
             )
             if self.checkpoints is not None:
                 # A finished run needs no resume: its checkpoints go.  Any
@@ -374,7 +425,23 @@ def job(
         except CheckpointError as exc:
             raise ResumeRefusedError(str(exc), exit_status=EXIT_ALIVE) from exc
         checkpoints = handle_store
+        # The steps the verified files hold, recorded before anything can stop
+        # this resume: a killed run's record counted progress, not files.
+        stored = handle_store.census()
+        progress = (
+            None
+            if previous.progress is None and not stored
+            else {
+                "unit": "time_step",
+                "planned": None,
+                **(previous.progress or {}),
+                "done": stored,
+            }
+        )
         block = dict(previous.resume or {})
+        # Steps the previous process could not write are its history, kept in
+        # its ``resumes`` entry; this process names only what it fails to write.
+        previous_unsaved = block.pop("unsaved_steps", None)
         block["resumes"] = [
             *list(block.get("resumes") or []),
             {
@@ -386,6 +453,7 @@ def job(
                     None if previous.error is None else dict(previous.error)
                 ),
                 "previous_cancel_requested_utc": previous.cancel_requested_utc,
+                "previous_unsaved_steps": previous_unsaved,
             },
         ]
         record = dataclasses.replace(
@@ -401,6 +469,7 @@ def job(
             error=None,
             cancel_requested_utc=None,
             notification=None,
+            progress=progress,
             resume=block,
         )
     else:
@@ -569,7 +638,27 @@ def run_cli_job(
         return 1
     finally:
         root.removeHandler(capture)
+        _echo_unsaved(handle)
     return 0
+
+
+def _echo_unsaved(handle: RunJob | None) -> None:
+    """Name on stderr the finished steps a stopping run could not write."""
+    import click
+
+    from radiosim.jobs.checkpoint import unsaved_message
+
+    store = None if handle is None else handle.checkpoints
+    for entry in [] if store is None else store.unsaved:
+        click.echo(
+            unsaved_message(
+                int(entry["pass"]),
+                int(entry["first"]),
+                int(entry["stop"]),
+                str(entry["error"]),
+            ),
+            err=True,
+        )
 
 
 class _LastErrorHandler(logging.Handler):

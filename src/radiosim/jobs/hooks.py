@@ -89,18 +89,34 @@ _ACTIVE_PASS: ContextVar[PassCheckpoint | None] = ContextVar(
 
 @contextmanager
 def checkpoint_pass(*, label: str, n_times: int, workers: int) -> Iterator[None]:
-    """Open the next checkpoint pass of the active job, if it checkpoints."""
+    """Open the next checkpoint pass of the active job, if it checkpoints.
+
+    When the pass ends with an exception (a cancel, a signal or a failure), the
+    finished blocks of every share are committed before the exception goes on,
+    so a stopped run loses no block that finished before the stop was observed.
+    """
     job = _ACTIVE_JOB.get()
     store = None if job is None else job.checkpoints
     if store is None:
         yield
         return
-    token = _ACTIVE_PASS.set(
-        store.open_pass(label=label, n_times=n_times, workers=workers)
-    )
+    pass_ = store.open_pass(label=label, n_times=n_times, workers=workers)
+    token = _ACTIVE_PASS.set(pass_)
     try:
         yield
+    except GeneratorExit:
+        raise
+    except BaseException as error:
+        # A cancel or a failure ends the pass.  ``execute_time_blocks`` has
+        # waited for its workers (unless a signal handler that is not the
+        # job's raised during that wait), so each share's finished blocks that
+        # the checkpoint interval had not yet written are written here.
+        pass_.commit_finished(error)
+        raise
     finally:
+        # From here no share of this pass writes, even a worker still running:
+        # its write is refused under the store's lock and dropped.
+        pass_.close()
         _ACTIVE_PASS.reset(token)
 
 
