@@ -207,6 +207,7 @@ def test_production_selects_each_backends_own_source_bucket_rule() -> None:
     from radiosim.core.source_bucketing import (
         PRODUCTION_SOURCE_BUCKET_POLICY,
         concrete_source_bucket_policy,
+        production_kernel_source_count,
         production_source_bucket_policy,
     )
 
@@ -216,6 +217,9 @@ def test_production_selects_each_backends_own_source_bucket_rule() -> None:
         "numpy": "pow2_compiled_v1",
         "dask": "pow2_compiled_v1",
     }
+    # What the memory estimate reports for 100 sources: padded only where
+    # the backend compiles.
+    expected_count = {"jax-cpu": 112, "jax-gpu": 128, "numpy": 100, "dask": 100}
     backends = {
         "jax-cpu": get_backend("jax", device="cpu"),
         "jax-gpu": _gpu_like(),
@@ -224,6 +228,8 @@ def test_production_selects_each_backends_own_source_bucket_rule() -> None:
     }
     for name, backend in backends.items():
         assert production_source_bucket_policy(backend) == expected[name]
+        assert production_kernel_source_count(100, backend) == expected_count[name]
+        assert production_kernel_source_count(0, backend) == 0
         assert (
             concrete_source_bucket_policy(PRODUCTION_SOURCE_BUCKET_POLICY, backend)
             == expected[name]
@@ -253,7 +259,7 @@ def test_the_production_factory_uses_each_backends_own_call_size(
     contraction.baseline_contraction_for(NumPyBackend())
     contraction.baseline_contraction_for(DaskBackend(chunks="whole_array"))
     assert targets == [65_536, 131_072, 131_072]
-    assert contraction._production_target_kernel_pairs(_gpu_like()) == 131_072
+    assert contraction.production_target_kernel_pairs(_gpu_like()) == 131_072
 
 
 def test_an_elementwise_leaf_aims_at_its_own_call_size() -> None:
@@ -272,7 +278,7 @@ def test_a_real_gpu_keeps_matmul_powers_of_two_and_its_call_size() -> None:
 
     from radiosim.core.contraction import (
         _leaf_pair_target,
-        _production_target_kernel_pairs,
+        production_target_kernel_pairs,
     )
     from radiosim.core.source_bucketing import production_source_bucket_policy
 
@@ -286,7 +292,7 @@ def test_a_real_gpu_keeps_matmul_powers_of_two_and_its_call_size() -> None:
     assert backend.elementwise_2x2_contraction is False
     assert backend.compile_scope == (type(backend), False)
     assert _leaf_pair_target(backend) == 131_072
-    assert _production_target_kernel_pairs(backend) == 131_072
+    assert production_target_kernel_pairs(backend) == 131_072
     assert production_source_bucket_policy(backend) == "pow2_compiled_v1"
     operands = _operands(
         np.random.default_rng(3), polarized=True, envelope=True, smearing=False

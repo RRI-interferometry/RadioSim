@@ -1,0 +1,53 @@
+"""``Simulator.get_memory_estimate`` reports what the solver schedules (row P2).
+
+The estimate takes the source count and the call size from the solvers' own
+rules (``production_kernel_source_count``, ``production_target_kernel_pairs``)
+rather than restating them: JAX on a CPU pads 100 sources to 112 and aims at
+65536 triples a call, NumPy keeps 100 sources and the 131072 bound.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from radiosim import Simulator
+from tests.fixtures.configs import valid_config_mapping
+
+
+def _simulator(tmp_path: Path, backend: str) -> Simulator:
+    mapping = valid_config_mapping(
+        tmp_path,
+        sky_sources=[
+            {
+                "kind": "test_sources",
+                "representation": "point_sources",
+                "num_sources": 100,
+                "distribution": "uniform",
+                "seed": 1,
+            }
+        ],
+    )
+    mapping["execution"]["backend"] = backend
+    if backend == "jax":
+        mapping["execution"]["jax"] = {"device": "cpu"}
+    simulator = Simulator.from_mapping(mapping, base_dir=tmp_path)
+    simulator.setup()
+    return simulator
+
+
+@pytest.mark.parametrize(
+    ("backend", "kernel_n_sources", "target_kernel_pairs"),
+    [("numpy", 100, 131_072), ("jax", 112, 65_536)],
+)
+def test_estimate_reports_the_solvers_source_count_and_call_size(
+    tmp_path: Path, backend: str, kernel_n_sources: int, target_kernel_pairs: int
+) -> None:
+    if backend == "jax":
+        pytest.importorskip("jax")
+    details = _simulator(tmp_path, backend).get_memory_estimate()["details"]
+
+    assert details["logical_n_sources"] == 100
+    assert details["kernel_n_sources"] == kernel_n_sources
+    assert details["target_kernel_pairs"] == target_kernel_pairs

@@ -159,3 +159,43 @@ def test_steps_that_fill_a_leaf_alone_are_not_held_together() -> None:
     many = simulator.get_memory_estimate(37, 703, 1_024, 16, 1_000)
     assert many["details"]["time_block"] == 1
     assert many["working_bytes"] == one["working_bytes"]
+
+
+def test_target_kernel_pairs_sets_the_leaf_and_defaults_to_the_largest() -> None:
+    for method in (
+        VisibilitySimulator.get_memory_estimate,
+        RIMESimulator.get_memory_estimate,
+    ):
+        parameter = inspect.signature(method).parameters["target_kernel_pairs"]
+        assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+        assert parameter.default is None
+    simulator = RIMESimulator()
+    default = simulator.get_memory_estimate(37, 703, 1_024, 16)
+    elementwise = simulator.get_memory_estimate(
+        37, 703, 1_024, 16, target_kernel_pairs=65_536
+    )
+
+    assert default["details"]["target_kernel_pairs"] == 131_072
+    assert elementwise["details"]["target_kernel_pairs"] == 65_536
+    assert (
+        elementwise["details"]["max_kernel_baselines"]
+        < default["details"]["max_kernel_baselines"]
+    )
+    assert (
+        elementwise["breakdown_bytes"]["contraction_leaf_working"]
+        < default["breakdown_bytes"]["contraction_leaf_working"]
+    )
+
+
+@pytest.mark.parametrize("target_kernel_pairs", [0, -1, 4.5, True])
+def test_target_kernel_pairs_must_be_a_positive_integer(
+    target_kernel_pairs: object,
+) -> None:
+    with pytest.raises(ValueError, match="target_kernel_pairs"):
+        RIMESimulator().get_memory_estimate(
+            4,
+            9,
+            65,
+            3,
+            target_kernel_pairs=target_kernel_pairs,  # type: ignore[arg-type]
+        )

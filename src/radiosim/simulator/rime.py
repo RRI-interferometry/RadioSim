@@ -414,6 +414,7 @@ class RIMESimulator(VisibilitySimulator):
         polarized: bool = True,
         *,
         kernel_n_sources: int | None = None,
+        target_kernel_pairs: int | None = None,
         precision: PrecisionConfig | None = None,
     ) -> dict[str, Any]:
         """
@@ -447,6 +448,11 @@ class RIMESimulator(VisibilitySimulator):
             production rule schedules (the next power of two, or the next
             quarter octave for JAX on a CPU), which remains strictly less than
             twice the positive logical count.
+        target_kernel_pairs : int, optional
+            Baseline-cell-source triples one contraction call aims at, which
+            sets the leaf working set. ``None`` uses 131072, the largest any
+            backend schedules, so the leaf terms stay an upper bound; JAX on a
+            CPU schedules 65536 (``production_target_kernel_pairs``).
         precision : PrecisionConfig, optional
             The run's precision. Each array is sized at the dtype its role
             uses: the output at ``output``; Jones, beam, coherency and
@@ -465,6 +471,10 @@ class RIMESimulator(VisibilitySimulator):
             n_sources,
             kernel_n_sources,
         )
+        if target_kernel_pairs is None:
+            target_kernel_pairs = _TARGET_KERNEL_PAIRS
+        elif type(target_kernel_pairs) is not int or target_kernel_pairs <= 0:
+            raise ValueError("target_kernel_pairs must be a positive integer")
         resolved = precision if precision is not None else PrecisionConfig.double()
 
         def _complex_size(component: str) -> int:
@@ -592,7 +602,7 @@ class RIMESimulator(VisibilitySimulator):
         else:
             max_kernel_baselines = max(
                 1,
-                min(n_baselines, _TARGET_KERNEL_PAIRS // pairs_per_baseline),
+                min(n_baselines, target_kernel_pairs // pairs_per_baseline),
             )
         max_kernel_pair_count = max_kernel_baselines * pairs_per_baseline
 
@@ -671,7 +681,7 @@ class RIMESimulator(VisibilitySimulator):
                 "n_times": n_times,
                 "polarized": polarized,
                 "matrix_factor": matrix_factor,
-                "target_kernel_pairs": _TARGET_KERNEL_PAIRS,
+                "target_kernel_pairs": target_kernel_pairs,
                 "channel_block": channel_block,
                 "time_block": time_block,
                 "max_kernel_baselines": max_kernel_baselines,

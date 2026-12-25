@@ -2205,10 +2205,10 @@ class _ContractionCompileSpy:
 def _production_target(backend: ArrayBackend) -> int:
     """Return the pair target the production contraction uses on ``backend``."""
     from radiosim.core.contraction import (
-        _production_target_kernel_pairs,  # pyright: ignore[reportPrivateUsage]
+        production_target_kernel_pairs,
     )
 
-    return _production_target_kernel_pairs(backend)
+    return production_target_kernel_pairs(backend)
 
 
 def _evidence_bucket_policy(backend: ArrayBackend, *, production: bool) -> str:

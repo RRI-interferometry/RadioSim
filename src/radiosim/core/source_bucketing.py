@@ -5,8 +5,9 @@ selects the backend's own rule (:func:`production_source_bucket_policy`): powers
 of two, or quarter octaves on a backend whose compiled contraction is
 elementwise. The identity policy exists only so tests and retained performance
 evidence can run the same complete private solvers without source padding.
-:func:`kernel_source_count` is the one rule; the solvers, the benchmark harness
-and the benchmark records all call it.
+:func:`kernel_source_count` is the one rule; the solvers, the benchmark harness,
+the benchmark records and the memory estimate
+(:func:`production_kernel_source_count`) all call it.
 """
 
 from __future__ import annotations
@@ -115,6 +116,24 @@ def concrete_source_bucket_policy(
     if resolved == PRODUCTION_SOURCE_BUCKET_POLICY:
         return production_source_bucket_policy(backend)
     return resolved
+
+
+def production_kernel_source_count(logical_count: int, backend: ArrayBackend) -> int:
+    """Return the source-axis size the public solvers schedule on ``backend``.
+
+    The backend's production rule (:func:`production_source_bucket_policy`)
+    when it compiles, the logical count when it does not; zero stays zero.
+    ``Simulator.get_memory_estimate`` reports this count.
+    """
+    if type(logical_count) is not int or logical_count < 0:
+        raise ValueError("logical_count must be a nonnegative integer")
+    if logical_count == 0:
+        return 0
+    return _resolve_source_bucket(
+        logical_count,
+        supports_compilation=backend.supports_compilation,
+        policy=production_source_bucket_policy(backend),
+    ).kernel_count
 
 
 def _resolve_source_bucket(
