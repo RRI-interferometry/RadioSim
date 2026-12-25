@@ -164,14 +164,15 @@ Fixed
   skies: up to 7.5e-15 of the largest visibility in the affected cells, so the
   cube changed from run to run. The error came at the first overlap of two
   evaluations that did harm, which could fall in any run of a process, not
-  only the first (one document run six times in each of 60 fresh processes:
-  in 20 of them the first run was right and a later one wrong). That overlap
-  left mpmath's process-wide precision raised, and the process was not seen
-  wrong again afterwards. Each evaluation now uses an mpmath context of its
-  own, and the evaluations hold one lock, because mpmath's caches of constants
-  (pi, ln 2) are shared by every context and grow without one; that second
-  race was forced in a test but never seen in a run, and the lock changes no
-  value (mpmath is pure Python, so the evaluations took turns under the GIL
+  only the first: five documents, each run six times in fresh processes with
+  two and with three workers, 1287 processes in all; in 317 of them (25 per
+  cent) the first run was right and a later one wrong. That overlap usually
+  left mpmath's process-wide precision raised, so a second wrong run in one
+  process was rare, but it was seen (3 processes). Each evaluation now uses an
+  mpmath context of its own, and the evaluations hold one lock, because
+  mpmath's caches of constants (pi, ln 2) are shared by every context and grow
+  without one; that second race was forced in a probe outside the repository
+  but never seen in a run, and the lock changes no value (mpmath is pure Python, so the evaluations took turns under the GIL
   anyway). ``single``, ``mixed`` and ``double`` never reach mpmath (the beam takes
   SciPy and NumPy at those widths), and one-worker ``extended`` cubes keep
   their values bit for bit (their padding bytes, below, change); only the runs
