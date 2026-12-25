@@ -5771,19 +5771,18 @@ class MModeTruncationGateFailed(RuntimeError):
 
 
 #: What a refused run with ``T`` is told.  The numbers were measured under gate
-#: ``v5``, where both tiers decided: one
-#: fixture's, two polarized points at latitude -50, 3.4 to 4 m baselines, 2.5 m
-#: dishes, 50 MHz, the ``simple`` mapping and 0.05 neper of zenith opacity.  The
-#: 12.5 degree runs are those of queue row A6 (``gate125-runs.txt``, 145 samples).
+#: ``v6`` (queue row M1, repair 1) on one fixture: two polarized points at
+#: latitude -50, 3.4 to 4 m baselines, 2.5 m dishes, 50 MHz, the ``simple``
+#: mapping, 0.05 neper of zenith opacity, quadrature_nside 32.  Each bound
+#: matched the measured difference from rime to 6e-8.
 TROPOSPHERE_LOW_SKY_ADVICE: Final = (
     "jones.T varies as 1/sin(elevation), and the lowest source of this run "
-    "reaches {elevation:.1f} degrees: the lower it is, the larger the lmax and "
-    "quadrature_nside its harmonic sum needs. For 4 m baselines at 50 MHz the "
-    "v5 gate passed from 22.5 degrees at lmax=16, from 20 degrees at lmax=24 and at 15 "
-    "degrees at lmax=40, with quadrature_nside=32; at 12.5 degrees it refused "
-    "lmax=32 and 48 and passed 56 and 63. More modes are not always better: "
-    "lmax=64 at quadrature_nside=64 was refused by the frame certificate and "
-    "lmax=96 by tier 1c's tail factor. "
+    "reaches {elevation:.1f} degrees: the lower it is, the larger the lmax its "
+    "harmonic sum needs. For 4 m baselines at 50 MHz with quadrature_nside=32 "
+    "the accuracy bound was 6.5e-4 of the largest direct visibility at 22.5 "
+    "degrees and lmax=16, 9.6e-5 at 20 degrees and lmax=24, 3.7e-5 at 15 degrees "
+    "and lmax=40 and 3.9e-5 at 12.5 degrees and lmax=48; lower elevations were "
+    "not measured. "
     "execution.simulator='rime' has no such limit."
 )
 
