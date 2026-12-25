@@ -187,10 +187,10 @@ Changed
   CPU thread (1.2 to 1.5 times the NumPy time), for one channel and one time
   step, and in an independent run with a ``jones:`` block on another sky
   (1.21 times); in ours with a ``jones:`` block it took 0.87 to 0.92 of it.
-  At 37 antennas over 16 channels and 10 time steps it was faster with four
-  threads from 100 sources up and, with 1000 sources, on one thread too; with
-  100 sources one thread was level with NumPy, and with 10 sources four
-  threads were level and one slower. One channel of one time step at 37
+  At 37 antennas over 16 channels and 10 time steps it was faster from 100
+  sources up, on four threads and on one (100 sources on a quiet node: 1.14
+  to 1.18 s on one thread against NumPy's 1.64 to 1.65 s); with 10 sources
+  four threads were level and one slower. One channel of one time step at 37
   antennas was faster only with 1000 sources on four threads and otherwise
   took 1.2 to 2.2 times the NumPy time; an independent run measured the same
   pattern. JAX-CPU cubes were byte-identical before and after on six of ten
