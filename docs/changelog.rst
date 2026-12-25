@@ -223,8 +223,9 @@ Changed
   backend and the source count its production rule pads to: for 100 sources,
   112 sources and 65536 triples a leaf on JAX-CPU, 100 and 4096 on NumPy, 100
   and 131072 on Dask, where it reported 128 and 131072 on JAX-CPU and 131072 on
-  NumPy. The count is the whole sky's, so the estimate is an upper bound when
-  the horizon cuts sources.
+  NumPy. The count is the whole sky's. The solver pads only the sources above
+  the horizon and can then batch more channels or time steps together than the
+  estimate assumes, so with a horizon cut the estimate is not a bound.
 - **``get_backend("jax")`` must name its device.** A bare call, or
   ``device=None``, raises the new ``JAXDeviceRequiredError`` (a ``ValueError``,
   exported from ``radiosim.backends``) naming the four readings ``cpu``,

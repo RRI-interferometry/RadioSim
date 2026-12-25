@@ -4,8 +4,8 @@ The estimate takes the source count and the leaf size from the solvers' own
 rules (``production_kernel_source_count``, and the backend's blocks and leaf
 pair target) rather than restating them: JAX on a CPU pads 100 sources to 112
 and aims at 65536 triples a leaf, NumPy keeps 100 sources and cuts a leaf at
-4096. The count is the whole sky padded, so where the horizon cuts sources the
-estimate is an upper bound.
+4096. The count is the whole sky padded; where the horizon cuts sources the
+solver's blocks can differ from the estimate's.
 """
 
 from __future__ import annotations

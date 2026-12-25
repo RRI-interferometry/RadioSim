@@ -3086,8 +3086,8 @@ class Simulator:
         # The solvers' own scheduling rules, not a copy of them: the source
         # count padded by the backend's production rule, and the blocks and leaf
         # pair target the backend forms (4096 triples on NumPy). The count is the
-        # whole sky, so the estimate is an upper bound when the horizon cuts
-        # sources.
+        # whole sky: the solver pads only the visible sources and may then batch
+        # more cells together, so with a horizon cut the estimate is not a bound.
         logical_n_sources = self._solved_sky_element_count()
         estimate = solver.get_memory_estimate(
             n_antennas=len(self.antennas),
