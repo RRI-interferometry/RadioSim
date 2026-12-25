@@ -9729,6 +9729,13 @@
           ],
           "class": "radiosim.core.mmode.solver.MModeTruncationGateFailed",
           "summary": "The every-run gate rejected the run."
+        },
+        {
+          "bases": [
+            "ValueError"
+          ],
+          "class": "radiosim.core.mmode.solver.SupersededGateRecordError",
+          "summary": "A stored gate record names a predicate other than this release's."
         }
       ],
       "limits": {
