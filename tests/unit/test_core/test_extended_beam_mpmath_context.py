@@ -91,7 +91,8 @@ def test_two_threads_in_the_float128_beam_take_turns_and_get_the_serial_values(
     restored 15 digits under the long one.  The evaluations now hold one lock
     (mpmath's shared constant caches are not thread-safe either), so the long
     one may not begin evaluating until the short one has left.  The start order
-    is forced with events, so the test never depends on timing.
+    is forced with events; whether a missing lock is caught still rests on the
+    short one pausing long enough inside for the long one to try to enter.
     """
     real_dtype = np.dtype(np.longdouble)
     weights = analytic._gaussian_lambda_weights(  # pyright: ignore[reportPrivateUsage]
@@ -125,6 +126,10 @@ def test_two_threads_in_the_float128_beam_take_turns_and_get_the_serial_values(
                 # Give the long thread every chance to enter before leaving.
                 assert long_started.wait(timeout=30)
                 time.sleep(0.2)
+                # Still inside the lock: the short one is about to leave it.
+                # Set here, not after the function returns, because the lock is
+                # released before the recurrence that follows it.
+                short_left.set()
             else:
                 long_entered_while_short_inside.append(not short_left.is_set())
         return format_scientific(*args, **kwargs)
