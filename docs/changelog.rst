@@ -60,8 +60,19 @@ Added
   record and run id, and its result is bit-identical to an uninterrupted run:
   cube, flags, weights, noise arrays, ``scientific_sha256`` and
   ``provenance_sha256``. Checkpoints are cut only after a whole kernel block, so
-  the batching, the worker partition and every sum are unchanged. A resume is
-  refused, and the refusal names the difference, when any input that enters the
+  the batching, the worker partition and every sum are unchanged. A cancel or
+  any other exception writes every block that had finished before it was
+  observed, whatever the interval, and a resume reuses blocks finished before a
+  failure. A stopped run closes its checkpoint, so that no share writes after
+  that (a worker that outlived its pass included), and records as
+  ``progress.done`` the steps its block files hold; a resume does the same when
+  it starts. So the record of a stopped run counts exactly the steps the next
+  resume restores. Steps a stopping run could not write (a full disk) are not
+  counted; they are named on the terminal and in the record's
+  ``resume.unsaved_steps``, beside the run's own error and exit status, until a
+  resume moves them to its history. A process killed outright (``kill -9``, a
+  power cut) loses, in each share, the steps since its last write and the
+  block in progress. A resume is refused, and the refusal names the difference, when any input that enters the
   result differs (document, overrides, input contents, sky arrays, backend and
   device, precision, workers, package version and source bytes, Earth-orientation
   table). A checkpoint file ends with the SHA-256 of all its bytes, so any
