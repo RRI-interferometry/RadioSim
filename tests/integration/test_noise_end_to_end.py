@@ -156,18 +156,18 @@ NOISY_HYBRID_SCIENTIFIC_SHA256 = {
         "283c0606bcb00bafff68a03e9ec5a39848ee085b270d60323796a7ca5130d5e6"
     ),
     "osx-64-py311": (
-        "1ce44f14610661af836cc864e5ec06a7d51d7c35d8e5e9e0f7dabd3d51a0aaaa"
+        "8176ce81c6797fe841c7938908d63ffdcd43ee603173c675d42e75b21b60c28e"
     ),
     "osx-64-py312": (
-        "c48269a6a3e1b4760921a86f20bfa355326015b9d6f3bed0d02238acf374b01d"
+        "8baf9f6c4c559eb63b75775fe51afdee78f232f49fe8b947190933ff9b72f420"
     ),
 }
 #: Queue row M1 moved the noiseless hybrid digest through the ``execution_path``
 #: label alone (an unpolarized sky: the Stokes-I point kernel, now ``"scalar"``).
 #: osx-arm64 Python 3.11 was ``dbb75f0b...``; osx-arm64 measured on an M1 Pro,
 #: linux-64 on ``compute04``; the osx-64 cells come from the failure logs of CI
-#: run 51743408743 at ``9a0de8f0`` (the osx-64 noisy cells above are read from
-#: the run after it).
+#: run 51743408743 at ``9a0de8f0`` (the osx-64 noisy cells above come from the
+#: run after it, 51771008990 at ``0da1621b``).
 #: The noisy digest above moved with it (the noise record names the noiseless
 #: digest), and was measured in a second run once the noiseless pin passed.
 NOISELESS_HYBRID_SCIENTIFIC_SHA256 = {
