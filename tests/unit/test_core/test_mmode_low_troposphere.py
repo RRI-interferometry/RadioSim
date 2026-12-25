@@ -216,6 +216,7 @@ def _solve(
     lmax: int,
     nside: int,
     samples: int,
+    tolerance: float | str | None = None,
 ) -> tuple[Any, Any]:
     """One public solve whose certificate covers the sources and not the grid.
 
@@ -230,6 +231,8 @@ def _solve(
         points=_sky(lowest_deg),
     )
     mapping["execution"]["mmode"].update(lmax=lmax, mmax=lmax, quadrature_nside=nside)
+    if tolerance is not None:
+        mapping["execution"]["mmode"]["deficit_tolerance"] = tolerance
     simulator = Simulator.from_mapping(mapping, base_dir=root)
     simulator.setup()
     request = simulator.build_solve_request()
@@ -264,8 +267,18 @@ def test_a_20_degree_sky_passes_the_gate(
 def test_a_10_degree_sky_is_refused_and_told_why(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Its measured bound is refused against a tolerance the 20 degree sky meets.
+    tolerance = 2e-4
     with pytest.raises(solver.MModeTruncationGateFailed) as raised:
-        _solve(tmp_path, monkeypatch, lowest_deg=10.0, lmax=24, nside=32, samples=65)
+        _solve(
+            tmp_path,
+            monkeypatch,
+            lowest_deg=10.0,
+            lmax=24,
+            nside=32,
+            samples=65,
+            tolerance=tolerance,
+        )
     message = str(raised.value)
     assert "jones.T" in message
     # The catalogue position precesses by some 0.1 degree to the date of the run.

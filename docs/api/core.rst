@@ -40,10 +40,11 @@ Visibility solvers
 ``radiosim.core.visibility_healpix`` the HEALPix diffuse RIME; both route every
 array operation through the selected backend. ``radiosim.core.hybrid`` decides
 which components a run solves and sums their cubes while they are still backend
-arrays. ``radiosim.core.contraction`` holds the one compiled kernel in the
-package -- the contraction, batched over baselines, channels and time steps -- and
+arrays. ``radiosim.core.contraction`` holds the direct-sum solvers' compiled kernel --
+the contraction, batched over baselines, channels and time steps -- and
 ``radiosim.core.solver_partition`` splits a run into the blocks the solvers
-iterate.
+iterate. The package's only other compiled code is the m-mode solver's two dense
+leaves in ``radiosim.core.mmode.solver``.
 
 .. automodule:: radiosim.core.visibility
    :members:
