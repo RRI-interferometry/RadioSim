@@ -496,11 +496,21 @@ def baseline_contraction_for(backend: "ArrayBackend") -> Any:
     """
     return _baseline_contraction_for_policy(
         backend,
-        target_kernel_pairs=_TARGET_ELEMENTWISE_KERNEL_PAIRS
-        if backend.elementwise_2x2_contraction
-        else _TARGET_KERNEL_PAIRS,
+        target_kernel_pairs=_production_target_kernel_pairs(backend),
         leaf=_shared_leaf(backend),
     )
+
+
+def _production_target_kernel_pairs(backend: "ArrayBackend") -> int:
+    """Return the pair target :func:`baseline_contraction_for` schedules.
+
+    ``_TARGET_ELEMENTWISE_KERNEL_PAIRS`` where the compiled contraction is
+    elementwise (JAX on a CPU), ``_TARGET_KERNEL_PAIRS`` on every other
+    backend. The benchmark harness reads the same function.
+    """
+    if backend.elementwise_2x2_contraction:
+        return _TARGET_ELEMENTWISE_KERNEL_PAIRS
+    return _TARGET_KERNEL_PAIRS
 
 
 @dataclass(frozen=True, slots=True)

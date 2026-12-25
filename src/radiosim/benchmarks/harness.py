@@ -68,7 +68,6 @@ from radiosim.benchmarks.record import (
     PERF001_PROVENANCE_SCHEMA_VERSION,
     PERF001_RETRACING_SCHEMA_VERSION,
     PERF001_SOLVER_MEMORY_SCHEMA_VERSION,
-    PERF001_TARGET_KERNEL_PAIRS,
     PERF001_WORKLOAD_SCHEMA_VERSION,
     RETRACING_SCHEMA_VERSION,
     AcceleratorFacts,
@@ -1999,8 +1998,8 @@ def measure_perf001_memory_scaling_pair(
         ),
         (
             "chunked_production",
-            PERF001_TARGET_KERNEL_PAIRS,
-            "target_kernel_pairs_131072_v1",
+            _production_target(backend),
+            f"target_kernel_pairs_{_production_target(backend)}_v1",
         ),
     ):
         wrapper = _baseline_contraction_for_policy(
@@ -2203,6 +2202,32 @@ class _ContractionCompileSpy:
         return tuple(rows)
 
 
+def _production_target(backend: ArrayBackend) -> int:
+    """Return the pair target the production contraction uses on ``backend``."""
+    from radiosim.core.contraction import (
+        _production_target_kernel_pairs,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    return _production_target_kernel_pairs(backend)
+
+
+def _evidence_bucket_policy(backend: ArrayBackend, *, production: bool) -> str:
+    """Return the concrete source-bucket policy a matched evidence row runs.
+
+    The production row runs the rule the public solvers select for ``backend``
+    (:func:`~radiosim.core.source_bucketing.production_source_bucket_policy`),
+    the reference row the identity rule.
+    """
+    from radiosim.core.source_bucketing import (
+        IDENTITY_SOURCE_BUCKET_POLICY,
+        production_source_bucket_policy,
+    )
+
+    if production:
+        return production_source_bucket_policy(backend)
+    return IDENTITY_SOURCE_BUCKET_POLICY
+
+
 def _compile_spied_contraction(
     backend: ArrayBackend,
 ) -> tuple[Callable[..., Any], _ContractionCompileSpy]:
@@ -2223,7 +2248,7 @@ def _compile_spied_contraction(
     try:
         wrapper = _baseline_contraction_for_policy(
             backend,
-            target_kernel_pairs=PERF001_TARGET_KERNEL_PAIRS,
+            target_kernel_pairs=_production_target(backend),
         )
     finally:
         if had_instance_attribute:
@@ -2277,12 +2302,9 @@ def _synthetic_retracing_row(
     production: bool,
     backend_requested: str,
 ) -> tuple[RetracingRecordV2, tuple[np.ndarray, ...]]:
-    policy = "pow2_compiled_v1" if production else "identity_reference_v1"
+    policy = _evidence_bucket_policy(backend, production=production)
     state = "bucketed_production" if production else "unbucketed_reference"
-    kernel_counts = tuple(
-        0 if count == 0 else (1 << (count - 1).bit_length() if production else count)
-        for count in logical_counts
-    )
+    kernel_counts = _kernel_source_counts(logical_counts, policy=policy)
     wrapper, observer = _compile_spied_contraction(backend)
     step_seconds: list[float] = []
     outputs: list[np.ndarray] = []
@@ -2512,12 +2534,11 @@ def _require_solver_dimensions(
 
 
 def _kernel_source_counts(
-    logical_counts: tuple[int, ...], *, production: bool
+    logical_counts: tuple[int, ...], *, policy: str
 ) -> tuple[int, ...]:
-    return tuple(
-        0 if count == 0 else (1 << (count - 1).bit_length() if production else count)
-        for count in logical_counts
-    )
+    from radiosim.core.source_bucketing import kernel_source_count
+
+    return tuple(kernel_source_count(count, policy=policy) for count in logical_counts)
 
 
 def _require_observed_source_counts(
@@ -2591,12 +2612,9 @@ def measure_perf001_solver_memory_pair(
     )
     measured: list[tuple[str, str, tuple[int, ...], Any, int]] = []
     for production in (False, True):
-        policy = "pow2_compiled_v1" if production else "identity_reference_v1"
+        policy = _evidence_bucket_policy(backend, production=production)
         state = "bucketed_production" if production else "unbucketed_reference"
-        kernel_counts = _kernel_source_counts(
-            logical_counts,
-            production=production,
-        )
+        kernel_counts = _kernel_source_counts(logical_counts, policy=policy)
         wrapper, observer = _compile_spied_contraction(backend)
         module, original_factory = _install_solver_contraction(
             solver,
@@ -2659,7 +2677,7 @@ def measure_perf001_solver_memory_pair(
                 kernel_source_counts=kernel_counts,
                 n_times=n_times,
                 n_frequencies=n_frequencies,
-                target_kernel_pairs=PERF001_TARGET_KERNEL_PAIRS,
+                target_kernel_pairs=_production_target(backend),
                 bucket_policy=policy,
                 peak_host_bytes=peak,
                 notes=(
@@ -2684,9 +2702,9 @@ def _solver_retracing_row(
     backend_requested: str,
     leaf_call_delta_observer: Callable[[str, int, int, int], None] | None,
 ) -> tuple[RetracingRecordV2, tuple[np.ndarray, ...]]:
-    policy = "pow2_compiled_v1" if production else "identity_reference_v1"
+    policy = _evidence_bucket_policy(backend, production=production)
     state = "bucketed_production" if production else "unbucketed_reference"
-    kernel_counts = _kernel_source_counts(logical_counts, production=production)
+    kernel_counts = _kernel_source_counts(logical_counts, policy=policy)
     wrapper, observer = _compile_spied_contraction(backend)
     module, original_factory = _install_solver_contraction(solver, backend, wrapper)
     outputs: list[np.ndarray] = []
@@ -2910,7 +2928,7 @@ def measure_retracing(
     )
 
     compiled = _baseline_contraction_for_policy(
-        backend, target_kernel_pairs=PERF001_TARGET_KERNEL_PAIRS
+        backend, target_kernel_pairs=_production_target(backend)
     )
     compiled_calls_before = _compiled_call_count(backend)
 

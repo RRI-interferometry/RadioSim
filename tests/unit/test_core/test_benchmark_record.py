@@ -34,7 +34,7 @@ from radiosim.benchmarks import (
     PERF001_MEMORY_SCALING_SCHEMA_VERSION,
     PERF001_PROVENANCE_SCHEMA_VERSION,
     PERF001_RETRACING_SCHEMA_VERSION,
-    PERF001_TARGET_KERNEL_PAIRS,
+    PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY,
     BenchmarkDocument,
     BenchmarkRecord,
     BenchmarkRecordError,
@@ -66,6 +66,10 @@ from radiosim.benchmarks import (
 )
 from radiosim.core.contraction import baseline_contraction_for
 from radiosim.core.precision import PrecisionConfig
+from radiosim.core.source_bucketing import (
+    IDENTITY_SOURCE_BUCKET_POLICY,
+    kernel_source_count,
+)
 
 
 def _tiny_kernel_call(backend: Any):
@@ -890,7 +894,10 @@ def test_perf001_p_a_harness_builds_matched_unbounded_and_production_rows() -> N
     assert reference.context.policy_id == "unbounded_reference_v1"
     assert production.context.policy_id == "target_kernel_pairs_131072_v1"
     assert reference.target_kernel_pairs is None
-    assert production.target_kernel_pairs == PERF001_TARGET_KERNEL_PAIRS
+    assert (
+        production.target_kernel_pairs
+        == (PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY["pow2_compiled_v1"])
+    )
     assert reference.kernel_baseline_chunks == (7,)
     assert production.kernel_baseline_chunks == (7,)
     assert reference.kernel_pair_counts == production.kernel_pair_counts == (35,)
@@ -1080,8 +1087,8 @@ def test_perf001_p_b_direct_solver_harness_uses_private_policy_and_compile_seams
         module = __import__(module_name, fromlist=["baseline_contraction_for"])
         count = logical_counts[step_index]
         inputs = cached_inputs[count]
-        if policy == "pow2_compiled_v1" and count & (count - 1):
-            kernel_count = 1 << (count - 1).bit_length()
+        kernel_count = kernel_source_count(count, policy=policy)
+        if kernel_count != count:
             padding = kernel_count - count
 
             def repeated(values: np.ndarray, axis: int) -> np.ndarray:
@@ -1162,7 +1169,7 @@ def test_perf001_p_b_solver_memory_pair_has_truthful_direct_scope() -> None:
         import radiosim.core.visibility as point_visibility
 
         selected_inputs = host_inputs
-        if policy == "pow2_compiled_v1":
+        if policy != IDENTITY_SOURCE_BUCKET_POLICY:
             padding = 1
 
             def repeated(values: np.ndarray, axis: int) -> np.ndarray:

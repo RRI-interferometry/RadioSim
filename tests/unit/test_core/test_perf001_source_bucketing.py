@@ -13,6 +13,7 @@ from radiosim.backends import get_backend
 from radiosim.core.runtime_config import ResolvedSolverExecutionConfig
 from radiosim.core.source_bucketing import (
     IDENTITY_SOURCE_BUCKET_POLICY,
+    POWER_OF_TWO_SOURCE_BUCKET_POLICY,
     PRODUCTION_SOURCE_BUCKET_POLICY,
     _pad_host_repeated,
     _pad_host_zeros,
@@ -52,7 +53,7 @@ def test_compiled_production_policy_uses_next_power_of_two(
     plan = _resolve_source_bucket(
         logical_count,
         supports_compilation=True,
-        policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        policy=POWER_OF_TWO_SOURCE_BUCKET_POLICY,
     )
 
     assert plan.logical_count == logical_count
@@ -74,11 +75,11 @@ def test_identity_policy_is_an_observable_unpadded_reference(
     assert (plan.logical_count, plan.kernel_count, plan.padding_count) == (17, 17, 0)
 
 
-def test_noncompiling_production_backend_is_unpadded() -> None:
+def test_noncompiling_backend_is_unpadded() -> None:
     plan = _resolve_source_bucket(
         17,
         supports_compilation=False,
-        policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        policy=POWER_OF_TWO_SOURCE_BUCKET_POLICY,
     )
 
     assert (plan.logical_count, plan.kernel_count, plan.padding_count) == (17, 17, 0)
@@ -90,7 +91,7 @@ def test_bucket_plan_requires_a_nonzero_logical_count(logical_count: int) -> Non
         _resolve_source_bucket(
             logical_count,
             supports_compilation=True,
-            policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+            policy=POWER_OF_TWO_SOURCE_BUCKET_POLICY,
         )
 
 
@@ -107,7 +108,7 @@ def test_dummy_rows_repeat_finite_direction_metadata_and_zero_signal() -> None:
     plan = _resolve_source_bucket(
         3,
         supports_compilation=True,
-        policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        policy=POWER_OF_TWO_SOURCE_BUCKET_POLICY,
     )
     directions = np.array([0.25, 0.5, 0.75], dtype=np.float64)
     signal = np.array([3.0, 2.0, 1.0], dtype=np.float32)
@@ -128,7 +129,7 @@ def test_zero_padding_supports_source_axes_zero_and_one() -> None:
     plan = _resolve_source_bucket(
         3,
         supports_compilation=True,
-        policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        policy=POWER_OF_TWO_SOURCE_BUCKET_POLICY,
     )
     source_major = np.arange(6, dtype=np.float64).reshape(3, 2)
     source_minor = source_major.T.copy()
@@ -146,7 +147,7 @@ def test_dummy_reference_frequency_copies_a_positive_finite_logical_value() -> N
     plan = _resolve_source_bucket(
         3,
         supports_compilation=True,
-        policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        policy=POWER_OF_TWO_SOURCE_BUCKET_POLICY,
     )
     reference_frequencies = np.array([0.0, 151e6, 0.0], dtype=np.float64)
 
@@ -168,7 +169,7 @@ def test_dummy_reference_frequency_uses_valid_fallback_when_catalogue_has_none()
     plan = _resolve_source_bucket(
         3,
         supports_compilation=True,
-        policy=PRODUCTION_SOURCE_BUCKET_POLICY,
+        policy=POWER_OF_TWO_SOURCE_BUCKET_POLICY,
     )
 
     padded = _pad_reference_frequencies(
