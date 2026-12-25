@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeGuard, cast
 
 import numpy as np
 
+from radiosim.core.long_double import canonical_long_double
 from radiosim.jobs.checkpoint import CHECKPOINT_FORMAT
 
 if TYPE_CHECKING:
@@ -44,6 +45,12 @@ def _is_real(value: object) -> TypeGuard[float | np.floating]:
 
 def _is_complex(value: object) -> TypeGuard[complex | np.complexfloating]:
     return isinstance(value, complex | np.complexfloating)
+
+
+def _is_long_double(value: object) -> TypeGuard[np.generic]:
+    # The exact scalar types: where ``np.longdouble`` is binary64 its dtype
+    # compares equal to ``float64``'s, but ``np.float64`` is another class.
+    return type(value) in (np.longdouble, np.clongdouble)
 
 
 def _is_buffer(value: object) -> TypeGuard[bytes | bytearray | memoryview]:
@@ -77,6 +84,10 @@ def _feed(digest: Any, value: Any) -> None:
     elif isinstance(value, enum.Enum):
         tag(b"E")
         _feed(digest, value.value)
+    elif _is_long_double(value):
+        # A long-double scalar keeps every bit it carries: ``float()`` and
+        # ``complex()`` below would round it to binary64.
+        _feed(digest, np.asarray(value))
     elif _is_integer(value):
         tag(b"I", str(int(value)).encode())
     elif _is_real(value):
@@ -100,7 +111,9 @@ def _feed(digest: Any, value: Any) -> None:
                 _feed(digest, item)
         else:
             tag(b"A", f"{array.dtype.str}{array.shape}".encode())
-            tag(b"D", array.tobytes())
+            # Long-double padding bytes carry no value and hold leftovers that
+            # differ from process to process on x86-64; they are zeroed.
+            tag(b"D", canonical_long_double(array).tobytes())
     elif isinstance(value, Mapping):
         mapping = cast(Mapping[Any, Any], value)
         keys = sorted(mapping, key=str)

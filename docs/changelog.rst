@@ -197,6 +197,69 @@ Changed
 Fixed
 ^^^^^
 
+- **Correctness: an ``extended`` run with an analytic beam and more than one
+  solver worker could carry a binary64-sized error.** The ``float128`` analytic
+  beam evaluated its constants and Bessel functions with mpmath inside
+  ``mpmath.workdps``, which sets the precision of mpmath's one process-wide
+  context. Two workers evaluating a beam at once restored each other's saved
+  precision, and one went on at mpmath's default 15 digits. Measured on x86-64,
+  with ``execution.solver.workers`` above 1, for point, HEALPix and hybrid
+  skies: up to 7.5e-15 of the largest visibility in the affected cells, so the
+  cube changed from run to run. The error came at the first overlap of two
+  evaluations that did harm, which could fall in any run of a process, not
+  only the first: five documents, each run six times in fresh processes with
+  two and with three workers, 1287 processes in all; in 317 of them (25 per
+  cent) the first run was right and a later one wrong. That overlap usually
+  left mpmath's process-wide precision raised, so a second wrong run in one
+  process was rare, but it was seen (3 processes). Each evaluation now uses an
+  mpmath context of its own, and the evaluations hold one lock, because
+  mpmath's caches of constants (pi, ln 2) are shared by every context and grow
+  without one; that second race was forced in a probe outside the repository
+  but never seen in a run, and the lock changes no value (mpmath is pure Python, so the evaluations took turns under the GIL
+  anyway). ``single``, ``mixed`` and ``double`` never reach mpmath (the beam takes
+  SciPy and NumPy at those widths), and one-worker ``extended`` cubes keep
+  their values bit for bit (their padding bytes, below, change); only the runs
+  that carried the error change value. The same race applied to two
+  simulations run at once in threads of one process, and to ``mmode`` with a
+  static ``turbulent`` screen and ``execution.solver.workers`` above 1: its
+  screen quadrature evaluates the beam in a thread pool whenever an exposure
+  spans more than one chunk of nodes (on x86-64 the piece integrand digest in
+  the certificate ledger then changed from process to process).
+
+- **On x86-64 the fingerprints of an ``extended`` result changed from run to
+  run, and its checkpoint could not be resumed in a new process.** There a
+  ``float128`` value is the x87 80-bit format in a 16-byte slot; the six
+  padding bytes carry no value and hold whatever the memory held before, and
+  they entered the result's stored arrays, ``scientific_sha256``,
+  ``provenance_sha256``, the checkpoint identity, the aperture-physics topology
+  digest and the benchmark harness's input digest and byte comparisons. A
+  checkpointed ``extended`` hybrid run built its sky after other work and the
+  resume rebuilt it in a fresh process, so ``sky_inputs`` differed and the
+  resume was refused. Each of these now zeroes the padding bytes first
+  (``radiosim.core.long_double``; which bytes are padding is read from
+  ``np.finfo``), and a long-double scalar in the checkpoint identity keeps all
+  its bits instead of being rounded to binary64. Measured on linux-64 and
+  osx-arm64, Python 3.11 and 3.12: ``single``, ``mixed`` and ``double`` results
+  keep both fingerprints and every checkpoint-identity component except the
+  package-source digest (``radiosim_source``), and no
+  recorded digest moved, because none is of an ``extended`` x86-64 result.
+  ``extended`` x86-64 fingerprints change once and are then equal in every
+  process (they differed between processes before). Nothing changes where
+  ``np.longdouble`` has no padding (macOS on arm64, Windows, Linux on aarch64).
+  An ``extended`` checkpoint written on x86-64 before this change will most
+  likely be refused at resume; every checkpoint written by an earlier build is
+  refused anyway, since the identity binds the package's source bytes. Still
+  open: the checkpoint block files of two identical ``extended`` x86-64 runs
+  differ byte for byte, since their payloads are written with the padding as
+  it was; each file is checked only against its own digest, and a resumed
+  result is unaffected, because the restored arrays are canonicalized.
+
+- **Two setups at once could fail on the offset dual-reflector cache.** The
+  cache of traced reflector pairs evicts its oldest entry when it holds 16;
+  two threads could pick the same entry and the second deletion raised
+  ``KeyError``. Look-up, eviction and insertion now happen under one lock, the
+  trace itself outside it.
+
 - **A GPU that fails a probe run is refused at setup.** JAX
   0.10.2 with its CUDA 13 plugin (the ``gpu`` environment) lists a GTX 1080 Ti
   (compute capability 6.1) and fails at its first compiled operation (XLA's

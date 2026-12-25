@@ -86,6 +86,7 @@ from radiosim.benchmarks.record import (
     SolverMemoryRecord,
     WorkloadBenchmarkRecordV2,
 )
+from radiosim.core.long_double import canonical_long_double
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard only
     from radiosim.backends.base import ArrayBackend
@@ -576,7 +577,9 @@ def perf001_input_identity_sha256(
             digest,
             _canonical_json_bytes(metadata, field_name=f"logical_inputs[{index}]"),
         )
-        _update_length_framed(digest, contiguous.tobytes(order="C"))
+        _update_length_framed(
+            digest, canonical_long_double(contiguous).tobytes(order="C")
+        )
     return digest.hexdigest()
 
 
@@ -1331,7 +1334,8 @@ def build_perf001_workload_record(
     if requested in {"numpy", "dask"} and (
         candidate.dtype != reference.dtype
         or not np.array_equal(candidate, reference)
-        or candidate.tobytes(order="C") != reference.tobytes(order="C")
+        or canonical_long_double(candidate).tobytes(order="C")
+        != canonical_long_double(reference).tobytes(order="C")
     ):
         raise BenchmarkRecordError(
             f"{requested} workload {shape.workload!r} must be "
@@ -1930,7 +1934,8 @@ def _require_matched_results(
             raise BenchmarkRecordError(f"{scope} exceeds the JAX parity predicate")
     elif not (
         np.array_equal(reference_host, candidate_host)
-        and reference_host.tobytes(order="C") == candidate_host.tobytes(order="C")
+        and canonical_long_double(reference_host).tobytes(order="C")
+        == canonical_long_double(candidate_host).tobytes(order="C")
     ):
         raise BenchmarkRecordError(f"{scope} changed NumPy/Dask result bytes")
 
