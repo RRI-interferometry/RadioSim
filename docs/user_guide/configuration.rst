@@ -602,7 +602,7 @@ join whose order grows with ``lmax``. The consequences:
   tilted short dipole each failed tiers 1a and 1b at ``quadrature_nside = 8`` and
   passed them at 16. At both, tier 1c passed and the accuracy bound was 6.0e-4 to
   7.2e-4 of the largest direct visibility (6.2e-4 for the same run without any of
-  these terms), the same at 8 as at 16 to 5e-7, and within 3e-7 of the measured
+  these terms), the same at 8 as at 16 to 5e-7, and within 4e-7 of the measured
   difference from ``rime``. Such a run passes at ``quadrature_nside = 8`` with any
   ``deficit_tolerance`` above its bound. ``G``, ``B``, ``Rc``, ``Kd``, ``X``,
   ``D``, ``M`` and ``Q`` alone add nothing to expand.
@@ -612,7 +612,7 @@ join whose order grows with ``lmax``. The consequences:
   degrees for 35. A 10 degree tilt on the same sky failed tiers 1a, 1b and 1c and
   carried an accuracy bound of 0.053 of the largest visibility at
   ``quadrature_nside = 8`` and 0.037 at 16, which was its difference from
-  ``rime`` to 5e-8: tier 2 refuses it under any ``deficit_tolerance`` below that,
+  ``rime`` to 6e-8: tier 2 refuses it under any ``deficit_tolerance`` below that,
   although ``rime`` is right there.
 
 .. _mmode-low-troposphere:
@@ -677,7 +677,7 @@ has no such limit.
 
 The passing runs above 35 degrees, and the run without any of these, differed from
 ``rime``, averaged over each exposure, by 6.0e-4 to 7.2e-4 of the run's largest
-visibility, which is the recorded accuracy bound to 3e-7. It is mostly the ``ludwig3``
+visibility, which is the recorded accuracy bound to 4e-7. It is mostly the ``ludwig3``
 window described below. At ``lmax = 32`` with the horizon left out, where that has
 converged, those terms were within 2.4e-6 to 2.8e-6 of ``rime``, and the tilted dipole within 2.7e-6 at
 ``lmax = 48``, against 2.5e-6, the frozen-frame error, for the same fixture without
@@ -862,9 +862,9 @@ residual of a windowed kernel falls unevenly, so the ``v5`` rule could refuse a
 run on its tail factor alone, as the second row's was at ``lmax = 40`` (3.8
 against a floor of 5) though it was the more accurate. Under gate ``v6`` tier 1c
 is recorded and the residual reaches the decision through tier 2's measured
-difference, which includes it. ``celestial`` needs the larger quadrature: with
-its closest source at 22 degrees it failed tier 1a at ``lmax`` 32 with
-``quadrature_nside`` 16, which under ``v6`` is recorded and decides nothing. A source within about 0.1 degrees of the singular point
+difference, which includes it. With its closest source at 22 degrees,
+``celestial`` failed tier 1a at ``lmax`` 32 with ``quadrature_nside`` 16; under
+``v6`` that is recorded and decides nothing. A source within about 0.1 degrees of the singular point
 leaves no window, and the run keeps the ``l**-2`` convergence: its accuracy bound
 falls slowly with ``lmax``, and tier 2 refuses it wherever the bound is above your
 ``deficit_tolerance``.

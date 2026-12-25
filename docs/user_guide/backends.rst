@@ -389,10 +389,10 @@ jobs running on the node):
 NumPy was the fastest in every case, and the dense stages are a small part of a
 run, which takes seven or more such cubes and minutes of frame certificate.
 Dask was bit-identical to NumPy in every case. JAX differed from NumPy by at most
-1.5e-15 of the largest visibility (4.6e-16 at ``lmax`` 16, 6.7e-16 at 32,
-1.2e-15 and 1.5e-15 at 64), within the ``rtol=1e-12`` parity predicate and not
-bit-identical. In an earlier run of the same script on the same machine, JAX on
-an RTX 3090 was slower still: 4.7 s for the largest case against 0.84 s for
+1.6e-15 of the largest visibility (4.6e-16 at ``lmax`` 16, 6.8e-16 at 32,
+1.6e-15 at 64), within the ``rtol=1e-12`` parity predicate and not
+bit-identical. In an earlier run of the same script on the same machine, made
+before the dense stages were compiled, JAX on an RTX 3090 was slower still: 4.7 s for the largest case against 0.84 s for
 NumPy. That times these two functions alone, not a run, so ``supports_gpu`` stays
 ``False``.
 
