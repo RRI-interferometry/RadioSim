@@ -2319,7 +2319,8 @@ def test_recommend_executor_is_registry_driven() -> None:
 #: point solver runs its Stokes-I kernel and the label now says ``"scalar"``.
 #: The cubes are bit-identical (their cube digests below did not move; checked
 #: against ``5f65ea87`` on an M1 Pro).  osx-arm64 measured on an M1 Pro, linux-64
-#: on ``compute04``; the osx-64 cells still hold their earlier values.
+#: on ``compute04``; the osx-64 cells come from the failure logs of CI run
+#: 51743408743 at ``9a0de8f0``.
 _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
@@ -2329,10 +2330,10 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
             "373ec3ce069949e3155253e804a04a0f623d3ced29c00ea689509f9305eec9ca",
         ),
         "osx-64-py311": (
-            "94961e0f1230f3ea59caf443450f658db13a0733f7bcdd156a91b338df0a08d4",
+            "4e6e81978007cf7b4096c8d04d153784195226f3ececc1bc980732f5d904c896",
         ),
         "osx-64-py312": (
-            "8f34caf4d06e557c1f8c00fb20be996870c2dc5f45847430b8e1e3774dcfd26c",
+            "5a422d5939824374bff84ccaf44183e2d390201ecb428a961bb1a68dee2d603a",
         ),
         "osx-arm64-py311": (
             "eb8f0e8b719358f8d9c07143fcd9e90a5ed77dd72aa8edb2f42f69ebbd6ba894",
@@ -2349,10 +2350,10 @@ _SHIPPED_CONFIG_PRE_TAPER_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = 
             "2ac147d92f24463101ece624f0d5566d099c2e450234730532e26692d8ed4708",
         ),
         "osx-64-py311": (
-            "3ac274200793728cf2574abb2c9c6e40ad1c3913689c77083edcba6e27c909a3",
+            "d45525bb721d0545f7a577ee8e38be98f98fe831c0d75da312e878e79f2e0d9c",
         ),
         "osx-64-py312": (
-            "45c44182860b742e091f804dffcd7a876a04a6a82af15b19d737ed5e5418d951",
+            "10f8ac589f6096d0bb2dcd673d6682f61db0ee644fd4c275be3d4143ccdc7dbd",
         ),
         "osx-arm64-py311": (
             "a5b020f7432249b61dc2bdd423dc9c3d7eb721ec6ce7b476ff8313d114553cfe",
@@ -2463,7 +2464,8 @@ def _raw_cube_digest(cube: Any) -> str:
 #: point solver runs its Stokes-I kernel and the label now says ``"scalar"``.
 #: The cubes are bit-identical (their cube digests below did not move; checked
 #: against ``5f65ea87`` on an M1 Pro).  osx-arm64 measured on an M1 Pro, linux-64
-#: on ``compute04``; the osx-64 cells still hold their earlier values.
+#: on ``compute04``; the osx-64 cells come from the failure logs of CI run
+#: 51743408743 at ``9a0de8f0``.
 _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
     "config.yaml": {
         "linux-64-py311": (
@@ -2473,10 +2475,10 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
             "c0898fadbf8fc9f060e824f38cd56e2192dabe8fafefa59a12ef6aab7bfd1c5a",
         ),
         "osx-64-py311": (
-            "fb2a57c1e912615522cb5a1beb0f0ea118e6c72b9e02d375f135f256f0aea6cb",
+            "da283aeae81d2b6106d030476932a3f37579742d18805e2b492174f6954fbcb6",
         ),
         "osx-64-py312": (
-            "fdd4ca4983439bf97ae4b2edd5c27645fba373eb7a129eb6ce6b31f1b8ec853d",
+            "2bdee88b1dd5a3e428c3552dd8aa44ef2ee87df94e6e56f1194f65f08d41cdb0",
         ),
         "osx-arm64-py311": (
             "02e87bc3bac89a4a8e262c2c841c52738fc8514471a246e4e6ee23510e91b49a",
@@ -2493,10 +2495,10 @@ _SHIPPED_CONFIG_FINGERPRINTS: dict[str, dict[str, tuple[str, ...]]] = {
             "655b7dc046a0092aa7cc58a1da46289916a9016b17488d30eb77bd0f254e840a",
         ),
         "osx-64-py311": (
-            "91a21a74ffd06ee66b2f2644ea9401601d5fbccae8336c34962ec2d374b47e1c",
+            "22dd82b68ef6d85963b81ae09b508373e698626b2a67ee93fb2c2e9f1aa68b29",
         ),
         "osx-64-py312": (
-            "421d39bbb63be313bd34bef17bf08c706c43ba2ba422e68edae7ffcc570fb6e3",
+            "8726baf9d9964599f38de507682e4d1f8562a88853dbe72b25094c478f3f7a8f",
         ),
         "osx-arm64-py311": (
             "bf1b8acb6c101c654929450ed8f77436360a514b06e6554b3cee07e929114ef9",

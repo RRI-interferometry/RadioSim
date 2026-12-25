@@ -382,8 +382,8 @@ def test_validate_lists_the_source_shape_check_as_not_checked(
 #: bytes alone; no item of the row changes a published cube.  osx-arm64 Python
 #: 3.11 was ``32b3ab70...``; osx-arm64 measured on an M1 Pro, linux-64 on
 #: ``compute04``.  Its repair 1 changed ``solver.py`` again (the same bytes-only
-#: move; osx-arm64 Python 3.11 was ``0138ca92...``); the osx-64 cells still hold
-#: their earlier values.
+#: move; osx-arm64 Python 3.11 was ``0138ca92...``); the osx-64 cells
+#: come from the failure logs of CI run 51743408743 at ``9a0de8f0``.
 POINT_ONLY_SCIENTIFIC_SHA256 = {
     "osx-arm64-py311": (
         "bd47d8d7bbf60a05a8c17cab37e1ff51ea990971575b3d6b6c370c8968eea9e7"
@@ -398,10 +398,10 @@ POINT_ONLY_SCIENTIFIC_SHA256 = {
         "08becebf0e40c7591d546d76f6bf6c12ec7db62d50a997e485e7818fbefea678"
     ),
     "osx-64-py311": (
-        "e065cda60caebffdfbbe68aa703c1babfe5cec221fc0a7b9188ef25dde9f35a1"
+        "1f53ecff5825df10d90bb53ca21f24b0b73c3da299f0ad70078cfb0772c7856a"
     ),
     "osx-64-py312": (
-        "cede39c96708954ea7fe5f7891d9ca17a21f5690f97b0e0f0b2e30b80c37efa4"
+        "fb70d77907e9321612f18522e57477bc56a4ba8a9bf179301737150f4ca3849a"
     ),
 }
 

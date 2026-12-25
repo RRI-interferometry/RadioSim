@@ -938,8 +938,8 @@ def _require_characterization_digest(
 #: all-zero reference in the refusal text and the troposphere advice) changed
 #: ``solver.py`` again and moved every cell through those bytes alone; the
 #: osx-arm64 Python 3.11 cells were ``4640bedb...``, ``df35343d...``,
-#: ``4343bd14...`` and ``3023f8b4...`` before.  The osx-64 cells still hold
-#: their earlier values and fail until they are harvested again.
+#: ``4343bd14...`` and ``3023f8b4...`` before.  The osx-64 cells come from
+#: the failure logs of CI run 51743408743 at ``9a0de8f0``.
 #:
 #: The osx-64 cells were harvested (queue row 10) from the failure logs of
 #: GitHub-hosted CI run 50844355261 at ``5af78083``, jobs
@@ -966,10 +966,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "8471d06dd5612c0ac1620b815d474f4622d9298dd5e4ff2fd021e70b72f7ddce",
                 ),
                 "osx-64-py311": (
-                    "41e99ef050829b35c73976ce80ee9cc2348efad34d57ed9e15874b09d60d5774",
+                    "550121169950764a3c005d0760caa4b5d5a3095e4c93cd0d5d1809ec19841d73",
                 ),
                 "osx-64-py312": (
-                    "4d8865b4d4bc379cec92198587c3d5b79450b176a75600b6573ccfd4d5a1427f",
+                    "01d80659f0260ce903cb4faea6c076fe8bd6c17d51f5e4edb4b684036c753e39",
                 ),
                 "osx-arm64-py311": (
                     "38f7e33b195a616093c42832a5254b688d73b1932b52999c955e241c75703946",
@@ -988,10 +988,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "d018f7bf4a07133045ea974833a2d72cce6fa26f3f38c39e6aa88c628540867c",
                 ),
                 "osx-64-py311": (
-                    "be9ed69bb57b73b24c4ef759a810eaba93564546c409b65fac1a1623609ae44b",
+                    "79e367cc418e0d47f467892377b2688feeca29e09e05cb5553d085b3091348e4",
                 ),
                 "osx-64-py312": (
-                    "a02d83bea159890e89fc5ac01f3ca03f72ebbe051c0d45ceeef24aa70d56922c",
+                    "a3af1b6254108daf1861e48dac7a957a21e5225be3c49fcf88f50da9a8f8be61",
                 ),
                 "osx-arm64-py311": (
                     "1d863d599e5535fe32e889d39abe35053c995ffaef4091bcb8c5a58a3859517e",
@@ -1010,10 +1010,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "b1ed268cc305a4b17b7d358a195a9b28f5ef05f238af2f5a12754aa049d6857c",
                 ),
                 "osx-64-py311": (
-                    "b2ff21861b491bddbc02542037d1d3f5bc4171659f33b33f14ff38a14540ab5f",
+                    "4f065a8001b3b391e92f0ec7a33936dc3dfff440f22bd536f78d75f7121cd999",
                 ),
                 "osx-64-py312": (
-                    "7ccec9890b5ee69dc949f1fa13bba59798c2deaba920e8092dd6c805003ba3a0",
+                    "341d065405c3fa4a65e1061179b3d36d558e0296e100eef7721f717c9fbd6b5f",
                 ),
                 "osx-arm64-py311": (
                     "b2641047a99d92cd5ee19facc364b9c2c95a27edde594829978f1c2af9c51e00",
@@ -1032,10 +1032,10 @@ _MMODE_CHARACTERIZATION_OBSERVATIONS: Final[
                     "25470ad67c7513e02a5c28f0353cb34e0bc79bf86dfdf3e16f959f27a17b9bab",
                 ),
                 "osx-64-py311": (
-                    "2e5531483f006da29a419ea8b6206ae10388c967476763aa9bbab8b797d22de4",
+                    "d846a20bd951e8d59543c581bd0618f331b12666be14a1aed66342b6741823c8",
                 ),
                 "osx-64-py312": (
-                    "e2efa92a66899c14f9d716aca76f93e30d02edbe0a83974e55c3d1e0d383b2b2",
+                    "5efca0c2a9121c4065960038ccf5ca85e7a000c0eedbd10c3de32e4ce78e77b6",
                 ),
                 "osx-arm64-py311": (
                     "b65b975ded437a98202e74e53eac2d3b58ee9bf6f43090c1915499b837a33d18",
