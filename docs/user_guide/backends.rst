@@ -630,13 +630,13 @@ the backend design, the parity tests and those runs establish is:
   out elementwise, finer padding of the source axis and smaller calls, JAX-CPU
   with four CPU threads, against NumPy on one, is now faster in repeated solves
   on nine of the ten table problems (3.1 times at 37 antennas and 1000 sources
-  on a Ryzen 9 5900X) and on every problem timed at 37 antennas with 100 or
-  1000 sources over 16 channels and 10 time steps, also on one thread. It is
-  still slower on the smallest problem (7 antennas, 100 sources: 1.7 times the
-  NumPy time), at 7 antennas and 1000 sources on one thread or, in one run on
-  another sky, with a ``jones:`` block, and for one channel and one time step
-  (at 37 antennas too, with 1000 sources on one thread or 100 on four), where
-  the solver prepares every time step, and evaluates
+  on a Ryzen 9 5900X), and at 37 antennas over 16 channels and 10 time steps
+  from 100 sources up, on one thread too with 1000 sources. It is still slower
+  on the smallest problem (7 antennas, 100 sources: 1.7 times the NumPy time),
+  at 7 antennas and 1000 sources on one thread or, in one run on another sky,
+  with a ``jones:`` block, at 37 antennas with 10 sources on one thread (level
+  with 100 sources on one thread), and for one channel and one time step unless
+  37 antennas, 1000 sources and four threads, where the solver prepares every time step, and evaluates
   each channel's Jones chain, from host-side Python, one JAX dispatch per array
   operation; the first call in a process also compiles. See `JAX on a CPU`_.
   Reusing repeated host-side work had already made small JAX-CPU problems 1.5
@@ -1958,6 +1958,52 @@ in every case timed, also on one thread: polarized, 4.88 to 5.16 s on four CPUs 
 one against NumPy's 21.4 s; polarized with the ``jones:`` block, 19.2 to
 23.1 s on four CPUs (four runs, the node busier in the slowest) and 31.7 and
 32.0 s on one against NumPy's 49.3 and 50.6 s.
+
+Fewer sources, or one channel of one time step, at 37 antennas (the same
+methodology, 2026-12-25, the node busier: load 14 to 17 on 24 threads):
+
+.. list-table:: 37 antennas: median of 5 repeated solves, seconds
+   :header-rows: 1
+
+   * - Case
+     - NumPy, one CPU
+     - JAX, four CPUs (two runs)
+     - JAX, one CPU
+   * - 1000 sources, 16 channels x 10 times
+     - 15.4
+     - 5.02, 4.80
+     - 7.68
+   * - 100 sources, 16 x 10
+     - 1.84
+     - 0.86, 0.78
+     - 1.90 (spread 1.10 to 2.34)
+   * - 10 sources, 16 x 10
+     - 0.408
+     - 0.372, 0.390
+     - 0.431
+   * - 1000 sources, one channel, one time
+     - 0.105
+     - 0.062, 0.055
+     - 0.148
+   * - 100 sources, one channel, one time
+     - 0.0201
+     - 0.0240, 0.0239
+     - 0.0261
+   * - 10 sources, one channel, one time
+     - 0.0094
+     - 0.0194, 0.0207
+     - 0.0204
+
+So at 37 antennas JAX-CPU with four threads was faster from 100 sources over
+16 channels and 10 time steps, and with 1000 sources for a single channel and
+time step; one thread was faster only with 1000 sources over the full grid.
+With 10 sources it was level on four threads and slower on one, and one
+channel of one time step with 100 or 10 sources took 1.2 to 2.2 times the
+NumPy time. An independent run on the same sizes measured the same pattern
+(0.125 against 0.072 s on four threads and 0.152 s on one for 1000 sources in
+one cell; 0.029 against 0.035 s for 100; 0.391 against 0.398 and 0.423 s for
+10 sources over the full grid). Every JAX cube stayed within 5.0e-16 of the
+largest NumPy visibility.
 
 On the 7-antenna, 100-source problem JAX-CPU takes about 1.7 times the NumPy
 time. Its kernel is now a small part of
