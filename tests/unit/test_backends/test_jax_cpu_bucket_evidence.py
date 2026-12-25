@@ -151,3 +151,64 @@ def test_jax_cpu_bucket_evidence_follows_the_quarter_octave_solvers(
                 retrace_production.context, policy_id="pow2_compiled_v1"
             ),
         )
+
+
+@pytest.mark.parametrize("solver", ["point", "healpix"])
+def test_public_solvers_schedule_quarter_octaves_on_jax_cpu(
+    tmp_path, monkeypatch, solver: str
+) -> None:
+    """The public wrappers, not only the harness, pad 100 sources to 112.
+
+    A solver that resolved ``production`` to powers of two on JAX-CPU would
+    schedule 128 and still pass every harness test, which names its policies.
+    """
+    import radiosim.core.source_bucketing as source_bucketing
+    import radiosim.core.visibility_healpix as healpix_visibility
+    from radiosim.core.visibility import calculate_visibility
+    from radiosim.core.visibility_healpix import calculate_visibility_healpix
+
+    monkeypatch.setattr(point_visibility, "SkyCoord", _Perf001AllVisibleSkyCoord)
+    module = point_visibility if solver == "point" else healpix_visibility
+    scheduled: list[tuple[str, int, int]] = []
+
+    def recording_resolve(logical_count: int, **kwargs: object):
+        plan = source_bucketing._resolve_source_bucket(logical_count, **kwargs)
+        scheduled.append((str(kwargs["policy"]), logical_count, plan.kernel_count))
+        return plan
+
+    monkeypatch.setattr(module, "_resolve_source_bucket", recording_resolve)
+    instrument, beam_system, receptors = parity._solver_components(tmp_path)
+    backend = get_backend("jax", device="cpu")
+    common = {
+        "instrument": instrument,
+        "beam_system": beam_system,
+        "location": parity.LOCATION,
+        "time_grid": parity.SINGLE_TIME_GRID,
+        "frequencies": parity.FREQUENCIES[:1].copy(),
+        **backend_execution(backend),
+        "receptors": receptors,
+    }
+    if solver == "point":
+        calculate_visibility(
+            source_arrays=parity._point_sources(
+                polarized=True, gaussian=True, n_sources=100, per_channel=False
+            ),
+            gaussian_source_model="flat_envelope",
+            **common,
+        )
+    else:
+        calculate_visibility_healpix(
+            sky_model=SimpleNamespace(
+                healpix=_Perf001HealpixPayload(100),
+                has_polarized_healpix_maps=True,
+                brightness_conversion="rayleigh-jeans",
+                polarization_brightness_conversion="rayleigh-jeans",
+                coherent_brightness_conversion=False,
+                model_name="p2-public-100-pixel",
+            ),
+            include_polarization=True,
+            **common,
+            pixel_measure="catalogue_flux",
+        )
+
+    assert scheduled == [("quarter_octave_compiled_v1", 100, 112)]
