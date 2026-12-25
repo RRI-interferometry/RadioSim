@@ -410,3 +410,65 @@ def test_a_product_is_formed_once_per_pair_of_arrays() -> None:
     other = jones_evaluate.JonesTermMemo.product(products, left, right.copy(), multiply)
     assert first is again and len(calls) == 2
     assert other is not first and np.array_equal(other, first)
+
+
+def test_a_rougher_antenna_scales_only_its_own_baselines_by_ruze(tmp_path) -> None:
+    """The host beam cache must key on the surface error, not only the handler.
+
+    The comparisons above share that cache in both legs, so they cannot see a
+    key that ignores the surface error.  Here the physics is the reference:
+    the Ruze factor is a real scalar on the voltage beam, so making antenna 2
+    rougher multiplies each of its baselines by ``r_rough / r_default`` (its
+    autocorrelation by the square) and leaves every other baseline's bits.
+    """
+    from radiosim.core.beam.runtime import ruze_voltage_factor
+
+    default_m, rough_m = 0.0005, 0.05
+    case = {"sky": "point_sources", "polarized": True, "frame": "az_za"}
+    uniform_beams = {"surface_error": {"default": {"rms_surface_error_m": default_m}}}
+    rough_beams = {
+        "surface_error": {
+            "default": {"rms_surface_error_m": default_m},
+            "per_antenna": [
+                {
+                    "antenna": {"kind": "number", "number": 2},
+                    "rms_surface_error_m": rough_m,
+                }
+            ],
+        }
+    }
+    cubes = {}
+    baselines = {}
+    for name, beams in (("uniform", uniform_beams), ("rough", rough_beams)):
+        root = tmp_path / name
+        mapping = _mapping(root, jones=False, beams=beams, **case)
+        simulator = Simulator.from_mapping(mapping, base_dir=root)
+        cubes[name] = np.asarray(simulator.run(progress=False).visibilities)
+        baselines[name] = [(b.ant1.number, b.ant2.number) for b in simulator.baselines]
+    assert baselines["uniform"] == baselines["rough"]
+
+    frequencies_hz = [1.0e8 + 3.1e6 * i for i in range(3)]
+    ratio = np.array(
+        [
+            ruze_voltage_factor(
+                rms_surface_error_m=rough_m, wavelength_m=299792458.0 / f
+            )
+            / ruze_voltage_factor(
+                rms_surface_error_m=default_m, wavelength_m=299792458.0 / f
+            )
+            for f in frequencies_hz
+        ]
+    )
+    assert np.all(ratio < 0.99)
+    touched = 0
+    for index, pair in enumerate(baselines["rough"]):
+        uniform = cubes["uniform"][:, index]
+        rough = cubes["rough"][:, index]
+        power = pair.count(2)
+        if power == 0:
+            assert rough.tobytes() == uniform.tobytes(), pair
+            continue
+        touched += 1
+        expected = uniform * (ratio**power)[None, :, None]
+        np.testing.assert_allclose(rough, expected, rtol=1e-12, atol=0.0)
+    assert touched > 0
