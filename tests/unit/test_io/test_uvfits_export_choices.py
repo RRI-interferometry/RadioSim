@@ -629,7 +629,12 @@ def test_the_stated_precision_is_recorded_by_name(tmp_path: Path) -> None:
     }
     bitpix = {"float32": -32, "float64": -64}
     for (_, choice), path in files.items():
-        lines = [line for line in _history(path) if line.startswith("uvfits_pre")]
+        # Match the ``name=value`` line itself: the JSON record is cut into
+        # 72-character cards, and a cut can leave a card that starts with the
+        # same name followed by ``":``.
+        lines = [
+            line for line in _history(path) if line.startswith("uvfits_precision=")
+        ]
         record = _projection_record(path)
         if choice is None:
             assert lines == []
