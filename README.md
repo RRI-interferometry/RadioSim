@@ -277,8 +277,8 @@ Read these before using RadioSim for science.
   included) or `array_covariance` (every two products of the array).
 - It is not fast. The time and frequency loops run in Python. JAX on a CPU,
   with four CPU threads against NumPy on one, was faster than NumPy on larger
-  problems and slower on small ones and with one thread; see "JAX on a CPU" in
-  the [backend guide](docs/user_guide/backends.rst). On the one GPU measured
+  problems and slower on small ones, more of them when JAX has one thread; see
+  "JAX on a CPU" in the [backend guide](docs/user_guide/backends.rst). On the one GPU measured
   (RTX 3090), larger problems ran faster than NumPy and small ones slower. Run `pixi run bench` to measure your own machine.
 - `mmode` refuses any Jones term that changes with time. A static turbulent
   ionospheric screen runs, but its fluctuation is integrated source by source and

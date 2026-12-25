@@ -143,8 +143,13 @@ Changed
   sources the margin is thin and depends on the run: JAX-CPU was slower on one
   CPU thread (1.2 to 1.5 times the NumPy time), for one channel and one time
   step, and in an independent run with a ``jones:`` block on another sky
-  (1.21 times); in ours with a ``jones:`` block it took 0.87 to 0.91 of it.
-  From 37 antennas it was faster in every case timed, on one thread too. JAX-CPU cubes were byte-identical before and after on six of ten
+  (1.21 times); in ours with a ``jones:`` block it took 0.87 to 0.92 of it.
+  At 37 antennas, with 100 or 1000 sources over 16 channels and 10 time
+  steps, it was faster in every case timed, on one thread too. Outside those
+  sizes it was slower in an independent run at 37 antennas for one channel of
+  one time step (1000 sources on one thread, 1.2 times the NumPy time; 100
+  sources on four threads, 1.2 times) and level with 10 sources (0.398
+  against 0.391 s). JAX-CPU cubes were byte-identical before and after on six of ten
   problems and changed in the last bits on four (at most 6.3e-16 of the
   largest visibility); 39 ``double`` documents stay within 6.6e-16 of NumPy,
   inside the ``rtol = 1e-12`` tolerance. The elementwise products alone are
@@ -157,6 +162,20 @@ Changed
   (``JAXBackend.compile_scope`` is now the class and the formulation). The
   first call in a process may compile more shapes on a drifting sky, up to
   four times as many.
+- **The PERF-001 benchmark records name the call size of their bucket
+  rule.** ``radiosim.benchmarks.PERF001_TARGET_KERNEL_PAIRS`` (131072) is
+  replaced by ``PERF001_TARGET_KERNEL_PAIRS_BY_BUCKET_POLICY``:
+  ``pow2_compiled_v1`` with 131072 triples a call, and the new record policy
+  ``quarter_octave_compiled_v1`` with 65536, the JAX-CPU rule. A record's
+  production row must carry one of these pairs and source counts that follow
+  its rule (``radiosim.core.source_bucketing.kernel_source_count``). The
+  memory-scaling record's policy id is now
+  ``target_kernel_pairs_<target>_v1`` for the target it ran at, no longer
+  always ``target_kernel_pairs_131072_v1``. ``RIMESimulator.get_memory_estimate``
+  takes a keyword-only ``target_kernel_pairs`` (``None`` keeps 131072, an
+  upper bound), and ``Simulator.get_memory_estimate`` reports the source count
+  and call size the solver runs on its backend: 112 sources and 65536 for 100
+  sources on JAX-CPU, where it reported 128 and 131072.
 - **``get_backend("jax")`` must name its device.** A bare call, or
   ``device=None``, raises the new ``JAXDeviceRequiredError`` (a ``ValueError``,
   exported from ``radiosim.backends``) naming the four readings ``cpu``,

@@ -630,11 +630,13 @@ the backend design, the parity tests and those runs establish is:
   out elementwise, finer padding of the source axis and smaller calls, JAX-CPU
   with four CPU threads, against NumPy on one, is now faster in repeated solves
   on nine of the ten table problems (3.1 times at 37 antennas and 1000 sources
-  on a Ryzen 9 5900X) and on every problem timed from 37 antennas, also on one
-  thread. It is still slower on the smallest problem (7 antennas, 100 sources:
-  1.7 times the NumPy time), at 7 antennas and 1000 sources on one thread or,
-  in one run on another sky, with a ``jones:`` block, and for one channel and
-  one time step, where the solver prepares every time step, and evaluates
+  on a Ryzen 9 5900X) and on every problem timed at 37 antennas with 100 or
+  1000 sources over 16 channels and 10 time steps, also on one thread. It is
+  still slower on the smallest problem (7 antennas, 100 sources: 1.7 times the
+  NumPy time), at 7 antennas and 1000 sources on one thread or, in one run on
+  another sky, with a ``jones:`` block, and for one channel and one time step
+  (at 37 antennas too, with 1000 sources on one thread or 100 on four), where
+  the solver prepares every time step, and evaluates
   each channel's Jones chain, from host-side Python, one JAX dispatch per array
   operation; the first call in a process also compiles. See `JAX on a CPU`_.
   Reusing repeated host-side work had already made small JAX-CPU problems 1.5
@@ -1948,10 +1950,11 @@ So at 7 antennas and 1000 sources JAX-CPU was faster only with four threads,
 by a margin that shrinks with a ``jones:`` block (0.87 to 0.92 of the NumPy
 time here; an independent run on another 7-antenna sky with the same terms
 measured 1.21 times the NumPy time with four threads and 1.9 times with one).
-On one thread it was slower in every 7-antenna case (1.16 to 1.49 times), and
-one channel of one time step was slower in every case and paid 0.6 to 1.7 s of
-compilation on its first call. At 37 antennas it was faster in every case
-timed, also on one thread: polarized, 4.88 to 5.16 s on four CPUs and 8.05 s on
+On one thread it was slower in every case at 7 antennas and 1000 sources (1.16
+to 1.49 times), and one channel of one time step was slower in every case of
+the table and paid 0.6 to 1.7 s of compilation on its first call. At 37
+antennas, with 1000 sources over 16 channels and 10 time steps, it was faster
+in every case timed, also on one thread: polarized, 4.88 to 5.16 s on four CPUs and 8.05 s on
 one against NumPy's 21.4 s; polarized with the ``jones:`` block, 19.2 to
 23.1 s on four CPUs (four runs, the node busier in the slowest) and 31.7 and
 32.0 s on one against NumPy's 49.3 and 50.6 s.
