@@ -426,8 +426,10 @@ to 4 m, 2.5 m dishes, 50 and 60 MHz, ``ludwig3``) at ``lmax = 16``,
 at map ``nside = 4`` and by 3.4e-5 and 7.3e-5 at map ``nside = 8``.
 A full-sky map (scalar, map ``nside = 4``, 192 pixels, ``quadrature_nside`` equal
 to ``lmax``) passes the frame certificate. Its pixels that rise and set carry the
-horizon's step: at ``lmax = 16`` the gate refused it with a difference of 0.114
-from the direct cube, and at ``lmax = 32`` with 81 samples it passed with 0.068.
+horizon's step. Its accuracy bound was 0.114 of the largest direct visibility at
+``lmax = 16`` (49 samples) and 0.068 at ``lmax = 32`` (81 samples), with tiers 1a
+to 1c passing at both: tier 2 refuses it under any ``deficit_tolerance`` below
+that, and ``recorded_only`` publishes it with the bound recorded.
 
 The following payload checks raise ``UnsupportedConfigError`` at ``run()``
 rather than at config time:
@@ -590,87 +592,92 @@ For ``Z`` and a displaced beam it folds the direction back up. ``T`` depends on 
 elevation alone, so there it continues the mapping ``1 / sin(el)`` itself, with a
 join whose order grows with ``lmax``. The consequences:
 
-* These runs need more room than plain ones. On the three-antenna fixture
-  (baselines of 3.4 to 4 m, 2.5 m dishes, 50 and 60 MHz, two polarized sources
-  that stay above 35 degrees, ``ludwig3``, ``lmax = 16``, ``mmax = 15``, 49
-  samples) the gate refused ``T`` (both mapping functions), ``Z`` (a gradient with
-  a rotation measure; a field-derived one at 0.3 TECU), a 3 degree squint, a 4
-  degree tilt, both together and a tilted short dipole at
-  ``quadrature_nside = 8``, on tier 1a. At ``quadrature_nside = 16`` it passed all
-  of them, and at 50 MHz all ten terms with squint and tilt in one run. ``G``, ``B``, ``Rc``, ``Kd``, ``X``, ``D``, ``M`` and
-  ``Q`` alone add nothing to expand and passed at 8.
-* The lower the sky, the larger the ``lmax`` and ``quadrature_nside`` that ``T``
-  needs; the table below has the measured limits.
+* These runs make tier 1a, which compares two quadrature shells, harder to meet,
+  but under ``v6`` that tier is recorded and decides nothing. On the
+  three-antenna fixture (baselines of 3.4 to 4 m, 2.5 m dishes, 50 and 60 MHz,
+  two polarized sources that stay above 35 degrees, ``ludwig3``, ``lmax = 16``,
+  ``mmax = 15``, 49 samples, ``deficit_tolerance: recorded_only``), ``T`` (both
+  mapping functions), ``Z`` (a gradient with a rotation measure; a field-derived
+  one at 0.3 TECU), a 3 degree squint, a 4 degree tilt, both together and a
+  tilted short dipole each failed tiers 1a and 1b at ``quadrature_nside = 8`` and
+  passed them at 16. At both, tier 1c passed and the accuracy bound was 6.0e-4 to
+  7.2e-4 of the largest direct visibility (6.2e-4 for the same run without any of
+  these terms), the same at 8 as at 16 to 5e-7, and within 3e-7 of the measured
+  difference from ``rime``. Such a run passes at ``quadrature_nside = 8`` with any
+  ``deficit_tolerance`` above its bound. ``G``, ``B``, ``Rc``, ``Kd``, ``X``,
+  ``D``, ``M`` and ``Q`` alone add nothing to expand.
+* The lower the sky, the larger the ``lmax`` that ``T`` needs; see below.
 * A tilted beam must stay above its own horizon down to the fold's lowest
   elevation, ``asin(0.21 sin(el))`` for a lowest source elevation ``el``: 6.9
-  degrees for 35. A 10 degree tilt on the same sky was refused by tier 1a, although
-  ``rime`` is right there.
+  degrees for 35. A 10 degree tilt on the same sky failed tiers 1a, 1b and 1c and
+  carried an accuracy bound of 0.053 of the largest visibility at
+  ``quadrature_nside = 8`` and 0.037 at 16, which was its difference from
+  ``rime`` to 5e-8: tier 2 refuses it under any ``deficit_tolerance`` below that,
+  although ``rime`` is right there.
 
 .. _mmode-low-troposphere:
 
 **How low a sky** ``T`` **takes.** A common delay cancels between two antennas, so
 what the harmonic sum has to expand is mostly the opacity, ``exp(-tau / sin(el))``.
-The gate's answers for two polarized sources at latitude -50, the second one's
+The gate's records for two polarized sources at latitude -50, the second one's
 lowest elevation above the first's, on the same antennas at 50 MHz with 0.05 neper
-of zenith opacity and ``quadrature_nside = 32``. The percentages of the largest
-visibility are the recorded deficit of complete runs, which was the difference from
-``rime`` to 3e-6; an answer without one is tiers 1a and 1c alone:
+of zenith opacity, the ``simple`` mapping and ``deficit_tolerance:
+recorded_only``. The bound is a fraction of the largest direct visibility; the
+last column is the measured difference from ``rime``:
 
 .. list-table::
    :header-rows: 1
-   :widths: 24 19 19 19 19
+   :widths: 18 12 14 18 18 20
 
    * - Lowest source
-     - ``lmax = 16``
-     - ``lmax = 24``
-     - ``lmax = 32``
-     - ``lmax = 40`` / ``48``
-   * - 22.5 deg, ``simple`` / ``niell``
-     - passed, 0.065 / 0.070 %
-     - passed (``nside`` 16 too)
-     - passed
-     - not run
-   * - 20 deg, ``simple`` / ``niell``
-     - refused by tier 1c
-     - passed, 0.010 / 0.009 %
-     - passed, 0.001 / 0.003 %
-     - not run
-   * - 17.5 deg, ``simple`` / ``niell``
-     - refused by tier 1c
-     - passed, 0.015 % / refused by tier 1c
-     - passed / refused by tier 1c
-     - not run
-   * - 15 deg, ``simple``
-     - not run
-     - refused by tier 1c, 0.047 %
-     - not run
-     - passed at 40, 0.004 %
-   * - 12.5 deg, ``simple``
-     - not run
-     - not run
-     - refused by tiers 1a and 1c, 0.027 %
-     - refused at 48 by tier 1c, 0.004 %
+     - ``lmax``
+     - ``quadrature_nside``
+     - Tiers 1a, 1b, 1c (recorded)
+     - Accuracy bound
+     - Difference from ``rime``
+   * - 22.5 deg
+     - 16
+     - 32
+     - pass, pass, pass
+     - 6.46e-4
+     - 6.46e-4
+   * - 20 deg
+     - 24
+     - 32
+     - pass, pass, pass
+     - 9.56e-5
+     - 9.55e-5
+   * - 20 deg
+     - 24
+     - 16
+     - fail, fail, pass
+     - 9.56e-5
+     - 9.55e-5
+   * - 15 deg
+     - 40
+     - 32
+     - pass, pass, pass
+     - 3.70e-5
+     - 3.69e-5
+   * - 12.5 deg
+     - 48
+     - 32
+     - pass, pass, fail
+     - 3.86e-5
+     - 3.86e-5
 
-Below 20 degrees a larger ``lmax`` is needed, and the gate decides each run;
-``T`` stays a harmonic term there. At 12.5 degrees (``simple``, 145 samples,
-``quadrature_nside = 32``) ``lmax`` 56 and 63 passed, with 3.59e-5 and 1.66e-5
-of the largest visibility from ``rime``. More modes are not always better:
-``lmax`` 64 at ``quadrature_nside = 64`` was refused by the frame certificate
-(a horizon root off by 2.004e-5 rad against its 2e-5 limit), and ``lmax`` 96, the
-closest to ``rime`` of these, fails tier 1c's tail factor (2.42 against 5).
-Only ``simple`` and one layout were run at 12.5 degrees; ``niell`` and lower
-elevations were not.
-
-With ``quadrature_nside = 16`` tier 1a refuses 20 degrees at ``lmax`` 24. The
-refusals at 15 and 12.5 degrees are of runs that were close to ``rime``: the gate
-also asks the residual to fall by a factor of 5 or more to ``lcheck``, and there it
-fell by 2.9 to 5.5. An opacity of 0.2 neper passed at 20 degrees and ``lmax`` 24
-(0.036 %). A refusal of a run with ``T`` names its lowest elevation. ``rime`` has no
-such limit.
+Each run passes under any ``deficit_tolerance`` at or above its bound, and the
+bound followed the difference from ``rime`` to 6e-8. Tier 1c failed at 12.5
+degrees because its residual fell by a factor of 2.9 to ``lcheck``, below the 5
+it records; under ``v6`` that decides nothing. ``quadrature_nside = 16`` gave the
+same bound at 20 degrees as 32, and failed only the recorded tiers 1a and 1b.
+Lower elevations, the ``niell`` mapping and other layouts were not measured
+under ``v6``. A refusal of a run with ``T`` names its lowest elevation. ``rime``
+has no such limit.
 
 The passing runs above 35 degrees, and the run without any of these, differed from
-``rime``, averaged over each exposure, by 4.9e-4 to 9.0e-4 of the run's largest
-visibility, which is the recorded deficit to 1e-6. It is mostly the ``ludwig3``
+``rime``, averaged over each exposure, by 6.0e-4 to 7.2e-4 of the run's largest
+visibility, which is the recorded accuracy bound to 3e-7. It is mostly the ``ludwig3``
 window described below. At ``lmax = 32`` with the horizon left out, where that has
 converged, those terms were within 2.4e-6 to 2.8e-6 of ``rime``, and the tilted dipole within 2.7e-6 at
 ``lmax = 48``, against 2.5e-6, the frozen-frame error, for the same fixture without
