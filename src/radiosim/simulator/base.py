@@ -420,7 +420,7 @@ class VisibilitySimulator(ABC):
         polarized: bool = True,
         *,
         kernel_n_sources: int | None = None,
-        target_kernel_pairs: int | None = None,
+        backend: "ArrayBackend | None" = None,
         precision: PrecisionConfig | None = None,
     ) -> dict[str, Any]:
         """
@@ -449,10 +449,9 @@ class VisibilitySimulator(ABC):
             Source-axis size actually presented to backend kernels. ``None``
             uses the logical source count. A compiling backend may use a
             larger scheduling bucket without changing ``n_sources``.
-        target_kernel_pairs : int, optional
-            Baseline-cell-source triples one backend kernel call aims at. This
-            generic estimate does not use it; an algorithm that splits its
-            kernel calls by it (``rime``) does.
+        backend : ArrayBackend, optional
+            The run's backend. This generic estimate does not use it; an
+            algorithm whose blocks depend on it (``rime``) does.
         precision : PrecisionConfig, optional
             The run's precision: the output is sized at its ``output`` dtype
             and the working arrays at its ``accumulation`` dtype. ``None``

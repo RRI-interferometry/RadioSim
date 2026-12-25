@@ -425,7 +425,7 @@ def test_memory_estimation_uses_canonical_selected_inventory_counts(tmp_path):
         "n_baselines": 3,
         "n_sources": 4,
         "kernel_n_sources": 4,
-        "target_kernel_pairs": 131_072,
+        "backend": simulator._backend,
         "n_frequencies": 5,
         "n_times": 1,
         "precision": None,

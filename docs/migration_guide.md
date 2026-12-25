@@ -61,6 +61,8 @@ release; `docs/changelog.rst` says which release each change shipped in.
   power of two.
 - A memory-scaling record's `policy_id` is `target_kernel_pairs_<target>_v1`
   for the target it ran at.
+- `Simulator.get_memory_estimate()` passes the run's backend to the strategy;
+  a custom strategy's `get_memory_estimate` must accept a `backend` keyword.
 
 ## A FITS beam block states `angular_interpolation`
 

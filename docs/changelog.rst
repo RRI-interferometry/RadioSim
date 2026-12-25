@@ -172,11 +172,16 @@ Changed
   its rule (``radiosim.core.source_bucketing.kernel_source_count``). The
   memory-scaling record's policy id is now
   ``target_kernel_pairs_<target>_v1`` for the target it ran at, no longer
-  always ``target_kernel_pairs_131072_v1``. ``RIMESimulator.get_memory_estimate``
-  takes a keyword-only ``target_kernel_pairs`` (``None`` keeps 131072, an
-  upper bound), and ``Simulator.get_memory_estimate`` reports the source count
-  and call size the solver runs on its backend: 112 sources and 65536 for 100
-  sources on JAX-CPU, where it reported 128 and 131072.
+  always ``target_kernel_pairs_131072_v1``. ``VisibilitySimulator`` and
+  ``RIMESimulator.get_memory_estimate`` take a keyword-only ``backend``; the
+  RIME estimate then sizes its channel and time blocks and its leaf from the
+  solver's own rules for that backend (``None`` keeps the largest of any
+  backend, an upper bound). ``Simulator.get_memory_estimate`` passes the run's
+  backend and the source count its production rule pads to: for 100 sources,
+  112 sources and 65536 triples a leaf on JAX-CPU, 100 and 4096 on NumPy, 100
+  and 131072 on Dask, where it reported 128 and 131072 on JAX-CPU and 131072 on
+  NumPy. The count is the whole sky's, so the estimate is an upper bound when
+  the horizon cuts sources.
 - **``get_backend("jax")`` must name its device.** A bare call, or
   ``device=None``, raises the new ``JAXDeviceRequiredError`` (a ``ValueError``,
   exported from ``radiosim.backends``) naming the four readings ``cpu``,

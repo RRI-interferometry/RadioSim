@@ -238,8 +238,8 @@ def test_memory_estimate_uses_exact_canonical_time_count(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("elementwise", "kernel_n_sources", "target_kernel_pairs"),
-    [(False, 128, 131_072), (True, 80, 65_536)],
+    ("elementwise", "kernel_n_sources"),
+    [(False, 128), (True, 80)],
     ids=["powers-of-two", "quarter-octaves"],
 )
 def test_memory_estimate_uses_the_backends_production_schedule(
@@ -247,7 +247,6 @@ def test_memory_estimate_uses_the_backends_production_schedule(
     monkeypatch,
     elementwise,
     kernel_n_sources,
-    target_kernel_pairs,
 ):
     simulator = Simulator.from_mapping(_mapping(tmp_path), base_dir=tmp_path)
     simulator.setup()
@@ -269,7 +268,8 @@ def test_memory_estimate_uses_the_backends_production_schedule(
 
     assert captured["n_sources"] == 65
     assert captured["kernel_n_sources"] == kernel_n_sources
-    assert captured["target_kernel_pairs"] == target_kernel_pairs
+    # The strategy sizes the blocks and the leaf from the backend itself.
+    assert captured["backend"] is simulator._backend
 
 
 @pytest.mark.parametrize("preset_name", ["mixed", "extended"])

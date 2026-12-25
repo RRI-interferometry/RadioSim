@@ -161,41 +161,32 @@ def test_steps_that_fill_a_leaf_alone_are_not_held_together() -> None:
     assert many["working_bytes"] == one["working_bytes"]
 
 
-def test_target_kernel_pairs_sets_the_leaf_and_defaults_to_the_largest() -> None:
+def test_the_backend_sets_the_blocks_and_leaf_the_solver_forms() -> None:
+    """NumPy cuts a leaf at 4096 triples, Dask takes one cell at a time.
+
+    ``backend=None`` keeps the largest blocks and target of any backend.
+    """
+    from radiosim.backends.dask_backend import DaskBackend
+    from radiosim.backends.numpy_backend import NumPyBackend
+
     for method in (
         VisibilitySimulator.get_memory_estimate,
         RIMESimulator.get_memory_estimate,
     ):
-        parameter = inspect.signature(method).parameters["target_kernel_pairs"]
+        parameter = inspect.signature(method).parameters["backend"]
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
         assert parameter.default is None
     simulator = RIMESimulator()
-    default = simulator.get_memory_estimate(37, 703, 1_024, 16)
-    elementwise = simulator.get_memory_estimate(
-        37, 703, 1_024, 16, target_kernel_pairs=65_536
-    )
+    shape = (37, 703, 100, 16)
+    bound = simulator.get_memory_estimate(*shape)["details"]
+    numpy = simulator.get_memory_estimate(*shape, backend=NumPyBackend())["details"]
+    dask = simulator.get_memory_estimate(
+        *shape, backend=DaskBackend(chunks="whole_array")
+    )["details"]
 
-    assert default["details"]["target_kernel_pairs"] == 131_072
-    assert elementwise["details"]["target_kernel_pairs"] == 65_536
-    assert (
-        elementwise["details"]["max_kernel_baselines"]
-        < default["details"]["max_kernel_baselines"]
-    )
-    assert (
-        elementwise["breakdown_bytes"]["contraction_leaf_working"]
-        < default["breakdown_bytes"]["contraction_leaf_working"]
-    )
-
-
-@pytest.mark.parametrize("target_kernel_pairs", [0, -1, 4.5, True])
-def test_target_kernel_pairs_must_be_a_positive_integer(
-    target_kernel_pairs: object,
-) -> None:
-    with pytest.raises(ValueError, match="target_kernel_pairs"):
-        RIMESimulator().get_memory_estimate(
-            4,
-            9,
-            65,
-            3,
-            target_kernel_pairs=target_kernel_pairs,  # type: ignore[arg-type]
-        )
+    assert bound["target_kernel_pairs"] == 131_072
+    assert numpy["target_kernel_pairs"] == 4_096
+    assert numpy["max_kernel_pair_count"] <= 4_096
+    assert numpy["max_kernel_pair_count"] < bound["max_kernel_pair_count"]
+    assert dask["target_kernel_pairs"] == 131_072
+    assert (dask["channel_block"], dask["time_block"]) == (1, 1)

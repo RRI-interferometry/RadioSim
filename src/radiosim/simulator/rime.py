@@ -30,7 +30,7 @@ import numpy as np
 from typing_extensions import override
 
 from radiosim.core.contraction import (  # pyright: ignore[reportPrivateUsage]
-    _TARGET_KERNEL_PAIRS,
+    _leaf_pair_target,
     channel_blocks,
     time_block_limit,
 )
@@ -414,7 +414,7 @@ class RIMESimulator(VisibilitySimulator):
         polarized: bool = True,
         *,
         kernel_n_sources: int | None = None,
-        target_kernel_pairs: int | None = None,
+        backend: "ArrayBackend | None" = None,
         precision: PrecisionConfig | None = None,
     ) -> dict[str, Any]:
         """
@@ -448,11 +448,12 @@ class RIMESimulator(VisibilitySimulator):
             production rule schedules (the next power of two, or the next
             quarter octave for JAX on a CPU), which remains strictly less than
             twice the positive logical count.
-        target_kernel_pairs : int, optional
-            Baseline-cell-source triples one contraction call aims at, which
-            sets the leaf working set. ``None`` uses 131072, the largest any
-            backend schedules, so the leaf terms stay an upper bound; JAX on a
-            CPU schedules 65536 (``production_target_kernel_pairs``).
+        backend : ArrayBackend, optional
+            The run's backend. The channel and time blocks and the pair target
+            of one contraction leaf are then the ones the solver forms on it
+            (4096 triples on NumPy, 65536 on JAX on a CPU, 131072 otherwise).
+            ``None`` uses the largest blocks and target of any backend, an upper
+            bound.
         precision : PrecisionConfig, optional
             The run's precision. Each array is sized at the dtype its role
             uses: the output at ``output``; Jones, beam, coherency and
@@ -471,10 +472,7 @@ class RIMESimulator(VisibilitySimulator):
             n_sources,
             kernel_n_sources,
         )
-        if target_kernel_pairs is None:
-            target_kernel_pairs = _TARGET_KERNEL_PAIRS
-        elif type(target_kernel_pairs) is not int or target_kernel_pairs <= 0:
-            raise ValueError("target_kernel_pairs must be a positive integer")
+        target_kernel_pairs = _leaf_pair_target(backend)
         resolved = precision if precision is not None else PrecisionConfig.double()
 
         def _complex_size(component: str) -> int:
@@ -521,6 +519,7 @@ class RIMESimulator(VisibilitySimulator):
                 n_baselines=n_baselines,
                 n_sources=resolved_kernel_sources,
                 has_envelope=has_envelope,
+                backend=backend,
             )
             steps = time_block_limit(
                 n_frequencies,
@@ -529,6 +528,7 @@ class RIMESimulator(VisibilitySimulator):
                 n_baselines=n_baselines,
                 n_sources=resolved_kernel_sources,
                 has_envelope=has_envelope,
+                backend=backend,
             )
             return len(channels[0]) if channels else 0, steps
 
