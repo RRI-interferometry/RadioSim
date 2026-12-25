@@ -47,6 +47,12 @@ def _is_complex(value: object) -> TypeGuard[complex | np.complexfloating]:
     return isinstance(value, complex | np.complexfloating)
 
 
+def _is_long_double(value: object) -> TypeGuard[np.generic]:
+    # The exact scalar types: where ``np.longdouble`` is binary64 its dtype
+    # compares equal to ``float64``'s, but ``np.float64`` is another class.
+    return type(value) in (np.longdouble, np.clongdouble)
+
+
 def _is_buffer(value: object) -> TypeGuard[bytes | bytearray | memoryview]:
     return isinstance(value, bytes | bytearray | memoryview)
 
@@ -78,7 +84,7 @@ def _feed(digest: Any, value: Any) -> None:
     elif isinstance(value, enum.Enum):
         tag(b"E")
         _feed(digest, value.value)
-    elif isinstance(value, np.longdouble | np.clongdouble):
+    elif _is_long_double(value):
         # A long-double scalar keeps every bit it carries: ``float()`` and
         # ``complex()`` below would round it to binary64.
         _feed(digest, np.asarray(value))
