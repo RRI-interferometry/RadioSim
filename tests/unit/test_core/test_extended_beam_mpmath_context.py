@@ -16,6 +16,7 @@ as in ``test_circular_taper_transforms``, so this holds on every platform.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -80,16 +81,17 @@ _WIDE = np.finfo(np.longdouble).nmant > np.finfo(np.float64).nmant
     not _WIDE, reason="this platform's np.longdouble is no wider than binary64"
 )
 @pytest.mark.usefixtures("restored_mpmath_precision")
-def test_two_threads_evaluating_the_float128_beam_get_the_serial_values(
+def test_two_threads_in_the_float128_beam_take_turns_and_get_the_serial_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two workers in the ``float128`` beam at once, in the order that failed.
+    """Two workers in the ``float128`` beam at once, started in the order that failed.
 
-    The short evaluation enters first, the long one enters while it is inside,
-    then the short one finishes and leaves while the long one is still
-    evaluating.  With ``mpmath.workdps`` that exit restored the precision the
-    short one had saved (15 digits) under the long one.  The order is forced
-    with events and a barrier, so the test never depends on timing.
+    The short evaluation enters first and the long one is started while it is
+    inside.  With ``mpmath.workdps`` the two overlapped and the short one's exit
+    restored 15 digits under the long one.  The evaluations now hold one lock
+    (mpmath's shared constant caches are not thread-safe either), so the long
+    one may not begin evaluating until the short one has left.  The start order
+    is forced with events, so the test never depends on timing.
     """
     real_dtype = np.dtype(np.longdouble)
     weights = analytic._gaussian_lambda_weights(  # pyright: ignore[reportPrivateUsage]
@@ -109,8 +111,9 @@ def test_two_threads_evaluating_the_float128_beam_get_the_serial_values(
 
     format_scientific: Callable[..., str] = np.format_float_scientific
     short_inside = threading.Event()
+    long_started = threading.Event()
     short_left = threading.Event()
-    both_inside = threading.Barrier(2, timeout=30)
+    long_entered_while_short_inside: list[bool] = []
     calls: dict[str, int] = {"short": 0, "long": 0}
 
     def formatted(*args: Any, **kwargs: Any) -> str:
@@ -119,9 +122,11 @@ def test_two_threads_evaluating_the_float128_beam_get_the_serial_values(
         if calls[name] == 1:
             if name == "short":
                 short_inside.set()
-            both_inside.wait()
-        elif name == "long" and calls[name] == 2:
-            assert short_left.wait(timeout=30)
+                # Give the long thread every chance to enter before leaving.
+                assert long_started.wait(timeout=30)
+                time.sleep(0.2)
+            else:
+                long_entered_while_short_inside.append(not short_left.is_set())
         return format_scientific(*args, **kwargs)
 
     monkeypatch.setattr(np, "format_float_scientific", formatted)
@@ -130,6 +135,8 @@ def test_two_threads_evaluating_the_float128_beam_get_the_serial_values(
 
     def evaluate(name: str) -> None:
         try:
+            if name == "long":
+                long_started.set()
             results[name] = analytic._lambda_sum_extended(  # pyright: ignore[reportPrivateUsage]
                 inputs[name], weights, real_dtype=real_dtype
             )
@@ -148,8 +155,35 @@ def test_two_threads_evaluating_the_float128_beam_get_the_serial_values(
     long.join(timeout=60)
 
     assert not errors, errors
+    assert long_entered_while_short_inside == [False]
     for name in inputs:
         # Compare the value bytes: the padding of an x87 long double is not
         # part of the value.
         observed = canonical_long_double(results[name]).tobytes()
         assert observed == canonical_long_double(serial[name]).tobytes(), name
+
+
+def test_every_mpmath_evaluation_holds_the_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """mpmath's constant memos are shared by every context and grow unlocked."""
+    seen: list[bool] = []
+    make_context = analytic._extended_context  # pyright: ignore[reportPrivateUsage]
+
+    def watched(decimal_digits: int) -> Any:
+        seen.append(analytic._EXTENDED_MATH_LOCK.locked())  # pyright: ignore[reportPrivateUsage]
+        return make_context(decimal_digits)
+
+    monkeypatch.setattr(analytic, "_extended_context", watched)
+    # The lambda series takes the extended route at any width (as above); pi
+    # and Bessel J take it only where ``np.longdouble`` is wider than binary64.
+    analytic._lambda_sum_extended(  # pyright: ignore[reportPrivateUsage]
+        np.array([0.5, 2.0]), np.array([0.5, 0.5]), real_dtype=np.dtype(np.float64)
+    )
+    if _WIDE:
+        real_dtype = np.dtype(np.longdouble)
+        analytic._pi(real_dtype)  # pyright: ignore[reportPrivateUsage]
+        analytic._bessel_j_integer(  # pyright: ignore[reportPrivateUsage]
+            1, np.array([0.5, 2.0], dtype=real_dtype), real_dtype=real_dtype
+        )
+    assert seen == [True] * (3 if _WIDE else 1)
