@@ -211,7 +211,7 @@ Fixed
   two and with three workers, 1287 processes in all; in 317 of them (25 per
   cent) the first run was right and a later one wrong. That overlap usually
   left mpmath's process-wide precision raised, so a second wrong run in one
-  process was rare, but it was seen (3 processes). Each evaluation now uses an
+  process was rare, but it was seen (2 of those 1287). Each evaluation now uses an
   mpmath context of its own, and the evaluations hold one lock, because
   mpmath's caches of constants (pi, ln 2) are shared by every context and grow
   without one; that second race was forced in a probe outside the repository
