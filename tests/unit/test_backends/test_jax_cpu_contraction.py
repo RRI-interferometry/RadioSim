@@ -270,7 +270,11 @@ def test_a_real_gpu_keeps_matmul_powers_of_two_and_its_call_size() -> None:
     """On a GPU nothing of row P2's CPU path applies: its arithmetic is unchanged."""
     import jax
 
-    from radiosim.core.contraction import _leaf_pair_target
+    from radiosim.core.contraction import (
+        _leaf_pair_target,
+        _production_target_kernel_pairs,
+    )
+    from radiosim.core.source_bucketing import production_source_bucket_policy
 
     try:
         devices = list(jax.devices("gpu"))
@@ -282,6 +286,8 @@ def test_a_real_gpu_keeps_matmul_powers_of_two_and_its_call_size() -> None:
     assert backend.elementwise_2x2_contraction is False
     assert backend.compile_scope == (type(backend), False)
     assert _leaf_pair_target(backend) == 131_072
+    assert _production_target_kernel_pairs(backend) == 131_072
+    assert production_source_bucket_policy(backend) == "pow2_compiled_v1"
     operands = _operands(
         np.random.default_rng(3), polarized=True, envelope=True, smearing=False
     )
