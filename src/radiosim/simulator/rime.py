@@ -443,9 +443,10 @@ class RIMESimulator(VisibilitySimulator):
             matrices for an I-only sky.
         kernel_n_sources : int, optional
             Source-axis size actually presented to the contraction. ``None``
-            uses ``n_sources``. A compiling backend can pass the next
-            power-of-two bucket, which remains strictly less than twice the
-            positive logical count.
+            uses ``n_sources``. A compiling backend can pass the bucket its
+            production rule schedules (the next power of two, or the next
+            quarter octave for JAX on a CPU), which remains strictly less than
+            twice the positive logical count.
         precision : PrecisionConfig, optional
             The run's precision. Each array is sized at the dtype its role
             uses: the output at ``output``; Jones, beam, coherency and

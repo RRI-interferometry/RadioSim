@@ -110,13 +110,8 @@ def test_a_jax_gpu_keeps_matmul_and_gets_a_leaf_of_its_own() -> None:
     """The GPU's arithmetic is unchanged: its scope and formulation differ from CPU's."""
     from radiosim.backends.jax_backend import JAXBackend
 
-    class _FakeGpu:
-        platform = "gpu"
-
     backend = get_backend("jax", device="cpu")
-    gpu_like = object.__new__(JAXBackend)
-    gpu_like.__dict__.update(backend.__dict__)
-    gpu_like.device = _FakeGpu()
+    gpu_like = _gpu_like()
     assert gpu_like.elementwise_2x2_contraction is False
     assert gpu_like.compile_scope == (JAXBackend, False)
     assert gpu_like.compile_scope != backend.compile_scope
@@ -168,20 +163,97 @@ def test_an_elementwise_backend_pads_to_quarter_octaves(
 ) -> None:
     """Four kernel sizes per octave on JAX-CPU; powers of two elsewhere."""
     from radiosim.core.source_bucketing import (
-        PRODUCTION_SOURCE_BUCKET_POLICY,
+        POWER_OF_TWO_SOURCE_BUCKET_POLICY,
+        QUARTER_OCTAVE_SOURCE_BUCKET_POLICY,
         _resolve_source_bucket,
     )
 
-    def kernel_count(**flags: bool) -> int:
+    def kernel_count(policy: str, *, supports_compilation: bool) -> int:
         return _resolve_source_bucket(
-            logical, policy=PRODUCTION_SOURCE_BUCKET_POLICY, **flags
+            logical, policy=policy, supports_compilation=supports_compilation
         ).kernel_count
 
-    assert kernel_count(supports_compilation=False) == logical
-    assert kernel_count(supports_compilation=True) == power_of_two
+    for policy in (
+        POWER_OF_TWO_SOURCE_BUCKET_POLICY,
+        QUARTER_OCTAVE_SOURCE_BUCKET_POLICY,
+    ):
+        assert kernel_count(policy, supports_compilation=False) == logical
     assert (
-        kernel_count(supports_compilation=True, quarter_octaves=True) == quarter_octave
+        kernel_count(POWER_OF_TWO_SOURCE_BUCKET_POLICY, supports_compilation=True)
+        == power_of_two
     )
+    assert (
+        kernel_count(QUARTER_OCTAVE_SOURCE_BUCKET_POLICY, supports_compilation=True)
+        == quarter_octave
+    )
+
+
+def _gpu_like() -> Any:
+    """A JAX backend whose device reports the ``gpu`` platform."""
+    from radiosim.backends.jax_backend import JAXBackend
+
+    class _FakeGpu:
+        platform = "gpu"
+
+    backend = get_backend("jax", device="cpu")
+    gpu_like = object.__new__(JAXBackend)
+    gpu_like.__dict__.update(backend.__dict__)
+    gpu_like.device = _FakeGpu()
+    return gpu_like
+
+
+def test_production_selects_each_backends_own_source_bucket_rule() -> None:
+    """The solvers' production selector resolves per backend, never by default."""
+    from radiosim.core.source_bucketing import (
+        PRODUCTION_SOURCE_BUCKET_POLICY,
+        _concrete_source_bucket_policy,
+        production_source_bucket_policy,
+    )
+
+    expected = {
+        "jax-cpu": "quarter_octave_compiled_v1",
+        "jax-gpu": "pow2_compiled_v1",
+        "numpy": "pow2_compiled_v1",
+        "dask": "pow2_compiled_v1",
+    }
+    backends = {
+        "jax-cpu": get_backend("jax", device="cpu"),
+        "jax-gpu": _gpu_like(),
+        "numpy": NumPyBackend(),
+        "dask": DaskBackend(chunks="whole_array"),
+    }
+    for name, backend in backends.items():
+        assert production_source_bucket_policy(backend) == expected[name]
+        assert (
+            _concrete_source_bucket_policy(PRODUCTION_SOURCE_BUCKET_POLICY, backend)
+            == expected[name]
+        )
+        # An explicit evidence policy is never replaced by the backend's.
+        assert (
+            _concrete_source_bucket_policy("identity_reference_v1", backend)
+            == "identity_reference_v1"
+        )
+
+
+def test_the_production_factory_uses_each_backends_own_call_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``baseline_contraction_for`` schedules 65536 triples on JAX-CPU only."""
+    import radiosim.core.contraction as contraction
+
+    targets: list[int | None] = []
+    original = contraction._baseline_contraction_for_policy
+
+    def spy(backend: Any, *, target_kernel_pairs: int | None, **kwargs: Any) -> Any:
+        targets.append(target_kernel_pairs)
+        return original(backend, target_kernel_pairs=target_kernel_pairs, **kwargs)
+
+    monkeypatch.setattr(contraction, "_baseline_contraction_for_policy", spy)
+    contraction.baseline_contraction_for(get_backend("jax", device="cpu"))
+    contraction.baseline_contraction_for(NumPyBackend())
+    contraction.baseline_contraction_for(DaskBackend(chunks="whole_array"))
+    assert targets == [65_536, 131_072, 131_072]
+    assert contraction._production_target_kernel_pairs(_gpu_like()) == 131_072
 
 
 def test_an_elementwise_leaf_aims_at_its_own_call_size() -> None:
